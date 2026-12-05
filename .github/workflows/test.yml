@@ -69,7 +69,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
-      - run: npm ci && npx tsc -b && npm test && npm run build
+      - run: npm ci && npx tsc -b && npm run lint && npm test && npm run build
         working-directory: app
       # all of each package (the cached copy left out glib's pkg-config files, which every build script of the GTK
       # crates asks for); apt-install.sh moves to another mirror when one is slow, and first tries the whole .deb

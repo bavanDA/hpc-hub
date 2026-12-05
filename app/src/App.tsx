@@ -130,6 +130,11 @@ export default function App() {
   useSessionNotifications()
   useWatch()
   useBackupAlertWatch()
+  // each page starts at its top: the area around the pages stays while they change, and kept the last one's scroll
+  // (owner, 2026-12-02: the Jobs filters were under the header)
+  const pageArea = useRef<HTMLDivElement>(null)
+  useEffect(() => { pageArea.current?.scrollTo({ top: 0 }) }, [page])
+  // every hook above this line: the screens below return early, and React needs the same hooks on each render
   if (setup?.first_run && !blocked) {
     return (
       <div className="flex h-full flex-col">
@@ -160,10 +165,6 @@ export default function App() {
   const Current = PAGES[page]
   const experimental = t('app.experimentalPage', { page: titleOf(page) })
   const toggle = () => (narrow ? setFloating(!floating) : setSidebar(!sidebarWanted))
-  // each page starts at its top: the area around the pages stays while they change, and kept the last one's scroll
-  // (owner, 2026-12-02: the Jobs filters were under the header)
-  const pageArea = useRef<HTMLDivElement>(null)
-  useEffect(() => { pageArea.current?.scrollTo({ top: 0 }) }, [page])
 
   return (
     <NavContext.Provider value={{ go, params }}>
