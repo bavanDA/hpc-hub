@@ -127,7 +127,7 @@ def test_coming_back_checks_at_once_not_after_the_laptops_wake_delay():
 def test_a_network_change_checks_once_the_vpn_had_a_moment_even_out_of_sight():
     s, awake = Checked(), []
     h = Health(lambda: [s], every=60, tick=0.01, after_wake=0.0, on_awake=awake.append)
-    h.settle = 0.2
+    h.settle = 1.0  # far longer than the sleep below: a busy CI machine wakes from sleep late
     h.set_away(True)
     running(h)
     h.network_changed()

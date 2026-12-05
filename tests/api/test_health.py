@@ -93,7 +93,9 @@ def test_wall_clock_jump_counts_as_waking(monkeypatch):
     time.sleep(0.1)
     assert a.calls == []
     jump[0] = 3600  # an hour asleep: the monotonic clock did not move
-    time.sleep(0.15)
+    deadline = time.monotonic() + 3  # waited for, not slept: a busy CI machine runs the loop late
+    while a.calls != ["healthy", "node"] and time.monotonic() < deadline:
+        time.sleep(0.02)
     assert a.calls == ["healthy", "node"]
     h.jumps = False  # logind tells us instead: jumps alone do nothing
     a.calls.clear()
