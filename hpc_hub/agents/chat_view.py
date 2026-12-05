@@ -112,6 +112,16 @@ INTERRUPTED = re.compile(r"^\[Request interrupted by user[^\]]*\]$")
 ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 STDOUT = re.compile(r"<local-command-stdout>(.*?)</local-command-stdout>", re.S)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+# a long paste, as Claude Code 2.1.3xx writes it into your message:
+# <pasted_content id="b253">…</pasted_content id="b253">
+# The view's own sends are one paste, so a long message was all tags: it started with "<" (Claude's own notes do) and
+# was left out, and its "Sending…" copy never went (2026-12-05: "when she sends long text, it gets stuck").
+PASTED = re.compile(r'<pasted_content id="([^"]*)">\n?(.*?)\n?</pasted_content(?: id="\1")?>', re.S)
+
+
+def _unpasted(text: str) -> str:
+    """Your message as you wrote it: a paste's tags taken off, its text kept where it was."""
+    return PASTED.sub(lambda m: m.group(2), text).strip() if "<pasted_content" in text else text.strip()
 
 
 def events(lines: list[dict]) -> list[dict]:
@@ -173,7 +183,7 @@ def _event(d, out: list[dict]) -> None:
     if att.get("type") == "queued_command":
         # a message you sent while Claude was working, given to it between two steps: Claude writes it only as this
         # (2026-11-22 report: a message missing from the chat)
-        text = _prompt(att.get("prompt")).strip()
+        text = _unpasted(_prompt(att.get("prompt")))
         if text and not text.startswith("<"):
             out.append({"kind": "user", "id": uid, "text": text})
         return
@@ -195,7 +205,7 @@ def _event(d, out: list[dict]) -> None:
                                 "text": ANSI.sub("", _text(b.get("content"))), "error": bool(b.get("is_error"))})
         if d.get("isMeta"):
             return
-        text = _text(content).strip()
+        text = _unpasted(_text(content))
         if not text or text.startswith("Caveat:"):
             return
         if INTERRUPTED.match(text):

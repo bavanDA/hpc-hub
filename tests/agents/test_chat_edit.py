@@ -266,3 +266,30 @@ def test_the_views_fixture_is_this_files_reading():
     """app/src/components/chat/fixtures/stop-and-rewind.json: what the view's tests take as chat.read's answer."""
     fixture = json.loads((ROOT / "app/src/components/chat/fixtures/stop-and-rewind.json").read_text())
     assert fixture == {"events": chat_view.events(LINES), "links": chat_view.links(LINES)}
+
+
+# -- a long message (2026-12-05: "when she sends long text, it gets stuck") ----------------------------------------
+
+def pasted(text: str, tag: str = "b253") -> str:
+    """How Claude Code 2.1.337 writes a long paste into your message (seen on a real one, with a made-up text)."""
+    return f'\n\n<pasted_content id="{tag}">\n{text}\n</pasted_content id="{tag}">\n'
+
+
+LONG = "So if you are only using the priority formula to pick a program, " * 14
+
+
+def test_a_long_message_sent_as_one_paste_shows_as_you_wrote_it():
+    """The view sends a message as one paste; Claude wraps a long one in tags. It started with "<", like Claude's own
+    notes, so it never showed, and its dimmed "Sending…" copy stayed (pending.ts waits for the same text)."""
+    lines = [{"type": "user", "uuid": "u1", "message": {"content": pasted(LONG)}},
+             queued("q1", pasted(LONG + "again", "c7"), "u1"),
+             {"type": "user", "uuid": "u2", "message": {"content": [{"type": "text", "text": pasted("x\ny", "d1")}]}}]
+    got = [e["text"] for e in chat_view.events(lines) if e["kind"] == "user"]
+    assert got == [LONG.strip(), (LONG + "again").strip(), "x\ny"]
+
+
+def test_a_paste_inside_your_own_words_keeps_both_and_claudes_notes_stay_out():
+    lines = [{"type": "user", "uuid": "u1", "message": {"content": "Look at this log:" + pasted("line 1\nline 2")}},
+             {"type": "user", "uuid": "u2", "message": {"content": "<system-reminder>a note</system-reminder>"}}]
+    got = [e["text"] for e in chat_view.events(lines) if e["kind"] == "user"]
+    assert got == ["Look at this log:\n\nline 1\nline 2"]
