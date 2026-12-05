@@ -56,8 +56,13 @@ def collect(src: Path, out: Path, version: str, notes: str, date: str, beta: boo
     (out / "latest.json").write_text(json.dumps(latest, indent=2) + "\n")
     # the one-line installers: irm .../install.ps1 | iex on Windows, curl -fsSL .../install.sh | sh on macOS and
     # Linux (they check the installers against SHA256SUMS.txt, so they aren't in that list themselves)
-    for script in ("install.ps1", "install.sh"):
-        shutil.copyfile(Path(__file__).with_name(script), out / script)
+    # The beta's copies install the beta: irm .../releases/download/beta/install.ps1 | iex
+    for script, plain, beta_line in (("install.ps1", "$beta = [bool]$env:HPCHUB_BETA", "$beta = $true"),
+                                     ("install.sh", "beta=${HPCHUB_BETA:-}", "beta=1")):
+        text = Path(__file__).with_name(script).read_text(encoding="utf-8")
+        if plain not in text:
+            raise SystemExit(f"{script} has no line {plain!r} to turn into the beta's")
+        (out / script).write_text(text.replace(plain, beta_line) if beta else text, encoding="utf-8", newline="")
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n")
     return latest
 

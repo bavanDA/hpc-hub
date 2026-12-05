@@ -66,6 +66,9 @@ irm https://github.com/bavanDA/hpc-hub/releases/latest/download/install.ps1 | ie
 curl -fsSL https://github.com/bavanDA/hpc-hub/releases/latest/download/install.sh | sh
 ```
 
+To try fixes before they're released, the beta: the same lines with `releases/download/beta/` in place of
+`releases/latest/download/`, for example `irm https://github.com/bavanDA/hpc-hub/releases/download/beta/install.ps1 | iex`.
+
 Or download from [Releases](https://github.com/bavanDA/hpc-hub/releases). Guide: [hpchub.staylazy.app/install.html](https://hpchub.staylazy.app/install.html).
 
 **Android** (preview): the same pages, made for your phone. Sign in by scanning a QR code from the desktop app, and approve

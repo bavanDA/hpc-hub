@@ -86,3 +86,28 @@ def test_a_beta_goes_to_the_beta_release_and_may_be_one_system(tmp_path):
     assert list(latest["platforms"]) == ["linux-x86_64"]
     with pytest.raises(SystemExit, match="build every system"):  # a release still needs all three
         release.collect(src, tmp_path / "out2", "0.2.6", "", "2026-11-15T20:00:00Z")
+
+
+def test_the_beta_release_has_one_line_installers_that_install_the_beta(tmp_path):
+    """2026-12-05, the owner: a one-line install of the beta, like the release's. The beta release's copies of
+    install.ps1 and install.sh pick the beta; the release's copies stay as they are."""
+    src = built(tmp_path / "in", ["nsis/HPC Hub_0.2.10-beta.86_x64-setup.exe",
+                                  "nsis/HPC Hub_0.2.10-beta.86_x64-setup.exe.sig"])
+    release.collect(src, tmp_path / "beta", "0.2.10-beta.86", "", "2026-12-05T20:00:00Z", beta=True)
+    ps1, sh = (tmp_path / "beta" / "install.ps1").read_text(), (tmp_path / "beta" / "install.sh").read_text()
+    assert "$beta = $true" in ps1 and "$beta = [bool]$env:HPCHUB_BETA" not in ps1
+    assert "\nbeta=1\n" in sh and "beta=${HPCHUB_BETA:-}" not in sh
+    assert "irm https://github.com/bavanDA/hpc-hub/releases/download/beta/install.ps1 | iex" in ps1
+    assert "curl -fsSL https://github.com/bavanDA/hpc-hub/releases/download/beta/install.sh | sh" in sh
+
+    release.collect(built(tmp_path / "in2", EVERY_SYSTEM), tmp_path / "rel", "0.2.9", "", "2026-12-05T20:00:00Z")
+    assert (tmp_path / "rel" / "install.ps1").read_text() == (SCRIPT.parent / "install.ps1").read_text()
+    assert (tmp_path / "rel" / "install.sh").read_text() == (SCRIPT.parent / "install.sh").read_text()
+
+
+def test_the_installers_find_the_beta_by_its_files_and_compare_beta_versions():
+    ps1, sh = (SCRIPT.parent / "install.ps1").read_text(), (SCRIPT.parent / "install.sh").read_text()
+    assert "elseif ($beta) { 'tags/beta' }" in ps1 and "$pattern = '^HPC-Hub_(.+)_windows_x64-setup\\.exe$'" in ps1
+    assert "(Compare-HpcHubVersion $installed $version) -ge 0" in ps1 and "[version]$installed" not in ps1
+    assert 'releases/tags/beta"' in sh and "file_end=macos_apple-silicon.app.tar.gz" in sh  # a beta has no .dmg
+    assert 'tar -xzf "$tmp/$name" -C "$tmp/mnt"' in sh

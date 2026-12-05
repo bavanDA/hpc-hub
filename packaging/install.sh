@@ -1,9 +1,11 @@
 #!/bin/sh
 # Installs or updates HPC Hub on macOS (Apple silicon) or Linux (x86_64) from the newest GitHub release, in one line:
 #   curl -fsSL https://github.com/bavanDA/hpc-hub/releases/latest/download/install.sh | sh
+# or the newest beta, with the copy of this script in the beta release (packaging/release.py sets beta in it):
+#   curl -fsSL https://github.com/bavanDA/hpc-hub/releases/download/beta/install.sh | sh
 # It checks the download against the release's SHA256SUMS.txt and needs no sudo. Logins and settings are kept.
-# For testing: HPCHUB_TAG=v0.2.0 picks a release, HPCHUB_DRYRUN=1 stops before installing, HPCHUB_NOSTART=1 doesn't
-# start the app, HPCHUB_APPDIR puts the app in another folder.
+# For testing: HPCHUB_TAG=v0.2.0 picks a release, HPCHUB_BETA=1 the beta, HPCHUB_DRYRUN=1 stops before installing,
+# HPCHUB_NOSTART=1 doesn't start the app, HPCHUB_APPDIR puts the app in another folder.
 set -eu
 
 REPO=bavanDA/hpc-hub
@@ -18,13 +20,22 @@ case "$(uname -s) $(uname -m)" in
   *) fail "There is no HPC Hub build for $(uname -s) on $(uname -m) yet." ;;
 esac
 
-# the release: the newest, or the one asked for
+beta=${HPCHUB_BETA:-}
+# the release: the newest, the beta (a rolling pre-release, tag "beta"), or the one asked for
 if [ -n "${HPCHUB_TAG:-}" ]; then api="https://api.github.com/repos/$REPO/releases/tags/$HPCHUB_TAG"
+elif [ -n "$beta" ]; then api="https://api.github.com/repos/$REPO/releases/tags/beta"
 else api="https://api.github.com/repos/$REPO/releases/latest"; fi
 json=$(curl -fsSL -H "User-Agent: hpc-hub-install" "$api") || fail "Could not reach GitHub."
 tag=$(printf '%s' "$json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
 [ -n "$tag" ] || fail "Could not read the newest release."
 version=${tag#v}
+if [ "$tag" = beta ] && [ "$os" = mac ]; then  # a beta has no .dmg: the app itself, as the updater gets it
+  file_end=macos_apple-silicon.app.tar.gz
+fi
+if [ "$tag" = beta ]; then  # the beta's version is in its files' names
+  version=$(printf '%s' "$json" | sed -n "s/.*\"name\": *\"HPC-Hub_\([^\"]*\)_$file_end\".*/\1/p" | head -n 1)
+  [ -n "$version" ] || fail "The beta has no build for this system."
+fi
 name="HPC-Hub_${version}_${file_end}"
 base="https://github.com/$REPO/releases/download/$tag"
 
@@ -64,10 +75,16 @@ if [ "$os" = mac ]; then
     say "Closing HPC Hub to update it..."; osascript -e 'quit app "HPC Hub"' || true; sleep 2
   fi
   mkdir -p "$appdir" "$tmp/mnt"
-  hdiutil attach -nobrowse -quiet -mountpoint "$tmp/mnt" "$tmp/$name" || fail "Could not open the disk image."
   rm -rf "$app.new"
-  ditto "$tmp/mnt/HPC Hub.app" "$app.new" || { hdiutil detach -quiet "$tmp/mnt"; fail "Could not copy the app."; }
-  hdiutil detach -quiet "$tmp/mnt" || true
+  case $name in
+    *.app.tar.gz)
+      tar -xzf "$tmp/$name" -C "$tmp/mnt" || fail "Could not unpack the app."
+      ditto "$tmp/mnt/HPC Hub.app" "$app.new" || fail "Could not copy the app." ;;
+    *)
+      hdiutil attach -nobrowse -quiet -mountpoint "$tmp/mnt" "$tmp/$name" || fail "Could not open the disk image."
+      ditto "$tmp/mnt/HPC Hub.app" "$app.new" || { hdiutil detach -quiet "$tmp/mnt"; fail "Could not copy the app."; }
+      hdiutil detach -quiet "$tmp/mnt" || true ;;
+  esac
   rm -rf "$app" && mv "$app.new" "$app"
   # the app isn't signed by Apple yet: without this, macOS refuses to open what curl downloaded. The file was checked
   # against the release's checksums above, so it is the one that was published.

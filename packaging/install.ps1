@@ -1,9 +1,31 @@
 # Installs or updates HPC Hub on Windows from the newest GitHub release, in one line:
 #   irm https://github.com/bavanDA/hpc-hub/releases/latest/download/install.ps1 | iex
+# or the newest beta, with the copy of this script in the beta release (packaging/release.py sets $beta in it):
+#   irm https://github.com/bavanDA/hpc-hub/releases/download/beta/install.ps1 | iex
 # It checks the download against the release's SHA256SUMS.txt, updates the copy you have the way it was installed
 # (per user with the setup, or for everyone with the .msi), and keeps your logins and settings.
-# For testing: HPCHUB_TAG=v0.2.0 picks a release, HPCHUB_DRYRUN=1 stops before installing,
+# The setup runs over the copy you have (never its uninstaller), so HPC Hub's VPN helper stays installed.
+# For testing: HPCHUB_TAG=v0.2.0 picks a release, HPCHUB_BETA=1 the beta, HPCHUB_DRYRUN=1 stops before installing,
 # HPCHUB_LOCALAPPDATA reads another user's per-user install.
+
+# Compare two versions, a beta older than its release: 0.2.9 < 0.2.10-beta.86 < 0.2.10. One that isn't a version
+# counts as the oldest, so it gets replaced.
+function Compare-HpcHubVersion($a, $b) {
+    $key = {
+        param($v)
+        if ("$v" -match '^\s*(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?\s*$') {
+            $pre = if ($Matches[4]) { [int]$Matches[4] } else { [int]::MaxValue }
+            return @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $pre)
+        }
+        return @(-1, 0, 0, 0)
+    }
+    $x = & $key $a; $y = & $key $b
+    for ($i = 0; $i -lt 4; $i++) {
+        if ($x[$i] -lt $y[$i]) { return -1 }
+        if ($x[$i] -gt $y[$i]) { return 1 }
+    }
+    return 0
+}
 
 function Install-HpcHub {
     $ErrorActionPreference = 'Stop'
@@ -12,12 +34,18 @@ function Install-HpcHub {
     $releases = 'https://github.com/bavanDA/hpc-hub/releases'
     $byHand = "Download it from $releases instead."
 
-    # the release: the newest, or the one asked for
+    $beta = [bool]$env:HPCHUB_BETA
+    # the release: the newest, the beta (a rolling pre-release, tag "beta"), or the one asked for
     $api = 'https://api.github.com/repos/bavanDA/hpc-hub/releases/'
-    $api += if ($env:HPCHUB_TAG) { "tags/$($env:HPCHUB_TAG)" } else { 'latest' }
+    $api += if ($env:HPCHUB_TAG) { "tags/$($env:HPCHUB_TAG)" } elseif ($beta) { 'tags/beta' } else { 'latest' }
     try { $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'hpc-hub-install' } }
     catch { Write-Error "Could not reach GitHub: $($_.Exception.Message) $byHand"; return }
     $version = $release.tag_name.TrimStart('v')
+    if ($release.tag_name -eq 'beta') {  # the beta's version is in its files' names
+        $pattern = '^HPC-Hub_(.+)_windows_x64-setup\.exe$'
+        $named = $release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+        if ($named) { $version = $named.name -replace $pattern, '$1' }
+    }
     $asset = { param($name) $release.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1 }
     $setup = & $asset "HPC-Hub_${version}_windows_x64-setup.exe"
     $msi = & $asset "HPC-Hub_${version}_windows_x64.msi"
@@ -30,14 +58,20 @@ function Install-HpcHub {
         Where-Object { $_.DisplayName -eq 'HPC Hub' -and $_.WindowsInstaller -eq 1 } | Select-Object -First 1
     $local = if ($env:HPCHUB_LOCALAPPDATA) { $env:HPCHUB_LOCALAPPDATA } else { $env:LOCALAPPDATA }
     $userExe = Join-Path $local 'HPC Hub\hpc-hub.exe'
+    # the setup's own entry has the full version (a beta's program file may carry only 0.2.10, not 0.2.10-beta.86)
+    $mine = Get-ItemProperty ($uninstall -replace '^HKLM', 'HKCU') -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -eq 'HPC Hub' -and $_.DisplayVersion } | Select-Object -First 1
     $installed = if ($machine) { $machine.DisplayVersion }
-                 elseif (Test-Path $userExe) { (Get-Item $userExe).VersionInfo.ProductVersion }
+                 elseif (Test-Path $userExe) {
+                     if ($mine -and -not $env:HPCHUB_LOCALAPPDATA) { $mine.DisplayVersion }
+                     else { (Get-Item $userExe).VersionInfo.ProductVersion }
+                 }
     $forEveryone = [bool]$machine
     if ($installed) {
         $who = if ($machine) { 'for everyone' } else { 'for you' }
         Write-Host "HPC Hub $installed is installed $who."
     }
-    if ($installed -and [version]$installed -ge [version]$version) {
+    if ($installed -and (Compare-HpcHubVersion $installed $version) -ge 0) {
         Write-Host "HPC Hub $installed is the newest version. Nothing to do."
         return
     }
