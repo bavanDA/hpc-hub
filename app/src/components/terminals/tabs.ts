@@ -271,7 +271,8 @@ export function update(key: string, fields: Partial<Pick<Tab, 'title' | 'color'>
   changed()
 }
 
-/** Linux and Windows, just before the laptop sleeps (api/sleep_watch.py): each cluster terminal stops showing its tmux session,
+/** Just before the laptop sleeps (api/sleep_watch.py; Linux, Windows and macOS): each cluster terminal stops
+ * showing its tmux session,
  * so the cluster has no output to send while nobody can answer, and keeps the login longer (about 15 minutes with
  * output waiting, 30 or more without; then waking needs a new login and Duo). The sessions run on. */
 const napping = new WeakSet<Tab>()

@@ -9,7 +9,8 @@ there and keeps the login twice as long or more. The sessions run on in tmux; th
 Through jeepney (pure Python, already there for keyring's Secret Service), because the frozen backend has no
 PyGObject (packaging/backend.spec). No logind, no D-Bus, or not Linux: start() says False and nothing changes.
 
-Windows has its own way to hear the same (sleep_watch_win.py), with a shorter hold: start() hands over to it."""
+Windows and macOS have their own ways to hear the same (sleep_watch_win.py with a shorter hold, and
+sleep_watch_mac.py): start() hands over to them."""
 
 import os
 import sys
@@ -50,6 +51,9 @@ def start(before: Callable[[], None], after: Callable[[], None], lost: Callable[
     if sys.platform == "win32":
         from . import sleep_watch_win
         return sleep_watch_win.start(before, after)
+    if sys.platform == "darwin":
+        from . import sleep_watch_mac
+        return sleep_watch_mac.start(before, after)
     if not sys.platform.startswith("linux"):
         return False
     try:

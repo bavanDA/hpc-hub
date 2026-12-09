@@ -1,0 +1,80 @@
+"""What follows a computer saying it is about to sleep, and that it woke (Windows and macOS: sleep_watch_win.py,
+sleep_watch_mac.py). 2026-12-09 report: Duo after every sleep on a Windows laptop, as only Linux paused its
+terminals before sleeping."""
+
+from hpc_hub.api import sleep_events
+from hpc_hub.api.sleep_events import Events
+
+
+class Timer:
+    """threading.Timer that runs out only when the test says so."""
+    made: list = []
+
+    def __init__(self, after, call):
+        self.after, self.call, self.started = after, call, False
+        Timer.made.append(self)
+
+    def start(self):
+        self.started = True
+
+
+def events():
+    Timer.made = []
+    seen: list[str] = []
+    return Events(lambda: seen.append("before"), lambda: seen.append("after"), timer=Timer), seen
+
+
+def test_sleeping_pauses_first_and_waking_is_said_once():
+    e, seen = events()
+    e.sleeping()
+    assert seen == ["before"]
+    e.woke()
+    e.woke()  # Windows says it again when somebody is there
+    assert seen == ["before", "after"]
+    e.sleeping()
+    e.woke()
+    assert seen == ["before", "after", "before", "after"]  # and the next sleep is heard like the first
+
+
+def test_waking_the_system_never_says_is_said_by_the_timer():
+    """Otherwise the paused terminals would stay paused: they come back only when waking is heard."""
+    e, seen = events()
+    e.sleeping()
+    timer = Timer.made[0]
+    assert timer.started and timer.daemon and timer.after == sleep_events.LATE
+    timer.call()  # timers stand still during the sleep: it runs out a moment after waking
+    assert seen == ["before", "after"]
+    e.woke()  # the system says so late after all: not twice
+    assert seen == ["before", "after"]
+
+
+def test_the_timer_says_nothing_when_the_system_already_did():
+    e, seen = events()
+    e.sleeping()
+    e.woke()
+    Timer.made[0].call()
+    assert seen == ["before", "after"]
+
+
+def test_waking_without_a_sleep_does_nothing():
+    e, seen = events()
+    e.woke()  # a wake nobody paused for (the watch began meanwhile)
+    assert seen == [] and Timer.made == []
+
+
+def test_a_mistake_before_sleeping_or_after_waking_is_in_the_log_and_stops_nothing(capsys):
+    Timer.made = []
+    seen: list[str] = []
+
+    def broken():
+        raise RuntimeError("no window")
+
+    e = Events(broken, lambda: seen.append("after"), timer=Timer)
+    e.sleeping()  # never raises into the system's own thread
+    e.woke()
+    assert seen == ["after"] and "no window" in capsys.readouterr().err
+    e = Events(lambda: None, broken, timer=Timer)
+    e.sleeping()
+    e.woke()
+    e.sleeping()
+    assert len(Timer.made) == 3  # still listening after the mistake

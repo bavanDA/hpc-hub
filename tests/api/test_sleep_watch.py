@@ -18,8 +18,9 @@ from hpc_hub.connect.state import State
 from hpc_hub.core import config
 
 
-def test_nothing_off_linux(monkeypatch):
-    monkeypatch.setattr(sys, "platform", "darwin")
+def test_nothing_on_other_systems(monkeypatch):
+    """Windows and macOS have watches of their own (test_sleep_watch_win.py, test_sleep_watch_mac.py)."""
+    monkeypatch.setattr(sys, "platform", "freebsd14")
     assert sleep_watch.start(lambda: None, lambda: None) is False
 
 

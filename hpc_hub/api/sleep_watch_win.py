@@ -7,57 +7,30 @@ backend has neither. Windows waits for the callback only about two seconds befor
 shorter here (sleep_watch.HOLD).
 
 Before this, Windows had no pause at all (2026-12-09 report: Duo after every sleep, while the cluster's web portal
-in Chrome kept its sign-in), and the paused terminals come back only when waking is heard. So if Windows says
-nothing about waking, a timer started before the sleep says it instead: timers stand still while the computer
-sleeps, so it runs out a moment after waking."""
+in Chrome kept its sign-in). What follows each event is sleep_events.py."""
 
-import threading
 import traceback
 from collections.abc import Callable
 
 from ..core import applog
+from .sleep_events import Events
 
 SUSPEND = 4  # PBT_APMSUSPEND: about to sleep or hibernate
 RESUME_SUSPEND = 7  # PBT_APMRESUMESUSPEND: awake, and somebody is there
 RESUME_AUTOMATIC = 18  # PBT_APMRESUMEAUTOMATIC: awake (it comes first, and always)
 DEVICE_NOTIFY_CALLBACK = 2
-LATE = 30.0  # seconds awake after which waking is taken as said
 
 _kept: list = []  # the callback and what points at it: Windows calls it for as long as the backend runs
 
 
-class Watch:
-    """What each word from the power manager leads to. Apart from Windows itself, so it is tested anywhere."""
-
-    def __init__(self, before: Callable[[], None], after: Callable[[], None], late: float = LATE,
-                 timer: Callable = threading.Timer):
-        self.before, self.after, self.late, self.timer = before, after, late, timer
-        self._lock = threading.Lock()
-        self._asleep = False
-
-    def event(self, kind: int) -> None:
+def route(events: Events) -> Callable[[int], None]:
+    """Windows' power events to what they mean; the others (the charger, the battery) mean nothing here."""
+    def on_event(kind: int) -> None:
         if kind == SUSPEND:
-            with self._lock:
-                self._asleep = True
-            try:
-                self.before()
-            except Exception:  # noqa: BLE001 - sleeping must never wait on a mistake here
-                applog.note(f"Before sleeping:\n{traceback.format_exc().rstrip()}")
-            waiting = self.timer(self.late, self._woke)
-            waiting.daemon = True
-            waiting.start()
+            events.sleeping()
         elif kind in (RESUME_AUTOMATIC, RESUME_SUSPEND):
-            self._woke()
-
-    def _woke(self) -> None:
-        with self._lock:  # Windows says it twice when you are there, and the timer says it too: once is enough
-            if not self._asleep:
-                return
-            self._asleep = False
-        try:
-            self.after()
-        except Exception:  # noqa: BLE001 - the next wake tries again
-            applog.note(f"After waking up:\n{traceback.format_exc().rstrip()}")
+            events.woke()
+    return on_event
 
 
 def _register(on_event: Callable[[int], None]) -> None:
@@ -99,7 +72,7 @@ def start(before: Callable[[], None], after: Callable[[], None]) -> bool:
     """before: the laptop is about to sleep (on Windows' thread; it has under two seconds). after: it woke up.
     False: Windows won't tell (then nothing pauses, as before)."""
     try:
-        _register(Watch(before, after).event)
+        _register(route(Events(before, after)))
     except Exception as e:  # noqa: BLE001 - an old Windows, or one that refuses: no pause, and it says so
         applog.note(f"Sleep watch: Windows won't say when it sleeps ({type(e).__name__}: {e}); "
                     "the terminals are not paused before a sleep")
