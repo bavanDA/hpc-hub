@@ -1,4 +1,5 @@
 import { X } from 'lucide-react'
+import { useRef, useState } from 'react'
 
 import { t } from '../../i18n'
 import { useToast } from '../useToast'
@@ -9,13 +10,18 @@ import { isDead } from './workspace/marks'
 import { LiveIcon } from './workspace/LiveIcon'
 import { StateMark } from './workspace/StateMark'
 import { useTabFacts } from './workspace/useMark'
-import { outside } from './window/spec'
+import { DRAG_PX, ghostAt, outside } from './window/spec'
 import { canMoveOut, moveOut } from './window/tabWindow'
 
 export function TabStrip({ tabs, current, onChanged }:
   { tabs: Tab[]; current: string | null; onChanged: () => void }) {
   const toast = useToast()
   const tab = tabs.find((x) => x.key === current)
+  // a tab held by the pointer, and the ghost of it that follows the pointer once it is dragged (2026-12-10: with
+  // nothing moving on the screen, a drag felt like nothing until the window appeared on release)
+  const held = useRef<{ key: string; x: number; y: number } | null>(null)
+  const [ghost, setGhost] = useState<{ title: string; x: number; y: number; out: boolean } | null>(null)
+  const letGo = () => { held.current = null; setGhost(null) }
   // closing a session's tab only hides it: say so, so nobody thinks the work was stopped
   const shut = (x: Tab) => {
     close(x.key)
@@ -31,14 +37,24 @@ export function TabStrip({ tabs, current, onChanged }:
             onPointerDown={(e) => {
               if (e.button === 0 && canMoveOut(x) && !(e.target as Element).closest('button')) {
                 e.currentTarget.setPointerCapture(e.pointerId)
+                held.current = { key: x.key, x: e.clientX, y: e.clientY }
               }
+            }}
+            onPointerMove={(e) => {
+              const h = held.current
+              if (!h || h.key !== x.key || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+              if (!ghost && Math.hypot(e.clientX - h.x, e.clientY - h.y) < DRAG_PX) return
+              const [w, hh] = [window.innerWidth, window.innerHeight]
+              setGhost({ title: x.title, ...ghostAt(e.clientX, e.clientY, w, hh), out: outside(e.clientX, e.clientY, w, hh) })
             }}
             onPointerUp={(e) => {
               if (canMoveOut(x) && e.currentTarget.hasPointerCapture(e.pointerId)
                 && outside(e.clientX, e.clientY, window.innerWidth, window.innerHeight)) {
                 void moveOut(x, { x: e.screenX, y: e.screenY })
               }
+              letGo()
             }}
+            onPointerCancel={letGo}
             className={`flex h-full max-w-[220px] min-w-[120px] shrink-0 items-center gap-2 border-b-2 pr-1 pl-3 ${
               x.key === current ? 'border-accent font-semibold' : 'border-transparent text-dim hover:bg-hover'}`}>
             <TabLabel tab={x} />
@@ -52,6 +68,13 @@ export function TabStrip({ tabs, current, onChanged }:
       {tab?.session && (
         <SessionMenu key={tab.key} onChanged={onChanged}
           target={{ cluster: tab.cluster, name: tab.session, kind: tab.kind, node: tab.node, title: tab.title }} />
+      )}
+      {ghost && (
+        <div aria-hidden style={{ left: ghost.x, top: ghost.y }}
+          className={`pointer-events-none fixed z-50 max-w-[260px] truncate rounded-xl border border-line bg-window px-3
+            py-1.5 text-sm shadow-lg ${ghost.out ? 'border-accent' : ''}`}>
+          {ghost.out ? t('terminals.window.dropOut') : ghost.title}
+        </div>
       )}
     </div>
   )

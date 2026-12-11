@@ -3024,7 +3024,8 @@
       "outTitle": "{title} is in a window of its own",
       "outText": "Close that window, or bring the tab back here.",
       "bringBack": "Bring it back",
-      "open": "Open in its own window"
+      "open": "Open in its own window",
+      "dropOut": "Let go: it opens in a window of its own"
     },
     "row": {
       "pairingCopied": "Pairing code {code} copied. In the ChatGPT app: Codex, connect a machine.",

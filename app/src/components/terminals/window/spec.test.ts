@@ -2,7 +2,7 @@
 // dragged tab has left the main window.
 import { describe, expect, it } from 'vitest'
 
-import { address, outside, placeAt, specOf } from './spec'
+import { address, DRAG_PX, ghostAt, outside, placeAt, specOf } from './spec'
 
 const tab = { cluster: 'wulver', session: 'hpchub-claude-3', kind: 'tmux' as const, node: 'n0042',
   title: 'Fix the & in "names"', color: '#aa5500' }
@@ -48,5 +48,23 @@ describe('a tab let go of', () => {
   it('opens under the pointer, never off the top or left of the screen', () => {
     expect(placeAt({ x: 2500.4, y: 300 })).toEqual({ x: 2380, y: 284 })
     expect(placeAt({ x: 40, y: 5 })).toEqual({ x: 0, y: 0 })
+  })
+})
+
+// 2026-12-10, tried on Windows: "when we drag in browser, we see that it is moving and feel it with mouse. in here we
+// don't see it until we release the drag". A ghost of the tab now follows the pointer.
+describe('the ghost of a dragged tab', () => {
+  it('sits a little below and right of the pointer', () => {
+    expect(ghostAt(400, 20, 1200, 800)).toEqual({ x: 412, y: 32 })
+  })
+
+  it('stays inside the window when the pointer is at its edge or beyond: the page cannot draw outside', () => {
+    expect(ghostAt(1190, 790, 1200, 800)).toEqual({ x: 936, y: 760 })
+    expect(ghostAt(-50, -50, 1200, 800)).toEqual({ x: 4, y: 4 })
+    expect(ghostAt(100, 100, 200, 30)).toEqual({ x: 4, y: 4 })  // a window too small for it: the corner
+  })
+
+  it('a press that barely moved is a click', () => {
+    expect(DRAG_PX).toBeGreaterThan(0)
   })
 })
