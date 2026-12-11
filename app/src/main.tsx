@@ -10,7 +10,7 @@ import { tabWindow } from './components/app/windowNumber'
 import { installCatchers } from './components/report/catchers'
 import { PageBoundary } from './components/report/PageBoundary'
 import { PartBoundary } from './components/report/PartBoundary'
-import { TabWindow } from './components/terminals/window/TabWindow'
+import { TabWindow } from './components/terminals/window/TabWindowPage'
 import './index.css'
 
 installCatchers()

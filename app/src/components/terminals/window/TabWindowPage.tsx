@@ -66,7 +66,8 @@ function useSessionState(cluster: string) {
   }, [cluster])
 }
 
-/** One tab and nothing else: the page of a window opened by window/tabWindow.ts. */
+/** One tab and nothing else: the page of a window opened by window/tabWindow.ts. (Not TabWindow.tsx: beside
+ * tabWindow.ts, on Windows and macOS an import of either file finds the other, and the window stays white.) */
 export function TabWindow() {
   const spec = useMemo(() => specOf(location.search), [])
   const { tabs } = useTabs()
