@@ -37,7 +37,7 @@ To rename or stop a session:
 
 To watch two sessions at once, or to put one on another screen, give a tab a window of its own. Drag the tab out of the HPC Hub window and let go, or open the tab's **⋮** menu and select **Open in its own window**. The new window shows that tab only. The session keeps running, and nothing asks you to sign in again.
 
-Close that window and the tab comes back to the main window. Closing the main window closes the tab windows too.
+Close that window and the tab comes back to the main window, or drag the bar at the top of the tab window onto the main window's tab strip: the strip shows the tab is about to come back, and letting go there brings it. Closing the main window closes the tab windows too.
 
 ### Reconnecting
 

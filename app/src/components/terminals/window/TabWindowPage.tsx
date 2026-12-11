@@ -16,6 +16,7 @@ import { getState, subscribe } from '../tabStore'
 import { TerminalView } from '../TerminalView'
 import { useTabs } from '../useTabs'
 import { readSpace } from '../workspace/store'
+import { Grip } from './Grip'
 import { specOf } from './spec'
 import { SquareTerminal } from 'lucide-react'
 
@@ -89,9 +90,12 @@ export function TabWindow() {
   return (
     <ToastProvider>
       <NavContext.Provider value={nav}>
-        <div className="relative h-full">
-          {tab ? <TerminalView tab={tab} shown rail />
-            : <EmptyState icon={SquareTerminal} title={t('terminals.page.nothingOpen')} text="" />}
+        <div className="flex h-full flex-col">
+          <Grip title={spec?.title ?? tab?.title ?? ''} />
+          <div className="relative min-h-0 flex-1">
+            {tab ? <TerminalView tab={tab} shown rail />
+              : <EmptyState icon={SquareTerminal} title={t('terminals.page.nothingOpen')} text="" />}
+          </div>
         </div>
       </NavContext.Provider>
     </ToastProvider>

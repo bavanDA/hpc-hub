@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { t } from '../../i18n'
 import { useToast } from '../useToast'
@@ -10,6 +10,7 @@ import { isDead } from './workspace/marks'
 import { LiveIcon } from './workspace/LiveIcon'
 import { StateMark } from './workspace/StateMark'
 import { useTabFacts } from './workspace/useMark'
+import { onOver, overLabel, stripIs } from './window/merge'
 import { DRAG_PX, ghostAt, outside } from './window/spec'
 import { canMoveOut, moveOut } from './window/tabWindow'
 
@@ -22,13 +23,28 @@ export function TabStrip({ tabs, current, onChanged }:
   const held = useRef<{ key: string; x: number; y: number } | null>(null)
   const [ghost, setGhost] = useState<{ title: string; x: number; y: number; out: boolean } | null>(null)
   const letGo = () => { held.current = null; setGhost(null) }
+  // a tab's own window dragged over the strip: the strip says where it is, and shows the tab is about to come back
+  const strip = useRef<HTMLDivElement>(null)
+  const [coming, setComing] = useState(() => overLabel() !== null)
+  useEffect(() => {
+    const stop = stripIs(() => {
+      const r = strip.current?.getBoundingClientRect()
+      return r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null
+    })
+    const un = onOver(() => setComing(overLabel() !== null))
+    return () => { stop(); un() }
+  }, [])
   // closing a session's tab only hides it: say so, so nobody thinks the work was stopped
   const shut = (x: Tab) => {
     close(x.key)
     if (x.session && !x.ended) toast(t('terminals.tabs.stillRunning', { title: x.title }))
   }
   return (
-    <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line pr-2">
+    <div ref={strip} className="relative flex h-11 shrink-0 items-center gap-1 border-b border-line pr-2">
+      {coming && (
+        <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center border-2 border-dashed
+          border-accent bg-window/90 text-sm">{t('terminals.window.dropHere')}</div>
+      )}
       <div className="flex h-full min-w-0 flex-1 overflow-x-auto">
         {tabs.map((x) => (
           <div key={x.key} onClick={() => select(x.key)} title={x.session || x.title}

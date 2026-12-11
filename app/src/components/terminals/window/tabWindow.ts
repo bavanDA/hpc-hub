@@ -13,6 +13,7 @@ import { otherWindows } from '../pty'
 import { nextCurrent } from '../tabKey'
 import { attachAgain, letGo, type Tab } from '../tabs'
 import { changed, getState, subscribe } from '../tabStore'
+import { hearDrags } from './merge'
 import { address, placeAt, SIZE } from './spec'
 
 type Win = { close: () => Promise<void> }
@@ -33,6 +34,7 @@ export async function moveOut(tab: Tab, at?: { x: number; y: number }) {
   tab.out = label
   windows.set(tab, { label, since: Date.now() })
   otherWindows(1)
+  void hearDrags().catch(noted("Could not listen for a tab window's drag"))  // dragged back onto the strip: merge.ts
   // said where the tab still shows (the Code page's panel); the Terminals page shows the same with its own card
   letGo(tab, t('terminals.window.out'), t('terminals.window.bringBack'), () => bringBack(tab))
   const { tabs, current } = getState()

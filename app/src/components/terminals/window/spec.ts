@@ -30,6 +30,22 @@ export const outside = (x: number, y: number, w: number, h: number) => x < 0 || 
 export const SIZE = { width: 920, height: 640 }
 
 export const DRAG_PX = 6  // a press that moved less than this is a click, not a drag
+
+// A tab's own window dragged by its grip (Grip.tsx) tells the main window where the pointer is (DRAG); the main window
+// answers whether that is over its tab strip (ZONE), where letting go puts the tab back (merge.ts).
+export const DRAG = 'tab-window:drag'
+export const ZONE = 'tab-window:zone'
+export type Drag = { label: string; phase: 'move' | 'drop'; x: number; y: number }  // x, y: on the screen
+export type Zone = { label: string; over: boolean }
+export type Rect = { x: number; y: number; w: number; h: number }
+
+/** The pointer at (x, y) on the screen is over the strip, a rectangle on the screen. */
+export const overStrip = (x: number, y: number, s: Rect) => x >= s.x && y >= s.y && x <= s.x + s.w && y <= s.y + s.h
+
+/** Where a window held at the pointer goes when the pointer moved from one place on the screen to another. */
+export function carried(win: { x: number; y: number }, from: { x: number; y: number }, to: { x: number; y: number }) {
+  return { x: Math.round(win.x + to.x - from.x), y: Math.round(win.y + to.y - from.y) }
+}
 const GHOST = { width: 260, height: 36 }
 
 /** Where the ghost of a dragged tab shows, by the pointer at (x, y): a little below and right of it, and always inside
