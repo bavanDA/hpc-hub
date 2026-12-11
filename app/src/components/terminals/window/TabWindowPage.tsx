@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { t } from '../../../i18n'
 import { NavContext } from '../../../nav'
 import { call } from '../../../rpc'
-import { setAppearance } from '../../../theme'
+import { followAppearance, setAppearance } from '../../../theme'
 import type { TmuxSession } from '../../../types/terminals'
 import type { Preferences } from '../../app/types'
 import { load } from '../../clusters/store'
@@ -81,6 +81,7 @@ export function TabWindow() {
       openSession(spec.cluster, { name: spec.session, kind: spec.kind, node: spec.node, title: spec.title,
         color: spec.color } as TmuxSession)
     }
+    return followAppearance()  // a theme picked in the main window while this one is open shows here too
   }, [spec])
   const nav = useMemo(() => ({ go: () => void showMain().catch(noted('Could not show the main window')),
     params: {} }), [])
