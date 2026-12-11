@@ -9,6 +9,8 @@ import { isDead } from './workspace/marks'
 import { LiveIcon } from './workspace/LiveIcon'
 import { StateMark } from './workspace/StateMark'
 import { useTabFacts } from './workspace/useMark'
+import { outside } from './window/spec'
+import { canMoveOut, moveOut } from './window/tabWindow'
 
 export function TabStrip({ tabs, current, onChanged }:
   { tabs: Tab[]; current: string | null; onChanged: () => void }) {
@@ -24,6 +26,19 @@ export function TabStrip({ tabs, current, onChanged }:
       <div className="flex h-full min-w-0 flex-1 overflow-x-auto">
         {tabs.map((x) => (
           <div key={x.key} onClick={() => select(x.key)} title={x.session || x.title}
+            // dragged out of the window, the tab gets a window of its own. Not from its close button: a held
+            // pointer would take that button's click
+            onPointerDown={(e) => {
+              if (e.button === 0 && canMoveOut(x) && !(e.target as Element).closest('button')) {
+                e.currentTarget.setPointerCapture(e.pointerId)
+              }
+            }}
+            onPointerUp={(e) => {
+              if (canMoveOut(x) && e.currentTarget.hasPointerCapture(e.pointerId)
+                && outside(e.clientX, e.clientY, window.innerWidth, window.innerHeight)) {
+                void moveOut(x, { x: e.screenX, y: e.screenY })
+              }
+            }}
             className={`flex h-full max-w-[220px] min-w-[120px] shrink-0 items-center gap-2 border-b-2 pr-1 pl-3 ${
               x.key === current ? 'border-accent font-semibold' : 'border-transparent text-dim hover:bg-hover'}`}>
             <TabLabel tab={x} />
