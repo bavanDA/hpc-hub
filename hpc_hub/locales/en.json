@@ -335,6 +335,8 @@
     },
     "welcome": {
       "title": "Welcome to HPC Hub",
+      "look": "How should HPC Hub look?",
+      "lookNote": "Pick a theme. It shows right away.",
       "which": "Which clusters do you use?",
       "later": "You can change this later in Settings."
     },
