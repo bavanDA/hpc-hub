@@ -88,5 +88,15 @@ export function setAppearance(a: Appearance) {
   void windowTheme(current)
 }
 
+/** This window follows the theme picked in another window of the app (a tab's own window has no Settings; the main
+ * window writes its pick to storage, which the windows share, and storage tells the others). Answers how to stop. */
+export function followAppearance(): () => void {
+  const on = (e: StorageEvent) => {
+    if (e.key === KEY && e.newValue && e.newValue !== current) setAppearance(e.newValue as Appearance)
+  }
+  window.addEventListener('storage', on)
+  return () => window.removeEventListener('storage', on)
+}
+
 media.addEventListener('change', paint)
 paint()

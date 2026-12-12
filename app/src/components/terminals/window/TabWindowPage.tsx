@@ -1,0 +1,103 @@
+import { useEffect, useMemo } from 'react'
+
+import { t } from '../../../i18n'
+import { NavContext } from '../../../nav'
+import { call } from '../../../rpc'
+import { followAppearance, setAppearance } from '../../../theme'
+import type { TmuxSession } from '../../../types/terminals'
+import type { Preferences } from '../../app/types'
+import { load } from '../../clusters/store'
+import { noted } from '../../report/recent'
+import { ToastProvider } from '../../toast'
+import { EmptyState } from '../../ui/EmptyState'
+import { ptyClose } from '../pty'
+import { openSession } from '../tabs'
+import { getState, subscribe } from '../tabStore'
+import { TerminalView } from '../TerminalView'
+import { useTabs } from '../useTabs'
+import { readSpace } from '../workspace/store'
+import { Grip } from './Grip'
+import { specOf } from './spec'
+import { SquareTerminal } from 'lucide-react'
+
+const MAIN_MS = 1500
+const LOOK_MS = 3 * 60 * 1000
+
+/** The main window to the front: what this one can't do itself (reconnect a cluster) is done there. */
+async function showMain() {
+  const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
+  const main = await WebviewWindow.getByLabel('main')
+  await main?.unminimize()
+  await main?.show()
+  await main?.setFocus()
+}
+
+/** A window of this kind lives only beside the main one: it closes when that is gone, and lets go of its session
+ * when it closes (the session runs on; its tab shows in the main window again). */
+function useWindowLife() {
+  useEffect(() => {
+    let stop: (() => void) | undefined
+    let gone = false
+    const life = setInterval(async () => {
+      const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
+      const main = await WebviewWindow.getByLabel('main').catch(() => true)  // quiet: asked again in a moment
+      if (!main) await (await import('@tauri-apps/api/window')).getCurrentWindow().destroy()
+    }, MAIN_MS)
+    import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(async () => {
+      const open = getState().tabs.flatMap((x) => (x.pty === null ? [] : [x.pty]))
+      await Promise.allSettled(open.map((id) => ptyClose(id)))
+    })).then((un) => { if (gone) un(); else stop = un }).catch(noted("Could not watch the tab window's closing"))
+    return () => { gone = true; stop?.(); clearInterval(life) }
+  }, [])
+}
+
+/** How its session stands (its node gone, ended) comes from the tabs kept on the cluster: read here too, when the
+ * window opens, when its connection ends, and now and then. Never written from here: the main window does that. */
+function useSessionState(cluster: string) {
+  useEffect(() => {
+    const look = () => void readSpace(cluster).catch(noted('Could not read the workspace'))
+    look()
+    let ended = false
+    const un = subscribe(() => {
+      const now = !!getState().tabs[0]?.ended
+      if (now !== ended) { ended = now; setTimeout(look, 2500) }
+    })
+    const again = setInterval(look, LOOK_MS)
+    return () => { un(); clearInterval(again) }
+  }, [cluster])
+}
+
+/** One tab and nothing else: the page of a window opened by window/tabWindow.ts. (Not TabWindow.tsx: beside
+ * tabWindow.ts, on Windows and macOS an import of either file finds the other, and the window stays white.) */
+export function TabWindow() {
+  const spec = useMemo(() => specOf(location.search), [])
+  const { tabs } = useTabs()
+  useWindowLife()
+  useSessionState(spec?.cluster ?? '')
+  useEffect(() => {
+    load()
+    call<Preferences>('preferences.get').then((p) => setAppearance(p.appearance))
+      .catch(noted('Could not read the preferences in a tab window'))
+    if (spec) {
+      openSession(spec.cluster, { name: spec.session, kind: spec.kind, node: spec.node, title: spec.title,
+        color: spec.color } as TmuxSession)
+    }
+    return followAppearance()  // a theme picked in the main window while this one is open shows here too
+  }, [spec])
+  const nav = useMemo(() => ({ go: () => void showMain().catch(noted('Could not show the main window')),
+    params: {} }), [])
+  const tab = tabs[0]
+  return (
+    <ToastProvider>
+      <NavContext.Provider value={nav}>
+        <div className="flex h-full flex-col">
+          <Grip title={spec?.title ?? tab?.title ?? ''} />
+          <div className="relative min-h-0 flex-1">
+            {tab ? <TerminalView tab={tab} shown rail />
+              : <EmptyState icon={SquareTerminal} title={t('terminals.page.nothingOpen')} text="" />}
+          </div>
+        </div>
+      </NavContext.Provider>
+    </ToastProvider>
+  )
+}

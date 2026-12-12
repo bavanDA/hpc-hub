@@ -3021,6 +3021,17 @@
       "stillRunning": "{title} is still running. Reopen it from Sessions.",
       "closeKeeps": "Close (keeps running)"
     },
+    "window": {
+      "out": "This tab is open in a window of its own.",
+      "outTitle": "{title} is in a window of its own",
+      "outText": "Close that window, or bring the tab back here.",
+      "bringBack": "Bring it back",
+      "open": "Open in its own window",
+      "dropOut": "Let go: it opens in a window of its own",
+      "grip": "{title} · drag this bar onto HPC Hub to put the tab back",
+      "dropIn": "Let go: the tab goes back to HPC Hub",
+      "dropHere": "Drop here to bring the tab back"
+    },
     "row": {
       "pairingCopied": "Pairing code {code} copied. In the ChatGPT app: Codex, connect a machine.",
       "tip": "{name} ({kind})",

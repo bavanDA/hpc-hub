@@ -6,6 +6,7 @@ import type { Session } from '../../types/clusters'
 import type { Started } from '../../types/tools'
 import type { Command, Link, Listing, NewTerminal, TmuxSession } from '../../types/terminals'
 import { inTauri } from '../app/platform'
+import { tabWindow } from '../app/windowNumber'
 import { clusterLabel, isConnected } from '../clusters/store'
 import { noted } from '../report/recent'
 import { banner, dismiss } from './banners'
@@ -45,6 +46,7 @@ export type Tab = {
   input: { dispose: () => void }[]  // the keyboard and resize hooks of the running PTY
   seen: Set<string>
   onLink?: (link: Link) => void  // the code that opened it wants its links too (VS Code)
+  out?: string  // shown in a window of its own (window/tabWindow.ts): that window's label
 }
 
 let logs = 0
@@ -53,7 +55,8 @@ let logs = 0
 const tellChats = chatTeller((clusters) => {
   call('multirun.chats', { clusters }).catch(noted('Could not tell the backend which clusters have chats open'))
 })
-const stopTelling = subscribe(() => tellChats(getState().tabs))
+// not from a tab's own window: the main one still has that tab, and says them all
+const stopTelling = tabWindow ? () => {} : subscribe(() => tellChats(getState().tabs))
 import.meta.hot?.dispose(stopTelling)
 
 const add = (tab: Tab) => changed({ tabs: [...getState().tabs, tab], current: tab.key })
@@ -118,7 +121,7 @@ function lostNote(tab: Tab, text: string, button?: string, action?: () => void, 
   changed()
 }
 
-function attachAgain(tab: Tab, node = tab.node) {
+export function attachAgain(tab: Tab, node = tab.node) {
   tab.ended = false
   tab.error = ''
   tab.waiting = false
@@ -282,14 +285,20 @@ const SLEEP_NOTE = 'Paused while the laptop sleeps. It comes back when you do.'
 export function sleepNow(tabs: Tab[] = getState().tabs, note: string = SLEEP_NOTE) {
   for (const tab of tabs) {
     if (!tab.session || tab.pty === null || tab.ended) continue
-    const id = tab.pty
     napping.add(tab)
-    tab.pty = null  // closing takes its exit handler away, so the tab is set as ended here
-    tab.ended = true
-    tab.input.splice(0).forEach((h) => h.dispose())
-    ptyClose(id).catch(noted('Could not close a terminal'))
-    lostNote(tab, note)
+    letGo(tab, note)
   }
+}
+
+/** The tab stops showing its session, which runs on: attachAgain shows it again. note: what the tab says meanwhile,
+ * with a button when there is something to do about it. */
+export function letGo(tab: Tab, note: string, button?: string, action?: () => void) {
+  const id = tab.pty
+  tab.pty = null  // closing takes its exit handler away, so the tab is set as ended here
+  tab.ended = true
+  tab.input.splice(0).forEach((h) => h.dispose())
+  if (id !== null) ptyClose(id).catch(noted('Could not close a terminal'))
+  lostNote(tab, note, button, action)
 }
 
 /** The cluster's login answered after waking, or it signed in again: its paused terminals attach again. */
