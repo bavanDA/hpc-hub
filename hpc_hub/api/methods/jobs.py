@@ -1,7 +1,7 @@
 import time
 from dataclasses import asdict, fields
 
-from ...compute import gpus, job_size, job_text, jobs, sbatch, slurm
+from ...compute import gpus, job_size, job_text, jobs, load, sbatch, slurm
 from ...compute.jobs import JobInfo
 from ...compute.usage.accounts import account_usage
 from ...connect.session import ClusterSession, say
@@ -15,6 +15,8 @@ ACTIVE = ("RUNNING", "PENDING", "SUSPENDED", "REQUEUED", "COMPLETING")
 CANCELLABLE = ("RUNNING", "PENDING", "SUSPENDED", "REQUEUED")
 USAGE_SECONDS = 300  # account totals change slowly
 _usage: dict[str, tuple[float, list[dict]]] = {}  # cluster -> (when, accounts)
+LOAD_SECONDS = 60  # every node of the cluster is read: not on every refresh of the Jobs list
+_load: dict[str, tuple[float, dict]] = {}  # cluster -> (when, the load)
 _usage_said: dict[str, str] = {}  # cluster -> why its totals couldn't be read, as the log said it last
 
 
@@ -86,6 +88,19 @@ def list_jobs(cluster: str, scope: str = jobs.MINE, account: str = "") -> dict:
     groups = sorted(lim.account_qos) if lim else []
     return {"jobs": [job_json(j, me, s.cfg.id) for j in found], "user": me, "accounts": su_totals(s), "groups": groups,
             "app_job": s.allocation.job_id if s.allocation else ""}
+
+
+@method("jobs.load")
+def cluster_load(cluster: str, fresh: bool = False) -> dict:
+    """How busy the cluster is (compute/load.py): each queue's cores or GPUs in use and its nodes, and the jobs
+    running and waiting. Read again after LOAD_SECONDS, or now with fresh."""
+    s = hub().connected(cluster)
+    when, got = _load.get(s.cfg.id, (0.0, {}))
+    if got and not fresh and time.monotonic() - when < LOAD_SECONDS:
+        return got
+    got = load.as_json(load.parse(s.ssh.read(load.COMMAND, timeout=60).stdout, s.cfg.id))
+    _load[s.cfg.id] = (time.monotonic(), got)
+    return got
 
 
 @method("jobs.details")

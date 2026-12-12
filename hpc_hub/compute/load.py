@@ -1,0 +1,126 @@
+"""How busy a cluster is: each queue's cores or GPUs in use, its nodes in use and offline, and the jobs running and
+waiting, as OnDemand's System Status shows them (2026-12-12: "there is a part for showing how much the system is
+busy by showing the busyness of different partitions. Add sth like that").
+
+One command: sinfo for whether each queue is up, scontrol for every node (its queues, state, cores and GPUs, and
+what is allocated on it), squeue for the jobs' states. A queue's nodes with GPUs make a row per GPU type ("gpu ·
+A100"), its nodes without one make a row of cores."""
+
+import re
+from dataclasses import asdict, dataclass, field
+
+from .. import clusters
+from . import gpus
+
+UP, NODES, QUEUE = "HPCHUB_UP", "HPCHUB_NODES", "HPCHUB_QUEUE"
+COMMAND = (f"echo {UP}; sinfo -h -o '%P|%a' 2>/dev/null; echo {NODES}; scontrol -o show nodes 2>/dev/null; "
+           f"echo {QUEUE}; squeue -h -a -o %T 2>/dev/null | sort | uniq -c")
+OFFLINE = re.compile(r"DOWN|DRAIN|MAINT|NOT_RESPONDING|POWER|INVAL|FAIL|FUTURE|UNKNOWN")
+FIELD = re.compile(r"(\w+)=(\S*)")
+
+
+@dataclass
+class Row:
+    partition: str
+    gpu: str = ""  # the GPU type's name (gpus.describe), "" for a row of cores
+    unit: str = "cores"  # cores, GPUs or slices
+    used: int = 0
+    total: int = 0
+    nodes_used: int = 0
+    nodes_total: int = 0  # the nodes not offline
+    offline: int = 0
+    up: bool = True
+    order: int = 0  # the queue's place in sinfo's list
+
+
+@dataclass
+class Load:
+    rows: list[Row] = field(default_factory=list)
+    running: int = 0
+    pending: int = 0
+
+
+def _node(line: str) -> dict[str, str]:
+    return dict(FIELD.findall(line))
+
+
+def _gpus(gres: str) -> list[tuple[str, int]]:
+    """Gres=gpu:a100:4(S:0-1),gpu:a100_10g:2 -> [(a100, 4), (a100_10g, 2)]."""
+    out = []
+    for g in re.split(r",(?=gpu)", gres):
+        m = gpus.GRES.match(g.split("(")[0].strip())
+        if m:
+            out.append((m.group(1) or "", int(m.group(2))))
+    return out
+
+
+def _gpus_used(tres: str, types: list[tuple[str, int]]) -> dict[str, int]:
+    """AllocTRES's GPUs by type: typed entries, else the untyped count on the node's one type."""
+    typed = {t: int(n) for t, n in re.findall(r"gres/gpu:([A-Za-z0-9_.-]+)=(\d+)", tres)}
+    if typed:
+        return typed
+    m = re.search(r"gres/gpu=(\d+)", tres)
+    return {types[0][0]: int(m.group(1))} if m and types else {}
+
+
+def parse(text: str, cluster_id: str = "") -> Load:
+    """The command's output -> the load. Queues in sinfo's order, each one's cores row before its GPU rows."""
+    up: dict[str, bool] = {}
+    order: dict[str, int] = {}
+    rows: dict[tuple[str, str], Row] = {}
+    load = Load()
+    site = clusters.site(cluster_id)
+    part = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line in (UP, NODES, QUEUE):
+            part = line
+            continue
+        if part == UP and "|" in line:
+            name, _, state = line.partition("|")
+            name = name.rstrip("*")
+            up[name] = state.strip().lower() != "down"
+            order.setdefault(name, len(order))
+        elif part == NODES and line.startswith("NodeName="):
+            n = _node(line)
+            offline = bool(OFFLINE.search(n.get("State", "")))
+            cpu_used, cpu_total = int(n.get("CPUAlloc", "0") or 0), int(n.get("CPUTot", "0") or 0)
+            types = _gpus(n.get("Gres", ""))
+            used_by_type = _gpus_used(n.get("AllocTRES", ""), types)
+            busy = cpu_used > 0 or any(used_by_type.values())
+            for queue in filter(None, n.get("Partitions", "").split(",")):
+                order.setdefault(queue, len(order))
+                if types:
+                    for gtype, count in types:
+                        label, _, is_slice = gpus.describe(gtype, site.untyped_gpu, site.gpu_types)
+                        r = rows.setdefault((queue, gtype), Row(queue, label, "slices" if is_slice else "GPUs"))
+                        _count(r, offline, busy, used_by_type.get(gtype, 0), count)
+                else:
+                    r = rows.setdefault((queue, ""), Row(queue))
+                    _count(r, offline, busy, cpu_used, cpu_total)
+        elif part == QUEUE:
+            m = re.fullmatch(r"(\d+)\s+(\w+)", line)
+            if m and m.group(2) == "RUNNING":
+                load.running += int(m.group(1))
+            elif m and m.group(2) == "PENDING":
+                load.pending += int(m.group(1))
+    for (queue, _), r in rows.items():
+        r.up = up.get(queue, True)
+        r.order = order.get(queue, len(order))
+    load.rows = sorted(rows.values(), key=lambda r: (r.order, r.gpu != "", r.gpu))
+    return load
+
+
+def _count(r: Row, offline: bool, busy: bool, used: int, total: int) -> None:
+    if offline:
+        r.offline += 1
+        return
+    r.nodes_total += 1
+    r.total += total
+    r.used += min(used, total)
+    if busy:
+        r.nodes_used += 1
+
+
+def as_json(load: Load) -> dict:
+    return asdict(load)

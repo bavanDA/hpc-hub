@@ -30,6 +30,12 @@ export type Job = {
   cancellable: boolean // yours, and still running or waiting
 }
 
+/** How busy a queue is (jobs.load): its cores, GPUs or MIG slices in use, and its nodes. gpu: the GPU type's name,
+ * '' for a row of cores. */
+export type LoadRow = { partition: string; gpu: string; unit: 'cores' | 'GPUs' | 'slices'; used: number; total: number
+  nodes_used: number; nodes_total: number; offline: number; up: boolean; order: number }
+export type Load = { rows: LoadRow[]; running: number; pending: number }
+
 export type JobList = { jobs: Job[]; user: string; accounts: Account[]; app_job: string
   groups?: string[] }  // the groups you may bill: My group can show one of them
 

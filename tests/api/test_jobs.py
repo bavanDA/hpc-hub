@@ -21,6 +21,11 @@ SCONTROL = ("JobId=7 JobName=vs\n   JobState=RUNNING Reason=None\n   RunTime=01:
             "   StdErr=/home/jdoe/run/out.txt StdOut=/home/jdoe/run/out.txt\n")
 
 
+LOAD = ("HPCHUB_UP\ngeneral*|up\nHPCHUB_NODES\n"
+        "NodeName=n1 CPUAlloc=64 CPUTot=128 Gres=(null) Partitions=general State=MIXED AllocTRES=cpu=64\n"
+        "HPCHUB_QUEUE\n      2 RUNNING\n      1 PENDING\n")
+
+
 class FakeSsh:
     username = "jdoe"
 
@@ -30,7 +35,8 @@ class FakeSsh:
     def run(self, command, timeout=60, fast=None):
         self.ran.append(command)
         out = (SQUEUE if command.startswith("squeue -h -u") else USAGE if "expanse-client" in command
-               else SCONTROL if command.startswith("scontrol show job") else "")
+               else SCONTROL if command.startswith("scontrol show job") else LOAD if "scontrol -o show nodes" in command
+               else "")
         return subprocess.CompletedProcess(command, 0, out, "")
     on_login = run
     read = run
@@ -74,6 +80,19 @@ def test_list_mine(session):
         "account": "mygroup", "quota": 1000, "used": 500, "mine": 2, "period": "", "rate": 0.0}
     m.list_jobs("wulver")
     assert sum("sacctmgr -n -P show assoc" in c for c in session.ssh.ran) == 1  # totals are cached
+
+
+def test_the_clusters_load_is_read_once_a_minute(session):
+    """2026-12-12: how busy each queue is, as OnDemand's System Status shows it."""
+    m._load.clear()
+    got = m.cluster_load("wulver")
+    assert got["rows"] == [{"partition": "general", "gpu": "", "unit": "cores", "used": 64, "total": 128,
+                            "nodes_used": 1, "nodes_total": 1, "offline": 0, "up": True, "order": 0}]
+    assert (got["running"], got["pending"]) == (2, 1)
+    m.cluster_load("wulver")
+    assert sum("scontrol -o show nodes" in c for c in session.ssh.ran) == 1
+    m.cluster_load("wulver", fresh=True)
+    assert sum("scontrol -o show nodes" in c for c in session.ssh.ran) == 2
 
 
 def test_list_needs_a_connection(session):

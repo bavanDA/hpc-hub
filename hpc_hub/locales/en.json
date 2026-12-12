@@ -1847,6 +1847,36 @@
         "pickAll": "Pick all your jobs",
         "actions": "Actions"
       },
+      "load": {
+        "title": "How busy the cluster is",
+        "running": {
+          "one": "1 job running",
+          "other": "{n} jobs running"
+        },
+        "waiting": {
+          "one": "1 waiting",
+          "other": "{n} waiting"
+        },
+        "refresh": "Read again now",
+        "couldNotRead": "Could not read how busy the cluster is: {error}",
+        "nothing": "Slurm lists no queues.",
+        "up": "Up",
+        "down": "Down",
+        "unit": {
+          "cores": "cores",
+          "GPUs": "GPUs",
+          "slices": "slices"
+        },
+        "inUse": "{unit} in use",
+        "available": "{n} available",
+        "meter": "{queue}: share in use",
+        "utilization": "{percent}% in use",
+        "nodes": "{used} / {total} nodes in use",
+        "offline": {
+          "one": "1 offline",
+          "other": "{n} offline"
+        }
+      },
       "picked": {
         "count": {
           "one": "1 job picked",
