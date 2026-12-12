@@ -169,7 +169,17 @@ describe('picking several', () => {
     const d = '/home/jdoe/d'
     expect(pick(null, rows[2], d, rows, 'range', '/home/jdoe/x/f')?.paths).toEqual([rows[2]])
     expect(pick(null, rows[2], d, rows, 'range')?.paths).toEqual([rows[2]])
-    expect(pick(null, rows[2], d, rows, 'toggle', rows[0])?.paths).toEqual([rows[2]])  // Ctrl/⌘ adds one, as before
+    expect(pick(null, rows[2], d, rows, 'toggle', '/home/jdoe/x/f')?.paths).toEqual([rows[2]])
+    expect(pick(null, rows[2], d, rows, 'toggle')?.paths).toEqual([rows[2]])
+  })
+  // 2026-12-11 owner: "I should be able to delete multiple files not just one". The file you had clicked looked
+  // picked, yet Ctrl+click on the next one picked that one only
+  it('Ctrl+click keeps the row you clicked before it, as a file manager does', () => {
+    const d = '/home/jdoe/d'
+    const p = pick(null, rows[2], d, rows, 'toggle', rows[0])
+    expect(p).toEqual({ dir: d, paths: [rows[0], rows[2]], anchor: rows[2] })
+    expect(pick(p, rows[0], d, rows, 'toggle', rows[0])?.paths).toEqual([rows[2]])  // again: it is let go
+    expect(pick(null, rows[0], d, rows, 'toggle', rows[0])?.paths).toEqual([rows[0]])  // itself, once
   })
   it('the tree remembers the row a plain click opened', () => {
     expect(tree).toContain("pick(picked, path, dir, siblings, ev.shiftKey ? 'range' : 'toggle', clicked.current)")

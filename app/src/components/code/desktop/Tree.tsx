@@ -14,8 +14,9 @@ import { basename, isDir, join, kind, parent } from '../../files/format'
 import { Spinner } from '../../ui/Spinner'
 import { inside } from './paths'
 import { TreeBar } from './TreeBar'
-import { canMove, dragged, farEnough } from './treeMove'
+import { dragged, edgeScroll } from './treeMove'
 import { opens, pick, unfold, upOne, type Picked } from './treeNav'
+import { useRowDrag } from './useRowDrag'
 import { useTreeMenu } from './useTreeMenu'
 
 type Node = { entries: Entry[] | null; error: string }
@@ -117,7 +118,11 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
     import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent((ev) => {
       const p = ev.payload
       if (p.type === 'enter') { drop.current.carrying = p.paths.length > 0; setTarget(drop.current.carrying ? under(p.position) : null) }
-      else if (p.type === 'over') setTarget(drop.current.carrying ? under(p.position) : null)
+      else if (p.type === 'over') {
+        const list = box.current
+        if (list && drop.current.carrying) list.scrollTop += 16 * edgeScroll(logical(p.position, window.devicePixelRatio), list.getBoundingClientRect())
+        setTarget(drop.current.carrying ? under(p.position) : null)
+      }
       else if (p.type === 'leave') { drop.current.carrying = false; setTarget(null) }
       else if (p.type === 'drop') {
         drop.current.carrying = false
@@ -189,57 +194,19 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  // a press on a row that goes past a few pixels drags it (and the picked rows with it) onto a folder: treeMove.ts.
-  // The label follows the pointer through its ref and the folder under it is looked up once a frame, so the tree
-  // isn't drawn again on every move (2026-12-08 owner: "it is working but super laggy and slow")
-  const press0 = useRef<{ x: number; y: number; paths: string[]; on: boolean } | null>(null)
-  const dragEnded = useRef(0)  // the click that follows a drag's release isn't a click on the row
-  const ghost = useRef<HTMLDivElement>(null)
-  const [moving, setMoving] = useState<string[] | null>(null)
-  const press = (ev: React.PointerEvent, path: string) => {
-    if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || !box.current) return
-    press0.current = { x: ev.clientX, y: ev.clientY, paths: dragged(path, picked?.paths), on: false }
-    let frame = 0, last: string | null = null, at = { x: ev.clientX, y: ev.clientY }
-    const under = (x: number, y: number) => dropDir(document.elementFromPoint(x, y), box.current)
-    const show = () => {
-      frame = 0
-      const p = press0.current
-      if (!p) return
-      if (ghost.current) ghost.current.style.transform = `translate(${at.x + 12}px, ${at.y + 8}px)`
-      const dir = under(at.x, at.y)
-      const lit = canMove(p.paths, dir, parent) ? dir : null
-      if (lit !== last) { last = lit; setTarget(lit) }
-    }
-    const move = (m: PointerEvent) => {
-      const p = press0.current
-      if (!p) return
-      at = { x: m.clientX, y: m.clientY }
-      if (!p.on) {
-        if (!farEnough(p, at)) return
-        p.on = true
-        setMoving(p.paths)
-      }
-      if (!frame) frame = requestAnimationFrame(show)
-    }
-    const stop = (m: PointerEvent | null) => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      window.removeEventListener('keydown', esc)
-      if (frame) cancelAnimationFrame(frame)
-      const p = press0.current
-      press0.current = null
-      if (!p?.on) return
-      setMoving(null)
-      setTarget(null)
-      dragEnded.current = Date.now()
-      const dir = m ? under(m.clientX, m.clientY) : null
-      if (canMove(p.paths, dir, parent)) { setPicked(null); menu.moveInto(p.paths.filter((x) => parent(x) !== dir), dir) }
-    }
-    const up = (m: PointerEvent) => stop(m)
-    const esc = (k: globalThis.KeyboardEvent) => { if (k.key === 'Escape') stop(null) }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-    window.addEventListener('keydown', esc)
+  // a press on a row that goes past a few pixels drags it (and the picked rows with it) onto a folder
+  const drag = useRowDrag({
+    box, taking: (path) => dragged(path, picked?.paths),
+    onMove: (paths, dir) => { setPicked(null); menu.moveInto(paths, dir) },
+  })
+
+  /** Delete: the picked rows, or the one the keys are on. Asks first. */
+  const remove = (paths: string[]) => {
+    const all = paths.flatMap((path) => {
+      const entry = nodes[parent(path)]?.entries?.find((e) => e.name === basename(path))
+      return entry ? [{ path, entry }] : []
+    })
+    if (all.length) menu.remove(all)
   }
 
   /** Up and down go along the rows, right unfolds a folder, left folds it or goes to the folder it is in. */
@@ -250,7 +217,8 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
     if (i < 0) return
     const path = all[i].dataset.path ?? ''
     const folder = all[i].dataset.dir !== undefined
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') all[i + (ev.key === 'ArrowDown' ? 1 : -1)]?.focus()
+    if (ev.key === 'Delete' || (isMac && ev.metaKey && ev.key === 'Backspace')) remove(picked?.paths ?? [path])
+    else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') all[i + (ev.key === 'ArrowDown' ? 1 : -1)]?.focus()
     else if (ev.key === 'ArrowRight' && folder && !open.has(path)) toggle(path)
     else if (ev.key === 'ArrowLeft' && folder && open.has(path)) toggle(path)
     else if (ev.key === 'ArrowLeft') all.find((r) => r.dataset.path === parent(path))?.focus()
@@ -283,9 +251,9 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
           <button type="button" title={path} data-drop={folder ? path : dir} data-row data-path={path}
             data-dir={folder ? '' : undefined} aria-expanded={folder ? isOpen : undefined}
             aria-selected={picked ? chosen : undefined}
-            onPointerDown={(ev) => press(ev, path)}
+            onPointerDown={(ev) => drag.press(ev, path)}
             onClick={(ev) => {
-              if (Date.now() - dragEnded.current < 300) return  // the release of a drag
+              if (drag.justEnded()) return  // the release of a drag
               if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {  // pick several, as in a file manager
                 ev.preventDefault()
                 return setPicked(pick(picked, path, dir, siblings, ev.shiftKey ? 'range' : 'toggle', clicked.current))
@@ -307,7 +275,8 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
               transition-colors duration-90 hover:bg-hover ${chosen ? 'bg-selected ring-1 ring-accent/50'
                 : current === path ? 'bg-selected font-semibold'
                 : menu.at === path ? 'bg-hover' : ''}
-              ${!folder && !opens(e) ? 'text-dim' : ''} ${folder && target === path ? 'bg-selected ring-2 ring-accent' : ''}`}
+              ${!folder && !opens(e) ? 'text-dim' : ''} ${folder && target === path ? 'bg-selected ring-2 ring-accent' : ''}
+              data-lit:bg-selected data-lit:ring-2 data-lit:ring-accent`}
             style={{ paddingLeft: 6 + depth * 14 }}>
             {folder ? (isOpen ? <ChevronDown size={14} className="shrink-0 text-dim" />
               : <ChevronRight size={14} className="shrink-0 text-dim" />) : <span className="w-3.5 shrink-0" />}
@@ -328,7 +297,7 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
         onNewFolder={() => menu.newFolder(root)} onRefresh={refresh}
         onRoot={onRoot} />
       <div ref={box} data-drop={root} onKeyDown={onKey} onContextMenu={(ev) => menu.show(ev, root, null)}
-        className={`min-h-0 flex-1 overflow-auto px-1 pb-2 ${target === root ? 'rounded-md ring-2 ring-accent ring-inset' : ''}`}>
+        className={`min-h-0 flex-1 overflow-auto px-1 pb-2 data-lit:rounded-md data-lit:ring-2 data-lit:ring-accent data-lit:ring-inset ${target === root ? 'rounded-md ring-2 ring-accent ring-inset' : ''}`}>
         {up !== null && (
           <button type="button" data-row data-path={up} title={t('code.tree.upTo', { path: up })} aria-label={t('code.tree.up')}
             onClick={() => onRoot(up)}
@@ -340,16 +309,15 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
         )}
         {rows(root, 0)}
         {target && <p className="px-2 pt-2 text-xs text-dim">
-          {t(moving ? 'code.tree.moveInto' : 'code.tree.dropInto', { dir: target.split('/').pop() || target })}</p>}
+          {t('code.tree.dropInto', { dir: target.split('/').pop() || target })}</p>}
       </div>
-      {moving && <div ref={ghost} aria-hidden className="pointer-events-none fixed top-0 left-0 z-50 rounded-md bg-raised
-        px-2 py-1 text-sm shadow-[var(--shadow-menu)] will-change-transform">
-        {t('code.tree.moving', { what: moving.length === 1 ? basename(moving[0]) : tn('code.files.items',
-          moving.length) })}</div>}
+      {drag.element}
       {picked && picked.paths.length > 1 && (
         <div role="status" className="flex shrink-0 items-center gap-1 border-t border-line px-2 py-1 text-xs text-dim">
           <span className="min-w-0 flex-1 truncate">{tx('code.tree.picked', {
             count: <b className="text-text">{tn('code.tree.selected', picked.paths.length)}</b> })}</span>
+          <button type="button" onClick={() => remove(picked.paths)} title={t('code.tree.deletePicked')}
+            className="h-6 shrink-0 rounded-md px-1.5 font-semibold text-bad hover:bg-hover">{t('common.delete')}</button>
           <button type="button" onClick={() => setPicked(null)}
             className="h-6 shrink-0 rounded-md px-1.5 font-semibold hover:bg-hover">{t('code.tree.clear')}</button>
         </div>

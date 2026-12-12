@@ -6,6 +6,7 @@ import { call } from '../../../rpc'
 import type { Clip, Entry } from '../../../types/files'
 import { useActiveCluster } from '../../clusters/active'
 import { shortName } from '../../clusters/loginCopy'
+import { AlertDialog } from '../../ui/AlertDialog'
 import { ConfirmDialog } from '../../files/ConfirmDialog'
 import { ContextMenu } from '../../files/ContextMenu'
 import { basename, isArchive, isDir, parent } from '../../files/format'
@@ -18,6 +19,8 @@ import { copyText } from '../../terminals/xterm'
 import { useToast } from '../../useToast'
 import { movedFiles } from '../store'
 import { manyMenu, treeMenu } from './treeNav'
+
+const NAMED = 20  // how many of the files to delete are named; the rest are counted
 
 type Item = { path: string; entry: Entry }
 type Menu = { x: number; y: number; path: string; entry: Entry | null; many?: Item[] }
@@ -121,22 +124,43 @@ export function useTreeMenu({ cluster, root, load, expand, forget, upload, lande
         then()
         toast(tn('code.treeMenu.movingMany', n))
       },
-      delete: () => {
-        then()
-        setDialog(<ConfirmDialog title={tn('code.files.ops.deleteMany', n)} action={t('common.delete')} onClose={close}
-          text={t('code.treeMenu.deleteManyText', { cluster: here })}
-          onYes={() => {
-            void (async () => {
-              let gone = 0
-              for (const p of paths) {
-                try { await call('files.delete', { cluster, path: p }); forget(p); gone++ } catch (e) { failed(e as Error) }
-              }
-              toast(tn('code.treeMenu.deletedOf', n, { gone }))
-              load(dir)
-            })()
-          }} />)
-      },
+      delete: () => { setMenu(null); remove(many) },
     })
+  }
+
+  /** Delete these, after asking; several are named, so one picked by mistake is seen. */
+  const remove = (items: Item[]) => {
+    const n = items.length
+    const dir = parent(items[0].path)
+    if (n === 1) {
+      const [{ path, entry }] = items
+      const name = basename(path)
+      setDialog(<ConfirmDialog title={t('code.files.ops.deleteTitle', { name })} action={t('common.delete')} onClose={close}
+        text={t(isDir(entry) ? 'code.files.ops.deleteFolderText' : 'code.files.ops.deleteText', { cluster: here })}
+        onYes={() => call('files.delete', { cluster, path })
+          .then(() => { forget(path); afterMany?.(); toast(t('code.files.ops.deleted', { name })); load(dir) }).catch(failed)} />)
+      return
+    }
+    setDialog(<AlertDialog title={tn('code.files.ops.deleteMany', n)} keep={t('code.treeMenu.keepThem')}
+      act={t('common.delete')} onClose={close} onAct={() => {
+        close()
+        afterMany?.()
+        void (async () => {
+          let gone = 0
+          for (const { path } of items) {
+            try { await call('files.delete', { cluster, path }); forget(path); gone++ } catch (e) { failed(e as Error) }
+          }
+          toast(tn('code.treeMenu.deletedOf', n, { gone }))
+          load(dir)
+        })()
+      }}>
+      <p>{t('code.treeMenu.deleteManyText', { cluster: here })}</p>
+      <ul className="max-h-40 overflow-auto text-sm text-text">
+        {items.slice(0, NAMED).map(({ path, entry }) => <li key={path} className="truncate" title={basename(path)}>
+          {basename(path)}{isDir(entry) && '/'}</li>)}
+        {n > NAMED && <li className="text-dim">{tn('code.treeMenu.andMore', n - NAMED)}</li>}
+      </ul>
+    </AlertDialog>)
   }
 
   const act = (path: string, entry: Entry | null) => {
@@ -161,11 +185,7 @@ export function useTreeMenu({ cluster, root, load, expand, forget, upload, lande
       },
       copy: () => entry && put(entry, path, false),
       move: () => entry && put(entry, path, true),
-      delete: () => setDialog(<ConfirmDialog title={t('code.files.ops.deleteTitle', { name })} action={t('common.delete')}
-        onClose={close}
-        text={t(entry && isDir(entry) ? 'code.files.ops.deleteFolderText' : 'code.files.ops.deleteText', { cluster: here })}
-        onYes={() => call('files.delete', { cluster, path })
-          .then(() => { forget(path); done(t('code.files.ops.deleted', { name }))() }).catch(failed)} />),
+      delete: () => entry && remove([{ path, entry }]),
       newFolder: () => newFolder(path),
       newFile: () => newFile(path),
       upload: () => uploadInto(path),
@@ -213,5 +233,5 @@ export function useTreeMenu({ cluster, root, load, expand, forget, upload, lande
     {menu && <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} sections={menu.many ? actMany(menu.many) : act(menu.path, menu.entry)} />}
     {dialog}
   </>
-  return { show, showMany, newFolder, newFile, uploadInto, heldLine, element, moveInto, at: menu?.entry ? menu.path : null }
+  return { show, showMany, remove, newFolder, newFile, uploadInto, heldLine, element, moveInto, at: menu?.entry ? menu.path : null }
 }

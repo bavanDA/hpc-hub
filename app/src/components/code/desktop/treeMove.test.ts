@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { canMove, dragged, farEnough } from './treeMove'
+import { canMove, dragged, EDGE_SPEED, edgeScroll, farEnough, rowAt } from './treeMove'
 import tree from './Tree.tsx?raw'
+import drag from './useRowDrag.tsx?raw'
 import menu from './useTreeMenu.tsx?raw'
 
 const parent = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/'
@@ -29,10 +30,10 @@ describe('dragging rows of the Code tree onto a folder', () => {
     expect(dragged(`${R}/c`, undefined)).toEqual([`${R}/c`])
   })
   it('the tree uses pointer events and the menu\'s move', () => {
-    expect(tree).toContain('onPointerDown={(ev) => press(ev, path)}')
+    expect(tree).toContain('onPointerDown={(ev) => drag.press(ev, path)}')
     expect(tree).toContain('menu.moveInto(')
     expect(tree).not.toContain('draggable')
-    expect(tree).toContain("t(moving ? 'code.tree.moveInto' : 'code.tree.dropInto'")  // not "upload" while moving
+    expect(drag).toContain("t('code.tree.moveInto'")  // not "upload" while moving
     expect(menu).toMatch(/return \{[^}]*moveInto/)
   })
 })
@@ -40,12 +41,81 @@ describe('dragging rows of the Code tree onto a folder', () => {
 // 2026-12-08 owner: "it is working but super laggy and slow", and the moved PDF's tab said it was gone
 describe('a drag that keeps up, and tabs that follow', () => {
   it('moves the label through its ref, once a frame, and lights a folder only when it changes', () => {
-    expect(tree).toContain('requestAnimationFrame(show)')
-    expect(tree).toContain('ghost.current.style.transform')
-    expect(tree).toContain('if (lit !== last)')
-    expect(tree).not.toContain('setMoving({ x:')  // no redraw of the tree on each move
+    expect(drag).toContain('requestAnimationFrame(show)')
+    expect(drag).toContain('ghost.current.style.transform')
+    expect(drag).toContain('if (lit !== last)')
+    expect(drag).not.toContain('setMoving({ x:')  // no redraw of the tree on each move
+  })
+  // 2026-12-11 owner: "it is very lagging when I drag": each folder passed drew the whole tree again
+  it('draws the tree at the start and the end of a drag, never for a folder it passes', () => {
+    expect(drag.match(/setMoving\(/g)).toHaveLength(2)
+    expect(drag).not.toMatch(/setTarget|elementFromPoint/)
+    expect(drag).toContain("r.setAttribute('data-lit', '')")
+    expect(tree).toContain('data-lit:bg-selected')
+  })
+  it('a sheet over the window keeps the rows, their tips and the PDF still', () => {
+    expect(drag).toContain('className="fixed inset-0 z-40 cursor-grabbing"')
+    expect(drag).toContain("window.addEventListener('wheel', wheel")  // and the wheel still scrolls the list
   })
   it('open tabs follow the move', () => {
     expect(menu).toContain('movedFiles(cluster, p,')
+  })
+})
+
+// 2026-12-11 owner: "when I drag and put it up, the files should scroll"
+describe('a drag at the edge of the list scrolls it', () => {
+  const box = { left: 100, right: 400, top: 200, bottom: 800 }
+  it('up near the top, down near the bottom, not in the middle', () => {
+    expect(edgeScroll({ x: 200, y: 210 }, box)).toBeLessThan(0)
+    expect(edgeScroll({ x: 200, y: 790 }, box)).toBeGreaterThan(0)
+    expect(edgeScroll({ x: 200, y: 500 }, box)).toBe(0)
+  })
+  it('quicker the closer, and full speed past the edge', () => {
+    expect(-edgeScroll({ x: 200, y: 205 }, box)).toBeGreaterThan(-edgeScroll({ x: 200, y: 235 }, box))
+    expect(edgeScroll({ x: 200, y: 120 }, box)).toBe(-EDGE_SPEED)  // over the path line above the list
+    expect(edgeScroll({ x: 200, y: 999 }, box)).toBe(EDGE_SPEED)
+  })
+  it('not beside the list, and a very short list keeps a still middle', () => {
+    expect(edgeScroll({ x: 450, y: 205 }, box)).toBe(0)
+    expect(edgeScroll({ x: 99, y: 205 }, box)).toBe(0)
+    expect(edgeScroll({ x: 200, y: 230 }, { ...box, bottom: 260 })).toBe(0)
+    expect(edgeScroll({ x: 200, y: 200 }, { ...box, bottom: 200 })).toBe(0)
+  })
+  it('keeps going while the pointer is held still at the edge, and files from this computer scroll it too', () => {
+    expect(drag).toContain('frame = goes ? requestAnimationFrame(show) : 0')
+    expect(tree).toContain('edgeScroll(logical(p.position, window.devicePixelRatio)')
+  })
+})
+
+describe('the row under the pointer', () => {
+  const row = (i: number) => ({ top: i * 28, bottom: i * 28 + 28 })
+  it('is found by its place', () => {
+    expect(rowAt(10, row, 0)).toBe(0)
+    expect(rowAt(10, row, 28)).toBe(1)
+    expect(rowAt(10, row, 279)).toBe(9)
+  })
+  it('none above, below, between two or in an empty list', () => {
+    expect(rowAt(10, row, -1)).toBe(-1)
+    expect(rowAt(10, row, 280)).toBe(-1)
+    expect(rowAt(2, (i) => ({ top: i * 40, bottom: i * 40 + 28 }), 33)).toBe(-1)
+    expect(rowAt(0, row, 5)).toBe(-1)
+  })
+  it('asks a few rows of a big folder, not all', () => {
+    let asked = 0
+    expect(rowAt(5000, (i) => { asked++; return row(i) }, 28 * 4321 + 3)).toBe(4321)
+    expect(asked).toBeLessThan(14)
+  })
+})
+
+// 2026-12-11 owner: "I should be able to delete multiple files not just one"
+describe('deleting several', () => {
+  it('the bar under the tree and the Delete key delete what is picked', () => {
+    expect(tree).toContain('onClick={() => remove(picked.paths)}')
+    expect(tree).toContain("if (ev.key === 'Delete' || (isMac && ev.metaKey && ev.key === 'Backspace')) remove(picked?.paths ?? [path])")
+  })
+  it('asks first, and names them', () => {
+    expect(menu).toContain('items.slice(0, NAMED).map(')
+    expect(menu.match(/'files\.delete'/g)).toHaveLength(2)
+    expect(menu).toContain('delete: () => entry && remove([{ path, entry }])')
   })
 })
