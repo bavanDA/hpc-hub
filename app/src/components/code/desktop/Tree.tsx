@@ -45,7 +45,7 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
   const [hidden, setHidden] = useState(false)
   const [picked, setPicked] = useState<Picked | null>(null)  // several, Ctrl/⌘+click and Shift+click, in one folder
   const clicked = useRef('')  // the row clicked last with no key held: where a Shift+click starts from
-  useEffect(() => setPicked(null), [cluster, root])
+  useEffect(() => { setPicked(null); clicked.current = '' }, [cluster, root])
   const toast = useToast()
   const box = useRef<HTMLDivElement>(null)
   const [target, setTarget] = useState<string | null>(null)  // the folder files dragged here would go to

@@ -34,7 +34,7 @@ vi.mock('../tabs', () => ({ letGo: (...a: unknown[]) => letGo(...a), attachAgain
 
 import type { Tab } from '../tabs'
 import { changed, getState } from '../tabStore'
-import { bringBack, canMoveOut, moveOut } from './tabWindow'
+import { bringBack, canMoveOut, moveOut, takeBack } from './tabWindow'
 
 const tab = (session: string, more: Partial<Tab> = {}) => ({ key: `wulver/${session}`, cluster: 'wulver', session,
   kind: 'tmux', node: 'n0042', title: session, color: '', ...more }) as Tab
@@ -88,6 +88,27 @@ describe('a tab moves to a window of its own', () => {
     expect(new Set(made.map((w) => w.label)).size).toBe(2)
     expect(String(made[0].options.url)).not.toBe(String(made[1].options.url))
   })
+
+  // PR 10 review: the number was read after a wait, so two moved at once got the same one, and each took the other's
+  // answers (rpc.ts numbers its calls by it)
+  it('also when two move at once', async () => {
+    const [a, b] = [tab('a'), tab('b')]
+    changed({ tabs: [a, b], current: a.key })
+    await Promise.all([moveOut(a), moveOut(b)])
+    const numbers = made.map((w) => new URLSearchParams(String(w.options.url).split('?')[1]).get('window'))
+    expect(new Set(numbers).size).toBe(2)
+    expect(made.map((w) => w.label)).toEqual(numbers.map((n) => `tab-${n}`))
+  })
+
+  it('brought back before its window was made: none is made', async () => {
+    const a = tab('a')
+    changed({ tabs: [a], current: a.key })
+    const going = moveOut(a)
+    bringBack(a)
+    await going
+    expect(made).toHaveLength(0)
+    expect(a.out).toBeUndefined()
+  })
 })
 
 describe('the tab comes back', () => {
@@ -101,6 +122,36 @@ describe('the tab comes back', () => {
     expect(otherWindows).toHaveBeenLastCalledWith(-1)
     made[0].on['tauri://destroyed']({})  // said twice: once is enough
     expect(attachAgain).toHaveBeenCalledTimes(1)
+  })
+
+  it('and shows when it was the only tab', async () => {
+    const a = tab('a')
+    changed({ tabs: [a], current: a.key })
+    await moveOut(a)
+    expect(getState().current).toBeNull()
+    made[0].on['tauri://destroyed']({})
+    expect(getState().current).toBe(a.key)
+  })
+
+  it('a session that is over: the tab comes back without attaching to it', async () => {
+    const a = tab('a', { banners: [], lost: '' })
+    changed({ tabs: [a], current: a.key })
+    await moveOut(a)
+    takeBack(a)
+    expect(a.out).toBeUndefined()
+    expect(attachAgain).not.toHaveBeenCalled()
+    expect(made[0].close).toHaveBeenCalled()
+  })
+
+  it('another session took its place (Bring back): its window, on the old one, closes', async () => {
+    const a = tab('a', { banners: [], lost: '' })
+    changed({ tabs: [a], current: a.key })
+    await moveOut(a)
+    Object.assign(a, { key: 'wulver/a2', session: 'a2' })  // workspace/open.ts revive
+    changed()
+    expect(a.out).toBeUndefined()
+    expect(made[0].close).toHaveBeenCalled()
+    expect(attachAgain).not.toHaveBeenCalled()  // revive starts the new one itself
   })
 
   it('when the window could not be made', async () => {

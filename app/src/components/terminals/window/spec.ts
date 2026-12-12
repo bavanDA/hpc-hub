@@ -57,7 +57,8 @@ export function ghostAt(x: number, y: number, w: number, h: number): { x: number
 }
 
 /** Where the new window goes when the tab was dropped at a point of the screen: under the pointer, its title bar
- * in the hand. Never off the screen's top or left. */
+ * in the hand. Never off the main screen's top or left; on a screen left of or above it the places are negative. */
 export function placeAt(at: { x: number; y: number }): { x: number; y: number } {
-  return { x: Math.max(0, Math.round(at.x - 120)), y: Math.max(0, Math.round(at.y - 16)) }
+  const to = (v: number, back: number) => v < 0 ? Math.round(v - back) : Math.max(0, Math.round(v - back))
+  return { x: to(at.x, 120), y: to(at.y, 16) }
 }

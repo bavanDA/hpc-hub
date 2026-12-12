@@ -50,7 +50,8 @@ export function Terminals() {
         </div>
       )}
       <section className="flex min-w-0 flex-1 flex-col">
-        {tabs.length > 0 && <TabStrip tabs={tabs} current={current} onChanged={refresh} />}
+        {/* also with every tab out: a tab window is dropped on it to come back */}
+        {all.length > 0 && <TabStrip tabs={tabs} current={current} onChanged={refresh} />}
         <BringBackBanners />
         <div className="relative min-h-0 flex-1">
           {tabs.map((t) => <TerminalView key={t.key} tab={t} shown={t.key === current} rail />)}

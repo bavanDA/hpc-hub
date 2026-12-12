@@ -174,6 +174,8 @@ describe('picking several', () => {
   it('the tree remembers the row a plain click opened', () => {
     expect(tree).toContain("pick(picked, path, dir, siblings, ev.shiftKey ? 'range' : 'toggle', clicked.current)")
     expect(tree).toContain('clicked.current = path')
+    // PR 9 review: a row of the cluster shown before is no place to start from
+    expect(tree).toContain("useEffect(() => { setPicked(null); clicked.current = '' }, [cluster, root])")
   })
   it('a click in another folder starts again there', () => {
     const p = pick(null, rows[0], '/home/jdoe/d', rows, 'toggle')

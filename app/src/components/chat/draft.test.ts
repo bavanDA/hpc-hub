@@ -51,6 +51,16 @@ describe('the text you typed', () => {
   })
 })
 
+describe('a chat that comes back under a new name', () => {
+  // PR 9 review: with the storage full the move failed quietly, and the old copy, the only one, was deleted after it
+  it('keeps the old copy when the new one could not be written', () => {
+    saveDraft(tab, 'a long message')
+    localStorage.setItem = () => { throw new Error('QuotaExceededError') }
+    moveDraft(tab.cluster, tab.session, 'hpchub-claude-1660000-ab12cd34')
+    expect(loadDraft(tab)).toBe('a long message')
+  })
+})
+
 describe('the chat view keeps it', () => {
   it('starts from the kept text and keeps every change', () => {
     expect(view).toContain('useState(() => loadDraft(tab))')

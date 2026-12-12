@@ -16,21 +16,13 @@ import { getState, subscribe } from '../tabStore'
 import { TerminalView } from '../TerminalView'
 import { useTabs } from '../useTabs'
 import { readSpace } from '../workspace/store'
+import { askMain } from './ask'
 import { Grip } from './Grip'
 import { specOf } from './spec'
 import { SquareTerminal } from 'lucide-react'
 
 const MAIN_MS = 1500
 const LOOK_MS = 3 * 60 * 1000
-
-/** The main window to the front: what this one can't do itself (reconnect a cluster) is done there. */
-async function showMain() {
-  const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')
-  const main = await WebviewWindow.getByLabel('main')
-  await main?.unminimize()
-  await main?.show()
-  await main?.setFocus()
-}
 
 /** A window of this kind lives only beside the main one: it closes when that is gone, and lets go of its session
  * when it closes (the session runs on; its tab shows in the main window again). */
@@ -84,8 +76,9 @@ export function TabWindow() {
     }
     return followAppearance()  // a theme picked in the main window while this one is open shows here too
   }, [spec])
-  const nav = useMemo(() => ({ go: () => void showMain().catch(noted('Could not show the main window')),
-    params: {} }), [])
+  // another page (a file in Code, a cluster to sign in to) is the main window's
+  const nav = useMemo(() => ({ go: (page: string, params: Record<string, string> = {}) =>
+    void askMain({ what: 'go', page, params }), params: {} }), [])
   const tab = tabs[0]
   return (
     <ToastProvider>

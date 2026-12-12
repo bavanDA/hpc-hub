@@ -36,6 +36,20 @@ describe('a window follows the theme picked in another window', () => {
     expect(getAppearance()).toBe('frost')
   })
 
+  // PR 10 review: with two tab windows, each wrote what it heard, and they told each other old picks in turn
+  it('never writes what it heard', async () => {
+    const wrote: string[] = []
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null,
+      setItem: (_: string, v: string) => { wrote.push(v) } } })
+    const { followAppearance, setAppearance } = await import('./theme')
+    const stop = followAppearance()
+    picked('frost')
+    expect(wrote).toEqual([])
+    setAppearance('dark')  // picked here: that is written
+    expect(wrote).toEqual(['dark'])
+    stop()
+  })
+
   it('minds no other key, and no theme it does not know', async () => {
     const { followAppearance, getAppearance, setAppearance } = await import('./theme')
     setAppearance('dark')

@@ -37,12 +37,19 @@ export function pend(text: string, items: Item[], waiting: Pending[], at: number
   return { id, text, at, before: yours(items, text).length + same }
 }
 
+/** Is this whole message in the text already: all of it, or a block of its own between empty lines? A message only
+ * inside another one ("deploy" in "Do not deploy yet") is not. */
+function holds(text: string, message: string): boolean {
+  const block = (s: string) => `\n\n${s.trim()}\n\n`
+  return flat(text) === flat(message) || block(text).includes(block(message))
+}
+
 /** Your message box once the chat is over, with the messages the agent never took back in it (after what you were
  * typing, each once), so they are there to send when the chat is open again. */
 export function unsentInto(draft: string, waiting: Pending[]): string {
   let text = draft
   for (const p of waiting) {
-    if (flat(text).includes(flat(p.text))) continue
+    if (holds(text, p.text)) continue
     text = text.trim() ? `${text.trimEnd()}\n\n${p.text}` : p.text
   }
   return text

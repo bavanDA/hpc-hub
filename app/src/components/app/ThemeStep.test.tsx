@@ -32,7 +32,8 @@ describe('the first start asks how HPC Hub looks', () => {
   it('comes before the clusters question, on the first start only', () => {
     expect(app).toContain("const [looked, setLooked] = useState(false)")
     expect(app).toContain(': looked ? <Welcome status={setup} onDone={setOnboard} />')
-    expect(app).toContain(': <ThemeStep onDone={() => setLooked(true)} />}')
+    // only once the kept theme is read: read later, it painted over the one just picked
+    expect(app).toContain(': prefsRead ? <ThemeStep onDone={() => setLooked(true)} /> : null}')
     expect(app.split('<ThemeStep').length).toBe(2)  // once: a cluster turned on in Settings signs in straight away
   })
 })

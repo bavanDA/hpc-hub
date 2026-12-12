@@ -21,7 +21,11 @@ import { scanLinks } from './scanLinks'
 import { screenText } from './screenText'
 import { nextCurrent, tabKey } from './tabKey'
 import { changed, getState, getTab, select, subscribe } from './tabStore'
+import { askMain } from './window/ask'
 import { chatTeller } from '../multirun/chatTabs'
+
+// the run of a tab's terminal that counts: one let go of (or started again) while it was still opening must close
+const runs = new WeakMap<Tab, object>()
 
 export type Banner = { id: string; text: string; button?: string; action?: () => void; cluster?: string }
 
@@ -168,6 +172,7 @@ async function afterExit(tab: Tab, code: number, ranFor: number, tries = 6) {
 
 /** Claude or ChatGPT again on the ended tab's chat, in its folder: its new tab takes this one's place. */
 export async function continueChat(tab: Tab) {
+  if (tabWindow) return askMain({ what: 'chat' })  // its new tab belongs to the main window
   const { cluster, session, title } = tab
   const agent = chatAgent(session) || 'claude'
   lostNote(tab, 'Continuing the chat. If its job ended, this waits for a compute node first.')
@@ -227,6 +232,9 @@ export function start(tab: Tab) {
     return
   }
   let pending: number | undefined
+  let over = false
+  const run = {}
+  runs.set(tab, run)
   const began = Date.now()
   ptyOpen(argv, term.cols, term.rows, {
     data: (bytes) => {
@@ -235,6 +243,8 @@ export function start(tab: Tab) {
       pending = setTimeout(() => scanLinks(tab, screenText(term.buffer.active)), 700)
     },
     exit: (code) => {
+      over = true
+      if (runs.get(tab) !== run) return
       tab.ended = true
       tab.pty = null
       tab.input.splice(0).forEach((h) => h.dispose())
@@ -244,7 +254,8 @@ export function start(tab: Tab) {
     },
   }).then((id) => {
     if (!getState().tabs.includes(tab)) return ptyClose(id)  // closed while it was starting
-    if (tab.ended) return  // it ended before ptyOpen answered
+    if (over) return  // it ended before ptyOpen answered
+    if (runs.get(tab) !== run) return ptyClose(id)  // let go of while it was starting: a window of its own has it
     tab.pty = id
     tab.input = [
       term.onData((d) => {
@@ -253,7 +264,7 @@ export function start(tab: Tab) {
       term.onResize(({ cols, rows }) => sendSize(tab, cols, rows)),
     ]
     changed()
-  }).catch((e) => fail(tab, `Could not start the terminal: ${e}`))
+  }).catch((e) => { if (runs.get(tab) === run) fail(tab, `Could not start the terminal: ${e}`) })
 }
 
 /** Detach (tmux keeps it running) and forget the tab. */
@@ -294,6 +305,8 @@ export function sleepNow(tabs: Tab[] = getState().tabs, note: string = SLEEP_NOT
  * with a button when there is something to do about it. */
 export function letGo(tab: Tab, note: string, button?: string, action?: () => void) {
   const id = tab.pty
+  runs.delete(tab)
+  tab.argv = null
   tab.pty = null  // closing takes its exit handler away, so the tab is set as ended here
   tab.ended = true
   tab.input.splice(0).forEach((h) => h.dispose())

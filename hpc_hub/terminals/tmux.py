@@ -22,7 +22,7 @@ NODE_MARK = "@@NODE "
 NODE_READS = 3
 READ_MARK = "@@READ"  # after a node's sessions: the node answered (none listed then means none there)
 # -u: without a UTF-8 locale in its environment (the shells kept on the cluster have none when ssh sends no LANG,
-# as from Windows) tmux 3.2a prints "_" for the separator and 3.4 the text , and nothing reads as a session
+# as from Windows) tmux 3.2a prints "_" for the separator and 3.4 the text \037, and nothing reads as a session
 _LS = f"tmux -u list-sessions -F {shlex.quote(SEP.join('#{' + f + '}' for f in FIELDS))} 2>/dev/null"
 # First line: the host, then home as $HOME has it and as the disk does (tmux gives a pane's folder the disk's way,
 # /mmfs1/home/... where $HOME says /home/...), so a session's folder can read ~/...

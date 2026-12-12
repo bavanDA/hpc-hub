@@ -48,6 +48,7 @@ describe('a tab let go of', () => {
   it('opens under the pointer, never off the top or left of the screen', () => {
     expect(placeAt({ x: 2500.4, y: 300 })).toEqual({ x: 2380, y: 284 })
     expect(placeAt({ x: 40, y: 5 })).toEqual({ x: 0, y: 0 })
+    expect(placeAt({ x: -1500, y: -400 })).toEqual({ x: -1620, y: -416 })  // a screen left of and above the main one
   })
 })
 
