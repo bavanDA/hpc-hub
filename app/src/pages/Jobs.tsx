@@ -99,7 +99,7 @@ export function Jobs() {
             placeholder={t('clusters.jobs.page.search')}
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-dim" />
         </label>
-        <ColumnsMenu hidden={hidden} onToggle={toggle} />
+        <ColumnsMenu hidden={hidden} showUser={scope === 'all' || scope === 'group'} onToggle={toggle} />
         {loading ? <span className="grid size-9 shrink-0 place-items-center"><Spinner /></span>
           : <IconButton icon={RefreshCw} label={t('common.refresh')} onClick={() => refresh()} disabled={!connected} />}
       </div>}

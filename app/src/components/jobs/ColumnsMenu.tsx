@@ -7,10 +7,13 @@ import type { SortKey } from './format'
 import { ALWAYS } from './shownColumns'
 import { Tick } from './Tick'
 
-/** Columns, in the Jobs filter bar: a tick box per column of the table, the hidden ones unticked. The name's box
- * is ticked and cannot be changed: a row with no name is nothing to look at. (2026-12-12: "we should be able to
- * control what columns are shown, like checkbox") */
-export function ColumnsMenu({ hidden, onToggle }: { hidden: Set<SortKey>; onToggle: (key: SortKey) => void }) {
+/** Columns, in the Jobs filter bar: a tick box per column the view can show, the hidden ones unticked. The name's
+ * box is ticked and cannot be changed: a row with no name is nothing to look at. (2026-12-12: "we should be able to
+ * control what columns are shown, like checkbox") The User column is only in the views that list other people's
+ * jobs (JobTable), so My jobs offers no box for it: a box that changes nothing is a puzzle (2026-12-12, tried). */
+export function ColumnsMenu({ hidden, showUser, onToggle }: {
+  hidden: Set<SortKey>; showUser: boolean; onToggle: (key: SortKey) => void
+}) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -37,7 +40,7 @@ export function ColumnsMenu({ hidden, onToggle }: { hidden: Set<SortKey>; onTogg
         <div role="group" aria-label={label}
           className="menu-in absolute right-0 z-30 mt-1 min-w-[220px] rounded-lg bg-raised py-1 shadow-[var(--shadow-menu)]">
           <p className="px-3 pt-1 pb-1.5 text-xs font-semibold text-dim">{t('clusters.jobs.page.columnsNote')}</p>
-          {COLUMNS.map((c) => {
+          {COLUMNS.filter((c) => c.key !== 'user' || showUser).map((c) => {
             const always = c.key === ALWAYS
             return (
               <label key={c.key} className={`flex h-9 items-center gap-3 px-3 hover:bg-hover ${always ? 'text-dim' : ''}`}>

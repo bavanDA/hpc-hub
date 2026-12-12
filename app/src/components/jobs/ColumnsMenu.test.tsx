@@ -40,12 +40,14 @@ describe('the Jobs table', () => {
 describe('the Columns button', () => {
   it('lists a tick box per column, the hidden ones unticked, the name always ticked', async () => {
     const { ColumnsMenu } = await import('./ColumnsMenu')
+    const src = (await import('./ColumnsMenu.tsx?raw')).default
     // closed: the button alone
-    const closed = renderToStaticMarkup(<ColumnsMenu hidden={new Set(['su'])} onToggle={noop} />)
+    const closed = renderToStaticMarkup(<ColumnsMenu hidden={new Set(['su'])} showUser onToggle={noop} />)
     expect(closed).toContain(`aria-label="${en.clusters.jobs.page.columns}"`)
     expect(closed).not.toContain('type="checkbox"')
+    // 2026-12-12, tried: in My jobs the User box changed nothing, as that view has no User column (JobTable)
+    expect(src).toContain("          {COLUMNS.filter((c) => c.key !== 'user' || showUser).map((c) => {")
     // the list, as the button opens it (the markup of the open state, drawn by hand from the same parts)
-    const src = (await import('./ColumnsMenu.tsx?raw')).default
     expect(src).toContain("checked={!hidden.has(c.key)} onChange={() => onToggle(c.key)}")
     expect(src).toContain("const always = c.key === ALWAYS")
     expect(src).toContain('<input type="checkbox" checked disabled aria-label={t(c.title)}')
