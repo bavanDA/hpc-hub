@@ -1029,6 +1029,11 @@
       "stepNext": "Next",
       "approveIt": "Approve the Duo push",
       "answerIt": "Answer the Duo call",
+      "callAgain": "Call again",
+      "sendIn": "{label} ({seconds} s)",
+      "sendingNew": "Sending",
+      "newest": "Approve the newest Duo push on your phone.",
+      "newestCall": "Answer the latest call from Duo.",
       "waitingFor": "Waiting {time}"
     },
     "keySetup": {
@@ -6461,6 +6466,7 @@
       "texting": "Duo is texting you passcodes",
       "answerCall": "Answer the call from Duo",
       "approvePush": "Approve the Duo push on your phone",
+      "sendingNew": "Sending a new Duo request",
       "manyTitle": "Send another Duo push?",
       "many": "{count} Duo requests from HPC Hub went unanswered in the last hour. Too many can make Duo lock your account. Send another only when your phone is ready to approve it.",
       "sendAnother": "Send it",

@@ -76,6 +76,9 @@ export function Questions() {
     call('clusters.cancel', { cluster: id }).catch((e: Error) => toast(e.message))
   }
 
+  const resendDuo = (id: string) => call<{ sent: boolean; in: number }>('clusters.resend_duo', { cluster: id })
+    .catch((e: Error) => { toast(e.message); throw e })
+
   const demoCluster = clusters?.find((c) => c.id === (demo?.get('cluster') ?? DEMO_CLUSTER))
 
   const duo = Object.values(sessions).find((s) => s.state === DUO)
@@ -84,7 +87,8 @@ export function Questions() {
     <>
       {duo && <DuoDialog key={duo.id} cluster={clusters?.find((c) => c.id === duo.id)}
         name={clusters?.find((c) => c.id === duo.id)?.name ?? duo.id}
-        method={duoMethod(clusters?.find((c) => c.id === duo.id)?.duo_answer)} step={duo.duo_for}
+        method={duoMethod(clusters?.find((c) => c.id === duo.id)?.duo_answer)} step={duo.duo_for} resend={duo.duo_resend}
+        onResend={() => resendDuo(duo.id)}
         onCancel={() => call('clusters.cancel', { cluster: duo.id }).catch((e: Error) => toast(e.message))}
         onRetry={() => retry(duo.id)} />}
       {q && <QuestionDialog key={q.id} q={q} cluster={clusters?.find((c) => c.id === q.cluster)}

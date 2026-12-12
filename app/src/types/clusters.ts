@@ -98,6 +98,8 @@ export type KeySetup = {
 export type State = 'Disconnected' | 'Connecting VPN' | 'Signing in' | 'Approve Duo on your phone' |
   'Requesting compute node' | 'Connected' | 'Disconnecting' | 'Error'
 
+export type DuoResend = { count: number; sending: boolean; in: number }
+
 export type Session = {
   id: string
   state: State
@@ -110,6 +112,9 @@ export type Session = {
   reconnecting?: boolean  // dropped; connects again by itself once the network is back (api/reconnect.py)
   wrong_password?: boolean  // the last sign-in failed because the cluster refused the password
   duo_for?: 'vpn' | 'ssh' | ''  // while Duo waits: which sign-in it is for (connect/session.py duo_for)
+  // the Duo push can be sent again: how many times it was, the seconds until it may be, and whether one is on its way
+  // (connect/duo_resend.py). null: this one can't be sent again from here. Missing: an older backend
+  duo_resend?: DuoResend | null
   detail_link?: string  // a page about the error (the cluster's maintenance page): Details
   needs_password?: boolean  // reconnecting by itself stopped: no password kept (Remember password off), Reconnect asks
 }

@@ -61,7 +61,15 @@ class _Server(asyncssh.SSHServer):
         if self.step == 2:
             return False
         self.sshd.duo.append(list(responses))
+        if len(self.sshd.duo) <= self.sshd.unanswered:
+            return self._nobody()
         return list(responses) == ["1"]
+
+    @staticmethod
+    async def _nobody() -> bool:
+        """The push is on the phone and nobody looks at it."""
+        await asyncio.sleep(60)
+        return False
 
     def connection_requested(self, dest_host, dest_port, orig_host, orig_port) -> bool:
         return True
@@ -73,6 +81,7 @@ class FakeSshd:
         root.mkdir(parents=True, exist_ok=True)
         self.mode = mode  # "duo": password then Duo over keyboard-interactive; "password": password auth
         self.duo: list[list[str]] = []  # what was answered to the Duo menu
+        self.unanswered = 0  # the first pushes, this many, that nobody answers
         self.maintenance = False  # down for maintenance: the banner says so, and every password is refused
         self.duo_off = False  # Duo says the account is disabled after the right password (Wulver, 2026-12-08)
         self.key = asyncssh.generate_private_key("ssh-ed25519")

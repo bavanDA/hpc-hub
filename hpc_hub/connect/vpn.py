@@ -6,6 +6,7 @@ import os
 import queue
 import re
 import shlex
+import signal
 import socket
 import subprocess
 import tempfile
@@ -55,8 +56,10 @@ def run_interactive(
     timeout: float = 180,
     cancelled: Callable[[], bool] = lambda: False,
     env: dict | None = None,
+    with_window: bool = False,
 ) -> tuple[int, list[str], list[str]]:
     """Run a prompting program, answering prompts. Returns (code, stdout lines, stderr lines).
+    with_window: it opens HPC Hub's sign-in window, which goes with it when the sign-in is stopped.
 
     Stdout is not logged: openconnect prints the session cookie there.
     """
@@ -84,6 +87,11 @@ def run_interactive(
     deadline = time.monotonic() + timeout
 
     def stop(reason: str):
+        if with_window and hasattr(os, "killpg"):  # a session of its own (above): openconnect and the window
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:  # quiet: ended by itself meanwhile
+                pass
         proc.kill()
         proc.wait()
         raise VpnError(reason)
@@ -308,7 +316,8 @@ class Vpn:
                 return password
             return ask(prompt)
 
-        code, out, err = run_interactive(argv, answer, self.log, timeout=300, cancelled=cancelled, env=env)
+        code, out, err = run_interactive(argv, answer, self.log, timeout=300, cancelled=cancelled, env=env,
+                                         with_window=self.external_browser == str(SSO_BIN))
         result = parse_auth_output(out)
         if code != 0 or "COOKIE" not in result:
             if any("No SSO handler" in line for line in err):

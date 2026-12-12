@@ -18,6 +18,7 @@ from ..core.ssh import SshError, SshMaster, new_master
 from ..core.text import message, t
 from . import chrome_window, duo_pushes, prompts, vpn_helper, vpn_local, vpn_sso
 from .askpass_server import AskpassServer
+from .duo_resend import DuoResend
 from .messages import (
     CANCELLED,
     banner_link,
@@ -60,6 +61,7 @@ RIDE_OUT = 240.0  # longest wait for the login from before a drop to answer agai
 RIDE_POLL = 5.0
 SSO_USER = "hpc-hub:sso-username"
 SSO_PASS = "hpc-hub:sso-password"
+SSO_PUSH = "hpc-hub:sso-push"  # the sign-in window (sso.py) got to Duo: its push is on the way
 
 
 def say(s, line: str) -> None:
@@ -83,6 +85,8 @@ class ClusterSession(NodesMixin):
         self.state = State.DISCONNECTED
         self.detail = ""
         self.detail_link = ""  # a page about the error: the cluster's maintenance page
+        self.resend = DuoResend()  # sending the Duo push again, when you ask for it
+        self._push_agreed = False  # you were asked already about the push that comes next (resend_duo)
         self.duo_for = ""  # while Duo waits: "vpn" or "ssh", so the window can say which sign-in it is for
         self.vpn_used = False
         self.vpn_only = False
@@ -127,6 +131,8 @@ class ClusterSession(NodesMixin):
     def _set(self, state: State, detail: str = "", duo_for: str = "", link: str = "") -> None:
         self.state, self.detail, self.detail_link = state, detail, link
         self.duo_for = duo_for if state == State.DUO else ""
+        if state != State.DUO:
+            self._duo_over()
         self.listener.state_changed(self)
 
     def _log(self, line: str) -> None:
@@ -176,6 +182,7 @@ class ClusterSession(NodesMixin):
             if auto:
                 self._log("Connecting again by itself after the connection dropped")
             self._cancel.clear()
+            self.resend, self._push_agreed = DuoResend(), False
             self.vpn_only = vpn_only
             self._set(State.VPN if self.cfg.vpn.enabled else State.SIGNING_IN)  # busy now: a double-click is ignored
         self._thread = threading.Thread(
@@ -221,6 +228,53 @@ class ClusterSession(NodesMixin):
     def cancel(self) -> None:
         self.stop_failed = None  # this stop's own answer (nodes.stopped_waiting)
         self._cancel.set()
+
+    def resend_duo(self) -> dict:
+        """Send a new push, pressed in the Duo window. {"sent": whether it goes out, "in": seconds still to wait}.
+        Blocking while it asks first: too many unanswered pushes can lock the account (duo_pushes.py)."""
+        push, left = self.resend.claim()
+        if push is None:
+            return {"sent": False, "in": left}
+        if duo_pushes.ask_first(self.cfg.id):  # asked before the push on your phone is given up, not after
+            if not self._another_push():
+                self.resend.release(push)
+                self.listener.state_changed(self)  # the wait went on while it asked
+                return {"sent": False, "in": 0}
+        if self._cancel.is_set() or not self.resend.go(push):
+            return {"sent": False, "in": 0}  # approved or stopped meanwhile
+        self._log("You asked for a new Duo request")
+        self.listener.state_changed(self)
+        return {"sent": True, "in": 0}
+
+    def _another_push(self) -> bool:
+        """You say whether another push may go after several without an answer."""
+        count = duo_pushes.unanswered(self.cfg.id)
+        confirm = getattr(self.listener, "confirm", None)
+        if confirm and not confirm(self, t("backend.duo.manyTitle"), t("backend.duo.many", count=count),
+                                   yes=t("backend.duo.sendAnother")):
+            self._log(f"{count} Duo requests went unanswered in the last hour; you chose not to send another")
+            return False
+        return True
+
+    def _duo_over(self) -> None:
+        """Duo waits no more: nothing to send again, and a question about sending another goes too."""
+        if self.resend.withdraw():
+            drop = getattr(self.listener, "drop_questions", None)
+            if drop:
+                drop(self.cfg.id)
+
+    def _attempt_over(self) -> bool:
+        """The VPN's or SSH's sign-in should end: you stopped it, or a new push means starting it again."""
+        return self._cancel.is_set() or self.resend.over()
+
+    def _start_again(self, step: str) -> bool:
+        """That sign-in ended because you asked for a new push: True, and it starts again."""
+        if not self.resend.take() or self._cancel.is_set():
+            return False
+        self._push_agreed = True
+        self._log(f"Signing in again ({step}) for a new Duo request")
+        self._set(State.DUO, t("backend.duo.sendingNew"), step)
+        return True
 
     def disconnect(self, on_done=None) -> None:
         self._cancel.set()
@@ -331,9 +385,19 @@ class ClusterSession(NodesMixin):
             return answer
 
         def on_prompt(prompt: str) -> str | None:
-            asked.append(prompt)
-            if stopped or self._cancel.is_set():
+            if prompt != SSO_PUSH:  # told, not asked
+                asked.append(prompt)
+            if stopped or self._attempt_over():
                 return None
+            if prompt == SSO_PUSH:
+                # sent again only when HPC Hub can fill the page in by itself: else you would type it all over
+                self._push_agreed = False  # that was this push
+                by_phone = prompts.duo_method(self.cfg.duo_answer) in ("push", "phone")
+                if self.duo_for == "vpn" and by_phone and vpn_login and vpn_login.password:
+                    duo_pushes.sent(self.cfg.id)
+                    self.resend.offer()
+                    self.listener.state_changed(self)
+                return ""
             if prompt == SSO_USER:
                 return vpn_login.username if vpn_login else None
             if prompt == SSO_PASS:
@@ -415,8 +479,17 @@ class ClusterSession(NodesMixin):
             self._set(State.SIGNING_IN, t("backend.connect.stepSsh", host=self.cfg.host, user=ssh_login.username))
             if not self.cfg.host:
                 raise SshError(t("backend.connect.loginAddressEmpty"))
-            self.ssh = new_master(self.cfg, ssh_login.username, self.askpass.env(token), ssh_log, ask=on_prompt)
-            self.ssh.start(cancelled=self._cancel.is_set)
+            while True:
+                self.ssh = new_master(self.cfg, ssh_login.username, self.askpass.env(token), ssh_log, ask=on_prompt)
+                try:
+                    self.ssh.start(cancelled=self._attempt_over)
+                    break
+                except SshError:
+                    if duo_off or not self._start_again("ssh"):
+                        raise
+                    self.wrong_password = False  # ended by you, whatever it asked last
+                    handler_state.update({prompts.PASSWORD: 0, prompts.DUO: 0})
+            self._duo_over()  # approved: the card still says Duo while the limits are read
             self._log("SSH session ready")
             duo_pushes.answered(self.cfg.id)
         except (VpnError, SshError, OSError) as e:
@@ -552,14 +625,11 @@ class ClusterSession(NodesMixin):
             self._set(State.SIGNING_IN, t("backend.duo.typePasscode"))
             return asking(self.listener.code(self, prompt, note=text, auto=False))
         method = prompts.duo_method(duo or self.cfg.duo_answer)
-        if method != "sms" and duo_pushes.ask_first(self.cfg.id):  # 2026-12-08: unanswered pushes can lock Duo
-            count = duo_pushes.unanswered(self.cfg.id)
-            confirm = getattr(self.listener, "confirm", None)
-            if confirm and not confirm(self, t("backend.duo.manyTitle"), t("backend.duo.many", count=count),
-                                       yes=t("backend.duo.sendAnother")):
-                self._log(f"{count} Duo requests went unanswered in the last hour; you chose not to send another")
-                self._cancel.set()
-                return asking(None)
+        agreed, self._push_agreed = self._push_agreed, False
+        # 2026-12-08: unanswered pushes can lock Duo
+        if method != "sms" and not agreed and duo_pushes.ask_first(self.cfg.id) and not self._another_push():
+            self._cancel.set()
+            return asking(None)
         if method != "sms":
             duo_pushes.sent(self.cfg.id)
             self._log(f"Duo {'call' if method == 'phone' else 'push'} sent ({step})")
@@ -567,6 +637,7 @@ class ClusterSession(NodesMixin):
             self._set(State.SIGNING_IN, t("backend.duo.texting"))
         else:
             wait = t("backend.duo.answerCall") if method == "phone" else t("backend.duo.approvePush")
+            self.resend.offer()
             self._set(State.DUO, wait, step)
         return text
 
@@ -593,24 +664,31 @@ class ClusterSession(NodesMixin):
                 login.username, lambda: self._password(login, kind),
                 ask=lambda prompt: self.listener.ask(self, prompt),
                 on_duo=lambda: None,
-                cancelled=self._cancel.is_set,
+                cancelled=self._attempt_over,
                 env=env,
                 duo=lambda prompt, times: self._duo(prompt, times, lambda a: a, duo, step="vpn"),
             )
 
         try:
-            try:
-                auth = sign_in()
-            except VpnError:
-                if getattr(vpn, "password_refused", False):
-                    self._refused(kind)
-                if not vpn.sms_sent or self._cancel.is_set():
-                    raise
-                # a VPN without a menu fails on "sms" and texts the codes: sign in again with one of them
-                self._log("vpn: Duo texted passcodes; signing in again with one")
-                auth = sign_in(prompts.TEXTED)
+            while True:
+                try:
+                    auth = sign_in()
+                    break
+                except VpnError:
+                    if self._start_again("vpn"):
+                        continue
+                    if getattr(vpn, "password_refused", False):
+                        self._refused(kind)
+                    if not vpn.sms_sent or self._cancel.is_set():
+                        raise
+                    # a VPN without a menu fails on "sms" and texts the codes: sign in again with one of them
+                    self._log("vpn: Duo texted passcodes; signing in again with one")
+                    auth = sign_in(prompts.TEXTED)
+                    break
         except NeedsWebLogin:
+            self._duo_over()  # a page of its own: no push of ours waits there
             auth = self._web_vpn_login(login)
+        self._push_agreed = False  # it was for the VPN's push only
         self._set(State.VPN, t("backend.vpn.startingTunnel"))
         vpn.up(auth)
         self._log("VPN connected")

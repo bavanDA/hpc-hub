@@ -144,6 +144,10 @@ function log(id: string, line: string) {
 /** Walk a session through states, one step after another. */
 const timers: Record<string, number[]> = {}  // a cluster's pending steps, dropped when new ones start (Cancel)
 
+// a browser reads the sessions again and again: the seconds until the next push count down here, as in the backend
+const resendAt: Record<string, number> = {}
+const left = (s: Session) => Math.max(0, ((resendAt[s.id] ?? 0) - Date.now()) / 1000)
+
 function steps(id: string, list: Step[]) {
   for (const t of timers[id] ?? []) clearTimeout(t)
   timers[id] = []
@@ -153,9 +157,24 @@ function steps(id: string, list: Step[]) {
     timers[id].push(window.setTimeout(() => {
       const s = find(sessions, id)
       Object.assign(s, { detail: '' }, change)
+      if (change.duo_resend) resendAt[id] = Date.now() + change.duo_resend.in * 1000
       if (line) log(id, line)
     }, wait))
   }
+}
+
+const DUO_MS =  // how long Duo waits; design work: ?duowait=60
+  Number(typeof location === 'undefined' ? 3.5 : new URLSearchParams(location.search).get('duowait') ?? 3.5) * 1000
+
+/** A new push, as connect/duo_resend.py: out after a moment, the next one 5 seconds later than this one could be. */
+function resendDuo({ cluster }: { cluster: string }) {
+  const s = find(sessions, cluster)
+  const count = (s.duo_resend?.count ?? 0) + 1
+  const waiting = { state: s.state, duo_for: s.duo_for, detail: s.detail }
+  steps(cluster, [[0, { ...waiting, duo_resend: { count, sending: true, in: 0 } }, 'You asked for a new Duo request'],
+    [1500, { ...waiting, duo_resend: { count, sending: false, in: 5 * (count + 1) } }, 'Duo push sent'],
+    [DUO_MS, { state: 'Connected', connected: true }, 'Signed in']])
+  return { sent: true, in: 0 }
 }
 
 function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean }) {
@@ -170,8 +189,9 @@ function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean })
     plan.push([c.vpn.enabled ? 1200 : 0, { state: 'Signing in', detail: 'Signing in as jdoe' }, 'Signing in as jdoe'])
     plan.push(c.second_factor === 'code'
       ? [1500, { state: 'Signing in', detail: 'Code accepted' }, 'Code accepted']
-      : [1200, { state: 'Approve Duo on your phone', detail: 'Duo push sent to your phone', duo_for: 'ssh' }, 'Duo push sent'])
-    plan.push([3500, node ? { state: 'Requesting compute node', detail: summaryOf(c) }
+      : [1200, { state: 'Approve Duo on your phone', detail: 'Duo push sent to your phone', duo_for: 'ssh',
+        duo_resend: { count: 0, sending: false, in: 5 } }, 'Duo push sent'])
+    plan.push([DUO_MS, node ? { state: 'Requesting compute node', detail: summaryOf(c) }
       : { state: 'Connected', connected: true }, 'Signed in'])
     if (node) plan.push([2000, { state: 'Connected', connected: true, node: 'n0107', job, owned: true },
       `Node n0107 (job ${job})`])
@@ -189,7 +209,7 @@ export const answers: Record<string, unknown> = {
   'app.reset_info': { folders: ['~/.config/hpc-hub', '~/.cache/hpc-hub', '~/.local/share/hpc-hub'],
     clusters: ['Wulver (NJIT)', 'Yale Bouchet'], kept: KEPT },
   'clusters.list': () => clusters,
-  'sessions.list': () => sessions.map((s) => ({ ...s })),
+  'sessions.list': () => sessions.map((s) => ({ ...s, ...(s.duo_resend ? { duo_resend: { ...s.duo_resend, in: left(s) } } : {}) })),
   'clusters.log': ({ cluster }: { cluster: string }) => logs[cluster] ?? [],
   'clusters.connect': connect,
   'clusters.disconnect': ({ cluster }: { cluster: string }) => {
@@ -197,6 +217,7 @@ export const answers: Record<string, unknown> = {
       [1200, { state: 'Disconnected', connected: false, node: '', job: '' }, 'Disconnected']])
     return null
   },
+  'clusters.resend_duo': resendDuo,
   'clusters.cancel': ({ cluster }: { cluster: string }) => {
     if (find(sessions, cluster).state === 'Requesting compute node') {
       steps(cluster, [[300, { state: 'Connected', connected: true, detail: '' }, 'You stopped waiting for a node']])

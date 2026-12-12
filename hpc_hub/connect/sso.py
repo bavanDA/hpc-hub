@@ -141,6 +141,15 @@ def may_fill(uri: str, start: str) -> bool:
     return host in (*SIGN_IN_HOSTS, okta) or bool(home) and (host == home or host.endswith("." + home))
 
 
+DUO_SITE = "duosecurity.com"
+DUO_LATE = 4000  # ms from the password to Duo's push, on a page that shows Duo inside itself
+
+
+def is_duo(uri: str) -> bool:
+    """Duo's own page (api-....duosecurity.com), which sends the push when it opens."""
+    return ("." + (urlparse(uri).hostname or "").lower()).endswith("." + DUO_SITE)
+
+
 SETTLE = 2800  # ms to wait before typing into a freshly loaded page (sign-in pages finish their scripts late)
 POLL = 800
 
@@ -233,17 +242,32 @@ class SsoWindow(Gtk.ApplicationWindow):
         self.set_child(box)
         self.fill = AutoFill(self.view, url, ask_app("hpc-hub:sso-username") or "",
                              ask_app("hpc-hub:sso-password") or "",
-                             lambda: self.status.set_label("Password sent. Approve Duo on your phone."))
+                             self.password_sent)
+        self.told = False  # HPC Hub knows the push is on its way
         self.view.load_uri(url)
+
+    def password_sent(self) -> None:
+        self.status.set_label("Password sent. Approve Duo on your phone.")
+        GLib.timeout_add(DUO_LATE, self.push_sent)
+
+    def push_sent(self) -> bool:
+        """Tell HPC Hub, once: it offers to send the push again from now on (session.py SSO_PUSH)."""
+        if not self.told:
+            self.told = True
+            ask_app("hpc-hub:sso-push")
+        return False
 
     def on_load(self, view: WebKit.WebView, event: WebKit.LoadEvent) -> None:
         if event != WebKit.LoadEvent.FINISHED:
             return
         uri = view.get_uri() or ""
         if urlparse(uri).hostname in ("localhost", "127.0.0.1"):
+            self.told = True  # no push is waiting any more
             self.status.set_label("Signed in. Connecting…")
             GLib.timeout_add(1500, self.close)
             return
+        if is_duo(uri):
+            self.push_sent()
         self.fill.page_loaded()
 
 

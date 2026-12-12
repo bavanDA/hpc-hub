@@ -67,6 +67,13 @@ def cancel(cluster: str) -> None:
     h.drop_questions(cluster)
 
 
+@method("clusters.resend_duo", slow=True)
+def resend_duo(cluster: str) -> dict:
+    """Send the Duo push again: {sent, in}. The session keeps the wait between two (connect/duo_resend.py), whatever
+    window or phone asks; "in" is what is left of it."""
+    return hub().session(cluster).resend_duo()
+
+
 @method("clusters.stop_waiting", slow=True)
 def stop_waiting(cluster: str, job: str = "") -> None:
     """The card's Stop waiting: cancel, then answer once the node request has ended. StopFailed when its job
