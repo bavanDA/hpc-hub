@@ -86,6 +86,7 @@ export function JobRow({ job: j, showUser, anyCancel, picked, onPick, onOpen, on
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <span className="tabular-nums">{j.job_id}</span>
             {showUser && <> · {j.user}</>}
+            {j.gpu && <> · {j.gpu}</>}
             {j.reason ? <> · {reasonText(j.reason)}</>
               : j.where && <> · <span className="font-mono text-text">{j.where}</span></>}
           </span>

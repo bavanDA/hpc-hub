@@ -1730,7 +1730,7 @@
         "user": "User",
         "state": "State",
         "time": "Time used",
-        "res": "CPUs · memory",
+        "res": "CPUs · memory · GPUs",
         "su": "Hours (SU)",
         "where": "Node or reason"
       },

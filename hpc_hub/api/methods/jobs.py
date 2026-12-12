@@ -1,7 +1,7 @@
 import time
 from dataclasses import asdict, fields
 
-from ...compute import job_size, job_text, jobs, sbatch, slurm
+from ...compute import gpus, job_size, job_text, jobs, sbatch, slurm
 from ...compute.jobs import JobInfo
 from ...compute.usage.accounts import account_usage
 from ...connect.session import ClusterSession, say
@@ -29,16 +29,17 @@ def su_text(j: JobInfo, spent: float | None = None, most: float | None = None) -
     return f"{spent:,.1f}"
 
 
-FIELDS = tuple(f.name for f in fields(JobInfo))
+FIELDS = tuple(f.name for f in fields(JobInfo) if f.name != "tres")  # the window gets its GPUs in words
 
 
-def job_json(j: JobInfo, me: str) -> dict:
+def job_json(j: JobInfo, me: str, cluster_id: str = "") -> dict:
     # each duration parsed once, the SUs worked out once: a busy cluster's "All jobs" has thousands of rows
     ran, limit, pending = jobs.seconds(j.elapsed), jobs.seconds(j.limit), j.state == "PENDING"
     rate = j.su_rate()
     spent, most = rate * ran, rate * limit
     return {**{k: getattr(j, k) for k in FIELDS},  # asdict without its deep copy: every field is a plain value
-            "from_app": j.from_app, "su_spent": round(spent, 2), "su_max": round(most, 2),
+            "gpu": gpus.amount(j.tres, cluster_id), "from_app": j.from_app,
+            "su_spent": round(spent, 2), "su_max": round(most, 2),
             "su": su_text(j, spent, most), "seconds": ran, "limit_seconds": limit,
             "elapsed_text": "" if pending else job_text.duration_text(ran),
             "limit_text": job_text.duration_text(limit) if limit else t("backend.jobs.noLimit"),
@@ -83,7 +84,7 @@ def list_jobs(cluster: str, scope: str = jobs.MINE, account: str = "") -> dict:
     me = s.ssh.username
     lim = getattr(s, "limits", None)
     groups = sorted(lim.account_qos) if lim else []
-    return {"jobs": [job_json(j, me) for j in found], "user": me, "accounts": su_totals(s), "groups": groups,
+    return {"jobs": [job_json(j, me, s.cfg.id) for j in found], "user": me, "accounts": su_totals(s), "groups": groups,
             "app_job": s.allocation.job_id if s.allocation else ""}
 
 
