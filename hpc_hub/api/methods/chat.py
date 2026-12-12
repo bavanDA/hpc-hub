@@ -19,12 +19,17 @@ MODE_WAIT = 4  # reads of the footer after a press before the next one (a node o
 def read(cluster: str, session: str, file: str = "", offset: int = -1, since: float = 0, node: str = "") -> dict:
     """The conversation from offset on (-1: the end of it). since: after /clear or /resume, follow a newer file
     in the same folder. node: where the tab runs, for an agent read there (Antigravity's). {waiting: true} until
-    the agent has written its file."""
+    the agent has written its file, with the folder it works in as cwd: Claude writes from your first message on, and
+    a file pasted into that message goes to the folder too."""
     a = chat_agents.agent(session)
     ssh = hub().connected(cluster).ssh
     if a.on_node:
-        return a.module.read(ssh, session, file, offset, since, node=node)
-    return a.module.read(ssh, session, file, offset, since)
+        got = a.module.read(ssh, session, file, offset, since, node=node)
+    else:
+        got = a.module.read(ssh, session, file, offset, since)
+    if got.get("waiting") and not got.get("unknown") and not file:
+        got["cwd"] = tmux.folder_of(ssh, session, node)
+    return got
 
 
 @method("chat.where")

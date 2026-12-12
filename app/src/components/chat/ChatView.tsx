@@ -739,7 +739,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               <div className="mt-3"><button onClick={onTerminal} className={`${small} rounded-lg border border-line-strong hover:bg-hover`}>{t('terminals.chat.view.openTheTerminal')}</button></div>
             </div>
           )}
-          {state.waiting && !state.unknown && <div className="py-10 text-center text-sm text-dim">
+          {state.waiting && !state.unknown && !ask && !left.length && <div className="py-10 text-center text-sm text-dim">
             {screen?.box && agent.ready ? agent.ready : agent.waiting}</div>}
           {!state.waiting && wait && (
             <div className="flex items-center justify-center gap-2 py-6 text-sm text-dim">

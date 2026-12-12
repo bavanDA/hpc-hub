@@ -1,5 +1,7 @@
 """chat.*: which agent's module a tab's Chat view talks to, from its tmux name (agents/chat_agents.py)."""
 
+import subprocess
+
 import pytest
 
 from hpc_hub.agents import chat_agents, chat_agy, chat_codex, chat_view
@@ -46,6 +48,26 @@ def test_reading_goes_to_the_tabs_agent(hub, monkeypatch):
     chat.read("wulver", CODEX, "~/.codex/sessions/x.jsonl", 10, 0)
     chat.read("wulver", CLAUDE)
     assert got == [("codex", CODEX, ("~/.codex/sessions/x.jsonl", 10, 0)), ("claude", CLAUDE, ("", -1, 0))]
+
+
+@pytest.mark.parametrize("answer,folder", [("/home/jdoe/thesis\n", "/home/jdoe/thesis"), ("", ""), ("no server", "")])
+def test_a_new_chat_tells_its_folder_before_its_file_is_there(hub, monkeypatch, answer, folder):
+    """Claude writes its file from your first message on, and a PDF pasted into that message goes to the folder."""
+    asked = []
+
+    def read_on(ssh, node, line, timeout=20):
+        asked.append((node, line))
+        return subprocess.CompletedProcess(line, 0, answer, "")
+    monkeypatch.setattr(chat.tmux, "read_on", read_on)
+    monkeypatch.setattr(chat_view, "read", lambda *a: {"waiting": True})
+    assert chat.read("wulver", CLAUDE, node="n0042") == {"waiting": True, "cwd": folder}
+    assert asked[0][0] == "n0042" and f"={CLAUDE}:" in asked[0][1] and "pane_current_path" in asked[0][1]
+    asked.clear()
+    monkeypatch.setattr(chat_view, "read", lambda *a: {"file": "x", "cwd": "/home/jdoe", "events": []})
+    assert chat.read("wulver", CLAUDE)["cwd"] == "/home/jdoe" and asked == []  # its file says it from then on
+    monkeypatch.setattr(chat_view, "read", lambda *a: {"waiting": True, "unknown": True})
+    chat.read("wulver", CLAUDE)
+    assert asked == []
 
 
 SCREEN = {"busy": False, "background": False, "mode": "ask", "ask": None, "ready": True, "box": True, "draft": ""}

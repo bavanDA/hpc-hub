@@ -11,13 +11,14 @@ export type ChatAgent = {
   controls: boolean  // Claude's Model, Effort and permission mode switches at the top
   commands: Command[]  // the / menu
   waiting: string  // before its chat file is there
-  ready?: string  // instead, once its input box is up: an agent that writes its file from your first message on
+  ready?: string  // instead, once its input box is up: they all write their file from your first message on
 }
 
 // waiting and ready are getters: read from the text when shown, not once when this file loads
 export const CHAT_AGENTS: ChatAgent[] = [
   { id: 'claude', prefix: 'hpchub-claude-', name: 'Claude', controls: true, commands: COMMANDS,
-    get waiting() { return t('terminals.chat.agent.waiting', { name: this.name }) } },
+    get waiting() { return t('terminals.chat.agent.waiting', { name: this.name }) },
+    get ready() { return t('terminals.chat.agent.ready', { name: this.name }) } },
   { id: 'codex', prefix: 'hpchub-codex-', name: 'ChatGPT', controls: false, commands: CODEX_COMMANDS,
     get waiting() { return t('terminals.chat.agent.waiting', { name: this.name }) },
     get ready() { return t('terminals.chat.agent.ready', { name: this.name }) } },

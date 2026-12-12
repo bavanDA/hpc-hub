@@ -166,6 +166,14 @@ def read_on(ssh: SshMaster, node: str, line: str, timeout: float = 20):
     return ssh.on_login(on(node, line), timeout=timeout)
 
 
+def folder_of(ssh: SshMaster, session: str, node: str = "") -> str:
+    """The folder a session's program works in; "" when it can't be told."""
+    pane = shlex.quote("=" + session + ":")
+    res = read_on(ssh, node, f"tmux display -p -t {pane} '#{{pane_current_path}}' 2>/dev/null")
+    said = res.stdout.strip()
+    return said if res.returncode == 0 and said.startswith("/") else ""
+
+
 HISTORY_LIMIT = 50_000  # lines an app session keeps; tmux's default is 2000
 PLACEHOLDER = "sleep 300"  # holds a session open for a moment while its real pane is made
 

@@ -2961,7 +2961,7 @@
       },
       "agent": {
         "waiting": "Waiting for {name} to start…",
-        "ready": "Write to {name} below: the chat shows here from your first message."
+        "ready": "{name} is ready. Write your first message below."
       },
       "pending": {
         "waiting": "Waiting for {who}…",

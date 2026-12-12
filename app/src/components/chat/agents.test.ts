@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { en } from '../../i18n'
+import { empty, merge } from './state'
 import terminal from '../terminals/TerminalView.tsx?raw'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
 import { describe as describeTool, hunks, items, needsTerminal, AGY_COMMANDS, CODEX_COMMANDS, type ChatEvent }
@@ -31,6 +32,23 @@ describe('which tabs have a Chat view', () => {
   it('the terminal shows Chat | Terminal for any of them, never for a plain terminal', () => {
     expect(terminal).toContain("const agent = !plain && tab.cluster !== '' ? chatAgentOf(tab.session) : null")
     expect(terminal).toContain('<ChatTitle tab={tab} name={agent.name}')
+  })
+})
+
+// 2026-12-11 owner: "when I start new chat, it stucks": Claude was up, but writes its chat file only from your first
+// message on, so the view said "Waiting for Claude to start..." until you wrote to it
+describe('a new chat that waits for your first message', () => {
+  it('says so for every agent, once its input box shows', () => {
+    for (const a of CHAT_AGENTS) expect(a.ready).toBe(`${a.name} is ready. Write your first message below.`)
+    expect(view).toContain('{screen?.box && agent.ready ? agent.ready : agent.waiting}</div>}')
+  })
+  it('and not over a question that comes first, or a message on its way', () => {
+    expect(view).toContain('{state.waiting && !state.unknown && !ask && !left.length && <div')
+  })
+  it('knows its folder already, for a file pasted into that first message', () => {
+    const s = merge(empty(), { waiting: true, cwd: '/home/jdoe/thesis' })
+    expect([s.waiting, s.cwd]).toEqual([true, '/home/jdoe/thesis'])
+    expect(merge(s, { waiting: true }).cwd).toBe('/home/jdoe/thesis')  // a read that could not tell keeps it
   })
 })
 
