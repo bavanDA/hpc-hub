@@ -42,6 +42,23 @@ describe('the cluster load panel', () => {
     expect(out).toContain('bg-ok-dot')  // the slices, 47 %
   })
 
+  it('leaves out the queues unticked in its Queues list, remembered for the cluster', async () => {
+    given.data = load
+    const { QUEUES_KEY } = await import('./load')
+    const store: Record<string, string> = {}
+    ;(globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v } }
+    try {
+      expect(await html()).toContain('aria-label="Queues"')
+      store[`${QUEUES_KEY}.wulver`] = '["gpu"]'
+      const out = await html()
+      expect(out).toContain('general')
+      expect(out).not.toContain('A100')
+      store[`${QUEUES_KEY}.wulver`] = '["gpu","general","bigmem"]'
+      expect(await html()).toContain('Every queue is unticked in the Queues list.')
+    } finally { delete (globalThis as { localStorage?: unknown }).localStorage }
+  })
+
   it('says when a queue is down, and when the load could not be read', async () => {
     given.data = load
     expect(await html()).toContain('>Down<')

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, ListFilter, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { useCall } from '../../hooks'
@@ -8,18 +8,25 @@ import type { Load, LoadRow } from '../../types/jobs'
 import { IconButton } from '../ui/IconButton'
 import { Pill } from '../ui/Pill'
 import { Spinner } from '../ui/Spinner'
-import { loadOpen, percent, rememberLoadOpen, share, tone } from './load'
+import { hiddenQueues, loadOpen, percent, rememberHiddenQueues, rememberLoadOpen, share, toggledQueue, tone } from './load'
+import { PickMenu } from './PickMenu'
 
 const REFRESH_MS = 60_000  // the backend reads every node: a minute between looks (jobs.load keeps it as long)
 const BAR: Record<ReturnType<typeof tone>, string> = { ok: 'bg-ok-dot', warn: 'bg-warn-dot', bad: 'bg-bad-dot' }
 
-/** How busy the cluster is, over the Jobs list: the jobs running and waiting, and a bar per queue (a GPU queue:
- * per GPU type) with its cores or GPUs in use and its nodes. As OnDemand's System Status (2026-12-12: "there is a
- * part for showing how much the system is busy by showing the busyness of different partitions"). */
+/** How busy the cluster is, under the Jobs list (2026-12-12: "put how busy the cluster below the list of my
+ * job"): the jobs running and waiting, and a bar per queue (a GPU queue: per GPU type) with its cores or GPUs in
+ * use and its nodes. As OnDemand's System Status (2026-12-12: "there is a part for showing how much the system is
+ * busy by showing the busyness of different partitions"). The Queues list picks the queues shown. */
 export function LoadSection({ cluster }: { cluster: string }) {
   const { data, error, loading, reload } = useCall<Load>('jobs.load', { cluster })
   const [open, setOpen] = useState(() => loadOpen())
   const toggle = () => { setOpen(!open); rememberLoadOpen(!open) }
+  const [hidden, setHidden] = useState(() => hiddenQueues(cluster))
+  useEffect(() => setHidden(hiddenQueues(cluster)), [cluster])
+  const toggleQueue = (q: string) => { const next = toggledQueue(hidden, q); setHidden(next); rememberHiddenQueues(cluster, next) }
+  const queues = [...new Set((data?.rows ?? []).map((r) => r.partition))]
+  const rows = (data?.rows ?? []).filter((r) => !hidden.has(r.partition))
   useEffect(() => {
     const timer = setInterval(() => document.visibilityState === 'visible' && reload(), REFRESH_MS)
     return () => clearInterval(timer)
@@ -34,15 +41,20 @@ export function LoadSection({ cluster }: { cluster: string }) {
           {data && <span className="ml-2 font-normal normal-case tracking-normal">
             {tn('clusters.jobs.load.running', data.running)} · {tn('clusters.jobs.load.waiting', data.pending)}</span>}
         </button>
+        {open && queues.length > 0 && <PickMenu icon={ListFilter} label={t('clusters.jobs.load.queues')}
+          note={t('clusters.jobs.load.queuesNote')} items={queues.map((q) => ({ key: q, title: q }))}
+          hidden={hidden} onToggle={toggleQueue} />}
         {loading ? <span className="grid size-9 place-items-center"><Spinner /></span>
           : <IconButton icon={RefreshCw} label={t('clusters.jobs.load.refresh')}
             onClick={() => void callFresh(cluster).then(reload)} />}
       </div>
       {open && error && <p className="pb-2 text-sm text-bad">{t('clusters.jobs.load.couldNotRead', { error })}</p>}
       {open && data && !data.rows.length && !error && <p className="pb-2 text-sm text-dim">{t('clusters.jobs.load.nothing')}</p>}
-      {open && data && data.rows.length > 0 && (
+      {open && data && data.rows.length > 0 && !rows.length && (
+        <p className="pb-2 text-sm text-dim">{t('clusters.jobs.load.allHidden')}</p>)}
+      {open && rows.length > 0 && (
         <div className="grid gap-x-6 gap-y-3 @min-[900px]:grid-cols-2 @min-[1400px]:grid-cols-3">
-          {data.rows.map((r) => <QueueRow key={`${r.partition}|${r.gpu}`} row={r} />)}
+          {rows.map((r) => <QueueRow key={`${r.partition}|${r.gpu}`} row={r} />)}
         </div>
       )}
     </section>

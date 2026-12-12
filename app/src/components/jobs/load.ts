@@ -13,6 +13,25 @@ export function rememberLoadOpen(open: boolean, store: Store | null = local()): 
   try { store?.setItem(KEY, open ? 'open' : 'closed') } catch { /* quiet: blocked: open next time */ }
 }
 
+/** The queues unticked in the panel's Queues list, per cluster (2026-12-12: "give an option that I can choose which
+ * partitions I want to see"). The hidden ones are kept, so a queue added later shows by itself. */
+export const QUEUES_KEY = 'hpc-hub.jobs.hiddenQueues'
+export function hiddenQueues(cluster: string, store: Store | null = local()): Set<string> {
+  try {
+    const raw = store?.getItem(`${QUEUES_KEY}.${cluster}`)
+    const list: unknown = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(list) ? list.filter((q): q is string => typeof q === 'string') : [])
+  } catch { return new Set() }  // quiet: no storage, or not this app's writing: every queue shows
+}
+export function rememberHiddenQueues(cluster: string, hidden: Set<string>, store: Store | null = local()): void {
+  try { store?.setItem(`${QUEUES_KEY}.${cluster}`, JSON.stringify([...hidden])) } catch { /* quiet: blocked */ }
+}
+export function toggledQueue(hidden: Set<string>, queue: string): Set<string> {
+  const next = new Set(hidden)
+  if (!next.delete(queue)) next.add(queue)
+  return next
+}
+
 /** The share in use, 0 to 1; a queue with nothing to give counts as full. */
 export const share = (r: Pick<LoadRow, 'used' | 'total'>): number =>
   r.total > 0 ? Math.max(0, Math.min(1, r.used / r.total)) : 1

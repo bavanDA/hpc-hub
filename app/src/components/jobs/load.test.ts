@@ -2,7 +2,8 @@
 // partitions. Add sth like that"
 import { describe, expect, it } from 'vitest'
 
-import { KEY, loadOpen, percent, rememberLoadOpen, share, tone } from './load'
+import { KEY, QUEUES_KEY, hiddenQueues, loadOpen, percent, rememberHiddenQueues, rememberLoadOpen, share, toggledQueue,
+  tone } from './load'
 
 describe('how busy a queue is', () => {
   it('is the share of its cores or GPUs in use', () => {
@@ -18,6 +19,23 @@ describe('how busy a queue is', () => {
     expect(tone(0.81)).toBe('warn')
     expect(tone(1)).toBe('bad')
     expect(tone(0.95)).toBe('bad')
+  })
+})
+
+describe('which queues show', () => {
+  it('is remembered per cluster, as the unticked ones, so a new queue shows by itself', () => {
+    const m: Record<string, string> = {}
+    const store = { getItem: (k: string) => m[k] ?? null, setItem: (k: string, v: string) => { m[k] = v } }
+    expect(hiddenQueues('wulver', store)).toEqual(new Set())
+    const hidden = toggledQueue(toggledQueue(new Set(), 'debug'), 'bigmem')
+    rememberHiddenQueues('wulver', hidden, store)
+    expect(m[`${QUEUES_KEY}.wulver`]).toBe('["debug","bigmem"]')
+    expect(hiddenQueues('wulver', store)).toEqual(new Set(['debug', 'bigmem']))
+    expect(hiddenQueues('delta', store)).toEqual(new Set())
+    expect(toggledQueue(hidden, 'debug')).toEqual(new Set(['bigmem']))
+    m[`${QUEUES_KEY}.wulver`] = '{"not": "a list"}'
+    expect(hiddenQueues('wulver', store)).toEqual(new Set())
+    expect(hiddenQueues('wulver', null)).toEqual(new Set())
   })
 })
 

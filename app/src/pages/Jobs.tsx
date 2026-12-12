@@ -107,7 +107,7 @@ export function Jobs() {
       {!off && chosen.length > 0 && <PickedBar chosen={chosen} onClear={() => setPicked(new Set())}
         onCancel={() => (chosen.length === 1 ? setCancel(chosen[0]) : setCancelMany(true))} />}
       <div className="@container min-h-0 flex-1 overflow-auto scheme-light-dark">
-        {cluster && connected && <LoadSection cluster={cluster.id} />}<RunsSection />{body}</div>
+        <RunsSection />{body}{cluster && connected && <LoadSection cluster={cluster.id} />}</div>
       {!off && !error && <JobsFooter list={list} updated={updated} />}
       {open && <DetailsDialog cluster={cluster.id} job={open} onClose={() => setOpen(null)}
         onCancel={() => { setOpen(null); setCancel(open) }} />}
