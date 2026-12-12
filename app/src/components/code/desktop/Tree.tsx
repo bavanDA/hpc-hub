@@ -209,7 +209,7 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
     if (all.length) menu.remove(all)
   }
 
-  /** Up and down go along the rows, right unfolds a folder, left folds it or goes to the folder it is in. */
+  /** Delete and F2 (rename), as on the Files page. Up and down go along the rows, right unfolds a folder, left folds it or goes to the folder it is in. */
   const onKey = (ev: KeyboardEvent<HTMLDivElement>) => {
     if (ev.key === 'Escape' && picked) { setPicked(null); ev.preventDefault(); return }
     const all = [...(box.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])]
@@ -218,6 +218,7 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
     const path = all[i].dataset.path ?? ''
     const folder = all[i].dataset.dir !== undefined
     if (ev.key === 'Delete' || (isMac && ev.metaKey && ev.key === 'Backspace')) remove(picked?.paths ?? [path])
+    else if (ev.key === 'F2' && all[i].dataset.drop) menu.rename(path)
     else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') all[i + (ev.key === 'ArrowDown' ? 1 : -1)]?.focus()
     else if (ev.key === 'ArrowRight' && folder && !open.has(path)) toggle(path)
     else if (ev.key === 'ArrowLeft' && folder && open.has(path)) toggle(path)

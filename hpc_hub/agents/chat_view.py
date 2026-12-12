@@ -634,7 +634,7 @@ KEYS = {**{str(n): str(n) for n in range(1, 10)}, "escape": "Escape", "enter": "
         **{f"mode:{n}": " ".join(["BTab"] * n) for n in range(1, 4)}}  # several presses at once
 
 
-MOVE = re.compile(r"^move:([+-]\d)$")
+MOVE = re.compile(r"^(move|go):([+-]\d)$")  # move: to a choice and Enter; go: only to it
 CLEAR_MAX = 60  # lines of a draft cleared at most (each line takes two rounds of keys)
 
 
@@ -662,11 +662,12 @@ def clear_command(session: str, draft: str, node: str = "") -> str:
 
 
 def key_command(session: str, key: str, node: str = "") -> str:
-    """The keys for an answer: a number, Escape, Enter, Shift+Tab, or move:+N (down N choices, then Enter)."""
+    """The keys for an answer: a number, Escape, Enter, Shift+Tab, move:+N (down N choices, then Enter) or go:+N
+    (down N choices only)."""
     move = MOVE.match(key)
     if move:
-        n = int(move.group(1))
-        keys = " ".join(["Down" if n > 0 else "Up"] * abs(n) + ["Enter"])
+        n = int(move.group(2))
+        keys = " ".join(["Down" if n > 0 else "Up"] * abs(n) + (["Enter"] if move.group(1) == "move" else []))
     elif key in KEYS:
         keys = KEYS[key]
     else:

@@ -74,8 +74,8 @@ def test_stop_and_keys_go_to_codex(hub, monkeypatch):
     question = {"question": "Run this?", "options": [{"key": "move:+1", "label": "Yes"}]}
     monkeypatch.setattr(chat_codex, "screen", lambda *a, **k: dict(SCREEN, busy=True, ask=question))
     assert chat.stop("wulver", CODEX) == {"stopped": True} and hub.ran[-1].endswith("Escape")
-    chat.key("wulver", CODEX, "move:+1")
-    assert hub.ran[-1].endswith("Down Enter")
+    chat.key("wulver", CODEX, "move:+2")  # a key the question on screen doesn't have: pressed as it is
+    assert hub.ran[-1].endswith("Down Down Enter")
     with pytest.raises(ValueError):
         chat.key("wulver", CODEX, "mode")  # Shift+Tab is Claude's
     assert chat.background("wulver", CODEX) == {"moved": False}

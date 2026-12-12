@@ -128,6 +128,17 @@ export function useTreeMenu({ cluster, root, load, expand, forget, upload, lande
     })
   }
 
+  const rename = (path: string) => setDialog(
+    <NameDialog title={t('code.files.ops.renameTitle', { name: basename(path) })} action={t('common.rename')}
+      initial={basename(path)} onClose={close}
+      onDone={(n) => call('files.rename', { cluster, path, name: n })
+        .then(() => {
+          movedFiles(cluster, path, `${parent(path).replace(/\/+$/, '')}/${n}`)  // its open tab follows
+          forget(path)
+          toast(t('code.files.ops.renamed', { name: n }))
+          load(parent(path))
+        }).catch(failed)} />)
+
   /** Delete these, after asking; several are named, so one picked by mistake is seen. */
   const remove = (items: Item[]) => {
     const n = items.length
@@ -173,10 +184,7 @@ export function useTreeMenu({ cluster, root, load, expand, forget, upload, lande
       root: () => onRoot(path),
       copyPath: () => void copyText(path).then((ok) => toast(ok ? t('code.files.ops.copiedPath', { path }) : t('common.couldNotCopy'))),
       download: () => onDownload?.(path),
-      rename: () => setDialog(<NameDialog title={t('code.files.ops.renameTitle', { name })} action={t('common.rename')}
-        initial={name} onClose={close}
-        onDone={(n) => call('files.rename', { cluster, path, name: n })
-          .then(() => { forget(path); done(t('code.files.ops.renamed', { name: n }))() }).catch(failed)} />),
+      rename: () => rename(path),
       zip: () => {
         const unzip = !!entry && isArchive(entry)
         toast(unzip ? t('code.files.ops.extracting', { name }) : t('code.files.ops.zipping', { name, cluster: here }))
@@ -233,5 +241,5 @@ export function useTreeMenu({ cluster, root, load, expand, forget, upload, lande
     {menu && <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} sections={menu.many ? actMany(menu.many) : act(menu.path, menu.entry)} />}
     {dialog}
   </>
-  return { show, showMany, remove, newFolder, newFile, uploadInto, heldLine, element, moveInto, at: menu?.entry ? menu.path : null }
+  return { show, showMany, remove, rename, newFolder, newFile, uploadInto, heldLine, element, moveInto, at: menu?.entry ? menu.path : null }
 }

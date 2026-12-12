@@ -119,3 +119,16 @@ describe('deleting several', () => {
     expect(menu).toContain('delete: () => entry && remove([{ path, entry }])')
   })
 })
+
+// 2026-12-11 owner: "if I click f2, I should be able to rename"
+describe('renaming with F2', () => {
+  it('works on a file or a folder of the tree, never on ".."', () => {
+    expect(tree).toContain("else if (ev.key === 'F2' && all[i].dataset.drop) menu.rename(path)")
+    expect(tree.match(/<button type="button" data-row data-path=\{up\}[^>]*>/)?.[0]).not.toContain('data-drop')
+  })
+  it('is the same rename as the menu, and the open tab follows the new name', () => {
+    expect(menu).toContain('rename: () => rename(path),')
+    expect(menu.match(/'files\.rename'/g)).toHaveLength(1)
+    expect(menu).toContain("movedFiles(cluster, path, `${parent(path).replace(/\\/+$/, '')}/${n}`)")
+  })
+})

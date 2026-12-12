@@ -7222,6 +7222,7 @@
       "codexSavedNone": "Codex saved no chat for this tab: it may have ended before you sent a message. Start a new one",
       "ended": "This {agent} session has ended",
       "menuOpenSend": "{agent} has a menu open ({menu}). Finish it in the terminal or close it, then send your message",
+      "answerNotTaken": "{agent} did not take the answer. Try it again, or answer in the terminal.",
       "askingSomething": "{agent} is asking something: answer it first, then send your message",
       "stillStarting": "{agent} is still starting or has a menu open. Send once its input box shows, or finish the menu in the terminal",
       "unknownMode": "Unknown mode {mode}",

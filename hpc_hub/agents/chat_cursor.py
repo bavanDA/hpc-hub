@@ -386,7 +386,7 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
 GAP = "sleep 0.15"
 KEYS = {**{c: c for c in "abcdefghijklmnopqrstuvwxyz0123456789"}, "tab": "Tab", "btab": "BTab", "escape": "Escape",
         "enter": "Enter"}
-MOVE = re.compile(r"^move:([+-]\d)$")
+MOVE = re.compile(r"^(move|go):([+-]\d)$")  # move: to a choice and Enter; go: only to it
 CLEAR_MAX = 40  # lines of a draft cleared at most
 
 
@@ -417,11 +417,11 @@ def send_command(session: str, text: str, draft: str = "", node: str = "") -> st
 
 def key_command(session: str, key: str, node: str = "") -> str:
     """The keys for an answer: the key Cursor names beside a choice (y, n, tab, btab), escape (stops Cursor while it
-    works and gives your message back into its box, as Claude does), enter, or move:+N (down N choices, then Enter)."""
+    works and gives your message back into its box, as Claude does), enter, move:+N (down N choices, then Enter) or go:+N (only down)."""
     move = MOVE.match(key)
     if move:
-        n = int(move.group(1))
-        keys = ["Down" if n > 0 else "Up"] * abs(n) + ["Enter"]
+        n = int(move.group(2))
+        keys = ["Down" if n > 0 else "Up"] * abs(n) + (["Enter"] if move.group(1) == "move" else [])
     elif key in KEYS:
         keys = [KEYS[key]]
     else:
