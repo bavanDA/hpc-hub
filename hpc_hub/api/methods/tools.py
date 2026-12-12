@@ -206,6 +206,8 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     # agy picks its chat's id itself: its tab gets a tag of its own, which names its log (agents/chat_agy.py)
     new = secrets.token_hex(4) if a is catalog.AGY else time.strftime("%H%M%S")
     tag = (chat_id or session_id)[:8] or new  # one tmux session per chat
+    while label.strip().startswith(f"{a.name} · "):  # a chat saved under its tab's title: "Claude · Claude · survey"
+        label = label.strip().removeprefix(f"{a.name} · ")
     title = f"{a.name} · {label.strip() or posixpath.basename(folder.rstrip('/')) or folder}"
     line = catalog.command(a, run_as, chat_id, task, session_id, tag if a is catalog.AGY else "")
     return _tab(s, node, f"hpchub-{a.id}-{node.job_id}-{tag}", line, folder, title,
