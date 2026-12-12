@@ -83,6 +83,7 @@ deleted the next time you paste one. PNG, JPEG, GIF and WebP work, up to 20 MB.
 
 1. Copy one or more files in your computer's file manager.
 2. In the **Chat** view, select the message box and press **Ctrl+V**. Each file shows above your message by its name.
+   It shows how much has been uploaded. After that, click a file to see it.
 3. Write what you want, and send it.
 
 The files go to `tmp/pasted` in the chat's folder on the cluster, and the agent gets their paths. Git ignores that

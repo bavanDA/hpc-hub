@@ -9,8 +9,8 @@ vi.mock('../app/platform', () => ({ inTauri: false }))
 const pdf = new File(['%PDF'], 'paper.pdf', { type: 'application/pdf' })
 const file = (f: File | null = pdf) => ({ kind: 'file', type: f?.type ?? '', getAsFile: () => f })
 const words = { kind: 'string', type: 'text/plain', getAsFile: () => null }
-const paste = (text = '', uris = '', items: { kind: string; getAsFile: () => File | null }[] = []) =>
-  ({ items, getData: (kind: string) => (kind === 'text/plain' ? text : kind === 'text/uri-list' ? uris : '') })
+const paste = (text = '', uris = '', items: { kind: string; getAsFile: () => File | null }[] = [], types: string[] = []) =>
+  ({ items, types, getData: (kind: string) => (kind === 'text/plain' ? text : kind === 'text/uri-list' ? uris : '') })
 
 // 2026-12-11 owner: "I can't copy paste pdf into the chat"
 describe('files a paste brings', () => {
@@ -24,6 +24,17 @@ describe('files a paste brings', () => {
     expect(maybeCopied(paste('file:///home/jdoe/a.pdf\nfile:///home/jdoe/b.pdf\n'))).toBe(true)
     expect(maybeCopied(paste('', 'file:///home/jdoe/a.pdf\r\n'))).toBe(true)
     expect(maybeCopied(paste('C:\\Users\\jdoe\\a.pdf'))).toBe(true)
+  })
+  // 2026-12-11 owner: "remove the link that you are sending when I paste the pdf". Measured in WebKitGTK 2.54: the
+  // paste of a copied file says text/uri-list and gives "" for it, then types the file's path into the box
+  it("are asked for when Linux's web view hides them, so it never types their path", () => {
+    const hidden = { kind: 'string', type: 'text/uri-list', getAsFile: () => null }
+    expect(maybeCopied(paste('', '', [hidden], ['text/uri-list']))).toBe(true)
+    expect(maybeCopied(paste('hello', '', [words], ['text/plain']))).toBe(false)
+    expect(maybeCopied(paste('', 'https://example.edu/', [hidden], ['text/uri-list']))).toBe(false)
+    expect(maybeCopied(paste('', '', [], []))).toBe(false)  // maybe a picture: asked for apart
+    expect(view.indexOf('maybeCopied(e.clipboardData)')).toBeLessThan(view.indexOf('mayHoldPicture(e.clipboardData)'))
+    expect(view).toContain('(text ? Promise.resolve(text) : readClipboard()).then(')  // no file after all: its text
   })
   it('words, links, commands and code paste as they always did', () => {
     for (const text of ['', 'hello', '/compact', '/model opus', 'https://example.edu/a.pdf', 'see /home/jdoe/a.pdf',
@@ -76,7 +87,7 @@ describe('a message with files', () => {
 
 describe('the message box', () => {
   it("sends them to the chat's own folder, and says when one fails", () => {
-    expect(view).toContain("call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, ...w })")
+    expect(view).toContain("call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, id: pasteId(id), ...w })")
     expect(view).toContain("toast(t('terminals.chat.file.couldNotPaste', { error: e.message }), { kind: 'error' })")
   })
   it('waits for the upload, wants a few words, and gives them back when the message is not sent', () => {

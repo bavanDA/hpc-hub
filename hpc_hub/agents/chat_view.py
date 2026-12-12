@@ -419,7 +419,7 @@ def _dim(raw_row: str) -> bool:
     force there, not only a code right before it: while Claude works its prompt is dim too, and tmux then writes one
     code ahead of the prompt for both (2026-12-06 report: "Press up to edit queued messages" came up as a message
     you hadn't sent, and landed in the box)."""
-    dim = grey = False
+    dim = grey = cursor = False
     past_prompt = "❯" not in raw_row
     i = 0
     while i < len(raw_row):
@@ -430,7 +430,9 @@ def _dim(raw_row: str) -> bool:
             while k < len(params):
                 c = params[k]
                 if c in ("", "0"):
-                    dim = grey = False
+                    dim = grey = cursor = False
+                elif c in ("7", "27"):
+                    cursor = c == "7"
                 elif c == "2":
                     dim = True
                 elif c == "22":
@@ -450,6 +452,10 @@ def _dim(raw_row: str) -> bool:
         if not past_prompt:
             past_prompt = ch == "❯"
         elif ch not in " \u00a0":
+            # the cursor sits on the first letter of a message Claude suggests, drawn plain: the next one tells
+            # (2026-12-11: "when do agents finish?" came up as a message you hadn't sent)
+            if cursor and STYLED.sub("", raw_row[i:]).strip(" \u00a0│"):
+                continue
             return bool(dim or grey)
     return False
 
@@ -532,11 +538,35 @@ MODES = (("accept edits", "edits"), ("plan mode", "plan"), ("auto mode", "auto")
          ("don't ask", "auto"))
 
 
+# Claude's agents, listed under its box while they work: "● main", then "○ fork  Reading the paper   1m 37s · ↓ 653k
+# tokens" for each
+AGENT = re.compile(r"^\s*[●○◯⏺◉◎•]\s+(\S+)(?:\s+(\S.*?))?(?:\s{2,}((?:\d+[dhms]\s?)+)(?:\s*·\s*(.+?))?)?\s*$")
+
+
+def working_agents(under: list[str]) -> list[dict]:
+    """The agents at work, from the rows under Claude's box: [{kind, task, time, tokens}]; main, the chat itself, is
+    left out. 2026-12-11 owner: "in chats we don't show the agents that are working"."""
+    out: list[dict] = []
+    listing = False
+    for ln in under:
+        m = AGENT.match(ln)
+        if not m:
+            if listing:
+                break
+            continue
+        if not listing:  # the list starts with main
+            listing = m.group(1) == "main"
+            continue
+        out.append({"kind": m.group(1), "task": m.group(2) or "", "time": (m.group(3) or "").strip(),
+                    "tokens": m.group(4) or ""})
+    return out
+
+
 def parse_screen(text: str) -> dict:
     """The pane (with its colours, or as plain text): busy (Claude is working), mode (ask, edits, plan or auto, from
     the footer), ask: a question with numbered choices waiting for an answer ({question, detail, options: [{key,
     label}]}), ready (its input box is up), box (the input box shows, so typing goes into it) and draft (what is in
-    that box, not sent)."""
+    that box, not sent) and agents (Claude's own at work, listed under the box)."""
     raw = text.splitlines()
     lines = [TERMINAL_CODES.sub("", ln).rstrip() for ln in raw]
     # a Claude that draws from the top of the pane leaves empty rows under its footer (a short conversation): the
@@ -602,7 +632,7 @@ def parse_screen(text: str) -> dict:
     # a shell command Claude runs now can go on in the background (Ctrl+B), as Claude says under it
     background = busy and not ask and "to run in background" in "\n".join(lines[-40:]).lower()
     return {"busy": busy and not ask, "background": background, "mode": mode, "ask": ask, "ready": ready, "box": box,
-            "draft": _draft(lines, raw) if box else ""}
+            "draft": _draft(lines, raw) if box else "", "agents": working_agents(lines[where[1] + 1:]) if where else []}
 
 
 def screen_line(session: str) -> str:

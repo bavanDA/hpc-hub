@@ -17,10 +17,13 @@ export type ReadAnswer = { waiting?: boolean; unknown?: boolean; file?: string; 
 export type Ask = { question: string; detail: string; options: { key: string; label: string }[]; permission: boolean
   menu?: boolean; signIn?: boolean }  // menu: one of the agent's own (/auto-mode-setup, /config) only the terminal
 // can work; signIn: Claude's sign-in, done in the terminal (signIn.ts)
+/** One of Claude's own agents at work, as listed under its box (chat_view.working_agents). */
+export type AgentAtWork = { kind: string; task: string; time: string; tokens: string }
 export type Screen = { busy: boolean; mode: Mode; ask: Ask | null; gone?: boolean
   background?: boolean  // a shell command runs now that Ctrl+B sends to the background
   ready?: boolean  // false while Claude is starting: no input box yet
   box?: boolean  // Claude's input box shows (no question or menu in its place)
+  agents?: AgentAtWork[]
   draft?: string
   using?: { model?: string; effort?: string } }  // ChatGPT: the model and reasoning level under its box  // what is in that box, not sent: a message Claude gave back when stopped, or one gone back to
 

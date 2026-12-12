@@ -5,7 +5,9 @@ import os
 import posixpath
 import shlex
 import subprocess
+import threading
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import BinaryIO
 
@@ -213,16 +215,47 @@ replace_file() {
 """
 
 
-def pipe(ssh: SshMaster, script: str, args: list[str], data: bytes | BinaryIO, timeout: float = 300) -> str:
-    """Run a bash script on the cluster with args, data (bytes, or an open file) on its stdin. Its stdout; FsError
-    with its last error."""
+def _piped(code: int, out: bytes, err: bytes) -> str:
+    if code != 0:
+        said = err.decode(errors="replace").strip().splitlines()
+        raise FsError(said[-1] if said else t("backend.files.couldNotSaveFile"))
+    return out.decode(errors="replace")
+
+
+def pipe(ssh: SshMaster, script: str, args: list[str], data: bytes, timeout: float = 300) -> str:
+    """Run a bash script on the cluster with args, data on its stdin. Its stdout; FsError with its last error."""
     cmd = f"bash -c {q(script)} _ " + " ".join(q(a) for a in args)
-    feed = {"input": data} if isinstance(data, bytes) else {"stdin": data}
-    res = subprocess.run(ssh.node_argv(cmd), capture_output=True, timeout=timeout, **feed)
-    if res.returncode != 0:
-        err = res.stderr.decode(errors="replace").strip().splitlines()
-        raise FsError(err[-1] if err else t("backend.files.couldNotSaveFile"))
-    return res.stdout.decode(errors="replace")
+    res = subprocess.run(ssh.node_argv(cmd), input=data, capture_output=True, timeout=timeout)
+    return _piped(res.returncode, res.stdout, res.stderr)
+
+
+PIECE = 64 * 1024
+
+
+def pipe_file(ssh: SshMaster, script: str, args: list[str], data: BinaryIO, sent: Callable[[int], None],
+              timeout: float = 900) -> str:
+    """pipe for an open file, a piece at a time: sent(bytes so far) after each, for a percentage."""
+    cmd = f"bash -c {q(script)} _ " + " ".join(q(a) for a in args)
+    p = subprocess.Popen(ssh.node_argv(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    late = threading.Timer(timeout, p.kill)  # a dead connection leaves the write below waiting for ever
+    late.start()
+    try:
+        n = 0
+        try:
+            while piece := data.read(PIECE):
+                p.stdin.write(piece)
+                n += len(piece)
+                sent(n)
+            p.stdin.flush()
+        except (BrokenPipeError, OSError):  # quiet: the script ended early; its own error says why, below
+            pass
+        out, err = p.communicate()
+    finally:
+        late.cancel()
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    return _piped(p.returncode, out, err)
 
 
 def write_bytes(ssh: SshMaster, path: str, data: bytes) -> None:

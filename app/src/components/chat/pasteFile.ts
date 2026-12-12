@@ -6,7 +6,7 @@ import { inTauri } from '../app/platform'
 import { noted } from '../report/recent'
 
 type Item = { kind: string; getAsFile: () => File | Blob | null }
-type Pasted = { items: ArrayLike<Item>; getData: (kind: string) => string }
+type Pasted = { items: ArrayLike<Item>; types?: ArrayLike<string>; getData: (kind: string) => string }
 
 /** The files a paste carries itself (Windows and browsers give their bytes). */
 export const filesIn = (data: Pasted): File[] => Array.from(data.items).filter((i) => i.kind === 'file')
@@ -17,7 +17,11 @@ const LOCAL = /^(?:file:\/\/|\/[^/\s][^/]*\/|[A-Za-z]:\\|\\\\)/
 /** A paste that brings only where the files are (Linux gives a copied file as text): worth asking the system whether
  *  files are copied. A path you copied as text looks the same, and then pastes as text. */
 export function maybeCopied(data: Pasted): boolean {
-  if (/^file:\/\//m.test(data.getData('text/uri-list'))) return true
+  const uris = data.getData('text/uri-list')
+  if (/^file:\/\//m.test(uris)) return true
+  // Linux's web view names the kind and hides the rest; left alone, it typed the file's path into the message
+  // (2026-12-11 owner: "remove the link that you are sending when I paste the pdf")
+  if (!uris && !data.getData('text/plain') && Array.from(data.types ?? []).includes('text/uri-list')) return true
   const lines = data.getData('text/plain').split(/\r?\n/).filter((l) => l.trim())
   return lines.length > 0 && lines.every((l) => LOCAL.test(l))
 }

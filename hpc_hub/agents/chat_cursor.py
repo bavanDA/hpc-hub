@@ -417,7 +417,8 @@ def send_command(session: str, text: str, draft: str = "", node: str = "") -> st
 
 def key_command(session: str, key: str, node: str = "") -> str:
     """The keys for an answer: the key Cursor names beside a choice (y, n, tab, btab), escape (stops Cursor while it
-    works and gives your message back into its box, as Claude does), enter, move:+N (down N choices, then Enter) or go:+N (only down)."""
+    works and gives your message back into its box, as Claude does), enter, move:+N (down N choices, then Enter) or
+    go:+N (only down)."""
     move = MOVE.match(key)
     if move:
         n = int(move.group(2))

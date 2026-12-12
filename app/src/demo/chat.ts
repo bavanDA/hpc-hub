@@ -84,7 +84,9 @@ export const answers: Record<string, unknown> = {
   'chat.where': () => ({ chat_id: '3f2a9c1e-1111-4222-8333-444455556666', folder: '/home/jdoe/thesis' }),
   'chat.screen': ({ session }: { session: string }): Screen => codex(session)
     ? { busy: false, mode: 'ask', ask: null, ready: true, box: true, draft: '', using: { model: 'GPT-X', effort: 'medium' } }
-    : { busy: Date.now() < busyUntil, mode, ask: answered ? null : ASK },
+    : { busy: Date.now() < busyUntil, mode, ask: answered ? null : ASK, agents: [
+      { kind: 'fork', task: 'Reading the timings of the last runs', time: '1m 37s', tokens: '↓ 64.5k tokens' },
+      { kind: 'Explore', task: 'Looking for where the batch size is set', time: '42s', tokens: '↓ 12.1k tokens' }] },
   'chat.key': ({ key }: { key: string }) => { if (/^[1-3]$/.test(key)) answered = key; return null },
   'chat.send': ({ text, session }: { text: string; session: string }) => {
     if (!codex(session)) say(text)

@@ -85,7 +85,8 @@ def test_a_slow_screen_never_gets_a_second_enter(show):
 def test_the_next_question_is_left_alone(show):
     for after in ({"question": "Another one?", "detail": "", "options": [{"key": "move:+0", "label": "Yes"}]},
                   {"question": "Do you trust this folder?", "detail": "rm x", "options": [
-                      {"key": "move:+0", "label": "No, exit"}, {"key": "move:+1", "label": "Yes, I trust this folder"}]}):
+                      {"key": "move:+0", "label": "No, exit"},
+                      {"key": "move:+1", "label": "Yes, I trust this folder"}]}):
         menu = show(Menu(TRUST, after=after))
         chat.key("wulver", CLAUDE, "move:+1")
         assert menu.chose == "Yes, I trust this folder" and menu.sent == [["Down"], ["Enter"]]

@@ -5,6 +5,7 @@ backend runs the terminal: terminals.open_channel opens a PTY channel, its outpu
 events {id, data in base64}, its end as "term-exit" {id, code}."""
 
 import base64
+import io
 import itertools
 import queue
 import re
@@ -148,7 +149,7 @@ if [ -n "$want" ] && [ -d "$want" ] && mkdir -p -- "$want/tmp/pasted" 2>/dev/nul
 else
   dir="$HOME/.hpc-hub/pasted"
   mkdir -p -- "$dir"
-  chmod 700 -- "$dir"
+  chmod 700 "$dir"
 fi
 umask 077
 part=$(mktemp -- "$dir/.part-XXXXXX")
@@ -179,10 +180,10 @@ def pasted_name(name: str) -> str:
 
 
 @method("terminals.paste_file", slow=True)
-def paste_file(cluster: str, folder: str, name: str = "", data: str = "", path: str = "") -> str:
+def paste_file(cluster: str, folder: str, name: str = "", data: str = "", path: str = "", id: str = "") -> str:
     """A file pasted into an agent's chat (a PDF, a table): it goes into tmp/pasted in the chat's folder, where the
     agent may read without asking, and the message gets its path. path: a file copied on this computer; else data,
-    its bytes as base64, with its name."""
+    its bytes as base64, with its name. id: names it in the "paste-progress" events ({id, percent}) meanwhile."""
     ssh = hub().connected(cluster).ssh
     if path:
         here = Path(path)
@@ -192,14 +193,28 @@ def paste_file(cluster: str, folder: str, name: str = "", data: str = "", path: 
         if size > PASTE_FILE_MAX:
             raise ValueError(t("backend.terminals.fileTooBig", name=here.name, mb=PASTE_FILE_MAX // 1024 // 1024))
         with here.open("rb") as f:
-            return remote_fs.pipe(ssh, PASTE_FILE_SH, [folder, pasted_name(here.name)], f, timeout=900)
+            return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(here.name)], f, _percent(id, size))
     try:
         raw = base64.b64decode(data, validate=True)
     except ValueError as e:
         raise ValueError(t("backend.terminals.fileUnread", name=name)) from e
     if len(raw) > PASTE_MAX:
         raise ValueError(t("backend.terminals.fileTooBig", name=name, mb=PASTE_MAX // 1024 // 1024))
-    return remote_fs.pipe(ssh, PASTE_FILE_SH, [folder, pasted_name(name)], raw, timeout=300)
+    return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(name)], io.BytesIO(raw),
+                               _percent(id, len(raw)), timeout=300)
+
+
+def _percent(id: str, size: int):
+    """Says each new percent of a pasted file that went out; 99 at most, as the cluster still has to save it."""
+    last = -1
+
+    def sent(n: int) -> None:
+        nonlocal last
+        now = min(99, n * 100 // max(size, 1))
+        if id and now != last:
+            last = now
+            hub().emit("paste-progress", {"id": id, "percent": now})
+    return sent
 
 
 @method("terminals.buffer")

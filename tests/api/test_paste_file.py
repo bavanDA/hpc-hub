@@ -16,9 +16,15 @@ PDF = b"%PDF-1.7\n" + bytes(range(256)) * 20
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the local bash stands in for the cluster")
 
 
+SAID = []
+
+
 class Hub:
     def connected(self, cluster):
         return type("S", (), {"ssh": LocalShell()})()
+
+    def emit(self, name, data):
+        SAID.append((name, data))
 
 
 @pytest.fixture
@@ -28,6 +34,7 @@ def chat(monkeypatch, tmp_path):
     folder.mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(terminals, "hub", Hub)
+    SAID.clear()
     return folder
 
 
@@ -120,3 +127,41 @@ def test_a_failed_write_says_why(chat, monkeypatch):
     monkeypatch.setattr(terminals, "PASTE_FILE_SH", "echo 'No space left on device' >&2; exit 1")
     with pytest.raises(remote_fs.FsError, match="No space left"):
         terminals.paste_file("wulver", str(chat), name="x.pdf", data=b64())
+
+
+def test_the_percentage_goes_up_and_names_its_file(chat, tmp_path):
+    """2026-12-11 owner: "show uploading percent"."""
+    here = tmp_path / "big.pdf"
+    here.write_bytes(PDF * 400)
+    terminals.paste_file("wulver", str(chat), path=str(here), id="tab1:3")
+    assert {name for name, _ in SAID} == {"paste-progress"} and {d["id"] for _, d in SAID} == {"tab1:3"}
+    percents = [d["percent"] for _, d in SAID]
+    assert percents == sorted(set(percents)) and len(percents) > 5 and percents[-1] == 99  # not saved there yet
+    assert (chat / "tmp" / "pasted" / "big.pdf").read_bytes() == PDF * 400
+    SAID.clear()
+    terminals.paste_file("wulver", str(chat), name="x.pdf", data=b64(), id="tab1:4")
+    assert SAID[-1] == ("paste-progress", {"id": "tab1:4", "percent": 99})
+    SAID.clear()
+    terminals.paste_file("wulver", str(chat), path=str(here))  # nobody asked
+    assert SAID == []
+
+
+def test_an_empty_file(chat, tmp_path):
+    (tmp_path / "empty.txt").touch()
+    path = terminals.paste_file("wulver", str(chat), path=str(tmp_path / "empty.txt"), id="a")
+    assert open(path).read() == ""
+
+
+def test_a_cluster_that_stops_listening_says_its_own_reason(chat, tmp_path, monkeypatch):
+    big = tmp_path / "big.pdf"
+    big.write_bytes(PDF * 400)
+    monkeypatch.setattr(terminals, "PASTE_FILE_SH", "echo 'Disk quota exceeded' >&2; exit 1")
+    with pytest.raises(remote_fs.FsError, match="Disk quota exceeded"):
+        terminals.paste_file("wulver", str(chat), path=str(big), id="a")
+
+
+def test_a_dead_connection_ends(chat, monkeypatch):
+    import io
+    with pytest.raises(remote_fs.FsError):
+        remote_fs.pipe_file(LocalShell(), "exec sleep 30", [], io.BytesIO(b"x" * 10_000_000), lambda n: None,
+                            timeout=0.5)

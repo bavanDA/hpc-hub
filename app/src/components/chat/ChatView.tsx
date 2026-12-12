@@ -10,7 +10,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 
 import { t, tx } from '../../i18n'
 import { useGo } from '../../nav'
-import { copyText, readImage } from '../app/clipboard'
+import { copyText, readClipboard, readImage } from '../app/clipboard'
 import { ContextMenu, type MenuItem } from '../files/ContextMenu'
 import { chatMenu } from './chatMenu'
 import { openLimits } from './limits'
@@ -20,6 +20,7 @@ import { chromeProfilesListed, getProfiles, openLink, pickProfile } from '../app
 import { MarkdownView } from '../markdown/MarkdownView'
 import { splitHits } from '../reader/hits'
 import { TextFind } from '../reader/TextFind'
+import { useEvent } from '../../hooks'
 import { useToast } from '../useToast'
 import { call } from '../../rpc'
 import { codexSlug, effortChoices, effortLine, effortValue, modelChoices, modelLine, type CodexModel } from './codexModels'
@@ -34,7 +35,9 @@ import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pe
 import { openSpot } from './openSpot'
 import { mayHoldPicture, pictureIn, splitPictures, withPictures } from './pasteImage'
 import { copiedFiles, filesIn, maybeCopied, nameOf, splitFiles, typeInto, withFiles } from './pasteFile'
+import { AgentsAtWork } from './AgentsAtWork'
 import { FileChip } from './FileChip'
+import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
 import type { Spot } from './paths'
 import { useChat } from './useChat'
@@ -55,6 +58,8 @@ const Open = createContext<(s: Spot) => void>(() => {})
 const Who = createContext('Claude')
 // on a phone: the phone's layout, and Android's Back for what opens over the chat
 const Phone = createContext(false)
+// a file you pasted, clicked: shown over the chat
+const View = createContext<(path: string) => void>(() => {})
 const Where = createContext('')  // the tab's cluster: your pictures come from there
 const Over = createContext(false)  // the session is over: a command with no result was cut off, not running
 /** Android's Back closes what is open (the phone's useBackLayer). */
@@ -165,13 +170,13 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
  *  their paths. */
 function Said({ text, className }: { text: string; className: string }) {
   const cluster = useContext(Where)
-  const open = useContext(Open)
+  const view = useContext(View)
   const { rest, files } = splitFiles(text)
   const { words, paths } = splitPictures(rest)
   return <>
     <Pictures cluster={cluster} paths={paths} />
     {files.length > 0 && <div className={`flex max-w-full flex-wrap justify-end gap-1.5${paths.length ? ' mt-1.5' : ''}`}>
-      {files.map((path, i) => <FileChip key={`${i}-${path}`} name={nameOf(path)} onOpen={() => open({ path })} />)}</div>}
+      {files.map((path, i) => <FileChip key={`${i}-${path}`} name={nameOf(path)} onOpen={() => view(path)} />)}</div>}
     {words && <div className={`${className}${paths.length || files.length ? ' mt-1.5' : ''}`}><Hl text={words} /></div>}
   </>
 }
@@ -463,13 +468,18 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   }
   const unpick = (id: number) => setPics((ps) => ps.filter((x) => x.id !== id))
   // any other file pasted (a PDF, a table) goes to tmp/pasted in the chat's folder, and waits above the box by name
-  const [files, setFiles] = useState<{ id: number; name: string; path: string | null }[]>([])
+  const [files, setFiles] = useState<{ id: number; name: string; path: string | null; percent: number }[]>([])
+  const [viewing, setViewing] = useState<string | null>(null)
+  useBack(() => setViewing(null), !!viewing)
+  const pasteId = (id: number) => `${tab.key}:${id}`
+  useEvent<{ id: string; percent: number }>('paste-progress', (p) =>
+    setFiles((fs) => fs.some((x) => pasteId(x.id) === p.id) ? fs.map((x) => (pasteId(x.id) === p.id ? { ...x, percent: p.percent } : x)) : fs))
   const pasteFile = (from: string | File) => {
     const id = ++picIds.current
     const name = typeof from === 'string' ? nameOf(from) : from.name
-    setFiles((fs) => [...fs, { id, name, path: null }])
+    setFiles((fs) => [...fs, { id, name, path: null, percent: 0 }])
     const what = typeof from === 'string' ? Promise.resolve({ path: from }) : toBase64(from).then((data) => ({ data, name }))
-    what.then((w) => call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, ...w }))
+    what.then((w) => call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, id: pasteId(id), ...w }))
       .then((path) => setFiles((fs) => fs.map((x) => (x.id === id ? { ...x, path } : x))))
       .catch((e: Error) => {
         setFiles((fs) => fs.filter((x) => x.id !== id))
@@ -487,7 +497,9 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       void copiedFiles().then((paths) => (paths.length ? paths : inside).forEach(pasteFile))
     } else if (inTauri && maybeCopied(e.clipboardData)) {
       e.preventDefault()
-      void copiedFiles().then((paths) => { if (paths.length) paths.forEach(pasteFile); else typeInto(box, text, setDraft) })
+      void copiedFiles().then((paths) => { if (paths.length) paths.forEach(pasteFile)
+        else void (text ? Promise.resolve(text) : readClipboard()).then((s) => { if (s) typeInto(box, s, setDraft) })
+      })
     } else if (mayHoldPicture(e.clipboardData)) void readImage().then(async (b) => {  // some webviews give a paste no picture
       if (b) pastePicture(b)
       else (await copiedFiles()).forEach(pasteFile)
@@ -541,7 +553,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const strip = (pics.length > 0 || files.length > 0) && (  // what you pasted, small, above your words: a click shows it, x takes it out
     <div className={`flex flex-wrap gap-2 ${phone ? 'px-1 pt-1.5' : 'pt-1.5'}`}>
       {pics.map((x) => <Thumb key={x.id} cluster={tab.cluster} path={x.path ?? ''} url={x.url} busy={!x.path} onRemove={() => unpick(x.id)} />)}
-      {files.map((x) => <FileChip key={x.id} name={x.name} busy={!x.path} onRemove={() => setFiles((fs) => fs.filter((f) => f.id !== x.id))} />)}
+      {files.map((x) => <FileChip key={x.id} name={x.name} busy={!x.path} percent={x.percent} onOpen={() => setViewing(x.path)}
+        onRemove={() => setFiles((fs) => fs.filter((f) => f.id !== x.id))} />)}
     </div>
   )
   const command = (c: string) => {
@@ -650,6 +663,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     <Phone.Provider value={phone}>
     <Over.Provider value={over}>
     <Where.Provider value={tab.cluster}>
+    <View.Provider value={setViewing}>
     <Back.Provider value={useBack}>
     <div className="absolute inset-0 z-[6] flex flex-col bg-view">
       {phone ? (
@@ -672,6 +686,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         {controls}
       </div>
       )}
+      {viewing && <FileView cluster={tab.cluster} path={viewing} onClose={() => setViewing(null)}
+        onCode={phone ? undefined : () => { setViewing(null); open({ path: viewing }) }} />}
       {turbo && <RunClustersDialog cluster={tab.cluster} folder={state.cwd} onClose={() => setTurbo(false)}
         onSend={(message) => submit(message)} />}
 
@@ -830,6 +846,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               )}
             </div>
           )}
+          <AgentsAtWork agents={screen?.agents} phone={phone} />
           {phone && strip}
           <div className={phone ? 'flex items-end gap-1.5 rounded-3xl border border-line-strong bg-window p-1'
             : 'flex flex-col gap-2 rounded-2xl border border-line-strong bg-window px-3 py-2.5'}>
@@ -865,6 +882,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       </div>
     </div>
     </Back.Provider>
+    </View.Provider>
     </Where.Provider>
     </Over.Provider>
     </Phone.Provider>

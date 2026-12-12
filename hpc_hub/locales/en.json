@@ -2821,7 +2821,14 @@
         "remove": "Remove {name}",
         "uploading": "{name} is still going up to the cluster. Send in a moment.",
         "addWords": "Add a few words about the file, then send",
-        "couldNotPaste": "Could not paste the file: {error}"
+        "couldNotPaste": "Could not paste the file: {error}",
+        "inCode": "Open in Code"
+      },
+      "agents": {
+        "working": {
+          "one": "{n} agent working",
+          "other": "{n} agents working"
+        }
       },
       "view": {
         "copyReply": "Copy {who}'s reply",
