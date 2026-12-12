@@ -7,7 +7,8 @@ import page from './TabWindowPage.tsx?raw'
 describe('a tab window', () => {
   it('follows the theme picked in the main window while it is open', () => {
     expect(page).toContain("import { followAppearance, setAppearance } from '../../../theme'")
-    expect(page).toContain("    return followAppearance()  // a theme picked in the main window while this one is open shows here too")
-    expect(page.indexOf("return followAppearance()")).toBeLessThan(page.indexOf("  }, [spec])"))  // the effect's own cleanup
+    expect(page).toContain("    const stops = [followAppearance(), followFonts()]")
+    expect(page).toContain("    return () => stops.forEach((stop) => stop())")
+    expect(page.indexOf("return () => stops")).toBeLessThan(page.indexOf("  }, [spec])"))  // the effect's own cleanup
   })
 })

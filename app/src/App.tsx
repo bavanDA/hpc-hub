@@ -12,7 +12,7 @@ import { GROUPS, HOME, type Page } from './components/app/pages'
 import { setupFor, withoutSetup, type SetupStatus } from './components/app/setup'
 import { ThemeStep } from './components/app/ThemeStep'
 import { closeLeftWindows, hearAsks } from './components/terminals/window/answer'
-import { experimentsOf, NO_EXPERIMENTS, type Experiments, type Preferences } from './components/app/types'
+import { experimentsOf, fontsOf, NO_EXPERIMENTS, type Experiments, type Preferences } from './components/app/types'
 import { useWatch } from './components/app/watch'
 import { Welcome } from './components/app/Welcome'
 import { useBackupAlertWatch } from './components/backup/alerts'
@@ -35,6 +35,7 @@ import { t } from './i18n'
 import { leave, NavContext } from './nav'
 import { Clusters } from './pages/Clusters'
 import { call } from './rpc'
+import { setFonts } from './fonts'
 import { setAppearance } from './theme'
 
 // Pages load the first time you open them, so the app starts fast (Clusters is the first screen)
@@ -118,6 +119,7 @@ export default function App() {
     call<Preferences>('preferences.get').then((p) => {
       setExperiments(experimentsOf(p))
       setAppearance(p.appearance)
+      setFonts(fontsOf(p))
       setMenuBar(!!p.menu_bar)
       if (off(start as Page, experimentsOf(p))) setPage('clusters')  // ?page=latex while it's off
     }).catch(noted('Could not read the preferences at start')).finally(() => setPrefsRead(true))

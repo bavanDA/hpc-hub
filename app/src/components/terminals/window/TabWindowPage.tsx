@@ -3,9 +3,10 @@ import { useEffect, useMemo } from 'react'
 import { t } from '../../../i18n'
 import { NavContext } from '../../../nav'
 import { call } from '../../../rpc'
+import { followFonts, setFonts } from '../../../fonts'
 import { followAppearance, setAppearance } from '../../../theme'
 import type { TmuxSession } from '../../../types/terminals'
-import type { Preferences } from '../../app/types'
+import { fontsOf, type Preferences } from '../../app/types'
 import { load } from '../../clusters/store'
 import { noted } from '../../report/recent'
 import { ToastProvider } from '../../toast'
@@ -68,13 +69,15 @@ export function TabWindow() {
   useSessionState(spec?.cluster ?? '')
   useEffect(() => {
     load()
-    call<Preferences>('preferences.get').then((p) => setAppearance(p.appearance))
+    call<Preferences>('preferences.get').then((p) => { setAppearance(p.appearance); setFonts(fontsOf(p)) })
       .catch(noted('Could not read the preferences in a tab window'))
     if (spec) {
       openSession(spec.cluster, { name: spec.session, kind: spec.kind, node: spec.node, title: spec.title,
         color: spec.color } as TmuxSession)
     }
-    return followAppearance()  // a theme picked in the main window while this one is open shows here too
+    // a theme or fonts picked in the main window while this one is open show here too
+    const stops = [followAppearance(), followFonts()]
+    return () => stops.forEach((stop) => stop())
   }, [spec])
   // another page (a file in Code, a cluster to sign in to) is the main window's
   const nav = useMemo(() => ({ go: (page: string, params: Record<string, string> = {}) =>

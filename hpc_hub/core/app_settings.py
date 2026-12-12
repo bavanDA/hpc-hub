@@ -22,6 +22,12 @@ class AppSettings:
     auto_reconnect: bool = True  # a dropped cluster connects again by itself once the network is back
     dictionary: bool = False  # click a word in a chat to see what it means (looked up online, the word only)
     appearance: str = "system"  # system (follows the computer), light, dark or a named one
+    # 2026-12-12: the window's text in four sizes (menus, lists, tabs, dialogs: index.css --text-scale), and the font
+    # of terminals and code, one found on the computer or "" for HPC Hub's own, with a size for each
+    text_size: str = "normal"
+    mono_font: str = ""
+    terminal_font_size: int = 14
+    code_font_size: int = 13
     # Windows and Linux: File, Edit, View, Go and Help across the top of the window (2026-12-02, the owner: "it
     # should be optional"); off by default. A Mac always has its own menu bar
     menu_bar: bool = False
@@ -39,3 +45,5 @@ class AppSettings:
 
 EXPERIMENTS = ("experimental_papers", "experimental_skills", "experimental_schedules")
 APPEARANCES = ("system", "light", "dark", "charcoal", "daylight", "frost", "dusk", "sand")
+TEXT_SIZES = ("small", "normal", "large", "larger")
+FONT_SIZE_RANGE = (8, 40)  # points of a terminal's or an editor's text, both ends included

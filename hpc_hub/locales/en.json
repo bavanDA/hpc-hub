@@ -63,6 +63,21 @@
       "search": "Search settings",
       "noMatch": "No matching settings",
       "theme": "Theme",
+      "text": "Text",
+      "textSize": "Text size",
+      "textSizeNote": "Menus, lists, tabs and dialogs. Terminals and code have sizes of their own.",
+      "textSizes": {
+        "small": "Small",
+        "normal": "Normal",
+        "large": "Large",
+        "larger": "Larger"
+      },
+      "fonts": "Fonts",
+      "monoFont": "Font for terminals and code",
+      "monoFontNote": "The fixed-width fonts found on this computer.",
+      "monoDefault": "HPC Hub's own",
+      "terminalSize": "Terminal text size",
+      "codeSize": "Code text size",
       "couldNotLoad": "Could not load: {error}",
       "couldNotSave": "Could not save: {error}",
       "themes": {
@@ -6655,7 +6670,9 @@
       },
       "lockSetupExpired": "This setup expired. Start again",
       "lockCodeWrong": "That code doesn't match. Check the phone's clock and try again",
-      "appearanceIs": "Appearance is one of {choices}"
+      "appearanceIs": "Appearance is one of {choices}",
+      "textSizeIs": "Text size is one of {choices}",
+      "fontSizeIs": "A font size is a whole number from {low} to {high}"
     },
     "logins": {
       "passwordFor": "Password for {username} on {name}",

@@ -65,6 +65,8 @@ A mark is a named place in the history. Add one while you are reading earlier ou
 
 In **Settings**, under **Terminals**, use **Select to copy** and the **Monitoring bar**. The **Monitoring bar** shows CPU, memory, and network under each terminal.
 
+Under **Fonts** on the same page, pick the font for terminals and code from the fixed-width fonts on your computer, and a text size for terminals and one for code. The size of everything else (menus, lists, tabs, dialogs) is **Text size** under **General**.
+
 ## Pasting an image
 
 Agents such as Claude and Codex run on the cluster, so they can't see your computer's clipboard. When you paste an
