@@ -101,6 +101,9 @@ def test_each_request_is_answered_with_what_the_handler_says(home):
     p.pass_once(wait=True)
     assert _res(home, "a1")["result"] == "clusters" and _res(home, "b2")["result"] == "plan"
     assert sorted(seen) == [("clusters", "wulver"), ("plan", "wulver")]
+    end = time.time() + 5
+    while list(home.glob("req-*")) and time.time() < end:  # taken away just after the answer is in place
+        time.sleep(0.01)
     assert not list(home.glob("req-*"))
 
 
