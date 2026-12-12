@@ -392,7 +392,7 @@ CLEAR_MAX = 40  # lines of a draft cleared at most
 
 def _keys(session: str, keys: list[str]) -> str:
     target = shlex.quote(session + ":")
-    return f" && {GAP} && ".join(f"tmux send-keys -t {target} {k}" for k in keys)
+    return tmux.leave_scroll(target) + f" && {GAP} && ".join(f"tmux send-keys -t {target} {k}" for k in keys)
 
 
 def clear_keys(draft: str) -> list[str]:

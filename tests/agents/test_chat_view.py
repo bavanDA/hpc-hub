@@ -162,7 +162,7 @@ def test_working_and_the_mode_come_from_the_footer():
 
 def test_only_known_keys_are_sent():
     assert chat_view.key_command("hpchub-claude-1-3f2a9c1e", "2", "n0042").endswith(
-        "'tmux send-keys -t hpchub-claude-1-3f2a9c1e: 2'")
+        "&& tmux send-keys -t hpchub-claude-1-3f2a9c1e: 2'")
     assert "BTab" in chat_view.key_command("s", "mode")
     with pytest.raises(ValueError):
         chat_view.key_command("s", "C-c")

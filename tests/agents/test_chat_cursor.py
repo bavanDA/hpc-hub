@@ -254,7 +254,7 @@ def test_plan_mode_from_under_the_box():
 
 def test_keys_go_one_at_a_time_and_only_known_ones():
     line = chat_cursor.key_command("hpchub-cursor-1-0ebb16f4", "move:+2")
-    assert line.count("tmux send-keys") == 3 and line.count("sleep 0.15") == 2
+    assert line.count("tmux send-keys -t") == 3 and line.count("sleep 0.15") == 2
     assert line.endswith("send-keys -t hpchub-cursor-1-0ebb16f4: Enter")
     assert chat_cursor.key_command("s", "btab").endswith("send-keys -t s: BTab")
     assert chat_cursor.key_command("s", "y").endswith("send-keys -t s: y")
