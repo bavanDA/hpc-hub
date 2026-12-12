@@ -211,15 +211,23 @@ class ClusterSession(NodesMixin):
             self.vpn_only = True
             vpn_up = self.vpn.is_active()
             self.vpn_only = False
-        if not (vpn_up or alive) or self.state != State.DISCONNECTED:
-            return
-        self.vpn_used, self.vpn_only = vpn_up, not alive
-        self.ssh = ssh if alive else None
+        with self._starting:
+            if not (vpn_up or alive) or self.state != State.DISCONNECTED:
+                return
+            self.vpn_used, self.vpn_only = vpn_up, not alive
+            self.ssh = ssh if alive else None
         if alive:
             self._reuse_running_job(quiet=True)
             self._read_limits()  # a newer app may read more of them
-        self._log("Picked up running " + ("SSH session" if alive else "VPN"))
-        self._set(State.CONNECTED, "" if alive else t("backend.connect.vpnOnly"))
+        with self._starting:
+            # You pressed Connect while that read the cluster (up to a minute over a login that no longer answers): the
+            # card is the sign-in's. 2026-12-08 report: this set it to Connected under the sign-in, which had just
+            # ended that login, and the card then said "Connection lost"
+            if self.state != State.DISCONNECTED or (alive and self.ssh is not ssh):
+                self._log("Connect was pressed before the login from before was picked up, so the sign-in goes on")
+                return
+            self._log("Picked up running " + ("SSH session" if alive else "VPN"))
+            self._set(State.CONNECTED, "" if alive else t("backend.connect.vpnOnly"))
         if alive and not self.allocation:  # a node request still in the queue shows on the card again
             self._thread = threading.Thread(target=self._guarded, args=(self._wait_for_earlier_request,),
                                             daemon=True)
