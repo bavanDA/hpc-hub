@@ -38,9 +38,14 @@ def test_a_window_that_said_bye_closed_and_one_that_did_not_went_away(tmp_path):
     assert _log(tmp_path / "b").rstrip().endswith(applog.DIED)
 
 
+# the crash below is on purpose: not dumpable (PR_SET_DUMPABLE 0), so Linux's crash reporter isn't told of it
+# (2026-12-11 owner: "I keep getting crash in my system": Fedora kept a crash for each run of the tests)
+QUIET = "import ctypes; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); " if sys.platform == "linux" else ""
+
+
 def test_python_dying_leaves_its_last_words(tmp_path):
-    res = _run("from hpc_hub.core import applog; applog.start('1'); import faulthandler; faulthandler._sigsegv()",
-               tmp_path)
+    res = _run(QUIET + "from hpc_hub.core import applog; applog.start('1'); import faulthandler; "
+               "faulthandler._sigsegv()", tmp_path)
     assert res.returncode != 0
     assert "Fatal Python error" in _log(tmp_path)
 
