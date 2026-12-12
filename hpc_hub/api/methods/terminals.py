@@ -7,11 +7,13 @@ events {id, data in base64}, its end as "term-exit" {id, code}."""
 import base64
 import itertools
 import queue
+import re
 import shlex
 import threading
 import time
 import traceback
 from dataclasses import asdict
+from pathlib import Path
 
 from ...core import applog, downloads, remote
 from ...core.ssh import CHANNEL
@@ -130,6 +132,74 @@ def paste_image(cluster: str, data: str, kind: str) -> str:
     if len(raw) > PASTE_MAX:
         raise ValueError(t("backend.terminals.imageTooBig", mb=PASTE_MAX // 1024 // 1024))
     return remote_fs.pipe(hub().connected(cluster).ssh, PASTE_SH, [ext], raw, timeout=120)
+
+
+PASTE_FILE_MAX = 500 * 1024 * 1024  # bytes of one copied file
+BAD_IN_PASTED = re.compile(r"[^\w.+@%-]+")  # the path goes into a message: no spaces, quotes or shell characters
+# Saves stdin as $2 in $1/tmp/pasted, which git leaves alone (its own .gitignore), or in ~/.hpc-hub/pasted when that
+# folder is missing, read-only or someone else's. A taken name gets -2, -3...: nothing is written over. Prints the path
+PASTE_FILE_SH = r"""
+set -e
+want=$1; name=$2; dir=
+if [ -n "$want" ] && [ -d "$want" ] && mkdir -p -- "$want/tmp/pasted" 2>/dev/null \
+    && [ -O "$want/tmp/pasted" ] && [ -w "$want/tmp/pasted" ]; then
+  dir=$(cd -- "$want" && pwd)/tmp/pasted
+  [ -e "$dir/.gitignore" ] || printf '*\n' > "$dir/.gitignore"
+else
+  dir="$HOME/.hpc-hub/pasted"
+  mkdir -p -- "$dir"
+  chmod 700 -- "$dir"
+fi
+umask 077
+part=$(mktemp -- "$dir/.part-XXXXXX")
+trap 'rm -f -- "$part"' EXIT
+cat > "$part"
+stem=$name; ext=
+case $name in ?*.*) stem=${name%.*}; ext=.${name##*.};; esac
+file=$dir/$name; n=1
+until (set -C; : > "$file") 2>/dev/null; do
+  [ -e "$file" ] || [ -L "$file" ] || { echo "Could not write $file" >&2; exit 1; }
+  n=$((n + 1)); file=$dir/$stem-$n$ext
+done
+mv -f -- "$part" "$file"
+trap - EXIT
+printf '%s' "$file"
+"""
+
+
+def pasted_name(name: str) -> str:
+    """A file's name as it is kept on the cluster: one word, so its path stays whole inside a message."""
+    stem, dot, ext = re.split(r"[\\/]", name)[-1].rpartition(".")
+    stem, ext = (stem, ext) if stem else (dot + ext if dot else ext, "")
+    clean = lambda x: BAD_IN_PASTED.sub("_", x).strip("_.-")  # noqa: E731
+    stem, ext = clean(stem), clean(ext)[:20]
+    while len(stem.encode()) > 180:
+        stem = stem[:-1]
+    return (stem or "file") + (f".{ext}" if ext else "")
+
+
+@method("terminals.paste_file", slow=True)
+def paste_file(cluster: str, folder: str, name: str = "", data: str = "", path: str = "") -> str:
+    """A file pasted into an agent's chat (a PDF, a table): it goes into tmp/pasted in the chat's folder, where the
+    agent may read without asking, and the message gets its path. path: a file copied on this computer; else data,
+    its bytes as base64, with its name."""
+    ssh = hub().connected(cluster).ssh
+    if path:
+        here = Path(path)
+        if here.is_dir():
+            raise ValueError(t("backend.terminals.pastedFolder", name=here.name))
+        size = here.stat().st_size
+        if size > PASTE_FILE_MAX:
+            raise ValueError(t("backend.terminals.fileTooBig", name=here.name, mb=PASTE_FILE_MAX // 1024 // 1024))
+        with here.open("rb") as f:
+            return remote_fs.pipe(ssh, PASTE_FILE_SH, [folder, pasted_name(here.name)], f, timeout=900)
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError as e:
+        raise ValueError(t("backend.terminals.fileUnread", name=name)) from e
+    if len(raw) > PASTE_MAX:
+        raise ValueError(t("backend.terminals.fileTooBig", name=name, mb=PASTE_MAX // 1024 // 1024))
+    return remote_fs.pipe(ssh, PASTE_FILE_SH, [folder, pasted_name(name)], raw, timeout=300)
 
 
 @method("terminals.buffer")

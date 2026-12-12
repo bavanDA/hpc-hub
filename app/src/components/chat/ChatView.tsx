@@ -15,6 +15,7 @@ import { ContextMenu, type MenuItem } from '../files/ContextMenu'
 import { chatMenu } from './chatMenu'
 import { openLimits } from './limits'
 import { RunClustersDialog } from '../multirun/RunClustersDialog'
+import { inTauri } from '../app/platform'
 import { chromeProfilesListed, getProfiles, openLink, pickProfile } from '../app/openLink'
 import { MarkdownView } from '../markdown/MarkdownView'
 import { splitHits } from '../reader/hits'
@@ -32,6 +33,8 @@ import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
 import { openSpot } from './openSpot'
 import { mayHoldPicture, pictureIn, splitPictures, withPictures } from './pasteImage'
+import { copiedFiles, filesIn, maybeCopied, nameOf, splitFiles, typeInto, withFiles } from './pasteFile'
+import { FileChip } from './FileChip'
 import { Pictures, rememberPicture, Thumb } from './pictures'
 import type { Spot } from './paths'
 import { useChat } from './useChat'
@@ -158,13 +161,18 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
   )
 }
 
-/** A message of yours: the pictures you pasted (pictures.tsx), then your words, without the pictures' paths. */
+/** A message of yours: the pictures and files you pasted (pictures.tsx, FileChip.tsx), then your words, without
+ *  their paths. */
 function Said({ text, className }: { text: string; className: string }) {
   const cluster = useContext(Where)
-  const { words, paths } = splitPictures(text)
+  const open = useContext(Open)
+  const { rest, files } = splitFiles(text)
+  const { words, paths } = splitPictures(rest)
   return <>
     <Pictures cluster={cluster} paths={paths} />
-    {words && <div className={`${className}${paths.length ? ' mt-1.5' : ''}`}><Hl text={words} /></div>}
+    {files.length > 0 && <div className={`flex max-w-full flex-wrap justify-end gap-1.5${paths.length ? ' mt-1.5' : ''}`}>
+      {files.map((path, i) => <FileChip key={`${i}-${path}`} name={nameOf(path)} onOpen={() => open({ path })} />)}</div>}
+    {words && <div className={`${className}${paths.length || files.length ? ' mt-1.5' : ''}`}><Hl text={words} /></div>}
   </>
 }
 
@@ -454,10 +462,36 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     })
   }
   const unpick = (id: number) => setPics((ps) => ps.filter((x) => x.id !== id))
-  const onPaste = (e: PasteEvent) => {
+  // any other file pasted (a PDF, a table) goes to tmp/pasted in the chat's folder, and waits above the box by name
+  const [files, setFiles] = useState<{ id: number; name: string; path: string | null }[]>([])
+  const pasteFile = (from: string | File) => {
+    const id = ++picIds.current
+    const name = typeof from === 'string' ? nameOf(from) : from.name
+    setFiles((fs) => [...fs, { id, name, path: null }])
+    const what = typeof from === 'string' ? Promise.resolve({ path: from }) : toBase64(from).then((data) => ({ data, name }))
+    what.then((w) => call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, ...w }))
+      .then((path) => setFiles((fs) => fs.map((x) => (x.id === id ? { ...x, path } : x))))
+      .catch((e: Error) => {
+        setFiles((fs) => fs.filter((x) => x.id !== id))
+        toast(t('terminals.chat.file.couldNotPaste', { error: e.message }), { kind: 'error' })
+      })
+  }
+  const onPaste = (e: PasteEvent<HTMLTextAreaElement>) => {
     const blob = pictureIn(e.clipboardData)
-    if (blob) { e.preventDefault(); pastePicture(blob) }
-    else if (mayHoldPicture(e.clipboardData)) void readImage().then((b) => { if (b) pastePicture(b) })  // some webviews give a paste no picture
+    if (blob) { e.preventDefault(); pastePicture(blob); return }
+    const inside = filesIn(e.clipboardData)  // read now: a paste's data is gone once this returns
+    const text = e.clipboardData.getData('text/plain')
+    const box = e.currentTarget
+    if (inside.length) {
+      e.preventDefault()
+      void copiedFiles().then((paths) => (paths.length ? paths : inside).forEach(pasteFile))
+    } else if (inTauri && maybeCopied(e.clipboardData)) {
+      e.preventDefault()
+      void copiedFiles().then((paths) => { if (paths.length) paths.forEach(pasteFile); else typeInto(box, text, setDraft) })
+    } else if (mayHoldPicture(e.clipboardData)) void readImage().then(async (b) => {  // some webviews give a paste no picture
+      if (b) pastePicture(b)
+      else (await copiedFiles()).forEach(pasteFile)
+    })
   }
   // the same function from draw to draw: a new one would draw every link and path in the chat again (Open's users)
   const opening = useRef({ cluster: tab.cluster, cwd: state.cwd, go, toast })
@@ -470,9 +504,14 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const submit = (text = draft) => {
     const mine = text === draft  // a command from the / menu leaves what you typed in the box, and its pictures
     const withPics = mine && pics.length > 0
+    const withOther = mine && files.length > 0
     if (withPics && !text.trim()) { toast(t('terminals.chat.picture.addWords')); return }  // a path alone: an attachment Claude names [Image #1]
+    if (withOther && !text.trim()) { toast(t('terminals.chat.file.addWords')); return }
+    const going = withOther && files.find((x) => !x.path)
+    if (going) { toast(t('terminals.chat.file.uploading', { name: going.name })); return }
     if (withPics && pics.some((x) => !x.path)) { toast(t('terminals.chat.picture.uploading')); return }
-    const msg = withPics ? withPictures(text, pics.map((x) => x.path ?? '')) : text.trim()
+    const said = withPics ? withPictures(text, pics.map((x) => x.path ?? '')) : text.trim()
+    const msg = withOther ? withFiles(said, files.map((x) => x.path ?? '')) : said
     if (!msg) return
     if (phone && needsTerminal(msg, agent.commands)) {  // its menu needs the terminal, which the phone doesn't have
       toast(t('terminals.chat.view.phoneMenu', { command: msg.split(/\s/)[0] }))
@@ -481,10 +520,11 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${++sends.current}`) : null
     if (p) { setPending((ps) => [...ps, p]); setNow(p.at) }
     // not sent (a question or a menu is open): your text comes back to the box, never lost, and its copy goes
-    const kept = pics
+    const kept = pics, keptFiles = files
     const keep = (e: Error) => {
       setDraft((d) => d.trim() ? d : text.trim())
       if (withPics) setPics((ps) => ps.length ? ps : kept)
+      if (withOther) setFiles((fs) => fs.length ? fs : keptFiles)
       if (p) drop(p)
       fail(e)
     }
@@ -494,13 +534,14 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     } else {
       void send(msg).catch(keep)
     }
-    if (mine) { setDraft(''); setPics([]) }
+    if (mine) { setDraft(''); setPics([]); setFiles([]) }
     sent.current = { text: msg, at: Date.now(), seen: false }
     follow()  // what you send always takes you to the end
   }
-  const strip = pics.length > 0 && (  // what you pasted, small, above your words: a click shows it, x takes it out
+  const strip = (pics.length > 0 || files.length > 0) && (  // what you pasted, small, above your words: a click shows it, x takes it out
     <div className={`flex flex-wrap gap-2 ${phone ? 'px-1 pt-1.5' : 'pt-1.5'}`}>
       {pics.map((x) => <Thumb key={x.id} cluster={tab.cluster} path={x.path ?? ''} url={x.url} busy={!x.path} onRemove={() => unpick(x.id)} />)}
+      {files.map((x) => <FileChip key={x.id} name={x.name} busy={!x.path} onRemove={() => setFiles((fs) => fs.filter((f) => f.id !== x.id))} />)}
     </div>
   )
   const command = (c: string) => {
@@ -797,7 +838,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
             {phone && <button onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
               className="size-10 shrink-0 rounded-full font-mono text-dim active:bg-pressed">/</button>}
             <textarea ref={input} id={`msg-${tab.key}`} rows={phone ? 1 : 2} value={draft}
-              placeholder={pics.length ? t('terminals.chat.picture.addWords') : t('terminals.chat.view.message', { who })}
+              placeholder={pics.length ? t('terminals.chat.picture.addWords') : files.length ? t('terminals.chat.file.addWords') : t('terminals.chat.view.message', { who })}
               onChange={(e) => setDraft(e.target.value)} onPaste={onPaste}
               onKeyDown={(e) => { if (!phone && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
               enterKeyHint={phone ? 'enter' : undefined}

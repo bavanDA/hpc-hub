@@ -79,6 +79,17 @@ the cursor is. Add your question and send it.
 The image is saved in `~/.hpc-hub/pastes` on the cluster, where only you can read it. Images older than 7 days are
 deleted the next time you paste one. PNG, JPEG, GIF and WebP work, up to 20 MB.
 
+## Pasting a PDF or another file into the chat
+
+1. Copy one or more files in your computer's file manager.
+2. In the **Chat** view, select the message box and press **Ctrl+V**. Each file shows above your message by its name.
+3. Write what you want, and send it.
+
+The files go to `tmp/pasted` in the chat's folder on the cluster, and the agent gets their paths. Git ignores that
+folder, and HPC Hub never deletes it, so remove it when you no longer need the files. If HPC Hub can't write in the chat's
+folder, they go to `~/.hpc-hub/pasted`. Each file can be up to 500 MB. To send a folder, upload it on the **Files**
+page.
+
 ## Pasting scripts
 
 When a script contains `set -e`, save it to a file and run it with bash. Pasting it ends the terminal's shell when a command fails.

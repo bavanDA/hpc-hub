@@ -2414,7 +2414,8 @@
         "one": "{n} selected",
         "other": "{n} selected"
       },
-      "picked": "{count}. Right-click one for download, zip, copy, move or delete.",
+      "picked": "{count}. Right-click one for more.",
+      "deletePicked": "Delete the selected items (Delete key)",
       "clear": "Clear"
     },
     "treeMenu": {
@@ -2439,7 +2440,12 @@
         "one": "Moving {n} item. Right-click a folder, then Move here",
         "other": "Moving {n} items. Right-click a folder, then Move here"
       },
-      "deleteManyText": "This permanently deletes them on {cluster}, and any folder with everything inside.",
+      "deleteManyText": "This permanently deletes them on {cluster}. A folder goes with everything inside.",
+      "keepThem": "Keep them",
+      "andMore": {
+        "one": "and {n} more",
+        "other": "and {n} more"
+      },
       "deletedOf": {
         "one": "Deleted {gone} of {n} item",
         "other": "Deleted {gone} of {n} items"
@@ -2809,6 +2815,13 @@
         "gone": "This picture is no longer on the cluster",
         "uploading": "The picture is still going up to the cluster. Send in a moment.",
         "addWords": "Add a few words about the picture, then send"
+      },
+      "file": {
+        "open": "Open {name}",
+        "remove": "Remove {name}",
+        "uploading": "{name} is still going up to the cluster. Send in a moment.",
+        "addWords": "Add a few words about the file, then send",
+        "couldNotPaste": "Could not paste the file: {error}"
       },
       "view": {
         "copyReply": "Copy {who}'s reply",
@@ -7172,6 +7185,9 @@
       "nothingToPaste": "Nothing to paste",
       "imageUnread": "The pasted image could not be read",
       "imageTooBig": "The image is too big to paste (over {mb} MB)",
+      "pastedFolder": "{name} is a folder. Paste files here, or upload the folder on the Files page",
+      "fileTooBig": "{name} is too big to paste (over {mb} MB). Upload it on the Files page",
+      "fileUnread": "{name} could not be read",
       "couldNotGet": "Could not get {path}",
       "notOurs": "Not a terminal the backend runs",
       "localPty": "This login runs its terminals in a local PTY"

@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import weakref
 from dataclasses import dataclass
+from typing import BinaryIO
 
 from ..core import applog, stall
 from ..core.ssh import SshMaster
@@ -212,10 +213,12 @@ replace_file() {
 """
 
 
-def pipe(ssh: SshMaster, script: str, args: list[str], data: bytes, timeout: float = 300) -> str:
-    """Run a bash script on the cluster with args, data on its stdin. Its stdout; FsError with its last error."""
+def pipe(ssh: SshMaster, script: str, args: list[str], data: bytes | BinaryIO, timeout: float = 300) -> str:
+    """Run a bash script on the cluster with args, data (bytes, or an open file) on its stdin. Its stdout; FsError
+    with its last error."""
     cmd = f"bash -c {q(script)} _ " + " ".join(q(a) for a in args)
-    res = subprocess.run(ssh.node_argv(cmd), input=data, capture_output=True, timeout=timeout)
+    feed = {"input": data} if isinstance(data, bytes) else {"stdin": data}
+    res = subprocess.run(ssh.node_argv(cmd), capture_output=True, timeout=timeout, **feed)
     if res.returncode != 0:
         err = res.stderr.decode(errors="replace").strip().splitlines()
         raise FsError(err[-1] if err else t("backend.files.couldNotSaveFile"))

@@ -40,7 +40,7 @@ describe('a picture pasted into the message box', () => {
     expect(view).toContain('onChange={(e) => setDraft(e.target.value)} onPaste={onPaste}')
     expect(view).toContain("call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type })")
     expect(view).toContain('rememberPicture(path, url)')
-    expect(view).toContain('const msg = withPics ? withPictures(text, pics.map((x) => x.path ?? \'\')) : text.trim()')
+    expect(view).toContain('const said = withPics ? withPictures(text, pics.map((x) => x.path ?? \'\')) : text.trim()')
   })
   it("asks the system's clipboard when the paste itself brings nothing", () => {
     expect(view).toContain('else if (mayHoldPicture(e.clipboardData)) void readImage()')
@@ -65,7 +65,7 @@ describe('your pictures, small, with a click to see them whole', () => {
     const pics = (await import('./pictures.tsx?raw')).default
     expect(pics).toContain('<Whole src={src} onClose={() => setOpen(false)} />')
     expect(pics).not.toMatch(/lastIndexOf\('\/'\)|title=\{name/)
-    expect(view).toContain('const { words, paths } = splitPictures(text)')
+    expect(view).toContain('const { words, paths } = splitPictures(rest)')
     expect(view).toContain('<Said text={p.text}')  // the copy on its way too
   })
   it('need a few words to go with them: a path alone Claude Code makes an attachment, and the copy would never settle', () => {

@@ -1,0 +1,63 @@
+// Files pasted into the chat's message box: a PDF, a table, a log copied in the file manager (2026-12-11, the owner:
+// "I can't copy paste pdf into the chat ... maybe the directory that we are chatting you can add tmp"). Each goes up
+// to tmp/pasted in the chat's folder (terminals.paste_file), waits above the box under its name, and its path goes
+// with your message, after your words and the pictures (pasteImage.ts).
+import { inTauri } from '../app/platform'
+import { noted } from '../report/recent'
+
+type Item = { kind: string; getAsFile: () => File | Blob | null }
+type Pasted = { items: ArrayLike<Item>; getData: (kind: string) => string }
+
+/** The files a paste carries itself (Windows and browsers give their bytes). */
+export const filesIn = (data: Pasted): File[] => Array.from(data.items).filter((i) => i.kind === 'file')
+  .map((i) => i.getAsFile()).filter((f): f is File => !!f)
+
+const LOCAL = /^(?:file:\/\/|\/[^/\s][^/]*\/|[A-Za-z]:\\|\\\\)/
+
+/** A paste that brings only where the files are (Linux gives a copied file as text): worth asking the system whether
+ *  files are copied. A path you copied as text looks the same, and then pastes as text. */
+export function maybeCopied(data: Pasted): boolean {
+  if (/^file:\/\//m.test(data.getData('text/uri-list'))) return true
+  const lines = data.getData('text/plain').split(/\r?\n/).filter((l) => l.trim())
+  return lines.length > 0 && lines.every((l) => LOCAL.test(l))
+}
+
+/** The files copied on this computer, by their paths; none outside the app, or when it can't be asked. */
+export async function copiedFiles(): Promise<string[]> {
+  if (!inTauri) return []
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    return await invoke<string[]>('clipboard_files')
+  } catch (e) {
+    return noted('Could not read the copied files', [] as string[])(e)
+  }
+}
+
+/** Text put where the cursor is, as a paste does (Ctrl+Z takes it back). */
+export function typeInto(el: HTMLTextAreaElement, text: string, set: (value: string) => void) {
+  const { selectionStart: from, selectionEnd: to, value } = el
+  el.focus()
+  if (!document.execCommand?.('insertText', false, text)) set(value.slice(0, from) + text + value.slice(to))
+}
+
+/** What a path is called: its last part, on any system. */
+export const nameOf = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path
+
+const PLACE = String.raw`\/(?:tmp|\.hpc-hub)\/pasted\/`
+// only at the end of a message, where withFiles puts them: a path you wrote among your words stays there
+const LAST = new RegExp(String.raw`(?:^|\s)(?:"(\/[^"\n]*${PLACE}[^"\/\n]+)"|(\/\S*${PLACE}[^\s"\/]+|\/(?:tmp|\.hpc-hub)\/pasted\/[^\s"\/]+))\s*$`)
+
+/** Your message as it is shown: the rest, and the files you pasted (their paths taken off its end). */
+export function splitFiles(text: string): { rest: string; files: string[] } {
+  const files: string[] = []
+  let rest = text
+  for (let m = LAST.exec(rest); m; m = LAST.exec(rest)) {
+    files.unshift(m[1] ?? m[2])
+    rest = rest.slice(0, m.index)
+  }
+  return { rest, files }
+}
+
+/** What goes to the agent: your message, then each file's path (in quotes when a folder's name has a space). */
+export const withFiles = (message: string, paths: string[]) =>
+  [message.trim(), ...paths.map((p) => (/\s/.test(p) ? `"${p}"` : p))].filter(Boolean).join(' ')
