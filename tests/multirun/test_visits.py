@@ -1,0 +1,118 @@
+"""HPC Hub's visits to the clusters of a run that have no agent (multirun/visits.py), with ops.tidy stood in for."""
+
+import json
+import threading
+import time
+
+import pytest
+
+from hpc_hub.multirun import visits
+
+RUN = {"id": "r3fa91c", "clusters": [{"id": "wulver", "agent": "claude"}, {"id": "yale", "agent": ""},
+                                     {"id": "sdsc", "agent": ""}]}
+SENT = {"wulver": {}, "yale": {}, "sdsc": {}}
+
+
+@pytest.fixture
+def tidy(tmp_path, monkeypatch):
+    """says: what each cluster answers; done: (run, cluster) asked."""
+    monkeypatch.setattr(visits, "FILE", tmp_path / "turbo-runs.json")
+
+    class Tidy:
+        says: dict = {}
+        done: list = []
+
+        def __call__(self, s, rid, cid):
+            self.done.append((rid, cid))
+            got = self.says.get(cid, "open")
+            if isinstance(got, Exception):
+                raise got
+            return got
+    t = Tidy()
+    t.says, t.done = {}, []
+    monkeypatch.setattr(visits.ops, "tidy", t)
+    return t
+
+
+UP = {"wulver": object(), "yale": object(), "sdsc": object()}
+
+
+def test_only_the_clusters_without_the_agent_are_visited(tidy):
+    visits.add(RUN, SENT)
+    assert visits.visit(UP) == 2
+    assert tidy.done == [("r3fa91c", "yale"), ("r3fa91c", "sdsc")]
+
+
+def test_a_cluster_is_visited_until_it_is_done(tidy):
+    visits.add(RUN, SENT)
+    tidy.says = {"yale": "done"}
+    assert visits.visit(UP) == 1
+    tidy.done.clear()
+    tidy.says = {"sdsc": "stopped"}
+    assert visits.visit(UP) == 0 and tidy.done == [("r3fa91c", "sdsc")]
+    assert visits.load() == {}
+
+
+def test_one_that_is_not_connected_or_does_not_answer_stays(tidy):
+    visits.add(RUN, SENT)
+    tidy.says = {"yale": OSError("connection reset")}
+    assert visits.visit({"yale": object()}) == 2
+    tidy.says = {"yale": ""}  # it answered something else
+    assert visits.visit({"yale": object()}) == 2
+
+
+def test_an_older_run_with_an_agent_everywhere_is_left_to_them(tidy):
+    visits.add({"id": "r000001", "clusters": [{"id": "yale", "agent": "codex"}]}, {"yale": {}})
+    visits.add(RUN, {"wulver": {}})  # the others got no jobs
+    assert visits.load() == {} and visits.visit(UP) == 0
+
+
+def test_a_run_nobody_finished_is_forgotten_after_60_days(tidy):
+    visits.add(RUN, SENT)
+    data = json.loads(visits.FILE.read_text())
+    data["r3fa91c"]["created"] = int(time.time()) - 61 * 24 * 3600
+    visits.FILE.write_text(json.dumps(data))
+    assert visits.visit(UP) == 0 and visits.load() == {}
+
+
+def test_what_is_kept_is_only_ids(tidy):
+    visits.add({**RUN, "project": "genes", "jobs": [{"name": "g00"}]}, SENT)
+    assert set(json.loads(visits.FILE.read_text())["r3fa91c"]) == {"clusters", "created"}
+
+
+def test_a_broken_file_is_no_runs(tidy):
+    visits.FILE.write_text("{nonsense")
+    assert visits.load() == {}
+    visits.FILE.write_text('{"r1": 3}')
+    assert visits.load() == {}
+
+
+def test_a_run_submitted_during_a_round_is_kept(tidy, monkeypatch):
+    visits.add(RUN, SENT)
+
+    def tidy_(s, rid, cid):
+        visits.add({**RUN, "id": "r000002"}, SENT)
+        return "done"
+    monkeypatch.setattr(visits.ops, "tidy", tidy_)
+    visits.visit(UP)
+    assert list(visits.load()) == ["r000002"]
+
+
+def test_the_rounds_end_by_themselves_and_start_again(tidy):
+    visits.add(RUN, SENT)
+    v = visits.Visits(lambda: UP, every=0.01)
+    v.start()
+    end = time.monotonic() + 10
+    while len(tidy.done) < 4 and time.monotonic() < end:
+        time.sleep(0.01)
+    assert len(tidy.done) >= 4  # round after round while there is something to visit
+    tidy.says = {"yale": "done", "sdsc": "done"}
+    while v._thread is not None and time.monotonic() < end:
+        time.sleep(0.01)
+    assert v._thread is None and "turbo-visits" not in [t.name for t in threading.enumerate()]
+    tidy.done.clear()
+    visits.add(RUN, SENT)
+    v.start()
+    while not tidy.done and time.monotonic() < end:
+        time.sleep(0.01)
+    assert tidy.done

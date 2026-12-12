@@ -13,7 +13,7 @@ import { Pill } from '../ui/Pill'
 import { Spinner } from '../ui/Spinner'
 import { CARD } from '../usage/card'
 import { useToast } from '../useToast'
-import { cellKind, cellText, clusterName, lastLook, ranked, recentEvents, summary } from './board'
+import { cellKind, cellText, clusterName, lastLook, ranked, recentEvents, summary, watched } from './board'
 
 export const EVERY_MS = 30_000  // the watchers look every ~5 min: reading the board more often shows nothing new
 
@@ -42,6 +42,8 @@ export function RunBoard({ run }: { run: RunSummary }) {
   const clusters = ranked(run.clusters)
   const board = status?.board
   const events = recentEvents(board?.events ?? [])
+  const agents = watched(clusters)
+  const one = agents.length === 1 ? agents[0] : null
   return (
     <article className={`${CARD} mb-3`} aria-label={t('multirun.board.label', { run: run.id })}>
       <header className="flex items-center gap-2 px-4 pt-3 pb-2">
@@ -52,6 +54,8 @@ export function RunBoard({ run }: { run: RunSummary }) {
               status && t('multirun.board.read', { when: when(status.checked) })].filter(Boolean).join(' · ')}
           </p>
         </div>
+        {one && <Pill kind="info">{t('multirun.board.agentAt', { agent: AGENT_NAMES[one.agent] ?? one.agent, cluster: one.name,
+          look: lastLook(board?.watchers[one.id]?.last_look) })}</Pill>}
         {reading ? <span className="grid size-9 place-items-center"><Spinner /></span>
           : <IconButton icon={RefreshCw} label={t('common.refresh')} onClick={read} />}
         <EButton small icon={stopping ? undefined : CircleStop} disabled={stopping} onClick={stop}>
@@ -83,16 +87,16 @@ export function RunBoard({ run }: { run: RunSummary }) {
         </table>
       </div>}
       {board && <div className="grid gap-3 px-4 pt-3 pb-4 text-sm">
-        <div>
+        {agents.length > 1 && <div>
           <h4 className="pb-1 text-xs font-semibold text-dim uppercase">{t('multirun.board.watchers')}</h4>
           <ul className="flex flex-wrap gap-x-5 gap-y-1">
-            {clusters.map((c) => {
+            {agents.map((c) => {
               const w = board.watchers[c.id]
               return <li key={c.id}>{t('multirun.board.watcher', { cluster: c.name,
                 agent: AGENT_NAMES[w?.agent || c.agent] ?? (w?.agent || c.agent), look: lastLook(w?.last_look) })}</li>
             })}
           </ul>
-        </div>
+        </div>}
         <div>
           <h4 className="pb-1 text-xs font-semibold text-dim uppercase">{t('multirun.board.notes')}</h4>
           {board.notes.length ? <ul className="grid gap-1">

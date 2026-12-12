@@ -35,6 +35,21 @@ describe('Run on several clusters', () => {
   })
 })
 
+describe('One agent for a run', () => {
+  it('is picked once, above the clusters, and no cluster has a watcher of its own', async () => {
+    const dialog = (await import('./RunClustersDialog.tsx?raw')).default
+    expect(dialog.match(/runClusters\.agentLine/g)).toHaveLength(1)
+    expect(dialog).not.toContain('runClusters.watcher')
+    expect(dialog).toContain("t('terminals.chat.runClusters.queue')")
+    expect(dialog).toContain("t('terminals.chat.runClusters.suUsed'")
+    expect(dialog).toContain("aria-label={t('app.projects.chooseFolder')}")  // the folder button stays
+  })
+  it('shows on the board as one line; an older run still lists each watcher', () => {
+    expect(board).toContain("t('multirun.board.agentAt'")
+    expect(board).toContain('agents.length > 1 &&')
+  })
+})
+
 describe('Turbo in the chat', () => {
   it("is a button in a Claude or ChatGPT chat's top bar, beside Limits", async () => {
     const view = (await import('../chat/ChatView.tsx?raw')).default

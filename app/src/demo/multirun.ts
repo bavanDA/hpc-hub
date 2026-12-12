@@ -1,6 +1,6 @@
 // Demo data for Run on several clusters: one made-up run of the thesis project on Wulver and Yale, as
 // multirun.runs and multirun.status send it, so the Jobs page shows its board.
-import type { Pick, Picker, PickRow, RunList, RunStatus } from '../types/multirun'
+import type { Pick, Picker, PickRow, RunList, RunStatus, SuLeft } from '../types/multirun'
 import { demoConnected } from './clusters'
 import type { Started } from '../types/tools'
 
@@ -11,14 +11,14 @@ const runs: RunList = {
   runs: [{ id: 'r3fa91c', project: 'thesis', cluster: 'wulver', cluster_name: 'Wulver (NJIT)', folder: FOLDER,
     created: now - 5 * 3600, jobs: 7, clusters: [
       { id: 'wulver', name: 'Wulver (NJIT)', rank: 1, agent: 'claude' },
-      { id: 'yale', name: 'Yale Bouchet', rank: 2, agent: 'codex' }] }],
+      { id: 'yale', name: 'Yale Bouchet', rank: 2, agent: '' }] }],
   errors: [],
 }
 
 // [job, Wulver's copy, Yale's copy ('' when the job is too big for Yale's nodes), the cluster that has it]
 const cells: [string, string, string, string][] = [
   ['g01', 'done', 'cancelled', 'wulver'], ['g02', 'lost', 'running', 'yale'], ['g03', 'running', 'lost', 'wulver'],
-  ['g04', 'running', 'tie', 'wulver'], ['g05', 'fixed', 'waiting', ''], ['g06', 'waiting', 'waiting', ''],
+  ['g04', 'running', 'lost', 'wulver'], ['g05', 'fixed', 'failed', ''], ['g06', 'waiting', 'waiting', ''],
   ['g07', 'waiting', '', ''],
 ]
 
@@ -28,17 +28,16 @@ function status(): RunStatus {
       jobs: cells.map(([name, wulver, yale, by]) => ({ name, cells: (yale ? { wulver, yale } : { wulver }) as Record<string, string>,
         claimed_by: by })),
       watchers: { wulver: { agent: 'claude', last_look: now - 140, kind: 'scrontab' },
-        yale: { agent: 'codex', last_look: now - 260, kind: 'job:4471' } },
+        yale: { agent: '', last_look: null, kind: '' } },
       notes: [{ time: '2026-12-08 10:42', who: 'Claude on Wulver',
-        text: 'g05 ran out of memory at 64G. Raised --mem to 96G in run.slurm and submitted it again.' }],
+        text: 'g05 ran out of memory at 64G. Raised --mem to 96G in run.slurm and sent it again.' }],
       events: [
         `${now - 5 * 3600} wulver submitted g01 7 jobs`, `${now - 5 * 3600 + 20} yale submitted g01 7 jobs`,
         `${now - 4 * 3600} wulver claimed g01 started first`,
         `${now - 4 * 3600 + 30} yale cancelled g01 claimed by wulver`,
         `${now - 3 * 3600} yale claimed g02 started first`,
-        `${now - 3 * 3600 + 40} wulver claimed g04 started 50 s after yale`,
-        `${now - 3 * 3600 + 90} yale tie-yield g04 Wulver is ranked higher`,
-        `${now - 2 * 3600} wulver failed g05 OUT_OF_MEMORY`, `${now - 2 * 3600 + 300} wulver fixed g05 --mem 96G`,
+        `${now - 3 * 3600 + 40} wulver claimed g04 first`, `${now - 3 * 3600 + 90} yale lost g04 job 4473`,
+        `${now - 2 * 3600} yale failed g05 job 4475 exit 137`, `${now - 2 * 3600 + 300} wulver fixed g05 --mem 96G`,
         `${now - 2 * 3600 + 310} wulver resubmitted g05`, `${now - 3600} wulver finished g01`,
       ],
     },
@@ -51,7 +50,7 @@ function status(): RunStatus {
 const started = (): Started => ({ argv: ['ssh', '-tt', 'jdoe@wulver'], name: `hpchub-claude-123456-${now}`,
   node: 'n0042', title: 'Claude · Several clusters', color: '#d97757' })
 
-// The chat's Turbo window: Wulver (the chat's own, with low, normal and high to pick from), Yale (one QoS) and SDSC
+// The chat's Turbo window: Wulver (the chat's own, with low, normal and high to pick from), Yale (one QoS, no SU limit) and SDSC
 // (not connected: its row fills in once it is). Accounts and SUs are made up.
 let picks: Pick[] = []
 const home = (folder: string) => folder.replace(/^\/home\/jdoe/, '~')
@@ -59,39 +58,48 @@ const NAMES: Record<string, string> = { wulver: 'Wulver (NJIT)', yale: 'Yale Bou
 
 function pickRows({ cluster, folder }: { cluster: string; folder: string }): Picker {
   const base = (id: string): PickRow => ({ id, name: NAMES[id], connected: demoConnected(id), here: id === cluster,
-    use: id === cluster || demoConnected(id), rank: 0, folder: id === cluster ? folder : home(folder), agent: 'claude',
-    known: false, account: '', accounts: [], qos: '', free_qos: [], cores: null, memory_gb: null })
+    use: id === cluster || demoConnected(id), rank: 0, folder: id === cluster ? folder : home(folder), agent: id === cluster ? 'claude' : '',
+    known: false, account: '', accounts: [], partition: '', queues: [], qos: '', free_qos: [] })
+  // an account with the same priorities on each of these queues
+  const account = (name: string, queues: string[], qos: string[], usual: string, ended = '') => ({ name, ended,
+    qos: Object.fromEntries(queues.map((q) => [q, qos])), default_qos: Object.fromEntries(queues.map((q) => [q, usual])) })
+  const queue = (name: string, cores: number, gb: number) => ({ name, sizes: { '': [cores, gb] as [number, number] } })
   const full: Record<string, PickRow> = {
-    wulver: { ...base('wulver'), known: true, account: 'abc123', qos: 'normal', free_qos: ['low'], cores: 128, memory_gb: 500,
-      accounts: [{ name: 'abc123', qos: ['low', 'normal', 'high'], default_qos: 'normal', ended: '' },
-        { name: 'ab12', qos: ['low', 'normal'], default_qos: 'normal', ended: '' },
-        { name: '2025-fall-cs-100-jdoe', qos: ['course'], default_qos: '', ended: 'fall 2025' }] },
-    yale: { ...base('yale'), known: true, account: 'pi_jdoe', qos: 'normal', cores: 64, memory_gb: 248, agent: 'codex',
-      accounts: [{ name: 'pi_jdoe', qos: ['normal'], default_qos: 'normal', ended: '' }] },
-    sdsc: demoConnected('sdsc') ? { ...base('sdsc'), known: true, account: 'abc123', qos: 'shared-normal', cores: 128,
-      memory_gb: 248, accounts: [{ name: 'abc123', qos: ['shared-normal'], default_qos: 'shared-normal', ended: '' }] }
+    wulver: { ...base('wulver'), known: true, account: 'abc123', qos: 'normal', free_qos: ['low'],
+      partition: 'general', queues: [queue('general', 128, 500), queue('bigmem', 128, 2000)],
+      accounts: [account('abc123', ['general', 'bigmem'], ['low', 'normal', 'high'], 'normal'),
+        account('ab12', ['general', 'bigmem'], ['low', 'normal'], 'normal'),
+        account('2025-fall-cs-100-jdoe', ['general'], ['course'], '', 'fall 2025')] },
+    yale: { ...base('yale'), known: true, account: 'pi_jdoe', qos: 'normal', partition: 'day',
+      queues: [queue('day', 64, 990), queue('week', 64, 990)],
+      accounts: [account('pi_jdoe', ['day', 'week'], ['normal'], 'normal')] },
+    sdsc: demoConnected('sdsc') ? { ...base('sdsc'), known: true, account: 'abc123', qos: 'shared-normal',
+      partition: 'shared', queues: [queue('shared', 128, 248)],
+      accounts: [account('abc123', ['shared'], ['shared-normal'], 'shared-normal')] }
       : base('sdsc'),
   }
   const saved = new Map(picks.map((p) => [p.id, p]))
   const rows = Object.keys(NAMES).map((id) => {
     const p = saved.get(id)
     return p ? { ...full[id], use: true, folder: id === cluster ? folder : p.folder, account: p.account || full[id].account,
-      qos: p.qos || full[id].qos, agent: p.agent as PickRow['agent'] } : { ...full[id], use: saved.size ? id === cluster : full[id].use }
+      partition: p.partition || full[id].partition, qos: p.qos || full[id].qos, agent: p.agent as PickRow['agent'] } : { ...full[id], use: saved.size ? id === cluster : full[id].use }
   })
   rows.sort((a, b) => (saved.get(a.id)?.rank ?? 99) - (saved.get(b.id)?.rank ?? 99))
   return { project: folder.split('/').pop() ?? folder, rows: rows.map((r, i) => ({ ...r, rank: i + 1 })) }
 }
 
-const SU: Record<string, Record<string, { left: number; cap: number }>> = {
-  wulver: { abc123: { left: 182_400, cap: 300_000 }, ab12: { left: 9_150, cap: 50_000 } },
-  sdsc: { abc123: { left: 41_000, cap: 100_000 } },
+const left = (n: number, cap: number): SuLeft => ({ left: n, cap, used: cap - n, period: '' })
+const SU: Record<string, Record<string, SuLeft>> = {
+  wulver: { abc123: left(182_400, 300_000), ab12: left(9_150, 50_000) },
+  yale: { pi_jdoe: { left: 0, cap: 0, used: 8_120, period: 'FY27' } },
+  sdsc: { abc123: left(41_000, 100_000) },
 }
 
 function savePicks({ picked }: { picked: Pick[] }) {
   picks = picked
   const word = (v: string) => v || 'default'
-  const items = picked.map((p) => `${p.rank}. ${NAMES[p.id]} [${p.id}] (account ${word(p.account)}; priority ${word(p.qos)}; `
-    + `folder ${word(p.folder)}; watcher ${p.agent === 'codex' ? 'Codex' : 'Claude'}).`)
+  const items = picked.map((p) => `${p.rank}. ${NAMES[p.id]} [${p.id}] (account ${word(p.account)}; queue ${word(p.partition)}; priority ${word(p.qos)}; `
+    + `folder ${word(p.folder)}${p.agent ? `; agent ${p.agent === 'codex' ? 'Codex' : 'Claude'}` : ''}).`)
   return { picked, message: `Use these clusters, in this order: ${items.join(' ')} HPC Hub keeps them: hpchub clusters lists them under "picked".` }
 }
 

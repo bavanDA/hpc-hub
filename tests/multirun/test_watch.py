@@ -1,5 +1,5 @@
-"""The watcher of a run on several clusters (multirun/bin/watch.sh), with send.sh and stop.sh: real git, fake
-Slurm commands and a fake `claude` that keeps its prompts (tests/multirun/world.py)."""
+"""The run's agent (multirun/bin/watch.sh) on one cluster, wulver, looking after the jobs of all three; with send.sh
+and stop.sh. Real git, fake Slurm commands and a fake `claude` that keeps its prompts (tests/multirun/world.py)."""
 
 import shutil
 import subprocess
@@ -14,215 +14,206 @@ NAME = f"hpc-hub-run-{RUN}-"
 
 @pytest.fixture
 def w(tmp_path):
-    return World(tmp_path)
+    w = World(tmp_path)
+    for i, job in enumerate(("g00", "g01", "g02")):  # wulver's own copies wait in its queue
+        w.mine("wulver", job, str(101 + i))
+    w.queue("wulver", *[f"{101 + i}|{NAME}g0{i}|PENDING" for i in range(3)])
+    return w
 
 
-def watch(w: World, c: str, **env) -> subprocess.CompletedProcess:
-    res = w.sh(c, "watch.sh", RUN, c, **env)
+def watch(w: World, **env) -> subprocess.CompletedProcess:
+    res = w.sh("wulver", "watch.sh", RUN, "wulver", **{"HPCHUB_NOW": 2000, **env})
     assert res.returncode == 0, res.stderr
     return res
 
 
-def push_shared(w: World, path: str, text: str, append: bool = True) -> None:
-    """Another cluster changed a file of the run on GitHub."""
-    seed = w.tmp / "seed"
-    git("pull", "-q", "--rebase", cwd=seed)
-    f = seed / ".hpchub" / "runs" / RUN / path
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text((f.read_text() if append and f.exists() else "") + text)
-    git("add", "-A", cwd=seed)
-    git("commit", "-qm", f"change {path}", cwd=seed)
-    git("push", "-q", cwd=seed)
+def agent_does(w: World, **files: str) -> None:
+    for name, text in files.items():
+        (w.fake("wulver") / name.replace("_", "-")).write_text(text)
 
 
-def all_sent(w: World, c: str, start: int = 101) -> None:
-    for i, job in enumerate(("g00", "g01", "g02")):
-        w.mine(c, job, str(start + i))
-    w.queue(c, *[f"{start + i}|{NAME}{job}|PENDING" for i, job in enumerate(("g00", "g01", "g02"))])
+def fails_on(w: World, c: str, job: str = "g00", slurm_id: str = "900", say: str = "Killed: out of memory") -> None:
+    """The copy of job on c starts, says something and fails."""
+    w.push_project(f'echo "{say}"; exit 9\n')
+    git("pull", "-q", "--rebase", cwd=w.project(c))
+    w.mine(c, job, slurm_id)
+    res = w.job(c, job, slurm_id)
+    assert res.returncode == 9, res.stdout
 
 
-def test_cancels_its_own_waiting_copy_of_a_job_another_cluster_has_and_nothing_else(w):
-    assert w.claim("wulver", "g00", 1000).returncode == 0
-    all_sent(w, "bouchet")
-    rows = (w.fake("bouchet") / "squeue.txt").read_text()
-    (w.fake("bouchet") / "squeue.txt").write_text(rows + "55|bench|PENDING\n77|hpc-hub-run-rffffff-g00|PENDING\n"
-                                                  "78|hpc-hub|RUNNING\n")
-    (w.home("bouchet") / "genes" / "run.slurm").write_text("# your change, not committed\n")
-    watch(w, "bouchet")
-    assert w.log("bouchet", "scancel.log") == "101\n"  # only its copy of g00
-    [row] = w.events("cancelled")
-    assert row[1:4] == ["bouchet", "cancelled", "g00"] and "wulver has it" in row[4]
-    assert not (w.base("bouchet") / "ids" / "g00").exists() and (w.base("bouchet") / "ids" / "g01").exists()
-    assert (w.home("bouchet") / "genes" / "run.slurm").read_text() == "# your change, not committed\n"
-    assert (w.base("bouchet") / "last-look").read_text().strip().isdigit()
-    watch(w, "bouchet")
-    assert w.log("bouchet", "scancel.log") == "101\n"  # once
-
-
-def test_a_running_copy_is_cancelled_only_when_it_lost_a_tie(w):
-    assert w.claim("bouchet", "g00", 1000).returncode == 0
-    assert w.claim("wulver", "g00", 1060).stdout.strip() == "claimed"  # rank 1 within 120 s: takes it over
-    all_sent(w, "bouchet")
-    all_sent(w, "expanse", 201)
-    for c, slurm_id in (("bouchet", "101"), ("expanse", "201")):
-        w.queue(c, f"{slurm_id}|{NAME}g00|RUNNING")
-    (w.base("bouchet") / "claimed").mkdir()
-    (w.base("bouchet") / "claimed" / "g00").write_text("101\n")  # its job-wrap had claimed it
-    watch(w, "bouchet")
-    watch(w, "expanse")
-    assert w.log("bouchet", "scancel.log") == "101\n"
-    assert w.log("expanse", "scancel.log") == ""  # just started: its own claim.sh stops it
-    [row] = w.events("tie-yield")
-    assert row[1:4] == ["bouchet", "tie-yield", "g00"] and "wulver won the tie" in row[4]
-
-
-def sent_and_gone(w: World, c: str, *jobs: str) -> None:
-    """These went from this cluster earlier and have left its queue."""
-    for job in jobs:
-        w.mine(c, job, "9")
-        (w.base(c) / "ids" / job).unlink()
-
-
-def failed_here(w: World, c: str, slurm_id: str, state: str = "OUT_OF_MEMORY", tail: str = "") -> None:
-    sent_and_gone(w, c, "g01", "g02")
-    w.mine(c, "g00", slurm_id)
-    w.queue(c)
-    w.ended(c, slurm_id, state)
-    (w.base(c) / "logs").mkdir(exist_ok=True)
-    (w.base(c) / "logs" / f"g00-{slurm_id}.out").write_text(tail or f"slurmstepd: error: job {slurm_id} oom-kill\n")
-
-
-def test_a_failed_job_gets_the_agent_a_note_and_goes_again_at_most_twice(w):
-    assert w.claim("bouchet", "g00", 1000).returncode == 0
-    for name, text in (("agent-note", "g00 ran out of memory at 64G: now 600G\n"), ("agent-opts", "--mem=600G\n"),
-                       ("agent-fixes", "")):
-        (w.fake("bouchet") / name).write_text(text)
-    failed_here(w, "bouchet", "101", tail="loading genes\nslurmstepd: error: Detected 1 oom-kill event\n")
-    watch(w, "bouchet")
-    [prompt] = w.prompts("bouchet")
-    assert "Job g00 failed here (Slurm job 101, OUT_OF_MEMORY). Fix try 1 of 2." in prompt
-    assert "Detected 1 oom-kill event" in prompt and '"tie_seconds": 120' in prompt and "Shared notes" in prompt
-    args = (w.fake("bouchet") / "prompts" / "1.args").read_text().splitlines()
-    assert "-p" in args and "acceptEdits" in args and any("scontrol update" in a for a in args)
-    assert (w.fake("bouchet") / "prompts" / "1.cwd").read_text().strip() == str(w.home("bouchet") / "genes")
-    assert (w.fake("bouchet") / "prompts" / "1.out").read_text().strip() == str(w.base("bouchet"))
-    sbatch = w.log("bouchet", "sbatch.log").splitlines()
-    assert len(sbatch) == 1 and sbatch[0].endswith(" --mem=600G " + str(w.base("bouchet") / "job.sh") + " g00")
-    assert f"--job-name={NAME}g00" in sbatch[0] and "--account=ab12" in sbatch[0]
-    assert (w.base("bouchet") / "ids" / "g00").read_text().strip() == "500"
-    assert [r[2] for r in w.events() if r[3] == "g00"] == ["claimed", "failed", "fixed", "resubmitted"]
-    notes = w.shared("notes.md")
-    assert " Claude on bouchet\n\ng00 ran out of memory at 64G: now 600G" in notes
+def test_a_job_that_failed_on_another_cluster_is_fixed_from_here_and_opened_again(w):
+    """Nothing but git connects the two clusters: HPC Hub is closed."""
+    fails_on(w, "bouchet")
+    agent_does(w, agent_note="g00 ran out of memory: now 600G\n", agent_opts="--mem=600G\n", agent_fixes="")
+    watch(w)
+    [prompt] = w.prompts("wulver")
+    assert "Job g00 failed on bouchet (Slurm job 900, exit 9). Fix try 1 of 2." in prompt
+    assert "Killed: out of memory" in prompt  # its output, from reports/
+    assert (w.fake("wulver") / "prompts" / "1.cwd").read_text().strip() == str(w.project("wulver"))
     assert "fixed 1" in git("--git-dir", str(w.hub), "show", "main:fix.txt")  # the fix reached GitHub
+    assert w.shared("opts/g00") == "--mem=600G"
+    assert " Claude on wulver\n\ng00 ran out of memory: now 600G" in w.shared("notes.md")
+    # its own old copy (cancelled as bouchet had the job) is replaced by one with the fix
+    assert "101" in w.log("wulver", "scancel.log").split()
+    [sent] = w.log("wulver", "sbatch.log").splitlines()
+    assert sent.endswith(" g00") and "--mem=600G" in sent
+    assert [r[1:3] for r in w.events() if r[3] == "g00"][-2:] == [["wulver", "fixed"], ["wulver", "resubmitted"]]
+    # nobody has it now: the first to start the next copy does, with the fixed files
+    again = w.job("wulver", "g00", "500")
+    assert again.returncode == 9 and w.shared("claims/g00").split()[0] == "wulver"
+    assert (w.project("wulver") / "fix.txt").exists()
 
-    failed_here(w, "bouchet", "500", "FAILED")
-    watch(w, "bouchet")
-    assert len(w.prompts("bouchet")) == 2 and "Fix try 2 of 2" in w.prompts("bouchet")[1]
-    assert (w.base("bouchet") / "ids" / "g00").read_text().strip() == "501"
 
-    failed_here(w, "bouchet", "501", "TIMEOUT")
-    watch(w, "bouchet")
-    watch(w, "bouchet")
-    assert len(w.prompts("bouchet")) == 2  # no third try
-    assert len(w.log("bouchet", "sbatch.log").splitlines()) == 2
+def test_the_other_cluster_gets_the_fix_with_its_next_housekeeping(w):
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="", agent_opts="--time=24:00:00")
+    watch(w)
+    (w.fake("bouchet") / "sbatch.log").unlink(missing_ok=True)
+    w.queue("bouchet")
+    w.ended("bouchet", "900", "FAILED")
+    assert w.sh("bouchet", "tidy.sh", RUN, "bouchet").returncode == 0
+    g00 = [x for x in w.log("bouchet", "sbatch.log").splitlines() if x.endswith(" g00")]
+    assert len(g00) == 1 and "--time=24:00:00" in g00[0]
+    slurm_id = (w.base("bouchet") / "ids" / "g00").read_text().strip()
+    w.job("bouchet", "g00", slurm_id)
+    assert (w.project("bouchet") / "fix.txt").exists()  # it ran with the fixed files
+
+
+def test_at_most_two_fixes_wherever_it_fails(w):
+    fails_on(w, "bouchet", slurm_id="900")
+    watch(w)
+    fails_on(w, "expanse", slurm_id="901")
+    watch(w)
+    assert len(w.prompts("wulver")) == 2 and "failed on expanse" in w.prompts("wulver")[1]
+    assert "Fix try 2 of 2" in w.prompts("wulver")[1]
+    fails_on(w, "bouchet", slurm_id="902")
+    watch(w)
+    watch(w)
+    assert len(w.prompts("wulver")) == 2  # no third try
     assert w.events("failed")[-1][4] == "gave up after 2 fixes"
-    assert not (w.base("bouchet") / "ids" / "g00").exists()
+    assert w.claim("expanse", "g00", 9000).stdout.strip() == "lost"
+
+
+def test_one_failure_is_fixed_once(w):
+    fails_on(w, "bouchet")
+    watch(w)
+    watch(w)
+    watch(w)
+    assert len(w.prompts("wulver")) == 1 and len(w.events("fixed")) == 1
+
+
+def test_its_own_failed_job_is_fixed_too(w):
+    assert w.claim("wulver", "g00", 1000).returncode == 0
+    w.queue("wulver", f"102|{NAME}g01|PENDING", f"103|{NAME}g02|PENDING")
+    w.ended("wulver", "101", "TIMEOUT")
+    (w.base("wulver") / "logs").mkdir(exist_ok=True)
+    (w.base("wulver") / "logs" / "g00-101.out").write_text("step 7 of 9\n")
+    watch(w)
+    [prompt] = w.prompts("wulver")
+    assert "failed on wulver (Slurm job 101, TIMEOUT)" in prompt and "step 7 of 9" in prompt
+    assert w.log("wulver", "sbatch.log").splitlines()[0].endswith(" g00")
+
+
+def test_without_reports_the_agent_hears_where_the_output_is(tmp_path):
+    w = World(tmp_path, private=False)
+    fails_on(w, "bouchet", say="SECRET")
+    watch(w)
+    [prompt] = w.prompts("wulver")
+    assert "(not here: it is on bouchet)" in prompt and "SECRET" not in prompt
 
 
 def test_an_agent_that_fails_is_not_asked_again_every_look(w):
-    assert w.claim("bouchet", "g00", 1000).returncode == 0
-    (w.fake("bouchet") / "agent-exit").write_text("1\n")
-    failed_here(w, "bouchet", "101", "FAILED")
-    watch(w, "bouchet")
-    watch(w, "bouchet")
-    assert len(w.prompts("bouchet")) == 1 and w.log("bouchet", "sbatch.log") == ""
+    agent_does(w, agent_exit="1\n")
+    fails_on(w, "bouchet")
+    watch(w)
+    watch(w)
+    assert len(w.prompts("wulver")) == 1 and w.log("wulver", "sbatch.log") == ""
     assert w.events("failed")[-1][4] == "gave up: the agent stopped with exit 1"
 
 
-def test_a_failed_copy_of_a_job_another_cluster_has_is_left_alone(w):
-    assert w.claim("wulver", "g00", 1000).returncode == 0
-    failed_here(w, "bouchet", "101", "FAILED")
-    watch(w, "bouchet")
-    assert w.prompts("bouchet") == [] and not (w.base("bouchet") / "ids" / "g00").exists()
+def test_only_a_jobs_size_goes_to_the_other_clusters(w):
+    """A queue or account of this cluster would be refused elsewhere, or bill the wrong group."""
+    fails_on(w, "bouchet")
+    agent_does(w, agent_opts="--mem=600G --partition=bigmem --account=other\n"
+                              "--qos=high --time=1-00:00:00 --wrap=x $(id)\n")
+    watch(w)
+    assert w.shared("opts/g00") == "--mem=600G --time=1-00:00:00"
 
 
-def test_sacct_not_knowing_yet_waits_for_the_next_look(w):
-    assert w.claim("bouchet", "g00", 1000).returncode == 0
-    failed_here(w, "bouchet", "101", "")
-    watch(w, "bouchet")
-    assert w.prompts("bouchet") == [] and (w.base("bouchet") / "ids" / "g00").exists()
+def test_a_fix_can_give_other_waiting_jobs_more_room_too(w):
+    assert w.claim("expanse", "g02", 1000).returncode == 0
+    fails_on(w, "bouchet")
+    more = w.fake("wulver") / "agent-opts-of"
+    more.mkdir()
+    for job in ("g01", "g02"):
+        (more / job).write_text("--mem=600G\n")
+    watch(w)
+    assert w.shared("opts/g01") == "--mem=600G"
+    assert w.shared("opts/g02") == ""  # it runs already
+    watch(w)  # its own waiting copy of g01 goes again with them
+    assert any(x.endswith(" g01") and "--mem=600G" in x for x in w.log("wulver", "sbatch.log").splitlines())
 
 
-NOTE = "\n## 2026-12-08T10:00:00Z Claude on expanse\n\ng01 needs 600G: raised --mem\n"
-
-
-def test_new_notes_from_another_cluster_go_to_the_waiting_jobs_once(w):
-    all_sent(w, "bouchet")
-    push_shared(w, "notes.md", NOTE)
-    watch(w, "bouchet")
-    [prompt] = w.prompts("bouchet")
-    assert "g01 needs 600G" in prompt and "scontrol update" in prompt
-    assert "g02:103 g00:101 g01:102" in prompt  # in its order
-    assert any(r[1:3] == ["bouchet", "note"] for r in w.events())
-    watch(w, "bouchet")
-    assert len(w.prompts("bouchet")) == 1  # seen
-    push_shared(w, "notes.md", "\n## 2026-12-08T11:00:00Z Claude on bouchet\n\nits own note\n")
-    watch(w, "bouchet")
-    assert len(w.prompts("bouchet")) == 1  # its own
-
-
-def test_notes_are_not_applied_when_the_run_says_no(tmp_path):
+def test_the_other_jobs_stay_as_they_are_when_the_run_says_so(tmp_path):
     w = World(tmp_path, apply_fixes_to_waiting=False)
-    all_sent(w, "bouchet")
-    push_shared(w, "notes.md", NOTE)
-    watch(w, "bouchet")
-    assert w.prompts("bouchet") == []
+    fails_on(w, "bouchet")
+    more = w.fake("wulver") / "agent-opts-of"
+    more.mkdir()
+    (more / "g01").write_text("--mem=600G\n")
+    watch(w)
+    assert w.shared("opts/g01") == "" and "other jobs of the run" not in w.prompts("wulver")[0]
 
 
-def test_notes_with_no_job_waiting_here_need_no_agent(w):
-    push_shared(w, "notes.md", NOTE)
-    sent_and_gone(w, "bouchet", "g00", "g01", "g02")
-    watch(w, "bouchet")
-    assert w.prompts("bouchet") == []
+LIMIT = 12 * 3600  # the jobs' time limit
 
 
-def test_a_job_that_never_went_here_goes_when_nobody_has_it(w):
-    w.mine("bouchet", "g00", "101")
-    w.queue("bouchet", f"101|{NAME}g00|PENDING")
-    assert w.claim("wulver", "g01", 1000).returncode == 0
-    watch(w, "bouchet")
-    sent = w.log("bouchet", "sbatch.log").splitlines()
-    assert len(sent) == 1 and sent[0].endswith("job.sh") is False and sent[0].endswith(" g02")
-    assert "--nice=" in sent[0]
-    assert [r[3] for r in w.events("submitted")] == ["g02"]
+def test_a_job_that_went_silent_elsewhere_counts_as_failed_after_its_time_limit(w):
+    """Its node died, or Slurm killed it, with HPC Hub closed and no other job of the run there to say so."""
+    assert w.claim("bouchet", "g00", 1000).returncode == 0
+    watch(w, HPCHUB_NOW=1000 + LIMIT + 1700)
+    assert w.prompts("wulver") == [] and w.events("failed") == []  # it may still say how it ended
+    watch(w, HPCHUB_NOW=1000 + LIMIT + 1900)
+    [prompt] = w.prompts("wulver")
+    assert "Job g00 failed on bouchet (Slurm job late-1000, no word since its time limit)" in prompt
+    watch(w, HPCHUB_NOW=1000 + LIMIT + 2500)
+    assert len(w.prompts("wulver")) == 1 and len(w.events("fixed")) == 1
 
 
-def test_nothing_is_cancelled_when_squeue_fails(w):
-    assert w.claim("wulver", "g00", 1000).returncode == 0
-    all_sent(w, "bouchet")
-    (w.fake("bouchet") / "squeue-fails").write_text("")
-    watch(w, "bouchet")
-    assert w.log("bouchet", "scancel.log") == ""
+def test_a_finished_job_or_one_with_another_limit_is_never_late(w):
+    assert w.claim("bouchet", "g00", 1000).returncode == 0
+    w.change("events.log", "2000 bouchet finished g00 job 900\n")
+    assert w.claim("bouchet", "g01", 1000).returncode == 0
+    w.change("opts/g01", "--time=3-00:00:00")  # a fix gave it longer
+    watch(w, HPCHUB_NOW=1000 + LIMIT + 9000)
+    assert w.prompts("wulver") == [] and w.events("failed") == []
+
+
+def test_a_look_with_nothing_wrong_needs_no_agent(w):
+    watch(w)
+    assert w.prompts("wulver") == [] and (w.base("wulver") / "last-look").read_text().strip().isdigit()
 
 
 SCRON = "0 3 * * * echo mine\n"
 
 
-def test_the_watcher_stops_itself_when_every_job_is_done(w):
+def test_it_stops_itself_when_every_job_of_every_cluster_is_done(w):
     block = f"# hpc-hub-run-{RUN} begin\n#SCRON --job-name={NAME}watch\n*/5 * * * * sh watch.sh\n" \
             f"# hpc-hub-run-{RUN} end\n"
-    (w.fake("bouchet") / "scrontab.txt").write_text(SCRON + block)
-    push_shared(w, "events.log", "1000 wulver finished g00 job 1\n1000 expanse finished g01 job 2\n")
-    sent_and_gone(w, "bouchet", "g00", "g01", "g02")
-    watch(w, "bouchet")
-    assert not (w.base("bouchet") / "stopped").exists()  # g02 isn't done
-    push_shared(w, "events.log", "1001 expanse failed g02 gave up after 2 fixes\n")
-    watch(w, "bouchet")
-    assert (w.base("bouchet") / "stopped").exists()
-    assert (w.fake("bouchet") / "scrontab.txt").read_text() == SCRON  # yours stays
-    assert "watcher on bouchet stopped" in w.shared("events.log")
+    (w.fake("wulver") / "scrontab.txt").write_text(SCRON + block)
+    w.change("order/wulver", "g00 0\ng01 1\n", append=False)  # g02 is too big for wulver: the others have it
+    w.change("events.log", "1000 wulver finished g00 job 1\n1000 expanse finished g01 job 2\n")
+    for job in ("g00", "g01", "g02"):
+        (w.base("wulver") / "ids" / job).unlink()
+    w.queue("wulver")
+    watch(w)
+    assert not (w.base("wulver") / "stopped").exists()  # g02 isn't done
+    w.change("events.log", "1001 expanse failed g02 gave up after 2 fixes\n")
+    watch(w)
+    assert (w.base("wulver") / "stopped").exists()
+    assert (w.fake("wulver") / "scrontab.txt").read_text() == SCRON  # yours stays
+    assert "the agent on wulver stopped" in w.shared("events.log")
     commits = git("--git-dir", str(w.hub), "rev-list", "--count", "--all")
-    watch(w, "bouchet")
+    watch(w)
     assert git("--git-dir", str(w.hub), "rev-list", "--count", "--all") == commits
 
 
@@ -237,33 +228,38 @@ def test_send_sends_in_order_and_stops_at_the_first_turned_down(w):
     (w.fake("expanse") / "sbatch-fails").write_text("sbatch: error: QOSMaxSubmitJobPerUserLimit\n")
     res = w.sh("expanse", "send.sh", RUN, "expanse", "g01")
     assert res.returncode == 1 and res.stdout.startswith("fail g01 ") and "QOSMaxSubmitJobPerUserLimit" in res.stdout
-    assert not (w.base("expanse") / "sent" / "g01").exists()  # the watcher sends it later
+    assert not (w.base("expanse") / "sent" / "g01").exists()  # tidy.sh sends it later
 
 
-def test_stop_cancels_waiting_copies_and_the_watcher_and_keeps_running_ones(w):
-    w.queue("bouchet", f"101|{NAME}g00|PENDING", f"102|{NAME}g01|RUNNING", f"103|{NAME}watch|RUNNING",
+def test_a_job_sent_from_a_job_does_not_get_its_size(w):
+    """sbatch in a job reads that job's SLURM_ variables; where Slurm's settings are must stay."""
+    (w.fake("expanse") / "bin" / "sbatch").write_text('#!/bin/sh\nenv | grep ^SLURM_ > "$FAKE/env.txt"; echo 7\n')
+    env = {"SLURM_JOB_ID": "5", "SLURM_MEM_PER_NODE": "9", "SLURM_CPUS_PER_TASK": "64", "SLURM_CONF": "/etc/slurm.conf"}
+    assert w.sh("expanse", "send.sh", RUN, "expanse", "g01", **env).stdout == "ok g01 7\n"
+    assert w.log("expanse", "env.txt") == "SLURM_CONF=/etc/slurm.conf\n"
+
+
+def test_stop_cancels_waiting_copies_and_the_agent_and_keeps_running_ones(w):
+    w.queue("wulver", f"101|{NAME}g00|PENDING", f"102|{NAME}g01|RUNNING", f"103|{NAME}watch|RUNNING",
             "55|bench|PENDING", "77|hpc-hub-run-rffffff-g00|PENDING")
     block = f"# hpc-hub-run-{RUN} begin\n*/5 * * * * sh watch.sh\n# hpc-hub-run-{RUN} end\n"
-    (w.fake("bouchet") / "scrontab.txt").write_text(SCRON + block)
-    res = w.sh("bouchet", "stop.sh", RUN, "bouchet")
+    (w.fake("wulver") / "scrontab.txt").write_text(SCRON + block)
+    res = w.sh("wulver", "stop.sh", RUN, "wulver")
     assert res.returncode == 0, res.stderr
     assert res.stdout.splitlines() == ["cancelled g00 101"]
-    assert sorted(w.log("bouchet", "scancel.log").split()) == ["101", "103"]
-    assert (w.fake("bouchet") / "scrontab.txt").read_text() == SCRON
-    assert (w.base("bouchet") / "stopped").exists()
+    assert sorted(w.log("wulver", "scancel.log").split()) == ["101", "103"]
+    assert (w.fake("wulver") / "scrontab.txt").read_text() == SCRON
     assert [r[3] for r in w.events("cancelled")] == ["g00"]
-    watch(w, "bouchet")
-    assert w.prompts("bouchet") == [] and not (w.fake("bouchet") / "next-id").exists()
+    watch(w)
+    assert w.prompts("wulver") == [] and not (w.fake("wulver") / "next-id").exists()
 
 
 def test_a_sent_job_claims_and_runs_your_script_in_the_project(w):
     """From send.sh to the end of the job: Slurm would run job.sh; here the test does."""
-    assert w.sh("wulver", "send.sh", RUN, "wulver", "g01").stdout.strip() == "ok g01 500"
-    job = subprocess.run(["sh", str(w.base("wulver") / "job.sh"), "g01"], capture_output=True, text=True,
-                         env=w.env("wulver", SLURM_JOB_ID="500", HPCHUB_NOW=1000))
-    assert job.returncode == 0 and job.stdout == "gene 1\n", job.stderr
+    assert w.sh("expanse", "send.sh", RUN, "expanse", "g01").stdout.strip() == "ok g01 500"
+    w.queue("expanse", f"500|{NAME}g01|RUNNING")
+    job = w.job("expanse", "g01", "500")
+    assert job.returncode == 0 and "gene 1\n" in job.stdout
     assert [r[2] for r in w.events() if r[3] == "g01"] == ["submitted", "claimed", "started", "finished"]
-    assert w.shared("claims/g01").split()[0] == "wulver"
-    other = subprocess.run(["sh", str(w.base("bouchet") / "job.sh"), "g01"], capture_output=True, text=True,
-                           env=w.env("bouchet", SLURM_JOB_ID="900", HPCHUB_NOW=5000))
-    assert other.returncode == 0 and other.stdout == ""  # another cluster's copy stops without running it
+    other = w.job("bouchet", "g01", "900", now=5000)
+    assert other.returncode == 0 and "gene 1" not in other.stdout  # another cluster's copy stops without running it

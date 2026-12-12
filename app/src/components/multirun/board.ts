@@ -4,10 +4,10 @@ import type { Board, RunCluster, RunSummary } from '../../types/multirun'
 import type { Status } from '../ui/status'
 import { ago } from '../terminals/sessionText'
 
-const CELLS = ['waiting', 'running', 'cancelled', 'tie', 'failed', 'fixed', 'done', 'lost'] as const
+const CELLS = ['waiting', 'running', 'cancelled', 'tie', 'failed', 'fixed', 'done', 'lost', 'noclaim'] as const
 const KIND: Record<string, Status> = {
   running: 'success', done: 'success', waiting: 'warning', fixed: 'warning', failed: 'danger',
-  cancelled: 'neutral', tie: 'neutral', lost: 'neutral',
+  cancelled: 'neutral', tie: 'neutral', lost: 'neutral', noclaim: 'danger',
 }
 
 /** The pill's look for a job's copy on a cluster. */
@@ -19,7 +19,10 @@ export const cellText = (state: string | undefined): string => state === undefin
   : (CELLS as readonly string[]).includes(state) ? t(`multirun.cell.${state}` as TextKey)
     : state || t('multirun.cell.unknown')
 
-/** Best first: the rank breaks a tie between two clusters that start the same job. */
+/** The clusters with an agent: one, or every one in a run made by an older HPC Hub. */
+export const watched = (clusters: RunCluster[]): RunCluster[] => clusters.filter((c) => c.agent)
+
+/** In the order you put them. */
 export const ranked = (clusters: RunCluster[]): RunCluster[] =>
   [...clusters].sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99))
 

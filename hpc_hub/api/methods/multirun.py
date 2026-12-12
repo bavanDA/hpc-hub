@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ...core import applog, config
 from ...core.text import message, t
 from ...files import remote_fs
-from ...multirun import handlers, install, mailbox, picks
+from ...multirun import handlers, install, mailbox, picks, visits
 from ...projects import store
 from ..hub import CONNECTED, hub
 from ..server import method
@@ -100,7 +100,7 @@ def _copying(run_id: str) -> int:
 
 
 def context() -> handlers.Context:
-    return handlers.Context(_up, _ask, _say, _copy, _copying)
+    return handlers.Context(_up, _ask, _say, _copy, _copying, lambda: rounds().start())
 
 
 def poller() -> mailbox.Poller:
@@ -115,6 +115,20 @@ def poller() -> mailbox.Poller:
 
 
 CONNECTED.append(lambda cluster: poller())
+
+
+_rounds: visits.Visits | None = None
+
+
+def rounds() -> visits.Visits:
+    global _rounds
+    with _lock:
+        if _rounds is None:
+            _rounds = visits.Visits(_up)
+        return _rounds
+
+
+CONNECTED.append(lambda cluster: rounds().start())  # what its run's agent fixed while HPC Hub was closed
 
 
 @method("multirun.chats")
@@ -197,8 +211,9 @@ def start(cluster: str, folder: str, agent: str = "claude") -> dict:
 @method("multirun.picker")
 def picker(cluster: str, folder: str) -> dict:
     """Every cluster HPC Hub knows, for the chat's project (folder on cluster): its order, whether it is used, where
-    the project goes there, the group billed and its priorities, the biggest node, and the agent that watches it,
-    as picked before or as HPC Hub would pick. What Slurm allows is what HPC Hub read at the last sign-in; nothing
+    the project goes there, its queues with the biggest job each takes, the groups billed and their priorities, and
+    the agent on one of them, as picked before or as HPC Hub would pick. What Slurm allows is what
+    HPC Hub read at the last sign-in; nothing
     where it never read it."""
     folder = folder.rstrip("/") or "/"
     h = hub()
@@ -216,8 +231,8 @@ def picker(cluster: str, folder: str) -> dict:
 
 @method("multirun.su")
 def su(cluster: str) -> dict:
-    """SUs left and the limit of each group on a connected cluster that has a limit, as the Jobs page reads them
-    (kept 5 minutes). A group without one isn't listed."""
+    """SUs left and the limit of each group on a connected cluster, or what it used where there is no limit, as the
+    Jobs page reads them (kept 5 minutes)."""
     return {"accounts": picks.su_left(job_list.su_totals(hub().connected(cluster)))}
 
 

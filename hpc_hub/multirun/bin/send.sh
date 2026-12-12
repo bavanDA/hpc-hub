@@ -1,7 +1,7 @@
 #!/bin/sh
 # send.sh <run> <cluster> <job...>: sbatch these jobs of a run on this cluster, in this order (HPC Hub's submit).
 # Prints "ok <job> <slurm id>" for each sent, and "fail <job> <why>" for the first Slurm turned down (a full queue:
-# the watcher sends the rest later). Logs them as submitted and pushes.
+# tidy.sh sends the rest later). Logs them as submitted and pushes.
 set -u
 if [ $# -lt 3 ]; then echo "usage: send.sh <run> <cluster> <job...>" >&2; exit 2; fi
 RUN=$1
@@ -19,7 +19,7 @@ send submitted "$@"
 code=$?
 if [ "$locked" = 1 ]; then
   commit "sent jobs on $CL" >/dev/null
-  sync_push || say "could not push: the watcher will"
+  sync_push || say "could not push: next time"
   unlock
 fi
 exit "$code"

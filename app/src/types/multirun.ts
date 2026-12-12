@@ -16,7 +16,7 @@ export type RunSummary = {
 export type RunList = { runs: RunSummary[]; errors: string[] }
 
 /** One job's copy on one cluster. */
-export type Cell = 'waiting' | 'running' | 'cancelled' | 'tie' | 'failed' | 'fixed' | 'done' | 'lost'
+export type Cell = 'waiting' | 'running' | 'cancelled' | 'tie' | 'failed' | 'fixed' | 'done' | 'lost' | 'noclaim'
 
 export type Board = {
   // a cluster the job is too big for has no cell; claimed_by: the cluster that has the job ("" while nobody does)
@@ -32,7 +32,11 @@ export type Board = {
 export type RunStatus = { board: Board; checked: number; missing: string[]; unread?: string[] }
 
 // The chat's Turbo window (multirun.picker): every cluster HPC Hub knows, for the chat's project.
-export type PickAccount = { name: string; qos: string[]; default_qos: string; ended: string }
+/** qos and default_qos: for each queue, the priorities the account may use there and the one used unless you pick. */
+export type PickAccount = { name: string; qos: Record<string, string[]>; default_qos: Record<string, string>; ended: string }
+
+/** A queue, and the biggest job it takes with each priority ('': none named): [cores, GB], null where not known. */
+export type PickQueue = { name: string; sizes: Record<string, [number | null, number | null]> }
 
 export type PickRow = {
   id: string
@@ -40,21 +44,21 @@ export type PickRow = {
   connected: boolean
   here: boolean  // the chat's own cluster: the project is there, so it is always used and its folder stays
   use: boolean
-  rank: number  // 1 = best
+  rank: number  // 1 starts at the top of the job list
   folder: string
-  agent: 'claude' | 'codex'
+  agent: '' | 'claude' | 'codex'  // the run's agent, on one cluster only
   known: boolean  // what Slurm allows was read at a sign-in
   account: string
   accounts: PickAccount[]
+  partition: string
+  queues: PickQueue[]
   qos: string
   free_qos: string[]
-  cores: number | null
-  memory_gb: number | null
 }
 
 export type Picker = { project: string; rows: PickRow[] }
 
-/** One group's SUs, where the cluster sets a limit. */
-export type SuLeft = { left: number; cap: number }
+/** One group's SUs. cap 0: no limit there, so what it used in period ('FY27', '' for all time) is shown. */
+export type SuLeft = { left: number; cap: number; used: number; period: string }
 
-export type Pick = { id: string; rank: number; folder: string; account: string; qos: string; agent: string }
+export type Pick = { id: string; rank: number; folder: string; partition: string; account: string; qos: string; agent: string }

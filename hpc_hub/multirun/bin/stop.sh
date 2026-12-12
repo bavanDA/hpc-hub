@@ -1,5 +1,5 @@
 #!/bin/sh
-# stop.sh <run> <cluster>: stop a run on this cluster (HPC Hub): cancel its copies still waiting and its watcher
+# stop.sh <run> <cluster>: stop a run on this cluster (HPC Hub): cancel its copies still waiting and its agent
 # (scrontab entry or job). Copies already running go on. Prints "cancelled <job> <slurm id>" for each.
 set -u
 if [ $# -ne 2 ]; then echo "usage: stop.sh <run> <cluster>" >&2; exit 2; fi

@@ -80,4 +80,5 @@ def test_the_skill_names_the_turbo_button_as_the_app_does_and_uses_the_picks():
     assert '"picked"' in text and "Never ask the user to type ranks" in text
     assert "Use these clusters, in this order:" in text  # the line the button sends (picks.message)
     assert str(t("backend.multirun.picks.message", clusters="")).startswith("Use these clusters, in this order:")
-    assert "<rank>. <name> [<id>] (account <account>; priority <qos>; folder <folder>; watcher <Claude|Codex>)." in text
+    assert "<rank>. <name> [<id>] (account <account>; queue <partition>; priority <qos>; folder <folder>)." in text
+    assert "; agent <Claude|Codex>" in text

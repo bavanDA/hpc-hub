@@ -1,6 +1,7 @@
 """The clusters you picked for a project's runs, in the chat's Clusters window: which ones, their order (1 = best;
-the order breaks ties), where the project goes on each, the group billed, the priority (QoS) and the agent that
-watches it. Kept in HPC Hub's own settings per project (the chat's cluster and folder), in cluster-picks.json;
+the first one starts at the top of the job list), where the project goes on each, the queue, the group billed and the
+priority (QoS), and the one cluster the agent runs on ("agent" is "" on the others). Kept in HPC Hub's own
+settings per project (the chat's cluster and folder), in cluster-picks.json;
 `hpchub clusters` hands them to the agent as "picked", so it never has to ask for them again.
 
 Course priorities and groups are never picked on their own here (compute/groups.py): you may pick one yourself."""
@@ -42,8 +43,9 @@ def load_all(path: Path | None = None) -> dict[str, list[dict]]:
 
 
 def cleaned(picks: object) -> list[dict]:
-    """The picks in their order, ranks 1, 2, 3...: each {"id", "rank", "folder", "account", "qos", "agent"}.
-    Raises ValueError for anything else."""
+    """The picks in their order, ranks 1, 2, 3...: each {"id", "rank", "folder", "partition", "account", "qos",
+    "agent"}. One of them has the agent: the first that names one (picks kept by an older HPC Hub name one on every
+    cluster), else the first. Raises ValueError for anything else."""
     if not isinstance(picks, list) or not all(isinstance(p, dict) and str(p.get("id") or "").strip() for p in picks):
         raise ValueError(t("backend.multirun.picks.bad"))
     ids = [str(p["id"]).strip() for p in picks]
@@ -57,9 +59,10 @@ def cleaned(picks: object) -> list[dict]:
         r = p.get("rank")
         return r if isinstance(r, int) and not isinstance(r, bool) else 1 << 30
     ordered = sorted(picks, key=rank)  # stable: equal or missing ranks keep their order
+    boss = next((p for p in ordered if p.get("agent")), ordered[0] if ordered else None)
     return [{"id": str(p["id"]).strip(), "rank": n, "folder": str(p.get("folder") or "").strip(),
-             "account": str(p.get("account") or "").strip(), "qos": str(p.get("qos") or "").strip(),
-             "agent": p.get("agent") or "claude"} for n, p in enumerate(ordered, 1)]
+             **{k: str(p.get(k) or "").strip() for k in ("partition", "account", "qos")},
+             "agent": (p.get("agent") or "claude") if p is boss else ""} for n, p in enumerate(ordered, 1)]
 
 
 def load(cluster: str, folder: str, path: Path | None = None) -> list[dict]:
@@ -97,9 +100,12 @@ def save(cluster: str, folder: str, picks: object, path: Path | None = None) -> 
 
 def message(picks: list[dict], names: dict[str, str]) -> str:
     """One line for the chat, the same shape each time so the agent (skill/SKILL.md) reads it: "Use these clusters,
-    in this order: 1. Expanse [sdsc] (account abc123; priority normal; folder ~/proj; watcher Claude). 2. ..."."""
-    items = [str(t("backend.multirun.picks.item", n=p["rank"], name=names.get(p["id"], p["id"]), id=p["id"],
+    in this order: 1. Expanse [sdsc] (account abc123; queue shared; priority normal; folder ~/proj; agent Claude).
+    2. ...". One cluster has the agent; the others say nothing about it."""
+    items = [str(t("backend.multirun.picks.itemAgent" if p["agent"] else "backend.multirun.picks.item", n=p["rank"],
+                   name=names.get(p["id"], p["id"]), id=p["id"],
                    account=p["account"] or t("backend.multirun.picks.default"),
+                   queue=p["partition"] or t("backend.multirun.picks.default"),
                    qos=p["qos"] or t("backend.multirun.picks.default"),
                    folder=p["folder"] or t("backend.multirun.picks.default"),
                    agent=AGENT_NAMES.get(p["agent"], p["agent"]))) for p in picks]
@@ -131,12 +137,38 @@ def default_qos(lim, partition: str, account: str, chosen: str = "") -> str:
     return lim.qos_to_name(partition, account)
 
 
-def _accounts(lim, partition: str, hidden: list[str], keep: str) -> list[dict]:
+def default_queue(lim, profile) -> str:
+    """The queue a run's jobs go to unless you pick one: the one in the cluster's compute settings, which is the one
+    for getting a node. Where that one is for small jobs only (Yale's agent queue: 1 core, 8 GB), the cluster's own
+    default queue."""
+    mine, usual = profile.partition, lim.default_partition
+    if not mine or mine == usual or not usual:
+        return mine or usual
+    small, big = lim.biggest(mine, profile.qos), lim.biggest(usual)
+    too_small = any(a and b and a * 2 < b for a, b in zip(small, big))
+    return usual if too_small and lim.yours(usual) and usual not in lim.gpu_only else mine
+
+
+def settings_qos(profile, partition: str) -> str:
+    """The priority in the cluster's compute settings, where it is meant for this queue."""
+    return profile.qos if partition == profile.partition or not profile.partition else ""
+
+
+def _queues(lim, keep: str) -> list[dict]:
+    """The queues you may send a job without a GPU to (a run's jobs ask for none), and the biggest job each takes with
+    each priority: {"name", "sizes": {qos: [cores, GB]}}, "" for no priority."""
+    names = [p for p in lim.partitions if lim.yours(p) and p not in lim.gpu_only]
+    if keep and keep not in names:
+        names.append(keep)
+    return [{"name": p, "sizes": {q: list(lim.biggest(p, q)) for q in ("", *lim.usable_qos(p))}} for p in names]
+
+
+def _accounts(lim, queues: list[str], hidden: list[str], keep: str) -> list[dict]:
     names = [a for a in lim.account_qos if a not in groups.NO_JOBS and (a not in hidden or a == keep)]
     if keep and keep not in names:
         names.append(keep)
-    return [{"name": a, "qos": lim.qos_choices(partition, a), "default_qos": default_qos(lim, partition, a),
-             "ended": groups.ended(a)} for a in names]
+    return [{"name": a, "qos": {p: lim.qos_choices(p, a) for p in queues},
+             "default_qos": {p: default_qos(lim, p, a) for p in queues}, "ended": groups.ended(a)} for a in names]
 
 
 def row(s, here: str, folder: str, home: str, pick: dict | None, hidden: str, use: bool) -> dict:
@@ -149,22 +181,24 @@ def row(s, here: str, folder: str, home: str, pick: dict | None, hidden: str, us
     out = {"id": cid, "name": s.cfg.name, "connected": bool(getattr(s, "connected", False)), "here": cid == here,
            "use": use or cid == here, "rank": pick.get("rank") or 0,
            "folder": folder if cid == here else (pick.get("folder") or folder_on(cid, here, folder, home)),
-           "agent": pick.get("agent") or "claude", "known": bool(lim and lim.partitions), "account": "",
-           "accounts": [], "qos": "", "free_qos": [], "cores": None, "memory_gb": None}
+           "agent": pick.get("agent", ""), "known": bool(lim and lim.partitions), "account": "",
+           "accounts": [], "partition": "", "queues": [], "qos": "", "free_qos": []}
     if not out["known"]:
-        out.update(account=pick.get("account", ""), qos=pick.get("qos", ""))
+        out.update({k: pick.get(k, "") for k in ("partition", "account", "qos")})
         return out
-    part = profile.partition or lim.default_partition
+    part = pick.get("partition") or ""
+    if part not in lim.partitions:
+        part = default_queue(lim, profile)
     hid = groups.hidden(hidden, cid)
     billed = groups.billed(lim.default_account, lim.account_qos, hid)
     account = pick.get("account") or profile.account or billed
-    accounts = _accounts(lim, part, hid, account)
+    queues = _queues(lim, part)
+    accounts = _accounts(lim, [q["name"] for q in queues], hid, account)
     mine = next((a for a in accounts if a["name"] == account), None)
     qos = pick.get("qos") or ""
-    if not qos or (mine and mine["qos"] and qos not in mine["qos"]):
-        qos = default_qos(lim, part, account, profile.qos)
-    cores, mem = lim.biggest(part, qos)
-    return {**out, "account": account, "accounts": accounts, "qos": qos, "cores": cores, "memory_gb": mem,
+    if not qos or (mine and mine["qos"][part] and qos not in mine["qos"][part]):
+        qos = default_qos(lim, part, account, settings_qos(profile, part))
+    return {**out, "account": account, "accounts": accounts, "partition": part, "queues": queues, "qos": qos,
             "free_qos": sorted(q for q, f in lim.usage_factor.items() if f == 0)}
 
 
@@ -178,11 +212,14 @@ def rows(sessions: dict, here: str, folder: str, home: str, hidden: str, path: P
     out.sort(key=lambda r: (0, saved[r["id"]]["rank"]) if r["id"] in saved else (1, order[r["id"]]))
     for n, r in enumerate(out, 1):
         r["rank"] = n
+    if not any(r["agent"] and r["use"] for r in out):  # none picked yet: where the chat is
+        for r in out:
+            r["agent"] = "claude" if r["here"] else ""
     return out
 
 
 def su_left(accounts: list[dict]) -> dict[str, dict]:
-    """The SUs of each group that has a limit (compute/usage/accounts.py): {"abc123": {"left", "cap"}}. A group
-    with no limit there (quota 0: Yale bills instead) isn't listed: nothing is shown for it."""
-    return {a["account"]: {"left": max(int(a["quota"]) - int(a["used"]), 0), "cap": int(a["quota"])}
-            for a in accounts if int(a.get("quota") or 0) > 0}
+    """The SUs of each group (compute/usage/accounts.py): {"abc123": {"left", "cap", "used", "period"}}. cap 0: it
+    has no limit there (Yale bills them instead), so used is what it used in period ("FY27"; "" for all time)."""
+    return {a["account"]: {"left": max(int(a.get("quota") or 0) - int(a["used"]), 0), "cap": int(a.get("quota") or 0),
+                           "used": int(a["used"]), "period": a.get("period") or ""} for a in accounts}

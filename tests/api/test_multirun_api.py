@@ -256,20 +256,22 @@ def test_the_window_lists_every_cluster_for_the_chats_project(world, turbo):
     assert rows["yale"]["folder"] == "~/thesis"  # the same place under its home folder
     assert not rows["sdsc"]["connected"] and not rows["sdsc"]["use"] and not rows["sdsc"]["known"]
     y = rows["yale"]
-    assert (y["account"], y["qos"], y["cores"], y["memory_gb"], y["free_qos"]) == ("abc123", "normal", 64, 248,
-                                                                                   ["low"])
-    assert y["accounts"] == [{"name": "abc123", "qos": ["low", "normal", "high"], "default_qos": "normal",
-                              "ended": ""}]
+    assert (y["account"], y["partition"], y["qos"], y["free_qos"]) == ("abc123", "day", "normal", ["low"])
+    assert y["queues"][0]["name"] == "day" and y["queues"][0]["sizes"]["normal"] == [64, 248]
+    assert y["accounts"] == [{"name": "abc123", "qos": {"day": ["low", "normal", "high"]},
+                              "default_qos": {"day": "normal"}, "ended": ""}]
+    assert [r["agent"] for r in got["rows"]] == ["claude", "", ""]  # one agent, where the chat is
 
 
 def test_use_these_keeps_the_picks_and_gives_the_chat_its_line(world, turbo):
     got = api.save_picks("wulver", "/home/jdoe/proj", [
-        {"id": "yale", "rank": 1, "folder": "~/proj", "account": "abc123", "qos": "high", "agent": "codex"},
-        {"id": "wulver", "rank": 2, "folder": "/elsewhere", "account": "", "qos": "", "agent": "claude"}])
+        {"id": "yale", "rank": 1, "folder": "~/proj", "partition": "day", "account": "abc123", "qos": "high",
+         "agent": "codex"},
+        {"id": "wulver", "rank": 2, "folder": "/elsewhere", "account": "", "qos": "", "agent": ""}])
     assert got["message"] == (
         "Use these clusters, in this order: "
-        "1. Yale [yale] (account abc123; priority high; folder ~/proj; watcher Codex). "
-        "2. Wulver [wulver] (account default; priority default; folder /home/jdoe/proj; watcher Claude). "
+        "1. Yale [yale] (account abc123; queue day; priority high; folder ~/proj; agent Codex). "
+        "2. Wulver [wulver] (account default; queue default; priority default; folder /home/jdoe/proj). "
         'HPC Hub keeps them: hpchub clusters lists them under "picked".')
     assert turbo.load("wulver", "/home/jdoe/proj") == got["picked"]
     rows = api.picker("wulver", "/home/jdoe/proj")["rows"]
@@ -295,14 +297,15 @@ def test_use_these_needs_the_chat_cluster_connected(world, turbo):
         api.save_picks("sdsc", "/home/jdoe/old", [{"id": "sdsc", "rank": 1, "agent": "claude"}])
 
 
-def test_sus_left_come_from_the_usage_totals_and_only_where_there_is_a_limit(world, turbo, monkeypatch):
+def test_sus_come_from_the_usage_totals(world, turbo, monkeypatch):
     from hpc_hub.api.methods import jobs
     from hpc_hub.compute.usage.accounts import AccountUsage
     asked = []
     monkeypatch.setattr(jobs, "_usage", {})
     monkeypatch.setattr(jobs, "account_usage", lambda ssh: asked.append(ssh) or [
-        AccountUsage("abc123", 300000, 117600, 10), AccountUsage("pi_jdoe", 0, 900, 1)])
-    assert api.su("yale") == {"accounts": {"abc123": {"left": 182400, "cap": 300000}}}
+        AccountUsage("abc123", 300000, 117600, 10), AccountUsage("pi_jdoe", 0, 900, 1, "FY27")])
+    assert api.su("yale") == {"accounts": {"abc123": {"left": 182400, "cap": 300000, "used": 117600, "period": ""},
+                                           "pi_jdoe": {"left": 0, "cap": 0, "used": 900, "period": "FY27"}}}
     api.su("yale")
     assert len(asked) == 1  # kept a while, as on the Jobs page
     with pytest.raises(RuntimeError):

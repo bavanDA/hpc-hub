@@ -1,22 +1,31 @@
 """The files of a run on several clusters, as text. ops.py puts them on the clusters.
 
 In the project's repo, on the branch hpc-hub-runs (BRANCH), .hpchub/runs/<run>/ (shared through GitHub):
-    run.json            the run: clusters with their rank, agent and folder; jobs; tie_seconds, fix_tries...
+    run.json            the run: clusters with their rank and folder, the agent on one of them; jobs; fix_tries...
     order/<cluster>     the jobs in the order that cluster starts them, "<job> <nice>" a line (plan.py)
-    claims/<job>        "<cluster> <epoch> <rank>": made by the job that started first (bin/claim.sh)
-    notes.md            notes the agents share: "## <ISO time> <agent> on <cluster>", then the text
+    minutes             "<job> <its time limit in minutes>" a line
+    claims/<job>        "<cluster> <epoch> <rank> <round>": made by the job that started first (bin/claim.sh). It holds
+                        until the job is fixed, which starts its next round
+    opts/<job>          sbatch options a fix changed (more memory), for every cluster
+    reports/            the end of each failed job's output, <job>-<cluster>-<slurm id>.txt, so the agent can read it
+                        from another cluster. Only there when the repo is private on GitHub (ops.py)
+    notes.md            the agent's notes: "## <ISO time> <agent> on <cluster>", then the text
     events.log          "<epoch> <cluster> <kind> <job> <text>" a line
     .gitattributes      events.log and notes.md merge as a union: clusters adding lines never conflict
-    bin/*.sh            claim, job-wrap, watch, send, stop (POSIX sh: git, coreutils, grep, sed, Slurm)
+    bin/*.sh            claim, job-wrap, tidy, watch, send, stop (POSIX sh: git, coreutils, grep, sed, Slurm)
+
+One cluster has the agent (its "agent" in run.json; the others' is ""). Nothing keeps running on the others: their
+jobs do the housekeeping there as they end (bin/tidy.sh), and so does HPC Hub while it is open (visits.py). A run
+made by an older HPC Hub has an agent on every cluster, and its own copy of the scripts that work that way.
 
 On each cluster, ~/.hpc-hub/runs/<run>/ (that cluster's own):
     sync/               a clone of that branch only, which only the scripts change (never your working folder)
-    conf                PROJECT, AGENT and WATCHER for watch.sh
+    conf                PROJECT, AGENT and WATCHER (scrontab, job, or none: the agent is elsewhere) for the scripts
     job.sh              the batch script: job-wrap.sh, then your script, in the project folder
     submit.sh           sbatch of one job with its size, nice and the cluster's account and queue
-    agent.sh            the watcher's agent (Claude or Codex) on one prompt, non-interactive
-    watch-job.sh        the watcher as a 1-core job, where scrontab is off
-    ids/, sent/, claimed/, handled/, opts/, logs/, last-look, notes-seen, stopped: the scripts' own state"""
+    agent.sh            the agent (Claude or Codex) on one prompt, non-interactive; on its cluster only
+    watch-job.sh        its watcher as a 1-core job, where scrontab is off
+    ids/, sent/, round/, opts-sent/, handled/, opts/, logs/, last-look, stopped: the scripts' own state"""
 
 import base64
 import json
@@ -28,13 +37,13 @@ from pathlib import Path
 
 from ..agents.ask_all import headless, shell_path
 from ..agents.catalog import BY_ID, CLAUDE, CODEX
-from ..compute import slurm_args
+from ..compute import limits, slurm_args
 from ..core.config import AgentSettings, ComputeProfile
 from ..core.text import t
 from .plan import make_plan, memory_gb
 
 BIN = Path(__file__).parent / "bin"
-SCRIPTS = ("common.sh", "claim.sh", "job-wrap.sh", "watch.sh", "send.sh", "stop.sh")
+SCRIPTS = ("common.sh", "claim.sh", "job-wrap.sh", "tidy.sh", "watch.sh", "send.sh", "stop.sh")
 # The runs live on a branch of their own in the project's repo, holding nothing else: the clusters' many small
 # commits (claims, events, notes) never mix into your branch, so your pushes and the agents' fixes to your code are
 # never turned down for them, and each cluster's sync clone is small.
@@ -42,18 +51,17 @@ BRANCH = "hpc-hub-runs"
 RUNS = ".hpchub/runs"  # on that branch
 HOME_RUNS = ".hpc-hub/runs"  # under $HOME on each cluster
 JOB_PREFIX = "hpc-hub-run-"  # never a node to reuse (connect/nodes.py NOT_REUSED)
-TIE_SECONDS = 120
 FIX_TRIES = 2
 SIZES = ("max_node_mem_gb", "max_node_cores")  # a cluster's biggest node, kept in run.json for its plan
-BILLING = ("account", "qos")  # the group and priority picked for a cluster (Clusters window); none: its settings'
+BILLING = ("partition", "account", "qos")  # the queue, group and priority picked for a cluster; none: its settings'
 WATCH_EVERY = 5  # minutes between looks
 WATCH_MEM_GB = 4  # the agent's command line tool needs a little room
 WATCH_TIME = "1-00:00:00"  # the watcher job's time when the cluster's longest isn't known; it sends itself again
 SCRON_TIME = "01:30:00"  # one look from scrontab: an agent's fix may take up to an hour (watch.sh)
 # what the watcher's Claude may do without asking (nobody is there to answer): read and change files, git in the
-# project, and change waiting jobs. Never sbatch or scancel: the watcher does that.
+# project, and look at jobs. Never sbatch or scancel: the watcher does that.
 CLAUDE_TOOLS = ("Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),"
-                "Bash(git commit:*),Bash(git pull:*),Bash(scontrol update:*),Bash(scontrol show:*),Bash(squeue:*),"
+                "Bash(git commit:*),Bash(git pull:*),Bash(scontrol show:*),Bash(squeue:*),"
                 "Bash(sacct:*),Bash(cat:*),Bash(tail:*),Bash(head:*),Bash(ls:*),Bash(grep:*)")
 
 
@@ -91,7 +99,7 @@ def normalized(run: dict) -> dict:
                           **{k: c[k] for k in SIZES if c.get(k)}} for c in run["clusters"]],
             "jobs": [{k: j.get(k, "") for k in ("name", "script", "args", "mem", "cores", "time")}
                      for j in run["jobs"]],
-            "tie_seconds": int(run.get("tie_seconds", TIE_SECONDS)), "fix_tries": int(run.get("fix_tries", FIX_TRIES)),
+            "fix_tries": int(run.get("fix_tries", FIX_TRIES)),
             "apply_fixes_to_waiting": bool(run.get("apply_fixes_to_waiting", True))}
 
 
@@ -102,8 +110,14 @@ def plan_of(run: dict) -> dict:
 
 
 def run_json(run: dict) -> str:
-    # one key a line at the top: common.sh's setting() reads tie_seconds and the others with sed
+    # one key a line at the top: common.sh's setting() reads fix_tries and the others with sed
     return json.dumps(normalized(run), indent=2) + "\n"
+
+
+def _minutes(run: dict) -> str:
+    """Each job's time limit, for the agent to know when a job elsewhere has been silent for too long."""
+    found = ((j["name"], limits.minutes(str(j.get("time") or ""))) for j in run["jobs"])
+    return "".join(f"{name} {m}\n" for name, m in found if m)
 
 
 def repo_files(run: dict, plan: dict) -> dict[str, str]:
@@ -112,7 +126,7 @@ def repo_files(run: dict, plan: dict) -> dict[str, str]:
     files = {f"{d}/run.json": run_json(run),
              f"{d}/.gitattributes": "events.log merge=union\nnotes.md merge=union\n",
              f"{d}/notes.md": f"# {t('backend.multirun.notesTitle', run=run['id'])}\n",
-             f"{d}/events.log": ""}
+             f"{d}/events.log": "", f"{d}/minutes": _minutes(run)}
     for c in plan["clusters"]:
         if c["eligible"]:
             files[f"{d}/order/{c['id']}"] = "".join(f"{j} {c['nice'][j]}\n" for j in c["order"])
@@ -145,10 +159,17 @@ def job_script(run: dict, cluster_id: str) -> str:
 
 
 def cluster_profile(run: dict, cluster_id: str, profile: ComputeProfile) -> ComputeProfile:
-    """The cluster's compute settings with the group and priority picked for it in the run, where one was: every
-    job, resubmit (submit.sh) and the watcher of that cluster bills them."""
+    """The cluster's compute settings with the queue, group and priority picked for it in the run, where one was:
+    every job and resubmit (submit.sh) of that cluster, and the watcher on the agent's, use them."""
     c = _cluster(run, cluster_id)
     return replace(profile, **{k: str(c[k]) for k in BILLING if c.get(k)})
+
+
+def watch_profile(run: dict, cluster_id: str, profile: ComputeProfile, whole_nodes: bool) -> ComputeProfile:
+    """Where the watcher's 1-core job goes: with the run's jobs, but never to a queue that bills whole nodes
+    (Expanse's compute: 128 cores for it), where the cluster's compute settings count instead."""
+    picked = cluster_profile(run, cluster_id, profile)
+    return replace(profile, account=picked.account) if whole_nodes else picked
 
 
 def job_profile(job: dict, profile: ComputeProfile) -> ComputeProfile:
@@ -163,7 +184,11 @@ def submit_script(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
     rid = run["id"]
     entry = next(c for c in plan["clusters"] if c["id"] == cluster_id)
     lines = ["#!/bin/sh", f"# HPC Hub: sends one job of run {rid} on {cluster_id} (submit.sh <job>), prints its id.",
-             "set -u", "set -f", f"BASE={base(rid)}", 'JOB=${1:-}', 'case "$JOB" in']
+             "set -u", "set -f", f"BASE={base(rid)}", f'R="$BASE/sync/{folder(rid)}"', 'JOB=${1:-}',
+             # a job sends jobs too (bin/job-wrap.sh): its own size must not reach theirs
+             "for v in $(env | sed -n 's/^\\(SLURM_[A-Z0-9_]*\\)=.*/\\1/p'); do "
+             'case "$v" in SLURM_CONF) ;; *) unset "$v" ;; esac; done',
+             'case "$JOB" in']
     by_name = {j["name"]: j for j in run["jobs"]}
     for name in entry["order"]:
         p = job_profile(by_name[name], profile)
@@ -173,14 +198,15 @@ def submit_script(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
         lines.append(f"  {name}) set -- {' '.join(shlex.quote(a) for a in args)} ;;")
     lines += [
         '  *) echo "no job $JOB in this run on this cluster" >&2; exit 2 ;;', "esac",
-        'opts=$(cat "$BASE/opts/$JOB" 2>/dev/null) || opts=""  # what the agent changed: later options win',
-        'mkdir -p "$BASE/ids" "$BASE/sent" "$BASE/logs"',
+        'opts=$(cat "$R/opts/$JOB" 2>/dev/null) || opts=""  # what the agent changed: later options win',
+        'mkdir -p "$BASE/ids" "$BASE/sent" "$BASE/opts-sent" "$BASE/logs"',
         "# shellcheck disable=SC2086",
         f'out=$(sbatch --parsable --job-name={JOB_PREFIX}{rid}-"$JOB" --output="$BASE/logs/$JOB-%j.out" "$@" $opts '
         '"$BASE/job.sh" "$JOB" </dev/null 2>"$BASE/sbatch.err")',
         'id=${out%%;*}',
         'case "$id" in ""|*[!0-9]*) cat "$BASE/sbatch.err" >&2; echo "$out" >&2; exit 1 ;; esac',
-        'echo "$id" > "$BASE/ids/$JOB"', 'echo "$id" > "$BASE/sent/$JOB"', 'echo "$id"', ""]
+        'echo "$id" > "$BASE/ids/$JOB"', 'echo "$id" > "$BASE/sent/$JOB"', 'echo "$opts" > "$BASE/opts-sent/$JOB"',
+        'echo "$id"', ""]
     return "\n".join(lines)
 
 
@@ -249,11 +275,11 @@ def watch_job_script(run_id: str, cluster_id: str, profile: ComputeProfile, minu
 
 def cluster_files(run: dict, plan: dict, cluster_id: str, profile: ComputeProfile, settings: AgentSettings,
                   watcher: str) -> dict[str, str]:
-    """Name inside ~/.hpc-hub/runs/<run>/ -> content, for one cluster. watcher: scrontab or job."""
-    c = _cluster(run, cluster_id)
+    """Name inside ~/.hpc-hub/runs/<run>/ -> content, for one cluster. watcher: scrontab, job or none."""
+    agent = _cluster(run, cluster_id).get("agent")
     return {"conf": conf(run, cluster_id, watcher), "job.sh": job_script(run, cluster_id),
             "submit.sh": submit_script(run, plan, cluster_id, profile),
-            "agent.sh": agent_script(c.get("agent") or "claude", settings)}
+            **({"agent.sh": agent_script(agent, settings)} if agent else {})}
 
 
 def write_command(where: str, files: dict[str, str]) -> str:
