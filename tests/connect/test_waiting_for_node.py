@@ -1,0 +1,95 @@
+"""Waiting for a node asked for earlier goes on when Slurm doesn't answer a look.
+
+2026-12-08 report: one squeue took over 60 s and the card said "Unexpected error: Command 'squeue ...' timed out after
+60 seconds", with the job still in the queue."""
+
+import subprocess
+
+import pytest
+
+from hpc_hub.compute import slurm
+from hpc_hub.connect.session import ClusterSession, State
+from hpc_hub.core.config import ClusterConfig
+
+JOB = "812345"
+
+
+class Listener:
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+class Ssh:
+    """squeue's answers in order: text, an exit code, or an exception to raise."""
+
+    def __init__(self, *states, node="n0042"):
+        self.states, self.node, self.asked = list(states), node, 0
+
+    def run(self, command, timeout=60, fast=None):
+        if "%N" in command:
+            return subprocess.CompletedProcess(command, 0, f"{self.node}\n", "")
+        self.asked += 1
+        got = self.states.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        if isinstance(got, tuple):
+            return subprocess.CompletedProcess(command, got[0], "", got[1])
+        return subprocess.CompletedProcess(command, 0, f"{got}\n", "")
+
+
+SLOW = subprocess.TimeoutExpired("squeue", 60)
+
+
+@pytest.fixture
+def wait(monkeypatch):
+    def follow(ssh, each_wait=lambda s: None):
+        s = ClusterSession(ClusterConfig(id="t", name="Test", host="login.example.edu"), None, Listener())
+        s.lines = []
+        monkeypatch.setattr(s, "_log", s.lines.append)
+        monkeypatch.setattr(s._cancel, "wait", lambda seconds: each_wait(s))
+        s.state, s.ssh = State.CONNECTED, ssh
+        return s, s._follow_waiting(JOB)
+    return follow
+
+
+def test_a_squeue_that_takes_too_long_is_asked_again(wait):
+    s, got = wait(Ssh("PENDING", SLOW, "PENDING", "RUNNING"))
+    assert got == "granted"
+    assert (s.allocation.job_id, s.allocation.node) == (JOB, "n0042")
+
+
+@pytest.mark.parametrize("error", [SLOW, OSError("Connection reset by peer")])
+def test_the_card_never_calls_it_an_unexpected_error(wait, error):
+    s, got = wait(Ssh(error, error, "RUNNING"))
+    assert got == "granted" and s.state == State.ALLOCATING
+    assert len([x for x in s.lines if "so it is asked again" in x]) == 1  # said once, not every 5 s
+
+
+def test_a_slow_answer_about_the_node_doesnt_ask_for_a_second_one(wait, monkeypatch):
+    real, tries = slurm.node_of, []
+
+    def node_of(ssh, job):
+        tries.append(job)
+        if len(tries) == 1:
+            raise SLOW
+        return real(ssh, job)
+    monkeypatch.setattr(slurm, "node_of", node_of)
+    s, got = wait(Ssh("RUNNING", "RUNNING"))
+    assert got == "granted" and s.allocation.node == "n0042"
+
+
+def test_stop_waiting_still_works_while_slurm_is_silent(wait, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(slurm, "cancel", lambda ssh, job: stopped.append(job))
+    s, got = wait(Ssh(SLOW, SLOW), each_wait=lambda s: s._cancel.set())
+    assert got == "stopped" and stopped == [JOB]
+
+
+def test_the_login_ending_while_slurm_is_silent_ends_the_wait(wait):
+    s, got = wait(Ssh(SLOW, SLOW), each_wait=lambda s: setattr(s, "ssh", None))
+    assert got == "lost" and s.allocation is None
+
+
+def test_a_job_slurm_no_longer_knows_has_left_the_queue(wait):
+    s, got = wait(Ssh("PENDING", (1, "slurm_load_jobs error: Invalid job id specified")))
+    assert got == "gone"
