@@ -1737,7 +1737,9 @@
         "group": "Group",
         "allMyGroups": "All my groups",
         "state": "State",
-        "search": "Search id, name, person, queue"
+        "search": "Search id, name, person, queue",
+        "columns": "Columns",
+        "columnsNote": "Show these columns"
       },
       "columns": {
         "id": "ID",

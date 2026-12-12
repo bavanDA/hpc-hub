@@ -3,15 +3,16 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { t } from '../../i18n'
 import type { Job } from '../../types/jobs'
 import { COLUMNS, type Sort } from './columns'
+import type { SortKey } from './format'
 import { JobRow } from './JobRow'
 import { Tick } from './Tick'
 
-export function JobTable({ jobs, showUser, sort, onSort, onOpen, onCancel, picked, onPick }: {
-  jobs: Job[]; showUser: boolean; sort: Sort; onSort: (s: Sort) => void
+export function JobTable({ jobs, showUser, hidden, sort, onSort, onOpen, onCancel, picked, onPick }: {
+  jobs: Job[]; showUser: boolean; hidden: Set<SortKey>; sort: Sort; onSort: (s: Sort) => void  // hidden: ColumnsMenu
   onOpen: (j: Job) => void; onCancel: (j: Job) => void
   picked: Set<string>; onPick: (ids: Set<string>) => void  // job ids ticked to cancel together
 }) {
-  const cols = COLUMNS.filter((c) => c.key !== 'user' || showUser)
+  const cols = COLUMNS.filter((c) => (c.key !== 'user' || showUser) && !hidden.has(c.key))
   const anyCancel = jobs.some((j) => j.cancellable)
   const mine = jobs.filter((j) => j.cancellable).map((j) => j.job_id)
   const all = mine.length > 0 && mine.every((id) => picked.has(id))
