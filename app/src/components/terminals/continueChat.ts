@@ -17,6 +17,14 @@ export function chatAgent(session: string): 'claude' | 'codex' | '' {
 
 export const canContinue = (session: string) => chatAgent(session) !== ''
 
+const CHAT = /^hpchub-(?!term-)([a-z]+)-(?:\d+-)?([0-9a-f]{8})$/  // as hpc_hub/terminals/workspace.py chat_of
+
+/** Whether two sessions are the same saved chat, in two jobs: their names end in the same chat id's start. */
+export function sameChat(a: string, b: string): boolean {
+  const x = CHAT.exec(a), y = CHAT.exec(b)
+  return !!x && !!y && x[1] === y[1] && x[2] === y[2]
+}
+
 /** The tab's own name for the new tab: "Claude · HANDOFF.md" gives "HANDOFF.md", "ChatGPT · thesis" "thesis". */
 export function continueLabel(title: string): string {
   return title.replace(/^(Claude|ChatGPT)\s*·\s*/, '').trim()

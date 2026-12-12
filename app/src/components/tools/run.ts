@@ -10,6 +10,7 @@ import type { ToastOptions } from '../useToast'
 
 // Terminal tabs (and xterm, a third of the app's first load) load only when a terminal opens, not with the app
 const tabs = () => import('../terminals/tabs')
+const chatTab = () => import('../terminals/workspace/chatTab')
 
 type Notify = (text: string, options?: ToastOptions) => void
 let notify: Notify = () => {}
@@ -49,7 +50,7 @@ export function startAgent(cluster: string, run: AgentRun, go: Go) {
   const { name, ...params } = run
   notify(`Starting ${name}…`)
   call<Started>('tools.agent_start', { cluster, ...params })
-    .then(async (c) => { (await tabs()).openTmux(cluster, c); go('terminals') })
+    .then(async (c) => { (await chatTab()).openChat(cluster, c); go('terminals') })
     .catch((e: CallError) => e.kind === 'not-installed'
       ? notify(`${e.message}.`, { stay: true, report: false,
         action: { label: `Install ${name}`, run: () => installAgent(cluster, run.agent, name, go) } })

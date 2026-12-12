@@ -235,3 +235,53 @@ def test_a_job_id_that_isnt_one_is_never_asked_about():
 @pytest.mark.parametrize("text, gb", [("32G", 32), ("4096M", 4), ("1T", 1024), ("", 0)])
 def test_memory_in_gb(text, gb):
     assert ws._mem_gb(text) == gb
+
+
+# one tab per chat: 2026-12-09 report, "there should be two different sessions, but duplicates show"
+
+CLAUDE_AGAIN = "hpchub-claude-812399-3f2a9c1e"  # the same chat, resumed in a later job
+CLAUDE_FIRST = "hpchub-claude-812300-3f2a9c1e"
+OTHER_CHAT = "hpchub-claude-812345-77aa01bc"
+
+
+def sessions(data):
+    return [x["session"] for x in data["tabs"]]
+
+
+def test_a_chat_resumed_in_another_job_takes_its_ended_tabs_place():
+    data = {**ws.empty(), "tabs": [tab(CLAUDE, "ended", ended=100), tab(SHELL)]}
+    out = ws.change(data, [tab(CLAUDE_AGAIN, folder="")], [])
+    assert sessions(out) == [CLAUDE_AGAIN, SHELL]
+    assert out["tabs"][0]["state"] == ws.LIVE and out["tabs"][0]["folder"] == "/home/jdoe/survey"
+
+
+def test_every_ended_tab_of_a_chat_that_runs_again_goes():
+    data = {**ws.empty(), "tabs": [tab(CLAUDE_FIRST, "gone", ended=50), tab(CLAUDE, "ended", ended=100)]}
+    assert sessions(ws.change(data, [tab(CLAUDE_AGAIN)], [])) == [CLAUDE_AGAIN]
+
+
+def test_duplicates_already_in_the_file_are_cleaned_at_the_next_look():
+    data = {**ws.empty(), "tabs": [tab(CLAUDE_AGAIN, node="n0057"), tab(CLAUDE, "ended", ended=100),
+                                   tab(CLAUDE_FIRST, "ended", ended=50), tab(OTHER_CHAT, "ended", ended=70)]}
+    ws.classify(data, {CLAUDE_AGAIN: {"node": "n0057", "path": ""}}, ["n0057"], {"812399": "n0057"})
+    assert sessions(data) == [CLAUDE_AGAIN, OTHER_CHAT]
+
+
+def test_of_a_chats_ended_tabs_only_the_last_stays():
+    assert sessions({"tabs": ws.one_per_chat([tab(CLAUDE_FIRST, "ended", ended=50), tab(CLAUDE, "gone", ended=100)])}
+                    ) == [CLAUDE]
+
+
+def test_two_chats_in_one_folder_and_two_running_sessions_all_stay():
+    tabs = [tab(CLAUDE, title="Claude · survey"), tab(CLAUDE_AGAIN, title="Claude · survey"),
+            tab(OTHER_CHAT, "ended", title="Claude · survey", ended=10), tab(SHELL, "ended", title="survey", ended=10),
+            tab(PREP, "ended", title="survey", ended=20)]
+    assert ws.one_per_chat(tabs) == tabs
+
+
+@pytest.mark.parametrize("session, chat", [
+    (CLAUDE, "claude/3f2a9c1e"), ("hpchub-claude-3f2a9c1e", "claude/3f2a9c1e"), (CODEX, "codex/ab12cd34"),
+    ("hpchub-codex-812345-143015", ""), (SHELL, ""), ("work", ""), ("hpchub-term-3f2a9c1e", ""),
+])
+def test_the_chat_a_session_shows(session, chat):
+    assert ws.chat_of(session) == chat

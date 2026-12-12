@@ -313,6 +313,7 @@ class NodesMixin:
         job ended without a node, so asking again is right)."""
         self._log(f"Job {job_id} asked for a node earlier and is still in the queue. Waiting for it")
         self._set(State.ALLOCATING, t("backend.node.waiting", job=job_id))
+        said = ""  # why the last look failed, logged once
         while True:
             if self._cancel.is_set():
                 try:
@@ -321,19 +322,29 @@ class NodesMixin:
                     self._unstopped(e)
                     return "unstopped"
                 return "stopped"
-            if self.ssh is None or self.state != State.ALLOCATING:  # disconnected, or the connection went
+            ssh = self.ssh  # read once: the login may end while a look runs
+            if ssh is None or self.state != State.ALLOCATING:  # disconnected, or the connection went
                 return "lost"
-            res = self.ssh.run(f"squeue -h -j {int(job_id)} -o %T")
-            state = res.stdout.strip()
-            if res.returncode == 0 and state == "RUNNING":
-                try:
-                    self.allocation = Allocation(job_id, slurm.node_of(self.ssh, job_id), owned=True)
-                except SlurmError as e:
-                    self._log(f"Job {job_id} runs, but its node couldn't be read: {message(e)}")
-                    return "gone"
-                self._log(f"Job {job_id} got node {self.allocation.node}")
+            # a look with no answer (Slurm busy, the network gone for a minute) says nothing about the job: it is asked
+            # again. 2026-12-08 report: one squeue that took over 60 s ended the wait as "Unexpected error"
+            try:
+                state = slurm.job_state(ssh, job_id)
+                node = slurm.node_of(ssh, job_id) if state == "RUNNING" else ""
+            except SlurmError as e:
+                self._log(f"Job {job_id} runs, but its node couldn't be read: {message(e)}")
+                return "gone"
+            except (OSError, subprocess.SubprocessError) as e:
+                if message(e) != said:
+                    said = message(e)
+                    self._log(f"Slurm didn't say how job {job_id} stands, so it is asked again: {said}")
+                self._cancel.wait(5)
+                continue
+            said = ""
+            if node:
+                self.allocation = Allocation(job_id, node, owned=True)
+                self._log(f"Job {job_id} got node {node}")
                 return "granted"
-            if res.returncode == 0 and state not in ("PENDING", "CONFIGURING"):
+            if state not in ("PENDING", "CONFIGURING"):
                 self._log(f"Job {job_id} left the queue without a node" + (f" ({state})" if state else ""))
                 return "gone"
             self._cancel.wait(5)

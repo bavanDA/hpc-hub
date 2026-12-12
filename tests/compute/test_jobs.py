@@ -1,4 +1,10 @@
+import os
+import subprocess
+
+import pytest
+
 from hpc_hub.compute import jobs
+from tests.helpers import on_linux_cluster
 
 
 def test_parse_jobs():
@@ -40,7 +46,6 @@ def test_jobs_command():
 
 
 def test_wait_gone(monkeypatch):
-    import subprocess
     states = iter(["RUNNING", "COMPLETING", ""])
 
     class Ssh:
@@ -81,3 +86,53 @@ def test_expanse_billing_is_su_seconds_an_hour():
     line = "5|x|me|shared|COMPLETED|01:00:00|02:00:00|4|16G|n1|shared-normal|billing=28800,cpu=4,mem=16G,node=1\n"
     job = jobs.parse_jobs(line, per_su=3600)[0]
     assert (job.billing, job.su_spent, job.su_max) == (8, 8, 16)
+
+
+# -- GPUs: 2026-12-09 report, "some of these jobs are GPUs, but it shows all of them as CPUs" -------------------------
+
+def row(job, number=None, user="jdoe"):
+    return f"{job}|train|{user}|gpu|RUNNING|1:00:00|4:00:00|8|64G|n0042|standard|{number or job}\n"
+
+
+def test_the_gpus_slurm_counts_for_a_job_are_kept():
+    a, b = jobs.parse_jobs(row("21") + row("20") + f"{jobs.BILLING}\n21|cpu=8,billing=40,gres/gpu:a100=1|\n"
+                           "20|cpu=8,billing=8|\n")
+    assert "gres/gpu:a100=1" in a.tres and a.billing == 40
+    assert "gpu" not in b.tres
+
+
+def test_a_job_of_an_array_gets_its_own_gpus_and_billing():
+    """squeue lists it as 812345_7, and its TRES under a number of its own."""
+    text = (row("812345_7", "812352") + row("812345_[8-9]", "812345")
+            + f"{jobs.BILLING}\n812352|cpu=8,billing=40,gres/gpu=1|\n812345|cpu=8,billing=80,gres/gpu=2|\n")
+    one, rest = jobs.parse_jobs(text)
+    assert (one.job_id, one.billing, "gres/gpu=1" in one.tres) == ("812345_7", 40, True)
+    assert (rest.billing, "gres/gpu=2" in rest.tres) == (80, True)
+
+
+def test_a_finished_jobs_gpus_come_from_sacct():
+    job = jobs.parse_jobs("5|x|jdoe|gpu|COMPLETED|01:00:00|02:00:00|4|16G|n1|standard|billing=20,cpu=4,gres/gpu=1\n")[0]
+    assert "gres/gpu=1" in job.tres and job.billing == 20
+
+
+@pytest.mark.parametrize("scope, account, who", [
+    (jobs.MINE, "", '-u "$USER"'), (jobs.ALL, "", ""), (jobs.GROUP, "mygroup", "-A mygroup"),
+    (jobs.GROUP, "", '$([ -n "$a" ]'),
+])
+def test_the_gpus_are_asked_for_the_jobs_listed_not_only_yours(scope, account, who):
+    first, second = (x.split("|")[0] for x in jobs.jobs_command(scope, account=account).split("squeue -h")[1:])
+    assert first.split(" -o ")[0] == second.split(" -O ")[0]
+    assert who in first
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("scope, account", [(jobs.MINE, ""), (jobs.ALL, ""), (jobs.GROUP, "mygroup"), (jobs.GROUP, "")])
+def test_the_command_runs_in_a_shell(tmp_path, scope, account):
+    for name, body in {"squeue": f"""case "$*" in *tres-alloc*) echo '21|cpu=8,billing=40,gres/gpu=1|';;
+*) echo '{row("21").strip()}';; esac""", "sacctmgr": "echo mygroup"}.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / name).chmod(0o755)
+    out = subprocess.run(["bash", "-c", jobs.jobs_command(scope, account=account)], capture_output=True, text=True,
+                         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "USER": "jdoe"})
+    job, = jobs.parse_jobs(out.stdout)
+    assert (job.job_id, job.billing) == ("21", 40) and "gres/gpu=1" in job.tres

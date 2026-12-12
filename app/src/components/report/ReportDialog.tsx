@@ -148,7 +148,9 @@ export function ReportDialog({ start, onClose }: { start: ReportStart; onClose: 
   if (small) {
     return (
       <OnTop>
-        <div className="style-e fixed bottom-4 left-1/2 z-40 -translate-x-1/2">
+        {/* over every window: one opened after it (Get a node) covered it, so that window couldn't be pictured, and a
+            click on the bar closed it (2026-12-08 report) */}
+        <div className="style-e fixed bottom-4 left-1/2 z-[60] -translate-x-1/2">
           <div ref={bar} role="dialog" aria-label={t('app.report.minimized')} className="dialog-in flex items-center
             gap-2 rounded-xl bg-window py-2 pr-2 pl-4 shadow-[var(--shadow-dialog)]">
             <span className="text-sm">{t('app.report.goTo')}</span>
@@ -163,7 +165,7 @@ export function ReportDialog({ start, onClose }: { start: ReportStart; onClose: 
   const ready = !!preview && scrubbed.of === note && (!withShot || !!shot) && (!user || !!note.trim())
   return (
     <EDialog title={user ? t('app.report.titleUser') : t('app.report.titleError')} width={600} onClose={onClose}
-      onMinimize={() => setSmall(true)} actions={<>
+      above onMinimize={() => setSmall(true)} actions={<>
       <EButton className="flex-1" onClick={onClose}>{t('common.cancel')}</EButton>
       <EButton kind="primary" className="flex-1" disabled={!ready || sending} onClick={send}>
         {sending ? t('app.report.sending') : sendError ? t('common.retry') : t('app.report.send')}</EButton>

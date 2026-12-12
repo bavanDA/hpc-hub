@@ -25,6 +25,7 @@ TOGETHER = 3600  # seconds: jobs that ended this close to the last one died "wit
 FIELDS = ("session", "kind", "title", "color", "node", "job", "folder")
 _JOB = re.compile(r"^\d+(?:_\d+)?$")
 _AGENT_JOB = re.compile(r"^hpchub-(?!term-)[a-z0-9]+-(\d+)-[0-9a-z]+$")  # as app/src/components/terminals/nodeJob.ts
+_CHAT = re.compile(r"^hpchub-(?!term-)([a-z]+)-(?:\d+-)?([0-9a-f]{8})$")  # as terminals/continueChat.ts sameChat
 CONTINUE_AGENTS = ("claude", "codex")  # agents whose chat HPC Hub can find and resume (chat.where)
 
 
@@ -36,6 +37,29 @@ def agent_of(session: str) -> str:
     """claude / codex / term / ... from our hpchub-<kind>-... names; "" for any other session."""
     m = re.match(r"hpchub-([a-z]+)-", session)
     return m.group(1) if m else ""
+
+
+def chat_of(session: str) -> str:
+    """The chat an agent's tab shows ("claude/3f2a9c1e"), from the chat id's start its name ends in: the same chat
+    started again has another job in its name, not another chat. "" when the name has none (a shell, a ChatGPT chat
+    named by its start time)."""
+    m = _CHAT.match(session)
+    return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def one_per_chat(tabs: list[dict]) -> list[dict]:
+    """A chat that runs again stands once: its ended tabs go, and of ended ones only the last stays. 2026-12-09 report:
+    a chat continued from the agent's list of chats left its ended tab, so Sessions showed the same one two or three
+    times. Two that both run are two sessions, and stay."""
+    best: dict[str, dict] = {}
+    for tab in tabs:
+        chat = chat_of(tab["session"])
+        if not chat:
+            continue
+        kept = best.get(chat)
+        if kept is None or (tab["state"] == LIVE, tab["ended"]) >= (kept["state"] == LIVE, kept["ended"]):
+            best[chat] = tab
+    return [x for x in tabs if x["state"] == LIVE or best.get(chat_of(x["session"]), x) is x]
 
 
 def job_in_name(session: str) -> str:
@@ -122,7 +146,8 @@ def save(ssh, data: dict) -> None:
 
 def change(data: dict, add: list[dict], remove: list[str], by: str = "") -> dict:
     """The app's tabs opened (or renamed) and closed since it last said. A tab added with replaces=<session> takes
-    that one's place (a session that came back on a new node). A tab that is open again is live."""
+    that one's place (a session that came back on a new node), and so does a chat that runs again (one_per_chat). A
+    tab that is open again is live."""
     out = normal(data)
     tabs = out["tabs"]
     for raw in add:
@@ -136,14 +161,17 @@ def change(data: dict, add: list[dict], remove: list[str], by: str = "") -> dict
                         "node": tab["node"] or old["node"], "job": tab["job"] or old["job"],
                         "folder": tab["folder"] or old["folder"]}
             continue
+        chat = chat_of(tab["session"])
         old = next((i for i, t in enumerate(tabs) if t["session"] == raw.get("replaces")), None)
+        if old is None and chat:
+            old = next((i for i, t in enumerate(tabs) if t["state"] != LIVE and chat_of(t["session"]) == chat), None)
         if old is not None:
             tab["folder"] = tab["folder"] or tabs[old]["folder"]
             tabs[old] = tab
         else:
             tabs.append(tab)
     drop = set(remove)
-    out["tabs"] = [t for t in tabs if t["session"] not in drop][-MAX_TABS:]
+    out["tabs"] = one_per_chat([t for t in tabs if t["session"] not in drop])[-MAX_TABS:]
     if by:
         out["by"] = by
     return out
@@ -183,6 +211,7 @@ def classify(data: dict, alive: dict[str, dict], read: list[str], running: dict[
             tab["state"], tab["ended"] = GONE, now
             if job and job not in data["jobs"] and job not in newly:
                 newly.append(job)
+    data["tabs"] = one_per_chat(data["tabs"])
     return newly
 
 

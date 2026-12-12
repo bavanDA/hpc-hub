@@ -157,26 +157,27 @@ def test_job_json_as_the_page_gets_it():
     assert running == {
         "job_id": "7", "name": "vs", "user": "jdoe", "partition": "general", "state": "RUNNING", "elapsed": "1:30:00",
         "limit": "4:00:00", "cpus": "4", "mem": "16G", "where": "n0042", "qos": "standard", "billing": 3.0,
-        "factor": 1.0, "from_app": False, "su_spent": 4.5, "su_max": 12.0, "su": "4.5 / 12", "seconds": 5400,
+        "factor": 1.0, "gpu": "", "from_app": False, "su_spent": 4.5, "su_max": 12.0, "su": "4.5 / 12", "seconds": 5400,
         "limit_seconds": 14400, "elapsed_text": "1 h 30 min", "limit_text": "4 h", "reason": "",
         "qos_shown": "standard", "cancellable": True}
-    assert list(running)[:13] == [f.name for f in fields(JobInfo)]  # the job's own fields first, in their order
+    assert list(running)[:13] == [f.name for f in fields(JobInfo) if f.name != "tres"]  # its own fields first
     assert pending == {
         "job_id": "9", "name": "wait", "user": "jdoe", "partition": "general", "state": "PENDING", "elapsed": "0:00",
         "limit": "1-00:00:00", "cpus": "8", "mem": "32G", "where": "(Priority)", "qos": "low", "billing": 0.0,
-        "factor": 0.0, "from_app": False, "su_spent": 0.0, "su_max": 0.0, "su": "free", "seconds": 0,
+        "factor": 0.0, "gpu": "", "from_app": False, "su_spent": 0.0, "su_max": 0.0, "su": "free", "seconds": 0,
         "limit_seconds": 86400, "elapsed_text": "", "limit_text": "1 day",
         "reason": "Waiting: higher-priority jobs go first", "qos_shown": "low", "cancellable": True}
     assert unlimited == {
         "job_id": "8", "name": "hpc-hub-node", "user": "asmith", "partition": "gpu", "state": "RUNNING",
         "elapsed": "0:10:00", "limit": "UNLIMITED", "cpus": "2", "mem": "8G", "where": "n0043", "qos": "gpu",
-        "billing": 0.0, "factor": 1.0, "from_app": True, "su_spent": 0.33, "su_max": 0.0, "su": "0.3 / 0",
+        "billing": 0.0, "factor": 1.0, "gpu": "", "from_app": True, "su_spent": 0.33, "su_max": 0.0, "su": "0.3 / 0",
         "seconds": 600, "limit_seconds": 0, "elapsed_text": "10 min", "limit_text": "no limit", "reason": "",
         "qos_shown": "", "cancellable": False}
     assert done == {
         "job_id": "12", "name": "old", "user": "jdoe", "partition": "general", "state": "COMPLETED",
         "elapsed": "2-03:04:05", "limit": "3-00:00:00", "cpus": "16", "mem": "4G", "where": "n0044",
-        "qos": "standard", "billing": 16.0, "factor": 1.0, "from_app": False, "su_spent": 817.09, "su_max": 1152.0,
+        "qos": "standard", "billing": 16.0, "factor": 1.0, "gpu": "", "from_app": False,
+        "su_spent": 817.09, "su_max": 1152.0,
         "su": "817.1", "seconds": 183845, "limit_seconds": 259200, "elapsed_text": "2 days 3 h",
         "limit_text": "3 days", "reason": "", "qos_shown": "standard", "cancellable": False}
 
@@ -198,3 +199,17 @@ def test_job_json_reads_each_duration_once(monkeypatch):
     for j in found:
         m.job_json(j, "jdoe")
     assert len(parsed) == 2 * len(found)
+
+
+def test_a_job_with_a_gpu_says_so_in_the_list(session, monkeypatch):
+    """2026-12-09 report: "some of these jobs are GPUs, but it shows all of them as CPUs"."""
+    listing = ("21|train|jdoe|gpu|RUNNING|1:00:00|4:00:00|8|64G|n0042|standard|21\n"
+               "20|prep|jdoe|general|RUNNING|1:00:00|4:00:00|8|64G|n0043|standard|20\n"
+               f"{jobs.BILLING}\n21|cpu=8,mem=64G,node=1,billing=40,gres/gpu=2,gres/gpu:a100=2|\n"
+               "20|cpu=8,mem=64G,node=1,billing=8|\n")
+    monkeypatch.setattr(session.ssh, "read", lambda command, timeout=60, fast=None: subprocess.CompletedProcess(
+        command, 0, listing if command.startswith("squeue") else "", ""))
+    train, prep = m.list_jobs("wulver")["jobs"]
+    assert (train["name"], train["gpu"]) == ("train", "2 × A100")
+    assert prep["gpu"] == ""
+    assert "tres" not in train  # only the words go to the window
