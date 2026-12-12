@@ -55,7 +55,7 @@ opts_in() {  # opts_in <job>: the sizes the agent wrote for the job (and for the
   for j in $JOBS; do
     [ -s "$BASE/opts/$j" ] || continue
     if [ "$j" != "$1" ]; then
-      [ "$APPLY" = true ] && [ -z "$(owner "$j")" ] && ! settled "$j" || continue
+      if [ "$APPLY" != true ] || [ -n "$(owner "$j")" ] || settled "$j"; then continue; fi
     fi
     tr -s ' \t\n' '\n' < "$BASE/opts/$j" | grep -E "$SIZES" | tr '\n' ' ' | sed 's/ $//' > "$BASE/opts.new"
     if [ -s "$BASE/opts.new" ]; then cp "$BASE/opts.new" "$R/opts/$j"; fi
@@ -64,7 +64,7 @@ opts_in() {  # opts_in <job>: the sizes the agent wrote for the job (and for the
 
 failures() {  # failures <job>: "<cluster> <slurm id> <why>" of each failure of the job nobody has looked at
   grep -F " failed $1 job " "$R/events.log" | sort -u | while read -r _ f_cl _ _ _ f_id f_why; do
-    [ "$(cat "$BASE/handled/$f_cl-$f_id" 2>/dev/null)" = done ] || echo "$f_cl $f_id $f_why"
+    [ "$(cat "$BASE/handled/$f_cl-$f_id" 2>/dev/null)" = "done" ] || echo "$f_cl $f_id $f_why"
   done
 }
 
@@ -162,7 +162,7 @@ for JOB in $todo; do
       send resubmitted "$JOB" >/dev/null || say "could not send $JOB again: next time"
     fi
   fi
-  failures "$JOB" | while read -r f_cl f_id _; do echo done > "$BASE/handled/$f_cl-$f_id"; done
+  failures "$JOB" | while read -r f_cl f_id _; do echo "done" > "$BASE/handled/$f_cl-$f_id"; done
   commit "fix of $JOB" >/dev/null
   sync_push || say "could not push: next time"
   unlock
