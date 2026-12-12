@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 
 import { call, notify, on } from '../../rpc'
 import { inTauri } from '../app/platform'
+import { tabWindow } from '../app/windowNumber'
 import { noted } from '../report/recent'
 import { bytes } from './base64'
 
@@ -33,12 +34,18 @@ function deliver(id: number, item: Uint8Array | { code: number }) {
   }
 }
 
+// Every window hears every terminal. While a tab has a window of its own (window/tabWindow.ts), output this page
+// never asked for is that window's and not left over: it is let be. In such a window it always is the main one's.
+let others = 0
+export function otherWindows(change: number) { others = Math.max(0, others + change) }
+
 /** Output of a terminal this page never opened: one from before the window was loaded again (its drawing process
  * stopped, window_crash.rs). Nothing shows it, yet it stayed attached to its tmux session at its old size, and all it
  * printed was kept here, copied over on every piece (2026-11-29: the window crashed while Codex started and came
  * back with Codex attached twice). So it is closed; the session runs on and its tab attaches again. */
 function leftOver(id: number, running: boolean) {
   early.delete(id)
+  if (tabWindow || others) return
   if (running) ptyClose(id).catch(noted('Could not close a leftover terminal'))
 }
 

@@ -6,6 +6,7 @@ import type { Session } from '../../types/clusters'
 import type { Started } from '../../types/tools'
 import type { Command, Link, Listing, NewTerminal, TmuxSession } from '../../types/terminals'
 import { inTauri } from '../app/platform'
+import { tabWindow } from '../app/windowNumber'
 import { clusterLabel, isConnected } from '../clusters/store'
 import { noted } from '../report/recent'
 import { banner, dismiss } from './banners'
@@ -20,7 +21,11 @@ import { scanLinks } from './scanLinks'
 import { screenText } from './screenText'
 import { nextCurrent, tabKey } from './tabKey'
 import { changed, getState, getTab, select, subscribe } from './tabStore'
+import { askMain } from './window/ask'
 import { chatTeller } from '../multirun/chatTabs'
+
+// the run of a tab's terminal that counts: one let go of (or started again) while it was still opening must close
+const runs = new WeakMap<Tab, object>()
 
 export type Banner = { id: string; text: string; button?: string; action?: () => void; cluster?: string }
 
@@ -45,6 +50,7 @@ export type Tab = {
   input: { dispose: () => void }[]  // the keyboard and resize hooks of the running PTY
   seen: Set<string>
   onLink?: (link: Link) => void  // the code that opened it wants its links too (VS Code)
+  out?: string  // shown in a window of its own (window/tabWindow.ts): that window's label
 }
 
 let logs = 0
@@ -53,7 +59,8 @@ let logs = 0
 const tellChats = chatTeller((clusters) => {
   call('multirun.chats', { clusters }).catch(noted('Could not tell the backend which clusters have chats open'))
 })
-const stopTelling = subscribe(() => tellChats(getState().tabs))
+// not from a tab's own window: the main one still has that tab, and says them all
+const stopTelling = tabWindow ? () => {} : subscribe(() => tellChats(getState().tabs))
 import.meta.hot?.dispose(stopTelling)
 
 const add = (tab: Tab) => changed({ tabs: [...getState().tabs, tab], current: tab.key })
@@ -118,7 +125,7 @@ function lostNote(tab: Tab, text: string, button?: string, action?: () => void, 
   changed()
 }
 
-function attachAgain(tab: Tab, node = tab.node) {
+export function attachAgain(tab: Tab, node = tab.node) {
   tab.ended = false
   tab.error = ''
   tab.waiting = false
@@ -165,6 +172,7 @@ async function afterExit(tab: Tab, code: number, ranFor: number, tries = 6) {
 
 /** Claude or ChatGPT again on the ended tab's chat, in its folder: its new tab takes this one's place. */
 export async function continueChat(tab: Tab) {
+  if (tabWindow) return askMain({ what: 'chat' })  // its new tab belongs to the main window
   const { cluster, session, title } = tab
   const agent = chatAgent(session) || 'claude'
   lostNote(tab, 'Continuing the chat. If its job ended, this waits for a compute node first.')
@@ -224,6 +232,9 @@ export function start(tab: Tab) {
     return
   }
   let pending: number | undefined
+  let over = false
+  const run = {}
+  runs.set(tab, run)
   const began = Date.now()
   ptyOpen(argv, term.cols, term.rows, {
     data: (bytes) => {
@@ -232,6 +243,8 @@ export function start(tab: Tab) {
       pending = setTimeout(() => scanLinks(tab, screenText(term.buffer.active)), 700)
     },
     exit: (code) => {
+      over = true
+      if (runs.get(tab) !== run) return
       tab.ended = true
       tab.pty = null
       tab.input.splice(0).forEach((h) => h.dispose())
@@ -241,7 +254,8 @@ export function start(tab: Tab) {
     },
   }).then((id) => {
     if (!getState().tabs.includes(tab)) return ptyClose(id)  // closed while it was starting
-    if (tab.ended) return  // it ended before ptyOpen answered
+    if (over) return  // it ended before ptyOpen answered
+    if (runs.get(tab) !== run) return ptyClose(id)  // let go of while it was starting: a window of its own has it
     tab.pty = id
     tab.input = [
       term.onData((d) => {
@@ -250,7 +264,7 @@ export function start(tab: Tab) {
       term.onResize(({ cols, rows }) => sendSize(tab, cols, rows)),
     ]
     changed()
-  }).catch((e) => fail(tab, `Could not start the terminal: ${e}`))
+  }).catch((e) => { if (runs.get(tab) === run) fail(tab, `Could not start the terminal: ${e}`) })
 }
 
 /** Detach (tmux keeps it running) and forget the tab. */
@@ -282,14 +296,22 @@ const SLEEP_NOTE = 'Paused while the laptop sleeps. It comes back when you do.'
 export function sleepNow(tabs: Tab[] = getState().tabs, note: string = SLEEP_NOTE) {
   for (const tab of tabs) {
     if (!tab.session || tab.pty === null || tab.ended) continue
-    const id = tab.pty
     napping.add(tab)
-    tab.pty = null  // closing takes its exit handler away, so the tab is set as ended here
-    tab.ended = true
-    tab.input.splice(0).forEach((h) => h.dispose())
-    ptyClose(id).catch(noted('Could not close a terminal'))
-    lostNote(tab, note)
+    letGo(tab, note)
   }
+}
+
+/** The tab stops showing its session, which runs on: attachAgain shows it again. note: what the tab says meanwhile,
+ * with a button when there is something to do about it. */
+export function letGo(tab: Tab, note: string, button?: string, action?: () => void) {
+  const id = tab.pty
+  runs.delete(tab)
+  tab.argv = null
+  tab.pty = null  // closing takes its exit handler away, so the tab is set as ended here
+  tab.ended = true
+  tab.input.splice(0).forEach((h) => h.dispose())
+  if (id !== null) ptyClose(id).catch(noted('Could not close a terminal'))
+  lostNote(tab, note, button, action)
 }
 
 /** The cluster's login answered after waking, or it signed in again: its paused terminals attach again. */

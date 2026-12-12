@@ -86,6 +86,13 @@ describe('messages the agent never took, once the chat is over', () => {
     expect(unsentInto(once, [a, b])).toBe(once)
     expect(unsentInto('look  at the\nscreenshots folder', [a])).toBe('look  at the\nscreenshots folder')
   })
+  // PR 9 review: any text inside another counted as already there, so a message was dropped
+  it('one that is only words inside another is not taken for it', () => {
+    const c = pend('Do not deploy yet', [], [], 1_000, 'p3')
+    const d = pend('deploy', [], [c], 2_000, 'p4')
+    expect(unsentInto('', [c, d])).toBe('Do not deploy yet\n\ndeploy')
+    expect(unsentInto('when can we deploy?', [d])).toBe('when can we deploy?\n\ndeploy')
+  })
   it('nothing waiting leaves the box as it is', () => {
     expect(unsentInto('typing', [])).toBe('typing')
   })

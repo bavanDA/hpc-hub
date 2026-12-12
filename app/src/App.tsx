@@ -10,6 +10,8 @@ import { Onboarding } from './components/app/Onboarding'
 import { UpdateChecker } from './components/app/UpdateDialog'
 import { GROUPS, HOME, type Page } from './components/app/pages'
 import { setupFor, withoutSetup, type SetupStatus } from './components/app/setup'
+import { ThemeStep } from './components/app/ThemeStep'
+import { closeLeftWindows, hearAsks } from './components/terminals/window/answer'
 import { experimentsOf, NO_EXPERIMENTS, type Experiments, type Preferences } from './components/app/types'
 import { useWatch } from './components/app/watch'
 import { Welcome } from './components/app/Welcome'
@@ -111,6 +113,7 @@ export default function App() {
   const [blocked, setBlocked] = useState('')
   const [setup, setSetup] = useState<SetupStatus | null>(null)
   const [onboard, setOnboard] = useState<string[] | null>(null)  // the clusters just chosen, to set up
+  const [looked, setLooked] = useState(false)  // the first start's first screen, the theme, is behind you
   useEffect(() => {
     call<Preferences>('preferences.get').then((p) => {
       setExperiments(experimentsOf(p))
@@ -123,6 +126,8 @@ export default function App() {
     call<SetupStatus>('setup.status').then(setSetup).catch(noted('Could not read the setup status'))
   }, [])
   useEvent('unblocked', () => location.reload())  // the other HPC Hub closed: this one carries on (hub.py)
+  useEffect(() => { void closeLeftWindows() }, [])  // tab windows of the page before a reload: their tabs open here
+  useEffect(() => hearAsks(go), [go])  // a tab's own window asks for what only this one has
   useEffect(() => startWorkspace({ openTabs: true }), [])  // the tabs kept on each cluster open here too
   const showExperimental = (e: Experiments) => {
     setExperiments(e)
@@ -143,7 +148,8 @@ export default function App() {
         <HeaderBar title={t('app.name')} />
         {onboard
           ? <Onboarding ids={onboard} onDone={() => location.reload()} />
-          : <Welcome status={setup} onDone={setOnboard} />}
+          : looked ? <Welcome status={setup} onDone={setOnboard} />
+          : prefsRead ? <ThemeStep onDone={() => setLooked(true)} /> : null}
       </div>
     )
   }

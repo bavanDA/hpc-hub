@@ -77,15 +77,30 @@ export function onAppearance(fn: () => void): () => void {
   return () => { picked.delete(fn) }
 }
 
-export function setAppearance(a: Appearance) {
+function show(a: Appearance) {
   current = CHOSEN.includes(a) ? a : 'system'
   picked.forEach((fn) => fn())
+  paint()
+  void windowTheme(current)
+}
+
+export function setAppearance(a: Appearance) {
+  show(a)
   try {
     localStorage.setItem(KEY, current)
   } catch {  // quiet: remembered by the backend anyway (app.toml), only the first paint of the next start may differ
   }
-  paint()
-  void windowTheme(current)
+}
+
+/** This window follows the theme picked in another window of the app (a tab's own window has no Settings; the main
+ * window writes its pick to storage, which the windows share, and storage tells the others). Shown, never written
+ * back: two windows writing what they heard would tell each other old picks in turn. Answers how to stop. */
+export function followAppearance(): () => void {
+  const on = (e: StorageEvent) => {
+    if (e.key === KEY && e.newValue && e.newValue !== current) show(e.newValue as Appearance)
+  }
+  window.addEventListener('storage', on)
+  return () => window.removeEventListener('storage', on)
 }
 
 media.addEventListener('change', paint)

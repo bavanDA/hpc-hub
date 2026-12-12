@@ -2,11 +2,12 @@
 // 30 s (hpc_hub/multirun/mailbox.py): the open chat tabs tell it which clusters (terminals/tabs.ts).
 import { chatAgent } from '../terminals/continueChat'
 
-type ChatTab = { cluster: string; session: string; ended: boolean }
+type ChatTab = { cluster: string; session: string; ended: boolean; out?: string }
 
-/** The clusters with a Claude or ChatGPT chat still running in a tab, each once, sorted. */
+/** The clusters with a Claude or ChatGPT chat still running in a tab, each once, sorted. out: it runs in
+ * a window of its own (terminals/window/), its tab here only let go of it. */
 export function chatClusters(tabs: ChatTab[]): string[] {
-  return [...new Set(tabs.filter((x) => !x.ended && chatAgent(x.session)).map((x) => x.cluster))].sort()
+  return [...new Set(tabs.filter((x) => (!x.ended || x.out) && chatAgent(x.session)).map((x) => x.cluster))].sort()
 }
 
 /** Called on every tab change; sends the clusters only when they changed. */

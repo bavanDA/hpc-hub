@@ -35,7 +35,7 @@ vi.mock('../../rpc', () => ({
 }))
 vi.mock('../app/platform', () => ({ inTauri: true }))
 
-import { EARLY_MAX, ptyClose, ptyOpen } from './pty'
+import { EARLY_MAX, otherWindows, ptyClose, ptyOpen } from './pty'
 
 const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)))
 const data = (id: number, s: string) => h.tauri['pty-data']({ payload: { id, data: b64(s) } })
@@ -64,6 +64,18 @@ describe('terminals left from before the window was loaded again', () => {
     data(41, 'and more')
     expect(closes()).toEqual([41])
     exit(41, 1)
+  })
+
+  // 2026-12-10: a tab can have a window of its own, and every window hears every terminal
+  it("while a tab has a window of its own, that window's terminal is not left over here", () => {
+    otherWindows(1)
+    data(43, 'the tab in the other window prints')
+    data(-7, 'so does one the backend runs (Windows)')
+    expect(closes()).toEqual([])
+    otherWindows(-1)  // that window closed and left its terminal attached: now it is left over, and closed
+    data(43, 'still attached')
+    expect(closes()).toEqual([43])
+    exit(43, 1)
   })
 
   it('its end alone closes nothing (it already ended)', () => {

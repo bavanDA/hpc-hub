@@ -8,6 +8,7 @@ import { setNotify } from '../components/terminals/tabNotify'
 import { TabStrip } from '../components/terminals/TabStrip'
 import { TerminalView } from '../components/terminals/TerminalView'
 import { useTabs } from '../components/terminals/useTabs'
+import { bringBack } from '../components/terminals/window/tabWindow'
 import { NodeWindowHost } from '../components/terminals/workspace/NodeWindow'
 import { BringBackBanners } from '../components/terminals/workspace/Notes'
 import { Button } from '../components/ui/Button'
@@ -22,7 +23,9 @@ let listShown = true  // kept while you visit other pages
 export function Terminals() {
   const toast = useToast()
   useEffect(() => setNotify(toast), [toast])
-  const { tabs, current } = useTabs()
+  const { tabs: all, current } = useTabs()
+  const tabs = all.filter((x) => !x.out)  // the others show in windows of their own (window/tabWindow.ts)
+  const away = all.find((x) => x.out && x.key === current)  // picked in Sessions while it is out
   const live = useLive()
   const { listings, refresh } = useListings(live)
   const [list, setListState] = useState(listShown)
@@ -38,7 +41,7 @@ export function Terminals() {
     <div className="flex h-full">
       {list ? (
         <aside className="flex w-[290px] shrink-0 flex-col border-r border-line">
-          <SessionList live={live} listings={listings} tabs={tabs} current={current} onRefresh={refresh}
+          <SessionList live={live} listings={listings} tabs={all} current={current} onRefresh={refresh}
             onNew={newTerminal} onHide={() => setList(false)} />
         </aside>
       ) : (
@@ -47,11 +50,18 @@ export function Terminals() {
         </div>
       )}
       <section className="flex min-w-0 flex-1 flex-col">
-        {tabs.length > 0 && <TabStrip tabs={tabs} current={current} onChanged={refresh} />}
+        {/* also with every tab out: a tab window is dropped on it to come back */}
+        {all.length > 0 && <TabStrip tabs={tabs} current={current} onChanged={refresh} />}
         <BringBackBanners />
         <div className="relative min-h-0 flex-1">
           {tabs.map((t) => <TerminalView key={t.key} tab={t} shown={t.key === current} rail />)}
-          {!tabs.length && (
+          {away && (
+            <EmptyState icon={SquareTerminal} title={t('terminals.window.outTitle', { title: away.title })}
+              text={t('terminals.window.outText')}
+              action={<Button kind="primary" onClick={() => bringBack(away)}>
+                {t('terminals.window.bringBack')}</Button>} />
+          )}
+          {!tabs.length && !away && (
             <EmptyState icon={SquareTerminal} title={t('terminals.page.nothingOpen')}
               text={list ? t('terminals.page.emptyWithList') : t('terminals.page.empty')}
               action={<Button kind="primary" onClick={newTerminal}>{t('terminals.newTerminal.title')}</Button>} />

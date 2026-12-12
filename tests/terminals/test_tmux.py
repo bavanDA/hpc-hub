@@ -192,6 +192,15 @@ def test_the_mark_comes_only_from_the_node():
     assert out.splitlines()[-1] == tmux.READ_MARK
 
 
+def test_the_listing_asks_tmux_for_utf8_output():
+    """The shells HPC Hub keeps on the cluster have no locale when ssh sends no LANG (as from Windows). Then tmux
+    3.2a prints "_" for the separator in what it lists and 3.4 the text \037, and no line reads as a session: on
+    Wulver, a node's chats were all marked ended a minute after they started (2026-12-09). -u asks tmux for UTF-8
+    output whatever the environment says, and the byte comes through."""
+    assert tmux._LS.startswith("tmux -u list-sessions -F ")
+    assert tmux.LIST.count("tmux -u list-sessions") == 1
+
+
 def test_a_node_that_does_not_answer_is_not_read():
     class Silent(NodeSsh):
         def run(self, command, timeout=60, fast=None):
@@ -207,7 +216,7 @@ def test_a_node_that_does_not_answer_is_not_read():
 def test_without_a_kept_shell_it_hops_with_ssh():
     ssh = NodeSsh("n0006\n", kept=False)
     assert [(t.name, t.node) for t in tmux.list_sessions(ssh).sessions] == [("by-hop", "n0006")]
-    assert any("n0006" in c and "tmux list-sessions" in c for c in ssh.ran[1:])
+    assert any("n0006" in c and "tmux -u list-sessions" in c for c in ssh.ran[1:])
 
 
 def test_nodes_are_read_at_the_same_time_and_listed_in_order():
