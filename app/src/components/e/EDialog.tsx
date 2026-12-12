@@ -24,7 +24,7 @@ export function EDialog({ title, icon: Icon, onClose, onBack, onMinimize, childr
             {onBack && <button type="button" aria-label={t('common.back')} onClick={onBack} className="grid size-9
               place-items-center rounded-md text-dim hover:bg-hover active:bg-pressed"><ArrowLeft size={18} /></button>}
             {Icon && <Icon size={20} className="shrink-0" />}
-            <h2 className="min-w-0 flex-1 text-lg font-semibold">{title}</h2>
+            <h2 className="min-w-0 flex-1 text-lg font-semibold [overflow-wrap:anywhere]">{title}</h2>
             {onMinimize && <button type="button" aria-label={t('app.e.minimize')} title={t('app.e.minimize')}
               onClick={onMinimize}
               className="grid size-9 place-items-center rounded-md text-dim hover:bg-hover active:bg-pressed">
