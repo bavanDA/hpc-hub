@@ -76,12 +76,14 @@ def parse(text: str) -> tuple[float, list[Request]]:
 
 
 def answer_command(rid: str, answer: dict) -> str:
-    """Writes the answer under another name first, then puts it in place and takes the request away."""
+    """Writes the answer under another name first, then puts it in place and takes the request away. That name is
+    this shell's own: two answers to one request at once (HPC Hub open on two computers) each put a whole one in
+    place; with one name for both, an answer cut short could (hpchub failed, 2026-12-13 test run)."""
     if not ID.match(rid):
         raise ValueError(f"Not a request id: {rid!r}")
     data = base64.b64encode(json.dumps({"id": rid, **answer}, default=str).encode()).decode()
-    return (f'd="$HOME"/{FOLDER}; mkdir -p "$d" && cd "$d" && echo {data} | base64 -d > .res-{rid}.tmp && '
-            f'chmod 600 .res-{rid}.tmp && mv -f .res-{rid}.tmp res-{rid}.json && rm -f req-{rid}.json')
+    return (f'd="$HOME"/{FOLDER}; mkdir -p "$d" && cd "$d" && echo {data} | base64 -d > .res-{rid}.$$.tmp && '
+            f'chmod 600 .res-{rid}.$$.tmp && mv -f .res-{rid}.$$.tmp res-{rid}.json && rm -f req-{rid}.json')
 
 
 def waiting_command(rid: str) -> str:

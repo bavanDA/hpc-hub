@@ -81,6 +81,19 @@ def test_the_answer_is_put_in_place_whole_and_the_request_taken_away(home):
         mailbox.answer_command("../x", {})
 
 
+def test_answers_written_at_once_each_put_a_whole_one_in_place(home):
+    """HPC Hub open on two computers answers the same request: neither may leave half an answer or fail."""
+    big = {"ok": True, "result": "x" * 90_000}
+    for _ in range(5):
+        _req(home, "a1")
+        procs = [subprocess.Popen(["sh", "-c", mailbox.answer_command("a1", {**big, "n": n})],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for n in range(8)]
+        assert [(p.wait(60), p.stderr.read()) for p in procs] == [(0, "")] * 8
+        got = json.loads((home / "res-a1.json").read_text())
+        assert got["result"] == big["result"] and got["n"] in range(8)
+        assert sorted(p.name for p in home.iterdir()) == ["res-a1.json"]  # no temporary file left
+
+
 def test_still_waiting_while_the_request_is_there(home):
     _req(home, "a1")
     assert mailbox.still_waiting(LocalShell(), "a1")
