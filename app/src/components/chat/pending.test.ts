@@ -49,6 +49,34 @@ describe('a message you send', () => {
     expect(settle([p], [reply('t1', 'ok'), { kind: 'command', id: 'c1', text: 'ok' }], '', 2_000).left).toEqual([p])
   })
 
+  it('goes when Claude got it with a few characters that were in its box in front', () => {
+    // 2026-12-13 report: "ثا" from a Persian keyboard sat in Claude's box; the dimmed copy stayed, Sending…
+    const before = [user('u0', 'earlier'), reply('t0', 'Done.')]
+    const p = pend('I need them to study', before, [], 1_000, 'p1')
+    expect(settle([p], [...before, user('u1', 'ثاI need them to study')], '', 2_000)).toEqual({ left: [], took: ['u1'] })
+    expect(settle([p], [...before, user('u1', '۵ I need them  to\nstudy')], '', 2_000).left).toEqual([])
+  })
+
+  it('not for a message of yours from before it, a longer one, or one that only ends the same', () => {
+    const p = pend('yes', [user('u0', 'ok yes')], [], 1_000, 'p1')
+    expect(settle([p], [user('u0', 'ok yes')], '', 2_000).left).toEqual([p])  // already there when you sent it
+    const q = pend('run it', [], [], 1_000, 'p2')
+    expect(settle([q], [user('u1', 'please do not ever run it')], '', 2_000).left).toEqual([q])  // too much in front
+    expect(settle([q], [reply('t1', 'ok run it')], '', 2_000).left).toEqual([q])  // Claude's words, not yours
+  })
+
+  it('one message with stray characters takes the place of one copy only', () => {
+    const a = pend('go on', [], [], 1_000, 'p1')
+    const b = pend('go on', [], [a], 1_100, 'p2')
+    expect(settle([a, b], [user('u1', 'xgo on')], '', 2_000)).toEqual({ left: [b], took: ['u1'] })
+  })
+
+  it('a copy from before this version still goes the usual way', () => {
+    const old = { id: 'p1', text: 'go on', at: 1_000, before: 0 }
+    expect(settle([old], [user('u1', 'xgo on')], '', 2_000).left).toEqual([old])
+    expect(settle([old], [user('u1', 'go on')], '', 2_000).took).toEqual(['u1'])
+  })
+
   it('goes when Claude gives it back unsent, and after a long while', () => {
     const p = pend('check the logs', [], [], 1_000, 'p1')
     expect(settle([p], [], 'check   the logs', 40_000).left).toEqual([])
