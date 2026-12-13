@@ -1,10 +1,11 @@
-import { X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { t } from '../../i18n'
 import { useToast } from '../useToast'
 import { SessionMenu } from './SessionMenu'
 import { close, type Tab } from './tabs'
+import { arrowStep, intoView, overflow, wheelShift } from './stripScroll'
 import { select } from './tabStore'
 import { isDead } from './workspace/marks'
 import { LiveIcon } from './workspace/LiveIcon'
@@ -39,15 +40,38 @@ export function TabStrip({ tabs, current, onChanged }:
     close(x.key)
     if (x.session && !x.ended) toast(t('terminals.tabs.stillRunning', { title: x.title }))
   }
+  // the tabs shrink to fit; past that the row scrolls with no scrollbar, by the wheel and an arrow at each end,
+  // and the tab picked comes into view (2026-12-12: "the scroll at the top for tabs are weird. Can you do better")
+  const row = useRef<HTMLDivElement>(null)
+  const [over, setOver] = useState({ left: 0, right: 0 })
+  const measure = () => { const el = row.current; if (el) setOver(overflow(el.scrollLeft, el.scrollWidth, el.clientWidth)) }
+  useLayoutEffect(() => {
+    const el = row.current
+    if (!el) return
+    measure()
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    watch?.observe(el)
+    return () => watch?.disconnect()
+  }, [tabs.length])
+  useLayoutEffect(() => {
+    const el = row.current
+    const me = el?.querySelector<HTMLElement>('[data-current="true"]')
+    if (!el || !me) return
+    el.scrollTo({ left: intoView(el.scrollLeft, el.clientWidth, me.offsetLeft, me.offsetWidth), behavior: 'smooth' })
+  }, [current])
+  const slide = (dir: -1 | 1) => { const el = row.current; if (el) el.scrollBy({ left: dir * arrowStep(el.clientWidth), behavior: 'smooth' }) }
   return (
     <div ref={strip} className="relative flex h-11 shrink-0 items-center gap-1 border-b border-line pr-2">
       {coming && (
         <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center border-2 border-dashed
           border-accent bg-window/90 text-sm">{t('terminals.window.dropHere')}</div>
       )}
-      <div className="flex h-full min-w-0 flex-1 overflow-x-auto">
+      {over.left > 0 && <Arrow dir={-1} onClick={slide} />}
+      <div ref={row} onScroll={measure}
+        onWheel={(e) => { const d = wheelShift(e.deltaX, e.deltaY); if (d) e.currentTarget.scrollBy({ left: d }) }}
+        className="flex h-full min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]">
         {tabs.map((x) => (
-          <div key={x.key} onClick={() => select(x.key)} title={x.session || x.title}
+          <div key={x.key} onClick={() => select(x.key)} title={x.session || x.title} data-current={x.key === current}
             // dragged out of the window, the tab gets a window of its own. Not from its close button: a held
             // pointer would take that button's click
             onPointerDown={(e) => {
@@ -71,7 +95,7 @@ export function TabStrip({ tabs, current, onChanged }:
               letGo()
             }}
             onPointerCancel={letGo}
-            className={`flex h-full max-w-[220px] min-w-[120px] shrink-0 items-center gap-2 border-b-2 pr-1 pl-3 ${
+            className={`flex h-full max-w-[220px] min-w-[96px] flex-1 basis-[220px] items-center gap-2 border-b-2 pr-1 pl-3 ${
               x.key === current ? 'border-accent font-semibold' : 'border-transparent text-dim hover:bg-hover'}`}>
             <TabLabel tab={x} />
             <button aria-label={t('common.close')} title={x.session ? t('terminals.tabs.closeKeeps') : t('common.close')}
@@ -81,6 +105,7 @@ export function TabStrip({ tabs, current, onChanged }:
           </div>
         ))}
       </div>
+      {over.right > 0 && <Arrow dir={1} onClick={slide} />}
       {tab?.session && (
         <SessionMenu key={tab.key} onChanged={onChanged}
           target={{ cluster: tab.cluster, name: tab.session, kind: tab.kind, node: tab.node, title: tab.title }} />
@@ -93,6 +118,18 @@ export function TabStrip({ tabs, current, onChanged }:
         </div>
       )}
     </div>
+  )
+}
+
+/** An arrow at an end of the strip, there only while tabs are out of sight past it. */
+function Arrow({ dir, onClick }: { dir: -1 | 1; onClick: (dir: -1 | 1) => void }) {
+  const Icon = dir < 0 ? ChevronLeft : ChevronRight
+  return (
+    <button type="button" onClick={() => onClick(dir)}
+      aria-label={dir < 0 ? t('terminals.tabs.scrollLeft') : t('terminals.tabs.scrollRight')}
+      className="grid h-full w-6 shrink-0 place-items-center text-dim hover:bg-hover hover:text-text">
+      <Icon size={16} />
+    </button>
   )
 }
 

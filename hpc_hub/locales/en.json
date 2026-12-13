@@ -3077,7 +3077,9 @@
     },
     "tabs": {
       "stillRunning": "{title} is still running. Reopen it from Sessions.",
-      "closeKeeps": "Close (keeps running)"
+      "closeKeeps": "Close (keeps running)",
+      "scrollLeft": "Earlier tabs",
+      "scrollRight": "More tabs"
     },
     "window": {
       "out": "This tab is open in a window of its own.",

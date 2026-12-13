@@ -1,0 +1,38 @@
+// 2026-12-12: "the scroll at the top for tabs are weird. Can you do better"
+import { describe, expect, it } from 'vitest'
+
+import strip from './TabStrip.tsx?raw'
+import { arrowStep, intoView, overflow, TAB_MAX_PX, TAB_MIN_PX, wheelShift } from './stripScroll'
+
+describe('the tab strip', () => {
+  it('lets the tabs shrink to fit before it scrolls, with no scrollbar', () => {
+    expect(TAB_MIN_PX).toBeLessThan(TAB_MAX_PX)
+    expect(strip).toContain("className=\"flex h-full min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]\"")
+    expect(strip).toContain("flex h-full max-w-[220px] min-w-[96px] flex-1 basis-[220px] items-center gap-2 border-b-2 pr-1 pl-3")
+    expect(strip).not.toContain('max-w-[220px] min-w-[120px] shrink-0')
+  })
+
+  it('knows how far it overflows on each side', () => {
+    expect(overflow(0, 500, 800)).toEqual({ left: 0, right: 0 })
+    expect(overflow(0, 1200, 800)).toEqual({ left: 0, right: 400 })
+    expect(overflow(150, 1200, 800)).toEqual({ left: 150, right: 250 })
+    expect(overflow(400.4, 1200, 800)).toEqual({ left: 400, right: 0 })
+  })
+
+  it('scrolls sideways by the wheel, and by an arrow at each end', () => {
+    expect(wheelShift(0, 100)).toBe(100)  // a mouse wheel
+    expect(wheelShift(-40, 3)).toBe(-40)  // a trackpad swiped sideways
+    expect(arrowStep(800)).toBe(640)
+    expect(arrowStep(50)).toBe(96)
+    expect(strip).toContain("onWheel={(e) => { const d = wheelShift(e.deltaX, e.deltaY); if (d) e.currentTarget.scrollBy({ left: d }) }}")
+    expect(strip).toContain("{over.left > 0 && <Arrow dir={-1} onClick={slide} />}")
+    expect(strip).toContain("{over.right > 0 && <Arrow dir={1} onClick={slide} />}")
+  })
+
+  it('brings the tab you pick into view', () => {
+    expect(intoView(0, 800, 100, 200)).toBe(0)  // in sight: stays
+    expect(intoView(300, 800, 100, 200)).toBe(100)  // off to the left
+    expect(intoView(0, 800, 900, 200)).toBe(300)  // off to the right
+    expect(strip).toContain("    el.scrollTo({ left: intoView(el.scrollLeft, el.clientWidth, me.offsetLeft, me.offsetWidth), behavior: 'smooth' })")
+  })
+})

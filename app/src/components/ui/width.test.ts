@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import pane from '../code/desktop/TreePane.tsx?raw'
 import sidebar from '../Sidebar.tsx?raw'
-import { ARM_MS, clampWidth, CODE_FILES, hoverArm, keyStep, saveWidth, savedWidth, SIDEBAR } from './width'
+import terminals from '../../pages/Terminals.tsx?raw'
+import { ARM_MS, clampWidth, CODE_FILES, hoverArm, keyStep, saveWidth, savedWidth, SESSIONS, SIDEBAR } from './width'
 import edge from './ResizeEdge.tsx?raw'
 
 const store = (v: string | null) => ({ getItem: () => v })
@@ -66,5 +67,17 @@ describe('a side panel width', () => {
     expect(pane).toContain('useWidth(CODE_FILES)')
     expect(sidebar).not.toContain('w-[220px]')
     expect(sidebar).toContain('useWidth(SIDEBAR)')
+  })
+  // 2026-12-12: "the two tabs that are open, I should be able to modify their width" (the Sessions list beside
+  // the terminals)
+  it('the Terminals page\'s Sessions list too, under its own key', () => {
+    expect(savedWidth(SESSIONS, 1300, store(null))).toBe(290)
+    expect(clampWidth(SESSIONS, 50, 1300)).toBe(220)
+    expect(clampWidth(SESSIONS, 5000, 1300)).toBe(650)
+    expect(new Set([SESSIONS.key, SIDEBAR.key, CODE_FILES.key]).size).toBe(3)
+    expect(terminals).not.toContain('w-[290px]')
+    expect(terminals).toContain('useWidth(SESSIONS)')
+    expect(terminals).toContain("        <aside style={{ width }} className={`relative flex shrink-0 flex-col border-r border-line ${")
+    expect(terminals).toContain('          {edge}')
   })
 })

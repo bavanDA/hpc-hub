@@ -14,6 +14,8 @@ import { BringBackBanners } from '../components/terminals/workspace/Notes'
 import { Button } from '../components/ui/Button'
 import { EmptyState } from '../components/ui/EmptyState'
 import { IconButton } from '../components/ui/IconButton'
+import { useWidth } from '../components/ui/ResizeEdge'
+import { SESSIONS } from '../components/ui/width'
 import { useToast } from '../components/useToast'
 import { t } from '../i18n'
 import { usePageParams } from '../nav'
@@ -36,11 +38,15 @@ export function Terminals() {
   const [seen, setSeen] = useState(params)
   if (seen !== params) { setSeen(params); if (params.new === '1') setCreating(true) }
   const newTerminal = () => (live.length ? setCreating(true) : toast(t('terminals.page.connectFirst')))
+  // the list's edge drags, as the sidebar's (2026-12-12: "I should be able to modify their width")
+  const { width, dragging, edge } = useWidth(SESSIONS)
 
   return (
     <div className="flex h-full">
       {list ? (
-        <aside className="flex w-[290px] shrink-0 flex-col border-r border-line">
+        <aside style={{ width }} className={`relative flex shrink-0 flex-col border-r border-line ${
+          dragging ? 'select-none' : ''}`}>
+          {edge}
           <SessionList live={live} listings={listings} tabs={all} current={current} onRefresh={refresh}
             onNew={newTerminal} onHide={() => setList(false)} />
         </aside>

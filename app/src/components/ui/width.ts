@@ -4,6 +4,8 @@ export type Panel = { key: string; usual: number; min: number; most: number }  /
 
 export const CODE_FILES: Panel = { key: 'code.treeWidth', usual: 260, min: 180, most: 0.6 }
 export const SIDEBAR: Panel = { key: 'app.sidebarWidth', usual: 220, min: 170, most: 0.35 }
+// 2026-12-12: "the two tabs that are open, I should be able to modify their width": the Terminals page's Sessions
+export const SESSIONS: Panel = { key: 'terminals.sessionsWidth', usual: 290, min: 220, most: 0.5 }
 
 /** At least the panel's minimum, at most its share of the window (the page keeps the rest). */
 export function clampWidth(p: Panel, w: number, windowWidth: number): number {
