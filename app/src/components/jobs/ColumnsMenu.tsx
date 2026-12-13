@@ -3,7 +3,7 @@ import { Columns3 } from 'lucide-react'
 import { t } from '../../i18n'
 import { COLUMNS } from './columns'
 import type { SortKey } from './format'
-import { PickMenu } from './PickMenu'
+import { PickMenu } from '../ui/PickMenu'
 import { ALWAYS } from './shownColumns'
 
 /** Columns, in the Jobs filter bar: a tick box per column the view can show, the hidden ones unticked. The name's

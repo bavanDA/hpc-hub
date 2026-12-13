@@ -1,20 +1,21 @@
-"""How busy a cluster is: each queue's cores or GPUs in use, its nodes in use and offline, and the jobs running and
-waiting, as OnDemand's System Status shows them (2026-12-12: "there is a part for showing how much the system is
-busy by showing the busyness of different partitions. Add sth like that").
+"""How busy a cluster is, for Usage's Queues tab: each queue's cores or GPUs in use, its nodes in use and offline,
+its jobs running and waiting, as OnDemand's System Status shows them (2026-12-12: "there is a part for showing how
+much the system is busy by showing the busyness of different partitions. Add sth like that"). load.py is the
+shorter reading behind the Overview's one line per cluster.
 
 One command: sinfo for whether each queue is up, scontrol for every node (its queues, state, cores and GPUs, and
-what is allocated on it), squeue for the jobs' states. A queue's nodes with GPUs make a row per GPU type ("gpu ·
-A100"), its nodes without one make a row of cores."""
+what is allocated on it), squeue for the jobs' queues and states. A queue's nodes with GPUs make a row per GPU
+type ("gpu · A100"), its nodes without one make a row of cores."""
 
 import re
 from dataclasses import asdict, dataclass, field
 
-from .. import clusters
-from . import gpus
+from ... import clusters
+from .. import gpus
 
 UP, NODES, QUEUE = "HPCHUB_UP", "HPCHUB_NODES", "HPCHUB_QUEUE"
 COMMAND = (f"echo {UP}; sinfo -h -o '%P|%a' 2>/dev/null; echo {NODES}; scontrol -o show nodes 2>/dev/null; "
-           f"echo {QUEUE}; squeue -h -a -o %T 2>/dev/null | sort | uniq -c")
+           f"echo {QUEUE}; squeue -h -a -o '%P|%T' 2>/dev/null | sort | uniq -c")
 OFFLINE = re.compile(r"DOWN|DRAIN|MAINT|NOT_RESPONDING|POWER|INVAL|FAIL|FUTURE|UNKNOWN")
 FIELD = re.compile(r"(\w+)=(\S*)")
 
@@ -31,6 +32,8 @@ class Row:
     offline: int = 0
     up: bool = True
     order: int = 0  # the queue's place in sinfo's list
+    running: int = 0  # the queue's jobs
+    pending: int = 0
 
 
 @dataclass
@@ -68,6 +71,7 @@ def parse(text: str, cluster_id: str = "") -> Load:
     up: dict[str, bool] = {}
     order: dict[str, int] = {}
     rows: dict[tuple[str, str], Row] = {}
+    counts: dict[tuple[str, str], int] = {}  # (queue, state) -> jobs
     load = Load()
     site = clusters.site(cluster_id)
     part = ""
@@ -98,15 +102,21 @@ def parse(text: str, cluster_id: str = "") -> Load:
                 else:
                     r = rows.setdefault((queue, ""), Row(queue))
                     _count(r, offline, busy, cpu_used, cpu_total)
-        elif part == QUEUE:
-            m = re.fullmatch(r"(\d+)\s+(\w+)", line)
-            if m and m.group(2) == "RUNNING":
-                load.running += int(m.group(1))
-            elif m and m.group(2) == "PENDING":
-                load.pending += int(m.group(1))
+        elif part == QUEUE:  # "   102 gpu,general|PENDING": a waiting job may name several queues
+            m = re.fullmatch(r"(\d+)\s+(\S+)\|(\w+)", line)
+            if not m or m.group(3) not in ("RUNNING", "PENDING"):
+                continue
+            n, state = int(m.group(1)), m.group(3)
+            for queue in m.group(2).split(","):
+                counts[(queue, state)] = counts.get((queue, state), 0) + n
+            if state == "RUNNING":
+                load.running += n
+            else:
+                load.pending += n
     for (queue, _), r in rows.items():
         r.up = up.get(queue, True)
         r.order = order.get(queue, len(order))
+        r.running, r.pending = counts.get((queue, "RUNNING"), 0), counts.get((queue, "PENDING"), 0)
     load.rows = sorted(rows.values(), key=lambda r: (r.order, r.gpu != "", r.gpu))
     return load
 

@@ -1,9 +1,8 @@
 // 2026-12-12: "there is a part for showing how much the system is busy by showing the busyness of different
-// partitions. Add sth like that"
+// partitions. Add sth like that"; "give an option that I can choose which partitions I want to see"
 import { describe, expect, it } from 'vitest'
 
-import { KEY, QUEUES_KEY, hiddenQueues, loadOpen, percent, rememberHiddenQueues, rememberLoadOpen, share, toggledQueue,
-  tone } from './load'
+import { QUEUES_KEY, hiddenQueues, percent, rememberHiddenQueues, share, toggledQueue, tone } from './busy'
 
 describe('how busy a queue is', () => {
   it('is the share of its cores or GPUs in use', () => {
@@ -36,19 +35,5 @@ describe('which queues show', () => {
     m[`${QUEUES_KEY}.wulver`] = '{"not": "a list"}'
     expect(hiddenQueues('wulver', store)).toEqual(new Set())
     expect(hiddenQueues('wulver', null)).toEqual(new Set())
-  })
-})
-
-describe('the panel', () => {
-  it('is open until closed, and that is remembered', () => {
-    const m: Record<string, string> = {}
-    const store = { getItem: (k: string) => m[k] ?? null, setItem: (k: string, v: string) => { m[k] = v } }
-    expect(loadOpen(store)).toBe(true)
-    rememberLoadOpen(false, store)
-    expect(m[KEY]).toBe('closed')
-    expect(loadOpen(store)).toBe(false)
-    rememberLoadOpen(true, store)
-    expect(loadOpen(store)).toBe(true)
-    expect(loadOpen(null)).toBe(true)
   })
 })

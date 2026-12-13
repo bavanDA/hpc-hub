@@ -1847,39 +1847,6 @@
         "pickAll": "Pick all your jobs",
         "actions": "Actions"
       },
-      "load": {
-        "title": "How busy the cluster is",
-        "running": {
-          "one": "1 job running",
-          "other": "{n} jobs running"
-        },
-        "waiting": {
-          "one": "1 waiting",
-          "other": "{n} waiting"
-        },
-        "refresh": "Read again now",
-        "queues": "Queues",
-        "queuesNote": "Show these queues",
-        "allHidden": "Every queue is unticked in the Queues list.",
-        "couldNotRead": "Could not read how busy the cluster is: {error}",
-        "nothing": "Slurm lists no queues.",
-        "up": "Up",
-        "down": "Down",
-        "unit": {
-          "cores": "cores",
-          "GPUs": "GPUs",
-          "slices": "slices"
-        },
-        "inUse": "{unit} in use",
-        "available": "{n} available",
-        "meter": "{queue}: share in use",
-        "utilization": "{percent}% in use",
-        "nodes": "{used} / {total} nodes in use",
-        "offline": {
-          "one": "1 offline",
-          "other": "{n} offline"
-        }
-      },
       "picked": {
         "count": {
           "one": "1 job picked",
@@ -2048,22 +2015,38 @@
         "oneJob": "One job",
         "allJobs": "All your jobs together",
         "sus": "SUs"
-      },
+      },
       "load": {
         "couldNotLoad": "Could not load: {error}",
-        "cpusBusy": "{busy} of {total} CPUs busy ({pct}).",
-        "queue": "Queue",
-        "cpusBusyHead": "CPUs busy",
-        "gpus": "GPUs",
-        "running": "Running",
-        "waiting": "Waiting",
-        "down": "(down)",
-        "nodes": {
-          "one": "{n} node",
-          "other": "{n} nodes"
+        "running": {
+          "one": "1 job running",
+          "other": "{n} jobs running"
         },
-        "ofTotal": "{used} of {total}",
-        "none": "none"
+        "waiting": {
+          "one": "1 waiting",
+          "other": "{n} waiting"
+        },
+        "queues": "Queues",
+        "queuesNote": "Show these queues",
+        "allHidden": "Every queue is unticked in the Queues list.",
+        "nothing": "Slurm lists no queues.",
+        "up": "Up",
+        "down": "Down",
+        "unit": {
+          "cores": "cores",
+          "GPUs": "GPUs",
+          "slices": "slices"
+        },
+        "inUse": "{unit} in use",
+        "available": "{n} available",
+        "meter": "{queue}: share in use",
+        "utilization": "{percent}% in use",
+        "nodes": "{used} / {total} nodes in use",
+        "offline": {
+          "one": "1 offline",
+          "other": "{n} offline"
+        },
+        "jobs": "{running} running · {waiting} waiting"
       },
       "overview": {
         "sortTime": "Sort: least time left",

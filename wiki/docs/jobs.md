@@ -26,8 +26,6 @@ Jobs lists work on one cluster. Pick the cluster, then choose whose jobs to show
 
 The **Columns** button at the right of the filters shows a tick box for each column of the table. Untick the ones you don't need; HPC Hub remembers your choice on this computer. The name always shows.
 
-**How busy the cluster is**, under the list, shows the jobs running and waiting on the cluster and a bar for each queue: its cores in use, or for a GPU queue its GPUs of each kind, and its nodes in use and offline. The **Queues** button picks the queues shown, and the choice is kept for the cluster. It is read once a minute; the refresh button on its right reads it now. Click its heading to fold it away.
-
 Select a job to open its details. You see the time used, the folders, and the output files. Each folder and each output file has **Copy path**. **All fields** shows everything Slurm knows about the job.
 
 ## Submit a job

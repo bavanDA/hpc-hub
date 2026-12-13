@@ -49,7 +49,7 @@ describe('the Columns button', () => {
     expect(src).toContain("  const items = COLUMNS.filter((c) => c.key !== 'user' || showUser)")
     // the list, as the button opens it (the markup of the open state, drawn by hand from the same parts)
     expect(src).toContain(".map((c) => ({ key: c.key, title: t(c.title), always: c.key === ALWAYS }))")
-    const menu = (await import('./PickMenu.tsx?raw')).default  // the popover, shared with the Queues list
+    const menu = (await import('../ui/PickMenu.tsx?raw')).default  // the popover, shared with Usage's Queues list
     expect(menu).toContain("<Tick label={i.title} checked={!hidden.has(i.key)} onChange={() => onToggle(i.key)} />")
     expect(menu).toContain('<input type="checkbox" checked disabled aria-label={i.title}')
   })

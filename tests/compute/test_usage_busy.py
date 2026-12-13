@@ -1,6 +1,7 @@
-"""How busy a cluster is (compute/load.py). 2026-12-12: OnDemand's System Status, each queue's cores or GPUs in use."""
+"""How busy a cluster is (compute/usage/busy.py). 2026-12-12: OnDemand's System Status, each queue's cores or GPUs in
+use, for Usage's Queues tab."""
 
-from hpc_hub.compute import load
+from hpc_hub.compute.usage import busy as load
 
 TEXT = """HPCHUB_UP
 general*|up
@@ -17,9 +18,11 @@ NodeName=g3 CPUTot=64 Gres=gpu:a100_10g:14,gpu:a100_20g:2 Partitions=gpu State=M
 NodeName=g4 CPUAlloc=4 CPUTot=64 Gres=gpu:l40:8 Partitions=gpu State=DRAINING AllocTRES=cpu=4,gres/gpu=1
 NodeName=b1 CPUAlloc=0 CPUTot=256 Gres=(null) Partitions=bigmem State=IDLE AllocTRES=
 HPCHUB_QUEUE
-    270 RUNNING
-   1399 PENDING
-      3 COMPLETING
+    270 general|RUNNING
+   1399 general|PENDING
+      3 gpu|COMPLETING
+     12 gpu,general|PENDING
+      5 gpu|RUNNING
 """
 
 
@@ -50,7 +53,11 @@ def test_a_gpu_queue_has_a_row_per_gpu_type_in_gpus_or_slices():
 def test_a_queue_that_is_down_says_so_and_the_jobs_are_counted():
     got = load.parse(TEXT)
     assert not rows()[("bigmem", "")].up
-    assert (got.running, got.pending) == (270, 1399)
+    assert (got.running, got.pending) == (275, 1411)  # a job waiting for either queue is one job
+    r = rows()
+    assert (r[("general", "")].running, r[("general", "")].pending) == (270, 1411)  # but counts for both
+    assert (r[("gpu", "A100")].running, r[("gpu", "A100")].pending) == (5, 12)
+    assert (r[("debug", "")].running, r[("debug", "")].pending) == (0, 0)
 
 
 def test_queues_keep_sinfos_order_cores_before_gpus():
@@ -66,5 +73,5 @@ def test_nothing_from_nothing():
 
 
 def test_the_command_reads_only():
-    for word in ("sinfo -h -o '%P|%a'", "scontrol -o show nodes", "squeue -h -a -o %T"):
+    for word in ("sinfo -h -o '%P|%a'", "scontrol -o show nodes", "squeue -h -a -o '%P|%T'"):
         assert word in load.COMMAND

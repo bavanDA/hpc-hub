@@ -1,21 +1,12 @@
-// How busy a queue is, in words and a bar (LoadSection.tsx). 2026-12-12: OnDemand's System Status.
-import type { LoadRow } from '../../types/jobs'
+// How busy a queue is, in words and a bar (LoadTab.tsx). 2026-12-12: OnDemand's System Status.
+import type { BusyRow } from '../../types/usage'
 
-export const KEY = 'hpc-hub.jobs.loadOpen'
 type Store = Pick<Storage, 'getItem' | 'setItem'>
 const local = (): Store | null => { try { return globalThis.localStorage ?? null } catch { return null } }  // quiet: no storage
 
-/** Whether the panel is open: open until closed, remembered on this computer. */
-export function loadOpen(store: Store | null = local()): boolean {
-  try { return store?.getItem(KEY) !== 'closed' } catch { return true }  // quiet: no storage: open
-}
-export function rememberLoadOpen(open: boolean, store: Store | null = local()): void {
-  try { store?.setItem(KEY, open ? 'open' : 'closed') } catch { /* quiet: blocked: open next time */ }
-}
-
-/** The queues unticked in the panel's Queues list, per cluster (2026-12-12: "give an option that I can choose which
+/** The queues unticked in the tab's Queues list, per cluster (2026-12-12: "give an option that I can choose which
  * partitions I want to see"). The hidden ones are kept, so a queue added later shows by itself. */
-export const QUEUES_KEY = 'hpc-hub.jobs.hiddenQueues'
+export const QUEUES_KEY = 'hpc-hub.usage.hiddenQueues'
 export function hiddenQueues(cluster: string, store: Store | null = local()): Set<string> {
   try {
     const raw = store?.getItem(`${QUEUES_KEY}.${cluster}`)
@@ -33,7 +24,7 @@ export function toggledQueue(hidden: Set<string>, queue: string): Set<string> {
 }
 
 /** The share in use, 0 to 1; a queue with nothing to give counts as full. */
-export const share = (r: Pick<LoadRow, 'used' | 'total'>): number =>
+export const share = (r: Pick<BusyRow, 'used' | 'total'>): number =>
   r.total > 0 ? Math.max(0, Math.min(1, r.used / r.total)) : 1
 
 /** Green with room, amber when most is taken, red when (nearly) all is. */

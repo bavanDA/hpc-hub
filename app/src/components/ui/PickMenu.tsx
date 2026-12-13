@@ -1,12 +1,12 @@
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-import { Tick } from './Tick'
+import { Tick } from '../jobs/Tick'
 
 export type PickItem = { key: string; title: string; always?: boolean }
 
-/** An icon button that opens a list of tick boxes, the hidden ones unticked (ColumnsMenu: the table's columns;
- * LoadSection: the queues). An item that always shows has its box ticked and fixed. Closes on a click outside or
+/** An icon button that opens a list of tick boxes, the hidden ones unticked (jobs/ColumnsMenu: the table's
+ * columns; usage/LoadTab: the queues). An item that always shows has its box ticked and fixed. Closes on a click outside or
  * Escape. (2026-12-12: "we should be able to control what columns are shown, like checkbox") */
 export function PickMenu({ icon: Icon, label, note, items, hidden, onToggle }: {
   icon: LucideIcon; label: string; note: string; items: PickItem[]; hidden: Set<string>; onToggle: (key: string) => void

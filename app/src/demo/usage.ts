@@ -1,5 +1,5 @@
 // Demo data for the Usage page: made-up accounts, people, quotas and partitions on Wulver, Yale and SDSC.
-import type { Account, Allocation, Allocations, Guide, GuideQueue, Partition, People, Person, Storage } from '../types/usage'
+import type { Account, Allocation, Allocations, Busy, Guide, GuideQueue, Partition, People, Person, Storage } from '../types/usage'
 import { demoConnected } from './clusters'
 
 const ACCOUNTS: Record<string, Account[]> = {
@@ -88,6 +88,18 @@ const LOAD: Record<string, Partition[]> = {
     p('gpu', 52, 1420, 2080, 166, 208, 61, 0), p('debug', 8, 64, 1024, 0, 0, 4, 0)],
 }
 
+/** usage.busy from the same queues: a row of cores, and one of GPUs where the queue has them. */
+const busyOf = (parts: Partition[]): Busy => ({
+  running: parts.reduce((s, p) => s + p.running, 0), pending: parts.reduce((s, p) => s + p.pending, 0),
+  rows: parts.flatMap((p, order) => {
+    const nodes_used = p.cpus_total ? Math.min(p.nodes, Math.ceil((p.nodes * p.cpus_used) / p.cpus_total)) : 0
+    const base = { partition: p.name, nodes_used, nodes_total: p.nodes, offline: p.name === 'general' ? 3 : 0,
+      up: p.up, order, running: p.running, pending: p.pending }
+    return [{ ...base, gpu: '', unit: 'cores' as const, used: p.cpus_used, total: p.cpus_total },
+      ...(p.gpus_total ? [{ ...base, gpu: 'A100', unit: 'GPUs' as const, used: p.gpus_used, total: p.gpus_total }] : [])]
+  }),
+})
+
 const queue = (name: string, nodes: number, longest: number | null, change: Partial<GuideQueue> = {}): GuideQueue => ({
   name, default: false, up: true, nodes, longest, default_time: 60, max_nodes: 1, cores: 128, cores_per_node: 128,
   memory_gb: 243, mem_per_core_gb: null, default_mem_per_core_gb: null, gpus: [], whole_nodes: false,
@@ -142,5 +154,6 @@ export const answers: Record<string, unknown> = {
   'usage.people': (params: Record<string, unknown>) => (connected(params.cluster), people(params)),
   'usage.storage': ({ cluster }: Record<string, unknown>) => STORAGE[connected(cluster)],
   'usage.load': ({ cluster }: Record<string, unknown>) => LOAD[connected(cluster)],
+  'usage.busy': ({ cluster }: Record<string, unknown>) => busyOf(LOAD[connected(cluster)]),
   'clusters.limits': ({ cluster }: Record<string, unknown>) => GUIDE[connected(cluster)],
 }
