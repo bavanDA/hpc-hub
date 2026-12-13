@@ -63,7 +63,17 @@ def test_every_agent_start_puts_the_command_there():
             ran.append(command)
             return subprocess.CompletedProcess(command, 0, "", "")
     notes.prepare(Ssh())
-    assert ".local/bin/hpchub.new" in ran[0] and ".claude/skills/hpchub" not in ran[0]  # the skill: only for a run
+    assert ".local/bin/hpchub.new" in ran[0]
+    # its skill too: asked whether it can reach another cluster, a chat tried ssh (2026-12-13)
+    assert ".claude/skills/hpchub/SKILL.md.new" in ran[0] and ".codex/skills/hpchub/SKILL.md.new" in ran[0]
+
+
+def test_every_chat_hears_how_to_reach_the_other_clusters():
+    note = notes.hub_note()
+    assert "ssh or scp from here to one of them fails" in note and "`hpchub clusters`" in note
+    assert "Copy to" in note
+    assert "Use when the user asks whether you can reach or use another of their clusters" in install.skill_text()
+    assert "Never ssh or scp to another cluster." in install.skill_text()
 
 
 def test_the_spec_ships_them():

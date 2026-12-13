@@ -1,6 +1,6 @@
 ---
 name: hpchub
-description: Run the same Slurm jobs on several of the user's clusters at once with the hpchub command (HPC Hub). Use when the user wants to run experiments or jobs on more than one cluster, or asks how such a run is going.
+description: Reach the user's other clusters and run Slurm jobs on them, one or several at once, with the hpchub command (HPC Hub). Use when the user asks whether you can reach or use another of their clusters, wants jobs to run on another cluster or on more than one, or asks how such a run is going. Never ssh or scp to another cluster.
 ---
 
 # Run jobs on several clusters with hpchub
