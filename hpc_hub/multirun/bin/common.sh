@@ -164,7 +164,7 @@ su_spent() {  # SU this run's jobs used on this cluster so far, running ones too
 }
 
 su_cap() {  # the SU cap on this cluster (caps/<cluster>, whole SU), "" for none
-  cat "$R/caps/$CL" 2>/dev/null | tr -dc 0-9
+  { tr -dc 0-9 < "$R/caps/$CL"; } 2>/dev/null
 }
 
 capped() {  # 0 when this cluster reached its SU cap: no new job starts here. Worked out once a script run (CAPPED)

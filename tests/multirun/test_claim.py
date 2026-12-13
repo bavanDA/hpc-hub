@@ -245,7 +245,7 @@ def test_a_job_does_its_clusters_housekeeping_as_it_ends_where_there_is_no_agent
 
 
 @pytest.mark.parametrize("script", ["common.sh", "claim.sh", "job-wrap.sh", "tidy.sh", "watch.sh", "send.sh",
-                                    "stop.sh"])
+                                    "stop.sh", "cap.sh"])
 def test_scripts_are_posix_sh(script):
     from hpc_hub.multirun.run_files import BIN
     assert subprocess.run(["sh", "-n", str(BIN / script)]).returncode == 0
