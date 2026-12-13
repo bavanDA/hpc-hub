@@ -65,3 +65,20 @@ describe('Turbo in the chat', () => {
     expect(dialog).toContain('<NotConnected compact cluster={cluster} session={session} what="" />')
   })
 })
+
+describe('The SU cap', () => {
+  it('is typed on each connected cluster in the Turbo window, and a bad one stops "Use these"', async () => {
+    const dialog = (await import('./RunClustersDialog.tsx?raw')).default
+    expect(dialog).toContain("placeholder={t('terminals.chat.runClusters.noCap')} title={t('terminals.chat.runClusters.capTip', { cluster: r.name })}")
+    expect(dialog).toContain("t('terminals.chat.runClusters.capBad', { cluster: r.name })")
+    expect(dialog).toContain('disabled={!chosen.length || saving || badCap}')
+  })
+  it('shows on the board above the jobs, and Change cap is for the run the board reads', () => {
+    expect(board.indexOf('<SuRow')).toBeLessThan(board.indexOf('<table'))
+    expect(board).toContain('const where = { cluster: run.cluster, folder: run.folder, run: run.id }')
+    expect(board).toContain("useCall<RunStatus>('multirun.status', where)")
+    expect(board).toContain('<CapDialog where={where} cid={capping.id}')
+    expect(board).toContain('onSaved={read}')
+    expect(board).toMatch(/\{line\.full && <>[\s\S]*multirun\.board\.changeCap/)  // only at the cap
+  })
+})

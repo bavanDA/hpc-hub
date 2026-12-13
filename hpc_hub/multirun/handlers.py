@@ -143,7 +143,10 @@ def _ranked(args: dict, ctx: Context, here: str, picked: list[dict] | None = Non
     boss, agent = _agent_on(given, mine, here)
     out = []
     for n, c in enumerate(given, 1):
-        c = {**{k: mine[str(c["id"])][k] for k in (*PICKED, "folder") if mine.get(str(c["id"]), {}).get(k)}, **c}
+        # the SU cap is yours, from the window: never the agent's
+        cap = mine.get(str(c["id"]), {}).get("su_cap")
+        c = {**{k: mine[str(c["id"])][k] for k in (*PICKED, "folder") if mine.get(str(c["id"]), {}).get(k)},
+             **{k: v for k, v in c.items() if k not in ("su_cap", "su_per")}}
         for k in PICKED:
             if k in c and not isinstance(c[k], str):
                 raise ValueError(t("backend.multirun.picks.notText", field=k))
@@ -153,7 +156,9 @@ def _ranked(args: dict, ctx: Context, here: str, picked: list[dict] | None = Non
         if not c.get("partition") and lim and lim.partitions:
             c["partition"] = picks.default_queue(lim, s.cfg.profile)
         out.append({**c, "id": str(c["id"]), "name": s.cfg.name, "rank": rank if isinstance(rank, int) else n,
-                    "agent": agent if str(c["id"]) == boss else ""})
+                    "agent": agent if str(c["id"]) == boss else "",
+                    **({"su_cap": cap} if cap is not None else {}),
+                    "su_per": int(getattr(s.cfg, "billing_per_su", 1) or 1)})
     return sorted(out, key=lambda c: c["rank"])
 
 
@@ -334,6 +339,15 @@ def status(req: Request, cid: str, ctx: Context) -> dict:
 
 def notes(req: Request, cid: str, ctx: Context) -> dict:
     return {"notes": board(_run(req, cid, ctx), ctx.sessions()).get("notes", [])}
+
+
+def set_cap(run: dict, up: dict, cid: str, cap: int | None) -> dict:
+    """A new SU cap on one cluster of a run, from the Jobs page: {"cap", "spent"} as that cluster has them now."""
+    if cid not in [c["id"] for c in run.get("clusters", [])]:
+        raise ValueError(t("backend.multirun.capNoRun", run=run.get("id", ""), cluster=cid))
+    if cid not in up:
+        raise RuntimeError(t("backend.multirun.mailbox.notConnected", clusters=cid))
+    return _a("ops").set_cap(up[cid], run, cid, cap)
 
 
 def stop_text(run: dict) -> str:

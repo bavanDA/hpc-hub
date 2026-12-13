@@ -17,6 +17,7 @@ export type RunList = { runs: RunSummary[]; errors: string[] }
 
 /** One job's copy on one cluster. */
 export type Cell = 'waiting' | 'running' | 'cancelled' | 'tie' | 'failed' | 'fixed' | 'done' | 'lost' | 'noclaim'
+  | 'capped'  // not sent: the cluster's SU cap is reached
 
 export type Board = {
   // a cluster the job is too big for has no cell; claimed_by: the cluster that has the job ("" while nobody does)
@@ -28,8 +29,12 @@ export type Board = {
   clusters?: Record<string, { answered: boolean; error: string }>
 }
 
-// missing: the run's clusters not connected; unread: why a connected one's part couldn't be read
-export type RunStatus = { board: Board; checked: number; missing: string[]; unread?: string[] }
+/** A cluster's SU in a run: spent so far (null: not known yet) and its cap (null: none), whole SU. */
+export type RunSu = { spent: number | null; cap: number | null }
+
+// missing: the run's clusters not connected; unread: why a connected one's part couldn't be read; su: by cluster id
+// (an older HPC Hub sends none)
+export type RunStatus = { board: Board; checked: number; missing: string[]; unread?: string[]; su?: Record<string, RunSu> }
 
 // The chat's Turbo window (multirun.picker): every cluster HPC Hub knows, for the chat's project.
 /** qos and default_qos: for each queue, the priorities the account may use there and the one used unless you pick. */
@@ -54,6 +59,7 @@ export type PickRow = {
   queues: PickQueue[]
   qos: string
   free_qos: string[]
+  su_cap: number | null  // whole SU this run may spend here; null: no cap
 }
 
 export type Picker = { project: string; rows: PickRow[] }
@@ -61,4 +67,5 @@ export type Picker = { project: string; rows: PickRow[] }
 /** One group's SUs. cap 0: no limit there, so what it used in period ('FY27', '' for all time) is shown. */
 export type SuLeft = { left: number; cap: number; used: number; period: string }
 
-export type Pick = { id: string; rank: number; folder: string; partition: string; account: string; qos: string; agent: string }
+export type Pick = { id: string; rank: number; folder: string; partition: string; account: string; qos: string; agent: string
+  su_cap: number | null }

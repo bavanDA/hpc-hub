@@ -351,9 +351,9 @@ def test_clusters_hands_the_agent_the_projects_picks(world, picked):
     got = _ask(world, "clusters")["result"]
     assert got["picked"] == [
         {"id": "yale", "rank": 1, "folder": "~/work/proj", "partition": "", "account": "pi_jdoe", "qos": "",
-         "agent": "codex"},
+         "agent": "codex", "su_cap": None},
         {"id": "wulver", "rank": 2, "folder": "/home/jdoe/proj", "partition": "bigmem", "account": "abc123",
-         "qos": "high", "agent": ""}]
+         "qos": "high", "agent": "", "su_cap": None}]
     assert _ask(world, "clusters", cwd="/home/jdoe/proj/src")["result"]["picked"] == got["picked"]
     assert _ask(world, "clusters", cwd="/home/jdoe/other")["result"]["picked"] == []
 

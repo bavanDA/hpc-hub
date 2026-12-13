@@ -425,9 +425,10 @@ CELL = {"submitted": "waiting", "resubmitted": "waiting", "claimed": "running", 
 EVENTS_SHOWN = 200
 
 
-def status_script(run_id: str, folder: str) -> str:
-    """This cluster's queue and watcher, and the run's shared files: from the sync clone (after a fetch, so they
-    are as GitHub has them, plus this cluster's events not pushed yet), else from the project folder."""
+def status_script(run_id: str, folder: str, cid: str = "") -> str:
+    """This cluster's queue, watcher, SU cap and SU used (bin/cap.sh: none in a run of an older HPC Hub), and the
+    run's shared files: from the sync clone (after a fetch, so they are as GitHub has them, plus this cluster's events
+    not pushed yet), else from the project folder."""
     d = run_files.folder(run_id)
     f = shell_path(folder) if folder else '""'
     return "\n".join([
@@ -437,13 +438,15 @@ def status_script(run_id: str, folder: str) -> str:
         "if q=$(squeue -h -u \"${USER:-$(id -un)}\" -o '%i|%j|%T' 2>/dev/null </dev/null); then",
         f"  echo \"@@QUEUE\"; printf '%s\\n' \"$q\" | grep '|{run_files.JOB_PREFIX}{run_id}-'",
         "fi",
+        *([f'if [ -f "$S/{d}/bin/cap.sh" ]; then echo "@@SU"; sh "$S/{d}/bin/cap.sh" {run_id} {shlex.quote(cid)} '
+           "</dev/null 2>/dev/null; fi"] if cid else []),
         'if [ -d "$S/.git" ]; then G="$S"; git -C "$G" fetch -q 2>/dev/null </dev/null && ref="@{u}" || ref=HEAD',
         f'elif [ -d "$F/.git" ]; then G="$F"; git -C "$G" fetch -q origin {run_files.BRANCH} 2>/dev/null </dev/null '
         "&& ref=FETCH_HEAD || ref=''",
         "else G=''; fi",
         'if [ -n "$G" ] && [ -n "$ref" ]; then',
         f'  echo "@@RUN"; git -C "$G" show "$ref:{d}/run.json" 2>/dev/null',
-        f'  for p in $(git -C "$G" ls-tree --name-only "$ref" {d}/claims/ {d}/order/ 2>/dev/null); do',
+        f'  for p in $(git -C "$G" ls-tree --name-only "$ref" {d}/claims/ {d}/order/ {d}/caps/ 2>/dev/null); do',
         '    echo "@@FILE ${p#*/runs/*/}"; git -C "$G" show "$ref:$p" 2>/dev/null; done',
         f'  echo "@@EVENTS"; git -C "$G" show "$ref:{d}/events.log" 2>/dev/null',
         f'  [ "$G" = "$S" ] && cat "$S/{d}/events.log" 2>/dev/null',
@@ -454,10 +457,10 @@ def status_script(run_id: str, folder: str) -> str:
 
 
 def parse_status(text: str) -> dict:
-    """status_script's answer: {"look", "watcher", "queue": {name: state} | None, "run", "claims", "order",
-    "events": [line], "notes"}."""
-    out: dict = {"look": None, "watcher": "", "queue": None, "run": None, "claims": {}, "order": {}, "events": [],
-                 "notes": ""}
+    """status_script's answer: {"look", "watcher", "queue": {name: state} | None, "su": {"cap", "spent"} | None,
+    "run", "claims", "order", "caps": {cluster id: SU}, "events": [line], "notes"}."""
+    out: dict = {"look": None, "watcher": "", "queue": None, "su": None, "run": None, "claims": {}, "order": {},
+                 "caps": {}, "events": [], "notes": ""}
     part, buf, name = "", [], ""
 
     def close():
@@ -472,6 +475,12 @@ def parse_status(text: str) -> dict:
                 bits = line.strip().split("|")
                 if len(bits) == 3:
                     out["queue"][bits[1]] = bits[2]
+        elif part == "SU":
+            kv = {k: v.strip() for k, _, v in (line.partition("=") for line in buf)}
+            out["su"] = {k: int(kv[k]) if kv.get(k, "").isdigit() else None for k in ("cap", "spent")}
+        elif part == "FILE" and name.startswith("caps/"):
+            if body.isdigit():
+                out["caps"][name[5:]] = int(body)
         elif part == "RUN":
             try:
                 out["run"] = json.loads(body) if body else None
@@ -560,16 +569,17 @@ def status(sessions: dict[str, Any], run_id: str, folder_by_cluster: dict[str, s
             answered[cid] = {"answered": False, "error": t("backend.multirun.notConnected", cluster=cid)}
             continue
         try:
-            looks[cid] = parse_status(_run(s, status_script(run_id, folder), timeout=60).stdout)
+            looks[cid] = parse_status(_run(s, status_script(run_id, folder, cid), timeout=60).stdout)
             answered[cid] = {"answered": True, "error": ""}
         except (OSError, subprocess.SubprocessError) as e:
             why = t("backend.multirun.unreachable", cluster=_name(s, {"id": cid}), error=message(e))
             answered[cid] = {"answered": False, "error": why}
     shared = next((x for x in looks.values() if x["run"]), None) or {"run": None, "claims": {}, "order": {},
-                                                                      "notes": ""}
+                                                                      "caps": {}, "notes": ""}
     run = shared["run"] or {"clusters": [{"id": c} for c in folder_by_cluster], "jobs": []}
     events = _events([line for x in looks.values() for line in x["events"]])
     clusters = [c["id"] for c in run["clusters"]]
+    su = _su(clusters, looks, shared.get("caps") or {})
     jobs = []
     for j in run.get("jobs", []):
         owner = _owner(shared["claims"].get(j["name"]) or [], _round(j["name"], events))
@@ -581,12 +591,50 @@ def status(sessions: dict[str, Any], run_id: str, folder_by_cluster: dict[str, s
             queue = look["queue"] if look else None
             live = (queue or {}).get(run_files.job_name(run_id, j["name"]))
             cells[cid] = _cell(j["name"], cid, live, queue is not None, events, owner)
+            if not live and cells[cid] in ("waiting", "cancelled") and owner in ("", cid) and _full(su.get(cid)):
+                cells[cid] = "capped"  # not sent there, or its waiting copy cancelled, for the SU cap
         jobs.append({"name": j["name"], "cells": cells, "claimed_by": owner})
     watchers = {c["id"]: {"agent": c.get("agent", ""), "last_look": looks[c["id"]]["look"] if c["id"] in looks
                           else None, "kind": looks[c["id"]]["watcher"] if c["id"] in looks else ""}
                 for c in run["clusters"]}
     return {"jobs": jobs, "watchers": watchers, "notes": parse_notes(shared["notes"]),
-            "events": [e[5] for e in events][-EVENTS_SHOWN:], "clusters": answered}
+            "events": [e[5] for e in events][-EVENTS_SHOWN:], "clusters": answered, "su": su}
+
+
+def _su(clusters: list[str], looks: dict[str, dict], caps: dict[str, int]) -> dict[str, dict]:
+    """Each cluster's {"spent", "cap"}: what the cluster itself says (bin/cap.sh), else its cap on GitHub with the SU
+    used not known (not connected). None of a cluster that said nothing and has no cap: a run of an older HPC Hub
+    shows no SU lines at all."""
+    out = {}
+    for cid in clusters:
+        own = (looks.get(cid) or {}).get("su")
+        if own:
+            out[cid] = own
+        elif cid in caps:
+            out[cid] = {"spent": None, "cap": caps[cid]}
+    return out
+
+
+def _full(su: dict | None) -> bool:
+    """The cluster reached its SU cap: no new job starts there (bin/common.sh capped)."""
+    return bool(su) and su["cap"] is not None and su["spent"] is not None and su["spent"] >= su["cap"]
+
+
+def set_cap(s: Any, run: dict, cid: str, cap: int | None) -> dict:
+    """A new SU cap on cid (None: none), set on that cluster (bin/cap.sh), then its housekeeping at once (tidy.sh):
+    its waiting copies are cancelled at the cap, or the jobs held back by it go under a higher one."""
+    name = _name(s, _cluster(run, cid))
+    res = _run(s, f"sh {run_files.sync_bin(run['id'])}/cap.sh {run['id']} {shlex.quote(cid)} "
+                  f"{'none' if cap is None else int(cap)} </dev/null")
+    kv = _kv(res.stdout)
+    if "cap" not in kv:
+        if res.returncode == 127 or "No such file" in res.stderr:
+            raise RuntimeError(t("backend.multirun.capOld", cluster=name))
+        raise RuntimeError(t("backend.multirun.capFailed", cluster=name,
+                             error=_tail(res.stderr) or f"exit {res.returncode}"))
+    tidy(s, run["id"], cid)
+    spent = _one(kv, "spent")
+    return {"cap": cap, "spent": int(spent) if spent.isdigit() else None}
 
 
 # ---------------------------------------------------------------- housekeeping

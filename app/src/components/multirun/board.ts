@@ -1,13 +1,15 @@
-// A run's board in words: each job's copy on each cluster, the run as a whole, the watchers and the events.
+// A run's board in words: each job's copy on each cluster, the run as a whole, the SU each cluster spent, the
+// watchers and the events.
 import { t, tn, type TextKey } from '../../i18n'
-import type { Board, RunCluster, RunSummary } from '../../types/multirun'
+import type { Board, RunCluster, RunSu, RunSummary } from '../../types/multirun'
 import type { Status } from '../ui/status'
 import { ago } from '../terminals/sessionText'
+import { n } from '../usage/format'
 
-const CELLS = ['waiting', 'running', 'cancelled', 'tie', 'failed', 'fixed', 'done', 'lost', 'noclaim'] as const
+const CELLS = ['waiting', 'running', 'cancelled', 'tie', 'failed', 'fixed', 'done', 'lost', 'noclaim', 'capped'] as const
 const KIND: Record<string, Status> = {
   running: 'success', done: 'success', waiting: 'warning', fixed: 'warning', failed: 'danger',
-  cancelled: 'neutral', tie: 'neutral', lost: 'neutral', noclaim: 'danger',
+  cancelled: 'neutral', tie: 'neutral', lost: 'neutral', noclaim: 'danger', capped: 'warning',
 }
 
 /** The pill's look for a job's copy on a cluster. */
@@ -62,3 +64,14 @@ export const recentEvents = (lines: string[], n = 8): RunEvent[] =>
 
 /** A cluster's name in this run, by id. */
 export const clusterName = (run: RunSummary, id: string): string => run.clusters.find((c) => c.id === id)?.name || id
+
+/** A cluster's SU line on the board: its words, how full the bar is (null: no bar, there is no cap or the spend isn't
+ *  known), and whether the cap is reached. */
+export function suLine(su: RunSu | undefined): { text: string; part: number | null; full: boolean } {
+  const spent = su?.spent ?? null
+  const cap = su?.cap ?? null
+  if (spent === null) return { text: t('multirun.board.suUnknown'), part: null, full: false }
+  if (cap === null) return { text: t('multirun.board.suNoCap', { spent: n(spent) }), part: null, full: false }
+  const full = spent >= cap
+  return { text: t('multirun.board.suSpent', { spent: n(spent), cap: n(cap) }), part: cap ? Math.min(1, spent / cap) : 1, full }
+}

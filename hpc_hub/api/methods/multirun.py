@@ -188,6 +188,16 @@ def status(cluster: str, folder: str, run: str) -> dict:
                        if i in up and not x.get("answered")]}
 
 
+@method("multirun.cap", slow=True)
+def cap(cluster: str, folder: str, run: str, cid: str, cap: object = None) -> dict:
+    """A new SU cap on one cluster of a run (cid; cap None: no cap), from the Jobs page."""
+    try:
+        whole = picks.su_cap(cap)
+    except ValueError:
+        raise ValueError(t("backend.multirun.capBad", cluster=cid)) from None
+    return handlers.set_cap(_run(cluster, folder, run), _up(), cid, whole)
+
+
 @method("multirun.stop", slow=True)
 def stop(cluster: str, folder: str, run: str) -> dict:
     """Stop all: asks you first. stopped is false when you said no."""

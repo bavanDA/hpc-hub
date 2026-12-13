@@ -147,11 +147,55 @@ settled() {  # settled <job>: finished somewhere, or its fixes ran out
   grep -qF " finished $1 " "$R/events.log" || grep -qF " failed $1 gave up" "$R/events.log"
 }
 
+su_spent() {  # SU this run's jobs used on this cluster so far, running ones too, as Slurm bills them (the billing
+  # number by the time run, by the priority's usage factor, over SU_PER: conf's billing for 1 SU an hour). 1 when sacct
+  # didn't answer
+  per=$(sed -n 's/^SU_PER=\([0-9][0-9]*\)$/\1/p' "$BASE/conf" 2>/dev/null | head -n 1)
+  since=$(date -d "@$(setting created 0)" +%Y-%m-%dT%H:%M:%S 2>/dev/null) || since=now-30days
+  fac=$(sacctmgr -n -P show qos format=name,usagefactor </dev/null 2>/dev/null)
+  out=$(sacct -X -n -P -u "${USER:-$(id -un)}" -S "$since" -E now -o JobName,QOS,ElapsedRaw,AllocTRES \
+        </dev/null 2>/dev/null) || return 1
+  printf '%s\n@@\n%s\n' "$fac" "$out" | awk -F'|' -v pre="hpc-hub-run-$RUN-" -v per="${per:-1}" '
+    $0 == "@@" {jobs = 1; next}
+    !jobs {if ($1 != "") f[$1] = ($2 == "" ? 1 : $2); next}
+    index($1, pre) == 1 {b = 0; if (match($4, /billing=[0-9]+/)) b = substr($4, RSTART + 8, RLENGTH - 8)
+                         s += b * $3 / 3600 * (($2 in f) ? f[$2] : 1) / (per > 0 ? per : 1)}
+    END {printf "%d\n", s}'
+}
+
+su_cap() {  # the SU cap on this cluster (caps/<cluster>, whole SU), "" for none
+  cat "$R/caps/$CL" 2>/dev/null | tr -dc 0-9
+}
+
+capped() {  # 0 when this cluster reached its SU cap: no new job starts here. Worked out once a script run (CAPPED)
+  if [ -z "${CAPPED:-}" ]; then
+    CAPPED=no
+    cap=$(su_cap)
+    if [ -n "$cap" ]; then
+      if spent=$(su_spent); then
+        if [ "$spent" -ge "$cap" ]; then
+          CAPPED=yes
+          # said once for each cap: a cap raised later and reached again is said again
+          if [ "$(cat "$BASE/capped" 2>/dev/null)" != "$cap" ]; then
+            event capped - "$spent of $cap SU"
+            echo "$cap" > "$BASE/capped"
+          fi
+        fi
+      else
+        say "sacct didn't answer: the SU used here are not known, so jobs still go"
+      fi
+    fi
+  fi
+  [ "$CAPPED" = yes ]
+}
+
 send() {  # send <kind> <job...>: sbatch each through this cluster's submit.sh (made by HPC Hub), in order, and log
   # <kind> (submitted, resubmitted). Prints "ok <job> <id>" or "fail <job> <why>"; stops at the first that Slurm
-  # turns down (a full queue: tidy.sh sends the rest later). The caller holds the lock and commits.
+  # turns down (a full queue: tidy.sh sends the rest later), or "capped <job>" for the first when this cluster reached
+  # its SU cap (2: none went). The caller holds the lock and commits.
   kind=$1
   shift
+  if capped; then echo "capped $1"; return 2; fi
   for j in "$@"; do
     if out=$(sh "$BASE/submit.sh" "$j" </dev/null 2>&1); then
       event "$kind" "$j" "job $out"

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { PickRow } from '../../types/multirun'
-import { agentRow, biggest, merged, moved, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
+import { agentRow, biggest, capText, merged, moved, parseCap, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
 
 const row = (id: string, rank: number, extra: Partial<PickRow> = {}): PickRow => ({
   id, name: id, connected: true, here: false, use: true, rank, folder: `~/proj`, agent: '', known: true,
@@ -14,6 +14,7 @@ const row = (id: string, rank: number, extra: Partial<PickRow> = {}): PickRow =>
     { name: 'ab12', qos: { general: ['normal'], bigmem: [] }, default_qos: { general: 'normal', bigmem: '' }, ended: '' },
     { name: '2025-fall-cs-100-jdoe', qos: { general: ['course'] }, default_qos: { general: '' },
     ended: 'fall 2025' }],
+  su_cap: null,
   ...extra })
 
 describe('the Turbo window', () => {
@@ -74,7 +75,31 @@ describe('the Turbo window', () => {
     const rows = [row('yale', 1, { use: false }), row('wulver', 2, { here: true, use: false, folder: '/home/jdoe/proj ' }),
       row('sdsc', 3, { agent: 'codex', qos: 'high' })]
     expect(picked(rows)).toEqual([
-      { id: 'wulver', rank: 1, folder: '/home/jdoe/proj', partition: 'general', account: 'abc123', qos: 'normal', agent: '' },
-      { id: 'sdsc', rank: 2, folder: '~/proj', partition: 'general', account: 'abc123', qos: 'high', agent: 'codex' }])
+      { id: 'wulver', rank: 1, folder: '/home/jdoe/proj', partition: 'general', account: 'abc123', qos: 'normal', agent: '', su_cap: null },
+      { id: 'sdsc', rank: 2, folder: '~/proj', partition: 'general', account: 'abc123', qos: 'high', agent: 'codex', su_cap: null }])
+  })
+
+  it('sends each cluster’s SU cap, and keeps the one of a cluster that is not connected now', () => {
+    const rows = [row('wulver', 1, { here: true, su_cap: 1500 }), row('yale', 2, { su_cap: 0 }),
+      row('sdsc', 3, { connected: false, su_cap: 900 }), row('aces', 4)]
+    expect(picked(rows).map((p) => [p.id, p.su_cap])).toEqual([['wulver', 1500], ['yale', 0], ['sdsc', 900], ['aces', null]])
+  })
+
+  it('keeps the cap you typed when a cluster connects and the picker is read again', () => {
+    const got = merged([row('wulver', 1, { su_cap: 2000 }), row('yale', 2)], [row('wulver', 1, { su_cap: 1500 }), row('yale', 2, { su_cap: 300 })])
+    expect(got.map((r) => r.su_cap)).toEqual([2000, null])
+  })
+})
+
+describe('an SU cap as typed', () => {
+  it.each([['', null], ['   ', null], ['0', 0], ['1500', 1500], ['1,500', 1500], [' 2,000,000 ', 2_000_000], ['007', 7]])(
+    '%j is %j', (text, cap) => expect(parseCap(text)).toBe(cap))
+  it.each(['1.5', '1500.0', '-10', '+10', '1,50', '15,00', ',500', '1 500', '1500 SU', 'abc', '1e3', '99999999999999999999'])(
+    '%j is not a whole number of SU', (text) => expect(parseCap(text)).toBe('bad'))
+  it('shows a cap with thousands commas, and none as empty', () => {
+    expect(capText(1500)).toBe('1,500')
+    expect(capText(0)).toBe('0')
+    expect(capText(null)).toBe('')
+    expect(parseCap(capText(2_500_000))).toBe(2_500_000)
   })
 })

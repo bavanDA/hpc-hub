@@ -33,8 +33,12 @@ echo "$n" """,
     "scancel": """echo "$*" >> "$FAKE/scancel.log"
 for a in "$@"; do case "$a" in -*) ;; *) grep -v "^$a|" "$FAKE/squeue.txt" > "$FAKE/q.new"; mv "$FAKE/q.new" \
 "$FAKE/squeue.txt" ;; esac; done""",
-    "sacct": """id=""; while [ $# -gt 0 ]; do [ "$1" = -j ] && id=$2; shift; done
-cat "$FAKE/sacct/$id" 2>/dev/null; exit 0""",
+    # with -j: how that job ended (sacct/<id>); without: the jobs since -S (usage.txt), as the SU count asks
+    "sacct": """echo "$*" >> "$FAKE/sacct.log"
+[ -f "$FAKE/sacct-fails" ] && { echo "sacct: error: slurmdbd not responding" >&2; exit 1; }
+id=""; while [ $# -gt 0 ]; do [ "$1" = -j ] && id=$2; shift; done
+if [ -n "$id" ]; then cat "$FAKE/sacct/$id" 2>/dev/null; else cat "$FAKE/usage.txt" 2>/dev/null; fi; exit 0""",
+    "sacctmgr": """cat "$FAKE/qos.txt" 2>/dev/null; exit 0""",
     "scrontab": """if [ -f "$FAKE/scrontab-off" ]; then
   echo "scrontab: error: scrontab is disabled on this cluster" >&2; exit 1
 fi
@@ -71,8 +75,8 @@ exit "$(cat "$FAKE/agent-exit" 2>/dev/null || echo 0)" """,
 
 
 # the real ones of this machine never run in a test: only the fakes above
-HIDDEN = {"gh", "claude", "codex", "agy", "cursor-agent", "sbatch", "squeue", "scancel", "sacct", "scrontab",
-          "scontrol", "salloc", "srun", "sinfo"}
+HIDDEN = {"gh", "claude", "codex", "agy", "cursor-agent", "sbatch", "squeue", "scancel", "sacct", "sacctmgr",
+          "scrontab", "scontrol", "salloc", "srun", "sinfo"}
 
 
 _SYSBIN: list[Path] = []
@@ -115,13 +119,15 @@ def jobs(n: int) -> list[dict]:
 class World:
     """The run's agent is on the first cluster; the others have none. private: the repo is, so it has reports/."""
 
-    def __init__(self, tmp: Path, clusters=("wulver", "expanse", "bouchet"), n_jobs=3, private=True, **run_extra):
+    def __init__(self, tmp: Path, clusters=("wulver", "expanse", "bouchet"), n_jobs=3, private=True,
+                 extra: dict | None = None, **run_extra):
+        """extra: more fields of a cluster in run.json, by its id ({"bouchet": {"su_cap": 100}})."""
         self.tmp = tmp
         self.hub = tmp / "hub.git"
         git("init", "-q", "--bare", str(self.hub))
         self.run = {"id": RUN, "project": "genes", "created": 1790000000,
                     "clusters": [{"id": c, "name": c.capitalize(), "rank": i,
-                                  "agent": "claude" if i == 1 else "", "folder": "~/genes"}
+                                  "agent": "claude" if i == 1 else "", "folder": "~/genes", **(extra or {}).get(c, {})}
                                  for i, c in enumerate(clusters, 1)],
                     "jobs": jobs(n_jobs), **run_extra}
         self.plan = make_plan(self.run["jobs"], self.run["clusters"], {})

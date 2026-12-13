@@ -8,6 +8,7 @@ Course priorities and groups are never picked on their own here (compute/groups.
 
 import json
 import posixpath
+import re
 from pathlib import Path
 
 from ..compute import groups
@@ -42,10 +43,23 @@ def load_all(path: Path | None = None) -> dict[str, list[dict]]:
     return got if isinstance(got, dict) else {}
 
 
+def su_cap(value) -> int | None:
+    """A cluster's SU cap: whole SU, None for none. Raises ValueError for anything else (a fraction, a minus, words)."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, str) and re.fullmatch(r"\d[\d,]*", value.strip()):
+        return int(value.replace(",", ""))
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, float) and value.is_integer() and value >= 0:
+        return int(value)
+    raise ValueError(value)
+
+
 def cleaned(picks: object) -> list[dict]:
     """The picks in their order, ranks 1, 2, 3...: each {"id", "rank", "folder", "partition", "account", "qos",
-    "agent"}. One of them has the agent: the first that names one (picks kept by an older HPC Hub name one on every
-    cluster), else the first. Raises ValueError for anything else."""
+    "agent", "su_cap"}. One of them has the agent: the first that names one (picks kept by an older HPC Hub name one
+    on every cluster), else the first. Raises ValueError for anything else."""
     if not isinstance(picks, list) or not all(isinstance(p, dict) and str(p.get("id") or "").strip() for p in picks):
         raise ValueError(t("backend.multirun.picks.bad"))
     ids = [str(p["id"]).strip() for p in picks]
@@ -54,6 +68,10 @@ def cleaned(picks: object) -> list[dict]:
     for p in picks:
         if (p.get("agent") or "claude") not in AGENTS:
             raise ValueError(t("backend.multirun.mailbox.badAgent", agent=p.get("agent")))
+        try:
+            su_cap(p.get("su_cap"))
+        except (ValueError, TypeError):
+            raise ValueError(t("backend.multirun.capBad", cluster=p["id"])) from None
 
     def rank(p: dict) -> int:
         r = p.get("rank")
@@ -62,7 +80,8 @@ def cleaned(picks: object) -> list[dict]:
     boss = next((p for p in ordered if p.get("agent")), ordered[0] if ordered else None)
     return [{"id": str(p["id"]).strip(), "rank": n, "folder": str(p.get("folder") or "").strip(),
              **{k: str(p.get(k) or "").strip() for k in ("partition", "account", "qos")},
-             "agent": (p.get("agent") or "claude") if p is boss else ""} for n, p in enumerate(ordered, 1)]
+             "agent": (p.get("agent") or "claude") if p is boss else "", "su_cap": su_cap(p.get("su_cap"))}
+            for n, p in enumerate(ordered, 1)]
 
 
 def load(cluster: str, folder: str, path: Path | None = None) -> list[dict]:
@@ -108,7 +127,9 @@ def message(picks: list[dict], names: dict[str, str]) -> str:
                    queue=p["partition"] or t("backend.multirun.picks.default"),
                    qos=p["qos"] or t("backend.multirun.picks.default"),
                    folder=p["folder"] or t("backend.multirun.picks.default"),
-                   agent=AGENT_NAMES.get(p["agent"], p["agent"]))) for p in picks]
+                   agent=AGENT_NAMES.get(p["agent"], p["agent"]),
+                   cap=t("backend.multirun.picks.cap", cap=f"{p['su_cap']:,}") if p.get("su_cap") is not None else ""))
+             for p in picks]
     return str(t("backend.multirun.picks.message", clusters=" ".join(items)))
 
 
@@ -181,8 +202,8 @@ def row(s, here: str, folder: str, home: str, pick: dict | None, hidden: str, us
     out = {"id": cid, "name": s.cfg.name, "connected": bool(getattr(s, "connected", False)), "here": cid == here,
            "use": use or cid == here, "rank": pick.get("rank") or 0,
            "folder": folder if cid == here else (pick.get("folder") or folder_on(cid, here, folder, home)),
-           "agent": pick.get("agent", ""), "known": bool(lim and lim.partitions), "account": "",
-           "accounts": [], "partition": "", "queues": [], "qos": "", "free_qos": []}
+           "agent": pick.get("agent", ""), "su_cap": pick.get("su_cap"), "known": bool(lim and lim.partitions),
+           "account": "", "accounts": [], "partition": "", "queues": [], "qos": "", "free_qos": []}
     if not out["known"]:
         out.update({k: pick.get(k, "") for k in ("partition", "account", "qos")})
         return out

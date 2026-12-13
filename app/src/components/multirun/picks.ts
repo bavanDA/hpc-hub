@@ -55,7 +55,7 @@ export function merged(old: PickRow[], fresh: PickRow[]): PickRow[] {
     by.delete(o.id)
     const filled = !o.account && !!f.account  // its account wasn't known before: the backend's pick comes in
     out.push(filled ? { ...f, use: o.use, folder: o.folder, agent: o.agent, rank: o.rank }
-      : qosFor({ ...f, use: o.use, folder: o.folder, agent: o.agent, rank: o.rank, account: o.account,
+      : qosFor({ ...f, use: o.use, folder: o.folder, agent: o.agent, rank: o.rank, su_cap: o.su_cap, account: o.account,
         partition: o.partition || f.partition, qos: o.qos || f.qos }))
   }
   return ranked([...out, ...[...by.values()].map((r) => ({ ...r, agent: '' as const }))])
@@ -65,5 +65,18 @@ export function merged(old: PickRow[], fresh: PickRow[]): PickRow[] {
 export function picked(rows: PickRow[]): Pick[] {
   const at = agentRow(rows)
   return rows.filter(used).map((r, i) => ({ id: r.id, rank: i + 1, folder: r.folder.trim(), partition: r.partition,
-    account: r.account, qos: r.qos, agent: r === at ? r.agent || 'claude' : '' }))
+    account: r.account, qos: r.qos, agent: r === at ? r.agent || 'claude' : '', su_cap: r.su_cap ?? null }))
 }
+
+/** An SU cap as typed: '' is no cap (null), whole SU with or without thousands commas ("1,500") is that number;
+ *  decimals, a minus, units or any other text: 'bad'. */
+export function parseCap(text: string): number | null | 'bad' {
+  const s = text.trim()
+  if (!s) return null
+  if (!/^(\d+|\d{1,3}(,\d{3})+)$/.test(s)) return 'bad'
+  const v = Number(s.replaceAll(',', ''))
+  return Number.isSafeInteger(v) ? v : 'bad'
+}
+
+/** A cap as the input shows it: "1,500", '' for none. */
+export const capText = (cap: number | null): string => (cap === null ? '' : cap.toLocaleString('en-US'))

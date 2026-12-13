@@ -3016,7 +3016,11 @@
         "couldNotLoad": "Could not read the clusters: {error}",
         "useThese": "Use these",
         "pickOne": "Tick at least one cluster",
-        "project": "Project {project}"
+        "project": "Project {project}",
+        "suCap": "SU cap",
+        "noCap": "No cap",
+        "capTip": "Only SU this run has already used on {cluster} count toward the cap. At the cap, running jobs finish, waiting jobs are cancelled, and no new jobs start there.",
+        "capBad": "Enter a whole number for the SU cap on {cluster}."
       }
     },
     "page": {
@@ -6342,7 +6346,14 @@
       "noteBy": "{who}, {time}:",
       "noNotes": "No notes yet.",
       "events": "Events",
-      "event": "{when} · {cluster} · {kind} {job} {text}"
+      "event": "{when} · {cluster} · {kind} {job} {text}",
+      "suSpent": "{spent} of {cap} SU used",
+      "suNoCap": "{spent} SU used, no cap",
+      "suUnknown": "SU used not yet known",
+      "capped": "SU cap reached. No new jobs start here.",
+      "changeCap": "Change cap",
+      "capTitle": "SU cap for {cluster}",
+      "capEmpty": "Leave blank for no cap."
     },
     "cell": {
       "waiting": "Waiting",
@@ -6355,7 +6366,8 @@
       "lost": "Runs elsewhere",
       "noclaim": "GitHub not reached",
       "unknown": "Unknown",
-      "notHere": "Not sent here"
+      "notHere": "Not sent here",
+      "capped": "Not sent: SU cap reached"
     },
     "summary": {
       "running": {
@@ -7607,10 +7619,15 @@
         "twice": "A cluster is picked twice",
         "notText": "{field} must be text, like \"abc123\"",
         "default": "default",
-        "item": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}).",
-        "itemAgent": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}; agent {agent}).",
-        "message": "Use these clusters, in this order: {clusters} HPC Hub keeps them: hpchub clusters lists them under \"picked\"."
-      }
+        "item": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}{cap}).",
+        "itemAgent": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}; agent {agent}{cap}).",
+        "message": "Use these clusters, in this order: {clusters} HPC Hub keeps them: hpchub clusters lists them under \"picked\".",
+        "cap": "; SU cap {cap}"
+      },
+      "capBad": "The SU cap on {cluster} must be a whole number of SU, or empty for none.",
+      "capNoRun": "Run {run} isn't on {cluster}.",
+      "capOld": "This run was set up by an older HPC Hub, so {cluster} has no SU cap for it. A new run has one.",
+      "capFailed": "The SU cap on {cluster} couldn't be changed: {error}"
     }
   }
 }

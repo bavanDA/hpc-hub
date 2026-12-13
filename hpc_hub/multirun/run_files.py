@@ -40,10 +40,11 @@ from ..agents.catalog import BY_ID, CLAUDE, CODEX
 from ..compute import limits, slurm_args
 from ..core.config import AgentSettings, ComputeProfile
 from ..core.text import t
+from .picks import su_cap
 from .plan import make_plan, memory_gb
 
 BIN = Path(__file__).parent / "bin"
-SCRIPTS = ("common.sh", "claim.sh", "job-wrap.sh", "tidy.sh", "watch.sh", "send.sh", "stop.sh")
+SCRIPTS = ("common.sh", "claim.sh", "job-wrap.sh", "tidy.sh", "watch.sh", "send.sh", "stop.sh", "cap.sh")
 # The runs live on a branch of their own in the project's repo, holding nothing else: the clusters' many small
 # commits (claims, events, notes) never mix into your branch, so your pushes and the agents' fixes to your code are
 # never turned down for them, and each cluster's sync clone is small.
@@ -54,6 +55,7 @@ JOB_PREFIX = "hpc-hub-run-"  # never a node to reuse (connect/nodes.py NOT_REUSE
 FIX_TRIES = 2
 SIZES = ("max_node_mem_gb", "max_node_cores")  # a cluster's biggest node, kept in run.json for its plan
 BILLING = ("partition", "account", "qos")  # the queue, group and priority picked for a cluster; none: its settings'
+
 WATCH_EVERY = 5  # minutes between looks
 WATCH_MEM_GB = 4  # the agent's command line tool needs a little room
 WATCH_TIME = "1-00:00:00"  # the watcher job's time when the cluster's longest isn't known; it sends itself again
@@ -96,7 +98,11 @@ def normalized(run: dict) -> dict:
     return {"id": run["id"], "project": run.get("project", ""), "created": run.get("created") or int(time.time()),
             "clusters": [{**{k: c.get(k, "") for k in ("id", "name", "rank", "agent", "folder")},
                           **{k: str(c[k]) for k in BILLING if c.get(k)},
-                          **{k: c[k] for k in SIZES if c.get(k)}} for c in run["clusters"]],
+                          **{k: c[k] for k in SIZES if c.get(k)},
+                          # the SU cap there (caps/<cluster> holds it for the scripts), and its billing for 1 SU an hour
+                          **({"su_cap": su_cap(c["su_cap"])} if su_cap(c.get("su_cap")) is not None else {}),
+                          **({"su_per": int(c["su_per"])} if int(c.get("su_per") or 1) != 1 else {})}
+                         for c in run["clusters"]],
             "jobs": [{k: j.get(k, "") for k in ("name", "script", "args", "mem", "cores", "time")}
                      for j in run["jobs"]],
             "fix_tries": int(run.get("fix_tries", FIX_TRIES)),
@@ -130,6 +136,9 @@ def repo_files(run: dict, plan: dict) -> dict[str, str]:
     for c in plan["clusters"]:
         if c["eligible"]:
             files[f"{d}/order/{c['id']}"] = "".join(f"{j} {c['nice'][j]}\n" for j in c["order"])
+    for c in normalized(run)["clusters"]:  # changed later with ops.set_cap: a file of its own, not run.json
+        if "su_cap" in c:
+            files[f"{d}/caps/{c['id']}"] = f"{c['su_cap']}\n"
     for name in SCRIPTS:
         files[f"{d}/bin/{name}"] = (BIN / name).read_text(encoding="utf-8")
     return files
@@ -228,7 +237,7 @@ def conf(run: dict, cluster_id: str, watcher: str) -> str:
     c = _cluster(run, cluster_id)
     agent = BY_ID.get(c.get("agent") or "claude", CLAUDE)
     return "\n".join([f"PROJECT={shell_path(c.get('folder') or '~')}", f"AGENT={shlex.quote(agent.name)}",
-                      f"WATCHER={shlex.quote(watcher)}", ""])
+                      f"WATCHER={shlex.quote(watcher)}", f"SU_PER={int(c.get('su_per') or 1)}", ""])
 
 
 def watch_command(run_id: str, cluster_id: str, home: str) -> str:

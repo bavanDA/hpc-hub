@@ -1,6 +1,6 @@
 // The chat's Turbo window (owner, 2026-12-08): every cluster HPC Hub knows, for the chat's project. Tick the ones
 // to use, put them in order, and see where the project goes, the account billed with its SUs, the queue and the QoS on
-// each. One of them runs the agent (owner, 2026-12-12: no core for a watcher on every cluster). "Use these" keeps the picks (multirun.save_picks) and sends them into the chat in one line the
+// each, and the SU cap on each (owner, 2026-12-13: only SU the run really spent count). One of them runs the agent (owner, 2026-12-12: no core for a watcher on every cluster). "Use these" keeps the picks (multirun.save_picks) and sends them into the chat in one line the
 // hpchub skill reads; `hpchub clusters` hands the agent the same picks.
 import { ChevronDown, ChevronUp, FolderOpen } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -18,7 +18,7 @@ import { FolderPicker } from '../projects/FolderPicker'
 import { Spinner } from '../ui/Spinner'
 import { n } from '../usage/format'
 import { Pill } from '../ui/Pill'
-import { accountOf, agentRow, biggest, merged, moved, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
+import { accountOf, agentRow, biggest, capText, merged, moved, parseCap, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
 
 type Props = { cluster: string; folder: string; onClose: () => void; onSend: (message: string) => void }
 
@@ -30,6 +30,7 @@ export function RunClustersDialog({ cluster, folder, onClose, onSend }: Props) {
   const [su, setSu] = useState<Record<string, Record<string, SuLeft>>>({})
   const [browse, setBrowse] = useState<PickRow | null>(null)
   const [saving, setSaving] = useState(false)
+  const [caps, setCaps] = useState<Record<string, string>>({})  // an SU cap as typed, by cluster id
   const asked = useRef(new Set<string>())  // the clusters whose SUs were asked for
   // read again when a cluster connects or drops (its Connect button is in its row)
   const up = Object.values(sessions).filter((s) => s.connected).map((s) => s.id).sort().join(',')
@@ -55,6 +56,14 @@ export function RunClustersDialog({ cluster, folder, onClose, onSend }: Props) {
   const change = (id: string, fn: (r: PickRow) => PickRow) => setRows((rs) => rs && rs.map((r) => (r.id === id ? fn(r) : r)))
   const chosen = rows ? picked(rows) : []
   const boss = rows ? agentRow(rows) : undefined
+  const capOf = (r: PickRow) => caps[r.id] ?? capText(r.su_cap)
+  // a used cluster with a cap that isn't a whole number: nothing goes until it is
+  const badCap = !!rows?.some((r) => (r.use || r.here) && r.connected && parseCap(capOf(r)) === 'bad')
+  const typeCap = (id: string, text: string) => {
+    setCaps((c) => ({ ...c, [id]: text }))
+    const cap = parseCap(text)
+    if (cap !== 'bad') change(id, (x) => ({ ...x, su_cap: cap }))
+  }
   const use = () => {
     setSaving(true)
     call<{ message: string }>('multirun.save_picks', { cluster, folder, picked: chosen })
@@ -66,7 +75,7 @@ export function RunClustersDialog({ cluster, folder, onClose, onSend }: Props) {
     <EDialog title={t('terminals.chat.runClusters.title')} width={860} onClose={onClose} actions={<>
       <span className="flex-1" />
       <EButton onClick={onClose}>{t('common.cancel')}</EButton>
-      <EButton kind="primary" disabled={!chosen.length || saving} title={chosen.length ? undefined : t('terminals.chat.runClusters.pickOne')}
+      <EButton kind="primary" disabled={!chosen.length || saving || badCap} title={chosen.length ? undefined : t('terminals.chat.runClusters.pickOne')}
         onClick={use}>{saving && <Spinner size={14} />}{t('terminals.chat.runClusters.useThese')}</EButton>
     </>}>
       <div className="px-5 pb-3 text-sm text-dim">
@@ -90,6 +99,7 @@ export function RunClustersDialog({ cluster, folder, onClose, onSend }: Props) {
         <ol className="flex flex-col gap-2 px-5">
           {rows.map((r, i) => (
             <ClusterRow key={r.id} r={r} boss={r === boss} first={i === 0} last={i === rows.length - 1} su={su[r.id]}
+              cap={capOf(r)} onCap={(text) => typeCap(r.id, text)}
               cluster={clusters?.find((c) => c.id === r.id)} session={sessions[r.id]}
               onChange={(fn) => change(r.id, fn)} onMove={(by) => setRows((rs) => rs && moved(rs, i, by))}
               onBrowse={() => setBrowse(r)} />
@@ -135,8 +145,9 @@ function suText(s: SuLeft): string {
 
 const ICON = 'grid size-8 shrink-0 place-items-center rounded-md text-dim hover:bg-hover active:bg-pressed disabled:opacity-30 disabled:hover:bg-transparent'
 
-function ClusterRow({ r, boss, first, last, su, cluster, session, onChange, onMove, onBrowse }: {
-  r: PickRow; boss: boolean; first: boolean; last: boolean; su?: Record<string, SuLeft>; cluster?: Cluster; session?: Session
+function ClusterRow({ r, boss, first, last, su, cap, onCap, cluster, session, onChange, onMove, onBrowse }: {
+  r: PickRow; boss: boolean; first: boolean; last: boolean; su?: Record<string, SuLeft>; cap: string
+  onCap: (text: string) => void; cluster?: Cluster; session?: Session
   onChange: (fn: (r: PickRow) => PickRow) => void; onMove: (by: -1 | 1) => void; onBrowse: () => void }) {
   const account = accountOf(r)
   const qos = qosChoices(r)
@@ -145,6 +156,7 @@ function ClusterRow({ r, boss, first, last, su, cluster, session, onChange, onMo
   const size = r.connected && [cores && t('terminals.chat.runClusters.cores', { n: cores }),
     memory && t('terminals.chat.runClusters.memory', { n: n(memory) })].filter(Boolean).join(', ')
   const on = r.use || r.here
+  const capBad = parseCap(cap) === 'bad'
   const stays = r.here ? t('terminals.chat.runClusters.here') : boss ? t('terminals.chat.runClusters.agentStays') : undefined
   return (
     <li className={`rounded-xl border px-3 py-2.5 ${on ? 'border-line-strong' : 'border-line opacity-80'}`}>
@@ -169,7 +181,7 @@ function ClusterRow({ r, boss, first, last, su, cluster, session, onChange, onMo
         <p className="pb-2 text-sm text-dim">{t('terminals.chat.runClusters.connect')}</p>
         {cluster && <NotConnected compact cluster={cluster} session={session} what="" />}
       </div>}
-      {r.connected && <div className="grid grid-cols-2 gap-x-3 gap-y-2 pt-2 sm:grid-cols-[minmax(0,1.9fr)_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
+      {r.connected && <div className="grid grid-cols-2 gap-x-3 gap-y-2 pt-2 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,.95fr)]">
         <Labeled label={t('terminals.chat.runClusters.folder')}>
           <span className="flex min-w-0 gap-1.5">
             <input value={r.folder} readOnly={r.here} spellCheck={false} aria-label={t('terminals.chat.runClusters.folder')}
@@ -201,6 +213,14 @@ function ClusterRow({ r, boss, first, last, su, cluster, session, onChange, onMo
                 onChange={(v) => onChange((x) => ({ ...x, qos: v }))} />
             : <span className="flex h-9 items-center truncate text-sm">{r.qos}</span>}
         </Labeled></> : null}
+        <Labeled label={t('terminals.chat.runClusters.suCap')}>
+          <input value={cap} inputMode="numeric" spellCheck={false} aria-invalid={capBad}
+            aria-label={`${t('terminals.chat.runClusters.suCap')}, ${r.name}`}
+            placeholder={t('terminals.chat.runClusters.noCap')} title={t('terminals.chat.runClusters.capTip', { cluster: r.name })}
+            onChange={(e) => onCap(e.target.value)}
+            className={`h-9 min-w-0 text-sm tabular-nums ${BOX} aria-invalid:border-bad`} />
+          {capBad && on && <span className="text-xs text-bad">{t('terminals.chat.runClusters.capBad', { cluster: r.name })}</span>}
+        </Labeled>
       </div>}
     </li>
   )
