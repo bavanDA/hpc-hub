@@ -184,6 +184,8 @@ def bye() -> None:
 
 
 def _closed() -> None:
+    """The last line of the run: what still runs as Python ends (a thread that read the keyring) says no more in the
+    file, so a close stays a close (2026-12-13 CI: a keyring error came after "HPC Hub closed")."""
     with _lock:
         try:
             if _file:
@@ -191,6 +193,8 @@ def _closed() -> None:
                 _file.flush()
         except (OSError, ValueError):  # quiet: the log can't be written at the very end; nothing left to tell
             pass
+        if isinstance(sys.stderr, _Both):
+            sys.stderr = sys.stderr._first
 
 
 WINDOW = "window.log"  # the window's own (app/src-tauri/src/applog.rs): its panics, and its output after an update
