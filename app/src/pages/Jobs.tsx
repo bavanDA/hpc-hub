@@ -2,7 +2,9 @@ import { CircleAlert, ListChecks, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useActiveCluster } from '../components/clusters/active'
+import { NoSlurm } from '../components/clusters/NoSlurm'
 import { NotConnected } from '../components/clusters/NotConnected'
+import { noSlurm } from '../components/clusters/server'
 import { CancelDialog } from '../components/jobs/CancelDialog'
 import { CancelManyDialog } from '../components/jobs/CancelManyDialog'
 import type { Sort } from '../components/jobs/columns'
@@ -44,8 +46,9 @@ export function Jobs() {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [cancelMany, setCancelMany] = useState(false)
   const lastGroups = useRef<string[]>([])  // kept while another view loads
+  const bare = noSlurm(cluster, session)  // a server you added without Slurm: no jobs to read
   const { key, list, error, updated, loading, refresh } =
-    useJobList(cluster?.id ?? '', scope, scope === 'group' ? group : '', connected)
+    useJobList(cluster?.id ?? '', scope, scope === 'group' ? group : '', connected && !bare)
 
   useEffect(() => setPicked(new Set()), [key])
   const chosen = (list?.jobs ?? []).filter((j) => j.cancellable && picked.has(j.job_id))  // gone ones drop out
@@ -56,12 +59,13 @@ export function Jobs() {
     text={clustersError} report />
   if (!clusters || !cluster) return <div className="grid h-full place-items-center"><Spinner size={24} /></div>
 
-  const off = !connected
+  const off = !connected || bare
   const groups = list?.groups ?? lastGroups.current
   if (list?.groups) lastGroups.current = list.groups
   const done = () => { setPicked(new Set()); refresh(true) }
   let body
-  if (off) body = <NotConnected cluster={cluster} session={session} what="jobs" />
+  if (bare) body = <NoSlurm cluster={cluster} />
+  else if (off) body = <NotConnected cluster={cluster} session={session} what="jobs" />
   else if (error) body = <EmptyState icon={CircleAlert} title={t('clusters.jobs.page.couldNotLoadJobs')} text={error}
     report />
   else if (!list) body = <SkeletonRows rows={6} height={44} />

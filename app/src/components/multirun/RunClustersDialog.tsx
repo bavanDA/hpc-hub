@@ -10,7 +10,8 @@ import { call } from '../../rpc'
 import type { Cluster, Session } from '../../types/clusters'
 import type { Picker, PickRow, SuLeft } from '../../types/multirun'
 import { NotConnected } from '../clusters/NotConnected'
-import { useClusters } from '../clusters/store'
+import { noSlurm } from '../clusters/server'
+import { clusterSnapshot, useClusters } from '../clusters/store'
 import { EButton } from '../e/EButton'
 import { EDialog } from '../e/EDialog'
 import { BOX } from '../e/styles'
@@ -38,7 +39,13 @@ export function RunClustersDialog({ cluster, folder, onClose, onSend }: Props) {
   useEffect(() => {
     let live = true
     call<Picker>('multirun.picker', { cluster, folder })
-      .then((p) => { if (!live) return; setProject(p.project); setRows((old) => (old ? merged(old, p.rows) : p.rows)); setError('') })
+      .then((p) => {
+        if (!live) return
+        // a server you added without Slurm takes no jobs from a run (yet)
+        const { clusters: all, sessions: now } = clusterSnapshot()
+        const rows = p.rows.filter((r) => !noSlurm(all?.find((c) => c.id === r.id), now[r.id]))
+        setProject(p.project); setRows((old) => (old ? merged(old, rows) : rows)); setError('')
+      })
       .catch((e: Error) => { if (live) setError(e.message) })
     return () => { live = false }
   }, [cluster, folder, up])

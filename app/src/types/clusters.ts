@@ -76,7 +76,13 @@ export type Cluster = {
   vpn: Vpn
   profile: Profile
   vscode?: VsCode
+  kind?: 'cluster' | 'server'  // server: one you added yourself (Add a server); missing on an older backend
+  slurm?: boolean  // a server: whether Check (and the last sign-in) found Slurm on it
+  machine?: Machine | null  // a server: what Check read on it
 } & Partial<Record<AgentId, AgentSettings>>
+
+/** What Check read on a server (hpc_hub/core/machine.py). gpus: one name for each GPU ("A100", "A100"). */
+export type Machine = { os: string; cores: number; mem_gb: number; gpus: string[]; hostname: string }
 
 /** What the settings dialog needs besides the cluster (cluster_settings.get). */
 export type SettingsInfo = {
@@ -117,6 +123,7 @@ export type Session = {
   duo_resend?: DuoResend | null
   detail_link?: string  // a page about the error (the cluster's maintenance page): Details
   needs_password?: boolean  // reconnecting by itself stopped: no password kept (Remember password off), Reconnect asks
+  slurm?: boolean  // signed in: whether it runs Slurm now (a server may not)
 }
 
 /** Saved usernames; password only says whether one is saved, it never comes back. */
@@ -207,6 +214,13 @@ export type KeyTest = {
   ok: boolean; text: string; kind: 'ok' | 'wait' | 'error'
   reason?: 'ok' | 'not_yet' | 'no_vpn' | 'unreachable' | 'host_key' | 'unfinished' | 'no_ssh'; last?: string
 }
+
+/** The keys an added server can use (servers.keys): only the *.pub files in ~/.ssh are listed. */
+export type ServerKeys = { default: MyKey | null; keys: { file: string; path: string; kind: string }[]
+  new_name: string; new_exists: boolean }
+/** Check on a server (servers.check): a key test, and once signed in what it read there. */
+export type ServerCheck = Omit<KeyTest, 'reason'> & { reason?: KeyTest['reason'] | string
+  machine?: Machine; slurm?: boolean }
 
 /** "4 h", "30 min", "1 d 12 h" for Slurm's "04:00:00", "00:30:00", "1-12:00:00" (the backend's words for it too,
  * hpc_hub/core/cluster_settings.py). */

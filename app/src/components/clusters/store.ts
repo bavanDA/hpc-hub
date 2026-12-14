@@ -88,6 +88,22 @@ export function putCluster(c: Cluster) {
   set({ clusters: (snap.clusters ?? []).map((x) => (x.id === c.id ? c : x)) })
 }
 
+/** A server you just added (servers.add answers with it): on the page at once, with its log. */
+export function addCluster(c: Cluster) {
+  const list = snap.clusters ?? []
+  set({ clusters: list.some((x) => x.id === c.id) ? list.map((x) => (x.id === c.id ? c : x)) : [...list, c] })
+  rememberShort(snap.clusters ?? [])
+}
+
+/** A server you removed (servers.remove): gone from the page, its session and log too. */
+export function dropCluster(id: string) {
+  const sessions = { ...snap.sessions }
+  const logs = { ...snap.logs }
+  delete sessions[id]
+  delete logs[id]
+  set({ clusters: (snap.clusters ?? []).filter((x) => x.id !== id), sessions, logs })
+}
+
 /** Hear every change, outside React (the kept tabs watch the clusters' nodes: terminals/workspace/watch.ts). */
 export function watchClusters(fn: (s: Snapshot) => void): () => void {
   const each = () => fn(snap)

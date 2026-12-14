@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 
 import { useActiveCluster } from '../components/clusters/active'
 import { useAllClusters, useOfferAllClusters } from '../components/clusters/allClusters'
+import { NoSlurm } from '../components/clusters/NoSlurm'
 import { NotConnected } from '../components/clusters/NotConnected'
+import { noSlurm } from '../components/clusters/server'
 import { Segments } from '../components/e/Segments'
 import { Select } from '../components/jobs/Select'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -38,7 +40,8 @@ export function Usage() {
   const [pick, setPick] = useState('')
   const [tick, setTick] = useState(0)
   useEffect(() => { if (params.cluster) setAll(false) }, [params.cluster, setAll])  // opened for one cluster
-  const id = !all && connected && cluster ? cluster.id : ''
+  const bare = noSlurm(cluster, session)  // a server you added without Slurm: nothing to read
+  const id = !all && connected && cluster && !bare ? cluster.id : ''
   const single = !all && tab !== 'overview'
 
   const accounts = useRemote<Account[]>('usage.accounts', id && single ? { cluster: id } : null, tick)
@@ -70,15 +73,16 @@ export function Usage() {
   if (all) {
     return (
       <div className="h-full overflow-auto scheme-light-dark">
-        <Overview clusters={clusters} sessions={sessions} onOpen={open} />
+        <Overview clusters={clusters.filter((c) => !noSlurm(c, sessions[c.id]))} sessions={sessions} onOpen={open} />
       </div>
     )
   }
 
-  const off = !connected
+  const off = !connected || bare
   const loading = accounts.loading || people.loading || storage.loading || load.loading || guide.loading
   let body
-  if (off) body = <NotConnected cluster={cluster} session={session} what="usage" />
+  if (bare) body = <NoSlurm cluster={cluster} />
+  else if (off) body = <NotConnected cluster={cluster} session={session} what="usage" />
   else if (tab === 'overview') {
     body = <Overview clusters={[cluster]} sessions={sessions} onOpen={open} inset />
   } else if (!noAccounts && accounts.error) {
