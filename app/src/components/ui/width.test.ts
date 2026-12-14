@@ -60,7 +60,12 @@ describe('a side panel width', () => {
     expect(edge).not.toContain("title={t('app.resize')}")
     expect(edge).not.toContain('hover:bg-accent')
     expect(edge).toContain("if (!armed) return")
-    expect(edge).toContain("armed || dragging ? 'cursor-col-resize bg-accent/40' : ''")
+    expect(edge).toContain("? 'cursor-col-resize after:absolute after:inset-y-0 after:left-[5px] after:w-[2px] after:bg-accent' : ''")
+  })
+  // 2026-12-14: "I need to hover exactly over the vertical line to be able to see the width control"
+  it('is 12 px wide to land on, 6 each side of the line', () => {
+    expect(edge).toContain("className={`absolute inset-y-0 -right-[6px] z-10 w-[12px] outline-none ${armed || dragging")
+    expect(edge).not.toContain('w-[6px]')
   })
   it('the Code files and the sidebar use it, with no fixed width', () => {
     expect(pane).not.toContain('w-[260px]')
