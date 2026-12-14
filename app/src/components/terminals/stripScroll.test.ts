@@ -5,9 +5,10 @@ import strip from './TabStrip.tsx?raw'
 import { arrowStep, intoView, overflow, TAB_MAX_PX, TAB_MIN_PX, wheelShift } from './stripScroll'
 
 describe('the tab strip', () => {
-  it('lets the tabs shrink to fit before it scrolls, with no scrollbar', () => {
+  it('lets the tabs shrink to fit before it scrolls; its scrollbar shows on hover, as every scrollbar does', () => {
     expect(TAB_MIN_PX).toBeLessThan(TAB_MAX_PX)
-    expect(strip).toContain("className=\"flex h-full min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]\"")
+    // 2026-12-14: "You removed the scroll from tabs at all. I don't like that": no [scrollbar-width:none] here
+    expect(strip).toContain("className=\"flex h-full min-w-0 flex-1 overflow-x-auto\">")
     expect(strip).toContain("flex h-full max-w-[220px] min-w-[96px] flex-1 basis-[220px] items-center gap-2 border-b-2 pr-1 pl-3")
     expect(strip).not.toContain('max-w-[220px] min-w-[120px] shrink-0')
   })

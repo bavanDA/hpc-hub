@@ -1,6 +1,7 @@
 // The tab strip's scrolling (TabStrip.tsx). 2026-12-12: "the scroll at the top for tabs are weird. Can you do
-// better": the tabs shrink to fit first, as a browser's do; past that the strip scrolls with no scrollbar, by the
-// wheel and by an arrow at each end, and the tab you pick comes into view.
+// better": the tabs shrink to fit first, as a browser's do; past that the strip scrolls by the wheel, by an arrow
+// at each end, and by a scrollbar that shows while the pointer is over it (2026-12-14, as VS Code's); the tab you
+// pick comes into view.
 
 /** The tabs' widths: each takes an equal share down to this, then the strip scrolls. */
 export const TAB_MIN_PX = 96

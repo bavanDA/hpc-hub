@@ -40,8 +40,10 @@ export function TabStrip({ tabs, current, onChanged }:
     close(x.key)
     if (x.session && !x.ended) toast(t('terminals.tabs.stillRunning', { title: x.title }))
   }
-  // the tabs shrink to fit; past that the row scrolls with no scrollbar, by the wheel and an arrow at each end,
-  // and the tab picked comes into view (2026-12-12: "the scroll at the top for tabs are weird. Can you do better")
+  // the tabs shrink to fit; past that the row scrolls: by the wheel, by an arrow at each end that says more tabs are
+  // past it, and by its scrollbar, which shows while the pointer is over the strip (index.css); the tab picked comes
+  // into view (2026-12-12: "the scroll at the top for tabs are weird"; 2026-12-14: "in vscode, it shows scroll when
+  // we hover over it and there is a triangle at the end of tabs to show it continues")
   const row = useRef<HTMLDivElement>(null)
   const [over, setOver] = useState({ left: 0, right: 0 })
   const measure = () => { const el = row.current; if (el) setOver(overflow(el.scrollLeft, el.scrollWidth, el.clientWidth)) }
@@ -69,7 +71,7 @@ export function TabStrip({ tabs, current, onChanged }:
       {over.left > 0 && <Arrow dir={-1} onClick={slide} />}
       <div ref={row} onScroll={measure}
         onWheel={(e) => { const d = wheelShift(e.deltaX, e.deltaY); if (d) e.currentTarget.scrollBy({ left: d }) }}
-        className="flex h-full min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]">
+        className="flex h-full min-w-0 flex-1 overflow-x-auto">
         {tabs.map((x) => (
           <div key={x.key} onClick={() => select(x.key)} title={x.session || x.title} data-current={x.key === current}
             // dragged out of the window, the tab gets a window of its own. Not from its close button: a held

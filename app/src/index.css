@@ -116,6 +116,14 @@
 :root { color-scheme: light; --text-scale: 1; --code-size: 13px; }  /* fonts.ts sets both from Settings */
 :root[data-theme="dark"] { color-scheme: dark; }
 
+/* Scrollbars stay out of sight until the pointer is over what scrolls, thin, as VS Code's (2026-12-14: "I want all
+   scrolls to hide and only shows when we hover over them"). In the base layer, so a [scrollbar-width:none] utility
+   still wins where a row has no scrollbar at all. */
+@layer base {
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  *:hover { scrollbar-color: color-mix(in srgb, var(--color-text) 30%, transparent) transparent; }
+}
+
 html, body, #root { height: 100%; }
 body {
   margin: 0;
