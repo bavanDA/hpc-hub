@@ -30,7 +30,7 @@ export function JobTable({ jobs, showUser, hidden, sort, onSort, onOpen, onCance
               onChange={() => onPick(new Set(all ? [] : mine))} /></th>}
           {cols.map((c, i) => (
             <th key={c.key} aria-sort={sort.key === c.key ? (sort.desc ? 'descending' : 'ascending') : undefined}
-              className={`p-0 font-semibold ${c.grow ? 'w-full' : ''} ${c.hide ?? ''}`}>
+              className={`p-0 font-semibold ${c.grow ? 'w-full' : ''}`}>
               <button onClick={() => onSort({ key: c.key, desc: sort.key === c.key ? !sort.desc : c.key === 'id' })}
                 className={`flex h-9 w-full items-center gap-1 px-3 whitespace-nowrap ${i || anyCancel ? '' : 'pl-4'} hover:text-text
                   ${c.right ? 'justify-end' : ''}`}>

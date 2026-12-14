@@ -46,7 +46,7 @@ export function JobRow({ job: j, cols, anyCancel, picked, onPick, onOpen, onCanc
       {cols.map((c) => (
         <td key={c.key} className={`px-3 ${c.grow ? 'py-1.5' : 'whitespace-nowrap'}
           ${NUMBERS.has(c.key) ? 'tabular-nums' : ''} ${anyCancel ? '' : 'first:pl-4'} ${c.right ? 'text-right' : ''}
-          ${c.grow ? 'max-w-0 min-w-[160px]' : ''} ${c.hide ?? ''}`}>{cell(c)}</td>
+          ${c.grow ? 'max-w-0 min-w-[160px]' : ''}`}>{cell(c)}</td>
       ))}
       {anyCancel && (
         <td className={`sticky right-0 pr-2 pl-1 text-right ${picked  // solid, so the row's tint shows the same here

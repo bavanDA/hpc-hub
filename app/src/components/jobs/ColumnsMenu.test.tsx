@@ -28,6 +28,15 @@ describe('the Jobs table', () => {
     expect(out).toContain('n0042')
   })
 
+  // 2026-12-14: "there is hour (su) in columns of jobs that can be added or deleted, but I don't see that column":
+  // the narrower columns also went under a container width; now the tick is the only say
+  it('shows a ticked column whatever the width of the window', async () => {
+    const columns = (await import('./columns.ts?raw')).default
+    expect(columns).not.toContain('hide:')
+    expect(columns).not.toContain('@max-[')
+    expect(table(new Set()).split('<tbody')[0]).not.toContain('@max-[')  // the headings; a cell may still wrap
+  })
+
   it('leaves out the hidden ones, heading and cells', () => {
     const out = table(new Set(['where', 'su']))
     expect(out).not.toContain(`>${en.clusters.jobs.columns.where}<`)
