@@ -188,3 +188,14 @@ def test_the_details_window_says_what_a_job_used():
     whole = {r["label"]: r["value"] for r in job_size.usage_rows(text.replace("n0042|128", "n0042|16"))}
     assert "Next time" not in whole  # it had the node to itself
     assert job_size.usage_rows("") == []
+
+
+def test_the_queue_size_reads_each_kind_of_node():
+    """sinfo without -e says "48+" for a queue of 48- to 192-core nodes: the biggest node is what a job can get."""
+    asked = []
+
+    def run(argv):
+        asked.append(argv)
+        return 0, "day*|64|1014783\nday*|192|1523413\nday*|128|2305024\nday*|48|376832\nweek|128|2305024\n", ""
+    assert hpchub_size.queue_of("", run) == {"cores": 192, "mem_mb": 2305024}
+    assert asked == [["sinfo", "-h", "-e", "-o", "%P|%c|%m"]]

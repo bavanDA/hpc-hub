@@ -16,7 +16,7 @@ from .job_text import duration_parts, joined
 # The job counts are questions of their own, so a Slurm that doesn't know those fields can't spoil the rest
 # (Slurm 23 refuses a whole query over one field it doesn't know).
 QUESTIONS = (
-    ("", "sinfo -h -o '%P|%l|%c|%m'"),
+    ("", "sinfo -h -e -o '%P|%l|%c|%m'"),  # -e: a line per kind of node ("48+" hid Yale's 192-core nodes)
     ("@QOS", "sacctmgr -nP show qos format=name,maxwall,maxtres,maxtrespu,usagefactor"),
     ("@ASSOC", "sacctmgr -nP show assoc user=\"$USER\" format=account,qos,defaultqos"),
     ("@USER", "sacctmgr -nP show user \"$USER\" format=defaultaccount"),
