@@ -21,6 +21,19 @@ KEY_LINE = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-
 PLAIN_COMMENT = re.compile(r"[A-Za-z0-9_.@()+:,/ -]{1,100}")
 
 
+def public_line(text: str) -> str:
+    """text as one checked public key line (KEY_LINE): its type, its base64, and its comment only when that is
+    plain. "" when it isn't one key line (two keys, a private key, anything else)."""
+    text = text.strip() if isinstance(text, str) else ""
+    if not text or "\n" in text or "\r" in text or len(text) > 16_000:
+        return ""
+    m = KEY_LINE.fullmatch(" ".join(text.split()))
+    if not m:
+        return ""
+    kind, body, comment = m.group(1), m.group(2), (m.group(3) or "").strip()
+    return f"{kind} {body}" + (f" {comment}" if PLAIN_COMMENT.fullmatch(comment) else "")
+
+
 @dataclass
 class MyKey:
     path: str  # the private key
@@ -53,7 +66,8 @@ def _kind(public: str) -> str:
 
 def load(path: str | Path) -> MyKey:
     """A private key you picked yourself. Its public half comes from the .pub next to it, or from the key itself
-    when it has no passphrase. ValueError with a plain reason otherwise."""
+    when it has no passphrase. ValueError with a plain reason otherwise, and when the .pub isn't one public key
+    line (public is only ever a checked line, public_line)."""
     key = Path(path).expanduser()
     if key.suffix == ".pub":  # picked the public half: the private one sits next to it
         key = key.with_suffix("")
@@ -70,12 +84,15 @@ def load(path: str | Path) -> MyKey:
         except ValueError as e:
             raise ValueError(t("backend.keys.notPrivateKey", file=key.name)) from e
         line = private.public_key().public_bytes(s.Encoding.OpenSSH, s.PublicFormat.OpenSSH).decode()
-    return MyKey(str(key), _kind(line), line, key.stat().st_mtime)
+    checked = public_line(line)
+    if not checked:
+        raise ValueError(t("backend.servers.badPublicKey", file=pub.name))
+    return MyKey(str(key), _kind(checked), checked, key.stat().st_mtime)
 
 
 def all_keys() -> list[MyKey]:
     """Every key in ~/.ssh with both halves, by file name. Only the .pub files are read: a private key is never
-    opened here."""
+    opened here. A .pub that isn't one public key line is left out."""
     try:
         pubs = sorted(ssh_dir().glob("*.pub"))
     except OSError as e:
@@ -91,8 +108,11 @@ def all_keys() -> list[MyKey]:
         except OSError as e:
             applog.note(f"keys: {pub.name} can't be read: {type(e).__name__}: {e}")
             continue
-        if line:
-            out.append(MyKey(str(key), _kind(line), line, key.stat().st_mtime))
+        checked = public_line(line)
+        if checked:
+            out.append(MyKey(str(key), _kind(checked), checked, key.stat().st_mtime))
+        elif line:
+            applog.note(f"keys: {pub.name} isn't one public key line: left out")
     return out
 
 

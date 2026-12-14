@@ -6,7 +6,7 @@ import { demoCluster } from './clusters'
 
 const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 const person = (user: string, name: string, uid: number, more: Partial<Person> = {}): Person =>
-  ({ user, name, uid, sudo: false, locked: false, key: true, last: '', you: false, ...more })
+  ({ user, name, uid, home: `/home/${user}`, sudo: false, locked: false, key: true, last: '', you: false, ...more })
 
 const lists: Record<string, Person[]> = {}
 const listOf = (cluster: string) => (lists[cluster] ??= [

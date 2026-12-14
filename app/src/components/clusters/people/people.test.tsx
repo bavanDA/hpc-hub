@@ -6,12 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { en } from '../../../i18n'
 import type { Cluster, Person, Session } from '../../../types/clusters'
+import backend from '../../../../../hpc_hub/core/people.py?raw'
 import card from '../../ClusterCard.tsx?raw'
 import dialog from './PeopleDialog.tsx?raw'
 import { AddPerson } from './AddPerson'
-import { firstName, formCheck, keyProblem, personState, showPeople, suggestUser, userProblem } from './people'
+import { firstName, formCheck, isKeyLine, keyProblem, nameProblem, personState, showPeople, suggestUser, SYSTEM_NAMES,
+  userProblem } from './people'
 import { PeopleTable } from './PeopleTable'
-import { RemoveDialog } from './RemoveDialog'
+import { RemoveDialog, RemoveHome } from './RemoveDialog'
 import { SudoDialog } from './PeopleDialog'
 import { change, getPeople, openPeople, type Form } from './store'
 
@@ -51,6 +53,13 @@ describe('the user name, checked as you type', () => {
     expect(check('sudo')).toBe(P.userSystem.replace('{user}', 'sudo'))
     expect(check('ab12')).toBe(P.userTaken.replace('{user}', 'ab12').replace('{name}', 'Lab server'))
   })
+  it("refuses the backend's system names, the same list", () => {
+    const block = backend.slice(backend.indexOf('SYSTEM_NAMES = frozenset({'))
+    const python = [...block.slice(0, block.indexOf('})')).matchAll(/"([^"]+)"/g)].map((m) => m[1])
+    expect(python.length).toBeGreaterThan(80)
+    expect([...SYSTEM_NAMES].sort()).toEqual([...python].sort())
+    for (const name of ['postgres', 'slurm', 'ubuntu', 'systemd-network']) expect(check(name)).toBe(P.userSystem.replace('{user}', name))
+  })
   it('follows the name until you type one', () => {
     expect(suggestUser('Kim Park')).toBe('kpark')
     expect(suggestUser('Sam')).toBe('sam')
@@ -68,6 +77,17 @@ describe('the user name, checked as you type', () => {
   })
 })
 
+describe('their name', () => {
+  it('refuses what the backend refuses: : , \\ = and control characters', () => {
+    expect(nameProblem('Kim Park')).toBe('')
+    expect(nameProblem("Kim O'Park")).toBe('')
+    for (const bad of ['Kim:Park', 'Park, Kim', 'a\\b', 'a=b', 'Kim\x07', 'Kim\nPark']) expect(nameProblem(bad)).toBe(P.nameBad)
+    expect(P.nameBad).toMatch(/backslash or =/)
+    expect(nameProblem('K'.repeat(61))).toBe(P.nameLong)
+    expect(nameProblem(' ' + 'K'.repeat(60) + ' ')).toBe('')
+  })
+})
+
 describe('their key', () => {
   it('is one public key line, or nothing yet', () => {
     expect(keyProblem('')).toBe('')
@@ -75,6 +95,8 @@ describe('their key', () => {
     expect(keyProblem('ssh-ed25519')).toBe(P.keyBad)
     expect(keyProblem('ssh-ed25519 AAAA\nssh-rsa BBBB')).toBe(P.keyBad)
     expect(keyProblem('-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n-----END OPENSSH PRIVATE KEY-----')).toBe(P.keyPrivate)
+    expect(isKeyLine('ssh-ed25519  AAAAC3 kpark@laptop')).toBe(true)  // spaces count as one, as on the backend
+    expect(isKeyLine('ssh-ed25519 AAAAC3 kpark@laptop\r\nssh-rsa BBBB')).toBe(false)
   })
 })
 
@@ -144,10 +166,19 @@ describe('sudo', () => {
 
 describe('Remove', () => {
   it('asks, and keeps their home folder unless you check the box', () => {
-    const out = html(<RemoveDialog person={person('sl33')} onRemove={() => {}} onClose={() => {}} />)
+    const out = html(<RemoveDialog person={person('sl33', { home: '/home/sl33' })} onRemove={() => {}} onClose={() => {}} />)
     expect(out).toContain(P.removeTitle.replace('{user}', 'sl33'))
     expect(out).toContain(P.removeHome)
     expect(out).toMatch(/<input type="checkbox"(?![^>]*checked)[^>]*>/)
+    expect(out).not.toContain('/home/sl33')
+  })
+  it('says which folder goes when the box is checked', () => {
+    const p = person('kpark', { home: '/home/kpark' })
+    expect(html(<RemoveHome person={p} home onChange={() => {}} />))
+      .toContain(P.removeHomeFolder.replace('{home}', '/home/kpark'))
+    expect(html(<RemoveHome person={p} home={false} onChange={() => {}} />)).not.toContain('/home/kpark')
+    expect(html(<RemoveHome person={person('kpark')} home onChange={() => {}} />)).not.toContain(
+      P.removeHomeFolder.replace(' {home}', ''))  // an older backend: no folder to say
   })
 })
 

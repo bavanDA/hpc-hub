@@ -107,7 +107,8 @@ def test_add_script_makes_the_account_with_a_key_and_no_password():
 
 def test_sudo_group_is_picked_from_what_is_there():
     script = p.sudo_script("kpark", True)
-    assert "for x in sudo wheel admin; do if getent group \"$x\"" in script
+    assert 'for x in sudo wheel admin; do if getent group "$x" >/dev/null 2>&1 && grants "$x"' in script
+    assert "for s in /etc/sudoers /etc/sudoers.d/*" in script
     assert 'usermod -aG "$g" "$u"' in script
     off = p.sudo_script("kpark", False)
     assert 'gpasswd -d "$u" "$x"' in off and "usermod" not in off
@@ -179,11 +180,11 @@ def test_the_listing_reads_people_only():
     users = [x["user"] for x in got["people"]]
     assert users == ["jdoe", "ab12", "sl33", "kpark", "n0042"]  # by uid; no nologin, false, root, nobody, odd
     jdoe, ab12, sl33, kpark, n0042 = got["people"]
-    assert jdoe == {"user": "jdoe", "name": "Jane Doe", "uid": 1000, "sudo": True, "locked": False, "key": None,
-                    "last": "Mon Dec 7 10:01:22 -0500 2026", "you": True}
+    assert jdoe == {"user": "jdoe", "name": "Jane Doe", "uid": 1000, "home": "/home/jdoe", "sudo": True,
+                    "locked": False, "key": None, "last": "Mon Dec 7 10:01:22 -0500 2026", "you": True}
     assert ab12["sudo"] and ab12["name"] == "Alex Brown" and not ab12["you"] and ab12["key"] is None
-    assert sl33 == {"user": "sl33", "name": "", "uid": 1002, "sudo": False, "locked": True, "key": None,
-                    "last": "Never logged in", "you": False}
+    assert sl33 == {"user": "sl33", "name": "", "uid": 1002, "home": "/home/sl33", "sudo": False, "locked": True,
+                    "key": None, "last": "Never logged in", "you": False}
     assert kpark["key"] is False and not kpark["locked"] and kpark["last"] == ""  # waiting for their key
     assert n0042["sudo"]  # sudo as its first group
 
@@ -227,10 +228,19 @@ FAKES = {
     "getent": """db=$1; shift
 if [ $# -eq 0 ]; then cat "$FAKE/$db"; exit 0; fi
 rc=2; for k in "$@"; do if grep "^$k:" "$FAKE/$db"; then rc=0; fi; done; exit $rc""",
-    "useradd": """echo "useradd $*" >> "$FAKE/calls"
+    "useradd": """if [ "$1" = -D ]; then echo "GROUP=100"; echo "HOME=${FAKE_BASE:-$FAKE/home}"; exit 0; fi
+echo "useradd $*" >> "$FAKE/calls"
 [ -f "$FAKE/useradd-fails" ] && { echo "useradd: cannot lock /etc/passwd; try again later." >&2; exit 1; }
 for a; do u=$a; done
-mkdir -p "$FAKE/home/$u" && echo "$u:x:1009:1009::$FAKE/home/$u:/bin/bash" >> "$FAKE/passwd\"""",
+mkdir -p "$FAKE/home/$u" && echo "$u:x:1009:1009::$FAKE/home/$u:/bin/bash" >> "$FAKE/passwd"
+echo "1009 $FAKE/home/$u" >> "$FAKE/owners"
+if [ -f "$FAKE/skel-keys" ]; then mkdir -p "$FAKE/home/$u/.ssh"
+cp "$FAKE/skel-keys" "$FAKE/home/$u/.ssh/authorized_keys"
+fi""",
+    # the owner (uid) of a path as $FAKE/owners lines "uid path" say; 0 (root) for any other
+    "stat": """for a; do f=$a; done
+[ -e "$f" ] || [ -L "$f" ] || { echo "stat: cannot stat '$f': No such file or directory" >&2; exit 1; }
+F="$f" awk '$2 == ENVIRON["F"] {o = $1} END {print (o == "" ? 0 : o)}' "$FAKE/owners\"""",
     "usermod": 'echo "usermod $*" >> "$FAKE/calls"',
     "gpasswd": 'echo "gpasswd $*" >> "$FAKE/calls"; echo "Removing user $2 from group $3"',
     "userdel": """echo "userdel $*" >> "$FAKE/calls"
@@ -242,7 +252,9 @@ shift 3; exec "$@\"""",
 [ "$1" = -n ] && shift
 SUDO_USER=jdoe; export SUDO_USER; exec "$@\"""",
 }
-TOOLS = ("sh", "bash", "awk", "sed", "cut", "tr", "grep", "head", "tail", "cat", "mkdir", "chmod", "mv", "touch")
+TOOLS = ("sh", "bash", "awk", "sed", "cut", "tr", "grep", "head", "tail", "cat", "mkdir", "chmod", "mv", "touch", "rm",
+         "rmdir", "sleep", "cp")
+FLOCK = shutil.which("flock")
 
 
 @pytest.fixture
@@ -254,7 +266,7 @@ def server(tmp_path):
     for name, body in FAKES.items():
         (bin_ / name).write_text("#!/bin/sh\n" + body + "\n")
         (bin_ / name).chmod(0o755)
-    for tool in TOOLS:
+    for tool in TOOLS + (("flock",) if FLOCK else ()):
         found = shutil.which(tool)
         assert found, tool
         (tools / tool).symlink_to(found)
@@ -263,18 +275,33 @@ def server(tmp_path):
                                  "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nbuild:x:998:998::/var/build:/bin/sh\n")
     (fake / "group").write_text("sudo:x:27:jdoe\nwheel:x:10:\nab12:x:1001:\n")
     (fake / "home" / "ab12").mkdir()
+    (fake / "owners").write_text(f"1001 {fake}/home/ab12\n")
+    (fake / "sudoers.d").mkdir()
+    (fake / "sudoers").write_text("Defaults env_reset\n# Members of the admin group may gain root privileges\n"
+                                  "%sudo\tALL=(ALL:ALL) ALL\n%wheel ALL=(ALL) ALL\n@includedir /etc/sudoers.d\n")
     state = tmp_path / "state"
 
+    def command(script, wrap=False):
+        script = (script.replace(p.STATE_DIR, str(state)).replace('PATH="$PATH:/usr/sbin:/sbin"', 'PATH="$PATH"')
+                  .replace(p.SUDOERS, str(fake / "sudoers")))
+        return f"sudo -n sh -c {shlex.quote(script)}" if wrap else script
+
+    def env():
+        return {"PATH": f"{bin_}:{tools}", "FAKE": str(fake), "SUDO_USER": "jdoe", "LC_ALL": "C", **run.env}
+
     def run(script, wrap=False):
-        script = script.replace(p.STATE_DIR, str(state)).replace('PATH="$PATH:/usr/sbin:/sbin"', 'PATH="$PATH"')
-        command = f"sudo -n sh -c {shlex.quote(script)}" if wrap else script
-        env = {"PATH": f"{bin_}:{tools}", "FAKE": str(fake), "SUDO_USER": "jdoe", "LC_ALL": "C"}
-        res = subprocess.run([str(tools / "sh"), "-c", command], env=env, capture_output=True, text=True, timeout=30)
+        res = subprocess.run([str(tools / "sh"), "-c", command(script, wrap)], env=env(), capture_output=True,
+                             text=True, timeout=60)
         calls = (fake / "calls").read_text().splitlines() if (fake / "calls").exists() else []
         (fake / "calls").unlink(missing_ok=True)
         return res, calls
 
-    run.fake, run.state = fake, state / "people.tsv"
+    def start(script):
+        """The script started, not waited for (several at once)."""
+        return subprocess.Popen([str(tools / "sh"), "-c", command(script)], env=env(), stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+
+    run.fake, run.state, run.tools, run.start, run.env = fake, state / "people.tsv", tools, start, {}
     return run
 
 
@@ -410,3 +437,144 @@ def test_the_fakes_stand_in_for_every_account_command():
                       p.remove_script("kpark", True)])
     for command in ("useradd", "usermod", "gpasswd", "userdel", "runuser", "getent"):
         assert command in every and command in FAKES
+
+
+# -- review: what root must never do --------------------------------------------------------------------------------
+
+def _passwd(server, *lines):
+    with (server.fake / "passwd").open("a") as f:
+        f.write("".join(line + "\n" for line in lines))
+
+
+@posix
+@pytest.mark.parametrize("case", ["not theirs", "a link", "not there", "one level", "root", "dot dot", "shared",
+                                  "another inside"])
+def test_remove_never_deletes_a_home_that_isnt_theirs_alone(server, case):
+    fake, home = server.fake, server.fake / "home" / "kpark"
+    entry = f"kpark:x:1003:1003:Kim Park:{home}:/bin/bash"
+    home.mkdir()
+    owners = f"1003 {home}\n"
+    if case == "not theirs":  # /srv/app, say: a folder root or someone else owns
+        owners = ""
+    elif case == "a link":
+        home.rmdir()
+        (fake / "srv-app").mkdir()
+        home.symlink_to(fake / "srv-app")
+        owners = f"1003 {home}\n1003 {fake / 'srv-app'}\n"
+    elif case == "not there":
+        home.rmdir()
+    elif case == "one level":
+        entry = "kpark:x:1003:1003:Kim Park:/srv:/bin/bash"
+    elif case == "root":
+        entry = "kpark:x:1003:1003:Kim Park:/:/bin/bash"
+    elif case == "dot dot":
+        entry = f"kpark:x:1003:1003:Kim Park:{home}/../ab12:/bin/bash"
+        owners = f"1003 {home}/../ab12\n"
+    elif case == "shared":  # another account has the same home
+        _passwd(server, f"lee:x:1004:1004::{home}:/bin/bash")
+    elif case == "another inside":  # another account's home is a folder inside theirs
+        _passwd(server, f"app:x:1005:1005::{home}/app:/bin/bash")
+    _passwd(server, entry)
+    (fake / "owners").write_text(f"1001 {fake}/home/ab12\n" + owners)
+    res, calls = server(p.remove_script("kpark", True))
+    assert res.returncode == p.HOME_SHARED and calls == [], res.stdout + res.stderr
+    assert "wasn't removed" in res.stdout and "kpark" in res.stdout
+    assert (fake / "home" / "ab12").is_dir()
+    # without their home folder it goes as asked: nothing is deleted
+    res, calls = server(p.remove_script("kpark", False))
+    assert res.returncode == 0 and calls == ["userdel kpark"]
+
+
+@posix
+def test_remove_deletes_a_home_that_is_theirs_alone(server):
+    home = server.fake / "home" / "kpark"
+    home.mkdir()
+    _passwd(server, f"kpark:x:1003:1003:Kim Park:{home}:/bin/bash", f"kpark2:x:1004:1004::{home}2:/bin/bash")
+    with (server.fake / "owners").open("a") as f:
+        f.write(f"1003 {home}\n")
+    res, calls = server(p.remove_script("kpark", True))
+    assert res.returncode == 0 and calls == ["userdel -r kpark"], res.stdout + res.stderr
+
+
+@posix
+def test_add_never_takes_a_home_folder_that_is_there(server):
+    (server.fake / "home" / "kpark").mkdir()  # a folder of that name, from an account removed long ago
+    before = (server.fake / "passwd").read_text()
+    res, calls = server(p.add_script("kpark", "Kim Park", KEY, True))
+    assert res.returncode == p.HOME_THERE and calls == [], res.stdout + res.stderr
+    assert "A folder named kpark" in res.stdout
+    assert (server.fake / "passwd").read_text() == before and not server.state.exists()
+    # useradd's own HOME base, not /home
+    server.env["FAKE_BASE"] = str(server.fake / "people")
+    (server.fake / "people" / "sl33").mkdir(parents=True)
+    res, calls = server(p.add_script("sl33", "", "", False))
+    assert res.returncode == p.HOME_THERE and calls == []
+    (server.fake / "people" / "sl33").rmdir()
+    res, calls = server(p.add_script("sl33", "", "", False))
+    assert res.returncode == 0 and calls == ["useradd -m -s /bin/bash -c  sl33"]
+
+
+@posix
+def test_add_with_their_key_there_already_is_done(server):
+    (server.fake / "skel-keys").write_text(KEY + "\n")  # the new home came with the key in it
+    res, calls = server(p.add_script("kpark", "Kim Park", KEY, False))
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert res.stdout.strip().splitlines()[-1] == "kpark added."
+    assert (server.fake / "home" / "kpark" / ".ssh" / "authorized_keys").read_text() == KEY + "\n"
+    assert server.state.read_text() == "kpark\t1\t0\n"
+
+
+@posix
+def test_sudo_off_refuses_sudo_from_their_main_group(server):
+    _passwd(server, "n0042:x:1007:27:Node user:/home/n0042:/bin/bash")  # main group 27: sudo
+    res, calls = server(p.sudo_script("n0042", False))
+    assert res.returncode == p.MAIN_GROUP and calls == [], res.stdout + res.stderr
+    assert "main group" in res.stdout and "can't change" in res.stdout
+    assert p.parse_list("@me jdoe\n@u n0042:x:1007:27::/home/n0042:/bin/bash\n@g sudo:x:27:jdoe\n")[
+        "people"][0]["sudo"]  # the list counts it the same
+
+
+@posix
+def test_sudo_on_uses_a_group_the_sudoers_files_grant(server):
+    sudoers, extra = server.fake / "sudoers", server.fake / "sudoers.d"
+    (server.fake / "group").write_text("sudo:x:27:jdoe\nwheel:x:10:\nadmin:x:120:\n")
+    sudoers.write_text("# %sudo ALL=(ALL:ALL) ALL\n%wheel ALL=(ALL) ALL\n")  # sudo's line is commented out
+    res, calls = server(p.sudo_script("ab12", True))
+    assert res.returncode == 0 and calls == ["usermod -aG wheel ab12"], res.stdout + res.stderr
+    sudoers.write_text("#%wheel ALL=(ALL) ALL\n")
+    (extra / "admin.bak").write_text("%admin ALL=(ALL) ALL\n")  # sudo skips a name with a dot in it
+    res, calls = server(p.sudo_script("ab12", True))
+    assert res.returncode == p.NO_GROUP and calls == []
+    (extra / "90-admin").write_text("  %admin ALL=(ALL) ALL\n")
+    res, calls = server(p.sudo_script("ab12", True))
+    assert res.returncode == 0 and calls == ["usermod -aG admin ab12"]
+    # Add with sudo too: no account made without a group that gives it
+    (extra / "90-admin").unlink()
+    res, calls = server(p.add_script("kpark", "", "", True))
+    assert res.returncode == p.NO_GROUP and calls == []
+
+
+def _many(server, n=16):
+    users = [f"u{i:02}" for i in range(n)]
+    _passwd(server, *(f"{u}:x:{1100 + i}:{1100 + i}::/home/{u}:/bin/bash" for i, u in enumerate(users)))
+    runs = [server.start(p.lock_script(u, True)) for u in users]
+    for r in runs:
+        out, err = r.communicate(timeout=120)
+        assert r.returncode == 0, out + err
+    return users
+
+
+@posix
+@pytest.mark.skipif(not FLOCK, reason="no flock here")
+def test_people_tsv_loses_no_line_when_runs_overlap_flock(server):
+    users = _many(server)
+    assert sorted(server.state.read_text().splitlines()) == [f"{u}\t-\t1" for u in users]
+    assert [x.name for x in server.state.parent.iterdir() if ".new" in x.name] == []
+
+
+@posix
+def test_people_tsv_loses_no_line_when_runs_overlap_lock_folder(server):
+    (server.tools / "flock").unlink(missing_ok=True)  # a server without flock: the lock folder
+    users = _many(server)
+    assert sorted(server.state.read_text().splitlines()) == [f"{u}\t-\t1" for u in users]
+    assert not (server.state.parent / "people.lock.d").exists()

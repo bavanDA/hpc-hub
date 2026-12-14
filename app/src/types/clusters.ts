@@ -222,7 +222,8 @@ export type ServerKeys = { default: MyKey | null; keys: { file: string; path: st
 /** An account on a server (people.list). key null: not known (HPC Hub didn't make the account); last as the server
  *  said it, '' when it didn't. */
 export type Person = { user: string; name: string; uid: number; sudo: boolean; locked: boolean; key: boolean | null
-  last: string; you: boolean }
+  last: string; you: boolean
+  home?: string }  // their home folder, shown when Remove deletes it (an older backend leaves it out)
 /** people.list: you, your user name there; admin, whether your account can use sudo; group, the sudo group. */
 export type People = { you: string; admin: boolean; group: string; people: Person[] }
 /** What a change on a server answered: done over HPC Hub's ssh, or a Terminal tab to run where you type your sudo

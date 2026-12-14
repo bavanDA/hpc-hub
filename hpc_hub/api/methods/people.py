@@ -31,10 +31,11 @@ def _you(s) -> str:
     return getattr(s.ssh, "username", "") or ""
 
 
-def _why(res) -> str:
-    """The last thing the server said on stderr (else stdout): a command's own error."""
+def _why(res, skip: str = "") -> str:
+    """The last thing the server said on stderr (else stdout): a command's own error. skip: a line that isn't a
+    reason (a script's own "That didn't work ... the lines above say why", meant for its Terminal tab)."""
     for text in (res.stderr or "", res.stdout or ""):
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        lines = [line.strip() for line in text.splitlines() if line.strip() and line.strip() != skip]
         if lines:
             return lines[-1][:300]
     return ""
@@ -42,7 +43,7 @@ def _why(res) -> str:
 
 @method("people.list", slow=True)
 def list_people(cluster: str) -> dict:
-    """{you, admin, group, people: [{user, name, uid, sudo, locked, key, last, you}]} (core/people.parse_list)."""
+    """{you, admin, group, people: [{user, name, uid, home, sudo, locked, key, last, you}]} (core/people.parse_list)."""
     s = _server(cluster)
     res = s.ssh.on_login(p.LIST, timeout=60, fast=False)
     found = p.parse_list(res.stdout or "")
@@ -87,7 +88,7 @@ def _answer(res, user: str, action: str) -> dict:
     if res.returncode in p.REFUSALS:
         key = p.REFUSALS[res.returncode]
         raise ValueError(t(f"backend.people.{key}", user=user) if key != "noSudoGroup" else t(f"backend.people.{key}"))
-    why = _why(res)
+    why = _why(res, skip=t("backend.people.terminalFailed", user=user))
     if why:
         raise ValueError(t("backend.people.failed", why=why))
     raise ValueError(t("backend.people.failedNoReason", code=res.returncode))

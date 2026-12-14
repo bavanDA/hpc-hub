@@ -71,6 +71,16 @@ def test_keys_lists_only_the_keys_with_a_pub_file(h, tmp_path):
     assert got["keys"] == [{"file": "id_ed25519", "path": str(d / "id_ed25519"), "kind": "ed25519"}]
 
 
+def test_keys_leaves_out_a_pub_that_isnt_one_public_key_line(h, tmp_path):
+    d = tmp_path / "home" / ".ssh"
+    d.mkdir()
+    (d / "id_ed25519").write_text("private")
+    (d / "id_ed25519.pub").write_text("ssh-ed25519 AAAAC3 jdoe@laptop\nsomething else\n")
+    assert servers.keys()["default"] is None and servers.keys()["keys"] == []  # Join a server: its no-key state
+    (d / "id_ed25519.pub").write_text("ssh-ed25519 AAAAC3 jdoe@laptop <b>\n")
+    assert servers.keys()["default"]["public"] == "ssh-ed25519 AAAAC3"  # only the checked line
+
+
 def test_make_key_makes_it_once_and_never_overwrites(h, tmp_path):
     made = servers.make_key()
     assert made["file"] == "hpchub_ed25519" and servers.keys()["new_exists"]

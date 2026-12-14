@@ -37,6 +37,16 @@ describe('Join a server', () => {
     expect(out).not.toContain(en.common.copy)
     expect(html(keys(null, true))).toContain(J.use)  // HPC Hub's key is there already: Use it
   })
+  it('shows and copies only one public key line: anything else is no key', () => {
+    for (const odd of ['ssh-ed25519 AAAAC3 jdoe@laptop\nssh-rsa AAAAB3 jdoe@laptop', 'notes about my keys',
+      '-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n-----END OPENSSH PRIVATE KEY-----']) {
+      const out = html(keys({ ...KEY, public: odd }))
+      expect(out).toContain(J.none)
+      expect(out).not.toContain(en.common.copy)
+      expect(out).not.toContain(odd.split('\n')[0])
+    }
+    expect(html(keys(null), { ...KEY, public: 'ssh-ed25519 AAAA$(id)' })).toContain(J.none)
+  })
   it('the key made here is shown at once', () => {
     const made = { ...KEY, path: '/home/jdoe/.ssh/hpchub_ed25519', public: 'ssh-ed25519 AAAAMadeHere jdoe@laptop' }
     expect(html(keys(null), made)).toContain('ssh-ed25519 AAAAMadeHere jdoe@laptop')

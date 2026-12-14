@@ -140,3 +140,30 @@ def test_the_probe_argv_signs_in_with_the_key_only(home):
     assert argv[:2] == ["ssh", "-v"] and "BatchMode=yes" in argv and "PreferredAuthentications=publickey" in argv
     assert argv[argv.index("-i") + 1] == key.path and argv[argv.index("--") + 1] == "lab.example.edu"
     assert argv[-1].startswith("sh -c ")
+
+
+@pytest.mark.parametrize("pub", [
+    "ssh-ed25519 AAAAC3 jdoe@laptop\nssh-rsa AAAAB3 jdoe@laptop",  # two keys
+    "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\n-----END OPENSSH PRIVATE KEY-----",  # a private key in the .pub
+    "command=\"id\" ssh-ed25519 AAAAC3 jdoe@laptop",  # an authorized_keys line with options
+    "ssh-ed25519 AAAA$(id) jdoe@laptop",
+    "notes about my keys",
+])
+def test_a_pub_file_that_isnt_one_public_key_line_is_left_out(home, pub):
+    d = home / ".ssh"
+    d.mkdir()
+    (d / "id_ed25519").write_text("private")
+    (d / "id_ed25519.pub").write_text(pub + "\n")
+    assert my_key.all_keys() == [] and my_key.find() is None
+    with pytest.raises(ValueError, match="isn't an SSH public key"):
+        my_key.load(d / "id_ed25519")
+
+
+def test_the_public_line_is_checked_and_an_odd_comment_goes(home):
+    d = home / ".ssh"
+    d.mkdir()
+    (d / "id_ed25519").write_text("private")
+    (d / "id_ed25519.pub").write_text("ssh-ed25519   AAAAC3 jdoe@laptop $(id)`id`\n")
+    assert my_key.find().public == "ssh-ed25519 AAAAC3"
+    assert my_key.public_line(" ssh-rsa AAAAB3== jdoe@laptop\n") == "ssh-rsa AAAAB3== jdoe@laptop"
+    assert my_key.public_line("ssh-dss AAAAB3") == "" and my_key.public_line(None) == ""

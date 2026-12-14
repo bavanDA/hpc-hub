@@ -10,36 +10,53 @@ export const showPeople = (c: Pick<Cluster, 'kind'>, s: Pick<Session, 'state' | 
   isServer(c) && (s.connected ?? s.state === 'Connected') && !!s.admin
 
 const USER = /^[a-z_][a-z0-9_-]{0,31}$/
-// names a Linux system keeps for itself (the backend's list too)
-const SYSTEM = new Set(['root', 'daemon', 'bin', 'sys', 'sync', 'games', 'man', 'lp', 'mail', 'news', 'uucp', 'proxy',
-  'www-data', 'backup', 'list', 'irc', 'gnats', 'nobody', 'nogroup', 'sshd', 'admin', 'sudo', 'wheel', 'adm', 'staff',
-  'users', 'operator', 'halt', 'shutdown', 'ftp', 'messagebus', 'syslog', 'polkitd', 'dbus', 'docker', '_apt'])
+// names a system or a package uses for itself: the backend's SYSTEM_NAMES in hpc_hub/core/people.py, copied
+// (people.test.tsx checks the two are the same)
+export const SYSTEM_NAMES = new Set([
+  'root', 'daemon', 'bin', 'sys', 'sync', 'games', 'man', 'lp', 'mail', 'news', 'uucp', 'proxy', 'www-data', 'backup',
+  'list', 'irc', 'gnats', 'nobody', 'nogroup', 'sshd', 'admin', 'sudo', 'wheel', 'adm', 'staff', 'users', 'operator',
+  'halt', 'shutdown', 'ftp', 'postfix', 'dbus', 'messagebus', 'polkitd', 'syslog', '_apt', 'tss', 'uuidd', 'tcpdump',
+  'landscape', 'pollinate', 'lxd', 'docker', 'chrony', 'ntp', 'rpc', 'rpcuser', 'nfsnobody', 'avahi', 'colord',
+  'geoclue', 'pulse', 'rtkit', 'saned', 'usbmux', 'dnsmasq', 'mysql', 'postgres', 'redis', 'nginx', 'apache', 'http',
+  'git', 'tty', 'disk', 'kmem', 'dialout', 'cdrom', 'floppy', 'tape', 'audio', 'video', 'plugdev', 'netdev', 'input',
+  'render', 'kvm', 'shadow', 'utmp', 'ssl-cert', 'systemd', 'nvidia-persistenced', 'slurm', 'munge', 'ubuntu',
+  'debian', 'fedora', 'centos', 'rocky', 'ec2-user', 'cloud-user', 'guest',
+])
 
 /** What is wrong with a user name as typed so far ('' when nothing, or when it is still empty). */
 export function userProblem(user: string, taken: string[], server: string) {
   if (!user) return ''
   if (user.length > 32) return t('clusters.people.userLong')
   if (!USER.test(user)) return t('clusters.people.userBad')
-  if (SYSTEM.has(user) || user.startsWith('systemd-')) return t('clusters.people.userSystem', { user })
+  if (SYSTEM_NAMES.has(user) || user.startsWith('systemd-')) return t('clusters.people.userSystem', { user })
   if (taken.includes(user)) return t('clusters.people.userTaken', { user, name: server })
   return ''
 }
 
-/** A full name: plain text of at most 60 characters, without the : and , the passwd file uses. */
+/** A full name: plain text of at most 60 characters, without the : and , the passwd file uses, a backslash or =
+ *  (the backend's person_name refuses the same). */
 export function nameProblem(name: string) {
-  if (/[:,]/.test(name) || /\p{Cc}/u.test(name)) return t('clusters.people.nameBad')
-  if (name.trim().length > 60) return t('clusters.people.nameLong')
+  const n = name.trim()
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f:,\\=]/.test(n)) return t('clusters.people.nameBad')
+  if ([...n].length > 60) return t('clusters.people.nameLong')
   return ''
 }
 
 const KEY = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}(?: .*)?$/
 
-/** A public key is one line (servers.py KEY_LINE); a private key pasted by mistake is said as that. */
+/** One public key line (my_key.py public_line: its spaces count as one): Join a server shows and copies only that. */
+export const isKeyLine = (line: string) => {
+  const k = line.trim()
+  return !!k && k.length <= 16000 && !/[\n\r]/.test(k) && KEY.test(k.split(/\s+/).join(' '))
+}
+
+/** A public key is one line (my_key.py KEY_LINE); a private key pasted by mistake is said as that. */
 export function keyProblem(key: string) {
   const k = key.trim()
   if (!k) return ''
   if (k.includes('PRIVATE KEY')) return t('clusters.people.keyPrivate')
-  if (k.includes('\n') || !KEY.test(k)) return t('clusters.people.keyBad')
+  if (!isKeyLine(k)) return t('clusters.people.keyBad')
   return ''
 }
 

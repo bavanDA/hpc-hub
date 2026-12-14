@@ -8,18 +8,21 @@ import { copyText } from '../../app/clipboard'
 import { EButton } from '../../e/EButton'
 import { EDialog } from '../../e/EDialog'
 import { Spinner } from '../../ui/Spinner'
+import { isKeyLine } from '../people/people'
 import { setDraft } from './draft'
 import { home } from './pick'
 
 const pub = (path: string) => home(path.endsWith('.pub') ? path : `${path}.pub`)
 
-/** Your public key with Copy; without a key in ~/.ssh, Make a new key (servers.make_key). */
+/** Your public key with Copy; without a key in ~/.ssh, Make a new key (servers.make_key). Only ever one public key
+ *  line (the backend checks it too): anything else shows as no key. */
 export function JoinKey({ keys, made, busy, onMake }: {
   keys: ServerKeys; made: MyKey | null; busy: boolean; onMake: () => void
 }) {
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
-  const key = made ?? keys.default
+  const shown = made ?? keys.default
+  const key = shown && isKeyLine(shown.public) ? shown : null
   const copy = (line: string) => copyText(line)
     .then(() => { setCopied(true); setError(''); setTimeout(() => setCopied(false), 1500) })
     .catch((e: Error) => setError(e.message))

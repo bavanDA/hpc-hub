@@ -66,6 +66,7 @@ def test_list_reads_the_people_without_sudo(h):
     got = people.list_people("srv-lab")
     assert got["you"] == "jdoe" and got["admin"] and got["group"] == "sudo"
     assert [(x["user"], x["you"], x["key"]) for x in got["people"]] == [("jdoe", True, None), ("kpark", False, False)]
+    assert [x["home"] for x in got["people"]] == ["/home/jdoe", "/home/kpark"]  # shown when Remove deletes it
     assert _login(h).ran == [p.LIST]
 
 
@@ -124,6 +125,32 @@ def test_the_scripts_exit_code_in_words(h):
     login.script = (2, "", "")
     with pytest.raises(ValueError, match="exit code 2"):
         people.unlock("srv-lab", "kpark")
+
+
+def test_the_new_refusals_in_words(h):
+    login = _login(h)
+    login.script = (p.HOME_SHARED, "", "")
+    with pytest.raises(ValueError, match="kpark wasn't removed: their home folder isn't only theirs"):
+        people.remove("srv-lab", "kpark", True)
+    login.script = (p.HOME_THERE, "", "")
+    with pytest.raises(ValueError, match="A folder named kpark is already where their home folder would go"):
+        people.add("srv-lab", "kpark", "", "", False)
+    login.script = (p.MAIN_GROUP, "", "")
+    with pytest.raises(ValueError, match="kpark gets sudo from their main group. HPC Hub can't change that"):
+        people.set_sudo("srv-lab", "kpark", False)
+
+
+def test_a_failure_without_stderr_never_points_at_lines_above(h):
+    login = _login(h)
+    login.script = (1, "That didn't work for kpark. The lines above say why.\n", "")  # the script's own last line
+    with pytest.raises(ValueError) as e:
+        people.lock("srv-lab", "kpark")
+    assert "lines above" not in str(e.value)
+    assert str(e.value) == "That didn't work, and the server didn't say why (exit code 1)."
+    login.script = (9, "usermod: user kpark is busy\nThat didn't work for kpark. The lines above say why.\n", "")
+    with pytest.raises(ValueError) as e:
+        people.lock("srv-lab", "kpark")
+    assert str(e.value) == "That didn't work. The server said: usermod: user kpark is busy"
 
 
 def test_no_sudo_or_no_server_is_said(h):

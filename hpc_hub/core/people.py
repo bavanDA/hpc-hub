@@ -12,12 +12,13 @@ One line, no newline and no double backslash: it runs through `sh -c '...'` from
 import re
 import shlex
 
-from .my_key import KEY_LINE, PLAIN_COMMENT
+from .my_key import public_line
 from .text import t
 
 STATE_DIR = "/var/lib/hpc-hub"  # root's, 0755; people.tsv 0644: "user<TAB>key 0|1<TAB>locked 0|1" ("-": not known)
 FIRST_UID, LAST_UID = 1000, 59999
-SUDO_GROUPS = ("sudo", "wheel", "admin")  # the first one there is the one sudo is given with
+SUDO_GROUPS = ("sudo", "wheel", "admin")  # sudo is given with the first one there that the sudoers files grant
+SUDOERS = "/etc/sudoers"  # and the files in /etc/sudoers.d that sudo reads (no "." or "~" in their names)
 NEW_USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}")  # what Add takes
 USER = re.compile(r"[A-Za-z_][A-Za-z0-9._-]{0,31}")  # an account already there (never "-x", never all digits)
 NAME_LIMIT = 60
@@ -36,8 +37,9 @@ SYSTEM_NAMES = frozenset({
 NO_SHELL = frozenset({"nologin", "false", "true", "sync", "shutdown", "halt"})
 # a script's exit codes besides 0 (done) and 1 (a command failed: its own error is on stderr)
 EXISTS, NO_ACCOUNT, SYSTEM, YOURSELF, NO_GROUP, ALREADY = 3, 4, 5, 6, 7, 10
+HOME_THERE, HOME_SHARED, MAIN_GROUP = 11, 12, 13
 REFUSALS = {EXISTS: "exists", NO_ACCOUNT: "noAccount", SYSTEM: "systemAccount", YOURSELF: "yourself",
-            NO_GROUP: "noSudoGroup"}
+            NO_GROUP: "noSudoGroup", HOME_THERE: "homeThere", HOME_SHARED: "homeShared", MAIN_GROUP: "mainGroup"}
 # each change's words when it is done (backend.people.done.*)
 DONE = {"add": "added", "addKey": "keyAdded", "sudoOn": "sudoOn", "sudoOff": "sudoOff", "lock": "locked",
         "unlock": "unlocked", "remove": "removed", "removeHome": "removedHome"}
@@ -78,13 +80,10 @@ def key_line(value, required: bool = False) -> str:
         if required:
             raise ValueError(t("backend.people.keyEmpty"))
         return ""
-    if not isinstance(value, str) or len(value) > KEY_LIMIT or "\n" in value.strip() or "\r" in value.strip():
+    line = public_line(value) if isinstance(value, str) and len(value) <= KEY_LIMIT else ""
+    if not line:
         raise ValueError(t("backend.people.badKey"))
-    m = KEY_LINE.fullmatch(" ".join(value.split()))
-    if not m:
-        raise ValueError(t("backend.people.badKey"))
-    kind, body, comment = m.group(1), m.group(2), (m.group(3) or "").strip()
-    return f"{kind} {body}" + (f" {comment}" if PLAIN_COMMENT.fullmatch(comment) else "")
+    return line
 
 
 # -- the scripts (root, through sudo) ------------------------------------------------------------------------------
@@ -110,15 +109,35 @@ _HELPERS = [
     ('"$f', f'd={STATE_DIR}; f="$d/people.tsv"'),
     ("say", "say() { printf '%s\\n' \"$1\"; }"),
     ("fail", 'fail() { say "$2"; exit "$1"; }'),
-    # HPC Hub's line for $u: key ($1) and locked ($2); "- 0" (nothing known) leaves no line
-    ("keep", 'keep() { mkdir -p "$d" && chmod 755 "$d" && touch "$f" && '
-             "{ awk -F'\\t' -v u=\"$u\" '$1 == u {next} {print}' \"$f\"; "
-             "if [ \"$1\" = - ] && [ \"$2\" = 0 ]; then :; else printf '%s\\t%s\\t%s\\n' \"$u\" \"$1\" \"$2\"; fi; } "
-             '> "$f.new" && chmod 644 "$f.new" && mv -f "$f.new" "$f"; }'),
+    # HPC Hub's line for $u: key ($1) and locked ($2); "- 0" (nothing known) leaves no line. Written to a file of
+    # this run's own first, then moved over people.tsv
+    ("write", 'write() { n="$f.new.$$"; if touch "$f" && '
+              "{ awk -F'\\t' -v u=\"$u\" '$1 == u {next} {print}' \"$f\"; "
+              "if [ \"$1\" = - ] && [ \"$2\" = 0 ]; then :; else printf '%s\\t%s\\t%s\\n' \"$u\" \"$1\" \"$2\"; fi; } "
+              '> "$n" && chmod 644 "$n" && mv -f "$n" "$f"; then return 0; fi; rm -f "$n"; return 1; }'),
+    # write, one run at a time: flock, else a lock folder (one a run left behind is taken after 30 seconds)
+    ("keep", 'keep() { mkdir -p "$d" && chmod 755 "$d" || return 1; '
+             'if command -v flock >/dev/null 2>&1; then ( flock 9 && write "$@" ) 9>"$d/people.lock"; return; fi; '
+             'i=0; until mkdir "$d/people.lock.d" 2>/dev/null; do i=$((i + 1)); '
+             'if [ "$i" -ge 30 ]; then rmdir "$d/people.lock.d" 2>/dev/null; i=0; fi; sleep 1; done; '
+             'write "$@"; r=$?; rmdir "$d/people.lock.d"; return "$r"; }'),
     # what HPC Hub's line for $u says in column $1, "" when there is none
     ("was", "was() { awk -F'\\t' -v u=\"$u\" -v n=\"$1\" '$1 == u {print $n}' \"$f\" 2>/dev/null | tail -n 1; }"),
+    # whether a sudoers file sudo reads has an active "%$1 ..." line (not one commented out)
+    ("grants", f'grants() {{ for s in {SUDOERS} {SUDOERS}.d/*; do case "${{s##*/}}" in *.*|*~) continue;; esac; '
+               'if grep -qsE "^[[:space:]]*%$1[[:space:]]" "$s"; then return 0; fi; done; return 1; }'),
+    # the group sudo is given with ($g): the first of sudo, wheel, admin that is there and that sudoers grants
     ("group", 'group() { g=""; for x in sudo wheel admin; do '
-              'if getent group "$x" >/dev/null 2>&1; then g=$x; break; fi; done; }'),
+              'if getent group "$x" >/dev/null 2>&1 && grants "$x"; then g=$x; break; fi; done; }'),
+    # whether $home is theirs alone, so userdel -r may delete it: a folder (not a link) $uid owns, two levels down
+    # at least, and no other account's home is it or inside it
+    ("alone", 'alone() { case "$home" in /*/?*) ;; *) return 1;; esac; '
+              'case "$home" in *//*|*/./*|*/../*|*/.|*/..|*/) return 1;; esac; '
+              'if [ -L "$home" ] || [ ! -d "$home" ]; then return 1; fi; '
+              'if [ "$(stat -c %u -- "$home" 2>/dev/null)" != "$uid" ]; then return 1; fi; '
+              "if getent passwd | H=\"$home\" awk -F: -v u=\"$u\" "
+              "'$1 != u && ($6 == ENVIRON[\"H\"] || index($6, ENVIRON[\"H\"] \"/\") == 1) {o = 1} END {exit !o}'; "
+              'then return 1; fi; }'),
     # the key into their ~/.ssh as them (_PUT_KEY): runuser, else su
     ("putkey", 'putkey() { if command -v runuser >/dev/null 2>&1; then '
                'HPCHUB_HOME="$home" HPCHUB_KEY="$key" HPCHUB_BODY="$body" runuser -u "$u" -- sh -c "$put"; '
@@ -131,7 +150,7 @@ def _helpers(body: list[str]) -> list[str]:
     text, used = "; ".join(body), set()
     for i in range(len(_HELPERS) - 1, -1, -1):
         name, helper = _HELPERS[i]
-        called = re.search(rf"(?:^|[;&|{{(]|\bthen|\bdo|\belse)\s*{name}\b", text) if name.isidentifier() else None
+        called = re.search(rf"(?:^|[;&|{{(!]|\bthen|\bdo|\belse)\s*{name}\b", text) if name.isidentifier() else None
         if called or (not name.isidentifier() and name in text):
             used.add(i)
             text += " " + helper
@@ -150,6 +169,10 @@ _ACCOUNT = [
 _BODIES = {
     "add": [
         'if getent passwd "$u" >/dev/null 2>&1; then fail 3 "$w_exists"; fi',
+        # the folder useradd makes (its HOME base, /home by default): never one that is there already
+        'base=$(useradd -D 2>/dev/null | sed -n "s/^HOME=//p" | head -n 1)',
+        'if [ -z "$base" ]; then base=/home; fi',
+        'if [ -e "$base/$u" ] || [ -L "$base/$u" ]; then fail 11 "$w_homethere"; fi',
         'group',
         'if [ "$sudo" = 1 ] && [ -z "$g" ]; then fail 7 "$w_nogroup"; fi',
         'shell=/bin/sh',
@@ -158,7 +181,8 @@ _BODIES = {
         "home=$(getent passwd \"$u\" | cut -d: -f6)",
         'if [ -n "$home" ] && [ "$home" != / ]; then chmod 700 "$home" || fail 1 "$w_failed"; fi',
         'k=0',
-        'if [ -n "$key" ]; then putkey || fail 1 "$w_failed"; k=1; fi',
+        'if [ -n "$key" ]; then putkey; r=$?; if [ "$r" -ne 0 ] && [ "$r" -ne 10 ]; then fail 1 "$w_failed"; fi; '
+        'k=1; fi',
         'if [ "$sudo" = 1 ]; then usermod -aG "$g" "$u" || fail 1 "$w_failed"; fi',
         'keep "$k" 0',
         'say "$w_done"',
@@ -183,6 +207,10 @@ _BODIES = {
     ],
     "sudoOff": [
         *_ACCOUNT,
+        # sudo from their main group: only changing that group takes it away, which HPC Hub doesn't do
+        "gid=$(printf '%s\\n' \"$line\" | cut -d: -f4)",
+        'for x in sudo wheel admin; do if [ "$(getent group "$x" | cut -d: -f3)" = "$gid" ]; then fail 13 "$w_main"; '
+        'fi; done',
         'for x in sudo wheel admin; do '
         "if getent group \"$x\" | cut -d: -f4 | tr ',' '\\n' | grep -qx -- \"$u\"; then "
         'gpasswd -d "$u" "$x" >/dev/null || fail 1 "$w_failed"; fi; done',
@@ -205,7 +233,7 @@ _BODIES = {
     "remove": [
         *_ACCOUNT,
         _HOME,
-        'if [ "$wipe" = 1 ] && { [ -z "$home" ] || [ "$home" = / ]; }; then fail 1 "$w_failed"; fi',
+        'if [ "$wipe" = 1 ] && ! alone; then fail 12 "$w_shared"; fi',
         'if [ "$wipe" = 1 ]; then userdel -r "$u" || fail 1 "$w_failed"; else userdel "$u" || fail 1 "$w_failed"; fi',
         'keep - 0',
         'say "$w_done"',
@@ -222,7 +250,10 @@ def _words(action: str, user: str) -> dict[str, str]:
             "w_none": t("backend.people.noAccount", user=user),
             "w_system": t("backend.people.systemAccount", user=user),
             "w_you": t("backend.people.yourself", user=user),
-            "w_nogroup": t("backend.people.noSudoGroup")}
+            "w_nogroup": t("backend.people.noSudoGroup"),
+            "w_homethere": t("backend.people.homeThere", user=user),
+            "w_shared": t("backend.people.homeShared", user=user),
+            "w_main": t("backend.people.mainGroup", user=user)}
 
 
 def _script(action: str, values: dict[str, str], body: str) -> str:
@@ -316,8 +347,8 @@ def _seen(said: str) -> str:
 
 
 def parse_list(output: str) -> dict | None:
-    """LIST's lines as people.list answers them: {you, admin, group, people: [{user, name, uid, sudo, locked, key,
-    last, you}]}, by uid. None when the script didn't answer (no @me line)."""
+    """LIST's lines as people.list answers them: {you, admin, group, people: [{user, name, uid, home, sudo, locked,
+    key, last, you}]}, by uid. None when the script didn't answer (no @me line)."""
     you, groups, accounts, state, last = None, [], [], {}, {}
     group_of: dict[str, tuple[str, set[str]]] = {}  # sudo group -> (its gid, its members)
     for line in output.splitlines():
@@ -351,7 +382,7 @@ def parse_list(output: str) -> dict | None:
         parts = row.split(":")
         if len(parts) != 7 or not parts[2].isdigit():
             continue
-        user, _, uid, gid, gecos, _, shell = parts
+        user, _, uid, gid, gecos, home, shell = parts
         if not FIRST_UID <= int(uid) <= LAST_UID or not user or _clean(user) != user:
             continue
         if shell.strip().rsplit("/", 1)[-1] in NO_SHELL:
@@ -359,7 +390,7 @@ def parse_list(output: str) -> dict | None:
         sudo = any(user in members or gid == g_id for g_id, members in group_of.values())
         key, locked = state.get(user, ("", ""))
         people.append({"user": user, "name": _clean(gecos.split(",")[0], NAME_LIMIT), "uid": int(uid),
-                       "sudo": sudo, "locked": locked == "1",
+                       "home": _clean(home, 300), "sudo": sudo, "locked": locked == "1",
                        "key": True if key == "1" else False if key == "0" else None,
                        "last": last.get(user, ""), "you": user == you})
     people.sort(key=lambda p: (p["uid"], p["user"]))

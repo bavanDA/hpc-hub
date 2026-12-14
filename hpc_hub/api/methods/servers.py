@@ -19,7 +19,6 @@ from .cluster_settings import NAME_LIMIT, _int, _text
 NEW_KEY = "hpchub_ed25519"  # the key Make a new key makes in ~/.ssh (never over one that is there)
 HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")  # a name or an IPv4 address; never "-x"
 USER = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._@-]*")
-KEY_LINE, PLAIN_COMMENT = my_key.KEY_LINE, my_key.PLAIN_COMMENT  # a public key line (People checks keys the same)
 # what Check's reasons (my_key.Result) say for a server
 CHECK = {"ok": "ok", "not_yet": "notYet", "no_vpn": "unreachable", "unreachable": "unreachable",
          "host_key": "hostKey", "unfinished": "unfinished", "no_ssh": "noSsh", "no_answer": "noAnswer"}
@@ -149,11 +148,10 @@ def check(host: str, port: int, user: str, key: str) -> dict:
 
 def _public_line(k: my_key.MyKey) -> str:
     """The key's public line, checked so it can only be a key: its comment goes when it isn't plain."""
-    m = KEY_LINE.fullmatch(k.public.strip())
-    if not m:
+    line = my_key.public_line(k.public)
+    if not line:
         raise ValueError(t("backend.servers.badPublicKey", file=k.file))
-    kind, body, comment = m.group(1), m.group(2), (m.group(3) or "").strip()
-    return f"{kind} {body}" + (f" {comment}" if PLAIN_COMMENT.fullmatch(comment) else "")
+    return line
 
 
 def put_key_script(line: str, host: str) -> str:
