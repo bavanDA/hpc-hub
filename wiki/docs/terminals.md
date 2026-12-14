@@ -22,7 +22,7 @@ A terminal on a compute node stops when the node's time is up. Check the time le
 
 The **Sessions** list on the **Terminals** page shows every session on each connected cluster, including tmux and screen sessions you started yourself. Select a session to open it again. To make the list wider or narrower, rest the pointer on its right edge for a moment, then drag; double-click the edge for the usual width.
 
-Open tabs share the strip at the top: they shrink to fit, and when there are too many, an arrow at each end shows that more tabs are past it and scrolls to them. The mouse wheel over the strip scrolls it too, and so does its scrollbar, which appears while the pointer is over the strip. Every scrollbar in HPC Hub works that way: thin, and shown only while the pointer is over what scrolls.
+Open tabs share the strip at the top. When there are too many to fit, an arrow at each end shows that more tabs are past it and scrolls to them. The mouse wheel over the strip scrolls it too, and so does its scrollbar, which appears while the pointer is over the strip. Every scrollbar in HPC Hub works that way: thin, and shown only while the pointer is over what scrolls.
 
 To rename or stop a session:
 

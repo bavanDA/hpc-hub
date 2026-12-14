@@ -40,10 +40,11 @@ export function TabStrip({ tabs, current, onChanged }:
     close(x.key)
     if (x.session && !x.ended) toast(t('terminals.tabs.stillRunning', { title: x.title }))
   }
-  // the tabs shrink to fit; past that the row scrolls: by the wheel, by an arrow at each end that says more tabs are
-  // past it, and by its scrollbar, which shows while the pointer is over the strip (index.css); the tab picked comes
-  // into view (2026-12-12: "the scroll at the top for tabs are weird"; 2026-12-14: "in vscode, it shows scroll when
-  // we hover over it and there is a triangle at the end of tabs to show it continues")
+  // a tab keeps its width, as VS Code's do (2026-12-14, tried shrinking them to fit: five tabs became "Claude ..."
+  // three times over, "the scroll got worse"); the row scrolls: by the wheel, by an arrow at each end that says more
+  // tabs are past it, and by its scrollbar, which shows while the pointer is over the strip (index.css); the tab
+  // picked comes into view (2026-12-12: "the scroll at the top for tabs are weird"; 2026-12-14: "in vscode, it
+  // shows scroll when we hover over it and there is a triangle at the end of tabs to show it continues")
   const row = useRef<HTMLDivElement>(null)
   const [over, setOver] = useState({ left: 0, right: 0 })
   const measure = () => { const el = row.current; if (el) setOver(overflow(el.scrollLeft, el.scrollWidth, el.clientWidth)) }
@@ -97,7 +98,7 @@ export function TabStrip({ tabs, current, onChanged }:
               letGo()
             }}
             onPointerCancel={letGo}
-            className={`flex h-full max-w-[220px] min-w-[96px] flex-1 basis-[220px] items-center gap-2 border-b-2 pr-1 pl-3 ${
+            className={`flex h-full max-w-[220px] min-w-[120px] shrink-0 items-center gap-2 border-b-2 pr-1 pl-3 ${
               x.key === current ? 'border-accent font-semibold' : 'border-transparent text-dim hover:bg-hover'}`}>
             <TabLabel tab={x} />
             <button aria-label={t('common.close')} title={x.session ? t('terminals.tabs.closeKeeps') : t('common.close')}
