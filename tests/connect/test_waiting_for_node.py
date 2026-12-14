@@ -107,3 +107,39 @@ def test_files_stay_usable_while_waiting_and_switch_to_compute_node(wait):
     assert got == "granted"
     assert seen == [(State.ALLOCATING, True, "")]
     assert s.connected and s.ssh.work_node == "n0042"
+
+
+@pytest.mark.parametrize("how", ["stopped", "refused", "granted"])
+def test_an_agent_that_joins_a_wait_never_asks_for_a_second_node(monkeypatch, how):
+    """An agent started while the card waits for a node waits for that same request. You pressing Stop waiting, or
+    Slurm refusing it, is its answer too: no new node request right after (review of #11)."""
+    import threading
+
+    from hpc_hub.compute.slurm import Allocation
+
+    s = ClusterSession(ClusterConfig(id="t", name="Test", host="login.example.edu"), None, Listener())
+    s.lines = []
+    monkeypatch.setattr(s, "_log", s.lines.append)
+    monkeypatch.setattr(s, "check_node", lambda: None)
+    asked = []
+    monkeypatch.setattr(s, "_allocate_guarded", lambda profile=None: asked.append(profile))
+    s.ssh = Ssh()
+    go = threading.Event()
+
+    def card_waits():  # the card's own request, ended by Stop waiting, a refusal or a node
+        go.wait(5)
+        if how == "granted":
+            s.allocation = Allocation(JOB, "n0042", owned=True)
+        s._set(State.CONNECTED, "" if how != "refused" else "No node: Invalid account")
+
+    s.state = State.ALLOCATING
+    s._thread = threading.Thread(target=card_waits, daemon=True)
+    s._thread.start()
+    got, done = [], threading.Event()
+    s.ensure_node(lambda a: (got.append(a), done.set()))
+    if how == "stopped":
+        s.cancel()
+    go.set()
+    assert done.wait(5)
+    assert asked == []
+    assert got == ([s.allocation] if how == "granted" else [None])

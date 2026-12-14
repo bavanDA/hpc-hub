@@ -171,14 +171,20 @@ class NodesMixin:
             on_done(host())
             return
 
+        # the card is waiting for a node: that request is ours too. Read now, as Stop waiting may end it before run()
+        waiting = self._thread if self.state == State.ALLOCATING else None
+
         def run():
             try:
-                if self.state == State.ALLOCATING and self._thread and self._thread is not threading.current_thread():
-                    self._thread.join()
-                self.check_node()
-                if not self.allocation and self.state == State.CONNECTED:
-                    self._cancel.clear()
-                    self._allocate_guarded(profile)
+                if waiting and waiting is not threading.current_thread():
+                    waiting.join()
+                if waiting and not self.allocation:  # you stopped waiting, or Slurm refused it: no new request
+                    self._log("The node request this waited for ended without a node")
+                else:
+                    self.check_node()
+                    if not self.allocation and self.state == State.CONNECTED:
+                        self._cancel.clear()
+                        self._allocate_guarded(profile)
             except Exception:  # noqa: BLE001 - on_done still runs, so whoever waits for the node isn't left hanging
                 self._log_traceback()
             on_done(self.allocation)

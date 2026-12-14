@@ -2,7 +2,7 @@ import { call } from '../../rpc'
 
 type Chunk = { data: string; total: number }
 type FileUrl = { url: string; size: number; mtime: number }
-type Cached = { data: Uint8Array; size: number; mtime: number }
+type Cached = { data: Uint8Array; url: string; size: number }
 
 const MAX_CACHE_ITEMS = 8
 const MAX_CACHE_BYTES = 80 * 1024 * 1024
@@ -91,14 +91,16 @@ export async function readFile(cluster: string, path: string, onProgress?: (done
   try {
     info = await call<FileUrl>('latex.file_url', { cluster, path })
   } catch (e) {
-    // Demo mode or older backend without latex.file_url falls back to chunked base64; real read errors propagate.
-    const msg = (e as Error).message || ''
-    if (!/unknown|no method|not found|demo/i.test(msg)) throw e
+    // Any failure of the fast path (demo, an older backend, a loopback the phone can't use, a read that failed):
+    // the chunks below read the file, or say why they can't
+    console.warn('PDF: fast loading failed, reading in chunks', e)
   }
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  // no url: too big for the backend's cache, read in chunks
   if (info?.url) {
+    // the url changes whenever the backend read the file again (also a rewrite within the same second)
     const hit = CACHE.get(key)
-    if (hit && hit.size === info.size && hit.mtime === info.mtime) {
+    if (hit && hit.url === info.url && hit.size === info.size) {
       CACHE.delete(key)
       CACHE.set(key, hit)
       onProgress?.(1)
@@ -106,11 +108,11 @@ export async function readFile(cluster: string, path: string, onProgress?: (done
     }
     try {
       const data = await fetchBinary(info.url, info.size, onProgress, signal)
-      remember(key, { data, size: info.size, mtime: info.mtime })
+      remember(key, { data, url: info.url, size: info.size })
       return data
     } catch (e) {
       if ((e as Error).name === 'AbortError' || signal?.aborted) throw e
-      // Loopback blocked (e.g. strict browser preview): fall back to RPC chunks
+      console.warn('PDF: the loopback read failed, reading in chunks', e)  // e.g. a strict browser preview
     }
   }
   return readChunks(cluster, path, onProgress, signal)

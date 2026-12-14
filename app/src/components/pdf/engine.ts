@@ -55,6 +55,6 @@ function workerFor(lib: Lib) {
 export function open(lib: Lib, data: Uint8Array) {
   // enableHWA: GPU-accelerated 2D canvases instead of software willReadFrequently; reuse one worker across opens
   return lib.getDocument({ data: data.slice(), worker: workerFor(lib), BinaryDataFactory: BundledData,
-    useWorkerFetch: false, useSystemFonts: false, enableHWA: true, enableXfa: false,
+    useWorkerFetch: false, useSystemFonts: false, isEvalSupported: false, enableHWA: true, enableXfa: false,
   } as Parameters<Lib['getDocument']>[0])
 }

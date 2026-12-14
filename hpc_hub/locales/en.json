@@ -7129,6 +7129,7 @@
         "exists": "{name} is there already",
         "insideItself": "A folder can't go inside itself",
         "couldNotRead": "Could not read file",
+        "tookTooLong": "Reading the file took too long",
         "noMainTex": "No .tex file with \\documentclass in {folder}",
         "givePath": "Give a path",
         "noFile": "No file {path}"
