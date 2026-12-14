@@ -28,7 +28,7 @@ describe('a pasted file above the box', () => {
     expect(view).toContain('onOpen={() => view(path)}')
     expect(view).toContain('<View.Provider value={setViewing}>')
     expect(view).toContain("useBack(() => setViewing(null), !!viewing)")  // Android's Back closes it
-    expect(whole).toMatch(/pdf\$\/i\.test\(path\) \? <PdfPreview/)
+    expect(whole).toContain("fileKind(path) === 'pdf' ? <PdfPreview")
     expect(whole).toContain('useEscape(onClose)')
   })
   it('the percentage comes for this file only', () => {

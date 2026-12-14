@@ -7,10 +7,13 @@ import { t } from '../../i18n'
 import { useGo } from '../../nav'
 import { ChatTitle } from '../chat/ChatTitle'
 import { ChatView } from '../chat/ChatView'
+import { FileView } from '../chat/FileView'
+import { openSpot } from '../chat/openSpot'
 import { chatAgentOf } from '../chat/agents'
 import { lastView, rememberView } from '../chat/tabs'
 import { chatState } from '../chat/useChat'
 import { setActiveCluster } from '../clusters/active'
+import { parent } from '../files/format'
 import { Button } from '../ui/Button'
 import { IconButton } from '../ui/IconButton'
 import { useToast } from '../useToast'
@@ -19,6 +22,7 @@ import { HistoryFrame } from './history/HistoryFrame'
 import { MenuItem } from './MenuItem'
 import { MonitorBar } from './MonitorBar'
 import { park } from './park'
+import { onPathClick } from './pathClick'
 import { Popover } from './Popover'
 import { start, type Tab } from './tabs'
 import { DeadBar } from './workspace/DeadBar'
@@ -71,6 +75,12 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
     }
   }, [tab])
 
+  // a file's path in it, clicked (makeTab.ts): the file shows over it, a folder opens in Code, as a chat's paths do
+  const [viewing, setViewing] = useState<string | null>(null)
+  useEffect(() => onPathClick(tab.key, (path) => { void openSpot(tab.cluster, '', { path }, go, toast, setViewing) }),
+    [tab, go, toast])
+  const closeView = () => { setViewing(null); tab.term.focus() }
+
   useEffect(() => { if (shown && !chat) tab.term.focus() }, [shown, tab, chat])
   // not on screen: out of the window, so xterm doesn't draw its output (park.ts); before paint, so it shows at once
   useLayoutEffect(() => park(tab.el, !shown || chat), [shown, tab, chat])
@@ -113,6 +123,9 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
       </div>
       {tab.session && tab.cluster && (card ? <DeadBar facts={facts} />
         : <MonitorBar cluster={tab.cluster} session={tab.session} node={tab.node} shown={shown} />)}
+      {viewing && shown && <FileView cluster={tab.cluster} path={viewing} onClose={closeView}
+        onCode={() => { setViewing(null); go('code', { cluster: tab.cluster, path: viewing }) }}
+        onFolder={() => { setViewing(null); go('files', { cluster: tab.cluster, path: parent(viewing) }) }} />}
       {menu && (
         <Popover x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
           <MenuItem onClick={() => { setMenu(null); copy(tab, toast) }}>{t('common.copy')}</MenuItem>

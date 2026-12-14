@@ -32,10 +32,12 @@ function goesOn(a: string, b: string, cols: number): boolean {
   return indent <= INDENT && indent === lead(a) && ALL_LINK.test(rest) && indent + rest.length <= ea
 }
 
-/** row(i): buffer row i's text, every cell (so a full row is cols long), or undefined past the buffer. */
-export function linksAt(row: (i: number) => string | undefined, cols: number, y: number): Found[] {
-  const text = row(y)
-  if (text === undefined) return []
+type Cell = { x: number; y: number }
+
+/** The rows around y that one link may run over, as one line, and where each of its characters is on screen. */
+function joinedAt(row: (i: number) => string | undefined, cols: number, y: number):
+  { joined: string; cell: (k: number) => Cell } | null {
+  if (row(y) === undefined) return null
   const joins = (i: number) => { const a = row(i), b = row(i + 1); return a !== undefined && b !== undefined && goesOn(a, b, cols) }
   let top = y, bottom = y
   for (let n = 0; n < 50 && top > 0 && joins(top - 1); n++) top--
@@ -53,12 +55,62 @@ export function linksAt(row: (i: number) => string | undefined, cols: number, y:
     const p = parts.findLast((q) => q.at <= k)!
     return { x: p.from + (k - p.at) + 1, y: p.y }
   }
-  const out: Found[] = []
+  return { joined, cell }
+}
+
+/** The addresses in a line, by where they start and end (end not included). */
+function urls(joined: string): { url: string; at: number; to: number }[] {
+  const out: { url: string; at: number; to: number }[] = []
   for (const m of joined.matchAll(URL)) {
     const url = m[0].replace(TRAILING, '')
-    if (url.length <= 'https://'.length) continue
-    const start = cell(m.index!), last = cell(m.index! + url.length - 1)
-    if (start.y <= y && last.y >= y) out.push({ url, start, end: last })
+    if (url.length > 'https://'.length) out.push({ url, at: m.index!, to: m.index! + url.length })
+  }
+  return out
+}
+
+/** row(i): buffer row i's text, every cell (so a full row is cols long), or undefined past the buffer. */
+export function linksAt(row: (i: number) => string | undefined, cols: number, y: number): Found[] {
+  const got = joinedAt(row, cols, y)
+  if (!got) return []
+  const out: Found[] = []
+  for (const u of urls(got.joined)) {
+    const start = got.cell(u.at), last = got.cell(u.to - 1)
+    if (start.y <= y && last.y >= y) out.push({ url: u.url, start, end: last })
+  }
+  return out
+}
+
+// A file's path in the output ("Wrote /home/jdoe/proj/notes/report.html."): one that starts at / or ~/ after a space,
+// a bracket, a quote or the start of the line, so words ("and/or"), relative bits and the paths inside an address
+// (after its host, or its "//") are never one. A path with one part ("/model", "/exit") is a command, not a file.
+const PATH = /(^|[\s([{"'`<=,;|])(~?\/[\w.+@%~/-]+)/g
+const PART = /^[\w.+@%~-]+$/
+
+/** text as a file path, or null: a full stop after it is the sentence's, never two slashes in a row. */
+export function asPath(text: string): string | null {
+  const path = text.replace(/\.+$/, '')
+  const parts = path.split('/')
+  const home = parts[0] === '~'
+  if (!home && parts[0] !== '') return null
+  const rest = parts.slice(1)
+  if (rest.at(-1) === '' && rest.length > 1) rest.pop()  // a folder's trailing slash
+  if (!rest.every((p) => PART.test(p) && !/^\.+$/.test(p))) return null
+  if (!home && rest.length < 2) return null
+  return path
+}
+
+/** The file paths in the rows around y (also ones wrapped over rows, like links), never inside an address. */
+export function pathsAt(row: (i: number) => string | undefined, cols: number, y: number): Found[] {
+  const got = joinedAt(row, cols, y)
+  if (!got) return []
+  const taken = urls(got.joined)
+  const out: Found[] = []
+  for (const m of got.joined.matchAll(PATH)) {
+    const at = m.index! + m[1].length
+    const path = asPath(m[2])
+    if (!path || taken.some((u) => at < u.to && at + path.length > u.at)) continue
+    const start = got.cell(at), last = got.cell(at + path.length - 1)
+    if (start.y <= y && last.y >= y) out.push({ url: path, start, end: last })
   }
   return out
 }
