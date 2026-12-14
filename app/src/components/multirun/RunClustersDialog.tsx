@@ -1,6 +1,7 @@
 // The chat's Turbo window (owner, 2026-12-08): every cluster HPC Hub knows, for the chat's project. Tick the ones
 // to use, put them in order, and see where the project goes, the account billed with its SUs, the queue and the QoS on
-// each, and the SU cap on each (owner, 2026-12-13: only SU the run really spent count). One of them runs the agent (owner, 2026-12-12: no core for a watcher on every cluster). "Use these" keeps the picks (multirun.save_picks) and sends them into the chat in one line the
+// each, the SU cap on each (owner, 2026-12-13: only SU the run really spent count), and Jobs here on each (owner,
+// 2026-12-13: off, the cluster stays in the run, with the project or the agent, but no job goes there). One of them runs the agent (owner, 2026-12-12: no core for a watcher on every cluster). "Use these" keeps the picks (multirun.save_picks) and sends them into the chat in one line the
 // hpchub skill reads; `hpchub clusters` hands the agent the same picks.
 import { ChevronDown, ChevronUp, FolderOpen } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -19,7 +20,7 @@ import { FolderPicker } from '../projects/FolderPicker'
 import { Spinner } from '../ui/Spinner'
 import { n } from '../usage/format'
 import { Pill } from '../ui/Pill'
-import { accountOf, agentRow, biggest, capText, merged, moved, parseCap, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
+import { accountOf, agentRow, biggest, capText, merged, moved, noJobsAnywhere, parseCap, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
 
 type Props = { cluster: string; folder: string; onClose: () => void; onSend: (message: string) => void }
 
@@ -66,6 +67,7 @@ export function RunClustersDialog({ cluster, folder, onClose, onSend }: Props) {
   const capOf = (r: PickRow) => caps[r.id] ?? capText(r.su_cap)
   // a used cluster with a cap that isn't a whole number: nothing goes until it is
   const badCap = !!rows?.some((r) => (r.use || r.here) && r.connected && parseCap(capOf(r)) === 'bad')
+  const allOff = !!rows && noJobsAnywhere(rows)  // Jobs here off on every ticked cluster: nothing goes until one is on
   const typeCap = (id: string, text: string) => {
     setCaps((c) => ({ ...c, [id]: text }))
     const cap = parseCap(text)
@@ -82,7 +84,8 @@ export function RunClustersDialog({ cluster, folder, onClose, onSend }: Props) {
     <EDialog title={t('terminals.chat.runClusters.title')} width={860} onClose={onClose} actions={<>
       <span className="flex-1" />
       <EButton onClick={onClose}>{t('common.cancel')}</EButton>
-      <EButton kind="primary" disabled={!chosen.length || saving || badCap} title={chosen.length ? undefined : t('terminals.chat.runClusters.pickOne')}
+      <EButton kind="primary" disabled={!chosen.length || saving || badCap || allOff}
+        title={!chosen.length ? t('terminals.chat.runClusters.pickOne') : allOff ? t('terminals.chat.runClusters.allOff') : undefined}
         onClick={use}>{saving && <Spinner size={14} />}{t('terminals.chat.runClusters.useThese')}</EButton>
     </>}>
       <div className="px-5 pb-3 text-sm text-dim">
@@ -113,6 +116,7 @@ export function RunClustersDialog({ cluster, folder, onClose, onSend }: Props) {
           ))}
         </ol>
       )}
+      {allOff && <p className="px-5 pt-3 text-sm text-bad">{t('terminals.chat.runClusters.allOff')}</p>}
       {browse && <FolderPicker cluster={{ id: browse.id, name: browse.name, connected: true }}
         start={browse.folder} onClose={() => setBrowse(null)}
         onPick={(path) => { change(browse.id, (x) => ({ ...x, folder: path })); setBrowse(null) }} />}
@@ -152,7 +156,7 @@ function suText(s: SuLeft): string {
 
 const ICON = 'grid size-8 shrink-0 place-items-center rounded-md text-dim hover:bg-hover active:bg-pressed disabled:opacity-30 disabled:hover:bg-transparent'
 
-function ClusterRow({ r, boss, first, last, su, cap, onCap, cluster, session, onChange, onMove, onBrowse }: {
+export function ClusterRow({ r, boss, first, last, su, cap, onCap, cluster, session, onChange, onMove, onBrowse }: {
   r: PickRow; boss: boolean; first: boolean; last: boolean; su?: Record<string, SuLeft>; cap: string
   onCap: (text: string) => void; cluster?: Cluster; session?: Session
   onChange: (fn: (r: PickRow) => PickRow) => void; onMove: (by: -1 | 1) => void; onBrowse: () => void }) {
@@ -188,7 +192,7 @@ function ClusterRow({ r, boss, first, last, su, cap, onCap, cluster, session, on
         <p className="pb-2 text-sm text-dim">{t('terminals.chat.runClusters.connect')}</p>
         {cluster && <NotConnected compact cluster={cluster} session={session} what="" />}
       </div>}
-      {r.connected && <div className="grid grid-cols-2 gap-x-3 gap-y-2 pt-2 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,.95fr)]">
+      {r.connected && <div className="grid grid-cols-2 gap-x-3 gap-y-2 pt-2 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,.95fr)_auto]">
         <Labeled label={t('terminals.chat.runClusters.folder')}>
           <span className="flex min-w-0 gap-1.5">
             <input value={r.folder} readOnly={r.here} spellCheck={false} aria-label={t('terminals.chat.runClusters.folder')}
@@ -228,7 +232,14 @@ function ClusterRow({ r, boss, first, last, su, cap, onCap, cluster, session, on
             className={`h-9 min-w-0 text-sm tabular-nums ${BOX} aria-invalid:border-bad`} />
           {capBad && on && <span className="text-xs text-bad">{t('terminals.chat.runClusters.capBad', { cluster: r.name })}</span>}
         </Labeled>
+        <Labeled label={t('terminals.chat.runClusters.jobsHere')}>
+          <span className="flex h-9 items-center" title={t('terminals.chat.runClusters.jobsHereTip', { cluster: r.name })}>
+            <input type="checkbox" checked={r.jobs} className="size-4 accent-[var(--color-accent)]"
+              aria-label={t('terminals.chat.runClusters.jobsHereOf', { name: r.name })}
+              onChange={(e) => onChange((x) => ({ ...x, jobs: e.target.checked }))} /></span>
+        </Labeled>
       </div>}
+      {r.connected && on && !r.jobs && <p className="pt-1.5 text-xs text-dim">{t('terminals.chat.runClusters.jobsOff', { cluster: r.name })}</p>}
     </li>
   )
 }

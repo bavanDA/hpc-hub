@@ -87,6 +87,7 @@ export function RunBoard({ run }: { run: RunSummary }) {
                 <td className="h-9 px-4 font-medium whitespace-nowrap">{j.name}</td>
                 {clusters.map((c) => <td key={c.id} className="px-3">
                   {j.cells[c.id] === 'capped' ? <Capped>{cellText('capped')}</Capped>
+                    : j.cells[c.id] === 'nojobs' ? <span className="whitespace-nowrap text-dim">{cellText('nojobs')}</span>
                     : c.id in j.cells ? <Pill kind={cellKind(j.cells[c.id])}>{cellText(j.cells[c.id])}</Pill>
                     : <span className="text-dim">{cellText(undefined)}</span>}</td>)}
               </tr>

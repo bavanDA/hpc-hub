@@ -40,7 +40,8 @@ def _save(runs: dict[str, dict], path: Path | None = None) -> None:
 def add(run: dict, sent: dict) -> None:
     """A run was submitted (sent: ops.submit's answer): its clusters without the agent are visited from now on. A run
     of an older HPC Hub has an agent on each."""
-    clusters = [c["id"] for c in run["clusters"] if not c.get("agent") and c["id"] in sent]
+    clusters = [c["id"] for c in run["clusters"]
+                if not c.get("agent") and c.get("jobs") is not False and c["id"] in sent]  # Jobs here off: none
     if clusters:
         with _lock:
             _save({**load(), run["id"]: {"clusters": clusters, "created": int(time.time())}})

@@ -216,7 +216,7 @@ def test_setup_needs_the_cluster_it_runs_on_and_jobs_it_can_plan(world):
     got = _ask(world, "setup", {**SETUP, "jobs": [{"name": "g07", "mem": "lots"}]})
     assert not got["ok"] and "can't be planned" in got["error"] and "lots" in got["error"]
     got = _ask(world, "setup", {**SETUP, "jobs": [{"name": "g07", "mem": "4T"}]})
-    assert not got["ok"] and "so the run can't start from there" in got["error"]
+    assert not got["ok"] and "need 4096 GB. The project is on Wulver, but it can't take the jobs" in got["error"]
     assert world.asked == [] and world.did("setup") == []
 
 
@@ -416,7 +416,7 @@ def test_the_agents_cluster_must_take_some_of_the_jobs(world):
                                      memory_gb={"day": 180})
     args = {**SETUP, "clusters": [{"id": "wulver"}, {"id": "yale", "agent": "claude"}]}
     got = _ask(world, "setup", args)
-    assert not got["ok"] and "The run's agent is on Yale, so pick another cluster for it" in got["error"]
+    assert not got["ok"] and "The run's agent is on Yale, but that cluster can't take the jobs" in got["error"]
     assert world.asked == [] and world.did("setup") == []
 
 

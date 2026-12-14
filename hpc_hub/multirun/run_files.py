@@ -2,7 +2,8 @@
 
 In the project's repo, on the branch hpc-hub-runs (BRANCH), .hpchub/runs/<run>/ (shared through GitHub):
     run.json            the run: clusters with their rank and folder, the agent on one of them; jobs; fix_tries...
-    order/<cluster>     the jobs in the order that cluster starts them, "<job> <nice>" a line (plan.py)
+    order/<cluster>     the jobs in the order that cluster starts them, "<job> <nice>" a line (plan.py). None for a
+                        cluster with Jobs here off ("jobs": false in run.json): the scripts send nothing there
     minutes             "<job> <its time limit in minutes>" a line
     claims/<job>        "<cluster> <epoch> <rank> <round>": made by the job that started first (bin/claim.sh). It holds
                         until the job is fixed, which starts its next round
@@ -101,7 +102,9 @@ def normalized(run: dict) -> dict:
                           **{k: c[k] for k in SIZES if c.get(k)},
                           # the SU cap there (caps/<cluster> holds it for the scripts), and its billing for 1 SU an hour
                           **({"su_cap": su_cap(c["su_cap"])} if su_cap(c.get("su_cap")) is not None else {}),
-                          **({"su_per": int(c["su_per"])} if int(c.get("su_per") or 1) != 1 else {})}
+                          **({"su_per": int(c["su_per"])} if int(c.get("su_per") or 1) != 1 else {}),
+                          # Jobs here off: in the run, but no order/<cluster>, so no job is ever sent there
+                          **({"jobs": False} if c.get("jobs") is False else {})}
                          for c in run["clusters"]],
             "jobs": [{k: j.get(k, "") for k in ("name", "script", "args", "mem", "cores", "time")}
                      for j in run["jobs"]],

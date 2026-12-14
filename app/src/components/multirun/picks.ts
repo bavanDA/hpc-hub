@@ -54,18 +54,25 @@ export function merged(old: PickRow[], fresh: PickRow[]): PickRow[] {
     if (!f) continue
     by.delete(o.id)
     const filled = !o.account && !!f.account  // its account wasn't known before: the backend's pick comes in
-    out.push(filled ? { ...f, use: o.use, folder: o.folder, agent: o.agent, rank: o.rank }
-      : qosFor({ ...f, use: o.use, folder: o.folder, agent: o.agent, rank: o.rank, su_cap: o.su_cap, account: o.account,
+    out.push(filled ? { ...f, use: o.use, folder: o.folder, agent: o.agent, rank: o.rank, jobs: o.jobs }
+      : qosFor({ ...f, use: o.use, folder: o.folder, agent: o.agent, rank: o.rank, su_cap: o.su_cap, jobs: o.jobs, account: o.account,
         partition: o.partition || f.partition, qos: o.qos || f.qos }))
   }
   return ranked([...out, ...[...by.values()].map((r) => ({ ...r, agent: '' as const }))])
+}
+
+/** Every ticked cluster has Jobs here off: no job could go anywhere. */
+export function noJobsAnywhere(rows: PickRow[]): boolean {
+  const on = rows.filter(used)
+  return on.length > 0 && on.every((r) => r.jobs === false)
 }
 
 /** The ticked clusters, in their order, as multirun.save_picks takes them. */
 export function picked(rows: PickRow[]): Pick[] {
   const at = agentRow(rows)
   return rows.filter(used).map((r, i) => ({ id: r.id, rank: i + 1, folder: r.folder.trim(), partition: r.partition,
-    account: r.account, qos: r.qos, agent: r === at ? r.agent || 'claude' : '', su_cap: r.su_cap ?? null }))
+    account: r.account, qos: r.qos, agent: r === at ? r.agent || 'claude' : '', su_cap: r.su_cap ?? null,
+    jobs: r.jobs !== false }))
 }
 
 /** An SU cap as typed: '' is no cap (null), whole SU with or without thousands commas ("1,500") is that number;

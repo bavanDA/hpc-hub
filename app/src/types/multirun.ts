@@ -18,6 +18,7 @@ export type RunList = { runs: RunSummary[]; errors: string[] }
 /** One job's copy on one cluster. */
 export type Cell = 'waiting' | 'running' | 'cancelled' | 'tie' | 'failed' | 'fixed' | 'done' | 'lost' | 'noclaim'
   | 'capped'  // not sent: the cluster's SU cap is reached
+  | 'nojobs'  // Jobs here is off for the cluster: no job goes there
 
 export type Board = {
   // a cluster the job is too big for has no cell; claimed_by: the cluster that has the job ("" while nobody does)
@@ -60,6 +61,7 @@ export type PickRow = {
   qos: string
   free_qos: string[]
   su_cap: number | null  // whole SU this run may spend here; null: no cap
+  jobs: boolean  // Jobs here: off, it stays in the run (the project, the agent) but no job goes there
 }
 
 export type Picker = { project: string; rows: PickRow[] }
@@ -68,4 +70,4 @@ export type Picker = { project: string; rows: PickRow[] }
 export type SuLeft = { left: number; cap: number; used: number; period: string }
 
 export type Pick = { id: string; rank: number; folder: string; partition: string; account: string; qos: string; agent: string
-  su_cap: number | null }
+  su_cap: number | null; jobs: boolean }

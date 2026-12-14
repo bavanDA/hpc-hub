@@ -54,9 +54,9 @@ How a run works:
      put them in order and press **Use these**. Wait for their message.
    - A message that starts with "Use these clusters, in this order:" comes from that button. Each cluster in it
      reads `<rank>. <name> [<id>] (account <account>; queue <partition>; priority <qos>; folder <folder>).`, one of
-     them with `; agent <Claude|Codex>` before the `)`, a cluster may end with `; SU cap <SU>`, and
-     `default` means the cluster's own setting (leave that field out). Run `hpchub clusters` again: `"picked"`
-     has the same picks.
+     them with `; agent <Claude|Codex>` before the `)`, a cluster may end with `; SU cap <SU>` and
+     `; no jobs here`, and `default` means the cluster's own setting (leave that field out). Run `hpchub clusters`
+     again: `"picked"` has the same picks.
    - Only if the button can't be used, ASK the user to rank the clusters and say which one runs the
      agent (claude or codex). Never pick the order yourself.
    The cluster you run on holds the project: it must be one of them. A cluster may name its own `"folder"`.
@@ -73,7 +73,7 @@ How a run works:
    copies still run. Report each cluster's `jobs`, `later`, `watcher` and `error`.
 7. Report progress with `hpchub status '{"run": "<id>"}'`: each job's cell on each cluster (waiting, running,
    done, failed, fixed, cancelled, lost when it ran elsewhere, noclaim when its node could not reach GitHub, capped
-   when that cluster reached its SU cap), `claimed_by`, `su` (each cluster's SU used and cap), when the agent last
+   when that cluster reached its SU cap, nojobs where Jobs here is off), `claimed_by`, `su` (each cluster's SU used and cap), when the agent last
    looked, and `clusters` that did not answer. Explain failures and the fixes in `hpchub notes`.
 
 `hpchub stop '{"run": "<id>"}'` cancels the waiting jobs and the agent (HPC Hub asks first). `hpchub status`
@@ -88,3 +88,5 @@ with no run lists the runs in this project.
 - Never change the `hpc-hub-runs` branch or the files in `~/.hpc-hub/runs` yourself.
 - The SU cap on a cluster is the user's. Once the run's jobs there used it up, no new job starts there; running ones
   finish. Tell the user; only they change it (Change cap on the Jobs page). Never work around it.
+- A cluster with Jobs here off (`"jobs": false` in `"picked"`) stays in the run but gets no jobs. Only the user
+  changes it, in the Turbo window. Never work around it.

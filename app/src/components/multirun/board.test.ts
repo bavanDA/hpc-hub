@@ -9,7 +9,7 @@ const board = (cells: Record<string, string>[]): Board =>
 describe('a cell', () => {
   it.each([['running', 'success'], ['done', 'success'], ['waiting', 'warning'], ['fixed', 'warning'],
     ['failed', 'danger'], ['cancelled', 'neutral'], ['tie', 'neutral'], ['lost', 'neutral'], ['', 'neutral'],
-    ['requeued', 'neutral'], ['capped', 'warning']])('%s looks %s', (state, kind) => expect(cellKind(state)).toBe(kind))
+    ['requeued', 'neutral'], ['capped', 'warning'], ['nojobs', 'neutral']])('%s looks %s', (state, kind) => expect(cellKind(state)).toBe(kind))
   it('says its state in words, and one it does not know as it came', () => {
     expect(cellText('lost')).toBe('Runs elsewhere')
     expect(cellText('tie')).toBe('Gave way')
@@ -17,6 +17,7 @@ describe('a cell', () => {
     expect(cellText('')).toBe('Unknown')
     expect(cellText(undefined)).toBe('Not sent here')  // too big for that cluster: no cell
     expect(cellText('capped')).toBe('Not sent: SU cap reached')
+    expect(cellText('nojobs')).toBe('No jobs here')  // Jobs here is off for that cluster
   })
 })
 

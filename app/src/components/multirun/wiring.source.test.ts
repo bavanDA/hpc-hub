@@ -71,7 +71,7 @@ describe('The SU cap', () => {
     const dialog = (await import('./RunClustersDialog.tsx?raw')).default
     expect(dialog).toContain("placeholder={t('terminals.chat.runClusters.noCap')} title={t('terminals.chat.runClusters.capTip', { cluster: r.name })}")
     expect(dialog).toContain("t('terminals.chat.runClusters.capBad', { cluster: r.name })")
-    expect(dialog).toContain('disabled={!chosen.length || saving || badCap}')
+    expect(dialog).toContain('disabled={!chosen.length || saving || badCap || allOff}')
   })
   it('shows on the board above the jobs, and Change cap is for the run the board reads', () => {
     expect(board.indexOf('<SuRow')).toBeLessThan(board.indexOf('<table'))
@@ -80,5 +80,16 @@ describe('The SU cap', () => {
     expect(board).toContain('<CapDialog where={where} cid={capping.id}')
     expect(board).toContain('onSaved={read}')
     expect(board).toMatch(/\{line\.full && <>[\s\S]*multirun\.board\.changeCap/)  // only at the cap
+  })
+})
+
+describe('Jobs here', () => {
+  it('stops "Use these" while every ticked cluster has it off, and says why', async () => {
+    const dialog = (await import('./RunClustersDialog.tsx?raw')).default
+    expect(dialog).toContain('const allOff = !!rows && noJobsAnywhere(rows)')
+    expect(dialog).toContain("{allOff && <p className=\"px-5 pt-3 text-sm text-bad\">{t('terminals.chat.runClusters.allOff')}</p>}")
+  })
+  it('shows on the board as plain words in each job of that cluster', () => {
+    expect(board).toContain("j.cells[c.id] === 'nojobs' ? <span className=\"whitespace-nowrap text-dim\">{cellText('nojobs')}</span>")
   })
 })

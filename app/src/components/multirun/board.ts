@@ -6,17 +6,17 @@ import type { Status } from '../ui/status'
 import { ago } from '../terminals/sessionText'
 import { n } from '../usage/format'
 
-const CELLS = ['waiting', 'running', 'cancelled', 'tie', 'failed', 'fixed', 'done', 'lost', 'noclaim', 'capped'] as const
+const CELLS = ['waiting', 'running', 'cancelled', 'tie', 'failed', 'fixed', 'done', 'lost', 'noclaim', 'capped', 'nojobs'] as const
 const KIND: Record<string, Status> = {
   running: 'success', done: 'success', waiting: 'warning', fixed: 'warning', failed: 'danger',
-  cancelled: 'neutral', tie: 'neutral', lost: 'neutral', noclaim: 'danger', capped: 'warning',
+  cancelled: 'neutral', tie: 'neutral', lost: 'neutral', noclaim: 'danger', capped: 'warning', nojobs: 'neutral',
 }
 
 /** The pill's look for a job's copy on a cluster. */
 export const cellKind = (state: string): Status => KIND[state] ?? 'neutral'
 
 /** What a cell says; a state this app doesn't know yet shows as it came. undefined: the job never goes to that
- * cluster (too big for its nodes). */
+ * cluster (too big for its nodes); nojobs: Jobs here is off there. */
 export const cellText = (state: string | undefined): string => state === undefined ? t('multirun.cell.notHere')
   : (CELLS as readonly string[]).includes(state) ? t(`multirun.cell.${state}` as TextKey)
     : state || t('multirun.cell.unknown')

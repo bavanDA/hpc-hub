@@ -185,12 +185,12 @@ def data_step(run: dict, source: str, data: str, copy_chats: bool) -> dict | Non
     """What still has to be copied that git doesn't carry (big files, data, results kept out of git), for the
     caller to start with the projects' copy (api/methods/projects_copy.py projects.copy: to, into, how, skip,
     chats). It copies the folder into <into>/<the source folder's name>: "same_name" says whether that is the
-    cluster's folder. None when data is "none"."""
+    cluster's folder. None when data is "none". A cluster with Jobs here off gets no copy: no job runs there."""
     if data not in ("globus", "laptop"):
         return None
     src = _cluster(run, source)["folder"].rstrip("/")
     name = posixpath.basename(src)
-    others = [c for c in run["clusters"] if c["id"] != source]
+    others = [c for c in run["clusters"] if c["id"] != source and c.get("jobs") is not False]
     return {"how": data, "from": source, "to": [c["id"] for c in others], "name": name,
             "into": {c["id"]: posixpath.dirname(c["folder"].rstrip("/")) or "~" for c in others},
             "same_name": {c["id"]: posixpath.basename(c["folder"].rstrip("/")) == name for c in others},
@@ -346,7 +346,8 @@ def submit(sessions: dict[str, Any], run: dict, say: Say) -> dict:
     plan = run_files.plan_of(run)
     out = {}
     for entry in plan["clusters"]:
-        if entry["eligible"]:
+        # Jobs here off: no job goes there, but it gets the sync clone, and the watcher where the agent is
+        if entry["eligible"] or entry.get("jobs") is False:
             out[entry["id"]] = _submit_one(sessions.get(entry["id"]), run, plan, entry, say)
     return out
 
@@ -379,23 +380,8 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
             res_out["error"] = t("backend.multirun.error.writeFailed", cluster=name,
                                  error=_tail(put.stderr) or f"exit {put.returncode}")
             return res_out
-        jobs = " ".join(shlex.quote(j) for j in entry["order"])
-        sent = _run(s, f"sh {run_files.sync_bin(rid)}/send.sh {rid} {shlex.quote(cid)} {jobs}")
-        why = ""
-        for line in sent.stdout.splitlines():
-            parts = line.split(" ", 2)
-            if parts[0] == "ok" and len(parts) == 3:
-                res_out["jobs"][parts[1]] = parts[2].strip()
-            elif parts[0] == "fail" and len(parts) >= 2:
-                why = parts[2].strip() if len(parts) == 3 else ""
-        res_out["later"] = [j for j in entry["order"] if j not in res_out["jobs"]]
-        if not res_out["jobs"]:
-            res_out["error"] = t("backend.multirun.submit.noneSent", cluster=name,
-                                 error=why or _tail(sent.stderr) or f"exit {sent.returncode}")
-            # the watcher still starts, and they go when the queue takes them
-        elif res_out["later"]:
-            say(t("backend.multirun.submit.queueFull", cluster=name, n=len(res_out["jobs"]),
-                  rest=len(res_out["later"])))
+        if entry["order"]:  # none with Jobs here off: send.sh never runs there
+            _send(s, rid, cid, name, entry["order"], res_out, say)
         if not watched:
             return res_out
         if scron:
@@ -414,6 +400,26 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         res_out["error"] = t("backend.multirun.unreachable", cluster=name, error=message(e))
     return res_out
+
+
+def _send(s: Any, rid: str, cid: str, name: str, order: list[str], res_out: dict, say: Say) -> None:
+    """The cluster's jobs into its queue (bin/send.sh): res_out's "jobs", "later" and "error"."""
+    jobs = " ".join(shlex.quote(j) for j in order)
+    sent = _run(s, f"sh {run_files.sync_bin(rid)}/send.sh {rid} {shlex.quote(cid)} {jobs}")
+    why = ""
+    for line in sent.stdout.splitlines():
+        parts = line.split(" ", 2)
+        if parts[0] == "ok" and len(parts) == 3:
+            res_out["jobs"][parts[1]] = parts[2].strip()
+        elif parts[0] == "fail" and len(parts) >= 2:
+            why = parts[2].strip() if len(parts) == 3 else ""
+    res_out["later"] = [j for j in order if j not in res_out["jobs"]]
+    if not res_out["jobs"]:
+        res_out["error"] = t("backend.multirun.submit.noneSent", cluster=name,
+                             error=why or _tail(sent.stderr) or f"exit {sent.returncode}")
+        # the watcher still starts, and they go when the queue takes them
+    elif res_out["later"]:
+        say(t("backend.multirun.submit.queueFull", cluster=name, n=len(res_out["jobs"]), rest=len(res_out["later"])))
 
 
 # ---------------------------------------------------------------- status
@@ -558,9 +564,10 @@ def _cell(job: str, cid: str, live: str | None, known: bool, events: list, owner
 
 def status(sessions: dict[str, Any], run_id: str, folder_by_cluster: dict[str, str]) -> dict:
     """The run's board: {"jobs": [{"name", "cells": {cluster id: waiting|running|cancelled|tie|failed|fixed|done|
-    lost|noclaim}}], "watchers": {cluster id: {"agent", "last_look", "kind"}}, "notes": [{"time", "who", "text"}],
-    "events": [line], "clusters": {cluster id: {"answered": bool, "error": str}}}. The shared files come from the
-    first cluster that has them; each connected cluster adds its own queue and watcher."""
+    lost|noclaim|capped|nojobs (Jobs here off)}}], "watchers": {cluster id: {"agent", "last_look", "kind"}},
+    "notes": [{"time", "who", "text"}], "events": [line], "clusters": {cluster id: {"answered": bool, "error": str}}}.
+    The shared files come from the first cluster that has them; each connected cluster adds its own queue and
+    watcher."""
     looks: dict[str, dict] = {}
     answered: dict[str, dict] = {}
     for cid, folder in folder_by_cluster.items():
@@ -579,12 +586,16 @@ def status(sessions: dict[str, Any], run_id: str, folder_by_cluster: dict[str, s
     run = shared["run"] or {"clusters": [{"id": c} for c in folder_by_cluster], "jobs": []}
     events = _events([line for x in looks.values() for line in x["events"]])
     clusters = [c["id"] for c in run["clusters"]]
+    off = {c["id"] for c in run["clusters"] if c.get("jobs") is False}  # Jobs here off: no job goes there
     su = _su(clusters, looks, shared.get("caps") or {})
     jobs = []
     for j in run.get("jobs", []):
         owner = _owner(shared["claims"].get(j["name"]) or [], _round(j["name"], events))
         cells = {}
         for cid in clusters:
+            if cid in off:
+                cells[cid] = "nojobs"
+                continue
             if shared["order"] and j["name"] not in shared["order"].get(cid, []):
                 continue  # not one of this cluster's jobs (too big for it)
             look = looks.get(cid)

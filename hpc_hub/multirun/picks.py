@@ -1,6 +1,7 @@
 """The clusters you picked for a project's runs, in the chat's Clusters window: which ones, their order (1 = best;
 the first one starts at the top of the job list), where the project goes on each, the queue, the group billed and the
-priority (QoS), and the one cluster the agent runs on ("agent" is "" on the others). Kept in HPC Hub's own
+priority (QoS), the one cluster the agent runs on ("agent" is "" on the others), and "jobs": False on a cluster whose
+Jobs here box is off (it stays in the run but no job goes there; absent: on). Kept in HPC Hub's own
 settings per project (the chat's cluster and folder), in cluster-picks.json;
 `hpchub clusters` hands them to the agent as "picked", so it never has to ask for them again.
 
@@ -58,8 +59,9 @@ def su_cap(value) -> int | None:
 
 def cleaned(picks: object) -> list[dict]:
     """The picks in their order, ranks 1, 2, 3...: each {"id", "rank", "folder", "partition", "account", "qos",
-    "agent", "su_cap"}. One of them has the agent: the first that names one (picks kept by an older HPC Hub name one
-    on every cluster), else the first. Raises ValueError for anything else."""
+    "agent", "su_cap"}, and "jobs": False where Jobs here is off (only false turns it off). One of them has the agent:
+    the first that names one (picks kept by an older HPC Hub name one on every cluster), else the first. Raises
+    ValueError for anything else, and when no cluster takes jobs."""
     if not isinstance(picks, list) or not all(isinstance(p, dict) and str(p.get("id") or "").strip() for p in picks):
         raise ValueError(t("backend.multirun.picks.bad"))
     ids = [str(p["id"]).strip() for p in picks]
@@ -72,6 +74,8 @@ def cleaned(picks: object) -> list[dict]:
             su_cap(p.get("su_cap"))
         except (ValueError, TypeError):
             raise ValueError(t("backend.multirun.capBad", cluster=p["id"])) from None
+    if picks and all(p.get("jobs") is False for p in picks):
+        raise ValueError(t("backend.multirun.picks.allOff"))
 
     def rank(p: dict) -> int:
         r = p.get("rank")
@@ -80,7 +84,8 @@ def cleaned(picks: object) -> list[dict]:
     boss = next((p for p in ordered if p.get("agent")), ordered[0] if ordered else None)
     return [{"id": str(p["id"]).strip(), "rank": n, "folder": str(p.get("folder") or "").strip(),
              **{k: str(p.get(k) or "").strip() for k in ("partition", "account", "qos")},
-             "agent": (p.get("agent") or "claude") if p is boss else "", "su_cap": su_cap(p.get("su_cap"))}
+             "agent": (p.get("agent") or "claude") if p is boss else "", "su_cap": su_cap(p.get("su_cap")),
+             **({"jobs": False} if p.get("jobs") is False else {})}
             for n, p in enumerate(ordered, 1)]
 
 
@@ -120,7 +125,8 @@ def save(cluster: str, folder: str, picks: object, path: Path | None = None) -> 
 def message(picks: list[dict], names: dict[str, str]) -> str:
     """One line for the chat, the same shape each time so the agent (skill/SKILL.md) reads it: "Use these clusters,
     in this order: 1. Expanse [sdsc] (account abc123; queue shared; priority normal; folder ~/proj; agent Claude).
-    2. ...". One cluster has the agent; the others say nothing about it."""
+    2. ...". One cluster has the agent; the others say nothing about it. A cluster with Jobs here off ends with
+    "; no jobs here"."""
     items = [str(t("backend.multirun.picks.itemAgent" if p["agent"] else "backend.multirun.picks.item", n=p["rank"],
                    name=names.get(p["id"], p["id"]), id=p["id"],
                    account=p["account"] or t("backend.multirun.picks.default"),
@@ -128,7 +134,8 @@ def message(picks: list[dict], names: dict[str, str]) -> str:
                    qos=p["qos"] or t("backend.multirun.picks.default"),
                    folder=p["folder"] or t("backend.multirun.picks.default"),
                    agent=AGENT_NAMES.get(p["agent"], p["agent"]),
-                   cap=t("backend.multirun.picks.cap", cap=f"{p['su_cap']:,}") if p.get("su_cap") is not None else ""))
+                   cap=t("backend.multirun.picks.cap", cap=f"{p['su_cap']:,}") if p.get("su_cap") is not None else "",
+                   jobs=t("backend.multirun.picks.noJobs") if p.get("jobs") is False else ""))
              for p in picks]
     return str(t("backend.multirun.picks.message", clusters=" ".join(items)))
 
@@ -202,7 +209,8 @@ def row(s, here: str, folder: str, home: str, pick: dict | None, hidden: str, us
     out = {"id": cid, "name": s.cfg.name, "connected": bool(getattr(s, "connected", False)), "here": cid == here,
            "use": use or cid == here, "rank": pick.get("rank") or 0,
            "folder": folder if cid == here else (pick.get("folder") or folder_on(cid, here, folder, home)),
-           "agent": pick.get("agent", ""), "su_cap": pick.get("su_cap"), "known": bool(lim and lim.partitions),
+           "agent": pick.get("agent", ""), "su_cap": pick.get("su_cap"), "jobs": pick.get("jobs") is not False,
+           "known": bool(lim and lim.partitions),
            "account": "", "accounts": [], "partition": "", "queues": [], "qos": "", "free_qos": []}
     if not out["known"]:
         out.update({k: pick.get(k, "") for k in ("partition", "account", "qos")})

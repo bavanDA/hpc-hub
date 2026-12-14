@@ -90,8 +90,8 @@ def _queues(s) -> list[dict]:
 
 def clusters(req: Request, cid: str, ctx: Context) -> dict:
     """The connected clusters, and the ones you picked for this project in the chat's Clusters window ("picked", in
-    their order: each {"id", "rank", "folder", "partition", "account", "qos", "agent"}, the agent on one of them; []
-    when none were picked)."""
+    their order: each {"id", "rank", "folder", "partition", "account", "qos", "agent", "su_cap"}, the agent on one of
+    them, and "jobs": False where Jobs here is off; [] when none were picked)."""
     return {"clusters": [{"id": i, "name": s.cfg.name, "here": i == cid, "limits": limits_of(s), "queues": _queues(s)}
                          for i, s in ctx.sessions().items()],
             "picked": _picked(req, cid)}
@@ -133,7 +133,7 @@ def _ranked(args: dict, ctx: Context, here: str, picked: list[dict] | None = Non
     """The clusters as you ranked them, each with its name, and the agent on one of them. A cluster you picked in the
     chat's Clusters window (picked) keeps the queue, group and priority you picked there unless the request names its
     own (and the folder picked there): the group billed never changes because the agent left it out. A queue nobody
-    picked is the one the window would show."""
+    picked is the one the window would show. The SU cap and Jobs here ("jobs": False) come from your picks only."""
     given = args.get("clusters")
     if not isinstance(given, list) or not given or not all(isinstance(c, dict) and c.get("id") for c in given):
         raise ValueError(t("backend.multirun.mailbox.needClusters",
@@ -143,10 +143,11 @@ def _ranked(args: dict, ctx: Context, here: str, picked: list[dict] | None = Non
     boss, agent = _agent_on(given, mine, here)
     out = []
     for n, c in enumerate(given, 1):
-        # the SU cap is yours, from the window: never the agent's
+        # the SU cap and the Jobs here box are yours, from the window: never the agent's
         cap = mine.get(str(c["id"]), {}).get("su_cap")
+        off = mine.get(str(c["id"]), {}).get("jobs") is False
         c = {**{k: mine[str(c["id"])][k] for k in (*PICKED, "folder") if mine.get(str(c["id"]), {}).get(k)},
-             **{k: v for k, v in c.items() if k not in ("su_cap", "su_per")}}
+             **{k: v for k, v in c.items() if k not in ("su_cap", "su_per", "jobs")}}
         for k in PICKED:
             if k in c and not isinstance(c[k], str):
                 raise ValueError(t("backend.multirun.picks.notText", field=k))
@@ -157,7 +158,7 @@ def _ranked(args: dict, ctx: Context, here: str, picked: list[dict] | None = Non
             c["partition"] = picks.default_queue(lim, s.cfg.profile)
         out.append({**c, "id": str(c["id"]), "name": s.cfg.name, "rank": rank if isinstance(rank, int) else n,
                     "agent": agent if str(c["id"]) == boss else "",
-                    **({"su_cap": cap} if cap is not None else {}),
+                    **({"su_cap": cap} if cap is not None else {}), **({"jobs": False} if off else {}),
                     "su_per": int(getattr(s.cfg, "billing_per_su", 1) or 1)})
     return sorted(out, key=lambda c: c["rank"])
 
@@ -195,6 +196,12 @@ def _names(run: dict) -> str:
     return ", ".join(c.get("name") or c["id"] for c in run["clusters"])
 
 
+def _no_jobs(text: str, run: dict) -> str:
+    """The question, with the clusters that get no job (Jobs here off) named, where there are any."""
+    off = [c.get("name") or c["id"] for c in run["clusters"] if c.get("jobs") is False]
+    return str(t("backend.multirun.mailbox.noJobsAt", text=text, clusters=", ".join(off))) if off else text
+
+
 def _asked(req: Request, cid: str, ctx: Context, title: str, text: str, yes: str) -> None:
     """Your yes in the app, while hpchub still waits for it (a late yes runs nothing)."""
     if not ctx.ask(cid, title, text, yes):
@@ -204,13 +211,15 @@ def _asked(req: Request, cid: str, ctx: Context, title: str, text: str, yes: str
 
 
 def _eligible(args: dict, cid: str, ctx: Context, picked: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
-    """(the ranked clusters whose biggest node takes some of the jobs, [{"id", "why"} of the others]), planned with
-    each cluster's real limits: ops.setup and ops.submit take every cluster in the run as able. The cluster hpchub
-    runs on holds the project, so it must be one of them, and so must the agent's; every job must be one the plan can
-    take."""
+    """(the ranked clusters whose biggest node takes some of the jobs, and those with Jobs here off, [{"id", "why"} of
+    the others]), planned with each cluster's real limits: ops.setup and ops.submit take every cluster in the run as
+    able. The cluster hpchub runs on holds the project, so it must be one of them, and so must the agent's; each of
+    them must take jobs unless Jobs here is off for it. The clusters that take jobs must take every job."""
     ranked = _ranked(args, ctx, cid, picked)
     if cid not in [c["id"] for c in ranked]:
         raise ValueError(t("backend.multirun.mailbox.hereMissing", cluster=ctx.sessions()[cid].cfg.name))
+    if all(c.get("jobs") is False for c in ranked):
+        raise ValueError(t("backend.multirun.mailbox.allOff"))
     up = ctx.sessions()
     jobs = _jobs(args)
     limits = _limits(ranked, up)
@@ -219,17 +228,21 @@ def _eligible(args: dict, cid: str, ctx: Context, picked: list[dict] | None = No
         bad = [str(x["text"]) for x in planned["checks"] if not x["ok"]]
         raise ValueError(t("backend.multirun.mailbox.badJobs", why=" ".join(bad)))
     able = {c["id"]: c for c in planned["clusters"]}
-    if not able[cid]["eligible"]:
+    kept = {i for i, c in able.items() if c["eligible"] or c.get("jobs") is False}
+    if cid not in kept:
         raise ValueError(t("backend.multirun.mailbox.hereTooSmall", cluster=up[cid].cfg.name,
                            why=able[cid]["why"]))
     boss = next(c for c in ranked if c["agent"])
-    if not able[boss["id"]]["eligible"]:
+    if boss["id"] not in kept:
         raise ValueError(t("backend.multirun.mailbox.agentTooSmall", cluster=boss["name"],
                            why=able[boss["id"]]["why"]))
+    if any(x.get("nowhere") for x in planned["checks"]):  # a job no cluster that takes jobs can run
+        bad = [str(x["text"]) for x in planned["checks"] if not x["ok"]]
+        raise ValueError(t("backend.multirun.mailbox.badJobs", why=" ".join(bad)))
     sizes = _a("run_files").SIZES  # kept in run.json: setup's and submit's plan leaves out what is too big
     return ([{**c, **{k: limits[c["id"]][k] for k in sizes if limits[c["id"]].get(k)}}
-             for c in ranked if able[c["id"]]["eligible"]],
-            [{"id": c["id"], "why": str(able[c["id"]]["why"])} for c in ranked if not able[c["id"]]["eligible"]])
+             for c in ranked if c["id"] in kept],
+            [{"id": c["id"], "why": str(able[c["id"]]["why"])} for c in ranked if c["id"] not in kept])
 
 
 def setup(req: Request, cid: str, ctx: Context) -> dict:
@@ -250,6 +263,7 @@ def setup(req: Request, cid: str, ctx: Context) -> dict:
         names = {i: s.cfg.name for i, s in ctx.sessions().items()}
         text = t("backend.multirun.mailbox.leftOut", text=text,
                  clusters=", ".join(names.get(x["id"], x["id"]) for x in left_out))
+    text = _no_jobs(text, run)
     _asked(req, cid, ctx, t("backend.multirun.mailbox.setupTitle"), text, t("backend.multirun.mailbox.setUp"))
     done = _a("ops").setup(sessions, run, cid, data, chats, lambda line: ctx.say(cid, line))
     here = done["clusters"].get(cid) or {}
@@ -307,6 +321,7 @@ def submit(req: Request, cid: str, ctx: Context) -> dict:
     copies = sum(len(c["order"]) for c in _a("run_files").plan_of(run)["clusters"])
     text = t("backend.multirun.mailbox.submitText", run=run["id"], jobs=tn("backend.multirun.mailbox.jobs", jobs),
              clusters=_names(run), copies=copies, agent=_agent_text(run))
+    text = _no_jobs(text, run)
     if hours:
         text = t("backend.multirun.mailbox.withHours", text=text, hours=f"{hours:,.0f}")
     _asked(req, cid, ctx, t("backend.multirun.mailbox.submitTitle"), text, t("backend.multirun.mailbox.submit"))

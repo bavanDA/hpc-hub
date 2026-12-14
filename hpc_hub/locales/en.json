@@ -3140,7 +3140,12 @@
         "suCap": "SU cap",
         "noCap": "No cap",
         "capTip": "Only SU this run has already used on {cluster} count toward the cap. At the cap, running jobs finish, waiting jobs are cancelled, and no new jobs start there.",
-        "capBad": "Enter a whole number for the SU cap on {cluster}."
+        "capBad": "Enter a whole number for the SU cap on {cluster}.",
+        "jobsHere": "Jobs here",
+        "jobsHereOf": "Jobs here on {name}",
+        "jobsHereTip": "Untick to keep {cluster} in the run with no jobs. It can still hold the project or run the agent.",
+        "jobsOff": "{cluster} stays in the run but gets no jobs.",
+        "allOff": "Turn on Jobs here for at least one cluster."
       }
     },
     "page": {
@@ -6487,7 +6492,8 @@
       "noclaim": "GitHub not reached",
       "unknown": "Unknown",
       "notHere": "Not sent here",
-      "capped": "Not sent: SU cap reached"
+      "capped": "Not sent: SU cap reached",
+      "nojobs": "No jobs here"
     },
     "summary": {
       "running": {
@@ -7641,7 +7647,13 @@
         "waitingCap": "{cluster} lets you have {n} jobs in its queue: {n} go now, the other {rest} when there is room",
         "noCluster": "None of the clusters can take these jobs",
         "oneCluster": "Only {cluster} can take these jobs",
-        "sizesUnknown": "Node sizes aren't known yet for {clusters}, so the jobs aren't checked against them there"
+        "sizesUnknown": "Node sizes aren't known yet for {clusters}, so the jobs aren't checked against them there",
+        "noJobsHere": "{cluster} takes no jobs: Jobs here is off",
+        "allOff": "Jobs here is off for every cluster, so no job can go anywhere",
+        "fitsNowhere": {
+          "one": "Job {jobs} fits on none of the clusters that take jobs",
+          "other": "{n} jobs ({jobs}) fit on none of the clusters that take jobs"
+        }
       },
       "notesTitle": "Shared notes of run {run}",
       "reportsReadme": "When a job fails, HPC Hub saves the last 80 lines of its output here, one file for each failure. It does this because the repository was private when the run was set up.",
@@ -7716,10 +7728,10 @@
         "stop": "Stop",
         "task": "Use the hpchub skill to run this project's jobs on several of my clusters.",
         "chatLabel": "Several clusters",
-        "hereMissing": "Put {cluster} in the clusters: the project is there, so the run starts from it.",
+        "hereMissing": "Put {cluster} in the clusters: the project is there, so the run starts from it. You can turn off Jobs here for it in the Turbo window.",
         "badJobs": "Some jobs can't be planned: {why}",
-        "hereTooSmall": "{why} The project is on {cluster}, so the run can't start from there.",
-        "agentTooSmall": "{why} The run's agent is on {cluster}, so pick another cluster for it.",
+        "hereTooSmall": "{why}. The project is on {cluster}, but it can't take the jobs. Turn off Jobs here for it in the Turbo window.",
+        "agentTooSmall": "{why}. The run's agent is on {cluster}, but that cluster can't take the jobs. Pick another cluster for the agent, or turn off Jobs here for {cluster} in the Turbo window.",
         "leftOut": "{text} Left out, as no job fits their nodes: {clusters}.",
         "setupFailed": "The run could not be set up.",
         "noCopy": "HPC Hub could not copy the data here. Copy it from the Projects page.",
@@ -7728,7 +7740,9 @@
         "stillCopying": {
           "one": "Run {run} still copies its data ({n} copy going). Submit when it is done.",
           "other": "Run {run} still copies its data ({n} copies going). Submit when they are done."
-        }
+        },
+        "allOff": "Jobs here is off for every cluster, so no job can go anywhere. Turn it on for at least one cluster in the Turbo window.",
+        "noJobsAt": "{text} No jobs go to {clusters}: Jobs here is off there."
       },
       "couldNotRead": "Could not read the runs in {project}: {error}",
       "agentNotHere": "A run on several clusters starts with Claude or ChatGPT, not {agent}.",
@@ -7739,10 +7753,12 @@
         "twice": "A cluster is picked twice",
         "notText": "{field} must be text, like \"abc123\"",
         "default": "default",
-        "item": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}{cap}).",
-        "itemAgent": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}; agent {agent}{cap}).",
+        "item": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}{cap}{jobs}).",
+        "itemAgent": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}; agent {agent}{cap}{jobs}).",
         "message": "Use these clusters, in this order: {clusters} HPC Hub keeps them: hpchub clusters lists them under \"picked\".",
-        "cap": "; SU cap {cap}"
+        "cap": "; SU cap {cap}",
+        "noJobs": "; no jobs here",
+        "allOff": "Turn on Jobs here for at least one cluster."
       },
       "capBad": "The SU cap on {cluster} must be a whole number of SU, or empty for none.",
       "capNoRun": "Run {run} isn't on {cluster}.",

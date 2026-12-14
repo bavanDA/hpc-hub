@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { PickRow } from '../../types/multirun'
-import { agentRow, biggest, capText, merged, moved, parseCap, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
+import { agentRow, biggest, capText, merged, moved, noJobsAnywhere, parseCap, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
 
 const row = (id: string, rank: number, extra: Partial<PickRow> = {}): PickRow => ({
   id, name: id, connected: true, here: false, use: true, rank, folder: `~/proj`, agent: '', known: true,
@@ -15,6 +15,7 @@ const row = (id: string, rank: number, extra: Partial<PickRow> = {}): PickRow =>
     { name: '2025-fall-cs-100-jdoe', qos: { general: ['course'] }, default_qos: { general: '' },
     ended: 'fall 2025' }],
   su_cap: null,
+  jobs: true,
   ...extra })
 
 describe('the Turbo window', () => {
@@ -75,8 +76,8 @@ describe('the Turbo window', () => {
     const rows = [row('yale', 1, { use: false }), row('wulver', 2, { here: true, use: false, folder: '/home/jdoe/proj ' }),
       row('sdsc', 3, { agent: 'codex', qos: 'high' })]
     expect(picked(rows)).toEqual([
-      { id: 'wulver', rank: 1, folder: '/home/jdoe/proj', partition: 'general', account: 'abc123', qos: 'normal', agent: '', su_cap: null },
-      { id: 'sdsc', rank: 2, folder: '~/proj', partition: 'general', account: 'abc123', qos: 'high', agent: 'codex', su_cap: null }])
+      { id: 'wulver', rank: 1, folder: '/home/jdoe/proj', partition: 'general', account: 'abc123', qos: 'normal', agent: '', su_cap: null, jobs: true },
+      { id: 'sdsc', rank: 2, folder: '~/proj', partition: 'general', account: 'abc123', qos: 'high', agent: 'codex', su_cap: null, jobs: true }])
   })
 
   it('sends each cluster’s SU cap, and keeps the one of a cluster that is not connected now', () => {
@@ -88,6 +89,25 @@ describe('the Turbo window', () => {
   it('keeps the cap you typed when a cluster connects and the picker is read again', () => {
     const got = merged([row('wulver', 1, { su_cap: 2000 }), row('yale', 2)], [row('wulver', 1, { su_cap: 1500 }), row('yale', 2, { su_cap: 300 })])
     expect(got.map((r) => r.su_cap)).toEqual([2000, null])
+  })
+})
+
+describe('Jobs here', () => {
+  it('sends the box of each cluster, off where you turned it off', () => {
+    const rows = [row('yale', 1, { here: true, agent: 'claude', jobs: false }), row('wulver', 2)]
+    expect(picked(rows).map((p) => [p.id, p.jobs, p.agent])).toEqual([['yale', false, 'claude'], ['wulver', true, '']])
+  })
+
+  it('keeps the box you set when a cluster connects and the picker is read again', () => {
+    const got = merged([row('yale', 1, { jobs: false }), row('wulver', 2, { account: '' })],
+      [row('yale', 1), row('wulver', 2, { jobs: false })])
+    expect(got.map((r) => r.jobs)).toEqual([false, true])
+  })
+
+  it('needs one ticked cluster with jobs on', () => {
+    expect(noJobsAnywhere([row('yale', 1, { jobs: false }), row('wulver', 2)])).toBe(false)
+    expect(noJobsAnywhere([row('yale', 1, { jobs: false }), row('wulver', 2, { use: false })])).toBe(true)
+    expect(noJobsAnywhere([row('yale', 1, { jobs: false, use: false })])).toBe(false)  // none ticked: Tick one says so
   })
 })
 

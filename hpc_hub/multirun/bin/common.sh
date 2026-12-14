@@ -192,11 +192,16 @@ capped() {  # 0 when this cluster reached its SU cap: no new job starts here. Wo
 send() {  # send <kind> <job...>: sbatch each through this cluster's submit.sh (made by HPC Hub), in order, and log
   # <kind> (submitted, resubmitted). Prints "ok <job> <id>" or "fail <job> <why>"; stops at the first that Slurm
   # turns down (a full queue: tidy.sh sends the rest later), or "capped <job>" for the first when this cluster reached
-  # its SU cap (2: none went). The caller holds the lock and commits.
+  # its SU cap (2: none went). A job not in order/<cluster> never goes: none there with Jobs here off. The caller
+  # holds the lock and commits.
   kind=$1
   shift
   if capped; then echo "capped $1"; return 2; fi
   for j in "$@"; do
+    if ! awk -v j="$j" '$1 == j {f = 1} END {exit !f}' "$R/order/$CL" 2>/dev/null; then
+      echo "fail $j not a job of $CL in this run"
+      return 1
+    fi
     if out=$(sh "$BASE/submit.sh" "$j" </dev/null 2>&1); then
       event "$kind" "$j" "job $out"
       mkdir -p "$BASE/round" && fixes "$j" > "$BASE/round/$j"
