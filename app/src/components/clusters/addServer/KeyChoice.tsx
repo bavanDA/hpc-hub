@@ -8,8 +8,8 @@ import { BOX } from '../../e/styles'
 import { Spinner } from '../../ui/Spinner'
 import { pickKeyFile } from '../pickKeyFile'
 import { setDraft, type Choice, type Draft } from './draft'
+import { home } from './pick'
 
-const home = (path: string) => path.replace(/^(\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[/\\])/, '~')
 
 function Option({ on, disabled = false, label, onPick, children, action }: {
   on: boolean; disabled?: boolean; label: string; onPick: () => void; children?: ReactNode; action?: ReactNode

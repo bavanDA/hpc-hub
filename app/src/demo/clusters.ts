@@ -106,7 +106,9 @@ const sessions: Session[] = [
     ? { id: 'sdsc', state: 'Error', connected: false, detail: 'SDSC Expanse is down for maintenance 8:00 to 21:00 today.',
       detail_link: 'https://hpc.example.edu/maintenance' }
     : { id: 'sdsc', state: 'Disconnected', connected: false },
-  { id: 'srv-lab-server', state: 'Connected', connected: true, slurm: false },
+  // your account on the Lab server can use sudo: its menu has People (?nosudo: it can't)
+  { id: 'srv-lab-server', state: 'Connected', connected: true, slurm: false,
+    admin: typeof location === 'undefined' || !new URLSearchParams(location.search).has('nosudo') },
 ]
 
 const logs: Record<string, string[]> = {
@@ -210,7 +212,8 @@ function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean })
   const c = find(clusters, cluster)
   if (c.kind === 'server') {  // the key only: no VPN, no Duo, no node
     steps(cluster, [[0, { state: 'Signing in', detail: 'Signing in as jdoe with the key' }, 'Signing in as jdoe with the key'],
-      [900, { state: 'Connected', connected: true, slurm: !!c.slurm }, c.slurm ? 'Signed in' : 'Signed in, no Slurm here']])
+      [900, { state: 'Connected', connected: true, slurm: !!c.slurm, admin: c.id === 'srv-lab-server' },
+        c.slurm ? 'Signed in' : 'Signed in, no Slurm here']])
     return null
   }
   const node = c.request_node_on_connect && !vpn_only

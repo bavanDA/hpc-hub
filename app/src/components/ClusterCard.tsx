@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, Code, Cpu, Folder, MoreVertical, Plug, Power, Server, Settings, Smartphone, SquareTerminal, Trash2, Users, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, ChevronDown, Code, Cpu, Folder, MoreVertical, Plug, Power, Server, Settings, Smartphone, SquareTerminal, Trash2, UserCog, Users, Wrench, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { t, tx } from '../i18n'
@@ -11,6 +11,8 @@ import { openLink } from './app/openLink'
 import { leftText, useTimeLeft } from './app/watch'
 import { ClusterAction } from './ClusterAction'
 import { dropped, reconnectStep } from './clusters/dropped'
+import { showPeople } from './clusters/people/people'
+import { openPeople } from './clusters/people/store'
 import { NodeWindow } from './terminals/workspace/NodeWindow'
 import { ClusterBringNote } from './terminals/workspace/Notes'
 import { shortName } from './clusters/loginCopy'
@@ -105,6 +107,8 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const a = s.node ? s : null
   // Release node sits with Disconnect, both red (2026-12-01, the owner); the node's size is in the card's settings
   const more: MenuItem[][] = [
+    // People: a connected server where your account can use sudo (session admin)
+    ...(showPeople(c, s) ? [[{ label: t('clusters.people.menu'), icon: UserCog, onClick: () => openPeople(c.id) }]] : []),
     server ? [{ label: t('clusters.server.remove'), icon: Trash2, danger: true, onClick: () => setOpen('remove') }]
       : [{ label: t('clusters.card.connectPhone'), icon: Smartphone, onClick: () => setOpen('phone') }],
     [...(idle && c.vpn.enabled ? [{ label: t('clusters.card.connectVpnOnly'), icon: Plug, onClick: () => connect(true) }] : []),

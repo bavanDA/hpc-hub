@@ -124,6 +124,7 @@ export type Session = {
   detail_link?: string  // a page about the error (the cluster's maintenance page): Details
   needs_password?: boolean  // reconnecting by itself stopped: no password kept (Remember password off), Reconnect asks
   slurm?: boolean  // signed in: whether it runs Slurm now (a server may not)
+  admin?: boolean  // a server: your account there is in a sudo group (read at sign-in); People is in its menu
 }
 
 /** Saved usernames; password only says whether one is saved, it never comes back. */
@@ -218,6 +219,16 @@ export type KeyTest = {
 /** The keys an added server can use (servers.keys): only the *.pub files in ~/.ssh are listed. */
 export type ServerKeys = { default: MyKey | null; keys: { file: string; path: string; kind: string }[]
   new_name: string; new_exists: boolean }
+/** An account on a server (people.list). key null: not known (HPC Hub didn't make the account); last as the server
+ *  said it, '' when it didn't. */
+export type Person = { user: string; name: string; uid: number; sudo: boolean; locked: boolean; key: boolean | null
+  last: string; you: boolean }
+/** people.list: you, your user name there; admin, whether your account can use sudo; group, the sudo group. */
+export type People = { you: string; admin: boolean; group: string; people: Person[] }
+/** What a change on a server answered: done over HPC Hub's ssh, or a Terminal tab to run where you type your sudo
+ *  password. */
+export type PeopleResult = { done: true; text: string } | { needs_password: true; argv: string[]; title: string }
+
 /** Check on a server (servers.check): a key test, and once signed in what it read there. */
 export type ServerCheck = Omit<KeyTest, 'reason'> & { reason?: KeyTest['reason'] | string
   machine?: Machine; slurm?: boolean }
