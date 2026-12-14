@@ -93,3 +93,17 @@ def test_the_login_ending_while_slurm_is_silent_ends_the_wait(wait):
 def test_a_job_slurm_no_longer_knows_has_left_the_queue(wait):
     s, got = wait(Ssh("PENDING", (1, "slurm_load_jobs error: Invalid job id specified")))
     assert got == "gone"
+
+
+def test_files_stay_usable_while_waiting_and_switch_to_compute_node(wait):
+    seen = []
+
+    def check(s):
+        seen.append((s.state, s.connected, getattr(s.ssh, "work_node", "")))
+
+    ssh = Ssh("PENDING", "RUNNING")
+    ssh.work_node = ""
+    s, got = wait(ssh, each_wait=check)
+    assert got == "granted"
+    assert seen == [(State.ALLOCATING, True, "")]
+    assert s.connected and s.ssh.work_node == "n0042"
