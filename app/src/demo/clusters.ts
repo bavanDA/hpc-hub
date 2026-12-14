@@ -44,7 +44,17 @@ const clusters: Cluster[] = [
     request_node_on_connect: true, reuse_running_job: true,
     vpn: { ...vpn, enabled: false, gateway: '', same_login_as_ssh: true },
     profile: { ...profile, cpus: 2, partition: 'shared' }, vscode: vscode({ partition: 'shared' }), ...agents },
+  // a server of your own, added with Add a server: no VPN, no Duo, no Slurm (?noserver: not there)
+  ...(typeof location !== 'undefined' && new URLSearchParams(location.search).has('noserver') ? [] : [demoServer({
+    id: 'srv-lab-server', name: 'Lab server', host: 'lab.example.edu', port: 22, slurm: false,
+    machine: { os: 'Ubuntu 24.04', cores: 32, mem_gb: 125, gpus: ['NVIDIA A100', 'NVIDIA A100'], hostname: 'lab' } })]),
 ]
+
+/** A server as servers.add answers with it. */
+export function demoServer(c: Pick<Cluster, 'id' | 'name' | 'host' | 'port' | 'slurm' | 'machine'>): Cluster {
+  return { ...c, kind: 'server', request_node_on_connect: false, reuse_running_job: false,
+    vpn: { ...vpn, enabled: false, gateway: '' }, profile, ...agents }
+}
 
 const DEFAULT: [string, string] = ['', 'Default']
 const EFFORT: [string, string][] = [DEFAULT, ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'],
@@ -96,6 +106,7 @@ const sessions: Session[] = [
     ? { id: 'sdsc', state: 'Error', connected: false, detail: 'SDSC Expanse is down for maintenance 8:00 to 21:00 today.',
       detail_link: 'https://hpc.example.edu/maintenance' }
     : { id: 'sdsc', state: 'Disconnected', connected: false },
+  { id: 'srv-lab-server', state: 'Connected', connected: true, slurm: false },
 ]
 
 const logs: Record<string, string[]> = {
@@ -103,6 +114,7 @@ const logs: Record<string, string[]> = {
     '09:14:12  Requesting 4 cores · 16 GB · 4 h', '09:14:31  Node n0042 (job 123456)'],
   yale: ['09:20:40  VPN access.yale.edu is up', '09:20:44  Signing in as jdoe', '09:20:52  Duo approved'],
   sdsc: [],
+  'srv-lab-server': ['09:30:01  Signing in as jdoe with the key', '09:30:02  Signed in, no Slurm here'],
 }
 
 const limits = {
@@ -177,8 +189,30 @@ function resendDuo({ cluster }: { cluster: string }) {
   return { sent: true, in: 0 }
 }
 
+/** Add a server: it shows up disconnected, Connect signs in with the key. */
+export function demoAdd(c: Cluster) {
+  clusters.push(c)
+  sessions.push({ id: c.id, state: 'Disconnected', connected: false })
+  logs[c.id] = []
+}
+
+/** Remove server: refused while connected, as the backend does. */
+export function demoRemove(id: string) {
+  if (sessions.find((s) => s.id === id)?.connected) throw new Error('Disconnect first.')
+  clusters.splice(clusters.findIndex((c) => c.id === id), 1)
+  sessions.splice(sessions.findIndex((s) => s.id === id), 1)
+  delete logs[id]
+}
+
+export const demoClusters = () => clusters
+
 function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean }) {
   const c = find(clusters, cluster)
+  if (c.kind === 'server') {  // the key only: no VPN, no Duo, no node
+    steps(cluster, [[0, { state: 'Signing in', detail: 'Signing in as jdoe with the key' }, 'Signing in as jdoe with the key'],
+      [900, { state: 'Connected', connected: true, slurm: !!c.slurm }, c.slurm ? 'Signed in' : 'Signed in, no Slurm here']])
+    return null
+  }
   const node = c.request_node_on_connect && !vpn_only
   const job = String(123500 + Math.floor(Math.random() * 400))
   const plan: Step[] = []

@@ -2,6 +2,8 @@ import { useState } from 'react'
 
 import { t } from '../../i18n'
 import { shortName } from '../clusters/loginCopy'
+import { noSlurm } from '../clusters/server'
+import { useClusters } from '../clusters/store'
 import { EDialog } from '../e/EDialog'
 import { Field } from '../e/Field'
 import { MainButton } from '../e/MainButton'
@@ -21,6 +23,9 @@ export function NewTerminalDialog({ live, cluster: start = '', folder: startIn =
   const [node, setOnNode] = useState<boolean | null>(null)  // null: the compute node when there is one
   const onNode = node ?? Boolean(c?.node)
   const [folder, setFolder] = useState(startIn || '~')
+  // a server you added without Slurm has no login node and no compute node: the terminal opens on the server
+  const { clusters, sessions } = useClusters()
+  const bare = noSlurm(clusters?.find((x) => x.id === cluster), sessions[cluster])
 
   const create = () => {
     onClose()
@@ -41,10 +46,10 @@ export function NewTerminalDialog({ live, cluster: start = '', folder: startIn =
           <Segments label={t('terminals.newTerminal.cluster')} value={cluster} options={live.map((x) => [x.id, shortName(x)] as const)}
             onChange={(id) => { setCluster(id); setOnNode(null) }} />
         </NewTerminalPick>}
-        <NewTerminalPick label={t('terminals.newTerminal.runOn')} hint={where === 'node' ? t('terminals.newTerminal.hintNode')
+        {!bare && <NewTerminalPick label={t('terminals.newTerminal.runOn')} hint={where === 'node' ? t('terminals.newTerminal.hintNode')
           : c?.node ? t('terminals.newTerminal.hintLogin') : t('terminals.newTerminal.hintNoNode')}>
           <Segments label={t('terminals.newTerminal.runOn')} value={where} options={places} onChange={(v) => setOnNode(v === 'node')} />
-        </NewTerminalPick>
+        </NewTerminalPick>}
         <Field label={t('terminals.newTerminal.startIn')} value={folder} onChange={(e) => setFolder(e.target.value)}
           placeholder={t('terminals.newTerminal.startInPlaceholder')} />
       </div>

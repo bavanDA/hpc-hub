@@ -5,6 +5,7 @@ import { call } from '../../rpc'
 import { stateLabel, type Cluster, type Session } from '../../types/clusters'
 import { setActiveCluster } from '../clusters/active'
 import { shortName } from '../clusters/loginCopy'
+import { noSlurm } from '../clusters/server'
 import { SessionDot } from '../clusters/SessionDot'
 import { ConfirmDialog } from '../e/ConfirmDialog'
 import { ContextMenu, type MenuItem } from '../files/ContextMenu'
@@ -19,7 +20,8 @@ export function FooterLine({ c, s, onPick }: { c: Cluster; s: Session; onPick: (
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const [ask, setAsk] = useState<'' | 'release' | 'disconnect'>('')
   const what = !s.connected ? (s.state === 'Connected' ? t('app.footer.vpnOnly') : stateLabel(s.state))
-    : s.node ? [s.node, left !== null && leftText(left)].filter(Boolean).join(' · ') : t('app.footer.noNode')
+    : s.node ? [s.node, left !== null && leftText(left)].filter(Boolean).join(' · ')
+      : noSlurm(c, s) ? stateLabel(s.state) : t('app.footer.noNode')  // a server without Slurm never has a node
   // Release node whose cancel failed: said with Try again, and the node stays
   const run = (method: string) => {
     call(method, { cluster: c.id }).catch((e) => sayStopFailed(toast, e, () => run(method)))

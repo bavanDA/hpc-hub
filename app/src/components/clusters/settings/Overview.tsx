@@ -4,6 +4,7 @@ import { t } from '../../../i18n'
 import { summary, type Cluster, type SettingsInfo } from '../../../types/clusters'
 import { ChoiceRow } from '../../e/ChoiceRow'
 import { DUO_OPTIONS, duoMethod } from '../duo'
+import { isServer, noSlurm } from '../server'
 import { List } from '../../e/List'
 import { Row } from '../../e/Row'
 import { Section } from '../../e/Section'
@@ -17,6 +18,16 @@ export function Overview({ d, info, user, open, onAuthenticator, up, Choice = Ch
 }) {
   if (!info) return <div className="grid h-40 place-items-center"><Spinner size={28} /></div>
   const want = d.request_node_on_connect ?? true
+  // a server you added: its name, address and port, the user name it signs in with (by key, no VPN, no Duo), Agents,
+  // and VS Code only where Slurm runs its job
+  if (isServer(d)) return <List>
+    <Row icon={Server} label={t('clusters.server.label')} value={d.name} opens onPress={() => open('server')} />
+    <Row icon={KeyRound} label={t('clusters.addServer.user')} value={user || t('clusters.settings.overview.notSet')} />
+    {d.vscode && !noSlurm(d) && <Row icon={Code} label={t('clusters.settings.parts.vscode')} opens
+      onPress={() => open('vscode')} />}
+    {!!info.agents.length && <Row icon={Bot} label={t('clusters.settings.parts.agents')}
+      sub={info.agents.map((a) => a.name).join(', ')} opens onPress={() => open('agents')} />}
+  </List>
   return <>
     <List>
       <Row icon={KeyRound} label={t('clusters.settings.parts.login')} value={user || t('clusters.settings.overview.notSet')}
