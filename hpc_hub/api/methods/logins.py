@@ -71,7 +71,10 @@ def password_for(cfg, kind: str, username: str, ask: bool = True) -> str | None:
     and kept in memory, and saved in the keyring when Remember my password is checked (unchecked at first). A VPN
     with the cluster's own login (same_login_as_ssh) asks once for both, as "ssh", and saves that one login.
     None: none typed, or the question was closed. "": not asked, a cluster that signs in with a key only (Yale's),
-    where the cluster asking means the key isn't on it yet."""
+    where the cluster asking means the key isn't on it yet. A server you added never gets one: its key signs in,
+    and HPC Hub never asks for, types or keeps its password."""
+    if getattr(cfg, "is_server", False):
+        return ""
     key = (cfg.id, kind)
     if key in _memory():
         return _memory()[key]

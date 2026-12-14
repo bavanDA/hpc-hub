@@ -25,7 +25,7 @@ TOGETHER = 3600  # seconds: jobs that ended this close to the last one died "wit
 FIELDS = ("session", "kind", "title", "color", "node", "job", "folder")
 _JOB = re.compile(r"^\d+(?:_\d+)?$")
 _AGENT_JOB = re.compile(r"^hpchub-(?!term-)[a-z0-9]+-(\d+)-[0-9a-z]+$")  # as app/src/components/terminals/nodeJob.ts
-_CHAT = re.compile(r"^hpchub-(?!term-)([a-z]+)-(?:\d+-)?([0-9a-f]{8})$")  # as terminals/continueChat.ts sameChat
+_CHAT = re.compile(r"^hpchub-(?!term-)([a-z]+)-(?:\d+-|host-)?([0-9a-f]{8})$")  # as terminals/continueChat.ts sameChat
 CONTINUE_AGENTS = ("claude", "codex")  # agents whose chat HPC Hub can find and resume (chat.where)
 
 

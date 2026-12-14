@@ -22,7 +22,7 @@ def _job(kind: str, cluster: str, scan_id: str, p: plan.Plan) -> str:
                        total_bytes=p.bytes)
 
 
-@method("backup.dry_run")
+@method("backup.dry_run", slurm=True)
 def dry_run(cluster: str, id: str) -> dict:
     """The exact files and bytes, and what would be replaced. Nothing is copied."""
     ssh = hub().connected(cluster).ssh
@@ -31,7 +31,7 @@ def dry_run(cluster: str, id: str) -> dict:
     return {"job_id": _job_id(out)}
 
 
-@method("backup.start")
+@method("backup.start", slurm=True)
 def start(cluster: str, id: str, confirm: str) -> dict:
     """Copy the plan the trial run checked. confirm: that plan's hash, as the app showed it."""
     hub().connected(cluster)
@@ -46,18 +46,18 @@ def start(cluster: str, id: str, confirm: str) -> dict:
     return {"copy_id": id, "job_id": _job_id(out)}
 
 
-@method("backup.progress")
+@method("backup.progress", slurm=True)
 def progress(cluster: str, copy_id: str) -> dict:
     ssh = hub().connected(cluster).ssh
     return asdict(copy.parse_progress(_run(ssh, copy.progress_command(scan.check_id(copy_id)))))
 
 
-@method("backup.result")
+@method("backup.result", slurm=True)
 def result(cluster: str, copy_id: str) -> dict:
     return asdict(copy.parse_result(_fetch(cluster, copy_id, "result.json")))
 
 
-@method("backup.cancel")
+@method("backup.cancel", slurm=True)
 def cancel(cluster: str, id: str) -> dict:
     """Stop the scan, trial run or copy. Files already copied stay in project."""
     ssh = hub().connected(cluster).ssh

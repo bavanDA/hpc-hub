@@ -21,12 +21,14 @@ _lock = threading.Lock()
 
 
 def _up() -> dict:
-    """The connected clusters' sessions. None before the backend started or while another HPC Hub holds them."""
+    """The connected clusters' sessions. None before the backend started or while another HPC Hub holds them. A
+    server without Slurm isn't one: a run's jobs need Slurm (for now)."""
     try:
         h = hub()
     except RuntimeError:  # quiet: not started yet: nothing to read
         return {}
-    return {} if h.blocked else {i: s for i, s in list(h.sessions.items()) if s.connected}
+    return {} if h.blocked else {i: s for i, s in list(h.sessions.items())
+                                 if s.connected and getattr(s, "runs_slurm", True)}
 
 
 def _ask(cid: str, title: str, text: str, yes: str) -> bool:

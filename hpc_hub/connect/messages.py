@@ -76,6 +76,11 @@ def plain(err: str, cfg: ClusterConfig, duo_asked: bool = True) -> str:
     asked during this sign-in. A login that timed out before it did is not Duo's: "Duo wasn't approved in time" sent
     you to your phone for a push that never came (2026-12-06)."""
     low = err.lower()
+    if getattr(cfg, "is_server", False):  # a server you added: its key, never a password or Duo
+        if "ssh login timed out" in low:
+            return t("backend.connect.signInTooSlow")
+        if "permission denied" in low:
+            return t("backend.servers.keyRefused", name=cfg.name)
     if "ssh login timed out" in low:
         if cfg.second_factor == "duo" and duo_asked:
             return t("backend.connect.duoTooSlow")

@@ -113,9 +113,24 @@ class GlobusSettings:
 
 
 @dataclass
+class Machine:
+    """What a server's Check found on it (servers only; api/methods/servers.py, core/machine.py)."""
+    os: str = ""  # "Ubuntu 24.04.1 LTS"
+    cores: int = 0
+    mem_gb: int = 0
+    gpus: list[str] = field(default_factory=list)  # one name per GPU: ["A100-SXM4-80GB", "A100-SXM4-80GB"]
+    hostname: str = ""  # its own short name (hostname -s), which Slurm on it may call its node
+
+
+SERVER = "server"  # ClusterConfig.kind of a machine you added yourself (Add a server); the built-in ones are "cluster"
+
+
+@dataclass
 class ClusterConfig:
     id: str
     name: str
+    kind: str = "cluster"  # "cluster" (built in, hpc_hub/clusters) or SERVER (added by you, signs in with a key only)
+    slurm: bool = True  # a server: whether it runs Slurm (Check found it; each sign-in looks again)
     host: str = ""
     port: int = 22
     duo_answer: str = "push"
@@ -146,11 +161,16 @@ class ClusterConfig:
     cursor: AgentSettings = field(default_factory=lambda: AgentSettings(command="cursor-agent"))
     globus: GlobusSettings = field(default_factory=GlobusSettings)
     latex: LatexSettings = field(default_factory=LatexSettings)
+    machine: Machine = field(default_factory=Machine)  # a server's cores, memory and GPUs (Check)
 
     def paid(self, partition: str) -> bool:
         """Whether jobs on this partition are billed (Yale bills only its priority partitions)."""
         prefixes = self.paid_partitions.split()
         return not prefixes or any(partition.startswith(p) for p in prefixes)
+
+    @property
+    def is_server(self) -> bool:
+        return self.kind == SERVER
 
     @property
     def short_name(self) -> str:

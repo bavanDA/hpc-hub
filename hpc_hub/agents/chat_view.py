@@ -19,7 +19,7 @@ from ..terminals import tmux
 
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
-TAG = re.compile(r"^hpchub-claude-\d*-?([0-9a-f]{8})$")
+TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 
 # Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since}. Prints one JSON object.
 SCRIPT = r'''

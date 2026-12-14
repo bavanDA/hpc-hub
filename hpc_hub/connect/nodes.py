@@ -29,9 +29,21 @@ def asked(p: ComputeProfile) -> str:
     return ", ".join(bits)
 
 
+HOST_JOB = "host"  # the job id of host(): no job, the server itself
+
+
+def host() -> Allocation:
+    """What a server without Slurm runs things on: no job, no node (node "" is the login host, here the server)."""
+    return Allocation(job_id=HOST_JOB, node="", owned=False)
+
+
 class NodesMixin:
     """ClusterSession's node handling. Uses self.ssh, self.cfg, self.limits, self.allocation, self.default_account,
     self._cancel, self._set and self._log."""
+
+    def _slurm(self) -> bool:
+        """False on a server without Slurm (ClusterSession.runs_slurm): no node to ask for, check or reuse."""
+        return getattr(self, "runs_slurm", True)
 
     def fit(self, profile: ComputeProfile) -> ComputeProfile:
         """The profile with your default account named when none is set, and its time cut to what its queue
@@ -106,7 +118,7 @@ class NodesMixin:
 
     def request_node(self, profile: ComputeProfile | None = None) -> None:
         """Ask for a node on an already connected session (profile: what you picked, else the saved one)."""
-        if self.state != State.CONNECTED or self.allocation:
+        if self.state != State.CONNECTED or self.allocation or not self._slurm():  # a server without Slurm: none
             return
         self.pick_node = False
         self._cancel.clear()
@@ -150,9 +162,13 @@ class NodesMixin:
             self._set(State.CONNECTED)  # the card no longer says it may still run
 
     def ensure_node(self, on_done, profile: ComputeProfile | None = None) -> None:
-        """Get a node if we have none (or ours ended); on_done(Allocation | None) runs on a worker thread."""
+        """Get a node if we have none (or ours ended); on_done(Allocation | None) runs on a worker thread. A server
+        without Slurm has no node to get: on_done(HOST), the server itself."""
         if self.state != State.CONNECTED:
             on_done(self.allocation)
+            return
+        if not self._slurm():
+            on_done(host())
             return
 
         def run():
@@ -168,7 +184,12 @@ class NodesMixin:
         threading.Thread(target=run, daemon=True).start()
 
     def extra_node(self, job_name: str, on_done, profile: ComputeProfile | None = None) -> None:
-        """Separate allocation (e.g. Claude on a new node). Kept when you disconnect."""
+        """Separate allocation (e.g. Claude on a new node). Kept when you disconnect. A server without Slurm has
+        no node to get: on_done(HOST, ""), the server itself."""
+        if not self._slurm():
+            on_done(host(), "")
+            return
+
         def run():
             try:
                 a = salloc.allocate(self.ssh, self.fit(profile or self.cfg.profile), self._log, job_name=job_name)
@@ -188,7 +209,7 @@ class NodesMixin:
     def check_node(self) -> None:
         """Blocking. Our job can end under us (time limit, scancel): switch to another running one."""
         a = self.allocation
-        if not a or not self.connected:
+        if not a or not self.connected or not self._slurm():
             return
         try:
             running = {j.job_id for j in slurm.running_jobs(self.ssh)}

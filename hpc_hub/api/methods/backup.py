@@ -89,7 +89,7 @@ def _scratch_policy(cluster: str) -> tuple[dict, policy.Purge]:
     return pol, policy.Purge(**pol["purge"])
 
 
-@method("backup.policy")
+@method("backup.policy", slurm=True)
 def get_policy(cluster: str) -> dict:
     return _policy(cluster)
 
@@ -105,7 +105,7 @@ def _node_with_time(s) -> str:
     return s.allocation.node if minutes is None or minutes >= scan.SCAN_MINUTES else ""
 
 
-@method("backup.scan")
+@method("backup.scan", slurm=True)
 def start_scan(cluster: str, horizon_days: int = 14, group: bool = False, agent: str = "") -> dict:
     """Start a scan job; answers its id and job id. agent: also let that agent sort the folders."""
     s = hub().connected(cluster)
@@ -129,7 +129,7 @@ def start_scan(cluster: str, horizon_days: int = 14, group: bool = False, agent:
     return {"id": scan_id, "job_id": _job_id(out)}
 
 
-@method("backup.scans")
+@method("backup.scans", slurm=True)
 def scans(cluster: str, limit: int = 10) -> list[dict]:
     return scan.parse_list(_run(hub().connected(cluster).ssh, scan.list_command(int(limit))))
 
@@ -160,6 +160,6 @@ def _cached_summary(cluster: str, scan_id: str) -> dict:
     return data if data and data.get("id") == scan_id else _summary(cluster, scan_id)
 
 
-@method("backup.summary")
+@method("backup.summary", slurm=True)
 def summary(cluster: str, id: str) -> dict:
     return _summary(cluster, id)

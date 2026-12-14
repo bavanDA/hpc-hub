@@ -23,9 +23,12 @@ HOST = re.compile(r"[A-Za-z0-9.-]*")
 GATEWAY = re.compile(r"(https://)?[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~/+-]*)?")
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
 GROUP = re.compile(r"[A-Za-z0-9 _.-]*")
+NAME_LIMIT = 60  # a server's name: it goes on its card
 NUMBERS = {"cpus": (1, 512), "mem_gb": (1, 4096), "gpus": (0, 16)}
 TOP = {"host", "port", "second_factor", "duo_answer", "request_node_on_connect", "ask_node", "reuse_running_job",
        "vpn", "profile", "vscode", *BY_ID}
+# a server you added: its name too; never a VPN or a second step (it signs in with its key only)
+SERVER_TOP = (TOP - {"vpn", "second_factor", "duo_answer"}) | {"name"}
 VPN = {"enabled", "gateway", "protocol", "useragent", "authgroup", "same_login_as_ssh", "split_tunnel", "domains",
        "routes", "browser"}
 VSCODE = {"setup", "command", "workdir", "open_links", "open_in", "ask", "compute"}
@@ -162,9 +165,15 @@ def _choice(x, choices, error: str):
 
 def _field(c, k: str, x, windows: list[str]) -> None:
     """Check one top-level change and set it on c."""
-    if k == "host":
+    if k == "name":  # a server's (SERVER_TOP)
+        c.name = _text(x, t("backend.servers.labels.name"), NAME_LIMIT)
+        if not c.name:
+            raise ValueError(t("backend.servers.nameEmpty"))
+    elif k == "host":
         label = t("backend.settings.labels.loginHost")
         c.host = _match(_text(x, label).rpartition("@")[2], label, HOST)  # user@ is the login's
+        if c.is_server and not c.host:
+            raise ValueError(t("backend.servers.addressEmpty"))
     elif k == "port":
         c.port = _int(x, t("backend.settings.labels.sshPort"), 1, 65535)
     elif k == "second_factor":
@@ -186,7 +195,7 @@ def _field(c, k: str, x, windows: list[str]) -> None:
 def apply(cfg, changes: dict, windows: list[str]):
     """A checked copy of cfg with the changes; ValueError (and cfg untouched) at the first problem. windows: the
     sign-in windows besides the app's own (our Chrome window, where there is Chrome)."""
-    _known(changes, TOP, "")
+    _known(changes, SERVER_TOP if cfg.is_server else TOP, "")
     c = copy.deepcopy(cfg)
     for k, x in changes.items():
         _field(c, k, x, windows)
@@ -217,6 +226,9 @@ def save(cluster: str, changes: dict) -> dict:
     """Check every change, then save them all; answers the cluster's settings."""
     cfg = hub().session(cluster).cfg
     new = apply(cfg, changes, [chrome_window.CHOICE] if chrome_window.available() else [])
+    if cfg.is_server:  # another name or address: still its own
+        from .servers import unique
+        unique(new.name, new.host, new.port, cfg.id)
     for f in fields(cfg):  # the session keeps this same object
         setattr(cfg, f.name, getattr(new, f.name))
     hub().save_clusters()

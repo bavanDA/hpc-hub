@@ -1,0 +1,376 @@
+"""Add a server (api/methods/servers.py): keys, Check, putting the key there, add and remove, and what a server
+without Slurm leaves out everywhere else. Made-up names only; nothing reaches a real host, ~/.ssh or the keyring."""
+
+import subprocess
+
+import pytest
+
+from hpc_hub.api import hub as hub_mod
+from hpc_hub.api.hub import Hub, session_json
+from hpc_hub.api.methods import app as app_methods
+from hpc_hub.api.methods import (
+    cluster_settings,
+    clusters,
+    jobs,
+    logins,
+    multirun,
+    pairing,
+    report,
+    servers,
+    setup,
+    tools,
+    usage,
+)
+from hpc_hub.connect.session import ClusterSession
+from hpc_hub.connect.state import State
+from hpc_hub.core import config, credentials, my_key
+
+PROBE_OUT = "@os Ubuntu 24.04.1 LTS\n@cores 32\n@mem 131595532\n@gpu NVIDIA A100-SXM4-80GB\n" \
+            "@gpu NVIDIA A100-SXM4-80GB\n@host n0042\n@slurm no\n"
+
+
+@pytest.fixture
+def h(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "clusters.toml")
+    monkeypatch.setattr(config, "APP_FILE", tmp_path / "app.toml")
+    (tmp_path / "home").mkdir()
+    monkeypatch.setattr(my_key.Path, "home", lambda: tmp_path / "home")
+    events = []
+    h = Hub(lambda name, data: events.append((name, data)))
+    h.askpass = None
+    h.clusters = [c for c in config.default_clusters() if c.id == "wulver"]
+    h.sessions = {c.id: ClusterSession(c, None, h) for c in h.clusters}
+    h.events = events
+    monkeypatch.setattr(hub_mod, "_hub", h)
+    return h
+
+
+@pytest.fixture
+def key(h):
+    return my_key.create(servers.NEW_KEY)
+
+
+def _add(key, name="Lab server", host="lab.example.edu", port=22, slurm=False):
+    return servers.add(name, host, port, "jdoe", key.path,
+                       {"os": "Ubuntu 24.04.1 LTS", "cores": 32, "mem_gb": 125, "gpus": ["A100", "A100"],
+                        "hostname": "n0042"}, slurm)
+
+
+# -- keys -----------------------------------------------------------------------------------------------------------
+
+def test_keys_lists_only_the_keys_with_a_pub_file(h, tmp_path):
+    d = tmp_path / "home" / ".ssh"
+    assert servers.keys() == {"default": None, "keys": [], "new_name": "hpchub_ed25519", "new_exists": False}
+    d.mkdir()
+    (d / "id_ed25519").write_text("private")
+    (d / "id_ed25519.pub").write_text("ssh-ed25519 AAAAC3 jdoe@laptop\n")
+    (d / "work_rsa").write_text("private")  # no .pub: not listed
+    (d / "known_hosts").write_text("lab.example.edu ssh-ed25519 AAAAC3\n")
+    got = servers.keys()
+    assert got["default"]["file"] == "id_ed25519" and got["default"]["public"] == "ssh-ed25519 AAAAC3 jdoe@laptop"
+    assert got["keys"] == [{"file": "id_ed25519", "path": str(d / "id_ed25519"), "kind": "ed25519"}]
+
+
+def test_make_key_makes_it_once_and_never_overwrites(h, tmp_path):
+    made = servers.make_key()
+    assert made["file"] == "hpchub_ed25519" and servers.keys()["new_exists"]
+    private = (tmp_path / "home" / ".ssh" / "hpchub_ed25519").read_bytes()
+    assert servers.make_key() == made
+    assert (tmp_path / "home" / ".ssh" / "hpchub_ed25519").read_bytes() == private
+
+
+def test_use_key_takes_a_real_key_only(h, tmp_path, key):
+    assert servers.use_key(key.path)["public"] == key.public
+    assert servers.use_key(key.path + ".pub")["path"] == key.path  # its .pub picked: the private one next to it
+    junk = tmp_path / "notes.txt"
+    junk.write_text("not a key")
+    with pytest.raises(ValueError, match="isn't an SSH private key"):
+        servers.use_key(str(junk))
+    with pytest.raises(ValueError, match="Pick an SSH key"):
+        servers.use_key("")
+
+
+# -- check ----------------------------------------------------------------------------------------------------------
+
+def _ssh_answers(monkeypatch, code, stdout="", stderr=""):
+    ran = []
+
+    def run(argv, **kw):
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, code, stdout, stderr)
+    monkeypatch.setattr(my_key.subprocess, "run", run)
+    return ran
+
+
+def test_check_signs_in_with_the_key_only_and_reads_the_machine(h, key, monkeypatch):
+    ran = _ssh_answers(monkeypatch, 0, "Welcome!\n" + PROBE_OUT)
+    got = servers.check("jdoe@lab.example.edu", 2222, "jdoe", key.path)
+    assert got["ok"] and got["kind"] == "ok" and got["reason"] == "ok" and got["text"] == "Signed in with your SSH key."
+    assert got["machine"] == {"os": "Ubuntu 24.04.1 LTS", "cores": 32, "mem_gb": 125,
+                              "gpus": ["A100-SXM4-80GB", "A100-SXM4-80GB"], "hostname": "n0042"}
+    assert got["slurm"] is False
+    argv = ran[0]
+    assert "BatchMode=yes" in argv and "PreferredAuthentications=publickey" in argv and "IdentitiesOnly=yes" in argv
+    assert argv[argv.index("-p") + 1] == "2222" and argv[argv.index("-l") + 1] == "jdoe"
+    assert argv[argv.index("--") + 1] == "lab.example.edu"
+    assert not any("password" in a.lower() for a in argv)
+
+
+def test_check_says_when_the_key_isnt_there_yet(h, key, monkeypatch):
+    _ssh_answers(monkeypatch, 255, stderr="debug1: Offering public key\njdoe@lab.example.edu: Permission denied "
+                                          "(publickey,password).\n")
+    got = servers.check("lab.example.edu", 22, "jdoe", key.path)
+    assert (got["ok"], got["kind"], got["reason"]) == (False, "wait", "not_yet")
+    assert "machine" not in got and "slurm" not in got and "check again" in got["text"].lower()
+
+
+def test_check_without_an_answer_from_the_probe_is_not_ok(h, key, monkeypatch):
+    _ssh_answers(monkeypatch, 0, "")
+    got = servers.check("lab.example.edu", 22, "jdoe", key.path)
+    assert not got["ok"] and got["reason"] == "no_answer" and got["kind"] == "error"
+
+
+def test_check_unreachable(h, key, monkeypatch):
+    _ssh_answers(monkeypatch, 255, stderr="ssh: connect to host lab.example.edu port 22: Connection refused\n")
+    got = servers.check("lab.example.edu", 22, "jdoe", key.path)
+    assert got["reason"] == "unreachable" and "lab.example.edu" in got["text"]
+
+
+def test_check_without_an_ssh_program_goes_through_asyncssh(h, key, monkeypatch):
+    def no_ssh(*a, **k):
+        raise FileNotFoundError("ssh")
+    monkeypatch.setattr(my_key.subprocess, "run", no_ssh)
+    seen = {}
+
+    def asyncssh(k, user, cfg, command=""):
+        seen.update(user=user, host=cfg.host, port=cfg.port, server=cfg.is_server, key=cfg.ssh_key, command=command)
+        return my_key.Result("ok", cfg.who, output=PROBE_OUT.replace("@slurm no", "@slurm yes"), code=0)
+    monkeypatch.setattr(my_key, "test_asyncssh", asyncssh)
+    got = servers.check("lab.example.edu", 2222, "jdoe", key.path)
+    assert got["ok"] and got["slurm"] is True
+    assert seen["server"] and (seen["host"], seen["port"], seen["key"]) == ("lab.example.edu", 2222, key.path)
+    assert seen["command"].startswith("sh -c ")
+
+
+@pytest.mark.parametrize("host, port, user", [
+    ("-oProxyCommand=x", 22, "jdoe"), ("lab example", 22, "jdoe"), ("", 22, "jdoe"), ("lab.example.edu", 0, "jdoe"),
+    ("lab.example.edu", 70000, "jdoe"), ("lab.example.edu", "x", "jdoe"), ("lab.example.edu", 22, "-l root"),
+    ("lab.example.edu", 22, ""), ("lab.example.edu;id", 22, "jdoe")])
+def test_bad_addresses_ports_and_users_are_refused_before_ssh(h, key, monkeypatch, host, port, user):
+    monkeypatch.setattr(my_key.subprocess, "run", lambda *a, **k: pytest.fail("ssh ran"))
+    with pytest.raises(ValueError):
+        servers.check(host, port, user, key.path)
+
+
+# -- putting the key there ------------------------------------------------------------------------------------------
+
+def test_copy_key_terminal_asks_for_the_password_in_the_terminal_only(h, key):
+    got = servers.copy_key_terminal("lab.example.edu", 2222, "jdoe", key.path)
+    argv = got["argv"]
+    assert got["title"] == "Put the key on lab.example.edu" or "lab.example.edu" in got["title"]
+    assert argv[0] == "ssh" and "PubkeyAuthentication=no" in argv and "ControlPath=none" in argv
+    assert argv[argv.index("-p") + 1] == "2222" and argv[argv.index("-l") + 1] == "jdoe"
+    assert argv[argv.index("--") + 1] == "lab.example.edu"
+    remote = argv[-1]
+    assert remote.startswith("sh -c ")
+    body = " ".join(key.public.split()[:2])
+    assert body in remote and "authorized_keys" in remote and "chmod 700" in remote and "chmod 600" in remote
+    assert ("pty-argv", {"argv": argv}) in h.events  # the window may start it (pty.rs starts only those)
+    assert not any("pass" in a.lower() and "=" in a and "Authentication" not in a for a in argv)
+    assert "SSH_ASKPASS" not in " ".join(argv) and "sshpass" not in " ".join(argv)
+
+
+@pytest.mark.skipif(not __import__("shutil").which("sh"), reason="runs the script in sh")
+def test_the_put_key_script_adds_the_key_once(tmp_path):
+    home = tmp_path / "server-home"
+    home.mkdir()
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "authorized_keys").write_text("ssh-rsa AAAAB3 jdoe@old")  # no newline at its end
+    line = "ssh-ed25519 AAAAC3NzaExample jdoe@laptop (HPC Hub)"
+    script = servers.put_key_script(line, "lab.example.edu")
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    first = subprocess.run(["sh", "-c", script], capture_output=True, text=True, env=env, timeout=30)
+    again = subprocess.run(["sh", "-c", script], capture_output=True, text=True, env=env, timeout=30)
+    assert first.returncode == again.returncode == 0
+    assert (home / ".ssh" / "authorized_keys").read_text() == f"ssh-rsa AAAAB3 jdoe@old\n{line}\n"
+    assert first.stdout != again.stdout  # added, then there already
+
+
+def test_a_public_line_that_isnt_a_key_is_refused(h, tmp_path, key):
+    (tmp_path / "home" / ".ssh" / "hpchub_ed25519.pub").write_text("ssh-ed25519 AAAA; rm -rf ~ x\n")
+    with pytest.raises(ValueError):
+        servers.copy_key_terminal("lab.example.edu", 22, "jdoe", key.path)
+    (tmp_path / "home" / ".ssh" / "hpchub_ed25519.pub").write_text("ssh-ed25519 AAAAC3 $(id)`id`'\n")
+    argv = servers.copy_key_terminal("lab.example.edu", 22, "jdoe", key.path)["argv"]
+    assert "$(id)" not in argv[-1] and "ssh-ed25519 AAAAC3" in argv[-1]  # an odd comment is left out
+
+
+# -- add and remove -------------------------------------------------------------------------------------------------
+
+def test_add_saves_it_and_it_comes_back_after_a_load(h, key):
+    got = _add(key)
+    assert got["id"] == "srv-lab-server" and got["kind"] == "server" and got["slurm"] is False
+    assert got["machine"]["gpus"] == ["A100", "A100"] and got["host"] == "lab.example.edu"
+    assert got["vpn"]["enabled"] is False and got["ssh_key"] == key.path
+    assert [c.id for c in h.clusters] == ["wulver", "srv-lab-server"] and "srv-lab-server" in h.sessions
+    assert credentials.load("srv-lab-server", credentials.SSH) == credentials.Login("jdoe", "")  # never a password
+    back = {c.id: c for c in config.load(config.CONFIG_FILE)}["srv-lab-server"]
+    assert (back.name, back.host, back.port, back.kind, back.machine.cores) == ("Lab server", "lab.example.edu", 22,
+                                                                               "server", 32)
+    assert [c["id"] for c in app_methods.clusters()] == ["wulver", "srv-lab-server"]
+
+
+def test_add_refuses_a_name_or_address_you_have(h, key):
+    _add(key)
+    with pytest.raises(ValueError, match="Lab server"):
+        _add(key, name="lab SERVER", host="other.example.edu")
+    with pytest.raises(ValueError, match="Lab server"):
+        _add(key, name="Other", host="LAB.example.edu")
+    with pytest.raises(ValueError, match="Wulver"):
+        _add(key, name="Other", host="wulver.njit.edu")
+    with pytest.raises(ValueError):
+        _add(key, name="", host="other.example.edu")
+    with pytest.raises(ValueError):
+        _add(key, name="Other", host="bad host")
+    with pytest.raises(ValueError):
+        _add(key, name="Other", host="other.example.edu", port=0)
+    got = _add(key, name="Lab server 2", host="lab.example.edu", port=2222)  # the same machine on another port
+    assert got["id"] == "srv-lab-server-2"
+
+
+def test_add_joins_the_clusters_you_chose(h, key):
+    app = config.AppSettings()
+    app.clusters = "wulver"
+    config.save_app(app, config.APP_FILE)
+    _add(key)
+    assert config.load_app(config.APP_FILE).clusters == "wulver,srv-lab-server"
+
+
+def test_remove_is_refused_while_connected_then_takes_it_away(h, key):
+    _add(key)
+    app = config.AppSettings()
+    app.clusters = "wulver,srv-lab-server"
+    config.save_app(app, config.APP_FILE)
+    h.sessions["srv-lab-server"].state = State.CONNECTED
+    with pytest.raises(RuntimeError, match="Disconnect Lab server"):
+        servers.remove("srv-lab-server")
+    assert "srv-lab-server" in h.sessions
+    h.sessions["srv-lab-server"].state = State.DISCONNECTED
+    assert servers.remove("srv-lab-server") == {"removed": True}
+    assert [c.id for c in h.clusters] == ["wulver"] and "srv-lab-server" not in h.sessions
+    assert "srv-lab-server" not in [c.id for c in config.load(config.CONFIG_FILE)]
+    assert credentials.load("srv-lab-server", credentials.SSH) is None
+    assert config.load_app(config.APP_FILE).clusters == "wulver"
+    with pytest.raises(ValueError, match="built-in cluster"):
+        servers.remove("wulver")
+
+
+def test_a_hub_started_later_shows_the_server(h, key):
+    _add(key)
+    shown = config.chosen(config.load(config.CONFIG_FILE), config.load_app(config.APP_FILE))
+    assert [c.id for c in shown] == ["wulver", "yale", "sdsc", "delta", "srv-lab-server"]  # nothing chosen: all
+
+
+# -- a server without Slurm elsewhere -------------------------------------------------------------------------------
+
+def test_session_json_says_whether_it_runs_slurm(h, key):
+    _add(key)
+    assert session_json(h.sessions["srv-lab-server"])["slurm"] is False
+    assert session_json(h.sessions["wulver"])["slurm"] is True
+    h.sessions["srv-lab-server"].cfg.slurm = True
+    assert session_json(h.sessions["srv-lab-server"])["slurm"] is True
+
+
+def test_slurm_pages_say_the_server_has_no_slurm(h, key):
+    _add(key)
+    for call in (lambda: jobs.list_jobs("srv-lab-server"), lambda: usage.accounts(cluster="srv-lab-server"),
+                 lambda: clusters.request_node("srv-lab-server"), lambda: clusters.waiting_node("srv-lab-server"),
+                 lambda: clusters.cancel_waiting("srv-lab-server", "42")):
+        with pytest.raises(RuntimeError, match="Lab server doesn't have Slurm"):
+            call()
+    with pytest.raises(RuntimeError, match="Lab server doesn't have Slurm"):
+        h.with_slurm("srv-lab-server")
+    assert h.with_slurm("wulver") is h.sessions["wulver"]
+    with pytest.raises(RuntimeError, match="Connect to Wulver"):  # a cluster goes on to its own words
+        jobs.list_jobs("wulver")
+
+
+def test_a_server_is_never_asked_for_a_password(h, key, monkeypatch):
+    _add(key)
+    monkeypatch.setattr(h, "question", lambda *a, **k: pytest.fail("asked"))
+    cfg = h.sessions["srv-lab-server"].cfg
+    assert logins.password_for(cfg, credentials.SSH, "jdoe") == ""
+    assert h.password(h.sessions["srv-lab-server"], credentials.SSH, "jdoe") == ""
+    ssh, vpn = logins.for_connect(cfg)
+    assert ssh == credentials.Login("jdoe", "") and vpn is None
+
+
+def test_agents_run_on_the_server_itself(h, key):
+    _add(key)
+    s = h.sessions["srv-lab-server"]
+    node = tools._node(s, None, "hpc-hub-claude")
+    assert (node.job_id, node.node) == ("host", "")
+    got = []
+    s.ensure_node(got.append)
+    assert got == [None]  # not connected: the allocation as it is
+    s.state = State.CONNECTED
+    s.ensure_node(got.append)
+    s.extra_node("hpc-hub-codex", lambda a, err: got.append((a, err)))
+    assert (got[1].job_id, got[1].node) == ("host", "") and got[2][0].node == "" and got[2][1] == ""
+
+
+def test_turbo_leaves_out_a_server_without_slurm(h, key):
+    _add(key)
+    _add(key, name="Slurm box", host="hpc.example.edu", slurm=True)
+    for s in h.sessions.values():
+        s.state, s._ssh = State.CONNECTED, object()
+    assert set(multirun._up()) == {"wulver", "srv-slurm-box"}
+
+
+def test_reports_hide_a_servers_address_and_names(h, key, monkeypatch):
+    _add(key)
+    monkeypatch.setattr(report, "_known", None)
+    known = report.known()
+    assert {"lab.example.edu", "n0042", "Lab server", "srv-lab-server"} <= known.hosts
+    from hpc_hub.core import scrub
+    said = scrub.scrub("ssh jdoe@lab.example.edu: n0042 (Lab server) srv-lab-server", known)
+    assert "lab.example.edu" not in said and "n0042" not in said and "Lab server" not in said
+
+
+def test_setup_offers_and_takes_the_servers(h, key):
+    _add(key)
+    choices = setup.status()["choices"]
+    assert [c["kind"] for c in choices][-1] == "server" and choices[-1]["id"] == "srv-lab-server"
+    assert {c["kind"] for c in choices[:-1]} == {"cluster"}
+    setup.choose(["srv-lab-server", "wulver"])
+    assert [c.id for c in h.clusters] == ["srv-lab-server", "wulver"]
+
+
+def test_a_servers_settings_change_its_name_never_a_vpn(h, key):
+    _add(key)
+    _add(key, name="Other", host="other.example.edu")
+    got = cluster_settings.save("srv-lab-server", {"name": "GPU box", "port": 2222})
+    assert (got["name"], got["port"]) == ("GPU box", 2222)
+    for bad in ({"vpn": {"enabled": True}}, {"second_factor": "code"}, {"duo_answer": "phone"}, {"name": ""}):
+        with pytest.raises(ValueError):
+            cluster_settings.save("srv-lab-server", bad)
+    with pytest.raises(ValueError, match="Other"):
+        cluster_settings.save("srv-lab-server", {"name": "other"})
+    with pytest.raises(ValueError):
+        cluster_settings.save("wulver", {"name": "Mine"})  # a cluster's name isn't yours to change
+
+
+def test_the_phone_skips_a_server(h, key, monkeypatch):
+    _add(key)
+    with pytest.raises(Exception, match="phone"):
+        pairing.make("ABCDE-FGHJK", ["srv-lab-server"])
+
+
+def test_an_agents_tab_on_the_server_itself_is_still_found_by_its_chat_view():
+    from hpc_hub.agents import chat_agy, chat_cursor, chat_view
+    from hpc_hub.terminals import tmux, workspace
+    for mod, agent in ((chat_view, "claude"), (chat_agy, "agy"), (chat_cursor, "cursor")):
+        assert mod.TAG.match(f"hpchub-{agent}-host-abcd1234").group(1) == "abcd1234"
+        assert mod.TAG.match(f"hpchub-{agent}-42-abcd1234").group(1) == "abcd1234"
+    assert workspace._CHAT.match("hpchub-claude-host-abcd1234")
+    assert tmux.Session("hpchub-claude-host-abcd1234").job == ""  # no Slurm job behind it
