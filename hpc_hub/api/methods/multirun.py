@@ -1,6 +1,7 @@
 """Run on several clusters (hpc_hub/multirun): the mailbox the clusters' hpchub writes to, the runs' board on the
 Jobs page, and the chat a run starts in."""
 
+import posixpath
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -65,6 +66,19 @@ def _project(cid: str, folder: str) -> str:
     return next((project_list._id(p) for p, r in zip(mine, real[1:]) if r.strip() == real[0].strip()), "")
 
 
+def _listed(cid: str, run: dict, folder: str) -> tuple[str, str]:
+    """The run's folder put on the Projects page, as you said yes to its setup and its data copy: the copy goes
+    through that page. (its project id, "") or ("", why it couldn't be added)."""
+    name = str(run.get("project") or posixpath.basename(folder.rstrip("/")) or folder)
+    try:
+        got = project_list.add(name=name, cluster=cid, path=folder)
+    except (ValueError, RuntimeError, OSError) as e:
+        return "", str(t("backend.multirun.mailbox.notAdded", folder=folder, why=message(e)))
+    _say(cid, str(t("backend.multirun.mailbox.addedProject", folder=got["path"])))
+    hub().emit("projects", {"cluster": cid})
+    return got["id"], ""
+
+
 def _copy(cid: str, run: dict, step: dict) -> dict:
     """The data ops.setup left to copy (step: its result["data"]), with the Projects page's copy: into the same
     folder name on each cluster, leaving out .git (git carried the code). Started in the background; the app shows
@@ -73,12 +87,15 @@ def _copy(cid: str, run: dict, step: dict) -> dict:
     skipped: list[dict] = []
     folder = next(c["folder"] for c in run["clusters"] if c["id"] == cid)
     pid = _project(cid, folder)
+    added = ""
+    if not pid and step["to"]:
+        pid, added = _listed(cid, run, folder)
     chats: list[str] = []
     if pid and step.get("chats"):
         chats = [c["id"] for c in projects_copy.copy_plan(pid)["chats"]]
     for to in step["to"]:
         if not pid:
-            why = t("backend.multirun.mailbox.notAProject", folder=folder)
+            why = added or t("backend.multirun.mailbox.notAProject", folder=folder)
         elif not step["same_name"].get(to):
             why = t("backend.multirun.mailbox.otherName", name=step["name"])
         else:

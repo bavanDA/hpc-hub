@@ -39,6 +39,9 @@ class FakeHub:
     def emit(self, name, data):
         self.events.append((name, data))
 
+    def session(self, cluster):
+        return self.sessions[cluster]
+
     def connected(self, cluster):
         s = self.sessions[cluster]
         if not s.connected:
@@ -204,10 +207,26 @@ def test_a_copy_that_cant_go_says_why_and_the_others_still_go(world, copies):
                                                     "another folder. Copy the data yourself."}]
 
 
-def test_a_folder_not_on_the_projects_page_is_not_copied(world, copies):
-    run = {**RUN, "clusters": [{**RUN["clusters"][0], "folder": "/home/jdoe/elsewhere"}, RUN["clusters"][1]]}
+def test_a_folder_not_on_the_projects_page_is_added_there_and_copied(world, copies, tmp_path):
+    folder = tmp_path / "elsewhere"
+    folder.mkdir()
+    run = {**RUN, "clusters": [{**RUN["clusters"][0], "folder": str(folder)}, RUN["clusters"][1]]}
     got = api._copy("wulver", run, STEP)
-    assert copies == [] and "/home/jdoe/elsewhere is not on the Projects page" in got["skipped"][0]["why"]
+    assert copies == [(f"wulver:{folder}", "yale", "~", "globus", [".git"], ["c1", "c2"])]
+    assert got["skipped"] == [] and list(got["started"]) == ["yale"]
+    listed = [p for p in store.load(store.PROJECTS_FILE) if p.cluster == "wulver" and p.path == str(folder)]
+    assert [p.name for p in listed] == ["proj"]
+    assert ("wulver", f"Added {folder} to the Projects page, to copy its data.") in world.hub.lines
+    assert ("projects", {"cluster": "wulver"}) in world.hub.events
+
+
+def test_a_folder_that_cant_be_added_says_why_and_nothing_is_copied(world, copies, tmp_path):
+    run = {**RUN, "clusters": [{**RUN["clusters"][0], "folder": str(tmp_path / "gone")}, RUN["clusters"][1]]}
+    got = api._copy("wulver", run, STEP)
+    assert copies == [] and got["started"] == {}
+    why = got["skipped"][0]["why"]
+    assert why.startswith(f"HPC Hub could not add {tmp_path / 'gone'} to the Projects page") and "gone" in why
+    assert not [p for p in store.load(store.PROJECTS_FILE) if p.path == str(tmp_path / "gone")]
 
 
 def test_the_project_is_found_by_where_its_folder_really_is(world, copies, tmp_path):

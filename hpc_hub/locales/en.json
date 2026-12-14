@@ -7742,7 +7742,9 @@
           "other": "Run {run} still copies its data ({n} copies going). Submit when they are done."
         },
         "allOff": "Jobs here is off for every cluster, so no job can go anywhere. Turn it on for at least one cluster in the Turbo window.",
-        "noJobsAt": "{text} No jobs go to {clusters}: Jobs here is off there."
+        "noJobsAt": "{text} No jobs go to {clusters}: Jobs here is off there.",
+        "addedProject": "Added {folder} to the Projects page, to copy its data.",
+        "notAdded": "HPC Hub could not add {folder} to the Projects page, so its data was not copied: {why}"
       },
       "couldNotRead": "Could not read the runs in {project}: {error}",
       "agentNotHere": "A run on several clusters starts with Claude or ChatGPT, not {agent}.",
