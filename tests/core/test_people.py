@@ -17,7 +17,7 @@ from hpc_hub.core import people as p
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyAKeyForTheTests kpark@laptop"
 BODY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyAKeyForTheTests"
 SHELLCHECK = os.environ.get("SHELLCHECK") or shutil.which("shellcheck")
-posix = pytest.mark.skipif(sys.platform == "win32", reason="the scripts run in a Linux shell, as on a server")
+posix = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux tools, as on a server")
 
 
 # -- what you typed -------------------------------------------------------------------------------------------------
