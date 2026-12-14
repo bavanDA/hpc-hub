@@ -2870,7 +2870,12 @@
         "uploading": "{name} is still going up to the cluster. Send in a moment.",
         "addWords": "Add a few words about the file, then send",
         "couldNotPaste": "Could not paste the file: {error}",
-        "inCode": "Open in Code"
+        "inCode": "Open in Code",
+        "inFiles": "Open its folder in Files",
+        "showAs": "Show as",
+        "preview": "Preview",
+        "source": "Source",
+        "noScripts": "Scripts don't run in this preview."
       },
       "agents": {
         "working": {

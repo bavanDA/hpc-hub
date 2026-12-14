@@ -12,6 +12,7 @@ import { t, tx } from '../../i18n'
 import { useGo } from '../../nav'
 import { copyText, readClipboard, readImage } from '../app/clipboard'
 import { ContextMenu, type MenuItem } from '../files/ContextMenu'
+import { parent } from '../files/format'
 import { chatMenu } from './chatMenu'
 import { openLimits } from './limits'
 import { RunClustersDialog } from '../multirun/RunClustersDialog'
@@ -32,6 +33,7 @@ import { isEcho, loadDraft, saveDraft, type Sent } from './draft'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODELS, MODES, modelFamily, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
+import { previewable } from './fileKind'
 import { openSpot } from './openSpot'
 import { mayHoldPicture, pictureIn, splitPictures, withPictures } from './pasteImage'
 import { copiedFiles, filesIn, maybeCopied, nameOf, splitFiles, typeInto, withFiles } from './pasteFile'
@@ -39,7 +41,7 @@ import { AgentsAtWork } from './AgentsAtWork'
 import { FileChip } from './FileChip'
 import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
-import type { Spot } from './paths'
+import { resolve, type Spot } from './paths'
 import { useChat } from './useChat'
 import { useDictionary } from './dictionarySetting'
 import { WordCard, type WordPick } from './WordCard'
@@ -508,10 +510,11 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   // the same function from draw to draw: a new one would draw every link and path in the chat again (Open's users)
   const opening = useRef({ cluster: tab.cluster, cwd: state.cwd, go, toast })
   useLayoutEffect(() => { opening.current = { cluster: tab.cluster, cwd: state.cwd, go, toast } })
+  // a web page, Markdown, a PDF or a picture shows in the file viewer first (Open in Code is there); one at a line: Code
   const open = useCallback((s: Spot) => {
     const o = opening.current
-    void openSpot(o.cluster, o.cwd, s, o.go, (text) => o.toast(text))
-  }, [])
+    void openSpot(o.cluster, o.cwd, s, o.go, (text) => o.toast(text), previewable(s.path) && !s.line ? setViewing : undefined)
+  }, [setViewing])
   const drop = (p: Pending) => setPending((ps) => ps.filter((x) => x.id !== p.id))
   const submit = (text = draft) => {
     const mine = text === draft  // a command from the / menu leaves what you typed in the box, and its pictures
@@ -687,7 +690,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       </div>
       )}
       {viewing && <FileView cluster={tab.cluster} path={viewing} onClose={() => setViewing(null)}
-        onCode={phone ? undefined : () => { setViewing(null); open({ path: viewing }) }} />}
+        onCode={phone ? undefined : () => { setViewing(null); void openSpot(tab.cluster, state.cwd, { path: viewing }, go, (text) => toast(text)) }}
+        onFolder={phone ? undefined : () => { setViewing(null); go('files', { cluster: tab.cluster, path: parent(resolve(viewing, state.cwd)) }) }} />}
       {turbo && <RunClustersDialog cluster={tab.cluster} folder={state.cwd} onClose={() => setTurbo(false)}
         onSend={(message) => submit(message)} />}
 

@@ -212,7 +212,8 @@ describe('a long chat stays quick', () => {
   })
   it("opening a path is the same function from draw to draw (a new one draws every link in the chat again)", () => {
     expect(view).toContain('<Open.Provider value={open}>')
-    expect(view).toMatch(/const open = useCallback\(\(s: Spot\) => \{[\s\S]+?\}, \[\]\)/)
+    // setViewing is React's own setter: the same from draw to draw too
+    expect(view).toMatch(/const open = useCallback\(\(s: Spot\) => \{[\s\S]+?\}, \[(setViewing)?\]\)/)
   })
 })
 

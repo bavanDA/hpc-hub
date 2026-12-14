@@ -40,3 +40,32 @@ describe('a clicked path opens in Code', () => {
     expect(go).not.toHaveBeenCalled()
   })
 })
+
+// 2026-12-13 owner: a path to a page an agent wrote shows first (Terminal tabs always, chat replies for pages,
+// Markdown, PDFs and pictures), with Open in Code there
+describe('a clicked path can show in the file viewer instead', () => {
+  const go = vi.fn(), say = vi.fn(), view = vi.fn()
+  beforeEach(() => { rpc.mockReset(); go.mockReset(); say.mockReset(); view.mockReset() })
+
+  it('a file shows in the viewer, by its whole path on that cluster, and Code stays closed', async () => {
+    rpc.mockResolvedValueOnce([{ path: '/home/jdoe/proj/notes/report.html', exists: true }])
+    await openSpot('wulver', '/home/jdoe/proj', { path: 'notes/report.html' }, go, say, view)
+    expect(rpc).toHaveBeenCalledWith('code.stat', { cluster: 'wulver', paths: ['/home/jdoe/proj/notes/report.html'] })
+    expect(view).toHaveBeenCalledWith('/home/jdoe/proj/notes/report.html')
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it('~/ is worked out first: the viewer reads the path as it is', async () => {
+    rpc.mockResolvedValueOnce([{ path: '~/notes/report.html', exists: true }]).mockResolvedValueOnce('/home/jdoe/notes/report.html')
+    await openSpot('wulver', '', { path: '~/notes/report.html' }, go, say, view)
+    expect(rpc).toHaveBeenLastCalledWith('files.real_path', { cluster: 'wulver', path: '~/notes/report.html' })
+    expect(view).toHaveBeenCalledWith('/home/jdoe/notes/report.html')
+  })
+
+  it('a folder still opens as the tree in Code', async () => {
+    rpc.mockResolvedValueOnce([{ path: '/home/jdoe/proj', exists: false }]).mockResolvedValueOnce({ entries: [] })
+    await openSpot('wulver', '', { path: '/home/jdoe/proj' }, go, say, view)
+    expect(view).not.toHaveBeenCalled()
+    expect(go).toHaveBeenCalledWith('code', { cluster: 'wulver', folder: '/home/jdoe/proj' })
+  })
+})

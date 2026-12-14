@@ -28,6 +28,7 @@ vi.stubGlobal('document', { createElement: () => ({}) })
 
 import { openLink } from '../app/openLink'
 import { clickLink, makeTab } from './makeTab'
+import { onPathClick } from './pathClick'
 import { copyText } from './xterm'
 
 const LOGIN = 'https://claude.com/cai/oauth/authorize?code=true&client_id=00000000-0000-0000-0000-000000000000' +
@@ -63,6 +64,37 @@ describe('terminal links open in the browser', () => {
       links![0].activate()
       expect(openLink).toHaveBeenLastCalledWith(LOGIN)
     }
+  })
+})
+
+// 2026-12-13 owner, of an .html file Claude Code wrote, named in a Terminal tab: "It should have option to click and
+// show preview as well". A path is a link on a cluster's tab, and a click goes to the view showing that tab.
+describe('file paths in a terminal tab', () => {
+  const at = (row: number) => {
+    let links: Link[] | undefined
+    h.providers[0].provideLinks(row + 1, (l) => { links = l })
+    return links ?? []
+  }
+  it('a path is a link, and a click hands that tab its path (the cluster is the tab\'s)', () => {
+    makeTab('wulver/tmux-1', fields)
+    h.rows = ['Wrote /home/jdoe/proj/notes/report.html. See https://example.com/docs too.']
+    const links = at(0)
+    expect(links.map((l) => l.text)).toEqual(['https://example.com/docs', '/home/jdoe/proj/notes/report.html'])
+    const seen: string[] = [], other: string[] = []
+    const stop = onPathClick('wulver/tmux-1', (p) => seen.push(p))
+    const stop2 = onPathClick('wulver/tmux-2', (p) => other.push(p))
+    links[1].activate()
+    expect(seen).toEqual(['/home/jdoe/proj/notes/report.html'])
+    expect(other).toEqual([])
+    expect(openLink).not.toHaveBeenCalled()  // not the browser
+    stop(); stop2()
+    links[1].activate()  // nothing shows the tab: nothing happens
+    expect(seen).toHaveLength(1)
+  })
+  it("a laptop terminal's paths stay text (its files are on no cluster)", () => {
+    makeTab('local/1', { ...fields, cluster: '' })
+    h.rows = ['Wrote /home/jdoe/proj/notes/report.html and https://example.com/docs']
+    expect(at(0).map((l) => l.text)).toEqual(['https://example.com/docs'])
   })
 })
 
