@@ -26,7 +26,7 @@ except (ImportError, SystemError):  # quiet: on the cluster, where the files sit
 def queue_of(partition, run=m.sh):
     """Cores and memory (MB) of the biggest node in the queue, or in the default one."""
     best, default = {}, ""
-    for line in run(["sinfo", "-h", "-o", "%P|%c|%m"])[1].splitlines():
+    for line in run(["sinfo", "-h", "-e", "-o", "%P|%c|%m"])[1].splitlines():  # -e: a line per kind of node
         cells = line.split("|")
         if len(cells) < 3:
             continue
