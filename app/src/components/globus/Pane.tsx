@@ -18,7 +18,7 @@ import { usePlaces } from './places'
 import type { Pane as PaneState } from './usePane'
 
 export function Pane({ pane, clusters, onChoose, onConsent, onStart }: {
-  pane: PaneState; clusters: GlobusCluster[]; onChoose: (c: GlobusCluster) => void; onConsent: () => void
+  pane: PaneState; clusters: GlobusCluster[]; onChoose: (c: GlobusCluster) => void; onConsent: (cluster: string) => void
   onStart: (c: GlobusCluster) => Promise<void>
 }) {
   const toast = useToast()
@@ -47,10 +47,10 @@ export function Pane({ pane, clusters, onChoose, onConsent, onStart }: {
     title={t('clusters.globus.pane.wantsAccount', { cluster: cfg.name, domain: l.want?.domains[0] ?? '' })}
     text={t('clusters.globus.pane.onlyLetsIn', { collection: l.collection ?? '',
       domains: l.want?.domains.join(` ${t('clusters.globus.pane.or')} `) ?? '' })}
-    button={t('clusters.globus.pane.signIn')} onClick={onConsent} />
+    button={t('clusters.globus.pane.signIn')} onClick={() => onConsent(pane.cluster)} />
   else if (l.state === 'consent') body = <PaneEmpty icon={KeyRound} title={t('clusters.globus.pane.needsPermission')}
     text={t('clusters.globus.pane.allowUse', { collection: l.collection ?? '' })}
-    button={t('clusters.globus.pane.allow')} onClick={onConsent} />
+    button={t('clusters.globus.pane.allow')} onClick={() => onConsent(pane.cluster)} />
   else if (l.state === 'offline') body = <PaneEmpty icon={WifiOff}
     title={t('clusters.globus.pane.notRunning', { cluster: cfg.name })}
     text={t('clusters.globus.pane.notRunningText', { collection: l.collection ?? '' })}
