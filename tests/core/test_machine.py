@@ -1,5 +1,6 @@
 """What Add a server's Check reads on a server: its system, cores, memory, GPUs and Slurm (core/machine.py)."""
 
+import os
 import shutil
 import subprocess
 
@@ -56,7 +57,8 @@ def test_what_the_app_sends_back_is_kept_only_when_it_fits():
     assert machine.from_json(None) == machine.Machine()
 
 
-@pytest.mark.skipif(not shutil.which("sh") or not shutil.which("bash"), reason="runs the probe in sh")
+@pytest.mark.skipif(os.name != "posix" or not shutil.which("sh") or not shutil.which("bash"),
+                    reason="runs the probe in sh, as on a server (Windows' bash is WSL's, with no output here)")
 def test_the_probe_runs_in_sh_and_says_every_line():
     out = subprocess.run(["bash", "-c", machine.PROBE], capture_output=True, text=True, timeout=60).stdout
     m, slurm = machine.parse(out)
