@@ -150,3 +150,69 @@ def test_a_saved_billing_scale_never_hides_the_clusters_own(tmp_path):
     config.save(clusters, path)
     loaded = {c.id: c.billing_per_su for c in config.load(path)}
     assert loaded["delta"] == 1000 and loaded["sdsc"] == 3600 and loaded["wulver"] == 1
+
+
+# -- servers you added (Add a server) -------------------------------------------------------------------------------
+
+def _server(cid="srv-lab-server", name="Lab server"):
+    s = config.new_server(cid, name)
+    s.host, s.port, s.ssh_key, s.slurm = "lab.example.edu", 2222, "/home/jdoe/.ssh/hpchub_ed25519", False
+    s.machine = config.Machine(os="Ubuntu 24.04", cores=32, mem_gb=125, gpus=["A100", "A100"], hostname="n0042")
+    return s
+
+
+def test_a_server_round_trips_with_its_machine(tmp_path):
+    path = tmp_path / "clusters.toml"
+    config.save([*config.default_clusters(), _server()], path)
+    loaded = config.load(path)
+    assert [c.id for c in loaded][-1] == "srv-lab-server" and len(loaded) == 5
+    s = loaded[-1]
+    assert (s.kind, s.name, s.host, s.port, s.slurm, s.is_server) == ("server", "Lab server", "lab.example.edu",
+                                                                       2222, False, True)
+    assert s.machine == config.Machine(os="Ubuntu 24.04", cores=32, mem_gb=125, gpus=["A100", "A100"],
+                                       hostname="n0042")
+    assert not s.vpn.enabled and not s.request_node_on_connect and s.ssh_key.endswith("hpchub_ed25519")
+    assert all(c.kind == "cluster" and not c.is_server for c in loaded[:4])
+
+
+def test_a_table_without_kind_or_with_an_odd_id_is_still_left_out(tmp_path):
+    path = tmp_path / "clusters.toml"
+    path.write_text('[clusters.nope]\nname = "Nope"\nhost = "a"\n'
+                    '[clusters."srv-../x"]\nkind = "server"\nname = "Bad"\n'
+                    '[clusters.srv-noname]\nkind = "server"\n'
+                    '[clusters.wulver]\nkind = "server"\n')  # a built-in cluster is never a server
+    loaded = config.load(path)
+    assert [c.id for c in loaded] == ["wulver", "yale", "sdsc", "delta"]
+    assert loaded[0].kind == "cluster" and loaded[0].vpn.enabled
+
+
+def test_a_servers_table_cant_turn_on_a_vpn_or_a_password(tmp_path):
+    path = tmp_path / "clusters.toml"
+    path.write_text('[clusters.srv-lab]\nkind = "server"\nname = "Lab"\nhost = "jdoe@lab.example.edu"\n'
+                    'password_only = true\nsecond_factor = "code"\nkey_page = "https://x.example.edu"\n'
+                    '[clusters.srv-lab.vpn]\nenabled = true\ngateway = "vpn.example.edu"\n')
+    s = config.load(path)[-1]
+    assert (s.host, s.password_only, s.second_factor, s.key_page, s.vpn.enabled) == (
+        "lab.example.edu", False, "duo", "", False)
+
+
+def test_save_chosen_keeps_a_new_server_and_remove_takes_it_away(tmp_path):
+    path = tmp_path / "clusters.toml"
+    config.save(config.default_clusters(), path)
+    shown = [c for c in config.load(path) if c.id == "wulver"] + [_server()]
+    config.save_chosen(shown, path)
+    assert [c.id for c in config.load(path)][-1] == "srv-lab-server"
+    config.save_chosen([c for c in config.load(path) if c.id == "wulver"], path)  # not shown: still saved
+    assert "srv-lab-server" in [c.id for c in config.load(path)]
+    config.remove("wulver", path)  # a built-in cluster stays
+    config.remove("srv-lab-server", path)
+    assert [c.id for c in config.load(path)] == ["wulver", "yale", "sdsc", "delta"]
+
+
+def test_server_ids_are_slugs_that_never_repeat():
+    assert config.server_id("Lab server", set()) == "srv-lab-server"
+    assert config.server_id("Lab server", {"srv-lab-server"}) == "srv-lab-server-2"
+    assert config.server_id("Lab server!", {"srv-lab-server", "srv-lab-server-2"}) == "srv-lab-server-3"
+    assert config.server_id("  ../Ünï  GPU  ", set()) == "srv-n-gpu"
+    assert config.server_id("!!!", set()) == "srv-server"
+    assert all(config.SERVER_ID.fullmatch(config.server_id(n, set())) for n in ("a", "A--b", "x" * 99, "Lab 2"))

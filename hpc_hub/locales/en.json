@@ -7628,6 +7628,43 @@
       "capNoRun": "Run {run} isn't on {cluster}.",
       "capOld": "This run was set up by an older HPC Hub, so {cluster} has no SU cap for it. A new run has one.",
       "capFailed": "The SU cap on {cluster} couldn't be changed: {error}"
+    },
+    "servers": {
+      "noSlurm": "{name} doesn't have Slurm.",
+      "disconnectFirst": "Disconnect {name} before you remove it.",
+      "notAServer": "{name} is a built-in cluster. You can't remove it.",
+      "nameEmpty": "Enter a name.",
+      "addressEmpty": "Enter an address.",
+      "userEmpty": "Enter a user name.",
+      "nameTaken": "A server or cluster named {name} is already in your list.",
+      "addressTaken": "{address} is already in your list as {name}.",
+      "badAddress": "{address} has characters a host name or IP address can't have.",
+      "badUser": "{user} has characters a user name can't have.",
+      "noKey": "Pick an SSH key.",
+      "badPublicKey": "{file} isn't an SSH public key.",
+      "notOnPhone": "The phone app doesn't take servers you added.",
+      "keyRefused": "{name} didn't take your SSH key. Check the key in Settings, then try again.",
+      "labels": {
+        "name": "Name",
+        "address": "Address",
+        "port": "Port",
+        "user": "User name"
+      },
+      "check": {
+        "ok": "Signed in with your SSH key.",
+        "notYet": "The server didn't take your SSH key. Put the key on the server, then press Check again.",
+        "unreachable": "Can't reach {host} from this network.",
+        "hostKey": "The host key of {host} has changed. Check with the person who runs the server.",
+        "unfinished": "The sign-in didn't finish: {last}",
+        "noSsh": "This computer has no ssh program, so HPC Hub can't check the server.",
+        "noAnswer": "Signed in, but the server didn't say what system, cores or memory it has."
+      },
+      "putKey": {
+        "title": "Put the key on {host}",
+        "added": "Your SSH key is on {host} now. Go back to the Add a server window and press Check.",
+        "there": "Your SSH key was on {host} already. Go back to the Add a server window and press Check.",
+        "failed": "Your SSH key couldn't be added. The lines above say why."
+      }
     }
   }
 }

@@ -7,6 +7,8 @@ import sys
 import threading
 import time
 
+import pytest
+
 from hpc_hub.api.server import Server, method
 
 
@@ -213,7 +215,8 @@ def test_the_long_methods_are_slow_and_the_quick_ones_stay_quick():
     from hpc_hub.api.server import METHODS, SLOW
     methods.load_all()
     for name in ("clusters.connect", "clusters.check_login", "keys.test", "jobs.submit", "files.zip",
-                 "files.extract", "files.move", "files.delete", "latex.git_pull", "latex.git_push", "chat.mode"):
+                 "files.extract", "files.move", "files.delete", "latex.git_pull", "latex.git_push", "chat.mode",
+                 "servers.check"):
         assert name in METHODS and name in SLOW, name
     for name in ("clusters.list", "app.version", "files.list", "question.answer", "clusters.cancel",
                  "sessions.list", "updates.quick_fix"):
@@ -275,3 +278,26 @@ def test_parts_of_two_long_messages_sent_together_still_rebuild():
         got.setdefault(p["n"], []).append(p)
     whole = [json.loads("".join(p["s"] for p in sorted(ps, key=lambda p: p["i"]))) for ps in got.values()]
     assert sorted(whole, key=lambda m: m["id"]) == [a, b]
+
+
+def test_a_slurm_method_says_a_server_has_no_slurm_before_it_runs(monkeypatch):
+    """method(slurm=True): Jobs, Usage, Backup and Schedules on a server without Slurm say so, and never run."""
+    from types import SimpleNamespace
+
+    from hpc_hub.api import hub as hub_mod
+    from hpc_hub.api.server import METHODS
+    ran = []
+
+    @method("test.slurm_only", slurm=True)
+    def _slurm_only(cluster: str, x: int = 0):
+        ran.append(cluster)
+        return x
+
+    cfg = SimpleNamespace(name="Lab server")
+    monkeypatch.setattr(hub_mod, "_hub", SimpleNamespace(sessions={
+        "srv-lab": SimpleNamespace(cfg=cfg, runs_slurm=False), "wulver": SimpleNamespace(cfg=cfg, runs_slurm=True)}))
+    with pytest.raises(RuntimeError, match="Lab server doesn't have Slurm"):
+        METHODS["test.slurm_only"](cluster="srv-lab")
+    with pytest.raises(RuntimeError):
+        _slurm_only("srv-lab", 1)
+    assert METHODS["test.slurm_only"](cluster="wulver", x=2) == 2 and ran == ["wulver"]

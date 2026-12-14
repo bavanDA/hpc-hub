@@ -24,7 +24,7 @@ from . import chat_view
 NAME = "Antigravity"
 MODES = True  # Shift+Tab goes through its modes in Claude's order: default, accept-edits, plan (and auto)
 ON_NODE = True  # read on the node agy runs on (chat.read passes it)
-TAG = re.compile(r"^hpchub-agy-\d*-?([0-9a-f]{8})$")
+TAG = re.compile(r"^hpchub-agy-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 LOG_DIR = "~/.hpc-hub/agy"
 FIRST_STEPS = 300  # steps the first read shows of a long chat (its end)
 STEPS_MAX = 400  # steps read at once

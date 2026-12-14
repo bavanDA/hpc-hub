@@ -22,6 +22,8 @@ def merge(obj, data: dict) -> None:
             setattr(obj, f.name, value)
         elif isinstance(current, str) and isinstance(value, str):
             setattr(obj, f.name, value)
+        elif isinstance(current, list) and isinstance(value, list):  # a list of names (a server's GPUs)
+            setattr(obj, f.name, [x for x in value if isinstance(x, str)])
 
 
 def toml_value(v) -> str:
@@ -29,6 +31,8 @@ def toml_value(v) -> str:
         return "true" if v else "false"
     if isinstance(v, int):
         return str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
     return json.dumps(str(v), ensure_ascii=False)
 
 

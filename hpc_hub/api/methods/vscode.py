@@ -25,7 +25,7 @@ TUNNEL = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 _submitting: dict[str, threading.Lock] = {}  # cluster -> held while a VS Code job is being submitted
 
 
-@method("tools.vscode_find")
+@method("tools.vscode_find", slurm=True)
 def vscode_find(cluster: str) -> dict:
     """Your VS Code job if one is pending or running, and its tunnel once it printed one."""
     s = hub().connected(cluster)
@@ -41,7 +41,7 @@ def _follow(s, job_id: str) -> dict:
             "title": t("backend.vscode.tabTitle", cluster=s.cfg.name, job=job_id), "color": tmux.AGENT_COLORS["vscode"]}
 
 
-@method("tools.vscode_start")
+@method("tools.vscode_start", slurm=True)
 def vscode_start(cluster: str, folder: str = "", target: str = "", job: str = "", replace_job: bool = False,
                  profile: dict | None = None, remember: bool = False, remember_folder: bool = False,
                  ask: bool | None = None) -> dict:
@@ -90,7 +90,7 @@ def vscode_start(cluster: str, folder: str = "", target: str = "", job: str = ""
     return {"follow": _follow(s, job_id), "folder": where, "target": target, "submitted": job_id, "job": job_id}
 
 
-@method("tools.vscode_status")
+@method("tools.vscode_status", slurm=True)
 def vscode_status(cluster: str, job: str) -> dict:
     """How far the VS Code job got (compute/vscode_job.py): phase queued, starting, login (with the GitHub code),
     ready (with its tunnel; installing while the VS Code server downloads on the node) or ended (problem says why).
@@ -102,7 +102,7 @@ def vscode_status(cluster: str, job: str) -> dict:
     return {**got, "follow": _follow(s, job)}
 
 
-@method("tools.vscode_stop")
+@method("tools.vscode_stop", slurm=True)
 def vscode_stop(cluster: str, job: str) -> None:
     if not job.isdigit():
         raise ValueError(t("backend.jobs.badIdWords"))

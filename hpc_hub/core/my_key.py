@@ -69,6 +69,29 @@ def load(path: str | Path) -> MyKey:
     return MyKey(str(key), _kind(line), line, key.stat().st_mtime)
 
 
+def all_keys() -> list[MyKey]:
+    """Every key in ~/.ssh with both halves, by file name. Only the .pub files are read: a private key is never
+    opened here."""
+    try:
+        pubs = sorted(ssh_dir().glob("*.pub"))
+    except OSError as e:
+        applog.note(f"keys: {ssh_dir()} can't be listed: {type(e).__name__}: {e}")
+        return []
+    out = []
+    for pub in pubs:
+        key = pub.with_suffix("")
+        if key.name in NOT_KEYS or not key.is_file():
+            continue
+        try:
+            line = pub.read_text(errors="replace").strip()
+        except OSError as e:
+            applog.note(f"keys: {pub.name} can't be read: {type(e).__name__}: {e}")
+            continue
+        if line:
+            out.append(MyKey(str(key), _kind(line), line, key.stat().st_mtime))
+    return out
+
+
 def find(chosen: str = "") -> MyKey | None:
     """The key to use: the one you picked, else the first one ssh tries by itself, else any other key in ~/.ssh
     with both halves (Ed25519 first)."""
@@ -78,26 +101,12 @@ def find(chosen: str = "") -> MyKey | None:
         except (ValueError, OSError) as e:  # moved, deleted, or locked with a passphrase since it was picked
             applog.note(f"keys: the key you picked, {chosen}, can't be used ({type(e).__name__}: {e}): "
                         "looking for another")
+    keys = all_keys()
+    by_name = {k.file: k for k in keys}
     for name in NAMES:
-        key, pub = ssh_dir() / name, ssh_dir() / f"{name}.pub"
-        if key.exists() and pub.exists():
-            line = pub.read_text(errors="replace").strip()
-            if line:
-                return MyKey(str(key), name.removeprefix("id_"), line, key.stat().st_mtime)
-    others = []
-    try:
-        pubs = sorted(ssh_dir().glob("*.pub"))
-    except OSError as e:
-        applog.note(f"keys: {ssh_dir()} can't be listed: {type(e).__name__}: {e}")
-        pubs = []
-    for pub in pubs:
-        key = pub.with_suffix("")
-        if key.name in NOT_KEYS or not key.is_file():
-            continue
-        line = pub.read_text(errors="replace").strip()
-        if line:
-            others.append(MyKey(str(key), _kind(line), line, key.stat().st_mtime))
-    others.sort(key=lambda k: k.kind != "ed25519")
+        if name in by_name:
+            return replace(by_name[name], kind=name.removeprefix("id_"))
+    others = sorted(keys, key=lambda k: k.kind != "ed25519")
     return others[0] if others else None
 
 
@@ -109,14 +118,16 @@ def comment() -> str:
     return f"{user}@{socket.gethostname().split('.')[0]} (HPC Hub)"
 
 
-def create() -> MyKey:
-    """An Ed25519 key in ~/.ssh/id_ed25519. FileExistsError if one is there: yours is never replaced."""
+def create(name: str = "id_ed25519") -> MyKey:
+    """An Ed25519 key in ~/.ssh/<name>. FileExistsError if one is there: yours is never replaced."""
     from cryptography.hazmat.primitives import serialization as s
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name.startswith("."):
+        raise ValueError(t("backend.keys.notPrivateKey", file=name))
     folder = ssh_dir()
     folder.mkdir(mode=0o700, exist_ok=True)
-    key, pub = folder / "id_ed25519", folder / "id_ed25519.pub"
+    key, pub = folder / name, folder / f"{name}.pub"
     if pub.exists():
         raise FileExistsError(t("backend.keys.thereAlready", file=str(pub)))
     made = Ed25519PrivateKey.generate()
@@ -145,12 +156,19 @@ def adopt(path: str | Path) -> Path:
     return target
 
 
-def test_argv(key: MyKey, user: str, host: str, port: int = 22) -> list[str]:
-    """ssh with only this key and no prompts, verbose so the answer says how far the login got."""
+def test_argv(key: MyKey, user: str, host: str, port: int = 22, command: str = "true") -> list[str]:
+    """ssh with only this key and no prompts, verbose so the answer says how far the login got. command: what runs
+    once it is in (a server's Check reads the machine with machine.PROBE)."""
     return ["ssh", "-v", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", key.path,
             "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=15",
             "-o", "StrictHostKeyChecking=accept-new", "-o", "PreferredAuthentications=publickey",
-            "-p", str(port), "-l", user, "--", host, "true"]
+            "-p", str(port), "-l", user, "--", host, command]
+
+
+def probe_argv(key: MyKey, user: str, host: str, port: int = 22) -> list[str]:
+    """test_argv that reads the machine (its system, cores, memory, GPUs, Slurm) once the key is in."""
+    from .machine import PROBE
+    return test_argv(key, user, host, port, PROBE)
 
 
 # what the sign-in test found, by reason: its words in hpc_hub/locales/en.json (the app shows them by reason too)
@@ -164,6 +182,8 @@ class Result:
     reason: str  # a key of TEST: ok, not_yet, no_vpn, unreachable, host_key, unfinished, no_ssh
     who: str = ""  # "Yale", for the sentence
     last: str = ""  # ssh's last words, for "unfinished"
+    output: str = ""  # what the command printed (test's command), never in json()
+    code: int | None = None  # the command's exit code, when it ran
 
     @property
     def ok(self) -> bool:
@@ -202,23 +222,24 @@ def verdict(output: str, code: int, who: str, vpn: bool = False) -> Result:
     return Result("unfinished", who, last)
 
 
-def test(key: MyKey, user: str, host: str, port: int, who: str, vpn: bool = False) -> Result:
+def test(key: MyKey, user: str, host: str, port: int, who: str, vpn: bool = False, command: str = "true") -> Result:
     try:
-        p = subprocess.run(test_argv(key, user, host, port), capture_output=True, text=True, timeout=40,
-                           stdin=subprocess.DEVNULL)
+        p = subprocess.run(test_argv(key, user, host, port, command), capture_output=True, text=True,
+                           errors="replace", timeout=40, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         return Result("no_ssh", who)
     except subprocess.TimeoutExpired:
         return verdict("Connection timed out", 255, who, vpn)
-    return verdict(p.stderr, p.returncode, who, vpn)
+    return replace(verdict(p.stderr, p.returncode, who, vpn), output=p.stdout, code=p.returncode)
 
 
 SECOND_STEP = re.compile(r"duo|passcode|one[- ]?time|verification code", re.I)  # asked after the key is taken
 
 
-def test_asyncssh(key: MyKey, user: str, cfg) -> Result:
+def test_asyncssh(key: MyKey, user: str, cfg, command: str = "") -> Result:
     """The same check where there is no ssh program (the phone), through asyncssh. Nothing asked is answered: a
-    cluster that goes on to its second step (Duo) has taken the key."""
+    cluster that goes on to its second step (Duo) has taken the key. command: run once it is in (a server's Check),
+    its output and exit code in the result."""
     try:
         from . import ssh_async
     except ImportError:
@@ -234,5 +255,13 @@ def test_asyncssh(key: MyKey, user: str, cfg) -> Result:
         if SECOND_STEP.search(" ".join(asked)):
             return Result("ok", cfg.who)
         return verdict(str(e).replace("SSH login timed out", "Connection timed out"), 255, cfg.who, cfg.vpn.enabled)
-    master.stop()
-    return Result("ok", cfg.who)
+    try:
+        if not command:
+            return Result("ok", cfg.who)
+        try:
+            res = master.on_login(command, timeout=60)
+        except (OSError, subprocess.SubprocessError) as e:
+            return Result("unfinished", cfg.who, f"{type(e).__name__}: {e}")
+        return Result("ok", cfg.who, output=res.stdout or "", code=res.returncode)
+    finally:
+        master.stop()

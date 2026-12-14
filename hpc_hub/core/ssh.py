@@ -46,6 +46,9 @@ SLURM_RECHECK = 60.0
 CONTROL_WAIT = 15  # seconds for ssh -O (check, forward, exit) to answer: a stuck master must not hold anything up
 SLURM_TOOLS = "squeue|salloc|sbatch|srun|scontrol|sinfo|sacct|scancel|sacctmgr|sshare|sprio|seff"
 SLURM_MISSING = re.compile(rf"\b(?:{SLURM_TOOLS}): (?:command )?not found")
+# a server you added signs in with its key and nothing else: never a password or a code, never a question
+KEY_ONLY = ["-o", "PreferredAuthentications=publickey", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+            "-o", "NumberOfPasswordPrompts=0"]
 FIND_SLURM = ("command -v sinfo >/dev/null 2>&1 && echo @ok || "
               "bash -lc 'command -v sinfo >/dev/null 2>&1 && printf \"@path=%s\\n\" \"$PATH\"' </dev/null 2>/dev/null")
 
@@ -73,6 +76,7 @@ class SshMaster:
         self._node_off: dict[str, float] = {}  # node -> no shell there until then
         self._node_shells: dict[str, tuple[FastShell | None, threading.Lock]] = {}  # job id or node -> shell
         self.slurm_path = ""  # find_slurm: a login shell's PATH, when the plain one has no Slurm
+        self.has_slurm: bool | None = None  # find_slurm: whether Slurm is there at all (None: not known yet)
         self._slurm_lock = threading.Lock()
         self._slurm_next = 0.0  # a Slurm command not found looks for Slurm again from then on
         self._plain_said = ""  # _said_plain: the last failure logged
@@ -89,6 +93,7 @@ class SshMaster:
             except (subprocess.SubprocessError, OSError) as e:
                 res, why = None, f"{type(e).__name__}: {e}"
             if res is not None and res.returncode in (0, 1):  # 1: no Slurm on either PATH, an answer too
+                self.has_slurm = res.returncode == 0
                 for line in res.stdout.splitlines():
                     if line.startswith("@path=") and line[len("@path="):].strip():
                         self.slurm_path = line[len("@path="):].strip()
@@ -148,7 +153,7 @@ class SshMaster:
         self.control_path.unlink(missing_ok=True)
         key = ["-i", self.cfg.ssh_key] if self.cfg.ssh_key else []  # the key you picked, besides ssh's own
         argv = ["ssh", "-M", "-N", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON, *key,
-                *self._target()]
+                *(KEY_ONLY if getattr(self.cfg, "is_server", False) else []), *self._target()]
         # errors="replace": a banner byte that isn't UTF-8 ended the thread reading ssh's messages (2026-12-06),
         # and then nothing more the login said was ever logged
         try:

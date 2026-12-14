@@ -16,7 +16,7 @@ def _reminder(cluster: str) -> schedules.Status | None:
     return next((st for st in found if st.schedule.name == remind.NAME), None)
 
 
-@method("backup.reminders")
+@method("backup.reminders", slurm=True)
 def reminders(cluster: str) -> dict:
     st = _reminder(cluster)
     if st is None:
@@ -26,7 +26,7 @@ def reminders(cluster: str) -> dict:
             "horizon_days": remind.options(st.schedule).get("horizon", HORIZON_DAYS), "next": st.start}
 
 
-@method("backup.set_reminders")
+@method("backup.set_reminders", slurm=True)
 def set_reminders(cluster: str, enabled: bool, days: list[int] | None = None, time: str = remind.DEFAULT_TIME,
                   horizon_days: int = HORIZON_DAYS) -> dict:
     """Check scratch on these days (1 = Monday) at this time."""

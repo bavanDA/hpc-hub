@@ -7,6 +7,7 @@ calls always find one free. Events (session state, logs, progress) go out as not
 stdout carries only protocol messages; anything printed goes to stderr.
 """
 
+import functools
 import itertools
 import json
 import os
@@ -23,16 +24,25 @@ METHODS: dict[str, Callable] = {}
 SLOW: set[str] = set()  # methods that may wait minutes: they get the slow pool
 
 
-def method(name: str, slow: bool = False):
+def method(name: str, slow: bool = False, slurm: bool = False):
     """Register a function the UI may call by name, with keyword params. slow: it may wait a long time (a question
-    to you, a node from the queue, a long command), so it runs on the slow pool and never holds a quick call up."""
+    to you, a node from the queue, a long command), so it runs on the slow pool and never holds a quick call up.
+    slurm: only a cluster with Slurm has it (jobs, usage, backup...): on a server without Slurm it raises
+    backend.servers.noSlurm before it runs (hub.needs_slurm); its first parameter is the cluster."""
     def add(fn):
-        METHODS[name] = fn
+        run = fn
+        if slurm:
+            @functools.wraps(fn)
+            def run(*args, **kwargs):
+                from .hub import needs_slurm
+                needs_slurm(kwargs["cluster"] if "cluster" in kwargs else args[0] if args else "")
+                return fn(*args, **kwargs)
+        METHODS[name] = run
         if slow:
             SLOW.add(name)
         else:
             SLOW.discard(name)
-        return fn
+        return run
     return add
 
 
