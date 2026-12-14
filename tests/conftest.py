@@ -51,6 +51,10 @@ POSIX = {
 }
 # single posix tests in files that otherwise run on Windows
 POSIX_TESTS = {
+    *(f"multirun/test_jobs_here.py::{t}" for t in (  # the real run scripts in the stand-in cluster's bash
+        "test_submit_sends_nothing_there_but_starts_the_agent_there",
+        "test_tidy_and_send_never_sbatch_on_a_cluster_with_jobs_here_off",
+        "test_the_agent_on_a_cluster_with_jobs_here_off_never_sends_a_fixed_job_there")),
     "agents/test_agents.py::test_claude_start_reads_its_program_first",  # runs bash
     "terminals/test_pages.py::test_a_relative_page_not_in_the_session_folder_is_found_below_it",  # runs bash
     *(f"compute/test_usage_{m}.py::test_script_is_valid_bash" for m in ("accounts", "load", "people", "storage")),

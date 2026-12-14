@@ -28,6 +28,8 @@ class Login(ssh.SshMaster):
         self.ran, self.sudo, self.script, self.listing = [], 0, (0, "", ""), LISTED
 
     def on_login(self, command, timeout=60, fast=None):
+        if "@@hpchub-req" in command:  # the Turbo mailbox reader of another test's hub, on a thread of its own
+            return subprocess.CompletedProcess(command, 0, "0\n", "")
         self.ran.append(command)
         if command == "sudo -n true":
             return subprocess.CompletedProcess(command, self.sudo, "", "sudo: a password is required\n"
