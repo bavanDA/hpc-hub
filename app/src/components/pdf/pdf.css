@@ -20,6 +20,7 @@
   box-shadow: 0 0 0 1px rgb(0 0 6 / 0.06), 0 2px 8px rgb(0 0 6 / 0.12);
   border-radius: 2px;
   overflow: hidden;
+  contain: layout style;
 }
 .pdf-compact .pdfViewer { --page-margin: 10px auto 0; padding-bottom: 10px; }
 

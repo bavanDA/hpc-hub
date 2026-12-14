@@ -164,19 +164,27 @@ class NodesMixin:
     def ensure_node(self, on_done, profile: ComputeProfile | None = None) -> None:
         """Get a node if we have none (or ours ended); on_done(Allocation | None) runs on a worker thread. A server
         without Slurm has no node to get: on_done(HOST), the server itself."""
-        if self.state != State.CONNECTED:
+        if self.state not in (State.CONNECTED, State.ALLOCATING):
             on_done(self.allocation)
             return
         if not self._slurm():
             on_done(host())
             return
 
+        # the card is waiting for a node: that request is ours too. Read now, as Stop waiting may end it before run()
+        waiting = self._thread if self.state == State.ALLOCATING else None
+
         def run():
             try:
-                self.check_node()
-                if not self.allocation:
-                    self._cancel.clear()
-                    self._allocate_guarded(profile)
+                if waiting and waiting is not threading.current_thread():
+                    waiting.join()
+                if waiting and not self.allocation:  # you stopped waiting, or Slurm refused it: no new request
+                    self._log("The node request this waited for ended without a node")
+                else:
+                    self.check_node()
+                    if not self.allocation and self.state == State.CONNECTED:
+                        self._cancel.clear()
+                        self._allocate_guarded(profile)
             except Exception:  # noqa: BLE001 - on_done still runs, so whoever waits for the node isn't left hanging
                 self._log_traceback()
             on_done(self.allocation)

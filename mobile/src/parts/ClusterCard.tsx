@@ -1,7 +1,7 @@
 // One cluster on the phone: the desktop's card (components/ClusterCard.tsx), the status under the name so gear and
 // ⋮ fit on one line. Once connected: the node and the actions. Sign in in ⋮ opens the Sign-in window.
 import { Bot, ChevronDown, Code, Cpu, Folder, MoreVertical, Plug, Power, ScanQrCode, Server, Settings, Smartphone,
-  MessagesSquare, type LucideIcon } from 'lucide-react'
+  MessagesSquare, Unplug, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { agentIcon } from '@shared/components/agents/AgentIcon'
@@ -87,7 +87,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
       ...(connected && a ? [{ label: t(a.owned ? 'phone.clusters.card.releaseNode' : 'phone.clusters.card.stopUsingNode'),
         icon: Power, danger: true,
         onClick: () => (a.owned ? setOpen('release') : run('clusters.release_node')) }] : []),
-      ...(s.state === 'Connected' ? [{ label: t('phone.clusters.card.disconnect'), icon: Power, danger: true,
+      ...(s.state === 'Connected' ? [{ label: t('phone.clusters.card.disconnect'), icon: Unplug, danger: true,
         onClick: () => (a?.owned ? setOpen('disconnect') : run('clusters.disconnect')) }] : [])],
   ]
   const agents: MenuItem[][] = [AGENTS.map(([start, label, icon]) => ({ label, icon,
@@ -123,7 +123,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
           {t('phone.clusters.card.waiting')}</p>}
 
         {connected && <>
-          <div className="flex items-center gap-2.5">
+          {s.state !== WAITING && <div className="flex items-center gap-2.5">
             <Cpu size={16} className="shrink-0 text-dim" />
             {a
               ? <span className="min-w-0 select-text">{tx('phone.clusters.card.onNode', { node: <b>{a.node}</b> })}{' '}
@@ -132,7 +132,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
               : <><span className="text-dim">{t('phone.clusters.card.noNode')}</span>
                   <button type="button" onClick={() => setOpen('request')} disabled={busy}
                     className="-my-3 min-h-11 px-1 font-semibold disabled:opacity-50">{t('phone.clusters.card.getOne')}</button></>}
-          </div>
+          </div>}
           <ClusterBringNote cluster={c.id} node={a?.node ?? ''} />
           <div className="mx-auto grid w-full max-w-[320px] grid-cols-2 gap-2 [&>button]:w-full [&>button]:justify-center">
             <ClusterAction icon={MessagesSquare} label={t('phone.clusters.card.newChat')}

@@ -47,6 +47,7 @@ export function useViewer({ scroller, inner, mem, data, reader, target, focused,
 
   useEffect(() => {
     let dead = false
+    const ac = new AbortController()
     engine().then(({ lib, viewer: V }) => {
       if (dead || !scroller.current || !inner.current) return
       const bus = new V.EventBus()
@@ -54,7 +55,8 @@ export function useViewer({ scroller, inner, mem, data, reader, target, focused,
       const findController = new V.PDFFindController({ eventBus: bus, linkService: link })
       const viewer = new V.PDFViewer({ container: scroller.current, viewer: inner.current, eventBus: bus,
         linkService: link, findController, textLayerMode: 1, annotationMode: lib.AnnotationMode.ENABLE,
-        annotationEditorMode: lib.AnnotationEditorType.DISABLE })
+        annotationEditorMode: lib.AnnotationEditorType.DISABLE, maxCanvasPixels: 16_777_216,
+        abortSignal: ac.signal } as ConstructorParameters<typeof V.PDFViewer>[0])
       link.setViewer(viewer)
       const me: Live = { lib, viewer, bus, link, doc: null }
       bus.on('pagesinit', () => {
@@ -80,30 +82,37 @@ export function useViewer({ scroller, inner, mem, data, reader, target, focused,
     }).catch((e: Error) => setFailed(t('latex.pdf.viewer.couldNotStart', { error: e.message })))
     return () => {
       dead = true
-      live.current?.doc?.loadingTask.destroy()
+      const me = live.current
       live.current = null
+      if (me) {
+        me.viewer.setDocument(null as never)
+        me.link.setDocument(null, null)
+        void me.doc?.loadingTask.destroy()
+      }
+      ac.abort()
     }
   }, [mem, scroller, inner, onFound])
 
   useEffect(() => {
     const me = live.current
     if (!ready || !me || !data) return
-    let dead = false
+    let dead = false, attached = false
     setFailed('')
     reader?.reset()
     restoring.current = true
     const task = open(me.lib, data)
     task.promise.then((doc) => {
-      if (dead) { task.destroy(); return }
+      if (dead) { void task.destroy(); return }
+      attached = true
       const old = me.doc
       me.doc = doc
       me.viewer.setDocument(doc)
       me.link.setDocument(doc, null)
       reader?.setDocument?.(doc)
       setPages(doc.numPages)
-      old?.loadingTask.destroy()
+      void old?.loadingTask.destroy()
     }).catch((e: Error) => { if (!dead) { restoring.current = false; setFailed(e.message) } })
-    return () => { dead = true }
+    return () => { dead = true; if (!attached) void task.destroy() }
   }, [ready, data])  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {  // SyncTeX: scroll to a spot and flash it

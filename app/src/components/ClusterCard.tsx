@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, Code, Cpu, Folder, MoreVertical, Plug, Power, Server, Settings, Smartphone, SquareTerminal, Trash2, UserCog, Users, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, ChevronDown, Code, Cpu, Folder, MoreVertical, Plug, Power, Server, Settings, Smartphone, SquareTerminal, Trash2, Unplug, UserCog, Users, Wrench, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { t, tx } from '../i18n'
@@ -114,7 +114,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
     [...(idle && c.vpn.enabled ? [{ label: t('clusters.card.connectVpnOnly'), icon: Plug, onClick: () => connect(true) }] : []),
       ...(connected && a ? [{ label: a.owned ? t('clusters.card.releaseNode') : t('clusters.card.stopUsingNode'), icon: Power, danger: true,
         onClick: () => (a.owned ? setOpen('release') : run('clusters.release_node')) }] : []),
-      ...(s.state === 'Connected' ? [{ label: t('clusters.card.disconnect'), icon: Power, danger: true,
+      ...(s.state === 'Connected' ? [{ label: t('clusters.card.disconnect'), icon: Unplug, danger: true,
         onClick: () => (a?.owned ? setOpen('disconnect') : run('clusters.disconnect')) }] : [])],
   ]
   const agents: MenuItem[][] = [AGENTS().map(([key, label, icon]) => ({ label, icon,
@@ -158,7 +158,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
 
         {connected && (
           <>
-            {!bare && <><div className="flex items-center gap-2.5 text-base">
+            {s.state !== WAITING && <>{!bare && <><div className="flex items-center gap-2.5 text-base">
               <Cpu size={16} className="shrink-0 text-dim" />
               {a
                 ? <span className="select-text">{tx('clusters.card.onNode', { node: <b>{a.node}</b>,
@@ -166,7 +166,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
                 : <><span className="text-dim">{t('clusters.card.noNode')}</span>
                     <button type="button" onClick={() => setOpen('request')} disabled={busy}
                       className="font-semibold underline-offset-2 hover:underline disabled:opacity-50">{t('clusters.card.getOne')}</button></>}
-            </div></>}
+            </div></>}</>}
             <ClusterBringNote cluster={c.id} node={a?.node ?? ''} />
             <div className="flex flex-wrap gap-2">
               <ClusterAction icon={SquareTerminal} label={t('clusters.card.terminal')} onClick={() => go('terminals', { cluster: c.id, new: '1' })} />

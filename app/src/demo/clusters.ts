@@ -228,7 +228,7 @@ function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean })
       ? [1500, { state: 'Signing in', detail: 'Code accepted' }, 'Code accepted']
       : [1200, { state: 'Approve Duo on your phone', detail: 'Duo push sent to your phone', duo_for: 'ssh',
         duo_resend: { count: 0, sending: false, in: 5 } }, 'Duo push sent'])
-    plan.push([DUO_MS, node ? { state: 'Requesting compute node', detail: summaryOf(c) }
+    plan.push([DUO_MS, node ? { state: 'Requesting compute node', connected: true, detail: summaryOf(c) }
       : { state: 'Connected', connected: true }, 'Signed in'])
     if (node) plan.push([2000, { state: 'Connected', connected: true, node: 'n0107', job, owned: true },
       `Node n0107 (job ${job})`])
@@ -272,7 +272,7 @@ export const answers: Record<string, unknown> = {
     { cluster: string; profile?: Profile; remember?: boolean }) => {
     const c = find(clusters, cluster)
     if (p && remember) c.profile = { ...c.profile, ...p }
-    steps(cluster, [[0, { state: 'Requesting compute node', connected: false, detail: 'Job 123777 waiting in queue' },
+    steps(cluster, [[0, { state: 'Requesting compute node', connected: true, detail: 'Job 123777 waiting in queue' },
       'Requesting a node'], [2500, { state: 'Connected', connected: true, node: 'n0311', job: '123777', owned: true },
       'Node n0311 (job 123777)']])
     return null

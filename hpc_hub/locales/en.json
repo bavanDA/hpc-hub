@@ -458,7 +458,7 @@
         "running": "{n} running",
         "changed": "{n} changed",
         "copy": "Copy or sync",
-        "more": "More for {name}",
+        "more": "More options for {name}",
         "copyPath": "Copy path",
         "remove": "Remove from the list"
       },
@@ -907,7 +907,7 @@
       "disconnecting": "Disconnecting",
       "stopWaiting": "Stop waiting",
       "settingsLabel": "{name} settings",
-      "moreLabel": "More for {name}",
+      "moreLabel": "More options for {name}",
       "droppedDetail": "{detail}. Reconnect {step}.",
       "droppedReconnecting": "{detail}. When the network is back, HPC Hub picks it up again if your sign-in is still open, with no Duo.",
       "waitingForNode": "Waiting for a free node. Usually under a minute, longer when the cluster is busy.",
@@ -973,15 +973,15 @@
       "vpnTitle": "{name} VPN sign-in"
     },
     "chromeLogin": {
-      "inApp": "Sign in in the app instead",
-      "title": "Sign in in the Chrome window",
+      "inApp": "Sign in using the app instead",
+      "title": "Sign in with Chrome",
       "text": "Sign in and approve Duo in the Chrome window that opened. It closes by itself once you are signed in."
     },
     "webLogin": {
       "status": "Signing in. Approve Duo on your phone when it asks.",
       "show": "Show sign-in window",
       "openFailed": "Couldn't open the sign-in window: {error}",
-      "title": "Sign in in the window that opened"
+      "title": "Sign in using the window that opened"
     },
     "authenticator": {
       "signIn": "Sign in with the account you use for {name}.",
@@ -1578,7 +1578,7 @@
         "goTo": "Go to a folder",
         "newFolder": "New folder",
         "items": {
-          "one": "{n} items",
+          "one": "{n} item",
           "other": "{n} items"
         }
       },
@@ -2747,7 +2747,7 @@
         "uploadTo": "Upload to {cluster}:{dir}"
       },
       "page": {
-        "nothingToPaste": "Nothing to paste. Copy files on this computer, or Copy or Move files here, first",
+        "nothingToPaste": "Nothing to paste. Copy files on this computer, or copy or move files here first.",
         "moving": "Moving {what}. Open a folder, then paste (Ctrl+V)",
         "copied": "Copied {what}. Open a folder, then paste (Ctrl+V)",
         "deleteManyText": "This permanently deletes them on {cluster}: {names}.",
@@ -2866,7 +2866,7 @@
         "what": "What to copy",
         "couldNotMeasure": "Could not measure it: {error}",
         "measuring": "Measuring sizes…",
-        "willCopy": "{size} will be copied. Untick what to leave behind.",
+        "willCopy": "{size} will be copied. Uncheck anything to leave out.",
         "big": "That is big. Globus copies it cluster to cluster, much faster.",
         "empty": "The folder is empty.",
         "how": "How",
@@ -2928,13 +2928,13 @@
         "open": "Show the picture",
         "remove": "Remove the picture",
         "gone": "This picture is no longer on the cluster",
-        "uploading": "The picture is still going up to the cluster. Send in a moment.",
+        "uploading": "The picture is still uploading to the cluster. Send in a moment.",
         "addWords": "Add a few words about the picture, then send"
       },
       "file": {
         "open": "Open {name}",
         "remove": "Remove {name}",
-        "uploading": "{name} is still going up to the cluster. Send in a moment.",
+        "uploading": "{name} is still uploading to the cluster. Send in a moment.",
         "addWords": "Add a few words about the file, then send",
         "couldNotPaste": "Could not paste the file: {error}",
         "inCode": "Open in Code",
@@ -2976,7 +2976,7 @@
         "earlier": "Earlier messages are in the terminal",
         "sent": "Sent: {answer}",
         "menuOpenPhone": "Close the menu in {who} to send your waiting message.",
-        "menuOpen": "{who} has a menu open that only the terminal can work. Your message sends once it is closed.",
+        "menuOpen": "{who} has a menu open that only the terminal can handle. Your message sends once it is closed.",
         "closeMenu": "Close it (Esc)",
         "openInTerminal": "Open in terminal",
         "signInHere": "{who} needs you to sign in. Its link is here in the terminal; the chat is a click away when you're done.",
@@ -2993,6 +2993,8 @@
         "gaveBack": "{who} gave your message back, unsent. Edit it below and send: it replaces what is in {who}'s box.",
         "unsent": "{who}'s box has text that wasn't sent: {text}. Sending a message replaces it.",
         "clear": "Clear",
+        "switchAgent": "Switch or start an agent",
+        "startAgent": "Start agent",
         "editCopy": "Edit {who}'s copy",
         "message": "Message {who}",
         "send": "Send",
@@ -3157,6 +3159,7 @@
     },
     "sessions": {
       "title": "Sessions",
+      "startAgent": "Start an agent",
       "hide": "Hide sessions",
       "connect": "Connect a cluster to see its sessions.",
       "keepRunning": "Sessions keep running when you close a tab.",
@@ -3468,7 +3471,7 @@
     "research": {
       "ready": "Ready",
       "needsStep": "Needs a step",
-      "notThere": "Not there",
+      "notThere": "Not installed",
       "said": "{state}:",
       "goes": "Goes",
       "stays": "Stays",
@@ -3488,7 +3491,7 @@
         "signIn": "Sign in",
         "signOutOf": "Sign out of {name}",
         "uninstall": "Uninstall {name}…",
-        "moreFor": "More for {name}",
+        "moreFor": "More options for {name}",
         "change": "Change",
         "setFromGitHub": "Set from GitHub",
         "set": "Set",
@@ -3818,8 +3821,8 @@
         "bringing": "Bringing your sessions back: {done} of {total}",
         "open": "Open Terminals",
         "waiting": {
-          "one": "Your session comes back once the node is there.",
-          "other": "Your {n} sessions come back once the node is there."
+          "one": "Your session comes back once the node is ready.",
+          "other": "Your {n} sessions come back once the node is ready."
         },
         "gone": {
           "one": "{n} session gone",
@@ -4441,7 +4444,7 @@
         "comparingWith": "Comparing with {now}",
         "now": "Now",
         "differ": {
-          "one": "{files}, {n} line differ",
+          "one": "{files}, {n} line differs",
           "other": "{files}, {n} lines differ"
         },
         "same": "the same as now",
@@ -5412,7 +5415,7 @@
         "newFolderIn": "New folder in it",
         "setMain": "Set as main file",
         "copyPath": "Copy path",
-        "moreFor": "More for {name}",
+        "moreFor": "More options for {name}",
         "empty": "No files yet.",
         "renameTitle": "Rename {name}",
         "deleteTitle": "Delete {name}?",
@@ -5554,7 +5557,7 @@
         "comparingWith": "Comparing with {now}",
         "now": "Now",
         "linesDiffer": {
-          "one": "{files}, {n} line differ",
+          "one": "{files}, {n} line differs",
           "other": "{files}, {n} lines differ"
         },
         "sameAsNow": "the same as now",
@@ -6018,7 +6021,7 @@
       },
       "row": {
         "copyOrSync": "Copy or sync",
-        "moreFor": "More for {name}",
+        "moreFor": "More options for {name}",
         "copyPath": "Copy path",
         "removeFromList": "Remove from the list",
         "notSetUp": "Not set up",
@@ -6160,7 +6163,7 @@
         "disconnecting": "Disconnecting",
         "stopWaiting": "Stop waiting",
         "stopSigningIn": "Stop signing in",
-        "moreFor": "More for {name}",
+        "moreFor": "More options for {name}",
         "agentsOn": "Agents on {name}",
         "agents": "Agents",
         "waiting": "Waiting for a free node. Usually under a minute, longer when the cluster is busy.",
@@ -6527,7 +6530,7 @@
       "startingTunnel": "Starting tunnel",
       "startingAgain": "Starting the VPN again",
       "noWebSignIn": "VPN server did not offer web sign-in",
-      "signInChrome": "Sign in in the Chrome window, then approve Duo on your phone",
+      "signInChrome": "Sign in using the Chrome window, then approve Duo on your phone",
       "signInPage": "Sign in on the page, then approve Duo on your phone",
       "signInCancelled": "Sign-in cancelled",
       "cancelled": "Cancelled",
@@ -6680,7 +6683,7 @@
       "thereAlready": "{file} is there already",
       "portalNote": "Sign in there as you would on the website. HPC Hub keeps only the sign-in, never your password.",
       "portalTitle": "Sign in to the portal",
-      "portalText": "Sign in in the window that opened. The app does the rest by itself.",
+      "portalText": "Sign in using the window that opened. The app does the rest by itself.",
       "noPortal": "{name} has no web portal to add your key through",
       "noKey": "No SSH key on this computer",
       "makeOne": "Make one in a terminal with: ssh-keygen -t ed25519",
@@ -7126,6 +7129,7 @@
         "exists": "{name} is there already",
         "insideItself": "A folder can't go inside itself",
         "couldNotRead": "Could not read file",
+        "tookTooLong": "Reading the file took too long",
         "noMainTex": "No .tex file with \\documentclass in {folder}",
         "givePath": "Give a path",
         "noFile": "No file {path}"
@@ -7679,7 +7683,7 @@
         "gitFailed": "{cluster}: git failed in {folder}: {error}",
         "pushFailed": "{cluster}: could not push to GitHub: {error}",
         "ghMissing": "{cluster}: GitHub's gh isn't installed there. Install it in Tools first",
-        "ghSignedOut": "{cluster}: gh isn't signed in to GitHub there. Sign in in Tools first",
+        "ghSignedOut": "{cluster}: gh isn't signed in to GitHub there. Open Tools to sign in first",
         "repoFailed": "{cluster}: could not make the private GitHub repo: {error}",
         "syncFailed": "{cluster}: could not get the run's files from GitHub: {error}",
         "notEmpty": "{cluster}: {folder} already has other files and isn't a copy of the project. Pick another folder",

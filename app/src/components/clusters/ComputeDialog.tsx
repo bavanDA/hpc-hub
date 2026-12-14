@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { call, type CallError } from '../../rpc'
 import { summary, type Cluster, type Profile } from '../../types/clusters'
 import { ConfirmDialog } from '../e/ConfirmDialog'
+import { EButton } from '../e/EButton'
 import { EDialog } from '../e/EDialog'
 import { MainButton } from '../e/MainButton'
 import { ToggleRow } from '../e/ToggleRow'
@@ -90,7 +91,7 @@ export function ComputeDialog({ cluster: c, onClose }: { cluster: Cluster; onClo
 
   return (
     <EDialog title={`Get a node on ${shortName(c)}`} onClose={onClose}
-      actions={<MainButton disabled={sending || !ok} onClick={go}>Get node</MainButton>}>
+      actions={<><EButton onClick={onClose}>Not now</EButton><MainButton disabled={sending || !ok} onClick={go}>Get node</MainButton></>}>
       <div className="pt-1">
         <NodeFields cluster={c.id} value={p} onChange={setP} onValid={setOk} extra={false} now /></div>
       <ToggleRow label="Use this size next time" checked={remember}

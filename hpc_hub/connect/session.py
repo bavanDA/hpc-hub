@@ -167,8 +167,9 @@ class ClusterSession(NodesMixin):
 
     @property
     def connected(self) -> bool:
-        """Logged in over SSH, so nodes, jobs and terminals work. VPN only is not connected in this sense."""
-        return self.state == State.CONNECTED and self.ssh is not None and not self.vpn_only
+        """Logged in over SSH, so files, jobs and login terminals work even while waiting for a compute node.
+        VPN only is not connected in this sense."""
+        return self.state in (State.CONNECTED, State.ALLOCATING) and self.ssh is not None and not self.vpn_only
 
     @property
     def vpn(self) -> Vpn:

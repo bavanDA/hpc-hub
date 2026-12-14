@@ -23,8 +23,8 @@ function second(login: Login): [string, string] {
 }
 
 /** start: globus.login_url (a fresh sign-in) or globus.consent_url (what the collections want). */
-export function LoginDialog({ start, onClose, onDone }:
-  { start: 'globus.login_url' | 'globus.consent_url'; onClose: () => void; onDone: (s: GlobusStatus) => void }) {
+export function LoginDialog({ start, cluster = '', onClose, onDone }:
+  { start: 'globus.login_url' | 'globus.consent_url'; cluster?: string; onClose: () => void; onDone: (s: GlobusStatus) => void }) {
   const [login, setLogin] = useState<Login | null>(null)
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
@@ -32,8 +32,9 @@ export function LoginDialog({ start, onClose, onDone }:
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    call<Login>(start).then(setLogin).catch((e: Error) => setError(e.message))
-  }, [start])
+    call<Login>(start, start === 'globus.consent_url' && cluster ? { cluster } : {})
+      .then(setLogin).catch((e: Error) => setError(e.message))
+  }, [start, cluster])
 
   // Coming back from the browser with the code copied: fill it in
   useEffect(() => {

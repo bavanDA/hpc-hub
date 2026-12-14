@@ -25,7 +25,7 @@ export function Globus() {
   const asked = usePageParams().cluster ?? ''  // opened from a cluster's Tools: that cluster on the left
   const [status, setStatus] = useState<GlobusStatus | null>(null)
   const [error, setError] = useState('')
-  const [login, setLogin] = useState<'globus.login_url' | 'globus.consent_url' | null>(null)
+  const [login, setLogin] = useState<{ start: 'globus.login_url' | 'globus.consent_url'; cluster?: string } | null>(null)
   const [picking, setPicking] = useState<GlobusCluster | null>(null)
   const [settings, setSettings] = useState(false)
 
@@ -72,7 +72,7 @@ export function Globus() {
   }, [signedIn])
 
   const signedInNow = (s: GlobusStatus) => {
-    const consent = login === 'globus.consent_url'
+    const consent = login?.start === 'globus.consent_url'
     setLogin(null)
     setStatus(s)
     toast(consent ? t('app.globusPage.ready') : t('app.globusPage.signedIn'))
@@ -86,18 +86,18 @@ export function Globus() {
   if (error) body = <EmptyState icon={CircleAlert} title={t('app.globusPage.couldNotLoad')} text={error} report />
   else if (!status) body = <div className="grid h-full place-items-center"><Spinner size={24} /></div>
   else if (!status.client_id) body = <SetUp onSaved={setStatus} />
-  else if (!status.signed_in) body = <SignIn onSignIn={() => setLogin('globus.login_url')} />
+  else if (!status.signed_in) body = <SignIn onSignIn={() => setLogin({ start: 'globus.login_url' })} />
   else body = <Board status={status} left={left} right={right} tasks={tasks} tasksError={tasksError}
     loadTasks={loadTasks} check={check} onSettings={() => setSettings(true)} onChoose={setPicking}
-    onConsent={() => setLogin('globus.consent_url')} />
+    onConsent={(cluster) => setLogin({ start: 'globus.consent_url', cluster })} />
 
   return (
     <>
       {body}
       {settings && status && <SettingsDialog status={status} onClose={() => setSettings(false)} onChange={setStatus}
-        onSignIn={() => { setSettings(false); setLogin('globus.login_url') }}
+        onSignIn={() => { setSettings(false); setLogin({ start: 'globus.login_url' }) }}
         onChoose={(c) => { setSettings(false); setPicking(c) }} />}
-      {login && <LoginDialog start={login} onClose={() => setLogin(null)} onDone={signedInNow} />}
+      {login && <LoginDialog start={login.start} cluster={login.cluster} onClose={() => setLogin(null)} onDone={signedInNow} />}
       {picking && <CollectionPicker cluster={picking} onClose={() => setPicking(null)}
         onPicked={(s) => {
           setStatus(s)
