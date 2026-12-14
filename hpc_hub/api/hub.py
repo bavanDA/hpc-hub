@@ -87,7 +87,9 @@ class Hub:
         for s in list(self.sessions.values()):  # Settings may change the clusters meanwhile
             try:  # a keyring hiccup on one cluster must not stop the others
                 login = credentials.load(s.cfg.id, credentials.SSH)
-                s.adopt(credentials.cluster_username(s.cfg.host, login.username) if login else "")
+                name = "" if not login else login.username.strip() if s.cfg.is_server else \
+                    credentials.cluster_username(s.cfg.host, login.username)
+                s.adopt(name)
             except Exception as e:  # noqa: BLE001 - a cluster we can't pick up stays disconnected
                 say(s, f"Couldn't pick up the connection from before: {type(e).__name__}: {e}")
                 applog.note(traceback.format_exc().rstrip())
@@ -129,14 +131,6 @@ class Hub:
             s.cancel()  # a sign-in that waits to start again by itself finds its login gone too (credentials)
         self.clusters = [c for c in self.clusters if c.id != cluster]
         self.sessions.pop(cluster, None)
-
-    def with_slurm(self, cluster: str) -> ClusterSession:
-        """The session, for something only Slurm does (jobs, usage, backup, schedules, a node): a server without
-        Slurm says so instead."""
-        s = self.session(cluster)
-        if not s.runs_slurm:
-            raise RuntimeError(t("backend.servers.noSlurm", name=s.cfg.name))
-        return s
 
     def save_clusters(self) -> None:
         config.save_chosen(self.clusters, config.CONFIG_FILE)  # the file as it is now: a test points it elsewhere

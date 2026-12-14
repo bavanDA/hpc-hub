@@ -67,7 +67,7 @@ export function AddServerDialog() {
     if (!ready || !target || !check) return
     setBusy('add')
     setError('')
-    const name = d.name.trim() || target.host
+    const name = d.name.trim() || target.host.slice(0, 60)  // a name has at most 60 characters (backend NAME_LIMIT)
     call<Cluster>('servers.add', { name, ...target, machine: check.result.machine ?? null,
       slurm: !!check.result.slurm })
       .then((c) => { addCluster(c); clearDraft(); toast(t('clusters.addServer.added', { name: c.name })) })

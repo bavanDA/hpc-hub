@@ -44,8 +44,9 @@ function add(p: { name: string; host: string; port: number; user: string; key: s
 
 export const answers = {
   'servers.keys': (): ServerKeys => ({ default: q.has('nodefaultkey') ? null : DEFAULT,
-    keys: [...(q.has('nodefaultkey') ? [] : [{ file: 'id_ed25519.pub', path: '/home/jdoe/.ssh/id_ed25519.pub', kind: 'ed25519' }]),
-      { file: 'lab_ed25519.pub', path: '/home/jdoe/.ssh/lab_ed25519.pub', kind: 'ed25519' }],
+    // as the backend lists them: the private key's path and file name (my_key.MyKey), read from its .pub
+    keys: [...(q.has('nodefaultkey') ? [] : [{ file: 'id_ed25519', path: '/home/jdoe/.ssh/id_ed25519', kind: 'ed25519' }]),
+      { file: 'lab_ed25519', path: '/home/jdoe/.ssh/lab_ed25519', kind: 'ed25519' }],
     new_name: 'hpchub_ed25519', new_exists: q.has('newkeythere') }),
   'servers.make_key': () => slow(() => (made ??= key('hpchub_ed25519', 'ExampleOnlyAKeyMadeForYourServer', 'Dec 2026')), 600),
   'servers.use_key': ({ path }: { path: string }) => slow(() => {

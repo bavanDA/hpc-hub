@@ -7,6 +7,8 @@ import type { ToolSetup } from '../../types/tools'
 import { agentIcon } from '../agents/AgentIcon'
 import { shortName } from '../clusters/loginCopy'
 import { NodeFields } from '../clusters/node/NodeFields'
+import { noSlurm } from '../clusters/server'
+import { useClusters } from '../clusters/store'
 import { EDialog } from '../e/EDialog'
 import { Field } from '../e/Field'
 import { IconToggleRow } from '../e/IconToggleRow'
@@ -34,6 +36,8 @@ export function AskAllDialog({ setup, folder: start = '', onClose, onBack }:
   const [discuss, setDiscuss] = useState(false)
   const [profile, setProfile] = useState(setup.profile)
   const [fits, setFits] = useState(true)
+  const { clusters, sessions } = useClusters()
+  const bare = noSlurm(clusters?.find((c) => c.id === setup.id), sessions[setup.id])  // the server itself runs it
   const [remember, setRemember] = useState(true)
   const [note, setNote] = useState('')
 
@@ -51,12 +55,12 @@ export function AskAllDialog({ setup, folder: start = '', onClose, onBack }:
     const where = folder.trim() || '~'
     onClose()
     startAsk(setup.id, { folder: where, out: out.trim() || answersFolder(where), prompt, agents: chosen, discuss,
-      profile: setup.node ? null : sendable(profile), remember }, go)
+      profile: setup.node || bare ? null : sendable(profile), remember }, go)
   }
 
   return (
     <EDialog title={t('terminals.tools.askAll.title', { cluster: shortName(setup) })} width={560} onClose={onClose} onBack={onBack}
-      actions={<MainButton disabled={!setup.node && !fits} onClick={ask}>{t('terminals.tools.askAll.ask')}</MainButton>}>
+      actions={<MainButton disabled={!setup.node && !bare && !fits} onClick={ask}>{t('terminals.tools.askAll.ask')}</MainButton>}>
       <div className="px-5">
         {note && <p className="pb-1 font-semibold text-bad">{note}</p>}
         <TextArea label={t('terminals.tools.askAll.prompt')} value={prompt} rows={5} autoFocus
@@ -76,7 +80,7 @@ export function AskAllDialog({ setup, folder: start = '', onClose, onBack }:
         <ToggleRow label={t('terminals.tools.askAll.discuss')} checked={discuss} onChange={setDiscuss}
           sub={t('terminals.tools.askAll.discussNote')} />
       </Section>
-      {setup.node
+      {bare ? null : setup.node
         ? <div className="pt-5"><List><Row label={t('terminals.tools.node.compute')} value={setup.node} /></List></div>
         : <>
             <section className="pt-5">

@@ -26,6 +26,7 @@ import { PdfDialog } from '../components/pdf/PdfDialog'
 import { MdDialog } from '../components/files/MdDialog'
 import { isMarkdown } from '../components/markdown/viewMode'
 import { noted } from '../components/report/recent'
+import { noSlurm } from '../components/clusters/server'
 import { useTools } from '../components/tools/useTools'
 import { Spinner } from '../components/ui/Spinner'
 import { useToast } from '../components/useToast'
@@ -226,7 +227,8 @@ export function Files() {
     rename: () => act('rename', onMenu), zip: () => act('zip', onMenu), copy: () => act('copy', onMenu),
     move: () => act('move', onMenu), delete: () => act('delete', onMenu),
     newFolder, upload, paste: () => void pasteAny(),
-    vscode: () => tools.open(cluster, here, 'vscode', folderOf(menu.entry)),
+    // a server without Slurm has no VS Code (it runs as a Slurm job): Code opens its files
+    vscode: noSlurm(active, sessions[cluster]) ? undefined : () => tools.open(cluster, here, 'vscode', folderOf(menu.entry)),
     claude: () => tools.open(cluster, here, 'agent:claude', folderOf(menu.entry)),
     code: () => goPage('code', { cluster, folder: folderOf(menu.entry) }),
   }, onMenu.length)

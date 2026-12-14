@@ -38,7 +38,8 @@ def for_connect(cfg, vpn_only: bool = False) -> tuple[Login, Login | None]:
             raise ValueError(t("backend.logins.addUsername", name=cfg.name))
         ssh = Login("", "")
     else:
-        ssh = Login(credentials.cluster_username(cfg.host, saved.username),
+        # a server's user name is as typed and checked (Add a server): never shortened like a campus email
+        ssh = Login(saved.username.strip() if cfg.is_server else credentials.cluster_username(cfg.host, saved.username),
                     saved.password or _memory().get((cfg.id, credentials.SSH), ""))
     if not cfg.vpn.enabled:
         return ssh, None

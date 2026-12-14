@@ -288,11 +288,22 @@ def test_slurm_pages_say_the_server_has_no_slurm(h, key):
                  lambda: clusters.cancel_waiting("srv-lab-server", "42")):
         with pytest.raises(RuntimeError, match="Lab server doesn't have Slurm"):
             call()
-    with pytest.raises(RuntimeError, match="Lab server doesn't have Slurm"):
-        h.with_slurm("srv-lab-server")
-    assert h.with_slurm("wulver") is h.sessions["wulver"]
     with pytest.raises(RuntimeError, match="Connect to Wulver"):  # a cluster goes on to its own words
         jobs.list_jobs("wulver")
+
+
+def test_a_server_signs_in_with_the_user_name_as_typed_and_checked(h, key, monkeypatch):
+    """Not shortened like a campus email ("JDoe@lab.example.edu" at a host in lab.example.edu): Check used it whole."""
+    from hpc_hub.api.methods import logins
+    from hpc_hub.core import credentials
+    _add(key)
+    cfg = h.sessions["srv-lab-server"].cfg
+    cfg.host = "hpc.lab.example.edu"
+    monkeypatch.setattr(credentials, "load", lambda cid, kind: credentials.Login("JDoe@lab.example.edu", "")
+                        if kind == credentials.SSH else None)
+    ssh, vpn = logins.for_connect(cfg)
+    assert ssh.username == "JDoe@lab.example.edu" and vpn is None
+    assert credentials.cluster_username(cfg.host, "JDoe@lab.example.edu") == "jdoe"  # what a cluster gets
 
 
 def test_a_server_is_never_asked_for_a_password(h, key, monkeypatch):
