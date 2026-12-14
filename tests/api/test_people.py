@@ -118,7 +118,7 @@ def test_the_scripts_exit_code_in_words(h):
     with pytest.raises(ValueError, match="your own account"):
         people.lock("srv-lab", "ab12")  # the server knows better: you are ab12 there
     login.script = (p.NO_GROUP, "", "")
-    with pytest.raises(ValueError, match="no sudo, wheel or admin group"):
+    with pytest.raises(ValueError, match="No group on this server gives sudo"):
         people.set_sudo("srv-lab", "kpark", True)
     login.script = (p.ALREADY, "", "")
     assert people.add_key("srv-lab", "kpark", KEY) == {"done": True, "text": "kpark has this key already."}
