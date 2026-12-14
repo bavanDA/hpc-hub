@@ -6,6 +6,7 @@ import threading
 
 import pytest
 
+from hpc_hub.api.hub import session_json
 from hpc_hub.connect import session as session_mod
 from hpc_hub.connect.askpass_server import AskpassServer
 from hpc_hub.connect.session import ClusterSession, State
@@ -38,6 +39,7 @@ class Recorder:
 class Master:
     """Signs in with the key (asks nothing), and has Slurm or not. Every command it is given is kept."""
     made: list = []
+    groups = ""  # what id -nG says
 
     def __init__(self, cfg, username, env, log, ask=None, slurm=False):
         self.cfg, self.ask, self.slurm = cfg, ask, slurm
@@ -57,7 +59,7 @@ class Master:
 
     def _ran(self, command, *a, **k):
         self.commands.append(command)
-        return subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, Master.groups if command == "id -nG" else "", "")
 
     run = on_login = read = _ran
 
@@ -94,9 +96,31 @@ def test_a_server_without_slurm_connects_with_no_slurm_calls_and_no_node(connect
     assert s.state == State.CONNECTED, "\n".join(rec.lines)
     assert s.allocation is None and not s.pick_node and not s.runs_slurm
     master = Master.made[-1]
-    assert master.commands == ["find_slurm"]  # only the look for Slurm, no squeue, no salloc
+    assert master.commands == ["find_slurm", "id -nG"]  # Slurm, and sudo for People: no squeue, no salloc
+    assert s.admin is False  # id -nG said nothing
     assert rec.saved == 0  # Check found no Slurm, and still none
     assert s.ssh.work_node == ""
+
+
+@pytest.mark.parametrize("groups,admin", [("jdoe sudo docker\n", True), ("jdoe wheel", True), ("jdoe admin", True),
+                                          ("jdoe users", False), ("jdoe sudoers", False)])
+def test_sign_in_reads_whether_your_account_can_use_sudo(connect, monkeypatch, groups, admin):
+    """People shows on a server's card only for an account in a sudo group there."""
+    monkeypatch.setattr(Master, "groups", groups)
+    s, rec = connect(server())
+    assert s.state == State.CONNECTED and s.admin is admin
+    assert session_json(s)["admin"] is admin
+
+
+def test_a_failed_sudo_check_counts_as_no_and_is_logged(connect, monkeypatch):
+    def broken(self, command, *a, **k):
+        if command == "id -nG":
+            raise OSError("ssh went away")
+        return subprocess.CompletedProcess(command, 0, "", "")
+    monkeypatch.setattr(Master, "on_login", broken)
+    s, rec = connect(server())
+    assert s.state == State.CONNECTED and s.admin is False
+    assert any("can use sudo" in line and "ssh went away" in line for line in rec.lines)
 
 
 def test_slurm_found_at_sign_in_is_kept(connect, monkeypatch):

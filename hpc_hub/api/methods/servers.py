@@ -19,10 +19,7 @@ from .cluster_settings import NAME_LIMIT, _int, _text
 NEW_KEY = "hpchub_ed25519"  # the key Make a new key makes in ~/.ssh (never over one that is there)
 HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")  # a name or an IPv4 address; never "-x"
 USER = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._@-]*")
-# a public key line: its type, its base64, and a comment kept only when it is plain
-KEY_LINE = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|"
-                      r"sk-ecdsa-sha2-nistp256@openssh\.com) ([A-Za-z0-9+/]+={0,3})(?: (.*))?")
-PLAIN_COMMENT = re.compile(r"[A-Za-z0-9_.@()+:,/ -]{1,100}")
+KEY_LINE, PLAIN_COMMENT = my_key.KEY_LINE, my_key.PLAIN_COMMENT  # a public key line (People checks keys the same)
 # what Check's reasons (my_key.Result) say for a server
 CHECK = {"ok": "ok", "not_yet": "notYet", "no_vpn": "unreachable", "unreachable": "unreachable",
          "host_key": "hostKey", "unfinished": "unfinished", "no_ssh": "noSsh", "no_answer": "noAnswer"}

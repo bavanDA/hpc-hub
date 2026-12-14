@@ -1,0 +1,126 @@
+"""People on your server: the accounts on a server you added, for a sign-in that can use sudo there (session json
+`admin`). people.list reads them without root; every change is one fixed script (core/people.py) run with sudo.
+
+sudo -n over HPC Hub's own login first: done when sudo needs no password (or still has it). Otherwise the answer is
+{needs_password, argv, title}: the app opens a Terminal tab with that argv (told to the window as "pty-argv"), where
+you type your sudo password to sudo itself. HPC Hub never sees, keeps, types or logs it.
+
+Never your own account, never a system account (the script checks both again as root)."""
+
+import shlex
+
+from ...core import applog
+from ...core import people as p
+from ...core.text import t
+from ..hub import hub
+from ..server import method
+
+SUDO_TIMEOUT = 30
+SCRIPT_TIMEOUT = 180  # userdel -r of a big home folder takes a while
+
+
+def _server(cluster: str):
+    """The session of a server you added, connected."""
+    s = hub().session(cluster)
+    if not s.is_server:
+        raise ValueError(t("backend.people.notAServer", name=s.cfg.name))
+    return hub().connected(cluster)
+
+
+def _you(s) -> str:
+    return getattr(s.ssh, "username", "") or ""
+
+
+def _why(res) -> str:
+    """The last thing the server said on stderr (else stdout): a command's own error."""
+    for text in (res.stderr or "", res.stdout or ""):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if lines:
+            return lines[-1][:300]
+    return ""
+
+
+@method("people.list", slow=True)
+def list_people(cluster: str) -> dict:
+    """{you, admin, group, people: [{user, name, uid, sudo, locked, key, last, you}]} (core/people.parse_list)."""
+    s = _server(cluster)
+    res = s.ssh.on_login(p.LIST, timeout=60, fast=False)
+    found = p.parse_list(res.stdout or "")
+    if found is None:
+        applog.note(f"people: {cluster}'s accounts couldn't be read (exit code {res.returncode}): {_why(res)}")
+        raise RuntimeError(t("backend.people.listFailed", name=s.cfg.name, why=_why(res) or res.returncode))
+    if found["admin"] != s.admin:  # your groups changed since you signed in: the card's menu follows
+        s.admin = found["admin"]
+        hub().state_changed(s)
+    return found
+
+
+def _change(cluster: str, user: str, action: str, script) -> dict:
+    """Run one change as root: {done, text} through sudo -n, or {needs_password, argv, title} for a Terminal tab.
+    script: makes the script from the checked values (ValueError in words when one is wrong)."""
+    s = _server(cluster)
+    if not s.admin:
+        raise ValueError(t("backend.people.notAdmin", name=s.cfg.name))
+    text = script()  # every value checked before anything runs
+    if user.strip() == _you(s):
+        raise ValueError(t("backend.people.yourself", user=user.strip()))
+    asked = s.ssh.on_login("sudo -n true", timeout=SUDO_TIMEOUT, fast=False)
+    if asked.returncode == 255:
+        raise RuntimeError(t("backend.people.unreachable", name=s.cfg.name, why=_why(asked)))
+    if asked.returncode == 127:
+        raise RuntimeError(t("backend.people.noSudo", name=s.cfg.name))
+    if asked.returncode != 0:  # sudo wants your password: you type it in the Terminal tab, to sudo itself
+        argv = s.ssh.argv(f"sudo sh -c {shlex.quote(text)}", tty=True)  # tells the window ("pty-argv")
+        applog.note(f"people: {action} {user.strip()} on {cluster} goes to a Terminal tab (sudo asks there)")
+        return {"needs_password": True, "argv": argv, "title": t("backend.people.title", name=s.cfg.name)}
+    res = s.ssh.on_login(f"sudo -n sh -c {shlex.quote(text)}", timeout=SCRIPT_TIMEOUT, fast=False)
+    applog.note(f"people: {action} {user.strip()} on {cluster}: exit code {res.returncode}")
+    return _answer(res, user.strip(), action)
+
+
+def _answer(res, user: str, action: str) -> dict:
+    """The script's exit code in words: done, or a ValueError that says why not."""
+    if res.returncode == 0:
+        return {"done": True, "text": t(f"backend.people.done.{p.DONE[action]}", user=user)}
+    if res.returncode == p.ALREADY and action == "addKey":
+        return {"done": True, "text": t("backend.people.done.keyThere", user=user)}
+    if res.returncode in p.REFUSALS:
+        key = p.REFUSALS[res.returncode]
+        raise ValueError(t(f"backend.people.{key}", user=user) if key != "noSudoGroup" else t(f"backend.people.{key}"))
+    why = _why(res)
+    if why:
+        raise ValueError(t("backend.people.failed", why=why))
+    raise ValueError(t("backend.people.failedNoReason", code=res.returncode))
+
+
+@method("people.add", slow=True)
+def add(cluster: str, user: str, name: str = "", key: str = "", sudo: bool = False) -> dict:
+    """A new account with its own home folder (700), signed in to with their key only: no password is made."""
+    return _change(cluster, str(user), "add", lambda: p.add_script(user, name, key, sudo is True))
+
+
+@method("people.add_key", slow=True)
+def add_key(cluster: str, user: str, key: str) -> dict:
+    return _change(cluster, str(user), "addKey", lambda: p.add_key_script(user, key))
+
+
+@method("people.set_sudo", slow=True)
+def set_sudo(cluster: str, user: str, on: bool) -> dict:
+    return _change(cluster, str(user), "sudoOn" if on is True else "sudoOff", lambda: p.sudo_script(user, on is True))
+
+
+@method("people.lock", slow=True)
+def lock(cluster: str, user: str) -> dict:
+    return _change(cluster, str(user), "lock", lambda: p.lock_script(user, True))
+
+
+@method("people.unlock", slow=True)
+def unlock(cluster: str, user: str) -> dict:
+    return _change(cluster, str(user), "unlock", lambda: p.lock_script(user, False))
+
+
+@method("people.remove", slow=True)
+def remove(cluster: str, user: str, home: bool = False) -> dict:
+    """userdel, or userdel -r with home. userdel itself refuses while they are signed in: its words are shown."""
+    return _change(cluster, str(user), "removeHome" if home is True else "remove",
+                   lambda: p.remove_script(user, home is True))

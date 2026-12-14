@@ -15,6 +15,10 @@ from . import applog
 from .text import t
 
 NAMES = ("id_ed25519", "id_ecdsa", "id_rsa")  # the ones ssh tries by itself, best first
+# a public key line: its type, its base64, and a comment kept only when it is plain (Add a server, People)
+KEY_LINE = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|"
+                      r"sk-ecdsa-sha2-nistp256@openssh\.com) ([A-Za-z0-9+/]+={0,3})(?: (.*))?")
+PLAIN_COMMENT = re.compile(r"[A-Za-z0-9_.@()+:,/ -]{1,100}")
 
 
 @dataclass

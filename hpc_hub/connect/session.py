@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from ..compute import limits
 from ..compute.slurm import Allocation, StopFailed
-from ..core import applog, tunnels
+from ..core import applog, people, tunnels
 from ..core.config import ClusterConfig
 from ..core.credentials import Login
 from ..core.paths import log_dir
@@ -104,6 +104,7 @@ class ClusterSession(NodesMixin):
         self.needs_password = False  # the last sign-in (reconnecting by itself) had no password and asked nobody
         self.unstopped: set[str] = set()  # the app's node requests whose Stop waiting scancel failed (nodes.py)
         self.stop_failed: StopFailed | None = None  # the last Stop waiting's, when its scancel failed
+        self.admin = False  # a server: your account there is in a sudo group (People), read at each sign-in
 
     @property
     def allocation(self) -> Allocation | None:
@@ -618,6 +619,7 @@ class ClusterSession(NodesMixin):
             self.ssh.find_slurm()  # Slurm only on a login shell's PATH: use that one
         if self.is_server:
             self._server_slurm()
+            self._read_admin()
             if not self.runs_slurm:  # no node to ask for: everything runs on the server itself
                 self.allocation = None
                 self.pick_node = False
@@ -660,6 +662,21 @@ class ClusterSession(NodesMixin):
                 save()
             except OSError as e:  # the card still says it; the next sign-in looks again
                 self._log(f"Couldn't save that the server {'has' if found else 'has no'} Slurm: {e}")
+
+    def _read_admin(self) -> None:
+        """A server: whether your account there can use sudo (id -nG has sudo, wheel or admin). Only that shows
+        People on its card; not known counts as no."""
+        self.admin = False
+        try:
+            res = self.ssh.on_login(people.ADMIN_CHECK, timeout=20)
+        except (subprocess.SubprocessError, OSError) as e:
+            self._log(f"Couldn't read whether your account can use sudo here: {type(e).__name__}: {e}")
+            return
+        if res.returncode != 0:
+            self._log(f"Couldn't read whether your account can use sudo here (exit code {res.returncode}): "
+                      f"{(res.stderr or '').strip()[:200]}")
+            return
+        self.admin = people.is_admin(res.stdout or "")
 
     def _duo(self, prompt: str, times: int, asking, duo: str = "", step: str = "ssh") -> str | None:
         """Duo asked (the n-th time): answer it the way Settings says (push, phone call, text message, passcode).
