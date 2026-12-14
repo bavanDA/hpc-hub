@@ -53,7 +53,7 @@ export function RunningMenu({ sessions, folder, name, home, node, disabled, open
   return (
     <>
       <span ref={button}>
-        <IconButton icon={ChevronDown} label={t('code.running.label')} small disabled={disabled} onClick={toggle} />
+        <IconButton icon={ChevronDown} label={t('code.running.label')} small disabled={disabled} tip={!at} onClick={toggle} />
       </span>
       {at && (
         <div ref={menu} role="menu" style={at} className="menu-in fixed z-30 w-[340px] overflow-y-auto rounded-lg

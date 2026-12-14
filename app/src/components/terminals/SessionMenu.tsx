@@ -40,7 +40,7 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
     // Clicks in the menu and its dialogs are not clicks on the row it sits in
     <span className="contents" onClick={(e) => e.stopPropagation()}>
       <span ref={button}>
-        <IconButton icon={MoreVertical} label={t('terminals.menu.session')} size={16} onClick={() => {
+        <IconButton icon={MoreVertical} label={t('terminals.menu.session')} size={16} tip={!at} onClick={() => {
           const r = button.current!.getBoundingClientRect()
           setAt({ x: r.left, y: r.bottom + 4 })
         }} />
