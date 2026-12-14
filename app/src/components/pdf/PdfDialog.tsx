@@ -17,10 +17,11 @@ export function PdfDialog({ cluster, path, subtitle, onClose }:
   const source = useMemo(() => ({ cluster, path }), [cluster, path])
 
   useEffect(() => {
-    let live = true
-    readFile(cluster, path, (p) => live && setProgress(p))
-      .then((d) => live && setData(d)).catch((e: Error) => live && setError(e.message))
-    return () => { live = false }
+    const ac = new AbortController()
+    readFile(cluster, path, (p) => !ac.signal.aborted && setProgress(p), ac.signal)
+      .then((d) => !ac.signal.aborted && setData(d))
+      .catch((e: Error) => !ac.signal.aborted && setError(e.message))
+    return () => ac.abort()
   }, [cluster, path])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {

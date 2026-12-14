@@ -5,6 +5,7 @@ from ....core.text import t
 from ....files import remote_fs
 from ....latex import build as latexmk
 from ....latex import saved
+from ....pdf import cache as pdf_cache
 from ...hub import hub
 from ...server import method
 
@@ -130,3 +131,16 @@ def chunk(cluster: str, path: str, offset: int = 0, length: int = CHUNK) -> dict
                                 else t("backend.latex.files.couldNotRead"))
     total, _, data = res.stdout.partition("\n")
     return {"data": data.strip(), "total": int(total)}
+
+
+@method("latex.file_url", slow=True)
+def file_url(cluster: str, path: str) -> dict:
+    """Fast binary cached loopback URL for a remote file (avoids base64 and JSON-RPC overhead)."""
+    ssh = hub().connected(cluster).ssh
+    st = stat(ssh, path)
+    if not st:
+        raise remote_fs.FsError(t("backend.latex.files.couldNotRead"))
+    try:
+        return pdf_cache.get(cluster, path, ssh, st[0], int(st[1]))
+    except OSError as e:
+        raise remote_fs.FsError(str(e) or t("backend.latex.files.couldNotRead")) from e
