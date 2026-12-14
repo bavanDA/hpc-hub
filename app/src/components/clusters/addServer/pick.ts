@@ -4,6 +4,9 @@ import type { MyKey, ServerKeys } from '../../../types/clusters'
 import { parseAddress } from '../server'
 import type { Choice, Draft } from './draft'
 
+/** ~/.ssh/id_ed25519 for /home/jdoe/.ssh/id_ed25519 (and the same on macOS and Windows). */
+export const home = (path: string) => path.replace(/^(\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[/\\])/, '~')
+
 /** The first pick: your default key when ~/.ssh has one, else a new key. */
 export const firstChoice = (keys: ServerKeys): Choice => (keys.default ? 'default' : 'new')
 
