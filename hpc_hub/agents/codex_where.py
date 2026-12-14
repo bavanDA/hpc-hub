@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, tzinfo
 from ..core.ssh import SshMaster
 from ..core.text import t
 
-TAB = re.compile(r"^hpchub-codex-(?:(\d+)-)?([0-9a-f]{8}|\d{6})$")
+TAB = re.compile(r"^hpchub-codex-(?:(\d+)-|host-)?([0-9a-f]{8}|\d{6})$")  # host: a server without Slurm
 SKEW = 120  # seconds this computer's clock and the cluster's may differ
 STARTUP = 300  # Codex starts its chat within this long of the tab (a cold start, an update and a restart)
 NONE = "backend.chat.codexSavedNone"

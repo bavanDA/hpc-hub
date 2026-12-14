@@ -10,10 +10,12 @@ describe('Continue on an ended tab', () => {
     expect(canContinue('hpchub-claude-1621596-3f2a9c1e')).toBe(true)
     expect(canContinue('hpchub-claude-3f2a9c1e')).toBe(true)  // older tabs named no job
     expect(chatAgent('hpchub-claude-1621596-3f2a9c1e')).toBe('claude')
+    expect(canContinue('hpchub-claude-host-3f2a9c1e')).toBe(true)  // on a server of your own
   })
 
   it('a ChatGPT chat HPC Hub started can be continued: a new one (its start time) or a resumed one', () => {
-    for (const s of ['hpchub-codex-1659999-143015', 'hpchub-codex-1659999-3f2a9c1e', 'hpchub-codex-143015']) {
+    for (const s of ['hpchub-codex-1659999-143015', 'hpchub-codex-1659999-3f2a9c1e', 'hpchub-codex-143015',
+      'hpchub-codex-host-3f2a9c1e']) {
       expect(canContinue(s)).toBe(true)
       expect(chatAgent(s)).toBe('codex')
     }

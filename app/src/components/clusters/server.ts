@@ -13,10 +13,17 @@ export function noSlurm(c?: Pick<Cluster, 'kind' | 'slurm'> | null, s?: Pick<Ses
 }
 
 /** "2 × A100, L40": the same GPU counted, each kind by its name (never a bare "2 GPUs"). */
+/** "A100" for nvidia-smi's "NVIDIA A100-SXM4-80GB": no maker, board or memory. */
+export function gpuModel(raw: string) {
+  const name = raw.replace(/^(?:NVIDIA|Tesla|GeForce)\s+/gi, '').replace(/^(?:NVIDIA|Tesla|GeForce)\s+/gi, '')
+    .replace(/[-\s](?:SXM\d*|PCIe|NVL|HBM\d*e?)\b.*$/i, '').replace(/[-\s]\d+\s?GB\b.*$/i, '').trim()
+  return name || raw.trim()
+}
+
 export function gpuNames(gpus: string[]) {
   const counts = new Map<string, number>()
   for (const g of gpus) {
-    const name = g.replace(/^NVIDIA\s+/i, '').trim() || g
+    const name = gpuModel(g)
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   return [...counts].map(([name, n]) => (n > 1 ? t('backend.compute.gpuCount', { n, name }) : name)).join(', ')

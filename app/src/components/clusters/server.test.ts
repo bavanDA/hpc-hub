@@ -38,7 +38,11 @@ describe('the machine line', () => {
   })
   it('never a bare GPU count', () => {
     expect(gpuNames(['A100', 'L40', 'A100'])).toBe('2 × A100, L40')
-    expect(gpuNames(['NVIDIA H100 80GB HBM3'])).toBe('H100 80GB HBM3')
+    expect(gpuNames(['NVIDIA H100 80GB HBM3'])).toBe('H100')
+    // as the backend sends them (maker dropped) and as nvidia-smi names them
+    expect(gpuNames(['A100-SXM4-80GB', 'A100-SXM4-80GB'])).toBe('2 × A100')
+    expect(gpuNames(['NVIDIA A100-PCIE-40GB', 'Tesla V100-SXM2-32GB', 'NVIDIA GeForce RTX 3090', 'NVIDIA L40S',
+      'NVIDIA H100 NVL', 'NVIDIA RTX A6000'])).toBe('A100, V100, RTX 3090, L40S, H100, RTX A6000')
     expect(machineLine(MACHINE, false)).not.toMatch(/\d GPUs?\b/)
   })
   it('without GPUs or a machine read yet', () => {

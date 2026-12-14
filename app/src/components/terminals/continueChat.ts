@@ -7,8 +7,8 @@
 
 import { t } from '../../i18n'
 
-const CLAUDE_TAB = /^hpchub-claude-\d*-?[0-9a-f]{8}$/  // as agents/chat_view.py TAG
-const CODEX_TAB = /^hpchub-codex-(?:\d+-)?(?:[0-9a-f]{8}|\d{6})$/  // as agents/codex_where.py TAB
+const CLAUDE_TAB = /^hpchub-claude-(?:host-|\d*-?)[0-9a-f]{8}$/  // as agents/chat_view.py TAG
+const CODEX_TAB = /^hpchub-codex-(?:\d+-|host-)?(?:[0-9a-f]{8}|\d{6})$/  // as agents/codex_where.py TAB
 
 /** The agent whose chat an ended tab can continue: '' when it has none HPC Hub can find. */
 export function chatAgent(session: string): 'claude' | 'codex' | '' {
@@ -17,7 +17,7 @@ export function chatAgent(session: string): 'claude' | 'codex' | '' {
 
 export const canContinue = (session: string) => chatAgent(session) !== ''
 
-const CHAT = /^hpchub-(?!term-)([a-z]+)-(?:\d+-)?([0-9a-f]{8})$/  // as hpc_hub/terminals/workspace.py chat_of
+const CHAT = /^hpchub-(?!term-)([a-z]+)-(?:\d+-|host-)?([0-9a-f]{8})$/  // as hpc_hub/terminals/workspace.py chat_of
 
 /** Whether two sessions are the same saved chat, in two jobs: their names end in the same chat id's start. */
 export function sameChat(a: string, b: string): boolean {
