@@ -9,7 +9,7 @@ import { useSessionNotifications } from './components/app/notify'
 import { Onboarding } from './components/app/Onboarding'
 import { UpdateChecker } from './components/app/UpdateDialog'
 import { GROUPS, HOME, type Page } from './components/app/pages'
-import { setupFor, withoutSetup, type SetupStatus } from './components/app/setup'
+import { addServerAsked, setupFor, withoutAddServer, withoutSetup, type SetupStatus } from './components/app/setup'
 import { ThemeStep } from './components/app/ThemeStep'
 import { closeLeftWindows, hearAsks } from './components/terminals/window/answer'
 import { experimentsOf, fontsOf, NO_EXPERIMENTS, type Experiments, type Preferences } from './components/app/types'
@@ -17,6 +17,7 @@ import { useWatch } from './components/app/watch'
 import { Welcome } from './components/app/Welcome'
 import { useBackupAlertWatch } from './components/backup/alerts'
 import { setActiveCluster } from './components/clusters/active'
+import { openDraft } from './components/clusters/addServer/draft'
 import { ClusterPicker } from './components/clusters/ClusterPicker'
 import { HeaderBar } from './components/HeaderBar'
 import { Questions } from './components/Questions'
@@ -126,6 +127,13 @@ export default function App() {
     call<{ blocked: boolean; message: string }>('app.status').then((s) => setBlocked(s.blocked ? s.message : ''))
       .catch(noted('Could not ask whether another HPC Hub is open'))
     call<SetupStatus>('setup.status').then(setSetup).catch(noted('Could not read the setup status'))
+  }, [])
+  // the welcome's "My cluster isn't here": Add a server on Clusters, once the window is back (Welcome.tsx)
+  useEffect(() => {
+    if (addServerAsked(location.search)) {
+      openDraft()
+      history.replaceState(history.state, '', withoutAddServer(location.href))
+    }
   }, [])
   useEvent('unblocked', () => location.reload())  // the other HPC Hub closed: this one carries on (hub.py)
   useEffect(() => { void closeLeftWindows() }, [])  // tab windows of the page before a reload: their tabs open here

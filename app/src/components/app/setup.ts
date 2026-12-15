@@ -34,3 +34,24 @@ export function setupFor(search: string, chosen: string[]): string {
 
 /** Whether a cluster just turned on still needs your sign-in (no username saved). */
 export const needsSignIn = (login: { ssh?: { username?: string } } | null) => !login?.ssh?.username
+
+// "My cluster isn't here" on the welcome (2026-12-15): the window reloads once the welcome is done, and Add a server
+// needs the whole app (its Open Terminal goes to the Terminals page), so the address carries ?add=server across
+const ADD = 'add'
+
+/** The address that opens Add a server on the next start of the window. */
+export function addServerUrl(href: string): string {
+  const u = new URL(href)
+  u.searchParams.set(ADD, 'server')
+  return u.toString()
+}
+
+/** Whether the address asks for Add a server. */
+export const addServerAsked = (search: string) => new URLSearchParams(search).get(ADD) === 'server'
+
+/** The address again without it, once the window is open (a reload later doesn't open it again). */
+export function withoutAddServer(href: string): string {
+  const u = new URL(href)
+  u.searchParams.delete(ADD)
+  return u.toString()
+}

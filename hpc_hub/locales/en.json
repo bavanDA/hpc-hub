@@ -353,7 +353,9 @@
       "look": "How should HPC Hub look?",
       "lookNote": "Pick a theme. It shows right away.",
       "which": "Which clusters do you use?",
-      "later": "You can change this later in Settings."
+      "notListed": "My cluster isn't here",
+      "later": "You can change this later in Settings.",
+      "without": "Continue without clusters"
     },
     "notify": {
       "approveDuo": "{name}: approve Duo",

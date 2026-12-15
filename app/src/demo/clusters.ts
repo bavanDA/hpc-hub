@@ -97,6 +97,8 @@ function keyStatus(): KeySetup {
   return { state: 'done', title: 'Signed in as jdoe', text: 'Key added. Connecting…', user: 'jdoe' }
 }
 
+const none = () => typeof location !== 'undefined' && new URLSearchParams(location.search).has('noclusters')
+
 const sessions: Session[] = [
   typeof location !== 'undefined' && new URLSearchParams(location.search).has('nonode')  // ?nonode: no compute node yet
     ? { id: 'wulver', state: 'Connected', connected: true }
@@ -245,8 +247,8 @@ export const answers: Record<string, unknown> = {
   'backup_file.restore': () => ({ files: 3, logins: 3, aside: '' }),
   'app.reset_info': { folders: ['~/.config/hpc-hub', '~/.cache/hpc-hub', '~/.local/share/hpc-hub'],
     clusters: ['Wulver (NJIT)', 'Yale Bouchet'], kept: KEPT },
-  'clusters.list': () => clusters,
-  'sessions.list': () => sessions.map((s) => ({ ...s, ...(s.duo_resend ? { duo_resend: { ...s.duo_resend, in: left(s) } } : {}) })),
+  'clusters.list': () => none() ? [] : clusters,  // ?noclusters: the app after the welcome's Skip
+  'sessions.list': () => (none() ? [] : sessions).map((s) => ({ ...s, ...(s.duo_resend ? { duo_resend: { ...s.duo_resend, in: left(s) } } : {}) })),
   'clusters.log': ({ cluster }: { cluster: string }) => logs[cluster] ?? [],
   'clusters.connect': connect,
   'clusters.disconnect': ({ cluster }: { cluster: string }) => {
