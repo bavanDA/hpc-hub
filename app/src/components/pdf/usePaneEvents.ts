@@ -12,26 +12,41 @@ export function usePaneEvents(scroller: RefObject<HTMLDivElement | null>, live: 
   useEffect(() => {
     const el = scroller.current
     if (!el || !ready) return
+    let scrollFrame = 0
     const save = () => {
-      const me = live.current
-      if (mem.current.memory && me?.doc && !restoring.current) {
-        places.set(mem.current.memory, { scale: me.viewer.currentScaleValue, top: el.scrollTop, left: el.scrollLeft })
-      }
+      if (scrollFrame) return
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = 0
+        const me = live.current
+        if (mem.current.memory && me?.doc && !restoring.current) {
+          places.set(mem.current.memory, { scale: me.viewer.currentScaleValue, top: el.scrollTop, left: el.scrollLeft })
+        }
+      })
     }
-    let frame = 0
+    // Debounce fit-width re-renders while dragging a split divider or resizing the window
+    let resizeTimer = 0
     const resized = new ResizeObserver(() => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
+      clearTimeout(resizeTimer)
+      resizeTimer = window.setTimeout(() => {
         const v = live.current?.viewer
         const value = v?.currentScaleValue
         if (v?.pdfDocument && value && FITS.includes(value)) v.currentScaleValue = value
-      })
+      }, 120)
     })
     resized.observe(el)
     const wheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return
       e.preventDefault()
-      live.current?.viewer.updateScale({ steps: e.deltaY < 0 ? 1 : -1, origin: [e.clientX, e.clientY] })
+      const v = live.current?.viewer
+      if (!v) return
+      const origin: [number, number] = [e.clientX, e.clientY]
+      // Trackpad pinch emits small fractional deltas at 60Hz+; use smooth scaleFactor + drawingDelay CSS zoom preview
+      if (e.deltaMode === 0 && Math.abs(e.deltaY) < 40) {
+        const factor = Math.exp(-e.deltaY * 0.01)
+        v.updateScale({ scaleFactor: Math.min(1.25, Math.max(0.8, factor)), origin, drawingDelay: 300 })
+      } else {
+        v.updateScale({ steps: e.deltaY < 0 ? 1 : -1, origin, drawingDelay: 300 })
+      }
     }
     const dbl = (e: MouseEvent) => {
       const me = live.current
@@ -49,7 +64,8 @@ export function usePaneEvents(scroller: RefObject<HTMLDivElement | null>, live: 
       el.removeEventListener('wheel', wheel)
       el.removeEventListener('dblclick', dbl)
       resized.disconnect()
-      cancelAnimationFrame(frame)
+      clearTimeout(resizeTimer)
+      cancelAnimationFrame(scrollFrame)
     }
   }, [ready, mem, sync, scroller, live, restoring])
 }

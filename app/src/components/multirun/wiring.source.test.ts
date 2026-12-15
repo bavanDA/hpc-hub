@@ -35,6 +35,21 @@ describe('Run on several clusters', () => {
   })
 })
 
+describe('One agent for a run', () => {
+  it('is picked once, above the clusters, and no cluster has a watcher of its own', async () => {
+    const dialog = (await import('./RunClustersDialog.tsx?raw')).default
+    expect(dialog.match(/runClusters\.agentLine/g)).toHaveLength(1)
+    expect(dialog).not.toContain('runClusters.watcher')
+    expect(dialog).toContain("t('terminals.chat.runClusters.queue')")
+    expect(dialog).toContain("t('terminals.chat.runClusters.suUsed'")
+    expect(dialog).toContain("aria-label={t('app.projects.chooseFolder')}")  // the folder button stays
+  })
+  it('shows on the board as one line; an older run still lists each watcher', () => {
+    expect(board).toContain("t('multirun.board.agentAt'")
+    expect(board).toContain('agents.length > 1 &&')
+  })
+})
+
 describe('Turbo in the chat', () => {
   it("is a button in a Claude or ChatGPT chat's top bar, beside Limits", async () => {
     const view = (await import('../chat/ChatView.tsx?raw')).default
@@ -48,5 +63,33 @@ describe('Turbo in the chat', () => {
     expect(view).toContain('onSend={(message) => submit(message)}')
     expect(dialog).toContain("call<{ message: string }>('multirun.save_picks', { cluster, folder, picked: chosen })")
     expect(dialog).toContain('<NotConnected compact cluster={cluster} session={session} what="" />')
+  })
+})
+
+describe('The SU cap', () => {
+  it('is typed on each connected cluster in the Turbo window, and a bad one stops "Use these"', async () => {
+    const dialog = (await import('./RunClustersDialog.tsx?raw')).default
+    expect(dialog).toContain("placeholder={t('terminals.chat.runClusters.noCap')} title={t('terminals.chat.runClusters.capTip', { cluster: r.name })}")
+    expect(dialog).toContain("t('terminals.chat.runClusters.capBad', { cluster: r.name })")
+    expect(dialog).toContain('disabled={!chosen.length || saving || badCap || allOff}')
+  })
+  it('shows on the board above the jobs, and Change cap is for the run the board reads', () => {
+    expect(board.indexOf('<SuRow')).toBeLessThan(board.indexOf('<table'))
+    expect(board).toContain('const where = { cluster: run.cluster, folder: run.folder, run: run.id }')
+    expect(board).toContain("useCall<RunStatus>('multirun.status', where)")
+    expect(board).toContain('<CapDialog where={where} cid={capping.id}')
+    expect(board).toContain('onSaved={read}')
+    expect(board).toMatch(/\{line\.full && <>[\s\S]*multirun\.board\.changeCap/)  // only at the cap
+  })
+})
+
+describe('Jobs here', () => {
+  it('stops "Use these" while every ticked cluster has it off, and says why', async () => {
+    const dialog = (await import('./RunClustersDialog.tsx?raw')).default
+    expect(dialog).toContain('const allOff = !!rows && noJobsAnywhere(rows)')
+    expect(dialog).toContain("{allOff && <p className=\"px-5 pt-3 text-sm text-bad\">{t('terminals.chat.runClusters.allOff')}</p>}")
+  })
+  it('shows on the board as plain words in each job of that cluster', () => {
+    expect(board).toContain("j.cells[c.id] === 'nojobs' ? <span className=\"whitespace-nowrap text-dim\">{cellText('nojobs')}</span>")
   })
 })

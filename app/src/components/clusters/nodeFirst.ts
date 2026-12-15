@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 
 import type { Cluster } from '../../types/clusters'
+import { noSlurm } from './server'
 import { load, useClusters } from './store'
 import { t } from '../../i18n'
 
@@ -30,7 +31,7 @@ export function useNodeFirst() {
 
   const guard = (id: string, what: string, run: () => void, detail?: string) => {
     const s = sessions[id], c = clusters?.find((x) => x.id === id)
-    if (!c || !s?.connected || s.node) return run()
+    if (!c || !s?.connected || s.node || noSlurm(c, s)) return run()  // a server without Slurm: no node to ask for
     setAsking({ cluster: c, what, run, detail })
   }
   return {

@@ -77,7 +77,7 @@ def known() -> scrub.Known:
     if host.lower() not in ("", "localhost"):
         k.hosts.add(host)
     try:
-        clusters = config.load()
+        clusters = config.load(config.CONFIG_FILE)
     except (OSError, ValueError) as e:  # a broken clusters.toml: the default clusters say nothing personal
         applog.note(f"report: clusters.toml couldn't be read, so its logins and groups aren't hidden: {e}")
         clusters = []
@@ -96,6 +96,8 @@ def known() -> scrub.Known:
                 k.secrets.add(login.password)
         k.accounts |= _accounts(c)
         texts += _strings(asdict(c))
+        if c.is_server:  # a server you added is yours: its address, its own name and the name you gave it
+            k.hosts |= {h for h in (c.host, c.machine.hostname, c.name, c.id) if h}
     try:
         from ..hub import hub
         k.secrets |= set(hub().__dict__.get("passwords", {}).values())  # typed for "don't remember" clusters

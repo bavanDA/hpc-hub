@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from hpc_hub.api import server
 from hpc_hub.api.methods import app, report  # noqa: F401 - app: its methods registered
 from hpc_hub.core import applog
@@ -73,6 +75,23 @@ def test_the_backend_says_how_it_ended(tmp_path):
     text = _log(tmp_path / "c")
     assert text.count(applog.STARTED) == 2 and text.rstrip().endswith(applog.DIED)
     assert "app.bye" in server.METHODS
+
+
+@pytest.mark.parametrize("said_bye", [True, False])
+def test_closed_stays_the_last_line_whatever_still_writes(tmp_path, said_bye):
+    """Something that still runs as Python ends (atexit runs it after the log's own end) writes to stderr."""
+    code = ("import atexit, logging, sys\nfrom hpc_hub.core import applog\n"
+            "atexit.register(lambda: (applog.note('late words'), print('late print', file=sys.stderr),\n"
+            "                         kept.write('late kept\\n'), logging.getLogger('k').error('late logged')))\n"
+            f"applog.start('t')\n{'applog.bye()' if said_bye else ''}\n"
+            # what keeps the writer from before the end: a logging handler made then (keyring's), a thread's own
+            "kept = sys.stderr\nlogging.getLogger('k').addHandler(logging.StreamHandler())\napplog.note('during')\n")
+    env = {**os.environ, "XDG_CACHE_HOME": str(tmp_path / "c"), "APPDATA": str(tmp_path / "c")}
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, env=env)
+    text = _log(tmp_path / "c")
+    assert "during" in text and text.rstrip().endswith(applog.ENDED if said_bye else applog.DIED)
+    assert all(w in res.stderr for w in ("late words", "late print", "late kept", "late logged"))  # said, not in file
+    assert "late" not in text
 
 
 def test_a_bug_report_sends_the_end_of_both_logs(tmp_path, monkeypatch):

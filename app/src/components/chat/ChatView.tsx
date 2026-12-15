@@ -5,13 +5,14 @@
 // shows only on hover, the Model and Effort lists as panels from the bottom, Stop beside Send. The phone has no
 // terminal (2026-12-01 owner: "the terminal is very hard to use"), so nothing there leads into one: a menu of the
 // agent's own is closed with Esc, and a / command that opens one is left for the computer.
-import { ArrowDown, Brain, Check, ChevronDown, Copy, FileText, Gauge, ListTodo, Network, Pencil, Search, Square, SquareTerminal, Wrench } from 'lucide-react'
+import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, Copy, FileText, Gauge, ListTodo, Loader2, Network, Pencil, Search, Square, SquareTerminal, Wrench } from 'lucide-react'
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as PasteEvent, type ReactNode } from 'react'
 
 import { t, tx } from '../../i18n'
 import { useGo } from '../../nav'
 import { copyText, readClipboard, readImage } from '../app/clipboard'
 import { ContextMenu, type MenuItem } from '../files/ContextMenu'
+import { parent } from '../files/format'
 import { chatMenu } from './chatMenu'
 import { openLimits } from './limits'
 import { RunClustersDialog } from '../multirun/RunClustersDialog'
@@ -32,6 +33,7 @@ import { isEcho, loadDraft, saveDraft, type Sent } from './draft'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODELS, MODES, modelFamily, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
+import { previewable } from './fileKind'
 import { openSpot } from './openSpot'
 import { mayHoldPicture, pictureIn, splitPictures, withPictures } from './pasteImage'
 import { copiedFiles, filesIn, maybeCopied, nameOf, splitFiles, typeInto, withFiles } from './pasteFile'
@@ -39,7 +41,7 @@ import { AgentsAtWork } from './AgentsAtWork'
 import { FileChip } from './FileChip'
 import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
-import type { Spot } from './paths'
+import { resolve, type Spot } from './paths'
 import { useChat } from './useChat'
 import { useDictionary } from './dictionarySetting'
 import { WordCard, type WordPick } from './WordCard'
@@ -132,17 +134,27 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
   }
   const body = tool.diff || !!tool.result?.trim() || tool.detail  // an empty result (Cursor keeps none) opens to nothing
   const shown = open || (!!q && toolHolds(tool, q))
+  const running = tool.result === null && !tool.error && !over
+  const thinking = tool.name === 'Thinking'
   return (
-    <div className={`overflow-hidden rounded-xl border bg-card ${tool.error ? 'border-bad/50' : 'border-line'}${rise}`}>
+    <div className={`overflow-hidden rounded-xl border transition-colors ${tool.error ? 'border-bad/50 bg-card'
+      : running ? 'tool-running border-line-strong bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)]'
+      : thinking ? 'border-line bg-inset/45' : 'border-line bg-card'}${rise}`}>
       <button onClick={() => setOpen(!shown)} aria-expanded={shown} disabled={!body}
-        className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm hover:bg-hover disabled:hover:bg-transparent${
+        className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm transition-colors hover:bg-hover disabled:hover:bg-transparent${
           phone ? ' min-h-11 active:bg-pressed' : ''}`}>
-        <Icon size={15} className="shrink-0 text-dim" />
+        <Icon size={15} className={`shrink-0 ${running ? 'animate-pulse text-text' : 'text-dim'}`} />
         <b className="shrink-0 font-semibold">{tool.verb}</b>
         <span className="min-w-0 truncate font-mono text-[12.5px] text-dim"><Hl text={tool.target} /></span>
         <span className="flex-1" />
-        {tool.error && <span className="text-xs text-bad">{t('terminals.chat.tool.failed')}</span>}
-        {tool.result === null && !tool.error && <span className="text-xs text-dim">{t(over ? 'terminals.chat.tool.interrupted' : 'terminals.chat.tool.running')}</span>}
+        {tool.error && <span className="text-xs font-medium text-bad">{t('terminals.chat.tool.failed')}</span>}
+        {tool.result === null && !tool.error && (
+          <span className="flex shrink-0 items-center gap-1.5 text-xs text-dim">
+            {running && <Loader2 size={12} className="animate-spin text-text" aria-hidden />}
+            <span className={running ? 'chat-shimmer' : ''}>{t(over ? 'terminals.chat.tool.interrupted' : 'terminals.chat.tool.running')}</span>
+          </span>
+        )}
+        {tool.result !== null && !tool.error && !thinking && <Check size={13} className="shrink-0 text-ok-dot" aria-hidden />}
         {body && <ChevronDown size={14} className={`shrink-0 text-dim transition-transform ${shown ? 'rotate-180' : ''}`} />}
       </button>
       {shown && (
@@ -197,7 +209,7 @@ const Row = memo(function Row({ it, rise }: { it: Item; rise: string }) {
   }
   if (it.kind === 'user') {
     return <div className={`flex ${most} flex-col items-end self-end${rise}`}>
-      <Said text={it.text} className="rounded-2xl bg-control px-4 py-2.5 whitespace-pre-wrap [overflow-wrap:anywhere]" /></div>
+      <Said text={it.text} className="rounded-2xl rounded-br-md border border-line/70 bg-control px-4 py-2.5 whitespace-pre-wrap shadow-[0_1px_2px_rgb(0_0_0/0.04)] [overflow-wrap:anywhere]" /></div>
   }
   if (it.kind === 'command') {
     return <div className={`self-end font-mono text-sm text-dim${rise}`}><Hl text={it.text} /></div>
@@ -508,10 +520,11 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   // the same function from draw to draw: a new one would draw every link and path in the chat again (Open's users)
   const opening = useRef({ cluster: tab.cluster, cwd: state.cwd, go, toast })
   useLayoutEffect(() => { opening.current = { cluster: tab.cluster, cwd: state.cwd, go, toast } })
+  // a web page, Markdown, a PDF or a picture shows in the file viewer first (Open in Code is there); one at a line: Code
   const open = useCallback((s: Spot) => {
     const o = opening.current
-    void openSpot(o.cluster, o.cwd, s, o.go, (text) => o.toast(text))
-  }, [])
+    void openSpot(o.cluster, o.cwd, s, o.go, (text) => o.toast(text), previewable(s.path) && !s.line ? setViewing : undefined)
+  }, [setViewing])
   const drop = (p: Pending) => setPending((ps) => ps.filter((x) => x.id !== p.id))
   const submit = (text = draft) => {
     const mine = text === draft  // a command from the / menu leaves what you typed in the box, and its pictures
@@ -564,12 +577,12 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     else toast(c === '/model' ? t('terminals.chat.view.staysPickModel') : t('terminals.chat.view.staysPickEffort'))
   }
 
-  // on a phone the box grows with what you write, up to a few lines, and Enter makes a new line (Send sends)
+  // the box grows smoothly with what you write, up to a few lines (132px on phone, 180px on desktop)
   useLayoutEffect(() => {
     const el = input.current
-    if (!phone || !el) return
+    if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`
+    el.style.height = `${Math.min(el.scrollHeight, phone ? 132 : 180)}px`
   }, [draft, phone])
 
   // ChatGPT: its own picker (a model, then a reasoning level) opens as cards here. The model and level come from
@@ -687,7 +700,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       </div>
       )}
       {viewing && <FileView cluster={tab.cluster} path={viewing} onClose={() => setViewing(null)}
-        onCode={phone ? undefined : () => { setViewing(null); open({ path: viewing }) }} />}
+        onCode={phone ? undefined : () => { setViewing(null); void openSpot(tab.cluster, state.cwd, { path: viewing }, go, (text) => toast(text)) }}
+        onFolder={phone ? undefined : () => { setViewing(null); go('files', { cluster: tab.cluster, path: parent(resolve(viewing, state.cwd)) }) }} />}
       {turbo && <RunClustersDialog cluster={tab.cluster} folder={state.cwd} onClose={() => setTurbo(false)}
         onSend={(message) => submit(message)} />}
 
@@ -742,16 +756,21 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           {state.waiting && !state.unknown && !ask && !left.length && <div className="py-10 text-center text-sm text-dim">
             {screen?.box && agent.ready ? agent.ready : agent.waiting}</div>}
           {!state.waiting && wait && (
-            <div className="flex items-center justify-center gap-2 py-6 text-sm text-dim">
-              <span className="size-2 animate-pulse rounded-full bg-[var(--color-orange)]" />{t('terminals.chat.view.starting', { who })}
+            <div className="chat-fade flex justify-center py-4">
+              <div className="inline-flex items-center gap-2.5 rounded-full border border-line bg-card px-4 py-1.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
+                <span className="dot-pulse size-2 rounded-full bg-[var(--color-orange)] text-[var(--color-orange)]" />
+                <span className="chat-shimmer">{t('terminals.chat.view.starting', { who })}</span>
+              </div>
             </div>
           )}
           {state.trimmed && <div className="text-center text-xs text-dim">{t('terminals.chat.view.earlier')}</div>}
           {shownItems.map((it) => <Row key={it.id} it={it} rise={rise(it.id)} />)}
           {left.map((p) => (  // yours, on its way: dimmed until Claude's file has it, then that one stands here
             <div key={p.id} className={`chat-in flex ${phone ? 'max-w-[88%]' : 'max-w-[78%]'} flex-col items-end gap-1 self-end`}>
-              <Said text={p.text} className="rounded-2xl bg-control px-4 py-2.5 whitespace-pre-wrap opacity-60 [overflow-wrap:anywhere]" />
-              <span className="flex items-center gap-1 text-xs text-dim">{pendingNote(p, !!screen?.busy, now, who, over)}
+              <Said text={p.text} className="rounded-2xl rounded-br-md border border-line/70 bg-control px-4 py-2.5 whitespace-pre-wrap opacity-60 [overflow-wrap:anywhere]" />
+              <span className="flex items-center gap-1.5 text-xs text-dim">
+                {!over && <span className="size-1.5 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />}
+                <span className={!over ? 'chat-shimmer' : ''}>{pendingNote(p, !!screen?.busy, now, who, over)}</span>
                 {over && <CopyButton text={p.text} />}</span>
             </div>
           ))}
@@ -788,13 +807,13 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
             </div>
           )}
           {screen?.busy && (
-            <div className="chat-fade flex flex-wrap items-center gap-2 text-sm text-dim">
+            <div className="chat-fade chat-working-pill inline-flex w-fit flex-wrap items-center gap-2 rounded-full border border-line bg-card px-3.5 py-1.5 text-sm text-dim shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
               <span className="typing" aria-hidden="true"><span /><span /><span /></span>{t('terminals.chat.view.working', { who })}
               {/* on a phone Stop sits beside Send */}
-              {!phone && <button onClick={() => { sent.current = null; stop().catch(fail) }} className="ml-2 rounded-md border border-line-strong px-2 py-0.5 text-xs hover:bg-hover">{t('terminals.chat.view.stop')}</button>}
+              {!phone && <button onClick={() => { sent.current = null; stop().catch(fail) }} className="ml-1 rounded-full border border-line-strong px-2.5 py-0.5 text-xs font-medium text-text transition-colors hover:bg-hover active:scale-95">{t('terminals.chat.view.stop')}</button>}
               {screen.background && (
                 <button onClick={() => background().catch(fail)} title={t('terminals.chat.view.backgroundTip', { who })}
-                  className={`rounded-md border border-line-strong hover:bg-hover ${phone ? 'h-9 px-3 text-sm' : 'px-2 py-0.5 text-xs'}`}>{t('terminals.chat.view.runInBackground')}</button>
+                  className={`rounded-full border border-line-strong text-text transition-colors hover:bg-hover ${phone ? 'h-9 px-3 text-sm' : 'px-2.5 py-0.5 text-xs'}`}>{t('terminals.chat.view.runInBackground')}</button>
               )}
             </div>
           )}
@@ -848,8 +867,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           )}
           <AgentsAtWork agents={screen?.agents} phone={phone} />
           {phone && strip}
-          <div className={phone ? 'flex items-end gap-1.5 rounded-3xl border border-line-strong bg-window p-1'
-            : 'flex flex-col gap-2 rounded-2xl border border-line-strong bg-window px-3 py-2.5'}>
+          <div className={phone ? 'flex items-end gap-1.5 rounded-3xl border border-line-strong bg-window p-1 shadow-[0_1px_3px_rgb(0_0_0/0.06)] transition-shadow focus-within:border-accent/50'
+            : 'flex flex-col gap-2 rounded-2xl border border-line-strong bg-window px-3.5 py-2.5 shadow-[0_2px_8px_rgb(0_0_0/0.05)] transition-all focus-within:border-accent/45 focus-within:shadow-[0_0_0_3px_var(--color-accent-soft)]'}>
             {!phone && strip}
             <label htmlFor={`msg-${tab.key}`} className="sr-only">{t('terminals.chat.view.message', { who })}</label>
             {phone && <button onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
@@ -866,15 +885,15 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
                 className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3 text-sm active:bg-pressed">
                 <Square size={12} fill="currentColor" />{t('terminals.chat.view.stop')}</button>}
               <button onClick={() => submit()} disabled={!draft.trim()}
-                className="h-10 shrink-0 rounded-full bg-accent px-4 text-sm font-semibold text-on-accent disabled:opacity-40">{t('terminals.chat.view.send')}</button>
+                className="flex h-10 shrink-0 items-center gap-1 rounded-full bg-accent px-4 text-sm font-semibold text-on-accent transition-transform active:scale-95 disabled:opacity-40">{t('terminals.chat.view.send')}<ArrowUp size={15} /></button>
             </> : (
             <div className="flex items-center gap-1.5">
               <button onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
-                className="h-7 min-w-7 rounded-md border border-line-strong px-2 font-mono text-dim hover:bg-hover">/</button>
+                className="h-7 min-w-7 rounded-md border border-line-strong px-2 font-mono text-dim transition-colors hover:bg-hover">/</button>
               <span className="flex-1" />
               <span className="text-xs text-dim">{t('terminals.chat.view.enterSends')}</span>
               <button onClick={() => submit()} disabled={!draft.trim()}
-                className="h-7 rounded-md bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">{t('terminals.chat.view.send')}</button>
+                className="flex h-7 items-center gap-1 rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition-transform hover:bg-accent-hover active:scale-95 disabled:opacity-40">{t('terminals.chat.view.send')}<ArrowUp size={14} /></button>
             </div>
             )}
           </div>

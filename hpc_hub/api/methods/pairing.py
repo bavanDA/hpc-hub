@@ -43,8 +43,11 @@ def make(code: str = "", clusters: list[str] | None = None, passwords: bool = Tr
     pairing.normalize(code)  # a mistyped code is said before a key is added anywhere
     known = {c.id: c for c in hub().clusters}
     ids = [c for c in (clusters if clusters is not None else list(known)) if c in known]
-    entries = pairing.saved(ids, passwords)
     skipped, seed = [], ssh_keys.new()
+    for cid in [c for c in ids if known[c].is_server]:  # the phone doesn't take servers you added (yet)
+        ids.remove(cid)
+        skipped.append({"cluster": cid, "name": known[cid].name, "reason": t("backend.servers.notOnPhone")})
+    entries = pairing.saved(ids, passwords)
     line = ssh_keys.authorize_command(ssh_keys.public_line(seed))
     for e in list(entries):
         cfg = known[e.cluster]
@@ -81,7 +84,7 @@ def apply(code: str) -> list[str]:
     if not held:
         raise pairing.PairingError(t("backend.pairing.noCodeWaiting"))
     got = pairing.parse(code, held)
-    known = {c.id: c for c in hub().clusters}
+    known = {c.id: c for c in hub().clusters if not c.is_server}
     entries = [e for e in got.entries if e.cluster in known]
     if not entries:
         raise pairing.PairingError(t("backend.pairing.noKnownCluster"))

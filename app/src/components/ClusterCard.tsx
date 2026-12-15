@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, Code, Cpu, Folder, MoreVertical, Plug, Power, Server, Settings, Smartphone, SquareTerminal, Users, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, ChevronDown, Code, Cpu, Folder, MoreVertical, Plug, Power, Server, Settings, Smartphone, SquareTerminal, Trash2, Unplug, UserCog, Users, Wrench, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { t, tx } from '../i18n'
@@ -11,10 +11,14 @@ import { openLink } from './app/openLink'
 import { leftText, useTimeLeft } from './app/watch'
 import { ClusterAction } from './ClusterAction'
 import { dropped, reconnectStep } from './clusters/dropped'
+import { showPeople } from './clusters/people/people'
+import { openPeople } from './clusters/people/store'
 import { NodeWindow } from './terminals/workspace/NodeWindow'
 import { ClusterBringNote } from './terminals/workspace/Notes'
 import { shortName } from './clusters/loginCopy'
 import { LogView } from './clusters/LogView'
+import { isServer, machineLine, noSlurm } from './clusters/server'
+import { dropCluster } from './clusters/store'
 import { SettingsDialog } from './clusters/SettingsDialog'
 import { ConfirmDialog } from './e/ConfirmDialog'
 import { EButton } from './e/EButton'
@@ -29,7 +33,7 @@ import { IconTile } from './ui/IconTile'
 import { Spinner } from './ui/Spinner'
 import { useToast } from './useToast'
 
-type Open = null | 'settings' | 'login' | 'compute' | 'request' | 'phone' | 'release' | 'disconnect' | 'tools'
+type Open = null | 'settings' | 'login' | 'compute' | 'request' | 'phone' | 'release' | 'disconnect' | 'tools' | 'remove'
   | { switch: { id: string; name: string }; vpnOnly: boolean }
 
 const AGENTS = (): [string, string, LucideIcon][] => [['agent:claude', 'Claude', agentIcon('claude')],
@@ -70,6 +74,10 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const left = useTimeLeft(c.id, s.job ?? '')
   const short = shortName(c)
   const [word, tone] = status(s, vpnOnly)
+  // a server you added: a Server label and what Check read on it, never its address (no hostname under a name).
+  // Without Slurm there is no node to ask for: Terminal, Files and Agents run on the server itself.
+  const server = isServer(c)
+  const bare = noSlurm(c, s)
   const close = useCallback(() => setOpen(null), [])
   const [asked, setAsked] = useState(false)  // the window opened once for this pick
   useEffect(() => {
@@ -99,11 +107,14 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const a = s.node ? s : null
   // Release node sits with Disconnect, both red (2026-12-01, the owner); the node's size is in the card's settings
   const more: MenuItem[][] = [
-    [{ label: t('clusters.card.connectPhone'), icon: Smartphone, onClick: () => setOpen('phone') }],
+    // People: a connected server where your account can use sudo (session admin)
+    ...(showPeople(c, s) ? [[{ label: t('clusters.people.menu'), icon: UserCog, onClick: () => openPeople(c.id) }]] : []),
+    server ? [{ label: t('clusters.server.remove'), icon: Trash2, danger: true, onClick: () => setOpen('remove') }]
+      : [{ label: t('clusters.card.connectPhone'), icon: Smartphone, onClick: () => setOpen('phone') }],
     [...(idle && c.vpn.enabled ? [{ label: t('clusters.card.connectVpnOnly'), icon: Plug, onClick: () => connect(true) }] : []),
       ...(connected && a ? [{ label: a.owned ? t('clusters.card.releaseNode') : t('clusters.card.stopUsingNode'), icon: Power, danger: true,
         onClick: () => (a.owned ? setOpen('release') : run('clusters.release_node')) }] : []),
-      ...(s.state === 'Connected' ? [{ label: t('clusters.card.disconnect'), icon: Power, danger: true,
+      ...(s.state === 'Connected' ? [{ label: t('clusters.card.disconnect'), icon: Unplug, danger: true,
         onClick: () => (a?.owned ? setOpen('disconnect') : run('clusters.disconnect')) }] : [])],
   ]
   const agents: MenuItem[][] = [AGENTS().map(([key, label, icon]) => ({ label, icon,
@@ -115,7 +126,10 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
     <section aria-label={c.name} className="flex flex-col rounded-xl bg-card shadow-[var(--shadow-card)]">
       <div className="flex items-center gap-3 px-5 pt-4">
         <IconTile icon={Server} />
-        <h2 className="min-w-0 flex-1 text-lg leading-tight font-semibold">{c.name}</h2>
+        <h2 className="flex min-w-0 flex-1 items-center gap-2 text-lg leading-tight font-semibold">
+          <span className="min-w-0 truncate">{c.name}</span>
+          {server && <span className="shrink-0 rounded-full bg-pill px-2 py-px text-xs font-semibold text-dim">
+            {t('clusters.server.label')}</span>}</h2>
         <span className={`flex items-center gap-2 text-sm font-semibold whitespace-nowrap
           ${tone === 'error' ? 'text-bad' : tone === 'off' ? 'text-dim' : 'text-text'}`}>
           <StatusDot tone={tone} />{word}</span>
@@ -124,6 +138,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
           className="grid size-9 shrink-0 place-items-center rounded-full text-dim hover:bg-hover" />
       </div>
 
+      {server && <p className="pt-1 pr-5 pl-[68px] text-sm text-dim">{machineLine(c.machine, !bare)}</p>}
       <div className="flex flex-col gap-3 px-5 pt-3 pb-4">
         {(busy || (s.detail && !vpnOnly)) && (
           <div className={`flex items-center gap-2 text-base ${s.state === 'Error' && !s.reconnecting ? 'text-bad' : ''}`}>
@@ -143,7 +158,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
 
         {connected && (
           <>
-            <div className="flex items-center gap-2.5 text-base">
+            {s.state !== WAITING && <>{!bare && <><div className="flex items-center gap-2.5 text-base">
               <Cpu size={16} className="shrink-0 text-dim" />
               {a
                 ? <span className="select-text">{tx('clusters.card.onNode', { node: <b>{a.node}</b>,
@@ -151,11 +166,11 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
                 : <><span className="text-dim">{t('clusters.card.noNode')}</span>
                     <button type="button" onClick={() => setOpen('request')} disabled={busy}
                       className="font-semibold underline-offset-2 hover:underline disabled:opacity-50">{t('clusters.card.getOne')}</button></>}
-            </div>
+            </div></>}</>}
             <ClusterBringNote cluster={c.id} node={a?.node ?? ''} />
             <div className="flex flex-wrap gap-2">
               <ClusterAction icon={SquareTerminal} label={t('clusters.card.terminal')} onClick={() => go('terminals', { cluster: c.id, new: '1' })} />
-              <ClusterAction icon={Code} label="VS Code" onClick={() => tools.open(c.id, c.name, 'vscode')} />
+              {!bare && <ClusterAction icon={Code} label="VS Code" onClick={() => tools.open(c.id, c.name, 'vscode')} />}
               <ClusterAction icon={Folder} label={t('clusters.card.files')} onClick={() => tools.open(c.id, c.name, 'files')} />
               <Menu groups={agents} label={t('clusters.card.agentsLabel', { name: short })} trigger={<><Bot size={16} className="text-dim" />{t('clusters.card.agents')}
                 <ChevronDown size={16} className="text-dim" /></>}
@@ -184,6 +199,12 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
       {(open === 'settings' || open === 'login' || open === 'compute') && <SettingsDialog cluster={c} hint={hint}
         start={open === 'settings' ? '' : open} onClose={close} />}
       {open === 'request' && <NodeWindow cluster={c} onClose={close} />}
+      {open === 'remove' && <ConfirmDialog title={t('clusters.server.removeTitle', { name: c.name })} danger
+        keep={t('clusters.card.keepIt')} confirm={t('clusters.server.remove')} onClose={close}
+        text={t('clusters.server.removeText')}
+        onConfirm={() => call('servers.remove', { cluster: c.id })
+          .then(() => { dropCluster(c.id); toast(t('clusters.server.removed', { name: c.name })) })
+          .catch((e: Error) => toast(e.message))} />}
       {open === 'phone' && <PairPhoneDialog only={[c.id]} onClose={close} />}
       {open === 'tools' && <ResearchSheet cluster={c.id} name={c.name} onClose={close}
         onAgent={(agent) => tools.open(c.id, c.name, `agent:${agent}`)} />}

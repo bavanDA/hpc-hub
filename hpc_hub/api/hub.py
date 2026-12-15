@@ -29,7 +29,8 @@ def session_json(s: ClusterSession) -> dict:
             "pick_node": s.pick_node, "reconnecting": s.waiting, "duo_for": s.duo_for,
             "duo_resend": s.resend.told() if s.state == State.DUO else None,
             "wrong_password": s.wrong_password and s.state == State.ERROR,
-            "needs_password": s.needs_password and s.state == State.ERROR}
+            "needs_password": s.needs_password and s.state == State.ERROR,
+            "slurm": s.runs_slurm, "admin": bool(s.is_server and getattr(s, "admin", False))}
 
 
 CONNECTED: list[Callable[[str], None]] = []  # run (on a thread of their own) when a cluster connects
@@ -86,7 +87,9 @@ class Hub:
         for s in list(self.sessions.values()):  # Settings may change the clusters meanwhile
             try:  # a keyring hiccup on one cluster must not stop the others
                 login = credentials.load(s.cfg.id, credentials.SSH)
-                s.adopt(credentials.cluster_username(s.cfg.host, login.username) if login else "")
+                name = "" if not login else login.username.strip() if s.cfg.is_server else \
+                    credentials.cluster_username(s.cfg.host, login.username)
+                s.adopt(name)
             except Exception as e:  # noqa: BLE001 - a cluster we can't pick up stays disconnected
                 say(s, f"Couldn't pick up the connection from before: {type(e).__name__}: {e}")
                 applog.note(traceback.format_exc().rstrip())
@@ -106,6 +109,28 @@ class Hub:
             if c.id not in self.sessions:
                 self.sessions[c.id] = ClusterSession(c, self.askpass, self)
         self.save_clusters()
+
+    def add_cluster(self, cfg: config.ClusterConfig) -> ClusterSession | None:
+        """A server you added: shown from now on, with a session of its own, and saved."""
+        self.clusters.append(cfg)
+        made = None
+        if not self.blocked:  # blocked: _begin makes its session once this HPC Hub has the lock
+            made = self.sessions[cfg.id] = ClusterSession(cfg, self.askpass, self)
+        self.save_clusters()
+        if made:
+            self.emit("session", session_json(made))
+        return made
+
+    def remove_cluster(self, cluster: str) -> None:
+        """A server you removed: not shown, no session. Connected (or connecting) it stays: disconnect first. The
+        caller removes it from the file (config.remove)."""
+        s = self.sessions.get(cluster)
+        if s is not None and s.state != State.DISCONNECTED and s.state != State.ERROR:
+            raise RuntimeError(t("backend.servers.disconnectFirst", name=s.cfg.name))
+        if s is not None:
+            s.cancel()  # a sign-in that waits to start again by itself finds its login gone too (credentials)
+        self.clusters = [c for c in self.clusters if c.id != cluster]
+        self.sessions.pop(cluster, None)
 
     def save_clusters(self) -> None:
         config.save_chosen(self.clusters, config.CONFIG_FILE)  # the file as it is now: a test points it elsewhere
@@ -299,6 +324,16 @@ class Hub:
 
 
 _hub: Hub | None = None
+
+
+def needs_slurm(cluster: str) -> None:
+    """The guard of methods only a cluster with Slurm has (server.method(slurm=True)): a server without Slurm says
+    so. A cluster this hub doesn't know goes on, to say that in its own words."""
+    if _hub is None:  # not started (a test, a script): the method says what it says without one
+        return
+    s = getattr(_hub, "sessions", {}).get(cluster)
+    if s is not None and not getattr(s, "runs_slurm", True):
+        raise RuntimeError(t("backend.servers.noSlurm", name=s.cfg.name))
 
 
 def hub() -> Hub:

@@ -188,3 +188,12 @@ def test_every_question_runs_at_once_and_the_answers_come_back_in_order(tmp_path
     assert lim.account_jobs == {"ab12": {"running": 4, "submitted": 50}} and lim.billing_max == "all"
     assert lim.rules["shared"] == {"MaxNodes": "1"} and lim.gres
     assert not [p for p in tmp_path.iterdir() if p.name != "bin"]  # its folder of answers is gone
+
+
+def test_a_queue_of_mixed_nodes_is_read_one_kind_at_a_time():
+    """sinfo without -e sums a queue of 48-, 64-, 128- and 192-core nodes up as "48+": HPC Hub took that for 48 cores
+    and refused 128-core jobs a queue could take (2026-12-14, a cluster's day queue)."""
+    assert dict(limits.QUESTIONS)[""].startswith("sinfo -h -e ")
+    L = limits.parse("day*|1-00:00:00|64|1014783\nday*|1-00:00:00|192|1523413\nday*|1-00:00:00|128|2305024\n"
+                     "day*|1-00:00:00|48|376832\nweek|7-00:00:00|128|2305024\n")
+    assert L.cores["day"] == 192 and L.memory_gb["day"] == 2251 and L.default_partition == "day"

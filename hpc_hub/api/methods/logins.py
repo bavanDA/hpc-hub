@@ -38,7 +38,8 @@ def for_connect(cfg, vpn_only: bool = False) -> tuple[Login, Login | None]:
             raise ValueError(t("backend.logins.addUsername", name=cfg.name))
         ssh = Login("", "")
     else:
-        ssh = Login(credentials.cluster_username(cfg.host, saved.username),
+        # a server's user name is as typed and checked (Add a server): never shortened like a campus email
+        ssh = Login(saved.username.strip() if cfg.is_server else credentials.cluster_username(cfg.host, saved.username),
                     saved.password or _memory().get((cfg.id, credentials.SSH), ""))
     if not cfg.vpn.enabled:
         return ssh, None
@@ -71,7 +72,10 @@ def password_for(cfg, kind: str, username: str, ask: bool = True) -> str | None:
     and kept in memory, and saved in the keyring when Remember my password is checked (unchecked at first). A VPN
     with the cluster's own login (same_login_as_ssh) asks once for both, as "ssh", and saves that one login.
     None: none typed, or the question was closed. "": not asked, a cluster that signs in with a key only (Yale's),
-    where the cluster asking means the key isn't on it yet."""
+    where the cluster asking means the key isn't on it yet. A server you added never gets one: its key signs in,
+    and HPC Hub never asks for, types or keeps its password."""
+    if getattr(cfg, "is_server", False):
+        return ""
     key = (cfg.id, kind)
     if key in _memory():
         return _memory()[key]

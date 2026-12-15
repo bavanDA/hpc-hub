@@ -68,7 +68,7 @@ def _target(dests: list[Destination], dest: str, scratch: str) -> Destination:
     return ([d for d in dests if not d.home] or dests)[0]
 
 
-@method("backup.plan")
+@method("backup.plan", slurm=True)
 def make_plan(cluster: str, id: str, horizon_days: int | None = None, scope: str = "at_risk",
               whole_folders: bool = True, code_to_home: bool = False, dest: str = "",
               changes: list | None = None) -> dict:

@@ -33,7 +33,8 @@ export function Menu({ groups, trigger, label, className = '' }:
 
   return (
     <>
-      <button ref={button} aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)}
+      <button ref={button} aria-label={label} title={open ? undefined : label} aria-expanded={open}
+        onPointerDown={(e) => e.currentTarget.removeAttribute('title')} onClick={() => setOpen(!open)}
         className={`${className} ${open ? 'bg-selected' : ''}`}>
         {trigger}
       </button>

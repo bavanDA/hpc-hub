@@ -148,10 +148,18 @@ def test_check_finds_collections_and_what_they_want(h):
 def test_domain_sign_in(h):
     signed_in()
     m._wants["wulver"] = globus.SessionRequired(["njit.edu"])
+    m._wants["sdsc"] = globus.SessionRequired(["access-ci.org"])
     consent = m.consent_url()
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(consent["url"]).query)
-    assert q["session_required_single_domain"] == ["njit.edu"] and consent["domain"] == "njit.edu"
+    assert q["session_required_single_domain"] == ["njit.edu"] and q["prompt"] == ["login"]
+    assert consent["domain"] == "njit.edu" and consent["fresh"]
     assert m.status()["wants"][0]["kind"] == "domain"
+
+    # Clicking Sign in on a specific cluster pane requests THAT cluster's domain, not whichever came first
+    picked = m.consent_url("sdsc")
+    pq = urllib.parse.parse_qs(urllib.parse.urlsplit(picked["url"]).query)
+    assert pq["session_required_single_domain"] == ["access-ci.org"] and pq["prompt"] == ["login"]
+    assert picked["domain"] == "access-ci.org" and picked["what"] == "SDSC Expanse"
 
 
 def test_collections_are_ranked(h):

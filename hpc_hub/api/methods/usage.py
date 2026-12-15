@@ -13,13 +13,13 @@ BUSY_SECONDS = 60  # every node of the cluster is read: not on every look at the
 _busy: dict[str, tuple[float, dict]] = {}  # cluster -> (when, the answer)
 
 
-@method("usage.accounts")
+@method("usage.accounts", slurm=True)
 def accounts(cluster: str) -> list[dict]:
     """Your Slurm accounts with their SU totals (quota 0: no limit)."""
     return [asdict(a) for a in su_accounts.account_usage(hub().connected(cluster).ssh)]
 
 
-@method("usage.allocations")
+@method("usage.allocations", slurm=True)
 def allocations(cluster: str, fresh: bool = False) -> dict:
     """Every group you can bill, with its SUs per week for the last 12 weeks (None: the cluster could not tell),
     the pace of the last 4 weeks and when it runs out at that pace. me: your user name."""
@@ -28,7 +28,7 @@ def allocations(cluster: str, fresh: bool = False) -> dict:
     return {"groups": [asdict(a) for a in groups], "me": s.ssh.username}
 
 
-@method("usage.people")
+@method("usage.people", slurm=True)
 def people(cluster: str, account: str, days: int = 30) -> dict:
     """SU charged per person in an account over the last days, busiest first."""
     s = hub().connected(cluster)
@@ -36,14 +36,14 @@ def people(cluster: str, account: str, days: int = 30) -> dict:
     return {"people": [asdict(p) for p in found], "me": s.ssh.username}
 
 
-@method("usage.storage")
+@method("usage.storage", slurm=True)
 def storage(cluster: str, account: str = "") -> dict:
     """Quota rows (GB); raw is the plain text when the cluster's quota tool is one we can't read."""
     rows, raw = quota.storage(hub().connected(cluster).ssh, account)
     return {"rows": [asdict(r) for r in rows], "raw": raw}
 
 
-@method("usage.load")
+@method("usage.load", slurm=True)
 def load(cluster: str) -> list[dict]:
     """CPUs, GPUs, running and waiting jobs per partition."""
     return [asdict(p) for p in cluster_load.load(hub().connected(cluster).ssh)]

@@ -11,14 +11,14 @@ from dataclasses import dataclass
 
 from ..compute import limits as slurm_limits
 from ..core.text import message, t, tn
-from . import picks
+from . import picks, visits
 from .mailbox import Request, still_waiting
 from .picks import folder_on
 
 ASKS = ("setup", "submit", "stop")
 OPS = ("clusters", "plan", *ASKS, "status", "notes")
 DATA = ("none", "globus", "laptop")
-PICKED = ("account", "qos")  # what a picked cluster carries into run.json (an empty one: the cluster's own)
+PICKED = ("partition", "account", "qos")  # what a picked cluster carries into run.json (empty: the cluster's own)
 
 
 @dataclass
@@ -30,6 +30,7 @@ class Context:
     # "why"}]}: the data copies, started in the background. None: nothing can copy here
     copy: Callable[[str, dict, dict], dict] | None = None
     copying: Callable[[str], int] = lambda run_id: 0  # the run's data copies still going
+    sent: Callable[[], None] = lambda: None  # a run was submitted: look after its clusters (visits.py)
 
 
 class Declined(Exception):
@@ -55,18 +56,20 @@ def handle(req: Request, cid: str, ctx: Context) -> dict:
 
 # -- what the clusters allow -----------------------------------------------------------------------------------
 
-def limits_of(s) -> dict:
-    """The contract's limits for plan.make_plan: the biggest node one job may have on a queue that is yours (not a
-    GPU-only one), and how many jobs may wait at once. None where Slurm wasn't read yet."""
+def limits_of(s, partition: str = "", qos: str = "", account: str = "") -> dict:
+    """The contract's limits for plan.make_plan: the biggest node one job may have on the queue (none named: on any
+    that is yours and not GPU-only), and how many jobs may wait at once. None where Slurm wasn't read yet."""
     lim = getattr(s, "limits", None) or slurm_limits.cached(s.cfg.id)
     out = {"max_node_mem_gb": None, "max_node_cores": None, "max_waiting_jobs": None, "scrontab": None}
     if not lim or not lim.partitions:
         return out
-    sizes = [lim.biggest(p) for p in lim.partitions if lim.yours(p) and p not in lim.gpu_only]
+    sizes = [lim.biggest(partition, qos)] if partition else [
+        lim.biggest(p) for p in lim.partitions if lim.yours(p) and p not in lim.gpu_only]
     cores = [c for c, _ in sizes if c]
     mem = [m for _, m in sizes if m]
-    qos = lim.default_qos or lim.qos_to_name(lim.default_partition, lim.default_account)
-    caps = [x.get("submitted") for x in (lim.qos_jobs.get(qos, {}), lim.account_jobs.get(lim.default_account, {}))]
+    qos = qos or lim.default_qos or lim.qos_to_name(lim.default_partition, lim.default_account)
+    caps = [x.get("submitted") for x in (lim.qos_jobs.get(qos, {}),
+                                         lim.account_jobs.get(account or lim.default_account, {}))]
     caps = [c for c in caps if c]
     return {**out, "max_node_mem_gb": max(mem) if mem else None, "max_node_cores": max(cores) if cores else None,
             "max_waiting_jobs": min(caps) if caps else None}
@@ -87,7 +90,8 @@ def _queues(s) -> list[dict]:
 
 def clusters(req: Request, cid: str, ctx: Context) -> dict:
     """The connected clusters, and the ones you picked for this project in the chat's Clusters window ("picked", in
-    their order: each {"id", "rank", "folder", "account", "qos", "agent"}; [] when none were picked)."""
+    their order: each {"id", "rank", "folder", "partition", "account", "qos", "agent", "su_cap"}, the agent on one of
+    them, and "jobs": False where Jobs here is off; [] when none were picked)."""
     return {"clusters": [{"id": i, "name": s.cfg.name, "here": i == cid, "limits": limits_of(s), "queues": _queues(s)}
                          for i, s in ctx.sessions().items()],
             "picked": _picked(req, cid)}
@@ -111,28 +115,51 @@ def _jobs(args: dict) -> list[dict]:
     return jobs
 
 
-def _ranked(args: dict, ctx: Context, picked: list[dict] | None = None) -> list[dict]:
-    """The clusters as you ranked them (1 = best), each with its name and the agent that watches it. A cluster you
-    picked in the chat's Clusters window (picked) keeps the group and priority you picked there unless the request
-    names its own (and the folder picked there): the group billed never changes because the agent left it out."""
+def _agent_on(given: list[dict], picked: dict[str, dict], here: str) -> tuple[str, str]:
+    """(the cluster the agent runs on, which agent). The request's, when it names one; else the one you picked, when
+    that cluster is in the run; else Claude where the project is."""
+    for agent in (c.get("agent") for c in given if c.get("agent")):
+        if agent not in picks.AGENTS:
+            raise ValueError(t("backend.multirun.mailbox.badAgent", agent=agent))
+    named = [(str(c["id"]), c["agent"]) for c in given if c.get("agent")]
+    if len(named) > 1:
+        raise ValueError(t("backend.multirun.mailbox.oneAgent", example='"agent": "claude"'))
+    ids = [str(c["id"]) for c in given]
+    mine = [(i, p["agent"]) for i, p in picked.items() if p.get("agent") and i in ids]
+    return (named or mine or [(here if here in ids else ids[0], picks.AGENTS[0])])[0]
+
+
+def _ranked(args: dict, ctx: Context, here: str, picked: list[dict] | None = None) -> list[dict]:
+    """The clusters as you ranked them, each with its name, and the agent on one of them. A cluster you picked in the
+    chat's Clusters window (picked) keeps the queue, group and priority you picked there unless the request names its
+    own (and the folder picked there): the group billed never changes because the agent left it out. A queue nobody
+    picked is the one the window would show. The SU cap and Jobs here ("jobs": False) come from your picks only."""
     given = args.get("clusters")
     if not isinstance(given, list) or not given or not all(isinstance(c, dict) and c.get("id") for c in given):
         raise ValueError(t("backend.multirun.mailbox.needClusters",
                            example='"clusters": [{"id": "wulver", "rank": 1, "agent": "claude"}]'))
     up = connected(ctx, [str(c["id"]) for c in given])
     mine = {p["id"]: p for p in picked or []}
+    boss, agent = _agent_on(given, mine, here)
     out = []
     for n, c in enumerate(given, 1):
-        c = {**{k: mine[str(c["id"])][k] for k in (*PICKED, "folder") if mine.get(str(c["id"]), {}).get(k)}, **c}
+        # the SU cap and the Jobs here box are yours, from the window: never the agent's
+        cap = mine.get(str(c["id"]), {}).get("su_cap")
+        off = mine.get(str(c["id"]), {}).get("jobs") is False
+        c = {**{k: mine[str(c["id"])][k] for k in (*PICKED, "folder") if mine.get(str(c["id"]), {}).get(k)},
+             **{k: v for k, v in c.items() if k not in ("su_cap", "su_per", "jobs")}}
         for k in PICKED:
             if k in c and not isinstance(c[k], str):
                 raise ValueError(t("backend.multirun.picks.notText", field=k))
         rank = c.get("rank", n)
-        agent = c.get("agent", "claude")
-        if agent not in ("claude", "codex"):
-            raise ValueError(t("backend.multirun.mailbox.badAgent", agent=agent))
-        out.append({**c, "id": str(c["id"]), "name": up[str(c["id"])].cfg.name,
-                    "rank": rank if isinstance(rank, int) else n, "agent": agent})
+        s = up[str(c["id"])]
+        lim = getattr(s, "limits", None)
+        if not c.get("partition") and lim and lim.partitions:
+            c["partition"] = picks.default_queue(lim, s.cfg.profile)
+        out.append({**c, "id": str(c["id"]), "name": s.cfg.name, "rank": rank if isinstance(rank, int) else n,
+                    "agent": agent if str(c["id"]) == boss else "",
+                    **({"su_cap": cap} if cap is not None else {}), **({"jobs": False} if off else {}),
+                    "su_per": int(getattr(s.cfg, "billing_per_su", 1) or 1)})
     return sorted(out, key=lambda c: c["rank"])
 
 
@@ -140,10 +167,13 @@ def _picked(req: Request, cid: str) -> list[dict]:
     return picks.load(cid, str((req.args or {}).get("folder") or req.cwd))
 
 
+def _limits(ranked: list[dict], up: dict) -> dict[str, dict]:
+    return {c["id"]: limits_of(up[c["id"]], *(c.get(k, "") for k in ("partition", "qos", "account"))) for c in ranked}
+
+
 def plan(req: Request, cid: str, ctx: Context) -> dict:
-    ranked = _ranked(req.args or {}, ctx, _picked(req, cid))
-    up = ctx.sessions()
-    return _a("plan").make_plan(_jobs(req.args or {}), ranked, {c["id"]: limits_of(up[c["id"]]) for c in ranked})
+    ranked = _ranked(req.args or {}, ctx, cid, _picked(req, cid))
+    return _a("plan").make_plan(_jobs(req.args or {}), ranked, _limits(ranked, ctx.sessions()))
 
 
 def new_run(args: dict, cid: str, req: Request, clusters: list[dict]) -> dict:
@@ -153,12 +183,23 @@ def new_run(args: dict, cid: str, req: Request, clusters: list[dict]) -> dict:
             "project": str(args.get("project") or posixpath.basename(folder)), "created": int(time.time()),
             "clusters": [{**c, "folder": str(c.get("folder") or folder_on(c["id"], cid, folder, req.home))}
                          for c in clusters],
-            "jobs": _jobs(args), **{k: args[k] for k in ("tie_seconds", "fix_tries", "apply_fixes_to_waiting")
-                                     if k in args}}
+            "jobs": _jobs(args), **{k: args[k] for k in ("fix_tries", "apply_fixes_to_waiting") if k in args}}
+
+
+def _agent_text(run: dict) -> str:
+    """"Claude on Wulver": where the run's agent is (a run of an older HPC Hub has one on every cluster)."""
+    return ", ".join(str(t("backend.multirun.mailbox.agentOn", agent=picks.AGENT_NAMES.get(c["agent"], c["agent"]),
+                           cluster=c.get("name") or c["id"])) for c in run["clusters"] if c.get("agent"))
 
 
 def _names(run: dict) -> str:
     return ", ".join(c.get("name") or c["id"] for c in run["clusters"])
+
+
+def _no_jobs(text: str, run: dict) -> str:
+    """The question, with the clusters that get no job (Jobs here off) named, where there are any."""
+    off = [c.get("name") or c["id"] for c in run["clusters"] if c.get("jobs") is False]
+    return str(t("backend.multirun.mailbox.noJobsAt", text=text, clusters=", ".join(off))) if off else text
 
 
 def _asked(req: Request, cid: str, ctx: Context, title: str, text: str, yes: str) -> None:
@@ -170,27 +211,38 @@ def _asked(req: Request, cid: str, ctx: Context, title: str, text: str, yes: str
 
 
 def _eligible(args: dict, cid: str, ctx: Context, picked: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
-    """(the ranked clusters whose biggest node takes some of the jobs, [{"id", "why"} of the others]), planned with
-    each cluster's real limits: ops.setup and ops.submit take every cluster in the run as able. The cluster hpchub
-    runs on holds the project, so it must be one of them; every job must be one the plan can take."""
-    ranked = _ranked(args, ctx, picked)
+    """(the ranked clusters whose biggest node takes some of the jobs, and those with Jobs here off, [{"id", "why"} of
+    the others]), planned with each cluster's real limits: ops.setup and ops.submit take every cluster in the run as
+    able. The cluster hpchub runs on holds the project, so it must be one of them, and so must the agent's; each of
+    them must take jobs unless Jobs here is off for it. The clusters that take jobs must take every job."""
+    ranked = _ranked(args, ctx, cid, picked)
     if cid not in [c["id"] for c in ranked]:
         raise ValueError(t("backend.multirun.mailbox.hereMissing", cluster=ctx.sessions()[cid].cfg.name))
+    if all(c.get("jobs") is False for c in ranked):
+        raise ValueError(t("backend.multirun.mailbox.allOff"))
     up = ctx.sessions()
     jobs = _jobs(args)
-    limits = {c["id"]: limits_of(up[c["id"]]) for c in ranked}
+    limits = _limits(ranked, up)
     planned = _a("plan").make_plan(jobs, ranked, limits)
     if len(planned["jobs"]) < len(jobs):
         bad = [str(x["text"]) for x in planned["checks"] if not x["ok"]]
         raise ValueError(t("backend.multirun.mailbox.badJobs", why=" ".join(bad)))
     able = {c["id"]: c for c in planned["clusters"]}
-    if not able[cid]["eligible"]:
+    kept = {i for i, c in able.items() if c["eligible"] or c.get("jobs") is False}
+    if cid not in kept:
         raise ValueError(t("backend.multirun.mailbox.hereTooSmall", cluster=up[cid].cfg.name,
                            why=able[cid]["why"]))
+    boss = next(c for c in ranked if c["agent"])
+    if boss["id"] not in kept:
+        raise ValueError(t("backend.multirun.mailbox.agentTooSmall", cluster=boss["name"],
+                           why=able[boss["id"]]["why"]))
+    if any(x.get("nowhere") for x in planned["checks"]):  # a job no cluster that takes jobs can run
+        bad = [str(x["text"]) for x in planned["checks"] if not x["ok"]]
+        raise ValueError(t("backend.multirun.mailbox.badJobs", why=" ".join(bad)))
     sizes = _a("run_files").SIZES  # kept in run.json: setup's and submit's plan leaves out what is too big
     return ([{**c, **{k: limits[c["id"]][k] for k in sizes if limits[c["id"]].get(k)}}
-             for c in ranked if able[c["id"]]["eligible"]],
-            [{"id": c["id"], "why": str(able[c["id"]]["why"])} for c in ranked if not able[c["id"]]["eligible"]])
+             for c in ranked if c["id"] in kept],
+            [{"id": c["id"], "why": str(able[c["id"]]["why"])} for c in ranked if c["id"] not in kept])
 
 
 def setup(req: Request, cid: str, ctx: Context) -> dict:
@@ -211,6 +263,7 @@ def setup(req: Request, cid: str, ctx: Context) -> dict:
         names = {i: s.cfg.name for i, s in ctx.sessions().items()}
         text = t("backend.multirun.mailbox.leftOut", text=text,
                  clusters=", ".join(names.get(x["id"], x["id"]) for x in left_out))
+    text = _no_jobs(text, run)
     _asked(req, cid, ctx, t("backend.multirun.mailbox.setupTitle"), text, t("backend.multirun.mailbox.setUp"))
     done = _a("ops").setup(sessions, run, cid, data, chats, lambda line: ctx.say(cid, line))
     here = done["clusters"].get(cid) or {}
@@ -267,11 +320,15 @@ def submit(req: Request, cid: str, ctx: Context) -> dict:
     hours = core_hours(run)
     copies = sum(len(c["order"]) for c in _a("run_files").plan_of(run)["clusters"])
     text = t("backend.multirun.mailbox.submitText", run=run["id"], jobs=tn("backend.multirun.mailbox.jobs", jobs),
-             clusters=_names(run), copies=copies)
+             clusters=_names(run), copies=copies, agent=_agent_text(run))
+    text = _no_jobs(text, run)
     if hours:
         text = t("backend.multirun.mailbox.withHours", text=text, hours=f"{hours:,.0f}")
     _asked(req, cid, ctx, t("backend.multirun.mailbox.submitTitle"), text, t("backend.multirun.mailbox.submit"))
-    return _a("ops").submit(sessions, run, lambda line: ctx.say(cid, line))
+    done = _a("ops").submit(sessions, run, lambda line: ctx.say(cid, line))
+    visits.add(run, done)
+    ctx.sent()
+    return done
 
 
 def folders(run: dict) -> dict[str, str]:
@@ -297,6 +354,15 @@ def status(req: Request, cid: str, ctx: Context) -> dict:
 
 def notes(req: Request, cid: str, ctx: Context) -> dict:
     return {"notes": board(_run(req, cid, ctx), ctx.sessions()).get("notes", [])}
+
+
+def set_cap(run: dict, up: dict, cid: str, cap: int | None) -> dict:
+    """A new SU cap on one cluster of a run, from the Jobs page: {"cap", "spent"} as that cluster has them now."""
+    if cid not in [c["id"] for c in run.get("clusters", [])]:
+        raise ValueError(t("backend.multirun.capNoRun", run=run.get("id", ""), cluster=cid))
+    if cid not in up:
+        raise RuntimeError(t("backend.multirun.mailbox.notConnected", clusters=cid))
+    return _a("ops").set_cap(up[cid], run, cid, cap)
 
 
 def stop_text(run: dict) -> str:

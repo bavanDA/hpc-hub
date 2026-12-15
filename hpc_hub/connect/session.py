@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from ..compute import limits
 from ..compute.slurm import Allocation, StopFailed
-from ..core import applog, tunnels
+from ..core import applog, people, tunnels
 from ..core.config import ClusterConfig
 from ..core.credentials import Login
 from ..core.paths import log_dir
@@ -104,6 +104,7 @@ class ClusterSession(NodesMixin):
         self.needs_password = False  # the last sign-in (reconnecting by itself) had no password and asked nobody
         self.unstopped: set[str] = set()  # the app's node requests whose Stop waiting scancel failed (nodes.py)
         self.stop_failed: StopFailed | None = None  # the last Stop waiting's, when its scancel failed
+        self.admin = False  # a server: your account there is in a sudo group (People), read at each sign-in
 
     @property
     def allocation(self) -> Allocation | None:
@@ -125,7 +126,25 @@ class ClusterSession(NodesMixin):
 
     def _point_reads(self) -> None:
         if self._ssh:
-            self._ssh.work_node = self._allocation.node if self._allocation else ""
+            node = self._allocation.node if self._allocation else ""
+            cfg = getattr(self, "cfg", None)
+            if node and getattr(cfg, "is_server", False) and node == cfg.machine.hostname:  # the server itself
+                node = ""
+            self._ssh.work_node = node
+
+    @property
+    def is_server(self) -> bool:
+        """A server you added (Add a server), not a built-in cluster."""
+        return getattr(self.cfg, "is_server", False)
+
+    @property
+    def runs_slurm(self) -> bool:
+        """A cluster always; a server you added when it has Slurm: what the sign-in found, else what Check found.
+        Without it there is no node to ask for, and everything runs on the server itself."""
+        if not self.is_server:
+            return True
+        found = getattr(self._ssh, "has_slurm", None) if self._ssh else None
+        return self.cfg.slurm if found is None else bool(found)
 
     # -- state -------------------------------------------------------------
     def _set(self, state: State, detail: str = "", duo_for: str = "", link: str = "") -> None:
@@ -148,8 +167,9 @@ class ClusterSession(NodesMixin):
 
     @property
     def connected(self) -> bool:
-        """Logged in over SSH, so nodes, jobs and terminals work. VPN only is not connected in this sense."""
-        return self.state == State.CONNECTED and self.ssh is not None and not self.vpn_only
+        """Logged in over SSH, so files, jobs and login terminals work even while waiting for a compute node.
+        VPN only is not connected in this sense."""
+        return self.state in (State.CONNECTED, State.ALLOCATING) and self.ssh is not None and not self.vpn_only
 
     @property
     def vpn(self) -> Vpn:
@@ -216,7 +236,7 @@ class ClusterSession(NodesMixin):
                 return
             self.vpn_used, self.vpn_only = vpn_up, not alive
             self.ssh = ssh if alive else None
-        if alive:
+        if alive and self.runs_slurm:
             self._reuse_running_job(quiet=True)
             self._read_limits()  # a newer app may read more of them
         with self._starting:
@@ -228,7 +248,7 @@ class ClusterSession(NodesMixin):
                 return
             self._log("Picked up running " + ("SSH session" if alive else "VPN"))
             self._set(State.CONNECTED, "" if alive else t("backend.connect.vpnOnly"))
-        if alive and not self.allocation:  # a node request still in the queue shows on the card again
+        if alive and not self.allocation and self.runs_slurm:  # a node request still in the queue shows again
             self._thread = threading.Thread(target=self._guarded, args=(self._wait_for_earlier_request,),
                                             daemon=True)
             self._thread.start()
@@ -443,8 +463,8 @@ class ClusterSession(NodesMixin):
                 self._log("Still signed in to the cluster, so no Duo this time")
                 self._after_login()
                 return
-        if self.quiet:  # nothing that could ask for Duo by itself (api/reconnect.py)
-            self._hold()
+        if self.quiet and not self.is_server:  # nothing that could ask for Duo by itself (api/reconnect.py);
+            self._hold()  # a server's key asks nothing, so it signs in again by itself
             return
         self._stop_ssh()
         token = self.askpass.register(on_prompt)
@@ -598,6 +618,14 @@ class ClusterSession(NodesMixin):
         """Logged in: use a node that is already running before asking Slurm for a new one."""
         if self.ssh:
             self.ssh.find_slurm()  # Slurm only on a login shell's PATH: use that one
+        if self.is_server:
+            self._server_slurm()
+            self._read_admin()
+            if not self.runs_slurm:  # no node to ask for: everything runs on the server itself
+                self.allocation = None
+                self.pick_node = False
+                self._set(State.CONNECTED)
+                return
         self._read_limits()
         running = self._job_running(self.allocation.job_id) if self.allocation else False
         if running:
@@ -621,6 +649,35 @@ class ClusterSession(NodesMixin):
         else:
             self.allocation = None
             self._set(State.CONNECTED)
+
+    def _server_slurm(self) -> None:
+        """A server: what this sign-in found about Slurm is kept, when it changed since Check (or the last one)."""
+        found = getattr(self.ssh, "has_slurm", None)
+        if found is None or bool(found) == self.cfg.slurm:
+            return
+        self.cfg.slurm = bool(found)
+        self._log("Slurm is on this server now" if found else "Slurm isn't on this server any more")
+        save = getattr(self.listener, "save_clusters", None)
+        if save:
+            try:
+                save()
+            except OSError as e:  # the card still says it; the next sign-in looks again
+                self._log(f"Couldn't save that the server {'has' if found else 'has no'} Slurm: {e}")
+
+    def _read_admin(self) -> None:
+        """A server: whether your account there can use sudo (id -nG has sudo, wheel or admin). Only that shows
+        People on its card; not known counts as no."""
+        self.admin = False
+        try:
+            res = self.ssh.on_login(people.ADMIN_CHECK, timeout=20)
+        except (subprocess.SubprocessError, OSError) as e:
+            self._log(f"Couldn't read whether your account can use sudo here: {type(e).__name__}: {e}")
+            return
+        if res.returncode != 0:
+            self._log(f"Couldn't read whether your account can use sudo here (exit code {res.returncode}): "
+                      f"{(res.stderr or '').strip()[:200]}")
+            return
+        self.admin = people.is_admin(res.stdout or "")
 
     def _duo(self, prompt: str, times: int, asking, duo: str = "", step: str = "ssh") -> str | None:
         """Duo asked (the n-th time): answer it the way Settings says (push, phone call, text message, passcode).

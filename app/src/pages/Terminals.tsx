@@ -1,6 +1,7 @@
 import { PanelLeftOpen, SquareTerminal } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+import { StartMenu } from '../components/agents/StartMenu'
 import { useListings, useLive } from '../components/terminals/data'
 import { NewTerminalDialog } from '../components/terminals/NewTerminal'
 import { SessionList } from '../components/terminals/SessionList'
@@ -11,6 +12,7 @@ import { useTabs } from '../components/terminals/useTabs'
 import { bringBack } from '../components/terminals/window/tabWindow'
 import { NodeWindowHost } from '../components/terminals/workspace/NodeWindow'
 import { BringBackBanners } from '../components/terminals/workspace/Notes'
+import { useTools } from '../components/tools/useTools'
 import { Button } from '../components/ui/Button'
 import { EmptyState } from '../components/ui/EmptyState'
 import { IconButton } from '../components/ui/IconButton'
@@ -24,6 +26,7 @@ let listShown = true  // kept while you visit other pages
 
 export function Terminals() {
   const toast = useToast()
+  const tools = useTools()
   useEffect(() => setNotify(toast), [toast])
   const { tabs: all, current } = useTabs()
   const tabs = all.filter((x) => !x.out)  // the others show in windows of their own (window/tabWindow.ts)
@@ -48,7 +51,7 @@ export function Terminals() {
           dragging ? 'select-none' : ''}`}>
           {edge}
           <SessionList live={live} listings={listings} tabs={all} current={current} onRefresh={refresh}
-            onNew={newTerminal} onHide={() => setList(false)} />
+            onNew={newTerminal} onAgent={(c, name, key) => void tools.open(c, name, key)} onHide={() => setList(false)} />
         </aside>
       ) : (
         <div className="flex shrink-0 flex-col items-center border-r border-line px-1 py-2">
@@ -70,10 +73,14 @@ export function Terminals() {
           {!tabs.length && !away && (
             <EmptyState icon={SquareTerminal} title={t('terminals.page.nothingOpen')}
               text={list ? t('terminals.page.emptyWithList') : t('terminals.page.empty')}
-              action={<Button kind="primary" onClick={newTerminal}>{t('terminals.newTerminal.title')}</Button>} />
+              action={<div className="flex flex-wrap items-center justify-center gap-2">
+                <StartMenu onStart={(c, name, key) => void tools.open(c, name, key)} />
+                <Button onClick={newTerminal}>{t('terminals.newTerminal.title')}</Button>
+              </div>} />
           )}
         </div>
       </section>
+      {tools.dialog}
       {creating && live.length > 0 && <NewTerminalDialog live={live} cluster={params.cluster}
         folder={params.folder} onClose={() => setCreating(false)}
         onOpened={() => setTimeout(refresh, 2000)} />}

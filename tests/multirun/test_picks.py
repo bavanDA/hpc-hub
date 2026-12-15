@@ -22,7 +22,7 @@ def file(tmp_path, monkeypatch):
 
 
 def a_pick(cid, rank, **kw):
-    return {"id": cid, "rank": rank, "folder": "~/proj", "account": "", "qos": "", "agent": "claude", **kw}
+    return {"id": cid, "rank": rank, "folder": "~/proj", "partition": "", "account": "", "qos": "", "agent": "", **kw}
 
 
 def test_picks_are_kept_per_project_in_their_order(file):
@@ -60,13 +60,13 @@ def test_wrong_picks_are_refused(file, bad):
 
 
 def test_the_chat_line_names_each_cluster_the_same_way_every_time():
-    got = picks.cleaned([a_pick("sdsc", 1, account="abc123", qos="normal", folder="~/k-clique"),
+    got = picks.cleaned([a_pick("sdsc", 1, account="abc123", partition="shared", qos="normal", folder="~/k-clique"),
                          a_pick("wulver", 2, agent="codex", folder="/home/jdoe/k-clique")])
     text = picks.message(got, {"sdsc": "SDSC Expanse", "wulver": "Wulver"})
     assert text == ("Use these clusters, in this order: "
-                    "1. SDSC Expanse [sdsc] (account abc123; priority normal; folder ~/k-clique; watcher Claude). "
-                    "2. Wulver [wulver] (account default; priority default; folder /home/jdoe/k-clique; "
-                    "watcher Codex). "
+                    "1. SDSC Expanse [sdsc] (account abc123; queue shared; priority normal; folder ~/k-clique). "
+                    "2. Wulver [wulver] (account default; queue default; priority default; folder /home/jdoe/k-clique; "
+                    "agent Codex). "
                     'HPC Hub keeps them: hpchub clusters lists them under "picked".')
     assert "\n" not in text and "—" not in text and "–" not in text
 
@@ -107,13 +107,15 @@ def test_rows_never_pick_a_course_group_or_priority_but_offer_them(file):
     w = rows["wulver"]
     assert w["account"] == "ab12"  # Slurm's default is the ended course group: never picked on its own
     assert w["qos"] == "standard" and w["free_qos"] == ["low"]
-    assert w["cores"] == 128 and w["memory_gb"] == 500 and w["known"]
+    assert w["partition"] == "general" and w["known"]
+    assert w["queues"][0] == {"name": "general", "sizes": {q: [128, 500] for q in ("", "low", "standard", "high",
+                                                                                   "course")}}
     accounts = {a["name"]: a for a in w["accounts"]}
     assert "noalloc" not in accounts  # can't run jobs
-    assert accounts["abc123"]["qos"] == ["low", "standard", "high", "course"]  # you may pick course yourself
+    assert accounts["abc123"]["qos"]["general"] == ["low", "standard", "high", "course"]  # you may pick course yourself
     assert accounts["2025-fall-cs-100-jdoe"]["ended"] == "fall 2025"
-    assert accounts["2025-fall-cs-100-jdoe"]["default_qos"] == ""  # course is never named on its own
-    assert accounts["ab12"]["qos"] == ["standard"]
+    assert accounts["2025-fall-cs-100-jdoe"]["default_qos"]["general"] == ""  # course is never named on its own
+    assert accounts["ab12"]["qos"]["general"] == ["standard"]
     y = rows["yale"]
     assert y["account"] == "pi_jdoe" and y["qos"] == "normal"
 
@@ -123,7 +125,7 @@ def test_a_course_default_priority_is_not_the_runs(file):
     s["wulver"] = session("wulver", "Wulver", wulver_limits(default_qos="course"), account="abc123")
     w = by_id(picks.rows(s, "wulver", FOLDER, "/home/jdoe", ""))["wulver"]
     assert w["account"] == "abc123" and w["qos"] == "standard"
-    assert {a["name"]: a for a in w["accounts"]}["abc123"]["default_qos"] == "standard"
+    assert {a["name"]: a for a in w["accounts"]}["abc123"]["default_qos"]["general"] == "standard"
 
 
 def test_a_course_priority_you_chose_in_the_settings_is_yours(file):
@@ -147,7 +149,7 @@ def test_a_hidden_group_stays_out(file):
 def test_nothing_is_guessed_where_slurm_was_never_read(file):
     s = by_id(picks.rows(sessions(), "wulver", FOLDER, "/home/jdoe", ""))["sdsc"]
     assert not s["known"] and not s["connected"] and s["account"] == "" and s["qos"] == "" and s["accounts"] == []
-    assert s["cores"] is None and s["memory_gb"] is None
+    assert s["partition"] == "" and s["queues"] == []
 
 
 def test_folders_and_what_is_ticked_before_anything_was_picked(file):
@@ -178,8 +180,75 @@ def test_a_saved_priority_the_group_lost_falls_back(file):
     assert w["account"] == "ab12" and w["qos"] == "standard"
 
 
-def test_sus_left_only_where_there_is_a_limit():
-    got = picks.su_left([{"account": "abc123", "quota": 300000, "used": 117600, "mine": 5},
-                         {"account": "pi_jdoe", "quota": 0, "used": 900, "mine": 1},
+def test_sus_left_where_there_is_a_limit_and_sus_used_where_there_is_none():
+    got = picks.su_left([{"account": "abc123", "quota": 300000, "used": 117600, "mine": 5, "period": ""},
+                         {"account": "pi_jdoe", "quota": 0, "used": 900, "mine": 1, "period": "FY27"},
                          {"account": "ab12", "quota": 100, "used": 150, "mine": 0}])
-    assert got == {"abc123": {"left": 182400, "cap": 300000}, "ab12": {"left": 0, "cap": 100}}
+    assert got == {"abc123": {"left": 182400, "cap": 300000, "used": 117600, "period": ""},
+                   "pi_jdoe": {"left": 0, "cap": 0, "used": 900, "period": "FY27"},
+                   "ab12": {"left": 0, "cap": 100, "used": 150, "period": ""}}
+
+
+# -- the one agent, and the queue ------------------------------------------------------------------------------
+
+def agents(got):
+    return {p["id"]: p["agent"] for p in got}
+
+
+def test_one_cluster_has_the_agent(file):
+    assert agents(picks.cleaned([a_pick("sdsc", 1), a_pick("wulver", 2, agent="codex")])) == {"sdsc": "",
+                                                                                              "wulver": "codex"}
+    assert agents(picks.cleaned([a_pick("sdsc", 1), a_pick("wulver", 2)])) == {"sdsc": "claude", "wulver": ""}
+    # kept by an older HPC Hub, with a watcher on each
+    old = [a_pick("sdsc", 1, agent="claude"), a_pick("wulver", 2, agent="codex")]
+    assert agents(picks.cleaned(old)) == {"sdsc": "claude", "wulver": ""}
+    assert picks.cleaned([]) == []
+
+
+def test_the_window_puts_the_agent_where_the_chat_is_until_you_pick(file):
+    assert agents(picks.rows(sessions(), "yale", FOLDER, "/home/jdoe", "")) == {"wulver": "", "yale": "claude",
+                                                                                "sdsc": ""}
+    picks.save("yale", FOLDER, [a_pick("yale", 1), a_pick("wulver", 2, agent="codex")])
+    assert agents(picks.rows(sessions(), "yale", FOLDER, "/home/jdoe", "")) == {"yale": "", "wulver": "codex",
+                                                                                "sdsc": ""}
+
+
+def small_queue(**kw) -> Limits:
+    """Like Yale: agent is for small sessions (the interactive priority caps it at 1 core and 8 GB)."""
+    return Limits(**{"partitions": {"day": 1440, "agent": 480, "gpu": 2880}, "default_partition": "day",
+                     "allowed_qos": ["normal", "interactive"], "default_qos": "normal", "gpu_only": ["gpu"],
+                     "account_qos": {"pi_jdoe": ["normal", "interactive"]}, "default_account": "pi_jdoe",
+                     "cores": {"day": 64, "agent": 64, "gpu": 48}, "memory_gb": {"day": 990, "agent": 990, "gpu": 900},
+                     "qos_caps": {"interactive": {"cpu": 1, "mem": 8}},
+                     "rules": {"day": {"AllowQos": "normal"}, "agent": {"AllowQos": "interactive"}}, **kw})
+
+
+def test_the_queue_for_getting_a_node_is_not_the_jobs_when_it_is_for_small_ones(file):
+    s = sessions()
+    s["yale"] = session("yale", "Yale", small_queue(), partition="agent", qos="interactive")
+    y = by_id(picks.rows(s, "yale", FOLDER, "/home/jdoe", ""))["yale"]
+    assert (y["partition"], y["qos"]) == ("day", "normal")
+    q = {x["name"]: x["sizes"] for x in y["queues"]}
+    assert q["day"]["normal"] == [64, 990] and q["agent"]["interactive"] == [1, 8]
+    assert "gpu" not in q  # a run's jobs ask for no GPU
+    assert y["accounts"][0]["qos"] == {"day": ["normal"], "agent": ["interactive"]}
+
+
+def test_a_queue_you_set_for_real_work_stays(file):
+    """Expanse: shared has 127 cores and compute 128, but compute bills the whole node."""
+    s = sessions()
+    lim = Limits(partitions={"compute": 2880, "shared": 2880}, default_partition="compute",
+                 cores={"compute": 128, "shared": 127}, memory_gb={"compute": 249, "shared": 243})
+    s["yale"] = session("yale", "Yale", lim, partition="shared", qos="shared-normal")
+    assert by_id(picks.rows(s, "yale", FOLDER, "/home/jdoe", ""))["yale"]["partition"] == "shared"
+
+
+def test_a_picked_queue_comes_back_unless_it_is_gone(file):
+    s = sessions()
+    s["yale"] = session("yale", "Yale", small_queue())
+    picks.save("yale", FOLDER, [a_pick("yale", 1, partition="agent", qos="interactive")])
+    y = by_id(picks.rows(s, "yale", FOLDER, "/home/jdoe", ""))["yale"]
+    assert (y["partition"], y["qos"]) == ("agent", "interactive")
+    picks.save("yale", FOLDER, [a_pick("yale", 1, partition="old", qos="interactive")])
+    y = by_id(picks.rows(s, "yale", FOLDER, "/home/jdoe", ""))["yale"]
+    assert (y["partition"], y["qos"]) == ("day", "normal")

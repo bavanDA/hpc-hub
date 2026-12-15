@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Board, RunSummary } from '../../types/multirun'
-import { cellKind, cellText, clusterName, jobState, lastLook, parseEvent, ranked, recentEvents, summary } from './board'
+import { cellKind, cellText, clusterName, jobState, lastLook, parseEvent, ranked, recentEvents, suLine, summary } from './board'
 
 const board = (cells: Record<string, string>[]): Board =>
   ({ jobs: cells.map((c, i) => ({ name: `g0${i}`, cells: c })), watchers: {}, notes: [], events: [] })
@@ -9,13 +9,15 @@ const board = (cells: Record<string, string>[]): Board =>
 describe('a cell', () => {
   it.each([['running', 'success'], ['done', 'success'], ['waiting', 'warning'], ['fixed', 'warning'],
     ['failed', 'danger'], ['cancelled', 'neutral'], ['tie', 'neutral'], ['lost', 'neutral'], ['', 'neutral'],
-    ['requeued', 'neutral']])('%s looks %s', (state, kind) => expect(cellKind(state)).toBe(kind))
+    ['requeued', 'neutral'], ['capped', 'warning'], ['nojobs', 'neutral']])('%s looks %s', (state, kind) => expect(cellKind(state)).toBe(kind))
   it('says its state in words, and one it does not know as it came', () => {
     expect(cellText('lost')).toBe('Runs elsewhere')
     expect(cellText('tie')).toBe('Gave way')
     expect(cellText('requeued')).toBe('requeued')
     expect(cellText('')).toBe('Unknown')
     expect(cellText(undefined)).toBe('Not sent here')  // too big for that cluster: no cell
+    expect(cellText('capped')).toBe('Not sent: SU cap reached')
+    expect(cellText('nojobs')).toBe('No jobs here')  // Jobs here is off for that cluster
   })
 })
 
@@ -64,5 +66,24 @@ describe('events', () => {
   it('newest first, at most n, lines it cannot read left out', () => {
     const lines = ['100 wulver submitted g01', 'junk', '300 yale started g02', '200 wulver started g01']
     expect(recentEvents(lines, 2).map((e) => e.time)).toEqual([300, 200])
+  })
+})
+
+describe("a cluster's SU line", () => {
+  it('with a cap: a bar and how much of it is used', () => {
+    expect(suLine({ spent: 750, cap: 1500 })).toEqual({ text: '750 of 1,500 SU used', part: 0.5, full: false })
+  })
+  it('at or over the cap: a full bar, and the cap is reached', () => {
+    expect(suLine({ spent: 1500, cap: 1500 })).toMatchObject({ part: 1, full: true })
+    expect(suLine({ spent: 1512, cap: 1500 })).toEqual({ text: '1,512 of 1,500 SU used', part: 1, full: true })
+    expect(suLine({ spent: 0, cap: 0 })).toMatchObject({ part: 1, full: true })
+  })
+  it('without a cap: what it spent, no bar', () => {
+    expect(suLine({ spent: 8120, cap: null })).toEqual({ text: '8,120 SU used, no cap', part: null, full: false })
+  })
+  it('not known yet, or not sent by the backend', () => {
+    const unknown = { text: 'SU used not yet known', part: null, full: false }
+    expect(suLine({ spent: null, cap: 1500 })).toEqual(unknown)
+    expect(suLine(undefined)).toEqual(unknown)
   })
 })

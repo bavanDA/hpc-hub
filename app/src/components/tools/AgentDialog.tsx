@@ -7,6 +7,8 @@ import type { AgentInfo, Chats, ToolSetup } from '../../types/tools'
 import { agentIcon } from '../agents/AgentIcon'
 import { shortName } from '../clusters/loginCopy'
 import { NodeFields } from '../clusters/node/NodeFields'
+import { noSlurm } from '../clusters/server'
+import { useClusters } from '../clusters/store'
 import { SelectField } from '../e/SelectField'
 import { EDialog } from '../e/EDialog'
 import { MainButton } from '../e/MainButton'
@@ -50,11 +52,14 @@ export function AgentDialog({ setup, agent: a, project = '', onClose, onBack }:
       .catch((e: Error) => { fresh = true; setError(e.message) })
   }, [setup.id, a.id, project])
 
-  const asks = newNode || !setup.node
+  // a server you added without Slurm: the agent runs on the server itself, no node to ask for
+  const { clusters, sessions } = useClusters()
+  const bare = noSlurm(clusters?.find((c) => c.id === setup.id), sessions[setup.id])
+  const asks = !bare && (newNode || !setup.node)
   const run = (where: string, chatId: string, label = '') => {
     onClose()
     startAgent(setup.id, { agent: a.id, name: a.name, folder: where, chat_id: chatId, label, task: task.trim(),
-      options, new_node: newNode, remote_control: remote, profile: asks ? sendable(profile) : null }, go)
+      options, new_node: newNode && !bare, remote_control: remote, profile: asks ? sendable(profile) : null }, go)
   }
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
@@ -78,9 +83,9 @@ export function AgentDialog({ setup, agent: a, project = '', onClose, onBack }:
         <FolderField cluster={setup} value={folder} onChange={setFolder} />
       </div>
       <Section>
-        <ToggleRow label={t('terminals.tools.agent.newNode')} checked={newNode} onChange={setNewNode}
+        {!bare && <ToggleRow label={t('terminals.tools.agent.newNode')} checked={newNode} onChange={setNewNode}
           sub={newNode ? t('terminals.tools.agent.newNodeOwn') : setup.node ? t('terminals.tools.agent.newNodeShares', { node: setup.node })
-            : t('terminals.tools.agent.newNodeLater')} />
+            : t('terminals.tools.agent.newNodeLater')} />}
         {a.remote_label && <ToggleRow label={a.remote_label} sub={a.remote_hint} checked={remote}
           onChange={setRemote} />}
         {a.options.map((o) => (

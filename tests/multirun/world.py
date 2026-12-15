@@ -33,8 +33,12 @@ echo "$n" """,
     "scancel": """echo "$*" >> "$FAKE/scancel.log"
 for a in "$@"; do case "$a" in -*) ;; *) grep -v "^$a|" "$FAKE/squeue.txt" > "$FAKE/q.new"; mv "$FAKE/q.new" \
 "$FAKE/squeue.txt" ;; esac; done""",
-    "sacct": """id=""; while [ $# -gt 0 ]; do [ "$1" = -j ] && id=$2; shift; done
-cat "$FAKE/sacct/$id" 2>/dev/null; exit 0""",
+    # with -j: how that job ended (sacct/<id>); without: the jobs since -S (usage.txt), as the SU count asks
+    "sacct": """echo "$*" >> "$FAKE/sacct.log"
+[ -f "$FAKE/sacct-fails" ] && { echo "sacct: error: slurmdbd not responding" >&2; exit 1; }
+id=""; while [ $# -gt 0 ]; do [ "$1" = -j ] && id=$2; shift; done
+if [ -n "$id" ]; then cat "$FAKE/sacct/$id" 2>/dev/null; else cat "$FAKE/usage.txt" 2>/dev/null; fi; exit 0""",
+    "sacctmgr": """cat "$FAKE/qos.txt" 2>/dev/null; exit 0""",
     "scrontab": """if [ -f "$FAKE/scrontab-off" ]; then
   echo "scrontab: error: scrontab is disabled on this cluster" >&2; exit 1
 fi
@@ -50,6 +54,7 @@ case "${1:-} ${2:-}" in
   "api user") if [ -f "$FAKE/gh-signed-out" ]; then echo "To get started with GitHub CLI, run gh auth login" >&2; exit 4
               fi; echo jdoe ;;
   "auth setup-git") ;;
+  "repo view") if [ -f "$FAKE/gh-public" ]; then echo false; else echo true; fi ;;
   "repo create") d="$GITHUB/$3.git"; mkdir -p "$(dirname "$d")" && git init -q --bare "$d" &&
                  git remote add origin "$d" && git push -q -u origin HEAD && echo "https://github.com/$3" ;;
   *) echo "gh: unknown command $*" >&2; exit 1 ;;
@@ -60,8 +65,9 @@ for a in "$@"; do last=$a; done
 printf '%s' "$last" > "$FAKE/prompts/$n.md"; printf '%s\\n' "$@" > "$FAKE/prompts/$n.args"; pwd > "$FAKE/prompts/$n.cwd"
 echo "$OUT" > "$FAKE/prompts/$n.out"
 [ -f "$FAKE/agent-note" ] && cp "$FAKE/agent-note" "$OUT/note.md"
-job=$(sed -n 's/.*Job \\([^ ]*\\) failed here.*/\\1/p' "$FAKE/prompts/$n.md" | head -n 1)
+job=$(sed -n 's/.*Job \\([^ ]*\\) failed on .*/\\1/p' "$FAKE/prompts/$n.md" | head -n 1)
 [ -f "$FAKE/agent-opts" ] && [ -n "$job" ] && cp "$FAKE/agent-opts" "$OUT/opts/$job"
+[ -d "$FAKE/agent-opts-of" ] && cp "$FAKE/agent-opts-of"/* "$OUT/opts/"
 if [ -f "$FAKE/agent-fixes" ]; then echo "fixed $n" >> fix.txt && git add fix.txt && \
 git -c user.name=Agent -c user.email=agent@example.edu commit -qm "fix $n"; fi
 exit "$(cat "$FAKE/agent-exit" 2>/dev/null || echo 0)" """,
@@ -69,8 +75,8 @@ exit "$(cat "$FAKE/agent-exit" 2>/dev/null || echo 0)" """,
 
 
 # the real ones of this machine never run in a test: only the fakes above
-HIDDEN = {"gh", "claude", "codex", "agy", "cursor-agent", "sbatch", "squeue", "scancel", "sacct", "scrontab",
-          "scontrol", "salloc", "srun", "sinfo"}
+HIDDEN = {"gh", "claude", "codex", "agy", "cursor-agent", "sbatch", "squeue", "scancel", "sacct", "sacctmgr",
+          "scrontab", "scontrol", "salloc", "srun", "sinfo"}
 
 
 _SYSBIN: list[Path] = []
@@ -111,13 +117,18 @@ def jobs(n: int) -> list[dict]:
 
 
 class World:
-    def __init__(self, tmp: Path, clusters=("wulver", "expanse", "bouchet"), n_jobs=3, **run_extra):
+    """The run's agent is on the first cluster; the others have none. private: the repo is, so it has reports/."""
+
+    def __init__(self, tmp: Path, clusters=("wulver", "expanse", "bouchet"), n_jobs=3, private=True,
+                 extra: dict | None = None, **run_extra):
+        """extra: more fields of a cluster in run.json, by its id ({"bouchet": {"su_cap": 100}})."""
         self.tmp = tmp
         self.hub = tmp / "hub.git"
         git("init", "-q", "--bare", str(self.hub))
         self.run = {"id": RUN, "project": "genes", "created": 1790000000,
-                    "clusters": [{"id": c, "name": c.capitalize(), "rank": i, "agent": "claude",
-                                  "folder": "~/genes"} for i, c in enumerate(clusters, 1)],
+                    "clusters": [{"id": c, "name": c.capitalize(), "rank": i,
+                                  "agent": "claude" if i == 1 else "", "folder": "~/genes", **(extra or {}).get(c, {})}
+                                 for i, c in enumerate(clusters, 1)],
                     "jobs": jobs(n_jobs), **run_extra}
         self.plan = make_plan(self.run["jobs"], self.run["clusters"], {})
         seed = tmp / "seed"  # your project on main; the run's files on their own branch
@@ -132,6 +143,9 @@ class World:
         for name, content in run_files.repo_files(self.run, self.plan).items():
             (seed / name).parent.mkdir(parents=True, exist_ok=True)
             (seed / name).write_text(content)
+        if private:
+            (seed / ".hpchub" / "runs" / RUN / "reports").mkdir()
+            (seed / ".hpchub" / "runs" / RUN / "reports" / "README.md").write_text("reports\n")
         git("add", "-A", cwd=seed)
         git("commit", "-qm", "run files", cwd=seed)
         git("push", "-q", "-u", "origin", run_files.BRANCH, cwd=seed)
@@ -157,19 +171,20 @@ class World:
     def bin(self, c: str, name: str) -> str:
         return str(self.runs(c) / "bin" / name)
 
-    def add_cluster(self, c: str, watcher: str = "scrontab") -> None:
+    def add_cluster(self, c: str) -> None:
+        agent = next(x["agent"] for x in self.run["clusters"] if x["id"] == c)
         git("clone", "-q", str(self.hub), str(self.home(c) / "genes"))
         git("clone", "-q", "--single-branch", "-b", run_files.BRANCH, str(self.hub), str(self.sync(c)))
         make_fakes(self.fake(c))
         files = run_files.cluster_files(self.run, self.plan, c, ComputeProfile(account="ab12", partition="general"),
-                                        AgentSettings(command="claude"), watcher)
+                                        AgentSettings(command="claude"), "scrontab" if agent else "none")
         for name, content in files.items():
             (self.base(c) / name).write_text(content)
 
     def env(self, c: str, **extra) -> dict:
         return {"PATH": f"{self.fake(c) / 'bin'}:{system_path(self.tmp)}", "HOME": str(self.home(c)), "USER": "jdoe",
                 "FAKE": str(self.fake(c)), "GIT_CONFIG_NOSYSTEM": "1", "HPCHUB_PAUSE": "0.2", "LANG": "C",
-                **{k: str(v) for k, v in extra.items()}}
+                "HPCHUB_CLAIM_WAIT": "30", "HPCHUB_END_WAIT": "2", **{k: str(v) for k, v in extra.items()}}
 
     def start(self, c: str, script: str, *args, **env) -> subprocess.Popen:
         return subprocess.Popen(["sh", self.bin(c, script), *args], env=self.env(c, **env), text=True,
@@ -192,6 +207,40 @@ class World:
     def events(self, kind: str = "") -> list[list[str]]:
         rows = [line.split(" ", 4) for line in self.shared("events.log").splitlines() if line.strip()]
         return [r for r in rows if not kind or r[2] == kind]
+
+    def change(self, path: str, text: str, append: bool = True) -> None:
+        """Another cluster changed a file of the run on GitHub."""
+        seed = self.tmp / "seed"
+        git("pull", "-q", "--rebase", cwd=seed)
+        f = seed / ".hpchub" / "runs" / RUN / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text((f.read_text() if append and f.exists() else "") + text)
+        git("add", "-A", cwd=seed)
+        git("commit", "-qm", f"change {path}", cwd=seed)
+        git("push", "-q", cwd=seed)
+
+    def job(self, c: str, job: str, slurm_id: str, now: int = 1000, **env) -> subprocess.CompletedProcess:
+        """Slurm starts the copy of job on c: job.sh runs, its output in the file Slurm would write."""
+        (self.base(c) / "logs").mkdir(exist_ok=True)
+        out = self.base(c) / "logs" / f"{job}-{slurm_id}.out"
+        with open(out, "w") as f:
+            res = subprocess.run(["sh", str(self.base(c) / "job.sh"), job], stdout=f, stderr=subprocess.STDOUT,
+                                 env=self.env(c, SLURM_JOB_ID=slurm_id, SLURMD_NODENAME="n0042", HPCHUB_NOW=now, **env),
+                                 timeout=120)
+        return subprocess.CompletedProcess(res.args, res.returncode, out.read_text(), "")
+
+    def project(self, c: str) -> Path:
+        return self.home(c) / "genes"
+
+    def push_project(self, text: str) -> None:
+        """You changed run.slurm and pushed it."""
+        you = self.tmp / "you"
+        if not you.exists():
+            git("clone", "-q", str(self.hub), str(you))
+        git("pull", "-q", cwd=you)
+        (you / "run.slurm").write_text(text)
+        git("commit", "-q", "--allow-empty", "-am", "change", cwd=you)
+        git("push", "-q", cwd=you)
 
     # the fake Slurm of one cluster
     def queue(self, c: str, *rows: str) -> None:

@@ -58,7 +58,7 @@ class FastShell:
             raise FastShellError(f"fast shell did not start ({type(e).__name__}: {e})") from e
         self.sel = selectors.DefaultSelector()
         self.sel.register(self.proc.stdout, selectors.EVENT_READ)
-        self.buf = b""
+        self.buf = bytearray()
         self.slots = slots
         self._reading = False
         self._dead = False
@@ -110,20 +110,26 @@ class FastShell:
         chunk = os.read(self.proc.stdout.fileno(), 65536)
         if not chunk:
             raise FastShellError("shell closed")
-        self.buf += chunk
+        self.buf.extend(chunk)
 
     def _line_with(self, word: bytes, deadline: float | None) -> bytes:
+        pos = 0
         while True:
-            for line in self.buf.split(b"\n")[:-1]:
+            nl = self.buf.find(b"\n", pos)
+            while nl != -1:
+                line = bytes(self.buf[pos:nl])
+                pos = nl + 1
                 if word in line:
-                    self.buf = self.buf.split(line + b"\n", 1)[1]
+                    del self.buf[:pos]
                     return line
+                nl = self.buf.find(b"\n", pos)
             self._fill(deadline)
 
     def _take(self, n: int, deadline: float | None) -> bytes:
         while len(self.buf) < n:
             self._fill(deadline)
-        out, self.buf = self.buf[:n], self.buf[n:]
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
         return out
 
     def _read_results(self) -> None:

@@ -39,4 +39,6 @@ def test_merge_scopes():
 
 def test_a_domain_asks_for_its_account():
     url = signin.authorize_url("cid", "ch", fresh=False, domain="uni.edu")
-    assert "session_required_single_domain=uni.edu" in url
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    assert q["session_required_single_domain"] == ["uni.edu"]
+    assert q["prompt"] == ["login"]  # Globus ignores session_required_single_domain without prompt=login

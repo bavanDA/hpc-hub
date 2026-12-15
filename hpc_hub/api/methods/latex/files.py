@@ -5,6 +5,7 @@ from ....core.text import t
 from ....files import remote_fs
 from ....latex import build as latexmk
 from ....latex import saved
+from ....pdf import cache as pdf_cache
 from ...hub import hub
 from ...server import method
 
@@ -38,6 +39,18 @@ def stat(ssh, path: str) -> tuple[int, str] | None:
     res = ssh.run(f"stat -L -c '%s %Y' -- {shlex.quote(path)}", timeout=30)
     parts = res.stdout.split()
     return (int(parts[0]), parts[1]) if res.returncode == 0 and len(parts) == 2 else None
+
+
+def stamp(ssh, path: str) -> tuple[int, int, str] | None:
+    """(size, mtime in seconds, version) or None when there is no such file. version is the exact mtime (%y has its
+    fraction, which GNU stat on every Linux cluster prints) and the inode, so a file written again within the same
+    second at the same size reads as changed."""
+    res = ssh.run(f"stat -L -c '%s %Y %i %y' -- {shlex.quote(path)}", timeout=30)
+    parts = res.stdout.split()
+    if res.returncode != 0 or len(parts) < 5 or not (parts[0].isdigit() and parts[1].isdigit()):
+        return None
+    fraction = parts[4].partition(".")[2]  # %y: 2026-12-14 10:00:00.123456789 -0500
+    return int(parts[0]), int(parts[1]), f"{parts[1]}.{fraction}:{parts[2]}"
 
 
 @method("latex.tree")
@@ -130,3 +143,16 @@ def chunk(cluster: str, path: str, offset: int = 0, length: int = CHUNK) -> dict
                                 else t("backend.latex.files.couldNotRead"))
     total, _, data = res.stdout.partition("\n")
     return {"data": data.strip(), "total": int(total)}
+
+
+@method("latex.file_url", slow=True)
+def file_url(cluster: str, path: str) -> dict:
+    """Fast binary cached loopback URL for a remote file (avoids base64 and JSON-RPC overhead)."""
+    ssh = hub().connected(cluster).ssh
+    st = stamp(ssh, path)
+    if not st:
+        raise remote_fs.FsError(t("backend.latex.files.couldNotRead"))
+    try:  # a file too big for the cache: url "", and the app reads it in chunks
+        return pdf_cache.get(cluster, path, ssh, *st)
+    except OSError as e:
+        raise remote_fs.FsError(str(e) or t("backend.latex.files.couldNotRead")) from e

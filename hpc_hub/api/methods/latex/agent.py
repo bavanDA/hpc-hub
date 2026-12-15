@@ -100,7 +100,7 @@ def start(kind: str, cluster: str, folder: str, override: dict | None, build: Ca
     The job reports as `latex-agent` events."""
     s = hub().connected(cluster)
     a = _with_node(s, s.allocation)
-    if not (a and a.node):
+    if not (a and (a.node or not getattr(s, "runs_slurm", True))):  # a server without Slurm: on the server itself
         raise RuntimeError(t("backend.latex.assist.needsNode", cluster=s.cfg.name))
     c = _choice(override)
     agent = catalog.BY_ID[c.agent]

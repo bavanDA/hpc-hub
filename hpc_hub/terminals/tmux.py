@@ -236,6 +236,14 @@ def kill(s: Session) -> str:
 SEND_MAX = 200_000  # characters pasted into a session at once
 
 
+def leave_scroll(target: str) -> str:
+    """Put before keys for a program: scrolled up, tmux takes them as its own scrolling keys. Enter was swallowed, so
+    a message stayed in the box unsent, and clearing the box failed with "not in a mode" (2026-12-12 report). target
+    is quoted. copy-mode -q is tmux 3.2 and later; before it, cancel, an error when not scrolled up.
+    Never fails itself: what comes after says when the session is gone."""
+    return f"{{ tmux copy-mode -q -t {target} || tmux send-keys -X -t {target} cancel || :; }} 2>/dev/null && "
+
+
 def send_text(name: str, text: str, node: str = "", enter: bool = True) -> str:
     """Paste text into a session as one bracketed paste (several lines arrive as one message to an agent),
     then press Enter. Through a tmux buffer, so quoting and newlines survive."""
@@ -243,7 +251,7 @@ def send_text(name: str, text: str, node: str = "", enter: bool = True) -> str:
         raise ValueError(t("backend.terminals.tooMuchText"))
     buf = "hpchub-send-" + secrets.token_hex(3)
     data = base64.b64encode(text.encode()).decode()
-    line = (f"printf %s {data} | base64 -d | tmux load-buffer -b {buf} - && "
+    line = (f"{leave_scroll(_opt(name))}printf %s {data} | base64 -d | tmux load-buffer -b {buf} - && "
             f"tmux paste-buffer -p -d -b {buf} -t {_opt(name)}")
     if enter:
         line += f" && tmux send-keys -t {_opt(name)} Enter"

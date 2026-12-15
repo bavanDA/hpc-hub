@@ -11,6 +11,7 @@ import { useToast } from '../useToast'
 import { AuthenticatorHelp } from './AuthenticatorHelp'
 import { KeySetupDialog } from './KeySetupDialog'
 import { copy, shortName } from './loginCopy'
+import { isServer } from './server'
 import { AgentsPart } from './settings/AgentsPart'
 import { changes, firstPart, ownVpnLogin, TITLES, type Part } from './settings/changes'
 import { ComputePart } from './settings/ComputePart'
@@ -106,7 +107,7 @@ export function SettingsDialog({ cluster, hint, onClose, start = '', advanced = 
   const back = () => setPart('')
   return (
     <>
-      <EDialog title={part ? TITLES[part] : t('clusters.settings.dialog.title', { name: cluster.name })} width={580}
+      <EDialog title={part === 'server' && isServer(d) ? t('clusters.server.label') : part ? TITLES[part] : t('clusters.settings.dialog.title', { name: cluster.name })} width={580}
         onClose={close} onBack={part ? back : undefined}
         actions={part && part !== entry ? <MainButton onClick={back}>{t('common.done')}</MainButton>
           : <MainButton disabled={busy || !saved || !info} onClick={save}>{t('common.save')}</MainButton>}>

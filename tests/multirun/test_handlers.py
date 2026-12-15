@@ -7,18 +7,20 @@ from types import SimpleNamespace
 import pytest
 
 from hpc_hub.compute.limits import Limits
-from hpc_hub.multirun import handlers, plan, run_files
+from hpc_hub.core.config import ComputeProfile
+from hpc_hub.multirun import handlers, plan, run_files, visits
 from hpc_hub.multirun.mailbox import Request
 
 RUN = {"id": "r3fa91c", "project": "proj", "created": 1700000000,
        "clusters": [{"id": "wulver", "name": "Wulver", "rank": 1, "agent": "claude", "folder": "/home/jdoe/proj"},
-                    {"id": "yale", "name": "Yale", "rank": 2, "agent": "codex", "folder": "/home/jdoe/proj"}],
+                    {"id": "yale", "name": "Yale", "rank": 2, "agent": "", "folder": "/home/jdoe/proj"}],
        "jobs": [{"name": "g07", "mem": "500G", "cores": 32, "time": "12:00:00"},
                 {"name": "g08", "mem": "64G", "cores": 8, "time": "1-00:00:00"}]}
 
 
 def _session(cid, name, lim=None):
-    return SimpleNamespace(cfg=SimpleNamespace(id=cid, name=name), ssh=SimpleNamespace(name=cid), limits=lim)
+    return SimpleNamespace(cfg=SimpleNamespace(id=cid, name=name, profile=ComputeProfile()),
+                           ssh=SimpleNamespace(name=cid), limits=lim)
 
 
 class World:
@@ -71,7 +73,7 @@ class World:
         self.modules = {"plan": Plan, "ops": Ops, "run_files": run_files}
         self.copies, self.going = [], 0
         self.ctx = handlers.Context(lambda: dict(self.up), self.ask, lambda cid, line: self.said.append((cid, line)),
-                                    self.copy, lambda run_id: self.going)
+                                    self.copy, lambda run_id: self.going, lambda: self.calls.append(("sent",)))
         self.broken = set()  # clusters ops.setup couldn't set up
 
     def set_up(self, run, data, chats):
@@ -98,8 +100,9 @@ class World:
 
 
 @pytest.fixture
-def world(monkeypatch):
+def world(monkeypatch, tmp_path):
     w = World()
+    monkeypatch.setattr(visits, "FILE", tmp_path / "turbo-runs.json")  # never the real ~/.config/hpc-hub
     monkeypatch.setattr(handlers, "_a", lambda name: w.modules[name])
     monkeypatch.setattr(handlers, "still_waiting", lambda ssh, rid: True)
     return w
@@ -134,8 +137,9 @@ def test_plan_ranks_names_and_sizes_the_clusters_without_asking(world):
     assert got["ok"] and [c["eligible"] for c in got["result"]["clusters"]] == [True, True]
     (_, jobs, clusters, limits), = world.did("plan")
     assert [(c["id"], c["name"], c["rank"], c["agent"]) for c in clusters] == [
-        ("wulver", "Wulver", 1, "claude"), ("yale", "Yale", 2, "codex")]
-    assert limits["wulver"]["max_node_mem_gb"] == 2000 and set(limits) == {"wulver", "yale"}
+        ("wulver", "Wulver", 1, ""), ("yale", "Yale", 2, "codex")]  # one agent, where the request puts it
+    assert clusters[0]["partition"] == "general" and "partition" not in clusters[1]  # Slurm not read there
+    assert limits["wulver"]["max_node_mem_gb"] == 512 and set(limits) == {"wulver", "yale"}
     assert world.asked == []
 
 
@@ -163,10 +167,12 @@ def test_setup_asks_first_and_says_what_will_happen(world):
     (_, sessions, run, source, data, chats), = world.did("setup")
     assert sessions == ["wulver", "yale"] and source == "wulver" and data == "globus" and chats is True
     assert run["id"].startswith("r") and len(run["id"]) == 7 and int(run["id"][1:], 16) >= 0  # run_files.new_run_id
-    # the defaults (tie_seconds, fix_tries...) are part A's: run_files.normalized fills them
-    assert "tie_seconds" not in run and run_files.normalized(run)["tie_seconds"] == 120
+    assert "the last 80 lines of its output go in a reports folder" in text
+    # the defaults (fix_tries...) are part A's: run_files.normalized fills them
+    assert "fix_tries" not in run and run_files.normalized(run)["fix_tries"] == 2
+    assert [c["agent"] for c in run["clusters"]] == ["claude", ""]  # nobody picked one: where the project is
     assert [c["folder"] for c in run["clusters"]] == ["/home/jdoe/proj", "~/proj"]  # the same place under home
-    assert run["clusters"][0]["max_node_mem_gb"] == 2000 and "max_node_mem_gb" not in run["clusters"][1]
+    assert run["clusters"][0]["max_node_mem_gb"] == 512 and "max_node_mem_gb" not in run["clusters"][1]
     result = got["result"]
     assert got["ok"] and result["run"] == run["id"] and result["clusters"] == ["wulver", "yale"]
     assert result["left_out"] == [] and result["setup"]["ok"]
@@ -210,7 +216,7 @@ def test_setup_needs_the_cluster_it_runs_on_and_jobs_it_can_plan(world):
     got = _ask(world, "setup", {**SETUP, "jobs": [{"name": "g07", "mem": "lots"}]})
     assert not got["ok"] and "can't be planned" in got["error"] and "lots" in got["error"]
     got = _ask(world, "setup", {**SETUP, "jobs": [{"name": "g07", "mem": "4T"}]})
-    assert not got["ok"] and "so the run can't start from there" in got["error"]
+    assert not got["ok"] and "need 4096 GB. The project is on Wulver, but it can't take the jobs" in got["error"]
     assert world.asked == [] and world.did("setup") == []
 
 
@@ -256,7 +262,9 @@ def test_submit_finds_the_run_in_the_project_and_says_its_size(world):
     (_, title, text, yes), = world.asked
     assert yes == "Submit" and "2 jobs on Wulver, Yale (4 copies in all)" in text
     assert "At most 576 core hours" in text  # 32 x 12 h + 8 x 24 h: each job runs to its end on one cluster only
+    assert "The run's agent: Claude on Wulver." in text
     assert world.did("submit") == [("submit", ["wulver", "yale"], "r3fa91c")]
+    assert world.did("sent") == [("sent",)]  # its clusters without the agent are visited from now on
 
 
 def test_submit_counts_only_the_copies_that_fit(world):
@@ -303,7 +311,7 @@ def test_status_reads_the_clusters_that_are_connected(world):
 def test_stop_asks_then_stops(world):
     got = _ask(world, "stop", {"run": "r3fa91c"})
     (_, title, text, yes), = world.asked
-    assert yes == "Stop" and "r3fa91c" in text and "watchers" in text
+    assert yes == "Stop" and "r3fa91c" in text and "its agent" in text
     assert got == {"ok": True, "result": {"stopped": 3}}
 
 
@@ -335,16 +343,17 @@ def picked(tmp_path, monkeypatch):
     monkeypatch.setattr(picks, "PICKS_FILE", tmp_path / "cluster-picks.json")  # never the real settings
     picks.save("wulver", "/home/jdoe/proj", [
         {"id": "yale", "rank": 1, "folder": "~/work/proj", "account": "pi_jdoe", "qos": "", "agent": "codex"},
-        {"id": "wulver", "rank": 2, "folder": "", "account": "abc123", "qos": "high", "agent": "claude"}])
+        {"id": "wulver", "rank": 2, "folder": "", "partition": "bigmem", "account": "abc123", "qos": "high"}])
     return picks
 
 
 def test_clusters_hands_the_agent_the_projects_picks(world, picked):
     got = _ask(world, "clusters")["result"]
     assert got["picked"] == [
-        {"id": "yale", "rank": 1, "folder": "~/work/proj", "account": "pi_jdoe", "qos": "", "agent": "codex"},
-        {"id": "wulver", "rank": 2, "folder": "/home/jdoe/proj", "account": "abc123", "qos": "high",
-         "agent": "claude"}]
+        {"id": "yale", "rank": 1, "folder": "~/work/proj", "partition": "", "account": "pi_jdoe", "qos": "",
+         "agent": "codex", "su_cap": None},
+        {"id": "wulver", "rank": 2, "folder": "/home/jdoe/proj", "partition": "bigmem", "account": "abc123",
+         "qos": "high", "agent": "", "su_cap": None}]
     assert _ask(world, "clusters", cwd="/home/jdoe/proj/src")["result"]["picked"] == got["picked"]
     assert _ask(world, "clusters", cwd="/home/jdoe/other")["result"]["picked"] == []
 
@@ -353,7 +362,9 @@ def test_a_picked_clusters_account_and_qos_go_into_the_run(world, picked):
     _ask(world, "setup", SETUP)  # the agent named the clusters but not their account or QoS
     (_, _, run, *_), = world.did("setup")
     c = {x["id"]: x for x in run["clusters"]}
-    assert (c["wulver"]["account"], c["wulver"]["qos"]) == ("abc123", "high")
+    assert (c["wulver"]["partition"], c["wulver"]["account"], c["wulver"]["qos"]) == ("bigmem", "abc123", "high")
+    assert c["wulver"]["max_node_mem_gb"] == 2000  # the picked queue's biggest node
+    assert (c["wulver"]["agent"], c["yale"]["agent"]) == ("", "codex")  # the agent where you put it
     assert c["yale"]["account"] == "pi_jdoe" and "qos" not in c["yale"]
     assert c["yale"]["folder"] == "~/work/proj" and c["wulver"]["folder"] == "/home/jdoe/proj"
     normal = {x["id"]: x for x in run_files.normalized(run)["clusters"]}
@@ -374,3 +385,46 @@ def test_plan_passes_the_account_and_qos_through(world, picked):
 def test_an_account_that_is_not_text_is_refused(world, picked):
     got = _ask(world, "plan", {"jobs": [{"name": "g07"}], "clusters": [{"id": "wulver", "account": 7}]})
     assert not got["ok"] and "account must be text" in got["error"]
+
+
+# -- one agent for a run ---------------------------------------------------------------------------------------
+
+def _clusters(world, *given) -> list[dict]:
+    got = _ask(world, "plan", {"jobs": [{"name": "g07", "mem": "64G"}], "clusters": list(given)})
+    assert got["ok"], got
+    return world.did("plan")[-1][2]
+
+
+def test_two_agents_are_refused_with_what_to_do(world):
+    args = {"jobs": [{"name": "g07", "mem": "64G"}], "clusters": [{"id": "wulver", "agent": "claude"},
+                                                                  {"id": "yale", "agent": "claude"}]}
+    got = _ask(world, "plan", args)
+    assert not got["ok"] and "on one cluster only" in got["error"] and world.did("plan") == []
+
+
+def test_the_requests_agent_wins_over_the_picked_one(world, picked):
+    assert [(c["id"], c["agent"]) for c in _clusters(world, {"id": "wulver", "agent": "claude"}, {"id": "yale"})] == [
+        ("wulver", "claude"), ("yale", "")]
+
+
+def test_a_picked_agents_cluster_left_out_of_the_run_gives_the_agent_to_the_projects(world, picked):
+    assert [(c["id"], c["agent"]) for c in _clusters(world, {"id": "wulver"})] == [("wulver", "claude")]
+
+
+def test_the_agents_cluster_must_take_some_of_the_jobs(world):
+    world.up["yale"].limits = Limits(partitions={"day": 1440}, default_partition="day", cores={"day": 36},
+                                     memory_gb={"day": 180})
+    args = {**SETUP, "clusters": [{"id": "wulver"}, {"id": "yale", "agent": "claude"}]}
+    got = _ask(world, "setup", args)
+    assert not got["ok"] and "The run's agent is on Yale, but that cluster can't take the jobs" in got["error"]
+    assert world.asked == [] and world.did("setup") == []
+
+
+def test_a_queue_for_small_jobs_in_the_settings_is_not_the_runs(world):
+    """Yale's agent queue, 1 core and 8 GB, was the one for getting a node: every job of a run was refused there."""
+    world.up["yale"].cfg.profile = ComputeProfile(partition="agent", qos="interactive")
+    world.up["yale"].limits = Limits(partitions={"day": 1440, "agent": 480}, default_partition="day",
+                                     cores={"day": 64, "agent": 1}, memory_gb={"day": 990, "agent": 8})
+    yale = next(c for c in _clusters(world, {"id": "wulver"}, {"id": "yale"}) if c["id"] == "yale")
+    assert yale["partition"] == "day"
+    assert world.did("plan")[-1][3]["yale"]["max_node_cores"] == 64

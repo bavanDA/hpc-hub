@@ -168,5 +168,5 @@ def test_clear_uses_each_agents_own_keys(boxed):
     chat.clear("wulver", "hpchub-codex-1700001-143000")
     chat.clear("wulver", "hpchub-cursor-1700001-ab12cd34")
     assert "C-a C-k Delete" in ran[0]  # Codex's box takes Claude's keys
-    assert ran[1].count("tmux send-keys") > 1 and "C-a" not in ran[1]  # Cursor's, a key at a time
+    assert ran[1].count("tmux send-keys -t") > 1 and "C-a" not in ran[1]  # Cursor's, a key at a time
     assert all("Enter" not in r for r in ran)

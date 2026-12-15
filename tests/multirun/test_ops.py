@@ -42,7 +42,7 @@ class Session:
 
 
 class Lab:
-    def __init__(self, tmp: Path):
+    def __init__(self, tmp: Path, agent: str = "wulver"):
         self.tmp = tmp
         self.github = tmp / "github"
         self.github.mkdir()
@@ -60,10 +60,13 @@ class Lab:
         (proj / "run.slurm").write_text('echo "gene $2"\n')
         subprocess.run(["truncate", "-s", "60M", str(proj / "data" / "big.bin")], check=True)
         self.run = {"id": RUN, "project": "genes", "created": 1790000000,
-                    "clusters": [{"id": "wulver", "name": "Wulver", "rank": 1, "agent": "claude", "folder": "~/genes"},
-                                 {"id": "expanse", "name": "Expanse", "rank": 2, "agent": "codex",
+                    "clusters": [{"id": "wulver", "name": "Wulver", "rank": 1,
+                                  "agent": "claude" if agent == "wulver" else "", "folder": "~/genes"},
+                                 {"id": "expanse", "name": "Expanse", "rank": 2,
+                                  "agent": "codex" if agent == "expanse" else "",
                                   "folder": "~/work/genes"},
-                                 {"id": "bouchet", "name": "Bouchet", "rank": 3, "agent": "claude",
+                                 {"id": "bouchet", "name": "Bouchet", "rank": 3,
+                                  "agent": "claude" if agent == "bouchet" else "",
                                   "folder": "~/genes"}],
                     "jobs": jobs(3)}
         self.said: list[str] = []
@@ -111,7 +114,8 @@ def test_setup_puts_the_project_on_a_private_github_repo_and_on_every_cluster(la
     assert lab.shared(f"{b}:.gitignore").splitlines() == ["results/", "*.out", "slurm-*.out"]
     assert out["big_files"] == ["data/big.bin"] and lab.shared(f"{b}:data/big.bin") == ""  # too big for git
     runs = f"{run_files.BRANCH}:.hpchub/runs/{RUN}"
-    assert '"tie_seconds": 120' in lab.shared(f"{runs}/run.json")
+    assert '"fix_tries": 2' in lab.shared(f"{runs}/run.json")
+    assert out["private"] and "one file for each failure" in lab.shared(f"{runs}/reports/README.md")
     assert lab.shared(f"{runs}/order/expanse").splitlines() == ["g01 0", "g02 1", "g00 2"]
     assert lab.shared(f"{runs}/bin/claim.sh").startswith("#!/bin/sh")
     assert lab.shared(f"{b}:.hpchub/runs") == ""  # your branch has none of it
@@ -179,9 +183,27 @@ def test_a_cluster_that_is_not_connected_or_does_not_answer(lab):
     assert out["clusters"]["wulver"]["ok"] and not out["ok"]
 
 
-def test_submit_sends_each_clusters_order_and_starts_its_watcher(lab):
+def test_a_public_repo_gets_no_reports_folder(lab):
+    (lab.fake("wulver") / "gh-public").write_text("")
+    out = lab.setup()
+    assert out["ok"] and out["private"] is False
+    assert lab.shared(f"{run_files.BRANCH}:.hpchub/runs/{RUN}/run.json")
+    assert lab.shared(f"{run_files.BRANCH}:.hpchub/runs/{RUN}/reports/README.md") == ""
+
+
+def test_a_repo_github_says_nothing_about_gets_none_either(lab):
+    """Your own remote elsewhere, or gh signed out: nobody said it is private."""
+    proj = lab.home("wulver") / "genes"
+    git("init", "-q", "--bare", str(lab.github / "x.git"))
+    git("init", "-q", cwd=proj)
+    git("remote", "add", "origin", str(lab.github / "x.git"), cwd=proj)
+    (lab.fake("wulver") / "bin" / "gh").unlink()
+    out = lab.setup()
+    assert out["clusters"]["wulver"]["ok"] and out["private"] is False
+
+
+def test_submit_sends_each_clusters_order_and_starts_one_agent(lab):
     assert lab.setup()["ok"]
-    (lab.fake("bouchet") / "scrontab-off").write_text("")
     (lab.fake("expanse") / "sbatch-max").write_text("2\n")
     out = lab.submit()
     assert out["wulver"]["jobs"] == {"g00": "500", "g01": "501", "g02": "502"} and out["wulver"]["error"] == ""
@@ -192,16 +214,51 @@ def test_submit_sends_each_clusters_order_and_starts_its_watcher(lab):
     sent = lab.log("expanse", "sbatch.log").splitlines()
     assert "g01" in sent[0] and "--nice=0" in sent[0] and "g02" in sent[1] and "--nice=1" in sent[1]
     assert out["expanse"]["jobs"] == {"g01": "500", "g02": "501"} and out["expanse"]["later"] == ["g00"]
-    assert "Expanse took 2 jobs now. Its watcher sends the other 1 when there is room" in lab.said
-    assert out["bouchet"]["watcher"] == "job:503" and lab.log("bouchet", "scrontab.txt") == ""
-    assert lab.log("bouchet", "sbatch.log").splitlines()[-1] == "--parsable watch-job.sh"
-    watch_job = (lab.base("bouchet") / "watch-job.sh").read_text()
-    assert f"#SBATCH --job-name={NAME}watch" in watch_job and "#SBATCH --time=1-00:00:00" in watch_job
-    assert "codex --no-daemon exec" in (lab.base("expanse") / "agent.sh").read_text()  # its agent
-    assert "model_reasoning_effort=high" in (lab.base("expanse") / "agent.sh").read_text()
+    assert "Expanse took 2 jobs now. The other 1 go when there is room" in lab.said
     assert "claude --allowedTools" in (lab.base("wulver") / "agent.sh").read_text()
+    for cid in ("expanse", "bouchet"):  # nothing but the jobs on the others: no core for an agent
+        assert out[cid]["watcher"] == "" and out[cid]["error"] == ""
+        assert lab.log(cid, "scrontab.txt") == "" and "watch" not in lab.log(cid, "sbatch.log")
+        assert not (lab.base(cid) / "agent.sh").exists() and not (lab.base(cid) / "watch-job.sh").exists()
     events = lab.shared(f"{run_files.BRANCH}:.hpchub/runs/{RUN}/events.log")
     assert events.count(" submitted ") == 8
+
+
+def test_the_agent_is_a_small_job_where_scrontab_is_off(tmp_path):
+    lab = Lab(tmp_path, agent="expanse")
+    assert lab.setup()["ok"]
+    (lab.fake("expanse") / "scrontab-off").write_text("")
+    out = lab.submit()
+    assert out["expanse"]["watcher"] == "job:503" and lab.log("expanse", "scrontab.txt") == ""
+    assert lab.log("expanse", "sbatch.log").splitlines()[-1] == "--parsable watch-job.sh"
+    watch_job = (lab.base("expanse") / "watch-job.sh").read_text()
+    assert f"#SBATCH --job-name={NAME}watch" in watch_job and "#SBATCH --time=1-00:00:00" in watch_job
+    assert "codex --no-daemon exec" in (lab.base("expanse") / "agent.sh").read_text()
+    assert "model_reasoning_effort=high" in (lab.base("expanse") / "agent.sh").read_text()
+    assert out["wulver"]["watcher"] == "" and lab.log("wulver", "scrontab.txt") == ""
+
+
+def test_the_agents_small_job_never_takes_a_whole_node(tmp_path, monkeypatch):
+    from hpc_hub.compute.limits import Limits
+    lab = Lab(tmp_path)
+    lab.run["clusters"][0].update(partition="compute")
+    monkeypatch.setattr(ops.slurm_limits, "cached", lambda cid: Limits(
+        partitions={"compute": 2880, "general": 2880}, default_partition="compute",
+        rules={"compute": {"OverSubscribe": "EXCLUSIVE"}}))
+    assert lab.setup()["ok"]
+    assert lab.submit()["wulver"]["error"] == ""
+    assert "--partition=compute" in lab.log("wulver", "sbatch.log")
+    assert "#SCRON --partition=general" in lab.log("wulver", "scrontab.txt")
+
+
+def test_tidy_says_what_is_left(lab):
+    assert lab.setup()["ok"]
+    lab.submit()
+    s = lab.sessions["bouchet"]
+    assert ops.tidy(s, RUN, "bouchet") == "open"
+    ops.stop(lab.sessions, lab.run, lab.said.append)
+    assert ops.tidy(s, RUN, "bouchet") == "stopped"
+    assert ops.tidy(s, "r000000", "bouchet") == ""  # no such run there
 
 
 def test_submit_bills_the_account_and_qos_picked_for_a_cluster(lab):
@@ -237,10 +294,8 @@ def test_status_and_stop_over_a_run(lab):
     job = subprocess.run(["sh", str(lab.base("wulver") / "job.sh"), "g00"], capture_output=True, text=True,
                          env={**wulver.ssh.env, "SLURM_JOB_ID": "500"})
     assert job.returncode == 0 and job.stdout == "gene 0\n", job.stderr
-    # expanse's watcher sees wulver has g00 and cancels its waiting copy
-    watch = subprocess.run(["sh", str(lab.base("expanse") / "sync" / ".hpchub" / "runs" / RUN / "bin" / "watch.sh"),
-                            RUN, "expanse"], capture_output=True, text=True, env=lab.sessions["expanse"].ssh.env)
-    assert watch.returncode == 0, watch.stderr
+    # HPC Hub visits expanse: wulver has g00, so its waiting copy goes
+    assert ops.tidy(lab.sessions["expanse"], RUN, "expanse") == "open"
     q = lab.fake("bouchet") / "squeue.txt"
     q.write_text(q.read_text().replace(f"|{NAME}g02|PENDING", f"|{NAME}g02|RUNNING"))
     folders = {c["id"]: c["folder"] for c in lab.run["clusters"]}
@@ -249,7 +304,8 @@ def test_status_and_stop_over_a_run(lab):
     assert cells["g00"] == {"wulver": "done", "expanse": "cancelled", "bouchet": "waiting"}
     assert cells["g02"]["bouchet"] == "running" and cells["g01"]["expanse"] == "waiting"
     assert board["jobs"][0]["claimed_by"] == "wulver"
-    assert board["watchers"]["expanse"]["last_look"] and board["watchers"]["expanse"]["agent"] == "codex"
+    assert board["watchers"]["expanse"] == {"agent": "", "last_look": None, "kind": ""}
+    assert board["watchers"]["wulver"]["agent"] == "claude"
     assert board["watchers"]["wulver"]["last_look"] is None and board["watchers"]["wulver"]["kind"] == "scrontab"
     assert any(" wulver finished g00 " in e for e in board["events"]) and board["notes"] == []
     assert all(c["answered"] for c in board["clusters"].values())
@@ -261,7 +317,7 @@ def test_status_and_stop_over_a_run(lab):
     out = ops.stop(lab.sessions, lab.run, lab.said.append)
     assert out["bouchet"]["error"] == "Bouchet isn't connected"
     assert out["wulver"]["ok"] and out["wulver"]["cancelled"] == {"g01": "501", "g02": "502"}
-    assert out["expanse"]["cancelled"] == {"g01": "500", "g02": "501"}  # its g00 (502) the watcher cancelled
+    assert out["expanse"]["cancelled"] == {"g01": "500", "g02": "501"}  # its g00 (502) went before
     assert f"# hpc-hub-run-{RUN}" not in lab.log("wulver", "scrontab.txt")
     assert (lab.base("wulver") / "stopped").exists()
 
@@ -331,6 +387,17 @@ def test_a_cell_left_the_queue_with_nothing_logged():
     assert ops._cell("g01", "expanse", None, True, ev, "expanse") == "failed"  # killed (time, memory)
     assert ops._cell("g01", "expanse", "RUNNING", True, ev, "expanse") == "running"
     assert ops._cell("g02", "wulver", None, True, ev, "") == "waiting"  # not sent yet (a full queue)
+    ev.append((3, "wulver", "resubmitted", "g00", "", ""))
+    assert ops._cell("g00", "wulver", "PENDING", True, ev, "") == "fixed"  # waits again, with the fix
+
+
+def test_a_claim_ends_with_the_next_fix():
+    ev = [(1, "wulver", "fixed", "g00", "try 1", ""), (2, "wulver", "fixed", "g01", "try 1", "")]
+    assert ops._round("g00", ev) == 1
+    assert ops._owner(["expanse", "1000", "2", "0"], 1) == ""
+    assert ops._owner(["expanse", "1000", "2", "1"], 1) == "expanse"
+    assert ops._owner(["expanse", "1000", "2"], 1) == "expanse"  # an older HPC Hub's run: who fixed it kept it
+    assert ops._owner([], 0) == ""
 
 
 def test_the_app_names_every_state_a_cell_can_have():

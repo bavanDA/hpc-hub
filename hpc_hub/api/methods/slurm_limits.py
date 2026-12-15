@@ -22,7 +22,7 @@ def _billing(cfg, billing: dict | None, partition: str) -> dict | None:
     return billing and {**billing, "per_su": cfg.billing_per_su}
 
 
-@method("clusters.partitions")
+@method("clusters.partitions", slurm=True)
 def partitions(cluster: str, partition: str = "", qos: str = "", account: str = "") -> dict:
     """The choices for a job on this partition and QoS: longest time (minutes), cores and GB per job, memory per
     core, GPU caps ({"l40": 0}: not with this QoS) and the cost of an hour (None: no weights). known is false until
@@ -64,7 +64,7 @@ def partitions(cluster: str, partition: str = "", qos: str = "", account: str = 
             "billing": _billing(s.cfg, lim.billing_for(part, qos), part)}
 
 
-@method("clusters.hide_group")
+@method("clusters.hide_group", slurm=True)
 def hide_group(cluster: str, account: str, hide: bool = True) -> list[str]:
     """Leave a group to bill out of Get one (an ended course group), or bring it back. Answers the hidden ones."""
     app = config.load_app(config.APP_FILE)
@@ -80,7 +80,7 @@ def _only(partition: str, choices: list[str], yours: list[str]) -> str:
     return t("backend.compute.queueTakesOnly", queue=partition, choices=joined("backend.compute.joinOr", choices))
 
 
-@method("clusters.limits")
+@method("clusters.limits", slurm=True)
 def guide_for(cluster: str, saved: bool = False) -> dict:
     """What each queue lets one job ask for, read from Slurm now (see guide.guide), with what an hour costs on it.
     Also keeps what it read for the job dialogs. known is false when Slurm answered nothing. saved: what was read last
@@ -108,14 +108,14 @@ def _answer(s, got: limits.Limits) -> dict:
     return {"known": True, **out}
 
 
-@method("clusters.maintenance")
+@method("clusters.maintenance", slurm=True)
 def next_maintenance(cluster: str) -> dict | None:
     """The cluster-wide maintenance Slurm has booked next, read now. None: nothing booked."""
     found = maintenance.next_maintenance(hub().connected(cluster).ssh)
     return asdict(found) if found else None
 
 
-@method("clusters.gpus")
+@method("clusters.gpus", slurm=True)
 def gpus(cluster: str) -> dict:
     """The GPU types this cluster offers, from Slurm (known false: the docs' list)."""
     s = hub().session(cluster)

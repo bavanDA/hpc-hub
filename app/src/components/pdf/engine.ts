@@ -9,19 +9,31 @@ const FILES = {
   ...import.meta.glob('/node_modules/pdfjs-dist/standard_fonts/*.{pfb,ttf}', { query: '?url', import: 'default',
     eager: true }),
   ...import.meta.glob('/node_modules/pdfjs-dist/wasm/*.wasm', { query: '?url', import: 'default', eager: true }),
+  ...import.meta.glob('/node_modules/pdfjs-dist/cmaps/*.bcmap', { query: '?url', import: 'default', eager: true }),
 } as Record<string, string>
 const byName = Object.fromEntries(Object.entries(FILES).map(([k, v]) => [k.split('/').pop()!, v]))
+const fetched = new Map<string, Promise<ArrayBuffer>>()
 
-/** Hands pdf.js the bundled fonts and decoders instead of fetching them from a folder. */
+/** Hands pdf.js the bundled fonts, cmaps and decoders (cached across documents). */
 class BundledData {
   async fetch({ filename }: { kind: string; filename: string }): Promise<Uint8Array> {
     const url = byName[filename]
     if (!url) throw new Error(`No bundled ${filename}`)
-    return new Uint8Array(await (await fetch(url)).arrayBuffer())
+    let pending = fetched.get(filename)
+    if (!pending) {
+      pending = fetch(url).then((r) => {
+        if (!r.ok) throw new Error(`Failed to load ${filename}`)
+        return r.arrayBuffer()
+      })
+      fetched.set(filename, pending)
+    }
+    // Slice a fresh copy so pdf.js transferring the buffer into the worker never detaches our cached ArrayBuffer
+    return new Uint8Array((await pending).slice(0))
   }
 }
 
 let loading: Promise<{ lib: Lib; viewer: Viewer }> | null = null
+let sharedWorker: InstanceType<Lib['PDFWorker']> | null = null
 
 export function engine() {
   loading ??= (async () => {
@@ -35,8 +47,14 @@ export function engine() {
   return loading
 }
 
+function workerFor(lib: Lib) {
+  if (!sharedWorker || sharedWorker.destroyed) sharedWorker = new lib.PDFWorker()
+  return sharedWorker
+}
+
 export function open(lib: Lib, data: Uint8Array) {
-  // a copy, as pdf.js takes the buffer over; bundled fonts, so a PDF looks the same everywhere
-  return lib.getDocument({ data: data.slice(), BinaryDataFactory: BundledData, useWorkerFetch: false,
-    useSystemFonts: false, isEvalSupported: false, enableXfa: false } as Parameters<Lib['getDocument']>[0])
+  // enableHWA: GPU-accelerated 2D canvases instead of software willReadFrequently; reuse one worker across opens
+  return lib.getDocument({ data: data.slice(), worker: workerFor(lib), BinaryDataFactory: BundledData,
+    useWorkerFetch: false, useSystemFonts: false, isEvalSupported: false, enableHWA: true, enableXfa: false,
+  } as Parameters<Lib['getDocument']>[0])
 }

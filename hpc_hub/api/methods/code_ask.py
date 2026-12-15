@@ -67,7 +67,7 @@ def _launch(p: _Pending, node: str) -> None:
             raise RuntimeError(t("backend.code.notInstalled", agent=agent.name, cluster=s.cfg.name))
         if not node:
             alloc = s.allocation
-            if not (alloc and alloc.node):
+            if not (alloc and alloc.node) and getattr(s, "runs_slurm", True):  # a server without Slurm: there
                 p.state = "waiting_for_node"
             node = alloc.node if alloc and alloc.node else _node(s, None).node
         if p.cancelled:

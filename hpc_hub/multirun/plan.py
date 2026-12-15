@@ -79,26 +79,32 @@ def rotation(names: list[str], i: int, n: int) -> list[str]:
 
 def make_plan(jobs: list[dict], clusters: list[dict], limits: dict[str, dict]) -> dict:
     """jobs: [{"name", "script", "args", "mem": "500G", "cores": 32, "time"}]; clusters: [{"id", "name", "rank",
-    "agent"}], rank 1 the best; limits: {cluster id: {"max_node_mem_gb", "max_node_cores", "max_waiting_jobs",
-    "scrontab"}}, any of them None or missing when not known (then it isn't checked).
-    Returns {"clusters": [{"id", "rank", "eligible", "why", "order", "nice", "now"}, plus the cluster's "account"
-    and "qos" when it has them], "checks": [{"ok", "text"}],
+    "agent"}, and "jobs": False where Jobs here is off: it gets no jobs], rank 1 the best; limits: {cluster id:
+    {"max_node_mem_gb", "max_node_cores", "max_waiting_jobs", "scrontab"}}, any of them None or missing when not
+    known (then it isn't checked).
+    Returns {"clusters": [{"id", "rank", "eligible", "why", "order", "nice", "now"}, plus the cluster's "partition",
+    "account" and "qos" when it has them, and "jobs": False with Jobs here off (never eligible)], "checks": [{"ok",
+    "text"}, "nowhere": True on one that says a job can go to no cluster],
     "jobs": the jobs that can run, each with mem_gb}. "now": how many of its jobs go in its queue at once (the
-    watcher sends the rest when there is room)."""
+    rest go when there is room, bin/tidy.sh)."""
     checks: list[dict] = []
     good = _valid_jobs(jobs, checks)
     if not jobs:
         checks.append({"ok": False, "text": t("backend.multirun.plan.noJobs")})
     ranked = sorted(clusters, key=lambda c: int(c.get("rank") or 0))  # stable: equal ranks keep your order
-    fits = {c["id"]: _fit(c, good, limits.get(c["id"]) or {}) for c in ranked}
+    off = {c["id"] for c in ranked if c.get("jobs") is False}
+    fits = {c["id"]: ([], "") if c["id"] in off else _fit(c, good, limits.get(c["id"]) or {}) for c in ranked}
     eligible = [c for c in ranked if fits[c["id"]][0]]
     names = [j["name"] for j in good]
     out = []
     for c in ranked:
         fit, why = fits[c["id"]]
         entry = {"id": c["id"], "rank": c.get("rank"), "eligible": bool(fit), "why": why, "order": [], "nice": {},
-                 "now": 0, **{k: c[k] for k in ("account", "qos") if c.get(k)}}
-        if fit:
+                 "now": 0, **{k: c[k] for k in ("partition", "account", "qos") if c.get(k)}}
+        if c["id"] in off:
+            entry["jobs"] = False
+            checks.append({"ok": True, "text": t("backend.multirun.plan.noJobsHere", cluster=label(c))})
+        elif fit:
             order = [n for n in rotation(names, eligible.index(c), len(eligible)) if n in fit]
             cap = (limits.get(c["id"]) or {}).get("max_waiting_jobs")
             entry.update(order=order, nice={n: k * NICE_STEP for k, n in enumerate(order)},
@@ -113,8 +119,12 @@ def make_plan(jobs: list[dict], clusters: list[dict], limits: dict[str, dict]) -
             checks.append({"ok": False, "text": why})
         out.append(entry)
     if good and not eligible:
-        checks.append({"ok": False, "text": t("backend.multirun.plan.noCluster")})
-    elif len(eligible) == 1:
+        key = "allOff" if ranked and len(off) == len(ranked) else "noCluster"
+        checks.append({"ok": False, "text": t(f"backend.multirun.plan.{key}"), "nowhere": True})
+    elif nowhere := [n for n in names if not any(n in fits[c["id"]][0] for c in eligible)]:
+        checks.append({"ok": False, "nowhere": True,
+                       "text": tn("backend.multirun.plan.fitsNowhere", len(nowhere), jobs=listed(nowhere))})
+    if len(eligible) == 1:
         checks.append({"ok": True, "text": t("backend.multirun.plan.oneCluster", cluster=label(eligible[0]))})
     unknown = [label(c) for c in eligible if not (limits.get(c["id"]) or {}).get("max_node_mem_gb")]
     if unknown:

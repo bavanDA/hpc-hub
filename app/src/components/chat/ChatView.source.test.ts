@@ -212,7 +212,8 @@ describe('a long chat stays quick', () => {
   })
   it("opening a path is the same function from draw to draw (a new one draws every link in the chat again)", () => {
     expect(view).toContain('<Open.Provider value={open}>')
-    expect(view).toMatch(/const open = useCallback\(\(s: Spot\) => \{[\s\S]+?\}, \[\]\)/)
+    // setViewing is React's own setter: the same from draw to draw too
+    expect(view).toMatch(/const open = useCallback\(\(s: Spot\) => \{[\s\S]+?\}, \[(setViewing)?\]\)/)
   })
 })
 
@@ -243,7 +244,7 @@ describe('on the phone', () => {
 // 2026-12-08 owner: the folder in the chat's top bar should be clickable and open it in Code
 describe("the chat's folder opens in Code", () => {
   it('is a button that goes to Code with the folder, on the chat\'s cluster', () => {
-    expect(chatTitle).toMatch(/<button type="button" onClick=\{\(\) => go\('code', \{ cluster: tab\.cluster, folder: cwd \}\)\}/)
-    expect(chatTitle).toContain("title={t('code.markdown.openInCode', { path: cwd })}")
+    expect(chatTitle).toMatch(/<button type="button" onClick=\{\(\) => go\('code', \{ cluster: tab\.cluster, folder \}\)\}/)
+    expect(chatTitle).toContain("title={t('code.markdown.openInCode', { path: folder })}")
   })
 })

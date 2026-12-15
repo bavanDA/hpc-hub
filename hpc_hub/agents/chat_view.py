@@ -19,7 +19,7 @@ from ..terminals import tmux
 
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
-TAG = re.compile(r"^hpchub-claude-\d*-?([0-9a-f]{8})$")
+TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 
 # Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since}. Prints one JSON object.
 SCRIPT = r'''
@@ -681,14 +681,16 @@ def send_command(session: str, text: str, draft: str = "", node: str = "") -> st
     message is sent on its own, never added to what was there."""
     line = tmux.send_text(session, text, "", True)
     if draft:
-        line = f"tmux send-keys -t {shlex.quote(session + ':')} {clear_keys(draft)} && {line}"
+        target = shlex.quote(session + ":")
+        line = f"{tmux.leave_scroll(target)}tmux send-keys -t {target} {clear_keys(draft)} && {line}"
     return tmux.on(node, line)
 
 
 def clear_command(session: str, draft: str, node: str = "") -> str:
     """Empty Claude's input box without sending anything: text typed there in the terminal, or a message it gave back
     that you don't want (2026-11-30 report: a "۵" typed on a Persian keyboard sat in the box)."""
-    return tmux.on(node, f"tmux send-keys -t {shlex.quote(session + ':')} {clear_keys(draft)}")
+    target = shlex.quote(session + ":")
+    return tmux.on(node, f"{tmux.leave_scroll(target)}tmux send-keys -t {target} {clear_keys(draft)}")
 
 
 def key_command(session: str, key: str, node: str = "") -> str:
@@ -702,4 +704,5 @@ def key_command(session: str, key: str, node: str = "") -> str:
         keys = KEYS[key]
     else:
         raise ValueError(t("backend.chat.notAKey", pressed=key))
-    return tmux.on(node, f"tmux send-keys -t {shlex.quote(session + ':')} {keys}")
+    target = shlex.quote(session + ":")
+    return tmux.on(node, f"{tmux.leave_scroll(target)}tmux send-keys -t {target} {keys}")

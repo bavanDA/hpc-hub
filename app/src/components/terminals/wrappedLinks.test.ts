@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { linksAt } from './wrappedLinks'
+import { linksAt, pathsAt } from './wrappedLinks'
 
 const COLS = 40
 /** A screen of rows, each padded to COLS cells as the terminal keeps them. */
@@ -139,5 +139,70 @@ describe('ordinary links', () => {
   it('no link, no answer; past the end, no answer', () => {
     expect(linksAt(screen('just text'), COLS, 0)).toEqual([])
     expect(linksAt(screen('just text'), COLS, 5)).toEqual([])
+  })
+})
+
+// 2026-12-13 owner, of Claude Code naming an .html file it wrote in a Terminal tab: "It should have option to click
+// and show preview as well". File paths are links too (makeTab.ts shows them in the file viewer).
+describe('file paths in the output', () => {
+  const one = (text: string) => pathsAt(screen(text), COLS * 10, 0).map((f) => f.url)
+  const wide = (cols: number, ...rows: string[]) => (i: number) => i < rows.length ? rows[i].padEnd(cols, ' ') : undefined
+
+  it('an absolute path and a ~/ path are links, where they are on the row', () => {
+    expect(one('Wrote /home/jdoe/proj/notes/report.html')).toEqual(['/home/jdoe/proj/notes/report.html'])
+    expect(one('see ~/notes/plan.md and ~/a')).toEqual(['~/notes/plan.md', '~/a'])
+    const [f] = pathsAt(screen('Saved: /home/jdoe/a.txt'), COLS, 0)
+    expect(f.start).toEqual({ x: 8, y: 0 })
+    expect(f.end).toEqual({ x: 23, y: 0 })
+  })
+
+  it("a sentence's punctuation, quotes and brackets around it are not part of it", () => {
+    for (const [text, path] of [
+      ['Open /home/jdoe/proj/notes/report.html.', '/home/jdoe/proj/notes/report.html'],
+      ['files: /home/jdoe/a.py, /home/jdoe/b.py; done', '/home/jdoe/a.py'],
+      ['(in /home/jdoe/proj/out.log)', '/home/jdoe/proj/out.log'],
+      ['"/home/jdoe/my-data/run_1.csv"', '/home/jdoe/my-data/run_1.csv'],
+      ["'~/notes/report.html':", '~/notes/report.html'],
+      ['`/home/jdoe/x.sh`', '/home/jdoe/x.sh'],
+      ['at /home/jdoe/app.py:12:4', '/home/jdoe/app.py'],
+      ['--out=/scratch/jdoe/run/', '/scratch/jdoe/run/'],
+    ] as const) expect(one(text)[0]).toBe(path)
+    expect(one('files: /home/jdoe/a.py, /home/jdoe/b.py; done')).toEqual(['/home/jdoe/a.py', '/home/jdoe/b.py'])
+  })
+
+  it('words, commands and paths inside an address are not paths', () => {
+    for (const text of ['read and/or write', 'type /model or /exit', 'it is 3/4 done', 'a / b', '~ is home',
+      'see https://example.com/home/jdoe/report.html now', 'http://example.com:8080/a/b.html',
+      'file:///home/jdoe/a.html', 'example.com/home/jdoe/a.html', 'src/app/main.py', '//double/slash',
+      '/home//jdoe/x', '/home/jdoe/../x', '~jdoe/x', 'path/to/home/jdoe/a.txt'])
+      expect(one(text), text).toEqual([])
+    // an address and a path on one row: only the path
+    expect(one('https://example.com/a/b and /home/jdoe/c.html')).toEqual(['/home/jdoe/c.html'])
+  })
+
+  it('a long path cut over rows (the terminal wraps it) is one link on each of its rows', () => {
+    const path = '/home/jdoe/proj/notes/' + 'long-folder-name/'.repeat(4) + 'report.html'
+    const rows = ['Wrote it:', ...cut(path), 'Next step']
+    for (let y = 1; y <= cut(path).length; y++) {
+      const found = pathsAt(screen(...rows), COLS, y)
+      expect(found.map((f) => f.url)).toEqual([path])
+      expect(found[0].start).toEqual({ x: 1, y: 1 })
+    }
+    expect(pathsAt(screen(...rows), COLS, 0)).toEqual([])
+  })
+
+  it('a path cut in an indented box (Claude Code) is one link', () => {
+    const rows = ['  Saved the page to /home/jdoe/proj/no', '  tes/report.html', '']
+    expect(pathsAt(wide(39, ...rows), 39, 1).map((f) => f.url)).toEqual(['/home/jdoe/proj/notes/report.html'])
+  })
+
+  it('stays quick on a very long line', () => {
+    const cols = 200_000
+    for (const fill of ['a/'.repeat(cols / 2), ' /'.repeat(cols / 2), '/'.repeat(cols), 'x'.repeat(cols)]) {
+      const t0 = performance.now()
+      pathsAt(wide(cols, fill), cols, 0)
+      expect(performance.now() - t0).toBeLessThan(500)
+    }
+    expect(pathsAt(wide(cols, 'x '.repeat(5000) + '/home/jdoe/a.txt'), cols, 0).map((f) => f.url)).toEqual(['/home/jdoe/a.txt'])
   })
 })

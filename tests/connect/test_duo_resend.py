@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -123,8 +124,12 @@ def test_ending_the_vpn_sign_in_closes_hpc_hubs_sign_in_window(tmp_path, ours):
             os.kill(window, 0)
         except ProcessLookupError:
             return True
-        stat = f"/proc/{window}/stat"  # ended, but its new parent hasn't looked yet
-        return os.path.exists(stat) and open(stat).read().rsplit(")", 1)[1].split()[0] == "Z"
+        if not os.path.isdir("/proc/self"):  # macOS
+            return False
+        try:  # ended, but its new parent hasn't looked yet
+            return Path(f"/proc/{window}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+        except (FileNotFoundError, ProcessLookupError):  # it looked just now
+            return True
 
     deadline = time.monotonic() + (5 if ours else 0.5)
     while not gone() and time.monotonic() < deadline:

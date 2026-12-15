@@ -29,6 +29,7 @@ DIED = "HPC Hub's window went away without closing (it crashed, or was killed)"
 _file = None
 _lock = threading.Lock()
 _bye = False
+_ended = False  # the last line is written: nothing more goes in the file
 
 
 def path() -> Path:
@@ -48,6 +49,8 @@ class _Both:
     def write(self, s: str) -> int:
         n = self._first.write(s) if self._first else len(s)
         with _lock:
+            if _ended:  # a writer kept from before the end (a logging handler, a thread) says no more in the file
+                return n
             try:
                 self._second.write(s)
                 self._second.flush()
@@ -184,6 +187,10 @@ def bye() -> None:
 
 
 def _closed() -> None:
+    """The last line of the run: what still runs as Python ends (a thread that read the keyring) says no more in the
+    file, so a close stays a close (2026-12-13 CI: a keyring error came after "HPC Hub closed", twice: the second
+    time through a writer kept from before, which sys.stderr alone didn't stop)."""
+    global _ended
     with _lock:
         try:
             if _file:
@@ -191,6 +198,9 @@ def _closed() -> None:
                 _file.flush()
         except (OSError, ValueError):  # quiet: the log can't be written at the very end; nothing left to tell
             pass
+        _ended = True
+        if isinstance(sys.stderr, _Both):
+            sys.stderr = sys.stderr._first
 
 
 WINDOW = "window.log"  # the window's own (app/src-tauri/src/applog.rs): its panics, and its output after an update
