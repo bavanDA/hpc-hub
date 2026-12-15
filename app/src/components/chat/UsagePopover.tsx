@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../i18n'
 import { call } from '../../rpc'
+import { agoText, whenText } from './usageTimes'
 
 export type UsageWindow = { label: string; left: number; resets_at: number; reset_since: boolean }
 export type AgentUsage = {
@@ -16,28 +17,6 @@ export type AgentUsage = {
   untouched: string[]
 }
 export type UsageReport = { agents: AgentUsage[] }
-
-function agoText(ts: number): string {
-  if (!ts) return ''
-  const secs = Math.max(0, Math.floor(Date.now() / 1000 - ts))
-  if (secs < 60) return 'just now'
-  const mins = Math.floor(secs / 60)
-  if (mins < 60) return `${mins} min ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 48) return `${hrs} h ago`
-  return `${Math.floor(hrs / 24)} d ago`
-}
-
-function whenText(ts: number): string {
-  if (!ts) return ''
-  const d = new Date(ts * 1000)
-  const now = new Date()
-  const sameDay = d.toDateString() === now.toDateString()
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  if (sameDay) return `today ${time}`
-  const day = d.toLocaleDateString([], { weekday: 'short' })
-  return `${day} ${time}`
-}
 
 function barTone(left: number, resetSince: boolean): { text: string; bar: string } {
   if (resetSince) return { text: 'text-dim', bar: 'bg-ok-dot' }

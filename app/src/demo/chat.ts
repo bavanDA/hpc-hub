@@ -102,7 +102,7 @@ export const answers: Record<string, unknown> = {
             { label: 'Weekly', left: 63, resets_at: now + 3 * 86400, reset_since: false },
             { label: 'Weekly · Fable', left: 83, resets_at: now + 3 * 86400, reset_since: false },
           ], untouched: [] },
-        { id: 'codex', name: 'Codex', plan: 'Plus plan', as_of: now - 6 * 3600,
+        { id: 'codex', name: 'ChatGPT', plan: 'Plus plan', as_of: now - 6 * 3600,
           windows: [
             { label: 'Weekly', left: 97, resets_at: now + 2 * 86400, reset_since: false },
             { label: '5-hour', left: 100, resets_at: now - 1800, reset_since: true },

@@ -4,6 +4,8 @@ import json
 import shlex
 
 from ..core.ssh import SshMaster
+from ..core.text import t
+from .catalog import BY_ID
 
 # Runs on the cluster (python3 3.6+). Reads only non-secret local records written by Claude Code, Codex,
 # Antigravity (agy), and Cursor. Never makes network calls or reads credential files.
@@ -33,6 +35,10 @@ def parse_ts(val):
             import calendar
             return int(calendar.timegm(tuple(int(x) for x in m.groups()) + (0, 0, 0)))
     return 0
+
+def window(kind, n, model, left, rs):
+    """One limit window. kind week/hours/minutes/named; the desktop turns it into words (en.json)."""
+    return {"kind": kind, "n": n, "model": model, "left": left, "resets_at": rs, "reset_since": bool(rs and rs <= now)}
 
 def tail_lines(path, max_bytes=262144):
     try:
@@ -71,12 +77,12 @@ if os.path.isdir(claude_dir):
             rl = d.get("rate_limits") or d.get("rateLimits")
             if isinstance(rl, dict):
                 mapping = (
-                    ("seven_day", "Weekly"),
-                    ("seven_day_opus", "Weekly · Opus"),
-                    ("seven_day_fable", "Weekly · Fable"),
-                    ("fable", "Weekly · Fable"),
-                    ("seven_day_sonnet", "Weekly · Sonnet"),
-                    ("five_hour", "5-hour"),
+                    ("seven_day", ("week", 0, "")),
+                    ("seven_day_opus", ("week", 0, "Opus")),
+                    ("seven_day_fable", ("week", 0, "Fable")),
+                    ("fable", ("week", 0, "Fable")),
+                    ("seven_day_sonnet", ("week", 0, "Sonnet")),
+                    ("five_hour", ("hours", 5, "")),
                 )
                 for key, label in mapping:
                     info = rl.get(key)
@@ -87,19 +93,17 @@ if os.path.isdir(claude_dir):
                         left = pct_left(u * 100 if isinstance(u, (int, float)) and u <= 1.0 else u)
                         if left is not None:
                             rs = parse_ts(info.get("resets_at") or info.get("resetsAt"))
-                            windows.append({"label": label, "left": left, "resets_at": rs,
-                                            "reset_since": bool(rs and rs <= now)})
+                            windows.append(window(*label, left, rs))
                             seen_labels.add(label)
                             as_of = max(as_of, mtime)
             # Explicit quotaLimits rejection snapshot
             ql = d.get("quotaLimits")
             if isinstance(ql, dict) and ql.get("status") == "rejected":
                 rt = str(ql.get("rateLimitType") or "")
-                label = "5-hour" if "five" in rt else "Weekly"
+                label = ("hours", 5, "") if "five" in rt else ("week", 0, "")
                 if label not in seen_labels:
                     rs = parse_ts(ql.get("resetsAt") or ql.get("resets_at"))
-                    windows.append({"label": label, "left": 0, "resets_at": rs,
-                                    "reset_since": bool(rs and rs <= now)})
+                    windows.append(window(*label, 0, rs))
                     seen_labels.add(label)
                     as_of = max(as_of, mtime)
             # /usage local-command-stdout text if captured in transcript
@@ -110,19 +114,19 @@ if os.path.isdir(claude_dir):
                 for m in re.finditer(pat, txt, re.I):
                     kind, num, unit = m.group(1), int(m.group(2)), m.group(3).lower()
                     if "session" in kind.lower():
-                        label = "5-hour"
+                        label = ("hours", 5, "")
                     elif "(" in kind:
-                        label = "Weekly · " + kind.split("(", 1)[1].rstrip(")")
+                        label = ("week", 0, kind.split("(", 1)[1].rstrip(")").strip())
                     else:
-                        label = "Weekly"
+                        label = ("week", 0, "")
                     if label not in seen_labels:
                         left = num if unit == "left" else max(0, 100 - num)
-                        windows.append({"label": label, "left": left, "resets_at": 0, "reset_since": False})
+                        windows.append(window(*label, left, 0))
                         seen_labels.add(label)
                         as_of = max(as_of, mtime)
         if windows:
             break
-    agents.append({"id": "claude", "name": "Claude", "plan": plan, "as_of": as_of,
+    agents.append({"id": "claude", "plan": plan, "as_of": as_of,
                    "windows": windows, "untouched": []})
 
 # 2. Codex / ChatGPT (~/.codex)
@@ -148,7 +152,7 @@ if os.path.isdir(codex_dir):
                 continue
             pt = str(rl.get("plan_type") or "").strip()
             if pt:
-                plan = pt.capitalize() + " plan"
+                plan = pt
             as_of = parse_ts(d.get("timestamp")) or mtime
             for slot in ("secondary", "primary"):
                 info = rl.get(slot)
@@ -159,21 +163,19 @@ if os.path.isdir(codex_dir):
                     continue
                 mins = int(info.get("window_minutes") or 0)
                 if mins >= 10000:
-                    label = "Weekly"
+                    label = ("week", 0)
                 elif mins >= 240:
-                    label = f"{round(mins / 60)}-hour"
+                    label = ("hours", int(round(mins / 60.0)))
                 elif mins > 0:
-                    label = f"{mins}-min"
+                    label = ("minutes", mins)
                 else:
-                    label = "Weekly" if slot == "secondary" else "5-hour"
-                rs = parse_ts(info.get("resets_at"))
-                windows.append({"label": label, "left": left, "resets_at": rs,
-                                "reset_since": bool(rs and rs <= now)})
+                    label = ("week", 0) if slot == "secondary" else ("hours", 5)
+                windows.append(window(label[0], label[1], "", left, parse_ts(info.get("resets_at"))))
             if windows:
                 break
         if windows:
             break
-    agents.append({"id": "codex", "name": "Codex", "plan": plan, "as_of": as_of,
+    agents.append({"id": "codex", "plan": plan, "as_of": as_of,
                    "windows": windows, "untouched": []})
 
 # 3. Antigravity (~/.gemini/antigravity-cli)
@@ -211,9 +213,8 @@ if os.path.isdir(agy_dir):
                     if left == 100 and not rs:
                         untouched.append(label)
                     else:
-                        windows.append({"label": label, "left": left, "resets_at": rs,
-                                        "reset_since": bool(rs and rs <= now)})
-    agents.append({"id": "agy", "name": "Antigravity", "plan": plan, "as_of": as_of,
+                        windows.append(dict(window("named", 0, "", left, rs), label=label))
+    agents.append({"id": "agy", "plan": plan, "as_of": as_of,
                    "windows": windows, "untouched": untouched})
 
 # 4. Cursor (~/.cursor)
@@ -233,8 +234,8 @@ if os.path.isdir(cursor_dir):
         if isinstance(d, dict):
             tier = d.get("plan") or d.get("tier") or d.get("membershipType")
             if isinstance(tier, str) and tier.strip():
-                plan = tier.strip().capitalize() + " plan"
-    agents.append({"id": "cursor", "name": "Cursor", "plan": plan, "as_of": as_of,
+                plan = tier.strip()
+    agents.append({"id": "cursor", "plan": plan, "as_of": as_of,
                    "windows": windows, "untouched": []})
 
 print(json.dumps({"agents": agents}))
@@ -248,6 +249,33 @@ def read(ssh: SshMaster) -> dict:
         return {"agents": []}
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
-        return data if isinstance(data, dict) and isinstance(data.get("agents"), list) else {"agents": []}
     except (ValueError, IndexError):
         return {"agents": []}
+    if not isinstance(data, dict) or not isinstance(data.get("agents"), list):
+        return {"agents": []}
+    return {"agents": [_words(a) for a in data["agents"] if isinstance(a, dict) and a.get("id") in BY_ID]}
+
+
+def _label(w: dict) -> str:
+    """A window's name in words: Weekly, Weekly · Opus, 5-hour, 30-min, or the name Antigravity gave it."""
+    kind, n, model = w.get("kind"), w.get("n") or 0, str(w.get("model") or "")
+    if kind == "week":
+        return t("backend.agents.usage.weekModel", model=model) if model else t("backend.agents.usage.week")
+    if kind == "hours":
+        return t("backend.agents.usage.hours", n=n)
+    if kind == "minutes":
+        return t("backend.agents.usage.minutes", n=n)
+    return str(w.get("label") or "")
+
+
+def _words(a: dict) -> dict:
+    """One agent's card as the app shows it: its name and plan, and each window's name, in words from en.json."""
+    plan = str(a.get("plan") or "").strip()
+    return {
+        "id": a["id"], "name": BY_ID[a["id"]].name,
+        "plan": t("backend.agents.usage.plan", plan=plan[:1].upper() + plan[1:]) if plan else "",
+        "as_of": a.get("as_of") or 0,
+        "windows": [{"label": _label(w), "left": w.get("left", 0), "resets_at": w.get("resets_at") or 0,
+                     "reset_since": bool(w.get("reset_since"))} for w in a.get("windows") or [] if isinstance(w, dict)],
+        "untouched": [str(x) for x in a.get("untouched") or []],
+    }

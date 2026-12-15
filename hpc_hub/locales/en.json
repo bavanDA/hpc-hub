@@ -2964,7 +2964,13 @@
         "notStarted": "Not started, all left: {items}",
         "noRecord": "No usage record yet. Run /usage or send a message.",
         "noneFound": "No AI agent usage records found on this cluster yet.",
-        "footer": "Read from each program's own records; checking uses none of your limits. Claude's numbers update when Claude Code checks /usage."
+        "footer": "Read from each program's own records; checking uses none of your limits. Claude's numbers update when Claude Code checks /usage.",
+        "justNow": "just now",
+        "minAgo": "{n} min ago",
+        "hoursAgo": "{n} h ago",
+        "daysAgo": "{n} d ago",
+        "today": "today {time}",
+        "dayTime": "{day} {time}"
       },
       "view": {
         "copyReply": "Copy {who}'s reply",
@@ -7499,6 +7505,13 @@
         "claudeHint": "Use this session from claude.ai/code or the Claude app",
         "chatgptHint": "Use this session from the ChatGPT app, one session at a time",
         "antigravityHint": "Use this session from Antigravity on another device"
+      },
+      "usage": {
+        "week": "Weekly",
+        "weekModel": "Weekly · {model}",
+        "hours": "{n}-hour",
+        "minutes": "{n}-min",
+        "plan": "{plan} plan"
       }
     },
     "research": {

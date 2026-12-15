@@ -6,6 +6,10 @@ import subprocess
 import time
 
 from hpc_hub.agents import agent_usage, chat_agy, chat_cursor
+from hpc_hub.core import text
+
+AGENT_FOLDERS = {"CURSOR_DATA_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "XDG_CONFIG_HOME",
+                 "XDG_DATA_HOME", "HOMEDRIVE", "HOMEPATH"}
 
 
 class LocalHomeSsh:
@@ -13,7 +17,10 @@ class LocalHomeSsh:
         self.home = str(home)
 
     def _exec(self, command: str):
-        env = {**os.environ, "HOME": self.home}
+        # the fake home only: Windows Python finds ~ by USERPROFILE, not HOME, and an agent's own folder setting
+        # (CURSOR_DATA_DIR and the like) would point the cluster script at a real folder
+        env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
+        env.update(HOME=self.home, USERPROFILE=self.home)
         return subprocess.run(["bash", "-c", command], capture_output=True, text=True, env=env, timeout=20)
 
     def read(self, command: str, timeout: float = 20):
@@ -70,6 +77,38 @@ def test_agent_usage_reads_codex_and_claude_records(tmp_path):
     assert by_id["codex"]["windows"][1]["reset_since"] is True
     assert by_id["agy"]["windows"][0]["left"] == 6
     assert by_id["agy"]["untouched"] == ["5-hour · Gemini"]
+    assert [by_id[a]["name"] for a in ("claude", "codex", "agy")] == ["Claude", "ChatGPT", "Antigravity"]
+
+
+def test_usage_words_come_from_the_words_file(monkeypatch):
+    # the cluster sends what each limit is; its name, the agent's and the plan's are the app's words (en.json)
+    sent = {"agents": [
+        {"id": "codex", "plan": "pro", "as_of": 1, "untouched": [], "windows": [
+            {"kind": "week", "n": 0, "model": "", "left": 10, "resets_at": 0, "reset_since": False},
+            {"kind": "hours", "n": 5, "model": "", "left": 20, "resets_at": 0, "reset_since": False},
+            {"kind": "minutes", "n": 30, "model": "", "left": 30, "resets_at": 0, "reset_since": False}]},
+        {"id": "claude", "plan": "", "as_of": 0, "untouched": [], "windows": [
+            {"kind": "week", "n": 0, "model": "Opus", "left": 40, "resets_at": 0, "reset_since": False}]},
+        {"id": "agy", "plan": "", "as_of": 0, "untouched": [], "windows": [
+            {"kind": "named", "n": 0, "model": "", "label": "Weekly · Gemini", "left": 50, "resets_at": 0,
+             "reset_since": False}]},
+        {"id": "made-up", "plan": "", "as_of": 0, "untouched": [], "windows": []},
+    ]}
+
+    class Sent:
+        def read(self, command, timeout=20):
+            return subprocess.CompletedProcess(command, 0, json.dumps(sent) + "\n", "")
+
+    seen = []
+    monkeypatch.setattr(agent_usage, "t", lambda key, **v: seen.append(key) or text.t(key, **v))
+    got = {a["id"]: a for a in agent_usage.read(Sent())["agents"]}
+    assert set(got) == {"codex", "claude", "agy"}
+    assert got["codex"]["name"] == "ChatGPT" and got["codex"]["plan"] == "Pro plan"
+    assert [w["label"] for w in got["codex"]["windows"]] == ["Weekly", "5-hour", "30-min"]
+    assert got["claude"]["windows"][0]["label"] == "Weekly · Opus"
+    assert got["agy"]["windows"][0]["label"] == "Weekly · Gemini"
+    assert {"backend.agents.usage.week", "backend.agents.usage.hours", "backend.agents.usage.minutes",
+            "backend.agents.usage.weekModel", "backend.agents.usage.plan"} <= set(seen)
 
 
 def test_parse_agy_and_cursor_models():
