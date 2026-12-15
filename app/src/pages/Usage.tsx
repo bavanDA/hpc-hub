@@ -52,8 +52,9 @@ export function Usage() {
   const people = useRemote<People>('usage.people',
     ready && name ? { cluster: id, account: name, days: Number(days) } : null, tick)
   const storage = useRemote<Storage>('usage.storage', ready ? { cluster: id, account: name } : null, tick)
-  // the refresh button reads the cluster again now; else the backend's copy of the last minute serves
-  const load = useRemote<Busy>('usage.busy', id && single && tab === 'load' ? { cluster: id, fresh: tick > 0 } : null, tick)
+  // the refresh button reads the cluster again now; else (a visit) the backend's copy of the last minute serves
+  const load = useRemote<Busy>('usage.busy', id && single && tab === 'load' ? { cluster: id } : null, tick,
+    { fresh: true })
   const guide = useRemote<Guide>('clusters.limits', id && single && tab === 'limits' ? { cluster: id } : null, tick)
   // what was read last time, from this computer: shown at once while Slurm is asked again
   const savedGuide = useRemote<Guide>('clusters.limits', id && single && tab === 'limits'
