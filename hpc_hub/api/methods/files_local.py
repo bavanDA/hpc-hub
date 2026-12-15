@@ -15,7 +15,7 @@ from ..server import method
 from .files_copy import Transfer, emit, start
 
 LOCAL_EVERY = 0.5  # seconds between reads of a download's size on disk
-REMOTE_EVERY = 2.0  # seconds between asks for an upload's size on the cluster
+REMOTE_EVERY = 0.8  # seconds between asks for an upload's size on the cluster
 
 
 def local_size(path: Path) -> int:
@@ -70,7 +70,7 @@ def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upl
     p = t.progress
 
     def moved(n: int) -> None:
-        p.done = base + n
+        p.done = min(p.total, base + n) if p.total else base + n
         emit(t)
     code, err = stall.run(argv, measure, f"the upload of {upload}", every=every, cancelled=p.cancelled,
                           on_progress=moved, watch=bool(upload), log=log)
@@ -128,6 +128,7 @@ def upload(cluster: str, local_paths: list[str], remote_dir: str) -> dict:
         p = t.progress
         p.total = sum(sizes)
         t.status = ""
+        emit(t)
         for i, path in enumerate(paths):
             if p.cancelled.is_set():
                 raise RuntimeError(text.t("backend.files.cancelled"))
@@ -136,6 +137,7 @@ def upload(cluster: str, local_paths: list[str], remote_dir: str) -> dict:
                  lambda target=target: transfer.arrived(ssh, target), REMOTE_EVERY, sum(sizes[:i]), upload=path.name,
                  log=getattr(ssh, "log", None))
             p.done = sum(sizes[:i + 1])
+            emit(t)
         t.status = text.t("backend.files.doneSize", size=size_text(p.total))
 
     title = text.t("backend.files.uploadTitle", what=what, cluster=s.cfg.short_name, folder=remote_dir)

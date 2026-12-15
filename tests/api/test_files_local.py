@@ -144,6 +144,33 @@ def test_free_name():
     assert files_local.free_name(Path("/nonexistent"), "a.tar") == Path("/nonexistent/a.tar")
 
 
+def test_upload_emits_initial_total_and_arrived_uses_login_node(h, tmp_path):
+    (tmp_path / "a.txt").write_text("hello")
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    tid = files_local.upload("wulver", [str(tmp_path / "a.txt")], str(remote))["id"]
+    _wait(h, tid)
+    events = [d for n, d in h.events if n == "transfer" and d["id"] == tid]
+    # An in-progress event with total=5 and empty status (so UI renders a real progress bar immediately)
+    assert any(not e["finished"] and e["total"] == 5 and e["status"] == "" for e in events)
+
+    # transfer.arrived prefers ssh.on_login over ssh.run so GPFS/NFS clusters read the same node scp writes to
+    from hpc_hub.files import transfer
+    calls = []
+
+    class SplitSsh:
+        def on_login(self, cmd, timeout=120):
+            calls.append("login")
+            return SimpleNamespace(returncode=0, stdout="42\t1700000000.0\t/tmp/x\n", stderr="")
+
+        def run(self, cmd, timeout=120):
+            calls.append("compute")
+            return SimpleNamespace(returncode=0, stdout="0\n", stderr="")
+
+    assert transfer.arrived(SplitSsh(), "/tmp/x") == (42, "1700000000.0")
+    assert calls == ["login"]
+
+
 def test_free_name_counts_up(tmp_path):
     (tmp_path / ".bashrc").write_text("")
     (tmp_path / "notes.txt").write_text("")

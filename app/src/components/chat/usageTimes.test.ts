@@ -16,10 +16,11 @@ describe('Usage left times', () => {
     expect(agoText(0)).toBe('')
   })
 
-  it('names today, or the day', () => {
+  it('names today, weekday within 6 days, or calendar date when older', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 11, 14, 15, 0, 0))
     expect(whenText(new Date(2026, 11, 14, 18, 30).getTime() / 1000)).toMatch(/^today /)
     expect(whenText(new Date(2026, 11, 16, 18, 30).getTime() / 1000)).not.toMatch(/^today /)
+    expect(whenText(new Date(2026, 9, 6, 19, 30).getTime() / 1000)).toContain('Oct')
   })
 })

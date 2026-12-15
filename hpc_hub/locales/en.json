@@ -2926,6 +2926,7 @@
       },
       "transfer": {
         "progress": "{done} of {total}",
+        "progressPct": "{pct}% · {done} of {total}",
         "cancelFailed": "Cancel failed: {error}",
         "remove": "Remove from list"
       },
@@ -3004,6 +3005,8 @@
         "asOf": "as of {when}",
         "notStarted": "Not started, all left: {items}",
         "noRecord": "No usage record yet. Run /usage or send a message.",
+        "noLocal": "{name} does not save usage locally. Run /usage in its terminal to check.",
+        "checking": "Checking usage…",
         "noneFound": "No AI agent usage records found on this cluster yet.",
         "footer": "Read from each program's own records; checking uses none of your limits. Claude's numbers update when Claude Code checks /usage.",
         "justNow": "just now",
@@ -3011,7 +3014,8 @@
         "hoursAgo": "{n} h ago",
         "daysAgo": "{n} d ago",
         "today": "today {time}",
-        "dayTime": "{day} {time}"
+        "dayTime": "{day} {time}",
+        "dateTime": "{date}, {time}"
       },
       "view": {
         "copyReply": "Copy {who}'s reply",
@@ -7558,7 +7562,9 @@
         "week": "Weekly",
         "weekModel": "Weekly · {model}",
         "hours": "{n}-hour",
+        "hoursModel": "{n}-hour · {model}",
         "minutes": "{n}-min",
+        "minutesModel": "{n}-min · {model}",
         "plan": "{plan} plan"
       }
     },

@@ -41,7 +41,7 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
       .finally(() => setLoading(false))
   }, [cluster])
 
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => { setData(null); refresh() }, [refresh])
 
   useEffect(() => {
     if (!open) return
@@ -59,6 +59,81 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
     ? t('terminals.chat.usage.buttonLeft', { name: agentName, pct: primary.left })
     : t('terminals.chat.usage.button')
 
+  const body = (
+    <>
+      <div className="mb-3 flex items-center gap-2">
+        <h3 className="flex-1 text-base font-semibold">{t('terminals.chat.usage.title')}</h3>
+        <button type="button" onClick={refresh} disabled={loading}
+          aria-label={t('terminals.chat.usage.refresh')} title={t('terminals.chat.usage.refresh')}
+          className="grid size-7 place-items-center rounded-md text-dim hover:bg-hover hover:text-text disabled:opacity-50">
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+        </button>
+        <button type="button" onClick={() => setOpen(false)} aria-label={t('common.close')}
+          className="grid size-7 place-items-center rounded-md text-dim hover:bg-hover hover:text-text">
+          <X size={15} />
+        </button>
+      </div>
+      <div className="flex max-h-[65vh] flex-col gap-2.5 overflow-y-auto">
+        {loading && !data ? (
+          <p className="py-4 text-center text-sm text-dim">{t('terminals.chat.usage.checking')}</p>
+        ) : !data?.agents.length ? (
+          <p className="py-4 text-center text-sm text-dim">{t('terminals.chat.usage.noneFound')}</p>
+        ) : data.agents.map((a) => {
+          const active = a.id === agentId
+          const meta = [a.plan, a.as_of ? t('terminals.chat.usage.asOf', { when: agoText(a.as_of) }) : '']
+            .filter(Boolean).join(' · ')
+          return (
+            <div key={a.id} className={`rounded-xl border px-3.5 py-2.5 ${active
+              ? 'border-accent/45 bg-card' : 'border-line bg-card'}`}>
+              <div className="flex items-baseline gap-2">
+                <b className="font-semibold">{a.name}</b>
+                <span className="flex-1" />
+                {meta && <span className="text-xs text-dim">{meta}</span>}
+              </div>
+              {a.windows.length > 0 ? (
+                <div className="mt-2 flex flex-col gap-2.5">
+                  {a.windows.map((w, i) => {
+                    const tone = barTone(w.left, w.reset_since)
+                    const pct = w.reset_since ? 100 : w.left
+                    const right = w.resets_at
+                      ? t(w.reset_since ? 'terminals.chat.usage.newWindow' : 'terminals.chat.usage.resets',
+                        { when: whenText(w.resets_at) })
+                      : ''
+                    return (
+                      <div key={`${w.label}-${i}`} className="flex flex-col gap-1">
+                        <div className="flex items-baseline gap-2 text-xs">
+                          <span className="font-medium text-text">{w.label}</span>
+                          <span className={`font-semibold ${tone.text}`}>
+                            {w.reset_since ? t('terminals.chat.usage.resetSince')
+                              : t('terminals.chat.usage.pctLeft', { pct: w.left })}</span>
+                          <span className="flex-1" />
+                          {right && <span className="text-dim">{right}</span>}
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-inset">
+                          <div className={`h-full rounded-full transition-all duration-300 ${tone.bar}`}
+                            style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : a.untouched.length === 0 ? (
+                <p className="mt-1.5 text-xs text-dim">
+                  {a.id === 'cursor' ? t('terminals.chat.usage.noLocal', { name: a.name })
+                    : t('terminals.chat.usage.noRecord')}</p>
+              ) : null}
+              {a.untouched.length > 0 && (
+                <p className="mt-2 text-xs text-dim">
+                  {t('terminals.chat.usage.notStarted', { items: a.untouched.join(', ') })}</p>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      <p className="mt-3 text-xs leading-relaxed text-dim">{t('terminals.chat.usage.footer')}</p>
+    </>
+  )
+
   return (
     <div ref={box} className="relative shrink-0">
       <button type="button" onClick={() => { if (!open) refresh(); setOpen(!open) }}
@@ -70,76 +145,22 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
         <BarChart3 size={14} aria-hidden />
         <span>{label}</span>
       </button>
-      {open && (
+      {open && phone && (
+        <div className="fixed inset-0 z-50 flex flex-col justify-end bg-scrim"
+          style={{ bottom: 'var(--kb, 0px)' }} onClick={() => setOpen(false)}>
+          <div role="dialog" aria-label={t('terminals.chat.usage.title')} onClick={(e) => e.stopPropagation()}
+            className="chat-in rounded-t-2xl border-t border-line bg-raised p-4 pb-[calc(var(--bottom,0px)+16px)]
+              shadow-[var(--shadow-dialog)]">
+            <div className="mx-auto mb-2 h-1 w-9 rounded-full bg-line-strong" />
+            {body}
+          </div>
+        </div>
+      )}
+      {open && !phone && (
         <div role="dialog" aria-label={t('terminals.chat.usage.title')}
-          className="menu-in absolute top-full right-0 z-30 mt-1.5 w-[380px] max-w-[92vw] rounded-2xl bg-raised p-4
-            shadow-[var(--shadow-menu)]">
-          <div className="mb-3 flex items-center gap-2">
-            <h3 className="flex-1 text-base font-semibold">{t('terminals.chat.usage.title')}</h3>
-            <button type="button" onClick={refresh} disabled={loading}
-              aria-label={t('terminals.chat.usage.refresh')} title={t('terminals.chat.usage.refresh')}
-              className="grid size-7 place-items-center rounded-md text-dim hover:bg-hover hover:text-text disabled:opacity-50">
-              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-            </button>
-            <button type="button" onClick={() => setOpen(false)} aria-label={t('common.close')}
-              className="grid size-7 place-items-center rounded-md text-dim hover:bg-hover hover:text-text">
-              <X size={15} />
-            </button>
-          </div>
-          <div className="flex max-h-[65vh] flex-col gap-2.5 overflow-y-auto">
-            {!data?.agents.length ? (
-              <p className="py-4 text-center text-sm text-dim">{t('terminals.chat.usage.noneFound')}</p>
-            ) : data.agents.map((a) => {
-              const active = a.id === agentId
-              const meta = [a.plan, a.as_of ? t('terminals.chat.usage.asOf', { when: agoText(a.as_of) }) : '']
-                .filter(Boolean).join(' · ')
-              return (
-                <div key={a.id} className={`rounded-xl border px-3.5 py-2.5 ${active
-                  ? 'border-accent/45 bg-card' : 'border-line bg-card'}`}>
-                  <div className="flex items-baseline gap-2">
-                    <b className="font-semibold">{a.name}</b>
-                    <span className="flex-1" />
-                    {meta && <span className="text-xs text-dim">{meta}</span>}
-                  </div>
-                  {a.windows.length > 0 ? (
-                    <div className="mt-2 flex flex-col gap-2.5">
-                      {a.windows.map((w) => {
-                        const tone = barTone(w.left, w.reset_since)
-                        const pct = w.reset_since ? 100 : w.left
-                        const right = w.resets_at
-                          ? t(w.reset_since ? 'terminals.chat.usage.newWindow' : 'terminals.chat.usage.resets',
-                            { when: whenText(w.resets_at) })
-                          : ''
-                        return (
-                          <div key={w.label} className="flex flex-col gap-1">
-                            <div className="flex items-baseline gap-2 text-xs">
-                              <span className="font-medium text-text">{w.label}</span>
-                              <span className={`font-semibold ${tone.text}`}>
-                                {w.reset_since ? t('terminals.chat.usage.resetSince')
-                                  : t('terminals.chat.usage.pctLeft', { pct: w.left })}</span>
-                              <span className="flex-1" />
-                              {right && <span className="text-dim">{right}</span>}
-                            </div>
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-inset">
-                              <div className={`h-full rounded-full transition-all duration-300 ${tone.bar}`}
-                                style={{ width: `${pct}%` }} />
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <p className="mt-1.5 text-xs text-dim">{t('terminals.chat.usage.noRecord')}</p>
-                  )}
-                  {a.untouched.length > 0 && (
-                    <p className="mt-2 text-xs text-dim">
-                      {t('terminals.chat.usage.notStarted', { items: a.untouched.join(', ') })}</p>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-          <p className="mt-3 text-xs leading-relaxed text-dim">{t('terminals.chat.usage.footer')}</p>
+          className="menu-in absolute top-full right-0 z-30 mt-1.5 w-[380px] max-w-[92vw] rounded-2xl border border-line
+            bg-raised p-4 shadow-[var(--shadow-menu)]">
+          {body}
         </div>
       )}
     </div>
