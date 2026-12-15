@@ -38,6 +38,8 @@ import { needsSignIn, setupUrl, university, type SetupStatus } from './setup'
 import { lastPage, LAYOUT, PAGES, rememberPage, search, toTop, type Item, type PageId, type RowId } from './settingsPages'
 import { ThemePicker } from './ThemePicker'
 import { experimentsOf, fontsOf, type Experiments, type Preferences, type Profiles } from './types'
+import { VpnOnlyChoice } from './VpnOnlyChoice'
+import { vpnOnlyWords } from './vpnOnly'
 
 const ICONS: Record<PageId, LucideIcon> = {
   general: Contrast, clusters: Server, terminals: SquareTerminal, phone: Smartphone, updates: RefreshCw, help: CircleHelp,
@@ -140,6 +142,9 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
               }).catch((e: Error) => toast(e.message))
             }} /> }
       }),
+      // what Connect VPN only connects: HPC Hub only (the default, no administrator) or the whole computer
+      vpnOnly: () => [{ key: 'vpnOnly', words: vpnOnlyWords(), node: <VpnOnlyChoice key="vpnOnly"
+        value={prefs.vpn_only_for ?? 'hpc_hub'} onChange={(vpn_only_for) => save({ vpn_only_for })} /> }],
       // off (the default): links open in the system browser and HPC Hub doesn't look at Chrome at all
       chromeProfiles: () => toggle('chromeProfiles', t('app.settings.chromeProfiles'), t('app.settings.chromeProfilesNote'),
         prefs.chrome_profiles, (on) => save({ chrome_profiles: on })),
@@ -192,6 +197,7 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
     }
     const notes: Partial<Record<(typeof LAYOUT)[number]['section'], string | undefined>> = {
       clusters: t('app.settings.clustersNote'),
+      vpnOnly: t('app.settings.vpnOnly.note'),
       links: prefs.chrome_profiles ? t('app.settings.linksNote') : t('app.settings.linksOffNote'),
       tryEarly: t('app.settings.experimentalNote'),
       paperAgent: t('app.settings.papers.note'),

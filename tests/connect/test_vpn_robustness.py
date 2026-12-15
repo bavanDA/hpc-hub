@@ -365,11 +365,15 @@ def test_helper_vpn_up_cancels_immediately_and_calls_down(monkeypatch):
     assert polls == 2
 
 
-def test_session_yale_vpn_only_uses_local_vpn_without_admin(monkeypatch):
-    """A cluster with a key_page (Yale) uses LocalVpn even in vpn_only mode so setup never needs admin."""
+@pytest.mark.parametrize("key_page", ["https://sshkeys.ycrc.yale.edu/", ""])
+def test_session_vpn_only_uses_local_vpn_without_admin(monkeypatch, key_page):
+    """VPN only uses LocalVpn by default, for a cluster with a key_page (Yale) or without (2026-12-15, owner), so
+    it never needs admin; the helper only when Settings says the whole computer."""
     monkeypatch.setattr(vpn_local, "used", lambda cfg: True)
     monkeypatch.setattr(vpn_helper, "needs_helper", lambda: True)
-    cfg = _cfg("yale-test", key_page="https://sshkeys.ycrc.yale.edu/")
+    cfg = _cfg("yale-test", key_page=key_page)
     s = session.ClusterSession(cfg, AskpassServer(), _listener())
     s.vpn_only = True
     assert isinstance(s.vpn, vpn_local.LocalVpn)
+    s.vpn_whole = True
+    assert type(s.vpn) is vpn_helper.HelperVpn and s.vpn.vpn_only

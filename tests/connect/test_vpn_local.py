@@ -306,12 +306,13 @@ def system(monkeypatch, name: str) -> None:
     monkeypatch.setattr(vpn_helper, "WINDOWS", name == "windows")  # its prompt names the system
 
 
-def session(vpn_only: bool = False):
+def session(vpn_only: bool = False, whole: bool = False):
+    """whole: VPN only for the whole computer (Settings, Clusters), the system's VPN."""
     from hpc_hub.connect.session import ClusterSession
     lines: list[str] = []
     s = ClusterSession(cluster("vpn.example.edu"), None,
                        SimpleNamespace(state_changed=lambda s: None, log=lambda s, line: lines.append(line)))
-    s.vpn_only = vpn_only
+    s.vpn_only, s.vpn_whole = vpn_only, vpn_only and whole
     return s, lines
 
 
@@ -356,10 +357,13 @@ def test_without_its_programs_connecting_falls_back_to_the_helper_and_says_why(w
 
 
 @pytest.mark.parametrize("name", ["windows", "mac"])
-def test_vpn_only_uses_the_helper_on_windows_and_macos(windows, monkeypatch, name):
-    """VPN only is for the computer's other programs, which HPC Hub's own VPN doesn't carry."""
+def test_vpn_only_uses_the_helper_on_windows_and_macos_for_the_whole_computer(windows, monkeypatch, name):
+    """VPN only is HPC Hub's own VPN, no administrator (2026-12-15, owner); for the whole computer (Settings), the
+    computer's other programs use it too, so it is the helper's."""
     system(monkeypatch, name)
     s, _ = session(vpn_only=True)
+    assert vpn_local.is_local(s.vpn)
+    s, _ = session(vpn_only=True, whole=True)
     assert type(s.vpn) is vpn_helper.HelperVpn and s.vpn.vpn_only
 
 
@@ -376,7 +380,7 @@ def test_after_a_restart_vpn_only_from_before_is_picked_up_on_the_helper(windows
     s.adopt("")
     assert (s.state, s.vpn_only, s.vpn_used) == (State.CONNECTED, True, True)
     assert type(s.vpn) is vpn_helper.HelperVpn
-    up.update(own=True, helper=False)  # HPC Hub's own VPN without its SSH login is no VPN only: Connect uses it
+    up.update(own=True, helper=False)  # HPC Hub's own VPN without its SSH login, not noted as VPN only: Connect's
     s, lines = session()
     s.adopt("")
     assert s.state == State.DISCONNECTED and not s.vpn_only
@@ -390,7 +394,7 @@ def test_not_now_at_the_helpers_prompt_means_no_vpn_only_this_time(windows, monk
     monkeypatch.setattr(vpn_helper.HelperVpn, "is_active", lambda self: False)
     monkeypatch.setattr("hpc_hub.connect.session.reachable", lambda host, port, timeout=3.0: True)
     asked: list[str] = []
-    s, _ = session(vpn_only=True)
+    s, _ = session(vpn_only=True, whole=True)
     s._confirm = lambda title, text: asked.append(text) or False
     with pytest.raises(VpnError) as e:
         s._bring_up_vpn(Login("jdoe", "pw"), "token")
@@ -564,12 +568,14 @@ def test_linux_keeps_networkmanagers_vpn_only_if_something_is_missing(linux, mon
     assert type(s.vpn) is Vpn
 
 
-def test_linux_vpn_only_is_networkmanagers(linux):
+def test_linux_vpn_only_for_the_whole_computer_is_networkmanagers(linux):
     from hpc_hub.connect.session import ClusterSession
     from hpc_hub.connect.vpn import Vpn
     s = ClusterSession(cluster("vpn.example.edu"), None, SimpleNamespace(state_changed=print, log=print))
     assert vpn_local.is_local(s.vpn)
-    s.vpn_only = True  # for the whole computer: the own VPN carries only HPC Hub's connections
+    s.vpn_only = True  # HPC Hub only, the default (2026-12-15, owner)
+    assert vpn_local.is_local(s.vpn)
+    s.vpn_whole = True  # for the whole computer: the own VPN carries only HPC Hub's connections
     assert type(s.vpn) is Vpn
 
 

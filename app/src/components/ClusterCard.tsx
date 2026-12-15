@@ -20,6 +20,7 @@ import { LogView } from './clusters/LogView'
 import { isServer, machineLine, noSlurm } from './clusters/server'
 import { dropCluster } from './clusters/store'
 import { SettingsDialog } from './clusters/SettingsDialog'
+import { VpnKind } from './clusters/VpnKind'
 import { ConfirmDialog } from './e/ConfirmDialog'
 import { EButton } from './e/EButton'
 import { StatusDot, type Tone } from './e/StatusDot'
@@ -155,6 +156,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         )}
         {s.state === WAITING && <p className="-mt-1 text-sm text-dim">
           {t('clusters.card.waitingForNode')}</p>}
+        {vpnOnly && <VpnKind kind={s.vpn_kind} />}
 
         {connected && (
           <>

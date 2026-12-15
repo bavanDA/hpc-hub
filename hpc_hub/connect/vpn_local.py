@@ -5,9 +5,10 @@ computer's network is untouched, so only HPC Hub's own connections use the VPN. 
 sleeps, where NetworkManager's VPN signs out.
 
 Connecting a cluster always uses it when this HPC Hub has its programs (2026-12-02, owner: "why is it optional?
-make it enable always"); without them (an old or partial install) the system's VPN does, as before. VPN only is for
-the computer's other programs, which this VPN doesn't carry, so it is always the system's: NetworkManager's on
-Linux, the VPN helper's on Windows and macOS (connect/session.py, the vpn property).
+make it enable always"); without them (an old or partial install) the system's VPN does, as before. VPN only uses
+it too unless Settings (Clusters) says the whole computer: then the system's VPN, NetworkManager's on Linux, the VPN
+helper's on Windows and macOS, which the browser and other programs use as well (2026-12-15, owner; connect/session.py,
+the vpn property).
 On Linux the computer's openconnect runs it (upstream has --script-tun).
 
 macOS's openconnect has --script-tun (the tunnel is a socket, VPNFD); stopping it with SIGTERM logs out and hangs
@@ -216,8 +217,8 @@ def system_openconnect() -> Path | None:
 
 
 def used(cfg: ClusterConfig) -> bool:
-    """Does connecting cfg (not VPN only) use HPC Hub's own VPN? Always, where its programs are. A choice saved in
-    app.toml by an older HPC Hub (vpn_mode, own_vpn) is no longer read."""
+    """Can cfg use HPC Hub's own VPN? Always, where its programs are: Connect does, and VPN only unless Settings says
+    the whole computer. A choice saved in app.toml by an older HPC Hub (vpn_mode, own_vpn) is no longer read."""
     return cfg.vpn.enabled and not missing()
 
 
