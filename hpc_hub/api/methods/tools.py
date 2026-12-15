@@ -19,6 +19,7 @@ from ...compute.slurm import Allocation
 from ...connect import nodes
 from ...connect.session import say
 from ...core import remote
+from ...core.text import t
 from ...files import remote_fs
 from ...terminals import tmux
 from ..hub import hub
@@ -240,13 +241,13 @@ def install_script(a: catalog.Agent) -> str:
     agent, then sign in so the agent is ready right away. Ends in a shell, so the terminal stays open to read."""
     login = catalog.LOGIN.get(a.id, "")
     if login:
-        done = f"{a.name} is installed. Starting sign-in to {a.name}..."
-        ok_msg = shlex.quote(f"{a.name} is ready. You can start it from HPC Hub now.")
-        retry_msg = shlex.quote(f"Sign-in did not finish. You can sign in again by starting {a.name} from HPC Hub.")
+        done = str(t("backend.agents.install.signingIn", name=a.name))
+        ok_msg = shlex.quote(str(t("backend.agents.install.ready", name=a.name)))
+        retry_msg = shlex.quote(str(t("backend.agents.install.signInUnfinished", name=a.name)))
         after = (f'export PATH="$HOME/.local/bin:$PATH"; '
                  f"if {login}; then echo; echo {ok_msg}; else echo; echo {retry_msg}; fi; ")
     else:
-        done = f"{a.name} is installed. Start it again from HPC Hub: the first start asks you to sign in to {a.name}."
+        done = str(t("backend.agents.install.startAgain", name=a.name))
         after = ""
     return installer_script(a.name, catalog.INSTALL[a.id], _default_command(a), done, after=after)
 
