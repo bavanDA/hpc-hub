@@ -6625,7 +6625,6 @@
       "noResources": "HPC Hub can't find its VPN files (no resources folder)",
       "noWindowsId": "Could not find your Windows account id",
       "helperNotShipped": "The VPN helper is missing from this HPC Hub ({program})",
-      "helperNotInstalled": "The VPN helper was not installed (permission was not given, or it failed)",
       "helperSilent": "The VPN helper was installed but doesn't answer",
       "noAdmin": "If you don't have one: connect with your university's own VPN app (the one IT installs), or use the campus network. Then HPC Hub needs no VPN of its own.",
       "askAdmin": "This Windows account isn't an administrator, so Windows asks for an administrator's name and password, once. {ways}",
@@ -6643,7 +6642,10 @@
       "vpnOnlyNeedsHelper": "VPN only needs the VPN helper, which asks for your permission once. Choose VPN only again and allow it to connect your other programs. Connect works without it.",
       "vpnOnlyNeedsHelperNoAdmin": "VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}",
       "vpnOnlyInstallFailed": "{error}. VPN only needs the VPN helper, which asks for your permission once. Choose VPN only again to try once more. Connect works without it.",
-      "vpnOnlyInstallFailedNoAdmin": "{error}. VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}"
+      "vpnOnlyInstallFailedNoAdmin": "{error}. VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}",
+      "helperDeclined": "You declined permission, so the VPN helper was not installed",
+      "helperFailed": "The VPN helper could not be installed: {why}",
+      "exitCode": "exit code {code}"
     },
     "app": {
       "sdscCodeSignIn": "Choose Log In Using Globus, then ACCESS CI, and sign in with your ACCESS login.",
