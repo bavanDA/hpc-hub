@@ -7669,7 +7669,9 @@
       "dayTime": "{month} {day}, {clock}"
     },
     "clusters": {
-      "keyPageCampus": "That page only loads on campus or on the VPN."
+      "keyPageCampus": "That page only loads on campus or on the VPN.",
+      "queuesUnread": "The cluster didn't say how busy its queues are: {why}",
+      "queuesUnreadNoReason": "The cluster didn't say how busy its queues are (exit code {code})."
     },
     "multirun": {
       "joinComma": "{first}, {rest}",

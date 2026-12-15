@@ -11,11 +11,19 @@ import re
 from dataclasses import asdict, dataclass, field
 
 from ... import clusters
+from ...core.ssh import SshMaster
+from ...core.text import t
 from .. import gpus
+from .sections import answer
 
 UP, NODES, QUEUE = "HPCHUB_UP", "HPCHUB_NODES", "HPCHUB_QUEUE"
-COMMAND = (f"echo {UP}; sinfo -h -o '%P|%a' 2>/dev/null; echo {NODES}; scontrol -o show nodes 2>/dev/null; "
-           f"echo {QUEUE}; squeue -h -a -o '%P|%T' 2>/dev/null | sort | uniq -c")
+# its exit code is scontrol's, 127 with a tool missing (ssh.read then asks the login node, and ssh looks for Slurm's
+# PATH again): ending in `sort | uniq -c` it was always 0, and a failed read showed as "no queues" (review of PR 12)
+COMMAND = ("if command -v sinfo >/dev/null 2>&1 && command -v scontrol >/dev/null 2>&1 "
+           "&& command -v squeue >/dev/null 2>&1; then "
+           f"echo {UP}; sinfo -h -o '%P|%a' 2>/dev/null; echo {NODES}; scontrol -o show nodes; s=$?; "
+           f"echo {QUEUE}; squeue -h -a -o '%P|%T' 2>/dev/null | sort | uniq -c; (exit $s); "
+           "else echo 'scontrol: command not found' >&2; (exit 127); fi")
 OFFLINE = re.compile(r"DOWN|DRAIN|MAINT|NOT_RESPONDING|POWER|INVAL|FAIL|FUTURE|UNKNOWN")
 FIELD = re.compile(r"(\w+)=(\S*)")
 
@@ -130,6 +138,17 @@ def _count(r: Row, offline: bool, busy: bool, used: int, total: int) -> None:
     r.used += min(used, total)
     if busy:
         r.nodes_used += 1
+
+
+def read(ssh: SshMaster, cluster_id: str) -> Load:
+    """The load, read now. A read that failed with no queue to show raises: the tab says why, not "no queues"."""
+    res = ssh.read(COMMAND, timeout=60)
+    load = parse(answer(ssh, res, "Queues"), cluster_id)
+    if res.returncode != 0 and not load.rows:
+        said = (res.stderr or "").strip().splitlines()[-1:]
+        raise RuntimeError(t("backend.clusters.queuesUnread", why=said[0][:300]) if said
+                           else t("backend.clusters.queuesUnreadNoReason", code=res.returncode))
+    return load
 
 
 def as_json(load: Load) -> dict:

@@ -1,7 +1,16 @@
 """How busy a cluster is (compute/usage/busy.py). 2026-12-12: OnDemand's System Status, each queue's cores or GPUs in
 use, for Usage's Queues tab."""
 
+import os
+import shutil
+import stat
+import subprocess
+import sys
+
+import pytest
+
 from hpc_hub.compute.usage import busy as load
+from hpc_hub.core.ssh import SLURM_MISSING
 
 TEXT = """HPCHUB_UP
 general*|up
@@ -75,3 +84,51 @@ def test_nothing_from_nothing():
 def test_the_command_reads_only():
     for word in ("sinfo -h -o '%P|%a'", "scontrol -o show nodes", "squeue -h -a -o '%P|%T'"):
         assert word in load.COMMAND
+
+
+def _tools(tmp_path, scontrol_exit=0, missing=""):
+    """A folder of fake Slurm tools (and sort, uniq) to run the command against, as the only PATH."""
+    node = "NodeName=n0042 CPUAlloc=8 CPUTot=64 Partitions=general State=MIXED"
+    out = {"sinfo": "echo 'general*|up'", "squeue": "echo 'general|RUNNING'",
+           "scontrol": f"echo '{node}'; exit {scontrol_exit}"}
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    for name, body in out.items():
+        if name != missing:
+            (folder / name).write_text(f"#!/bin/sh\n{body}\n")
+            (folder / name).chmod(stat.S_IRWXU)
+    for tool in ("sort", "uniq"):
+        os.symlink(shutil.which(tool), folder / tool)
+    return folder
+
+
+def _run(folder):
+    return subprocess.run([shutil.which("bash"), "-c", load.COMMAND], capture_output=True, text=True,
+                          env={"PATH": str(folder)}, timeout=30)
+
+
+needs_bash = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"),
+                                reason="the command runs in the cluster's shell")
+
+
+@needs_bash
+def test_the_command_says_when_a_slurm_tool_is_missing(tmp_path):
+    """Review of PR 12: the command ended in `sort | uniq -c`, so it always exited 0, and ssh.read's fallback from
+    a node without Slurm to the login node (exit code 127) never fired."""
+    res = _run(_tools(tmp_path, missing="scontrol"))
+    assert res.returncode == 127
+    assert SLURM_MISSING.search(res.stderr)  # what makes ssh look for Slurm's PATH again
+
+
+@needs_bash
+def test_the_command_fails_when_the_nodes_cant_be_read(tmp_path):
+    res = _run(_tools(tmp_path, scontrol_exit=1))
+    assert res.returncode != 0
+
+
+@needs_bash
+def test_the_command_reads_the_queues_and_exits_0(tmp_path):
+    res = _run(_tools(tmp_path))
+    assert res.returncode == 0, res.stderr
+    r = load.parse(res.stdout).rows[0]
+    assert (r.queue, r.used, r.total, r.running) == ("general", 8, 64, 1)
