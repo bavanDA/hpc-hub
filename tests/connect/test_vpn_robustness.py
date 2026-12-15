@@ -104,24 +104,63 @@ def test_local_vpn_down_stops_orphaned_tunnel_when_openconnect_already_died(tmp_
     assert not v._pid_file().exists()
 
 
-def test_local_vpn_down_stops_orphaned_tunnel_after_app_restart(tmp_path, monkeypatch):
-    """After a crash/restart (no in-memory proc), down() must still clean up an orphaned tunnel pid."""
+@pytest.mark.parametrize(("since_now", "stopped"), [("1000", True), ("2000", False), ("", False)])
+def test_local_vpn_down_stops_orphaned_tunnel_after_app_restart(tmp_path, monkeypatch, since_now, stopped):
+    """After a crash/restart (no in-memory proc), down() still ends the orphaned tunnel it noted, and only that one:
+    after a reboot the pid file can name a pid Windows gave to another cluster's tunnel since (same program name,
+    another start time), and Connect on this cluster ended that one (review of PR #17)."""
     monkeypatch.setattr(vpn_android, "runtime_dir", lambda: tmp_path)
     monkeypatch.setattr(vpn_local, "runtime_dir", lambda: tmp_path)
     v = vpn_local.LocalVpn(_cfg("orphan2"), lambda _: None)
 
     (tmp_path / "vpn-orphan2.json").write_text(json.dumps({"pid": 999991, "port": 55555}))
     v._pid_file().write_text("525252")
+    (tmp_path / "vpn-orphan2.tunnel.json").write_text(json.dumps({"pid": 525252, "since": "1000"}))
 
     ended: list[int] = []
     monkeypatch.setattr(v, "_running", lambda pid: False)
     monkeypatch.setattr(vpn_local, "_ours", lambda pid, name: pid == 525252 and name == vpn_local.TUNNEL)
+    monkeypatch.setattr(vpn_local, "started", lambda pid: since_now if pid == 525252 else "")
     monkeypatch.setattr(vpn_local, "end", lambda pid: ended.append(pid))
 
     v.down()
-    assert ended == [525252]
+    assert ended == ([525252] if stopped else [])
     assert not v._pid_file().exists()
     assert not (tmp_path / "vpn-orphan2.json").exists()
+    assert not (tmp_path / "vpn-orphan2.tunnel.json").exists()
+
+
+def test_local_vpn_down_leaves_an_unnoted_tunnel_pid_alone_after_restart(tmp_path, monkeypatch):
+    """A pid file with no note of the tunnel's start time, and no openconnect of this VPN running: the pid may be
+    another's now, so it is left alone."""
+    monkeypatch.setattr(vpn_android, "runtime_dir", lambda: tmp_path)
+    monkeypatch.setattr(vpn_local, "runtime_dir", lambda: tmp_path)
+    v = vpn_local.LocalVpn(_cfg("orphan3"), lambda _: None)
+    (tmp_path / "vpn-orphan3.json").write_text(json.dumps({"pid": 999991, "port": 55555}))
+    v._pid_file().write_text("535353")
+
+    ended: list[int] = []
+    monkeypatch.setattr(v, "_running", lambda pid: False)
+    monkeypatch.setattr(vpn_local, "_ours", lambda pid, name: pid == 535353 and name == vpn_local.TUNNEL)
+    monkeypatch.setattr(vpn_local, "started", lambda pid: "1000")
+    monkeypatch.setattr(vpn_local, "end", lambda pid: ended.append(pid))
+
+    v.down()
+    assert ended == []
+    assert not v._pid_file().exists()
+
+
+def test_local_vpn_notes_the_tunnel_start_time_once_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(vpn_android, "runtime_dir", lambda: tmp_path)
+    monkeypatch.setattr(vpn_local, "runtime_dir", lambda: tmp_path)
+    v = vpn_local.LocalVpn(_cfg("noted"), lambda _: None)
+    v._pid_file().write_text("545454")
+    monkeypatch.setattr(vpn_local, "_ours", lambda pid, name: pid == 545454 and name == vpn_local.TUNNEL)
+    monkeypatch.setattr(vpn_local, "started", lambda pid: "7777" if pid == 545454 else "")
+    monkeypatch.setattr(vpn_android.AndroidVpn, "up", lambda self, auth, wait=0, cancelled=None: None)
+
+    v.up({"COOKIE": "c"})
+    assert json.loads((tmp_path / "vpn-noted.tunnel.json").read_text()) == {"pid": 545454, "since": "7777"}
 
 
 def test_local_vpn_spawn_falls_back_when_messages_file_locked(tmp_path, monkeypatch):
