@@ -165,3 +165,31 @@ def test_password_only_goes_to_the_sign_in_site():
     assert not may_fill("https://evil.example/?next=uni.edu", start)
     assert may_fill("https://uni.okta.com/app/saml", start)
     assert not may_fill("https://attacker.okta.com/app/saml", start)  # anyone can make an Okta tenant
+
+
+def test_redirect_stays_within_the_gateways_domain():
+    """Review of PR #17: POST and its body (the SSO token, on finish) followed a 30x to any https host. A gateway on
+    access.example.edu may send it on to vpn3.example.edu, never to evil.example.com."""
+    import urllib.request
+
+    from hpc_hub.connect.vpn import VpnError
+
+    handler = vpn_sso._KeepPostRedirect()
+    req = urllib.request.Request("https://access.example.edu/", data=b"<sso-token>t</sso-token>", method="POST")
+    ok = handler.redirect_request(req, None, 302, "Found", {}, "https://vpn3.its.example.edu/")
+    assert ok.full_url == "https://vpn3.its.example.edu/" and ok.data == req.data
+    for elsewhere in ("https://evil.example.com/", "https://example.edu.evil.example.com/",
+                      "https://notexample.edu/", "https://10.0.0.1/"):
+        with pytest.raises(VpnError, match="evil.example.com|notexample.edu|10.0.0.1"):
+            handler.redirect_request(req, None, 302, "Found", {}, elsewhere)
+    uk = urllib.request.Request("https://vpn.ox.example.ac.uk/", data=b"x", method="POST")
+    with pytest.raises(VpnError):
+        handler.redirect_request(uk, None, 307, "Found", {}, "https://other.ac.uk/")
+    assert handler.redirect_request(uk, None, 307, "Found", {}, "https://vpn2.example.ac.uk/") is not None
+
+
+def test_finish_reports_the_host_it_was_redirected_to(monkeypatch):
+    s = vpn_sso.SsoStart("https://access.example.edu/", "", "", "acSamlv2Token", "acSamlv2Error", "")
+    ok = '<config-auth type="complete"><session-token>ABC@123</session-token></config-auth>'
+    monkeypatch.setattr(vpn_sso, "_post", lambda url, body, ua: ("https://vpn3.example.edu/node", ok))
+    assert vpn_sso.finish(s, "tok", "ua") == ("ABC@123", "vpn3.example.edu")

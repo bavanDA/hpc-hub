@@ -6649,7 +6649,8 @@
       "vpnOnlyNeedsHelper": "VPN only needs the VPN helper, which asks for your permission once. Choose VPN only again and allow it to connect your other programs. Connect works without it.",
       "vpnOnlyNeedsHelperNoAdmin": "VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}",
       "vpnOnlyInstallFailed": "{error}. VPN only needs the VPN helper, which asks for your permission once. Choose VPN only again to try once more. Connect works without it.",
-      "vpnOnlyInstallFailedNoAdmin": "{error}. VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}"
+      "vpnOnlyInstallFailedNoAdmin": "{error}. VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}",
+      "redirectElsewhere": "The VPN server {gateway} sent the sign-in on to {host}, which is another site, so it was stopped."
     },
     "app": {
       "sdscCodeSignIn": "Choose Log In Using Globus, then ACCESS CI, and sign in with your ACCESS login.",
