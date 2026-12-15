@@ -67,6 +67,31 @@ def test_healthy_handles_concurrent_stop_ssh(monkeypatch):
     assert calls == 1  # noticed self.ssh changed after attempt 1 and stopped cleanly
 
 
+def test_healthy_keeps_a_login_made_again_while_it_waited(monkeypatch):
+    """A reconnect during the 5 s wait puts in a new, working login: that is no lost connection (review of PR #17:
+    health.py then marked a good connection "Connection lost")."""
+    cfg = ClusterConfig(id="again", name="Again", host="login.example.edu", port=22)
+    s = session.ClusterSession(cfg, AskpassServer(), _listener())
+
+    class NewSsh:
+        def alive(self) -> bool:
+            return True
+
+        def on_login(self, cmd: str, timeout: int = 15):
+            return SimpleNamespace(returncode=0, stderr="")
+
+    class OldSsh:
+        def alive(self) -> bool:
+            return True
+
+        def on_login(self, cmd: str, timeout: int = 15):
+            return SimpleNamespace(returncode=255, stderr="Control socket closed")
+
+    monkeypatch.setattr(session.time, "sleep", lambda _: setattr(s, "ssh", NewSsh()))
+    s.ssh = OldSsh()
+    assert s.healthy() is True
+
+
 def test_healthy_handles_oserror_without_crashing(monkeypatch):
     monkeypatch.setattr(session.time, "sleep", lambda _: None)
     cfg = ClusterConfig(id="oserr", name="OsErr", host="login.example.edu", port=22)

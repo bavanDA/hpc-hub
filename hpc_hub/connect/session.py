@@ -353,8 +353,11 @@ class ClusterSession(NodesMixin):
             self._log(f"Connection check {attempt + 1} of 2: {why}")
             if attempt == 0:
                 time.sleep(5)
-                if self.ssh is not ssh:  # disconnected or replaced while sleeping
+                if self.ssh is None:  # disconnected while sleeping
                     return False
+                if self.ssh is not ssh:  # connected again meanwhile: a new login, not a lost one
+                    self._log("Connection check: a new SSH login was made meanwhile, so the connection holds")
+                    return True
         return False
 
     def mark_lost(self) -> None:
