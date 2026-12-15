@@ -2,7 +2,9 @@
 
 import json
 import os
+import shlex
 import subprocess
+import sys
 import time
 
 from hpc_hub.agents import agent_usage, chat_agy, chat_cursor
@@ -21,7 +23,11 @@ class LocalHomeSsh:
         # (CURSOR_DATA_DIR and the like) would point the cluster script at a real folder
         env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
         env.update(HOME=self.home, USERPROFILE=self.home)
-        return subprocess.run(["bash", "-c", command], capture_output=True, text=True, env=env, timeout=20)
+        # the cluster's "python3 -c <script> <args>" run by this Python, not through bash: on Windows bash may not
+        # find a python3, or finds one that is not this one
+        argv = shlex.split(command)
+        assert argv[0] == "python3", command
+        return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
 
     def read(self, command: str, timeout: float = 20):
         return self._exec(command)
