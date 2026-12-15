@@ -20,9 +20,10 @@ from ..terminals import tmux
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
 LINE_MAX = 16 * READ_MAX  # the longest line read whole; a longer one is left out, so the chat goes on past it
+FIRST_LINES = 40  # a first read goes back until it holds this many lines and a message of yours (enough())
 TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 
-# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since}. Prints one JSON object.
+# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since, first}. Prints one JSON object.
 SCRIPT = r'''
 import base64, glob, json, os, sys
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
@@ -58,14 +59,16 @@ if not path:
     sys.exit(0)
 size = os.path.getsize(path)
 start, trimmed, reset = offset, False, False
-if offset < 0:  # the first read: only the end of a long chat
-    start = max(0, size - READ_MAX)
+want = READ_MAX  # bytes this read takes
+if offset < 0:  # the first read: only the end of a long chat (first: how much of it, read() says)
+    want = int(a.get("first") or READ_MAX)
+    start = max(0, size - want)
     trimmed = start > 0
 elif offset > size:  # a different file now: from its start
     start, reset = 0, True
 with open(path, "rb") as f:
     f.seek(start)
-    data = f.read(min(READ_MAX, size - start))
+    data = f.read(min(want, size - start))
     skip = 0
     if trimmed:  # begin at a whole line
         cut = data.find(b"\n")
@@ -106,8 +109,9 @@ def tag_of(session: str) -> str:
     return m.group(1) if m else ""
 
 
-def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0) -> str:
-    args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset, "since": since}).encode()).decode()
+def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0, first: int = 0) -> str:
+    a = {"tag": tag, "file": file, "offset": offset, "since": since, "first": first}
+    args = base64.b64encode(json.dumps(a).encode()).decode()
     return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {LINE_MAX}"
 
 
@@ -290,18 +294,32 @@ def where(ssh: SshMaster, session: str) -> dict:
     return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
 
 
+def enough(lines: list[dict]) -> bool:
+    """Does a first read hold enough of the chat: FIRST_LINES lines and a message of yours, or many lines anyway?
+    The end of a chat with screenshots in it is a few lines of a megabyte each, so READ_MAX of it was Claude's
+    last answer alone, under "Earlier messages are in the terminal" (2026-12-15: "for what prompt?")."""
+    if len(lines) >= 10 * FIRST_LINES:
+        return True
+    return len(lines) >= FIRST_LINES and any(e["kind"] == "user" for e in events(lines))
+
+
 def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:
     tag = tag_of(session)
     if not tag and not file:
         return {"waiting": True, "unknown": True}
-    res = ssh.run(read_command(tag, file, offset, since), timeout=60)
-    try:
-        data = json.loads(res.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.unread"))
-    if data.get("waiting"):
-        return {"waiting": True}
-    lines = data.get("lines") or []
+    first = READ_MAX
+    while True:
+        res = ssh.run(read_command(tag, file, offset, since, first), timeout=60)
+        try:
+            data = json.loads(res.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.unread"))
+        if data.get("waiting"):
+            return {"waiting": True}
+        lines = data.get("lines") or []
+        if offset >= 0 or not data.get("trimmed") or first >= LINE_MAX or enough(lines):
+            break
+        first = min(first * 2, LINE_MAX)  # a first read of a chat with pictures in it: back further
     cwd = next((d["cwd"] for d in reversed(lines) if isinstance(d, dict) and isinstance(d.get("cwd"), str)), "")
     return {"file": data["file"], "offset": data["offset"], "size": data["size"], "trimmed": data["trimmed"],
             "reset": data.get("reset", False), "cwd": cwd, "events": events(lines), "links": links(lines),

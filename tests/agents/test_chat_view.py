@@ -110,6 +110,20 @@ def test_a_line_longer_than_one_read_is_read_on_to_its_end(home, monkeypatch):
     assert read_all(h, chat) == ["u1", "a1", "u2", "a2"]
 
 
+def test_a_first_read_takes_as_much_of_the_end_as_read_asks(home, monkeypatch):
+    h, folder = home
+    monkeypatch.setattr(chat_view, "READ_MAX", 300)
+    monkeypatch.setattr(chat_view, "STRING_MAX", 50)
+    chat = folder / f"{SID}.jsonl"
+    chat.write_text(USER + TOOL + PICTURE + LATER)
+    got = run(h)
+    assert [d["uuid"] for d in got["lines"]] == ["a2"] and got["trimmed"]
+    got = run(h, first=1300)
+    assert [d["uuid"] for d in got["lines"]] == ["a1", "u2", "a2"] and got["trimmed"]
+    got = run(h, first=5000)
+    assert [d["uuid"] for d in got["lines"]] == ["u1", "a1", "u2", "a2"] and not got["trimmed"]
+
+
 def test_a_line_longer_than_line_max_is_left_out_whole(home, monkeypatch):
     h, folder = home
     monkeypatch.setattr(chat_view, "READ_MAX", 300)
