@@ -71,7 +71,7 @@ export function TabStrip({ tabs, current, onChanged }:
       )}
       {over.left > 0 && <Arrow dir={-1} onClick={slide} />}
       <div ref={row} onScroll={measure}
-        onWheel={(e) => { const d = wheelShift(e.deltaX, e.deltaY); if (d) e.currentTarget.scrollBy({ left: d }) }}
+        onWheel={(e) => { const d = wheelShift(e.deltaX, e.deltaY, e.shiftKey); if (d) e.currentTarget.scrollBy({ left: d }) }}
         // relative: the row, not the strip with its arrows, is its tabs' offsetParent, so a tab's offsetLeft is where
         // it sits in what scrolls (review of PR 12: with the left arrow showing, a picked tab stayed cut off)
         className="relative flex h-full min-w-0 flex-1 overflow-x-auto">

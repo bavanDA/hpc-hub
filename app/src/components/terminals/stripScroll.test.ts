@@ -23,12 +23,22 @@ describe('the tab strip', () => {
 
   it('scrolls sideways by the wheel, and by an arrow at each end', () => {
     expect(wheelShift(0, 100)).toBe(100)  // a mouse wheel
-    expect(wheelShift(-40, 3)).toBe(-40)  // a trackpad swiped sideways
+    expect(wheelShift(0, -100, false)).toBe(-100)
     expect(arrowStep(800)).toBe(640)
     expect(arrowStep(50)).toBe(120)
-    expect(strip).toContain("onWheel={(e) => { const d = wheelShift(e.deltaX, e.deltaY); if (d) e.currentTarget.scrollBy({ left: d }) }}")
+    expect(strip).toContain("onWheel={(e) => { const d = wheelShift(e.deltaX, e.deltaY, e.shiftKey); if (d) e.currentTarget.scrollBy({ left: d }) }}")
     expect(strip).toContain("{over.left > 0 && <Arrow dir={-1} onClick={slide} />}")
     expect(strip).toContain("{over.right > 0 && <Arrow dir={1} onClick={slide} />}")
+  })
+
+  // review of PR 12: React's wheel handler can't stop the browser's own scroll, so a sideways swipe or Shift+wheel,
+  // which the browser scrolls sideways itself, went twice as far
+  it('leaves sideways wheel motion to the browser, which scrolls the row by it already', () => {
+    expect(wheelShift(-40, 3)).toBe(0)  // a trackpad swiped sideways
+    expect(wheelShift(-40, 0)).toBe(0)  // Shift+wheel where the browser turns it into sideways motion
+    expect(wheelShift(0, 100, true)).toBe(0)  // Shift+wheel where it stays up and down, and the browser goes sideways
+    expect(wheelShift(5, 100)).toBe(0)  // a swipe mostly down: the browser moves it by its sideways part
+    expect(wheelShift(0, 0)).toBe(0)
   })
 
   it('brings the tab you pick into view', () => {
