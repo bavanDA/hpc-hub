@@ -31,6 +31,7 @@ import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
 import { arrive, history, rises, type Arrivals } from './arrivals'
 import { isEcho, loadDraft, saveDraft, type Sent } from './draft'
+import { kept, placeOf, type Place } from './keepPlace'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODELS, MODES, modelFamily, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
@@ -318,7 +319,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const lastTop = useRef(0)
   const [below, setBelow] = useState(false)  // something new came below while you read further up
   const [away, setAway] = useState(false)  // you read further up: a button takes you back to the end
-  const heightBefore = useRef(0)  // the list's height as a read back from the top began: the view keeps its place
+  const place = useRef<Place | null>(null)  // the row in view as a read back from the top began: the view stays on it
   const [finding, setFinding] = useState(false)
   const [query, setQuery] = useState('')
   const [hit, setHit] = useState({ n: 0, total: 0 })
@@ -462,13 +463,14 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   }, [tip])
   const follow = () => { atEnd.current = true; setBelow(false); setAway(false); toEnd(true) }
   // what came before is put above: the view stays on the line you were reading, not on the new top (the web view's
-  // own anchoring is off on the list, so this is the one adjustment)
+  // own anchoring is off on the list, so this is the one adjustment). By that row's own move: what came in below
+  // meanwhile is not counted (keepPlace.ts)
   useLayoutEffect(() => {
-    const el = list.current
-    if (!el || !heightBefore.current) return
-    const grown = el.scrollHeight - heightBefore.current
-    heightBefore.current = 0
-    if (grown > 0) el.scrollTop += grown
+    const el = list.current, body = content.current, at = place.current
+    place.current = null
+    if (!el || !body || !at) return
+    const by = kept(at, body)
+    if (by > 0) el.scrollTop += by
   }, [state.start])
 
   const fail = (e: Error) => toast(e.message, { kind: 'error' })
@@ -796,7 +798,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           if (atEnd.current) setBelow(false)
           setAway(!atEnd.current)
           if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before
-            heightBefore.current = el.scrollHeight
+            place.current = content.current && placeOf(el, content.current)
             void earlier()
           }
         }}
@@ -828,7 +830,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               </div>
             </div>
           )}
-          {state.trimmed && <div className="text-center text-xs text-dim">
+          {state.trimmed && <div data-earlier className="text-center text-xs text-dim">
             {state.start > 0 ? t(readingBack ? 'terminals.chat.view.earlierReading' : 'terminals.chat.view.earlierScroll')
               : t('terminals.chat.view.earlier')}</div>}
           {shownItems.map((it) => <Row key={it.id} it={it} rise={rise(it.id)} />)}

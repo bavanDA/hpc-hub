@@ -17,8 +17,9 @@ describe('a scroll to the top reads what came before; a button leads back to the
   // to the bottom"
   it('asks for the earlier messages near the top, once at a time, and keeps its place as they come in above', () => {
     expect(view).toContain("if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before")
-    expect(view).toContain('heightBefore.current = el.scrollHeight')
-    expect(view).toContain('if (grown > 0) el.scrollTop += grown')
+    expect(view).toContain('place.current = content.current && placeOf(el, content.current)')
+    expect(view).toContain('const by = kept(at, body)')  // by the row's own move, not the list's growth (keepPlace.ts)
+    expect(view).toContain('{state.trimmed && <div data-earlier ')  // the note stays at the top: never the row kept
     expect(view).toContain('overscroll-contain [overflow-anchor:none]')  // the web view must not adjust as well
     expect(view).toContain('seen.current = history(seen.current, state.older)')  // read back: no rise
   })
