@@ -22,7 +22,7 @@ FIELD = re.compile(r"(\w+)=(\S*)")
 
 @dataclass
 class Row:
-    partition: str
+    queue: str
     gpu: str = ""  # the GPU type's name (gpus.describe), "" for a row of cores
     unit: str = "cores"  # cores, GPUs or slices
     used: int = 0

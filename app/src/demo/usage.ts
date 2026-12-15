@@ -93,7 +93,7 @@ const busyOf = (parts: Partition[]): Busy => ({
   running: parts.reduce((s, p) => s + p.running, 0), pending: parts.reduce((s, p) => s + p.pending, 0),
   rows: parts.flatMap((p, order) => {
     const nodes_used = p.cpus_total ? Math.min(p.nodes, Math.ceil((p.nodes * p.cpus_used) / p.cpus_total)) : 0
-    const base = { partition: p.name, nodes_used, nodes_total: p.nodes, offline: p.name === 'general' ? 3 : 0,
+    const base = { queue: p.name, nodes_used, nodes_total: p.nodes, offline: p.name === 'general' ? 3 : 0,
       up: p.up, order, running: p.running, pending: p.pending }
     return [{ ...base, gpu: '', unit: 'cores' as const, used: p.cpus_used, total: p.cpus_total },
       ...(p.gpus_total ? [{ ...base, gpu: 'A100', unit: 'GPUs' as const, used: p.gpus_used, total: p.gpus_total }] : [])]

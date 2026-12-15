@@ -17,8 +17,8 @@ export function LoadTab({ cluster, busy, error }: { cluster: string; busy: Busy 
   const [hidden, setHidden] = useState(() => hiddenQueues(cluster))
   useEffect(() => setHidden(hiddenQueues(cluster)), [cluster])
   const toggle = (q: string) => { const next = toggledQueue(hidden, q); setHidden(next); rememberHiddenQueues(cluster, next) }
-  const queues = [...new Set((busy?.rows ?? []).map((r) => r.partition))]
-  const rows = (busy?.rows ?? []).filter((r) => !hidden.has(r.partition))
+  const queues = [...new Set((busy?.rows ?? []).map((r) => r.queue))]
+  const rows = (busy?.rows ?? []).filter((r) => !hidden.has(r.queue))
   const note = error ? t('clusters.usage.load.couldNotLoad', { error }) : !busy ? t('common.loading')
     : `${tn('clusters.usage.load.running', busy.running)} · ${tn('clusters.usage.load.waiting', busy.pending)}`
   return (
@@ -34,7 +34,7 @@ export function LoadTab({ cluster, busy, error }: { cluster: string; busy: Busy 
         <p className="px-4 text-sm text-dim">{t('clusters.usage.load.allHidden')}</p>)}
       {rows.length > 0 && (
         <div className="grid grid-cols-1 gap-3 px-4 sm:grid-cols-2">
-          {rows.map((r) => <QueueCard key={`${r.partition}|${r.gpu}`} row={r} />)}
+          {rows.map((r) => <QueueCard key={`${r.queue}|${r.gpu}`} row={r} />)}
         </div>
       )}
     </section>
@@ -47,7 +47,7 @@ function QueueCard({ row: r }: { row: BusyRow }) {
   return (
     <div className="rounded-xl border border-line bg-card px-4 py-3">
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate font-semibold">{r.partition}
+        <span className="min-w-0 flex-1 truncate font-semibold">{r.queue}
           {r.gpu && <span className="ml-1.5 font-normal text-dim">{r.gpu}</span>}</span>
         <Pill kind={r.up ? 'ok' : 'bad'}>{r.up ? t('clusters.usage.load.up') : t('clusters.usage.load.down')}</Pill>
       </div>
@@ -57,7 +57,7 @@ function QueueCard({ row: r }: { row: BusyRow }) {
         <span className="text-dim"> ({t('clusters.usage.load.available', { n: Math.max(0, r.total - r.used).toLocaleString() })})</span>
       </p>
       <div role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent(s)}
-        aria-label={t('clusters.usage.load.meter', { queue: r.gpu ? `${r.partition} ${r.gpu}` : r.partition })}
+        aria-label={t('clusters.usage.load.meter', { queue: r.gpu ? `${r.queue} ${r.gpu}` : r.queue })}
         className="my-1.5 h-2 overflow-hidden rounded-full bg-pill">
         <div className={`h-full rounded-full transition-[width] duration-220 ${BAR[tone(s)]}`} style={{ width: `${s * 100}%` }} />
       </div>

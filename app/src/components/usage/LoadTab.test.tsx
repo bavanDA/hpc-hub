@@ -7,13 +7,13 @@ import { QUEUES_KEY } from './busy'
 import { LoadTab } from './LoadTab'
 
 const busy: Busy = { running: 270, pending: 1399, rows: [
-  { partition: 'general', gpu: '', unit: 'cores', used: 9737, total: 12032, nodes_used: 94, nodes_total: 94, offline: 3,
+  { queue: 'general', gpu: '', unit: 'cores', used: 9737, total: 12032, nodes_used: 94, nodes_total: 94, offline: 3,
     up: true, order: 0, running: 211, pending: 1302 },
-  { partition: 'gpu', gpu: 'A100', unit: 'GPUs', used: 80, total: 80, nodes_used: 20, nodes_total: 20, offline: 0,
+  { queue: 'gpu', gpu: 'A100', unit: 'GPUs', used: 80, total: 80, nodes_used: 20, nodes_total: 20, offline: 0,
     up: true, order: 1, running: 59, pending: 97 },
-  { partition: 'gpu', gpu: 'A100, 10 GB slice', unit: 'slices', used: 30, total: 64, nodes_used: 4, nodes_total: 4,
+  { queue: 'gpu', gpu: 'A100, 10 GB slice', unit: 'slices', used: 30, total: 64, nodes_used: 4, nodes_total: 4,
     offline: 0, up: true, order: 1, running: 59, pending: 97 },
-  { partition: 'bigmem', gpu: '', unit: 'cores', used: 0, total: 256, nodes_used: 0, nodes_total: 2, offline: 0,
+  { queue: 'bigmem', gpu: '', unit: 'cores', used: 0, total: 256, nodes_used: 0, nodes_total: 2, offline: 0,
     up: false, order: 2, running: 0, pending: 0 },
 ] }
 const html = (data: Busy | null, error = '') =>

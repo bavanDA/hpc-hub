@@ -27,7 +27,7 @@ HPCHUB_QUEUE
 
 
 def rows(cluster=""):
-    return {(r.partition, r.gpu): r for r in load.parse(TEXT, cluster).rows}
+    return {(r.queue, r.gpu): r for r in load.parse(TEXT, cluster).rows}
 
 
 def test_each_queue_has_its_cores_in_use_and_its_nodes():
@@ -61,7 +61,7 @@ def test_a_queue_that_is_down_says_so_and_the_jobs_are_counted():
 
 
 def test_queues_keep_sinfos_order_cores_before_gpus():
-    keys = [(r.partition, r.gpu) for r in load.parse(TEXT, "wulver").rows]
+    keys = [(r.queue, r.gpu) for r in load.parse(TEXT, "wulver").rows]
     assert keys == [("general", ""), ("gpu", "A100"), ("gpu", "A100, 10 GB slice"), ("gpu", "A100, 20 GB slice"),
                     ("gpu", "L40"), ("bigmem", ""), ("debug", "")]
 
