@@ -1,3 +1,4 @@
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -142,6 +143,49 @@ def test_a_failed_copy_says_why(h, tmp_path, monkeypatch):
 def test_free_name():
     from pathlib import Path
     assert files_local.free_name(Path("/nonexistent"), "a.tar") == Path("/nonexistent/a.tar")
+
+
+def test_upload_emits_initial_total(h, tmp_path):
+    (tmp_path / "a.txt").write_text("hello")
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    tid = files_local.upload("wulver", [str(tmp_path / "a.txt")], str(remote))["id"]
+    _wait(h, tid)
+    events = [d for n, d in h.events if n == "transfer" and d["id"] == tid]
+    # An in-progress event with total=5 and empty status (so UI renders a real progress bar immediately)
+    assert any(not e["finished"] and e["total"] == 5 and e["status"] == "" for e in events)
+
+
+@pytest.mark.parametrize("node", ["", "n0042"])
+def test_upload_progress_asks_through_a_kept_shell(monkeypatch, node):
+    # an upload's size is asked about every 2 s: through the kept shell on the job's node (or the login node's),
+    # never a new ssh session and du on the busy login node each time
+    from hpc_hub.core import config
+    from hpc_hub.core.ssh import SshMaster
+    from hpc_hub.files import remote_fs, transfer
+
+    m = SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
+    m.work_node = node
+    used = []
+
+    class Kept:
+        alive, slots = True, 1
+
+        def __init__(self, where):
+            self.where = where
+
+        def run(self, command, timeout):
+            used.append(self.where)
+            return subprocess.CompletedProcess(command, 0, "42\t1700000000.5\t/home/jdoe/x\n", "")
+
+    monkeypatch.setattr(m, "_shell_on", lambda host: Kept(host))
+    monkeypatch.setattr(m, "_new_shell", lambda **k: Kept("login"))
+    monkeypatch.setattr(m, "run_on_host", lambda *a, **k: used.append("plain") or None)
+    monkeypatch.setattr(m, "_run_plain", lambda c, t: used.append("plain") or subprocess.CompletedProcess(c, 0, "", ""))
+
+    assert transfer.arrived(m, "/home/jdoe/x") == (42, "1700000000.5")
+    assert used == [node or "login"]
+    assert files_local.REMOTE_EVERY >= 2 and remote_fs.UPLOAD_CHECK >= 2
 
 
 def test_free_name_counts_up(tmp_path):

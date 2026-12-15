@@ -156,3 +156,122 @@ fn the_tunnel_socket_has_room_for_many_packets() {
         assert!(room >= 200_000, "option {option}: {room} bytes");
     }
 }
+
+/// Gateways that push more than 4 DNS servers must not panic smoltcp's dns-max-server-count-4 limit.
+#[cfg(unix)]
+#[test]
+fn more_than_four_dns_servers_does_not_panic() {
+    use std::os::unix::net::UnixDatagram;
+    use std::time::Duration;
+
+    let (ours, theirs) = UnixDatagram::pair().unwrap();
+    let port = free_port();
+    let forward = Forward { local: port, host: "10.9.0.1".into(), port: 22 };
+    let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let s = Settings {
+        address: Ipv4Addr::new(10, 9, 0, 10),
+        mtu: 1300,
+        dns: (1..=6).map(|i| Ipv4Addr::new(10, 9, 0, 50 + i)).collect(),
+        domains: vec!["example.edu".into()],
+        keepalive: Some(30),
+    };
+    let link: Arc<dyn link::Link> = Arc::new(link::Datagram::new(ours.try_clone().unwrap()));
+    let (stopped, stack) = std::sync::mpsc::channel();
+    std::thread::spawn(move || stopped.send(stack::run(link, s, vec![forward], vec![listener])));
+
+    // Give the stack a moment to initialize DNS socket & enter the loop, then close the tunnel cleanly.
+    std::thread::sleep(Duration::from_millis(50));
+    drop(theirs);
+    if !cfg!(target_os = "macos") {
+        let _ = ours.shutdown(std::net::Shutdown::Both);
+    }
+    assert!(stack.recv_timeout(Duration::from_secs(5)).expect("stack panicked or hung").is_ok());
+}
+
+/// Closing local clients while DNS never answers must cancel their queries and allow clean shutdown.
+#[cfg(unix)]
+#[test]
+fn closing_local_client_during_dns_resolution_cancels_cleanly() {
+    use std::os::unix::net::UnixDatagram;
+    use std::time::Duration;
+
+    let (ours, theirs) = UnixDatagram::pair().unwrap();
+    let port = free_port();
+    let forward = Forward { local: port, host: "never-answers.example.edu".into(), port: 22 };
+    let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let s = Settings {
+        address: Ipv4Addr::new(10, 9, 0, 10),
+        mtu: 1300,
+        dns: vec![Ipv4Addr::new(10, 9, 0, 53)],
+        domains: vec![],
+        keepalive: Some(30),
+    };
+    let link: Arc<dyn link::Link> = Arc::new(link::Datagram::new(ours.try_clone().unwrap()));
+    let (stopped, stack) = std::sync::mpsc::channel();
+    std::thread::spawn(move || stopped.send(stack::run(link, s, vec![forward], vec![listener])));
+
+    // Connect and immediately drop several clients while DNS is silent
+    for _ in 0..8 {
+        let c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        drop(c);
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    drop(theirs);
+    if !cfg!(target_os = "macos") {
+        let _ = ours.shutdown(std::net::Shutdown::Both);
+    }
+    assert!(stack.recv_timeout(Duration::from_secs(5)).expect("stack hung after cancelled DNS").is_ok());
+}
+
+/// Two forwarded ports (e.g. cluster SSH + Yale key page) must work simultaneously on one tunnel.
+#[cfg(unix)]
+#[test]
+fn forwards_multiple_ports_through_one_tunnel() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixDatagram;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    let (ours, theirs) = UnixDatagram::pair().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let far = {
+        let stop = stop.clone();
+        std::thread::spawn(move || far_side::run(&far_side::Datagram::new(theirs), stop))
+    };
+    let port1 = free_port();
+    let port2 = free_port();
+    let forwards = vec![
+        Forward { local: port1, host: "login".into(), port: 22 },
+        Forward { local: port2, host: "login.example.edu".into(), port: 22 },
+    ];
+    let listeners = vec![
+        TcpListener::bind(("127.0.0.1", port1)).unwrap(),
+        TcpListener::bind(("127.0.0.1", port2)).unwrap(),
+    ];
+    let s = Settings {
+        address: Ipv4Addr::new(10, 9, 0, 10),
+        mtu: 1300,
+        dns: vec![Ipv4Addr::new(10, 9, 0, 53)],
+        domains: vec!["example.edu".into()],
+        keepalive: Some(30),
+    };
+    let link: Arc<dyn link::Link> = Arc::new(link::Datagram::new(ours.try_clone().unwrap()));
+    let (stopped, stack) = std::sync::mpsc::channel();
+    std::thread::spawn(move || stopped.send(stack::run(link, s, forwards, listeners)));
+
+    for port in [port1, port2] {
+        let c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut r = BufReader::new(c);
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert_eq!(line, "SSH-2.0-far-side\r\n");
+    }
+
+    stop.store(true, Ordering::SeqCst);
+    far.join().unwrap();
+    if !cfg!(target_os = "macos") {
+        ours.shutdown(std::net::Shutdown::Both).unwrap();
+    }
+    assert!(stack.recv_timeout(Duration::from_secs(10)).expect("stack went on").is_ok());
+}

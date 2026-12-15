@@ -223,7 +223,7 @@ function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean })
   const plan: Step[] = []
   if (c.vpn.enabled) plan.push([0, { state: 'Connecting VPN', detail: c.vpn.gateway }, `Starting VPN ${c.vpn.gateway}`])
   if (vpn_only) {
-    plan.push([1500, { state: 'Connected', connected: false, detail: 'VPN only' }, 'VPN is up'])
+    plan.push([1500, { state: 'Connected', connected: false, detail: 'VPN only', vpn_kind: 'hpc_hub' }, 'VPN is up'])
   } else {
     plan.push([c.vpn.enabled ? 1200 : 0, { state: 'Signing in', detail: 'Signing in as jdoe' }, 'Signing in as jdoe'])
     plan.push(c.second_factor === 'code'

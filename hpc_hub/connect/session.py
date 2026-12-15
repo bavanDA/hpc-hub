@@ -10,10 +10,10 @@ from urllib.parse import urlsplit
 
 from ..compute import limits
 from ..compute.slurm import Allocation, StopFailed
-from ..core import applog, people, tunnels
+from ..core import applog, config, people, tunnels
 from ..core.config import ClusterConfig
 from ..core.credentials import Login
-from ..core.paths import log_dir
+from ..core.paths import log_dir, runtime_dir
 from ..core.ssh import SshError, SshMaster, new_master
 from ..core.text import message, t
 from . import chrome_window, duo_pushes, prompts, vpn_helper, vpn_local, vpn_sso
@@ -74,6 +74,15 @@ def say(s, line: str) -> None:
         applog.note(f"{getattr(getattr(s, 'cfg', None), 'id', '?')}: {line}")
 
 
+def vpn_only_whole() -> bool:
+    """Settings, Clusters: VPN only connects the whole computer (the system's VPN), not HPC Hub only."""
+    try:
+        return config.load_app(config.APP_FILE).vpn_only_for == "computer"
+    except (OSError, ValueError) as e:  # an app.toml that can't be read: the default, HPC Hub only
+        applog.note(f"app.toml couldn't be read for VPN only's kind, so it is HPC Hub only: {e}")
+        return False
+
+
 class ClusterSession(NodesMixin):
     _allocation: Allocation | None = None
     _ssh: SshMaster | None = None
@@ -90,6 +99,9 @@ class ClusterSession(NodesMixin):
         self.duo_for = ""  # while Duo waits: "vpn" or "ssh", so the window can say which sign-in it is for
         self.vpn_used = False
         self.vpn_only = False
+        # VPN only on the system's VPN (Settings, Clusters: VPN only for the whole computer), or one found already up
+        self.vpn_whole = False
+        self.vpn_kind = ""  # the VPN only that is up: "hpc_hub" (HPC Hub's own) or "computer" (the system's)
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
         self._starting = threading.Lock()  # connect: the busy check and turning busy are one step
@@ -175,15 +187,57 @@ class ClusterSession(NodesMixin):
     def vpn(self) -> Vpn:
         if sys.platform == "android":
             return AndroidVpn(self.cfg, self._log)
-        # connecting: HPC Hub's own VPN, always where its programs are (vpn_local). It carries only HPC Hub's
-        # connections, so VPN only, for the computer's other programs, is the system's: the helper on Windows and
-        # macOS (it asks for permission once), NetworkManager's on Linux. Both are also the way in without them
-        if not self.vpn_only and vpn_local.used(self.cfg):
+        # HPC Hub's own VPN (vpn_local), no administrator, wherever its programs are: for Connect always, and for VPN
+        # only unless Settings says the whole computer (2026-12-15, owner). The system's VPN otherwise: the helper on
+        # Windows and macOS, NetworkManager on Linux.
+        if self._own_vpn():
             return vpn_local.LocalVpn(self.cfg, self._log)
+        return self._system_vpn()
+
+    def _own_vpn(self) -> bool:
+        """Does self.vpn give HPC Hub's own VPN (the phone's, or vpn_local's), which only HPC Hub's connections use?"""
+        return sys.platform == "android" or (
+            not (self.vpn_only and self.vpn_whole) and vpn_local.used(self.cfg))
+
+    def _system_vpn(self) -> Vpn:
+        """The computer's VPN, which the browser and every other program use too."""
         if vpn_helper.needs_helper():  # Windows and macOS: the tunnel runs in the helper service
+            # its VPN only words say Connect works without the helper: only true where HPC Hub's own VPN can run
             return vpn_helper.HelperVpn(self.cfg, self._log, lambda title, text: self._confirm(title, text),
-                                        vpn_only=self.vpn_only)
+                                        vpn_only=self.vpn_only and vpn_local.used(self.cfg))
         return Vpn(self.cfg, self._log)
+
+    def _system_vpn_up(self) -> bool:
+        """The system's VPN for this cluster is up (a VPN only from before, or from an older HPC Hub). Never on the
+        phone, and never where HPC Hub's own VPN can't run (then self.vpn is the system's already)."""
+        if sys.platform == "android" or not vpn_local.used(self.cfg):
+            return False
+        try:
+            return self._system_vpn().is_active()
+        except (OSError, VpnError, subprocess.SubprocessError) as e:  # taken as down; the log says why
+            self._log(f"Couldn't tell whether the system's VPN is up: {e}")
+            return False
+
+    def _only_mark(self):
+        """Noted while VPN only runs on HPC Hub's own VPN, so a restart picks it up as VPN only: up without an SSH
+        login it is otherwise a Connect's, which the next Connect uses (adopt)."""
+        return runtime_dir() / f"vpn-{self.cfg.id}.vpn-only"
+
+    def _marked_only(self) -> bool:
+        try:
+            return self._only_mark().is_file()
+        except (OSError, RuntimeError) as e:  # runtime_dir: a folder that isn't yours. Taken as not noted
+            self._log(f"Couldn't tell whether VPN only was on before: {e}")
+            return False
+
+    def _mark_only(self, on: bool) -> None:
+        try:
+            if on:
+                self._only_mark().write_text("1", encoding="utf-8")
+            else:
+                self._only_mark().unlink(missing_ok=True)
+        except (OSError, RuntimeError) as e:  # only a restart's pick-up misses it
+            self._log(f"Couldn't note VPN only for after a restart: {e}")
 
     def _confirm(self, title: str, text: str) -> bool:
         confirm = getattr(self.listener, "confirm", None)
@@ -204,6 +258,10 @@ class ClusterSession(NodesMixin):
             self._cancel.clear()
             self.resend, self._push_agreed = DuoResend(), False
             self.vpn_only = vpn_only
+            # VPN only's kind is Settings' (Clusters, VPN only connects); connecting again by itself after a drop
+            # keeps the kind that dropped
+            self.vpn_whole = vpn_only and (self.vpn_whole if auto else vpn_only_whole())
+            self.vpn_kind = ""
             self._set(State.VPN if self.cfg.vpn.enabled else State.SIGNING_IN)  # busy now: a double-click is ignored
         self._thread = threading.Thread(
             target=self._guarded, args=(self._connect, ssh_login, vpn_login), daemon=True)
@@ -223,18 +281,22 @@ class ClusterSession(NodesMixin):
         vpn_up = self.cfg.vpn.enabled and self.vpn.is_active()
         ssh = new_master(self.cfg, username, {}, self._log) if username and self.cfg.host else None
         alive = bool(ssh and ssh.alive())
-        if self.cfg.vpn.enabled and not alive and vpn_local.is_local(self.vpn):
-            # HPC Hub's own VPN carries only the SSH login, so up without it is no VPN only: Connect uses it again.
-            # VPN only from before runs on the system's VPN (the helper's, NetworkManager's)
-            if vpn_up:
+        whole = self.cfg.vpn.enabled and not self._own_vpn()  # self.vpn is the system's: HPC Hub's own can't run
+        if self.cfg.vpn.enabled and not alive and not whole and sys.platform != "android":  # the phone's: as it is
+            # VPN only from before. The system's VPN for this cluster is picked up whatever Settings says, so an update
+            # never drops or hides it (it was VPN only's before 2026-12-15). HPC Hub's own is VPN only's when noted so
+            # (and Yale's, whose setup brings it up for the key page); else it is a Connect's, which Connect uses again
+            if self._system_vpn_up():
+                vpn_up = whole = True
+            elif vpn_up and not (self.cfg.key_page or self._marked_only()):
                 self._log("HPC Hub's own VPN is still up from before; Connect uses it")
-            self.vpn_only = True
-            vpn_up = self.vpn.is_active()
-            self.vpn_only = False
+                vpn_up = False
         with self._starting:
             if not (vpn_up or alive) or self.state != State.DISCONNECTED:
                 return
             self.vpn_used, self.vpn_only = vpn_up, not alive
+            self.vpn_whole = self.vpn_only and whole
+            self.vpn_kind = ("computer" if whole else "hpc_hub") if self.vpn_only else ""
             self.ssh = ssh if alive else None
         if alive and self.runs_slurm:
             self._reuse_running_job(quiet=True)
@@ -325,23 +387,31 @@ class ClusterSession(NodesMixin):
             return False
         if self.vpn_only:
             return self.vpn_used
-        if not self.ssh:
+        ssh = self.ssh
+        if not ssh:
             self._log("Connection check: there is no SSH login")
             return False
-        if not self.ssh.alive():
+        if not ssh.alive():
             self._log("Connection check: the SSH login has ended")
             return False
         for attempt in range(2):  # after sleep the master can look alive while its link is dead
             try:
-                res = self.ssh.on_login("true", timeout=15)
+                res = ssh.on_login("true", timeout=15)
                 if res.returncode == 0:
                     return True
                 why = f"a test command failed (exit code {res.returncode}): {(res.stderr or '').strip()[:200]}"
             except subprocess.TimeoutExpired:
                 why = "the cluster didn't answer in 15 s"
+            except OSError as e:
+                why = f"a test command failed: {e}"
             self._log(f"Connection check {attempt + 1} of 2: {why}")
             if attempt == 0:
                 time.sleep(5)
+                if self.ssh is None:  # disconnected while sleeping
+                    return False
+                if self.ssh is not ssh:  # connected again meanwhile: a new login, not a lost one
+                    self._log("Connection check: a new SSH login was made meanwhile, so the connection holds")
+                    return True
         return False
 
     def mark_lost(self) -> None:
@@ -470,7 +540,12 @@ class ClusterSession(NodesMixin):
         token = self.askpass.register(on_prompt)
         try:
             self.vpn_used = False
+            if not self.vpn_only:
+                self._mark_only(False)
             if self.cfg.vpn.enabled:
+                if self.vpn_only and not self.vpn_whole and self._system_vpn_up():  # never a second VPN beside it
+                    self._log("The system's VPN for this cluster is already up, so VPN only uses it")
+                    self.vpn_whole = True
                 up = self.vpn.is_active()
                 if up and not self.vpn_only and self.cfg.host:
                     self._set(State.VPN, t("backend.connect.stepVpnStill", host=self.cfg.host))
@@ -502,6 +577,9 @@ class ClusterSession(NodesMixin):
                         self._bring_up_vpn(vpn_login or ssh_login, token, vpn_kind if vpn_login else "ssh")
                         self.vpn_used = True
             if self.vpn_only:
+                own = self._own_vpn()
+                self._mark_only(own and self.vpn_used)
+                self.vpn_kind = "hpc_hub" if own else "computer"
                 self._set(State.CONNECTED, t("backend.connect.vpnOnly"))
                 return
             self._set(State.SIGNING_IN, t("backend.connect.stepSsh", host=self.cfg.host, user=ssh_login.username))
@@ -668,8 +746,11 @@ class ClusterSession(NodesMixin):
         """A server: whether your account there can use sudo (id -nG has sudo, wheel or admin). Only that shows
         People on its card; not known counts as no."""
         self.admin = False
+        ssh = self.ssh
+        if not ssh:
+            return
         try:
-            res = self.ssh.on_login(people.ADMIN_CHECK, timeout=20)
+            res = ssh.on_login(people.ADMIN_CHECK, timeout=20)
         except (subprocess.SubprocessError, OSError) as e:
             self._log(f"Couldn't read whether your account can use sudo here: {type(e).__name__}: {e}")
             return
@@ -719,7 +800,8 @@ class ClusterSession(NodesMixin):
         if not (self.vpn_only or sys.platform == "android" or vpn_local.is_local(vpn)):  # an old or partial install
             self._log(f"HPC Hub's own VPN can't run here ({vpn_local.missing()}), so the system's VPN connects")
         vpn.ensure_profile()
-        if vpn.resume():  # the sign-in from before the drop still works (HPC Hub's own VPN): no Duo
+        resumed = vpn.resume(cancelled=self._attempt_over)
+        if resumed:  # the sign-in from before the drop still works (HPC Hub's own VPN): no Duo
             self._log("VPN connected again with the sign-in it had, so no Duo")
             return
         env = self.askpass.env(token)
@@ -755,7 +837,7 @@ class ClusterSession(NodesMixin):
             auth = self._web_vpn_login(login)
         self._push_agreed = False  # it was for the VPN's push only
         self._set(State.VPN, t("backend.vpn.startingTunnel"))
-        vpn.up(auth)
+        vpn.up(auth, cancelled=self._attempt_over)
         self._log("VPN connected")
         duo_pushes.answered(self.cfg.id)
         if not self.vpn_only:
@@ -782,7 +864,7 @@ class ClusterSession(NodesMixin):
         self._log(f"The VPN is up, but {self.cfg.host} doesn't answer through it. Starting the VPN again.")
         self._set(State.VPN, t("backend.vpn.startingAgain"))
         vpn = self.vpn
-        if vpn.resume():
+        if vpn.resume(cancelled=self._attempt_over):
             self._log("VPN connected again, with the same sign-in")
             return True
         try:
@@ -828,7 +910,7 @@ class ClusterSession(NodesMixin):
                 raise VpnError(err or t("backend.vpn.signInCancelled"))
             self._log(f"vpn: signed in ({round(time.monotonic() - began)} s)")
             cookie, host = vpn_sso.finish(start, token, ua)
-            pin = vpn_sso.server_pin(host)
+            pin = vpn_sso.server_pin(host, urlsplit(start.gateway_url).port or 443)
         except vpn_sso.SsoError as e:
             raise VpnError(message(e)) from e
         return {"COOKIE": cookie, "HOST": host, "FINGERPRINT": pin}
@@ -871,4 +953,6 @@ class ClusterSession(NodesMixin):
                 # 2026-12-06: the helper's VpnError, or nmcli's timeout, went past this and ended the disconnect
                 # thread, so the card stayed at Disconnecting
                 self._log(f"VPN down failed: {e}")
+        self._mark_only(False)
+        self.vpn_kind = ""
         self._set(State.DISCONNECTED)

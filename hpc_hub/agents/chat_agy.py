@@ -316,10 +316,27 @@ HINT = "navigate"
 RULE = re.compile(r"^\s*─{20,}\s*$")
 FOOTER_MODES = (("accept-edits", "edits"), ("plan", "plan"), ("auto", "auto"))
 BUSY = ("esc to cancel", "esc to interrupt")
+# Antigravity's sign-in and first-start onboarding screens: the Chat view switches to the terminal (signIn.ts)
+SIGN_IN = (
+    "you are currently not signed in",
+    "select login method",
+    "open the url below in your browser",
+    "open this url in a browser",
+    "click here to authenticate",
+    "paste the authorization code",
+    "authorization code...",
+    "choose your color scheme",
+)
 
 
-def _menu(lines: list[str]) -> tuple[list[dict], int | None]:
-    """The menu at the bottom: its choices (keys: the number, or move:+N for one without numbers) and its first row."""
+def _signing_in(lines: list[str]) -> bool:
+    bottom = "\n".join(lines[-30:]).lower()
+    return any(words in bottom for words in SIGN_IN)
+
+
+def _menu(lines: list[str], use_move: bool = False) -> tuple[list[dict], int | None]:
+    """The menu at the bottom: its choices (keys: the number, or move:+N for one without numbers or sign-in menus
+    where agy requires Enter instead of digit shortcuts) and its first row."""
     hint = next((i for i in range(len(lines) - 1, max(-1, len(lines) - 8), -1) if HINT in lines[i].lower()
                  and "↑" in lines[i]), None)
     if hint is None:
@@ -342,8 +359,8 @@ def _menu(lines: list[str]) -> tuple[list[dict], int | None]:
     marked = next((k for k, c in enumerate(choices) if c[1]), None)
     if len(choices) < 2 or marked is None:
         return [], None
-    # numbers pick a choice at once in agy; without them: move to it, then Enter (move:+0 is Enter alone)
-    return [{"key": str(k + 1) if numbered else f"move:{k - marked:+d}", "label": c[0]}
+    # numbers pick a choice at once in agy's chat prompts; sign-in & unnumbered menus need arrows + Enter
+    return [{"key": str(k + 1) if (numbered and not use_move) else f"move:{k - marked:+d}", "label": c[0]}
             for k, c in enumerate(choices)], top
 
 
@@ -369,8 +386,11 @@ def parse_screen(text: str) -> dict:
     left = re.split(r"\s{3,}", footer.strip(), maxsplit=1)
     right = left[-1] if len(left) > 1 else ""
     mode = next((m for word, m in FOOTER_MODES if right.startswith(word + " ")), "ask")
+    where = _box(lines)
+    up = where is not None
+    signing = not up and not busy and _signing_in(lines)
     ask = None
-    options, first = _menu(lines)
+    options, first = _menu(lines, use_move=signing)
     if options and first is not None:
         # what it asks starts under the rule of its panel ("Command", "Question"); a menu without one, 10 rows up
         panel = next((k for k in range(first - 1, max(-1, first - 30), -1) if RULE.match(lines[k])), None)
@@ -383,8 +403,9 @@ def parse_screen(text: str) -> dict:
         detail = "\n".join(above[:q] if q is not None else above[:-1])
         permission = "permission" in detail.lower() or question.lower().startswith(("run this", "allow", "do you"))
         ask = {"question": question, "detail": detail[-1500:], "options": options, "permission": permission}
-    where = _box(lines)
-    up = where is not None
+    if signing:  # sign-in or first-start onboarding: Chat view switches to the terminal
+        ask = {**(ask or {"question": t("backend.chat.signIn", agent="Antigravity"), "detail": "", "options": [],
+                          "permission": False, "menu": True}), "signIn": True}
     draft = ""
     if up and not ask:
         top, bottom = where

@@ -556,12 +556,29 @@ def parse_screen(text: str, working: bool = False) -> dict:
         ask = {"question": question, "detail": detail, "options": options,
                "permission": low.startswith(("would you like", "allow", "do you want", "approve"))}
     up, draft = _box(lines, raw) if not ask else (False, "")
+    if not up and not busy and _signing_in(lines):
+        ask = {**(ask or {"question": t("backend.chat.signIn", agent="ChatGPT"), "detail": "", "options": [],
+                          "permission": False, "menu": True}), "signIn": True}
     if not ask and not up and not busy and any(h in "\n".join(lines[-4:]).lower() for h in MENU_HINTS):
         # a menu or a screen of Codex's this view can't read: say so, and the terminal answers it
         ask = {"question": t("backend.chat.waitingInTerminal", agent="ChatGPT"), "detail": "", "options": [],
                "permission": False}
     return {"busy": busy and not ask, "background": False, "mode": "ask", "ask": ask, "ready": up or bool(ask),
             "box": up and not ask, "draft": draft if up and not ask else "", "using": _using(lines)}
+
+
+SIGN_IN = (
+    "sign in with chatgpt",
+    "device code authorization",
+    "enter this one-time code",
+    "auth.openai.com/codex/device",
+    "select login method",
+)
+
+
+def _signing_in(lines: list[str]) -> bool:
+    bottom = "\n".join(lines[-30:]).lower()
+    return any(words in bottom for words in SIGN_IN)
 
 
 def _using(lines: list[str]) -> dict:

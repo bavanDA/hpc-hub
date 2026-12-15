@@ -5,9 +5,10 @@ computer's network is untouched, so only HPC Hub's own connections use the VPN. 
 sleeps, where NetworkManager's VPN signs out.
 
 Connecting a cluster always uses it when this HPC Hub has its programs (2026-12-02, owner: "why is it optional?
-make it enable always"); without them (an old or partial install) the system's VPN does, as before. VPN only is for
-the computer's other programs, which this VPN doesn't carry, so it is always the system's: NetworkManager's on
-Linux, the VPN helper's on Windows and macOS (connect/session.py, the vpn property).
+make it enable always"); without them (an old or partial install) the system's VPN does, as before. VPN only uses
+it too unless Settings (Clusters) says the whole computer: then the system's VPN, NetworkManager's on Linux, the VPN
+helper's on Windows and macOS, which the browser and other programs use as well (2026-12-15, owner; connect/session.py,
+the vpn property).
 On Linux the computer's openconnect runs it (upstream has --script-tun).
 
 macOS's openconnect has --script-tun (the tunnel is a socket, VPNFD); stopping it with SIGTERM logs out and hangs
@@ -16,6 +17,7 @@ the tunnel is a named pipe (VPNPIPE), and when the forwarder closes it, openconn
 how it is stopped there."""
 
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -23,6 +25,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -31,7 +34,7 @@ from ..core import applog
 from ..core.config import ClusterConfig
 from ..core.paths import SSO_BIN, WINDOWS, resources_dir, runtime_dir
 from ..core.text import t
-from . import vpn_android, vpn_helper
+from . import key_page_proxy, vpn_android, vpn_helper
 from .vpn import VpnError
 
 MAC = sys.platform == "darwin"
@@ -132,6 +135,7 @@ def _files(oc: Path, tunnel: Path) -> list[tuple[Path, str]]:
 
 _made: dict[tuple, Path] = {}
 _copy_failed: set[str] = set()  # why copies failed, each said once (LocalVpn is made on every look at the VPN)
+_pumps: dict[str, tuple[threading.Event, threading.Thread]] = {}  # cluster id -> active _pump stop signal & thread
 
 
 def lasting(oc: Path, tunnel: Path, log: Callable[[str], None] | None = None) -> tuple[Path, Path]:
@@ -213,8 +217,8 @@ def system_openconnect() -> Path | None:
 
 
 def used(cfg: ClusterConfig) -> bool:
-    """Does connecting cfg (not VPN only) use HPC Hub's own VPN? Always, where its programs are. A choice saved in
-    app.toml by an older HPC Hub (vpn_mode, own_vpn) is no longer read."""
+    """Can cfg use HPC Hub's own VPN? Always, where its programs are: Connect does, and VPN only unless Settings says
+    the whole computer. A choice saved in app.toml by an older HPC Hub (vpn_mode, own_vpn) is no longer read."""
     return cfg.vpn.enabled and not missing()
 
 
@@ -329,56 +333,113 @@ class LocalVpn(vpn_android.AndroidVpn):
     def _pid_file(self) -> Path:
         return runtime_dir() / f"vpn-{self.cfg.id}.tunnel.pid"
 
-    def script(self, port: int) -> str:
+    def _tunnel_note(self) -> Path:
+        """The tunnel's pid and when it started, noted once it is up: the pid file alone outlives a crash or a
+        reboot, and could then name a pid another cluster's tunnel has now (_end_tunnel)."""
+        return runtime_dir() / f"vpn-{self.cfg.id}.tunnel.json"
+
+    def script(self, port: int, key_port: int = 0) -> str:
         """Windows: openconnect starts it as a program (no shell), so Windows quoting; elsewhere /bin/sh's."""
-        argv = [self.ocproxy, *vpn_android.forward_args(self.cfg, port), "--pid-file", str(self._pid_file())]
+        argv = [self.ocproxy, *vpn_android.forward_args(self.cfg, port, key_port=key_port),
+                "--pid-file", str(self._pid_file())]
         return subprocess.list2cmdline(argv) if WINDOWS else shlex.join(argv)
 
     def messages_file(self) -> Path:
         """openconnect's and the tunnel's messages (never the sign-in's cookie: that only goes in on stdin)."""
         return runtime_dir() / f"vpn-{self.cfg.id}.log"
 
+    def _stop_pump(self) -> None:
+        """Wake and join the previous _pump thread so it closes messages_file() before Windows truncates it."""
+        with vpn_android._lock:
+            pair = _pumps.pop(self.cfg.id, None)
+        if not pair:
+            return
+        stop_ev, thread = pair
+        stop_ev.set()
+        if thread is not threading.current_thread():
+            thread.join(timeout=0.5)
+
     def _spawn(self, argv: list[str]) -> subprocess.Popen:
         """Their messages go to a file, not a pipe to this HPC Hub: closing HPC Hub leaves the VPN up, and a pipe
         that nobody reads any more ended openconnect (SIGPIPE) at its next message, the "reconnecting" after the
         laptop woke, and the tunnel too (Rust's eprintln! panics then). 2026-12-02, owner: "the vpn still not
         persistent". This HPC Hub follows the file while it runs (_pump)."""
-        fd = os.open(self.messages_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        self._stop_pump()
+        path = self.messages_file()
+        self._log_offset = 0
+        fd: int | None = None
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        except PermissionError:
+            # Windows sharing violation when a lingering reader/child still holds the log file: append instead of
+            # failing to start the VPN, and start _pump at the current end of file.
+            try:
+                self._log_offset = path.stat().st_size
+            except OSError:  # quiet: file vanished or unreadable; start from 0
+                self._log_offset = 0
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                # Windows' O_APPEND lives in Python's C runtime, not in the handle openconnect inherits: without
+                # this its messages went to the start of the file, over the old ones, and _pump read none of them
+                os.lseek(fd, 0, os.SEEK_END)
+            except OSError as e:
+                self.log(f"vpn: its messages file is busy ({e}), so openconnect's output won't be logged")
+                fd = None
+        stderr: int = fd if fd is not None else subprocess.DEVNULL
         try:
             if WINDOWS:
-                return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
+                return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr,
                                         creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
-            return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
+            return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr,
                                     start_new_session=True)
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
 
     def _pump(self, proc: subprocess.Popen, last: list[str]) -> None:
         """The messages file to the log, line by line, until openconnect ends or this HPC Hub does."""
+        stop_ev = threading.Event()
+        me = threading.current_thread()
+        with vpn_android._lock:
+            _pumps[self.cfg.id] = (stop_ev, me)
         try:
-            f = open(self.messages_file(), "rb")  # noqa: SIM115 - read for as long as the VPN runs
-        except OSError as e:
-            self.log(f"vpn: its messages can't be read ({e}), so the log won't show them")
-            return
-        started, rest, done = time.monotonic(), b"", False
-        with f:
-            while True:
-                try:
-                    chunk = f.read()
-                except OSError as e:  # the VPN goes on; only its messages stop reaching the log
-                    self.log(f"vpn: its messages couldn't be read any more ({e}), so the log won't show them")
-                    return
-                if chunk:
-                    *lines, rest = (rest + chunk).split(b"\n")
-                    self._say(lines, last)
-                    continue
-                if done:
-                    break
-                done = proc.poll() is not None
-                if not done:
-                    time.sleep(TAIL if time.monotonic() - started < vpn_android.UP_TIMEOUT else TAIL_LATER)
-        self._say([rest], last)
-        self.log(f"vpn: openconnect ended (exit code {proc.returncode})")
+            try:
+                f = open(self.messages_file(), "rb")  # noqa: SIM115 - read for as long as the VPN runs
+            except OSError as e:
+                self.log(f"vpn: its messages can't be read ({e}), so the log won't show them")
+                return
+            started, rest, done = time.monotonic(), b"", False
+            offset = getattr(self, "_log_offset", 0)
+            with f:
+                if offset > 0:
+                    try:
+                        f.seek(offset)
+                    except OSError:  # quiet: best effort; read from start if seek fails
+                        pass
+                while True:
+                    try:
+                        chunk = f.read()
+                    except OSError as e:  # the VPN goes on; only its messages stop reaching the log
+                        self.log(f"vpn: its messages couldn't be read any more ({e}), so the log won't show them")
+                        return
+                    if chunk:
+                        *lines, rest = (rest + chunk).split(b"\n")
+                        self._say(lines, last)
+                        continue
+                    if done or stop_ev.is_set():
+                        break
+                    done = proc.poll() is not None
+                    if not done:
+                        wait = TAIL if time.monotonic() - started < vpn_android.UP_TIMEOUT else TAIL_LATER
+                        if stop_ev.wait(wait):
+                            break
+            self._say([rest], last)
+            if proc.poll() is not None:
+                self.log(f"vpn: openconnect ended (exit code {proc.returncode})")
+        finally:
+            with vpn_android._lock:
+                if _pumps.get(self.cfg.id) == (stop_ev, me):
+                    _pumps.pop(self.cfg.id, None)
 
     def last_words(self) -> str:
         """The last line in the messages file: a VPN picked up from before has no _pump, so the log lacks it."""
@@ -401,37 +462,98 @@ class LocalVpn(vpn_android.AndroidVpn):
     def _since(self, pid: int) -> str:
         return started(pid)
 
+    def up(self, auth: dict[str, str], wait: float = 0,
+           cancelled: Callable[[], bool] = lambda: False) -> None:
+        super().up(auth, wait=wait, cancelled=cancelled)
+        self._note_tunnel()
+
+    def is_active(self) -> bool:
+        up = super().is_active()
+        if not up:
+            self._close_key_page()
+        elif not self._tunnel_note().exists():  # a VPN from an HPC Hub before the note: its openconnect checked out
+            self._note_tunnel()
+        return up
+
+    def down(self, logout: bool = True) -> None:
+        """Stop openconnect and clean up an orphaned forwarder (even if openconnect already exited): one this HPC
+        Hub started, or one whose start time was noted (_end_tunnel)."""
+        self._close_key_page()
+        self._stop_pump()
+        with vpn_android._lock:
+            mine = vpn_android._started.get(self.cfg.id) is not None
+        super().down(logout=logout)
+        self._end_tunnel(trusted=mine)
+
+    def _close_key_page(self) -> None:
+        """The key page's proxy (key_page_proxy) goes with the VPN that carried it."""
+        if kp := vpn_android.key_page_target(self.cfg):
+            key_page_proxy.close(*kp)
+
     def _stop(self, pid: int, proc: subprocess.Popen | None) -> None:
         """Windows: end the forwarder, so openconnect logs out and exits by itself; end openconnect after 5 s if
         it hasn't. Elsewhere SIGTERM does the same (openconnect logs out, and hangs up on the forwarder)."""
         if not WINDOWS:
             vpn_android.stop(pid, proc, running=self._running)
         else:
-            self._end_tunnel()
+            self._end_tunnel(trusted=True)
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline and (proc.poll() is None if proc else self._running(pid)):
                 time.sleep(0.1)
             if proc.poll() is None if proc else self._running(pid):
                 end(pid)
-        self._end_tunnel()
+        self._end_tunnel(trusted=True)
 
     def _drop(self, pid: int, proc: subprocess.Popen | None) -> None:
         """openconnect first (ended, so it doesn't log out), then the forwarder: ending that first logs out."""
         super()._drop(pid, proc)
-        self._end_tunnel()
+        self._end_tunnel(trusted=True)
 
-    def _end_tunnel(self) -> None:
-        pid_file = self._pid_file()
+    def _tunnel_pid(self) -> int:
         try:
-            tunnel = int(pid_file.read_text().strip())
+            return int(self._pid_file().read_text().strip())
         except (OSError, ValueError):  # quiet: no forwarder noted, so nothing to end
-            tunnel = 0
-        if tunnel and _ours(tunnel, TUNNEL):
-            end(tunnel)
+            return 0
+
+    def _note_tunnel(self) -> None:
+        """Note the running tunnel's pid and start time (_tunnel_note)."""
+        tunnel = self._tunnel_pid()
+        since = started(tunnel) if tunnel and _ours(tunnel, TUNNEL) else ""
+        if not since:
+            return
         try:
-            pid_file.unlink()
-        except OSError:  # quiet: none; a note left names a pid that is checked (_ours) before use
-            pass
+            self._tunnel_note().write_text(json.dumps({"pid": tunnel, "since": since}))
+        except OSError as e:  # without it, a tunnel left behind by a crash is only ended while openconnect runs
+            self.log(f"vpn: the tunnel's note couldn't be written: {type(e).__name__}: {e}")
+
+    def _tunnel_is_ours(self, tunnel: int, trusted: bool) -> bool:
+        """tunnel is this VPN's forwarder: its program's name, and the start time noted for that pid when there is
+        one. Without a note only a trusted caller (openconnect of this VPN checked out, or this HPC Hub started it)
+        ends it: after a crash or a reboot the pid file can name a pid Windows gave to another cluster's tunnel,
+        and Connect here ended that one (review of PR #17)."""
+        if not _ours(tunnel, TUNNEL):
+            return False
+        try:
+            note = json.loads(self._tunnel_note().read_text())
+        except (OSError, ValueError):  # quiet: no note (an HPC Hub before it, or not up yet): trusted decides
+            note = None
+        if isinstance(note, dict) and note.get("pid") == tunnel and note.get("since"):
+            now = started(tunnel)
+            return now == note["since"] if now else trusted
+        return trusted
+
+    def _end_tunnel(self, trusted: bool = False) -> None:
+        tunnel = self._tunnel_pid()
+        if tunnel:
+            if self._tunnel_is_ours(tunnel, trusted):
+                end(tunnel)
+            elif _ours(tunnel, TUNNEL):
+                self.log(f"vpn: pid {tunnel} is a VPN tunnel, but not this one's (another start time), so it runs on")
+        for path in (self._pid_file(), self._tunnel_note()):
+            try:
+                path.unlink()
+            except OSError:  # quiet: none; a note left names a pid that is checked (_tunnel_is_ours) before use
+                pass
 
 
 def is_local(vpn: object) -> bool:

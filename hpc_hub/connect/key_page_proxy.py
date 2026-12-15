@@ -1,0 +1,268 @@
+"""Loopback HTTP CONNECT proxy for a cluster's key page (Yale's sshkeys.ycrc.yale.edu) over HPC Hub's no-admin VPN.
+
+LocalVpn (hpc-hub-vpn-tunnel) forwards the key page's HTTPS port to a local port without administrator privileges.
+This proxy runs only on 127.0.0.1 and routes CONNECT requests for that key page through the local tunnel while
+letting identity providers (Microsoft, Yale CAS, Duo) go directly over the internet.
+
+Anything on this computer can reach 127.0.0.1, so it is no open proxy (review of PR #17: a CONNECT to 127.0.0.1's
+other ports went through): the key page's own host and port go to the tunnel, any other host only on 443 and only
+to a public address, the one that was checked (not the name again, so DNS can't change it in between). It closes
+when that cluster's VPN goes down (vpn_local.LocalVpn.down and is_active)."""
+
+import ipaddress
+import socket
+import threading
+import time
+from urllib.parse import urlsplit
+
+from ..core import tunnels
+
+BUF = 65536
+TIMEOUT = 20  # seconds for the browser's CONNECT header, and to reach the other end
+IDLE = 300  # seconds a relayed connection may carry nothing either way before it is closed
+HEAD_MAX = 16384  # bytes of CONNECT header
+MAX_CONNECTIONS = 64  # at once, per proxy
+DRAIN_S, DRAIN_MAX = 0.3, 65536  # reading what's left before closing after an answer
+OTHER_PORT = 443  # the only port other hosts are reached on (the sign-in pages are all https)
+
+_lock = threading.Lock()
+_proxies: dict[tuple[str, int], "_Proxy"] = {}
+
+
+def allowed_address(addr: str) -> bool:
+    """A public address: never this computer, the local network, link-local, multicast or a reserved one (an
+    IPv4 address written as IPv6 is judged as the IPv4 one)."""
+    try:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+    except ValueError:  # quiet: not an address, so nothing to reach
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    bad = (ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_multicast or ip.is_unspecified
+           or ip.is_reserved or (isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local))
+    return not bad and ip.is_global
+
+
+def open_upstream(host: str, port: int) -> socket.socket | None:
+    """A connection to host:port at an address allowed_address() passed, or None. The name is looked up once."""
+    try:
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):  # quiet: no such name; the browser gets 502
+        return None
+    for _family, _type, _proto, _name, address in found:
+        if not allowed_address(address[0]):
+            continue
+        try:
+            return socket.create_connection(address[:2], timeout=TIMEOUT)
+        except OSError:  # quiet: the next address, if there is one
+            continue
+    return None
+
+
+def _relay(src: socket.socket, dst: socket.socket, last: list[float]) -> None:
+    """src to dst until either closes or both sides were quiet for IDLE (one quiet side alone is a download)."""
+    try:
+        while True:
+            try:
+                chunk = src.recv(BUF)
+            except TimeoutError:
+                if time.monotonic() - last[0] >= IDLE:
+                    return
+                continue
+            if not chunk:
+                return
+            last[0] = time.monotonic()
+            dst.sendall(chunk)
+    except OSError:  # quiet: one side closed the tunnel
+        pass
+    finally:
+        for s in (src, dst):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:  # quiet: already closed
+                pass
+
+
+def _answer(client: socket.socket, status: bytes) -> None:
+    """Send status, then end politely: closing with the browser's bytes still unread resets the connection, and on
+    Windows a reset throws away the answer before the browser reads it (WinError 10053)."""
+    try:
+        client.sendall(b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        client.shutdown(socket.SHUT_WR)
+        client.settimeout(DRAIN_S)
+        left = DRAIN_MAX
+        while left > 0:
+            got = client.recv(min(BUF, left))
+            if not got:
+                break
+            left -= len(got)
+    except OSError:  # quiet: the browser went away already, or kept quiet past DRAIN_S
+        pass
+
+
+class _Proxy:
+    def __init__(self, target_host: str, target_port: int, local_port: int):
+        self.target_host = target_host.lower()
+        self.target_port = target_port
+        self.local_port = local_port
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen(32)
+        self.port = self._sock.getsockname()[1]
+        self._closed = False
+        threading.Thread(target=self._accept, daemon=True, name="key-page-proxy").start()
+
+    def _accept(self) -> None:
+        while not self._closed:
+            try:
+                client, _ = self._sock.accept()
+            except OSError:  # quiet: proxy closed
+                return
+            if self._closed:
+                client.close()
+                return
+            if not self._slots.acquire(blocking=False):
+                _answer(client, b"503 Service Unavailable")
+                client.close()
+                continue
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    def _head(self, client: socket.socket) -> tuple[bytes, bytes] | None:
+        """The CONNECT header and whatever the browser sent after it, within TIMEOUT and HEAD_MAX; None: it
+        closed, was too slow, or too long (then it was told)."""
+        deadline = time.monotonic() + TIMEOUT
+        head = b""
+        while b"\r\n\r\n" not in head:
+            if len(head) > HEAD_MAX:
+                _answer(client, b"431 Request Header Fields Too Large")
+                return None
+            left = deadline - time.monotonic()
+            if left <= 0:
+                _answer(client, b"408 Request Timeout")
+                return None
+            client.settimeout(left)
+            chunk = client.recv(4096)
+            if not chunk:
+                return None
+            head += chunk
+        header, rest = head.split(b"\r\n\r\n", 1)
+        if len(header) > HEAD_MAX:
+            _answer(client, b"431 Request Header Fields Too Large")
+            return None
+        return header, rest
+
+    def _upstream(self, host: str, port: int) -> tuple[socket.socket | None, bytes]:
+        """Where CONNECT host:port goes, or None and the status the browser is told."""
+        if (host.lower(), port) == (self.target_host, self.target_port):
+            if tunnels.local_port(self.target_host, self.target_port) != self.local_port:
+                return None, b"502 Bad Gateway"  # that VPN is down or another one is up: close() is on its way
+            try:
+                return socket.create_connection(("127.0.0.1", self.local_port), timeout=TIMEOUT), b""
+            except OSError:  # quiet: the tunnel is going down; the browser gets 502
+                return None, b"502 Bad Gateway"
+        if port != OTHER_PORT:
+            return None, b"403 Forbidden"
+        try:
+            literal = ipaddress.ip_address(host)
+        except ValueError:  # quiet: a name, looked up below
+            literal = None
+        if literal is not None and not allowed_address(host):
+            return None, b"403 Forbidden"
+        upstream = open_upstream(host, port)
+        return upstream, b"" if upstream else b"403 Forbidden"
+
+    def _handle(self, client: socket.socket) -> None:
+        upstream = None
+        try:
+            got = self._head(client)
+            if got is None:
+                return
+            header, rest = got
+            first = header.split(b"\r\n", 1)[0].decode("ascii", "replace").split()
+            if len(first) < 2 or first[0].upper() != "CONNECT":
+                _answer(client, b"405 Method Not Allowed")
+                return
+            host, _, port_s = first[1].rpartition(":")
+            host = host.strip("[]")
+            port = int(port_s) if port_s.isdigit() else 0
+            if not host or port <= 0 or port > 65535:
+                _answer(client, b"400 Bad Request")
+                return
+            upstream, status = self._upstream(host, port)
+            if upstream is None:
+                _answer(client, status)
+                return
+            client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            if rest:  # the start of the TLS handshake, sent with the header
+                upstream.sendall(rest)
+            last = [time.monotonic()]
+            tick = min(IDLE, 30)
+            client.settimeout(tick)
+            upstream.settimeout(tick)
+            t1 = threading.Thread(target=_relay, args=(client, upstream, last), daemon=True)
+            t2 = threading.Thread(target=_relay, args=(upstream, client, last), daemon=True)
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+        except OSError:  # quiet: the browser closed the connection, or took too long
+            pass
+        finally:
+            self._slots.release()
+            for s in (client, upstream):
+                if s is not None:
+                    try:
+                        s.close()
+                    except OSError:  # quiet: already closed
+                        pass
+
+    def close(self) -> None:
+        self._closed = True
+        try:  # wakes the accept() in _accept (close alone leaves the port listening on Linux while it waits)
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:  # quiet: not listening any more, or Windows, where close is enough
+            pass
+        try:
+            self._sock.close()
+        except OSError:  # quiet: already closed
+            pass
+
+
+def _target(key_page: str) -> tuple[str, int] | None:
+    parts = urlsplit(key_page or "")
+    if not parts.hostname:
+        return None
+    try:
+        port = parts.port or (80 if parts.scheme == "http" else 443)
+    except ValueError:  # quiet: malformed port in URL
+        return None
+    return parts.hostname.lower(), port
+
+
+def proxy_url_for(key_page: str) -> str:
+    """http://127.0.0.1:<port> when key_page is routed through LocalVpn, else ''."""
+    key = _target(key_page)
+    if not key:
+        return ""
+    local = tunnels.local_port(*key)
+    if not local:
+        close(*key)
+        return ""
+    with _lock:
+        existing = _proxies.get(key)
+        if existing and existing.local_port == local:
+            return f"http://127.0.0.1:{existing.port}"
+        if existing:
+            existing.close()
+        proxy = _Proxy(key[0], key[1], local)
+        _proxies[key] = proxy
+        return f"http://127.0.0.1:{proxy.port}"
+
+
+def close(host: str, port: int) -> None:
+    """The VPN that carried host:port's key page went down: its proxy goes with it."""
+    with _lock:
+        proxy = _proxies.pop((host.lower(), port), None)
+    if proxy:
+        proxy.close()

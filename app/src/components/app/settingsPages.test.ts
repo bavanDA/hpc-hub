@@ -15,7 +15,8 @@ describe('the pages', () => {
 
   it("put each setting where the mockup's table says", () => {
     const table: Record<RowId, PageId> = {
-      theme: 'general', textSize: 'general', clusters: 'clusters', chromeProfiles: 'advanced', linksDefault: 'advanced',
+      theme: 'general', textSize: 'general', clusters: 'clusters', vpnOnly: 'clusters',  // 2026-12-15: VPN only's kind
+      chromeProfiles: 'advanced', linksDefault: 'advanced',
       selectToCopy: 'terminals', selectEverywhere: 'terminals', rightClickPaste: 'terminals', monitorBar: 'terminals',
       monoFont: 'terminals', terminalSize: 'terminals', codeSize: 'terminals',  // 2026-12-12: fonts
       lookUp: 'terminals',
@@ -42,10 +43,13 @@ describe('the pages', () => {
     expect(src).not.toContain("rows: ['disconnectQuit'")
   })
 
-  it("has no VPN switch: connecting always uses HPC Hub's own VPN (owner, 2026-12-02: \"make it enable always\")", () => {
-    expect(LAYOUT.some((s) => s.rows.some((r) => /vpn/i.test(r)) || /vpn/i.test(s.section))).toBe(false)
+  it("has no switch for Connect's VPN: it always uses HPC Hub's own (owner, 2026-12-02: \"make it enable always\")", () => {
     expect(src).not.toMatch(/own_?vpn/i)
-    expect(Object.keys(en.app.settings).filter((k) => /vpn/i.test(k))).toEqual([])
+    // the one VPN setting is VPN only's (owner, 2026-12-15), on the Clusters page under the clusters
+    expect(LAYOUT.filter((s) => s.rows.some((r) => /vpn/i.test(r)) || /vpn/i.test(s.section)).map((s) => [s.page, s.rows]))
+      .toEqual([['clusters', ['vpnOnly']]])
+    expect(Object.keys(en.app.settings).filter((k) => /vpn/i.test(k))).toEqual(['vpnOnly'])
+    expect(en.app.settings.vpnOnly.note).toBe("This setting applies only to VPN only. It doesn't affect Connect.")
   })
 })
 

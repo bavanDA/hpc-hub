@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
 URL_RE = re.compile(r"https?://[^\s'\"<>()\x1b]+")
-CODE_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4})\b")
+CODE_RE = re.compile(r"\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
 
 TUNNEL, DEVICE_LOGIN, LOCAL_WEB, REMOTE, PAIR, PAGE, OTHER = (
@@ -15,8 +15,16 @@ TUNNEL, DEVICE_LOGIN, LOCAL_WEB, REMOTE, PAIR, PAGE, OTHER = (
 PAGE_RE = re.compile(r"(?<![\w/.~+@%-])((?:~/|\.{1,2}/|/)?(?:[\w.+@-]+/)*[\w+@-][\w.+@-]*\.html?)"
                      r"(?![\w/-])(?!\.\w)", re.I)
 PAIR_RE = re.compile(r"(?:manualPairingCode\W+|pairing code\W+)([A-Z0-9]{4}-[A-Z0-9]{4})", re.I)
-# Device sign-in pages opened for you (VS Code's GitHub or Microsoft login); a look-alike on another host is not
-DEVICE_HOSTS = ("github.com", "microsoft.com", "www.microsoft.com", "login.microsoft.com", "login.microsoftonline.com")
+# Device sign-in pages opened for you (VS Code's GitHub/Microsoft login, Codex device auth)
+DEVICE_HOSTS = ("github.com", "microsoft.com", "www.microsoft.com", "login.microsoft.com",
+                "login.microsoftonline.com", "auth.openai.com")
+DEVICE_PATHS = ("/login/device", "/devicelogin", "/codex/device")
+# Browser OAuth sign-in pages printed by the coding agents (Claude, Antigravity, Cursor)
+AGENT_LOGIN_PATHS = {
+    "claude.ai": "/oauth/authorize",
+    "claude.com": "/cai/oauth/authorize",
+    "cursor.com": "/loginDeepControl",
+}
 # A remote control link, by host: its path. Any other link there (sign-in, docs, tips) is not one, so a tab doesn't
 # show remote control on when it is off
 REMOTE_PATHS = {"claude.ai": "/code/session_", "antigravity.google.com": "/r/", "antigravity.google": "/r/"}
@@ -37,9 +45,15 @@ def classify(url: str, text: str = "", node: str = "") -> Link:
     host = parts.hostname or ""
     if host == "vscode.dev" and parts.path.startswith("/tunnel"):
         return Link(TUNNEL, url)
-    if parts.scheme == "https" and host in DEVICE_HOSTS and parts.path.rstrip("/") in ("/login/device", "/devicelogin"):
+    if parts.scheme == "https" and host in DEVICE_HOSTS and parts.path.rstrip("/") in DEVICE_PATHS:
         m = CODE_RE.search(text[text.find(url):] if url in text else text) or CODE_RE.search(text)
         return Link(DEVICE_LOGIN, url, code=m.group(1) if m else "")
+    if parts.scheme == "https" and (
+        (host in AGENT_LOGIN_PATHS and parts.path.rstrip("/") == AGENT_LOGIN_PATHS[host])
+        or (host == "accounts.google.com" and parts.path.startswith("/o/oauth2/")
+            and "antigravity.google" in parts.query)
+    ):
+        return Link(DEVICE_LOGIN, url)
     if host in REMOTE_PATHS and parts.path.startswith(REMOTE_PATHS[host]):
         return Link(REMOTE, url)
     if parts.scheme == "http" and parts.port and (host in LOCAL_HOSTS or (node and host.startswith(node))):
@@ -51,17 +65,19 @@ URL_PART_RE = re.compile(r"^[A-Za-z0-9._~:/?#\[\]@!$&*+,;=%-]+$")
 
 
 def unwrap(text: str) -> str:
-    """Join links that a boxed TUI split over lines ("https://x.com/r/" then "abc-v2" on the next line)."""
+    """Join links that a boxed TUI split over lines ("https://x.com/r/" then "abc-v2" on the next line, or a long
+    OAuth sign-in URL wrapped across multiple rows)."""
     lines = text.splitlines()
     out: list[str] = []
     for line in lines:
         prev = out[-1].rstrip() if out else ""
         piece = line.strip()
-        if prev and URL_RE.search(prev) and prev.endswith(URL_RE.findall(prev)[-1]) and prev.endswith("/") \
-                and URL_PART_RE.match(piece):
-            out[-1] = prev + piece
-        else:
-            out.append(line)
+        if prev and piece and URL_PART_RE.match(piece) and not piece.startswith(("http://", "https://")):
+            found = URL_RE.findall(prev)
+            if found and prev.endswith(found[-1]) and (prev.endswith("/") or len(prev) >= 60):
+                out[-1] = prev + piece
+                continue
+        out.append(line)
     return "\n".join(out)
 
 

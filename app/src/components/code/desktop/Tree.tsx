@@ -5,11 +5,12 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { t, tn, tx } from '../../../i18n'
 import { call } from '../../../rpc'
 import { inTauri, isMac } from '../../app/platform'
+import { Transfers } from '../../files/Transfers'
 import { useTransfers } from '../../files/useTransfers'
 import { noted } from '../../report/recent'
 import { useToast } from '../../useToast'
 import { dropDir, isPasteKey, logical, pasteDir, typing, uploading } from './treeDrop'
-import type { Entry, Listing } from '../../../types/files'
+import type { Entry, Listing, Transfer } from '../../../types/files'
 import { basename, isDir, join, kind, parent } from '../../files/format'
 import { Spinner } from '../../ui/Spinner'
 import { inside } from './paths'
@@ -51,6 +52,7 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
   const box = useRef<HTMLDivElement>(null)
   const [target, setTarget] = useState<string | null>(null)  // the folder files dragged here would go to
   const sent = useRef(new Map<string, { dir: string; copy: boolean }>())  // upload or copy id: the folder it lands in
+  const early = useRef(new Map<string, Transfer>())  // finished before files.upload/copy returned its id
   const known = useRef(nodes)
   const now = useRef(current)
   useEffect(() => { known.current = nodes; now.current = current })  // first, so the effects below read them fresh
@@ -89,14 +91,23 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
     if (row) { row.scrollIntoView({ block: 'nearest' }); want.current = null }
   })
 
-  useTransfers((x) => {
-    const s = sent.current.get(x.id)
-    if (s === undefined) return
-    sent.current.delete(x.id)
+  const finishSent = useCallback((x: Transfer, s: { dir: string; copy: boolean }) => {
     if (x.error) {
       toast(x.cancelled ? t(s.copy ? 'code.tree.copyCancelled' : 'code.tree.uploadCancelled')
         : t(s.copy ? 'code.tree.copyFailed' : 'code.tree.uploadFailed', { error: x.error }))
     } else { toast(t(s.copy ? 'code.tree.copiedTo' : 'code.tree.uploadedTo', { dir: basename(s.dir) })); load(s.dir) }
+  }, [toast, load])
+  const flushEarly = useCallback((id: string) => {
+    const done = early.current.get(id)
+    const s = sent.current.get(id)
+    if (done && s) { early.current.delete(id); sent.current.delete(id); finishSent(done, s) }
+  }, [finishSent])
+
+  const transfers = useTransfers((x) => {
+    const s = sent.current.get(x.id)
+    if (s === undefined) { early.current.set(x.id, x); return }
+    sent.current.delete(x.id)
+    finishSent(x, s)
   })
 
   // files dragged here from this computer upload into the folder under the pointer
@@ -104,7 +115,7 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
   drop.current.cluster = cluster
   drop.current.upload = (paths, dir) => {
     call<{ id: string }>('files.upload', { cluster, local_paths: paths, remote_dir: dir })
-      .then(({ id }) => { sent.current.set(id, { dir, copy: false }); toast(uploading(paths, dir)) })
+      .then(({ id }) => { sent.current.set(id, { dir, copy: false }); flushEarly(id); toast(uploading(paths, dir)) })
       .catch((e: Error) => toast(t('code.files.ops.couldNotUpload', { error: e.message })))
   }
   useEffect(() => {
@@ -164,7 +175,7 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
       setNodes((n) => Object.fromEntries(Object.entries(n).filter(([p]) => !gone(p))))
     },
     upload: (paths, dir) => drop.current.upload(paths, dir),
-    landed: (id, dir) => sent.current.set(id, { dir, copy: true }),
+    landed: (id, dir) => { sent.current.set(id, { dir, copy: true }); flushEarly(id) },
   })
 
   /** Files copied on this computer (Explorer, Finder, Files) upload into dir; nothing copied: say how to copy. */
@@ -323,6 +334,7 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
             className="h-6 shrink-0 rounded-md px-1.5 font-semibold hover:bg-hover">{t('code.tree.clear')}</button>
         </div>
       )}
+      <Transfers items={transfers.items.filter((x) => !x.finished)} onX={transfers.x} compact />
       {menu.heldLine}
       {menu.element}
     </div>

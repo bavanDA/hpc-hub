@@ -11,6 +11,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 
 import { t } from '../../../i18n'
 import type { Profile } from '../../../types/clusters'
+import { clusterSnapshot } from '../../clusters/store'
 import { human, minutes } from '../../clusters/time'
 import { AGENT_NAMES } from '../../../types/terminals'
 import { noted } from '../../report/recent'
@@ -29,8 +30,8 @@ const BringBackContext = createContext<Scope | null>(null)
 
 /** Around the Get a node window: what Bring back lists and what you ticked. also: the dead tab that opened it. When
  *  the window closes after Get node, the ticked sessions come back on the node. */
-export function BringBackScope({ cluster, also = '', children }: { cluster: string; also?: string
-  children: ReactNode }) {
+export function BringBackScope({ cluster, also = '', fresh = false, children }:
+  { cluster: string; also?: string; fresh?: boolean; children: ReactNode }) {
   const space = useStore().spaces[cluster] ?? EMPTY
   // what you changed (unticked, a message written); the list itself follows what the cluster keeps
   const [mine, setDraft] = useState<Draft>({ ids: [], picks: {}, messages: {} })
@@ -49,10 +50,11 @@ export function BringBackScope({ cluster, also = '', children }: { cluster: stri
       // a moment later: React's development mode takes a window down and up again once, which isn't a close
       setTimeout(() => {
         const { draft: d, space: w } = latest.current
-        if (!alive.current && shown.current) afterWindow(cluster, chosen(d), lastNode(w).job)
+        const from = (fresh ? clusterSnapshot().sessions[cluster]?.job : '') || lastNode(w).job
+        if (!alive.current && shown.current) afterWindow(cluster, chosen(d), from)
       }, 0)
     }
-  }, [cluster])
+  }, [cluster, fresh])
   return <BringBackContext.Provider value={{ cluster, also, draft, setDraft, onShown }}>{children}</BringBackContext.Provider>
 }
 

@@ -109,6 +109,15 @@
       "noProfilesNote": "Install Google Chrome to pick a profile.",
       "clusters": "Clusters",
       "clustersNote": "Turn on the clusters you use. Hidden ones keep their settings.",
+      "vpnOnly": {
+        "title": "Where to use the VPN",
+        "intro": "{button} in the cluster card's menu starts the university VPN without signing you in to the cluster.",
+        "hubOnly": "HPC Hub only",
+        "hubOnlyNote": "No administrator permission is needed. Your browser and other programs don't use the VPN.",
+        "computer": "Whole computer",
+        "computerNote": "Your browser and other programs can reach the university's private sites. On Windows and macOS, the system asks for administrator permission the first time. On Linux, it usually doesn't.",
+        "note": "This setting applies only to VPN only. It doesn't affect Connect."
+      },
       "copyPaste": "Copy and paste",
       "selectToCopy": "Select to copy in terminals",
       "selectToCopyNote": "Highlighting text in a terminal copies it.",
@@ -920,6 +929,11 @@
       "askAllAgents": "Ask all agents",
       "connectPhone": "Connect phone",
       "connectVpnOnly": "Connect VPN only",
+      "vpnKind": {
+        "hubOnly": "VPN on · HPC Hub only",
+        "computer": "VPN on · Whole computer",
+        "hubOnlyNote": "Your browser doesn't use the VPN. To change this, select Whole computer in Settings > Clusters."
+      },
       "releaseNode": "Release node",
       "stopUsingNode": "Stop using this node",
       "disconnect": "Disconnect",
@@ -1065,7 +1079,8 @@
       "noPasswordCode": "No password is saved. {name} still asks for the code from your authenticator app when you connect."
     },
     "keyPanel": {
-      "username": "Username"
+      "username": "Username",
+      "pageNotOpened": "The key page couldn't open: {error}"
     },
     "loginFields": {
       "username": "Username",
@@ -2175,6 +2190,7 @@
       "vpnWatch": "This goes on by itself once {who}'s network answers: on campus, or with {who}'s own VPN app, too.",
       "openPage": "Open key page",
       "pastedIt": "I pasted it",
+      "alreadyAdded": "I already added this key",
       "pasted": "Pasted on the key page",
       "stepTest": "Try it",
       "try": "Try it",
@@ -2923,6 +2939,7 @@
       },
       "transfer": {
         "progress": "{done} of {total}",
+        "progressPct": "{pct}% · {done} of {total}",
         "cancelFailed": "Cancel failed: {error}",
         "remove": "Remove from list"
       },
@@ -3001,6 +3018,8 @@
         "asOf": "as of {when}",
         "notStarted": "Not started, all left: {items}",
         "noRecord": "No usage record yet. Run /usage or send a message.",
+        "noLocal": "{name} does not save usage locally. Run /usage in its terminal to check.",
+        "checking": "Checking usage…",
         "noneFound": "No AI agent usage records found on this cluster yet.",
         "footer": "Read from each program's own records; checking uses none of your limits. Claude's numbers update when Claude Code checks /usage.",
         "justNow": "just now",
@@ -3008,7 +3027,8 @@
         "hoursAgo": "{n} h ago",
         "daysAgo": "{n} d ago",
         "today": "today {time}",
-        "dayTime": "{day} {time}"
+        "dayTime": "{day} {time}",
+        "dateTime": "{date}, {time}"
       },
       "view": {
         "copyReply": "Copy {who}'s reply",
@@ -3361,6 +3381,7 @@
       "openInBrowser": "Open in browser",
       "signIn": "Sign in with code {code}",
       "signInCopied": "Sign in with code {code} (copied)",
+      "signInBrowser": "Sign in in your browser",
       "openSignIn": "Open sign-in page",
       "remote": "Remote control is on",
       "webPage": "A web page is running on {where}",
@@ -3853,7 +3874,15 @@
         "cannot": "HPC Hub can't bring this one back. Close the tab, and start it again yourself.",
         "chatWhat": "Continue brings this chat back on a node and sends it \"{message}\".",
         "shellWhat": "Continue opens it again in {folder} on a node.",
-        "continueOn": "Continue on {node}"
+        "continueOn": "Continue on {node}",
+        "requestNewNode": "Request new node",
+        "stillRunning": {
+          "title": "{node} is still running",
+          "text": "It keeps using your SUs while it runs. Give it back, or keep it and get a new node too?",
+          "keep": "Keep {node} too",
+          "giveBack": "Give back {node}",
+          "kept": "{node} keeps running. You can end it on the Jobs page."
+        }
       },
       "screen": {
         "ended": "Ended at {time}",
@@ -6220,6 +6249,10 @@
         "signIn": "Sign in",
         "connectPhone": "Connect phone",
         "connectVpnOnly": "Connect VPN only",
+        "vpnKind": {
+          "hubOnly": "VPN on · HPC Hub only",
+          "computer": "VPN on · Whole computer"
+        },
         "releaseNode": "Release node",
         "stopUsingNode": "Stop using this node",
         "disconnect": "Disconnect",
@@ -6640,6 +6673,7 @@
       "vpnOnlyNeedsHelperNoAdmin": "VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}",
       "vpnOnlyInstallFailed": "{error}. VPN only needs the VPN helper, which asks for your permission once. Choose VPN only again to try once more. Connect works without it.",
       "vpnOnlyInstallFailedNoAdmin": "{error}. VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}",
+      "redirectElsewhere": "The VPN server {gateway} sent the sign-in on to {host}, which is another site, so it was stopped.",
       "helperDeclined": "You declined permission, so the VPN helper was not installed",
       "helperFailed": "The VPN helper could not be installed: {why}",
       "exitCode": "exit code {code}"
@@ -6730,7 +6764,8 @@
       "noJobsGroup": "Your default group {group} can't run jobs, and you have no other group on {name}. Ask for an allocation, or pick a group under Queue and priority.",
       "courseGroup": "Your default group {group} is a course group, and HPC Hub never picks one for you. Pick a group to bill under Queue and priority.",
       "waiting": "Job {job} waiting in queue",
-      "noNode": "No compute node: {why}"
+      "noNode": "No compute node: {why}",
+      "notGivenBack": "The node HPC Hub uses here changed. HPC Hub did not end job {job} or ask for a new node."
     },
     "keys": {
       "noAuthorities": "Can't find this computer's trusted certificate authorities",
@@ -6874,6 +6909,7 @@
       "lockCodeWrong": "That code doesn't match. Check the phone's clock and try again",
       "appearanceIs": "Appearance is one of {choices}",
       "textSizeIs": "Text size is one of {choices}",
+      "vpnOnlyForIs": "VPN only is for one of {choices}",
       "fontSizeIs": "A font size is a whole number from {low} to {high}"
     },
     "logins": {
@@ -7557,8 +7593,16 @@
         "week": "Weekly",
         "weekModel": "Weekly · {model}",
         "hours": "{n}-hour",
+        "hoursModel": "{n}-hour · {model}",
         "minutes": "{n}-min",
+        "minutesModel": "{n}-min · {model}",
         "plan": "{plan} plan"
+      },
+      "install": {
+        "signingIn": "{name} is installed. Starting sign-in to {name}...",
+        "ready": "{name} is ready. You can start it from HPC Hub now.",
+        "signInUnfinished": "Sign-in did not finish. You can sign in again by starting {name} from HPC Hub.",
+        "startAgain": "{name} is installed. Start it again from HPC Hub: the first start asks you to sign in to {name}."
       }
     },
     "research": {

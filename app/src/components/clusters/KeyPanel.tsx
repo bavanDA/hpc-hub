@@ -97,6 +97,7 @@ export function KeyPanel(props: PanelProps) {
               <EButton icon={vpnBusy ? undefined : ShieldCheck} onClick={connectVpn}
                 disabled={vpnBusy || !ready}>
                 {vpnBusy && <Spinner />}{copy.connectVpn(c)}</EButton>
+              <EButton kind="quiet" onClick={toTest}>{t('clusters.login.alreadyAdded')}</EButton>
             </div>
             {!vpnBusy && <p className="text-sm text-dim">{t('clusters.login.vpnWatch', { who: org })}</p>}
             {vpnBusy && session?.detail && <p className="text-sm text-dim">{session.detail}</p>}

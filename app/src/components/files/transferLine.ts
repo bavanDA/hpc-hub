@@ -4,5 +4,9 @@ import { size } from './format'
 
 export function line(x: Transfer): string {
   if (x.status) return x.status
-  return t('code.files.transfer.progress', { done: size(x.done), total: x.total ? size(x.total) : '?' })
+  if (x.total > 0) {
+    const pct = Math.min(100, Math.round((x.done / x.total) * 100))
+    return t('code.files.transfer.progressPct', { pct, done: size(x.done), total: size(x.total) })
+  }
+  return t('code.files.transfer.progress', { done: size(x.done), total: '?' })
 }

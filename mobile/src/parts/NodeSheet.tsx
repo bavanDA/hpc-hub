@@ -21,16 +21,18 @@ export function NodeFields({ cluster, ...props }:
 
 /** Get a node now: the desktop's window, the saved size filled in; asks about maintenance first. Bring back lists the
  *  sessions that died with the last node (also: the dead tab whose Continue opened it). */
-export function NodeSheet({ cluster, also = '', onClose }: { cluster: Cluster; also?: string; onClose: () => void }) {
+export function NodeSheet({ cluster, also = '', fresh = false, onClose }:
+  { cluster: Cluster; also?: string; fresh?: boolean; onClose: () => void }) {
   return (
     <BackLayer onBack={onClose}><QueueWindow.Provider value={QueueDialog}>
-      <BringBackScope cluster={cluster.id} also={also}>
-        <ComputeDialog cluster={cluster} onClose={onClose} /></BringBackScope></QueueWindow.Provider></BackLayer>
+      <BringBackScope cluster={cluster.id} also={also} fresh={fresh}>
+        <ComputeDialog cluster={cluster} onClose={onClose} fresh={fresh} /></BringBackScope></QueueWindow.Provider></BackLayer>
   )
 }
 
 /** The window a dead chat's Continue opened, set to the size of the job that ended. */
 export function NodeWindowHost() {
   const w = useNodeWindow()
-  return w && <NodeSheet key={w.cluster.id + w.also} cluster={w.cluster} also={w.also} onClose={closeNodeWindow} />
+  return w && <NodeSheet key={`${w.cluster.id}:${w.also}:${w.fresh ? '1' : '0'}`}
+    cluster={w.cluster} also={w.also} fresh={w.fresh} onClose={closeNodeWindow} />
 }

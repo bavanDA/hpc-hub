@@ -94,9 +94,53 @@ describe('Continue on a dead tab', () => {
     expect(openTmux).toHaveBeenCalledOnce()  // not open here: a new tab
   })
 
+  it('with fresh=true opens the Get a node window even when a node already runs', () => {
+    h.sessions = { wulver: { id: 'wulver', state: 'Connected', connected: true, node: 'n0057', job: '812399' } }
+    continueTab('wulver', wulver, kept, job, 'n0057', false, true)
+    const w = nodeWindowNow()
+    expect(w?.also).toBe(CLAUDE)
+    expect(w?.fresh).toBe(true)
+    expect(w?.cluster.profile).toMatchObject({ cpus: 8, mem_gb: 32 })
+    expect(h.calls.filter(([m]) => m === 'workspace.bring_back')).toEqual([])
+  })
+
   it('needs no node for a session that ran on the login node', () => {
     expect(continueWay({ ...kept, node: '' }, '')).toBe('now')
     expect(continueWay(kept, '')).toBe('window')
+  })
+})
+
+describe('Request new node while another node runs', () => {
+  const picks = [{ session: CLAUDE, message: 'continue' }]
+
+  it('does not bring back on the existing node when the window is dismissed without requesting', () => {
+    h.sessions = { wulver: { id: 'wulver', state: 'Connected', connected: true, node: 'n0057', job: '812399' } }
+    afterWindow('wulver', picks, '812399')
+    check(h.sessions)
+    expect(getStore().runs.wulver).toBeUndefined()
+    expect(h.calls.filter(([m]) => m === 'workspace.bring_back')).toEqual([])
+  })
+
+  it('waits for the new node and brings the session back on it, or clears on cancel', async () => {
+    h.sessions = { wulver: { id: 'wulver', state: 'Connected', connected: true, node: 'n0057', job: '812399' } }
+    afterWindow('wulver', picks, '812399')
+    h.sessions = { wulver: { id: 'wulver', state: 'Requesting compute node', connected: true, node: 'n0057', job: '812399' } }
+    check(h.sessions)
+    expect(getStore().runs.wulver?.phase).toBe('wait')
+    // Cancelled: returns to Connected with the old job
+    h.sessions = { wulver: { id: 'wulver', state: 'Connected', connected: true, node: 'n0057', job: '812399' } }
+    check(h.sessions)
+    expect(getStore().runs.wulver).toBeUndefined()
+
+    // Requested again and granted a brand-new job on n0099
+    afterWindow('wulver', picks, '812399')
+    h.sessions = { wulver: { id: 'wulver', state: 'Requesting compute node', connected: true, node: 'n0057', job: '812399' } }
+    check(h.sessions)
+    h.sessions = { wulver: { id: 'wulver', state: 'Connected', connected: true, node: 'n0099', job: '812400' } }
+    check(h.sessions)
+    await flush(); await flush()
+    expect(h.calls).toContainEqual(['workspace.bring_back', { cluster: 'wulver', session: CLAUDE, message: 'continue' }])
+    expect(getStore().runs.wulver).toMatchObject({ phase: 'done', node: 'n0099', done: [CLAUDE] })
   })
 })
 

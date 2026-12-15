@@ -187,7 +187,7 @@ def test_vpn_only(env, monkeypatch):
     monkeypatch.setattr(session_mod.Vpn, "is_active", lambda self: "up" in calls and "down" not in calls)
     monkeypatch.setattr(session_mod.Vpn, "ensure_profile", lambda self: None)
     monkeypatch.setattr(session_mod.Vpn, "authenticate", lambda self, *a, **k: {"COOKIE": "c"})
-    monkeypatch.setattr(session_mod.Vpn, "up", lambda self, auth: calls.append("up"))
+    monkeypatch.setattr(session_mod.Vpn, "up", lambda self, auth, cancelled=None: calls.append("up"))
     monkeypatch.setattr(session_mod.Vpn, "down", lambda self: calls.append("down"))
     monkeypatch.setattr(session_mod, "reachable", lambda *a, **k: True)
     monkeypatch.setattr(session_mod.vpn_helper, "needs_helper", lambda: False)  # Linux's tunnel, on any system
@@ -853,8 +853,8 @@ def test_vpn_text_message_signs_in_again_with_the_texted_code(env, monkeypatch):
         sms_sent = False
         def is_active(self): return False
         def ensure_profile(self): pass
-        def resume(self): return False  # no sign-in from before to go on with
-        def up(self, auth): calls.append(("up", auth["COOKIE"]))
+        def resume(self, cancelled=None): return False  # no sign-in from before to go on with
+        def up(self, auth, cancelled=None): calls.append(("up", auth["COOKIE"]))
         def authenticate(self, username, password, ask, on_duo, cancelled, env, duo):
             reply = duo("Second Password:", 1)
             calls.append(("duo", reply))
@@ -957,7 +957,7 @@ def nm_vpn(monkeypatch):
     monkeypatch.setattr(session_mod.Vpn, "authenticate",
                         lambda self, *a, **k: calls.append("sign in") or {"COOKIE": "c"})
 
-    def up(self, auth):
+    def up(self, auth, cancelled=None):
         calls.append("up")
         answers["now"] = True
 
@@ -1027,7 +1027,7 @@ def test_a_vpn_that_starts_again_by_itself_needs_no_sign_in(env, nm_vpn, monkeyp
     from hpc_hub.connect import session as session_mod
     calls, answers = nm_vpn
 
-    def resume(self):
+    def resume(self, cancelled=None):
         calls.append("resume")
         answers["now"] = True
         return True

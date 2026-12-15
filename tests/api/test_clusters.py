@@ -189,6 +189,84 @@ def test_cancel_waiting_whose_scancel_fails_says_so(hub, monkeypatch):
     assert not any(c[0] == "log" and "Cancelled job" in c[1] for c in s.calls)
 
 
+class _Quiet:
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+@pytest.fixture
+def own_node(hub, monkeypatch):
+    """Wulver connected for real (a ClusterSession), on HPC Hub's own node n0042, job 812399. What it does to
+    Slurm goes in did: scancel <job>, or salloc for a new node (n0043, job 812400)."""
+    from hpc_hub.compute import salloc, slurm
+    from hpc_hub.compute.slurm import Allocation
+    from hpc_hub.connect.session import ClusterSession
+    s = ClusterSession(hub.sessions["wulver"].cfg, None, _Quiet())
+    s.state, s.ssh = State.CONNECTED, type("Ssh", (), {})()  # takes the node it works on (work_node)
+    s.allocation = Allocation("812399", "n0042", owned=True)
+    hub.sessions["wulver"] = s
+    did = []
+    monkeypatch.setattr(slurm, "cancel", lambda ssh, job: did.append(("scancel", job)))
+    monkeypatch.setattr(s, "fit", lambda p: p)
+    monkeypatch.setattr(s, "_reuse_running_job", lambda *a, **k: did.append(("reuse",)) or True)
+
+    def allocate(*a, **k):
+        did.append(("salloc",))
+        return Allocation("812400", "n0043", owned=True)
+    monkeypatch.setattr(salloc, "allocate", allocate)
+
+    def finish():
+        if s._thread:
+            s._thread.join(timeout=5)
+        return did
+    s.finish, s.did = finish, did
+    return s
+
+
+def test_give_back_ends_only_the_tracked_job_then_asks_for_a_new_node(own_node):
+    clusters.request_node("wulver", give_back="812399")
+    assert own_node.finish() == [("scancel", "812399"), ("salloc",)]  # that job alone, then a new node
+    assert (own_node.allocation.job_id, own_node.allocation.node) == ("812400", "n0043")
+
+
+def test_keep_leaves_the_running_node_and_a_later_give_back_never_ends_it(own_node):
+    clusters.request_node("wulver", fresh=True)  # Keep n0042 too
+    assert own_node.finish() == [("salloc",)]  # no scancel: n0042 keeps running, on the Jobs page
+    assert own_node.allocation.node == "n0043"
+    own_node.did.clear()
+    clusters.request_node("wulver", give_back="812400")  # later, Give back n0043
+    assert own_node.finish() == [("scancel", "812400"), ("salloc",)]  # the kept 812399 is never ended
+
+
+@pytest.mark.parametrize("tracked", [("812401", True), ("812399", False)], ids=["another-job", "your-own-job"])
+def test_give_back_never_ends_a_job_the_session_does_not_own(own_node, tracked):
+    """The app asked about 812399, but the session now tracks another job, or 812399 is a job you started yourself
+    that it borrowed: nothing is ended and no node is asked for."""
+    from hpc_hub.compute.slurm import Allocation
+    job, owned = tracked
+    own_node.allocation = Allocation(job, "n0042", owned=owned)
+    with pytest.raises(ValueError, match="did not end job 812399"):
+        clusters.request_node("wulver", give_back="812399")
+    assert own_node.finish() == [] and own_node.allocation.job_id == job
+
+
+def test_give_back_of_a_node_already_gone_just_asks_for_a_new_one(own_node):
+    own_node.allocation = None  # ended meanwhile: nothing live, nothing to end
+    clusters.request_node("wulver", give_back="812399")
+    assert own_node.finish() == [("salloc",)]
+
+
+def test_give_back_whose_scancel_fails_asks_for_nothing(own_node, monkeypatch):
+    from hpc_hub.compute import slurm
+
+    def fails(ssh, job):
+        raise slurm.StopFailed(job)
+    monkeypatch.setattr(slurm, "cancel", fails)
+    with pytest.raises(slurm.StopFailed):
+        clusters.request_node("wulver", give_back="812399")
+    assert own_node.finish() == [] and own_node.allocation.job_id == "812399"  # it stays on the card
+
+
 def test_update_saves_only_safe_settings(hub):
     out = clusters.update("wulver", {"request_node_on_connect": False, "ask_node": True,
                                      "profile": {"cpus": 6, "partition": "debug"},

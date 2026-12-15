@@ -99,6 +99,14 @@ INSTALL = {
     "cursor": "curl -fsS https://cursor.com/install | bash",  # cursor.com/docs/cli/installation
 }
 
+# Remote-friendly sign-in command run right after install so every agent signs in immediately in the same terminal
+LOGIN = {
+    "claude": "claude auth login",
+    "codex": "codex login --device-auth",
+    "agy": "agy login --no-browser",
+    "cursor": "NO_OPEN_BROWSER=1 cursor-agent login",
+}
+
 
 class NotInstalled(RuntimeError):
     """The agent's command isn't on the cluster; the app offers to install it (kind goes to the UI)."""

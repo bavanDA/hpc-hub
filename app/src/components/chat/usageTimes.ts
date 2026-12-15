@@ -19,6 +19,10 @@ export function whenText(ts: number): string {
   const sameDay = d.toDateString() === now.toDateString()
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   if (sameDay) return t('terminals.chat.usage.today', { time })
+  if (Math.abs(d.getTime() - now.getTime()) > 6 * 86400 * 1000) {
+    const date = d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+    return t('terminals.chat.usage.dateTime', { date, time })
+  }
   const day = d.toLocaleDateString([], { weekday: 'short' })
   return t('terminals.chat.usage.dayTime', { day, time })
 }

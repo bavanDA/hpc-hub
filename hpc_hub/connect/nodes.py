@@ -116,13 +116,14 @@ class NodesMixin:
                 self._log(f"Couldn't read the cluster's Slurm limits: {message(e)}")
         threading.Thread(target=run, daemon=True).start()
 
-    def request_node(self, profile: ComputeProfile | None = None) -> None:
-        """Ask for a node on an already connected session (profile: what you picked, else the saved one)."""
-        if self.state != State.CONNECTED or self.allocation or not self._slurm():  # a server without Slurm: none
+    def request_node(self, profile: ComputeProfile | None = None, fresh: bool = False) -> None:
+        """Ask for a node on an already connected session (profile: what you picked, else the saved one).
+        fresh: request a new node even when one is already active (leaves the existing job running)."""
+        if self.state != State.CONNECTED or (self.allocation and not fresh) or not self._slurm():
             return
         self.pick_node = False
         self._cancel.clear()
-        self._thread = threading.Thread(target=self._allocate_guarded, args=(profile,), daemon=True)
+        self._thread = threading.Thread(target=self._allocate_guarded, args=(profile, fresh), daemon=True)
         self._thread.start()
 
     def release_node(self) -> None:
@@ -137,6 +138,22 @@ class NodesMixin:
         else:
             self._log(f"Stopped using your job {a.job_id}, it keeps running")
         self.allocation = None
+        self._set(State.CONNECTED)
+
+    def give_back(self, job: str) -> None:
+        """Blocking. "Give back n0042" before a new node: scancel job, the id the app showed, only while it is
+        still this session's own node (the one it asked for and tracks). Never a job you started yourself, never
+        another job of the app's, never by name. Gone already: nothing to end. ValueError when the session now
+        tracks another job; StopFailed when scancel didn't go through (the node stays)."""
+        a = self.allocation
+        if not a:
+            return
+        if a.job_id != str(job) or not a.owned:
+            self._log(f"Job {job} is not this session's own node (that is job {a.job_id}): not ended")
+            raise ValueError(t("backend.node.notGivenBack", job=job))
+        self._release(a.job_id)
+        if self.allocation is a:
+            self.allocation = None
         self._set(State.CONNECTED)
 
     def stopped_waiting(self, seconds: float = STOP_WAIT) -> None:
@@ -262,9 +279,9 @@ class NodesMixin:
             self._log(f"Slurm didn't say whether job {job_id} runs: {message(e)}")
             return None
 
-    def _allocate_safely(self, profile: ComputeProfile | None = None) -> None:
+    def _allocate_safely(self, profile: ComputeProfile | None = None, fresh: bool = False) -> None:
         profile = profile or self.cfg.profile
-        if self._reuse_running_job():
+        if not fresh and self._reuse_running_job():
             self._set(State.CONNECTED)
             return
         try:
@@ -299,11 +316,11 @@ class NodesMixin:
             return
         self._set(State.CONNECTED)
 
-    def _allocate_guarded(self, profile: ComputeProfile | None = None) -> None:
+    def _allocate_guarded(self, profile: ComputeProfile | None = None, fresh: bool = False) -> None:
         """_allocate_safely on a worker thread. An error nobody expected says why on the card, instead of ending the
         thread and leaving the card waiting for a node for good (2026-12-06)."""
         try:
-            self._allocate_safely(profile)
+            self._allocate_safely(profile, fresh)
         except Exception as e:  # noqa: BLE001 - last resort: its traceback goes to the cluster's log
             self._log_traceback()
             if self.state in (State.ALLOCATING, State.CONNECTED):

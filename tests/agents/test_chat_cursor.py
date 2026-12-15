@@ -275,3 +275,14 @@ def test_cursor_tabs_get_this_reader():
     a = chat_agents.agent("hpchub-cursor-1700001-0ebb16f4")
     assert a.module is chat_cursor and a.name == "Cursor" and not a.modes
     assert chat_agents.agent("hpchub-claude-1700001-0ebb16f4").module is not chat_cursor
+
+
+def test_cursor_sign_in_triggers_terminal_handoff():
+    raw = "\n".join([
+        "Starting login process...",
+        "Authenticating with Cursor...",
+        "Waiting for browser authentication...",
+        "Open a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=abc",
+    ])
+    s = chat_cursor.parse_screen(raw)
+    assert s["ask"] and s["ask"]["signIn"] is True

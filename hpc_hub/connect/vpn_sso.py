@@ -7,9 +7,11 @@
 
 import base64
 import hashlib
+import ipaddress
 import re
 import socket
 import ssl
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -17,6 +19,7 @@ from html import unescape
 from xml.sax.saxutils import escape
 
 from ..core.text import t
+from .vpn import VpnError
 
 VERSION = "4.10.07061"
 
@@ -36,12 +39,61 @@ class SsoStart:
     reuse: bool = False  # a token cookie already there counts (a portal's session), not just a new one
 
 
+_SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "mil", "net", "org"}  # example.ac.uk, example.edu.au
+
+
+def site(host: str) -> str:
+    """The registrable domain of host, near enough: its last two labels, three under a country's ac, co, edu and
+    the like (no public suffix list here); an address stands for itself."""
+    host = (host or "").lower().rstrip(".")
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:  # quiet: a name, cut below
+        pass
+    labels = host.split(".")
+    keep = 3 if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL else 2
+    return ".".join(labels[-keep:])
+
+
+class _KeepPostRedirect(urllib.request.HTTPRedirectHandler):
+    """AnyConnect load balancers (Yale's access.yale.edu -> vpn3-6.its.yale.edu) answer POST / with 302.
+    urllib's default handler turns 302 POST into GET, which AnyConnect rejects with HTTP 404. Re-POST the
+    same XML body and AnyConnect headers to the redirected gateway (updating <group-access> on init).
+    The body holds the SSO token on finish, so a redirect only goes on within the gateway's own site (each hop
+    within the one before, so all within the first): never to another domain (review of PR #17)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        if old.scheme.lower() == "https" and new.scheme.lower() != "https":
+            raise urllib.error.URLError("Refusing insecure HTTP redirect during VPN sign-in")
+        if not new.hostname or site(new.hostname) != site(old.hostname or ""):
+            raise VpnError(t("backend.vpn.redirectElsewhere", gateway=old.hostname or "", host=new.hostname or newurl))
+        if code in (301, 302, 303, 307, 308) and req.get_method() == "POST":
+            data = req.data
+            if isinstance(data, (bytes, bytearray)) and b"<group-access>" in data:
+                clean = newurl.rstrip("/")
+                data = re.sub(
+                    rb"<group-access>.*?</group-access>",
+                    f"<group-access>{escape(clean)}</group-access>".encode(),
+                    data,
+                    flags=re.S,
+                )
+            new_headers = {k: v for k, v in req.header_items() if k.lower() not in ("host", "content-length")}
+            return urllib.request.Request(newurl, data=data, method="POST", headers=new_headers)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_KeepPostRedirect)
+
+
 def _post(url: str, body: str, useragent: str) -> tuple[str, str]:
     req = urllib.request.Request(url, data=body.encode(), method="POST", headers={
         "User-Agent": useragent, "X-Transcend-Version": "1", "X-Aggregate-Auth": "1",
         "X-Support-HTTP-Auth": "true", "Content-Type": "application/x-www-form-urlencoded", "Accept": "*/*"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with _OPENER.open(req, timeout=30) as r:
             return r.geturl(), r.read().decode(errors="replace")
     except OSError as e:
         raise SsoError(t("backend.vpn.cannotReachServer", error=str(e))) from e
@@ -109,6 +161,7 @@ def server_pin(host: str, port: int = 443) -> str:
 
 
 def finish(s: SsoStart, token: str, useragent: str) -> tuple[str, str]:
-    """Returns (session cookie, host to connect to)."""
-    _, xml = _post(s.gateway_url, finish_body(s.opaque, token), useragent)
-    return parse_session(xml), urllib.parse.urlsplit(s.gateway_url).hostname or ""
+    """Returns (session cookie, host to connect to): the one that answered, if the gateway sent it on."""
+    final_url, xml = _post(s.gateway_url, finish_body(s.opaque, token), useragent)
+    host = urllib.parse.urlsplit(final_url or "").hostname or urllib.parse.urlsplit(s.gateway_url).hostname
+    return parse_session(xml), host or ""

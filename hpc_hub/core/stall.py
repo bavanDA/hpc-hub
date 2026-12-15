@@ -133,6 +133,7 @@ def run(argv: list[str], measure: Callable[[], object], name: str, *, every: flo
     sampler = Sampler(measure, every, w)
     guard = Guard(w, lambda: kill(proc), name, lambda: sampler.done or 0, log, lambda: sampler.error) if w else None
     last = time.monotonic()
+    last_done: int | None = None
     try:
         while True:
             try:
@@ -144,10 +145,11 @@ def run(argv: list[str], measure: Callable[[], object], name: str, *, every: flo
                 kill(proc)
                 proc.wait()
                 break
-            if on_progress and time.monotonic() - last >= every:
+            done = sampler.done
+            if on_progress and done is not None and (done != last_done or time.monotonic() - last >= every):
                 last = time.monotonic()
-                if sampler.done is not None:
-                    on_progress(sampler.done)
+                last_done = done
+                on_progress(done)
     finally:
         sampler.end()
         if guard:

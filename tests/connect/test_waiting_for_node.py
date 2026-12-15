@@ -143,3 +143,32 @@ def test_an_agent_that_joins_a_wait_never_asks_for_a_second_node(monkeypatch, ho
     assert done.wait(5)
     assert asked == []
     assert got == ([s.allocation] if how == "granted" else [None])
+
+
+def test_fresh_request_node_allocates_even_when_a_node_already_runs(monkeypatch):
+    from hpc_hub.compute import salloc
+    from hpc_hub.compute.salloc import Allocation
+
+    s = ClusterSession(ClusterConfig(id="t", name="Test", host="login.example.edu"), None, Listener())
+    s.state, s.ssh = State.CONNECTED, Ssh()
+    old = Allocation("100", "n0042", owned=True)
+    new = Allocation("200", "n0043", owned=True)
+    s.allocation = old
+    reused = []
+    monkeypatch.setattr(s, "_log", lambda *a: None)
+    monkeypatch.setattr(s, "fit", lambda p: p)
+    monkeypatch.setattr(s, "_reuse_running_job", lambda *a, **k: reused.append(1) or True)
+    monkeypatch.setattr(slurm, "waiting_job", lambda ssh: None)
+    monkeypatch.setattr(salloc, "allocate", lambda *a, **k: new)
+
+    # Without fresh: does nothing while an allocation is active
+    s.request_node()
+    assert s._thread is None and s.allocation is old
+
+    # With fresh=True: skips reuse and allocates a brand-new node
+    s.request_node(fresh=True)
+    assert s._thread is not None
+    s._thread.join(timeout=5)
+    assert reused == []
+    assert s.allocation is new
+    assert s.state == State.CONNECTED

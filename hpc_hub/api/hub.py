@@ -30,7 +30,9 @@ def session_json(s: ClusterSession) -> dict:
             "duo_resend": s.resend.told() if s.state == State.DUO else None,
             "wrong_password": s.wrong_password and s.state == State.ERROR,
             "needs_password": s.needs_password and s.state == State.ERROR,
-            "slurm": s.runs_slurm, "admin": bool(s.is_server and getattr(s, "admin", False))}
+            "slurm": s.runs_slurm, "admin": bool(s.is_server and getattr(s, "admin", False)),
+            # VPN only's kind, for the card's label: "hpc_hub" (HPC Hub's own VPN) or "computer" (the system's)
+            "vpn_kind": getattr(s, "vpn_kind", "") if getattr(s, "vpn_only", False) else ""}
 
 
 CONNECTED: list[Callable[[str], None]] = []  # run (on a thread of their own) when a cluster connects

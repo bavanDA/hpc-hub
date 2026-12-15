@@ -2,8 +2,8 @@
 
 from urllib.parse import urlsplit
 
-from ...connect import network
-from ...core import my_key, pairing
+from ...connect import key_page_proxy, network
+from ...core import my_key, pairing, tunnels
 from ...core.text import t
 from ..hub import hub
 from ..server import method
@@ -27,8 +27,8 @@ PAGE_WAIT = 1.0  # seconds: the screen asks every second
 @method("keys.page_reachable", slow=True)
 def page_reachable(cluster: str) -> dict:
     """Whether the cluster's key page answers from this computer now: Yale's only does on its network (its name is
-    a private Yale address), however you got there: HPC Hub's VPN, Yale's own VPN app, or campus. Setup asks every
-    second and goes on once it does (2026-11-23, owner: "check every second if they got connected"). {reachable}"""
+    a private Yale address), however you got there: HPC Hub's own VPN, Yale's own VPN app, or campus. Setup asks
+    every second and goes on once it does (2026-11-23, owner: "check every second if they got connected")."""
     parts = urlsplit(hub().session(cluster).cfg.key_page)
     if not parts.hostname:
         return {"reachable": False}
@@ -36,7 +36,17 @@ def page_reachable(cluster: str) -> dict:
         port = parts.port or (80 if parts.scheme == "http" else 443)
     except ValueError:  # quiet: a port that isn't a number can't be reached, which is the answer
         return {"reachable": False}
+    local = tunnels.local_port(parts.hostname, port)
+    if local and network.reachable("127.0.0.1", local, timeout=PAGE_WAIT):
+        return {"reachable": True}
     return {"reachable": network.reachable(parts.hostname, port, timeout=PAGE_WAIT)}
+
+
+@method("keys.page_open")
+def page_open(cluster: str) -> dict:
+    """URL of the cluster's key page and, when routed through HPC Hub's no-admin VPN, the local HTTP CONNECT proxy."""
+    url = hub().session(cluster).cfg.key_page
+    return {"url": url, "proxy": key_page_proxy.proxy_url_for(url)}
 
 
 @method("keys.create")
@@ -71,6 +81,8 @@ def test(cluster: str, username: str) -> dict:
     key = my_key.find(cfg.ssh_key)
     if not key or not username.strip():
         raise ValueError(t("backend.keys.keyAndUsernameFirst"))
+    if tunnels.local_port(cfg.host, cfg.port):
+        return my_key.test_asyncssh(key, username.strip(), cfg).json()
     result = my_key.test(key, username.strip(), cfg.host, cfg.port, cfg.who, cfg.vpn.enabled)
     if result.reason == "no_ssh":
         result = my_key.test_asyncssh(key, username.strip(), cfg)

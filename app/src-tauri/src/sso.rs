@@ -479,6 +479,7 @@ pub async fn sso_open(app: AppHandle, webview: tauri::Webview, req: SignIn) -> R
     let mut builder = WebviewWindowBuilder::new(&app, label(&req.id), WebviewUrl::External(url))
         .title(&req.title)
         .inner_size(560.0, 780.0)
+        .focused(true)
         .initialization_script(CLICKS_JS)
         .on_navigation(move |url| navigating(&nav_app, &nav_run, url))
         .on_page_load(move |w, p| {
@@ -525,6 +526,48 @@ pub fn sso_close(app: AppHandle, webview: tauri::Webview, id: String) -> Result<
     {
         crate::applog::note(&format!("sign-in: its window couldn't be closed: {e}"));
     }
+    Ok(())
+}
+
+/// Open a cluster's SSH key upload page (e.g. Yale's sshkeys.ycrc.yale.edu) in an in-app window routed through
+/// HPC Hub's loopback HTTP CONNECT proxy so it works over the no-admin VPN without touching system proxy settings.
+#[tauri::command]
+pub async fn open_key_page(app: AppHandle, webview: tauri::Webview, url: String, proxy_url: String, title: String)
+    -> Result<(), String>
+{
+    if webview.label() != "main" {
+        return Err("Only the main window may do this".into());
+    }
+    let page = Url::parse(&url).map_err(|e| e.to_string())?;
+    if page.scheme() != "https" {
+        return Err("The key page is not https".into());
+    }
+    let proxy = Url::parse(&proxy_url).map_err(|e| e.to_string())?;
+    if proxy.scheme() != "http" || proxy.host_str() != Some("127.0.0.1") || proxy.port().is_none() {
+        return Err("The proxy must be on 127.0.0.1".into());
+    }
+    if let Some(old) = app.get_webview_window("key-page") {
+        let _ = old.destroy();
+    }
+    #[allow(unused_mut)]
+    let mut builder = WebviewWindowBuilder::new(&app, "key-page", WebviewUrl::External(page))
+        .title(&title)
+        .inner_size(960.0, 760.0)
+        .focused(true)
+        // macOS: Tauri takes the proxy there only with its macos-proxy feature (macOS 14+), which HPC Hub leaves off
+        // (macOS is low priority), so the page goes direct there
+        .proxy_url(proxy);
+    // a folder of its own, not the sign-in window's: WebView2 refuses a second environment with other browser
+    // args (this proxy) on a folder while the first one lives (review of PR #17)
+    #[cfg(not(target_os = "macos"))]
+    match app.path().app_local_data_dir() {
+        Ok(dir) => builder = builder.data_directory(dir.join("key-page")),
+        Err(e) => crate::applog::note(&format!("key-page: no folder to keep its cookies in: {e}")),
+    }
+    builder.build().map_err(|e| {
+        crate::applog::note(&format!("key-page: window couldn't open: {e}"));
+        e.to_string()
+    })?;
     Ok(())
 }
 

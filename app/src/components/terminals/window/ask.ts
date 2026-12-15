@@ -6,7 +6,7 @@ import type { DeadJob, KeptTab } from '../workspace/types'
 
 export const ASK = 'tab-window:ask'
 export type Asked = { what: 'go'; page: string; params: Record<string, string> } | { what: 'close' } | { what: 'chat' }
-  | { what: 'continue'; kept: KeptTab; job: DeadJob; node: string; again: boolean }
+  | { what: 'continue'; kept: KeptTab; job: DeadJob; node: string; again: boolean; fresh?: boolean }
 export type Ask = Asked & { label: string }
 
 /** Ask the main window, and show it. */
