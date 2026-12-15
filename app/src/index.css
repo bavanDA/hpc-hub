@@ -51,14 +51,15 @@
   --color-pill: rgb(0 0 6 / 0.07);   /* neutral pill */
   --color-orange: #d45500;
 
-  /* type scale: size / line height. 600 for emphasis, 700 only for the 2xl hero. */
-  --text-xs: 12px;   --text-xs--line-height: 16px;   /* table headers, pills, group labels */
-  --text-sm: 13px;   --text-sm--line-height: 18px;   /* subtitles, meta, footers */
-  --text-base: 14px; --text-base--line-height: 20px; /* UI and tables */
-  --text-md: 15px;   --text-md--line-height: 22px;   /* onboarding and dialog body */
-  --text-lg: 17px;   --text-lg--line-height: 24px;   /* card titles */
-  --text-xl: 20px;   --text-xl--line-height: 28px;   /* page titles */
-  --text-2xl: 26px;  --text-2xl--line-height: 32px;  /* the onboarding hero */
+  /* type scale: size / line height. 600 for emphasis, 700 only for the 2xl hero. Times --text-scale, the text
+     size picked in Settings (fonts.ts); 1 when none is. */
+  --text-xs: calc(12px * var(--text-scale, 1));   --text-xs--line-height: calc(16px * var(--text-scale, 1));   /* table headers, pills, group labels */
+  --text-sm: calc(13px * var(--text-scale, 1));   --text-sm--line-height: calc(18px * var(--text-scale, 1));   /* subtitles, meta, footers */
+  --text-base: calc(14px * var(--text-scale, 1)); --text-base--line-height: calc(20px * var(--text-scale, 1)); /* UI and tables */
+  --text-md: calc(15px * var(--text-scale, 1));   --text-md--line-height: calc(22px * var(--text-scale, 1));   /* onboarding and dialog body */
+  --text-lg: calc(17px * var(--text-scale, 1));   --text-lg--line-height: calc(24px * var(--text-scale, 1));   /* card titles */
+  --text-xl: calc(20px * var(--text-scale, 1));   --text-xl--line-height: calc(28px * var(--text-scale, 1));   /* page titles */
+  --text-2xl: calc(26px * var(--text-scale, 1));  --text-2xl--line-height: calc(32px * var(--text-scale, 1));  /* the onboarding hero */
 
   /* elevation; dark mode leans on lighter surfaces instead */
   --shadow-card: 0 0 0 1px rgb(0 0 6 / 0.06), 0 1px 2px rgb(0 0 6 / 0.05);
@@ -112,10 +113,20 @@
 }
 
 /* native scrollbars and form controls follow the theme */
-:root { color-scheme: light; }
+:root { color-scheme: light; --text-scale: 1; --code-size: 13px; }  /* fonts.ts sets both from Settings */
 :root[data-theme="dark"] { color-scheme: dark; }
 
+/* Scrollbars stay out of sight until the pointer is over what scrolls, thin, as VS Code's (2026-12-14: "I want all
+   scrolls to hide and only shows when we hover over them"). In the base layer, so a [scrollbar-width:none] utility
+   still wins where a row has no scrollbar at all. */
+@layer base {
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  *:hover { scrollbar-color: color-mix(in srgb, var(--color-text) 30%, transparent) transparent; }
+}
+
 html, body, #root { height: 100%; }
+/* the website's demo: its bar (DemoBar.tsx, 1.75rem) on top, the app under it */
+.web-demo #root { height: calc(100% - 1.75rem); margin-top: 1.75rem; }
 body {
   margin: 0;
   background: var(--color-window);

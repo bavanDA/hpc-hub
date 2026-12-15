@@ -32,3 +32,14 @@ def choose(ids: list[str]) -> dict:
     app.clusters = ",".join(ids)
     config.save_app(app, config.APP_FILE)
     return status()
+
+
+@method("setup.skip")
+def skip() -> dict:
+    """The first start's Skip: no cluster for now, and the welcome isn't asked again. Add a server, or turn a
+    cluster on in Settings, later."""
+    hub().use_clusters([])
+    app = config.load_app(config.APP_FILE)
+    app.clusters = config.NO_CLUSTERS
+    config.save_app(app, config.APP_FILE)
+    return status()

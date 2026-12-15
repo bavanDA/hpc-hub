@@ -9,14 +9,15 @@ import { useSessionNotifications } from './components/app/notify'
 import { Onboarding } from './components/app/Onboarding'
 import { UpdateChecker } from './components/app/UpdateDialog'
 import { GROUPS, HOME, type Page } from './components/app/pages'
-import { setupFor, withoutSetup, type SetupStatus } from './components/app/setup'
+import { addServerAsked, setupFor, withoutAddServer, withoutSetup, type SetupStatus } from './components/app/setup'
 import { ThemeStep } from './components/app/ThemeStep'
 import { closeLeftWindows, hearAsks } from './components/terminals/window/answer'
-import { experimentsOf, NO_EXPERIMENTS, type Experiments, type Preferences } from './components/app/types'
+import { experimentsOf, fontsOf, NO_EXPERIMENTS, type Experiments, type Preferences } from './components/app/types'
 import { useWatch } from './components/app/watch'
 import { Welcome } from './components/app/Welcome'
 import { useBackupAlertWatch } from './components/backup/alerts'
 import { setActiveCluster } from './components/clusters/active'
+import { openDraft } from './components/clusters/addServer/draft'
 import { ClusterPicker } from './components/clusters/ClusterPicker'
 import { HeaderBar } from './components/HeaderBar'
 import { Questions } from './components/Questions'
@@ -35,6 +36,7 @@ import { t } from './i18n'
 import { leave, NavContext } from './nav'
 import { Clusters } from './pages/Clusters'
 import { call } from './rpc'
+import { setFonts } from './fonts'
 import { setAppearance } from './theme'
 
 // Pages load the first time you open them, so the app starts fast (Clusters is the first screen)
@@ -118,12 +120,20 @@ export default function App() {
     call<Preferences>('preferences.get').then((p) => {
       setExperiments(experimentsOf(p))
       setAppearance(p.appearance)
+      setFonts(fontsOf(p))
       setMenuBar(!!p.menu_bar)
       if (off(start as Page, experimentsOf(p))) setPage('clusters')  // ?page=latex while it's off
     }).catch(noted('Could not read the preferences at start')).finally(() => setPrefsRead(true))
     call<{ blocked: boolean; message: string }>('app.status').then((s) => setBlocked(s.blocked ? s.message : ''))
       .catch(noted('Could not ask whether another HPC Hub is open'))
     call<SetupStatus>('setup.status').then(setSetup).catch(noted('Could not read the setup status'))
+  }, [])
+  // the welcome's "My cluster isn't here": Add a server on Clusters, once the window is back (Welcome.tsx)
+  useEffect(() => {
+    if (addServerAsked(location.search)) {
+      openDraft()
+      history.replaceState(history.state, '', withoutAddServer(location.href))
+    }
   }, [])
   useEvent('unblocked', () => location.reload())  // the other HPC Hub closed: this one carries on (hub.py)
   useEffect(() => { void closeLeftWindows() }, [])  // tab windows of the page before a reload: their tabs open here

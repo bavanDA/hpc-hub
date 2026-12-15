@@ -1,6 +1,6 @@
 import { call } from '../../rpc'
 import { noted } from '../report/recent'
-import { inTauri } from './platform'
+import { inTauri, inWebDemo } from './platform'
 import type { Profiles } from './types'
 
 let profiles: Promise<Profiles> | null = null
@@ -33,10 +33,16 @@ export async function pickProfile(url: string): Promise<void> {
   else await openSystem(url)
 }
 
+let demoSays: ((url: string) => void) | null = null
+/** The website's demo opens no link (its addresses are made up: a VS Code tunnel, a sign-in page): it says so, in a
+ *  toast (ToastProvider). */
+export const setDemoLinkNote = (fn: ((url: string) => void) | null) => { demoSays = fn }
+
 /** In the system browser, in front of HPC Hub: open_url (src-tauri/src/links.rs) hands the browser the window's
  *  focus token, which Wayland needs (2026-12-02, owner: "the tab will be open in background"); the opener if that
  *  command isn't there (an older window). */
 export async function openSystem(url: string): Promise<void> {
+  if (inWebDemo) { demoSays?.(url); return }
   if (!inTauri) { window.open(url, '_blank', 'noopener'); return }
   try {
     const { invoke } = await import('@tauri-apps/api/core')

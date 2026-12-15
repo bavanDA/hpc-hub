@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ..clusters import default_clusters
-from .app_settings import APPEARANCES, EXPERIMENTS, AppSettings
+from .app_settings import APPEARANCES, EXPERIMENTS, FONT_SIZE_RANGE, TEXT_SIZES, AppSettings
 from .cluster_settings import (
     CHROME_WINDOW,
     LATEX_ENGINES,
@@ -27,11 +27,11 @@ from .cluster_settings import (
 from .toml_file import merge, table, toml_value, write_atomic
 
 __all__ = [
-    "APPEARANCES", "APP_FILE", "CHROME_WINDOW", "CONFIG_DIR", "CONFIG_FILE", "EXPERIMENTS", "LATEX_ENGINES",
-    "SERVER", "SERVER_ID", "TUNNEL", "VPN_PROTOCOLS", "AgentSettings", "AppSettings", "ClusterConfig",
-    "ComputeProfile", "GlobusSettings", "LatexSettings", "Machine", "VpnSettings", "VsCodeSettings", "chosen",
-    "default_clusters", "dumps", "first_run", "load", "load_app", "new_server", "remove", "save", "save_app",
-    "save_chosen", "server_id", "short_time",
+    "APPEARANCES", "APP_FILE", "CHROME_WINDOW", "CONFIG_DIR", "CONFIG_FILE", "EXPERIMENTS", "FONT_SIZE_RANGE",
+    "LATEX_ENGINES", "NO_CLUSTERS", "SERVER", "SERVER_ID", "TEXT_SIZES", "TUNNEL", "VPN_PROTOCOLS", "AgentSettings",
+    "AppSettings", "ClusterConfig", "ComputeProfile", "GlobusSettings", "LatexSettings", "Machine", "VpnSettings",
+    "VsCodeSettings", "chosen", "default_clusters", "dumps", "first_run", "load", "load_app", "new_server", "remove",
+    "save", "save_app", "save_chosen", "server_id", "short_time", "use_ids",
 ]
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "hpc-hub"
@@ -128,10 +128,20 @@ def save(clusters: list[ClusterConfig], path: Path = CONFIG_FILE) -> None:
     write_atomic(path, dumps(clusters))
 
 
+# app.clusters when you use none of them: Skip on the first start (2026-12-15, the owner: a cluster that isn't listed
+# left you stuck there), or the last server you used removed. Never a cluster's id (a server's starts with srv-)
+NO_CLUSTERS = "none"
+
+
 def chosen(clusters: list[ClusterConfig], app: AppSettings) -> list[ClusterConfig]:
-    """Only the clusters you said you use (all of them if you never chose)."""
+    """Only the clusters you said you use (all of them if you never chose, none after NO_CLUSTERS)."""
     ids = [i for i in app.clusters.split(",") if i]
     return [c for c in clusters if c.id in ids] if ids else clusters
+
+
+def use_ids(ids: list[str]) -> str:
+    """app.clusters for these ids: NO_CLUSTERS when there are none, so an empty list never means all of them."""
+    return ",".join(i for i in ids if i and i != NO_CLUSTERS) or NO_CLUSTERS
 
 
 def save_chosen(clusters: list[ClusterConfig], path: Path = CONFIG_FILE) -> None:
@@ -163,6 +173,12 @@ def load_app(path: Path = APP_FILE) -> AppSettings:
         merge(app, data)
     if app.appearance not in APPEARANCES:
         app.appearance = "system"
+    if app.text_size not in TEXT_SIZES:
+        app.text_size = "normal"
+    low, high = FONT_SIZE_RANGE
+    for key, usual in (("terminal_font_size", 14), ("code_font_size", 13)):  # an app.toml edited by hand
+        if not low <= getattr(app, key) <= high:
+            setattr(app, key, usual)
     return app
 
 

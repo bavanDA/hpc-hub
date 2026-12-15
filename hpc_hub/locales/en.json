@@ -63,6 +63,21 @@
       "search": "Search settings",
       "noMatch": "No matching settings",
       "theme": "Theme",
+      "text": "Text",
+      "textSize": "Text size",
+      "textSizeNote": "Menus, lists, tabs and dialogs. Terminals and code have sizes of their own.",
+      "textSizes": {
+        "small": "Small",
+        "normal": "Normal",
+        "large": "Large",
+        "larger": "Larger"
+      },
+      "fonts": "Fonts",
+      "monoFont": "Font for terminals and code",
+      "monoFontNote": "The fixed-width fonts found on this computer.",
+      "monoDefault": "HPC Hub's own",
+      "terminalSize": "Terminal text size",
+      "codeSize": "Code text size",
       "couldNotLoad": "Could not load: {error}",
       "couldNotSave": "Could not save: {error}",
       "themes": {
@@ -171,7 +186,8 @@
     "links": {
       "system": "System browser",
       "chrome": "Chrome: {profile}",
-      "openInProfile": "Open in another Chrome profile"
+      "openInProfile": "Open in another Chrome profile",
+      "demoNotOpened": "Links don't open in this demo. {url}"
     },
     "linkPicker": {
       "title": "Open link",
@@ -338,7 +354,9 @@
       "look": "How should HPC Hub look?",
       "lookNote": "Pick a theme. It shows right away.",
       "which": "Which clusters do you use?",
-      "later": "You can change this later in Settings."
+      "notListed": "My cluster isn't here",
+      "later": "You can change this later in Settings.",
+      "without": "Continue without clusters"
     },
     "notify": {
       "approveDuo": "{name}: approve Duo",
@@ -881,7 +899,8 @@
       "scratch": "Scratch",
       "projectOf": "Project ({group})",
       "scratchOf": "Scratch ({group})"
-    }
+    },
+    "demoBar": "Demo with made-up data. Nothing you type is sent anywhere."
   },
   "clusters": {
     "page": {
@@ -1722,7 +1741,9 @@
         "group": "Group",
         "allMyGroups": "All my groups",
         "state": "State",
-        "search": "Search id, name, person, queue"
+        "search": "Search id, name, person, queue",
+        "columns": "Columns",
+        "columnsNote": "Show these columns"
       },
       "columns": {
         "id": "ID",
@@ -2001,19 +2022,36 @@
       },
       "load": {
         "couldNotLoad": "Could not load: {error}",
-        "cpusBusy": "{busy} of {total} CPUs busy ({pct}).",
-        "queue": "Queue",
-        "cpusBusyHead": "CPUs busy",
-        "gpus": "GPUs",
-        "running": "Running",
-        "waiting": "Waiting",
-        "down": "(down)",
-        "nodes": {
-          "one": "{n} node",
-          "other": "{n} nodes"
+        "running": {
+          "one": "1 job running",
+          "other": "{n} jobs running"
         },
-        "ofTotal": "{used} of {total}",
-        "none": "none"
+        "waiting": {
+          "one": "1 waiting",
+          "other": "{n} waiting"
+        },
+        "queues": "Queues",
+        "queuesNote": "Show these queues",
+        "allHidden": "Every queue is unticked in the Queues list.",
+        "nothing": "Slurm lists no queues.",
+        "up": "Up",
+        "down": "Down",
+        "unit": {
+          "cores": "cores",
+          "GPUs": "GPUs",
+          "slices": "slices"
+        },
+        "inUse": "{unit} in use",
+        "available": "{n} available",
+        "meter": "{queue}: share in use",
+        "utilization": "{percent}% in use",
+        "noneUp": "No node is up",
+        "nodes": "{used} / {total} nodes in use",
+        "offline": {
+          "one": "1 offline",
+          "other": "{n} offline"
+        },
+        "jobs": "{running} running · {waiting} waiting"
       },
       "overview": {
         "sortTime": "Sort: least time left",
@@ -2950,6 +2988,28 @@
           "other": "{n} agents working"
         }
       },
+      "usage": {
+        "button": "Usage",
+        "buttonLeft": "{name} · {pct}% left",
+        "title": "Usage left",
+        "tip": "Remaining usage limits read from each AI agent's own local records",
+        "refresh": "Refresh usage",
+        "pctLeft": "{pct}% left",
+        "resetSince": "reset since",
+        "resets": "resets {when}",
+        "newWindow": "new window began {when}",
+        "asOf": "as of {when}",
+        "notStarted": "Not started, all left: {items}",
+        "noRecord": "No usage record yet. Run /usage or send a message.",
+        "noneFound": "No AI agent usage records found on this cluster yet.",
+        "footer": "Read from each program's own records; checking uses none of your limits. Claude's numbers update when Claude Code checks /usage.",
+        "justNow": "just now",
+        "minAgo": "{n} min ago",
+        "hoursAgo": "{n} h ago",
+        "daysAgo": "{n} d ago",
+        "today": "today {time}",
+        "dayTime": "{day} {time}"
+      },
       "view": {
         "copyReply": "Copy {who}'s reply",
         "stoppedBefore": "Stopped before {who} answered · sent again below",
@@ -2965,7 +3025,7 @@
         "effort": "Effort",
         "sends": "Sends {command} to {who}.",
         "permissionMode": "Permission mode",
-        "limits": "Limits",
+        "limits": "Queue limits",
         "endsAt": "{node} ends at {time} (job {job})",
         "limitsTip": "The most one job can ask for on each queue of this cluster, and its priorities (opens Usage)",
         "stillStarting": "{who} is still starting",
@@ -2993,8 +3053,6 @@
         "gaveBack": "{who} gave your message back, unsent. Edit it below and send: it replaces what is in {who}'s box.",
         "unsent": "{who}'s box has text that wasn't sent: {text}. Sending a message replaces it.",
         "clear": "Clear",
-        "switchAgent": "Switch or start an agent",
-        "startAgent": "Start agent",
         "editCopy": "Edit {who}'s copy",
         "message": "Message {who}",
         "send": "Send",
@@ -3185,7 +3243,9 @@
     },
     "tabs": {
       "stillRunning": "{title} is still running. Reopen it from Sessions.",
-      "closeKeeps": "Close (keeps running)"
+      "closeKeeps": "Close (keeps running)",
+      "scrollLeft": "Earlier tabs",
+      "scrollRight": "More tabs"
     },
     "window": {
       "out": "This tab is open in a window of its own.",
@@ -6807,7 +6867,9 @@
       },
       "lockSetupExpired": "This setup expired. Start again",
       "lockCodeWrong": "That code doesn't match. Check the phone's clock and try again",
-      "appearanceIs": "Appearance is one of {choices}"
+      "appearanceIs": "Appearance is one of {choices}",
+      "textSizeIs": "Text size is one of {choices}",
+      "fontSizeIs": "A font size is a whole number from {low} to {high}"
     },
     "logins": {
       "passwordFor": "Password for {username} on {name}",
@@ -7485,6 +7547,13 @@
         "claudeHint": "Use this session from claude.ai/code or the Claude app",
         "chatgptHint": "Use this session from the ChatGPT app, one session at a time",
         "antigravityHint": "Use this session from Antigravity on another device"
+      },
+      "usage": {
+        "week": "Weekly",
+        "weekModel": "Weekly · {model}",
+        "hours": "{n}-hour",
+        "minutes": "{n}-min",
+        "plan": "{plan} plan"
       }
     },
     "research": {
@@ -7632,7 +7701,9 @@
       "dayTime": "{month} {day}, {clock}"
     },
     "clusters": {
-      "keyPageCampus": "That page only loads on campus or on the VPN."
+      "keyPageCampus": "That page only loads on campus or on the VPN.",
+      "queuesUnread": "The cluster didn't say how busy its queues are: {why}",
+      "queuesUnreadNoReason": "The cluster didn't say how busy its queues are (exit code {code})."
     },
     "multirun": {
       "joinComma": "{first}, {rest}",

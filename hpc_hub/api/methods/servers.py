@@ -213,8 +213,8 @@ def add(name: str, host: str, port: int, user: str, key: str, machine: dict | No
         credentials.clear(cfg.id, credentials.SSH)
         raise
     app = config.load_app(config.APP_FILE)
-    if app.clusters:  # you chose which clusters to show: this one too
-        app.clusters = ",".join([*[i for i in app.clusters.split(",") if i], cfg.id])
+    if app.clusters:  # you chose which clusters to show (or none, Skip on the first start): this one too
+        app.clusters = config.use_ids([*app.clusters.split(","), cfg.id])
         config.save_app(app, config.APP_FILE)
     applog.note(f"servers: added {cfg.id} ({'with' if cfg.slurm else 'without'} Slurm)")
     return cluster_json(cfg)
@@ -239,8 +239,8 @@ def remove(cluster: str) -> dict:
             applog.note(f"servers: the saved {kind} login of {cluster} couldn't be removed: {type(e).__name__}: {e}")
     app = config.load_app(config.APP_FILE)
     ids = [i for i in app.clusters.split(",") if i]
-    if cluster in ids:
-        app.clusters = ",".join(i for i in ids if i != cluster)
+    if cluster in ids:  # it was the last one you used: none left (NO_CLUSTERS), never all of them again
+        app.clusters = config.use_ids([i for i in ids if i != cluster])
         config.save_app(app, config.APP_FILE)
     config.remove(cluster, config.CONFIG_FILE)
     applog.note(f"servers: removed {cluster}")

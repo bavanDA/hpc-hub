@@ -10,13 +10,13 @@ const style = HighlightStyle.define(RULES)
 
 export const highlight: Extension = syntaxHighlighting(style)
 
-/** Sizes, surfaces and selection. dark only tells CodeMirror which built-in defaults to use. */
-export function editorTheme(dark: boolean, fontSize = 13): Extension {
+/** Sizes, surfaces and selection. dark only tells CodeMirror which built-in defaults to use. The font and size are
+ * the ones picked in Settings (fonts.ts: --font-mono, --code-size), unless a size is given. */
+export function editorTheme(dark: boolean, fontSize?: number): Extension {
   return EditorView.theme({
-    '&': { height: '100%', fontSize: `${fontSize}px`, backgroundColor: 'var(--color-view)',
+    '&': { height: '100%', fontSize: fontSize ? `${fontSize}px` : 'var(--code-size, 13px)', backgroundColor: 'var(--color-view)',
       color: 'var(--color-text)' },
-    '.cm-scroller': { fontFamily: '"Adwaita Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace',
-      lineHeight: '1.55' },
+    '.cm-scroller': { fontFamily: 'var(--font-mono, monospace)', lineHeight: '1.55' },
     '.cm-content': { caretColor: 'var(--color-text)', padding: '8px 0 40vh' },
     '.cm-gutters': { backgroundColor: 'var(--color-view)', color: 'var(--code-gutter)', border: 'none',
       paddingLeft: '6px' },

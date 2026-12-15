@@ -20,7 +20,9 @@ A terminal on a compute node stops when the node's time is up. Check the time le
 
 ## Sessions keep running
 
-The **Sessions** list on the **Terminals** page shows every session on each connected cluster, including tmux and screen sessions you started yourself. Select a session to open it again.
+The **Sessions** list on the **Terminals** page shows every session on each connected cluster, including tmux and screen sessions you started yourself. Select a session to open it again. To make the list wider or narrower, rest the pointer on its right edge for a moment, then drag; double-click the edge for the usual width.
+
+Open tabs share the strip at the top. When there are too many to fit, an arrow at each end shows that more tabs are past it and scrolls to them. The mouse wheel over the strip scrolls it too, and so does its scrollbar, which appears while the pointer is over the strip. Every scrollbar in HPC Hub works that way: thin, and shown only while the pointer is over what scrolls.
 
 To rename or stop a session:
 
@@ -64,6 +66,8 @@ A mark is a named place in the history. Add one while you are reading earlier ou
 ## Settings
 
 In **Settings**, under **Terminals**, use **Select to copy** and the **Monitoring bar**. The **Monitoring bar** shows CPU, memory, and network under each terminal.
+
+Under **Fonts** on the same page, pick the font for terminals and code from the fixed-width fonts on your computer, and a text size for terminals and one for code. The size of everything else (menus, lists, tabs, dialogs) is **Text size** under **General**.
 
 ## Pasting an image
 

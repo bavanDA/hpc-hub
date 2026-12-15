@@ -79,3 +79,25 @@ def test_choose_keeps_known_clusters_once(chosen):
     assert config.load_app(config.APP_FILE).clusters == "sdsc,wulver"
     with pytest.raises(ValueError, match="at least one"):
         setup.choose(["nope"])
+
+
+# 2026-12-15, the owner: someone from another university was stuck on the welcome, their cluster isn't listed and
+# Continue stays off until you pick one. Skip ends it with no cluster, and an empty list never means all of them.
+def test_skip_ends_the_first_start_with_no_cluster(chosen):
+    from hpc_hub.api.methods import setup
+    got = setup.skip()
+    assert not got["first_run"] and got["chosen"] == [] and chosen.clusters == []
+    app = config.load_app(config.APP_FILE)
+    assert app.clusters == config.NO_CLUSTERS
+    assert config.chosen(config.load(config.CONFIG_FILE), app) == []  # the next start shows none, not all four
+    assert not setup.status()["first_run"]  # and doesn't ask again
+
+
+def test_no_clusters_is_never_read_as_all_of_them():
+    every = config.default_clusters()
+    app = config.AppSettings()
+    assert config.chosen(every, app) == every  # never chose: all of them, as before
+    app.clusters = config.NO_CLUSTERS
+    assert config.chosen(every, app) == []
+    assert config.use_ids([]) == config.NO_CLUSTERS
+    assert config.use_ids([config.NO_CLUSTERS, "srv-lab-server"]) == "srv-lab-server"

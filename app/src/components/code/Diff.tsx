@@ -34,7 +34,7 @@ function control(type: 'accept' | 'reject', action: (e: MouseEvent) => void): HT
 }
 
 const look = (dark: boolean) => EditorView.theme({
-  '&': { fontSize: '13px', backgroundColor: 'var(--color-view)', color: 'var(--color-text)' },
+  '&': { fontSize: 'var(--code-size, 13px)', backgroundColor: 'var(--color-view)', color: 'var(--color-text)' },
   '.cm-content': { fontFamily: 'var(--font-mono, monospace)' },
   '.cm-gutters': { backgroundColor: 'var(--color-view)', color: 'var(--color-faint)', border: 'none' },
   '.cm-changedLine': { backgroundColor: dark ? 'rgb(38 162 105 / .18)' : 'rgb(38 162 105 / .12)' },

@@ -62,7 +62,7 @@ const EFFORT: [string, string][] = [DEFAULT, ['low', 'Low'], ['medium', 'Medium'
 const agentInfo: SettingsInfo['agents'] = [
   { id: 'claude', name: 'Claude', remote_label: 'Remote control',
     remote_hint: 'Use this session from claude.ai/code or the Claude app', options: [
-      { key: 'model', label: 'Model', choices: [DEFAULT, ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']] },
+      { key: 'model', label: 'Model', choices: [DEFAULT, ['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']] },
       { key: 'mode', label: 'Permission mode', choices: [['', 'Auto'], ['manual', 'Ask before changes'], ['acceptEdits', 'Accept edits'],
         ['plan', 'Plan only'], ['dontAsk', "Don't ask"]] },
       { key: 'effort', label: 'Effort', choices: EFFORT }] },
@@ -96,6 +96,8 @@ function keyStatus(): KeySetup {
     text: "Adding this computer's key to your account…", user: 'jdoe' }
   return { state: 'done', title: 'Signed in as jdoe', text: 'Key added. Connecting…', user: 'jdoe' }
 }
+
+const none = () => typeof location !== 'undefined' && new URLSearchParams(location.search).has('noclusters')
 
 const sessions: Session[] = [
   typeof location !== 'undefined' && new URLSearchParams(location.search).has('nonode')  // ?nonode: no compute node yet
@@ -245,8 +247,8 @@ export const answers: Record<string, unknown> = {
   'backup_file.restore': () => ({ files: 3, logins: 3, aside: '' }),
   'app.reset_info': { folders: ['~/.config/hpc-hub', '~/.cache/hpc-hub', '~/.local/share/hpc-hub'],
     clusters: ['Wulver (NJIT)', 'Yale Bouchet'], kept: KEPT },
-  'clusters.list': () => clusters,
-  'sessions.list': () => sessions.map((s) => ({ ...s, ...(s.duo_resend ? { duo_resend: { ...s.duo_resend, in: left(s) } } : {}) })),
+  'clusters.list': () => none() ? [] : clusters,  // ?noclusters: the app after the welcome's Skip
+  'sessions.list': () => (none() ? [] : sessions).map((s) => ({ ...s, ...(s.duo_resend ? { duo_resend: { ...s.duo_resend, in: left(s) } } : {}) })),
   'clusters.log': ({ cluster }: { cluster: string }) => logs[cluster] ?? [],
   'clusters.connect': connect,
   'clusters.disconnect': ({ cluster }: { cluster: string }) => {
