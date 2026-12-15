@@ -109,6 +109,93 @@ def tag_of(session: str) -> str:
     return m.group(1) if m else ""
 
 
+WHERE = r'''
+import glob, json, os, sys
+tag = sys.argv[1]
+data_dir = os.environ.get("CURSOR_DATA_DIR", "").strip() or os.path.expanduser("~/.cursor")
+root = os.path.realpath(os.path.join(data_dir, "projects"))
+found = [p for p in glob.glob(os.path.join(root, "*", "agent-transcripts", tag + "*", tag + "*.jsonl"))
+         if os.path.realpath(p).startswith(root + os.sep)]
+found.sort(key=os.path.getmtime)
+cid = os.path.basename(found[-1])[:-len(".jsonl")] if found else ""
+print(json.dumps({"chat_id": cid, "folder": ""}))
+'''
+
+
+def where(ssh: SshMaster, session: str) -> dict:
+    """A Cursor tab's conversation, also after its job ended: {chat_id, folder} for cursor-agent --resume."""
+    tag = tag_of(session)
+    if not tag:
+        raise ValueError(t("backend.chat.notFound"))
+    res = ssh.run(f"python3 -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
+    try:
+        data = json.loads(res.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.notFound"))
+    if not data.get("chat_id"):
+        raise RuntimeError(t("backend.chat.neverSaved"))
+    return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
+
+
+EFFORT_SUFFIX = re.compile(r"^(.+?)-(low|medium|high|xhigh|max)$")
+
+DEFAULT_MODELS = [
+    {"slug": "auto", "name": "Auto", "default": "", "efforts": []},
+    {"slug": "composer-2.5", "name": "Composer 2.5", "default": "", "efforts": []},
+    {"slug": "claude-opus-5-thinking", "name": "Claude Opus 5", "default": "high",
+     "efforts": [{"value": e, "slug": f"claude-opus-5-thinking-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "claude-sonnet-5-thinking", "name": "Claude Sonnet 5", "default": "high",
+     "efforts": [{"value": e, "slug": f"claude-sonnet-5-thinking-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "gpt-5.6-sol", "name": "GPT-5.6 Sol", "default": "high",
+     "efforts": [{"value": e, "slug": f"gpt-5.6-sol-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "gemini-3.7-flash", "name": "Gemini 3.7 Flash", "default": "high",
+     "efforts": [{"value": e, "slug": f"gemini-3.7-flash-{e}"} for e in ("low", "medium", "high")]},
+]
+
+
+def parse_models(text: str) -> list[dict]:
+    """Parse `cursor-agent --list-models` output (`slug - Display Name` or `slug\\tDisplay Name`)."""
+    groups: dict[str, dict] = {}
+    order: list[str] = []
+    for raw in text.splitlines():
+        line = chat_view.TERMINAL_CODES.sub("", raw).strip().lstrip("*•>- ").strip()
+        if not line or line.lower().startswith(("available", "tip:", "loading")):
+            continue
+        if " - " in line:
+            slug, label = [p.strip() for p in line.split(" - ", 1)]
+        elif "\t" in line:
+            slug, label = [p.strip() for p in line.split("\t", 1)]
+        else:
+            continue
+        slug = slug.split()[0]
+        if not slug or not re.fullmatch(r"[\w.:-]+", slug):
+            continue
+        label = re.sub(r"\s*\((current|default)\)\s*$", "", label, flags=re.I).strip() or slug
+        m = EFFORT_SUFFIX.match(slug)
+        if m:
+            base, effort = m.group(1), m.group(2).lower()
+            clean_name = re.sub(r"\s*\((low|medium|high|xhigh|max)\)\s*$", "", label, flags=re.I).strip() or label
+            if base not in groups:
+                groups[base] = {"slug": base, "name": clean_name, "default": effort, "efforts": []}
+                order.append(base)
+            if not any(e["value"] == effort for e in groups[base]["efforts"]):
+                groups[base]["efforts"].append({"value": effort, "slug": slug})
+        elif slug not in groups:
+            groups[slug] = {"slug": slug, "name": label, "default": "", "efforts": []}
+            order.append(slug)
+    rank = {"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
+    for g in groups.values():
+        g["efforts"].sort(key=lambda e: rank.get(e["value"], 99))
+    return [groups[k] for k in order]
+
+
+def models(ssh: SshMaster) -> list[dict]:
+    """Cursor's available models from `cursor-agent --list-models`, falling back to built-in defaults."""
+    res = ssh.read("cursor-agent --list-models 2>/dev/null", timeout=20)
+    parsed = parse_models(res.stdout or "") if res.returncode == 0 else []
+    return parsed or DEFAULT_MODELS
+
+
 def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0) -> str:
     args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset, "since": since}).encode()).decode()
     return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX}"
