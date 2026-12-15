@@ -1,6 +1,8 @@
 import threading
 import time
 
+import pytest
+
 from hpc_hub.api import health
 from hpc_hub.api.health import Health
 from hpc_hub.connect.state import State
@@ -126,3 +128,22 @@ def test_waking_says_how_long_the_computer_slept(monkeypatch):
     h.stop.set()
     t.join(2)
     assert len(slept) == 1 and 5399 < slept[0] < 5410
+
+
+@pytest.mark.parametrize(("platform", "clocks"), [("win32", True), ("darwin", True), ("linux", False)])
+def test_windows_and_macos_keep_the_clock_check_while_their_sleep_notices_are_new(monkeypatch, platform, clocks):
+    from hpc_hub.api import hub as hub_mod
+    from hpc_hub.api import sleep_watch
+
+    class FakeHub:
+        sessions: dict = {}
+
+        def before_sleep(self) -> None: ...
+
+        def emit(self, *a) -> None: ...
+
+    monkeypatch.setattr(hub_mod, "hub", lambda: FakeHub())
+    monkeypatch.setattr(sleep_watch, "start", lambda *a, **k: True)  # the system said it will tell us
+    monkeypatch.setattr(health.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: None})())
+    monkeypatch.setattr("sys.platform", platform)
+    assert health.start().jumps is clocks

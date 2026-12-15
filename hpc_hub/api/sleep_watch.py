@@ -7,7 +7,10 @@ and waking up means a new login and Duo. With nothing to send, it only checks no
 there and keeps the login twice as long or more. The sessions run on in tmux; their tabs attach again after waking.
 
 Through jeepney (pure Python, already there for keyring's Secret Service), because the frozen backend has no
-PyGObject (packaging/backend.spec). No logind, no D-Bus, or not Linux: start() says False and nothing changes."""
+PyGObject (packaging/backend.spec). No logind, no D-Bus, or not Linux: start() says False and nothing changes.
+
+Windows and macOS have their own ways to hear the same (sleep_watch_win.py with a shorter hold, and
+sleep_watch_mac.py): start() hands over to them."""
 
 import os
 import sys
@@ -18,7 +21,8 @@ from collections.abc import Callable
 from ..core import applog
 
 WHY = "Pausing terminal output so the cluster keeps your login"
-HOLD = 3.0  # seconds the window gets to close its terminals before the laptop sleeps
+# seconds the window gets to close its terminals before the laptop sleeps (Windows waits about two, then sleeps)
+HOLD = 1.5 if sys.platform == "win32" else 3.0
 
 
 def _inhibit(conn, new_method_call, address) -> int | None:
@@ -44,6 +48,12 @@ def start(before: Callable[[], None], after: Callable[[], None], lost: Callable[
     """before: the laptop is about to sleep (called on this module's thread; it may take up to HOLD seconds).
     after: it woke up. False: this computer can't tell (then health.py's clock check notices waking). lost: the
     bus went away later, so waking must be noticed another way from now on."""
+    if sys.platform == "win32":
+        from . import sleep_watch_win
+        return sleep_watch_win.start(before, after)
+    if sys.platform == "darwin":
+        from . import sleep_watch_mac
+        return sleep_watch_mac.start(before, after)
     if not sys.platform.startswith("linux"):
         return False
     try:
