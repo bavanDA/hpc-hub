@@ -30,6 +30,11 @@ def fake(monkeypatch):
     return make
 
 
+def test_an_agent_that_reads_no_further_back_answers_the_files_start():
+    got = chat.read_before("wulver", "hpchub-codex-1-3f2a9c1e", "~/.codex/sessions/rollout.jsonl", 500)
+    assert got == {"start": 0, "trimmed": False, "events": [], "links": []}
+
+
 def test_it_presses_until_the_footer_shows_the_mode(fake):
     f = fake(["ask", "edits", "plan"])
     assert chat.mode("wulver", "hpchub-claude-1-3f2a9c1e", "plan", "n0042")["mode"] == "plan"

@@ -32,6 +32,18 @@ def read(cluster: str, session: str, file: str = "", offset: int = -1, since: fl
     return got
 
 
+@method("chat.read_before")
+def read_before(cluster: str, session: str, file: str, before: int) -> dict:
+    """The piece of the conversation before the earliest line the view holds, when you scroll to its top:
+    {start, trimmed, events, links}. Only an agent whose module reads back (Claude's) has more; the others answer
+    start 0, and the view asks no further."""
+    a = chat_agents.agent(session)
+    fn = getattr(a.module, "read_before", None)
+    if fn is None:
+        return {"start": 0, "trimmed": False, "events": [], "links": []}
+    return fn(hub().connected(cluster).ssh, session, file, before)
+
+
 @method("chat.where")
 def where(cluster: str, session: str, title: str = "") -> dict:
     """The chat of a Claude or ChatGPT tab, also once its session (or its job) ended: {chat_id, folder}, so

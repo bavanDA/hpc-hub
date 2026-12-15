@@ -2,9 +2,21 @@
 // opened, or came while you were away, never does.
 import { describe, expect, it } from 'vitest'
 
-import { arrive, rises, type Arrivals } from './arrivals'
+import { arrive, history, rises, type Arrivals } from './arrivals'
 
 const read1 = ['e1'], read2 = ['e1', 'e2'], read3 = ['e1', 'e2', 'e3']
+
+describe('what is read back from before the first item', () => {
+  it('shows still, while what arrives after it still rises', () => {
+    let a = arrive(undefined, ['u2'], true, read1)
+    a = arrive(a, ['u2', 'a2'], true, read2)  // live now
+    a = history(a, ['u1', 'a1'])  // a scroll to the top read these in above
+    expect(['u1', 'a1'].some((id) => rises(a, id))).toBe(false)
+    a = arrive(a, ['u1', 'a1', 'u2', 'a2', 'u3'], true, read3)
+    expect(rises(a, 'u3')).toBe(true)
+    expect(history(a, ['u1'])).toBe(a)  // nothing new: the same
+  })
+})
 
 describe('which items rise', () => {
   it('nothing on the first draw, nor what the first read brings (the whole history)', () => {

@@ -6,8 +6,8 @@ import { call } from '../../rpc'
 import { chatRead } from '../terminals/pageBar'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf } from './agents'
-import { COMMANDS, type Mode, type ReadAnswer, type Screen } from './model'
-import { empty, merge, type State } from './state'
+import { COMMANDS, type BeforeAnswer, type Mode, type ReadAnswer, type Screen } from './model'
+import { empty, merge, older, type State } from './state'
 
 const EVERY_MS = 1500
 // after you press something (an answer, Esc, a message) the screen changes within a moment: look again at once and
@@ -19,6 +19,7 @@ const acted = new Map<string, number>()  // tab key -> when you last pressed som
 const soonUntil = new Map<string, number>()
 const kicks = new Map<string, () => void>()  // tab key -> look now
 const NEW_FILE_MS = 60_000  // after /clear, how long a newer file in the folder is taken as this chat's
+const reading = new Set<string>()  // tab keys reading back from before their first event, one read at a time
 
 const states = new Map<string, State>()
 
@@ -93,7 +94,27 @@ export function useChat(tab: Tab, shown: boolean) {
     const screen = await call<Screen>('chat.mode', { ...where, mode: m })
     put({ ...chatState(tab.key), screen })
   }
-  return { state, send, key, clear, closeMenu, stop, background, mode }
+  /** What came before the earliest message shown, when you scroll to the top (2026-12-15: "if the user scrolls
+   * up, it should fetch the previous chats"). One read at a time; nothing once the file's start is held. */
+  const [readingBack, setReadingBack] = useState(false)
+  const earlier = async () => {
+    const s = chatState(tab.key)
+    if (!s.file || s.start <= 0 || reading.has(tab.key)) return
+    reading.add(tab.key)
+    setReadingBack(true)
+    try {
+      const r = await call<BeforeAnswer>('chat.read_before', { cluster: tab.cluster, session: tab.session, file: s.file,
+        before: s.start })
+      put(older(chatState(tab.key), r))
+    } catch (e) {
+      put({ ...chatState(tab.key), error: e instanceof Error ? e.message : String(e) })
+    } finally {
+      reading.delete(tab.key)
+      setReadingBack(false)
+    }
+  }
+
+  return { state, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack }
 }
 
 /** A press in the session: looks that began before it landed are stale, and the chat looks again at once and then

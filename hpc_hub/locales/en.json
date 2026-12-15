@@ -3007,6 +3007,8 @@
         "openTheTerminal": "Open the terminal",
         "starting": "{who} is starting…",
         "earlier": "Earlier messages are in the terminal",
+        "earlierScroll": "Scroll up for earlier messages",
+        "earlierReading": "Reading earlier messages…",
         "sent": "Sent: {answer}",
         "menuOpenPhone": "Close the menu in {who} to send your waiting message.",
         "menuOpen": "{who} has a menu open that only the terminal can handle. Your message sends once it is closed.",

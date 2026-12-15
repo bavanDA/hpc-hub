@@ -1,14 +1,16 @@
 // What the Chat view knows about one tab, and how each read adds to it.
 import { t } from '../../i18n'
-import type { ChatEvent, ReadAnswer, Screen } from './model'
+import type { BeforeAnswer, ChatEvent, ReadAnswer, Screen } from './model'
 
 export type State = { events: ChatEvent[]; file: string; offset: number; trimmed: boolean; waiting: boolean
   unknown: boolean; cwd: string; screen: Screen | null; error: string; since: number
+  start: number  // the byte the earliest event held begins at; > 0: a scroll to the top reads what came before
+  older: string[]  // the events read back that way: history, shown still (arrivals.ts)
   links: Record<string, string>  // each line of this file -> the line it hangs from (see items in model.ts)
   using: { model: string; effort: string } }  // what Claude's latest answer used ('' unknown)
 
 export const empty = (): State => ({ events: [], file: '', offset: -1, trimmed: false, waiting: true, unknown: false,
-  cwd: '', screen: null, error: '', since: 0, links: {}, using: { model: '', effort: '' } })
+  cwd: '', screen: null, error: '', since: 0, start: 0, older: [], links: {}, using: { model: '', effort: '' } })
 
 /** Merge one read into the state: new events after the old, a new file after a note. */
 export function merge(s: State, r: ReadAnswer): State {
@@ -21,6 +23,20 @@ export function merge(s: State, r: ReadAnswer): State {
   const seen = new Set(events.map((e) => e.id))
   const fresh = (r.events ?? []).filter((e) => !seen.has(e.id))
   const using = { model: r.now?.model || s.using.model, effort: r.now?.effort || s.using.effort }
+  const begun = !s.file || switched || !!r.reset  // this read is the first of its file: its start is the file's
   return { ...s, using, waiting: false, unknown: false, error: '', file: r.file ?? s.file, offset: r.offset ?? s.offset,
-    trimmed: s.file ? s.trimmed : !!r.trimmed, cwd: r.cwd || s.cwd, events: [...events, ...note, ...fresh], links }
+    trimmed: s.file ? s.trimmed : !!r.trimmed, cwd: r.cwd || s.cwd, events: [...events, ...note, ...fresh], links,
+    start: begun ? r.start ?? 0 : s.start, older: begun ? [] : s.older }
+}
+
+/** What came before the earliest event held, read on a scroll to the top: in front of the rest. Nothing read and
+ * no way further back (a line too long to read): start 0, so the view asks no more, and the note stays. */
+export function older(s: State, r: BeforeAnswer): State {
+  const seen = new Set(s.events.map((e) => e.id))
+  const events = r.events.filter((e) => !seen.has(e.id))
+  const links = { ...s.links }
+  for (const [line, before] of r.links ?? []) links[line] = before
+  const start = events.length || r.start < s.start ? r.start : 0
+  return { ...s, events: [...events, ...s.events], links, start, trimmed: r.trimmed,
+    older: [...s.older, ...events.map((e) => e.id)] }
 }

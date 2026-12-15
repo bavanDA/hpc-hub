@@ -12,6 +12,25 @@ import page from '../markdown/MarkdownView.tsx?raw'
 
 const words = en.terminals.chat.view
 
+describe('a scroll to the top reads what came before; a button leads back to the end', () => {
+  // 2026-12-15: "if the user scrolls up, it should fetch the previous chats" and "there should be a button for get
+  // to the bottom"
+  it('asks for the earlier messages near the top, once at a time, and keeps its place as they come in above', () => {
+    expect(view).toContain("if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before")
+    expect(view).toContain('heightBefore.current = el.scrollHeight')
+    expect(view).toContain('if (grown > 0) el.scrollTop += grown')
+    expect(view).toContain('overscroll-contain [overflow-anchor:none]')  // the web view must not adjust as well
+    expect(view).toContain('seen.current = history(seen.current, state.older)')  // read back: no rise
+  })
+
+  it('says to scroll up for more while there is more, and reads it in', () => {
+    expect(view).toContain("state.start > 0 ? t(readingBack ? 'terminals.chat.view.earlierReading' : 'terminals.chat.view.earlierScroll')")
+    expect(words.earlierScroll).toBe('Scroll up for earlier messages')
+    expect(words.earlierReading).toBe('Reading earlier messages…')
+  })
+
+})
+
 describe('the chat view can be read, copied and followed', () => {
   // 2026-11-18: the app turns selection off everywhere, and the chat never turned it back on (owner's report)
   it('its conversation can be selected', () => {

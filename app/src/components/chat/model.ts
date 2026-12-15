@@ -11,8 +11,12 @@ export type ChatEvent = (
   | { kind: 'result'; id: string; tool: string; text: string; error: boolean }) & { line?: string }
 
 export type ReadAnswer = { waiting?: boolean; unknown?: boolean; file?: string; offset?: number; size?: number
+  start?: number  // the byte the earliest line of the read begins at: 0 once the file's start is held
   trimmed?: boolean; reset?: boolean; cwd?: string; events?: ChatEvent[]; links?: [string, string][]
   now?: { model?: string; effort?: string } }  // what Claude's latest answer in this read used
+
+/** chat.read_before: the piece before the earliest line the view holds, for a scroll to its top. */
+export type BeforeAnswer = { start: number; trimmed: boolean; events: ChatEvent[]; links: [string, string][] }
 
 export type Ask = { question: string; detail: string; options: { key: string; label: string }[]; permission: boolean
   menu?: boolean; signIn?: boolean }  // menu: one of the agent's own (/auto-mode-setup, /config) only the terminal

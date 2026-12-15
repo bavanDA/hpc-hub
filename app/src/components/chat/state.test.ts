@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import real from './fixtures/stop-and-rewind.json'
 import { items, type ReadAnswer } from './model'
-import { empty, merge } from './state'
+import { empty, merge, older } from './state'
 
 const F = '~/.claude/projects/-home-jdoe-proj/3f2a9c1e.jsonl'
 
@@ -15,6 +15,22 @@ describe('reads add up', () => {
       { kind: 'text', id: 'a1', text: 'hello' }] })
     expect(s.events.map((e) => e.id)).toEqual(['u1', 'a1'])
     expect(s.trimmed).toBe(true)  // still: the start was never read
+  })
+
+  it('a scroll to the top puts what came before in front, down to the file\'s start', () => {
+    // 2026-12-15: "if the user scrolls up, it should fetch the previous chats"
+    let s = merge(empty(), { file: F, offset: 900, start: 500, trimmed: true, events: [{ kind: 'user', id: 'u2', text: 'more' }] })
+    expect(s.start).toBe(500)
+    s = merge(s, { file: F, offset: 950, start: 900, events: [{ kind: 'text', id: 'a2', text: 'ok' }] })
+    expect(s.start).toBe(500)  // a later read begins where the last stopped: not the earliest line held
+    s = older(s, { start: 100, trimmed: true, events: [{ kind: 'user', id: 'u1', text: 'hi' }, { kind: 'user', id: 'u2', text: 'more' }],
+      links: [['u2', 'u1']] })
+    expect(s.events.map((e) => e.id)).toEqual(['u1', 'u2', 'a2'])  // in front, each event once
+    expect([s.start, s.trimmed, s.older, s.links.u2]).toEqual([100, true, ['u1'], 'u1'])
+    s = older(s, { start: 0, trimmed: false, events: [{ kind: 'text', id: 'a0', text: 'first' }], links: [] })
+    expect([s.events[0].id, s.start, s.trimmed]).toEqual(['a0', 0, false])
+    const stuck = older(s, { start: 100, trimmed: true, events: [], links: [] })  // nothing, and no further: asks no more
+    expect([stuck.start, stuck.trimmed]).toEqual([0, true])
   })
 
   it('after /clear the new file follows a note', () => {

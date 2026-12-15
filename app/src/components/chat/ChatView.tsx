@@ -28,7 +28,7 @@ import { codexSlug, effortChoices, effortLine, effortValue, modelChoices, modelL
 import { toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
-import { arrive, rises, type Arrivals } from './arrivals'
+import { arrive, history, rises, type Arrivals } from './arrivals'
 import { isEcho, loadDraft, saveDraft, type Sent } from './draft'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODELS, MODES, modelFamily, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
@@ -293,7 +293,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, send, key, clear, closeMenu, stop, background, mode } = useChat(tab, shown)
+  const { state, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
@@ -315,6 +315,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const gliding = useRef(false)  // a smooth scroll of ours to the end, on its way: it never ends following
   const lastTop = useRef(0)
   const [below, setBelow] = useState(false)  // something new came below while you read further up
+  const heightBefore = useRef(0)  // the list's height as a read back from the top began: the view keeps its place
   const [finding, setFinding] = useState(false)
   const [query, setQuery] = useState('')
   const [hit, setHit] = useState({ n: 0, total: 0 })
@@ -388,6 +389,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     setAnswered({ id: askId, label: o.label })
     key(o.key).catch((e) => { setAnswered(null); fail(e) })
   }
+  if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
     state.waiting ? null : state.events)
   const live = useRef(false)
@@ -456,6 +458,15 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     lastTip.current = tip
   }, [tip])
   const follow = () => { atEnd.current = true; setBelow(false); toEnd(true) }
+  // what came before is put above: the view stays on the line you were reading, not on the new top (the web view's
+  // own anchoring is off on the list, so this is the one adjustment)
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!el || !heightBefore.current) return
+    const grown = el.scrollHeight - heightBefore.current
+    heightBefore.current = 0
+    if (grown > 0) el.scrollTop += grown
+  }, [state.start])
 
   const fail = (e: Error) => toast(e.message, { kind: 'error' })
   // a picture pasted into the message box goes up to the cluster and waits above the box, shown small; its path goes
@@ -708,7 +719,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       <div ref={area} className="relative min-h-0 flex-1">
       {menuAt && <ContextMenu x={menuAt.x} y={menuAt.y} sections={menuAt.items} onClose={() => setMenuAt(null)} />}
       {finding && <TextFind input={findBox} query={query} hit={hit} onQuery={setQuery} onStep={step} onClose={closeFind} />}
-      <div ref={list} className="h-full overflow-y-auto select-text overscroll-contain" onContextMenu={(e) => {
+      <div ref={list} className="h-full overflow-y-auto select-text overscroll-contain [overflow-anchor:none]" onContextMenu={(e) => {
           // our own menu: the web view's offered "Copy Link Location" for a path, which copied the page's own
           // address (2026-12-01). A path: copy it or open it; a link: copy or open; a selection: copy it
           const a = (e.target as HTMLElement).closest<HTMLElement>('a[data-spot], a[data-url]')
@@ -734,6 +745,10 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           gliding.current = false
           atEnd.current = gap < 80
           if (atEnd.current) setBelow(false)
+          if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before
+            heightBefore.current = el.scrollHeight
+            void earlier()
+          }
         }}
         /* you scrolling (the wheel, a touch, a drag on the bar, keys) ends a glide of ours: from there you decide */
         onWheel={(e) => { if (e.deltaY < 0) gliding.current = false }}
@@ -763,7 +778,9 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               </div>
             </div>
           )}
-          {state.trimmed && <div className="text-center text-xs text-dim">{t('terminals.chat.view.earlier')}</div>}
+          {state.trimmed && <div className="text-center text-xs text-dim">
+            {state.start > 0 ? t(readingBack ? 'terminals.chat.view.earlierReading' : 'terminals.chat.view.earlierScroll')
+              : t('terminals.chat.view.earlier')}</div>}
           {shownItems.map((it) => <Row key={it.id} it={it} rise={rise(it.id)} />)}
           {left.map((p) => (  // yours, on its way: dimmed until Claude's file has it, then that one stands here
             <div key={p.id} className={`chat-in flex ${phone ? 'max-w-[88%]' : 'max-w-[78%]'} flex-col items-end gap-1 self-end`}>
