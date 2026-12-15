@@ -11,7 +11,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const EFFORT: [string, string][] = [['', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'],
   ['xhigh', 'Extra high'], ['max', 'Max']]
 const AGENTS: AgentChoice['agents'] = [
-  { id: 'claude', name: 'Claude', models: [['', 'Default'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']],
+  { id: 'claude', name: 'Claude', models: [['', 'Default'], ['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']],
     efforts: EFFORT },
   { id: 'codex', name: 'ChatGPT', models: [], efforts: EFFORT.slice(0, 5) },
   { id: 'agy', name: 'Antigravity', models: [], efforts: EFFORT },

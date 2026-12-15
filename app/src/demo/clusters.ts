@@ -62,7 +62,7 @@ const EFFORT: [string, string][] = [DEFAULT, ['low', 'Low'], ['medium', 'Medium'
 const agentInfo: SettingsInfo['agents'] = [
   { id: 'claude', name: 'Claude', remote_label: 'Remote control',
     remote_hint: 'Use this session from claude.ai/code or the Claude app', options: [
-      { key: 'model', label: 'Model', choices: [DEFAULT, ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']] },
+      { key: 'model', label: 'Model', choices: [DEFAULT, ['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']] },
       { key: 'mode', label: 'Permission mode', choices: [['', 'Auto'], ['manual', 'Ask before changes'], ['acceptEdits', 'Accept edits'],
         ['plan', 'Plan only'], ['dontAsk', "Don't ask"]] },
       { key: 'effort', label: 'Effort', choices: EFFORT }] },

@@ -47,7 +47,7 @@ describe("the chat's Limits button", () => {
     expect(view).toContain('{limits && <div className="shrink-0 pr-3">{limits}</div>}')  // the phone's row, without
   })
   it('its words are plain, with no dashes', () => {
-    expect(words.limits).toBe('Limits')
+    expect(words.limits).toBe('Queue limits')
     expect(words.limitsTip).toBeTruthy()
     for (const s of [words.limits, words.limitsTip]) expect(s).not.toMatch(/[–—]/)
   })

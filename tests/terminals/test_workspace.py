@@ -199,10 +199,14 @@ def test_agents_on_jobs_of_their_own_that_ended_together_are_all_offered():
     assert ws.offered(data) == [CLAUDE, SHELL]
 
 
-def test_vs_code_and_other_agents_are_not_offered():
+def test_vs_code_and_ask_all_are_not_offered_while_all_chat_agents_are():
+    agy = "hpchub-agy-812345-ab12cd34"
+    cursor = "hpchub-cursor-812345-de56fa78"
     data = workspace(tab("hpchub-vscode-812345-0900", "gone", job="812345", ended=9),
-                     tab("hpchub-agy-812345-ab12cd34", "gone", job="812345", ended=9))
-    assert ws.offered(data) == []
+                     tab("hpchub-ask-812345-0900", "gone", job="812345", ended=9),
+                     tab(agy, "gone", job="812345", ended=9),
+                     tab(cursor, "gone", job="812345", ended=9))
+    assert ws.offered(data) == [agy, cursor]
 
 
 def test_nothing_gone_offers_nothing():

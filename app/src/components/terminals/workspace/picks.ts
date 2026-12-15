@@ -14,10 +14,10 @@ export type Draft = {
 
 export const CONTINUE = 'continue'
 
-/** claude or codex for a chat HPC Hub can resume, '' for a shell. */
-export function chatOf(session: string): 'claude' | 'codex' | '' {
-  const m = /^hpchub-(claude|codex)-/.exec(session)
-  return m ? (m[1] as 'claude' | 'codex') : ''
+/** The agent of a chat HPC Hub can resume, '' for a shell. */
+export function chatOf(session: string): 'claude' | 'codex' | 'agy' | 'cursor' | '' {
+  const m = /^hpchub-(claude|codex|agy|cursor)-/.exec(session)
+  return m ? (m[1] as 'claude' | 'codex' | 'agy' | 'cursor') : ''
 }
 
 /** Whether HPC Hub can bring the session back: a Claude or ChatGPT chat, or a shell (not VS Code, Ask all, or an

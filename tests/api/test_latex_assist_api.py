@@ -75,13 +75,13 @@ def end(h, job):
 
 def test_choice_is_kept_for_every_paper(h):
     c = agent.agent_choice()
-    assert (c["agent"], c["model"], c["effort"], c["label"]) == ("claude", "haiku", "low", "Claude Haiku, Low")
+    assert (c["agent"], c["model"], c["effort"], c["label"]) == ("claude", "haiku", "low", "Claude Haiku 5.5, Low")
     assert "preset" not in c and "presets" not in c
     assert [a["name"] for a in c["agents"]] == ["Claude", "ChatGPT", "Antigravity", "Cursor"]
     c = agent.agent_choose(model="opus")  # in the paper: the model alone, the effort stays
     assert (c["agent"], c["model"], c["effort"]) == ("claude", "opus", "low")
     c = agent.agent_choose(effort="xhigh", split=False)
-    assert (c["model"], c["effort"], c["split"], c["label"]) == ("opus", "xhigh", False, "Claude Opus, Extra high")
+    assert (c["model"], c["effort"], c["split"], c["label"]) == ("opus", "xhigh", False, "Claude Opus 5.5, Extra high")
     saved = config.load_app(config.APP_FILE)
     assert (saved.paper_model, saved.paper_effort) == ("opus", "xhigh")
     with pytest.raises(ValueError):
@@ -106,12 +106,12 @@ def test_a_broken_saved_choice_falls_back_to_haiku_low(h):
     config.APP_FILE.write_text('[app]\npaper_agent = "eliza"\npaper_model = "gpt"\n')
     c = agent.agent_choice()
     assert (c["agent"], c["model"], c["effort"]) == ("claude", "haiku", "low")
-    assert agent.agent_choose(effort="max")["label"] == "Claude Haiku, Max"
+    assert agent.agent_choose(effort="max")["label"] == "Claude Haiku 5.5, Max"
 
 
 def test_write_message_in_the_background(h, repo, tmp_path):
     job = write.agent_write("wulver", str(repo))
-    assert job["node"] == "n0007" and job["label"] == "Claude Haiku, Low"
+    assert job["node"] == "n0007" and job["label"] == "Claude Haiku 5.5, Low"
     e = end(h, job)
     assert e["ok"], e
     r = e["result"]
@@ -139,7 +139,7 @@ def test_split_commits_only_when_asked(h, repo):
 def test_ask_about_a_commit_with_a_one_time_choice(h, repo, tmp_path):
     job = ask.agent_ask("wulver", str(repo), "Why?", {"kind": "commit", "hash": "HEAD"},
                         choice={"model": "opus", "effort": "max"})
-    assert job["label"] == "Claude Opus, Max" and job["agent"] == "claude"
+    assert job["label"] == "Claude Opus 5.5, Max" and job["agent"] == "claude"
     e = end(h, job)
     assert e["ok"] and e["result"]["cites"][0]["path"] == "main.tex" and e["result"]["question"] == "Why?"
     assert "First draft" in (tmp_path / "last-prompt").read_text()
