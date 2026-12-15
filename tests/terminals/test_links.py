@@ -67,3 +67,26 @@ def test_only_a_remote_control_link_counts_as_one():
         assert links.classify(url).kind != links.REMOTE, url
     assert links.classify("https://claude.ai/code/session_01abc").kind == links.REMOTE
     assert links.classify("https://antigravity.google.com/r/0a7a-v2").kind == links.REMOTE
+
+
+def test_agent_sign_in_links_and_wrapped_oauth_url():
+    # Antigravity Google OAuth URL wrapped across multiple lines inside agy's login TUI
+    agy_out = (
+        "Open the URL below in your browser:\n"
+        "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=123456\n"
+        "7890&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=xyz1\n"
+        "23\n"
+        "After authenticating, copy the code displayed in the browser.\n"
+    )
+    [agy_link] = links.find_links(agy_out)
+    assert agy_link.kind == links.DEVICE_LOGIN and agy_link.code == ""
+    assert agy_link.url.endswith("state=xyz123")
+
+    # Codex device auth (4-5 char code)
+    codex_out = "1. Open https://auth.openai.com/codex/device\n2. Enter code 3WOO-LO095\n"
+    [codex_link] = links.find_links(codex_out)
+    assert codex_link.kind == links.DEVICE_LOGIN and codex_link.code == "3WOO-LO095"
+
+    # Claude & Cursor OAuth sign-in URLs
+    assert links.classify("https://claude.ai/oauth/authorize?code=true").kind == links.DEVICE_LOGIN
+    assert links.classify("https://cursor.com/loginDeepControl?challenge=abc").kind == links.DEVICE_LOGIN

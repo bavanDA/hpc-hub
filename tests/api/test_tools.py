@@ -229,7 +229,7 @@ def test_the_install_script_installs_then_puts_local_bin_on_path(tmp_path, found
     home, fake = tmp_path / "home", tmp_path / "bin"
     home.mkdir()
     fake.mkdir()
-    (fake / "curl").write_text("#!/bin/sh\necho 'mkdir -p ~/.local/bin; printf \"#!/bin/sh\\n\" > "
+    (fake / "curl").write_text("#!/bin/sh\necho 'mkdir -p ~/.local/bin; printf \"#!/bin/sh\\necho RAN:\\$@\\n\" > "
                                "~/.local/bin/claude; chmod +x ~/.local/bin/claude; echo installed'\n")
     (fake / "curl").chmod(0o755)
     path = f"{fake}:/usr/bin:/bin" + (f":{home}/.local/bin" if found_after else "")
@@ -238,9 +238,17 @@ def test_the_install_script_installs_then_puts_local_bin_on_path(tmp_path, found
     run = subprocess.run(["bash", "-c", script], env={"HOME": str(home), "PATH": path}, capture_output=True,
                          text=True, timeout=30)
     assert "Claude is installed" in run.stdout, run.stdout + run.stderr
+    assert "RAN:auth login" in run.stdout, run.stdout + run.stderr
     assert (home / ".local/bin/claude").exists()
     rc = (home / ".bashrc").read_text()
     assert (tools.PATH_LINE in rc) is (not found_after)
+
+
+def test_every_agent_install_script_runs_sign_in_after_install():
+    for a in catalog.AGENTS:
+        script = tools.install_script(a)
+        assert catalog.LOGIN[a.id] in script
+        assert 'export PATH="$HOME/.local/bin:$PATH"' in script
 
 
 @on_linux_cluster  # the script runs on the cluster: a real bash, not Windows' WSL stub

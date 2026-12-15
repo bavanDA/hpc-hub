@@ -3369,6 +3369,7 @@
       "openInBrowser": "Open in browser",
       "signIn": "Sign in with code {code}",
       "signInCopied": "Sign in with code {code} (copied)",
+      "signInBrowser": "Sign in in your browser",
       "openSignIn": "Open sign-in page",
       "remote": "Remote control is on",
       "webPage": "A web page is running on {where}",

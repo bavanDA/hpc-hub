@@ -45,6 +45,10 @@ describe('linkBanner', () => {
   it('says when the sign-in code was copied', () => {
     expect(linkBanner(link({ kind: 'device-login', code: 'AB-12' }), true)?.text).toBe('Sign in with code AB-12 (copied)')
     expect(linkBanner(link({ kind: 'device-login', code: 'AB-12' }), false)?.text).toBe('Sign in with code AB-12')
+    expect(linkBanner(link({ kind: 'device-login', code: '' }), false)).toEqual({
+      text: 'Sign in in your browser',
+      button: 'Open sign-in page',
+    })
   })
   it('copies a pairing code', () => expect(linkBanner(link({ kind: 'pair', code: '42' }), false))
     .toMatchObject({ button: 'Copy code', copy: true }))

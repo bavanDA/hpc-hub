@@ -344,3 +344,38 @@ def test_what_is_typed_in_the_box_and_plan_mode():
 def test_starting_screen_is_not_ready():
     s = chat_agy.parse_screen("Starting Antigravity...\n")
     assert not s["ready"] and not s["box"]
+
+
+def test_login_method_screen_is_sign_in_and_uses_enter_keys():
+    """agy's login selector ignores digit keys and needs Enter (move:+N), and Chat view switches to Terminal."""
+    raw = "\n".join([
+        "Welcome to the Antigravity CLI. You are currently not signed in.",
+        "",
+        "Select login method:",
+        "> 1. Continue with Google",
+        "  2. Use enterprise SSO",
+        "",
+        "  ↑/↓ Navigate · enter Select",
+    ])
+    s = chat_agy.parse_screen(raw)
+    ask = s["ask"]
+    assert ask and ask["signIn"] is True
+    assert [(o["key"], o["label"]) for o in ask["options"]] == [
+        ("move:+0", "Continue with Google"),
+        ("move:+1", "Use enterprise SSO"),
+    ]
+
+
+def test_oauth_url_and_onboarding_screens_trigger_sign_in():
+    oauth = "\n".join([
+        "Open the URL below in your browser:",
+        "https://accounts.google.com/o/oauth2/auth?client_id=abc",
+        "After authenticating, copy the code displayed in the browser and paste it below:",
+        "authorization code...",
+    ])
+    s = chat_agy.parse_screen(oauth)
+    assert s["ask"] and s["ask"]["signIn"] is True and s["ask"]["menu"] is True
+
+    theme = "\n".join(["Welcome to Antigravity CLI!", "", "Choose your color scheme:", "  > terminal"])
+    s2 = chat_agy.parse_screen(theme)
+    assert s2["ask"] and s2["ask"]["signIn"] is True

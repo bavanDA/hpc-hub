@@ -11,7 +11,9 @@ export function linkBanner(link: Link, copied: boolean, where = ''): LinkBanner 
   switch (link.kind) {
     case 'tunnel': return { text: t('terminals.links.tunnel', { tunnel: link.tunnel ?? '' }), button: t('terminals.links.openInBrowser') }
     case 'device-login':
-      return { text: t(copied ? 'terminals.links.signInCopied' : 'terminals.links.signIn', { code: link.code }),
+      return { text: link.code
+        ? t(copied ? 'terminals.links.signInCopied' : 'terminals.links.signIn', { code: link.code })
+        : t('terminals.links.signInBrowser'),
         button: t('terminals.links.openSignIn') }
     case 'remote': return { text: t('terminals.links.remote'), button: t('common.open') }
     case 'local-web': return {  // Jupyter, TensorBoard, a website's dev server...: open it in this computer's browser

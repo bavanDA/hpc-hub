@@ -237,14 +237,24 @@ PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by HPC Hub for its ag
 
 def install_script(a: catalog.Agent) -> str:
     """What the install terminal runs: the installer, then ~/.local/bin on PATH if a new shell can't find the
-    agent, then what to do next. Ends in a shell, so the terminal stays open to read."""
-    done = f"{a.name} is installed. Start it again from HPC Hub: the first start asks you to sign in to {a.name}."
-    return installer_script(a.name, catalog.INSTALL[a.id], _default_command(a), done)
+    agent, then sign in so the agent is ready right away. Ends in a shell, so the terminal stays open to read."""
+    login = catalog.LOGIN.get(a.id, "")
+    if login:
+        done = f"{a.name} is installed. Starting sign-in to {a.name}..."
+        ok_msg = shlex.quote(f"{a.name} is ready. You can start it from HPC Hub now.")
+        retry_msg = shlex.quote(f"Sign-in did not finish. You can sign in again by starting {a.name} from HPC Hub.")
+        after = (f'export PATH="$HOME/.local/bin:$PATH"; '
+                 f"if {login}; then echo; echo {ok_msg}; else echo; echo {retry_msg}; fi; ")
+    else:
+        done = f"{a.name} is installed. Start it again from HPC Hub: the first start asks you to sign in to {a.name}."
+        after = ""
+    return installer_script(a.name, catalog.INSTALL[a.id], _default_command(a), done, after=after)
 
 
-def installer_script(name: str, how: str, cmd: str, done: str, path: bool = True) -> str:
+def installer_script(name: str, how: str, cmd: str, done: str, path: bool = True, after: str = "") -> str:
     """A maker's own installer in a terminal (agents, Lean, uv). path: ~/.local/bin goes on PATH in ~/.bashrc when a
-    new shell can't find cmd (off when the installer sets PATH up itself)."""
+    new shell can't find cmd (off when the installer sets PATH up itself). after: shell commands run right after a
+    successful install (e.g. agent sign-in)."""
     fix = (f"if ! bash -ic {shlex.quote(f'type -t {cmd}')} >/dev/null 2>&1 </dev/null; then "
            f"printf '\\n%s\\n' {shlex.quote(PATH_LINE)} >> ~/.bashrc && "
            "echo && echo 'Added ~/.local/bin to your PATH in ~/.bashrc.'; fi; ") if path else ""
@@ -253,7 +263,7 @@ def installer_script(name: str, how: str, cmd: str, done: str, path: bool = True
         f"echo {shlex.quote(f'Installing {name} with its official installer, in your home folder:')}",
         f"echo {shlex.quote('  ' + how)}", "echo",
         f"if {how}; then {fix}"
-        f"echo; echo {shlex.quote(done)}; "
+        f"echo; echo {shlex.quote(done)}; {after}"
         f"else echo; echo {shlex.quote(f'{name} did not install. The lines above say why.')}; fi",
         "exec bash -l",
     ])

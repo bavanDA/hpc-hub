@@ -493,3 +493,15 @@ def test_one_model_line_changes_the_model_and_the_level():
     for bad in [("gpt x; rm", ""), ("", "HIGH;"), ("", "")]:
         with pytest.raises(ValueError):
             chat_codex.model_command(*bad)
+
+
+def test_codex_device_sign_in_triggers_terminal_handoff():
+    raw = "\n".join([
+        "Follow these steps to sign in with ChatGPT using device code authorization:",
+        "1. Open this link in your browser and sign in to your account",
+        "   https://auth.openai.com/codex/device",
+        "2. Enter this one-time code (expires in 15 minutes)",
+        "   3WOO-LO095",
+    ])
+    s = chat_codex.parse_screen(raw)
+    assert s["ask"] and s["ask"]["signIn"] is True

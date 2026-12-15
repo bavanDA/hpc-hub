@@ -452,12 +452,30 @@ def parse_screen(text: str) -> dict:
         ask = {"question": question, "detail": detail, "options": options,
                "permission": not any(o["label"].lower().startswith("trust") for o in options)}
     up = where is not None and ask is None
+    if not up and _signing_in(lines):
+        ask = {**(ask or {"question": t("backend.chat.signIn", agent="Cursor"), "detail": "", "options": [],
+                          "permission": False, "menu": True}), "signIn": True}
     inside = "\n".join(lines[where[0] + 1:where[1]]).lower() if where else ""
     under = "\n".join(lines[where[1] + 1:where[1] + 4]).lower() if where else ""
     busy = up and BUSY in inside
     mode = "plan" if "plan (shift+tab" in under else "ask"
     return {"busy": busy, "background": False, "mode": mode, "ask": ask, "ready": up or ask is not None,
             "box": up, "draft": _draft(lines, raw, where) if up and where else ""}
+
+
+SIGN_IN = (
+    "authenticating with cursor",
+    "waiting for browser authentication",
+    "cursor.com/logindeepcontrol",
+    "press any key to sign in",
+    "not logged in",
+    "sign in to cursor",
+)
+
+
+def _signing_in(lines: list[str]) -> bool:
+    bottom = "\n".join(lines[-30:]).lower()
+    return any(words in bottom for words in SIGN_IN)
 
 
 def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
