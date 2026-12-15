@@ -105,7 +105,7 @@ export function useChat(tab: Tab, shown: boolean) {
     try {
       const r = await call<BeforeAnswer>('chat.read_before', { cluster: tab.cluster, session: tab.session, file: s.file,
         before: s.start })
-      put(older(chatState(tab.key), r))
+      put(older(chatState(tab.key), r, { file: s.file, before: s.start }))
     } catch (e) {
       put({ ...chatState(tab.key), error: e instanceof Error ? e.message : String(e) })
     } finally {

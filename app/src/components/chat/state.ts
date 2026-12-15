@@ -30,8 +30,10 @@ export function merge(s: State, r: ReadAnswer): State {
 }
 
 /** What came before the earliest event held, read on a scroll to the top: in front of the rest. Nothing read and
- * no way further back (a line too long to read): start 0, so the view asks no more, and the note stays. */
-export function older(s: State, r: BeforeAnswer): State {
+ * no way further back (a line too long to read): start 0, so the view asks no more, and the note stays. asked: the
+ * file and byte the read was for; an answer that lands once the view holds another file or start is dropped. */
+export function older(s: State, r: BeforeAnswer, asked: { file: string; before: number }): State {
+  if (s.file !== asked.file || s.start !== asked.before) return s
   const seen = new Set(s.events.map((e) => e.id))
   const events = r.events.filter((e) => !seen.has(e.id))
   const links = { ...s.links }
