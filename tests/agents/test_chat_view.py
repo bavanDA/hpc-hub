@@ -83,6 +83,61 @@ def test_huge_strings_are_cut(home, monkeypatch):
     assert text.startswith("y" * 50) and "450 more characters" in text
 
 
+PICTURE = line(type="user", uuid="u2", message={"role": "user", "content": [
+    {"type": "tool_result", "tool_use_id": "toolu_1", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 1000}}]}]})
+LATER = line(type="assistant", uuid="a2", message={"role": "assistant", "content": [{"type": "text", "text": "Done."}]})
+
+
+def read_all(h, chat: Path) -> list[str]:
+    """Every line, as the view reads them look after look from the start, until it reaches the end."""
+    got, ids = run(h, offset=0), []
+    while True:
+        ids += [d["uuid"] for d in got["lines"]]
+        if got["offset"] >= chat.stat().st_size:
+            return ids
+        got = run(h, file=got["file"], offset=got["offset"])
+
+
+def test_a_line_longer_than_one_read_is_read_on_to_its_end(home, monkeypatch):
+    # 2026-12-15: the chat stood still for an hour at "Read motivation_7.png": the picture's line was longer than
+    # READ_MAX, so no read ended after it, and the offset never moved
+    h, folder = home
+    monkeypatch.setattr(chat_view, "READ_MAX", 300)
+    monkeypatch.setattr(chat_view, "STRING_MAX", 50)
+    chat = folder / f"{SID}.jsonl"
+    chat.write_text(USER + TOOL + PICTURE + LATER)
+    assert read_all(h, chat) == ["u1", "a1", "u2", "a2"]
+
+
+def test_a_first_read_takes_as_much_of_the_end_as_read_asks(home, monkeypatch):
+    h, folder = home
+    monkeypatch.setattr(chat_view, "READ_MAX", 300)
+    monkeypatch.setattr(chat_view, "STRING_MAX", 50)
+    chat = folder / f"{SID}.jsonl"
+    chat.write_text(USER + TOOL + PICTURE + LATER)
+    got = run(h)
+    assert [d["uuid"] for d in got["lines"]] == ["a2"] and got["trimmed"]
+    got = run(h, first=1300)
+    assert [d["uuid"] for d in got["lines"]] == ["a1", "u2", "a2"] and got["trimmed"]
+    got = run(h, first=5000)
+    assert [d["uuid"] for d in got["lines"]] == ["u1", "a1", "u2", "a2"] and not got["trimmed"]
+
+
+def test_a_line_longer_than_line_max_is_left_out_whole(home, monkeypatch):
+    h, folder = home
+    monkeypatch.setattr(chat_view, "READ_MAX", 300)
+    monkeypatch.setattr(chat_view, "LINE_MAX", 600)
+    chat = folder / f"{SID}.jsonl"
+    chat.write_text(USER + TOOL + PICTURE + LATER)
+    assert read_all(h, chat) == ["u1", "a1", "a2"]
+    chat.write_text(USER + TOOL + PICTURE[:-1])  # the long line is still being written: wait for its end
+    got = run(h, offset=0)
+    while got["lines"]:
+        got = run(h, file=got["file"], offset=got["offset"])
+    assert got["offset"] == len(USER + TOOL)
+
+
 def test_after_clear_it_follows_the_newer_chat_in_the_folder(home):
     h, folder = home
     (folder / f"{SID}.jsonl").write_text(USER)
