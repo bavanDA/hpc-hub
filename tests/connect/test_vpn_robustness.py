@@ -188,6 +188,33 @@ def test_local_vpn_notes_the_tunnel_start_time_once_up(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "vpn-noted.tunnel.json").read_text()) == {"pid": 545454, "since": "7777"}
 
 
+def test_local_vpn_appends_at_the_end_when_the_messages_file_is_busy(tmp_path, monkeypatch):
+    """PR 17 on Windows: O_APPEND is kept by Python's C runtime, not by the handle openconnect inherits, so its
+    messages went to the start of the file and the log showed none. The handle must already sit at the end."""
+    monkeypatch.setattr(vpn_android, "runtime_dir", lambda: tmp_path)
+    monkeypatch.setattr(vpn_local, "runtime_dir", lambda: tmp_path)
+    v = vpn_local.LocalVpn(_cfg("busy"), lambda _: None)
+    msg_file = v.messages_file()
+    msg_file.write_bytes(b"old-line-1\nold-line-2\n")
+    real_open = os.open
+
+    def fail_trunc(path, flags, mode=0o777):
+        if Path(path) == msg_file and (flags & os.O_TRUNC):
+            raise PermissionError(13, "Sharing violation", str(path))
+        return real_open(path, flags, mode)
+
+    at: list[int] = []
+
+    class Popen:
+        def __init__(self, argv, stderr=None, **kw):
+            at.append(os.lseek(stderr, 0, os.SEEK_CUR))
+
+    monkeypatch.setattr(os, "open", fail_trunc)
+    monkeypatch.setattr(vpn_local.subprocess, "Popen", Popen)
+    v._spawn(["openconnect"])
+    assert at == [msg_file.stat().st_size]
+
+
 def test_local_vpn_spawn_falls_back_when_messages_file_locked(tmp_path, monkeypatch):
     """On Windows a sharing violation on O_TRUNC must fall back to O_APPEND (or DEVNULL) instead of crashing."""
     monkeypatch.setattr(vpn_android, "runtime_dir", lambda: tmp_path)

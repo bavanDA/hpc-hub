@@ -2,6 +2,7 @@
 
 import socket
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -246,6 +247,33 @@ def test_key_page_proxy_limits_header_and_connections(monkeypatch):
             held.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
             assert b"200" in held.recv(512)
             assert b"503" in _connect_through(proxy_port, b"keys.example.edu:443")
+    finally:
+        tunnels.drop("keys.example.edu", 443)
+        key_page_proxy.close("keys.example.edu", 443)
+        tunnel.close()
+
+
+def test_key_page_proxy_answers_busy_without_a_reset(monkeypatch):
+    """PR 17 on Windows: the 503 for one connection too many closed with the browser's header unread, the reset
+    threw the answer away (WinError 10053). The proxy now ends cleanly: the answer, then an orderly end."""
+    tunnel = _listener_socket()
+    tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
+    monkeypatch.setattr(key_page_proxy, "MAX_CONNECTIONS", 1)
+    try:
+        proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as held:
+            held.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
+            assert b"200" in held.recv(512)
+            with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+                c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\nHost: keys.example.edu:443\r\n\r\n")
+                time.sleep(0.2)  # the proxy answers and closes while the header is still unread on its side
+                got = b""
+                while True:
+                    chunk = c.recv(512)  # a reset raises here instead of an orderly end (b"")
+                    if not chunk:
+                        break
+                    got += chunk
+                assert b"503" in got
     finally:
         tunnels.drop("keys.example.edu", 443)
         key_page_proxy.close("keys.example.edu", 443)

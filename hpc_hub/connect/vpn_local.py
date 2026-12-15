@@ -379,6 +379,9 @@ class LocalVpn(vpn_android.AndroidVpn):
                 self._log_offset = 0
             try:
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                # Windows' O_APPEND lives in Python's C runtime, not in the handle openconnect inherits: without
+                # this its messages went to the start of the file, over the old ones, and _pump read none of them
+                os.lseek(fd, 0, os.SEEK_END)
             except OSError as e:
                 self.log(f"vpn: its messages file is busy ({e}), so openconnect's output won't be logged")
                 fd = None

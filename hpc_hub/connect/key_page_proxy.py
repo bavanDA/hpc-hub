@@ -22,6 +22,7 @@ TIMEOUT = 20  # seconds for the browser's CONNECT header, and to reach the other
 IDLE = 300  # seconds a relayed connection may carry nothing either way before it is closed
 HEAD_MAX = 16384  # bytes of CONNECT header
 MAX_CONNECTIONS = 64  # at once, per proxy
+DRAIN_S, DRAIN_MAX = 0.3, 65536  # reading what's left before closing after an answer
 OTHER_PORT = 443  # the only port other hosts are reached on (the sign-in pages are all https)
 
 _lock = threading.Lock()
@@ -83,9 +84,19 @@ def _relay(src: socket.socket, dst: socket.socket, last: list[float]) -> None:
 
 
 def _answer(client: socket.socket, status: bytes) -> None:
+    """Send status, then end politely: closing with the browser's bytes still unread resets the connection, and on
+    Windows a reset throws away the answer before the browser reads it (WinError 10053)."""
     try:
         client.sendall(b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-    except OSError:  # quiet: the browser went away already
+        client.shutdown(socket.SHUT_WR)
+        client.settimeout(DRAIN_S)
+        left = DRAIN_MAX
+        while left > 0:
+            got = client.recv(min(BUF, left))
+            if not got:
+                break
+            left -= len(got)
+    except OSError:  # quiet: the browser went away already, or kept quiet past DRAIN_S
         pass
 
 
