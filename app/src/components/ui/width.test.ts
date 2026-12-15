@@ -60,7 +60,12 @@ describe('a side panel width', () => {
     expect(edge).not.toContain("title={t('app.resize')}")
     expect(edge).not.toContain('hover:bg-accent')
     expect(edge).toContain("if (!armed) return")
-    expect(edge).toContain("? 'cursor-col-resize after:absolute after:inset-y-0 after:left-[5px] after:w-[2px] after:bg-accent' : ''")
+    expect(edge).toContain("? 'cursor-col-resize after:absolute after:inset-y-0 after:left-[4px] after:w-[4px] after:bg-accent' : ''")
+  })
+  // 2026-12-15: the line that shows the edge is awake is 4 px, not 2, in the middle of the 12 px edge (4 + 4 + 4)
+  it('shows a 4 px line once awake', () => {
+    expect(edge).toContain('after:w-[4px]')
+    expect(edge).not.toContain('after:w-[2px]')
   })
   // 2026-12-14: "I need to hover exactly over the vertical line to be able to see the width control"
   it('is 12 px wide to land on, 6 each side of the line', () => {
