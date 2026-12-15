@@ -19,7 +19,8 @@ type Waiting = { job: string; reason: string }
 export const ASK = 'Ask before each request'
 const ASK_SUB = 'Shows this window when you connect.'
 
-export function ComputeDialog({ cluster: c, onClose }: { cluster: Cluster; onClose: () => void }) {
+export function ComputeDialog({ cluster: c, onClose, fresh = false }:
+  { cluster: Cluster; onClose: () => void; fresh?: boolean }) {
   const toast = useToast()
   const [p, setP] = useState<Profile>({ ...c.profile, account: c.profile.account ?? '', qos: c.profile.qos ?? '' })
   const [ask, setAsk] = useState(c.ask_node ?? false)
@@ -46,7 +47,7 @@ export function ComputeDialog({ cluster: c, onClose }: { cluster: Cluster; onClo
       if (ask !== (c.ask_node ?? false)) {
         putCluster(await call<Cluster>('clusters.update', { cluster: c.id, changes: { ask_node: ask } }))
       }
-      await call('clusters.request_node', { cluster: c.id, profile, remember })
+      await call('clusters.request_node', { cluster: c.id, profile, remember, ...(fresh ? { fresh: true } : {}) })
       if (remember) putCluster({ ...c, profile: { ...c.profile, ...profile }, ask_node: ask })
       onClose()
     } catch (e) {

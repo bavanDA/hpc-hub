@@ -142,10 +142,11 @@ def cancel_waiting(cluster: str, job: str) -> None:
 
 @method("clusters.request_node", slurm=True)
 def request_node(cluster: str, profile: dict | None = None, remember: bool = False,
-                 keep_waiting: bool = False) -> None:
+                 keep_waiting: bool = False, fresh: bool = False) -> None:
     """Ask Slurm for a node (profile: what you picked, else the saved one); remember saves it as the default.
     With a request of the app still in the queue (asked before a connection dropped, say), never a second one:
-    AlreadyWaiting, unless keep_waiting, which waits for that one."""
+    AlreadyWaiting, unless keep_waiting, which waits for that one. fresh: request a new node even when one is
+    already active (leaving the existing node running)."""
     s = hub().connected(cluster)
     if not keep_waiting and (w := slurm.waiting_job(s.ssh)):
         raise AlreadyWaiting(f"You already asked for a node on {s.cfg.short_name}: job {w.job_id} is still "
@@ -154,7 +155,7 @@ def request_node(cluster: str, profile: dict | None = None, remember: bool = Fal
     if picked and remember:
         s.cfg.profile = picked
         hub().save_clusters()
-    s.request_node(picked)
+    s.request_node(picked, fresh=True) if fresh else s.request_node(picked)
 
 
 @method("clusters.release_node", slow=True)

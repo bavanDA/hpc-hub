@@ -41,7 +41,7 @@ export function check(sessions: Record<string, Session>) {
   if (pending && Date.now() > pending.until) pending = null
   if (pending) {
     const s = sessions[pending.cluster]
-    if (s && (s.state === REQUESTING || (s.connected && s.node))) {
+    if (s && (s.state === REQUESTING || (s.connected && s.node && s.job !== pending.from))) {
       const { cluster, picks, from } = pending
       pending = null
       putRun(cluster, fresh(cluster, picks, from, 'wait'))
@@ -58,7 +58,7 @@ export function check(sessions: Record<string, Session>) {
     if (s.state === REQUESTING) asked.add(run.cluster)
     if (s.connected && s.node && s.job !== run.from) {
       void bringAll(run.cluster, s.node)
-    } else if (asked.has(run.cluster) && s.state === 'Connected' && !s.node) {
+    } else if (asked.has(run.cluster) && s.state === 'Connected' && (!s.node || s.job === run.from)) {
       asked.delete(run.cluster)  // the request ended without a node (cancelled, or refused): nothing comes back
       putRun(run.cluster, null)
     }

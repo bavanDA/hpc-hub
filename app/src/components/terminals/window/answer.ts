@@ -18,7 +18,7 @@ export function answer(a: Ask, go: Go) {
   go('terminals')
   if (a.what === 'chat') return void continueChat(tab)
   const cluster = clusterSnapshot().clusters?.find((c) => c.id === tab.cluster)
-  continueTab(tab.cluster, cluster, a.kept, a.job, a.node, a.again)
+  continueTab(tab.cluster, cluster, a.kept, a.job, a.node, a.again, !!a.fresh)
 }
 
 /** The main window hears what its tab windows ask. Answers how to stop. */

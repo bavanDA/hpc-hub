@@ -3860,7 +3860,8 @@
         "cannot": "HPC Hub can't bring this one back. Close the tab, and start it again yourself.",
         "chatWhat": "Continue brings this chat back on a node and sends it \"{message}\".",
         "shellWhat": "Continue opens it again in {folder} on a node.",
-        "continueOn": "Continue on {node}"
+        "continueOn": "Continue on {node}",
+        "requestNewNode": "Request new node"
       },
       "screen": {
         "ended": "Ended at {time}",

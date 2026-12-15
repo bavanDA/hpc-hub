@@ -6,7 +6,7 @@ import type { Cluster, Profile } from '../../../types/clusters'
 import { endedSize } from './picks'
 import type { DeadJob } from './types'
 
-export type NodeWindow = { cluster: Cluster; also: string }
+export type NodeWindow = { cluster: Cluster; also: string; fresh?: boolean }
 
 let open: NodeWindow | null = null
 const subs = new Set<() => void>()
@@ -14,14 +14,14 @@ const subs = new Set<() => void>()
 const set = (w: NodeWindow | null) => { open = w; subs.forEach((fn) => fn()) }
 
 /** The window for a dead tab: the cluster as the window takes it, its size the ended job's. */
-export function windowFor(cluster: Cluster, job: DeadJob, session: string): NodeWindow {
+export function windowFor(cluster: Cluster, job: DeadJob, session: string, fresh = false): NodeWindow {
   const profile: Profile = endedSize(job, { ...cluster.profile, account: cluster.profile.account ?? '',
     qos: cluster.profile.qos ?? '' })
-  return { cluster: { ...cluster, profile }, also: session }
+  return { cluster: { ...cluster, profile }, also: session, ...(fresh ? { fresh: true } : {}) }
 }
 
-export const openNodeWindow = (cluster: Cluster, job: DeadJob, session: string) =>
-  set(windowFor(cluster, job, session))
+export const openNodeWindow = (cluster: Cluster, job: DeadJob, session: string, fresh = false) =>
+  set(windowFor(cluster, job, session, fresh))
 
 export const closeNodeWindow = () => set(null)
 

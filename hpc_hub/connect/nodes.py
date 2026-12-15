@@ -116,13 +116,14 @@ class NodesMixin:
                 self._log(f"Couldn't read the cluster's Slurm limits: {message(e)}")
         threading.Thread(target=run, daemon=True).start()
 
-    def request_node(self, profile: ComputeProfile | None = None) -> None:
-        """Ask for a node on an already connected session (profile: what you picked, else the saved one)."""
-        if self.state != State.CONNECTED or self.allocation or not self._slurm():  # a server without Slurm: none
+    def request_node(self, profile: ComputeProfile | None = None, fresh: bool = False) -> None:
+        """Ask for a node on an already connected session (profile: what you picked, else the saved one).
+        fresh: request a new node even when one is already active (leaves the existing job running)."""
+        if self.state != State.CONNECTED or (self.allocation and not fresh) or not self._slurm():
             return
         self.pick_node = False
         self._cancel.clear()
-        self._thread = threading.Thread(target=self._allocate_guarded, args=(profile,), daemon=True)
+        self._thread = threading.Thread(target=self._allocate_guarded, args=(profile, fresh), daemon=True)
         self._thread.start()
 
     def release_node(self) -> None:
@@ -262,9 +263,9 @@ class NodesMixin:
             self._log(f"Slurm didn't say whether job {job_id} runs: {message(e)}")
             return None
 
-    def _allocate_safely(self, profile: ComputeProfile | None = None) -> None:
+    def _allocate_safely(self, profile: ComputeProfile | None = None, fresh: bool = False) -> None:
         profile = profile or self.cfg.profile
-        if self._reuse_running_job():
+        if not fresh and self._reuse_running_job():
             self._set(State.CONNECTED)
             return
         try:
@@ -299,11 +300,11 @@ class NodesMixin:
             return
         self._set(State.CONNECTED)
 
-    def _allocate_guarded(self, profile: ComputeProfile | None = None) -> None:
+    def _allocate_guarded(self, profile: ComputeProfile | None = None, fresh: bool = False) -> None:
         """_allocate_safely on a worker thread. An error nobody expected says why on the card, instead of ending the
         thread and leaving the card waiting for a node for good (2026-12-06)."""
         try:
-            self._allocate_safely(profile)
+            self._allocate_safely(profile, fresh)
         except Exception as e:  # noqa: BLE001 - last resort: its traceback goes to the cluster's log
             self._log_traceback()
             if self.state in (State.ALLOCATING, State.CONNECTED):
