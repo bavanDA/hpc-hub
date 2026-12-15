@@ -186,7 +186,8 @@
     "links": {
       "system": "System browser",
       "chrome": "Chrome: {profile}",
-      "openInProfile": "Open in another Chrome profile"
+      "openInProfile": "Open in another Chrome profile",
+      "demoNotOpened": "Links don't open in this demo. {url}"
     },
     "linkPicker": {
       "title": "Open link",

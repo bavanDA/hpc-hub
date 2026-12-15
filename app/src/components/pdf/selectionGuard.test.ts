@@ -44,6 +44,6 @@ describe("pdf.js's selection listener", () => {
   })
 
   it('is in the build', () => {
-    expect(config).toMatch(/plugins: \[react\(\), tailwindcss\(\), pdfSelectionGuard\(\)\]/)
+    expect(config).toMatch(/plugins: \[react\(\), tailwindcss\(\), pdfSelectionGuard\(\)[,\]]/)
   })
 })
