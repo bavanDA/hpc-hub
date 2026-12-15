@@ -3,6 +3,7 @@ you from the screen. A made-up home and chat; the reader runs in bash as it woul
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -81,6 +82,86 @@ def test_huge_strings_are_cut(home, monkeypatch):
     (folder / f"{SID}.jsonl").write_text(line(type="user", uuid="u1", message={"content": "y" * 500}))
     text = run(h)["lines"][0]["message"]["content"]
     assert text.startswith("y" * 50) and "450 more characters" in text
+
+
+PICTURE = line(type="user", uuid="u2", message={"role": "user", "content": [
+    {"type": "tool_result", "tool_use_id": "toolu_1", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 1000}}]}]})
+LATER = line(type="assistant", uuid="a2", message={"role": "assistant", "content": [{"type": "text", "text": "Done."}]})
+
+
+def read_all(h, chat: Path) -> list[str]:
+    """Every line, as the view reads them look after look from the start, until it reaches the end."""
+    got, ids = run(h, offset=0), []
+    while True:
+        ids += [d["uuid"] for d in got["lines"]]
+        if got["offset"] >= chat.stat().st_size:
+            return ids
+        got = run(h, file=got["file"], offset=got["offset"])
+
+
+def test_a_line_longer_than_one_read_is_read_on_to_its_end(home, monkeypatch):
+    # 2026-12-15: the chat stood still for an hour at "Read motivation_7.png": the picture's line was longer than
+    # READ_MAX, so no read ended after it, and the offset never moved
+    h, folder = home
+    monkeypatch.setattr(chat_view, "READ_MAX", 300)
+    monkeypatch.setattr(chat_view, "STRING_MAX", 50)
+    chat = folder / f"{SID}.jsonl"
+    chat.write_text(USER + TOOL + PICTURE + LATER)
+    assert read_all(h, chat) == ["u1", "a1", "u2", "a2"]
+
+
+def test_a_first_read_takes_as_much_of_the_end_as_read_asks(home, monkeypatch):
+    h, folder = home
+    monkeypatch.setattr(chat_view, "READ_MAX", 300)
+    monkeypatch.setattr(chat_view, "STRING_MAX", 50)
+    chat = folder / f"{SID}.jsonl"
+    chat.write_text(USER + TOOL + PICTURE + LATER)
+    got = run(h)
+    assert [d["uuid"] for d in got["lines"]] == ["a2"] and got["trimmed"]
+    got = run(h, first=len(TOOL + PICTURE + LATER) + 10)  # begins inside USER's line: from TOOL's on
+    assert [d["uuid"] for d in got["lines"]] == ["a1", "u2", "a2"] and got["trimmed"]
+    got = run(h, first=len(PICTURE + LATER) + 10)  # begins inside TOOL's line: from the picture's on
+    assert [d["uuid"] for d in got["lines"]] == ["u2", "a2"] and got["trimmed"]
+    got = run(h, first=5000)
+    assert [d["uuid"] for d in got["lines"]] == ["u1", "a1", "u2", "a2"] and not got["trimmed"]
+
+
+def test_a_line_longer_than_line_max_is_left_out_whole(home, monkeypatch):
+    h, folder = home
+    monkeypatch.setattr(chat_view, "READ_MAX", 300)
+    monkeypatch.setattr(chat_view, "LINE_MAX", 600)
+    chat = folder / f"{SID}.jsonl"
+    chat.write_text(USER + TOOL + PICTURE + LATER)
+    assert read_all(h, chat) == ["u1", "a1", "a2"]
+    chat.write_text(USER + TOOL + PICTURE[:-1])  # the long line is still being written: wait for its end
+    got = run(h, offset=0)
+    while got["lines"]:
+        got = run(h, file=got["file"], offset=got["offset"])
+    assert got["offset"] == len(USER + TOOL)
+
+
+def run_shorter(home, more: int, **args) -> subprocess.CompletedProcess:
+    """The reader, with the file holding `more` bytes less than its size said (it shrank, or was written anew, between
+    the two): a read that comes back empty must end the reading, not spin on the login node."""
+    python, _, script, *argv = shlex.split(chat_view.read_command(SID[:8], **args))
+    lie = f"import os, sys; g = os.path.getsize; os.path.getsize = lambda p: g(p) + {more}; exec(sys.argv.pop(1))"
+    return subprocess.run([python, "-c", lie, script, *argv], capture_output=True, text=True, timeout=10,
+                          env={**os.environ, "HOME": str(home)})
+
+
+@pytest.mark.parametrize("line_max", [3000, 600])  # read on to a line's end; and left out, as longer than LINE_MAX
+def test_a_file_shorter_than_its_size_ends_the_read(home, monkeypatch, line_max):
+    h, folder = home
+    monkeypatch.setattr(chat_view, "READ_MAX", 300)
+    monkeypatch.setattr(chat_view, "LINE_MAX", line_max)
+    chat = folder / f"{SID}.jsonl"
+    chat.write_text(USER + TOOL + PICTURE[:-1])  # the long line, not ended
+    f = f"~/.claude/projects/-home-jdoe-proj/{SID}.jsonl"
+    out = run_shorter(h, 5000, file=f, offset=len(USER + TOOL))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert got["lines"] == [] and got["offset"] == len(USER + TOOL)  # it waits for the line's end, as before
 
 
 def test_after_clear_it_follows_the_newer_chat_in_the_folder(home):
