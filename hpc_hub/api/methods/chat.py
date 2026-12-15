@@ -4,7 +4,7 @@ the module that reads it, comes from its tmux name (agents/chat_agents.py says h
 
 import time
 
-from ...agents import chat_agents, chat_codex, chat_view, codex_where
+from ...agents import agent_usage, chat_agents, chat_agy, chat_codex, chat_cursor, chat_view, codex_where
 from ...core.text import t
 from ...terminals import tmux
 from ..hub import hub
@@ -34,11 +34,15 @@ def read(cluster: str, session: str, file: str = "", offset: int = -1, since: fl
 
 @method("chat.where")
 def where(cluster: str, session: str, title: str = "") -> dict:
-    """The chat of a Claude or ChatGPT tab, also once its session (or its job) ended: {chat_id, folder}, so
+    """The chat of an agent tab, also once its session (or its job) ended: {chat_id, folder}, so
     Continue resumes it there (tools.agent_start). title: the tab's, which names a ChatGPT tab's folder."""
     ssh = hub().connected(cluster).ssh
     if session.startswith("hpchub-codex-"):
         return codex_where.where(ssh, session, title)
+    if session.startswith("hpchub-agy-"):
+        return chat_agy.where(ssh, session)
+    if session.startswith("hpchub-cursor-"):
+        return chat_cursor.where(ssh, session)
     return chat_view.where(ssh, session)
 
 
@@ -46,6 +50,24 @@ def where(cluster: str, session: str, title: str = "") -> dict:
 def codex_models(cluster: str) -> list[dict]:
     """ChatGPT's models and their reasoning levels, from Codex's own list on the cluster, for the Model menu."""
     return chat_codex.models(hub().connected(cluster).ssh)
+
+
+@method("chat.agy_models")
+def agy_models(cluster: str) -> list[dict]:
+    """Antigravity's models and effort levels, from `agy models` on the cluster, for the Model and Effort menus."""
+    return chat_agy.models(hub().connected(cluster).ssh)
+
+
+@method("chat.cursor_models")
+def cursor_models(cluster: str) -> list[dict]:
+    """Cursor's models and effort levels, from `cursor-agent --list-models` on the cluster."""
+    return chat_cursor.models(hub().connected(cluster).ssh)
+
+
+@method("chat.agent_usage")
+def agent_usage_read(cluster: str) -> dict:
+    """Local usage/quota records for installed AI agents on the cluster (no API calls)."""
+    return agent_usage.read(hub().connected(cluster).ssh)
 
 
 @method("chat.screen")

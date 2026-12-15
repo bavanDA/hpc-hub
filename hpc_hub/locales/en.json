@@ -2950,6 +2950,22 @@
           "other": "{n} agents working"
         }
       },
+      "usage": {
+        "button": "Usage",
+        "buttonLeft": "{name} · {pct}% left",
+        "title": "Usage left",
+        "tip": "Remaining usage limits read from each AI agent's own local records",
+        "refresh": "Refresh usage",
+        "pctLeft": "{pct}% left",
+        "resetSince": "reset since",
+        "resets": "resets {when}",
+        "newWindow": "new window began {when}",
+        "asOf": "as of {when}",
+        "notStarted": "Not started, all left: {items}",
+        "noRecord": "No usage record yet. Run /usage or send a message.",
+        "noneFound": "No AI agent usage records found on this cluster yet.",
+        "footer": "Read from each program's own records; checking uses none of your limits. Claude's numbers update when Claude Code checks /usage."
+      },
       "view": {
         "copyReply": "Copy {who}'s reply",
         "stoppedBefore": "Stopped before {who} answered · sent again below",
@@ -2965,7 +2981,7 @@
         "effort": "Effort",
         "sends": "Sends {command} to {who}.",
         "permissionMode": "Permission mode",
-        "limits": "Limits",
+        "limits": "Queue limits",
         "endsAt": "{node} ends at {time} (job {job})",
         "limitsTip": "The most one job can ask for on each queue of this cluster, and its priorities (opens Usage)",
         "stillStarting": "{who} is still starting",
@@ -2993,8 +3009,6 @@
         "gaveBack": "{who} gave your message back, unsent. Edit it below and send: it replaces what is in {who}'s box.",
         "unsent": "{who}'s box has text that wasn't sent: {text}. Sending a message replaces it.",
         "clear": "Clear",
-        "switchAgent": "Switch or start an agent",
-        "startAgent": "Start agent",
         "editCopy": "Edit {who}'s copy",
         "message": "Message {who}",
         "send": "Send",
