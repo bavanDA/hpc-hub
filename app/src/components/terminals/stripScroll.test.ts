@@ -8,7 +8,7 @@ describe('the tab strip', () => {
   it('keeps each tab\'s width and scrolls, as VS Code; its scrollbar shows on hover, as every scrollbar does', () => {
     expect(TAB_MIN_PX).toBeLessThan(TAB_MAX_PX)
     // 2026-12-14: "You removed the scroll from tabs at all. I don't like that": no [scrollbar-width:none] here
-    expect(strip).toContain("className=\"flex h-full min-w-0 flex-1 overflow-x-auto\">")
+    expect(strip).toContain("className=\"relative flex h-full min-w-0 flex-1 overflow-x-auto\">")
     // 2026-12-14, tried: tabs that shrink to fit left five of them reading "Claude ...": "the scroll got worse"
     expect(strip).toContain("flex h-full max-w-[220px] min-w-[120px] shrink-0 items-center gap-2 border-b-2 pr-1 pl-3")
     expect(strip).not.toContain('basis-[220px]')
@@ -36,5 +36,16 @@ describe('the tab strip', () => {
     expect(intoView(300, 800, 100, 200)).toBe(100)  // off to the left
     expect(intoView(0, 800, 900, 200)).toBe(300)  // off to the right
     expect(strip).toContain("    el.scrollTo({ left: intoView(el.scrollLeft, el.clientWidth, me.offsetLeft, me.offsetWidth), behavior: 'smooth' })")
+  })
+
+  // review of PR 12: a tab's offsetLeft was measured from the whole strip, not the row that scrolls, so with the
+  // left arrow showing (24 px and the 4 px gap) a tab picked at the left edge stayed cut off
+  it('measures the tab you pick from the row that scrolls, not from the strip with its arrow', () => {
+    const row = strip.slice(strip.indexOf('<div ref={row}'), strip.indexOf('{tabs.map('))
+    expect(row).toMatch(/className="relative /)  // the row is its tabs' offsetParent
+    expect(strip.indexOf('<div ref={row}')).toBeGreaterThan(strip.indexOf('{over.left > 0 && <Arrow'))
+    // the tab at 300 in the row, scrolled to 310: measured from the strip (328) it seemed in sight
+    expect(intoView(310, 500, 300, 200)).toBe(300)
+    expect(intoView(310, 500, 300 + 28, 200)).toBe(310)
   })
 })
