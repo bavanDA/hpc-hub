@@ -277,6 +277,10 @@ def world(request, tmp_path, monkeypatch):
         w.events.append("vpn sign-in")
         if duo:
             duo(DUO, 1)
+        while w.vpn_duo == "wait":  # the push is on the phone, not approved yet
+            if cancelled():
+                raise VpnError(t("backend.vpn.cancelled"))
+            time.sleep(0.01)
         if w.vpn_duo != "approve":
             raise VpnError(t("backend.vpn.loginTimedOut"))
         w.signed += 1
@@ -1031,4 +1035,206 @@ def test_12_while_a_step_runs_the_card_isnt_left_with_an_empty_line(world):
     wait(s, rec)
     busy = [(st, d) for st, d in rec.states if st in (State.VPN, State.SIGNING_IN)]
     assert busy and all(d for _, d in busy[1:]), busy  # the first is Connect pressed, before any step began
+    disconnect(s, rec)
+
+
+# -- 14. Send a new push -----------------------------------------------------------------------------------------
+# 2026-12-11 owner: "add option to resend the duo". The step Duo waits in starts again, and nothing else does.
+
+@pytest.fixture
+def soon(monkeypatch):
+    from hpc_hub.connect import duo_resend
+    monkeypatch.setattr(duo_resend, "STEP", 0.02)  # 5 s for you, a moment for the tests
+
+
+def start(world, rec=None, change=lambda cfg: None, askpass=ASKPASS, vpn_password="pw"):
+    cfg = cluster()
+    change(cfg)
+    rec = rec or Listener()
+    s = ClusterSession(cfg, askpass, rec)
+    s.connect(Login("jdoe", "pw"), Login("jdoe", vpn_password))
+    return s, rec
+
+
+def waits(s, count=0) -> bool:
+    """A push waits that may be sent again now."""
+    return until(lambda: (s.resend.told() or {}) == {"count": count, "sending": False, "in": 0.0})
+
+
+def failed(rec) -> bool:
+    return any(state in (State.ERROR, State.DISCONNECTED) for state, _ in rec.states)
+
+
+def test_14_a_new_ssh_push_signs_in_to_ssh_again_and_the_vpn_stays_up(world, soon):
+    world.duo = "wait"
+    s, rec = start(world)
+    assert until(lambda: s.duo_for == "ssh") and waits(s), rec.lines
+    assert s.resend_duo() == {"sent": True, "in": 0}
+    assert waits(s, 1), rec.lines
+    assert world.events == ["vpn sign-in", "ssh duo", "ssh duo"] and len(world.openconnects()) == 1, world.events
+    assert s.duo_for == "ssh" and not failed(rec), rec.states
+    world.duo = "approve"
+    wait(s, rec)
+    assert s.state == State.CONNECTED and not s.wrong_password and s.resend.told() is None, rec.lines
+    disconnect(s, rec)
+
+
+def test_14_a_new_vpn_push_signs_in_to_the_vpn_again_then_ssh_goes_on(world, soon):
+    world.vpn_duo = "wait"
+    rec = Listener()
+    refused = []
+    rec.password_refused = lambda s, kind: refused.append(kind)
+    s, rec = start(world, rec)
+    assert until(lambda: s.duo_for == "vpn") and waits(s), rec.lines
+    assert s.resend_duo()["sent"] and waits(s, 1), rec.lines
+    assert world.events == ["vpn sign-in"] * 2 and not failed(rec), world.events
+    world.vpn_duo = "approve"
+    wait(s, rec)
+    assert s.state == State.CONNECTED and world.events == ["vpn sign-in", "vpn sign-in", "ssh duo"], world.events
+    assert refused == [] and len(world.openconnects()) == 1
+    disconnect(s, rec)
+
+
+def test_14_pressed_too_early_or_twice_sends_nothing_more(world):
+    world.duo = "wait"
+    s, rec = start(world)
+    assert until(lambda: s.duo_for == "ssh"), rec.lines
+    for _ in range(5):
+        answer = s.resend_duo()
+        assert not answer["sent"] and 0 < answer["in"] <= 5
+    assert world.events == ["vpn sign-in", "ssh duo"]
+    s.cancel()
+    wait(s, rec)
+
+
+def test_14_a_phone_call_can_be_asked_for_again_a_passcode_has_nothing_to_send(world, soon):
+    world.duo = world.vpn_duo = "wait"
+    s, rec = start(world, change=lambda cfg: setattr(cfg, "duo_answer", "phone"))
+    assert waits(s) and s.resend_duo()["sent"] and waits(s, 1), rec.lines
+    assert rec.said("Duo call sent (vpn)")
+    s.cancel()
+    wait(s, rec)
+
+    world.vpn_duo = "approve"
+    s, rec = start(world, change=lambda cfg: setattr(cfg, "duo_answer", "passcode"))
+    wait(s, rec)
+    assert s.resend.told() is None and not s.resend_duo()["sent"]
+    assert not rec.said("push sent") and not rec.said("call sent")
+
+
+def test_14_many_unanswered_pushes_ask_first_and_not_now_keeps_the_one_that_waits(world, soon):
+    from hpc_hub.connect import duo_pushes
+    world.vpn_duo = "wait"
+    rec, asked = Listener(), []
+    rec.confirm = lambda s, title, text, yes="": asked.append(text) or len(asked) > 1
+    s, rec = start(world, rec)
+    assert waits(s) and s.resend_duo()["sent"] and waits(s, 1) and not asked
+    assert duo_pushes.unanswered("wulver") == 2
+    assert s.resend_duo() == {"sent": False, "in": 0} and len(asked) == 1 and "2" in asked[0]
+    assert s.state == State.DUO and world.events == ["vpn sign-in"] * 2  # the one on your phone goes on
+    assert s.resend_duo()["sent"] and waits(s, 2)
+    assert len(asked) == 2 and duo_pushes.unanswered("wulver") == 3  # asked once for it, not again before it goes
+    world.vpn_duo = "approve"
+    wait(s, rec)
+    assert s.state == State.CONNECTED and duo_pushes.unanswered("wulver") == 0, rec.lines
+    disconnect(s, rec)
+
+
+def test_14_approved_while_it_asks_closes_the_question_and_sends_nothing(world, soon):
+    world.vpn_duo = "wait"
+    rec, dropped, answer = Listener(), threading.Event(), []
+    rec.drop_questions = lambda cluster: dropped.set()
+    rec.confirm = lambda s, title, text, yes="": dropped.wait(10)  # "yes", but too late
+    s, rec = start(world, rec)
+    assert waits(s) and s.resend_duo()["sent"] and waits(s, 1)
+    asking = threading.Thread(target=lambda: answer.append(s.resend_duo()))
+    asking.start()
+    assert until(lambda: s.resend._asking)
+    world.vpn_duo = "approve"
+    wait(s, rec)
+    asking.join(10)
+    assert dropped.is_set() and answer == [{"sent": False, "in": 0}]
+    assert s.state == State.CONNECTED and world.events == ["vpn sign-in", "vpn sign-in", "ssh duo"], world.events
+    disconnect(s, rec)
+
+
+def test_14_stop_signing_in_still_stops_and_the_next_sign_in_counts_from_the_start(world, soon):
+    world.vpn_duo = "wait"
+    s, rec = start(world)
+    assert waits(s) and s.resend_duo()["sent"] and waits(s, 1)
+    s.cancel()
+    wait(s, rec)
+    assert (s.state, s.detail) == (State.DISCONNECTED, messages.CANCELLED) and not s.resend_duo()["sent"]
+    rec.confirm = lambda *a, **k: True
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    assert waits(s, 0), s.resend.told()
+    s.cancel()
+    wait(s, rec)
+
+
+@pytest.mark.parametrize("password", ["pw", ""])
+def test_14_the_vpns_sign_in_window_is_started_again_when_hpc_hub_can_fill_it_in(world, soon, monkeypatch, password):
+    """Yale: Microsoft's page, then Duo's, in HPC Hub's window (sso.py). Without a saved password you typed it there,
+    and a new window would make you type it all again: no button."""
+    from hpc_hub.connect.session import SSO_PASS, SSO_PUSH, SSO_USER
+    handlers, filled = [], []
+    askpass = SimpleNamespace(register=lambda h: handlers.append(h) or "token", unregister=lambda token: None,
+                              env=lambda token: {})
+
+    def authenticate(self, username, password, ask=None, on_duo=None, cancelled=lambda: False, env=None, duo=None):
+        world.events.append("vpn window")
+        filled.append((handlers[-1](SSO_USER), handlers[-1](SSO_PASS)))
+        handlers[-1](SSO_PUSH)
+        while not cancelled():
+            if world.vpn_duo == "approve":
+                world.valid.add("cookie-w")
+                return {"COOKIE": "cookie-w", "HOST": GATEWAY, "FINGERPRINT": "pin-sha256:made-up"}
+            time.sleep(0.01)
+        raise VpnError(t("backend.vpn.cancelled"))
+
+    monkeypatch.setattr(vpn_local.LocalVpn, "authenticate", authenticate)
+    world.vpn_duo = "wait"
+    s, rec = start(world, askpass=askpass, vpn_password=password)
+    assert until(lambda: filled), rec.lines
+    if password:
+        assert waits(s) and s.resend_duo()["sent"] and waits(s, 1), rec.lines
+        assert world.events == ["vpn window"] * 2 and filled == [("jdoe", "pw")] * 2
+    else:
+        time.sleep(0.1)
+        assert s.resend.told() is None and not s.resend_duo()["sent"] and world.events == ["vpn window"]
+    world.vpn_duo = "approve"
+    wait(s, rec)
+    assert s.state == State.CONNECTED and not failed(rec), rec.lines
+    assert handlers[-1](SSO_PUSH) == "" and s.resend.told() is None  # a window that says so too late changes nothing
+    disconnect(s, rec)
+
+
+def test_14_a_new_push_in_the_vpns_window_leaves_the_next_question_to_be_asked(world, soon, monkeypatch):
+    """You agreed to that one push only: SSH's own push still asks first when too many went unanswered."""
+    from hpc_hub.connect import duo_pushes
+    from hpc_hub.connect.session import SSO_PASS, SSO_PUSH
+    handlers = []
+    askpass = SimpleNamespace(register=lambda h: handlers.append(h) or "token", unregister=lambda token: None,
+                              env=lambda token: {})
+
+    def authenticate(self, username, password, ask=None, on_duo=None, cancelled=lambda: False, env=None, duo=None):
+        handlers[-1](SSO_PASS)
+        handlers[-1](SSO_PUSH)
+        while not cancelled():
+            if world.vpn_duo == "approve":
+                world.valid.add("cookie-w")
+                return {"COOKIE": "cookie-w", "HOST": GATEWAY, "FINGERPRINT": "pin-sha256:made-up"}
+            time.sleep(0.01)
+        raise VpnError(t("backend.vpn.cancelled"))
+
+    monkeypatch.setattr(vpn_local.LocalVpn, "authenticate", authenticate)
+    monkeypatch.setattr(duo_pushes, "answered", lambda cluster: None)  # still too many when SSH's turn comes
+    world.vpn_duo = "wait"
+    rec, asked = Listener(), []
+    rec.confirm = lambda s, title, text, yes="": asked.append(text) or True
+    s, rec = start(world, rec, askpass=askpass)
+    assert waits(s) and s.resend_duo()["sent"] and waits(s, 1) and not asked, rec.lines
+    world.vpn_duo = "approve"
+    wait(s, rec)
+    assert s.state == State.CONNECTED and len(asked) == 1, rec.lines
     disconnect(s, rec)

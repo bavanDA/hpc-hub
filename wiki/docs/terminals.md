@@ -20,7 +20,9 @@ A terminal on a compute node stops when the node's time is up. Check the time le
 
 ## Sessions keep running
 
-The **Sessions** list on the **Terminals** page shows every session on each connected cluster, including tmux and screen sessions you started yourself. Select a session to open it again.
+The **Sessions** list on the **Terminals** page shows every session on each connected cluster, including tmux and screen sessions you started yourself. Select a session to open it again. To make the list wider or narrower, rest the pointer on its right edge for a moment, then drag; double-click the edge for the usual width.
+
+Open tabs share the strip at the top. When there are too many to fit, an arrow at each end shows that more tabs are past it and scrolls to them. The mouse wheel over the strip scrolls it too, and so does its scrollbar, which appears while the pointer is over the strip. Every scrollbar in HPC Hub works that way: thin, and shown only while the pointer is over what scrolls.
 
 To rename or stop a session:
 
@@ -32,6 +34,12 @@ To rename or stop a session:
 !!! note
 
     If the cluster says "tmux is not installed here", sessions can't be kept there.
+
+### A tab in its own window
+
+To watch two sessions at once, or to put one on another screen, give a tab a window of its own. Drag the tab out of the HPC Hub window and let go, or open the tab's **⋮** menu and select **Open in its own window**. The new window shows that tab only. The session keeps running, and nothing asks you to sign in again.
+
+Close that window and the tab comes back to the main window, or drag the bar at the top of the tab window onto the main window's tab strip: the strip shows the tab is about to come back, and letting go there brings it. Closing the main window closes the tab windows too.
 
 ### Reconnecting
 
@@ -59,6 +67,8 @@ A mark is a named place in the history. Add one while you are reading earlier ou
 
 In **Settings**, under **Terminals**, use **Select to copy** and the **Monitoring bar**. The **Monitoring bar** shows CPU, memory, and network under each terminal.
 
+Under **Fonts** on the same page, pick the font for terminals and code from the fixed-width fonts on your computer, and a text size for terminals and one for code. The size of everything else (menus, lists, tabs, dialogs) is **Text size** under **General**.
+
 ## Pasting an image
 
 Agents such as Claude and Codex run on the cluster, so they can't see your computer's clipboard. When you paste an
@@ -72,6 +82,18 @@ the cursor is. Add your question and send it.
 
 The image is saved in `~/.hpc-hub/pastes` on the cluster, where only you can read it. Images older than 7 days are
 deleted the next time you paste one. PNG, JPEG, GIF and WebP work, up to 20 MB.
+
+## Pasting a PDF or another file into the chat
+
+1. Copy one or more files in your computer's file manager.
+2. In the **Chat** view, select the message box and press **Ctrl+V**. Each file shows above your message by its name.
+   It shows how much has been uploaded. After that, click a file to see it.
+3. Write what you want, and send it.
+
+The files go to `tmp/pasted` in the chat's folder on the cluster, and the agent gets their paths. Git ignores that
+folder, and HPC Hub never deletes it, so remove it when you no longer need the files. If HPC Hub can't write in the chat's
+folder, they go to `~/.hpc-hub/pasted`. Each file can be up to 500 MB. To send a folder, upload it on the **Files**
+page.
 
 ## Pasting scripts
 

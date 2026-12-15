@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import pane from '../code/desktop/TreePane.tsx?raw'
 import sidebar from '../Sidebar.tsx?raw'
-import { ARM_MS, clampWidth, CODE_FILES, hoverArm, keyStep, saveWidth, savedWidth, SIDEBAR } from './width'
+import terminals from '../../pages/Terminals.tsx?raw'
+import { ARM_MS, clampWidth, CODE_FILES, hoverArm, keyStep, saveWidth, savedWidth, SESSIONS, SIDEBAR } from './width'
 import edge from './ResizeEdge.tsx?raw'
 
 const store = (v: string | null) => ({ getItem: () => v })
@@ -59,12 +60,29 @@ describe('a side panel width', () => {
     expect(edge).not.toContain("title={t('app.resize')}")
     expect(edge).not.toContain('hover:bg-accent')
     expect(edge).toContain("if (!armed) return")
-    expect(edge).toContain("armed || dragging ? 'cursor-col-resize bg-accent/40' : ''")
+    expect(edge).toContain("? 'cursor-col-resize after:absolute after:inset-y-0 after:left-[5px] after:w-[2px] after:bg-accent' : ''")
+  })
+  // 2026-12-14: "I need to hover exactly over the vertical line to be able to see the width control"
+  it('is 12 px wide to land on, 6 each side of the line', () => {
+    expect(edge).toContain("className={`absolute inset-y-0 -right-[6px] z-10 w-[12px] outline-none ${armed || dragging")
+    expect(edge).not.toContain('w-[6px]')
   })
   it('the Code files and the sidebar use it, with no fixed width', () => {
     expect(pane).not.toContain('w-[260px]')
     expect(pane).toContain('useWidth(CODE_FILES)')
     expect(sidebar).not.toContain('w-[220px]')
     expect(sidebar).toContain('useWidth(SIDEBAR)')
+  })
+  // 2026-12-12: "the two tabs that are open, I should be able to modify their width" (the Sessions list beside
+  // the terminals)
+  it('the Terminals page\'s Sessions list too, under its own key', () => {
+    expect(savedWidth(SESSIONS, 1300, store(null))).toBe(290)
+    expect(clampWidth(SESSIONS, 50, 1300)).toBe(220)
+    expect(clampWidth(SESSIONS, 5000, 1300)).toBe(650)
+    expect(new Set([SESSIONS.key, SIDEBAR.key, CODE_FILES.key]).size).toBe(3)
+    expect(terminals).not.toContain('w-[290px]')
+    expect(terminals).toContain('useWidth(SESSIONS)')
+    expect(terminals).toContain("        <aside style={{ width }} className={`relative flex shrink-0 flex-col border-r border-line ${")
+    expect(terminals).toContain('          {edge}')
   })
 })

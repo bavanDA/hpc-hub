@@ -214,3 +214,24 @@ def test_wrong_password_has_no_details_link(cluster, sshd):
     s.connect(Login("u", "not it"), None)
     assert rec.done.wait(30)
     assert s.detail_link == ""
+
+
+# 2026-12-11: "add option to resend the duo": on the real SSH login, the first push is left alone, a new one approved
+def test_a_new_push_signs_in_again_with_the_same_password(cluster, sshd, monkeypatch):
+    from hpc_hub.connect import duo_resend
+    monkeypatch.setattr(duo_resend, "STEP", 0.2)
+    cfg, askpass, _ = cluster
+    sshd.unanswered = 1
+    rec = Recorder()
+    s = ClusterSession(cfg, askpass, rec)
+    s.connect(Login("u", "pw"), None)
+    deadline = threading.Event()
+    for _ in range(100):
+        if s.resend_duo()["sent"]:
+            break
+        deadline.wait(0.1)
+    assert rec.done.wait(30)
+    assert s.state == State.CONNECTED, "\n".join(rec.lines)
+    assert sshd.duo == [["1"], ["1"]] and not s.wrong_password and not rec.asked
+    assert State.ERROR not in rec.states and State.DISCONNECTED not in rec.states
+    s.disconnect()

@@ -1,5 +1,6 @@
 // How you answer Duo on a cluster (Settings): the same four ways as hpc_hub/connect/prompts.py's duo_action.
 import { t } from '../../i18n'
+import type { DuoResend } from '../../types/clusters'
 
 export type DuoMethod = 'push' | 'phone' | 'sms' | 'passcode'
 
@@ -48,3 +49,20 @@ export function duoSteps(cluster: { name: string; org?: string; short?: string; 
   }
   return rows
 }
+
+/** The button that sends the push again (2026-12-11): it comes 5 seconds after the push, and after each press it counts
+ * down before it can be pressed again (5, 10, 15... seconds; the backend keeps the same wait, connect/duo_resend.py).
+ * readyAt: when that wait is over, on this computer's clock. null: no button. */
+export function resendButton(resend: DuoResend | null | undefined, readyAt: number, now: number, method: DuoMethod):
+  { label: string; off: boolean } | null {
+  if (!resend) return null
+  if (resend.sending) return { label: t('clusters.duo.sendingNew'), off: true }
+  const label = t(method === 'phone' ? 'clusters.duo.callAgain' : 'clusters.login.newPush')
+  const seconds = Math.ceil((readyAt - now) / 1000)
+  if (seconds <= 0) return { label, off: false }
+  return resend.count ? { label: t('clusters.duo.sendIn', { label, seconds }), off: true } : null
+}
+
+/** What the window says after a push was sent again: the ones before it no longer count. */
+export const resentNote = (resend: DuoResend | null | undefined, method: DuoMethod) =>
+  resend?.count && !resend.sending ? t(method === 'phone' ? 'clusters.duo.newestCall' : 'clusters.duo.newest') : ''

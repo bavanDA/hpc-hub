@@ -18,10 +18,10 @@ OPS = [
      ' "clusters": [{"id": "wulver", "rank": 1, "agent": "claude"}]}'),
     ("setup", "a private GitHub repository for the run, the project on each cluster, data copy (HPC Hub asks first)",
      '{"jobs": [...], "clusters": [...], "data": "none|globus|laptop", "copy_chats": false}'),
-    ("submit", "submits the run's jobs on every cluster, and a watcher on each (HPC Hub asks first)",
+    ("submit", "submits the run's jobs on every cluster, and starts its agent on one (HPC Hub asks first)",
      '{"run": "r3fa91c"}'),
-    ("status", "each job on each cluster, the watchers, notes and events; no run: the runs here", '{"run": "r3fa91c"}'),
-    ("stop", "cancels the run's waiting jobs and its watchers (HPC Hub asks first)", '{"run": "r3fa91c"}'),
+    ("status", "each job on each cluster, the agent, notes and events; no run: the runs here", '{"run": "r3fa91c"}'),
+    ("stop", "cancels the run's waiting jobs and its agent (HPC Hub asks first)", '{"run": "r3fa91c"}'),
     ("notes", "the run's shared notes", '{"run": "r3fa91c"}'),
 ]
 NAMES = [name for name, _, _ in OPS]

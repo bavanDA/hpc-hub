@@ -12,7 +12,7 @@ export const empty = (): State => ({ events: [], file: '', offset: -1, trimmed: 
 
 /** Merge one read into the state: new events after the old, a new file after a note. */
 export function merge(s: State, r: ReadAnswer): State {
-  if (r.waiting) return { ...s, waiting: !s.file, unknown: !!r.unknown, error: '' }
+  if (r.waiting) return { ...s, waiting: !s.file, unknown: !!r.unknown, error: '', cwd: s.cwd || r.cwd || '' }
   const switched = !!s.file && !!r.file && r.file !== s.file
   const events = r.reset ? [] : s.events
   const links = r.reset || switched ? {} : { ...s.links }  // a new file links only its own lines

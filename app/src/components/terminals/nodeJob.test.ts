@@ -9,7 +9,7 @@ import viewSource from './TerminalView.tsx?raw'
 // 2026-11-22, the owner: show the job id in the terminal, to check whether the job really finished
 const job = (over: Partial<Job>): Job => ({
   job_id: '1621596', name: 'claude_session', user: 'jdoe', partition: 'general', state: 'RUNNING', elapsed: '',
-  limit: '', cpus: '2', mem: '8G', where: 'n0042', qos: 'standard', billing: 0, factor: 1, from_app: true,
+  limit: '', cpus: '2', mem: '8G', where: 'n0042', qos: 'standard', billing: 0, factor: 1, gpu: '', from_app: true,
   su_spent: 0, su_max: 0, su: '', seconds: 3600, limit_seconds: 4 * 3600, elapsed_text: '', limit_text: '',
   reason: '', qos_shown: '', cancellable: true, ...over,
 })

@@ -1,10 +1,12 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 
+import { monoFamily, terminalSize } from '../../fonts'
 import { t } from '../../i18n'
 import { chromeProfilesListed, openLink } from '../app/openLink'
+import { clickPath } from './pathClick'
 import { tabNotify } from './tabNotify'
-import { linksAt } from './wrappedLinks'
+import { linksAt, pathsAt, type Found } from './wrappedLinks'
 import type { Tab } from './tabs'
 import { clipboardKeys, copyText, theme } from './xterm'
 
@@ -28,8 +30,8 @@ type Fields = Pick<Tab, 'cluster' | 'session' | 'kind' | 'node' | 'title' | 'col
 
 export function makeTab(key: string, fields: Fields): Tab {
   const term = new Terminal({
-    fontFamily: '"Adwaita Mono", "Source Code Pro", "DejaVu Sans Mono", Menlo, Consolas, monospace',
-    fontSize: 14, scrollback: 20000, cursorBlink: true, theme: theme(),
+    fontFamily: monoFamily(), fontSize: terminalSize(),  // Settings (fonts.ts); changed later: tabStore.ts
+    scrollback: 20000, cursorBlink: true, theme: theme(),
     windowsPty: navigator.userAgent.includes('Windows') ? { backend: 'conpty' } : undefined,
     // a link the program marked itself (OSC 8: Claude Code marks its login link so): xterm's own way asks with
     // confirm() and opens a window inside the app, which does nothing here, and it comes before the finder below
@@ -37,17 +39,23 @@ export function makeTab(key: string, fields: Fields): Tab {
   })
   const fit = new FitAddon()
   term.loadAddon(fit)
-  // links, also ones drawn over several rows or indented in a box (Claude's login link): wrappedLinks.ts
+  // links, also ones drawn over several rows or indented in a box (Claude's login link): wrappedLinks.ts. A file's path
+  // too, on a cluster (a laptop terminal's files aren't on one): a click shows the file over the terminal
+  // (2026-12-13 owner, of an .html file Claude wrote: "It should have option to click and show preview as well")
   term.registerLinkProvider({
     provideLinks(line, done) {
       const buf = term.buffer.active
       const row = (i: number) => buf.getLine(i)?.translateToString(false)
-      done(linksAt(row, term.cols, line - 1).map((f) => ({
+      const link = (f: Found, activate: () => void) => ({
         text: f.url,
         range: { start: { x: f.start.x, y: f.start.y + 1 }, end: { x: f.end.x, y: f.end.y + 1 } },
         decorations: { underline: true, pointerCursor: true },
-        activate: () => { void clickLink(f.url) },
-      })))
+        activate,
+      })
+      done([
+        ...linksAt(row, term.cols, line - 1).map((f) => link(f, () => { void clickLink(f.url) })),
+        ...(fields.cluster ? pathsAt(row, term.cols, line - 1).map((f) => link(f, () => clickPath(key, f.url))) : []),
+      ])
     },
   })
   const el = document.createElement('div')

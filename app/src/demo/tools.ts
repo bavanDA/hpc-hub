@@ -20,7 +20,7 @@ function agent(id: string, name: string, command: string, remote: [string, strin
 const AGENTS: AgentInfo[] = [
   agent('claude', 'Claude', 'claude', ['Remote control', 'Use this session from claude.ai/code or the Claude app'], [
     { key: 'model', label: 'Model',
-      choices: [['', 'Default'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']] },
+      choices: [['', 'Default'], ['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']] },
     { key: 'mode', label: 'Permission mode', choices: [['', 'Auto'], ['manual', 'Ask before changes'], ['acceptEdits', 'Accept edits'],
       ['plan', 'Plan only'], ['dontAsk', "Don't ask"]] },
     { key: 'effort', label: 'Effort', choices: EFFORT }]),
@@ -104,7 +104,7 @@ export const answers: Record<string, unknown> = {
   'tools.chats_cached': () => null,
   'tools.installed': ['claude', 'codex', 'cursor'],
   'tools.vscode_find': ({ cluster }: { cluster: string }): VsFound => cluster === 'wulver'
-    ? { job: { id: '123500', node: 'n0007', name: 'hpc-hub-vscode', resources: '2 cores · 8G · 1:12:40 of 8:00:00' },
+    ? { job: { id: '123500', node: 'n0043', name: 'hpc-hub-vscode', resources: '2 cores · 8G · 1:12:40 of 8:00:00' },
       tunnel: '' }
     : { job: null, tunnel: '' },
   'tools.vscode_start': vscodeStart,

@@ -16,9 +16,9 @@ export const highlight = HighlightStyle.define([
 ])
 
 export const theme = EditorView.theme({
-  '&': { height: '100%', fontSize: '13px', backgroundColor: 'var(--color-view)', color: 'var(--color-text)' },
-  '.cm-scroller': { fontFamily: '"Adwaita Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace',
-    lineHeight: '1.55' },
+  // the font and size picked in Settings (fonts.ts)
+  '&': { height: '100%', fontSize: 'var(--code-size, 13px)', backgroundColor: 'var(--color-view)', color: 'var(--color-text)' },
+  '.cm-scroller': { fontFamily: 'var(--font-mono, monospace)', lineHeight: '1.55' },
   '.cm-content': { caretColor: 'var(--color-text)', padding: '8px 0 40vh' },
   '.cm-gutters': { backgroundColor: 'var(--color-view)', color: 'var(--cm-gutter)', border: 'none',
     paddingLeft: '6px' },

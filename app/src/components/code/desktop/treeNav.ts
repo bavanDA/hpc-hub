@@ -74,13 +74,14 @@ export type Picked = { dir: string; paths: string[]; anchor: string }
 /** Ctrl/⌘+click (toggle) adds or drops one; Shift+click (range) takes everything from the last one clicked to this
  *  one, in the order shown. A click in another folder starts again there. siblings: that folder's rows, in order.
  *  last: the row you clicked last without a key held (it opened the file, and picked nothing): a Shift+click with
- *  nothing picked yet starts from it, as in a file manager. It started from nothing, so it took only the row
+ *  nothing picked yet starts from it, and a Ctrl/⌘+click keeps it, as in a file manager. It started from nothing, so it took only the row
  *  clicked (2026-12-06 report: "it will only choose those two files", the open one and that one). */
 export function pick(was: Picked | null, path: string, dir: string, siblings: string[], how: 'toggle' | 'range',
   last = ''): Picked | null {
   if (!was || was.dir !== dir) {
-    const a = how === 'range' ? siblings.indexOf(last) : -1, b = siblings.indexOf(path)
-    if (a < 0 || b < 0) return { dir, paths: [path], anchor: path }
+    const a = siblings.indexOf(last), b = siblings.indexOf(path)
+    if (a < 0 || b < 0 || a === b) return { dir, paths: [path], anchor: path }
+    if (how === 'toggle') return { dir, paths: [last, path], anchor: path }
     return { dir, paths: siblings.slice(Math.min(a, b), Math.max(a, b) + 1), anchor: last }
   }
   if (how === 'range') {

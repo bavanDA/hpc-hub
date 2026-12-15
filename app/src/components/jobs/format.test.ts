@@ -9,7 +9,7 @@ import {
 
 const job = (over: Partial<Job> = {}): Job => ({
   job_id: '100', name: 'train', user: 'jdoe', partition: 'gpu', state: 'RUNNING', elapsed: '1:00:00', limit: '4:00:00',
-  cpus: '8', mem: '16G', where: 'n0101', qos: '', billing: 8, factor: 1, from_app: false, su_spent: 8, su_max: 32,
+  cpus: '8', mem: '16G', where: 'n0101', qos: '', billing: 8, factor: 1, gpu: '', from_app: false, su_spent: 8, su_max: 32,
   su: '8.0 / 32', seconds: 3600, limit_seconds: 14_400, elapsed_text: '1 h', limit_text: '4 h', reason: '',
   qos_shown: '', cancellable: true, ...over,
 })

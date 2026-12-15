@@ -1,7 +1,7 @@
 import 'pdfjs-dist/web/pdf_viewer.css'
 import './pdf.css'
 
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../i18n'
 import { FindBox, type Found } from './FindBox'
@@ -18,7 +18,7 @@ import { usePaneEvents } from './usePaneEvents'
 import { useViewer } from './useViewer'
 import { useWordEvents } from './useWordEvents'
 
-export default function PdfViewer({ data, memory, compact, zoom: start = 'page-width', loading, progress, message, onSync,
+const PdfViewer = memo(function PdfViewer({ data, memory, compact, zoom: start = 'page-width', loading, progress, message, onSync,
   target, extra, reader, onWord, onLookUp, bar, footer, focus, onFocus }: PdfProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -91,4 +91,6 @@ export default function PdfViewer({ data, memory, compact, zoom: start = 'page-w
       {!focused && footer}
     </div>
   )
-}
+})
+
+export default PdfViewer

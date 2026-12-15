@@ -4,6 +4,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
 
+import { duoMethod } from '@shared/components/clusters/duo'
 import { DuoDialog } from '@shared/components/clusters/DuoDialog'
 import { askAnswer } from '@shared/components/clusters/askAnswer'
 import { copy } from '@shared/components/clusters/loginCopy'
@@ -96,12 +97,14 @@ export function Questions() {
     again.current = id
     call('clusters.cancel', { cluster: id }).catch((e: Error) => toast(e.message))
   }
+  const resendDuo = (id: string) => call<{ sent: boolean; in: number }>('clusters.resend_duo', { cluster: id })
+    .catch((e: Error) => { toast(e.message); throw e })
   const openDuo = () => {  // only the phone app can open Duo Mobile (not the demo in a browser)
     if (inTauri) invoke('open_duo').catch((e) => toast(String((e as Error).message ?? e)))
   }
   useEffect(() => {
-    if (duo) openDuo() // once per push: the push is sent by now, Duo Mobile shows it when it opens
-  }, [duo?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (duo && !duo.duo_resend?.sending) openDuo() // once per push: it is sent by now, Duo Mobile shows it when it opens
+  }, [duo?.id, duo?.duo_resend?.count ?? 0, !!duo?.duo_resend?.sending]) // eslint-disable-line react-hooks/exhaustive-deps
   const q = questions[0]
   if (q) {
     const stop = () => answer(q, null)
@@ -160,7 +163,9 @@ export function Questions() {
   if (duo) {
     const stop = () => call('clusters.cancel', { cluster: duo.id }).catch((e: Error) => toast(e.message))
     return <BackLayer key={duo.id} onBack={stop}>
-      <DuoDialog name={nameOf(duo.id)} onCancel={stop} onRetry={() => newPush(duo.id)} /></BackLayer>
+      <DuoDialog name={nameOf(duo.id)} method={duoMethod(clusters?.find((c) => c.id === duo.id)?.duo_answer)}
+        resend={duo.duo_resend} onResend={() => resendDuo(duo.id)}
+        onCancel={stop} onRetry={() => newPush(duo.id)} /></BackLayer>
   }
   return null
 }

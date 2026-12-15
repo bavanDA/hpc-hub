@@ -16,6 +16,7 @@ from ...agents import chats as chat_store
 from ...compute import slurm
 from ...compute.limits import slurm_time
 from ...compute.slurm import Allocation
+from ...connect import nodes
 from ...connect.session import say
 from ...core import remote
 from ...files import remote_fs
@@ -112,8 +113,15 @@ def installed(cluster: str) -> list[str]:
     return [a.id for a in catalog.AGENTS if (getattr(s.cfg, a.id).command or a.id) in found]
 
 
+def _slurm(s) -> bool:
+    """False on a server without Slurm, where there is no node: everything runs on the server itself."""
+    return getattr(s, "runs_slurm", True)
+
+
 def _with_node(s, a: Allocation | None) -> Allocation | None:
-    """Fill in the job's node (tmux runs there)."""
+    """Fill in the job's node (tmux runs there). A server without Slurm: the server itself (nodes.host())."""
+    if not _slurm(s):
+        return nodes.host()
     if a and not a.node:
         try:
             a.node = slurm.node_of(s.ssh, a.job_id)
@@ -123,7 +131,10 @@ def _with_node(s, a: Allocation | None) -> Allocation | None:
 
 
 def _node(s, profile, new_job: str = ""):
-    """Wait for the session's node (asked for with profile if there is none), or a new one named new_job."""
+    """Wait for the session's node (asked for with profile if there is none), or a new one named new_job. A server
+    without Slurm has none: the server itself (nodes.host(), node "")."""
+    if not _slurm(s):
+        return nodes.host()
     done: Future = Future()
     if new_job:
         s.extra_node(new_job, lambda a, err: done.set_result((a, err)), profile)
@@ -190,11 +201,12 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
                                    f"Install {a.name} on its own, which needs nothing else")
     elif found.needs:
         raise RuntimeError(f"'{c.command}' needs Node.js, which isn't on {s.cfg.name}: load it in ~/.bashrc")
-    if c.new_node:
+    new_node = c.new_node and _slurm(s)  # a server without Slurm: on the server itself (the choice stays saved)
+    if new_node:
         progress(cluster, f"Requesting a new node for {a.name} ({(picked or s.cfg.profile).summary()})…")
-    elif not s.allocation:
+    elif not s.allocation and _slurm(s):
         progress(cluster, f"Requesting a compute node for {a.name}…")
-    node = _node(s, picked, f"hpc-hub-{a.id}" if c.new_node else "")
+    node = _node(s, picked, f"hpc-hub-{a.id}" if new_node else "")
     notes.prepare(s.ssh)
     if a.remote_setting:  # remote control comes from the agent's settings, not a flag: set it first
         try:
@@ -206,6 +218,8 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     # agy picks its chat's id itself: its tab gets a tag of its own, which names its log (agents/chat_agy.py)
     new = secrets.token_hex(4) if a is catalog.AGY else time.strftime("%H%M%S")
     tag = (chat_id or session_id)[:8] or new  # one tmux session per chat
+    while label.strip().startswith(f"{a.name} · "):  # a chat saved under its tab's title: "Claude · Claude · survey"
+        label = label.strip().removeprefix(f"{a.name} · ")
     title = f"{a.name} · {label.strip() or posixpath.basename(folder.rstrip('/')) or folder}"
     line = catalog.command(a, run_as, chat_id, task, session_id, tag if a is catalog.AGY else "")
     return _tab(s, node, f"hpchub-{a.id}-{node.job_id}-{tag}", line, folder, title,
@@ -281,7 +295,7 @@ def ask_start(cluster: str, folder: str, out: str, prompt: str, agents: list[str
     if picked and remember:
         s.cfg.profile = picked
         hub().save_clusters()
-    if not s.allocation:
+    if not s.allocation and _slurm(s):
         progress(cluster, f"Requesting a compute node for Ask all ({(picked or s.cfg.profile).summary()})…")
     node = _node(s, picked)
     ask = ask_all.Ask(folder, out, prompt, [(a, getattr(s.cfg, a.id)) for a in picked_agents], bool(discuss))

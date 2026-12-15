@@ -1,5 +1,6 @@
 import { t } from '../../../i18n'
 import type { Cluster, SettingsInfo } from '../../../types/clusters'
+import { isServer } from '../server'
 
 export type Part = '' | 'login' | 'compute' | 'server' | 'vscode' | 'agents'
 
@@ -30,7 +31,8 @@ const pick = <T extends object, K extends keyof T>(o: T, keys: readonly K[]) =>
 
 /** What cluster_settings.save takes: only the fields this dialog edits. */
 export function changes(d: Cluster, agents: SettingsInfo['agents'] = []) {
-  const out: Record<string, unknown> = {
+  // a server you added keeps no VPN, Duo or node settings (the backend refuses them for one)
+  const out: Record<string, unknown> = isServer(d) ? { name: d.name.trim(), host: d.host, port: d.port } : {
     host: d.host, port: d.port, duo_answer: d.duo_answer,
     request_node_on_connect: d.request_node_on_connect, ask_node: d.ask_node, reuse_running_job: d.reuse_running_job,
     vpn: pick(d.vpn, VPN_KEYS),

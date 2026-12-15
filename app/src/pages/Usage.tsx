@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 
 import { useActiveCluster } from '../components/clusters/active'
 import { useAllClusters, useOfferAllClusters } from '../components/clusters/allClusters'
+import { NoSlurm } from '../components/clusters/NoSlurm'
 import { NotConnected } from '../components/clusters/NotConnected'
+import { noSlurm } from '../components/clusters/server'
 import { Segments } from '../components/e/Segments'
 import { Select } from '../components/jobs/Select'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -19,7 +21,7 @@ import { useRemote } from '../components/usage/useRemote'
 import { viewOf, type View } from '../components/usage/view'
 import { t } from '../i18n'
 import { useGo, usePageParams } from '../nav'
-import type { Account, Guide, Partition, People, Storage } from '../types/usage'
+import type { Account, Busy, Guide, People, Storage } from '../types/usage'
 
 const periods = () => [['7', t('clusters.usage.page.last7')], ['30', t('clusters.usage.page.last30')],
   ['90', t('clusters.usage.page.last90')], ['365', t('clusters.usage.page.lastYear')]] as const
@@ -38,7 +40,8 @@ export function Usage() {
   const [pick, setPick] = useState('')
   const [tick, setTick] = useState(0)
   useEffect(() => { if (params.cluster) setAll(false) }, [params.cluster, setAll])  // opened for one cluster
-  const id = !all && connected && cluster ? cluster.id : ''
+  const bare = noSlurm(cluster, session)  // a server you added without Slurm: nothing to read
+  const id = !all && connected && cluster && !bare ? cluster.id : ''
   const single = !all && tab !== 'overview'
 
   const accounts = useRemote<Account[]>('usage.accounts', id && single ? { cluster: id } : null, tick)
@@ -49,7 +52,9 @@ export function Usage() {
   const people = useRemote<People>('usage.people',
     ready && name ? { cluster: id, account: name, days: Number(days) } : null, tick)
   const storage = useRemote<Storage>('usage.storage', ready ? { cluster: id, account: name } : null, tick)
-  const load = useRemote<Partition[]>('usage.load', id && single ? { cluster: id } : null, tick)
+  // the refresh button reads the cluster again now; else (a visit) the backend's copy of the last minute serves
+  const load = useRemote<Busy>('usage.busy', id && single && tab === 'load' ? { cluster: id } : null, tick,
+    { fresh: true })
   const guide = useRemote<Guide>('clusters.limits', id && single && tab === 'limits' ? { cluster: id } : null, tick)
   // what was read last time, from this computer: shown at once while Slurm is asked again
   const savedGuide = useRemote<Guide>('clusters.limits', id && single && tab === 'limits'
@@ -70,15 +75,16 @@ export function Usage() {
   if (all) {
     return (
       <div className="h-full overflow-auto scheme-light-dark">
-        <Overview clusters={clusters} sessions={sessions} onOpen={open} />
+        <Overview clusters={clusters.filter((c) => !noSlurm(c, sessions[c.id]))} sessions={sessions} onOpen={open} />
       </div>
     )
   }
 
-  const off = !connected
+  const off = !connected || bare
   const loading = accounts.loading || people.loading || storage.loading || load.loading || guide.loading
   let body
-  if (off) body = <NotConnected cluster={cluster} session={session} what="usage" />
+  if (bare) body = <NoSlurm cluster={cluster} />
+  else if (off) body = <NotConnected cluster={cluster} session={session} what="usage" />
   else if (tab === 'overview') {
     body = <Overview clusters={[cluster]} sessions={sessions} onOpen={open} inset />
   } else if (!noAccounts && accounts.error) {
@@ -92,7 +98,7 @@ export function Usage() {
         onPerson={(user) => go('jobs', { cluster: cluster.id, user })} />}
       {tab === 'storage' && <StorageTab storage={storage.data} error={storage.error}
         onBackup={() => go('backup', { cluster: cluster.id })} />}
-      {tab === 'load' && <LoadTab parts={load.data} error={load.error} />}
+      {tab === 'load' && <LoadTab cluster={cluster.id} busy={load.data} error={load.error} />}
       {tab === 'limits' && <LimitsTab guide={guide.data ?? (savedGuide.data?.known ? savedGuide.data : null)}
         error={guide.error} />}
     </div>

@@ -12,6 +12,8 @@ import { noted } from '../report/recent'
 import { Spinner } from '../ui/Spinner'
 import { useToast } from '../useToast'
 import { whenConnected } from './run'
+import { useClusters } from '../clusters/store'
+import { noSlurm } from '../clusters/server'
 import { useTools } from './useTools'
 
 // functions, so the words are read when the window shows, not once when this file loads
@@ -33,6 +35,8 @@ export function OpenDialog({ name, cluster, clusterName, folder, prepare, extra 
   const go = useGo()
   const toast = useToast()
   const tools = useTools()
+  const { clusters, sessions } = useClusters()
+  const bare = noSlurm(clusters?.find((c) => c.id === cluster), sessions[cluster])  // no VS Code there: no Slurm
   const [busy, setBusy] = useState('')
   const [away, setAway] = useState(false)  // the next window is up
   useEffect(() => { if (away && !tools.dialog) onClose() }, [away, tools.dialog, onClose])
@@ -71,7 +75,7 @@ export function OpenDialog({ name, cluster, clusterName, folder, prepare, extra 
   return (
     <>
       {!away && <EDialog title={t('terminals.tools.open.title', { name })} width={440} onClose={onClose}>
-        <List>{places().map(row)}</List>
+        <List>{places().filter(([key]) => key !== 'vscode' || !bare).map(row)}</List>
         <Section title={t('terminals.tools.open.agents')}>{agents().map(row)}</Section>
         {extra.length > 0 && <div className="pt-5"><List>
           {extra.map((x) => <Row key={x.label} icon={x.icon} label={x.label} opens

@@ -11,12 +11,11 @@ from .slurm import SlurmError
 
 MINE, HISTORY, ALL, GROUP = "mine", "history", "all", "group"
 SCOPES = (MINE, GROUP, HISTORY, ALL)
-SQUEUE_FORMAT = "%i|%j|%u|%P|%T|%M|%l|%C|%m|%R|%q"
+SQUEUE_FORMAT = "%i|%j|%u|%P|%T|%M|%l|%C|%m|%R|%q|%A"  # %A: the number of one job of an array, as -O JobID says it
 SACCT_FIELDS = "JobID,JobName,User,Partition,State,Elapsed,Timelimit,AllocCPUS,ReqMem,NodeList,QOS,AllocTRES"
 MAX_ROWS = 5000
 BILLING, QOS_LIST = "HPCHUB_BILLING", "HPCHUB_QOS"
-# billing of my queued jobs (squeue -o has no field for it), and what each QoS charges
-BILLING_PART = f"echo {BILLING}; squeue -h -u \"$USER\" -O 'JobID:|,tres-alloc:|' 2>/dev/null"
+# what each QoS charges
 QOS_PART = f"echo {QOS_LIST}; sacctmgr -n -P show qos format=name,usagefactor 2>/dev/null"
 
 
@@ -33,6 +32,7 @@ class JobInfo:
     mem: str
     where: str  # node list, or pending reason
     qos: str = ""
+    tres: str = ""  # what Slurm counts for it: "cpu=4,mem=16G,node=1,billing=4,gres/gpu=1,gres/gpu:a100=1"
     billing: float = 0  # SU charged per hour (Slurm's billing TRES); 0 = unknown
     factor: float = 1.0  # the QoS usage factor: 0 means free
 
@@ -74,19 +74,23 @@ def seconds(text: str) -> int:
 MY_ACCOUNTS = 'a=$(sacctmgr -n -P show assoc user="$USER" format=account 2>/dev/null | sort -u | paste -sd, -); '
 
 
+def _queued(who: str) -> str:
+    """The queued jobs of who (squeue's options), then what Slurm counts for each: its billing and its GPUs, which
+    squeue -o has no field for. For the same jobs: yours only left the GPU jobs of your group without their GPUs."""
+    return (f"squeue -h{who} -o {shlex.quote(SQUEUE_FORMAT)} | head -n {MAX_ROWS}; echo {BILLING}; "
+            f"squeue -h{who} -O 'JobID:|,tres-alloc:|' 2>/dev/null | head -n {MAX_ROWS}; {QOS_PART}")
+
+
 def jobs_command(scope: str, days: int = 7, account: str = "") -> str:
     """account: with the group scope, only that group's jobs."""
     if scope == HISTORY:
         return (f'sacct -n -P -X -u "$USER" -S now-{int(days)}days '
                 f"-o {SACCT_FIELDS} | tail -n {MAX_ROWS}; {QOS_PART}")
     if scope == GROUP and account:
-        return (f"squeue -h -A {shlex.quote(account)} -o {shlex.quote(SQUEUE_FORMAT)} | head -n {MAX_ROWS}; "
-                f"{BILLING_PART}; {QOS_PART}")
+        return _queued(f" -A {shlex.quote(account)}")
     if scope == GROUP:  # no accounts found: just yours
-        return (f'{MY_ACCOUNTS}squeue -h $([ -n "$a" ] && echo "-A $a" || echo "-u $USER") '
-                f"-o {shlex.quote(SQUEUE_FORMAT)} | head -n {MAX_ROWS}; {BILLING_PART}; {QOS_PART}")
-    who = "" if scope == ALL else ' -u "$USER"'
-    return f"squeue -h{who} -o {shlex.quote(SQUEUE_FORMAT)} | head -n {MAX_ROWS}; {BILLING_PART}; {QOS_PART}"
+        return MY_ACCOUNTS + _queued(' $([ -n "$a" ] && echo "-A $a" || echo "-u $USER")')
+    return _queued("" if scope == ALL else ' -u "$USER"')
 
 
 def _billing(tres: str) -> int:
@@ -96,7 +100,7 @@ def _billing(tres: str) -> int:
 
 def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
     """per_su: Slurm's billing number for 1 SU an hour on this cluster."""
-    jobs, billing, factors, part = [], {}, {}, ""
+    jobs, tres, ids, factors, part = [], {}, {}, {}, ""
     for line in text.splitlines():
         line = line.strip()
         if line in (BILLING, QOS_LIST):
@@ -104,7 +108,7 @@ def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
             continue
         parts = line.split("|")
         if part == BILLING and len(parts) >= 2:
-            billing[parts[0]] = _billing(parts[1])
+            tres[parts[0].strip()] = parts[1].strip()
         elif part == QOS_LIST and len(parts) >= 2:
             try:
                 factors[parts[0]] = float(parts[1])
@@ -113,11 +117,15 @@ def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
         elif not part and len(parts) in (10, 11, 12) and parts[0]:
             parts[4] = parts[4].split()[0] if parts[4] else ""  # "CANCELLED by 123" -> CANCELLED
             job = JobInfo(*parts[:11])
-            if len(parts) == 12:
-                job.billing = _billing(parts[11])
+            if len(parts) == 12 and "=" in parts[11]:  # sacct's AllocTRES
+                job.tres = parts[11]
+            elif len(parts) == 12:  # squeue's %A
+                ids[job.job_id] = parts[11]
             jobs.append(job)
     for j in jobs:
-        j.billing = (j.billing or billing.get(j.job_id, 0)) / per_su
+        # a job of an array is 812345_7 in the list and a number of its own in the second part
+        j.tres = j.tres or tres.get(ids.get(j.job_id, ""), "") or tres.get(j.job_id, "")
+        j.billing = _billing(j.tres) / per_su
         j.factor = factors.get(j.qos, 1.0)
     return jobs
 

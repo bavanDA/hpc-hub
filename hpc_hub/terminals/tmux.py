@@ -21,7 +21,9 @@ NODE_MARK = "@@NODE "
 # (fastshell.SLOTS), so one slot stays free for the rest of the app even when a node takes long to answer
 NODE_READS = 3
 READ_MARK = "@@READ"  # after a node's sessions: the node answered (none listed then means none there)
-_LS = f"tmux list-sessions -F {shlex.quote(SEP.join('#{' + f + '}' for f in FIELDS))} 2>/dev/null"
+# -u: without a UTF-8 locale in its environment (the shells kept on the cluster have none when ssh sends no LANG,
+# as from Windows) tmux 3.2a prints "_" for the separator and 3.4 the text \037, and nothing reads as a session
+_LS = f"tmux -u list-sessions -F {shlex.quote(SEP.join('#{' + f + '}' for f in FIELDS))} 2>/dev/null"
 # First line: the host, then home as $HOME has it and as the disk does (tmux gives a pane's folder the disk's way,
 # /mmfs1/home/... where $HOME says /home/...), so a session's folder can read ~/...
 LIST = ("printf '%s\\037%s\\037%s\\n' \"$(hostname)\" \"$HOME\" \"$(cd && pwd -P)\"; "
@@ -164,6 +166,14 @@ def read_on(ssh: SshMaster, node: str, line: str, timeout: float = 20):
     return ssh.on_login(on(node, line), timeout=timeout)
 
 
+def folder_of(ssh: SshMaster, session: str, node: str = "") -> str:
+    """The folder a session's program works in; "" when it can't be told."""
+    pane = shlex.quote("=" + session + ":")
+    res = read_on(ssh, node, f"tmux display -p -t {pane} '#{{pane_current_path}}' 2>/dev/null")
+    said = res.stdout.strip()
+    return said if res.returncode == 0 and said.startswith("/") else ""
+
+
 HISTORY_LIMIT = 50_000  # lines an app session keeps; tmux's default is 2000
 PLACEHOLDER = "sleep 300"  # holds a session open for a moment while its real pane is made
 
@@ -226,6 +236,14 @@ def kill(s: Session) -> str:
 SEND_MAX = 200_000  # characters pasted into a session at once
 
 
+def leave_scroll(target: str) -> str:
+    """Put before keys for a program: scrolled up, tmux takes them as its own scrolling keys. Enter was swallowed, so
+    a message stayed in the box unsent, and clearing the box failed with "not in a mode" (2026-12-12 report). target
+    is quoted. copy-mode -q is tmux 3.2 and later; before it, cancel, an error when not scrolled up.
+    Never fails itself: what comes after says when the session is gone."""
+    return f"{{ tmux copy-mode -q -t {target} || tmux send-keys -X -t {target} cancel || :; }} 2>/dev/null && "
+
+
 def send_text(name: str, text: str, node: str = "", enter: bool = True) -> str:
     """Paste text into a session as one bracketed paste (several lines arrive as one message to an agent),
     then press Enter. Through a tmux buffer, so quoting and newlines survive."""
@@ -233,7 +251,7 @@ def send_text(name: str, text: str, node: str = "", enter: bool = True) -> str:
         raise ValueError(t("backend.terminals.tooMuchText"))
     buf = "hpchub-send-" + secrets.token_hex(3)
     data = base64.b64encode(text.encode()).decode()
-    line = (f"printf %s {data} | base64 -d | tmux load-buffer -b {buf} - && "
+    line = (f"{leave_scroll(_opt(name))}printf %s {data} | base64 -d | tmux load-buffer -b {buf} - && "
             f"tmux paste-buffer -p -d -b {buf} -t {_opt(name)}")
     if enter:
         line += f" && tmux send-keys -t {_opt(name)} Enter"

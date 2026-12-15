@@ -10,6 +10,9 @@ describe('the clusters with a chat open', () => {
       tab('wulver', 'hpchub-claude-0ebb16f4'), tab('sdsc', 'hpchub-term-1'),
       tab('delta', 'hpchub-claude-9-0ebb16f4', true)])).toEqual(['wulver', 'yale'])
   })
+  it('counts a chat in a window of its own: its tab here only let go of it', () => {
+    expect(chatClusters([{ ...tab('delta', 'hpchub-claude-9-0ebb16f4', true), out: 'tab-1' }])).toEqual(['delta'])
+  })
   it('are told to the backend only when they change', () => {
     const send = vi.fn()
     const tell = chatTeller(send)

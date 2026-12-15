@@ -1,10 +1,12 @@
 import { RotateCw } from 'lucide-react'
 
 import { t } from '../../../i18n'
+import { tabWindow } from '../../app/windowNumber'
 import { useClusters } from '../../clusters/store'
 import { Button } from '../../ui/Button'
 import { Spinner } from '../../ui/Spinner'
 import { close, type Tab } from '../tabs'
+import { askMain } from '../window/ask'
 import { continueTab } from './continue'
 import { canBringBack, chatOf, CONTINUE } from './picks'
 import { StateMark } from './StateMark'
@@ -35,7 +37,7 @@ export function EndCard({ tab, facts }: { tab: Tab; facts: TabFacts }) {
 
   // on the node you have now, or a window for a new one, set to the size of the job that ended
   const bring = (again: boolean) => continueTab(tab.cluster, cluster, kept, job, node, again)
-  const closeTab = <Button kind="ghost" onClick={() => close(tab.key)}>{t('terminals.bringBack.card.closeTab')}</Button>
+  const closeTab = <Button kind="ghost" onClick={() => tabWindow ? void askMain({ what: 'close' }) : close(tab.key)}>{t('terminals.bringBack.card.closeTab')}</Button>
 
   if (mark === 'ended') {
     return (

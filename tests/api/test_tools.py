@@ -89,7 +89,7 @@ def test_setup_gives_node_and_saved_choices(env):
     assert got["vscode"]["open_in"] == "desktop" and got["vscode"]["profile"]["cpus"] == 2
     claude = next(a for a in got["agents"] if a["id"] == "claude")
     assert claude["settings"]["model"] == "opus" and claude["remote_label"] == "Remote control"
-    assert ["opus", "Opus"] in next(o for o in claude["options"] if o["key"] == "model")["choices"]
+    assert ["opus", "Opus 5.5"] in next(o for o in claude["options"] if o["key"] == "model")["choices"]
     assert claude["profile"] == got["profile"]  # no own choice yet: the cluster's
     assert [a["id"] for a in got["agents"]] == ["claude", "codex", "agy", "cursor"]
     with pytest.raises(ValueError):
@@ -255,3 +255,10 @@ def test_an_install_that_fails_says_so(tmp_path):
                          capture_output=True, text=True, timeout=30)
     assert "Antigravity did not install" in run.stdout and "installed." not in run.stdout
     assert not (home / ".bashrc").exists()
+
+
+@pytest.mark.parametrize("label", ["survey", "Claude · survey", "Claude · Claude · survey"])
+def test_a_chat_saved_under_its_tabs_title_isnt_named_claude_twice(env, label):
+    """2026-12-09 report: a tab said "Claude · Claude · …" after its chat was resumed from the list of chats."""
+    got = tools.agent_start("wulver", "claude", "~/survey", chat_id="3f2a9c1e-0000-4000-8000-000000000001", label=label)
+    assert got["title"] == "Claude · survey"

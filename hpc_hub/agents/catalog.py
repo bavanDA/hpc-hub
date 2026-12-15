@@ -54,7 +54,8 @@ class Agent:
 
 
 CLAUDE = Agent("claude", "Claude", t("backend.agents.remote.remoteControl"), t("backend.agents.remote.claudeHint"), (
-    Option("model", _option("model"), "--model", (DEFAULT, ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"))),
+    Option("model", _option("model"), "--model",
+           (DEFAULT, ("opus", "Opus 5.5"), ("sonnet", "Sonnet 5.5"), ("haiku", "Haiku 5.5"))),
     # auto unless you pick another: Claude checks each step itself and asks only when one looks risky
     Option("mode", _option("permissionMode"), "--permission-mode",
            (_choice("", "auto"), _choice("manual", "askBeforeChanges"), _choice("acceptEdits", "acceptEdits"),
@@ -68,6 +69,11 @@ CODEX = Agent("codex", "ChatGPT", t("backend.agents.remote.chatgptRemote"), t("b
     Option("effort", _option("reasoningEffort"), "-c", EFFORT[:5], prefix="model_reasoning_effort=")))
 AGY = Agent("agy", "Antigravity", t("backend.agents.remote.remoteControl"),
             t("backend.agents.remote.antigravityHint"), (
+    Option("model", _option("model"), "--model", (DEFAULT, ("gemini-4-neon-high", "Gemini 4 Neon"),
+                                                ("gemini-4-carbon-high", "Gemini 4 Carbon"),
+                                                ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen"),
+                                                ("claude-opus-5-5-high", "Claude Opus 5.5"),
+                                                ("claude-sonnet-5-5-high", "Claude Sonnet 5.5"))),
     Option("mode", _option("mode"), "--mode",
            (DEFAULT, _choice("accept-edits", "acceptEdits"), _choice("auto", "auto"), _choice("plan", "planOnly"))),
     Option("effort", _option("effort"), "--effort", EFFORT),

@@ -44,7 +44,17 @@ const clusters: Cluster[] = [
     request_node_on_connect: true, reuse_running_job: true,
     vpn: { ...vpn, enabled: false, gateway: '', same_login_as_ssh: true },
     profile: { ...profile, cpus: 2, partition: 'shared' }, vscode: vscode({ partition: 'shared' }), ...agents },
+  // a server of your own, added with Add a server: no VPN, no Duo, no Slurm (?noserver: not there)
+  ...(typeof location !== 'undefined' && new URLSearchParams(location.search).has('noserver') ? [] : [demoServer({
+    id: 'srv-lab-server', name: 'Lab server', host: 'lab.example.edu', port: 22, slurm: false,
+    machine: { os: 'Ubuntu 24.04', cores: 32, mem_gb: 125, gpus: ['NVIDIA A100', 'NVIDIA A100'], hostname: 'lab' } })]),
 ]
+
+/** A server as servers.add answers with it. */
+export function demoServer(c: Pick<Cluster, 'id' | 'name' | 'host' | 'port' | 'slurm' | 'machine'>): Cluster {
+  return { ...c, kind: 'server', request_node_on_connect: false, reuse_running_job: false,
+    vpn: { ...vpn, enabled: false, gateway: '' }, profile, ...agents }
+}
 
 const DEFAULT: [string, string] = ['', 'Default']
 const EFFORT: [string, string][] = [DEFAULT, ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'],
@@ -52,7 +62,7 @@ const EFFORT: [string, string][] = [DEFAULT, ['low', 'Low'], ['medium', 'Medium'
 const agentInfo: SettingsInfo['agents'] = [
   { id: 'claude', name: 'Claude', remote_label: 'Remote control',
     remote_hint: 'Use this session from claude.ai/code or the Claude app', options: [
-      { key: 'model', label: 'Model', choices: [DEFAULT, ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']] },
+      { key: 'model', label: 'Model', choices: [DEFAULT, ['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']] },
       { key: 'mode', label: 'Permission mode', choices: [['', 'Auto'], ['manual', 'Ask before changes'], ['acceptEdits', 'Accept edits'],
         ['plan', 'Plan only'], ['dontAsk', "Don't ask"]] },
       { key: 'effort', label: 'Effort', choices: EFFORT }] },
@@ -87,6 +97,8 @@ function keyStatus(): KeySetup {
   return { state: 'done', title: 'Signed in as jdoe', text: 'Key added. Connecting…', user: 'jdoe' }
 }
 
+const none = () => typeof location !== 'undefined' && new URLSearchParams(location.search).has('noclusters')
+
 const sessions: Session[] = [
   typeof location !== 'undefined' && new URLSearchParams(location.search).has('nonode')  // ?nonode: no compute node yet
     ? { id: 'wulver', state: 'Connected', connected: true }
@@ -96,6 +108,9 @@ const sessions: Session[] = [
     ? { id: 'sdsc', state: 'Error', connected: false, detail: 'SDSC Expanse is down for maintenance 8:00 to 21:00 today.',
       detail_link: 'https://hpc.example.edu/maintenance' }
     : { id: 'sdsc', state: 'Disconnected', connected: false },
+  // your account on the Lab server can use sudo: its menu has People (?nosudo: it can't)
+  { id: 'srv-lab-server', state: 'Connected', connected: true, slurm: false,
+    admin: typeof location === 'undefined' || !new URLSearchParams(location.search).has('nosudo') },
 ]
 
 const logs: Record<string, string[]> = {
@@ -103,6 +118,7 @@ const logs: Record<string, string[]> = {
     '09:14:12  Requesting 4 cores · 16 GB · 4 h', '09:14:31  Node n0042 (job 123456)'],
   yale: ['09:20:40  VPN access.yale.edu is up', '09:20:44  Signing in as jdoe', '09:20:52  Duo approved'],
   sdsc: [],
+  'srv-lab-server': ['09:30:01  Signing in as jdoe with the key', '09:30:02  Signed in, no Slurm here'],
 }
 
 const limits = {
@@ -144,6 +160,10 @@ function log(id: string, line: string) {
 /** Walk a session through states, one step after another. */
 const timers: Record<string, number[]> = {}  // a cluster's pending steps, dropped when new ones start (Cancel)
 
+// a browser reads the sessions again and again: the seconds until the next push count down here, as in the backend
+const resendAt: Record<string, number> = {}
+const left = (s: Session) => Math.max(0, ((resendAt[s.id] ?? 0) - Date.now()) / 1000)
+
 function steps(id: string, list: Step[]) {
   for (const t of timers[id] ?? []) clearTimeout(t)
   timers[id] = []
@@ -153,13 +173,51 @@ function steps(id: string, list: Step[]) {
     timers[id].push(window.setTimeout(() => {
       const s = find(sessions, id)
       Object.assign(s, { detail: '' }, change)
+      if (change.duo_resend) resendAt[id] = Date.now() + change.duo_resend.in * 1000
       if (line) log(id, line)
     }, wait))
   }
 }
 
+const DUO_MS =  // how long Duo waits; design work: ?duowait=60
+  Number(typeof location === 'undefined' ? 3.5 : new URLSearchParams(location.search).get('duowait') ?? 3.5) * 1000
+
+/** A new push, as connect/duo_resend.py: out after a moment, the next one 5 seconds later than this one could be. */
+function resendDuo({ cluster }: { cluster: string }) {
+  const s = find(sessions, cluster)
+  const count = (s.duo_resend?.count ?? 0) + 1
+  const waiting = { state: s.state, duo_for: s.duo_for, detail: s.detail }
+  steps(cluster, [[0, { ...waiting, duo_resend: { count, sending: true, in: 0 } }, 'You asked for a new Duo request'],
+    [1500, { ...waiting, duo_resend: { count, sending: false, in: 5 * (count + 1) } }, 'Duo push sent'],
+    [DUO_MS, { state: 'Connected', connected: true }, 'Signed in']])
+  return { sent: true, in: 0 }
+}
+
+/** Add a server: it shows up disconnected, Connect signs in with the key. */
+export function demoAdd(c: Cluster) {
+  clusters.push(c)
+  sessions.push({ id: c.id, state: 'Disconnected', connected: false })
+  logs[c.id] = []
+}
+
+/** Remove server: refused while connected, as the backend does. */
+export function demoRemove(id: string) {
+  if (sessions.find((s) => s.id === id)?.connected) throw new Error('Disconnect first.')
+  clusters.splice(clusters.findIndex((c) => c.id === id), 1)
+  sessions.splice(sessions.findIndex((s) => s.id === id), 1)
+  delete logs[id]
+}
+
+export const demoClusters = () => clusters
+
 function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean }) {
   const c = find(clusters, cluster)
+  if (c.kind === 'server') {  // the key only: no VPN, no Duo, no node
+    steps(cluster, [[0, { state: 'Signing in', detail: 'Signing in as jdoe with the key' }, 'Signing in as jdoe with the key'],
+      [900, { state: 'Connected', connected: true, slurm: !!c.slurm, admin: c.id === 'srv-lab-server' },
+        c.slurm ? 'Signed in' : 'Signed in, no Slurm here']])
+    return null
+  }
   const node = c.request_node_on_connect && !vpn_only
   const job = String(123500 + Math.floor(Math.random() * 400))
   const plan: Step[] = []
@@ -170,8 +228,9 @@ function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean })
     plan.push([c.vpn.enabled ? 1200 : 0, { state: 'Signing in', detail: 'Signing in as jdoe' }, 'Signing in as jdoe'])
     plan.push(c.second_factor === 'code'
       ? [1500, { state: 'Signing in', detail: 'Code accepted' }, 'Code accepted']
-      : [1200, { state: 'Approve Duo on your phone', detail: 'Duo push sent to your phone', duo_for: 'ssh' }, 'Duo push sent'])
-    plan.push([3500, node ? { state: 'Requesting compute node', detail: summaryOf(c) }
+      : [1200, { state: 'Approve Duo on your phone', detail: 'Duo push sent to your phone', duo_for: 'ssh',
+        duo_resend: { count: 0, sending: false, in: 5 } }, 'Duo push sent'])
+    plan.push([DUO_MS, node ? { state: 'Requesting compute node', connected: true, detail: summaryOf(c) }
       : { state: 'Connected', connected: true }, 'Signed in'])
     if (node) plan.push([2000, { state: 'Connected', connected: true, node: 'n0107', job, owned: true },
       `Node n0107 (job ${job})`])
@@ -188,8 +247,8 @@ export const answers: Record<string, unknown> = {
   'backup_file.restore': () => ({ files: 3, logins: 3, aside: '' }),
   'app.reset_info': { folders: ['~/.config/hpc-hub', '~/.cache/hpc-hub', '~/.local/share/hpc-hub'],
     clusters: ['Wulver (NJIT)', 'Yale Bouchet'], kept: KEPT },
-  'clusters.list': () => clusters,
-  'sessions.list': () => sessions.map((s) => ({ ...s })),
+  'clusters.list': () => none() ? [] : clusters,  // ?noclusters: the app after the welcome's Skip
+  'sessions.list': () => (none() ? [] : sessions).map((s) => ({ ...s, ...(s.duo_resend ? { duo_resend: { ...s.duo_resend, in: left(s) } } : {}) })),
   'clusters.log': ({ cluster }: { cluster: string }) => logs[cluster] ?? [],
   'clusters.connect': connect,
   'clusters.disconnect': ({ cluster }: { cluster: string }) => {
@@ -197,6 +256,7 @@ export const answers: Record<string, unknown> = {
       [1200, { state: 'Disconnected', connected: false, node: '', job: '' }, 'Disconnected']])
     return null
   },
+  'clusters.resend_duo': resendDuo,
   'clusters.cancel': ({ cluster }: { cluster: string }) => {
     if (find(sessions, cluster).state === 'Requesting compute node') {
       steps(cluster, [[300, { state: 'Connected', connected: true, detail: '' }, 'You stopped waiting for a node']])
@@ -214,7 +274,7 @@ export const answers: Record<string, unknown> = {
     { cluster: string; profile?: Profile; remember?: boolean }) => {
     const c = find(clusters, cluster)
     if (p && remember) c.profile = { ...c.profile, ...p }
-    steps(cluster, [[0, { state: 'Requesting compute node', connected: false, detail: 'Job 123777 waiting in queue' },
+    steps(cluster, [[0, { state: 'Requesting compute node', connected: true, detail: 'Job 123777 waiting in queue' },
       'Requesting a node'], [2500, { state: 'Connected', connected: true, node: 'n0311', job: '123777', owned: true },
       'Node n0311 (job 123777)']])
     return null

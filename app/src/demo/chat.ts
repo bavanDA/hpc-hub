@@ -13,7 +13,7 @@ const EVENTS: ChatEvent[] = [
   { kind: 'tool', id: 't2', name: 'Bash', input: { command: 'hpchub-size job.sh', description: 'What earlier runs used' } },
   { kind: 'result', id: 'r2', tool: 't2', error: false,
     text: 'run 1606  k=80  peak 41.2 GB of 32 GB asked   out of memory\nrun 1591  k=60  peak 18.7 GB of 32 GB asked   7.6 of 8 cores busy\nSuggested: --mem=50G --cpus-per-task=8 --time=02:00:00' },
-  { kind: 'text', id: 'a2', text: 'The hub table grows past **32 GB** at k=80, so the job is killed partway. Its size grows with $k^{h/10}$:\n\n$$\nM_k \\approx M_{60} \\left(\\frac{k}{60}\\right)^{2.1}\n$$\n\n| run | k | peak memory | asked |\n|---|---:|---:|---:|\n| 1591 | 60 | 18.7 GB | 32 GB |\n| 1606 | 80 | 41.2 GB | 32 GB |\n\nI\'ll ask for 50 GB, keep 8 cores, and resubmit:\n```bash\nsbatch job.sh  # about 2 hours\n```' },
+  { kind: 'text', id: 'a2', text: 'The hub table grows past **32 GB** at k=80, so the job is killed partway. Its size grows with $k^{h/10}$:\n\n$$\nM_k \\approx M_{60} \\left(\\frac{k}{60}\\right)^{2.1}\n$$\n\n| run | k | peak memory | asked |\n|---|---:|---:|---:|\n| 1591 | 60 | 18.7 GB | 32 GB |\n| 1606 | 80 | 41.2 GB | 32 GB |\n\nThe runs so far are in ~/proj/notes/report.html. I\'ll ask for 50 GB, keep 8 cores, and resubmit:\n```bash\nsbatch job.sh  # about 2 hours\n```' },
   { kind: 'tool', id: 't3', name: 'Edit', input: { file_path: `${CWD}/job.sh`,
     old_string: '#SBATCH --cpus-per-task=8\n#SBATCH --mem=32G\n#SBATCH --time=02:00:00',
     new_string: '#SBATCH --cpus-per-task=8\n#SBATCH --mem=50G\n#SBATCH --time=02:00:00' } },
@@ -81,10 +81,46 @@ export const answers: Record<string, unknown> = {
       efforts: [{ value: 'low', note: 'Fast, lighter reasoning' }, { value: 'medium', note: 'Balanced' },
         { value: 'high', note: 'Deeper reasoning' }] },
   ],
+  'chat.agy_models': () => [
+    { slug: 'gemini-4-neon', name: 'Gemini 4 Neon', default: 'high',
+      efforts: ['low', 'medium', 'high', 'xhigh'].map((value) => ({ value, slug: `gemini-4-neon-${value}` })) },
+    { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', default: 'high',
+      efforts: ['low', 'medium', 'high'].map((value) => ({ value, slug: `claude-opus-5-5-${value}` })) },
+  ],
+  'chat.cursor_models': () => [
+    { slug: 'auto', name: 'Auto', default: '', efforts: [] },
+    { slug: 'composer-2.5', name: 'Composer 2.5', default: '', efforts: [] },
+    { slug: 'claude-opus-5-thinking', name: 'Claude Opus 5', default: 'high',
+      efforts: ['low', 'medium', 'high'].map((value) => ({ value, slug: `claude-opus-5-thinking-${value}` })) },
+  ],
+  'chat.agent_usage': () => {
+    const now = Math.floor(Date.now() / 1000)
+    return {
+      agents: [
+        { id: 'claude', name: 'Claude', plan: '', as_of: now - 5 * 3600,
+          windows: [
+            { label: 'Weekly', left: 63, resets_at: now + 3 * 86400, reset_since: false },
+            { label: 'Weekly · Fable', left: 83, resets_at: now + 3 * 86400, reset_since: false },
+          ], untouched: [] },
+        { id: 'codex', name: 'ChatGPT', plan: 'Plus plan', as_of: now - 6 * 3600,
+          windows: [
+            { label: 'Weekly', left: 97, resets_at: now + 2 * 86400, reset_since: false },
+            { label: '5-hour', left: 100, resets_at: now - 1800, reset_since: true },
+          ], untouched: [] },
+        { id: 'agy', name: 'Antigravity', plan: '', as_of: now - 120,
+          windows: [
+            { label: 'Weekly · Gemini', left: 6, resets_at: now + 2 * 86400, reset_since: false },
+            { label: 'Weekly · Claude & GPT', left: 99, resets_at: now + 3 * 86400, reset_since: false },
+          ], untouched: ['5-hour · Gemini', '5-hour · Claude & GPT'] },
+      ],
+    }
+  },
   'chat.where': () => ({ chat_id: '3f2a9c1e-1111-4222-8333-444455556666', folder: '/home/jdoe/thesis' }),
   'chat.screen': ({ session }: { session: string }): Screen => codex(session)
     ? { busy: false, mode: 'ask', ask: null, ready: true, box: true, draft: '', using: { model: 'GPT-X', effort: 'medium' } }
-    : { busy: Date.now() < busyUntil, mode, ask: answered ? null : ASK },
+    : { busy: Date.now() < busyUntil, mode, ask: answered ? null : ASK, agents: [
+      { kind: 'fork', task: 'Reading the timings of the last runs', time: '1m 37s', tokens: '↓ 64.5k tokens' },
+      { kind: 'Explore', task: 'Looking for where the batch size is set', time: '42s', tokens: '↓ 12.1k tokens' }] },
   'chat.key': ({ key }: { key: string }) => { if (/^[1-3]$/.test(key)) answered = key; return null },
   'chat.send': ({ text, session }: { text: string; session: string }) => {
     if (!codex(session)) say(text)

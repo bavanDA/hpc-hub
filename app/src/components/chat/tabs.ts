@@ -1,7 +1,7 @@
 // Which tabs have a Chat view: Claude's, started by HPC Hub (hpchub-claude-<job>-<id start>).
 
 /** The chat id's first 8 characters, from the tab's tmux name ("" when it has none). */
-export const tagOf = (session: string) => /^hpchub-claude-\d*-?([0-9a-f]{8})$/.exec(session)?.[1] ?? ''
+export const tagOf = (session: string) => /^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$/.exec(session)?.[1] ?? ''
 
 export const isClaudeTab = (t: { session: string }) => t.session.startsWith('hpchub-claude-')
 

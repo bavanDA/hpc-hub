@@ -4,7 +4,7 @@ the module that reads it, comes from its tmux name (agents/chat_agents.py says h
 
 import time
 
-from ...agents import chat_agents, chat_codex, chat_view, codex_where
+from ...agents import agent_usage, chat_agents, chat_agy, chat_codex, chat_cursor, chat_view, codex_where
 from ...core.text import t
 from ...terminals import tmux
 from ..hub import hub
@@ -19,21 +19,30 @@ MODE_WAIT = 4  # reads of the footer after a press before the next one (a node o
 def read(cluster: str, session: str, file: str = "", offset: int = -1, since: float = 0, node: str = "") -> dict:
     """The conversation from offset on (-1: the end of it). since: after /clear or /resume, follow a newer file
     in the same folder. node: where the tab runs, for an agent read there (Antigravity's). {waiting: true} until
-    the agent has written its file."""
+    the agent has written its file, with the folder it works in as cwd: Claude writes from your first message on, and
+    a file pasted into that message goes to the folder too."""
     a = chat_agents.agent(session)
     ssh = hub().connected(cluster).ssh
     if a.on_node:
-        return a.module.read(ssh, session, file, offset, since, node=node)
-    return a.module.read(ssh, session, file, offset, since)
+        got = a.module.read(ssh, session, file, offset, since, node=node)
+    else:
+        got = a.module.read(ssh, session, file, offset, since)
+    if got.get("waiting") and not got.get("unknown") and not file:
+        got["cwd"] = tmux.folder_of(ssh, session, node)
+    return got
 
 
 @method("chat.where")
 def where(cluster: str, session: str, title: str = "") -> dict:
-    """The chat of a Claude or ChatGPT tab, also once its session (or its job) ended: {chat_id, folder}, so
+    """The chat of an agent tab, also once its session (or its job) ended: {chat_id, folder}, so
     Continue resumes it there (tools.agent_start). title: the tab's, which names a ChatGPT tab's folder."""
     ssh = hub().connected(cluster).ssh
     if session.startswith("hpchub-codex-"):
         return codex_where.where(ssh, session, title)
+    if session.startswith("hpchub-agy-"):
+        return chat_agy.where(ssh, session)
+    if session.startswith("hpchub-cursor-"):
+        return chat_cursor.where(ssh, session)
     return chat_view.where(ssh, session)
 
 
@@ -41,6 +50,24 @@ def where(cluster: str, session: str, title: str = "") -> dict:
 def codex_models(cluster: str) -> list[dict]:
     """ChatGPT's models and their reasoning levels, from Codex's own list on the cluster, for the Model menu."""
     return chat_codex.models(hub().connected(cluster).ssh)
+
+
+@method("chat.agy_models")
+def agy_models(cluster: str) -> list[dict]:
+    """Antigravity's models and effort levels, from `agy models` on the cluster, for the Model and Effort menus."""
+    return chat_agy.models(hub().connected(cluster).ssh)
+
+
+@method("chat.cursor_models")
+def cursor_models(cluster: str) -> list[dict]:
+    """Cursor's models and effort levels, from `cursor-agent --list-models` on the cluster."""
+    return chat_cursor.models(hub().connected(cluster).ssh)
+
+
+@method("chat.agent_usage")
+def agent_usage_read(cluster: str) -> dict:
+    """Local usage/quota records for installed AI agents on the cluster (no API calls)."""
+    return agent_usage.read(hub().connected(cluster).ssh)
 
 
 @method("chat.screen")
@@ -125,17 +152,56 @@ def background(cluster: str, session: str, node: str = "") -> dict:
     return {"moved": False}
 
 
-@method("chat.key")
+@method("chat.key", slow=True)
 def key(cluster: str, session: str, key: str, node: str = "") -> dict:
     """Press an answer's key (a number, move:+N), escape, enter, or mode (Shift+Tab) in the session. An answer only
     while a question still shows: once it has gone, its number would be typed into the agent's box (2026-12-01:
     "111" there, from an answer pressed again while the Chat view was slow to show it)."""
     ssh = hub().connected(cluster).ssh
-    m = chat_agents.agent(session).module
-    if (key.isdigit() or key.startswith("move:")) and not m.screen(ssh, session, node).get("ask"):
+    a = chat_agents.agent(session)
+    m = a.module
+    ask = m.screen(ssh, session, node).get("ask") if key.isdigit() or key.startswith("move:") else None
+    if ask is None and (key.isdigit() or key.startswith("move:")):
         return {"pressed": False}
+    if ask and key.startswith("move:") and any(o["key"] == key for o in ask.get("options") or []):
+        if not _choose(ssh, a, session, node, ask, key):
+            raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
+        return {"pressed": True}
     tmux.run(ssh, m.key_command(session, key, node))
     return {"pressed": True}
+
+
+CHOOSE_TRIES = 5  # times the arrows or Enter are pressed at most, until the question goes
+CHOOSE_LOOKS = 6  # looks at the screen after each, CHOOSE_WAIT seconds apart, before pressing again
+CHOOSE_WAIT = 0.25
+
+
+def _choose(ssh, a, session: str, node: str, ask: dict, key: str) -> bool:
+    """Answer a menu worked with the arrows: move the mark to the choice, see it there, then Enter, and see the
+    question go. An agent that just drew its menu drops the first keys (2026-12-11 report: a new chat stuck on "Is
+    this a project you trust?"), and with the arrow lost, Enter alone would take the marked "No, exit"."""
+    at = next(i for i, o in enumerate(ask["options"]) if o["key"] == key)
+    label, labels = ask["options"][at]["label"], [o["label"] for o in ask["options"]]
+    now = ask
+    for _ in range(CHOOSE_TRIES):
+        options = now["options"]
+        mine = next((o for o in options if labels.count(label) == 1 and o["label"] == label), None) \
+            or (options[at] if len(options) == len(labels) else None)
+        if not mine or not mine["key"].startswith("move:"):
+            return False  # its choices are others now: pressing on could take the wrong one
+        press = "enter" if mine["key"] == "move:+0" else "go:" + mine["key"][len("move:"):]
+        tmux.run(ssh, a.module.key_command(session, press, node))
+        for _look in range(CHOOSE_LOOKS):
+            time.sleep(CHOOSE_WAIT)
+            seen = a.module.screen(ssh, session, node).get("ask")
+            if not seen or seen["question"] != ask["question"] or not seen.get("options"):
+                return True
+            if press == "enter" and seen.get("detail") != now.get("detail"):
+                return True  # the same question about the next thing (Codex asks for each command)
+            if [o["key"] for o in seen["options"]] != [o["key"] for o in options]:
+                now = seen  # the mark moved
+                break
+    return False
 
 
 @method("chat.mode", slow=True)

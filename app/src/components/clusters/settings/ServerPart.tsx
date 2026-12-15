@@ -9,6 +9,7 @@ import { Segments } from '../../e/Segments'
 import { ToggleRow } from '../../e/ToggleRow'
 import { CHROME_WINDOW } from '../chromeWindow'
 import { copy } from '../loginCopy'
+import { isServer } from '../server'
 import { ownVpnLogin } from './changes'
 
 export type VpnLogin = { user: string; setUser: (u: string) => void; password: string
@@ -25,6 +26,18 @@ export function ServerPart({ d, info, up, vpnLogin, Choice = ChoiceRow }: {
   const signIn: [string, string][] = [['', t('clusters.settings.server.builtInWindow')],
     ...(win && (win.offered || v.browser === win.value) ? [[win.value, CHROME_WINDOW.title] as [string, string]] : [])]
   const protocol = v.protocol ?? 'anyconnect'
+  // a server you added: its name, address and port, no VPN
+  if (isServer(d)) return <>
+    <div className="px-5">
+      <Field label={t('clusters.server.name')} value={d.name} onChange={(e) => up({ name: e.target.value })} />
+      <Field label={t('clusters.addServer.address')} value={d.host} placeholder="lab.example.edu"
+        onChange={(e) => up({ host: e.target.value.trim() })} />
+    </div>
+    <div className="pt-3"><List>
+      <NumberRow label={t('clusters.addServer.port')} unit="" showUnit={false} value={d.port ?? 22} max={65535}
+        onChange={(port) => up({ port })} />
+    </List></div>
+  </>
   return <>
     <div className="px-5">
       <Field label={t('clusters.settings.server.host')} value={d.host} placeholder="login.example.edu"

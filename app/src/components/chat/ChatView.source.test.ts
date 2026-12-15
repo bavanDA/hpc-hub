@@ -40,7 +40,7 @@ describe('a picture pasted into the message box', () => {
     expect(view).toContain('onChange={(e) => setDraft(e.target.value)} onPaste={onPaste}')
     expect(view).toContain("call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type })")
     expect(view).toContain('rememberPicture(path, url)')
-    expect(view).toContain('const msg = withPics ? withPictures(text, pics.map((x) => x.path ?? \'\')) : text.trim()')
+    expect(view).toContain('const said = withPics ? withPictures(text, pics.map((x) => x.path ?? \'\')) : text.trim()')
   })
   it("asks the system's clipboard when the paste itself brings nothing", () => {
     expect(view).toContain('else if (mayHoldPicture(e.clipboardData)) void readImage()')
@@ -65,7 +65,7 @@ describe('your pictures, small, with a click to see them whole', () => {
     const pics = (await import('./pictures.tsx?raw')).default
     expect(pics).toContain('<Whole src={src} onClose={() => setOpen(false)} />')
     expect(pics).not.toMatch(/lastIndexOf\('\/'\)|title=\{name/)
-    expect(view).toContain('const { words, paths } = splitPictures(text)')
+    expect(view).toContain('const { words, paths } = splitPictures(rest)')
     expect(view).toContain('<Said text={p.text}')  // the copy on its way too
   })
   it('need a few words to go with them: a path alone Claude Code makes an attachment, and the copy would never settle', () => {
@@ -212,7 +212,8 @@ describe('a long chat stays quick', () => {
   })
   it("opening a path is the same function from draw to draw (a new one draws every link in the chat again)", () => {
     expect(view).toContain('<Open.Provider value={open}>')
-    expect(view).toMatch(/const open = useCallback\(\(s: Spot\) => \{[\s\S]+?\}, \[\]\)/)
+    // setViewing is React's own setter: the same from draw to draw too
+    expect(view).toMatch(/const open = useCallback\(\(s: Spot\) => \{[\s\S]+?\}, \[(setViewing)?\]\)/)
   })
 })
 
@@ -243,7 +244,7 @@ describe('on the phone', () => {
 // 2026-12-08 owner: the folder in the chat's top bar should be clickable and open it in Code
 describe("the chat's folder opens in Code", () => {
   it('is a button that goes to Code with the folder, on the chat\'s cluster', () => {
-    expect(chatTitle).toMatch(/<button type="button" onClick=\{\(\) => go\('code', \{ cluster: tab\.cluster, folder: cwd \}\)\}/)
-    expect(chatTitle).toContain("title={t('code.markdown.openInCode', { path: cwd })}")
+    expect(chatTitle).toMatch(/<button type="button" onClick=\{\(\) => go\('code', \{ cluster: tab\.cluster, folder \}\)\}/)
+    expect(chatTitle).toContain("title={t('code.markdown.openInCode', { path: folder })}")
   })
 })

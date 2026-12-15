@@ -31,11 +31,12 @@ def merge_scopes(scopes: list[str]) -> str:
 def authorize_url(client_id: str, challenge: str, scope: str = TRANSFER_SCOPE, fresh: bool = True,
                   domain: str = "") -> str:
     """fresh: ask for the login again. Off when only adding permissions, so Globus just shows Allow.
-    domain: make Globus sign you in with an account from there (yale.edu)."""
+    domain: make Globus sign you in with an account from there (yale.edu); requires prompt=login so Globus
+    does not silently reuse another institution's session (e.g. ACCESS/NCSA)."""
     return f"{AUTH}/authorize?" + urllib.parse.urlencode({
         "client_id": client_id, "redirect_uri": REDIRECT, "scope": scope, "response_type": "code",
         "code_challenge": challenge, "code_challenge_method": "S256", "access_type": "offline",
-        **({"prompt": "login"} if fresh else {}),
+        **({"prompt": "login"} if (fresh or domain) else {}),
         **({"session_required_single_domain": domain} if domain else {}),
     })
 

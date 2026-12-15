@@ -15,7 +15,7 @@ import type { Pane as PaneState } from './usePane'
 export function Board({ status, left, right, tasks, tasksError, loadTasks, check, onSettings, onChoose, onConsent }: {
   status: GlobusStatus; left: PaneState; right: PaneState; tasks: Task[] | null; tasksError: string
   loadTasks: () => void; check: () => void; onSettings: () => void; onChoose: (c: GlobusCluster) => void
-  onConsent: () => void
+  onConsent: (cluster: string) => void
 }) {
   const toast = useToast()
 

@@ -51,7 +51,7 @@ function PhoneCopies() {
 function Board({ status, left, right, tasks, tasksError, loadTasks, check, onSettings, onChoose, onConsent }: {
   status: GlobusStatus; left: PaneState; right: PaneState; tasks: ReturnType<typeof useTasks>['tasks']; tasksError: string
   loadTasks: () => void; check: () => void; onSettings: () => void; onChoose: (c: GlobusCluster) => void
-  onConsent: () => void
+  onConsent: (cluster: string) => void
 }) {
   const toast = useToast()
   const [cancel, setCancel] = useState('')
@@ -118,7 +118,7 @@ export function Transfers({ tabs }: { tabs?: ReactNode }) {
   const toast = useToast()
   const [status, setStatus] = useState<GlobusStatus | null>(null)
   const [error, setError] = useState('')
-  const [login, setLogin] = useState<'globus.login_url' | 'globus.consent_url' | null>(null)
+  const [login, setLogin] = useState<{ start: 'globus.login_url' | 'globus.consent_url'; cluster?: string } | null>(null)
   const [picking, setPicking] = useState<GlobusCluster | null>(null)
   const [settings, setSettings] = useState(false)
 
@@ -164,7 +164,7 @@ export function Transfers({ tabs }: { tabs?: ReactNode }) {
   }, [signedIn])
 
   const signedInNow = (s: GlobusStatus) => {
-    const consent = login === 'globus.consent_url'
+    const consent = login?.start === 'globus.consent_url'
     setLogin(null)
     setStatus(s)
     toast(consent ? t('phone.transfers.ready') : t('phone.transfers.signedIn'))
@@ -178,10 +178,10 @@ export function Transfers({ tabs }: { tabs?: ReactNode }) {
   if (error) body = <EmptyState icon={CircleAlert} title={t('phone.transfers.couldNotLoad')} text={error} report />
   else if (!status) body = <div className="grid h-40 place-items-center"><Spinner size={24} /></div>
   else if (!status.client_id) body = <SetUp onSaved={setStatus} />
-  else if (!status.signed_in) body = <SignIn onSignIn={() => setLogin('globus.login_url')} />
+  else if (!status.signed_in) body = <SignIn onSignIn={() => setLogin({ start: 'globus.login_url' })} />
   else body = <Board status={status} left={left} right={right} tasks={tasks} tasksError={tasksError}
     loadTasks={loadTasks} check={check} onSettings={() => setSettings(true)} onChoose={setPicking}
-    onConsent={() => setLogin('globus.consent_url')} />
+    onConsent={(cluster) => setLogin({ start: 'globus.consent_url', cluster })} />
 
   return (
     <div className="flex h-full flex-col">
@@ -193,9 +193,9 @@ export function Transfers({ tabs }: { tabs?: ReactNode }) {
       </div>
       {settings && status && <BackLayer onBack={() => setSettings(false)}>
         <SettingsDialog status={status} onClose={() => setSettings(false)} onChange={setStatus}
-          onSignIn={() => { setSettings(false); setLogin('globus.login_url') }}
+          onSignIn={() => { setSettings(false); setLogin({ start: 'globus.login_url' }) }}
           onChoose={(c) => { setSettings(false); setPicking(c) }} /></BackLayer>}
-      {login && <SignInSheet start={login} onClose={() => setLogin(null)} onDone={signedInNow} />}
+      {login && <SignInSheet start={login.start} cluster={login.cluster} onClose={() => setLogin(null)} onDone={signedInNow} />}
       {picking && <BackLayer onBack={() => setPicking(null)}>
         <CollectionPicker cluster={picking} onClose={() => setPicking(null)}
           onPicked={(s) => {

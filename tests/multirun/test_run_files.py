@@ -36,8 +36,8 @@ def checked(text: str) -> None:
 
 
 def test_run_json_has_one_setting_a_line_for_the_scripts():
-    text = run_files.run_json(a_run(tie_seconds=90))
-    assert '\n  "tie_seconds": 90,\n' in text and '\n  "fix_tries": 2,\n' in text
+    text = run_files.run_json(a_run(fix_tries=3))
+    assert '\n  "fix_tries": 3,\n' in text
     assert '\n  "apply_fixes_to_waiting": true\n' in text
     data = json.loads(text)
     assert data["clusters"][1] == {"id": "expanse", "name": "Expanse", "rank": 2, "agent": "codex",
@@ -61,11 +61,34 @@ def test_repo_files_hold_the_run_its_order_and_scripts():
     run = a_run()
     files = run_files.repo_files(run, plan_of(run, {"expanse": {"max_node_mem_gb": 32}}))
     d = f".hpchub/runs/{RUN}"
-    assert set(files) == {f"{d}/{n}" for n in ("run.json", ".gitattributes", "notes.md", "events.log",
+    assert set(files) == {f"{d}/{n}" for n in ("run.json", ".gitattributes", "notes.md", "events.log", "minutes",
                                                "order/wulver")} | {f"{d}/bin/{s}" for s in run_files.SCRIPTS}
     assert files[f"{d}/order/wulver"] == "g00 0\ng01 1\ng02 2\n"  # expanse can't take them: no order
+    assert files[f"{d}/minutes"] == "g00 720\ng01 720\ng02 720\n"  # when a job elsewhere is silent for too long
+    assert not any("/reports" in f for f in files)  # setup makes it, once GitHub says the repo is private
     assert "events.log merge=union" in files[f"{d}/.gitattributes"]
     assert files[f"{d}/notes.md"] == f"# Shared notes of run {RUN}\n"
+
+
+def test_only_the_agents_cluster_gets_an_agent():
+    run = a_run()
+    run["clusters"][1]["agent"] = ""
+    plan = plan_of(run, {})
+    mine = run_files.cluster_files(run, plan, "wulver", PROFILE, AgentSettings(command="claude"), "scrontab")
+    other = run_files.cluster_files(run, plan, "expanse", PROFILE, AgentSettings(), "none")
+    assert set(mine) - set(other) == {"agent.sh"}
+    assert "WATCHER=none" in other["conf"] and "WATCHER=scrontab" in mine["conf"]
+
+
+def test_the_picked_queue_is_the_jobs_and_the_watcher_never_takes_a_whole_node():
+    run = a_run()
+    run["clusters"][0].update(partition="compute", account="abc123", qos="high")
+    p = run_files.cluster_profile(run, "wulver", PROFILE)
+    assert (p.partition, p.account, p.qos) == ("compute", "abc123", "high")
+    assert "--partition=compute" in run_files.submit_script(run, plan_of(run, {}), "wulver", p)
+    assert run_files.watch_profile(run, "wulver", PROFILE, False) == p
+    small = run_files.watch_profile(run, "wulver", PROFILE, True)
+    assert (small.partition, small.account, small.qos) == (PROFILE.partition, "abc123", PROFILE.qos)
 
 
 def test_names_of_jobs_and_places():

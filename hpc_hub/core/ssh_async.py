@@ -351,7 +351,8 @@ class AsyncSshMaster(SshMaster):
         try:
             future.result()
         except asyncssh.PermissionDenied:
-            raise self._error(t("backend.ssh.permissionDenied", who=f"{self.username}@{self.cfg.host}", how=AUTH))
+            raise self._error(t("backend.ssh.permissionDenied", who=f"{self.username}@{self.cfg.host}",
+                                how=self._auth))
         except asyncssh.HostKeyNotVerifiable:
             raise self._error(t("backend.ssh.hostKeyChanged", host=self.cfg.host, file=str(KNOWN_HOSTS)))
         except asyncssh.Error as e:
@@ -363,6 +364,11 @@ class AsyncSshMaster(SshMaster):
         except OSError as e:
             raise self._error(t("backend.ssh.connectFailed", host=self.cfg.host, port=self.cfg.port,
                                 error=str(e.strerror or e)))
+
+    @property
+    def _auth(self) -> str:
+        """A server you added signs in with its key only: never a password or a code."""
+        return "publickey" if getattr(self.cfg, "is_server", False) else AUTH
 
     def _error(self, message: str) -> SshError:
         self.log(f"ssh: {message}")
@@ -386,7 +392,7 @@ class AsyncSshMaster(SshMaster):
         async def connect(**more):
             return await asyncssh.create_connection(
                 lambda: _Client(self), self.cfg.host, self.cfg.port, username=self.username,
-                known_hosts=str(KNOWN_HOSTS), preferred_auth=AUTH,
+                known_hosts=str(KNOWN_HOSTS), preferred_auth=self._auth,
                 keepalive_interval=_pace[0], keepalive_count_max=_pace[1],
                 connect_timeout=timeout, login_timeout=timeout, **{**options, **more})
         try:

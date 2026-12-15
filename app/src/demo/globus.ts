@@ -39,9 +39,9 @@ function ls({ cluster, path }: { cluster: string; path?: string }): Listing {
 }
 
 const found: Collection[] = [
-  { id: 'a1b2c3d4-0000-4000-8000-000000000003', name: 'SDSC Expanse Lustre', owner: 'admin@sdsc.edu',
+  { id: 'a1b2c3d4-0000-4000-8000-000000000003', name: 'SDSC Expanse Lustre', owner: 'admin@example.edu',
     kind: 'GCSv5_mapped_collection', mine: false, best: true },
-  { id: 'a1b2c3d4-0000-4000-8000-000000000004', name: 'SDSC Expanse Projects', owner: 'admin@sdsc.edu',
+  { id: 'a1b2c3d4-0000-4000-8000-000000000004', name: 'SDSC Expanse Projects', owner: 'admin@example.edu',
     kind: 'GCSv5_mapped_collection', mine: false, best: false },
   { id: 'a1b2c3d4-0000-4000-8000-000000000005', name: 'Expanse test', owner: 'jdoe@example.edu',
     kind: 'GCSv5_guest_collection', mine: false, best: false },

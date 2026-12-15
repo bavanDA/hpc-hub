@@ -4,10 +4,10 @@ import { useEffect, useState } from 'react'
 import { t, tx } from '../../i18n'
 import { EButton } from '../e/EButton'
 import { Spinner } from '../ui/Spinner'
-import { duoSteps, duoWaiting, type DuoMethod, type DuoStep } from './duo'
+import { duoSteps, duoWaiting, resendButton, resentNote, type DuoMethod, type DuoStep } from './duo'
 import { copy } from './loginCopy'
 import { OnTop } from '../ui/OnTop'
-import type { Cluster } from '../../types/clusters'
+import type { Cluster, DuoResend } from '../../types/clusters'
 
 const demoLate = new URLSearchParams(location.search).get('duoafter')  // design work: ?duoafter=0 shows it at once
 const LATE = demoLate === null ? 60 : Number(demoLate)
@@ -53,23 +53,45 @@ function Steps({ rows }: { rows: DuoStep[] }) {
   )
 }
 
-export function DuoDialog({ cluster, name, method = 'push', step, onCancel, onRetry }: { cluster?: Cluster
-  name: string; method?: DuoMethod; step?: string; onCancel: () => void; onRetry: () => void }) {
+/** onResend sends the push again in the same sign-in, when resend says it can be. Where it can't (a web sign-in page,
+ * an older backend), onRetry starts the whole sign-in again, offered after a minute as before. */
+export function DuoDialog({ cluster, name, method = 'push', step, resend, onResend, onCancel, onRetry }: {
+  cluster?: Cluster; name: string; method?: DuoMethod; step?: string; resend?: DuoResend | null
+  onResend?: () => Promise<{ sent: boolean; in: number }>; onCancel: () => void; onRetry: () => void }) {
   const say = duoWaiting(method)
   const rows = duoSteps(cluster ?? { name }, method, step)
-  const [start] = useState(() => Date.now())
+  const [start, setStart] = useState(() => Date.now())
   const [now, setNow] = useState(start)
+  const [readyAt, setReadyAt] = useState(() => Date.now() + (resend?.in ?? 0) * 1000)
+  const [pressed, setPressed] = useState(false)  // the backend is asked: a second press does nothing
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
   }, [])
-  const s = Math.floor((now - start) / 1000)
+  useEffect(() => {  // each word from the backend
+    if (!resend) return
+    setNow(Date.now())
+    setReadyAt(Date.now() + resend.in * 1000)
+  }, [resend])
+  const pushes = resend && !resend.sending ? resend.count : 0
+  useEffect(() => { if (pushes) { setStart(Date.now()); setNow(Date.now()) } }, [pushes])  // a new push: from 0:00 again
+  const s = Math.max(0, Math.floor((now - start) / 1000))
   const late = s >= LATE
   const time = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  const again = onResend ? resendButton(resend, readyAt, now, method) : null
+  const note = resentNote(resend, method) || say.text
+  const press = () => {
+    if (!onResend || pressed) return
+    setPressed(true)
+    onResend().then((r) => { if (!r.sent) setReadyAt(Date.now() + r.in * 1000) }).catch(() => {})  // quiet: onResend says it
+      .finally(() => setPressed(false))
+  }
   const buttons = (
     <div className="mt-1 flex w-full gap-2">
       <EButton className="flex-1" onClick={onCancel}>{t('clusters.signIn.stop')}</EButton>
-      {late && <EButton kind="primary" className="flex-1" onClick={onRetry}>{copy.newPush}</EButton>}
+      {again && <EButton kind="primary" className="flex-1 tabular-nums" disabled={again.off || pressed} onClick={press}>
+        {again.label}</EButton>}
+      {late && !resend && <EButton kind="primary" className="flex-1" onClick={onRetry}>{copy.newPush}</EButton>}
     </div>
   )
   if (rows.length) {
@@ -80,7 +102,7 @@ export function DuoDialog({ cluster, name, method = 'push', step, onCancel, onRe
             bg-window px-6 pt-6 pb-5 shadow-[var(--shadow-dialog)]">
             <h2 className="text-xl font-semibold">{t('clusters.duo.signingInTo', { name })}</h2>
             <Steps rows={rows} />
-            <p className="text-sm text-dim">{late ? copy.duoLate : say.text}
+            <p className="text-sm text-dim">{late ? copy.duoLate : note}
               <span className="ml-1.5 tabular-nums text-faint">{time}</span></p>
             {buttons}
           </div>
@@ -99,7 +121,7 @@ export function DuoDialog({ cluster, name, method = 'push', step, onCancel, onRe
           {late
             ? <p className="text-dim">{copy.duoLate}</p>
             : <p className="text-dim">{tx('clusters.duo.isWaiting', { name: <b className="font-semibold text-text">{name}</b> })}<br />
-                {say.text}</p>}
+                {note}</p>}
           {!late && <div className="mt-2"><Spinner size={32} /></div>}
           <p className="text-sm text-dim tabular-nums">{t('clusters.duo.waitingFor', { time })}</p>
           {buttons}

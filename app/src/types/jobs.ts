@@ -16,6 +16,7 @@ export type Job = {
   qos: string
   billing: number
   factor: number // QoS usage factor, 0 = free
+  gpu: string // "2 × A100"; "" for none
   from_app: boolean
   su_spent: number
   su_max: number

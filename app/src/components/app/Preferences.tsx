@@ -5,6 +5,7 @@
 import { CircleHelp, Contrast, Power, RefreshCw, Server, Settings2, Smartphone, SquareTerminal, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
+import { FONT_SIZES, installedFonts, setFonts, TEXT_SIZES, type TextSize } from '../../fonts'
 import { t } from '../../i18n'
 import { call } from '../../rpc'
 import { THEMES } from '../../theme'
@@ -36,7 +37,7 @@ import { PhonePage } from './PhonePage'
 import { needsSignIn, setupUrl, university, type SetupStatus } from './setup'
 import { lastPage, LAYOUT, PAGES, rememberPage, search, toTop, type Item, type PageId, type RowId } from './settingsPages'
 import { ThemePicker } from './ThemePicker'
-import { experimentsOf, type Experiments, type Preferences, type Profiles } from './types'
+import { experimentsOf, fontsOf, type Experiments, type Preferences, type Profiles } from './types'
 
 const ICONS: Record<PageId, LucideIcon> = {
   general: Contrast, clusters: Server, terminals: SquareTerminal, phone: Smartphone, updates: RefreshCw, help: CircleHelp,
@@ -57,6 +58,7 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
   const [page, setPage] = useState<PageId>(() => lastPage())
   const [query, setQuery] = useState('')
   const grid = useRef<HTMLDivElement>(null)
+  const [fonts] = useState(() => installedFonts())  // the fixed-width fonts this computer has, looked for once
   useEffect(() => {
     call<SetupStatus>('setup.status').then(setSetup).catch(noted('Could not read the setup status'))
     call<Preferences>('preferences.get').then(setPrefs).catch((e: Error) => toast(t('app.settings.couldNotLoad', { error: e.message })))
@@ -76,6 +78,7 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
       setMonitorBar(p.monitor_bar)
       setDictionary(p.dictionary)
       setMenuBar(!!p.menu_bar)
+      setFonts(fontsOf(p))
     }).catch((e: Error) => toast(t('app.settings.couldNotSave', { error: e.message })))
   }
   // to the top first, while the old page is still there to scroll (see toTop)
@@ -94,7 +97,29 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
     const opens = (key: RowId, label: string, press: () => void, more: { sub?: string; danger?: boolean } = {}): Drawn[] =>
       [{ key, words: words(label, more.sub), node: <Row key={key} label={label} sub={more.sub} danger={more.danger} opens onPress={press} /> }]
 
+    // a size to pick for terminals or code: the usual ones, and the one app.toml holds when it is not among them
+    const size = (key: RowId, label: string, value: number, change: (n: number) => void): Drawn[] => {
+      const sizes = FONT_SIZES.includes(value) ? FONT_SIZES : [...FONT_SIZES, value].sort((a, b) => a - b)
+      return [{ key, words: words(label, t('app.settings.fonts')), node: <Row key={key} label={label}>
+        <Select label={label} value={String(value)} options={sizes.map((n): [string, string] => [String(n), String(n)])}
+          onChange={(v) => change(Number(v))} /></Row> }]
+    }
+    const families = [...new Set([...fonts, prefs.mono_font].filter(Boolean))]
     const rows: Record<RowId, () => Drawn[]> = {
+      // 2026-12-12: the window's text in four sizes, and the font and sizes of terminals and code (fonts.ts)
+      textSize: () => [{ key: 'textSize', words: words(t('app.settings.textSize'), t('app.settings.textSizeNote')),
+        node: <Row key="textSize" label={t('app.settings.textSize')} sub={t('app.settings.textSizeNote')}>
+          <Select label={t('app.settings.textSize')} value={prefs.text_size}
+            options={TEXT_SIZES.map((s): [TextSize, string] => [s, t(`app.settings.textSizes.${s}`)])}
+            onChange={(text_size) => save({ text_size })} /></Row> }],
+      monoFont: () => [{ key: 'monoFont', words: words(t('app.settings.monoFont'), t('app.settings.monoFontNote')),
+        node: <Row key="monoFont" label={t('app.settings.monoFont')} sub={t('app.settings.monoFontNote')}>
+          <Select label={t('app.settings.monoFont')} value={prefs.mono_font}
+            options={[['', t('app.settings.monoDefault')], ...families.map((f): [string, string] => [f, f])]}
+            onChange={(mono_font) => save({ mono_font })} /></Row> }],
+      terminalSize: () => size('terminalSize', t('app.settings.terminalSize'), prefs.terminal_font_size,
+        (terminal_font_size) => save({ terminal_font_size })),
+      codeSize: () => size('codeSize', t('app.settings.codeSize'), prefs.code_font_size, (code_font_size) => save({ code_font_size })),
       theme: () => [{ key: 'theme', words: words(t('app.settings.theme'), ...THEMES.map((th) => t(`app.settings.themes.${th.id}`))),
         node: <div key="theme" className="border-b border-line px-5 py-4">
           <ThemePicker value={prefs.appearance} onChange={(appearance) => save({ appearance })} /></div> }],

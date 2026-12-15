@@ -12,6 +12,7 @@ import { RenameDialog } from './RenameDialog'
 import { tabKey } from './tabKey'
 import { close, update } from './tabs'
 import { getTab } from './tabStore'
+import { canMoveOut, moveOut } from './window/tabWindow'
 
 /** What the menu acts on: a listed session, or an open tab's. */
 export type Target = { cluster: string; name: string; kind: 'tmux' | 'screen'; node: string; title: string }
@@ -26,6 +27,7 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
   const [dialog, setDialog] = useState<'rename' | 'stop' | null>(null)
   const params = { cluster: target.cluster, session: target.name, node: target.node }
   const key = tabKey(target.cluster, target.name)
+  const open = getTab(key)
 
   const run = (method: string, extra: Record<string, unknown>, after: () => void = () => {}) => {
     call(method, { ...params, ...extra })
@@ -38,13 +40,16 @@ export function SessionMenu({ target, onChanged }: { target: Target; onChanged: 
     // Clicks in the menu and its dialogs are not clicks on the row it sits in
     <span className="contents" onClick={(e) => e.stopPropagation()}>
       <span ref={button}>
-        <IconButton icon={MoreVertical} label={t('terminals.menu.session')} size={16} onClick={() => {
+        <IconButton icon={MoreVertical} label={t('terminals.menu.session')} size={16} tip={!at} onClick={() => {
           const r = button.current!.getBoundingClientRect()
           setAt({ x: r.left, y: r.bottom + 4 })
         }} />
       </span>
       {at && (
         <Popover x={at.x} y={at.y} onClose={() => setAt(null)}>
+          {open && canMoveOut(open) && (
+            <MenuItem onClick={() => { setAt(null); void moveOut(open) }}>{t('terminals.window.open')}</MenuItem>
+          )}
           <MenuItem onClick={() => { setAt(null); setDialog('rename') }}>{t('terminals.menu.rename')}</MenuItem>
           <MenuItem danger onClick={() => { setAt(null); setDialog('stop') }}>{t('terminals.menu.stop')}</MenuItem>
         </Popover>

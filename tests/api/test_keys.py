@@ -33,6 +33,16 @@ def test_mine_create_once(home):
     assert keys.create() == made == keys.mine()  # a second create gives the same key
 
 
+def test_mine_is_only_ever_a_checked_public_key_line(home):
+    d = home / ".ssh"
+    d.mkdir()
+    (d / "id_ed25519").write_text("private")
+    (d / "id_ed25519.pub").write_text("ssh-ed25519 AAAAC3 jdoe@laptop\nssh-rsa AAAAB3 jdoe@laptop\n")
+    assert keys.mine() is None
+    (d / "id_ed25519.pub").write_text("ssh-ed25519 AAAAC3 jdoe@laptop\n")
+    assert keys.mine()["public"] == "ssh-ed25519 AAAAC3 jdoe@laptop"
+
+
 def test_use_a_key_you_already_have(home):
     h = hub_mod._hub
     h.save_clusters = lambda: setattr(h, "saved", True)

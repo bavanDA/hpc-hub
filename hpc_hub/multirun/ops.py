@@ -85,6 +85,7 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
     f = shell_path(folder)
     ignore = " ".join(shlex.quote(x) for x in IGNORE)
     sync = f"{run_files.base(rid)}/sync"
+    reports = f"{run_files.folder(rid)}/reports"
     return "\n".join([
         GH_PATH,
         "fail() { echo \"error=$1\"; [ -n \"${2:-}\" ] && echo \"detail=$(printf '%s' \"$2\" | tr '\\n' ' ')\"; "
@@ -119,6 +120,9 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         "fi",
         'echo "url=$url"',
         "command -v gh >/dev/null 2>&1 && gh auth setup-git >/dev/null 2>&1",  # jobs push with gh's sign-in
+        # the end of a failed job's output goes on GitHub only when GitHub itself says nobody else can read it there
+        '[ "$(gh repo view "$url" --json isPrivate --jq .isPrivate 2>/dev/null)" = true ] && private=yes || private=no',
+        'echo "private=$private"',
         # the run's own branch, in this cluster's sync clone
         f"S={sync}",
         'if [ ! -d "$S/.git" ]; then',
@@ -132,6 +136,8 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         '  out=$(git -C "$S" pull -q --rebase 2>&1) || fail sync "$out"',
         "fi",
         run_files.write_command('"$S"', files) + " || fail sync",
+        f'if [ "$private" = yes ]; then mkdir -p "$S/{reports}" && '
+        f"printf '%s\\n' {shlex.quote(str(t('backend.multirun.reportsReadme')))} > \"$S/{reports}/README.md\"; fi",
         f'git -C "$S" add -A -- {run_files.folder(rid)} && {{ git -C "$S" diff --cached --quiet || '
         f'git -C "$S" $who commit -q -m "Run {rid}"; }} || fail sync',
         f'out=$(git -C "$S" push -q -u origin {run_files.BRANCH} 2>&1) || fail push "$out"',
@@ -179,12 +185,12 @@ def data_step(run: dict, source: str, data: str, copy_chats: bool) -> dict | Non
     """What still has to be copied that git doesn't carry (big files, data, results kept out of git), for the
     caller to start with the projects' copy (api/methods/projects_copy.py projects.copy: to, into, how, skip,
     chats). It copies the folder into <into>/<the source folder's name>: "same_name" says whether that is the
-    cluster's folder. None when data is "none"."""
+    cluster's folder. None when data is "none". A cluster with Jobs here off gets no copy: no job runs there."""
     if data not in ("globus", "laptop"):
         return None
     src = _cluster(run, source)["folder"].rstrip("/")
     name = posixpath.basename(src)
-    others = [c for c in run["clusters"] if c["id"] != source]
+    others = [c for c in run["clusters"] if c["id"] != source and c.get("jobs") is not False]
     return {"how": data, "from": source, "to": [c["id"] for c in others], "name": name,
             "into": {c["id"]: posixpath.dirname(c["folder"].rstrip("/")) or "~" for c in others},
             "same_name": {c["id"]: posixpath.basename(c["folder"].rstrip("/")) == name for c in others},
@@ -193,13 +199,14 @@ def data_step(run: dict, source: str, data: str, copy_chats: bool) -> dict | Non
 
 def setup(sessions: dict[str, Any], run: dict, source: str, data: str, copy_chats: bool, say: Say) -> dict:
     """The project on GitHub (private) with the run's files, and cloned into its folder on every other cluster.
-    Returns {"ok", "repo": url, "branch", "big_files", "uncommitted", "ignored", "clusters": {id: {"ok", "text",
+    Returns {"ok", "repo": url, "private": whether failed jobs' output goes in its reports/, "branch",
+    "big_files", "uncommitted", "ignored", "clusters": {id: {"ok", "text",
     "folder"}}, "data": data_step(...)}. Stops at the first problem on the source; another cluster's problem
     is only that cluster's."""
     run = run_files.normalized(run)
     plan = run_files.plan_of(run)
-    out: dict = {"ok": False, "repo": "", "branch": "", "big_files": [], "uncommitted": 0, "ignored": [],
-                 "clusters": {}, "data": None}
+    out: dict = {"ok": False, "repo": "", "private": False, "branch": "", "big_files": [], "uncommitted": 0,
+                 "ignored": [], "clusters": {}, "data": None}
     src_c = _cluster(run, source)
     s = sessions.get(source)
     name = _name(s, src_c)
@@ -215,7 +222,7 @@ def setup(sessions: dict[str, Any], run: dict, source: str, data: str, copy_chat
         return out
     kv = _kv(res.stdout)
     out.update(big_files=kv.get("big", []), ignored=kv.get("ignored", []), branch=_one(kv, "branch"),
-               repo=_one(kv, "url"))
+               repo=_one(kv, "url"), private=_one(kv, "private") == "yes")
     out["uncommitted"] = int(_one(kv, "dirty").strip() or 0) if _one(kv, "dirty").strip().isdigit() else 0
     if _one(kv, "ok") != "yes":
         if not _one(kv, "error"):
@@ -312,6 +319,15 @@ def _longest_minutes(cid: str, profile) -> int | None:
     return lim.longest(profile.partition, profile.qos)[0] if lim else None
 
 
+def _whole_nodes(cid: str, partition: str) -> bool:
+    try:
+        lim = slurm_limits.cached(cid)
+    except (OSError, ValueError):  # quiet: _longest_minutes says so in the log
+        return False
+    rules = lim.rules.get(partition or lim.default_partition, {}) if lim else {}
+    return rules.get("OverSubscribe", "").startswith("EXCLUSIVE")
+
+
 def install_scrontab_command(run_id: str, entry: str) -> str:
     """Your scrontab with this run's lines put in (replacing older ones of the run); everything else stays."""
     b = run_files.base(run_id)
@@ -322,14 +338,16 @@ def install_scrontab_command(run_id: str, entry: str) -> str:
 
 
 def submit(sessions: dict[str, Any], run: dict, say: Say) -> dict:
-    """sbatch every job on every cluster of the run, in its order and with its nice, then start the cluster's
-    watcher. Returns {cluster id: {"jobs": {job: slurm id}, "later": [jobs the queue didn't take: the watcher
-    sends them], "watcher": "scrontab" | "job:<id>" | "", "error": ""}}."""
+    """sbatch every job on every cluster of the run, in its order and with its nice, then start the watcher on the
+    agent's cluster. Returns {cluster id: {"jobs": {job: slurm id}, "later": [jobs the queue didn't take: they go
+    when there is room (bin/tidy.sh)], "watcher": "scrontab" | "job:<id>" | "" (the agent is elsewhere),
+    "error": ""}}."""
     run = run_files.normalized(run)
     plan = run_files.plan_of(run)
     out = {}
     for entry in plan["clusters"]:
-        if entry["eligible"]:
+        # Jobs here off: no job goes there, but it gets the sync clone, and the watcher where the agent is
+        if entry["eligible"] or entry.get("jobs") is False:
             out[entry["id"]] = _submit_one(sessions.get(entry["id"]), run, plan, entry, say)
     return out
 
@@ -338,6 +356,7 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
     cid, rid = entry["id"], run["id"]
     c = _cluster(run, cid)
     name = _name(s, c)
+    watched = bool(c.get("agent"))
     res_out: dict = {"jobs": {}, "later": [], "watcher": "", "error": ""}
     if s is None:
         res_out["error"] = t("backend.multirun.notConnected", cluster=name)
@@ -352,34 +371,21 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
         scron = scrontab_usable(_one(kv, "scrontab_rc"), _one(kv, "scrontab_says"))
         profile = run_files.cluster_profile(run, cid, s.cfg.profile)
         files = run_files.cluster_files(run, plan, cid, profile, _settings(s, c.get("agent") or "claude"),
-                                        "scrontab" if scron else "job")
-        if not scron:
-            files["watch-job.sh"] = run_files.watch_job_script(rid, cid, profile, _longest_minutes(cid, profile),
-                                                               home)
+                                        "none" if not watched else "scrontab" if scron else "job")
+        small = run_files.watch_profile(run, cid, s.cfg.profile, _whole_nodes(cid, profile.partition))
+        if watched and not scron:
+            files["watch-job.sh"] = run_files.watch_job_script(rid, cid, small, _longest_minutes(cid, small), home)
         put = _run(s, run_files.write_command(run_files.base(rid), files))
         if put.returncode != 0:
             res_out["error"] = t("backend.multirun.error.writeFailed", cluster=name,
                                  error=_tail(put.stderr) or f"exit {put.returncode}")
             return res_out
-        jobs = " ".join(shlex.quote(j) for j in entry["order"])
-        sent = _run(s, f"sh {run_files.sync_bin(rid)}/send.sh {rid} {shlex.quote(cid)} {jobs}")
-        why = ""
-        for line in sent.stdout.splitlines():
-            parts = line.split(" ", 2)
-            if parts[0] == "ok" and len(parts) == 3:
-                res_out["jobs"][parts[1]] = parts[2].strip()
-            elif parts[0] == "fail" and len(parts) >= 2:
-                why = parts[2].strip() if len(parts) == 3 else ""
-        res_out["later"] = [j for j in entry["order"] if j not in res_out["jobs"]]
-        if not res_out["jobs"]:
-            res_out["error"] = t("backend.multirun.submit.noneSent", cluster=name,
-                                 error=why or _tail(sent.stderr) or f"exit {sent.returncode}")
-            # the watcher still starts: it sends them when the queue takes them
-        elif res_out["later"]:
-            say(t("backend.multirun.submit.queueFull", cluster=name, n=len(res_out["jobs"]),
-                  rest=len(res_out["later"])))
+        if entry["order"]:  # none with Jobs here off: send.sh never runs there
+            _send(s, rid, cid, name, entry["order"], res_out, say)
+        if not watched:
+            return res_out
         if scron:
-            w = _kv(_run(s, install_scrontab_command(rid, run_files.scrontab_entry(rid, cid, profile, home))).stdout)
+            w = _kv(_run(s, install_scrontab_command(rid, run_files.scrontab_entry(rid, cid, small, home))).stdout)
             res_out["watcher"] = _one(w, "watcher")
         else:
             b = run_files.base(rid)
@@ -396,18 +402,39 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
     return res_out
 
 
+def _send(s: Any, rid: str, cid: str, name: str, order: list[str], res_out: dict, say: Say) -> None:
+    """The cluster's jobs into its queue (bin/send.sh): res_out's "jobs", "later" and "error"."""
+    jobs = " ".join(shlex.quote(j) for j in order)
+    sent = _run(s, f"sh {run_files.sync_bin(rid)}/send.sh {rid} {shlex.quote(cid)} {jobs}")
+    why = ""
+    for line in sent.stdout.splitlines():
+        parts = line.split(" ", 2)
+        if parts[0] == "ok" and len(parts) == 3:
+            res_out["jobs"][parts[1]] = parts[2].strip()
+        elif parts[0] == "fail" and len(parts) >= 2:
+            why = parts[2].strip() if len(parts) == 3 else ""
+    res_out["later"] = [j for j in order if j not in res_out["jobs"]]
+    if not res_out["jobs"]:
+        res_out["error"] = t("backend.multirun.submit.noneSent", cluster=name,
+                             error=why or _tail(sent.stderr) or f"exit {sent.returncode}")
+        # the watcher still starts, and they go when the queue takes them
+    elif res_out["later"]:
+        say(t("backend.multirun.submit.queueFull", cluster=name, n=len(res_out["jobs"]), rest=len(res_out["later"])))
+
+
 # ---------------------------------------------------------------- status
 
 # the last thing a cluster logged about a job, as a board cell
 CELL = {"submitted": "waiting", "resubmitted": "waiting", "claimed": "running", "started": "running",
         "finished": "done", "failed": "failed", "fixed": "fixed", "cancelled": "cancelled", "tie-yield": "tie",
-        "lost": "lost"}
+        "lost": "lost", "noclaim": "noclaim"}
 EVENTS_SHOWN = 200
 
 
-def status_script(run_id: str, folder: str) -> str:
-    """This cluster's queue and watcher, and the run's shared files: from the sync clone (after a fetch, so they
-    are as GitHub has them, plus this cluster's events not pushed yet), else from the project folder."""
+def status_script(run_id: str, folder: str, cid: str = "") -> str:
+    """This cluster's queue, watcher, SU cap and SU used (bin/cap.sh: none in a run of an older HPC Hub), and the
+    run's shared files: from the sync clone (after a fetch, so they are as GitHub has them, plus this cluster's events
+    not pushed yet), else from the project folder."""
     d = run_files.folder(run_id)
     f = shell_path(folder) if folder else '""'
     return "\n".join([
@@ -417,13 +444,15 @@ def status_script(run_id: str, folder: str) -> str:
         "if q=$(squeue -h -u \"${USER:-$(id -un)}\" -o '%i|%j|%T' 2>/dev/null </dev/null); then",
         f"  echo \"@@QUEUE\"; printf '%s\\n' \"$q\" | grep '|{run_files.JOB_PREFIX}{run_id}-'",
         "fi",
+        *([f'if [ -f "$S/{d}/bin/cap.sh" ]; then echo "@@SU"; sh "$S/{d}/bin/cap.sh" {run_id} {shlex.quote(cid)} '
+           "</dev/null 2>/dev/null; fi"] if cid else []),
         'if [ -d "$S/.git" ]; then G="$S"; git -C "$G" fetch -q 2>/dev/null </dev/null && ref="@{u}" || ref=HEAD',
         f'elif [ -d "$F/.git" ]; then G="$F"; git -C "$G" fetch -q origin {run_files.BRANCH} 2>/dev/null </dev/null '
         "&& ref=FETCH_HEAD || ref=''",
         "else G=''; fi",
         'if [ -n "$G" ] && [ -n "$ref" ]; then',
         f'  echo "@@RUN"; git -C "$G" show "$ref:{d}/run.json" 2>/dev/null',
-        f'  for p in $(git -C "$G" ls-tree --name-only "$ref" {d}/claims/ {d}/order/ 2>/dev/null); do',
+        f'  for p in $(git -C "$G" ls-tree --name-only "$ref" {d}/claims/ {d}/order/ {d}/caps/ 2>/dev/null); do',
         '    echo "@@FILE ${p#*/runs/*/}"; git -C "$G" show "$ref:$p" 2>/dev/null; done',
         f'  echo "@@EVENTS"; git -C "$G" show "$ref:{d}/events.log" 2>/dev/null',
         f'  [ "$G" = "$S" ] && cat "$S/{d}/events.log" 2>/dev/null',
@@ -434,10 +463,10 @@ def status_script(run_id: str, folder: str) -> str:
 
 
 def parse_status(text: str) -> dict:
-    """status_script's answer: {"look", "watcher", "queue": {name: state} | None, "run", "claims", "order",
-    "events": [line], "notes"}."""
-    out: dict = {"look": None, "watcher": "", "queue": None, "run": None, "claims": {}, "order": {}, "events": [],
-                 "notes": ""}
+    """status_script's answer: {"look", "watcher", "queue": {name: state} | None, "su": {"cap", "spent"} | None,
+    "run", "claims", "order", "caps": {cluster id: SU}, "events": [line], "notes"}."""
+    out: dict = {"look": None, "watcher": "", "queue": None, "su": None, "run": None, "claims": {}, "order": {},
+                 "caps": {}, "events": [], "notes": ""}
     part, buf, name = "", [], ""
 
     def close():
@@ -452,6 +481,12 @@ def parse_status(text: str) -> dict:
                 bits = line.strip().split("|")
                 if len(bits) == 3:
                     out["queue"][bits[1]] = bits[2]
+        elif part == "SU":
+            kv = {k: v.strip() for k, _, v in (line.partition("=") for line in buf)}
+            out["su"] = {k: int(kv[k]) if kv.get(k, "").isdigit() else None for k in ("cap", "spent")}
+        elif part == "FILE" and name.startswith("caps/"):
+            if body.isdigit():
+                out["caps"][name[5:]] = int(body)
         elif part == "RUN":
             try:
                 out["run"] = json.loads(body) if body else None
@@ -501,9 +536,24 @@ def _events(lines: list[str]) -> list[tuple[int, str, str, str, str, str]]:
     return sorted(out, key=lambda e: e[0])
 
 
+def _round(job: str, events: list) -> int:
+    """How many times the job was fixed (bin/common.sh fixes): a claim made before the last fix no longer holds."""
+    return sum(1 for e in events if e[2] == "fixed" and e[3] == job)
+
+
+def _owner(claim: list[str], round_: int) -> str:
+    """The cluster that has the job (bin/common.sh owner). A claim without a round is from an older HPC Hub, where
+    the cluster that fixed a job kept it."""
+    if len(claim) > 3 and claim[3].isdigit() and int(claim[3]) < round_:
+        return ""
+    return claim[0] if claim else ""
+
+
 def _cell(job: str, cid: str, live: str | None, known: bool, events: list, owner: str) -> str:
     if live:
-        return "running" if live in ("RUNNING", "COMPLETING") else "waiting"
+        if live in ("RUNNING", "COMPLETING"):
+            return "running"
+        return "fixed" if any(e[1] == cid and e[2] == "resubmitted" and e[3] == job for e in events) else "waiting"
     mine = [e for e in events if e[1] == cid and e[3] == job and e[2] in CELL]
     cell = CELL[mine[-1][2]] if mine else "waiting"
     if known and cell in ("waiting", "running") and mine:
@@ -514,9 +564,10 @@ def _cell(job: str, cid: str, live: str | None, known: bool, events: list, owner
 
 def status(sessions: dict[str, Any], run_id: str, folder_by_cluster: dict[str, str]) -> dict:
     """The run's board: {"jobs": [{"name", "cells": {cluster id: waiting|running|cancelled|tie|failed|fixed|done|
-    lost}}], "watchers": {cluster id: {"agent", "last_look", "kind"}}, "notes": [{"time", "who", "text"}],
-    "events": [line], "clusters": {cluster id: {"answered": bool, "error": str}}}. The shared files come from the
-    first cluster that has them; each connected cluster adds its own queue and watcher."""
+    lost|noclaim|capped|nojobs (Jobs here off)}}], "watchers": {cluster id: {"agent", "last_look", "kind"}},
+    "notes": [{"time", "who", "text"}], "events": [line], "clusters": {cluster id: {"answered": bool, "error": str}}}.
+    The shared files come from the first cluster that has them; each connected cluster adds its own queue and
+    watcher."""
     looks: dict[str, dict] = {}
     answered: dict[str, dict] = {}
     for cid, folder in folder_by_cluster.items():
@@ -525,33 +576,85 @@ def status(sessions: dict[str, Any], run_id: str, folder_by_cluster: dict[str, s
             answered[cid] = {"answered": False, "error": t("backend.multirun.notConnected", cluster=cid)}
             continue
         try:
-            looks[cid] = parse_status(_run(s, status_script(run_id, folder), timeout=60).stdout)
+            looks[cid] = parse_status(_run(s, status_script(run_id, folder, cid), timeout=60).stdout)
             answered[cid] = {"answered": True, "error": ""}
         except (OSError, subprocess.SubprocessError) as e:
             why = t("backend.multirun.unreachable", cluster=_name(s, {"id": cid}), error=message(e))
             answered[cid] = {"answered": False, "error": why}
     shared = next((x for x in looks.values() if x["run"]), None) or {"run": None, "claims": {}, "order": {},
-                                                                      "notes": ""}
+                                                                      "caps": {}, "notes": ""}
     run = shared["run"] or {"clusters": [{"id": c} for c in folder_by_cluster], "jobs": []}
     events = _events([line for x in looks.values() for line in x["events"]])
     clusters = [c["id"] for c in run["clusters"]]
+    off = {c["id"] for c in run["clusters"] if c.get("jobs") is False}  # Jobs here off: no job goes there
+    su = _su(clusters, looks, shared.get("caps") or {})
     jobs = []
     for j in run.get("jobs", []):
-        owner = (shared["claims"].get(j["name"]) or [""])[0]
+        owner = _owner(shared["claims"].get(j["name"]) or [], _round(j["name"], events))
         cells = {}
         for cid in clusters:
+            if cid in off:
+                cells[cid] = "nojobs"
+                continue
             if shared["order"] and j["name"] not in shared["order"].get(cid, []):
                 continue  # not one of this cluster's jobs (too big for it)
             look = looks.get(cid)
             queue = look["queue"] if look else None
             live = (queue or {}).get(run_files.job_name(run_id, j["name"]))
             cells[cid] = _cell(j["name"], cid, live, queue is not None, events, owner)
+            if not live and cells[cid] in ("waiting", "cancelled") and owner in ("", cid) and _full(su.get(cid)):
+                cells[cid] = "capped"  # not sent there, or its waiting copy cancelled, for the SU cap
         jobs.append({"name": j["name"], "cells": cells, "claimed_by": owner})
     watchers = {c["id"]: {"agent": c.get("agent", ""), "last_look": looks[c["id"]]["look"] if c["id"] in looks
                           else None, "kind": looks[c["id"]]["watcher"] if c["id"] in looks else ""}
                 for c in run["clusters"]}
     return {"jobs": jobs, "watchers": watchers, "notes": parse_notes(shared["notes"]),
-            "events": [e[5] for e in events][-EVENTS_SHOWN:], "clusters": answered}
+            "events": [e[5] for e in events][-EVENTS_SHOWN:], "clusters": answered, "su": su}
+
+
+def _su(clusters: list[str], looks: dict[str, dict], caps: dict[str, int]) -> dict[str, dict]:
+    """Each cluster's {"spent", "cap"}: what the cluster itself says (bin/cap.sh), else its cap on GitHub with the SU
+    used not known (not connected). None of a cluster that said nothing and has no cap: a run of an older HPC Hub
+    shows no SU lines at all."""
+    out = {}
+    for cid in clusters:
+        own = (looks.get(cid) or {}).get("su")
+        if own:
+            out[cid] = own
+        elif cid in caps:
+            out[cid] = {"spent": None, "cap": caps[cid]}
+    return out
+
+
+def _full(su: dict | None) -> bool:
+    """The cluster reached its SU cap: no new job starts there (bin/common.sh capped)."""
+    return bool(su) and su["cap"] is not None and su["spent"] is not None and su["spent"] >= su["cap"]
+
+
+def set_cap(s: Any, run: dict, cid: str, cap: int | None) -> dict:
+    """A new SU cap on cid (None: none), set on that cluster (bin/cap.sh), then its housekeeping at once (tidy.sh):
+    its waiting copies are cancelled at the cap, or the jobs held back by it go under a higher one."""
+    name = _name(s, _cluster(run, cid))
+    res = _run(s, f"sh {run_files.sync_bin(run['id'])}/cap.sh {run['id']} {shlex.quote(cid)} "
+                  f"{'none' if cap is None else int(cap)} </dev/null")
+    kv = _kv(res.stdout)
+    if "cap" not in kv:
+        if res.returncode == 127 or "No such file" in res.stderr:
+            raise RuntimeError(t("backend.multirun.capOld", cluster=name))
+        raise RuntimeError(t("backend.multirun.capFailed", cluster=name,
+                             error=_tail(res.stderr) or f"exit {res.returncode}"))
+    tidy(s, run["id"], cid)
+    spent = _one(kv, "spent")
+    return {"cap": cap, "spent": int(spent) if spent.isdigit() else None}
+
+
+# ---------------------------------------------------------------- housekeeping
+
+def tidy(s: Any, run_id: str, cid: str) -> str:
+    """One round of bin/tidy.sh on a cluster without the agent: "open", "done", "stopped", or "" when it didn't say
+    (no run there, or the cluster didn't answer as it should)."""
+    res = _run(s, f"sh {run_files.sync_bin(run_id)}/tidy.sh {run_id} {shlex.quote(cid)} </dev/null", timeout=180)
+    return _one(_kv(res.stdout), "state")
 
 
 # ---------------------------------------------------------------- stop

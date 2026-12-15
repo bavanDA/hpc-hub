@@ -26,7 +26,8 @@ export function JobRow({ job: j, cols, anyCancel, picked, onPick, onOpen, onCanc
       case 'user': return <span className="text-dim">{j.user}</span>
       case 'state': return <StatusPill state={j.state}>{stateName(j.state)}</StatusPill>
       case 'time': return <TimeUsed job={j} />
-      case 'res': return <>{j.cpus} · {memText(j.mem)}</>
+      case 'res': return <>{j.cpus} · {memText(j.mem)}
+        {j.gpu && <span className="block text-sm text-dim">{j.gpu}</span>}</>
       case 'su': return <span className={j.factor === 0 ? 'text-dim' : ''}>{j.su}</span>  // factor 0: free, in any language
       case 'where': return j.reason
         ? <span className="block w-[220px] whitespace-normal text-dim @max-[820px]:w-[150px]">
@@ -45,7 +46,7 @@ export function JobRow({ job: j, cols, anyCancel, picked, onPick, onOpen, onCanc
       {cols.map((c) => (
         <td key={c.key} className={`px-3 ${c.grow ? 'py-1.5' : 'whitespace-nowrap'}
           ${NUMBERS.has(c.key) ? 'tabular-nums' : ''} ${anyCancel ? '' : 'first:pl-4'} ${c.right ? 'text-right' : ''}
-          ${c.grow ? 'max-w-0 min-w-[160px]' : ''} ${c.hide ?? ''}`}>{cell(c)}</td>
+          ${c.grow ? 'max-w-0 min-w-[160px]' : ''}`}>{cell(c)}</td>
       ))}
       {anyCancel && (
         <td className={`sticky right-0 pr-2 pl-1 text-right ${picked  // solid, so the row's tint shows the same here

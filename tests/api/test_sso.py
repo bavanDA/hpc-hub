@@ -274,3 +274,27 @@ def test_every_window_stops_filling_in_when_you_use_the_page():
           / "WebSignInPlugin.kt")
     if kt.exists():
         assert '"off" -> off = true' in kt.read_text()
+
+
+def test_the_sign_in_window_knows_duos_page():
+    """2026-12-11: it tells HPC Hub when Duo's push is on its way, so it can be sent again (session.py SSO_PUSH)."""
+    pytest.importorskip("gi")
+    from hpc_hub.connect.sso import is_duo
+    assert is_duo("https://api-0a1b2c3d.duosecurity.com/frame/v4/auth/prompt?sid=x")
+    for other in ("https://login.microsoftonline.com/common", "https://duosecurity.com.example.org/", "about:blank", "",
+                  "https://notduosecurity.com/"):
+        assert not is_duo(other), other
+
+
+def test_the_sign_in_window_tells_of_the_push_once(monkeypatch):
+    pytest.importorskip("gi")
+    from types import SimpleNamespace
+
+    from hpc_hub.connect import sso
+    from hpc_hub.connect.session import SSO_PUSH
+    told = []
+    monkeypatch.setattr(sso, "ask_app", told.append)
+    window = SimpleNamespace(told=False)
+    for _ in range(3):  # Duo's page loads again, and the wait after the password runs out
+        assert sso.SsoWindow.push_sent(window) is False  # a timer that doesn't run again
+    assert told == [SSO_PUSH]

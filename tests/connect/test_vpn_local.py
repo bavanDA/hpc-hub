@@ -777,12 +777,76 @@ def test_a_copy_unused_for_a_week_goes(tmp_path, monkeypatch):
     old = vpn_local.lasting(oc, tunnel)[1].parent
     week = time.time() - (vpn_local.KEEP_DAYS + 1) * 86400
     os.utime(old / vpn_local.DONE, (week, week))
-    half = old.parent / ".abc.123"
+    half = old.parent / ".0123456789abcdef.123"
     half.mkdir()
     os.utime(half, (time.time() - 2 * 86400,) * 2)
     _app(tmp_path, monkeypatch, b"v2")
     vpn_local.lasting(oc, tunnel)
     assert not old.exists() and not half.exists()
+
+
+def _windows_app(tmp_path, monkeypatch, version: bytes = b"v1"):
+    """The same, installed where Windows' installer puts it: %LOCALAPPDATA%\\HPC Hub, whose vpn folder is also where
+    the copies go."""
+    monkeypatch.setattr(vpn_local, "LINUX", False)  # the openconnect that ships is the only one
+    monkeypatch.setattr(vpn_local, "_copies", lambda: tmp_path / "HPC Hub" / "vpn")
+    return _app(tmp_path, monkeypatch, version)
+
+
+def _aged(folder: Path, days: float) -> None:
+    when = time.time() - days * 86400
+    os.utime(folder, (when, when))
+
+
+def test_windows_the_installed_apps_own_openconnect_is_never_tidied_away(tmp_path, monkeypatch):
+    """2026-12-11 report: a day after each install the tidying took the app's vpn\\openconnect for half a copy and
+    deleted it, so Connect asked for the VPN helper, and saying no to that left no way in."""
+    res, oc, tunnel = _windows_app(tmp_path, monkeypatch)
+    _aged(res / "vpn" / "openconnect", 30)
+    copy = vpn_local.lasting(oc, tunnel)
+    assert oc.read_bytes() == b"openconnect v1" and oc.with_name("cert.pem").is_file()
+    assert vpn_local.programs() == (oc, tunnel)
+    assert copy[0] != oc and copy[0].is_file()
+
+
+def test_only_folders_named_as_a_copy_are_tidied(tmp_path, monkeypatch):
+    res, oc, tunnel = _windows_app(tmp_path, monkeypatch)
+    for name in ("notes", ".hidden", ".abc.123", "0123456789abcdeg"):
+        (res / "vpn" / name).mkdir()
+        _aged(res / "vpn" / name, 30)
+    vpn_local.lasting(oc, tunnel)
+    assert all((res / "vpn" / name).is_dir() for name in ("notes", ".hidden", ".abc.123", "0123456789abcdeg"))
+
+
+def test_with_the_apps_openconnect_gone_the_last_copy_runs(tmp_path, monkeypatch):
+    """A computer it was already deleted on: a quick fix brings no programs, the copy still has them."""
+    res, oc, tunnel = _windows_app(tmp_path, monkeypatch)
+    copy = vpn_local.lasting(oc, tunnel)
+    shutil.rmtree(oc.parent)
+    vpn_local._made.clear()  # HPC Hub started again
+    assert vpn_local.programs() == copy
+    assert vpn_local.lasting(*copy) == copy  # no copy of the copy
+
+
+def test_the_newest_whole_copy_is_the_one_that_runs(tmp_path, monkeypatch):
+    res, oc, tunnel = _windows_app(tmp_path, monkeypatch)
+    old = vpn_local.lasting(oc, tunnel)
+    _aged(old[1].parent / vpn_local.DONE, 2)
+    _windows_app(tmp_path, monkeypatch, b"v2")
+    new = vpn_local.lasting(oc, tunnel)
+    half = res / "vpn" / "fedcba9876543210"  # never finished
+    shutil.copytree(new[1].parent, half)
+    (half / vpn_local.DONE).unlink()
+    shutil.rmtree(oc.parent)
+    assert vpn_local.programs() == new != old
+
+
+def test_with_no_whole_copy_there_is_still_no_vpn_and_the_log_says_why(tmp_path, monkeypatch):
+    _, oc, _ = _windows_app(tmp_path, monkeypatch)
+    monkeypatch.setattr(vpn_local, "MAC", True)  # a system with programs of its own, wherever this runs
+    shutil.rmtree(oc.parent)
+    assert vpn_local.programs() is None
+    assert str(oc) in vpn_local.missing()
 
 
 def test_when_it_cant_be_copied_the_vpn_starts_from_the_app(tmp_path, monkeypatch):

@@ -34,7 +34,7 @@ const empty = (): Workspace => ({ tabs: [], jobs: {}, offered: [], last: '', by:
 
 /** As workspace.py's view: what Bring back offers (the gone chats and shells of the last dead job). */
 function view(w: Workspace): Workspace {
-  const gone = w.tabs.filter((x) => x.state === 'gone' && /^hpchub-(claude|codex|term)-/.test(x.session))
+  const gone = w.tabs.filter((x) => x.state === 'gone' && /^hpchub-(claude|codex|agy|cursor|term)-/.test(x.session))
   const ends = gone.map((x) => w.jobs[x.job]?.end ?? x.ended)
   const last = Math.max(0, ...ends)
   const offered = gone.filter((_, i) => ends[i] >= last - 3600).map((x) => x.session)
@@ -67,7 +67,7 @@ export const answers: Record<string, unknown> = {
     const k = space(cluster).tabs.find((x) => x.session === session)
     if (!k) throw new Error(`HPC Hub has no tab ${session} kept on this cluster.`)
     const node = demoNode(cluster) || 'n0311'
-    const agent = /^hpchub-(claude|codex)-\d+-([0-9a-f]{8})$/.exec(session)
+    const agent = /^hpchub-(claude|codex|agy|cursor)-\d+-([0-9a-f]{8})$/.exec(session)
     const name = agent ? `hpchub-${agent[1]}-123777-${agent[2]}` : `hpchub-term-demo-${now}-${++made}`
     return { argv: ['ssh', '-tt', 'jdoe@wulver'], name, node, title: k.title, color: k.color }
   },

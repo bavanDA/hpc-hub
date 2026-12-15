@@ -74,7 +74,7 @@ def clean(raw: dict) -> Schedule:
     return sc
 
 
-@method("schedules.options")
+@method("schedules.options", slurm=True)
 def options(cluster: str) -> dict:
     """What the edit dialog offers: agents, ready-made tasks, the default folder and the cluster's node settings."""
     cfg = hub().session(cluster).cfg
@@ -86,13 +86,13 @@ def options(cluster: str) -> dict:
             "root": f"~/{schedules.ROOT}"}
 
 
-@method("schedules.list")
+@method("schedules.list", slurm=True)
 def list_schedules(cluster: str) -> list[dict]:
     """Every schedule on the cluster with its queued job and newest answer."""
     return [_json(st) for st in schedules.list_schedules(hub().connected(cluster).ssh)]
 
 
-@method("schedules.save")
+@method("schedules.save", slurm=True)
 def save(cluster: str, schedule: dict, old_name: str = "") -> list[dict]:
     """Write the schedule and queue its next run. old_name: the one being edited (renaming removes it)."""
     s = hub().connected(cluster)
@@ -108,7 +108,7 @@ def save(cluster: str, schedule: dict, old_name: str = "") -> list[dict]:
     return list_schedules(cluster)
 
 
-@method("schedules.toggle")
+@method("schedules.toggle", slurm=True)
 def toggle(cluster: str, name: str, enabled: bool) -> list[dict]:
     """On: queue the next run. Off: cancel the waiting job; it stays saved."""
     s = hub().connected(cluster)
@@ -118,7 +118,7 @@ def toggle(cluster: str, name: str, enabled: bool) -> list[dict]:
     return list_schedules(cluster)
 
 
-@method("schedules.run_now")
+@method("schedules.run_now", slurm=True)
 def run_now(cluster: str, name: str) -> dict:
     """One extra run right now, which does not queue another."""
     s = hub().connected(cluster)
@@ -126,14 +126,14 @@ def run_now(cluster: str, name: str) -> dict:
     return {"job": _run(s, schedules.run_now_command(name), t("backend.schedules.notStarted", name=name))}
 
 
-@method("schedules.delete")
+@method("schedules.delete", slurm=True)
 def delete(cluster: str, name: str) -> None:
     """Stop it and remove its task and logs from the cluster."""
     s = hub().connected(cluster)
     s.ssh.run(schedules.delete_command(_find(s, name).schedule), timeout=60)
 
 
-@method("schedules.log")
+@method("schedules.log", slurm=True)
 def log(cluster: str, name: str) -> dict:
     """The newest answer of a schedule (its end, when long). Empty path: it has not run yet."""
     s = hub().connected(cluster)

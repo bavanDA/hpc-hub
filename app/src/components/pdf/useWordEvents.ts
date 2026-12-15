@@ -27,7 +27,8 @@ export function useWordEvents(ready: boolean, reader: Narrator | undefined, refs
       return true
     }
 
-    let mark: HTMLDivElement | null = null, scrolled = 0, wait = 0, hold = 0, held = 0, at = { x: 0, y: 0 }
+    let mark: HTMLDivElement | null = null, scrolled = 0, wait = 0, hold = 0, held = 0, followFrame = 0
+    let at = { x: 0, y: 0 }
     const draw = (follow: boolean) => {
       const id = reader?.current ?? null
       const w = id === null ? undefined : reader?.words.get(id)
@@ -41,10 +42,14 @@ export function useWordEvents(ready: boolean, reader: Narrator | undefined, refs
       Object.assign(mark.style, { left: `${Math.min(ax, bx) - 2}px`, top: `${Math.min(ay, by) - 1}px`,
         width: `${Math.abs(bx - ax) + 4}px`, height: `${Math.abs(by - ay) + 2}px` })
       if (!follow || Date.now() - scrolled < 4000) return  // you just scrolled yourself: leave the view alone
-      const m = mark.getBoundingClientRect(), c = el.getBoundingClientRect()
-      if (m.bottom > c.bottom - 40 || m.top < c.top + 40) {
-        el.scrollBy({ top: m.top - c.top - c.height / 3, behavior: 'smooth' })
-      }
+      cancelAnimationFrame(followFrame)
+      followFrame = requestAnimationFrame(() => {
+        if (!mark?.isConnected) return
+        const m = mark.getBoundingClientRect(), c = el.getBoundingClientRect()
+        if (m.bottom > c.bottom - 40 || m.top < c.top + 40) {
+          el.scrollBy({ top: m.top - c.top - c.height / 3, behavior: 'smooth' })
+        }
+      })
     }
     const redraw = () => draw(false)
     const off = reader?.onWord(() => draw(true))
@@ -85,8 +90,8 @@ export function useWordEvents(ready: boolean, reader: Narrator | undefined, refs
         setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 1500)
       }, 500)
     }
-    const move = (e: PointerEvent) => { if (Math.hypot(e.clientX - at.x, e.clientY - at.y) > 10) clearTimeout(hold) }
-    const up = () => clearTimeout(hold)
+    const move = (e: PointerEvent) => { if (hold && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 10) { clearTimeout(hold); hold = 0 } }
+    const up = () => { clearTimeout(hold); hold = 0 }
     const listen: [string, EventListener][] = [['click', click as EventListener], ['dblclick', dbl as EventListener],
       ['contextmenu', menu as EventListener], ['pointerdown', down as EventListener],
       ['pointermove', move as EventListener], ['pointerup', up], ['pointercancel', up], ['wheel', mine],
@@ -98,6 +103,7 @@ export function useWordEvents(ready: boolean, reader: Narrator | undefined, refs
       for (const [name, fn] of listen) el.removeEventListener(name, fn)
       clearTimeout(wait)
       clearTimeout(hold)
+      cancelAnimationFrame(followFrame)
       mark?.remove()
     }
   }, [ready, reader, live, scroller, onWord, onLookUp, onSync])

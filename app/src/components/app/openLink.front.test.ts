@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const invoke = vi.fn()
 const openUrl = vi.fn()
-vi.mock('./platform', () => ({ inTauri: true }))
+vi.mock('./platform', () => ({ inTauri: true, inWebDemo: false }))
 vi.mock('../../rpc', () => ({ call: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: (...a: unknown[]) => openUrl(...a) }))

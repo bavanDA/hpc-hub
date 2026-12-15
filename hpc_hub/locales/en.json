@@ -63,6 +63,21 @@
       "search": "Search settings",
       "noMatch": "No matching settings",
       "theme": "Theme",
+      "text": "Text",
+      "textSize": "Text size",
+      "textSizeNote": "Menus, lists, tabs and dialogs. Terminals and code have sizes of their own.",
+      "textSizes": {
+        "small": "Small",
+        "normal": "Normal",
+        "large": "Large",
+        "larger": "Larger"
+      },
+      "fonts": "Fonts",
+      "monoFont": "Font for terminals and code",
+      "monoFontNote": "The fixed-width fonts found on this computer.",
+      "monoDefault": "HPC Hub's own",
+      "terminalSize": "Terminal text size",
+      "codeSize": "Code text size",
       "couldNotLoad": "Could not load: {error}",
       "couldNotSave": "Could not save: {error}",
       "themes": {
@@ -171,7 +186,8 @@
     "links": {
       "system": "System browser",
       "chrome": "Chrome: {profile}",
-      "openInProfile": "Open in another Chrome profile"
+      "openInProfile": "Open in another Chrome profile",
+      "demoNotOpened": "Links don't open in this demo. {url}"
     },
     "linkPicker": {
       "title": "Open link",
@@ -335,8 +351,12 @@
     },
     "welcome": {
       "title": "Welcome to HPC Hub",
+      "look": "How should HPC Hub look?",
+      "lookNote": "Pick a theme. It shows right away.",
       "which": "Which clusters do you use?",
-      "later": "You can change this later in Settings."
+      "notListed": "My cluster isn't here",
+      "later": "You can change this later in Settings.",
+      "without": "Continue without clusters"
     },
     "notify": {
       "approveDuo": "{name}: approve Duo",
@@ -456,7 +476,7 @@
         "running": "{n} running",
         "changed": "{n} changed",
         "copy": "Copy or sync",
-        "more": "More for {name}",
+        "more": "More options for {name}",
         "copyPath": "Copy path",
         "remove": "Remove from the list"
       },
@@ -879,7 +899,8 @@
       "scratch": "Scratch",
       "projectOf": "Project ({group})",
       "scratchOf": "Scratch ({group})"
-    }
+    },
+    "demoBar": "Demo with made-up data. Nothing you type is sent anywhere."
   },
   "clusters": {
     "page": {
@@ -905,7 +926,7 @@
       "disconnecting": "Disconnecting",
       "stopWaiting": "Stop waiting",
       "settingsLabel": "{name} settings",
-      "moreLabel": "More for {name}",
+      "moreLabel": "More options for {name}",
       "droppedDetail": "{detail}. Reconnect {step}.",
       "droppedReconnecting": "{detail}. When the network is back, HPC Hub picks it up again if your sign-in is still open, with no Duo.",
       "waitingForNode": "Waiting for a free node. Usually under a minute, longer when the cluster is busy.",
@@ -971,15 +992,15 @@
       "vpnTitle": "{name} VPN sign-in"
     },
     "chromeLogin": {
-      "inApp": "Sign in in the app instead",
-      "title": "Sign in in the Chrome window",
+      "inApp": "Sign in using the app instead",
+      "title": "Sign in with Chrome",
       "text": "Sign in and approve Duo in the Chrome window that opened. It closes by itself once you are signed in."
     },
     "webLogin": {
       "status": "Signing in. Approve Duo on your phone when it asks.",
       "show": "Show sign-in window",
       "openFailed": "Couldn't open the sign-in window: {error}",
-      "title": "Sign in in the window that opened"
+      "title": "Sign in using the window that opened"
     },
     "authenticator": {
       "signIn": "Sign in with the account you use for {name}.",
@@ -1029,6 +1050,11 @@
       "stepNext": "Next",
       "approveIt": "Approve the Duo push",
       "answerIt": "Answer the Duo call",
+      "callAgain": "Call again",
+      "sendIn": "{label} ({seconds} s)",
+      "sendingNew": "Sending",
+      "newest": "Approve the newest Duo push on your phone.",
+      "newestCall": "Answer the latest call from Duo.",
       "waitingFor": "Waiting {time}"
     },
     "keySetup": {
@@ -1571,7 +1597,7 @@
         "goTo": "Go to a folder",
         "newFolder": "New folder",
         "items": {
-          "one": "{n} items",
+          "one": "{n} item",
           "other": "{n} items"
         }
       },
@@ -1715,7 +1741,9 @@
         "group": "Group",
         "allMyGroups": "All my groups",
         "state": "State",
-        "search": "Search id, name, person, queue"
+        "search": "Search id, name, person, queue",
+        "columns": "Columns",
+        "columnsNote": "Show these columns"
       },
       "columns": {
         "id": "ID",
@@ -1723,7 +1751,7 @@
         "user": "User",
         "state": "State",
         "time": "Time used",
-        "res": "CPUs · memory",
+        "res": "CPUs · memory · GPUs",
         "su": "Hours (SU)",
         "where": "Node or reason"
       },
@@ -1994,19 +2022,36 @@
       },
       "load": {
         "couldNotLoad": "Could not load: {error}",
-        "cpusBusy": "{busy} of {total} CPUs busy ({pct}).",
-        "queue": "Queue",
-        "cpusBusyHead": "CPUs busy",
-        "gpus": "GPUs",
-        "running": "Running",
-        "waiting": "Waiting",
-        "down": "(down)",
-        "nodes": {
-          "one": "{n} node",
-          "other": "{n} nodes"
+        "running": {
+          "one": "1 job running",
+          "other": "{n} jobs running"
         },
-        "ofTotal": "{used} of {total}",
-        "none": "none"
+        "waiting": {
+          "one": "1 waiting",
+          "other": "{n} waiting"
+        },
+        "queues": "Queues",
+        "queuesNote": "Show these queues",
+        "allHidden": "Every queue is unticked in the Queues list.",
+        "nothing": "Slurm lists no queues.",
+        "up": "Up",
+        "down": "Down",
+        "unit": {
+          "cores": "cores",
+          "GPUs": "GPUs",
+          "slices": "slices"
+        },
+        "inUse": "{unit} in use",
+        "available": "{n} available",
+        "meter": "{queue}: share in use",
+        "utilization": "{percent}% in use",
+        "noneUp": "No node is up",
+        "nodes": "{used} / {total} nodes in use",
+        "offline": {
+          "one": "1 offline",
+          "other": "{n} offline"
+        },
+        "jobs": "{running} running · {waiting} waiting"
       },
       "overview": {
         "sortTime": "Sort: least time left",
@@ -2155,6 +2200,121 @@
       "connected": "Connected",
       "disconnecting": "Disconnecting",
       "error": "Error"
+    },
+    "addServer": {
+      "open": "Add a server",
+      "title": "Add a server",
+      "name": "Name",
+      "namePlaceholder": "Lab server",
+      "address": "Address",
+      "user": "User name",
+      "port": "Port",
+      "key": "SSH key",
+      "keyDefault": "Your default key",
+      "keyNone": "No key found in ~/.ssh",
+      "keyOther": "Another key",
+      "choose": "Choose…",
+      "keyNew": "Make a new key",
+      "keyNewText": "HPC Hub makes {file} for this server",
+      "keyNewThere": "{file} is already on this computer. HPC Hub uses it.",
+      "makeIt": "Make it",
+      "useIt": "Use it",
+      "keyMade": "Made: {file}",
+      "putTitle": "Put the key on the server",
+      "putPassword": "Add it with your password",
+      "putPasswordText": "Opens a Terminal tab where you type the server's password.",
+      "openTerminal": "Open Terminal",
+      "putYourself": "Or add it yourself",
+      "putYourselfText": "Put this line in ~/.ssh/authorized_keys on the server.",
+      "check": "Check",
+      "checking": "Signing in with the key…",
+      "add": "Add server",
+      "checkFirst": "Check the server first.",
+      "changed": "You changed something since the check. Check again.",
+      "back": "Once the key is on the server, Check again.",
+      "signedIn": "Signed in.",
+      "notTaken": "The server didn't take the key: put it there, then Check.",
+      "added": "{name} added"
+    },
+    "server": {
+      "label": "Server",
+      "noSlurm": "no Slurm",
+      "slurm": "Slurm",
+      "coresMemory": "{cores}, {memory}",
+      "remove": "Remove server",
+      "removeTitle": "Remove {name}?",
+      "removeText": "HPC Hub forgets this server. Your files on it and your key in ~/.ssh stay where they are.",
+      "removed": "{name} removed",
+      "noSlurmTitle": "{name} has no Slurm",
+      "noSlurmText": "This page needs Slurm. Terminal, Files, Code and Agents work on {name}.",
+      "name": "Name"
+    },
+    "people": {
+      "menu": "People",
+      "title": "People on {name}",
+      "addTitle": "Add a person to {name}",
+      "colName": "Name",
+      "colUser": "User name",
+      "colLast": "Last sign-in",
+      "colState": "State",
+      "colSudo": "Sudo",
+      "colActions": "Actions",
+      "you": "You",
+      "lastUnknown": "Unknown",
+      "active": "Active",
+      "locked": "Locked",
+      "waiting": "Waiting for their key",
+      "lock": "Lock",
+      "unlock": "Unlock",
+      "sudoFor": "Sudo for {user}",
+      "notYou": "You can't change your own account here.",
+      "add": "Add a person",
+      "noSudo": "Your account on {name} can't use sudo, so you can't change accounts here.",
+      "sudoTitle": "Give {user} sudo?",
+      "sudoText": "They can change anything on the server and read every file, yours too.",
+      "sudoGive": "Give sudo",
+      "removeTitle": "Remove {user}?",
+      "removeText": "Their account is deleted and they can't sign in any more.",
+      "removeHome": "Delete their home folder too",
+      "removeHomeText": "Unchecked, their home folder stays on the server.",
+      "removeHomeFolder": "Their home folder: {home}",
+      "keyFor": "Paste the key {first} sends you (Join a server in HPC Hub).",
+      "keyOf": "Key for {user}",
+      "keyPlaceholder": "ssh-ed25519 AAAA…",
+      "addKey": "Add key",
+      "terminal": "Finish in the Terminal tab, then Refresh.",
+      "tellThem": "Tell {first} to add the server with the user name {user}.",
+      "name": "Their name",
+      "namePlaceholder": "Kim Park",
+      "user": "User name on the server",
+      "key": "Their public key",
+      "keyPlaceholderLong": "ssh-ed25519 AAAA… (they copy it from Join a server in HPC Hub)",
+      "keyLater": "Not here yet? Add them now and paste it later.",
+      "sudo": "Can use sudo",
+      "stepAccount": "An account {user} with its own home folder, closed to everyone else",
+      "stepKey": "Their key in {file}",
+      "stepNoKey": "No key yet: paste it on this list once they send it",
+      "addPerson": "Add person",
+      "userBad": "Start with a lowercase letter, then use lowercase letters, digits, _ or -.",
+      "userLong": "At most 32 characters.",
+      "userTaken": "{user} is already on {name}.",
+      "userSystem": "The system uses {user}. Pick another user name.",
+      "nameBad": "A name can't have a colon, a comma, a backslash or = in it.",
+      "nameLong": "At most 60 characters.",
+      "keyBad": "Paste one public key line. It starts with ssh-ed25519, ssh-rsa or ecdsa.",
+      "keyPrivate": "That is a private key. Ask them for the line Join a server shows."
+    },
+    "join": {
+      "open": "Join a server",
+      "title": "Join a server",
+      "send": "Send this line to the person who runs the server. It is your public key and safe to share.",
+      "yourKey": "Your key",
+      "none": "No key yet",
+      "noneText": "HPC Hub makes {file} on this computer.",
+      "noneThere": "{file} is already on this computer. HPC Hub uses it.",
+      "make": "Make a new key",
+      "use": "Use it",
+      "then": "When they send you your user name, add the server with it."
     }
   },
   "code": {
@@ -2407,7 +2567,8 @@
         "one": "{n} selected",
         "other": "{n} selected"
       },
-      "picked": "{count}. Right-click one for download, zip, copy, move or delete.",
+      "picked": "{count}. Right-click one for more.",
+      "deletePicked": "Delete the selected items (Delete key)",
       "clear": "Clear"
     },
     "treeMenu": {
@@ -2432,7 +2593,12 @@
         "one": "Moving {n} item. Right-click a folder, then Move here",
         "other": "Moving {n} items. Right-click a folder, then Move here"
       },
-      "deleteManyText": "This permanently deletes them on {cluster}, and any folder with everything inside.",
+      "deleteManyText": "This permanently deletes them on {cluster}. A folder goes with everything inside.",
+      "keepThem": "Keep them",
+      "andMore": {
+        "one": "and {n} more",
+        "other": "and {n} more"
+      },
       "deletedOf": {
         "one": "Deleted {gone} of {n} item",
         "other": "Deleted {gone} of {n} items"
@@ -2619,7 +2785,7 @@
         "uploadTo": "Upload to {cluster}:{dir}"
       },
       "page": {
-        "nothingToPaste": "Nothing to paste. Copy files on this computer, or Copy or Move files here, first",
+        "nothingToPaste": "Nothing to paste. Copy files on this computer, or copy or move files here first.",
         "moving": "Moving {what}. Open a folder, then paste (Ctrl+V)",
         "copied": "Copied {what}. Open a folder, then paste (Ctrl+V)",
         "deleteManyText": "This permanently deletes them on {cluster}: {names}.",
@@ -2738,7 +2904,7 @@
         "what": "What to copy",
         "couldNotMeasure": "Could not measure it: {error}",
         "measuring": "Measuring sizes…",
-        "willCopy": "{size} will be copied. Untick what to leave behind.",
+        "willCopy": "{size} will be copied. Uncheck anything to leave out.",
         "big": "That is big. Globus copies it cluster to cluster, much faster.",
         "empty": "The folder is empty.",
         "how": "How",
@@ -2800,8 +2966,49 @@
         "open": "Show the picture",
         "remove": "Remove the picture",
         "gone": "This picture is no longer on the cluster",
-        "uploading": "The picture is still going up to the cluster. Send in a moment.",
+        "uploading": "The picture is still uploading to the cluster. Send in a moment.",
         "addWords": "Add a few words about the picture, then send"
+      },
+      "file": {
+        "open": "Open {name}",
+        "remove": "Remove {name}",
+        "uploading": "{name} is still uploading to the cluster. Send in a moment.",
+        "addWords": "Add a few words about the file, then send",
+        "couldNotPaste": "Could not paste the file: {error}",
+        "inCode": "Open in Code",
+        "inFiles": "Open its folder in Files",
+        "showAs": "Show as",
+        "preview": "Preview",
+        "source": "Source",
+        "noScripts": "Scripts don't run in this preview."
+      },
+      "agents": {
+        "working": {
+          "one": "{n} agent working",
+          "other": "{n} agents working"
+        }
+      },
+      "usage": {
+        "button": "Usage",
+        "buttonLeft": "{name} · {pct}% left",
+        "title": "Usage left",
+        "tip": "Remaining usage limits read from each AI agent's own local records",
+        "refresh": "Refresh usage",
+        "pctLeft": "{pct}% left",
+        "resetSince": "reset since",
+        "resets": "resets {when}",
+        "newWindow": "new window began {when}",
+        "asOf": "as of {when}",
+        "notStarted": "Not started, all left: {items}",
+        "noRecord": "No usage record yet. Run /usage or send a message.",
+        "noneFound": "No AI agent usage records found on this cluster yet.",
+        "footer": "Read from each program's own records; checking uses none of your limits. Claude's numbers update when Claude Code checks /usage.",
+        "justNow": "just now",
+        "minAgo": "{n} min ago",
+        "hoursAgo": "{n} h ago",
+        "daysAgo": "{n} d ago",
+        "today": "today {time}",
+        "dayTime": "{day} {time}"
       },
       "view": {
         "copyReply": "Copy {who}'s reply",
@@ -2818,7 +3025,7 @@
         "effort": "Effort",
         "sends": "Sends {command} to {who}.",
         "permissionMode": "Permission mode",
-        "limits": "Limits",
+        "limits": "Queue limits",
         "endsAt": "{node} ends at {time} (job {job})",
         "limitsTip": "The most one job can ask for on each queue of this cluster, and its priorities (opens Usage)",
         "stillStarting": "{who} is still starting",
@@ -2829,7 +3036,7 @@
         "earlier": "Earlier messages are in the terminal",
         "sent": "Sent: {answer}",
         "menuOpenPhone": "Close the menu in {who} to send your waiting message.",
-        "menuOpen": "{who} has a menu open that only the terminal can work. Your message sends once it is closed.",
+        "menuOpen": "{who} has a menu open that only the terminal can handle. Your message sends once it is closed.",
         "closeMenu": "Close it (Esc)",
         "openInTerminal": "Open in terminal",
         "signInHere": "{who} needs you to sign in. Its link is here in the terminal; the chat is a click away when you're done.",
@@ -2934,7 +3141,7 @@
       },
       "agent": {
         "waiting": "Waiting for {name} to start…",
-        "ready": "Write to {name} below: the chat shows here from your first message."
+        "ready": "{name} is ready. Write your first message below."
       },
       "pending": {
         "waiting": "Waiting for {who}…",
@@ -2959,7 +3166,13 @@
         "button": "Turbo",
         "tip": "Give each job more places to start: pick and rank your clusters.",
         "title": "Turbo: run on several clusters",
-        "intro": "Tick the clusters to use and put the best first. When two clusters start the same job at the same time, the one higher in the list keeps it.",
+        "intro": "Tick the clusters to use. The first one starts at the top of the job list, the others start further down. The first cluster to start a job keeps it.",
+        "agent": "Agent",
+        "agentOn": "on",
+        "agentCluster": "The agent's cluster",
+        "agentLine": "Only {cluster} runs the agent. The other clusters use no core for an agent.",
+        "agentHere": "Agent here",
+        "agentStays": "The agent runs on this cluster, so it is used. Move the agent first to leave it out.",
         "use": "Use {name}",
         "here": "The project is on this cluster, so it is always used",
         "up": "Move {name} up",
@@ -2967,6 +3180,10 @@
         "folder": "Folder",
         "account": "Account",
         "suLeft": "{left} of {cap} SU left",
+        "suUsed": "{used} SU used in {period}, no limit",
+        "suUsedAll": "{used} SU used, no limit",
+        "queue": "Queue",
+        "connect": "Connect to choose the account, queue and priority, and to see the SU left.",
         "qos": "Priority",
         "free": "{qos} (free)",
         "ended": "{name} (ended {term})",
@@ -2974,13 +3191,21 @@
         "biggest": "Biggest node: {size}",
         "cores": "{n} cores",
         "memory": "{n} GB",
-        "watcher": "Watcher",
         "claude": "Claude",
         "codex": "Codex",
         "couldNotLoad": "Could not read the clusters: {error}",
         "useThese": "Use these",
         "pickOne": "Tick at least one cluster",
-        "project": "Project {project}"
+        "project": "Project {project}",
+        "suCap": "SU cap",
+        "noCap": "No cap",
+        "capTip": "Only SU this run has already used on {cluster} count toward the cap. At the cap, running jobs finish, waiting jobs are cancelled, and no new jobs start there.",
+        "capBad": "Enter a whole number for the SU cap on {cluster}.",
+        "jobsHere": "Jobs here",
+        "jobsHereOf": "Jobs here on {name}",
+        "jobsHereTip": "Untick to keep {cluster} in the run with no jobs. It can still hold the project or run the agent.",
+        "jobsOff": "{cluster} stays in the run but gets no jobs.",
+        "allOff": "Turn on Jobs here for at least one cluster."
       }
     },
     "page": {
@@ -2992,6 +3217,7 @@
     },
     "sessions": {
       "title": "Sessions",
+      "startAgent": "Start an agent",
       "hide": "Hide sessions",
       "connect": "Connect a cluster to see its sessions.",
       "keepRunning": "Sessions keep running when you close a tab.",
@@ -3017,7 +3243,20 @@
     },
     "tabs": {
       "stillRunning": "{title} is still running. Reopen it from Sessions.",
-      "closeKeeps": "Close (keeps running)"
+      "closeKeeps": "Close (keeps running)",
+      "scrollLeft": "Earlier tabs",
+      "scrollRight": "More tabs"
+    },
+    "window": {
+      "out": "This tab is open in a window of its own.",
+      "outTitle": "{title} is in a window of its own",
+      "outText": "Close that window, or bring the tab back here.",
+      "bringBack": "Bring it back",
+      "open": "Open in its own window",
+      "dropOut": "Let go: it opens in a window of its own",
+      "grip": "{title} · drag this bar onto HPC Hub to put the tab back",
+      "dropIn": "Let go: the tab goes back to HPC Hub",
+      "dropHere": "Drop here to bring the tab back"
     },
     "row": {
       "pairingCopied": "Pairing code {code} copied. In the ChatGPT app: Codex, connect a machine.",
@@ -3292,7 +3531,7 @@
     "research": {
       "ready": "Ready",
       "needsStep": "Needs a step",
-      "notThere": "Not there",
+      "notThere": "Not installed",
       "said": "{state}:",
       "goes": "Goes",
       "stays": "Stays",
@@ -3312,7 +3551,7 @@
         "signIn": "Sign in",
         "signOutOf": "Sign out of {name}",
         "uninstall": "Uninstall {name}…",
-        "moreFor": "More for {name}",
+        "moreFor": "More options for {name}",
         "change": "Change",
         "setFromGitHub": "Set from GitHub",
         "set": "Set",
@@ -3642,8 +3881,8 @@
         "bringing": "Bringing your sessions back: {done} of {total}",
         "open": "Open Terminals",
         "waiting": {
-          "one": "Your session comes back once the node is there.",
-          "other": "Your {n} sessions come back once the node is there."
+          "one": "Your session comes back once the node is ready.",
+          "other": "Your {n} sessions come back once the node is ready."
         },
         "gone": {
           "one": "{n} session gone",
@@ -4265,7 +4504,7 @@
         "comparingWith": "Comparing with {now}",
         "now": "Now",
         "differ": {
-          "one": "{files}, {n} line differ",
+          "one": "{files}, {n} line differs",
           "other": "{files}, {n} lines differ"
         },
         "same": "the same as now",
@@ -5236,7 +5475,7 @@
         "newFolderIn": "New folder in it",
         "setMain": "Set as main file",
         "copyPath": "Copy path",
-        "moreFor": "More for {name}",
+        "moreFor": "More options for {name}",
         "empty": "No files yet.",
         "renameTitle": "Rename {name}",
         "deleteTitle": "Delete {name}?",
@@ -5378,7 +5617,7 @@
         "comparingWith": "Comparing with {now}",
         "now": "Now",
         "linesDiffer": {
-          "one": "{files}, {n} line differ",
+          "one": "{files}, {n} line differs",
           "other": "{files}, {n} lines differ"
         },
         "sameAsNow": "the same as now",
@@ -5842,7 +6081,7 @@
       },
       "row": {
         "copyOrSync": "Copy or sync",
-        "moreFor": "More for {name}",
+        "moreFor": "More options for {name}",
         "copyPath": "Copy path",
         "removeFromList": "Remove from the list",
         "notSetUp": "Not set up",
@@ -5984,7 +6223,7 @@
         "disconnecting": "Disconnecting",
         "stopWaiting": "Stop waiting",
         "stopSigningIn": "Stop signing in",
-        "moreFor": "More for {name}",
+        "moreFor": "More options for {name}",
         "agentsOn": "Agents on {name}",
         "agents": "Agents",
         "waiting": "Waiting for a free node. Usually under a minute, longer when the cluster is busy.",
@@ -6281,20 +6520,28 @@
       "started": "Started {when}",
       "read": "Read {when}",
       "stopAll": "Stop all",
-      "stopped": "Run {run} is stopping: its waiting jobs and watchers are cancelled.",
+      "stopped": "Run {run} is stopping: its waiting jobs and its agent are cancelled.",
       "couldNotRead": "Could not read the run: {error}",
       "missing": "Not connected: {clusters}. Their part of the board is not read.",
       "job": "Job",
       "ranked": "{name} ({rank})",
       "watchers": "Watchers",
       "watcher": "{cluster}: {agent}, {look}",
+      "agentAt": "{agent} on {cluster}, {look}",
       "lookedAgo": "looked {ago} ago",
       "notYet": "not looked yet",
       "notes": "Shared notes",
       "noteBy": "{who}, {time}:",
       "noNotes": "No notes yet.",
       "events": "Events",
-      "event": "{when} · {cluster} · {kind} {job} {text}"
+      "event": "{when} · {cluster} · {kind} {job} {text}",
+      "suSpent": "{spent} of {cap} SU used",
+      "suNoCap": "{spent} SU used, no cap",
+      "suUnknown": "SU used not yet known",
+      "capped": "SU cap reached. No new jobs start here.",
+      "changeCap": "Change cap",
+      "capTitle": "SU cap for {cluster}",
+      "capEmpty": "Leave blank for no cap."
     },
     "cell": {
       "waiting": "Waiting",
@@ -6302,11 +6549,14 @@
       "cancelled": "Cancelled",
       "tie": "Gave way",
       "failed": "Failed",
-      "fixed": "Fixed, again",
+      "fixed": "Fixed, waiting",
       "done": "Done",
       "lost": "Runs elsewhere",
+      "noclaim": "GitHub not reached",
       "unknown": "Unknown",
-      "notHere": "Not sent here"
+      "notHere": "Not sent here",
+      "capped": "Not sent: SU cap reached",
+      "nojobs": "No jobs here"
     },
     "summary": {
       "running": {
@@ -6340,7 +6590,7 @@
       "startingTunnel": "Starting tunnel",
       "startingAgain": "Starting the VPN again",
       "noWebSignIn": "VPN server did not offer web sign-in",
-      "signInChrome": "Sign in in the Chrome window, then approve Duo on your phone",
+      "signInChrome": "Sign in using the Chrome window, then approve Duo on your phone",
       "signInPage": "Sign in on the page, then approve Duo on your phone",
       "signInCancelled": "Sign-in cancelled",
       "cancelled": "Cancelled",
@@ -6461,6 +6711,7 @@
       "texting": "Duo is texting you passcodes",
       "answerCall": "Answer the call from Duo",
       "approvePush": "Approve the Duo push on your phone",
+      "sendingNew": "Sending a new Duo request",
       "manyTitle": "Send another Duo push?",
       "many": "{count} Duo requests from HPC Hub went unanswered in the last hour. Too many can make Duo lock your account. Send another only when your phone is ready to approve it.",
       "sendAnother": "Send it",
@@ -6492,7 +6743,7 @@
       "thereAlready": "{file} is there already",
       "portalNote": "Sign in there as you would on the website. HPC Hub keeps only the sign-in, never your password.",
       "portalTitle": "Sign in to the portal",
-      "portalText": "Sign in in the window that opened. The app does the rest by itself.",
+      "portalText": "Sign in using the window that opened. The app does the rest by itself.",
       "noPortal": "{name} has no web portal to add your key through",
       "noKey": "No SSH key on this computer",
       "makeOne": "Make one in a terminal with: ssh-keygen -t ed25519",
@@ -6616,7 +6867,9 @@
       },
       "lockSetupExpired": "This setup expired. Start again",
       "lockCodeWrong": "That code doesn't match. Check the phone's clock and try again",
-      "appearanceIs": "Appearance is one of {choices}"
+      "appearanceIs": "Appearance is one of {choices}",
+      "textSizeIs": "Text size is one of {choices}",
+      "fontSizeIs": "A font size is a whole number from {low} to {high}"
     },
     "logins": {
       "passwordFor": "Password for {username} on {name}",
@@ -6938,6 +7191,7 @@
         "exists": "{name} is there already",
         "insideItself": "A folder can't go inside itself",
         "couldNotRead": "Could not read file",
+        "tookTooLong": "Reading the file took too long",
         "noMainTex": "No .tex file with \\documentclass in {folder}",
         "givePath": "Give a path",
         "noFile": "No file {path}"
@@ -7153,6 +7407,9 @@
       "nothingToPaste": "Nothing to paste",
       "imageUnread": "The pasted image could not be read",
       "imageTooBig": "The image is too big to paste (over {mb} MB)",
+      "pastedFolder": "{name} is a folder. Paste files here, or upload the folder on the Files page",
+      "fileTooBig": "{name} is too big to paste (over {mb} MB). Upload it on the Files page",
+      "fileUnread": "{name} could not be read",
       "couldNotGet": "Could not get {path}",
       "notOurs": "Not a terminal the backend runs",
       "localPty": "This login runs its terminals in a local PTY"
@@ -7187,6 +7444,7 @@
       "codexSavedNone": "Codex saved no chat for this tab: it may have ended before you sent a message. Start a new one",
       "ended": "This {agent} session has ended",
       "menuOpenSend": "{agent} has a menu open ({menu}). Finish it in the terminal or close it, then send your message",
+      "answerNotTaken": "{agent} did not take the answer. Try it again, or answer in the terminal.",
       "askingSomething": "{agent} is asking something: answer it first, then send your message",
       "stillStarting": "{agent} is still starting or has a menu open. Send once its input box shows, or finish the menu in the terminal",
       "unknownMode": "Unknown mode {mode}",
@@ -7289,6 +7547,13 @@
         "claudeHint": "Use this session from claude.ai/code or the Claude app",
         "chatgptHint": "Use this session from the ChatGPT app, one session at a time",
         "antigravityHint": "Use this session from Antigravity on another device"
+      },
+      "usage": {
+        "week": "Weekly",
+        "weekModel": "Weekly · {model}",
+        "hours": "{n}-hour",
+        "minutes": "{n}-min",
+        "plan": "{plan} plan"
       }
     },
     "research": {
@@ -7436,7 +7701,9 @@
       "dayTime": "{month} {day}, {clock}"
     },
     "clusters": {
-      "keyPageCampus": "That page only loads on campus or on the VPN."
+      "keyPageCampus": "That page only loads on campus or on the VPN.",
+      "queuesUnread": "The cluster didn't say how busy its queues are: {why}",
+      "queuesUnreadNoReason": "The cluster didn't say how busy its queues are (exit code {code})."
     },
     "multirun": {
       "joinComma": "{first}, {rest}",
@@ -7455,9 +7722,16 @@
         "waitingCap": "{cluster} lets you have {n} jobs in its queue: {n} go now, the other {rest} when there is room",
         "noCluster": "None of the clusters can take these jobs",
         "oneCluster": "Only {cluster} can take these jobs",
-        "sizesUnknown": "Node sizes aren't known yet for {clusters}, so the jobs aren't checked against them there"
+        "sizesUnknown": "Node sizes aren't known yet for {clusters}, so the jobs aren't checked against them there",
+        "noJobsHere": "{cluster} takes no jobs: Jobs here is off",
+        "allOff": "Jobs here is off for every cluster, so no job can go anywhere",
+        "fitsNowhere": {
+          "one": "Job {jobs} fits on none of the clusters that take jobs",
+          "other": "{n} jobs ({jobs}) fit on none of the clusters that take jobs"
+        }
       },
       "notesTitle": "Shared notes of run {run}",
+      "reportsReadme": "When a job fails, HPC Hub saves the last 80 lines of its output here, one file for each failure. It does this because the repository was private when the run was set up.",
       "notConnected": "{cluster} isn't connected",
       "unreachable": "{cluster} didn't answer: {error}",
       "setup": {
@@ -7468,8 +7742,8 @@
       },
       "submit": {
         "cluster": "Sending the jobs on {cluster}",
-        "queueFull": "{cluster} took {n} jobs now. Its watcher sends the other {rest} when there is room",
-        "noneSent": "{cluster} took no jobs yet: {error}. Its watcher tries again every few minutes"
+        "queueFull": "{cluster} took {n} jobs now. The other {rest} go when there is room",
+        "noneSent": "{cluster} took no jobs yet: {error}. HPC Hub tries again every few minutes while it is open"
       },
       "stop": {
         "cluster": "Stopping the run on {cluster}",
@@ -7480,7 +7754,7 @@
         "gitFailed": "{cluster}: git failed in {folder}: {error}",
         "pushFailed": "{cluster}: could not push to GitHub: {error}",
         "ghMissing": "{cluster}: GitHub's gh isn't installed there. Install it in Tools first",
-        "ghSignedOut": "{cluster}: gh isn't signed in to GitHub there. Sign in in Tools first",
+        "ghSignedOut": "{cluster}: gh isn't signed in to GitHub there. Open Tools to sign in first",
         "repoFailed": "{cluster}: could not make the private GitHub repo: {error}",
         "syncFailed": "{cluster}: could not get the run's files from GitHub: {error}",
         "notEmpty": "{cluster}: {folder} already has other files and isn't a copy of the project. Pick another folder",
@@ -7498,14 +7772,16 @@
         "notConnected": "HPC Hub is not connected to {clusters}. Connect in HPC Hub on the laptop, then try again.",
         "needJobs": "Give the jobs, each with a name: {example}",
         "needClusters": "Give the clusters in their order: {example}",
-        "badAgent": "The agent that watches a cluster is claude or codex, not {agent}.",
+        "badAgent": "The run's agent is claude or codex, not {agent}.",
+        "oneAgent": "Give \"agent\" on one cluster only: {example}. The other clusters need none.",
+        "agentOn": "{agent} on {cluster}",
         "badData": "\"data\" is none, globus or laptop, not {data}.",
         "needRun": "Name the run: {example}. hpchub status lists the runs here.",
         "noRun": "No run {run} in {folder}. hpchub status lists the runs here.",
         "declined": "The person said no in HPC Hub, so nothing was done. Ask them what to change.",
         "gaveUp": "hpchub stopped waiting before the person said yes, so nothing was done. Run it again.",
         "setupTitle": "Set up a run on several clusters?",
-        "setupText": "An agent asks to set up a run of {project} on {clusters}: a private GitHub repository for the run, and the project on each cluster. Data: {data}. Chats: {chats}.",
+        "setupText": "An agent asks to set up a run of {project} on {clusters}: a private GitHub repository for the run, and the project on each cluster. Data: {data}. Chats: {chats}. When a job fails, the last 80 lines of its output go in a reports folder in that repository, only if it is private.",
         "setUp": "Set up",
         "data": {
           "none": "not copied",
@@ -7519,17 +7795,18 @@
           "one": "{n} job",
           "other": "{n} jobs"
         },
-        "submitText": "An agent asks to submit run {run}: {jobs} on {clusters} ({copies} copies in all), and a watcher on each cluster. Each job keeps running on one cluster only: its copies on the others are cancelled when it starts.",
+        "submitText": "An agent asks to submit run {run}: {jobs} on {clusters} ({copies} copies in all). The run's agent: {agent}. Each job runs on one cluster only, the first to start it. The other copies stop.",
         "withHours": "{text} At most {hours} core hours in all.",
         "submit": "Submit",
         "stopTitle": "Stop the run?",
-        "stopText": "Stop run {run} on {clusters}: its waiting jobs and its watchers are cancelled.",
+        "stopText": "Stop run {run} on {clusters}: its waiting jobs and its agent are cancelled.",
         "stop": "Stop",
         "task": "Use the hpchub skill to run this project's jobs on several of my clusters.",
         "chatLabel": "Several clusters",
-        "hereMissing": "Put {cluster} in the clusters: the project is there, so the run starts from it.",
+        "hereMissing": "Put {cluster} in the clusters: the project is there, so the run starts from it. You can turn off Jobs here for it in the Turbo window.",
         "badJobs": "Some jobs can't be planned: {why}",
-        "hereTooSmall": "{why} The project is on {cluster}, so the run can't start from there.",
+        "hereTooSmall": "{why}. The project is on {cluster}, but it can't take the jobs. Turn off Jobs here for it in the Turbo window.",
+        "agentTooSmall": "{why}. The run's agent is on {cluster}, but that cluster can't take the jobs. Pick another cluster for the agent, or turn off Jobs here for {cluster} in the Turbo window.",
         "leftOut": "{text} Left out, as no job fits their nodes: {clusters}.",
         "setupFailed": "The run could not be set up.",
         "noCopy": "HPC Hub could not copy the data here. Copy it from the Projects page.",
@@ -7538,7 +7815,11 @@
         "stillCopying": {
           "one": "Run {run} still copies its data ({n} copy going). Submit when it is done.",
           "other": "Run {run} still copies its data ({n} copies going). Submit when they are done."
-        }
+        },
+        "allOff": "Jobs here is off for every cluster, so no job can go anywhere. Turn it on for at least one cluster in the Turbo window.",
+        "noJobsAt": "{text} No jobs go to {clusters}: Jobs here is off there.",
+        "addedProject": "Added {folder} to the Projects page, to copy its data.",
+        "notAdded": "HPC Hub could not add {folder} to the Projects page, so its data was not copied: {why}"
       },
       "couldNotRead": "Could not read the runs in {project}: {error}",
       "agentNotHere": "A run on several clusters starts with Claude or ChatGPT, not {agent}.",
@@ -7549,8 +7830,90 @@
         "twice": "A cluster is picked twice",
         "notText": "{field} must be text, like \"abc123\"",
         "default": "default",
-        "item": "{n}. {name} [{id}] (account {account}; priority {qos}; folder {folder}; watcher {agent}).",
-        "message": "Use these clusters, in this order: {clusters} HPC Hub keeps them: hpchub clusters lists them under \"picked\"."
+        "item": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}{cap}{jobs}).",
+        "itemAgent": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}; agent {agent}{cap}{jobs}).",
+        "message": "Use these clusters, in this order: {clusters} HPC Hub keeps them: hpchub clusters lists them under \"picked\".",
+        "cap": "; SU cap {cap}",
+        "noJobs": "; no jobs here",
+        "allOff": "Turn on Jobs here for at least one cluster."
+      },
+      "capBad": "The SU cap on {cluster} must be a whole number of SU, or empty for none.",
+      "capNoRun": "Run {run} isn't on {cluster}.",
+      "capOld": "This run was set up by an older HPC Hub, so {cluster} has no SU cap for it. A new run has one.",
+      "capFailed": "The SU cap on {cluster} couldn't be changed: {error}"
+    },
+    "servers": {
+      "noSlurm": "{name} doesn't have Slurm.",
+      "disconnectFirst": "Disconnect {name} before you remove it.",
+      "notAServer": "{name} is a built-in cluster. You can't remove it.",
+      "nameEmpty": "Enter a name.",
+      "addressEmpty": "Enter an address.",
+      "userEmpty": "Enter a user name.",
+      "nameTaken": "A server or cluster named {name} is already in your list.",
+      "addressTaken": "{address} is already in your list as {name}.",
+      "badAddress": "{address} has characters a host name or IP address can't have.",
+      "badUser": "{user} has characters a user name can't have.",
+      "noKey": "Pick an SSH key.",
+      "badPublicKey": "{file} isn't an SSH public key.",
+      "notOnPhone": "The phone app doesn't take servers you added.",
+      "keyRefused": "{name} didn't take your SSH key. Check the key in Settings, then try again.",
+      "labels": {
+        "name": "Name",
+        "address": "Address",
+        "port": "Port",
+        "user": "User name"
+      },
+      "check": {
+        "ok": "Signed in with your SSH key.",
+        "notYet": "The server didn't take your SSH key. Put the key on the server, then press Check again.",
+        "unreachable": "Can't reach {host} from this network.",
+        "hostKey": "The host key of {host} has changed. Check with the person who runs the server.",
+        "unfinished": "The sign-in didn't finish: {last}",
+        "noSsh": "This computer has no ssh program, so HPC Hub can't check the server.",
+        "noAnswer": "Signed in, but the server didn't say what system, cores or memory it has."
+      },
+      "putKey": {
+        "title": "Put the key on {host}",
+        "added": "Your SSH key is on {host} now. Go back to the Add a server window and press Check.",
+        "there": "Your SSH key was on {host} already. Go back to the Add a server window and press Check.",
+        "failed": "Your SSH key couldn't be added. The lines above say why."
+      }
+    },
+    "people": {
+      "userEmpty": "Enter a user name.",
+      "badUser": "{user} can't be a user name here. Use up to 32 lowercase letters, digits, _ or -, starting with a letter or _.",
+      "systemName": "The system uses the name {user}. Pick another user name.",
+      "badName": "Their name can't have a colon, a comma, a backslash or = in it.",
+      "nameTooLong": "Their name can be at most {n} characters.",
+      "keyEmpty": "Paste their SSH public key.",
+      "badKey": "That isn't an SSH public key. Paste the whole line from their .pub file.",
+      "notAServer": "{name} is a built-in cluster. People is only for a server you added.",
+      "notAdmin": "Your account on {name} can't use sudo.",
+      "yourself": "{user} is your own account. HPC Hub doesn't change it here.",
+      "exists": "{user} is already on this server. Pick another user name.",
+      "noAccount": "There is no account {user} on this server.",
+      "systemAccount": "{user} is a system account. HPC Hub doesn't change it.",
+      "noSudoGroup": "No group on this server gives sudo (sudo, wheel or admin).",
+      "homeThere": "A folder named {user} is already where their home folder would go. Nothing was changed. Pick another user name.",
+      "homeShared": "{user} wasn't removed: their home folder isn't only theirs, so deleting it could delete other files. Nothing was changed. You can remove them and keep their home folder.",
+      "mainGroup": "{user} gets sudo from their main group. HPC Hub can't change that, so they can still use sudo.",
+      "terminalFailed": "That didn't work for {user}. The lines above say why.",
+      "failed": "That didn't work. The server said: {why}",
+      "failedNoReason": "That didn't work, and the server didn't say why (exit code {code}).",
+      "noSudo": "sudo isn't installed on {name}.",
+      "unreachable": "Can't reach {name}: {why}",
+      "listFailed": "The accounts on {name} couldn't be read: {why}",
+      "title": "People on {name}",
+      "done": {
+        "added": "{user} added.",
+        "keyAdded": "Key added for {user}.",
+        "keyThere": "{user} has this key already.",
+        "sudoOn": "{user} can use sudo now.",
+        "sudoOff": "{user} can't use sudo any more.",
+        "locked": "{user} is locked. Their files stay.",
+        "unlocked": "{user} is unlocked.",
+        "removed": "{user} removed. Their home folder stays.",
+        "removedHome": "{user} and their home folder removed."
       }
     }
   }

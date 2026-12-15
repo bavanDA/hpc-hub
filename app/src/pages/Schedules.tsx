@@ -2,7 +2,9 @@ import { AlarmClock, CircleAlert, Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
 import { useActiveCluster } from '../components/clusters/active'
+import { NoSlurm } from '../components/clusters/NoSlurm'
 import { NotConnected } from '../components/clusters/NotConnected'
+import { noSlurm } from '../components/clusters/server'
 import { Confirm } from '../components/e/Confirm'
 import { EButton } from '../components/e/EButton'
 import { EmptyState } from '../components/e/EmptyState'
@@ -28,7 +30,8 @@ export function Schedules() {
   const { cluster: active, session, connected } = useActiveCluster()
   const cluster = active?.id ?? ''
   const goPage = useGo()
-  const { list, setList, options, error, loading, load } = useSchedules(cluster, connected)
+  const bare = noSlurm(active, session)  // a server you added without Slurm: no schedules there
+  const { list, setList, options, error, loading, load } = useSchedules(cluster, connected && !bare)
   const [busy, setBusy] = useState('')  // the schedule being switched, run or deleted
   const [open, setOpen] = useState<Open | null>(null)
 
@@ -49,7 +52,8 @@ export function Schedules() {
   const saved = (l: ScheduleStatus[], n: string) => { setOpen(null); setList(l); toast(t('app.schedulesPage.saved', { name: n })) }
 
   let body
-  if (active && (!connected || error.startsWith('Connect to'))) body = <div className="h-[60vh]"><NotConnected
+  if (active && bare) body = <div className="h-[60vh]"><NoSlurm cluster={active} /></div>
+  else if (active && (!connected || error.startsWith('Connect to'))) body = <div className="h-[60vh]"><NotConnected
     cluster={active} session={session} what={t('app.schedulesPage.what')} /></div>
   else if (error) body = <EmptyState icon={CircleAlert} title={t('app.schedulesPage.couldNotLoad')} text={error} report />
   else if (!list) body = <div className="grid h-64 place-items-center"><Spinner size={24} /></div>
@@ -68,7 +72,7 @@ export function Schedules() {
   )
 
   return (
-    <EPage width={820} actions={connected && <>
+    <EPage width={820} actions={connected && !bare && <>
       {loading && list && <Spinner />}
       <IconBtn icon={RefreshCw} label={t('common.refresh')} onClick={load} />
       <EButton kind="primary" icon={Plus} disabled={!list || !options}

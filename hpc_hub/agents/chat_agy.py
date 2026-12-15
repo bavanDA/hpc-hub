@@ -24,7 +24,7 @@ from . import chat_view
 NAME = "Antigravity"
 MODES = True  # Shift+Tab goes through its modes in Claude's order: default, accept-edits, plan (and auto)
 ON_NODE = True  # read on the node agy runs on (chat.read passes it)
-TAG = re.compile(r"^hpchub-agy-\d*-?([0-9a-f]{8})$")
+TAG = re.compile(r"^hpchub-agy-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 LOG_DIR = "~/.hpc-hub/agy"
 FIRST_STEPS = 300  # steps the first read shows of a long chat (its end)
 STEPS_MAX = 400  # steps read at once
@@ -419,3 +419,110 @@ def clear_command(session: str, draft: str, node: str = "") -> str:
 def key_command(session: str, key: str, node: str = "") -> str:
     """An answer's number (agy picks it at once), move:+N, escape (stop agy, or skip a question), enter, or mode."""
     return chat_view.key_command(session, key, node)
+
+
+WHERE = r'''
+import glob, json, os, re, sys
+tag = sys.argv[1]
+home = os.path.expanduser("~")
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+cid = ""
+log = os.path.join(home, ".hpc-hub", "agy", tag + ".log")
+try:
+    size = os.path.getsize(log)
+    with open(log, "rb") as f:
+        f.seek(max(0, size - 4000000))
+        text = f.read().decode("utf-8", "replace")
+    found = re.findall(r"Streaming conversation (" + UUID + ")", text) or \
+        re.findall(r"Created conversation (" + UUID + ")", text)
+    cid = found[-1] if found else ""
+except OSError:  # quiet: no log yet: fall back to conversations/<tag>*.db
+    pass
+if not cid:
+    conv = os.path.realpath(os.path.join(home, ".gemini", "antigravity-cli", "conversations"))
+    dbs = [p for p in glob.glob(os.path.join(conv, tag + "*.db")) if re.match(UUID + r"\.db$", os.path.basename(p))]
+    dbs.sort(key=os.path.getmtime)
+    cid = os.path.basename(dbs[-1])[:-3] if dbs else ""
+folder = ""
+if cid:
+    try:
+        lc = json.load(open(os.path.join(home, ".gemini", "antigravity-cli", "cache", "last_conversations.json")))
+        if isinstance(lc, dict):
+            for k, v in lc.items():
+                if v == cid or (isinstance(v, dict) and v.get("id") == cid):
+                    folder = k
+                    break
+    except (OSError, ValueError):  # quiet: optional folder lookup; workspace.json has tab folder too
+        pass
+print(json.dumps({"chat_id": cid, "folder": folder}))
+'''
+
+
+def where(ssh: SshMaster, session: str) -> dict:
+    """An Antigravity tab's conversation, also after its job ended: {chat_id, folder} for agy --conversation."""
+    tag = tag_of(session)
+    if not tag:
+        raise ValueError(t("backend.chat.notFound"))
+    res = ssh.run(f"python3 -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
+    try:
+        data = json.loads(res.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.notFound"))
+    if not data.get("chat_id"):
+        raise RuntimeError(t("backend.chat.neverSaved"))
+    return {"chat_id": data["chat_id"], "folder": data.get("folder") or ""}
+
+
+EFFORT_SUFFIX = re.compile(r"^(.+)-(none|low|medium|high|xhigh|max)$")
+LABEL_EFFORT = re.compile(r"^(.+?)\s*\((None|Low|Medium|High|XHigh|Max)\)$", re.I)
+
+DEFAULT_MODELS = [
+    {"slug": "gemini-4-neon", "name": "Gemini 4 Neon", "default": "high",
+     "efforts": [{"value": e, "slug": f"gemini-4-neon-{e}"} for e in ("low", "medium", "high", "xhigh")]},
+    {"slug": "gemini-4-carbon", "name": "Gemini 4 Carbon", "default": "high",
+     "efforts": [{"value": e, "slug": f"gemini-4-carbon-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "default": "high",
+     "efforts": [{"value": e, "slug": f"gemini-4-hydrogen-{e}"} for e in ("low", "medium", "high", "xhigh")]},
+    {"slug": "claude-opus-5-5", "name": "Claude Opus 5.5", "default": "high",
+     "efforts": [{"value": e, "slug": f"claude-opus-5-5-{e}"} for e in ("low", "medium", "high")]},
+    {"slug": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "default": "high",
+     "efforts": [{"value": e, "slug": f"claude-sonnet-5-5-{e}"} for e in ("low", "medium", "high")]},
+]
+
+
+def parse_models(text: str) -> list[dict]:
+    """Parse `agy models` output (`slug\\tDisplay Name`) into grouped models with effort variants."""
+    groups: dict[str, dict] = {}
+    order: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or "\t" not in line:
+            continue
+        slug, label = [p.strip() for p in line.split("\t", 1)]
+        if not slug or not re.fullmatch(r"[\w.:-]+", slug):
+            continue
+        m_slug = EFFORT_SUFFIX.match(slug)
+        m_lbl = LABEL_EFFORT.match(label)
+        if m_slug:
+            base, effort = m_slug.group(1), m_slug.group(2).lower()
+            name = m_lbl.group(1).strip() if m_lbl else label
+            if base not in groups:
+                groups[base] = {"slug": base, "name": name, "default": effort, "efforts": []}
+                order.append(base)
+            if not any(e["value"] == effort for e in groups[base]["efforts"]):
+                groups[base]["efforts"].append({"value": effort, "slug": slug})
+        else:
+            if slug not in groups:
+                groups[slug] = {"slug": slug, "name": label or slug, "default": "", "efforts": []}
+                order.append(slug)
+    rank = {"none": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
+    for g in groups.values():
+        g["efforts"].sort(key=lambda e: rank.get(e["value"], 99))
+    return [groups[k] for k in order]
+
+
+def models(ssh: SshMaster) -> list[dict]:
+    """Antigravity's available models from `agy models` on the cluster, falling back to built-in defaults."""
+    res = ssh.read("agy models 2>/dev/null", timeout=20)
+    parsed = parse_models(res.stdout or "") if res.returncode == 0 else []
+    return parsed or DEFAULT_MODELS

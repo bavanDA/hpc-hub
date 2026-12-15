@@ -67,6 +67,13 @@ def cancel(cluster: str) -> None:
     h.drop_questions(cluster)
 
 
+@method("clusters.resend_duo", slow=True)
+def resend_duo(cluster: str) -> dict:
+    """Send the Duo push again: {sent, in}. The session keeps the wait between two (connect/duo_resend.py), whatever
+    window or phone asks; "in" is what is left of it."""
+    return hub().session(cluster).resend_duo()
+
+
 @method("clusters.stop_waiting", slow=True)
 def stop_waiting(cluster: str, job: str = "") -> None:
     """The card's Stop waiting: cancel, then answer once the node request has ended. StopFailed when its job
@@ -114,14 +121,14 @@ class AlreadyWaiting(RuntimeError):
     kind = "already-waiting"
 
 
-@method("clusters.waiting_node")
+@method("clusters.waiting_node", slurm=True)
 def waiting_node(cluster: str) -> dict | None:
     """The app's node request still in the queue, if any: {job, reason}."""
     w = slurm.waiting_job(hub().connected(cluster).ssh)
     return {"job": w.job_id, "reason": "" if w.reason in ("", "None") else w.reason} if w else None
 
 
-@method("clusters.cancel_waiting")
+@method("clusters.cancel_waiting", slurm=True)
 def cancel_waiting(cluster: str, job: str) -> None:
     """Cancel the app's node request that is still in the queue (only that: a waiting job named hpc-hub)."""
     s = hub().connected(cluster)
@@ -133,7 +140,7 @@ def cancel_waiting(cluster: str, job: str) -> None:
     s._log(f"Cancelled job {job}, which was waiting for a node")
 
 
-@method("clusters.request_node")
+@method("clusters.request_node", slurm=True)
 def request_node(cluster: str, profile: dict | None = None, remember: bool = False,
                  keep_waiting: bool = False) -> None:
     """Ask Slurm for a node (profile: what you picked, else the saved one); remember saves it as the default.

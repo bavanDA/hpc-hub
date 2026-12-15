@@ -157,6 +157,7 @@ def test_only_chatgpt_tabs_hpc_hub_started_are_looked_up(tmp_path):
     assert codex_where.parse_tab(SESSION) == ("1659999", "143015")
     assert codex_where.parse_tab("hpchub-codex-143015") == ("", "143015")
     assert codex_where.parse_tab("hpchub-codex-1659999-01a2b3c4") == ("1659999", "01a2b3c4")
+    assert codex_where.parse_tab("hpchub-codex-host-01a2b3c4") == ("", "01a2b3c4")  # a server of your own
     for session in ("hpchub-claude-1659999-3f2a9c1e", "hpchub-term-1122-101010", "hpchub-codex-1659999-1430",
                     "hpchub-codex-1659999-143015; rm -rf ~", "work"):
         with pytest.raises(ValueError):

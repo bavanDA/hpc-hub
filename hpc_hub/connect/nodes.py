@@ -29,9 +29,21 @@ def asked(p: ComputeProfile) -> str:
     return ", ".join(bits)
 
 
+HOST_JOB = "host"  # the job id of host(): no job, the server itself
+
+
+def host() -> Allocation:
+    """What a server without Slurm runs things on: no job, no node (node "" is the login host, here the server)."""
+    return Allocation(job_id=HOST_JOB, node="", owned=False)
+
+
 class NodesMixin:
     """ClusterSession's node handling. Uses self.ssh, self.cfg, self.limits, self.allocation, self.default_account,
     self._cancel, self._set and self._log."""
+
+    def _slurm(self) -> bool:
+        """False on a server without Slurm (ClusterSession.runs_slurm): no node to ask for, check or reuse."""
+        return getattr(self, "runs_slurm", True)
 
     def fit(self, profile: ComputeProfile) -> ComputeProfile:
         """The profile with your default account named when none is set, and its time cut to what its queue
@@ -106,7 +118,7 @@ class NodesMixin:
 
     def request_node(self, profile: ComputeProfile | None = None) -> None:
         """Ask for a node on an already connected session (profile: what you picked, else the saved one)."""
-        if self.state != State.CONNECTED or self.allocation:
+        if self.state != State.CONNECTED or self.allocation or not self._slurm():  # a server without Slurm: none
             return
         self.pick_node = False
         self._cancel.clear()
@@ -150,17 +162,29 @@ class NodesMixin:
             self._set(State.CONNECTED)  # the card no longer says it may still run
 
     def ensure_node(self, on_done, profile: ComputeProfile | None = None) -> None:
-        """Get a node if we have none (or ours ended); on_done(Allocation | None) runs on a worker thread."""
-        if self.state != State.CONNECTED:
+        """Get a node if we have none (or ours ended); on_done(Allocation | None) runs on a worker thread. A server
+        without Slurm has no node to get: on_done(HOST), the server itself."""
+        if self.state not in (State.CONNECTED, State.ALLOCATING):
             on_done(self.allocation)
             return
+        if not self._slurm():
+            on_done(host())
+            return
+
+        # the card is waiting for a node: that request is ours too. Read now, as Stop waiting may end it before run()
+        waiting = self._thread if self.state == State.ALLOCATING else None
 
         def run():
             try:
-                self.check_node()
-                if not self.allocation:
-                    self._cancel.clear()
-                    self._allocate_guarded(profile)
+                if waiting and waiting is not threading.current_thread():
+                    waiting.join()
+                if waiting and not self.allocation:  # you stopped waiting, or Slurm refused it: no new request
+                    self._log("The node request this waited for ended without a node")
+                else:
+                    self.check_node()
+                    if not self.allocation and self.state == State.CONNECTED:
+                        self._cancel.clear()
+                        self._allocate_guarded(profile)
             except Exception:  # noqa: BLE001 - on_done still runs, so whoever waits for the node isn't left hanging
                 self._log_traceback()
             on_done(self.allocation)
@@ -168,7 +192,12 @@ class NodesMixin:
         threading.Thread(target=run, daemon=True).start()
 
     def extra_node(self, job_name: str, on_done, profile: ComputeProfile | None = None) -> None:
-        """Separate allocation (e.g. Claude on a new node). Kept when you disconnect."""
+        """Separate allocation (e.g. Claude on a new node). Kept when you disconnect. A server without Slurm has
+        no node to get: on_done(HOST, ""), the server itself."""
+        if not self._slurm():
+            on_done(host(), "")
+            return
+
         def run():
             try:
                 a = salloc.allocate(self.ssh, self.fit(profile or self.cfg.profile), self._log, job_name=job_name)
@@ -188,7 +217,7 @@ class NodesMixin:
     def check_node(self) -> None:
         """Blocking. Our job can end under us (time limit, scancel): switch to another running one."""
         a = self.allocation
-        if not a or not self.connected:
+        if not a or not self.connected or not self._slurm():
             return
         try:
             running = {j.job_id for j in slurm.running_jobs(self.ssh)}
@@ -313,6 +342,7 @@ class NodesMixin:
         job ended without a node, so asking again is right)."""
         self._log(f"Job {job_id} asked for a node earlier and is still in the queue. Waiting for it")
         self._set(State.ALLOCATING, t("backend.node.waiting", job=job_id))
+        said = ""  # why the last look failed, logged once
         while True:
             if self._cancel.is_set():
                 try:
@@ -321,19 +351,29 @@ class NodesMixin:
                     self._unstopped(e)
                     return "unstopped"
                 return "stopped"
-            if self.ssh is None or self.state != State.ALLOCATING:  # disconnected, or the connection went
+            ssh = self.ssh  # read once: the login may end while a look runs
+            if ssh is None or self.state != State.ALLOCATING:  # disconnected, or the connection went
                 return "lost"
-            res = self.ssh.run(f"squeue -h -j {int(job_id)} -o %T")
-            state = res.stdout.strip()
-            if res.returncode == 0 and state == "RUNNING":
-                try:
-                    self.allocation = Allocation(job_id, slurm.node_of(self.ssh, job_id), owned=True)
-                except SlurmError as e:
-                    self._log(f"Job {job_id} runs, but its node couldn't be read: {message(e)}")
-                    return "gone"
-                self._log(f"Job {job_id} got node {self.allocation.node}")
+            # a look with no answer (Slurm busy, the network gone for a minute) says nothing about the job: it is asked
+            # again. 2026-12-08 report: one squeue that took over 60 s ended the wait as "Unexpected error"
+            try:
+                state = slurm.job_state(ssh, job_id)
+                node = slurm.node_of(ssh, job_id) if state == "RUNNING" else ""
+            except SlurmError as e:
+                self._log(f"Job {job_id} runs, but its node couldn't be read: {message(e)}")
+                return "gone"
+            except (OSError, subprocess.SubprocessError) as e:
+                if message(e) != said:
+                    said = message(e)
+                    self._log(f"Slurm didn't say how job {job_id} stands, so it is asked again: {said}")
+                self._cancel.wait(5)
+                continue
+            said = ""
+            if node:
+                self.allocation = Allocation(job_id, node, owned=True)
+                self._log(f"Job {job_id} got node {node}")
                 return "granted"
-            if res.returncode == 0 and state not in ("PENDING", "CONFIGURING"):
+            if state not in ("PENDING", "CONFIGURING"):
                 self._log(f"Job {job_id} left the queue without a node" + (f" ({state})" if state else ""))
                 return "gone"
             self._cancel.wait(5)

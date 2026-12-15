@@ -118,16 +118,24 @@ def login_url() -> dict:
 
 
 @method("globus.consent_url")
-def consent_url() -> dict:
+def consent_url(cluster: str = "") -> dict:
     """One page for every collection's wishes: the permissions merged, and an account from a domain if one asks.
-    Already signed in: only Allow, unless a domain wants its account."""
+    cluster: when clicked from a specific cluster pane, prefer that cluster's required domain so another cluster
+    (e.g. ACCESS/NCSA) never hijacks a Yale sign-in. Already signed in: only Allow, unless a domain asks."""
     wants = list(_wants.items())  # panes add to it from other threads
-    domain = next((w.domains[0] for _k, w in wants if isinstance(w, globus.SessionRequired)), "")
-    kind = globus.SessionRequired if domain else globus.ConsentRequired
-    names = [_cluster(k).name for k, w in wants if isinstance(w, kind)]
+    picked = _wants.get(cluster) if cluster else None
+    if isinstance(picked, globus.SessionRequired) and picked.domains:
+        domain = picked.domains[0]
+        names = [_cluster(k).name for k, w in wants
+                 if isinstance(w, globus.SessionRequired) and domain in w.domains] or [_cluster(cluster).name]
+    else:
+        domain = next((w.domains[0] for _k, w in wants if isinstance(w, globus.SessionRequired) and w.domains), "")
+        kind = globus.SessionRequired if domain else globus.ConsentRequired
+        names = [_cluster(k).name for k, w in wants
+                 if isinstance(w, kind) and (not domain or domain in getattr(w, "domains", ()))]
     scope = signin.merge_scopes([s for _k, w in wants if isinstance(w, globus.ConsentRequired)
                                  for s in w.scopes])
-    return _start_login(scope, not client().logged_in, domain, _and(names))
+    return _start_login(scope, not client().logged_in or bool(domain), domain, _and(names))
 
 
 def _and(names: list[str]) -> str:

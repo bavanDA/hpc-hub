@@ -1,6 +1,7 @@
 """Run on several clusters (hpc_hub/multirun): the mailbox the clusters' hpchub writes to, the runs' board on the
 Jobs page, and the chat a run starts in."""
 
+import posixpath
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ...core import applog, config
 from ...core.text import message, t
 from ...files import remote_fs
-from ...multirun import handlers, install, mailbox, picks
+from ...multirun import handlers, install, mailbox, picks, visits
 from ...projects import store
 from ..hub import CONNECTED, hub
 from ..server import method
@@ -21,12 +22,14 @@ _lock = threading.Lock()
 
 
 def _up() -> dict:
-    """The connected clusters' sessions. None before the backend started or while another HPC Hub holds them."""
+    """The connected clusters' sessions. None before the backend started or while another HPC Hub holds them. A
+    server without Slurm isn't one: a run's jobs need Slurm (for now)."""
     try:
         h = hub()
     except RuntimeError:  # quiet: not started yet: nothing to read
         return {}
-    return {} if h.blocked else {i: s for i, s in list(h.sessions.items()) if s.connected}
+    return {} if h.blocked else {i: s for i, s in list(h.sessions.items())
+                                 if s.connected and getattr(s, "runs_slurm", True)}
 
 
 def _ask(cid: str, title: str, text: str, yes: str) -> bool:
@@ -63,6 +66,19 @@ def _project(cid: str, folder: str) -> str:
     return next((project_list._id(p) for p, r in zip(mine, real[1:]) if r.strip() == real[0].strip()), "")
 
 
+def _listed(cid: str, run: dict, folder: str) -> tuple[str, str]:
+    """The run's folder put on the Projects page, as you said yes to its setup and its data copy: the copy goes
+    through that page. (its project id, "") or ("", why it couldn't be added)."""
+    name = str(run.get("project") or posixpath.basename(folder.rstrip("/")) or folder)
+    try:
+        got = project_list.add(name=name, cluster=cid, path=folder)
+    except (ValueError, RuntimeError, OSError) as e:
+        return "", str(t("backend.multirun.mailbox.notAdded", folder=folder, why=message(e)))
+    _say(cid, str(t("backend.multirun.mailbox.addedProject", folder=got["path"])))
+    hub().emit("projects", {"cluster": cid})
+    return got["id"], ""
+
+
 def _copy(cid: str, run: dict, step: dict) -> dict:
     """The data ops.setup left to copy (step: its result["data"]), with the Projects page's copy: into the same
     folder name on each cluster, leaving out .git (git carried the code). Started in the background; the app shows
@@ -71,12 +87,15 @@ def _copy(cid: str, run: dict, step: dict) -> dict:
     skipped: list[dict] = []
     folder = next(c["folder"] for c in run["clusters"] if c["id"] == cid)
     pid = _project(cid, folder)
+    added = ""
+    if not pid and step["to"]:
+        pid, added = _listed(cid, run, folder)
     chats: list[str] = []
     if pid and step.get("chats"):
         chats = [c["id"] for c in projects_copy.copy_plan(pid)["chats"]]
     for to in step["to"]:
         if not pid:
-            why = t("backend.multirun.mailbox.notAProject", folder=folder)
+            why = added or t("backend.multirun.mailbox.notAProject", folder=folder)
         elif not step["same_name"].get(to):
             why = t("backend.multirun.mailbox.otherName", name=step["name"])
         else:
@@ -100,7 +119,7 @@ def _copying(run_id: str) -> int:
 
 
 def context() -> handlers.Context:
-    return handlers.Context(_up, _ask, _say, _copy, _copying)
+    return handlers.Context(_up, _ask, _say, _copy, _copying, lambda: rounds().start())
 
 
 def poller() -> mailbox.Poller:
@@ -115,6 +134,20 @@ def poller() -> mailbox.Poller:
 
 
 CONNECTED.append(lambda cluster: poller())
+
+
+_rounds: visits.Visits | None = None
+
+
+def rounds() -> visits.Visits:
+    global _rounds
+    with _lock:
+        if _rounds is None:
+            _rounds = visits.Visits(_up)
+        return _rounds
+
+
+CONNECTED.append(lambda cluster: rounds().start())  # what its run's agent fixed while HPC Hub was closed
 
 
 @method("multirun.chats")
@@ -174,6 +207,16 @@ def status(cluster: str, folder: str, run: str) -> dict:
                        if i in up and not x.get("answered")]}
 
 
+@method("multirun.cap", slow=True)
+def cap(cluster: str, folder: str, run: str, cid: str, cap: object = None) -> dict:
+    """A new SU cap on one cluster of a run (cid; cap None: no cap), from the Jobs page."""
+    try:
+        whole = picks.su_cap(cap)
+    except ValueError:
+        raise ValueError(t("backend.multirun.capBad", cluster=cid)) from None
+    return handlers.set_cap(_run(cluster, folder, run), _up(), cid, whole)
+
+
 @method("multirun.stop", slow=True)
 def stop(cluster: str, folder: str, run: str) -> dict:
     """Stop all: asks you first. stopped is false when you said no."""
@@ -197,8 +240,9 @@ def start(cluster: str, folder: str, agent: str = "claude") -> dict:
 @method("multirun.picker")
 def picker(cluster: str, folder: str) -> dict:
     """Every cluster HPC Hub knows, for the chat's project (folder on cluster): its order, whether it is used, where
-    the project goes there, the group billed and its priorities, the biggest node, and the agent that watches it,
-    as picked before or as HPC Hub would pick. What Slurm allows is what HPC Hub read at the last sign-in; nothing
+    the project goes there, its queues with the biggest job each takes, the groups billed and their priorities, and
+    the agent on one of them, as picked before or as HPC Hub would pick. What Slurm allows is what
+    HPC Hub read at the last sign-in; nothing
     where it never read it."""
     folder = folder.rstrip("/") or "/"
     h = hub()
@@ -216,8 +260,8 @@ def picker(cluster: str, folder: str) -> dict:
 
 @method("multirun.su")
 def su(cluster: str) -> dict:
-    """SUs left and the limit of each group on a connected cluster that has a limit, as the Jobs page reads them
-    (kept 5 minutes). A group without one isn't listed."""
+    """SUs left and the limit of each group on a connected cluster, or what it used where there is no limit, as the
+    Jobs page reads them (kept 5 minutes)."""
     return {"accounts": picks.su_left(job_list.su_totals(hub().connected(cluster)))}
 
 

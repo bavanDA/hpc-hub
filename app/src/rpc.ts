@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { fromWire, isWire, t } from './i18n'
 import { backendEnded } from './components/app/backendGone'
 import { inTauri } from './components/app/platform'
+import { tabWindow } from './components/app/windowNumber'
 import { missingMethod } from './components/app/unfinishedUpdate'
 import { noteFailure } from './components/report/recent'
 import { setDiskSink } from './components/report/diskLog'
@@ -15,7 +16,9 @@ type Message = { id?: number | null; result?: unknown; error?: { code?: number; 
   data?: { ref?: number; kind?: string; details?: Record<string, unknown> } };
   method?: string; params?: { name: string; data: unknown } & Partial<Part> }
 
-let next = 1
+// every window hears every answer (a tab can have a window of its own, terminals/window/): each one numbers its
+// calls in a range of its own, so no window takes another's answer for its own
+let next = 1 + tabWindow * 1_000_000_000
 const waiting = new Map<number, Waiting>()
 const listeners = new Map<string, Set<(data: unknown) => void>>()
 

@@ -17,6 +17,7 @@ how it is stopped there."""
 
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -65,7 +66,9 @@ def _wanted() -> tuple[Path, Path] | None:
 def programs() -> tuple[Path, Path] | None:
     """The shipped openconnect and forwarder, or None when this copy has none."""
     found = _wanted()
-    return found if found and found[0].is_file() and found[1].is_file() else None
+    if found is None:
+        return None
+    return found if found[0].is_file() and found[1].is_file() else _last_copy(found)
 
 
 def missing() -> str:
@@ -79,8 +82,27 @@ def missing() -> str:
     return f"{' and '.join(gone)} not found" if gone else ""
 
 
+def _last_copy(found: tuple[Path, Path]) -> tuple[Path, Path] | None:
+    """The newest whole copy, for an installed app whose openconnect is gone: before 2026-12-11 _tidy deleted it on
+    Windows, and a quick fix can't put a program back, so without this those computers had no VPN of HPC Hub's own
+    until the next installer."""
+    if LINUX or not _installed(found[1]):
+        return None
+
+    def whole(home: Path) -> bool:
+        return (bool(_OURS.fullmatch(home.name)) and (home / DONE).is_file() and (home / TUNNEL).is_file()
+                and (home / "openconnect" / OPENCONNECT).is_file())
+    try:
+        homes = sorted((h for h in _copies().iterdir() if whole(h)), key=lambda h: (h / DONE).stat().st_mtime)
+    except OSError:  # quiet: no copies; missing() says which program isn't there
+        return None
+    return (homes[-1] / "openconnect" / OPENCONNECT, homes[-1] / TUNNEL) if homes else None
+
+
 KEEP_DAYS = 7  # another version's copy unused this long goes (a VPN still running from it was used since)
 DONE = ".complete"  # written last in a copy, and touched each time it is used
+_OURS = re.compile(r"[0-9a-f]{16}")  # a whole copy's folder
+_HALF = re.compile(r"\.[0-9a-f]{16}\.\d+")  # one being made: .<copy>.<process>
 
 
 def _copies() -> Path:
@@ -164,10 +186,13 @@ def _copy(files: list[tuple[Path, str]], tag: str) -> Path:
 
 def _tidy(keep: Path) -> None:
     """Other versions' copies unused for KEEP_DAYS, and half copies a day old. One in use stays: on Windows its
-    running programs can't be deleted, and anywhere a VPN started from it touched it when it started."""
+    running programs can't be deleted, and anywhere a VPN started from it touched it when it started.
+    Only folders named as a copy: on Windows the app installs into %LOCALAPPDATA%\\HPC Hub, so its own
+    vpn\\openconnect is in this folder too. It went a day after each install, and Connect then asked for the VPN
+    helper (2026-12-11 report)."""
     now = time.time()
     for old in keep.parent.iterdir():
-        if old == keep or not old.is_dir():
+        if old == keep or not old.is_dir() or not (_OURS.fullmatch(old.name) or _HALF.fullmatch(old.name)):
             continue
         mark = old / DONE
         try:

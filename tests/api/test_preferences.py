@@ -11,6 +11,8 @@ def app_file(tmp_path, monkeypatch):
 
 
 OFF = {"experimental_papers": False, "experimental_skills": False, "experimental_schedules": False}
+# 2026-12-12: the window's text size, and the font and sizes of terminals and code
+FONTS = {"text_size": "normal", "mono_font": "", "terminal_font_size": 14, "code_font_size": 13}
 
 
 def test_defaults(app_file):
@@ -18,7 +20,7 @@ def test_defaults(app_file):
                                  "right_click_paste": False, "select_everywhere": False,
                                  "monitor_bar": True, "dictionary": False,
                                  "appearance": "system", "menu_bar": False,
-                                 "beta_updates": False}
+                                 "beta_updates": False, **FONTS}
 
 
 def test_set_saves_and_keeps_the_rest(app_file):
@@ -26,7 +28,7 @@ def test_set_saves_and_keeps_the_rest(app_file):
     on = {**OFF, "experimental_papers": True, "select_to_copy": True, "right_click_paste": False,
           "select_everywhere": False,
           "monitor_bar": True, "dictionary": False, "appearance": "system", "menu_bar": False,
-          "beta_updates": False}
+          "beta_updates": False, **FONTS}
     assert preferences.set_(experimental_papers=True) == {"browser_profile": "", "chrome_profiles": False, **on}
     # a Chrome profile for links only with that switch on (off by default: test_browser.py)
     assert preferences.set_(chrome_profiles=True, browser_profile=" Uni ") == {"browser_profile": "Uni",
@@ -50,7 +52,7 @@ def test_the_old_single_switch_turns_all_three_on(app_file):
                                  "right_click_paste": False, "select_everywhere": False,
                                  "monitor_bar": True, "dictionary": False,
                                  "appearance": "dark", "menu_bar": False,
-                                 "beta_updates": False}
+                                 "beta_updates": False, **FONTS}
     preferences.set_(experimental_skills=False)  # saved in the new keys; the old one is gone
     text = app_file.read_text()
     assert "experimental = " not in text and "experimental_skills = false" in text
@@ -66,7 +68,7 @@ def test_back_to_the_system_browser(app_file):
                                  "right_click_paste": False, "select_everywhere": False,
                                  "monitor_bar": True, "dictionary": False,
                                  "appearance": "system", "menu_bar": False,
-                                 "beta_updates": False}
+                                 "beta_updates": False, **FONTS}
 
 
 def test_select_to_copy(app_file):
@@ -138,3 +140,31 @@ def test_the_menu_bar_is_off_until_turned_on_and_then_kept(app_file):
     assert preferences.get()["menu_bar"] is True
     assert preferences.set_(monitor_bar=False)["menu_bar"] is True  # changing another keeps it
     assert preferences.set_(menu_bar=False)["menu_bar"] is False
+
+
+
+def test_fonts_and_text_size(app_file):
+    """2026-12-12: "the user must be able to change the fonts size of settings and tab text and also change the fonts
+    in terminal or code"."""
+    got = preferences.set_(text_size="large", mono_font=' "JetBrains Mono" ', terminal_font_size=16, code_font_size=12)
+    assert {k: got[k] for k in FONTS} == {"text_size": "large", "mono_font": "JetBrains Mono",
+                                          "terminal_font_size": 16, "code_font_size": 12}
+    saved = config.load_app(app_file)
+    assert (saved.text_size, saved.mono_font, saved.terminal_font_size, saved.code_font_size) == (
+        "large", "JetBrains Mono", 16, 12)
+    assert preferences.set_(mono_font="")["mono_font"] == ""  # back to HPC Hub's own
+    assert preferences.get()["terminal_font_size"] == 16  # the rest stays
+
+
+@pytest.mark.parametrize("bad", [{"text_size": "huge"}, {"terminal_font_size": 7}, {"code_font_size": 41},
+                                 {"terminal_font_size": "14"}, {"code_font_size": True}, {"terminal_font_size": 12.5}])
+def test_a_size_outside_the_range_is_refused(app_file, bad):
+    with pytest.raises(ValueError):
+        preferences.set_(**bad)
+    assert {k: preferences.get()[k] for k in FONTS} == FONTS
+
+
+def test_an_app_toml_edited_by_hand_falls_back_to_the_usual_sizes(app_file):
+    app_file.parent.mkdir(parents=True)
+    app_file.write_text('[app]\ntext_size = "giant"\nterminal_font_size = 200\ncode_font_size = 2\n')
+    assert {k: preferences.get()[k] for k in FONTS} == FONTS

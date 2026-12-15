@@ -67,5 +67,7 @@ export const answers: Record<string, unknown> = {
   'terminals.buffer': '',
   'terminals.page': '/home/jdoe/Downloads/HPC Hub/wulver/pages/design/index.html',
   'terminals.paste_image': '/home/jdoe/.hpc-hub/pastes/paste-20260101-120000-ab12cd.png',
+  'terminals.paste_file': ({ folder, name, path }: { folder: string; name?: string; path?: string }) =>
+    `${folder || '/home/jdoe'}/tmp/pasted/${(name || path || '').split('/').pop()}`,
   'terminals.rename': null, 'terminals.stop': null,
 }

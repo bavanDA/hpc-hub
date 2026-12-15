@@ -76,7 +76,13 @@ export type Cluster = {
   vpn: Vpn
   profile: Profile
   vscode?: VsCode
+  kind?: 'cluster' | 'server'  // server: one you added yourself (Add a server); missing on an older backend
+  slurm?: boolean  // a server: whether Check (and the last sign-in) found Slurm on it
+  machine?: Machine | null  // a server: what Check read on it
 } & Partial<Record<AgentId, AgentSettings>>
+
+/** What Check read on a server (hpc_hub/core/machine.py). gpus: one name for each GPU ("A100", "A100"). */
+export type Machine = { os: string; cores: number; mem_gb: number; gpus: string[]; hostname: string }
 
 /** What the settings dialog needs besides the cluster (cluster_settings.get). */
 export type SettingsInfo = {
@@ -98,6 +104,8 @@ export type KeySetup = {
 export type State = 'Disconnected' | 'Connecting VPN' | 'Signing in' | 'Approve Duo on your phone' |
   'Requesting compute node' | 'Connected' | 'Disconnecting' | 'Error'
 
+export type DuoResend = { count: number; sending: boolean; in: number }
+
 export type Session = {
   id: string
   state: State
@@ -110,8 +118,13 @@ export type Session = {
   reconnecting?: boolean  // dropped; connects again by itself once the network is back (api/reconnect.py)
   wrong_password?: boolean  // the last sign-in failed because the cluster refused the password
   duo_for?: 'vpn' | 'ssh' | ''  // while Duo waits: which sign-in it is for (connect/session.py duo_for)
+  // the Duo push can be sent again: how many times it was, the seconds until it may be, and whether one is on its way
+  // (connect/duo_resend.py). null: this one can't be sent again from here. Missing: an older backend
+  duo_resend?: DuoResend | null
   detail_link?: string  // a page about the error (the cluster's maintenance page): Details
   needs_password?: boolean  // reconnecting by itself stopped: no password kept (Remember password off), Reconnect asks
+  slurm?: boolean  // signed in: whether it runs Slurm now (a server may not)
+  admin?: boolean  // a server: your account there is in a sudo group (read at sign-in); People is in its menu
 }
 
 /** Saved usernames; password only says whether one is saved, it never comes back. */
@@ -202,6 +215,24 @@ export type KeyTest = {
   ok: boolean; text: string; kind: 'ok' | 'wait' | 'error'
   reason?: 'ok' | 'not_yet' | 'no_vpn' | 'unreachable' | 'host_key' | 'unfinished' | 'no_ssh'; last?: string
 }
+
+/** The keys an added server can use (servers.keys): only the *.pub files in ~/.ssh are listed. */
+export type ServerKeys = { default: MyKey | null; keys: { file: string; path: string; kind: string }[]
+  new_name: string; new_exists: boolean }
+/** An account on a server (people.list). key null: not known (HPC Hub didn't make the account); last as the server
+ *  said it, '' when it didn't. */
+export type Person = { user: string; name: string; uid: number; sudo: boolean; locked: boolean; key: boolean | null
+  last: string; you: boolean
+  home?: string }  // their home folder, shown when Remove deletes it (an older backend leaves it out)
+/** people.list: you, your user name there; admin, whether your account can use sudo; group, the sudo group. */
+export type People = { you: string; admin: boolean; group: string; people: Person[] }
+/** What a change on a server answered: done over HPC Hub's ssh, or a Terminal tab to run where you type your sudo
+ *  password. */
+export type PeopleResult = { done: true; text: string } | { needs_password: true; argv: string[]; title: string }
+
+/** Check on a server (servers.check): a key test, and once signed in what it read there. */
+export type ServerCheck = Omit<KeyTest, 'reason'> & { reason?: KeyTest['reason'] | string
+  machine?: Machine; slurm?: boolean }
 
 /** "4 h", "30 min", "1 d 12 h" for Slurm's "04:00:00", "00:30:00", "1-12:00:00" (the backend's words for it too,
  * hpc_hub/core/cluster_settings.py). */

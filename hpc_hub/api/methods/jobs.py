@@ -1,7 +1,7 @@
 import time
 from dataclasses import asdict, fields
 
-from ...compute import job_size, job_text, jobs, sbatch, slurm
+from ...compute import gpus, job_size, job_text, jobs, sbatch, slurm
 from ...compute.jobs import JobInfo
 from ...compute.usage.accounts import account_usage
 from ...connect.session import ClusterSession, say
@@ -29,16 +29,17 @@ def su_text(j: JobInfo, spent: float | None = None, most: float | None = None) -
     return f"{spent:,.1f}"
 
 
-FIELDS = tuple(f.name for f in fields(JobInfo))
+FIELDS = tuple(f.name for f in fields(JobInfo) if f.name != "tres")  # the window gets its GPUs in words
 
 
-def job_json(j: JobInfo, me: str) -> dict:
+def job_json(j: JobInfo, me: str, cluster_id: str = "") -> dict:
     # each duration parsed once, the SUs worked out once: a busy cluster's "All jobs" has thousands of rows
     ran, limit, pending = jobs.seconds(j.elapsed), jobs.seconds(j.limit), j.state == "PENDING"
     rate = j.su_rate()
     spent, most = rate * ran, rate * limit
     return {**{k: getattr(j, k) for k in FIELDS},  # asdict without its deep copy: every field is a plain value
-            "from_app": j.from_app, "su_spent": round(spent, 2), "su_max": round(most, 2),
+            "gpu": gpus.amount(j.tres, cluster_id), "from_app": j.from_app,
+            "su_spent": round(spent, 2), "su_max": round(most, 2),
             "su": su_text(j, spent, most), "seconds": ran, "limit_seconds": limit,
             "elapsed_text": "" if pending else job_text.duration_text(ran),
             "limit_text": job_text.duration_text(limit) if limit else t("backend.jobs.noLimit"),
@@ -63,7 +64,7 @@ def su_totals(s: ClusterSession) -> list[dict]:
     return got
 
 
-@method("jobs.list")
+@method("jobs.list", slurm=True)
 def list_jobs(cluster: str, scope: str = jobs.MINE, account: str = "") -> dict:
     """Jobs of one scope (mine, group, history, all), newest first, plus the SU totals of your accounts. account:
     one of your groups (groups) for the group scope; none means all of them."""
@@ -83,11 +84,11 @@ def list_jobs(cluster: str, scope: str = jobs.MINE, account: str = "") -> dict:
     me = s.ssh.username
     lim = getattr(s, "limits", None)
     groups = sorted(lim.account_qos) if lim else []
-    return {"jobs": [job_json(j, me) for j in found], "user": me, "accounts": su_totals(s), "groups": groups,
+    return {"jobs": [job_json(j, me, s.cfg.id) for j in found], "user": me, "accounts": su_totals(s), "groups": groups,
             "app_job": s.allocation.job_id if s.allocation else ""}
 
 
-@method("jobs.details")
+@method("jobs.details", slurm=True)
 def details(cluster: str, job_id: str) -> dict:
     """scontrol (or sacct for finished jobs): grouped fields, and the whole text for "All fields". A finished job
     also says what it used of what it asked for."""
@@ -107,14 +108,14 @@ def details(cluster: str, job_id: str) -> dict:
     return {"groups": groups, "text": text}
 
 
-@method("jobs.size")
+@method("jobs.size", slurm=True)
 def size(cluster: str, path: str, text: str = "") -> dict:
     """Before submitting the job script at path: what earlier runs of it used, and advice with fixes (memory,
     cores) when it asks for much more or less. Never stops a submit. text: the script as the editor has it."""
     return job_size.check(hub().connected(cluster).ssh, path, text)
 
 
-@method("jobs.inside")
+@method("jobs.inside", slurm=True)
 def inside(cluster: str, job_id: str) -> dict:
     """What stops with this job: terminals and agents the app started in it, and the app's own node."""
     s = hub().connected(cluster)
@@ -127,7 +128,7 @@ def inside(cluster: str, job_id: str) -> dict:
     return {"sessions": titles, "app_node": s.allocation is not None and s.allocation.job_id == job_id}
 
 
-@method("jobs.submit", slow=True)
+@method("jobs.submit", slow=True, slurm=True)
 def submit(cluster: str, path: str) -> dict:
     """sbatch the job script at path (on the cluster), from its folder. Answers {job_id}."""
     try:
@@ -136,7 +137,7 @@ def submit(cluster: str, path: str) -> dict:
         raise ValueError(message(e)) from e
 
 
-@method("jobs.cancel")
+@method("jobs.cancel", slurm=True)
 def cancel(cluster: str, job_id: str) -> dict:
     """scancel, then wait a little for Slurm to drop it. gone False: still stopping."""
     s = hub().connected(cluster)

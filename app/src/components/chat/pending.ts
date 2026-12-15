@@ -7,8 +7,11 @@ import type { Item } from './model'
 export const QUEUED_MS = 4_000  // not in Claude's file yet after this while Claude works: it waits its turn
 export const PENDING_MS = 10 * 60_000  // long after: Claude never took it (it is in its box or the terminal by then)
 
-/** before: how many messages of yours with this text Claude's file had when you sent it; one more is this one. */
-export type Pending = { id: string; text: string; at: number; before: number }
+/** before: how many messages of yours with this text Claude's file had when you sent it; one more is this one.
+ * mine: how many messages of yours it had then, of any text. */
+export type Pending = { id: string; text: string; at: number; before: number; mine?: number }
+
+export const STRAY_MAX = 12  // characters at most that were in the agent's box before your message (stray keys)
 
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
 
@@ -16,15 +19,30 @@ const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
 export const pends = (text: string) => !!flat(text) && !/^[/!]/.test(flat(text))
 
 const yours = (items: Item[], text: string) => items.filter((i) => i.kind === 'user' && flat(i.text) === flat(text))
+const all = (items: Item[]) => items.filter((i): i is Item & { kind: 'user' } => i.kind === 'user')
+
+/** A message of yours Claude's file got after you sent this one, with a few characters in front of it that were in
+ * its box (2026-12-13 report: "ثا" typed there on a Persian keyboard; the dimmed copy stayed, "Sending…"). */
+function withStray(items: Item[], p: Pending, taken: Set<string>): Item | undefined {
+  if (p.mine === undefined) return undefined
+  const want = flat(p.text)
+  return all(items).slice(p.mine).find((i) => {
+    const got = flat(i.text)
+    return !taken.has(i.id) && got.endsWith(want) && got.length > want.length && got.length - want.length <= STRAY_MAX
+  })
+}
 
 /** What is still on its way, and which messages in Claude's file took a dimmed copy's place (they come in without a
  * second rise). It goes when Claude's file has one more message of yours with its text than when you sent it, when
  * Claude gave it back unsent (given: what sits in Claude's box), or after PENDING_MS. */
 export function settle(waiting: Pending[], items: Item[], given: string, now: number): { left: Pending[]; took: string[] } {
   const left: Pending[] = [], took: string[] = []
+  const taken = new Set<string>()
   for (const p of waiting) {
     const there = yours(items, p.text)
+    const stray = there.length > p.before ? undefined : withStray(items, p, taken)
     if (there.length > p.before) took.push(there[p.before].id)
+    else if (stray) { taken.add(stray.id); took.push(stray.id) }
     else if (given.trim() && flat(given) === flat(p.text)) { /* back in Claude's box: the note above yours says so */ }
     else if (now - p.at <= PENDING_MS) left.push(p)
   }
@@ -34,7 +52,14 @@ export function settle(waiting: Pending[], items: Item[], given: string, now: nu
 /** A message just sent. Two the same, one after the other, wait for two in Claude's file. */
 export function pend(text: string, items: Item[], waiting: Pending[], at: number, id: string): Pending {
   const same = settle(waiting, items, '', at).left.filter((p) => flat(p.text) === flat(text)).length
-  return { id, text, at, before: yours(items, text).length + same }
+  return { id, text, at, before: yours(items, text).length + same, mine: all(items).length }
+}
+
+/** Is this whole message in the text already: all of it, or a block of its own between empty lines? A message only
+ * inside another one ("deploy" in "Do not deploy yet") is not. */
+function holds(text: string, message: string): boolean {
+  const block = (s: string) => `\n\n${s.trim()}\n\n`
+  return flat(text) === flat(message) || block(text).includes(block(message))
 }
 
 /** Your message box once the chat is over, with the messages the agent never took back in it (after what you were
@@ -42,7 +67,7 @@ export function pend(text: string, items: Item[], waiting: Pending[], at: number
 export function unsentInto(draft: string, waiting: Pending[]): string {
   let text = draft
   for (const p of waiting) {
-    if (flat(text).includes(flat(p.text))) continue
+    if (holds(text, p.text)) continue
     text = text.trim() ? `${text.trimEnd()}\n\n${p.text}` : p.text
   }
   return text

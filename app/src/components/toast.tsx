@@ -1,6 +1,9 @@
 import { CircleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 
+import { t } from '../i18n'
+import { setDemoLinkNote } from './app/openLink'
+import { inWebDemo } from './app/platform'
 import { errorReport, openReport, type ReportStart } from './report/open'
 import { failureFor } from './report/recent'
 import { ToastContext, type ToastOptions } from './useToast'
@@ -28,6 +31,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     toast('Could not connect: the sign-in was refused.',
       { kind: 'error', action: { label: 'Try again', run: () => {} } })
   }, [toast])
+  useEffect(() => {  // the website's demo: a link says it doesn't open (openLink.ts)
+    if (!inWebDemo) return
+    setDemoLinkNote((url) => toast(t('app.links.demoNotOpened', { url })))
+    return () => setDemoLinkNote(null)
+  }, [toast])
   return (
     <ToastContext.Provider value={toast}>
       {children}
@@ -39,7 +47,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               bg-text py-1.5 pr-1.5 pl-4 text-base text-window">
             {t.kind === 'error' && <CircleAlert size={16} className="shrink-0" />}
             {/* on a phone the buttons go under the text when they don't fit beside it */}
-            <span className="min-w-[12rem] flex-1 py-0.5">{t.text}</span>
+            <span className="min-w-[12rem] flex-1 py-0.5 [overflow-wrap:anywhere]">{t.text}</span>
             <span className="ml-auto flex shrink-0 items-center">
             {t.action && (
               <button onClick={() => { drop(t.id); t.action!.run() }}

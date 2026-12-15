@@ -139,11 +139,13 @@ def launch_command(note: str | None = None) -> str:
 
 
 def prepare(ssh: SshMaster) -> None:
-    """Before an agent starts: the launch note, hpchub-size and hpchub (multirun/install.py) on the cluster, and
+    """Before an agent starts: the launch note, hpchub-size, and hpchub with its skill (multirun/install.py) on the
+    cluster, so every chat knows how to reach the other clusters (2026-12-13: asked about Wulver, a chat on Yale
+    tried ssh and said it can't), and
     Antigravity's note where it reads it."""
     say = getattr(ssh, "log", applog.note)
     try:
-        res = ssh.run(f"{launch_command()}; {job_size.install_line()} && {hpchub.command_line()} && "
+        res = ssh.run(f"{launch_command()}; {job_size.install_line()} && {hpchub.install_line()} && "
                       f"{write_command()}", timeout=60)
     except Exception as e:  # noqa: BLE001 - the agent starts without them, and the log says why
         say(f"Agents: the launch note and hpchub-size couldn't be put on the cluster: {type(e).__name__}: {e}")

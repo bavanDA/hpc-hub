@@ -13,10 +13,16 @@ export function loadDraft(t: { cluster: string; session: string }): string {
 
 /** Keep text for the tab; empty (sent, or cleared) forgets it. */
 export function saveDraft(t: { cluster: string; session: string }, text: string) {
+  stored(t, text)
+}
+
+/** saveDraft, saying whether the storage took it. */
+function stored(t: { cluster: string; session: string }, text: string): boolean {
   try {
     if (text.trim()) localStorage.setItem(keyOf(t), text.slice(0, DRAFT_MAX))
     else localStorage.removeItem(keyOf(t))
-  } catch { /* quiet: storage off: kept while the view shows */ }
+    return true
+  } catch { return false }  // quiet: storage off or full: kept while the view shows
 }
 
 /** A chat that came back (Open again, Continue) runs under a new session name: what was in the old one's box goes
@@ -27,8 +33,8 @@ export function moveDraft(cluster: string, from: string, to: string) {
   const old = loadDraft({ cluster, session: from })
   if (!old.trim()) return
   const there = loadDraft({ cluster, session: to })
-  saveDraft({ cluster, session: to }, there.trim() ? `${old.trimEnd()}\n\n${there}` : old)
-  saveDraft({ cluster, session: from }, '')
+  const moved = stored({ cluster, session: to }, there.trim() ? `${old.trimEnd()}\n\n${there}` : old)
+  if (moved) saveDraft({ cluster, session: from }, '')  // else it stays where it was: the only copy
 }
 
 // What Claude's own box shows just after you send is your message on its way (the paste before Enter takes it, or

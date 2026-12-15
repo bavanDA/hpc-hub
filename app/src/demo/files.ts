@@ -25,6 +25,8 @@ const TREE: Record<string, Entry[]> = {
     f('train.py', 1_204, 30 * 60), f('run.slurm', 702, 5 * HOUR), f('README.md', 1_845, 9 * DAY),
     f('config.yaml', 1_310, 5 * HOUR),
   ],
+  [`${HOME}/proj`]: [d('notes', 20 * 60)],
+  [`${HOME}/proj/notes`]: [f('report.html', 1_204, 20 * 60), f('plan.md', 410, DAY)],
   [`${HOME}/notebooks`]: [f('explore.ipynb', 412_004, 2 * HOUR), f('plots.ipynb', 1_204_331, 3 * DAY)],
   [`${HOME}/slurm-logs`]: Array.from({ length: 8 }, (_, i) =>
     f(`slurm-12345${i}.out`, 2_000 + i * 731, (i + 1) * 3 * HOUR)),
@@ -46,6 +48,24 @@ const TREE: Record<string, Entry[]> = {
 }
 
 const TEXTS: Record<string, string> = {
+  'report.html': `<!doctype html>
+<html><head><title>Run report</title>
+<style>body{font:15px system-ui,sans-serif;margin:32px;color:#222}td,th{padding:4px 12px;border-bottom:1px solid #ddd}
+h1{color:#1c5fb0}</style></head>
+<body><h1>Climate model: run report</h1>
+<p>Seeds 1 to 3 on Wulver, 40 runs each.</p>
+<table><tr><th>Seed</th><th>Val loss</th><th>Time</th></tr>
+<tr><td>1</td><td>0.152</td><td>41 min</td></tr><tr><td>2</td><td>0.149</td><td>43 min</td></tr>
+<tr><td>3</td><td>0.155</td><td>40 min</td></tr></table>
+<p id="js">This line stays as it is: scripts don't run.</p>
+<script>document.getElementById('js').textContent = 'A script ran.'</script>
+</body></html>
+`,
+  'plan.md': `# Plan
+
+- Run seeds 4 and 5
+- Compare with **seed 2**
+`,
   'README.md': `# Climate model runs
 
 Runs for the regional climate model on Wulver, by **jdoe**. The data are 48,213 station days from the
@@ -208,7 +228,7 @@ const transfers: Transfer[] = [
 
 export const answers: Record<string, unknown> = {
   'files.list': list, 'files.places': places, 'files.read': read, 'files.copy_plan': plan,
-  'files.real_path': ({ path }: { path: string }) => path,
+  'files.real_path': ({ path }: { path: string }) => path.replace(/^~(?=\/|$)/, HOME),
   'files.transfers': transfers, 'files.copy': { id: 'demo3' }, 'files.mkdir': null,
   'files.rename': null, 'files.delete': null, 'files.move': [], 'files.copied_here': [], 'files.open_here': null,
   'files.show_here': null,
