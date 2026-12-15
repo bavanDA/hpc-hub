@@ -4,6 +4,7 @@ Waking up comes from logind over D-Bus, else from the wall clock jumping ahead o
 While the phone app is out of sight (api/away.py) there are no checks every 30 s, for the battery: one when you come
 back (and the terminals attach again), and one a moment after the phone moves to another network."""
 
+import sys
 import threading
 import time
 import traceback
@@ -173,7 +174,10 @@ def start() -> Health:
                           on_woke=lambda slept: vpn_sleeps.after_wake(hub().sessions.values(), slept))
     # logind through jeepney (the app), else through PyGObject (run from the repository), else the clocks; the
     # clocks again if logind's bus goes away later (2026-12-06: until then nothing noticed waking up any more)
-    h.jumps = not (sleep_watch.start(hub().before_sleep, h.resumed, lost=lambda: setattr(h, "jumps", True))
-                   or watch_sleep(h.resumed))
+    heard = (sleep_watch.start(hub().before_sleep, h.resumed, lost=lambda: setattr(h, "jumps", True))
+             or watch_sleep(h.resumed))
+    # Windows and macOS keep the clocks too: their notices (sleep_watch_win/_mac) have not been through a real sleep
+    # in a built app yet, and a wake told twice is one check (run() takes both in one turn)
+    h.jumps = not heard or sys.platform in ("win32", "darwin")
     threading.Thread(target=h.run, name="health", daemon=True).start()
     return h
