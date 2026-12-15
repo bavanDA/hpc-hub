@@ -461,6 +461,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     if (tip !== lastTip.current && lastTip.current.trim() && !atEnd.current) setBelow(true)
     lastTip.current = tip
   }, [tip])
+  const endLabel = t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')
   const follow = () => { atEnd.current = true; setBelow(false); setAway(false); toEnd(true) }
   // what came before is put above: the view stays on the line you were reading, not on the new top (the web view's
   // own anchoring is off on the list, so this is the one adjustment). By that row's own move: what came in below
@@ -890,12 +891,14 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         </div>
       </div>
       {word && dictionary && area.current && <WordCard key={word.word} pick={word} box={area.current} onClose={() => setWord(null)} />}
-      {(below || away) && (  // new messages at the end, or just the end: one button back to it
+      {(below || away) && (  // new messages at the end, or just the end: one round arrow back to it, no words on it
+        // (2026-12-15, the owner with a screenshot of a round arrow: "it should be like this, no text"); the words
+        // stay as its name and tip
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
-          <button onClick={follow}
-            className={`chat-in pointer-events-auto flex items-center gap-1.5 rounded-full border border-line-strong bg-window
-              shadow-[var(--shadow-menu)] hover:bg-hover ${phone ? 'h-10 px-4 text-sm' : 'h-7 px-3 text-xs'}`}>
-            <ArrowDown size={12} />{t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')}</button>
+          <button onClick={follow} aria-label={endLabel} title={endLabel}
+            className={`chat-in pointer-events-auto grid place-items-center rounded-full border border-line-strong
+              bg-window text-text shadow-[var(--shadow-menu)] hover:bg-hover ${phone ? 'size-10' : 'size-8'}`}>
+            <ArrowDown size={phone ? 18 : 16} aria-hidden /></button>
         </div>
       )}
       </div>

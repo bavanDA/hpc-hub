@@ -33,7 +33,7 @@ describe('a scroll to the top reads what came before; a button leads back to the
   it('the button shows whenever you are away from the end, and says what it leads to', () => {
     expect(view).toContain('{(below || away) && (')
     expect(view).toContain('setAway(!atEnd.current)')
-    expect(view).toContain("{t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')}")
+    expect(view).toContain("const endLabel = t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')")
     expect(words.toEnd).toBe('Back to the end')
   })
 
@@ -204,9 +204,16 @@ describe('the chat feels live', () => {
 
   it('new messages below while you read further up: a button takes you there', () => {
     expect(view).toMatch(/!atEnd\.current\) setBelow\(true\)/)
-    expect(view).toContain("<ArrowDown size={12} />{t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')}</button>")
     expect(words.newMessages).toBe('New messages')
-    expect(view).toContain('<button onClick={follow}')
+    expect(view).toContain('<button onClick={follow} aria-label={endLabel} title={endLabel}')
+  })
+
+  // 2026-12-15, the owner with a screenshot of a round arrow: "it should be like this, no text"
+  it('the button back to the end is a round arrow with no words on it; the words are its name and tip', () => {
+    expect(view).toContain("<ArrowDown size={phone ? 18 : 16} aria-hidden /></button>")
+    expect(view).toContain("rounded-full border border-line-strong")
+    expect(view).toContain("${phone ? 'size-10' : 'size-8'}")
+    expect(view).not.toContain("<ArrowDown size={12} />{t(")
   })
 
   it('what arrives while you watch rises in; the history never does', () => {
