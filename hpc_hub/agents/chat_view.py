@@ -19,13 +19,14 @@ from ..terminals import tmux
 
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
+LINE_MAX = 16 * READ_MAX  # the longest line read whole; a longer one is left out, so the chat goes on past it
 TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 
 # Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since}. Prints one JSON object.
 SCRIPT = r'''
 import base64, glob, json, os, sys
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
-READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
+READ_MAX, STRING_MAX, LINE_MAX = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
 root = os.path.realpath(os.path.expanduser("~/.claude/projects"))
 def ours(p):
     r = os.path.realpath(p)
@@ -65,10 +66,24 @@ elif offset > size:  # a different file now: from its start
 with open(path, "rb") as f:
     f.seek(start)
     data = f.read(min(READ_MAX, size - start))
-skip = 0
-if trimmed:  # begin at a whole line
-    cut = data.find(b"\n")
-    skip = cut + 1 if cut >= 0 else len(data)
+    skip = 0
+    if trimmed:  # begin at a whole line
+        cut = data.find(b"\n")
+        skip = cut + 1 if cut >= 0 else len(data)
+    # a line longer than one read (a picture Claude looked at) ended in no read, so no read got past it and the chat
+    # stood still (2026-12-15: an hour at "Read motivation_7.png"): read on to its end, as far as LINE_MAX
+    while data.rfind(b"\n") < skip and start + len(data) < size and len(data) < LINE_MAX:
+        data += f.read(min(READ_MAX, size - start - len(data)))
+    if data.rfind(b"\n") < skip and start + len(data) < size:  # longer still: left out whole, once it has ended
+        pos = start + len(data)
+        while pos < size:
+            piece = f.read(READ_MAX)
+            cut = piece.find(b"\n")
+            if cut >= 0:
+                start, pos = pos + cut + 1, size
+            else:
+                pos += len(piece)
+        data, skip = b"", 0
 end = data.rfind(b"\n")  # and stop after one: a line still being written comes next time
 done = end + 1 if end >= skip else skip
 body = data[skip:done]
@@ -93,7 +108,7 @@ def tag_of(session: str) -> str:
 
 def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0) -> str:
     args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset, "since": since}).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX}"
+    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {LINE_MAX}"
 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------
