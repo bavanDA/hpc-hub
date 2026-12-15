@@ -77,7 +77,7 @@ def find_links(text: str, node: str = "") -> list[Link]:
         if link.url not in seen and link.kind != OTHER:
             seen.add(link.url)
             out.append(link)
-    for path in page_paths(URL_RE.sub(" ", text)):
+    for path in page_paths(URL_RE.sub(" ", text), cut_after(text)):
         if path not in seen:
             seen.add(path)
             out.append(Link(PAGE, path))
@@ -87,14 +87,32 @@ def find_links(text: str, node: str = "") -> list[Link]:
 WRAPPED_RE = re.compile(r"(?:^|\s)([\w.+@~-]*/[\w.+@~/-]*)$")  # a line ending in a piece of a path
 
 
-def page_paths(text: str) -> list[str]:
+def cut_after(text: str) -> set[int]:
+    """The lines right after one that ends in a web address running to the screen's edge: the address goes on at
+    their start, cut anywhere ("https://x.org/a/n" then "ews/b.html"), so what starts them is no page (report
+    20261215-e74a68: the page bar offered "ews/education/....html" and the cluster had no such file)."""
+    lines = text.splitlines()
+    wide = max((len(x.rstrip()) for x in lines), default=0)
+    out = set()
+    for i, line in enumerate(lines):
+        end = line.rstrip()
+        found = URL_RE.findall(end)
+        if found and end.endswith(found[-1]) and len(end) >= wide * 0.8:
+            out.add(i + 1)
+    return out
+
+
+def page_paths(text: str, cut: set[int] = frozenset()) -> list[str]:
     """The .html paths in text. A long path the screen wrapped (".../proj/.claude" then "/worktrees/a.html" on the next
-    line) is put back together: a page at the start of a line takes the path piece ending a full line above it."""
+    line) is put back together: a page at the start of a line takes the path piece ending a full line above it. cut:
+    lines whose start carries on a web address from the line above (cut_after), so no page starts there."""
     lines = text.splitlines()
     wide = max((len(x.rstrip()) for x in lines), default=0)
     out = []
     for i, line in enumerate(lines):
         for m in PAGE_RE.finditer(line):
+            if i in cut and not line[:m.start()].strip():
+                continue
             path, j = m.group(1), i - 1
             while not line[:m.start()].strip() and j >= 0:
                 prev = lines[j].rstrip()

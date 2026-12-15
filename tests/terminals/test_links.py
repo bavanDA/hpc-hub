@@ -67,3 +67,19 @@ def test_only_a_remote_control_link_counts_as_one():
         assert links.classify(url).kind != links.REMOTE, url
     assert links.classify("https://claude.ai/code/session_01abc").kind == links.REMOTE
     assert links.classify("https://antigravity.google.com/r/0a7a-v2").kind == links.REMOTE
+
+
+# report 20261215-e74a68: a web address cut mid-word at the screen's edge (".../n" then "ews/education/a.html" on the
+# next line) left its tail as a page, and the page bar tried to open a file of that name on the cluster
+def test_the_tail_of_a_cut_web_address_is_not_a_page():
+    text = ("Claude read the article and wrote a summary of it in the notes folder of the project for you.\n"
+            "Read it at https://news.example.org/2026/12/15/some-very-long-article-name-that-goes-on/n\n"
+            "ews/education/ai-agents-cracked-a-math-problem-5118579.html\n"
+            "and say what you think.\n")
+    assert [link for link in links.find_links(text) if link.kind == links.PAGE] == []
+
+
+def test_a_page_named_under_a_short_address_line_still_counts():
+    text = ("Claude read the article and wrote a summary of it in the notes folder of the project for you.\n"
+            "see https://docs.example.org/x\nsite/index.html\n")
+    assert [link.url for link in links.find_links(text) if link.kind == links.PAGE] == ["site/index.html"]
