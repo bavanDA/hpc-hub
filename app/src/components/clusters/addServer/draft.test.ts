@@ -34,7 +34,7 @@ describe('the form after a page change', () => {
     expect(dialog).not.toMatch(/useState\([^)]*\)[^\n]*(name|host|user|port)/)
     expect(dialog).toContain('onClose={clearDraft}')
   })
-  it('Open Terminal marks the draft and goes to Terminals; back on Clusters the window asks to Check again', () => {
+  it('Open Terminal marks the draft and goes to Terminals; back on Clusters the window asks to press Add server again', () => {
     expect(put).toContain("call<{ argv: string[]; title: string }>('servers.copy_key_terminal', target)")
     expect(put).toContain('(await tabs()).openCommand(r.title, r.argv)')
     expect(put).toContain('setDraft({ left: true })')
@@ -45,16 +45,19 @@ describe('the form after a page change', () => {
 })
 
 describe('the Add a server window', () => {
-  it('Add server is on only after a good Check', () => {
-    expect(dialog).toContain('const ready = addReady(')
-    expect(dialog).toMatch(/kind="primary" disabled=\{!ready \|\| !!busy\} onClick=\{add\}/)
-    expect(dialog).toContain('if (!ready || !target || !check) return')
+  // 2026-12-15 owner: "just add server is enough, when I click on add server, it would check it as well"
+  it('has one Add server button, no Check: it signs in first and adds only if that worked', () => {
+    expect(dialog).not.toContain("t('clusters.addServer.check')")
+    expect(dialog).toMatch(/kind="primary" disabled=\{!canAdd\} onClick=\{add\}/)
+    expect(dialog).toContain("call<ServerCheck>('servers.check', target)")
+    expect(dialog).toContain("if (!result.ok) return setBusy('')")
+    expect(dialog).toContain("onSubmit={(e) => { e.preventDefault(); add() }}")
   })
   it('a pasted address fills the user name and port', () => {
     expect(dialog).toContain("onPaste={(e) => { if (onAddress(e.clipboardData.getData('text'))) e.preventDefault() }}")
   })
   it('sends what Check read with the server', () => {
-    expect(dialog).toContain("call<Cluster>('servers.add', { name, ...target, machine: check.result.machine ?? null")
+    expect(dialog).toContain("call<Cluster>('servers.add', { name, ...target, machine: result.machine ?? null, slurm: !!result.slurm })")
     expect(dialog).toContain('addCluster(c); clearDraft()')
   })
 })

@@ -2231,14 +2231,11 @@
       "openTerminal": "Open Terminal",
       "putYourself": "Or add it yourself",
       "putYourselfText": "Put this line in ~/.ssh/authorized_keys on the server.",
-      "check": "Check",
       "checking": "Signing in with the key…",
       "add": "Add server",
-      "checkFirst": "Check the server first.",
-      "changed": "You changed something since the check. Check again.",
-      "back": "Once the key is on the server, Check again.",
+      "back": "Once the key is on the server, press Add server again.",
       "signedIn": "Signed in.",
-      "notTaken": "The server didn't take the key: put it there, then Check.",
+      "notTaken": "The server didn't take the key: put it there, then press Add server again.",
       "added": "{name} added"
     },
     "server": {
@@ -6633,7 +6630,6 @@
       "noResources": "HPC Hub can't find its VPN files (no resources folder)",
       "noWindowsId": "Could not find your Windows account id",
       "helperNotShipped": "The VPN helper is missing from this HPC Hub ({program})",
-      "helperNotInstalled": "The VPN helper was not installed (permission was not given, or it failed)",
       "helperSilent": "The VPN helper was installed but doesn't answer",
       "noAdmin": "If you don't have one: connect with your university's own VPN app (the one IT installs), or use the campus network. Then HPC Hub needs no VPN of its own.",
       "askAdmin": "This Windows account isn't an administrator, so Windows asks for an administrator's name and password, once. {ways}",
@@ -6652,7 +6648,10 @@
       "vpnOnlyNeedsHelperNoAdmin": "VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}",
       "vpnOnlyInstallFailed": "{error}. VPN only needs the VPN helper, which asks for your permission once. Choose VPN only again to try once more. Connect works without it.",
       "vpnOnlyInstallFailedNoAdmin": "{error}. VPN only needs the VPN helper, which an administrator allows once. Connect works without it. {ways}",
-      "redirectElsewhere": "The VPN server {gateway} sent the sign-in on to {host}, which is another site, so it was stopped."
+      "redirectElsewhere": "The VPN server {gateway} sent the sign-in on to {host}, which is another site, so it was stopped.",
+      "helperDeclined": "You declined permission, so the VPN helper was not installed",
+      "helperFailed": "The VPN helper could not be installed: {why}",
+      "exitCode": "exit code {code}"
     },
     "app": {
       "sdscCodeSignIn": "Choose Log In Using Globus, then ACCESS CI, and sign in with your ACCESS login.",
@@ -7888,7 +7887,7 @@
       },
       "check": {
         "ok": "Signed in with your SSH key.",
-        "notYet": "The server didn't take your SSH key. Put the key on the server, then press Check again.",
+        "notYet": "The server didn't take your SSH key. Put the key on the server, then press Add server again.",
         "unreachable": "Can't reach {host} from this network.",
         "hostKey": "The host key of {host} has changed. Check with the person who runs the server.",
         "unfinished": "The sign-in didn't finish: {last}",
@@ -7897,8 +7896,8 @@
       },
       "putKey": {
         "title": "Put the key on {host}",
-        "added": "Your SSH key is on {host} now. Go back to the Add a server window and press Check.",
-        "there": "Your SSH key was on {host} already. Go back to the Add a server window and press Check.",
+        "added": "Your SSH key is on {host} now. Go back to the Add a server window and press Add server.",
+        "there": "Your SSH key was on {host} already. Go back to the Add a server window and press Add server.",
         "failed": "Your SSH key couldn't be added. The lines above say why."
       }
     },

@@ -90,3 +90,19 @@ def test_agent_sign_in_links_and_wrapped_oauth_url():
     # Claude & Cursor OAuth sign-in URLs
     assert links.classify("https://claude.ai/oauth/authorize?code=true").kind == links.DEVICE_LOGIN
     assert links.classify("https://cursor.com/loginDeepControl?challenge=abc").kind == links.DEVICE_LOGIN
+
+
+# report 20261215-e74a68: a web address cut mid-word at the screen's edge (".../n" then "ews/education/a.html" on the
+# next line) left its tail as a page, and the page bar tried to open a file of that name on the cluster
+def test_the_tail_of_a_cut_web_address_is_not_a_page():
+    text = ("Claude read the article and wrote a summary of it in the notes folder of the project for you.\n"
+            "Read it at https://news.example.org/2026/12/15/some-very-long-article-name-that-goes-on/n\n"
+            "ews/education/ai-agents-cracked-a-math-problem-5118579.html\n"
+            "and say what you think.\n")
+    assert [link for link in links.find_links(text) if link.kind == links.PAGE] == []
+
+
+def test_a_page_named_under_a_short_address_line_still_counts():
+    text = ("Claude read the article and wrote a summary of it in the notes folder of the project for you.\n"
+            "see https://docs.example.org/x\nsite/index.html\n")
+    assert [link.url for link in links.find_links(text) if link.kind == links.PAGE] == ["site/index.html"]

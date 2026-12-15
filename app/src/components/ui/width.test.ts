@@ -40,19 +40,19 @@ describe('a side panel width', () => {
     expect(edge).toContain('onDoubleClick={() => { if (armed) set(panel.usual) }}')
     expect(edge).toContain('onKeyDown')
   })
-  // 2026-12-08 owner: only after resting on the edge for 1.5 s (first 3 s) may it change and light up; no hint on hover
-  it('wakes only after the pointer rests on it for 1.5 seconds', () => {
+  // 2026-12-08 owner: only after resting on the edge for 0.5 s (first 3 s, then 1.5 s; 0.5 s on 2026-12-15) may it change and light up; no hint on hover
+  it('wakes only after the pointer rests on it for half a second', () => {
     vi.useFakeTimers()
     const seen: boolean[] = []
     const arm = hoverArm((on) => seen.push(on))
-    expect(ARM_MS).toBe(1500)
-    arm.enter(); vi.advanceTimersByTime(1499)
+    expect(ARM_MS).toBe(500)
+    arm.enter(); vi.advanceTimersByTime(499)
     expect(seen).toEqual([])
     vi.advanceTimersByTime(1)
     expect(seen).toEqual([true])
     arm.leave()
     expect(seen).toEqual([true, false])
-    arm.enter(); vi.advanceTimersByTime(1000); arm.leave(); vi.advanceTimersByTime(5000)  // passing over it
+    arm.enter(); vi.advanceTimersByTime(300); arm.leave(); vi.advanceTimersByTime(5000)  // passing over it
     expect(seen).toEqual([true, false, false])
     vi.useRealTimers()
   })
@@ -60,7 +60,12 @@ describe('a side panel width', () => {
     expect(edge).not.toContain("title={t('app.resize')}")
     expect(edge).not.toContain('hover:bg-accent')
     expect(edge).toContain("if (!armed) return")
-    expect(edge).toContain("? 'cursor-col-resize after:absolute after:inset-y-0 after:left-[5px] after:w-[2px] after:bg-accent' : ''")
+    expect(edge).toContain("? 'cursor-col-resize after:absolute after:inset-y-0 after:left-[4px] after:w-[4px] after:bg-accent' : ''")
+  })
+  // 2026-12-15: the line that shows the edge is awake is 4 px, not 2, in the middle of the 12 px edge (4 + 4 + 4)
+  it('shows a 4 px line once awake', () => {
+    expect(edge).toContain('after:w-[4px]')
+    expect(edge).not.toContain('after:w-[2px]')
   })
   // 2026-12-14: "I need to hover exactly over the vertical line to be able to see the width control"
   it('is 12 px wide to land on, 6 each side of the line', () => {

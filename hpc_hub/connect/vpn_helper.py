@@ -144,7 +144,7 @@ def install(gateways: list[str]) -> None:
     args = install_args(gateways, _user_id(), bundle())
     said = ""
     if WINDOWS:
-        code = _run_as_admin_windows(program, args)
+        code, said = _run_as_admin_windows(program, args)
     else:
         line = " ".join(shlex.quote(a) for a in [str(program), *args])
         script = f'do shell script "{_applescript(line)}" with administrator privileges'
@@ -155,7 +155,10 @@ def install(gateways: list[str]) -> None:
             code, said = -1, f"{type(e).__name__}: {e}"
     if code != 0:
         applog.note(f"vpn: installing the VPN helper failed (exit code {code})" + (f": {said}" if said else ""))
-        raise VpnError(t("backend.vpn.helperNotInstalled"))
+        # report 20261215-c3f7fe: "permission was not given, or it failed" said neither; say which it was
+        if declined(code, said):
+            raise VpnError(t("backend.vpn.helperDeclined"))
+        raise VpnError(t("backend.vpn.helperFailed", why=said or t("backend.vpn.exitCode", code=code)))
     for _ in range(20):  # the service needs a moment to start
         if installed_version() == VERSION:
             return
@@ -194,8 +197,27 @@ def _applescript(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _run_as_admin_windows(program: Path, args: list[str]) -> int:
-    """ShellExecuteEx with "runas" (the UAC prompt), then wait for it. Returns its exit code (1 if refused)."""
+CANCELLED = 1223  # Windows' ERROR_CANCELLED: No at the UAC prompt
+
+
+def declined(code: int, said: str) -> bool:
+    """You said No at the permission prompt: Windows' UAC (CANCELLED), or macOS's password prompt (osascript's
+    "User canceled. (-128)")."""
+    return code == CANCELLED or "(-128)" in said
+
+
+def admin_result(started: bool, last_error: int, exit_code: int) -> tuple[int, str]:
+    """What _run_as_admin_windows says: the program's exit code, or why Windows didn't start it."""
+    if started:
+        return exit_code, ""
+    if last_error == CANCELLED:
+        return CANCELLED, ""
+    return last_error or 1, f"Windows didn't start it (error {last_error})"
+
+
+def _run_as_admin_windows(program: Path, args: list[str]) -> tuple[int, str]:
+    """ShellExecuteEx with "runas" (the UAC prompt), then wait for it: its exit code, or CANCELLED if you said No,
+    or Windows' error if it didn't start (admin_result)."""
     import ctypes
     from ctypes import wintypes
 
@@ -207,14 +229,15 @@ def _run_as_admin_windows(program: Path, args: list[str]) -> int:
                     ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
     info = Info(cbSize=ctypes.sizeof(Info), fMask=0x40, lpVerb="runas", lpFile=str(program),  # NOCLOSEPROCESS
                 lpParameters=subprocess.list2cmdline(args), nShow=0)
-    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)):
-        return 1  # refused at the prompt
+    shell = ctypes.WinDLL("shell32", use_last_error=True)
+    if not shell.ShellExecuteExW(ctypes.byref(info)):
+        return admin_result(False, ctypes.get_last_error(), 0)  # No at the prompt, or it didn't start
     kernel = ctypes.windll.kernel32
     kernel.WaitForSingleObject(info.hProcess, 0xFFFFFFFF)
     code = wintypes.DWORD()
     kernel.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
     kernel.CloseHandle(info.hProcess)
-    return code.value
+    return admin_result(True, 0, code.value)
 
 
 # -- the tunnel -----------------------------------------------------------------------------------------

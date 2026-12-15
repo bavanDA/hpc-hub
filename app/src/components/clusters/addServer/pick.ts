@@ -25,11 +25,6 @@ export function checkedFor(d: Pick<Draft, 'host' | 'port' | 'user'>, key: MyKey 
   return JSON.stringify([d.host.trim(), d.port.trim() || '22', d.user.trim(), key?.path ?? ''])
 }
 
-/** Add server is on only after a Check that signed in, for what the form says now. */
-export function addReady(check: { ok: boolean; for: string } | null, now: string) {
-  return !!check?.ok && check.for === now
-}
-
 /** The port typed, or 22; null when it isn't a port. */
 export function portOf(text: string): number | null {
   const s = text.trim() || '22'

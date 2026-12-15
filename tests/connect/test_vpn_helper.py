@@ -1,4 +1,5 @@
 import json
+import re
 import socket
 import threading
 from pathlib import Path
@@ -284,3 +285,32 @@ def test_saying_no_or_an_unknown_server_installs_nothing(tmp_path, yale, monkeyp
         assert installed == []
     finally:
         helper.close()
+
+
+# report 20261215-c3f7fe: "The VPN helper was not installed (permission was not given, or it failed)" said neither
+def test_windows_tells_no_at_the_prompt_from_a_failed_start():
+    assert vpn_helper.admin_result(True, 0, 0) == (0, "")
+    assert vpn_helper.admin_result(True, 0, 5) == (5, "")
+    assert vpn_helper.admin_result(False, 1223, 0) == (vpn_helper.CANCELLED, "")  # No at the UAC prompt
+    assert vpn_helper.admin_result(False, 2, 0) == (2, "Windows didn't start it (error 2)")
+    assert vpn_helper.declined(vpn_helper.CANCELLED, "")
+    assert vpn_helper.declined(1, "0:57: execution error: User canceled. (-128)")  # macOS's password prompt
+    assert not vpn_helper.declined(2, "Windows didn't start it (error 2)")
+
+
+@pytest.mark.parametrize(("ran", "says"), [
+    ((1223, ""), "You declined permission, so the VPN helper was not installed"),
+    ((2, "Windows didn't start it (error 2)"), "could not be installed: Windows didn't start it (error 2)"),
+    ((5, ""), "could not be installed: exit code 5"),
+])
+def test_the_install_says_whether_you_said_no_or_why_it_failed(tmp_path, monkeypatch, ran, says):
+    program = tmp_path / "hpc-hub-vpn-helper.exe"
+    program.write_text("")
+    monkeypatch.setattr(vpn_helper, "WINDOWS", True)
+    monkeypatch.setattr(vpn_helper, "helper_program", lambda: program)
+    monkeypatch.setattr(vpn_helper, "bundle", lambda: tmp_path)
+    monkeypatch.setattr(vpn_helper, "_user_id", lambda: "S-1-5-21-1")
+    monkeypatch.setattr(vpn_helper, "_run_as_admin_windows", lambda p, a: ran)
+    with pytest.raises(VpnError, match=re.escape(says)) as e:
+        vpn_helper.install(["vpn.example.edu"])
+    assert "or it failed" not in str(e.value)

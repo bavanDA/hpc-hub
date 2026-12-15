@@ -131,7 +131,7 @@ def test_check_says_when_the_key_isnt_there_yet(h, key, monkeypatch):
                                           "(publickey,password).\n")
     got = servers.check("lab.example.edu", 22, "jdoe", key.path)
     assert (got["ok"], got["kind"], got["reason"]) == (False, "wait", "not_yet")
-    assert "machine" not in got and "slurm" not in got and "check again" in got["text"].lower()
+    assert "machine" not in got and "slurm" not in got and "press add server again" in got["text"].lower()
 
 
 def test_check_without_an_answer_from_the_probe_is_not_ok(h, key, monkeypatch):
