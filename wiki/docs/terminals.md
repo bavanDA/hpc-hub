@@ -72,7 +72,8 @@ Under **Fonts** on the same page, pick the font for terminals and code from the 
 ## Reading back in a chat
 
 A Claude chat opens at its end, with your latest messages. Scroll to the top and the messages before them are read
-in above, as far back as the conversation goes; a note at the top says when more is coming.
+in above, as far back as the conversation goes; a note at the top says when more is coming. While you read further
+up, a button at the bottom takes you back to the end, and says when new messages came in the meantime.
 
 ## Pasting an image
 

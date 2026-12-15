@@ -29,6 +29,13 @@ describe('a scroll to the top reads what came before; a button leads back to the
     expect(words.earlierReading).toBe('Reading earlier messages…')
   })
 
+  it('the button shows whenever you are away from the end, and says what it leads to', () => {
+    expect(view).toContain('{(below || away) && (')
+    expect(view).toContain('setAway(!atEnd.current)')
+    expect(view).toContain("{t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')}")
+    expect(words.toEnd).toBe('Back to the end')
+  })
+
 })
 
 describe('the chat view can be read, copied and followed', () => {
@@ -196,7 +203,7 @@ describe('the chat feels live', () => {
 
   it('new messages below while you read further up: a button takes you there', () => {
     expect(view).toMatch(/!atEnd\.current\) setBelow\(true\)/)
-    expect(view).toContain("<ArrowDown size={12} />{t('terminals.chat.view.newMessages')}</button>")
+    expect(view).toContain("<ArrowDown size={12} />{t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')}</button>")
     expect(words.newMessages).toBe('New messages')
     expect(view).toContain('<button onClick={follow}')
   })

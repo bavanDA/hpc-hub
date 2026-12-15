@@ -315,6 +315,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const gliding = useRef(false)  // a smooth scroll of ours to the end, on its way: it never ends following
   const lastTop = useRef(0)
   const [below, setBelow] = useState(false)  // something new came below while you read further up
+  const [away, setAway] = useState(false)  // you read further up: a button takes you back to the end
   const heightBefore = useRef(0)  // the list's height as a read back from the top began: the view keeps its place
   const [finding, setFinding] = useState(false)
   const [query, setQuery] = useState('')
@@ -457,7 +458,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     if (tip !== lastTip.current && lastTip.current.trim() && !atEnd.current) setBelow(true)
     lastTip.current = tip
   }, [tip])
-  const follow = () => { atEnd.current = true; setBelow(false); toEnd(true) }
+  const follow = () => { atEnd.current = true; setBelow(false); setAway(false); toEnd(true) }
   // what came before is put above: the view stays on the line you were reading, not on the new top (the web view's
   // own anchoring is off on the list, so this is the one adjustment)
   useLayoutEffect(() => {
@@ -745,6 +746,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           gliding.current = false
           atEnd.current = gap < 80
           if (atEnd.current) setBelow(false)
+          setAway(!atEnd.current)
           if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before
             heightBefore.current = el.scrollHeight
             void earlier()
@@ -838,12 +840,12 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         </div>
       </div>
       {word && dictionary && area.current && <WordCard key={word.word} pick={word} box={area.current} onClose={() => setWord(null)} />}
-      {below && (
+      {(below || away) && (  // new messages at the end, or just the end: one button back to it
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
           <button onClick={follow}
             className={`chat-in pointer-events-auto flex items-center gap-1.5 rounded-full border border-line-strong bg-window
               shadow-[var(--shadow-menu)] hover:bg-hover ${phone ? 'h-10 px-4 text-sm' : 'h-7 px-3 text-xs'}`}>
-            <ArrowDown size={12} />{t('terminals.chat.view.newMessages')}</button>
+            <ArrowDown size={12} />{t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')}</button>
         </div>
       )}
       </div>
