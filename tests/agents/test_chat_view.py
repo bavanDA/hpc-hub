@@ -118,8 +118,10 @@ def test_a_first_read_takes_as_much_of_the_end_as_read_asks(home, monkeypatch):
     chat.write_text(USER + TOOL + PICTURE + LATER)
     got = run(h)
     assert [d["uuid"] for d in got["lines"]] == ["a2"] and got["trimmed"]
-    got = run(h, first=1300)
+    got = run(h, first=len(TOOL + PICTURE + LATER) + 10)  # begins inside USER's line: from TOOL's on
     assert [d["uuid"] for d in got["lines"]] == ["a1", "u2", "a2"] and got["trimmed"]
+    got = run(h, first=len(PICTURE + LATER) + 10)  # begins inside TOOL's line: from the picture's on
+    assert [d["uuid"] for d in got["lines"]] == ["u2", "a2"] and got["trimmed"]
     got = run(h, first=5000)
     assert [d["uuid"] for d in got["lines"]] == ["u1", "a1", "u2", "a2"] and not got["trimmed"]
 
