@@ -127,6 +127,22 @@ def test_a_first_read_takes_as_much_of_the_end_as_read_asks(home, monkeypatch):
     assert [d["uuid"] for d in got["lines"]] == ["u1", "a1", "u2", "a2"] and not got["trimmed"]
 
 
+def test_the_piece_before_a_byte_ends_where_the_view_begins(home, monkeypatch):
+    h, folder = home
+    monkeypatch.setattr(chat_view, "READ_MAX", 300)
+    monkeypatch.setattr(chat_view, "STRING_MAX", 50)
+    chat = folder / f"{SID}.jsonl"
+    chat.write_text(USER + TOOL + PICTURE + LATER)
+    f = f"~/.claude/projects/-home-jdoe-proj/{SID}.jsonl"
+    at = len(USER + TOOL + PICTURE)  # where LATER, the view's earliest line, begins
+    got = run(h, file=f, before=at)  # 300 bytes back is inside the picture: no whole line, and no further
+    assert got["lines"] == [] and got["start"] == at and got["trimmed"]
+    got = run(h, file=f, before=at, first=len(TOOL + PICTURE) + 10)
+    assert [d["uuid"] for d in got["lines"]] == ["a1", "u2"] and got["start"] == len(USER) and got["trimmed"]
+    got = run(h, file=f, before=at, first=5000)
+    assert [d["uuid"] for d in got["lines"]] == ["u1", "a1", "u2"] and got["start"] == 0 and not got["trimmed"]
+
+
 def test_a_line_longer_than_line_max_is_left_out_whole(home, monkeypatch):
     h, folder = home
     monkeypatch.setattr(chat_view, "READ_MAX", 300)

@@ -12,6 +12,33 @@ import page from '../markdown/MarkdownView.tsx?raw'
 
 const words = en.terminals.chat.view
 
+describe('a scroll to the top reads what came before; a button leads back to the end', () => {
+  // 2026-12-15: "if the user scrolls up, it should fetch the previous chats" and "there should be a button for get
+  // to the bottom"
+  it('asks for the earlier messages near the top, once at a time, and keeps its place as they come in above', () => {
+    expect(view).toContain("if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before")
+    expect(view).toContain('place.current = content.current && placeOf(el, content.current)')
+    expect(view).toContain('const by = kept(at, body)')  // by the row's own move, not the list's growth (keepPlace.ts)
+    expect(view).toContain('{state.trimmed && <div data-earlier ')  // the note stays at the top: never the row kept
+    expect(view).toContain('overscroll-contain [overflow-anchor:none]')  // the web view must not adjust as well
+    expect(view).toContain('seen.current = history(seen.current, state.older)')  // read back: no rise
+  })
+
+  it('says to scroll up for more while there is more, and reads it in', () => {
+    expect(view).toContain("state.start > 0 ? t(readingBack ? 'terminals.chat.view.earlierReading' : 'terminals.chat.view.earlierScroll')")
+    expect(words.earlierScroll).toBe('Scroll up for earlier messages')
+    expect(words.earlierReading).toBe('Reading earlier messages…')
+  })
+
+  it('the button shows whenever you are away from the end, and says what it leads to', () => {
+    expect(view).toContain('{(below || away) && (')
+    expect(view).toContain('setAway(!atEnd.current)')
+    expect(view).toContain("{t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')}")
+    expect(words.toEnd).toBe('Back to the end')
+  })
+
+})
+
 describe('the chat view can be read, copied and followed', () => {
   // 2026-11-18: the app turns selection off everywhere, and the chat never turned it back on (owner's report)
   it('its conversation can be selected', () => {
@@ -177,7 +204,7 @@ describe('the chat feels live', () => {
 
   it('new messages below while you read further up: a button takes you there', () => {
     expect(view).toMatch(/!atEnd\.current\) setBelow\(true\)/)
-    expect(view).toContain("<ArrowDown size={12} />{t('terminals.chat.view.newMessages')}</button>")
+    expect(view).toContain("<ArrowDown size={12} />{t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')}</button>")
     expect(words.newMessages).toBe('New messages')
     expect(view).toContain('<button onClick={follow}')
   })

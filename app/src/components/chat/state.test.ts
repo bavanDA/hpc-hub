@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import real from './fixtures/stop-and-rewind.json'
 import { items, type ReadAnswer } from './model'
-import { empty, merge } from './state'
+import { empty, merge, older } from './state'
 
 const F = '~/.claude/projects/-home-jdoe-proj/3f2a9c1e.jsonl'
 
@@ -15,6 +15,36 @@ describe('reads add up', () => {
       { kind: 'text', id: 'a1', text: 'hello' }] })
     expect(s.events.map((e) => e.id)).toEqual(['u1', 'a1'])
     expect(s.trimmed).toBe(true)  // still: the start was never read
+  })
+
+  it('a scroll to the top puts what came before in front, down to the file\'s start', () => {
+    // 2026-12-15: "if the user scrolls up, it should fetch the previous chats"
+    let s = merge(empty(), { file: F, offset: 900, start: 500, trimmed: true, events: [{ kind: 'user', id: 'u2', text: 'more' }] })
+    expect(s.start).toBe(500)
+    s = merge(s, { file: F, offset: 950, start: 900, events: [{ kind: 'text', id: 'a2', text: 'ok' }] })
+    expect(s.start).toBe(500)  // a later read begins where the last stopped: not the earliest line held
+    s = older(s, { start: 100, trimmed: true, events: [{ kind: 'user', id: 'u1', text: 'hi' }, { kind: 'user', id: 'u2', text: 'more' }],
+      links: [['u2', 'u1']] }, { file: F, before: 500 })
+    expect(s.events.map((e) => e.id)).toEqual(['u1', 'u2', 'a2'])  // in front, each event once
+    expect([s.start, s.trimmed, s.older, s.links.u2]).toEqual([100, true, ['u1'], 'u1'])
+    s = older(s, { start: 0, trimmed: false, events: [{ kind: 'text', id: 'a0', text: 'first' }], links: [] }, { file: F, before: 100 })
+    expect([s.events[0].id, s.start, s.trimmed]).toEqual(['a0', 0, false])
+    const stuck = older(s, { start: 100, trimmed: true, events: [], links: [] }, { file: F, before: 0 })  // nothing, and no further: asks no more
+    expect([stuck.start, stuck.trimmed]).toEqual([0, true])
+  })
+
+  it('a read back that lands after the chat moved on (a /clear, a file started over, a newer read back) is dropped', () => {
+    // the read back takes seconds over ssh; meanwhile the view may hold another file, whose events it must not get
+    const s = merge(empty(), { file: F, offset: 1000, start: 500, trimmed: true, events: [{ kind: 'text', id: 'a2', text: 'ok' }] })
+    const back = { start: 100, trimmed: true, events: [{ kind: 'user' as const, id: 'u1', text: 'hi' }], links: [] }
+    const asked = { file: F, before: 500 }
+    const cleared = merge(s, { file: F.replace('3f2a', '9b9b'), offset: 5, start: 0, events: [{ kind: 'user', id: 'u9', text: 'again' }] })
+    expect(older(cleared, back, asked)).toBe(cleared)
+    const over = merge(s, { file: F, offset: 3, start: 0, reset: true, events: [{ kind: 'user', id: 'u2', text: 'new' }] })
+    expect(older(over, back, asked)).toBe(over)
+    const further = older(s, back, asked)  // read back once already: an answer for the old start is stale
+    expect(older(further, { ...back, start: 40, events: [{ kind: 'user', id: 'u0', text: 'first' }] }, asked)).toBe(further)
+    expect(further.events.map((e) => e.id)).toEqual(['u1', 'a2'])
   })
 
   it('after /clear the new file follows a note', () => {

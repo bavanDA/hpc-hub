@@ -69,6 +69,12 @@ In **Settings**, under **Terminals**, use **Select to copy** and the **Monitorin
 
 Under **Fonts** on the same page, pick the font for terminals and code from the fixed-width fonts on your computer, and a text size for terminals and one for code. The size of everything else (menus, lists, tabs, dialogs) is **Text size** under **General**.
 
+## Reading back in a chat
+
+A Claude chat opens at its end, with your latest messages. Scroll to the top and the messages before them are read
+in above, as far back as the conversation goes; a note at the top says when more is coming. While you read further
+up, a button at the bottom takes you back to the end, and says when new messages came in the meantime.
+
 ## Pasting an image
 
 Agents such as Claude and Codex run on the cluster, so they can't see your computer's clipboard. When you paste an

@@ -23,7 +23,9 @@ LINE_MAX = 16 * READ_MAX  # the longest line read whole; a longer one is left ou
 FIRST_LINES = 40  # a first read goes back until it holds this many lines and a message of yours (enough())
 TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 
-# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since, first}. Prints one JSON object.
+# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since, first, before}. Prints one JSON
+# object. before > 0: the piece of the file before that byte (the earliest line the view holds), for a scroll to the
+# top; first says how big a piece.
 SCRIPT = r'''
 import base64, glob, json, os, sys
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
@@ -48,6 +50,7 @@ if not path and a.get("tag"):
     found.sort(key=os.path.getmtime)
     path = found[-1] if found else ""
 offset = int(a.get("offset", -1))
+before = int(a.get("before") or 0)
 if path and a.get("since"):  # after /clear or /resume Claude writes a new file in the same folder
     newer = [p for p in glob.glob(os.path.join(os.path.dirname(path), "*.jsonl"))
              if p != path and ours(p) and os.path.getmtime(p) >= a["since"]]
@@ -60,7 +63,12 @@ if not path:
 size = os.path.getsize(path)
 start, trimmed, reset = offset, False, False
 want = READ_MAX  # bytes this read takes
-if offset < 0:  # the first read: only the end of a long chat (first: how much of it, read() says)
+end_at = size  # where it stops
+if before > 0:  # the piece before the earliest line the view holds (read_before)
+    want = int(a.get("first") or READ_MAX)
+    start, end_at = max(0, min(before, size) - want), min(before, size)
+    trimmed = start > 0
+elif offset < 0:  # the first read: only the end of a long chat (first: how much of it, read() says)
     want = int(a.get("first") or READ_MAX)
     start = max(0, size - want)
     trimmed = start > 0
@@ -68,20 +76,21 @@ elif offset > size:  # a different file now: from its start
     start, reset = 0, True
 with open(path, "rb") as f:
     f.seek(start)
-    data = f.read(min(want, size - start))
+    data = f.read(min(want, end_at - start))
     skip = 0
     if trimmed:  # begin at a whole line
         cut = data.find(b"\n")
         skip = cut + 1 if cut >= 0 else len(data)
     # a line longer than one read (a picture Claude looked at) ended in no read, so no read got past it and the chat
-    # stood still (2026-12-15: an hour at "Read motivation_7.png"): read on to its end, as far as LINE_MAX
+    # stood still (2026-12-15: an hour at "Read motivation_7.png"): read on to its end, as far as LINE_MAX. Not for
+    # a piece before the view's lines: it ends where they begin, and read_before asks for a bigger piece instead.
     # A read that comes back empty ends it: the file holds less than its size said (written anew meanwhile), and
     # waiting on more would spin on the login node
     more = b"."
-    while more and data.rfind(b"\n") < skip and start + len(data) < size and len(data) < LINE_MAX:
+    while not before and more and data.rfind(b"\n") < skip and start + len(data) < size and len(data) < LINE_MAX:
         more = f.read(min(READ_MAX, size - start - len(data)))
         data += more
-    if more and data.rfind(b"\n") < skip and start + len(data) < size:  # longer still: left out whole, once ended
+    if not before and more and data.rfind(b"\n") < skip and start + len(data) < size:  # longer still: left out
         pos = start + len(data)
         while pos < size:
             piece = f.read(READ_MAX)
@@ -104,8 +113,8 @@ for raw in body.decode("utf-8", "replace").splitlines():
         pass
 home = os.path.expanduser("~")
 shown = path.replace(home, "~", 1) if path.startswith(home + os.sep) else path
-print(json.dumps({"file": shown, "offset": start + done, "size": size, "trimmed": trimmed, "reset": reset,
-                  "lines": lines}))
+print(json.dumps({"file": shown, "offset": start + done, "start": start + skip, "size": size, "trimmed": trimmed,
+                  "reset": reset, "lines": lines}))
 '''
 
 
@@ -115,8 +124,8 @@ def tag_of(session: str) -> str:
     return m.group(1) if m else ""
 
 
-def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0, first: int = 0) -> str:
-    a = {"tag": tag, "file": file, "offset": offset, "since": since, "first": first}
+def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0, first: int = 0, before: int = 0) -> str:
+    a = {"tag": tag, "file": file, "offset": offset, "since": since, "first": first, "before": before}
     args = base64.b64encode(json.dumps(a).encode()).decode()
     return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {LINE_MAX}"
 
@@ -327,9 +336,31 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
             break
         first = min(first * 2, LINE_MAX)  # a first read of a chat with pictures in it: back further
     cwd = next((d["cwd"] for d in reversed(lines) if isinstance(d, dict) and isinstance(d.get("cwd"), str)), "")
-    return {"file": data["file"], "offset": data["offset"], "size": data["size"], "trimmed": data["trimmed"],
-            "reset": data.get("reset", False), "cwd": cwd, "events": events(lines), "links": links(lines),
-            "now": using(lines)}
+    return {"file": data["file"], "offset": data["offset"], "start": data.get("start", 0), "size": data["size"],
+            "trimmed": data["trimmed"], "reset": data.get("reset", False), "cwd": cwd, "events": events(lines),
+            "links": links(lines), "now": using(lines)}
+
+
+def read_before(ssh: SshMaster, session: str, file: str, before: int) -> dict:
+    """The piece of the chat before the earliest line the view holds (its start, from read), for a scroll to the
+    top: {start, trimmed, events, links}, start 0 and trimmed False once the file's start is held. A READ_MAX piece
+    may hold no whole line (a picture): the cluster is asked for a bigger one, doubling up to LINE_MAX."""
+    tag = tag_of(session)
+    first = READ_MAX
+    while True:
+        res = ssh.run(read_command(tag, file, before=before, first=first), timeout=60)
+        try:
+            data = json.loads(res.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.unread"))
+        if data.get("waiting"):
+            return {"start": 0, "trimmed": False, "events": [], "links": []}
+        lines = data.get("lines") or []
+        start = int(data.get("start", 0))
+        if start == 0 or first >= LINE_MAX or len(lines) >= FIRST_LINES:
+            break
+        first = min(first * 2, LINE_MAX)
+    return {"start": start, "trimmed": start > 0, "events": events(lines), "links": links(lines)}
 
 
 def using(lines: list[dict]) -> dict:

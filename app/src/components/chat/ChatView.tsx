@@ -29,8 +29,9 @@ import { AGY_FALLBACK, agentEffortChoices, agentModelChoices, agentModelCommand,
 import { toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
-import { arrive, rises, type Arrivals } from './arrivals'
+import { arrive, history, rises, type Arrivals } from './arrivals'
 import { isEcho, loadDraft, saveDraft, type Sent } from './draft'
+import { kept, placeOf, type Place } from './keepPlace'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODELS, MODES, modelFamily, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
@@ -295,7 +296,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, send, key, clear, closeMenu, stop, background, mode } = useChat(tab, shown)
+  const { state, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
@@ -317,6 +318,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const gliding = useRef(false)  // a smooth scroll of ours to the end, on its way: it never ends following
   const lastTop = useRef(0)
   const [below, setBelow] = useState(false)  // something new came below while you read further up
+  const [away, setAway] = useState(false)  // you read further up: a button takes you back to the end
+  const place = useRef<Place | null>(null)  // the row in view as a read back from the top began: the view stays on it
   const [finding, setFinding] = useState(false)
   const [query, setQuery] = useState('')
   const [hit, setHit] = useState({ n: 0, total: 0 })
@@ -390,6 +393,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     setAnswered({ id: askId, label: o.label })
     key(o.key).catch((e) => { setAnswered(null); fail(e) })
   }
+  if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
     state.waiting ? null : state.events)
   const live = useRef(false)
@@ -457,7 +461,17 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     if (tip !== lastTip.current && lastTip.current.trim() && !atEnd.current) setBelow(true)
     lastTip.current = tip
   }, [tip])
-  const follow = () => { atEnd.current = true; setBelow(false); toEnd(true) }
+  const follow = () => { atEnd.current = true; setBelow(false); setAway(false); toEnd(true) }
+  // what came before is put above: the view stays on the line you were reading, not on the new top (the web view's
+  // own anchoring is off on the list, so this is the one adjustment). By that row's own move: what came in below
+  // meanwhile is not counted (keepPlace.ts)
+  useLayoutEffect(() => {
+    const el = list.current, body = content.current, at = place.current
+    place.current = null
+    if (!el || !body || !at) return
+    const by = kept(at, body)
+    if (by > 0) el.scrollTop += by
+  }, [state.start])
 
   const fail = (e: Error) => toast(e.message, { kind: 'error' })
   // a picture pasted into the message box goes up to the cluster and waits above the box, shown small; its path goes
@@ -756,7 +770,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       <div ref={area} className="relative min-h-0 flex-1">
       {menuAt && <ContextMenu x={menuAt.x} y={menuAt.y} sections={menuAt.items} onClose={() => setMenuAt(null)} />}
       {finding && <TextFind input={findBox} query={query} hit={hit} onQuery={setQuery} onStep={step} onClose={closeFind} />}
-      <div ref={list} className="h-full overflow-y-auto select-text overscroll-contain" onContextMenu={(e) => {
+      <div ref={list} className="h-full overflow-y-auto select-text overscroll-contain [overflow-anchor:none]" onContextMenu={(e) => {
           // our own menu: the web view's offered "Copy Link Location" for a path, which copied the page's own
           // address (2026-12-01). A path: copy it or open it; a link: copy or open; a selection: copy it
           const a = (e.target as HTMLElement).closest<HTMLElement>('a[data-spot], a[data-url]')
@@ -782,6 +796,11 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           gliding.current = false
           atEnd.current = gap < 80
           if (atEnd.current) setBelow(false)
+          setAway(!atEnd.current)
+          if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before
+            place.current = content.current && placeOf(el, content.current)
+            void earlier()
+          }
         }}
         /* you scrolling (the wheel, a touch, a drag on the bar, keys) ends a glide of ours: from there you decide */
         onWheel={(e) => { if (e.deltaY < 0) gliding.current = false }}
@@ -811,7 +830,9 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               </div>
             </div>
           )}
-          {state.trimmed && <div className="text-center text-xs text-dim">{t('terminals.chat.view.earlier')}</div>}
+          {state.trimmed && <div data-earlier className="text-center text-xs text-dim">
+            {state.start > 0 ? t(readingBack ? 'terminals.chat.view.earlierReading' : 'terminals.chat.view.earlierScroll')
+              : t('terminals.chat.view.earlier')}</div>}
           {shownItems.map((it) => <Row key={it.id} it={it} rise={rise(it.id)} />)}
           {left.map((p) => (  // yours, on its way: dimmed until Claude's file has it, then that one stands here
             <div key={p.id} className={`chat-in flex ${phone ? 'max-w-[88%]' : 'max-w-[78%]'} flex-col items-end gap-1 self-end`}>
@@ -869,12 +890,12 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         </div>
       </div>
       {word && dictionary && area.current && <WordCard key={word.word} pick={word} box={area.current} onClose={() => setWord(null)} />}
-      {below && (
+      {(below || away) && (  // new messages at the end, or just the end: one button back to it
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
           <button onClick={follow}
             className={`chat-in pointer-events-auto flex items-center gap-1.5 rounded-full border border-line-strong bg-window
               shadow-[var(--shadow-menu)] hover:bg-hover ${phone ? 'h-10 px-4 text-sm' : 'h-7 px-3 text-xs'}`}>
-            <ArrowDown size={12} />{t('terminals.chat.view.newMessages')}</button>
+            <ArrowDown size={12} />{t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')}</button>
         </div>
       )}
       </div>

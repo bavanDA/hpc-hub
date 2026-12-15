@@ -73,6 +73,7 @@ const codex = (session: string) => session.startsWith('hpchub-codex-')
 
 export const answers: Record<string, unknown> = {
   'chat.read': (a: { session: string; offset: number }) => codex(a.session) ? codexRead(a) : read(a),
+  'chat.read_before': () => ({ start: 0, trimmed: false, events: [], links: [] }),  // the demo chat is whole
   'chat.codex_models': () => [
     { slug: 'gpt-x', name: 'GPT-X', note: 'Most capable, for complex coding and research.', default: 'medium',
       efforts: [{ value: 'low', note: 'Fast, lighter reasoning' }, { value: 'medium', note: 'Balanced' },

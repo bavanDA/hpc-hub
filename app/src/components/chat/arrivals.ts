@@ -20,3 +20,7 @@ export function arrive(a: Arrivals | undefined, ids: string[], shown: boolean, r
 
 /** Does this item come in with a rise? Decided when it first shows, and never again later. */
 export const rises = (a: Arrivals, id: string) => !a.quiet && !a.old.has(id)
+
+/** Items read back from before the view's first one (a scroll to the top): history, so they show still. */
+export const history = (a: Arrivals, ids: string[]): Arrivals =>
+  ids.every((id) => a.old.has(id)) ? a : { ...a, old: join(a.old, ids) }
