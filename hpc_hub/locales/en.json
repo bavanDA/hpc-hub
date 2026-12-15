@@ -899,7 +899,8 @@
       "scratch": "Scratch",
       "projectOf": "Project ({group})",
       "scratchOf": "Scratch ({group})"
-    }
+    },
+    "demoBar": "Demo with made-up data. Nothing you type is sent anywhere."
   },
   "clusters": {
     "page": {
