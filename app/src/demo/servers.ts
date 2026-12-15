@@ -21,7 +21,7 @@ function check({ host, user, key: path }: { host: string; port: number; user: st
   const forced = q.get('servertest')
   const notYet = forced === 'not_yet' || (!forced && path === made?.path && !onServer.has(`${host} ${path}`))
   if (notYet) return { ok: false, kind: 'wait', reason: 'not_yet', last: '',
-    text: `${host} didn't take the key for ${user}: put it there, then Check.` }
+    text: `${host} didn't take the key for ${user}: put it there, then press Add server again.` }
   if (forced === 'unreachable') return { ok: false, kind: 'error', reason: 'unreachable', last: '',
     text: `Can't get through to ${host} from this network.` }
   return { ok: true, kind: 'ok', reason: 'ok', last: '', text: 'Signed in.', machine: MACHINE,

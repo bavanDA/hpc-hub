@@ -27,7 +27,7 @@ export function PutKey({ target, publicKey }: { target: Target; publicKey: strin
     call<{ argv: string[]; title: string }>('servers.copy_key_terminal', target)
       .then(async (r) => {
         (await tabs()).openCommand(r.title, r.argv)
-        setDraft({ left: true })  // the window comes back on Clusters, asking to Check again
+        setDraft({ left: true })  // the window comes back on Clusters, asking to press Add server again
         go('terminals')
       })
       .catch((e: Error) => setError(e.message))

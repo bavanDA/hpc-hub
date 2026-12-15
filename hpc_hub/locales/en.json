@@ -2229,14 +2229,11 @@
       "openTerminal": "Open Terminal",
       "putYourself": "Or add it yourself",
       "putYourselfText": "Put this line in ~/.ssh/authorized_keys on the server.",
-      "check": "Check",
       "checking": "Signing in with the key…",
       "add": "Add server",
-      "checkFirst": "Check the server first.",
-      "changed": "You changed something since the check. Check again.",
-      "back": "Once the key is on the server, Check again.",
+      "back": "Once the key is on the server, press Add server again.",
       "signedIn": "Signed in.",
-      "notTaken": "The server didn't take the key: put it there, then Check.",
+      "notTaken": "The server didn't take the key: put it there, then press Add server again.",
       "added": "{name} added"
     },
     "server": {
@@ -7873,7 +7870,7 @@
       },
       "check": {
         "ok": "Signed in with your SSH key.",
-        "notYet": "The server didn't take your SSH key. Put the key on the server, then press Check again.",
+        "notYet": "The server didn't take your SSH key. Put the key on the server, then press Add server again.",
         "unreachable": "Can't reach {host} from this network.",
         "hostKey": "The host key of {host} has changed. Check with the person who runs the server.",
         "unfinished": "The sign-in didn't finish: {last}",
@@ -7882,8 +7879,8 @@
       },
       "putKey": {
         "title": "Put the key on {host}",
-        "added": "Your SSH key is on {host} now. Go back to the Add a server window and press Check.",
-        "there": "Your SSH key was on {host} already. Go back to the Add a server window and press Check.",
+        "added": "Your SSH key is on {host} now. Go back to the Add a server window and press Add server.",
+        "there": "Your SSH key was on {host} already. Go back to the Add a server window and press Add server.",
         "failed": "Your SSH key couldn't be added. The lines above say why."
       }
     },

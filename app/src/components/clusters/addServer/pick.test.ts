@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { MyKey, ServerKeys } from '../../../types/clusters'
 import type { Draft } from './draft'
-import { addReady, addressFields, checkedFor, chosenKey, firstChoice, portOf } from './pick'
+import { addressFields, chosenKey, firstChoice, portOf } from './pick'
 
 const key = (file: string): MyKey => ({ path: `/home/jdoe/.ssh/${file}`, file, kind: 'ed25519', made: 0, made_on: '',
   public: `ssh-ed25519 AAAA ${file}` })
@@ -46,22 +46,6 @@ describe('the key choice', () => {
 })
 
 describe('Add server', () => {
-  const now = checkedFor(form(), DEFAULT)
-  it('is off before a Check, and after one that failed', () => {
-    expect(addReady(null, now)).toBe(false)
-    expect(addReady({ ok: false, for: now }, now)).toBe(false)
-  })
-  it('is on after a good Check of what the form says now', () => {
-    expect(addReady({ ok: true, for: now }, now)).toBe(true)
-  })
-  it('goes off again when the address, port, user name or key changes', () => {
-    const good = { ok: true, for: now }
-    expect(addReady(good, checkedFor(form({ host: 'other.example.edu' }), DEFAULT))).toBe(false)
-    expect(addReady(good, checkedFor(form({ port: '2222' }), DEFAULT))).toBe(false)
-    expect(addReady(good, checkedFor(form({ user: 'abc123' }), DEFAULT))).toBe(false)
-    expect(addReady(good, checkedFor(form(), key('lab_ed25519')))).toBe(false)
-    expect(addReady(good, checkedFor(form({ name: 'Another name', port: ' 22 ' }), DEFAULT))).toBe(true)
-  })
   it('the port is 1 to 65535, 22 when empty', () => {
     expect(portOf('')).toBe(22)
     expect(portOf('2222')).toBe(2222)
