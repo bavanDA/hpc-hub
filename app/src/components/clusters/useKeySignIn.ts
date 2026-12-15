@@ -1,9 +1,11 @@
+import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
 
 import { call } from '../../rpc'
 import type { Cluster, KeyTest, MyKey } from '../../types/clusters'
 import { copyText } from '../app/clipboard'
 import { openSystem } from '../app/openLink'
+import { inTauri } from '../app/platform'
 import { pickKeyFile } from './pickKeyFile'
 
 /** signedIn: the cluster is connected now, so the key works and the test step starts done. */
@@ -50,7 +52,14 @@ export function useKeySignIn({ cluster: c, user, onTested }: PanelProps) {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     }),
-    openPage: () => openSystem(c.key_page!),
+    openPage: () => {
+      if (!inTauri) { openSystem(c.key_page!); return }
+      call<{ url: string; proxy: string }>('keys.page_open', { cluster: c.id })
+        .then(({ url, proxy }) => proxy
+          ? invoke('open_key_page', { url: url || c.key_page!, proxyUrl: proxy, title: c.name })
+          : openSystem(url || c.key_page!))
+        .catch(() => openSystem(c.key_page!))  // quiet: falls back to the system browser when no local proxy is needed
+    },
     check: () => run(async () => {
       setBusy(true)
       setTest(null)

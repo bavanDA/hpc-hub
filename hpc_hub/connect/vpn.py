@@ -92,8 +92,14 @@ def run_interactive(
                 os.killpg(proc.pid, signal.SIGTERM)
             except OSError:  # quiet: ended by itself meanwhile
                 pass
-        proc.kill()
-        proc.wait()
+        try:
+            proc.kill()
+        except OSError:  # quiet: ended by itself before kill
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:  # quiet: don't hang cancel/timeout on a stuck child
+            pass
         raise VpnError(reason)
 
     while open_streams:
@@ -161,6 +167,9 @@ def nm_vpn_data(cfg: ClusterConfig) -> str:
 
 def nm_secrets(auth: dict[str, str], gateway: str, lookup=socket.gethostbyname) -> dict[str, str]:
     """Secrets NetworkManager's openconnect plugin needs; it asks for all four."""
+    cookie = auth.get("COOKIE") or ""
+    if not cookie:
+        raise VpnError(t("backend.vpn.loginFailedPlain"))
     gw = auth.get("CONNECT_URL") or auth.get("HOST") or gateway
     host = urlsplit(gw if "://" in gw else f"//{gw}").hostname or ""
     resolve = auth.get("RESOLVE", "")
@@ -169,7 +178,7 @@ def nm_secrets(auth: dict[str, str], gateway: str, lookup=socket.gethostbyname) 
             resolve = f"{host}:{lookup(host)}"
         except OSError:  # quiet: no pinned address then; the VPN program looks the name up itself
             resolve = ""
-    return {"cookie": auth["COOKIE"], "gateway": gw, "gwcert": auth.get("FINGERPRINT", ""), "resolve": resolve}
+    return {"cookie": cookie, "gateway": gw, "gwcert": auth.get("FINGERPRINT", ""), "resolve": resolve}
 
 
 def split_errors(cfg: ClusterConfig) -> list[str]:
@@ -269,7 +278,9 @@ class Vpn:
         """Log in. Browser (SAML) gateways open the in-app sign-in window via env's askpass. duo(prompt, times):
         the answer to Duo's n-th question (the session's, from Settings' Duo method); without it, a push."""
         v = self.cfg.vpn
-        argv = [self.openconnect, "--authenticate", "--protocol", v.protocol, "--user", username]
+        argv = [self.openconnect, "--authenticate", "--protocol", v.protocol]
+        if username:
+            argv += ["--user", username]
         if self.external_browser:
             end_stale_sign_ins()
             argv += ["--external-browser", self.external_browser]
@@ -330,7 +341,9 @@ class Vpn:
             raise VpnError(t("backend.vpn.loginFailed", reason=tail) if tail else t("backend.vpn.loginFailedPlain"))
         return result
 
-    def up(self, auth: dict[str, str]) -> None:
+    def up(self, auth: dict[str, str], cancelled: Callable[[], bool] = lambda: False) -> None:
+        if cancelled():
+            raise VpnError(t("backend.vpn.cancelled"))
         secrets = nm_secrets(auth, self.cfg.vpn.gateway)
         body = "".join(f"vpn.secrets.{k}:{v}\n" for k, v in secrets.items())
         fd, path = tempfile.mkstemp(dir=runtime_dir(), prefix="nm-")
@@ -343,7 +356,7 @@ class Vpn:
         if res.returncode != 0:
             raise VpnError(res.stderr.strip() or t("backend.vpn.tunnelDown"))
 
-    def resume(self) -> bool:
+    def resume(self, cancelled: Callable[[], bool] = lambda: False) -> bool:
         """Start a VPN that is up but carries nothing again, asking nothing. Only HPC Hub's own tunnels can
         (vpn_android); False: it has to sign in again."""
         return False

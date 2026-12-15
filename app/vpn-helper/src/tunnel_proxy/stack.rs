@@ -173,7 +173,8 @@ pub fn run(link: Arc<dyn Link>, settings: Settings, forwards: Vec<Forward>, list
     // Medium::Ip has no neighbors: every packet goes into the tunnel, whatever the gateway says
     iface.routes_mut().add_default_ipv4_route(me).map_err(|_| io::Error::other("no route"))?;
     let mut sockets = SocketSet::new(vec![]);
-    let servers: Vec<IpAddress> = settings.dns.iter().map(|d| IpAddress::Ipv4(Ipv4Address::from(d.octets()))).collect();
+    // smoltcp's dns-max-server-count-4 panics if given more than 4 servers
+    let servers: Vec<IpAddress> = settings.dns.iter().take(4).map(|d| IpAddress::Ipv4(Ipv4Address::from(d.octets()))).collect();
     let resolver = sockets.add(dns::Socket::new(&servers, vec![]));
     let mut conns: Vec<Conn> = Vec::new();
     let mut next_port: u16 = 49152;
@@ -217,6 +218,9 @@ fn open(iface: &mut Interface, sockets: &mut SocketSet, resolver: SocketHandle, 
         forward: &Forward, local: TcpStream, target: usize, events: &Sender<Event>, next_port: &mut u16)
     -> io::Result<Conn> {
     let _ = local.set_nodelay(true);
+    // Clone local streams before allocating the TCP socket or starting DNS so a clone error leaks nothing.
+    let read_stream = local.try_clone()?;
+    let write_stream = local.try_clone()?;
     let mut socket = tcp::Socket::new(tcp::SocketBuffer::new(vec![0; BUFFER]), tcp::SocketBuffer::new(vec![0; BUFFER]));
     socket.set_nagle_enabled(false);
     socket.set_timeout(Some(SDuration::from_secs(CONNECT_TIMEOUT)));
@@ -224,7 +228,10 @@ fn open(iface: &mut Interface, sockets: &mut SocketSet, resolver: SocketHandle, 
     let handle = sockets.add(socket);
     let stage = match forward.host.parse::<Ipv4Addr>() {
         Ok(ip) => {
-            connect(iface, sockets, handle, ip, forward.port, next_port)?;
+            if let Err(e) = connect(iface, sockets, handle, ip, forward.port, next_port) {
+                sockets.remove(handle);
+                return Err(e);
+            }
             Stage::Open
         }
         Err(_) => {
@@ -241,9 +248,9 @@ fn open(iface: &mut Interface, sockets: &mut SocketSet, resolver: SocketHandle, 
 
     // the local side's bytes: read by a thread of their own, a few chunks ahead at most
     let (chunks, from_local) = mpsc::sync_channel::<Vec<u8>>(32);
-    reader(local.try_clone()?, chunks, events.clone());
+    reader(read_stream, chunks, events.clone());
     let queued = Arc::new(AtomicUsize::new(0));
-    let to_local = writer(local.try_clone()?, queued.clone(), events.clone());
+    let to_local = writer(write_stream, queued.clone(), events.clone());
     Ok(Conn { stage, socket: handle, target, from_local, pending: Vec::new(), local_done: false,
               to_local: Some(to_local), queued, local })
 }
@@ -295,7 +302,23 @@ fn service(c: &mut Conn, iface: &mut Interface, sockets: &mut SocketSet, resolve
     if let Stage::Resolving(q) = c.stage {
         let forward = &forwards[c.target];
         match sockets.get_mut::<dns::Socket>(resolver).get_query_result(q) {
-            Err(dns::GetQueryResultError::Pending) => return true,
+            Err(dns::GetQueryResultError::Pending) => {
+                // If the local client already closed while DNS is still pending, cancel the query instead of
+                // holding a socket and DNS slot until timeout.
+                match c.from_local.try_recv() {
+                    Ok(chunk) if chunk.is_empty() => {
+                        sockets.get_mut::<dns::Socket>(resolver).cancel_query(q);
+                        return finish(c, sockets);
+                    }
+                    Ok(chunk) => c.pending.extend_from_slice(&chunk),
+                    Err(TryRecvError::Disconnected) => {
+                        sockets.get_mut::<dns::Socket>(resolver).cancel_query(q);
+                        return finish(c, sockets);
+                    }
+                    Err(TryRecvError::Empty) => {}
+                }
+                return true;
+            }
             Err(dns::GetQueryResultError::Failed) => {
                 eprintln!("hpc-hub-vpn-tunnel: the VPN's DNS doesn't know {}", forward.host);
                 return finish(c, sockets);

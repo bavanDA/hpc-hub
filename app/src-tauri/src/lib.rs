@@ -180,6 +180,7 @@ pub fn run() {
             sso::sso_open,
             sso::sso_show,
             sso::sso_close,
+            sso::open_key_page,
             app_menu::set_app_menu,
             links::open_url,
             update_ready,

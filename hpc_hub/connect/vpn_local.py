@@ -23,6 +23,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -132,6 +133,7 @@ def _files(oc: Path, tunnel: Path) -> list[tuple[Path, str]]:
 
 _made: dict[tuple, Path] = {}
 _copy_failed: set[str] = set()  # why copies failed, each said once (LocalVpn is made on every look at the VPN)
+_pumps: dict[str, tuple[threading.Event, threading.Thread]] = {}  # cluster id -> active _pump stop signal & thread
 
 
 def lasting(oc: Path, tunnel: Path, log: Callable[[str], None] | None = None) -> tuple[Path, Path]:
@@ -329,56 +331,105 @@ class LocalVpn(vpn_android.AndroidVpn):
     def _pid_file(self) -> Path:
         return runtime_dir() / f"vpn-{self.cfg.id}.tunnel.pid"
 
-    def script(self, port: int) -> str:
+    def script(self, port: int, key_port: int = 0) -> str:
         """Windows: openconnect starts it as a program (no shell), so Windows quoting; elsewhere /bin/sh's."""
-        argv = [self.ocproxy, *vpn_android.forward_args(self.cfg, port), "--pid-file", str(self._pid_file())]
+        argv = [self.ocproxy, *vpn_android.forward_args(self.cfg, port, key_port=key_port),
+                "--pid-file", str(self._pid_file())]
         return subprocess.list2cmdline(argv) if WINDOWS else shlex.join(argv)
 
     def messages_file(self) -> Path:
         """openconnect's and the tunnel's messages (never the sign-in's cookie: that only goes in on stdin)."""
         return runtime_dir() / f"vpn-{self.cfg.id}.log"
 
+    def _stop_pump(self) -> None:
+        """Wake and join the previous _pump thread so it closes messages_file() before Windows truncates it."""
+        with vpn_android._lock:
+            pair = _pumps.pop(self.cfg.id, None)
+        if not pair:
+            return
+        stop_ev, thread = pair
+        stop_ev.set()
+        if thread is not threading.current_thread():
+            thread.join(timeout=0.5)
+
     def _spawn(self, argv: list[str]) -> subprocess.Popen:
         """Their messages go to a file, not a pipe to this HPC Hub: closing HPC Hub leaves the VPN up, and a pipe
         that nobody reads any more ended openconnect (SIGPIPE) at its next message, the "reconnecting" after the
         laptop woke, and the tunnel too (Rust's eprintln! panics then). 2026-12-02, owner: "the vpn still not
         persistent". This HPC Hub follows the file while it runs (_pump)."""
-        fd = os.open(self.messages_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        self._stop_pump()
+        path = self.messages_file()
+        self._log_offset = 0
+        fd: int | None = None
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        except PermissionError:
+            # Windows sharing violation when a lingering reader/child still holds the log file: append instead of
+            # failing to start the VPN, and start _pump at the current end of file.
+            try:
+                self._log_offset = path.stat().st_size
+            except OSError:  # quiet: file vanished or unreadable; start from 0
+                self._log_offset = 0
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            except OSError as e:
+                self.log(f"vpn: its messages file is busy ({e}), so openconnect's output won't be logged")
+                fd = None
+        stderr: int = fd if fd is not None else subprocess.DEVNULL
         try:
             if WINDOWS:
-                return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
+                return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr,
                                         creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
-            return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
+            return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr,
                                     start_new_session=True)
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
 
     def _pump(self, proc: subprocess.Popen, last: list[str]) -> None:
         """The messages file to the log, line by line, until openconnect ends or this HPC Hub does."""
+        stop_ev = threading.Event()
+        me = threading.current_thread()
+        with vpn_android._lock:
+            _pumps[self.cfg.id] = (stop_ev, me)
         try:
-            f = open(self.messages_file(), "rb")  # noqa: SIM115 - read for as long as the VPN runs
-        except OSError as e:
-            self.log(f"vpn: its messages can't be read ({e}), so the log won't show them")
-            return
-        started, rest, done = time.monotonic(), b"", False
-        with f:
-            while True:
-                try:
-                    chunk = f.read()
-                except OSError as e:  # the VPN goes on; only its messages stop reaching the log
-                    self.log(f"vpn: its messages couldn't be read any more ({e}), so the log won't show them")
-                    return
-                if chunk:
-                    *lines, rest = (rest + chunk).split(b"\n")
-                    self._say(lines, last)
-                    continue
-                if done:
-                    break
-                done = proc.poll() is not None
-                if not done:
-                    time.sleep(TAIL if time.monotonic() - started < vpn_android.UP_TIMEOUT else TAIL_LATER)
-        self._say([rest], last)
-        self.log(f"vpn: openconnect ended (exit code {proc.returncode})")
+            try:
+                f = open(self.messages_file(), "rb")  # noqa: SIM115 - read for as long as the VPN runs
+            except OSError as e:
+                self.log(f"vpn: its messages can't be read ({e}), so the log won't show them")
+                return
+            started, rest, done = time.monotonic(), b"", False
+            offset = getattr(self, "_log_offset", 0)
+            with f:
+                if offset > 0:
+                    try:
+                        f.seek(offset)
+                    except OSError:  # quiet: best effort; read from start if seek fails
+                        pass
+                while True:
+                    try:
+                        chunk = f.read()
+                    except OSError as e:  # the VPN goes on; only its messages stop reaching the log
+                        self.log(f"vpn: its messages couldn't be read any more ({e}), so the log won't show them")
+                        return
+                    if chunk:
+                        *lines, rest = (rest + chunk).split(b"\n")
+                        self._say(lines, last)
+                        continue
+                    if done or stop_ev.is_set():
+                        break
+                    done = proc.poll() is not None
+                    if not done:
+                        wait = TAIL if time.monotonic() - started < vpn_android.UP_TIMEOUT else TAIL_LATER
+                        if stop_ev.wait(wait):
+                            break
+            self._say([rest], last)
+            if proc.poll() is not None:
+                self.log(f"vpn: openconnect ended (exit code {proc.returncode})")
+        finally:
+            with vpn_android._lock:
+                if _pumps.get(self.cfg.id) == (stop_ev, me):
+                    _pumps.pop(self.cfg.id, None)
 
     def last_words(self) -> str:
         """The last line in the messages file: a VPN picked up from before has no _pump, so the log lacks it."""
@@ -400,6 +451,12 @@ class LocalVpn(vpn_android.AndroidVpn):
 
     def _since(self, pid: int) -> str:
         return started(pid)
+
+    def down(self, logout: bool = True) -> None:
+        """Stop openconnect and always clean up any orphaned forwarder (even if openconnect already exited)."""
+        self._stop_pump()
+        super().down(logout=logout)
+        self._end_tunnel()
 
     def _stop(self, pid: int, proc: subprocess.Popen | None) -> None:
         """Windows: end the forwarder, so openconnect logs out and exits by itself; end openconnect after 5 s if

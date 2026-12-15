@@ -2175,6 +2175,7 @@
       "vpnWatch": "This goes on by itself once {who}'s network answers: on campus, or with {who}'s own VPN app, too.",
       "openPage": "Open key page",
       "pastedIt": "I pasted it",
+      "alreadyAdded": "I already added this key",
       "pasted": "Pasted on the key page",
       "stepTest": "Try it",
       "try": "Try it",

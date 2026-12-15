@@ -10,6 +10,7 @@ import hashlib
 import re
 import socket
 import ssl
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -36,12 +37,40 @@ class SsoStart:
     reuse: bool = False  # a token cookie already there counts (a portal's session), not just a new one
 
 
+class _KeepPostRedirect(urllib.request.HTTPRedirectHandler):
+    """AnyConnect load balancers (Yale's access.yale.edu -> vpn3-6.its.yale.edu) answer POST / with 302.
+    urllib's default handler turns 302 POST into GET, which AnyConnect rejects with HTTP 404. Re-POST the
+    same XML body and AnyConnect headers to the redirected gateway (updating <group-access> on init)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old_scheme = urllib.parse.urlsplit(req.full_url).scheme.lower()
+        new_scheme = urllib.parse.urlsplit(newurl).scheme.lower()
+        if old_scheme == "https" and new_scheme != "https":
+            raise urllib.error.URLError("Refusing insecure HTTP redirect during VPN sign-in")
+        if code in (301, 302, 303, 307, 308) and req.get_method() == "POST":
+            data = req.data
+            if isinstance(data, (bytes, bytearray)) and b"<group-access>" in data:
+                clean = newurl.rstrip("/")
+                data = re.sub(
+                    rb"<group-access>.*?</group-access>",
+                    f"<group-access>{escape(clean)}</group-access>".encode(),
+                    data,
+                    flags=re.S,
+                )
+            new_headers = {k: v for k, v in req.header_items() if k.lower() not in ("host", "content-length")}
+            return urllib.request.Request(newurl, data=data, method="POST", headers=new_headers)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_KeepPostRedirect)
+
+
 def _post(url: str, body: str, useragent: str) -> tuple[str, str]:
     req = urllib.request.Request(url, data=body.encode(), method="POST", headers={
         "User-Agent": useragent, "X-Transcend-Version": "1", "X-Aggregate-Auth": "1",
         "X-Support-HTTP-Auth": "true", "Content-Type": "application/x-www-form-urlencoded", "Accept": "*/*"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with _OPENER.open(req, timeout=30) as r:
             return r.geturl(), r.read().decode(errors="replace")
     except OSError as e:
         raise SsoError(t("backend.vpn.cannotReachServer", error=str(e))) from e

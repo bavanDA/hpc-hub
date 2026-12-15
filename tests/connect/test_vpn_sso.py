@@ -21,6 +21,98 @@ def test_parse_start():
     assert vpn_sso.parse_start("<config-auth><auth id='main'></auth></config-auth>", "x") is None
 
 
+def test_start_keeps_post_across_302_redirect():
+    """Yale's access.yale.edu returns 302 to vpn3-6.its.yale.edu; POST + XML body must be preserved."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            seen.append(("GET", self.path))
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length).decode()
+            seen.append(("POST", self.path, body))
+            if self.path == "/":
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/node4/")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/xml")
+            self.end_headers()
+            self.wfile.write(NJIT.encode())
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        got = vpn_sso.start(f"http://127.0.0.1:{srv.server_port}/", "AnyConnect Linux_64 4.10.07061")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    assert got is not None
+    assert got.gateway_url == f"http://127.0.0.1:{srv.server_port}/node4/"
+    assert [x[:2] for x in seen] == [("POST", "/"), ("POST", "/node4/")]
+    assert f"<group-access>http://127.0.0.1:{srv.server_port}/node4</group-access>" in seen[1][2]
+
+
+def test_start_follows_relative_302_redirect():
+    import http.server
+    import threading
+
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length).decode()
+            seen.append((self.path, body))
+            if self.path == "/":
+                self.send_response(302)
+                self.send_header("Location", "/group/login")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/xml")
+            self.end_headers()
+            self.wfile.write(NJIT.encode())
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        got = vpn_sso.start(f"http://127.0.0.1:{srv.server_port}/", "AnyConnect Linux_64 4.10.07061")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    assert got is not None
+    assert got.gateway_url == f"http://127.0.0.1:{srv.server_port}/group/login"
+    assert [p for p, _ in seen] == ["/", "/group/login"]
+    assert f"<group-access>http://127.0.0.1:{srv.server_port}/group/login</group-access>" in seen[1][1]
+
+
+def test_redirect_refuses_https_to_http_downgrade():
+    import urllib.error
+    import urllib.request
+
+    handler = vpn_sso._KeepPostRedirect()
+    req = urllib.request.Request("https://access.yale.edu/", data=b"<xml/>", method="POST")
+    with pytest.raises(urllib.error.URLError, match="insecure HTTP redirect"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://vpn3-6.its.yale.edu/")
+
+
 def test_finish_body_and_session():
     body = vpn_sso.finish_body('<opaque is-for="sg">o</opaque>', "tok&<")
     assert "<sso-token>tok&amp;&lt;</sso-token>" in body and '<opaque is-for="sg">o</opaque>' in body

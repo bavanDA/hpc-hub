@@ -324,7 +324,9 @@ class HelperVpn(Vpn):
             self.log(f"vpn: the VPN helper says the tunnel is {status.get('state') or 'not up'}: {error}")
         return status.get("state") == "up"
 
-    def up(self, auth: dict[str, str]) -> None:
+    def up(self, auth: dict[str, str], cancelled: Callable[[], bool] = lambda: False) -> None:
+        if cancelled():
+            raise VpnError(t("backend.vpn.cancelled"))
         req = up_request(self.cfg, auth)
         try:
             _checked(request(req, address=self.address))
@@ -336,6 +338,9 @@ class HelperVpn(Vpn):
             _checked(request(req, address=self.address))
         deadline = time.monotonic() + UP_TIMEOUT
         while time.monotonic() < deadline:
+            if cancelled():
+                self.down()
+                raise VpnError(t("backend.vpn.cancelled"))
             status = self._status()
             if status.get("state") == "up":
                 return
