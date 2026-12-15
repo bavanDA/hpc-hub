@@ -2041,6 +2041,7 @@
         "available": "{n} available",
         "meter": "{queue}: share in use",
         "utilization": "{percent}% in use",
+        "noneUp": "No node is up",
         "nodes": "{used} / {total} nodes in use",
         "offline": {
           "one": "1 offline",

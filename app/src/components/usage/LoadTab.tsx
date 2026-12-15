@@ -5,7 +5,7 @@ import { t, tn } from '../../i18n'
 import type { Busy, BusyRow } from '../../types/usage'
 import { PickMenu } from '../ui/PickMenu'
 import { Pill } from '../ui/Pill'
-import { hiddenQueues, percent, rememberHiddenQueues, share, toggledQueue, tone } from './busy'
+import { hiddenQueues, noneUp, percent, rememberHiddenQueues, share, toggledQueue, tone } from './busy'
 
 const BAR: Record<ReturnType<typeof tone>, string> = { ok: 'bg-ok-dot', warn: 'bg-warn-dot', bad: 'bg-bad-dot' }
 
@@ -43,13 +43,15 @@ export function LoadTab({ cluster, busy, error }: { cluster: string; busy: Busy 
 
 function QueueCard({ row: r }: { row: BusyRow }) {
   const s = share(r)
+  const out = noneUp(r)  // every node offline: down, not full
   const unit = t(`clusters.usage.load.unit.${r.unit}`)
   return (
     <div className="rounded-xl border border-line bg-card px-4 py-3">
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate font-semibold">{r.queue}
           {r.gpu && <span className="ml-1.5 font-normal text-dim">{r.gpu}</span>}</span>
-        <Pill kind={r.up ? 'ok' : 'bad'}>{r.up ? t('clusters.usage.load.up') : t('clusters.usage.load.down')}</Pill>
+        <Pill kind={r.up && !out ? 'ok' : 'bad'}>
+          {r.up && !out ? t('clusters.usage.load.up') : t('clusters.usage.load.down')}</Pill>
       </div>
       <p className="pt-0.5 text-sm">
         <b className="font-semibold">{r.used.toLocaleString()}</b> / <b className="font-semibold">{r.total.toLocaleString()}</b>
@@ -59,10 +61,11 @@ function QueueCard({ row: r }: { row: BusyRow }) {
       <div role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent(s)}
         aria-label={t('clusters.usage.load.meter', { queue: r.gpu ? `${r.queue} ${r.gpu}` : r.queue })}
         className="my-1.5 h-2 overflow-hidden rounded-full bg-pill">
-        <div className={`h-full rounded-full transition-[width] duration-220 ${BAR[tone(s)]}`} style={{ width: `${s * 100}%` }} />
+        {!out && <div className={`h-full rounded-full transition-[width] duration-220 ${BAR[tone(s)]}`}
+          style={{ width: `${s * 100}%` }} />}
       </div>
       <p className="flex justify-between gap-3 text-sm text-dim">
-        <span>{t('clusters.usage.load.utilization', { percent: percent(s) })}</span>
+        <span>{out ? t('clusters.usage.load.noneUp') : t('clusters.usage.load.utilization', { percent: percent(s) })}</span>
         <span>{t('clusters.usage.load.nodes', { used: r.nodes_used, total: r.nodes_total })}
           {r.offline > 0 && <>, {tn('clusters.usage.load.offline', r.offline)}</>}</span>
       </p>

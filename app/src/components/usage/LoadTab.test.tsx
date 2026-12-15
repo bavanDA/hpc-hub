@@ -58,4 +58,24 @@ describe('the Queues tab', () => {
     expect(html(busy)).toContain('>Down<')
     expect(html(null, 'ssh: timed out')).toContain('Could not load: ssh: timed out')
   })
+
+  // review of PR 12: a queue with every node offline showed as a red "100% in use" card
+  it('says no node is up for a queue whose nodes are all offline, not that it is full', () => {
+    const out = html({ running: 0, pending: 3, rows: [{ queue: 'gpu', gpu: 'A100', unit: 'GPUs', used: 0, total: 0,
+      nodes_used: 0, nodes_total: 0, offline: 4, up: true, order: 0, running: 0, pending: 3 }] })
+    expect(out).toContain('No node is up')
+    expect(out).not.toContain('% in use')
+    expect(out).toContain('>Down<')
+    expect(out).toContain('0 / 0 nodes in use, 4 offline')
+    expect(out).toMatch(/aria-valuenow="0"/)
+    expect(out).not.toContain('bg-bad-dot')
+  })
+
+  it('still shows a queue with some nodes up by its share in use', () => {
+    const out = html({ running: 1, pending: 0, rows: [{ queue: 'debug', gpu: '', unit: 'cores', used: 64, total: 64,
+      nodes_used: 1, nodes_total: 1, offline: 3, up: true, order: 0, running: 1, pending: 0 }] })
+    expect(out).toContain('100% in use')
+    expect(out).toContain('>Up<')
+    expect(out).not.toContain('No node is up')
+  })
 })
