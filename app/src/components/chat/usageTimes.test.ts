@@ -21,6 +21,8 @@ describe('Usage left times', () => {
     vi.setSystemTime(new Date(2026, 11, 14, 15, 0, 0))
     expect(whenText(new Date(2026, 11, 14, 18, 30).getTime() / 1000)).toMatch(/^today /)
     expect(whenText(new Date(2026, 11, 16, 18, 30).getTime() / 1000)).not.toMatch(/^today /)
-    expect(whenText(new Date(2026, 9, 6, 19, 30).getTime() / 1000)).toContain('Oct')
+    // the calendar date in the machine's own words (Oct 6, 6. Okt., ...), so any locale passes
+    const older = new Date(2026, 9, 6, 19, 30)
+    expect(whenText(older.getTime() / 1000)).toContain(older.toLocaleDateString([], { month: 'short', day: 'numeric' }))
   })
 })

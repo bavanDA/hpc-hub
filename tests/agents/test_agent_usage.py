@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 from hpc_hub.agents import agent_usage, chat_agy, chat_cursor
 from hpc_hub.core import text
 
@@ -238,3 +240,131 @@ def test_agy_and_cursor_where(tmp_path):
     (cur_dir / f"{cur_cid}.jsonl").write_text("{}\n")
     got_cur = chat_cursor.where(ssh, "hpchub-cursor-812345-de56fa78")
     assert got_cur["chat_id"] == cur_cid
+
+
+class BinSsh(LocalHomeSsh):
+    """The cluster script with PATH set to the fake home's ~/.local/bin only, so no host agy is found."""
+
+    def _exec(self, command: str):
+        env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
+        env.update(HOME=self.home, USERPROFILE=self.home, PATH=os.path.join(self.home, ".local", "bin"))
+        argv = shlex.split(command)
+        return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
+
+
+def _codex_record(home, used=35.0, day="15", name="rollout-demo.jsonl"):
+    folder = home / ".codex" / "sessions" / "2026" / "12" / day
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text(json.dumps({"timestamp": "2026-12-15T12:00:00Z", "payload": {"rate_limits": {
+        "secondary": {"used_percent": used, "window_minutes": 10080, "resets_at": int(time.time()) + 86400},
+    }}}) + "\n")
+    return path
+
+
+def _fake_agy(home, body: str):
+    (home / ".gemini" / "antigravity-cli").mkdir(parents=True, exist_ok=True)
+    local_bin = home / ".local" / "bin"
+    local_bin.mkdir(parents=True, exist_ok=True)
+    agy = local_bin / "agy"
+    agy.write_text(f"#!{sys.executable}\n{body}\n")
+    agy.chmod(0o755)
+
+
+def test_usage_script_keeps_to_python36():
+    # the cluster may have python3 3.6: subprocess.run's capture_output and text came in 3.7
+    assert "capture_output" not in agent_usage.SCRIPT
+    assert "text=True" not in agent_usage.SCRIPT
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake agy is a #! script")
+@pytest.mark.parametrize("printed", ["[]", '{"command": "x"}', '{"command": {"data": []}}',
+                                     '{"command": {"data": {"groups": {"a": 1}}}}',
+                                     '{"command": {"data": {"groups": [{"name": "G", "buckets": 7}]}}}'])
+def test_odd_agy_json_never_blanks_other_agents(tmp_path, printed):
+    _codex_record(tmp_path)
+    _fake_agy(tmp_path, f"print({printed!r})")
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
+    assert by_id["codex"]["windows"][0]["left"] == 65
+    assert by_id["agy"]["windows"] == [] and by_id["agy"]["untouched"] == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need admin on Windows")
+def test_one_agents_error_never_blanks_the_others(tmp_path):
+    # a dangling link in Claude's projects breaks Claude's reading; Codex still shows
+    projects = tmp_path / ".claude" / "projects" / "demo"
+    projects.mkdir(parents=True)
+    os.symlink(str(tmp_path / "gone.jsonl"), str(projects / "old.jsonl"))
+    _codex_record(tmp_path)
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
+    assert by_id["codex"]["windows"][0]["left"] == 65
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake agy is a #! script")
+def test_slow_agy_is_cut_short_and_never_blanks_other_agents(tmp_path):
+    _codex_record(tmp_path)
+    # agy that never answers, with a child of its own that also holds the output open
+    _fake_agy(tmp_path, "import os, time\nif hasattr(os, 'fork'):\n    os.fork()\ntime.sleep(60)")
+    start = time.monotonic()
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
+    assert time.monotonic() - start < 7.5
+    assert by_id["codex"]["windows"][0]["left"] == 65
+    assert by_id["agy"]["windows"] == []
+
+
+def test_codex_scan_reads_only_a_few_newest_files(tmp_path):
+    # the limits sit in an older file behind newer, big files without any: never read 100 MB to find them
+    _codex_record(tmp_path, day="01", name="rollout-old.jsonl")
+    filler = (json.dumps({"payload": {"text": "x" * 1000}}) + "\n") * 3000
+    later = time.time() + 10
+    for i in range(4):
+        p = tmp_path / ".codex" / "sessions" / "2026" / "12" / "15" / f"rollout-big-{i}.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(filler)
+        os.utime(p, (later + i, later + i))
+    by_id = {a["id"]: a for a in agent_usage.read(LocalHomeSsh(tmp_path))["agents"]}
+    assert by_id["codex"]["windows"] == []
+
+
+def test_codex_scan_lists_a_bounded_number_of_files(tmp_path):
+    # the newest day's 250 files fill the listing; an older day is never walked
+    day = tmp_path / ".codex" / "sessions" / "2026" / "12" / "15"
+    day.mkdir(parents=True)
+    for i in range(250):
+        (day / f"rollout-{i:03d}.jsonl").write_text("{}\n")
+    old = _codex_record(tmp_path, day="01", name="rollout-old.jsonl")
+    later = time.time() + 60
+    os.utime(old, (later, later))
+    by_id = {a["id"]: a for a in agent_usage.read(LocalHomeSsh(tmp_path))["agents"]}
+    assert by_id["codex"]["windows"] == []
+
+    # and the newest day's file is found though older days hold many more
+    (day / "rollout-249.jsonl").unlink()
+    _codex_record(tmp_path, used=10.0, day="15", name="rollout-249.jsonl")
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    by_id = {a["id"]: a for a in agent_usage.read(LocalHomeSsh(tmp_path))["agents"]}
+    assert by_id["codex"]["windows"][0]["left"] == 90
+
+
+def _claude_cached(used):
+    return {"fetchedAtMs": int(time.time() * 1000), "utilization": {"seven_day": {"utilization": used}}}
+
+
+def test_big_claude_json_is_skipped(tmp_path):
+    # a ~/.claude.json of many MB is never loaded whole; the project records are read instead
+    projects = tmp_path / ".claude" / "projects" / "demo"
+    projects.mkdir(parents=True)
+    (projects / "abc.jsonl").write_text(json.dumps({"rate_limits": {"seven_day": {"utilization": 0.37}}}) + "\n")
+    (tmp_path / ".claude.json").write_text(json.dumps({
+        "history": ["x" * (6 * 1024 * 1024)], "cachedUsageUtilization": _claude_cached(62)}))
+    by_id = {a["id"]: a for a in agent_usage.read(LocalHomeSsh(tmp_path))["agents"]}
+    assert by_id["claude"]["windows"][0]["left"] == 63
+
+
+def test_claude_json_usage_found_after_a_quoted_look_alike(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude.json").write_text(json.dumps({
+        "history": [{"display": '"cachedUsageUtilization": {"utilization": {}}'}],
+        "cachedUsageUtilization": _claude_cached(62)}))
+    by_id = {a["id"]: a for a in agent_usage.read(LocalHomeSsh(tmp_path))["agents"]}
+    assert by_id["claude"]["windows"][0]["left"] == 38

@@ -151,8 +151,8 @@ def test_fresh_request_node_allocates_even_when_a_node_already_runs(monkeypatch)
 
     s = ClusterSession(ClusterConfig(id="t", name="Test", host="login.example.edu"), None, Listener())
     s.state, s.ssh = State.CONNECTED, Ssh()
-    old = Allocation("100", "c1106u13n03", owned=True)
-    new = Allocation("200", "a1114u33n02", owned=True)
+    old = Allocation("100", "n0042", owned=True)
+    new = Allocation("200", "n0043", owned=True)
     s.allocation = old
     reused = []
     monkeypatch.setattr(s, "_log", lambda *a: None)

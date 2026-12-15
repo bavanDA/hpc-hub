@@ -15,7 +15,7 @@ from ..server import method
 from .files_copy import Transfer, emit, start
 
 LOCAL_EVERY = 0.5  # seconds between reads of a download's size on disk
-REMOTE_EVERY = 0.8  # seconds between asks for an upload's size on the cluster
+REMOTE_EVERY = 2.0  # seconds between asks for an upload's size on the cluster
 
 
 def local_size(path: Path) -> int:
