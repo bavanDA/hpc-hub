@@ -78,3 +78,18 @@ def test_a_mistake_before_sleeping_or_after_waking_is_in_the_log_and_stops_nothi
     e.woke()
     e.sleeping()
     assert len(Timer.made) == 3  # still listening after the mistake
+
+
+def test_the_timer_of_an_earlier_sleep_says_nothing_about_the_next_one():
+    """Asleep again before the first sleep's timer ran out (a Mac's Power Nap wakes, or a lid shut again soon): that
+    old timer must not say the computer woke while it goes to sleep, nor make the real wake after it go unheard."""
+    e, seen = events()
+    e.sleeping()
+    e.woke()
+    e.sleeping()
+    Timer.made[0].call()  # the first sleep's timer, running out just as the computer sleeps again
+    assert seen == ["before", "after", "before"]
+    e.woke()  # the real wake after the second sleep
+    assert seen == ["before", "after", "before", "after"]
+    Timer.made[1].call()
+    assert seen == ["before", "after", "before", "after"]

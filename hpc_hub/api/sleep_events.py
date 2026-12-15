@@ -21,22 +21,26 @@ class Events:
         self.before, self.after, self.late, self.timer = before, after, late, timer
         self._lock = threading.Lock()
         self._asleep = False
+        self._sleeps = 0  # which sleep a timer was started for: an earlier one's timer says nothing about this one
 
     def sleeping(self) -> None:
         """About to sleep: before() may take a moment (sleep_watch.HOLD), and the system waits for this to return."""
         with self._lock:
             self._asleep = True
+            self._sleeps += 1
+            this = self._sleeps
         try:
             self.before()
         except Exception:  # noqa: BLE001 - sleeping must never wait on a mistake here
             applog.note(f"Before sleeping:\n{traceback.format_exc().rstrip()}")
-        waiting = self.timer(self.late, self.woke)
+        waiting = self.timer(self.late, lambda: self.woke(this))
         waiting.daemon = True
         waiting.start()
 
-    def woke(self) -> None:
+    def woke(self, sleep: int | None = None) -> None:
+        """sleep: the timer's, for that sleep only (the computer may be going to sleep again just now)."""
         with self._lock:  # a system may say it twice, and the timer says it too: once is enough
-            if not self._asleep:
+            if not self._asleep or sleep not in (None, self._sleeps):
                 return
             self._asleep = False
         try:
