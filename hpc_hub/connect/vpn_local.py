@@ -32,7 +32,7 @@ from ..core import applog
 from ..core.config import ClusterConfig
 from ..core.paths import SSO_BIN, WINDOWS, resources_dir, runtime_dir
 from ..core.text import t
-from . import vpn_android, vpn_helper
+from . import key_page_proxy, vpn_android, vpn_helper
 from .vpn import VpnError
 
 MAC = sys.platform == "darwin"
@@ -452,11 +452,23 @@ class LocalVpn(vpn_android.AndroidVpn):
     def _since(self, pid: int) -> str:
         return started(pid)
 
+    def is_active(self) -> bool:
+        up = super().is_active()
+        if not up:
+            self._close_key_page()
+        return up
+
     def down(self, logout: bool = True) -> None:
         """Stop openconnect and always clean up any orphaned forwarder (even if openconnect already exited)."""
+        self._close_key_page()
         self._stop_pump()
         super().down(logout=logout)
         self._end_tunnel()
+
+    def _close_key_page(self) -> None:
+        """The key page's proxy (key_page_proxy) goes with the VPN that carried it."""
+        if kp := vpn_android.key_page_target(self.cfg):
+            key_page_proxy.close(*kp)
 
     def _stop(self, pid: int, proc: subprocess.Popen | None) -> None:
         """Windows: end the forwarder, so openconnect logs out and exits by itself; end openconnect after 5 s if
