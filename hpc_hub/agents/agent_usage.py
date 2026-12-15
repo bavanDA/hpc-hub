@@ -10,9 +10,11 @@ from .catalog import BY_ID
 # Runs on the cluster (python3 3.6+). Reads only non-secret local records written by Claude Code, Codex,
 # Antigravity (agy), and Cursor. Never reads credential files or spends any API/model quota.
 SCRIPT = r'''
-import calendar, glob, json, os, re, shutil, subprocess, time
+import calendar, glob, json, os, re, shutil, signal, subprocess, time
 
 now = time.time()
+# the desktop waits 20 s for this whole script; stay well inside it
+deadline = now + 14
 home = os.path.expanduser("~")
 agents = []
 
@@ -55,19 +57,90 @@ def tail_lines(path, max_bytes=262144):
     except OSError:
         return []
 
+def small_json(path, cap=1048576):
+    """A json file's content, or None when it is missing, bad, or bigger than cap bytes."""
+    try:
+        if os.path.getsize(path) > cap:
+            return None
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+def claude_cached(path, cap=4194304):
+    """Only the cachedUsageUtilization value of Claude Code's config json, never the rest (account, history).
+    The file can be tens of MB: a bigger one than cap is skipped."""
+    try:
+        if os.path.getsize(path) > cap:
+            return None
+        with open(path, encoding="utf-8", errors="replace") as f:
+            txt = f.read()
+    except OSError:
+        return None
+    dec = json.JSONDecoder()
+    for m in re.finditer(r'"cachedUsageUtilization"\s*:\s*', txt):
+        try:
+            val = dec.raw_decode(txt, m.end())[0]
+        except ValueError:
+            continue
+        if isinstance(val, dict) and isinstance(val.get("utilization"), dict):
+            return val
+    return None
+
+def run_bounded(argv, secs):
+    """(returncode, stdout) of a command cut off after secs with all its children, or None."""
+    p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         universal_newlines=True, start_new_session=True)
+    try:
+        out = p.communicate(timeout=secs)[0]
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (AttributeError, OSError):
+            p.kill()
+        # wait for it alone: a child that slipped out of its group may still hold the output open
+        p.wait()
+        p.stdout.close()
+        return None
+    return p.returncode, out
+
+def newest_files(root, suffix, max_entries):
+    """(mtime, path) of the newest-named files under root, looking at most max_entries folder entries:
+    Codex keeps rollouts in dated folders (sessions/2026/12/15) and dated names, so names sort by time."""
+    found = []
+    seen = 0
+    stack = [root]
+    while stack and seen < max_entries:
+        folder = stack.pop()
+        try:
+            names = sorted(os.listdir(folder), reverse=True)
+        except OSError:
+            continue
+        subs = []
+        for name in names:
+            seen += 1
+            if seen > max_entries:
+                break
+            path = os.path.join(folder, name)
+            if name.endswith(suffix):
+                try:
+                    found.append((os.path.getmtime(path), path))
+                except OSError:
+                    pass
+            elif os.path.isdir(path):
+                subs.append(path)
+        stack.extend(reversed(subs))
+    return found
+
 def add_claude_cached(path, windows, seen_labels):
     """Read only cachedUsageUtilization from Claude Code's config json (never auth/account keys)."""
     if not os.path.isfile(path):
         return 0
     try:
         mtime = int(os.path.getmtime(path))
-        with open(path, encoding="utf-8", errors="replace") as f:
-            d = json.load(f)
-    except (OSError, ValueError):
+    except OSError:
         return 0
-    if not isinstance(d, dict):
-        return 0
-    cu = d.get("cachedUsageUtilization")
+    cu = claude_cached(path)
     if not isinstance(cu, dict):
         return 0
     util = cu.get("utilization")
@@ -133,9 +206,11 @@ def add_claude_cached(path, windows, seen_labels):
     return as_of if windows else 0
 
 # 1. Claude Code (~/.claude.json + ~/.claude)
-claude_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
-claude_jsons = [os.path.join(claude_dir, ".claude.json"), os.path.join(home, ".claude.json")]
-if os.path.isdir(claude_dir) or any(os.path.isfile(p) for p in claude_jsons):
+def read_claude():
+    claude_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
+    claude_jsons = [os.path.join(claude_dir, ".claude.json"), os.path.join(home, ".claude.json")]
+    if not (os.path.isdir(claude_dir) or any(os.path.isfile(p) for p in claude_jsons)):
+        return
     windows = []
     as_of = 0
     plan = ""
@@ -215,28 +290,30 @@ if os.path.isdir(claude_dir) or any(os.path.isfile(p) for p in claude_jsons):
                    "windows": windows, "untouched": []})
 
 # 2. Codex / ChatGPT ($CODEX_HOME or ~/.codex)
-codex_dir = os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")
-if os.path.isdir(codex_dir):
+def read_codex():
+    codex_dir = os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")
+    if not os.path.isdir(codex_dir):
+        return
     windows = []
     as_of = 0
     plan = ""
+    # bounded on NFS/GPFS: about 200 folder entries listed, the 3 newest files' tails, 8 MiB read in all
     candidates = []
     for sub in ("sessions", "archived_sessions"):
-        root_sub = os.path.join(codex_dir, sub)
-        if not os.path.isdir(root_sub):
-            continue
-        for dirpath, _dirs, filenames in os.walk(root_sub):
-            for fn in filenames:
-                if fn.endswith(".jsonl"):
-                    fp = os.path.join(dirpath, fn)
-                    try:
-                        candidates.append((os.path.getmtime(fp), fp))
-                    except OSError:
-                        pass
+        candidates += newest_files(os.path.join(codex_dir, sub), ".jsonl", 100)
     candidates.sort(reverse=True)
-    for mtime_f, path in candidates[:25]:
+    budget = 8388608
+    for mtime_f, path in candidates[:3]:
         mtime = int(mtime_f)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue
         for limit in (262144, 4194304):
+            limit = min(limit, budget)
+            if limit <= 0:
+                break
+            budget -= min(size, limit)
             for raw in reversed(tail_lines(path, max_bytes=limit)):
                 if '"rate_limits"' not in raw:
                     continue
@@ -273,7 +350,7 @@ if os.path.isdir(codex_dir):
                     as_of = parse_ts(d.get("timestamp")) or mtime
                     windows = found
                     break
-            if windows or os.path.getsize(path) <= limit:
+            if windows or size <= limit:
                 break
         if windows:
             break
@@ -281,8 +358,10 @@ if os.path.isdir(codex_dir):
                    "windows": windows, "untouched": []})
 
 # 3. Antigravity (~/.gemini/antigravity-cli + `agy usage --json`)
-agy_dir = os.path.join(home, ".gemini", "antigravity-cli")
-if os.path.isdir(agy_dir):
+def read_agy():
+    agy_dir = os.path.join(home, ".gemini", "antigravity-cli")
+    if not os.path.isdir(agy_dir):
+        return
     agy_bin = next((p for p in (
         shutil.which("agy"),
         os.path.join(home, ".local", "bin", "agy"),
@@ -298,10 +377,7 @@ if os.path.isdir(agy_dir):
             bn = os.path.basename(path).lower()
             if any(s in bn for s in ("auth", "token", "cred", "secret", "key")):
                 continue
-            try:
-                d = json.load(open(path, encoding="utf-8", errors="replace"))
-            except (OSError, ValueError):
-                continue
+            d = small_json(path)
             if not isinstance(d, dict):
                 continue
             buckets = d.get("buckets") or d.get("quotas") or d.get("quota") or d.get("windows")
@@ -323,12 +399,16 @@ if os.path.isdir(agy_dir):
                             windows.append(dict(window("named", 0, "", left, rs), label=label))
     if not windows and not untouched and agy_bin:
         try:
-            proc = subprocess.run([agy_bin, "usage", "--json"], capture_output=True, text=True, timeout=8)
-            out = (proc.stdout or "").strip()
-            if proc.returncode == 0 and out:
+            # at most 5 s, and only while this script has time left: never past the desktop's wait
+            got = run_bounded([agy_bin, "usage", "--json"], 5) if deadline - time.time() > 6 else None
+            code, out = got if got else (1, "")
+            out = (out or "").strip()
+            if code == 0 and out:
                 d = json.loads(out.splitlines()[-1])
-                groups = ((d.get("command") or {}).get("data") or {}).get("groups") or []
-                for g in groups:
+                cmd = d.get("command") if isinstance(d, dict) else None
+                data = cmd.get("data") if isinstance(cmd, dict) else None
+                groups = data.get("groups") if isinstance(data, dict) else None
+                for g in groups if isinstance(groups, list) else []:
                     if not isinstance(g, dict):
                         continue
                     gname = str(g.get("name") or "").strip()
@@ -339,7 +419,8 @@ if os.path.isdir(agy_dir):
                         model = "Claude & GPT"
                     else:
                         model = re.sub(r"\s+models$", "", gname, flags=re.I).strip()
-                    for b in g.get("buckets") or []:
+                    buckets = g.get("buckets")
+                    for b in buckets if isinstance(buckets, list) else []:
                         if not isinstance(b, dict):
                             continue
                         frac = b.get("remaining_fraction")
@@ -374,8 +455,10 @@ if os.path.isdir(agy_dir):
                    "windows": windows, "untouched": untouched})
 
 # 4. Cursor (~/.cursor)
-cursor_dir = os.path.join(home, ".cursor")
-if os.path.isdir(cursor_dir):
+def read_cursor():
+    cursor_dir = os.path.join(home, ".cursor")
+    if not os.path.isdir(cursor_dir):
+        return
     windows = []
     as_of = 0
     plan = ""
@@ -383,16 +466,19 @@ if os.path.isdir(cursor_dir):
         p = os.path.join(cursor_dir, fn)
         if not os.path.isfile(p):
             continue
-        try:
-            d = json.load(open(p, encoding="utf-8", errors="replace"))
-        except (OSError, ValueError):
-            continue
+        d = small_json(p)
         if isinstance(d, dict):
             tier = d.get("plan") or d.get("tier") or d.get("membershipType")
             if isinstance(tier, str) and tier.strip():
                 plan = tier.strip()
     agents.append({"id": "cursor", "plan": plan, "as_of": as_of,
                    "windows": windows, "untouched": []})
+
+for reader in (read_claude, read_codex, read_agy, read_cursor):
+    try:
+        reader()
+    except Exception:
+        pass  # one agent's odd records never blank the other agents' cards
 
 print(json.dumps({"agents": agents}))
 '''
