@@ -31,11 +31,8 @@ export const noneUp = (r: Pick<BusyRow, 'total'>): boolean => r.total <= 0
 export const share = (r: Pick<BusyRow, 'used' | 'total'>): number =>
   r.total > 0 ? Math.max(0, Math.min(1, r.used / r.total)) : 0
 
-/** Green with room, amber when most is taken, red when (nearly) all is. */
-export function tone(s: number): 'ok' | 'warn' | 'bad' {
-  if (s >= 0.95) return 'bad'
-  if (s >= 0.7) return 'warn'
-  return 'ok'
-}
+/** Nearly all taken: the bar turns dark (the text's colour); else it stays grey, black and white as Style E (2026-12-15, mockup A:
+ * the red and green bars of the cards looked "so ugly"). */
+export const hot = (s: number): boolean => s >= 0.9
 
 export const percent = (s: number): number => Math.round(s * 100)

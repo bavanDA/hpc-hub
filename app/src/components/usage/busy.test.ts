@@ -2,7 +2,7 @@
 // partitions. Add sth like that"; "give an option that I can choose which partitions I want to see"
 import { describe, expect, it } from 'vitest'
 
-import { QUEUES_KEY, hiddenQueues, noneUp, percent, rememberHiddenQueues, share, toggledQueue, tone } from './busy'
+import { QUEUES_KEY, hiddenQueues, hot, noneUp, percent, rememberHiddenQueues, share, toggledQueue } from './busy'
 
 describe('how busy a queue is', () => {
   it('is the share of its cores or GPUs in use', () => {
@@ -20,11 +20,11 @@ describe('how busy a queue is', () => {
     expect(noneUp({ total: -1 })).toBe(true)  // never more than nothing
   })
 
-  it('shows green with room, amber when most is taken, red when all is', () => {
-    expect(tone(0.47)).toBe('ok')
-    expect(tone(0.81)).toBe('warn')
-    expect(tone(1)).toBe('bad')
-    expect(tone(0.95)).toBe('bad')
+  it('makes the bar darker from 90% in use, and leaves it grey below', () => {
+    expect(hot(0.47)).toBe(false)
+    expect(hot(0.89)).toBe(false)
+    expect(hot(0.9)).toBe(true)
+    expect(hot(1)).toBe(true)
   })
 })
 

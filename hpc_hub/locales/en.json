@@ -2034,24 +2034,27 @@
         "queuesNote": "Show these queues",
         "allHidden": "Every queue is unticked in the Queues list.",
         "nothing": "Slurm lists no queues.",
-        "up": "Up",
         "down": "Down",
         "unit": {
           "cores": "cores",
           "GPUs": "GPUs",
           "slices": "slices"
         },
-        "inUse": "{unit} in use",
-        "available": "{n} available",
         "meter": "{queue}: share in use",
-        "utilization": "{percent}% in use",
         "noneUp": "No node is up",
-        "nodes": "{used} / {total} nodes in use",
+        "nodes": "{used}/{total} nodes busy",
         "offline": {
           "one": "1 offline",
           "other": "{n} offline"
         },
-        "jobs": "{running} running · {waiting} waiting"
+        "jobs": "{running} running · {waiting} waiting",
+        "queue": "Queue",
+        "inUseHead": "In use",
+        "usedHead": "Used",
+        "freeHead": "Free",
+        "nodesHead": "Nodes",
+        "jobsHead": "Jobs",
+        "used": "{used} / {total} {unit}"
       },
       "overview": {
         "sortTime": "Sort: least time left",

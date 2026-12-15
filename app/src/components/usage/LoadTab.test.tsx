@@ -23,23 +23,27 @@ g.window ??= globalThis
 afterEach(() => { delete g.localStorage })
 
 describe('the Queues tab', () => {
-  it('counts the jobs running and waiting, and shows each queue with its share in use and its jobs', () => {
+  it('counts the jobs running and waiting, and shows each queue in a line with its share in use and its jobs', () => {
     const out = html(busy)
     expect(out).toContain('270 jobs running · 1,399 waiting')
-    expect(out).toMatch(/general[\s\S]*?9,737<\/b> \/ <b[^>]*>12,032<\/b> cores in use[\s\S]*?2,295 available/)
-    expect(out).toContain('81% in use')
-    expect(out).toContain('94 / 94 nodes in use, 3 offline')
+    expect(out).toContain('<table')
+    expect(out).toMatch(/general[\s\S]*?81%[\s\S]*?9,737 \/ 12,032 cores[\s\S]*?2,295/)
+    expect(out).toContain('94/94 nodes busy · 3 offline')
     expect(out).toContain('211 running · 1,302 waiting')
     expect(out).toMatch(/aria-valuenow="81"/)
   })
 
-  it('a GPU queue has a card per GPU type, in GPUs or slices, red when all are taken', () => {
+  // 2026-12-15: the cards said a GPU queue's jobs again on every GPU type, and had red and green bars ("so ugly")
+  it('a GPU queue has a line per GPU type, its jobs only once, and grey bars but darker from 90%', () => {
     const out = html(busy)
-    expect(out).toMatch(/gpu<span[^>]*>A100<\/span>[\s\S]*?80<\/b> \/ <b[^>]*>80<\/b> GPUs in use/)
-    expect(out).toContain('64</b> slices in use')
-    expect(out).toContain('bg-bad-dot')  // the A100s, 100 %
-    expect(out).toContain('bg-warn-dot')  // general, 81 %
-    expect(out).toContain('bg-ok-dot')  // the slices, 47 %
+    expect(out).toMatch(/gpu<\/span><span[^>]*>A100<\/span>[\s\S]*?80 \/ 80 GPUs/)
+    expect(out).toContain('30 / 64 slices')
+    expect(out.match(/59 running · 97 waiting/g)).toHaveLength(1)
+    expect(out.match(/rounded-full transition-\[width\] duration-220 bg-text/g)).toHaveLength(1)  // the A100s, 100 %
+    expect(out.match(/rounded-full transition-\[width\] duration-220 bg-dim/g)).toHaveLength(2)  // general 81 %, slices 47 %
+    expect(out).not.toContain('bg-ok-dot')
+    expect(out).not.toContain('bg-warn-dot')
+    expect(out).not.toContain('bg-bad-dot')
   })
 
   it('leaves out the queues unticked in its Queues list, remembered for the cluster', () => {
@@ -64,18 +68,17 @@ describe('the Queues tab', () => {
     const out = html({ running: 0, pending: 3, rows: [{ queue: 'gpu', gpu: 'A100', unit: 'GPUs', used: 0, total: 0,
       nodes_used: 0, nodes_total: 0, offline: 4, up: true, order: 0, running: 0, pending: 3 }] })
     expect(out).toContain('No node is up')
-    expect(out).not.toContain('% in use')
+    expect(out).not.toContain('role="meter"')
     expect(out).toContain('>Down<')
-    expect(out).toContain('0 / 0 nodes in use, 4 offline')
-    expect(out).toMatch(/aria-valuenow="0"/)
-    expect(out).not.toContain('bg-bad-dot')
+    expect(out).toContain('4 offline')
+    expect(out).not.toContain('0 / 0')
   })
 
   it('still shows a queue with some nodes up by its share in use', () => {
     const out = html({ running: 1, pending: 0, rows: [{ queue: 'debug', gpu: '', unit: 'cores', used: 64, total: 64,
       nodes_used: 1, nodes_total: 1, offline: 3, up: true, order: 0, running: 1, pending: 0 }] })
-    expect(out).toContain('100% in use')
-    expect(out).toContain('>Up<')
+    expect(out).toContain('100%')
+    expect(out).not.toContain('>Down<')
     expect(out).not.toContain('No node is up')
   })
 })
