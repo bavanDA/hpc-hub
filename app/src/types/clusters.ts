@@ -125,6 +125,9 @@ export type Session = {
   needs_password?: boolean  // reconnecting by itself stopped: no password kept (Remember password off), Reconnect asks
   slurm?: boolean  // signed in: whether it runs Slurm now (a server may not)
   admin?: boolean  // a server: your account there is in a sudo group (read at sign-in); People is in its menu
+  // VPN only: which VPN is up, HPC Hub's own ('hpc_hub') or the computer's ('computer'). '' or missing: none, or an
+  // older backend
+  vpn_kind?: 'hpc_hub' | 'computer' | ''
 }
 
 /** Saved usernames; password only says whether one is saved, it never comes back. */

@@ -28,8 +28,10 @@ def test_yale_vpn_only_uses_local_vpn_without_admin(monkeypatch):
     monkeypatch.setattr(vpn_local, "programs", lambda: (Path("/bin/openconnect"), Path("/bin/tunnel")))
     monkeypatch.setattr(vpn_local, "_installed", lambda p: False)
     s = ClusterSession(yale.cluster(), None, object())
-    s.vpn_only = True
+    s.vpn_only = True  # HPC Hub only, the default for every cluster (2026-12-15)
     assert isinstance(s.vpn, vpn_local.LocalVpn)
+    s.vpn_whole = True  # Settings: the whole computer, the system's VPN, as you chose
+    assert not isinstance(s.vpn, vpn_local.LocalVpn)
 
 
 def test_key_page_connect_proxy_routes_target_through_local_tunnel():

@@ -13,6 +13,8 @@ def app_file(tmp_path, monkeypatch):
 OFF = {"experimental_papers": False, "experimental_skills": False, "experimental_schedules": False}
 # 2026-12-12: the window's text size, and the font and sizes of terminals and code
 FONTS = {"text_size": "normal", "mono_font": "", "terminal_font_size": 14, "code_font_size": 13}
+# 2026-12-15: what VPN only connects, HPC Hub only by default (tests/connect/test_vpn_only_kind.py)
+REST = {**FONTS, "vpn_only_for": "hpc_hub"}
 
 
 def test_defaults(app_file):
@@ -20,7 +22,7 @@ def test_defaults(app_file):
                                  "right_click_paste": False, "select_everywhere": False,
                                  "monitor_bar": True, "dictionary": False,
                                  "appearance": "system", "menu_bar": False,
-                                 "beta_updates": False, **FONTS}
+                                 "beta_updates": False, **REST}
 
 
 def test_set_saves_and_keeps_the_rest(app_file):
@@ -28,7 +30,7 @@ def test_set_saves_and_keeps_the_rest(app_file):
     on = {**OFF, "experimental_papers": True, "select_to_copy": True, "right_click_paste": False,
           "select_everywhere": False,
           "monitor_bar": True, "dictionary": False, "appearance": "system", "menu_bar": False,
-          "beta_updates": False, **FONTS}
+          "beta_updates": False, **REST}
     assert preferences.set_(experimental_papers=True) == {"browser_profile": "", "chrome_profiles": False, **on}
     # a Chrome profile for links only with that switch on (off by default: test_browser.py)
     assert preferences.set_(chrome_profiles=True, browser_profile=" Uni ") == {"browser_profile": "Uni",
@@ -52,7 +54,7 @@ def test_the_old_single_switch_turns_all_three_on(app_file):
                                  "right_click_paste": False, "select_everywhere": False,
                                  "monitor_bar": True, "dictionary": False,
                                  "appearance": "dark", "menu_bar": False,
-                                 "beta_updates": False, **FONTS}
+                                 "beta_updates": False, **REST}
     preferences.set_(experimental_skills=False)  # saved in the new keys; the old one is gone
     text = app_file.read_text()
     assert "experimental = " not in text and "experimental_skills = false" in text
@@ -68,7 +70,7 @@ def test_back_to_the_system_browser(app_file):
                                  "right_click_paste": False, "select_everywhere": False,
                                  "monitor_bar": True, "dictionary": False,
                                  "appearance": "system", "menu_bar": False,
-                                 "beta_updates": False, **FONTS}
+                                 "beta_updates": False, **REST}
 
 
 def test_select_to_copy(app_file):
