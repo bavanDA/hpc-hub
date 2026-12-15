@@ -63,5 +63,5 @@ def test_windows_gets_a_shorter_hold_than_it_waits_for(monkeypatch):
     try:
         assert importlib.reload(sleep_watch).HOLD < 2
     finally:
-        monkeypatch.undo()
-        assert importlib.reload(sleep_watch).HOLD == 3.0
+        monkeypatch.undo()  # back to this machine's own: on a Windows one that is the shorter hold
+        assert importlib.reload(sleep_watch).HOLD == (1.5 if sys.platform == "win32" else 3.0)
