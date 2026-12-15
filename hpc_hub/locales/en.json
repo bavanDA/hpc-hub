@@ -3861,7 +3861,14 @@
         "chatWhat": "Continue brings this chat back on a node and sends it \"{message}\".",
         "shellWhat": "Continue opens it again in {folder} on a node.",
         "continueOn": "Continue on {node}",
-        "requestNewNode": "Request new node"
+        "requestNewNode": "Request new node",
+        "stillRunning": {
+          "title": "{node} is still running",
+          "text": "It keeps using your SUs while it runs. Give it back, or keep it and get a new node too?",
+          "keep": "Keep {node} too",
+          "giveBack": "Give back {node}",
+          "kept": "{node} keeps running. You can end it on the Jobs page."
+        }
       },
       "screen": {
         "ended": "Ended at {time}",
@@ -6739,7 +6746,8 @@
       "noJobsGroup": "Your default group {group} can't run jobs, and you have no other group on {name}. Ask for an allocation, or pick a group under Queue and priority.",
       "courseGroup": "Your default group {group} is a course group, and HPC Hub never picks one for you. Pick a group to bill under Queue and priority.",
       "waiting": "Job {job} waiting in queue",
-      "noNode": "No compute node: {why}"
+      "noNode": "No compute node: {why}",
+      "notGivenBack": "The node HPC Hub uses here changed. HPC Hub did not end job {job} or ask for a new node."
     },
     "keys": {
       "noAuthorities": "Can't find this computer's trusted certificate authorities",

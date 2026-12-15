@@ -12,7 +12,9 @@ import { Spinner } from '../ui/Spinner'
 import { useToast } from '../useToast'
 import { shortName } from './loginCopy'
 import { NodeFields } from './node/NodeFields'
-import { putCluster } from './store'
+import { clusterSnapshot, putCluster } from './store'
+import { afterRequest, freshArgs, ownLiveNode, type NodeChoice } from './freshNode'
+import { StillRunning } from './StillRunning'
 
 type Waiting = { job: string; reason: string }
 
@@ -29,6 +31,10 @@ export function ComputeDialog({ cluster: c, onClose, fresh = false }:
   const [ok, setOk] = useState(true)
   const [waiting, setWaiting] = useState<Waiting | null>(null)  // a request still in the queue: keep it or cancel
   const [checking, setChecking] = useState(true)  // asks first whether one waits: never a second request
+  // a new node while HPC Hub's own one runs: give that one back, or keep it too (asked before anything else)
+  const [running] = useState(() => (fresh ? ownLiveNode(clusterSnapshot().sessions[c.id]) : null))
+  const [choice, setChoice] = useState<NodeChoice | null>(null)
+  const [asking, setAsking] = useState(!!running)
 
   useEffect(() => {
     let live = true
@@ -47,7 +53,8 @@ export function ComputeDialog({ cluster: c, onClose, fresh = false }:
       if (ask !== (c.ask_node ?? false)) {
         putCluster(await call<Cluster>('clusters.update', { cluster: c.id, changes: { ask_node: ask } }))
       }
-      await call('clusters.request_node', { cluster: c.id, profile, remember, ...(fresh ? { fresh: true } : {}) })
+      await call('clusters.request_node', { cluster: c.id, profile, remember, ...freshArgs(fresh, running, choice) })
+      afterRequest(running, choice, toast)
       if (remember) putCluster({ ...c, profile: { ...c.profile, ...profile }, ask_node: ask })
       onClose()
     } catch (e) {
@@ -56,7 +63,7 @@ export function ComputeDialog({ cluster: c, onClose, fresh = false }:
           .catch(() => null)  // quiet: rpc.ts keeps the failed call
         if (w) { setWaiting(w); setSending(false); return }
       }
-      toast((e as Error).message)
+      sayStopFailed(toast, e, () => go())  // Give back's scancel didn't go through: the node stays, Try again
       setSending(false)
     }
   }
@@ -82,6 +89,10 @@ export function ComputeDialog({ cluster: c, onClose, fresh = false }:
     keep="Keep waiting" confirm="Cancel it" danger onKeep={keepWaiting}
     onConfirm={() => void cancelWaiting(waiting.job)} onClose={() => setWaiting(null)} />
 
+  if (asking && running) {
+    return <StillRunning node={running.node} onClose={() => setAsking(false)} onCancel={onClose}
+      onKeep={() => setChoice('keep')} onGive={() => setChoice('give')} />
+  }
   if (checking || (waiting && !sending)) {  // the question comes first, alone; Cancel it leads to the form
     return checking
       ? <EDialog title={`Get a node on ${shortName(c)}`} onClose={onClose}>

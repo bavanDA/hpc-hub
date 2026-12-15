@@ -140,6 +140,22 @@ class NodesMixin:
         self.allocation = None
         self._set(State.CONNECTED)
 
+    def give_back(self, job: str) -> None:
+        """Blocking. "Give back n0042" before a new node: scancel job, the id the app showed, only while it is
+        still this session's own node (the one it asked for and tracks). Never a job you started yourself, never
+        another job of the app's, never by name. Gone already: nothing to end. ValueError when the session now
+        tracks another job; StopFailed when scancel didn't go through (the node stays)."""
+        a = self.allocation
+        if not a:
+            return
+        if a.job_id != str(job) or not a.owned:
+            self._log(f"Job {job} is not this session's own node (that is job {a.job_id}): not ended")
+            raise ValueError(t("backend.node.notGivenBack", job=job))
+        self._release(a.job_id)
+        if self.allocation is a:
+            self.allocation = None
+        self._set(State.CONNECTED)
+
     def stopped_waiting(self, seconds: float = STOP_WAIT) -> None:
         """Blocking, after Stop waiting (cancel): waits for the node request to end. StopFailed when its job
         couldn't be cancelled, so you hear it instead of a card that only looks stopped."""
