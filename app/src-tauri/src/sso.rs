@@ -554,10 +554,14 @@ pub async fn open_key_page(app: AppHandle, webview: tauri::Webview, url: String,
         .title(&title)
         .inner_size(960.0, 760.0)
         .focused(true)
+        // macOS: Tauri takes the proxy there only with its macos-proxy feature (macOS 14+), which HPC Hub leaves off
+        // (macOS is low priority), so the page goes direct there
         .proxy_url(proxy);
+    // a folder of its own, not the sign-in window's: WebView2 refuses a second environment with other browser
+    // args (this proxy) on a folder while the first one lives (review of PR #17)
     #[cfg(not(target_os = "macos"))]
     match app.path().app_local_data_dir() {
-        Ok(dir) => builder = builder.data_directory(dir.join("sign-in")),
+        Ok(dir) => builder = builder.data_directory(dir.join("key-page")),
         Err(e) => crate::applog::note(&format!("key-page: no folder to keep its cookies in: {e}")),
     }
     builder.build().map_err(|e| {

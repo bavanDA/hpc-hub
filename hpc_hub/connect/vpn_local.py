@@ -16,6 +16,7 @@ the tunnel is a named pipe (VPNPIPE), and when the forwarder closes it, openconn
 how it is stopped there."""
 
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -32,7 +33,7 @@ from ..core import applog
 from ..core.config import ClusterConfig
 from ..core.paths import SSO_BIN, WINDOWS, resources_dir, runtime_dir
 from ..core.text import t
-from . import vpn_android, vpn_helper
+from . import key_page_proxy, vpn_android, vpn_helper
 from .vpn import VpnError
 
 MAC = sys.platform == "darwin"
@@ -331,6 +332,11 @@ class LocalVpn(vpn_android.AndroidVpn):
     def _pid_file(self) -> Path:
         return runtime_dir() / f"vpn-{self.cfg.id}.tunnel.pid"
 
+    def _tunnel_note(self) -> Path:
+        """The tunnel's pid and when it started, noted once it is up: the pid file alone outlives a crash or a
+        reboot, and could then name a pid another cluster's tunnel has now (_end_tunnel)."""
+        return runtime_dir() / f"vpn-{self.cfg.id}.tunnel.json"
+
     def script(self, port: int, key_port: int = 0) -> str:
         """Windows: openconnect starts it as a program (no shell), so Windows quoting; elsewhere /bin/sh's."""
         argv = [self.ocproxy, *vpn_android.forward_args(self.cfg, port, key_port=key_port),
@@ -452,11 +458,33 @@ class LocalVpn(vpn_android.AndroidVpn):
     def _since(self, pid: int) -> str:
         return started(pid)
 
+    def up(self, auth: dict[str, str], wait: float = 0,
+           cancelled: Callable[[], bool] = lambda: False) -> None:
+        super().up(auth, wait=wait, cancelled=cancelled)
+        self._note_tunnel()
+
+    def is_active(self) -> bool:
+        up = super().is_active()
+        if not up:
+            self._close_key_page()
+        elif not self._tunnel_note().exists():  # a VPN from an HPC Hub before the note: its openconnect checked out
+            self._note_tunnel()
+        return up
+
     def down(self, logout: bool = True) -> None:
-        """Stop openconnect and always clean up any orphaned forwarder (even if openconnect already exited)."""
+        """Stop openconnect and clean up an orphaned forwarder (even if openconnect already exited): one this HPC
+        Hub started, or one whose start time was noted (_end_tunnel)."""
+        self._close_key_page()
         self._stop_pump()
+        with vpn_android._lock:
+            mine = vpn_android._started.get(self.cfg.id) is not None
         super().down(logout=logout)
-        self._end_tunnel()
+        self._end_tunnel(trusted=mine)
+
+    def _close_key_page(self) -> None:
+        """The key page's proxy (key_page_proxy) goes with the VPN that carried it."""
+        if kp := vpn_android.key_page_target(self.cfg):
+            key_page_proxy.close(*kp)
 
     def _stop(self, pid: int, proc: subprocess.Popen | None) -> None:
         """Windows: end the forwarder, so openconnect logs out and exits by itself; end openconnect after 5 s if
@@ -464,31 +492,64 @@ class LocalVpn(vpn_android.AndroidVpn):
         if not WINDOWS:
             vpn_android.stop(pid, proc, running=self._running)
         else:
-            self._end_tunnel()
+            self._end_tunnel(trusted=True)
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline and (proc.poll() is None if proc else self._running(pid)):
                 time.sleep(0.1)
             if proc.poll() is None if proc else self._running(pid):
                 end(pid)
-        self._end_tunnel()
+        self._end_tunnel(trusted=True)
 
     def _drop(self, pid: int, proc: subprocess.Popen | None) -> None:
         """openconnect first (ended, so it doesn't log out), then the forwarder: ending that first logs out."""
         super()._drop(pid, proc)
-        self._end_tunnel()
+        self._end_tunnel(trusted=True)
 
-    def _end_tunnel(self) -> None:
-        pid_file = self._pid_file()
+    def _tunnel_pid(self) -> int:
         try:
-            tunnel = int(pid_file.read_text().strip())
+            return int(self._pid_file().read_text().strip())
         except (OSError, ValueError):  # quiet: no forwarder noted, so nothing to end
-            tunnel = 0
-        if tunnel and _ours(tunnel, TUNNEL):
-            end(tunnel)
+            return 0
+
+    def _note_tunnel(self) -> None:
+        """Note the running tunnel's pid and start time (_tunnel_note)."""
+        tunnel = self._tunnel_pid()
+        since = started(tunnel) if tunnel and _ours(tunnel, TUNNEL) else ""
+        if not since:
+            return
         try:
-            pid_file.unlink()
-        except OSError:  # quiet: none; a note left names a pid that is checked (_ours) before use
-            pass
+            self._tunnel_note().write_text(json.dumps({"pid": tunnel, "since": since}))
+        except OSError as e:  # without it, a tunnel left behind by a crash is only ended while openconnect runs
+            self.log(f"vpn: the tunnel's note couldn't be written: {type(e).__name__}: {e}")
+
+    def _tunnel_is_ours(self, tunnel: int, trusted: bool) -> bool:
+        """tunnel is this VPN's forwarder: its program's name, and the start time noted for that pid when there is
+        one. Without a note only a trusted caller (openconnect of this VPN checked out, or this HPC Hub started it)
+        ends it: after a crash or a reboot the pid file can name a pid Windows gave to another cluster's tunnel,
+        and Connect here ended that one (review of PR #17)."""
+        if not _ours(tunnel, TUNNEL):
+            return False
+        try:
+            note = json.loads(self._tunnel_note().read_text())
+        except (OSError, ValueError):  # quiet: no note (an HPC Hub before it, or not up yet): trusted decides
+            note = None
+        if isinstance(note, dict) and note.get("pid") == tunnel and note.get("since"):
+            now = started(tunnel)
+            return now == note["since"] if now else trusted
+        return trusted
+
+    def _end_tunnel(self, trusted: bool = False) -> None:
+        tunnel = self._tunnel_pid()
+        if tunnel:
+            if self._tunnel_is_ours(tunnel, trusted):
+                end(tunnel)
+            elif _ours(tunnel, TUNNEL):
+                self.log(f"vpn: pid {tunnel} is a VPN tunnel, but not this one's (another start time), so it runs on")
+        for path in (self._pid_file(), self._tunnel_note()):
+            try:
+                path.unlink()
+            except OSError:  # quiet: none; a note left names a pid that is checked (_tunnel_is_ours) before use
+                pass
 
 
 def is_local(vpn: object) -> bool:

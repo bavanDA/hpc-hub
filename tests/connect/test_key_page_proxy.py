@@ -5,6 +5,8 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
+
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.methods import keys as keys_api
 from hpc_hub.clusters import yale
@@ -132,3 +134,157 @@ def test_key_page_proxy_rejects_non_connect_and_restarts_on_port_change():
         tunnels.drop("sshkeys.ycrc.yale.edu", 443)
         s1.close()
         s2.close()
+
+
+def _listener_socket() -> socket.socket:
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    return srv
+
+
+def _connect_through(proxy_port: int, target: bytes) -> bytes:
+    with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+        c.sendall(b"CONNECT " + target + b" HTTP/1.1\r\nHost: " + target + b"\r\n\r\n")
+        return c.recv(512)
+
+
+def test_key_page_proxy_is_not_an_open_proxy():
+    """Review of PR #17: any CONNECT host:port went out, so a local process could reach 127.0.0.1's other services
+    through it. Only the key page goes to the tunnel; every other host only on 443, never to a local address."""
+    tunnel = _listener_socket()
+    other = _listener_socket()  # another local service the proxy must never reach
+    other.settimeout(0.5)
+    tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
+    try:
+        proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+        other_port = other.getsockname()[1]
+        for target in (f"127.0.0.1:{other_port}", f"localhost:{other_port}", "127.0.0.1:443", "[::1]:443",
+                       "10.0.0.5:443", "169.254.169.254:443", "[::ffff:127.0.0.1]:443", "login.example.edu:22"):
+            resp = _connect_through(proxy_port, target.encode())
+            assert b"200" not in resp.split(b"\r\n", 1)[0], target
+        try:
+            other.accept()
+            raise AssertionError("the proxy relayed to another local port")
+        except TimeoutError:
+            pass
+    finally:
+        tunnels.drop("keys.example.edu", 443)
+        key_page_proxy.close("keys.example.edu", 443)
+        tunnel.close()
+        other.close()
+
+
+def test_key_page_proxy_refuses_local_and_private_addresses():
+    for addr in ("127.0.0.1", "127.1.2.3", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0",
+                 "224.0.0.1", "240.0.0.1", "255.255.255.255", "100.64.0.1", "::1", "::", "fe80::1", "fc00::1",
+                 "ff02::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.1.1"):
+        assert not key_page_proxy.allowed_address(addr), addr
+    for addr in ("8.8.8.8", "130.132.1.1", "2001:4860:4860::8888", "::ffff:8.8.8.8"):
+        assert key_page_proxy.allowed_address(addr), addr
+
+
+def test_key_page_proxy_connects_to_the_checked_address(monkeypatch):
+    """The name is looked up once and the checked address is dialled, so DNS can't point it elsewhere in between."""
+    looked: list[str] = []
+    dialled: list[tuple] = []
+
+    def lookup(host, port, *a, **k):
+        looked.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", port))]
+
+    def dial(address, timeout=None):
+        dialled.append(address)
+        raise OSError("not in tests")
+
+    monkeypatch.setattr(key_page_proxy.socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(key_page_proxy.socket, "create_connection", dial)
+    assert key_page_proxy.open_upstream("cas.example.edu", 443) is None
+    assert looked == ["cas.example.edu"] and dialled == [("93.184.215.14", 443)]
+
+
+def test_key_page_proxy_forwards_bytes_sent_with_the_header():
+    tunnel = _listener_socket()
+    got: list[bytes] = []
+
+    def echo():
+        conn, _ = tunnel.accept()
+        with conn:
+            conn.settimeout(5)
+            got.append(conn.recv(64))
+            conn.sendall(b"ok")
+
+    threading.Thread(target=echo, daemon=True).start()
+    tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
+    try:
+        proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+            c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\nHELLO")
+            assert b"200" in c.recv(512)
+            assert c.recv(16) == b"ok"
+        assert got == [b"HELLO"]
+    finally:
+        tunnels.drop("keys.example.edu", 443)
+        key_page_proxy.close("keys.example.edu", 443)
+        tunnel.close()
+
+
+def test_key_page_proxy_limits_header_and_connections(monkeypatch):
+    tunnel = _listener_socket()
+    tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
+    monkeypatch.setattr(key_page_proxy, "MAX_CONNECTIONS", 1)
+    monkeypatch.setattr(key_page_proxy, "TIMEOUT", 1)
+    try:
+        proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+            c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\nX: " + b"a" * 20000)
+            assert b"431" in c.recv(512)
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as held:
+            held.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
+            assert b"200" in held.recv(512)
+            assert b"503" in _connect_through(proxy_port, b"keys.example.edu:443")
+    finally:
+        tunnels.drop("keys.example.edu", 443)
+        key_page_proxy.close("keys.example.edu", 443)
+        tunnel.close()
+
+
+def test_key_page_proxy_relay_ends_when_idle(monkeypatch):
+    tunnel = _listener_socket()
+    held: list[socket.socket] = []
+    threading.Thread(target=lambda: held.append(tunnel.accept()[0]), daemon=True).start()
+    tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
+    monkeypatch.setattr(key_page_proxy, "IDLE", 0.5)
+    try:
+        proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
+            c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
+            assert b"200" in c.recv(512)
+            assert c.recv(16) == b""  # closed by the proxy after IDLE, not kept open for good
+    finally:
+        tunnels.drop("keys.example.edu", 443)
+        key_page_proxy.close("keys.example.edu", 443)
+        tunnel.close()
+        for s in held:
+            s.close()
+
+
+def test_key_page_proxy_closes_when_the_vpn_goes_down(tmp_path, monkeypatch):
+    from hpc_hub.core.config import ClusterConfig, VpnSettings
+
+    monkeypatch.setattr(vpn_android, "runtime_dir", lambda: tmp_path)
+    monkeypatch.setattr(vpn_local, "runtime_dir", lambda: tmp_path)
+    cfg = ClusterConfig(id="kp", name="KP", host="login.example.edu", port=22, key_page="https://keys.example.edu/",
+                        vpn=VpnSettings(enabled=True, gateway="vpn.example.edu"))
+    tunnel = _listener_socket()
+    tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
+    try:
+        proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+        vpn_local.LocalVpn(cfg, lambda _: None).down()
+        with pytest.raises(OSError):  # refused: the proxy no longer listens
+            socket.create_connection(("127.0.0.1", proxy_port), timeout=2).close()
+    finally:
+        tunnels.drop("keys.example.edu", 443)
+        key_page_proxy.close("keys.example.edu", 443)
+        tunnel.close()

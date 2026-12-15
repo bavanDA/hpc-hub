@@ -1,6 +1,5 @@
 """Connect flow for one cluster: VPN, then SSH (and Duo), then a compute node."""
 
-import inspect
 import subprocess
 import sys
 import threading
@@ -38,13 +37,6 @@ from .vpn_android import AndroidVpn, ssh_answers
 
 VPN_ROUTE_WAIT = 30  # seconds for the login node to answer once the VPN is up (_wait_for_tunnel)
 VPN_CHECKS = 2  # tries for the login node to answer through a VPN that is already up (_through_vpn)
-
-
-def _accepts_cancelled(fn) -> bool:
-    try:
-        return "cancelled" in inspect.signature(fn).parameters
-    except (TypeError, ValueError):  # quiet: builtin/mock callable without inspectable signature
-        return False
 
 
 class Listener(Protocol):
@@ -353,8 +345,11 @@ class ClusterSession(NodesMixin):
             self._log(f"Connection check {attempt + 1} of 2: {why}")
             if attempt == 0:
                 time.sleep(5)
-                if self.ssh is not ssh:  # disconnected or replaced while sleeping
+                if self.ssh is None:  # disconnected while sleeping
                     return False
+                if self.ssh is not ssh:  # connected again meanwhile: a new login, not a lost one
+                    self._log("Connection check: a new SSH login was made meanwhile, so the connection holds")
+                    return True
         return False
 
     def mark_lost(self) -> None:
@@ -735,7 +730,7 @@ class ClusterSession(NodesMixin):
         if not (self.vpn_only or sys.platform == "android" or vpn_local.is_local(vpn)):  # an old or partial install
             self._log(f"HPC Hub's own VPN can't run here ({vpn_local.missing()}), so the system's VPN connects")
         vpn.ensure_profile()
-        resumed = vpn.resume(cancelled=self._attempt_over) if _accepts_cancelled(vpn.resume) else vpn.resume()
+        resumed = vpn.resume(cancelled=self._attempt_over)
         if resumed:  # the sign-in from before the drop still works (HPC Hub's own VPN): no Duo
             self._log("VPN connected again with the sign-in it had, so no Duo")
             return
@@ -772,10 +767,7 @@ class ClusterSession(NodesMixin):
             auth = self._web_vpn_login(login)
         self._push_agreed = False  # it was for the VPN's push only
         self._set(State.VPN, t("backend.vpn.startingTunnel"))
-        if _accepts_cancelled(vpn.up):
-            vpn.up(auth, cancelled=self._attempt_over)
-        else:
-            vpn.up(auth)
+        vpn.up(auth, cancelled=self._attempt_over)
         self._log("VPN connected")
         duo_pushes.answered(self.cfg.id)
         if not self.vpn_only:
@@ -802,7 +794,7 @@ class ClusterSession(NodesMixin):
         self._log(f"The VPN is up, but {self.cfg.host} doesn't answer through it. Starting the VPN again.")
         self._set(State.VPN, t("backend.vpn.startingAgain"))
         vpn = self.vpn
-        if vpn.resume(cancelled=self._attempt_over) if _accepts_cancelled(vpn.resume) else vpn.resume():
+        if vpn.resume(cancelled=self._attempt_over):
             self._log("VPN connected again, with the same sign-in")
             return True
         try:
