@@ -39,11 +39,11 @@ def total_size(ssh: SshMaster, path: str) -> int:
 def arrived(ssh: SshMaster, path: str) -> tuple[int, str]:
     """(bytes, newest change time) of path on the cluster: an upload's progress, and the mark its stall watch goes by
     (the time moves even while an overwritten file keeps its size). (0, "") when it isn't there yet; raises when the
-    cluster can't be asked, which counts as nothing moved. Runs on the login node (where scp writes), so parallel
-    filesystems do not return stale cached sizes from a compute node."""
+    cluster can't be asked, which counts as nothing moved. Asked every few seconds, so through a kept shell: the job's
+    node's when there is one, else the login node's, never a new ssh session and du on the busy login node each time."""
     p = shlex.quote(path)
-    run = getattr(ssh, "on_login", ssh.run)
-    res = run(f"{{ du -sb --time --time-style=+%s.%N -- {p} || du -sb -- {p}; }} 2>/dev/null; true", timeout=120)
+    res = ssh.run(f"{{ du -sb --time --time-style=+%s.%N -- {p} || du -sb -- {p}; }} 2>/dev/null; true", timeout=120,
+                  fast=True)
     if res.returncode != 0:
         raise TransferError(res.stderr.strip() or f"exit code {res.returncode}")
     parts = res.stdout.strip().split("\t")
