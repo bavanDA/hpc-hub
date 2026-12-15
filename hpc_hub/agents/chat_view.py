@@ -83,16 +83,22 @@ with open(path, "rb") as f:
         skip = cut + 1 if cut >= 0 else len(data)
     # a line longer than one read (a picture Claude looked at) ended in no read, so no read got past it and the chat
     # stood still (2026-12-15: an hour at "Read motivation_7.png"): read on to its end, as far as LINE_MAX. Not for
-    # a piece before the view's lines: it ends where they begin, and read_before asks for a bigger piece instead
-    while not before and data.rfind(b"\n") < skip and start + len(data) < size and len(data) < LINE_MAX:
-        data += f.read(min(READ_MAX, size - start - len(data)))
-    if not before and data.rfind(b"\n") < skip and start + len(data) < size:  # longer still: left out, once ended
+    # a piece before the view's lines: it ends where they begin, and read_before asks for a bigger piece instead.
+    # A read that comes back empty ends it: the file holds less than its size said (written anew meanwhile), and
+    # waiting on more would spin on the login node
+    more = b"."
+    while not before and more and data.rfind(b"\n") < skip and start + len(data) < size and len(data) < LINE_MAX:
+        more = f.read(min(READ_MAX, size - start - len(data)))
+        data += more
+    if not before and more and data.rfind(b"\n") < skip and start + len(data) < size:  # longer still: left out
         pos = start + len(data)
         while pos < size:
             piece = f.read(READ_MAX)
             cut = piece.find(b"\n")
             if cut >= 0:
                 start, pos = pos + cut + 1, size
+            elif not piece:
+                break
             else:
                 pos += len(piece)
         data, skip = b"", 0

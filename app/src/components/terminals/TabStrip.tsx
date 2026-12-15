@@ -71,8 +71,10 @@ export function TabStrip({ tabs, current, onChanged }:
       )}
       {over.left > 0 && <Arrow dir={-1} onClick={slide} />}
       <div ref={row} onScroll={measure}
-        onWheel={(e) => { const d = wheelShift(e.deltaX, e.deltaY); if (d) e.currentTarget.scrollBy({ left: d }) }}
-        className="flex h-full min-w-0 flex-1 overflow-x-auto">
+        onWheel={(e) => { const d = wheelShift(e.deltaX, e.deltaY, e.shiftKey); if (d) e.currentTarget.scrollBy({ left: d }) }}
+        // relative: the row, not the strip with its arrows, is its tabs' offsetParent, so a tab's offsetLeft is where
+        // it sits in what scrolls (review of PR 12: with the left arrow showing, a picked tab stayed cut off)
+        className="relative flex h-full min-w-0 flex-1 overflow-x-auto">
         {tabs.map((x) => (
           <div key={x.key} onClick={() => select(x.key)} title={x.session || x.title} data-current={x.key === current}
             // dragged out of the window, the tab gets a window of its own. Not from its close button: a held

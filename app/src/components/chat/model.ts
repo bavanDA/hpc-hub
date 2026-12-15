@@ -218,9 +218,9 @@ export function items(events: ChatEvent[], cwd = '', draft = '', links: Record<s
 
 export const MODELS = [
   { value: 'fable', label: 'Fable', get note() { return t('terminals.chat.model.fable') } },
-  { value: 'opus', label: 'Opus', get note() { return t('terminals.chat.model.opus') } },
-  { value: 'sonnet', label: 'Sonnet', get note() { return t('terminals.chat.model.sonnet') } },
-  { value: 'haiku', label: 'Haiku', get note() { return t('terminals.chat.model.haiku') } },
+  { value: 'opus', label: 'Opus 5.5', get note() { return t('terminals.chat.model.opus') } },
+  { value: 'sonnet', label: 'Sonnet 5.5', get note() { return t('terminals.chat.model.sonnet') } },
+  { value: 'haiku', label: 'Haiku 5.5', get note() { return t('terminals.chat.model.haiku') } },
 ]
 
 export const EFFORTS = [

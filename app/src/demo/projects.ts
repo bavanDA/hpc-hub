@@ -51,8 +51,8 @@ const tree: Record<string, string[]> = {
 }
 
 const places = (cluster: string): Places => {
-  const project = cluster === 'yale' ? '/nfs/roberts/project/mygroup/jdoe' : '/mmfs1/project/mygroup/jdoe'
-  const scratch = cluster === 'yale' ? '/nfs/roberts/scratch/mygroup/jdoe' : '/mmfs1/scratch/mygroup/jdoe'
+  const project = cluster === 'yale' ? '/nfs/storage/project/mygroup/jdoe' : '/mmfs1/project/mygroup/jdoe'
+  const scratch = cluster === 'yale' ? '/nfs/storage/scratch/mygroup/jdoe' : '/mmfs1/scratch/mygroup/jdoe'
   return {
     home: '/home/jdoe',
     places: [{ label: 'Home', path: '/home/jdoe' }, { label: 'project/mygroup', path: project },

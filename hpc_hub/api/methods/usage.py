@@ -49,7 +49,7 @@ def load(cluster: str) -> list[dict]:
     return [asdict(p) for p in cluster_load.load(hub().connected(cluster).ssh)]
 
 
-@method("usage.busy")
+@method("usage.busy", slurm=True)
 def cluster_busy(cluster: str, fresh: bool = False) -> dict:
     """How busy the cluster is (compute/usage/busy.py): each queue's cores or GPUs in use, its nodes and its jobs,
     and the jobs running and waiting on the cluster. Read again after BUSY_SECONDS, or now with fresh."""
@@ -57,6 +57,6 @@ def cluster_busy(cluster: str, fresh: bool = False) -> dict:
     when, got = _busy.get(cluster, (0.0, {}))
     if got and not fresh and time.monotonic() - when < BUSY_SECONDS:
         return got
-    got = busy.as_json(busy.parse(s.ssh.read(busy.COMMAND, timeout=60).stdout, cluster))
+    got = busy.as_json(busy.read(s.ssh, cluster))  # a failed read raises: never kept
     _busy[cluster] = (time.monotonic(), got)
     return got

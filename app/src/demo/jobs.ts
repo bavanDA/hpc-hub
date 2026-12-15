@@ -55,7 +55,7 @@ const WULVER_HISTORY = [
   job('123399', 'sweep_16', ME, 'general', 'low', 'COMPLETED', '1:48:12', '2:00:00', 2, '8G', 'n0071'),
   job('123377', 'train-model', ME, 'gpu', 'standard', 'TIMEOUT', '12:00:21', '12:00:00', 8, '64G', 'n0102', 40, '2 × A100'),
   job('123350', 'eval', ME, 'gpu', 'standard', 'COMPLETED', '0:42:09', '2:00:00', 4, '32G', 'n0103', 20, '1 × A100'),
-  job('123341', 'plot-figures', ME, 'general', 'standard', 'FAILED', '0:00:14', '1:00:00', 1, '4G', 'n0007'),
+  job('123341', 'plot-figures', ME, 'general', 'standard', 'FAILED', '0:00:14', '1:00:00', 1, '4G', 'n0043'),
   job('123322', 'hpc-hub-node', ME, 'general', 'standard', 'CANCELLED', '3:58:40', '4:00:00', 4, '16G', 'n0042'),
   job('123310', 'download-data', ME, 'debug', 'debug', 'COMPLETED', '0:12:31', '0:30:00', 1, '4G', 'n0001'),
   job('123288', 'sweep_15', ME, 'general', 'low', 'OUT_OF_MEMORY', '0:31:02', '2:00:00', 2, '8G', 'n0068'),

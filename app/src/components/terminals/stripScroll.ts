@@ -14,10 +14,11 @@ export function overflow(scrollLeft: number, scrollWidth: number, clientWidth: n
   return { left, right }
 }
 
-/** A wheel over the strip scrolls it sideways: a plain wheel's up and down become left and right, a trackpad's
- * sideways motion stays as it is. */
-export function wheelShift(deltaX: number, deltaY: number): number {
-  return Math.abs(deltaX) > Math.abs(deltaY) ? deltaX : deltaY
+/** How far a wheel over the strip scrolls it sideways, on top of what the browser does: a plain wheel's up and down
+ * become left and right; sideways motion (a trackpad swipe, Shift+wheel) is the browser's own, which a wheel
+ * handler can't stop, so 0 (review of PR 12: the strip went twice as far). */
+export function wheelShift(deltaX: number, deltaY: number, shiftKey = false): number {
+  return deltaX !== 0 || shiftKey ? 0 : deltaY
 }
 
 /** An arrow scrolls by most of the strip's width, so a tab seen before is still in sight. */

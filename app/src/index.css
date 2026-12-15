@@ -125,6 +125,8 @@
 }
 
 html, body, #root { height: 100%; }
+/* the website's demo: its bar (DemoBar.tsx, 1.75rem) on top, the app under it */
+.web-demo #root { height: calc(100% - 1.75rem); margin-top: 1.75rem; }
 body {
   margin: 0;
   background: var(--color-window);

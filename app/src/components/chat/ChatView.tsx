@@ -25,6 +25,7 @@ import { useEvent } from '../../hooks'
 import { useToast } from '../useToast'
 import { call } from '../../rpc'
 import { codexSlug, effortChoices, effortLine, effortValue, modelChoices, modelLine, type CodexModel } from './codexModels'
+import { AGY_FALLBACK, agentEffortChoices, agentModelChoices, agentModelCommand, CURSOR_FALLBACK, type AgentModel } from './agentModels'
 import { toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
@@ -42,6 +43,7 @@ import { FileChip } from './FileChip'
 import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
 import { resolve, type Spot } from './paths'
+import { UsagePopover } from './UsagePopover'
 import { useChat } from './useChat'
 import { useDictionary } from './dictionarySetting'
 import { WordCard, type WordPick } from './WordCard'
@@ -642,25 +644,68 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       <ChevronDown size={12} className="text-dim" />
     </button>
   )
+  const [agyList, setAgyList] = useState<AgentModel[]>(AGY_FALLBACK)
+  const [cursorList, setCursorList] = useState<AgentModel[]>(CURSOR_FALLBACK)
+  useEffect(() => {
+    if (agent.id === 'agy') {
+      call<AgentModel[]>('chat.agy_models', { cluster: tab.cluster }).then((m) => m.length && setAgyList(m))
+        .catch(() => {})  // quiet: built-in AGY_FALLBACK list already shown
+    } else if (agent.id === 'cursor') {
+      call<AgentModel[]>('chat.cursor_models', { cluster: tab.cluster }).then((m) => m.length && setCursorList(m))
+        .catch(() => {})  // quiet: built-in CURSOR_FALLBACK list already shown
+    }
+  }, [agent.id, tab.cluster])
+  const [otherModel, setOtherModel] = useState('')
+  const [otherEffort, setOtherEffort] = useState('')
+  const otherList = agent.id === 'agy' ? agyList : cursorList
+  const otherActive = otherList.find((x) => x.slug === otherModel) ?? otherList[0]
+  const otherEfforts = agentEffortChoices(otherActive)
+  const modeGroup = (
+    <div role="group" aria-label={t('terminals.chat.view.permissionMode')} className="flex shrink-0 rounded-lg border border-line-strong p-0.5">
+      {MODES.map((m) => (
+        <button key={m.value} title={wait ? t('terminals.chat.view.stillStarting', { who }) : m.note} aria-pressed={screen?.mode === m.value}
+          disabled={wait || !!switching}
+          onClick={() => {
+            setSwitching(m.value as Mode)
+            mode(m.value as Mode).catch(fail).finally(() => setSwitching(null))
+          }}
+          className={`${phone ? 'h-8 px-3' : 'h-7 px-2.5'} rounded-md text-sm disabled:cursor-default ${switching === m.value
+            ? 'animate-pulse bg-hover' : screen?.mode === m.value ? 'bg-selected font-semibold'
+            : wait ? 'text-dim opacity-60' : 'text-dim hover:bg-hover'}`}>
+          {m.label}</button>
+      ))}
+    </div>
+  )
+  const extraControls = (agent.id === 'agy' || agent.id === 'cursor') && <>
+    <Menu label={t('terminals.chat.view.model')} value={otherModel} choices={agentModelChoices(otherList)}
+      note={t('terminals.chat.view.sends', { command: '/model', who })}
+      onPick={(v) => {
+        setOtherModel(v)
+        const picked = otherList.find((x) => x.slug === v)
+        if (picked) {
+          const nextEffort = picked.efforts.some((e) => e.value === otherEffort) ? otherEffort : picked.default
+          setOtherEffort(nextEffort)
+          send(agentModelCommand(picked, nextEffort)).catch(fail)
+        }
+      }} />
+    {otherEfforts.length > 0 && (
+      <Menu label={t('terminals.chat.view.effort')} value={otherEffort || otherActive?.default || ''} choices={otherEfforts}
+        note={t('terminals.chat.view.sends', { command: agent.id === 'agy' ? '/effort' : '/model', who })}
+        onPick={(v) => {
+          setOtherEffort(v)
+          if (otherActive && otherModel) send(agentModelCommand(otherActive, v)).catch(fail)
+          else if (agent.id === 'agy') send(`/effort ${v}`).catch(fail)
+          else if (otherActive) send(agentModelCommand(otherActive, v)).catch(fail)
+        }} />
+    )}
+    {agent.id === 'agy' && modeGroup}
+  </>
   const controls = agent.id === 'codex' ? (codexMenus || codexModel) : agent.controls && <>
         <Menu label={t('terminals.chat.view.model')} value={model || modelFamily(used.model)} choices={MODELS} note={t('terminals.chat.view.sends', { command: '/model', who })}
           onPick={(v) => { setModel(v); send(`/model ${v}`).catch(fail) }} />
         <Menu label={t('terminals.chat.view.effort')} value={effort || used.effort} choices={EFFORTS} note={t('terminals.chat.view.sends', { command: '/effort', who })}
           onPick={(v) => { setEffort(v); send(`/effort ${v}`).catch(fail) }} />
-        <div role="group" aria-label={t('terminals.chat.view.permissionMode')} className="flex shrink-0 rounded-lg border border-line-strong p-0.5">
-          {MODES.map((m) => (
-            <button key={m.value} title={wait ? t('terminals.chat.view.stillStarting', { who }) : m.note} aria-pressed={screen?.mode === m.value}
-              disabled={wait || !!switching}
-              onClick={() => {
-                setSwitching(m.value as Mode)
-                mode(m.value as Mode).catch(fail).finally(() => setSwitching(null))
-              }}
-              className={`${phone ? 'h-8 px-3' : 'h-7 px-2.5'} rounded-md text-sm disabled:cursor-default ${switching === m.value
-                ? 'animate-pulse bg-hover' : screen?.mode === m.value ? 'bg-selected font-semibold'
-                : wait ? 'text-dim opacity-60' : 'text-dim hover:bg-hover'}`}>
-              {m.label}</button>
-          ))}
-        </div>
+        {modeGroup}
         </>
   // what one job can ask for on this cluster: Usage › Limits, a page change like the sidebar's (not a window)
   const limits = tab.cluster && (
@@ -670,6 +715,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       <Gauge size={14} aria-hidden />{t('terminals.chat.view.limits')}
     </button>
   )
+  const usage = tab.cluster && <UsagePopover cluster={tab.cluster} agentId={agent.id} agentName={who} phone={phone} />
   // Turbo (owner, 2026-12-08): the clusters this project's runs use, picked in a window; the picks go into the chat
   const [turbo, setTurbo] = useState(false)
   const runClusters = !phone && tab.cluster && state.cwd && (agent.id === 'claude' || agent.id === 'codex') && (
@@ -709,6 +755,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         {runClusters}
         {limits}
         {controls}
+        {extraControls}
+        {usage}
       </div>
       )}
       {viewing && <FileView cluster={tab.cluster} path={viewing} onClose={() => setViewing(null)}

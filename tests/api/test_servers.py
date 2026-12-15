@@ -395,3 +395,16 @@ def test_an_agents_tab_on_the_server_itself_is_still_found_by_its_chat_view():
         assert mod.TAG.match(f"hpchub-{agent}-42-abcd1234").group(1) == "abcd1234"
     assert workspace._CHAT.match("hpchub-claude-host-abcd1234")
     assert tmux.Session("hpchub-claude-host-abcd1234").job == ""  # no Slurm job behind it
+
+
+def test_a_server_added_after_skip_is_the_one_shown_and_removing_it_leaves_none(h, key):
+    setup.skip()  # the first start's Skip, then My cluster isn't here opens Add a server
+    assert h.clusters == [] and h.sessions == {}
+    _add(key)
+    assert [c.id for c in h.clusters] == ["srv-lab-server"]
+    assert config.load_app(config.APP_FILE).clusters == "srv-lab-server"
+    assert [c.id for c in config.chosen(config.load(config.CONFIG_FILE), config.load_app(config.APP_FILE))] \
+        == ["srv-lab-server"]
+    servers.remove("srv-lab-server")
+    assert h.clusters == [] and config.load_app(config.APP_FILE).clusters == config.NO_CLUSTERS
+    assert config.chosen(config.load(config.CONFIG_FILE), config.load_app(config.APP_FILE)) == []

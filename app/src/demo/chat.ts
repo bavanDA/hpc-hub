@@ -82,6 +82,40 @@ export const answers: Record<string, unknown> = {
       efforts: [{ value: 'low', note: 'Fast, lighter reasoning' }, { value: 'medium', note: 'Balanced' },
         { value: 'high', note: 'Deeper reasoning' }] },
   ],
+  'chat.agy_models': () => [
+    { slug: 'gemini-4-neon', name: 'Gemini 4 Neon', default: 'high',
+      efforts: ['low', 'medium', 'high', 'xhigh'].map((value) => ({ value, slug: `gemini-4-neon-${value}` })) },
+    { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', default: 'high',
+      efforts: ['low', 'medium', 'high'].map((value) => ({ value, slug: `claude-opus-5-5-${value}` })) },
+  ],
+  'chat.cursor_models': () => [
+    { slug: 'auto', name: 'Auto', default: '', efforts: [] },
+    { slug: 'composer-2.5', name: 'Composer 2.5', default: '', efforts: [] },
+    { slug: 'claude-opus-5-thinking', name: 'Claude Opus 5', default: 'high',
+      efforts: ['low', 'medium', 'high'].map((value) => ({ value, slug: `claude-opus-5-thinking-${value}` })) },
+  ],
+  'chat.agent_usage': () => {
+    const now = Math.floor(Date.now() / 1000)
+    return {
+      agents: [
+        { id: 'claude', name: 'Claude', plan: '', as_of: now - 5 * 3600,
+          windows: [
+            { label: 'Weekly', left: 63, resets_at: now + 3 * 86400, reset_since: false },
+            { label: 'Weekly · Fable', left: 83, resets_at: now + 3 * 86400, reset_since: false },
+          ], untouched: [] },
+        { id: 'codex', name: 'ChatGPT', plan: 'Plus plan', as_of: now - 6 * 3600,
+          windows: [
+            { label: 'Weekly', left: 97, resets_at: now + 2 * 86400, reset_since: false },
+            { label: '5-hour', left: 100, resets_at: now - 1800, reset_since: true },
+          ], untouched: [] },
+        { id: 'agy', name: 'Antigravity', plan: '', as_of: now - 120,
+          windows: [
+            { label: 'Weekly · Gemini', left: 6, resets_at: now + 2 * 86400, reset_since: false },
+            { label: 'Weekly · Claude & GPT', left: 99, resets_at: now + 3 * 86400, reset_since: false },
+          ], untouched: ['5-hour · Gemini', '5-hour · Claude & GPT'] },
+      ],
+    }
+  },
   'chat.where': () => ({ chat_id: '3f2a9c1e-1111-4222-8333-444455556666', folder: '/home/jdoe/thesis' }),
   'chat.screen': ({ session }: { session: string }): Screen => codex(session)
     ? { busy: false, mode: 'ask', ask: null, ready: true, box: true, draft: '', using: { model: 'GPT-X', effort: 'medium' } }

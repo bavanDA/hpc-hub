@@ -2,7 +2,7 @@
 // partitions. Add sth like that"; "give an option that I can choose which partitions I want to see"
 import { describe, expect, it } from 'vitest'
 
-import { QUEUES_KEY, hiddenQueues, percent, rememberHiddenQueues, share, toggledQueue, tone } from './busy'
+import { QUEUES_KEY, hiddenQueues, noneUp, percent, rememberHiddenQueues, share, toggledQueue, tone } from './busy'
 
 describe('how busy a queue is', () => {
   it('is the share of its cores or GPUs in use', () => {
@@ -10,7 +10,14 @@ describe('how busy a queue is', () => {
     expect(percent(share({ used: 9737, total: 12032 }))).toBe(81)
     expect(share({ used: 0, total: 256 })).toBe(0)
     expect(share({ used: 300, total: 256 })).toBe(1)  // never past the end of the bar
-    expect(share({ used: 0, total: 0 })).toBe(1)  // every node offline: nothing to give
+  })
+
+  // review of PR 12: a queue with every node offline counted as full, a red "100% in use" card
+  it('is none, not full, when no node of the queue is up', () => {
+    expect(share({ used: 0, total: 0 })).toBe(0)
+    expect(noneUp({ total: 0 })).toBe(true)
+    expect(noneUp({ total: 128 })).toBe(false)
+    expect(noneUp({ total: -1 })).toBe(true)  // never more than nothing
   })
 
   it('shows green with room, amber when most is taken, red when all is', () => {

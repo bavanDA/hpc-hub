@@ -1,0 +1,163 @@
+"""Tests for local AI agent usage reading and Antigravity/Cursor model & Continue helpers."""
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+from hpc_hub.agents import agent_usage, chat_agy, chat_cursor
+from hpc_hub.core import text
+
+AGENT_FOLDERS = {"CURSOR_DATA_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "XDG_CONFIG_HOME",
+                 "XDG_DATA_HOME", "HOMEDRIVE", "HOMEPATH"}
+
+
+class LocalHomeSsh:
+    def __init__(self, home):
+        self.home = str(home)
+
+    def _exec(self, command: str):
+        # the fake home only: Windows Python finds ~ by USERPROFILE, not HOME, and an agent's own folder setting
+        # (CURSOR_DATA_DIR and the like) would point the cluster script at a real folder
+        env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
+        env.update(HOME=self.home, USERPROFILE=self.home)
+        # the cluster's "python3 -c <script> <args>" run by this Python, not through bash: on Windows bash may not
+        # find a python3, or finds one that is not this one
+        argv = shlex.split(command)
+        assert argv[0] == "python3", command
+        return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
+
+    def read(self, command: str, timeout: float = 20):
+        return self._exec(command)
+
+    def run(self, command: str, timeout: float = 20, fast: bool = False):
+        return self._exec(command)
+
+
+def test_agent_usage_reads_codex_and_claude_records(tmp_path):
+    # Codex rollout with rate_limits
+    codex_dir = tmp_path / ".codex" / "sessions" / "2026" / "12" / "14"
+    codex_dir.mkdir(parents=True)
+    future = int(time.time()) + 86400
+    past = int(time.time()) - 1800
+    (codex_dir / "rollout-demo.jsonl").write_text(json.dumps({
+        "timestamp": int(time.time()),
+        "payload": {
+            "rate_limits": {
+                "plan_type": "plus",
+                "primary": {"used_percent": 0.0, "window_minutes": 300, "resets_at": past},
+                "secondary": {"used_percent": 3.0, "window_minutes": 10080, "resets_at": future},
+            }
+        }
+    }) + "\n")
+
+    # Claude project jsonl with structured rate_limits
+    claude_dir = tmp_path / ".claude" / "projects" / "demo"
+    claude_dir.mkdir(parents=True)
+    (claude_dir / "abc.jsonl").write_text(json.dumps({
+        "rate_limits": {
+            "seven_day": {"utilization": 0.37, "resets_at": future},
+            "seven_day_fable": {"utilization": 0.17, "resets_at": future},
+        }
+    }) + "\n")
+
+    # Antigravity cached quota json
+    agy_cache = tmp_path / ".gemini" / "antigravity-cli" / "cache"
+    agy_cache.mkdir(parents=True)
+    (agy_cache / "quota.json").write_text(json.dumps({
+        "buckets": [
+            {"label": "Weekly · Gemini", "remainingFraction": 0.06, "resetTime": future},
+            {"label": "5-hour · Gemini", "remainingFraction": 1.0},
+        ]
+    }))
+
+    got = agent_usage.read(LocalHomeSsh(tmp_path))
+    by_id = {a["id"]: a for a in got["agents"]}
+    assert set(by_id) == {"claude", "codex", "agy"}
+    assert by_id["claude"]["windows"][0]["left"] == 63
+    assert by_id["claude"]["windows"][1]["label"] == "Weekly · Fable" and by_id["claude"]["windows"][1]["left"] == 83
+    assert by_id["codex"]["plan"] == "Plus plan"
+    assert by_id["codex"]["windows"][0] == {"label": "Weekly", "left": 97, "resets_at": future, "reset_since": False}
+    assert by_id["codex"]["windows"][1]["reset_since"] is True
+    assert by_id["agy"]["windows"][0]["left"] == 6
+    assert by_id["agy"]["untouched"] == ["5-hour · Gemini"]
+    assert [by_id[a]["name"] for a in ("claude", "codex", "agy")] == ["Claude", "ChatGPT", "Antigravity"]
+
+
+def test_usage_words_come_from_the_words_file(monkeypatch):
+    # the cluster sends what each limit is; its name, the agent's and the plan's are the app's words (en.json)
+    sent = {"agents": [
+        {"id": "codex", "plan": "pro", "as_of": 1, "untouched": [], "windows": [
+            {"kind": "week", "n": 0, "model": "", "left": 10, "resets_at": 0, "reset_since": False},
+            {"kind": "hours", "n": 5, "model": "", "left": 20, "resets_at": 0, "reset_since": False},
+            {"kind": "minutes", "n": 30, "model": "", "left": 30, "resets_at": 0, "reset_since": False}]},
+        {"id": "claude", "plan": "", "as_of": 0, "untouched": [], "windows": [
+            {"kind": "week", "n": 0, "model": "Opus", "left": 40, "resets_at": 0, "reset_since": False}]},
+        {"id": "agy", "plan": "", "as_of": 0, "untouched": [], "windows": [
+            {"kind": "named", "n": 0, "model": "", "label": "Weekly · Gemini", "left": 50, "resets_at": 0,
+             "reset_since": False}]},
+        {"id": "made-up", "plan": "", "as_of": 0, "untouched": [], "windows": []},
+    ]}
+
+    class Sent:
+        def read(self, command, timeout=20):
+            return subprocess.CompletedProcess(command, 0, json.dumps(sent) + "\n", "")
+
+    seen = []
+    monkeypatch.setattr(agent_usage, "t", lambda key, **v: seen.append(key) or text.t(key, **v))
+    got = {a["id"]: a for a in agent_usage.read(Sent())["agents"]}
+    assert set(got) == {"codex", "claude", "agy"}
+    assert got["codex"]["name"] == "ChatGPT" and got["codex"]["plan"] == "Pro plan"
+    assert [w["label"] for w in got["codex"]["windows"]] == ["Weekly", "5-hour", "30-min"]
+    assert got["claude"]["windows"][0]["label"] == "Weekly · Opus"
+    assert got["agy"]["windows"][0]["label"] == "Weekly · Gemini"
+    assert {"backend.agents.usage.week", "backend.agents.usage.hours", "backend.agents.usage.minutes",
+            "backend.agents.usage.weekModel", "backend.agents.usage.plan"} <= set(seen)
+
+
+def test_parse_agy_and_cursor_models():
+    agy_out = "\n".join([
+        "gemini-4-neon-high\tGemini 4 Neon (High)",
+        "gemini-4-neon-low\tGemini 4 Neon (Low)",
+        "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+        "claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+        "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+    ])
+    parsed = chat_agy.parse_models(agy_out)
+    assert parsed[0]["slug"] == "gemini-4-neon"
+    assert [e["value"] for e in parsed[0]["efforts"]] == ["low", "high", "xhigh"]
+    assert parsed[1]["name"] == "Claude Opus 5.5"
+    assert parsed[2] == {
+        "slug": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)", "default": "", "efforts": [],
+    }
+
+    cursor_out = "\n".join([
+        "auto - Auto (default)",
+        "claude-opus-5-thinking-low - Claude Opus 5 (Low)",
+        "claude-opus-5-thinking-high - Claude Opus 5 (High)",
+    ])
+    cp = chat_cursor.parse_models(cursor_out)
+    assert cp[0]["slug"] == "auto" and cp[0]["name"] == "Auto"
+    assert cp[1]["slug"] == "claude-opus-5-thinking"
+    assert [e["value"] for e in cp[1]["efforts"]] == ["low", "high"]
+
+
+def test_agy_and_cursor_where(tmp_path):
+    ssh = LocalHomeSsh(tmp_path)
+    # Antigravity log
+    agy_log = tmp_path / ".hpc-hub" / "agy"
+    agy_log.mkdir(parents=True)
+    cid = "5e6f7a8b-1111-2222-3333-444455556666"
+    (agy_log / "5e6f7a8b.log").write_text(f"Streaming conversation {cid}\n")
+    got_agy = chat_agy.where(ssh, "hpchub-agy-812345-5e6f7a8b")
+    assert got_agy["chat_id"] == cid
+
+    # Cursor transcript
+    cur_cid = "de56fa78-1111-2222-3333-444455556666"
+    cur_dir = tmp_path / ".cursor" / "projects" / "home-jdoe-proj" / "agent-transcripts" / cur_cid
+    cur_dir.mkdir(parents=True)
+    (cur_dir / f"{cur_cid}.jsonl").write_text("{}\n")
+    got_cur = chat_cursor.where(ssh, "hpchub-cursor-812345-de56fa78")
+    assert got_cur["chat_id"] == cur_cid

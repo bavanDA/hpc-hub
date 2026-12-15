@@ -26,14 +26,14 @@ CHANGES = {"files": [
 # -- the choice ----------------------------------------------------------------------------------------------------
 def test_default_and_labels():
     assert assist.DEFAULT == assist.Choice("claude", "haiku", "low") == assist.check("claude", "haiku", "low")
-    assert assist.label(assist.DEFAULT) == "Claude Haiku, Low"
+    assert assist.label(assist.DEFAULT) == "Claude Haiku 5.5, Low"
     assert not hasattr(assist, "PRESETS") and not hasattr(assist, "preset")
     # model and effort are two choices: any of each
     for model in ("opus", "sonnet", "haiku", ""):
         for effort in ("", "low", "medium", "high", "xhigh", "max"):
             assert assist.check("claude", model, effort) == assist.Choice("claude", model, effort)
-    assert assist.label(assist.Choice("claude", "opus", "xhigh")) == "Claude Opus, Extra high"
-    assert assist.label(assist.Choice("claude", "haiku", "max")) == "Claude Haiku, Max"
+    assert assist.label(assist.Choice("claude", "opus", "xhigh")) == "Claude Opus 5.5, Extra high"
+    assert assist.label(assist.Choice("claude", "haiku", "max")) == "Claude Haiku 5.5, Max"
 
 
 def test_switch_agent_brings_its_own_model_and_effort():
@@ -57,7 +57,7 @@ def test_check_keeps_only_what_the_agent_offers():
     with pytest.raises(ValueError, match="No agent"):
         assist.check("eliza")
     names = {a["id"]: a for a in assist.describe()}
-    assert ["haiku", "Haiku"] in names["claude"]["models"] and names["codex"]["models"] == []
+    assert ["haiku", "Haiku 5.5"] in names["claude"]["models"] and names["codex"]["models"] == []
     assert names["cursor"]["efforts"] == [] and ["low", "Low"] in names["agy"]["efforts"]
 
 

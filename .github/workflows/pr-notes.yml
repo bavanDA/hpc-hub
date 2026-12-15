@@ -1,0 +1,23 @@
+name: PR notes
+
+# Every pull request's title and description say what changes, in New:/Fix: lines (.github/pr-notes.sh). Edited
+# runs it again, so fixing the description turns it green without a new push.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  notes:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - name: Title and description have New or Fix lines
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: bash .github/pr-notes.sh

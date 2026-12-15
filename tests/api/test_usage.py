@@ -22,9 +22,12 @@ class FakeSsh:
 
     def __init__(self):
         self.ran: list[str] = []
+        self.answer: subprocess.CompletedProcess | None = None  # set: every command gives this
 
     def run(self, command, timeout=60, fast=None):
         self.ran.append(command)
+        if self.answer is not None:
+            return self.answer
         out = (YALE if "getusage" in command else GROUP if "@JOBS" in command else STORAGE if "@QUOTA" in command
                else LOAD if "@PART" in command else BUSY if "scontrol -o show nodes" in command else "")
         return subprocess.CompletedProcess(command, 0, out, "")
@@ -83,6 +86,34 @@ def test_how_busy_the_cluster_is_is_read_once_a_minute(fake):
     assert sum("scontrol -o show nodes" in c for c in fake.s.ssh.ran) == 1
     m.cluster_busy("wulver", fresh=True)
     assert sum("scontrol -o show nodes" in c for c in fake.s.ssh.ran) == 2
+
+
+def test_a_failed_read_of_the_queues_says_so_and_is_not_kept(fake):
+    """Review of PR 12: a read that failed or timed out (exit 255, nothing printed) became an empty answer, kept for
+    a minute, and the tab said "Slurm lists no queues"."""
+    m._busy.clear()
+    fake.s.ssh.answer = subprocess.CompletedProcess("", 255, "", "ssh: connect to host login.example.edu: timed out")
+    with pytest.raises(RuntimeError, match="The cluster didn't say how busy its queues are: ssh: connect to host "
+                                           "login.example.edu: timed out"):
+        m.cluster_busy("wulver")
+    assert "wulver" not in m._busy
+    fake.s.ssh.answer = None
+    assert m.cluster_busy("wulver")["rows"][0]["queue"] == "general"  # read again, not the failure kept
+
+
+def test_queues_whose_nodes_could_not_be_read_say_so(fake):
+    """scontrol failed (Slurm's controller away): the markers print, nothing under them."""
+    m._busy.clear()
+    fake.s.ssh.answer = subprocess.CompletedProcess("", 1, "HPCHUB_UP\nHPCHUB_NODES\nHPCHUB_QUEUE\n", "")
+    with pytest.raises(RuntimeError, match=r"The cluster didn't say how busy its queues are \(exit code 1\)"):
+        m.cluster_busy("wulver")
+
+
+def test_a_server_without_slurm_has_no_queues(fake):
+    fake.sessions = {"myserver": SimpleNamespace(runs_slurm=False, cfg=SimpleNamespace(name="My server"))}
+    with pytest.raises(RuntimeError, match="My server doesn't have Slurm"):
+        m.cluster_busy("myserver")
+    assert fake.s.ssh.ran == []
 
 
 def test_allocations(fake, monkeypatch):

@@ -101,7 +101,7 @@ def change(cluster: str, add: list[dict] | None = None, remove: list[str] | None
 
 def _label(title: str) -> str:
     """The tab's own name: "Claude · survey" gives "survey" (as app/src/components/terminals/continueChat.ts)."""
-    return re.sub(r"^(Claude|ChatGPT)\s*·\s*", "", title).strip()
+    return re.sub(r"^(Claude|ChatGPT|Antigravity|Cursor)\s*·\s*", "", title).strip()
 
 
 @method("workspace.bring_back", slow=True)

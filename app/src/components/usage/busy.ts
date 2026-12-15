@@ -23,9 +23,13 @@ export function toggledQueue(hidden: Set<string>, queue: string): Set<string> {
   return next
 }
 
-/** The share in use, 0 to 1; a queue with nothing to give counts as full. */
+/** No node of the queue is up (all offline): it has nothing to give, and says so rather than being full (review of
+ * PR 12: it showed as a red "100% in use" card). */
+export const noneUp = (r: Pick<BusyRow, 'total'>): boolean => r.total <= 0
+
+/** The share in use, 0 to 1; 0 for a queue with no node up (noneUp). */
 export const share = (r: Pick<BusyRow, 'used' | 'total'>): number =>
-  r.total > 0 ? Math.max(0, Math.min(1, r.used / r.total)) : 1
+  r.total > 0 ? Math.max(0, Math.min(1, r.used / r.total)) : 0
 
 /** Green with room, amber when most is taken, red when (nearly) all is. */
 export function tone(s: number): 'ok' | 'warn' | 'bad' {
