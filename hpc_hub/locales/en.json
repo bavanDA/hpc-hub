@@ -1065,7 +1065,8 @@
       "noPasswordCode": "No password is saved. {name} still asks for the code from your authenticator app when you connect."
     },
     "keyPanel": {
-      "username": "Username"
+      "username": "Username",
+      "pageNotOpened": "The key page couldn't open: {error}"
     },
     "loginFields": {
       "username": "Username",

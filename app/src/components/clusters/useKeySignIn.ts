@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
 
+import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type { Cluster, KeyTest, MyKey } from '../../types/clusters'
 import { copyText } from '../app/clipboard'
@@ -11,6 +12,20 @@ import { pickKeyFile } from './pickKeyFile'
 /** signedIn: the cluster is connected now, so the key works and the test step starts done. */
 export type PanelProps = { cluster: Cluster; user: string; onUser: (u: string) => void; onTested?: (ok: boolean) => void
   signedIn?: boolean }
+
+/** The cluster's key page: in a window of HPC Hub's own through the local proxy when HPC Hub's VPN carries it, else
+ * in your browser. A failure is said (fail), never a silent switch to the browser: with HPC Hub's VPN the browser
+ * can't reach the page either (review of PR #17). */
+export async function openKeyPage(c: Cluster, fail: (why: string) => void): Promise<void> {
+  if (!inTauri) { await openSystem(c.key_page!); return }
+  try {
+    const { url, proxy } = await call<{ url: string; proxy: string }>('keys.page_open', { cluster: c.id })
+    if (proxy) await invoke('open_key_page', { url: url || c.key_page!, proxyUrl: proxy, title: c.name })
+    else await openSystem(url || c.key_page!)
+  } catch (e) {
+    fail(t('clusters.keyPanel.pageNotOpened', { error: e instanceof Error ? e.message : String(e) }))
+  }
+}
 
 /** The key's state and what you can do with it. */
 export function useKeySignIn({ cluster: c, user, onTested }: PanelProps) {
@@ -52,14 +67,7 @@ export function useKeySignIn({ cluster: c, user, onTested }: PanelProps) {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     }),
-    openPage: () => {
-      if (!inTauri) { openSystem(c.key_page!); return }
-      call<{ url: string; proxy: string }>('keys.page_open', { cluster: c.id })
-        .then(({ url, proxy }) => proxy
-          ? invoke('open_key_page', { url: url || c.key_page!, proxyUrl: proxy, title: c.name })
-          : openSystem(url || c.key_page!))
-        .catch(() => openSystem(c.key_page!))  // quiet: falls back to the system browser when no local proxy is needed
-    },
+    openPage: () => { setError(''); void openKeyPage(c, setError) },
     check: () => run(async () => {
       setBusy(true)
       setTest(null)
