@@ -6,6 +6,8 @@
 
 <p align="center"><b>Focus on your research, not on the cluster.</b><br>Every HPC cluster you use, in one simple app.</p>
 
+<p align="center">Works with any cluster you can sign in to with an SSH key. Click <b>Add a server</b> and HPC Hub checks for Slurm on its own.</p>
+
 <p align="center">
   <a href="https://github.com/bavanDA/hpc-hub/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bavanDA/hpc-hub?include_prereleases"></a>
   <a href="https://hpchub.staylazy.app/install.html"><img alt="Windows, macOS, Linux and Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue"></a>
@@ -19,10 +21,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/clusters.png" alt="HPC Hub cluster list" width="760">
+  <img src="docs/screenshots/tour.gif" alt="A short tour of HPC Hub: Clusters, Add a server, Jobs, a chat with Claude, Files and Usage" width="1000">
 </p>
 
 ## Why you need HPC Hub
+
+HPC Hub signs you in, gets a compute node of the size you pick, opens VS Code, a terminal or an AI agent on that node,
+and shows your jobs, service units and storage.
 
 See how to run an agent overnight, edit code and move a project to another cluster in [HPC Hub use cases](docs/USE-CASES.md).
 
@@ -71,7 +76,12 @@ Duo on the phone. It isn't in a store yet: see the [Android guide](https://hpchu
 
 ## Supported clusters
 
-Built in: SDSC Expanse, NJIT Wulver, and Yale Bouchet. Adding yours is [one file](CONTRIBUTING.md).
+Built in: SDSC Expanse, NCSA Delta, NJIT Wulver, and Yale Bouchet.
+
+Use **Add a server** for any other cluster or server you can sign in to with an SSH key. HPC Hub checks for Slurm on
+its own. Without Slurm, Terminal, Files, Code and Agents still work.
+
+Programmers can make a cluster built in for everyone with one Python file. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing
 
