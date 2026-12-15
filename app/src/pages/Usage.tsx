@@ -21,7 +21,7 @@ import { useRemote } from '../components/usage/useRemote'
 import { viewOf, type View } from '../components/usage/view'
 import { t } from '../i18n'
 import { useGo, usePageParams } from '../nav'
-import type { Account, Guide, Partition, People, Storage } from '../types/usage'
+import type { Account, Busy, Guide, People, Storage } from '../types/usage'
 
 const periods = () => [['7', t('clusters.usage.page.last7')], ['30', t('clusters.usage.page.last30')],
   ['90', t('clusters.usage.page.last90')], ['365', t('clusters.usage.page.lastYear')]] as const
@@ -52,7 +52,9 @@ export function Usage() {
   const people = useRemote<People>('usage.people',
     ready && name ? { cluster: id, account: name, days: Number(days) } : null, tick)
   const storage = useRemote<Storage>('usage.storage', ready ? { cluster: id, account: name } : null, tick)
-  const load = useRemote<Partition[]>('usage.load', id && single ? { cluster: id } : null, tick)
+  // the refresh button reads the cluster again now; else (a visit) the backend's copy of the last minute serves
+  const load = useRemote<Busy>('usage.busy', id && single && tab === 'load' ? { cluster: id } : null, tick,
+    { fresh: true })
   const guide = useRemote<Guide>('clusters.limits', id && single && tab === 'limits' ? { cluster: id } : null, tick)
   // what was read last time, from this computer: shown at once while Slurm is asked again
   const savedGuide = useRemote<Guide>('clusters.limits', id && single && tab === 'limits'
@@ -96,7 +98,7 @@ export function Usage() {
         onPerson={(user) => go('jobs', { cluster: cluster.id, user })} />}
       {tab === 'storage' && <StorageTab storage={storage.data} error={storage.error}
         onBackup={() => go('backup', { cluster: cluster.id })} />}
-      {tab === 'load' && <LoadTab parts={load.data} error={load.error} />}
+      {tab === 'load' && <LoadTab cluster={cluster.id} busy={load.data} error={load.error} />}
       {tab === 'limits' && <LimitsTab guide={guide.data ?? (savedGuide.data?.known ? savedGuide.data : null)}
         error={guide.error} />}
     </div>

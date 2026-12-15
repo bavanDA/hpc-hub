@@ -17,22 +17,25 @@ export const PAGES: { id: PageId; title: TextKey }[] = [
 
 /** Every setting, by name. A row may draw as none (the menu bar on a Mac, Reset without a way to reset), or as
  *  several (one switch per cluster). */
-export type RowId = 'theme' | 'clusters' | 'chromeProfiles' | 'linksDefault'
-  | 'selectToCopy' | 'selectEverywhere' | 'rightClickPaste' | 'monitorBar' | 'lookUp'
+export type RowId = 'theme' | 'textSize' | 'clusters' | 'chromeProfiles' | 'linksDefault'
+  | 'selectToCopy' | 'selectEverywhere' | 'rightClickPaste' | 'monoFont' | 'terminalSize' | 'codeSize' | 'monitorBar' | 'lookUp'
   | 'pairPhone'
   | 'checkUpdates' | 'beta' | 'report' | 'about' | 'community'
   | 'menuBar' | 'papers' | 'skills' | 'schedules' | 'paperAgent' | 'export' | 'import' | 'reset'
   | 'uninstall'
 
-export type SectionId = 'theme' | 'clusters' | 'links' | 'copyPaste' | 'terminals' | 'chats' | 'phone'
+export type SectionId = 'theme' | 'text' | 'clusters' | 'links' | 'copyPaste' | 'fonts' | 'terminals' | 'chats' | 'phone'
   | 'updates' | 'help' | 'community' | 'window' | 'tryEarly' | 'paperAgent' | 'backUp' | 'startOver'
 
 /** The pages' headings, in order, and the rows under each. */
 export const LAYOUT: { page: PageId; section: SectionId; title: TextKey; rows: RowId[] }[] = [
   { page: 'general', section: 'theme', title: 'app.settings.theme', rows: ['theme'] },
+  // 2026-12-12: the text size of menus, lists, tabs and dialogs; terminals and code have their own (Fonts)
+  { page: 'general', section: 'text', title: 'app.settings.text', rows: ['textSize'] },
   { page: 'clusters', section: 'clusters', title: 'app.settings.clusters', rows: ['clusters'] },
   { page: 'terminals', section: 'copyPaste', title: 'app.settings.copyPaste',
     rows: ['selectToCopy', 'selectEverywhere', 'rightClickPaste'] },
+  { page: 'terminals', section: 'fonts', title: 'app.settings.fonts', rows: ['monoFont', 'terminalSize', 'codeSize'] },
   { page: 'terminals', section: 'terminals', title: 'app.settings.terminals', rows: ['monitorBar'] },
   { page: 'terminals', section: 'chats', title: 'app.settings.chats', rows: ['lookUp'] },
   { page: 'phone', section: 'phone', title: 'app.settings.phone', rows: ['pairPhone'] },

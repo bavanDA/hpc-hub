@@ -24,6 +24,8 @@ Jobs lists work on one cluster. Pick the cluster, then choose whose jobs to show
 
 **State** filters the list by running, waiting, finished, and similar states. The search box finds a job by id, name, person, or queue. For example, search for `jdoe`.
 
+The **Columns** button at the right of the filters shows a tick box for each column of the table. Untick the ones you don't need; HPC Hub remembers your choice on this computer. The name always shows.
+
 Select a job to open its details. You see the time used, the folders, and the output files. Each folder and each output file has **Copy path**. **All fields** shows everything Slurm knows about the job.
 
 ## Submit a job

@@ -32,8 +32,10 @@ export function useWidth(panel: Panel) {
       onPointerEnter={arm.enter} onPointerLeave={() => { if (!dragging) arm.leave() }}
       onFocus={() => setArmed(true)} onBlur={() => setArmed(false)}
       onKeyDown={(e) => { const d = keyStep(e.key, e.shiftKey); if (d) { e.preventDefault(); set(width + d) } }}
-      className={`absolute inset-y-0 -right-[3px] z-10 w-[6px] outline-none ${
-        armed || dragging ? 'cursor-col-resize bg-accent/40' : ''}`} />
+      // 12 px to land on, 6 each side of the panel's line (2026-12-14: "I need to hover exactly over the vertical
+      // line to be able to see the width control"); once awake, a 2 px line in its middle shows it
+      className={`absolute inset-y-0 -right-[6px] z-10 w-[12px] outline-none ${armed || dragging
+        ? 'cursor-col-resize after:absolute after:inset-y-0 after:left-[5px] after:w-[2px] after:bg-accent' : ''}`} />
   )
   return { width, dragging, edge }
 }

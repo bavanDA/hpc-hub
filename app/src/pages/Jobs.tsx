@@ -7,13 +7,15 @@ import { NotConnected } from '../components/clusters/NotConnected'
 import { noSlurm } from '../components/clusters/server'
 import { CancelDialog } from '../components/jobs/CancelDialog'
 import { CancelManyDialog } from '../components/jobs/CancelManyDialog'
-import type { Sort } from '../components/jobs/columns'
+import { ColumnsMenu } from '../components/jobs/ColumnsMenu'
+import { COLUMNS, type Sort } from '../components/jobs/columns'
 import { DetailsDialog } from '../components/jobs/DetailsDialog'
 import { filterJobs, sortJobs, stateName } from '../components/jobs/format'
 import { JobsFooter } from '../components/jobs/JobsFooter'
 import { JobTable } from '../components/jobs/JobTable'
 import { PickedBar } from '../components/jobs/PickedBar'
 import { Select } from '../components/jobs/Select'
+import { hiddenColumns, rememberHidden, toggled } from '../components/jobs/shownColumns'
 import { useJobList } from '../components/jobs/useJobList'
 import { RunsSection } from '../components/multirun/RunsSection'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -41,6 +43,9 @@ export function Jobs() {
     if (params.user) { setScope('all'); setQuery(params.user) }
   }, [params.cluster, params.user])  // eslint-disable-line react-hooks/exhaustive-deps
   const [sort, setSort] = useState<Sort>({ key: 'id', desc: true })
+  // which columns are hidden (the Columns button), remembered on this computer
+  const [hidden, setHidden] = useState(() => hiddenColumns(COLUMNS.map((c) => c.key)))
+  const toggle = (key: Sort['key']) => { const next = toggled(hidden, key); setHidden(next); rememberHidden(next) }
   const [open, setOpen] = useState<Job | null>(null)
   const [cancel, setCancel] = useState<Job | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -76,8 +81,8 @@ export function Jobs() {
   else body = (
     // scrolls sideways itself, so the ⋮ column can stay pinned on the right
     <div className="overflow-x-auto">
-      <JobTable jobs={shown} showUser={scope === 'all' || scope === 'group'} sort={sort} onSort={setSort} onOpen={setOpen}
-        onCancel={setCancel} picked={picked} onPick={setPicked} />
+      <JobTable jobs={shown} showUser={scope === 'all' || scope === 'group'} hidden={hidden} sort={sort} onSort={setSort}
+        onOpen={setOpen} onCancel={setCancel} picked={picked} onPick={setPicked} />
     </div>
   )
 
@@ -98,6 +103,7 @@ export function Jobs() {
             placeholder={t('clusters.jobs.page.search')}
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-dim" />
         </label>
+        <ColumnsMenu hidden={hidden} showUser={scope === 'all' || scope === 'group'} onToggle={toggle} />
         {loading ? <span className="grid size-9 shrink-0 place-items-center"><Spinner /></span>
           : <IconButton icon={RefreshCw} label={t('common.refresh')} onClick={() => refresh()} disabled={!connected} />}
       </div>}

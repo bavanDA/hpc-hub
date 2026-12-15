@@ -51,7 +51,7 @@ type EditorProps = {
   /** The file can't be changed at all (not UTF-8, too big, no permission, a notebook). */
   readOnly?: boolean
   wrap?: boolean
-  fontSize?: number
+  fontSize?: number  // none: the size picked in Settings (fonts.ts)
   /** Where the cursor starts. */
   line?: number
   /** Queues for "#SBATCH --partition=" in Slurm scripts. */
@@ -69,7 +69,7 @@ type EditorProps = {
 
 /** CodeMirror for a file on a cluster. It opens in view mode, so scrolling on a phone never brings up the keyboard. */
 export default function Editor({ docKey, path, text, editable: startEditable = false, readOnly = false, wrap = true,
-  fontSize = 13, line: startLine, partitions, onChange, onSave, onFind, onSelection, onEditable, onLanguage, handle,
+  fontSize, line: startLine, partitions, onChange, onSave, onFind, onSelection, onEditable, onLanguage, handle,
   className = '' }: EditorProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)

@@ -15,8 +15,9 @@ describe('the pages', () => {
 
   it("put each setting where the mockup's table says", () => {
     const table: Record<RowId, PageId> = {
-      theme: 'general', clusters: 'clusters', chromeProfiles: 'advanced', linksDefault: 'advanced',
+      theme: 'general', textSize: 'general', clusters: 'clusters', chromeProfiles: 'advanced', linksDefault: 'advanced',
       selectToCopy: 'terminals', selectEverywhere: 'terminals', rightClickPaste: 'terminals', monitorBar: 'terminals',
+      monoFont: 'terminals', terminalSize: 'terminals', codeSize: 'terminals',  // 2026-12-12: fonts
       lookUp: 'terminals',
       pairPhone: 'phone',
       checkUpdates: 'updates', beta: 'updates', about: 'help', report: 'help', community: 'help',

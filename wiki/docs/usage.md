@@ -39,7 +39,7 @@ Scratch rows say when files are deleted, and they show **See what is at risk**. 
 
 ### Queues
 
-Queues shows how busy each queue is now: busy CPUs, running jobs, and waiting jobs.
+Queues shows how busy the cluster is now, as OnDemand's System Status does: the jobs running and waiting, and a card for each queue with its cores in use, or for a GPU queue its GPUs of each kind, its nodes in use and offline, and its running and waiting jobs. The bar is green with room, amber when most is taken, and red when all is. The **Queues** button picks the queues shown, and the choice is kept for the cluster. It is read once a minute; the refresh button reads it now.
 
 !!! note
 

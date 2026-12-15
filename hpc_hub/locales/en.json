@@ -63,6 +63,21 @@
       "search": "Search settings",
       "noMatch": "No matching settings",
       "theme": "Theme",
+      "text": "Text",
+      "textSize": "Text size",
+      "textSizeNote": "Menus, lists, tabs and dialogs. Terminals and code have sizes of their own.",
+      "textSizes": {
+        "small": "Small",
+        "normal": "Normal",
+        "large": "Large",
+        "larger": "Larger"
+      },
+      "fonts": "Fonts",
+      "monoFont": "Font for terminals and code",
+      "monoFontNote": "The fixed-width fonts found on this computer.",
+      "monoDefault": "HPC Hub's own",
+      "terminalSize": "Terminal text size",
+      "codeSize": "Code text size",
       "couldNotLoad": "Could not load: {error}",
       "couldNotSave": "Could not save: {error}",
       "themes": {
@@ -1722,7 +1737,9 @@
         "group": "Group",
         "allMyGroups": "All my groups",
         "state": "State",
-        "search": "Search id, name, person, queue"
+        "search": "Search id, name, person, queue",
+        "columns": "Columns",
+        "columnsNote": "Show these columns"
       },
       "columns": {
         "id": "ID",
@@ -2001,19 +2018,36 @@
       },
       "load": {
         "couldNotLoad": "Could not load: {error}",
-        "cpusBusy": "{busy} of {total} CPUs busy ({pct}).",
-        "queue": "Queue",
-        "cpusBusyHead": "CPUs busy",
-        "gpus": "GPUs",
-        "running": "Running",
-        "waiting": "Waiting",
-        "down": "(down)",
-        "nodes": {
-          "one": "{n} node",
-          "other": "{n} nodes"
+        "running": {
+          "one": "1 job running",
+          "other": "{n} jobs running"
         },
-        "ofTotal": "{used} of {total}",
-        "none": "none"
+        "waiting": {
+          "one": "1 waiting",
+          "other": "{n} waiting"
+        },
+        "queues": "Queues",
+        "queuesNote": "Show these queues",
+        "allHidden": "Every queue is unticked in the Queues list.",
+        "nothing": "Slurm lists no queues.",
+        "up": "Up",
+        "down": "Down",
+        "unit": {
+          "cores": "cores",
+          "GPUs": "GPUs",
+          "slices": "slices"
+        },
+        "inUse": "{unit} in use",
+        "available": "{n} available",
+        "meter": "{queue}: share in use",
+        "utilization": "{percent}% in use",
+        "noneUp": "No node is up",
+        "nodes": "{used} / {total} nodes in use",
+        "offline": {
+          "one": "1 offline",
+          "other": "{n} offline"
+        },
+        "jobs": "{running} running · {waiting} waiting"
       },
       "overview": {
         "sortTime": "Sort: least time left",
@@ -3205,7 +3239,9 @@
     },
     "tabs": {
       "stillRunning": "{title} is still running. Reopen it from Sessions.",
-      "closeKeeps": "Close (keeps running)"
+      "closeKeeps": "Close (keeps running)",
+      "scrollLeft": "Earlier tabs",
+      "scrollRight": "More tabs"
     },
     "window": {
       "out": "This tab is open in a window of its own.",
@@ -6827,7 +6863,9 @@
       },
       "lockSetupExpired": "This setup expired. Start again",
       "lockCodeWrong": "That code doesn't match. Check the phone's clock and try again",
-      "appearanceIs": "Appearance is one of {choices}"
+      "appearanceIs": "Appearance is one of {choices}",
+      "textSizeIs": "Text size is one of {choices}",
+      "fontSizeIs": "A font size is a whole number from {low} to {high}"
     },
     "logins": {
       "passwordFor": "Password for {username} on {name}",
@@ -7659,7 +7697,9 @@
       "dayTime": "{month} {day}, {clock}"
     },
     "clusters": {
-      "keyPageCampus": "That page only loads on campus or on the VPN."
+      "keyPageCampus": "That page only loads on campus or on the VPN.",
+      "queuesUnread": "The cluster didn't say how busy its queues are: {why}",
+      "queuesUnreadNoReason": "The cluster didn't say how busy its queues are (exit code {code})."
     },
     "multirun": {
       "joinComma": "{first}, {rest}",

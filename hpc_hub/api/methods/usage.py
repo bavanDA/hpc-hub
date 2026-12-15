@@ -1,12 +1,16 @@
+import time
 from dataclasses import asdict
 
 from ...compute.usage import accounts as su_accounts
+from ...compute.usage import busy, weekly
 from ...compute.usage import load as cluster_load
 from ...compute.usage import people as su_people
 from ...compute.usage import storage as quota
-from ...compute.usage import weekly
 from ..hub import hub
 from ..server import method
+
+BUSY_SECONDS = 60  # every node of the cluster is read: not on every look at the tab
+_busy: dict[str, tuple[float, dict]] = {}  # cluster -> (when, the answer)
 
 
 @method("usage.accounts", slurm=True)
@@ -43,3 +47,16 @@ def storage(cluster: str, account: str = "") -> dict:
 def load(cluster: str) -> list[dict]:
     """CPUs, GPUs, running and waiting jobs per partition."""
     return [asdict(p) for p in cluster_load.load(hub().connected(cluster).ssh)]
+
+
+@method("usage.busy", slurm=True)
+def cluster_busy(cluster: str, fresh: bool = False) -> dict:
+    """How busy the cluster is (compute/usage/busy.py): each queue's cores or GPUs in use, its nodes and its jobs,
+    and the jobs running and waiting on the cluster. Read again after BUSY_SECONDS, or now with fresh."""
+    s = hub().connected(cluster)
+    when, got = _busy.get(cluster, (0.0, {}))
+    if got and not fresh and time.monotonic() - when < BUSY_SECONDS:
+        return got
+    got = busy.as_json(busy.read(s.ssh, cluster))  # a failed read raises: never kept
+    _busy[cluster] = (time.monotonic(), got)
+    return got

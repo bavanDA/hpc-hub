@@ -1,6 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 
+import { monoFamily, terminalSize } from '../../fonts'
 import { t } from '../../i18n'
 import { chromeProfilesListed, openLink } from '../app/openLink'
 import { clickPath } from './pathClick'
@@ -29,8 +30,8 @@ type Fields = Pick<Tab, 'cluster' | 'session' | 'kind' | 'node' | 'title' | 'col
 
 export function makeTab(key: string, fields: Fields): Tab {
   const term = new Terminal({
-    fontFamily: '"Adwaita Mono", "Source Code Pro", "DejaVu Sans Mono", Menlo, Consolas, monospace',
-    fontSize: 14, scrollback: 20000, cursorBlink: true, theme: theme(),
+    fontFamily: monoFamily(), fontSize: terminalSize(),  // Settings (fonts.ts); changed later: tabStore.ts
+    scrollback: 20000, cursorBlink: true, theme: theme(),
     windowsPty: navigator.userAgent.includes('Windows') ? { backend: 'conpty' } : undefined,
     // a link the program marked itself (OSC 8: Claude Code marks its login link so): xterm's own way asks with
     // confirm() and opens a window inside the app, which does nothing here, and it comes before the finder below
