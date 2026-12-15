@@ -7,7 +7,7 @@ import { clampWidth, hoverArm, keyStep, saveWidth, savedWidth, type Panel } from
 export function useWidth(panel: Panel) {
   const [width, setWidth] = useState(() => savedWidth(panel, window.innerWidth))
   const [dragging, setDragging] = useState(false)
-  const [armed, setArmed] = useState(false)  // after a 1.5 s rest on the edge, or when it has the keyboard's focus
+  const [armed, setArmed] = useState(false)  // after a 0.5 s rest on the edge, or when it has the keyboard's focus
   const arm = useMemo(() => hoverArm(setArmed), [])
   const set = (w: number) => { const c = clampWidth(panel, w, window.innerWidth); setWidth(c); saveWidth(panel, c) }
   const drag = (e: React.PointerEvent) => {
