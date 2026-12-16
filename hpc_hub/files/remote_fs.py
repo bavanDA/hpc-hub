@@ -52,8 +52,8 @@ def q(path: str) -> str:
 
 def q_start(path: str) -> str:
     """q(path) for find's starting point: a path that starts with "-" would be read as find's own words ("-delete"
-    deletes), so it goes as "./-name"."""
-    return q("./" + path if path.startswith("-") else path)
+    deletes), and so would "(", ")", "!" or ",", so they go as "./-name"."""
+    return q("./" + path if path.startswith("-") or path in ("(", ")", "!", ",") else path)
 
 
 def parse_listing(text: str) -> list[Entry]:

@@ -11,13 +11,15 @@ from dataclasses import dataclass
 
 from ..compute import limits as slurm_limits
 from ..core.text import message, t, tn
+from ..files import remote_fs
 from . import picks, visits
 from .mailbox import Request, still_waiting
 from .picks import folder_on
 
-ASKS = ("setup", "submit", "stop")
-OPS = ("clusters", "plan", *ASKS, "status", "notes")
+ASKS = ("setup", "submit", "stop", "copy")
+OPS = ("clusters", "plan", *ASKS, "status", "notes", "ls", "transfers")
 DATA = ("none", "globus", "laptop")
+COPY_HOW = ("auto", "globus", "laptop")
 PICKED = ("partition", "account", "qos")  # what a picked cluster carries into run.json (empty: the cluster's own)
 
 
@@ -31,6 +33,9 @@ class Context:
     copy: Callable[[str, dict, dict], dict] | None = None
     copying: Callable[[str], int] = lambda run_id: 0  # the run's data copies still going
     sent: Callable[[], None] = lambda: None  # a run was submitted: look after its clusters (visits.py)
+    # Direct cross-cluster file/folder copy & transfer status for hpchub copy / hpchub transfers
+    file_copy: Callable[[str, str, str, str, list[str], str, bool, bool], dict] | None = None
+    file_transfers: Callable[[str], dict] | None = None
 
 
 class Declined(Exception):
@@ -384,5 +389,140 @@ def stop_from_app(run: dict, ctx: Context, cid: str) -> dict | None:
     return _a("ops").stop(sessions, run, lambda line: ctx.say(cid, line))
 
 
+_SYSTEM_ROOTS = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/opt", "/proc", "/root",
+                 "/run", "/sbin", "/srv", "/sys", "/usr", "/var")
+
+
+def _clean_path(raw: str) -> str:
+    if not raw or any(c in raw for c in ("\x00", "\n", "\r")):
+        raise ValueError("Path contains invalid characters")
+    if not raw.startswith(("/", "~")):
+        raise ValueError(f"Path must be absolute (starting with / or ~): {raw}")
+    return raw
+
+
+def _canonical(ssh, path: str, *, existing: bool) -> str:
+    """Resolve symlinks and '..' on the remote cluster so security checks inspect the real target path."""
+    flag = "-f" if existing else "-m"
+    res = ssh.run(f"readlink {flag} -- {remote_fs.q(path)}", timeout=30)
+    out = res.stdout.strip()
+    if out.startswith("/"):
+        return posixpath.normpath(out)
+    # Minimal test doubles whose fake ssh returns empty stdout fall back to lexical normalization
+    return posixpath.normpath(path)
+
+
+def _assert_safe_agent_path(real: str, home: str, *, allow_home_root: bool, label: str) -> None:
+    """Block sensitive paths for agent-initiated hpchub ls/copy: dotfiles & hidden config/secret directories
+    (~/.ssh, ~/.claude, ~/.codex, ~/.gemini, ~/.cursor, ~/.local, ~/.config, ~/.hpc-hub, .bashrc, etc.),
+    whole $HOME as a copy source, root '/', and system directories."""
+    if not real.startswith("/") or any(c in real for c in ("\x00", "\n", "\r")):
+        raise ValueError(f"Invalid {label} path")
+    clean = posixpath.normpath(real)
+    if clean == "/":
+        raise ValueError(f"Refusing {label} path '/'")
+    if any(clean == root or clean.startswith(root + "/") for root in _SYSTEM_ROOTS):
+        raise ValueError(f"Refusing system {label} path: {clean}")
+    parts = [p for p in clean.split("/") if p]
+    if any(p.startswith(".") for p in parts):
+        raise ValueError(f"Refusing hidden/dotfile {label} path (secrets and shell config cannot be accessed): {clean}")
+    clean_home = posixpath.normpath(home) if home and home.startswith("/") else ""
+    if clean_home and not allow_home_root:
+        if clean == clean_home or clean_home.startswith(clean + "/"):
+            raise ValueError(f"Refusing to copy the entire home directory ({clean}); pick a subfolder instead")
+
+
+def ls_files(req: Request, cid: str, ctx: Context) -> dict:
+    """List storage places (when path is empty) or non-hidden directory entries on a connected cluster."""
+    args = req.args or {}
+    target = str(args.get("cluster") or cid).strip()
+    path = str(args.get("path") or "").strip()
+    s = connected(ctx, [target])[target]
+    if not path:
+        places = remote_fs.storage(remote_fs.places(s.ssh))
+        return {"cluster": target, "name": s.cfg.name,
+                "places": [{"label": p.label, "path": p.path, "kind": p.kind} for p in places]}
+    _clean_path(path)
+    expanded = remote_fs.expand(s.ssh, path)
+    if not expanded.startswith("/"):
+        raise ValueError(f"Path must be absolute: {path}")
+    home = _canonical(s.ssh, remote_fs.home(s.ssh), existing=False)
+    _assert_safe_agent_path(expanded, home, allow_home_root=True, label="ls")
+    real = _canonical(s.ssh, expanded, existing=True)
+    _assert_safe_agent_path(real, home, allow_home_root=True, label="ls")
+    entries = [e for e in remote_fs.list_dir(s.ssh, real) if not e.name.startswith(".")]
+    return {"cluster": target, "name": s.cfg.name, "path": real,
+            "items": [{"name": e.name, "is_dir": e.is_dir, "size": e.size} for e in entries[:200]],
+            "truncated": len(entries) > 200}
+
+
+def copy_files(req: Request, cid: str, ctx: Context) -> dict:
+    """Copy a file or folder between connected clusters through Globus or HPC Hub (asks the user first).
+    Blocks hidden dotfiles/secret directories (~/.ssh, ~/.claude, .bashrc, etc.), whole $HOME, and system paths."""
+    if not ctx.file_copy:
+        raise RuntimeError(t("backend.multirun.mailbox.noCopy"))
+    args = req.args or {}
+    src_cid = str(args.get("from") or cid).strip()
+    dst_cid = str(args.get("to") or "").strip()
+    if not dst_cid:
+        raise ValueError(t("backend.multirun.mailbox.needTarget",
+                           example='{"path": "results", "to": "wulver", "into": "/scratch/you"}'))
+    raw_path = str(args.get("path") or (req.cwd if src_cid == cid else "")).strip()
+    if not raw_path:
+        raise ValueError(t("backend.multirun.mailbox.needPath",
+                           example='{"from": "wulver", "path": "/scratch/you/data", "to": "yale"}'))
+    if src_cid == cid and not raw_path.startswith(("/", "~")):
+        raw_path = posixpath.normpath(posixpath.join(req.cwd, raw_path))
+    _clean_path(raw_path)
+    into = _clean_path(str(args.get("into") or "~").strip() or "~")
+    how = str(args.get("how") or "auto").strip().lower()
+    if how not in COPY_HOW:
+        raise ValueError(t("backend.multirun.mailbox.badHow", how=how))
+    skip = [str(x).strip() for x in (args.get("skip") or []) if str(x).strip()]
+    for name in skip:
+        if "/" in name or name in (".", "..") or name.startswith("-") or any(c in name for c in ("\x00", "\n", "\r")):
+            raise ValueError(f"Invalid skip name: {name}")
+    wait = bool(args.get("wait", True))
+    sessions = connected(ctx, list(dict.fromkeys([src_cid, dst_cid])))
+    src, dst = sessions[src_cid], sessions[dst_cid]
+    src_expanded = remote_fs.expand(src.ssh, raw_path)
+    dst_expanded = remote_fs.expand(dst.ssh, into)
+    src_home = _canonical(src.ssh, remote_fs.home(src.ssh), existing=False)
+    dst_home = _canonical(dst.ssh, remote_fs.home(dst.ssh), existing=False)
+    _assert_safe_agent_path(src_expanded, src_home, allow_home_root=False, label="source")
+    _assert_safe_agent_path(dst_expanded, dst_home, allow_home_root=True, label="destination")
+    src_real = _canonical(src.ssh, src_expanded, existing=True)
+    dst_dir_real = _canonical(dst.ssh, dst_expanded, existing=False)
+    _assert_safe_agent_path(src_real, src_home, allow_home_root=False, label="source")
+    _assert_safe_agent_path(dst_dir_real, dst_home, allow_home_root=True, label="destination")
+    landing = posixpath.basename(src_real.rstrip("/"))
+    if not landing or landing.startswith(".") or (dst_dir_real == dst_home and landing == "bin"):
+        raise ValueError(f"Refusing destination name '{landing}' in {dst_dir_real}")
+    probe = src.ssh.run(
+        f"if [ -d {remote_fs.q(src_real)} ]; then echo dir; "
+        f"elif [ -e {remote_fs.q(src_real)} ]; then echo file; fi",
+        timeout=30,
+    ).stdout.strip()
+    if probe not in ("dir", "file"):
+        raise ValueError(t("backend.multirun.mailbox.noPath", path=src_real, cluster=src.cfg.name))
+    is_dir = probe == "dir"
+    _asked(
+        req, cid, ctx,
+        t("backend.multirun.mailbox.copyTitle"),
+        t("backend.multirun.mailbox.copyText", src_cluster=src.cfg.name, src_path=src_real,
+          dst_cluster=dst.cfg.name, dst_dir=dst_dir_real),
+        t("backend.multirun.mailbox.copyBtn"),
+    )
+    return ctx.file_copy(src_cid, src_real, dst_cid, dst_dir_real, skip, how, is_dir, wait)
+
+
+def transfers_op(req: Request, _cid: str, ctx: Context) -> dict:
+    """List running/recent file transfers, or return one transfer by id."""
+    if not ctx.file_transfers:
+        return {"transfers": []}
+    tid = str((req.args or {}).get("id") or "").strip()
+    return ctx.file_transfers(tid)
+
+
 HANDLERS = {"clusters": clusters, "plan": plan, "setup": setup, "submit": submit, "status": status, "stop": stop,
-            "notes": notes}
+            "notes": notes, "ls": ls_files, "copy": copy_files, "transfers": transfers_op}
