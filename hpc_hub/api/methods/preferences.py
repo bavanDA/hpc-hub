@@ -1,5 +1,4 @@
-"""Preferences kept in app.toml: appearance, the browser for links, terminal settings, experimental pages, what VPN
-only connects."""
+"""Preferences kept in app.toml: appearance, the browser for links, terminal settings, and experimental pages."""
 
 import threading
 
@@ -17,7 +16,7 @@ def _json(app: config.AppSettings) -> dict:
             "select_everywhere": app.select_everywhere,
             "monitor_bar": app.monitor_bar, "dictionary": app.dictionary,
             "appearance": app.appearance, "menu_bar": app.menu_bar,
-            "beta_updates": app.beta_updates, "vpn_only_for": app.vpn_only_for,
+            "beta_updates": app.beta_updates,
             "text_size": app.text_size, "mono_font": app.mono_font,
             "terminal_font_size": app.terminal_font_size, "code_font_size": app.code_font_size}
 
@@ -41,8 +40,7 @@ def set_(browser_profile: str | None = None, experimental_papers: bool | None = 
          dictionary: bool | None = None,
          chrome_profiles: bool | None = None, menu_bar: bool | None = None,
          text_size: str | None = None, mono_font: str | None = None,
-         terminal_font_size: int | None = None, code_font_size: int | None = None,
-         vpn_only_for: str | None = None) -> dict:
+         terminal_font_size: int | None = None, code_font_size: int | None = None) -> dict:
     """Change what is given and save; returns all preferences."""
     with _lock:
         app = config.load_app(config.APP_FILE)
@@ -78,10 +76,6 @@ def set_(browser_profile: str | None = None, experimental_papers: bool | None = 
             if text_size not in config.TEXT_SIZES:
                 raise ValueError(t("backend.settings.textSizeIs", choices=", ".join(config.TEXT_SIZES)))
             app.text_size = text_size
-        if vpn_only_for is not None:
-            if vpn_only_for not in config.VPN_ONLY_FOR:
-                raise ValueError(t("backend.settings.vpnOnlyForIs", choices=", ".join(config.VPN_ONLY_FOR)))
-            app.vpn_only_for = vpn_only_for
         if mono_font is not None:
             app.mono_font = mono_font.strip().strip('"\'')[:80]  # a family name, not a CSS list
         low, high = config.FONT_SIZE_RANGE

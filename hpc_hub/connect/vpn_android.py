@@ -368,6 +368,20 @@ class AndroidVpn(Vpn):
             self.log(f"vpn: the note of the VPN couldn't be removed: {type(e).__name__}: {e}")
 
 
+def reconnect(cluster_id: str) -> bool:
+    """Tell one cluster's openconnect to reconnect now with its existing cookie (SIGUSR2), e.g. when a health check
+    finds a stalled tunnel after a brief network blip or phone sleep."""
+    with _lock:
+        proc = _started.get(cluster_id)
+    if proc is None or proc.poll() is not None:
+        return False
+    try:
+        os.kill(proc.pid, signal.SIGUSR2)
+        return True
+    except (OSError, AttributeError):  # quiet: gone meanwhile; Windows has no SIGUSR2
+        return False
+
+
 def network_changed() -> int:
     """The phone moved to another network (api/away.py, from Android's network callback): each tunnel this backend
     started reconnects now, with the sign-in it has, instead of noticing the dead link a minute later. SIGUSR2 is

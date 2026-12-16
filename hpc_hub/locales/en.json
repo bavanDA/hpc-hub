@@ -111,15 +111,6 @@
       "clustersNote": "Turn on the clusters you use. Hidden ones keep their settings.",
       "servers": "Servers",
       "serversNote": "Adds a server to the Clusters page after signing in with an SSH key.",
-      "vpnOnly": {
-        "title": "Where to use the VPN",
-        "intro": "{button} in the cluster card's menu starts the university VPN without signing you in to the cluster.",
-        "hubOnly": "HPC Hub only",
-        "hubOnlyNote": "No administrator permission is needed. Your browser and other programs don't use the VPN.",
-        "computer": "Whole computer",
-        "computerNote": "Your browser and other programs can reach the university's private sites. On Windows and macOS, the system asks for administrator permission the first time. On Linux, it usually doesn't.",
-        "note": "This setting applies only to VPN only. It doesn't affect Connect."
-      },
       "copyPaste": "Copy and paste",
       "selectToCopy": "Select to copy in terminals",
       "selectToCopyNote": "Highlighting text in a terminal copies it.",
@@ -931,11 +922,6 @@
       "askAllAgents": "Ask all agents",
       "connectPhone": "Connect phone",
       "connectVpnOnly": "Connect VPN only",
-      "vpnKind": {
-        "hubOnly": "VPN on · HPC Hub only",
-        "computer": "VPN on · Whole computer",
-        "hubOnlyNote": "Your browser doesn't use the VPN. To change this, select Whole computer in Settings > Clusters."
-      },
       "releaseNode": "Release node",
       "stopUsingNode": "Stop using this node",
       "disconnect": "Disconnect",
@@ -2192,9 +2178,13 @@
       "copyKey": "Copy",
       "copied": "Copied",
       "pasteIt": "Paste it on {who}'s key page.",
-      "vpnFirst": "{who}'s key page only opens on {who}'s VPN. Connect to it first.",
-      "vpnUp": "On {who}'s VPN",
-      "vpnWatch": "This goes on by itself once {who}'s network answers: on campus, or with {who}'s own VPN app, too.",
+      "stepVpn": "Connect to {who} VPN",
+      "stepVpnDone": "{who} VPN",
+      "vpnChecking": "Checking {who}'s network...",
+      "vpnFirst": "Connect to {who}'s VPN first so you can add your SSH key and sign in.",
+      "vpnUp": "Connected to {who}'s VPN.",
+      "vpnNotNeeded": "You're on campus (or already on {who}'s VPN), so you don't need to connect VPN.",
+      "vpnWatch": "Already on campus or using {who}'s VPN app? This step finishes automatically once connected.",
       "openPage": "Open key page",
       "pastedIt": "I pasted it",
       "alreadyAdded": "I already added this key",
@@ -6256,10 +6246,6 @@
         "signIn": "Sign in",
         "connectPhone": "Connect phone",
         "connectVpnOnly": "Connect VPN only",
-        "vpnKind": {
-          "hubOnly": "VPN on · HPC Hub only",
-          "computer": "VPN on · Whole computer"
-        },
         "releaseNode": "Release node",
         "stopUsingNode": "Stop using this node",
         "disconnect": "Disconnect",
@@ -6916,7 +6902,6 @@
       "lockCodeWrong": "That code doesn't match. Check the phone's clock and try again",
       "appearanceIs": "Appearance is one of {choices}",
       "textSizeIs": "Text size is one of {choices}",
-      "vpnOnlyForIs": "VPN only is for one of {choices}",
       "fontSizeIs": "A font size is a whole number from {low} to {high}"
     },
     "logins": {

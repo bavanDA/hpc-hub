@@ -315,6 +315,7 @@ def test_slow_agy_is_cut_short_and_never_blanks_other_agents(tmp_path):
 def test_codex_scan_reads_only_a_few_newest_files(tmp_path):
     # the limits sit in an older file behind newer, big files without any: never read 100 MB to find them
     _codex_record(tmp_path, day="01", name="rollout-old.jsonl")
+    (tmp_path / ".codex" / "auth.json").write_text('{"tokens": true}')
     filler = (json.dumps({"payload": {"text": "x" * 1000}}) + "\n") * 3000
     later = time.time() + 10
     for i in range(4):
@@ -330,6 +331,7 @@ def test_codex_scan_lists_a_bounded_number_of_files(tmp_path):
     # the newest day's 250 files fill the listing; an older day is never walked
     day = tmp_path / ".codex" / "sessions" / "2026" / "12" / "15"
     day.mkdir(parents=True)
+    (tmp_path / ".codex" / "auth.json").write_text('{"tokens": true}')
     for i in range(250):
         (day / f"rollout-{i:03d}.jsonl").write_text("{}\n")
     old = _codex_record(tmp_path, day="01", name="rollout-old.jsonl")
@@ -368,3 +370,25 @@ def test_claude_json_usage_found_after_a_quoted_look_alike(tmp_path):
         "cachedUsageUtilization": _claude_cached(62)}))
     by_id = {a["id"]: a for a in agent_usage.read(LocalHomeSsh(tmp_path))["agents"]}
     assert by_id["claude"]["windows"][0]["left"] == 38
+
+
+def test_unsigned_in_agents_are_hidden_from_usage(tmp_path):
+    """Config folders left behind without an active sign-in (e.g. ~/.cursor on Yale) must not show up."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".gemini" / "antigravity-cli").mkdir(parents=True)
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor" / "cli-config.json").write_text(json.dumps({"version": 1}))
+    cfg_cursor = tmp_path / ".config" / "cursor"
+    cfg_cursor.mkdir(parents=True)
+    # Signed-out Cursor auth.json (written by `cursor-agent logout`) must stay hidden
+    (cfg_cursor / "auth.json").write_text(json.dumps({"signedOut": True}))
+    if sys.platform != "win32":
+        _fake_agy(tmp_path, "import sys\nsys.exit(1)")
+
+    assert agent_usage.read(BinSsh(tmp_path))["agents"] == []
+
+    # Once Cursor has an active token in ~/.config/cursor/auth.json, its card appears
+    (cfg_cursor / "auth.json").write_text(json.dumps({"accessToken": "tok"}))
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
+    assert set(by_id) == {"cursor"}

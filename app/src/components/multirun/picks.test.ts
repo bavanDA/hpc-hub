@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { PickRow } from '../../types/multirun'
-import { agentRow, biggest, capText, merged, moved, noJobsAnywhere, parseCap, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
+import { agentRow, biggest, capText, hasSeveralClusters, merged, moved, noJobsAnywhere, parseCap, picked, qosChoices, withAccount, withAgent, withQueue } from './picks'
 
 const row = (id: string, rank: number, extra: Partial<PickRow> = {}): PickRow => ({
   id, name: id, connected: true, here: false, use: true, rank, folder: `~/proj`, agent: '', known: true,
@@ -121,5 +121,17 @@ describe('an SU cap as typed', () => {
     expect(capText(0)).toBe('0')
     expect(capText(null)).toBe('')
     expect(parseCap(capText(2_500_000))).toBe(2_500_000)
+  })
+})
+
+describe('hasSeveralClusters', () => {
+  it('hides Turbo when the user has 0 or 1 cluster, and shows it for 2+', () => {
+    expect(hasSeveralClusters(null)).toBe(false)
+    expect(hasSeveralClusters([])).toBe(false)
+    expect(hasSeveralClusters([{ kind: 'cluster' }])).toBe(false)
+    expect(hasSeveralClusters([{ kind: 'cluster' }, { kind: 'server', slurm: false }])).toBe(false)
+    expect(hasSeveralClusters([{ kind: 'cluster' }, { kind: 'cluster' }])).toBe(true)
+    expect(hasSeveralClusters([{ kind: 'cluster' }, { kind: 'server', slurm: true }])).toBe(true)
+    expect(hasSeveralClusters([{}, {}])).toBe(true)
   })
 })

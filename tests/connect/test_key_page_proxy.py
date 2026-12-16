@@ -24,14 +24,15 @@ def test_forward_args_includes_key_page():
     assert "52012:sshkeys.ycrc.yale.edu:443" in args
 
 
-def test_yale_vpn_only_uses_local_vpn_without_admin(monkeypatch):
+def test_yale_key_setup_uses_local_vpn_and_vpn_only_uses_system_vpn(monkeypatch):
     monkeypatch.setattr(vpn_local, "used", lambda cfg: True)
     monkeypatch.setattr(vpn_local, "programs", lambda: (Path("/bin/openconnect"), Path("/bin/tunnel")))
     monkeypatch.setattr(vpn_local, "_installed", lambda p: False)
     s = ClusterSession(yale.cluster(), None, object())
-    s.vpn_only = True  # HPC Hub only, the default for every cluster (2026-12-15)
+    s.vpn_setup = True  # SSH-key setup uses LocalVpn (zero admin)
     assert isinstance(s.vpn, vpn_local.LocalVpn)
-    s.vpn_whole = True  # Settings: the whole computer, the system's VPN, as you chose
+    s.vpn_setup = False
+    s.vpn_only = True  # VPN only is strictly whole-computer (system VPN)
     assert not isinstance(s.vpn, vpn_local.LocalVpn)
 
 
@@ -86,7 +87,7 @@ def test_keys_page_reachable_and_test_use_local_tunnel(monkeypatch):
     tunnels.use("sshkeys.ycrc.yale.edu", 443, local_https)
     tunnels.use(cfg.host, cfg.port, 54321)
     try:
-        assert keys_api.page_reachable("yale") == {"reachable": True}
+        assert keys_api.page_reachable("yale") == {"reachable": True, "via_vpn": True}
         assert keys_api.page_open("yale")["proxy"].startswith("http://127.0.0.1:")
 
         used_async = []

@@ -67,6 +67,12 @@ def small_json(path, cap=1048576):
     except (OSError, ValueError):
         return None
 
+def file_nonempty(path):
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 2
+    except OSError:
+        return False
+
 def claude_cached(path, cap=4194304):
     """Only the cachedUsageUtilization value of Claude Code's config json, never the rest (account, history).
     The file can be tens of MB: a bigger one than cap is skipped."""
@@ -286,6 +292,10 @@ def read_claude():
                             as_of = max(as_of, mtime)
             if windows:
                 break
+    signed_in = (bool(os.environ.get("ANTHROPIC_API_KEY"))
+                 or file_nonempty(os.path.join(claude_dir, ".credentials.json")))
+    if not windows and not signed_in:
+        return
     agents.append({"id": "claude", "plan": plan, "as_of": as_of,
                    "windows": windows, "untouched": []})
 
@@ -354,6 +364,10 @@ def read_codex():
                 break
         if windows:
             break
+    signed_in = (bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"))
+                 or file_nonempty(os.path.join(codex_dir, "auth.json")))
+    if not windows and not signed_in:
+        return
     agents.append({"id": "codex", "plan": plan, "as_of": as_of,
                    "windows": windows, "untouched": []})
 
@@ -397,13 +411,15 @@ def read_agy():
                             untouched.append(label)
                         else:
                             windows.append(dict(window("named", 0, "", left, rs), label=label))
+    agy_got = None
+    agy_code = 1
     if not windows and not untouched and agy_bin:
         try:
             # at most 5 s, and only while this script has time left: never past the desktop's wait
-            got = run_bounded([agy_bin, "usage", "--json"], 5) if deadline - time.time() > 6 else None
-            code, out = got if got else (1, "")
+            agy_got = run_bounded([agy_bin, "usage", "--json"], 5) if deadline - time.time() > 6 else None
+            agy_code, out = agy_got if agy_got else (1, "")
             out = (out or "").strip()
-            if code == 0 and out:
+            if agy_code == 0 and out:
                 d = json.loads(out.splitlines()[-1])
                 cmd = d.get("command") if isinstance(d, dict) else None
                 data = cmd.get("data") if isinstance(cmd, dict) else None
@@ -451,13 +467,27 @@ def read_agy():
                     windows.sort(key=lambda x: (0 if x["kind"] == "week" else 1 if x["kind"] == "hours" else 2))
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
+    if not windows and not untouched and (not agy_bin or (agy_got is not None and agy_code != 0)):
+        return
     agents.append({"id": "agy", "plan": plan, "as_of": as_of,
                    "windows": windows, "untouched": untouched})
 
 # 4. Cursor (~/.cursor)
+def cursor_signed_in(cursor_dir):
+    if os.environ.get("CURSOR_API_KEY"):
+        return True
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    for p in (os.path.join(xdg, "cursor", "auth.json"), os.path.join(cursor_dir, "auth.json")):
+        d = small_json(p, 65536)
+        if not isinstance(d, dict) or d.get("signedOut"):
+            continue
+        if any(bool(d.get(k)) for k in ("accessToken", "refreshToken", "apiKey", "token", "storedIn")):
+            return True
+    return False
+
 def read_cursor():
-    cursor_dir = os.path.join(home, ".cursor")
-    if not os.path.isdir(cursor_dir):
+    cursor_dir = os.environ.get("CURSOR_DATA_DIR") or os.path.join(home, ".cursor")
+    if not os.path.isdir(cursor_dir) or not cursor_signed_in(cursor_dir):
         return
     windows = []
     as_of = 0

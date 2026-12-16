@@ -15,6 +15,8 @@ import { ContextMenu, type MenuItem } from '../files/ContextMenu'
 import { parent } from '../files/format'
 import { chatMenu } from './chatMenu'
 import { openLimits } from './limits'
+import { useClusters } from '../clusters/store'
+import { hasSeveralClusters } from '../multirun/picks'
 import { RunClustersDialog } from '../multirun/RunClustersDialog'
 import { inTauri } from '../app/platform'
 import { chromeProfilesListed, getProfiles, openLink, pickProfile } from '../app/openLink'
@@ -720,8 +722,9 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   )
   const usage = tab.cluster && <UsagePopover cluster={tab.cluster} agentId={agent.id} agentName={who} phone={phone} />
   // Turbo (owner, 2026-12-08): the clusters this project's runs use, picked in a window; the picks go into the chat
+  const { clusters } = useClusters()
   const [turbo, setTurbo] = useState(false)
-  const runClusters = !phone && tab.cluster && state.cwd && (agent.id === 'claude' || agent.id === 'codex') && (
+  const runClusters = !phone && hasSeveralClusters(clusters) && tab.cluster && state.cwd && (agent.id === 'claude' || agent.id === 'codex') && (
     <button type="button" onClick={() => setTurbo(true)} title={t('terminals.chat.runClusters.tip')}
       className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
         hover:bg-hover hover:text-text">

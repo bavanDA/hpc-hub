@@ -30,7 +30,7 @@ export type PhonePrefs = { notify: boolean; kinds: Record<NoticeKind, boolean>; 
   keepAsked: boolean }
 
 const KEY = 'hpchub.phone'
-const STOP_AFTER_MS = 5_000  // nothing connected this long: the stay-connected service stops
+const STOP_AFTER_MS = 15_000  // nothing connected this long: the stay-connected service stops
 
 function load(): PhonePrefs {
   const kinds = Object.fromEntries(KINDS.map(([k]) => [k, true])) as Record<NoticeKind, boolean>

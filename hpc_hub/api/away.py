@@ -83,3 +83,26 @@ def network(name: str) -> bool:
     if health._current:
         health._current.network_changed()
     return True
+
+
+def heartbeat() -> int:
+    """Periodic wake-up from Android's AlarmManager while the screen is off: send one SSH keepalive on each live
+    connection so NAT mappings and VPN tunnels stay alive even when the CPU spent the last minutes suspended."""
+    try:
+        from ..core import ssh_async
+    except ImportError:  # quiet: no asyncssh here
+        return 0
+    return ssh_async.poke_all()
+
+
+def disconnect_all() -> int:
+    """Disconnect every cluster that isn't already disconnected (Android notification's Disconnect action, handled
+    directly in the backend even if the WebView is frozen in the background)."""
+    from ..connect.state import State
+    from .hub import hub
+    count = 0
+    for s in list(hub().sessions.values()):
+        if s.state != State.DISCONNECTED:
+            s.disconnect()
+            count += 1
+    return count

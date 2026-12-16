@@ -8,7 +8,8 @@
 //! since there is no Unix socket). The page gets no IPC (no capability names it).
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -529,6 +530,38 @@ pub fn sso_close(app: AppHandle, webview: tauri::Webview, id: String) -> Result<
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KeyPageWindow {
+    label: String,
+    url: String,
+    proxy: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum KeyPageAction {
+    Reuse(String),
+    Replace(String),
+    Create,
+}
+
+static KEY_PAGE: Mutex<Option<KeyPageWindow>> = Mutex::new(None);
+static KEY_PAGE_SEQ: AtomicU64 = AtomicU64::new(0);
+static KEY_PAGE_GATE: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+
+/// Decide whether an open key-page window can be brought to the front, must be replaced (proxy or URL changed),
+/// or a fresh one should be opened.
+fn plan_key_page(current: Option<&KeyPageWindow>, url: &str, proxy_url: &str) -> KeyPageAction {
+    match current {
+        Some(prev) if prev.url == url && prev.proxy == proxy_url => KeyPageAction::Reuse(prev.label.clone()),
+        Some(prev) => KeyPageAction::Replace(prev.label.clone()),
+        None => KeyPageAction::Create,
+    }
+}
+
+fn next_key_page_label() -> String {
+    format!("key-page-{}", KEY_PAGE_SEQ.fetch_add(1, Ordering::Relaxed) + 1)
+}
+
 /// Open a cluster's SSH key upload page (e.g. Yale's sshkeys.ycrc.yale.edu) in an in-app window routed through
 /// HPC Hub's loopback HTTP CONNECT proxy so it works over the no-admin VPN without touching system proxy settings.
 #[tauri::command]
@@ -546,11 +579,41 @@ pub async fn open_key_page(app: AppHandle, webview: tauri::Webview, url: String,
     if proxy.scheme() != "http" || proxy.host_str() != Some("127.0.0.1") || proxy.port().is_none() {
         return Err("The proxy must be on 127.0.0.1".into());
     }
-    if let Some(old) = app.get_webview_window("key-page") {
-        let _ = old.destroy();
+    // Serialize opens (e.g. auto-open when VPN comes up + clicking Open key page) so WebView2 never races.
+    let _gate = KEY_PAGE_GATE.get_or_init(|| tauri::async_runtime::Mutex::new(())).lock().await;
+    let current = crate::applog::lock(&KEY_PAGE, "the key page window").clone();
+    match plan_key_page(current.as_ref(), &url, &proxy_url) {
+        KeyPageAction::Reuse(existing) => {
+            if let Some(w) = app.get_webview_window(&existing) {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+                return Ok(());
+            }
+        }
+        KeyPageAction::Replace(existing) => {
+            if let Some(old) = app.get_webview_window(&existing) {
+                let _ = old.destroy();
+                // destroy() is asynchronous on Windows WebView2: wait briefly so it releases the shared data_directory
+                let wait_app = app.clone();
+                let wait_label = existing.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    for _ in 0..40 {
+                        if wait_app.get_webview_window(&wait_label).is_none() {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                })
+                .await;
+            }
+        }
+        KeyPageAction::Create => {}
     }
+    // Unique label per window so an async destroy on Windows can never collide with "label already exists".
+    let label = next_key_page_label();
     #[allow(unused_mut)]
-    let mut builder = WebviewWindowBuilder::new(&app, "key-page", WebviewUrl::External(page))
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(page))
         .title(&title)
         .inner_size(960.0, 760.0)
         .focused(true)
@@ -564,10 +627,21 @@ pub async fn open_key_page(app: AppHandle, webview: tauri::Webview, url: String,
         Ok(dir) => builder = builder.data_directory(dir.join("key-page")),
         Err(e) => crate::applog::note(&format!("key-page: no folder to keep its cookies in: {e}")),
     }
-    builder.build().map_err(|e| {
+    let w = builder.build().map_err(|e| {
         crate::applog::note(&format!("key-page: window couldn't open: {e}"));
         e.to_string()
     })?;
+    *crate::applog::lock(&KEY_PAGE, "the key page window") =
+        Some(KeyPageWindow { label: label.clone(), url, proxy: proxy_url });
+    let clear_label = label;
+    w.on_window_event(move |e| {
+        if matches!(e, WindowEvent::Destroyed) {
+            let mut cur = crate::applog::lock(&KEY_PAGE, "the key page window");
+            if cur.as_ref().is_some_and(|k| k.label == clear_label) {
+                *cur = None;
+            }
+        }
+    });
     Ok(())
 }
 
@@ -640,5 +714,31 @@ mod tests {
         assert_eq!(decode("Account%20locked%21"), "Account locked!");
         assert_eq!(decode("50%"), "50%");
         assert_eq!(decode("%zz"), "%zz");
+    }
+
+    #[test]
+    fn key_page_reuses_same_window_and_uses_unique_labels() {
+        let open = KeyPageWindow {
+            label: "key-page-1".into(),
+            url: "https://sshkeys.ycrc.yale.edu/".into(),
+            proxy: "http://127.0.0.1:41000".into(),
+        };
+        assert_eq!(plan_key_page(None, &open.url, &open.proxy), KeyPageAction::Create);
+        assert_eq!(plan_key_page(Some(&open), &open.url, &open.proxy), KeyPageAction::Reuse("key-page-1".into()));
+        // Reconnected VPN gave a new loopback proxy port -> must replace the old window
+        assert_eq!(
+            plan_key_page(Some(&open), &open.url, "http://127.0.0.1:41001"),
+            KeyPageAction::Replace("key-page-1".into())
+        );
+        // Different key page URL -> must replace
+        assert_eq!(
+            plan_key_page(Some(&open), "https://other.example/keys", &open.proxy),
+            KeyPageAction::Replace("key-page-1".into())
+        );
+        // Each newly built window gets a distinct label so async destroy never collides
+        let a = next_key_page_label();
+        let b = next_key_page_label();
+        assert_ne!(a, b);
+        assert!(a.starts_with("key-page-") && b.starts_with("key-page-"));
     }
 }

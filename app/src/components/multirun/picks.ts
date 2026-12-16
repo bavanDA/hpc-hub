@@ -87,3 +87,8 @@ export function parseCap(text: string): number | null | 'bad' {
 
 /** A cap as the input shows it: "1,500", '' for none. */
 export const capText = (cap: number | null): string => (cap === null ? '' : cap.toLocaleString('en-US'))
+
+/** Turbo / "Run on several clusters" only applies when the user has more than one cluster. */
+export const hasSeveralClusters = (
+  clusters: { kind?: 'cluster' | 'server'; slurm?: boolean }[] | null | undefined,
+): boolean => (clusters?.filter((c) => c.kind !== 'server' || c.slurm).length ?? 0) > 1

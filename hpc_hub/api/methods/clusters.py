@@ -33,7 +33,8 @@ def _blocker(session):
 
 
 @method("clusters.connect", slow=True)
-def connect(cluster: str, vpn_only: bool = False, switch: bool = False, username: str = "") -> dict | None:
+def connect(cluster: str, vpn_only: bool = False, switch: bool = False, username: str = "",
+            setup: bool = False) -> dict | None:
     """Start connecting; progress comes as session and log events. When another VPN is in the way, answers
     {"switch": {id, name}} and does nothing, unless switch is true: then that one is disconnected first.
     username: typed in setup, saved first when none is: setup brings the VPN up for the key page before its last
@@ -43,14 +44,20 @@ def connect(cluster: str, vpn_only: bool = False, switch: bool = False, username
     saved = credentials.load(s.cfg.id, credentials.SSH)
     if username.strip() and (not saved or not saved.username):
         set_login(s.cfg.id, credentials.SSH, username)
-    ssh, vpn = for_connect(s.cfg, vpn_only)
+    ssh, vpn = for_connect(s.cfg, vpn_only or setup)
     other = _blocker(s)
+    def start():
+        if setup:
+            s.connect(ssh, vpn, vpn_only, setup=True)
+        else:
+            s.connect(ssh, vpn, vpn_only)
+
     if not other:
-        s.connect(ssh, vpn, vpn_only)
+        start()
         return None
     if not switch:
         return {"switch": {"id": other.cfg.id, "name": other.cfg.name}}
-    other.disconnect(on_done=lambda: s.connect(ssh, vpn, vpn_only))
+    other.disconnect(on_done=start)
     return None
 
 

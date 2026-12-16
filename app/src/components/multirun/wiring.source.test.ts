@@ -10,12 +10,12 @@ import board from './RunBoard.tsx?raw'
 import start from './start.ts?raw'
 
 describe('Run on several clusters', () => {
-  it("is in a known project's menu, and starts a chat there", () => {
-    expect(row).toContain("known ? [{ label: t('multirun.start.menu'), icon: Network, onClick: () => act.several(p) }]")
+  it("is in a known project's menu when several clusters exist, and starts a chat there", () => {
+    expect(row).toContain("known && canTurbo ? [{ label: t('multirun.start.menu'), icon: Network, onClick: () => act.several(p) }]")
     expect(projects).toContain('several: (p) => void startRun(p, go, toast)')
   })
-  it('is on the Agents page, which asks which project', () => {
-    expect(running).toContain("onClick={() => setSeveral(true)}>{t('multirun.start.menu')}")
+  it('is on the Agents page when several clusters exist, which asks which project', () => {
+    expect(running).toContain("canTurbo && <EButton icon={Network} onClick={() => setSeveral(true)}>{t('multirun.start.menu')}")
     expect(running).toContain('<RunPickDialog onClose={() => setSeveral(false)} />')
   })
   it('puts hpchub there first, then opens the chat tab', () => {
@@ -51,8 +51,9 @@ describe('One agent for a run', () => {
 })
 
 describe('Turbo in the chat', () => {
-  it("is a button in a Claude or ChatGPT chat's top bar, beside Limits", async () => {
+  it("is a button in a Claude or ChatGPT chat's top bar when several clusters exist, beside Limits", async () => {
     const view = (await import('../chat/ChatView.tsx?raw')).default
+    expect(view).toContain('hasSeveralClusters(clusters)')
     expect(view).toContain("(agent.id === 'claude' || agent.id === 'codex')")
     expect(view).toContain("{t('terminals.chat.runClusters.button')}")
     expect(view).toContain('{runClusters}\n        {limits}')

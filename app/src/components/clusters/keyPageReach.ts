@@ -26,12 +26,25 @@ export function watchReach(ask: () => Promise<boolean>, onAnswer: (reachable: bo
 }
 
 /** Whether the cluster's key page answers, asked every second while on. null: no answer yet. */
-export function useKeyPageReach(cluster: string, on: boolean): boolean | null {
-  const [reach, setReach] = useState<boolean | null>(null)
+export type ReachState = { reachable: boolean; viaVpn: boolean }
+
+export function useKeyPageReach(cluster: string, on: boolean): ReachState | null {
+  const [reach, setReach] = useState<ReachState | null>(null)
   useEffect(() => {
     if (!on) return
-    return watchReach(() => call<{ reachable: boolean }>('keys.page_reachable', { cluster }).then((r) => r.reachable),
-      setReach)
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const next = () => {
+      void call<{ reachable: boolean; via_vpn?: boolean }>('keys.page_reachable', { cluster })
+        .then((r) => ({ reachable: r.reachable, viaVpn: !!r.via_vpn }), () => null)
+        .then((r) => {
+          if (stopped) return
+          if (r !== null) setReach(r)
+          timer = setTimeout(next, EVERY_MS)
+        })
+    }
+    next()
+    return () => { stopped = true; clearTimeout(timer) }
   }, [cluster, on])
   return reach
 }
