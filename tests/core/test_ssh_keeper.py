@@ -69,7 +69,7 @@ def test_connection_survives_backend_restart_and_session_adopt(sshd, keeper, mon
     m1.start(timeout=30)
     assert m1.alive()
     assert asked == ["Password: ", fake_sshd.DUO]
-    assert m1.on_login("echo before-update").stdout.strip() == "before-update"
+    assert m1.on_login("echo before-update", fast=False).stdout.strip() == "before-update"
 
     # Backend restarts: m1 is discarded WITHOUT stop() (unlike Disconnect).
     del m1
@@ -89,7 +89,7 @@ def test_connection_survives_backend_restart_and_session_adopt(sshd, keeper, mon
     assert s.state == State.CONNECTED
     assert s.ssh is not None and s.ssh.alive()
     assert any("Picked up running SSH session" in line for line in adopt_lines)
-    assert s.ssh.on_login("echo after-update").stdout.strip() == "after-update"
+    assert s.ssh.on_login("echo after-update", fast=False).stdout.strip() == "after-update"
     assert len(sshd.duo) == 1  # no second Duo push!
 
     # Explicit Disconnect stops the kept connection in the keeper.

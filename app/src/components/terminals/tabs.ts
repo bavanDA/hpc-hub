@@ -313,7 +313,7 @@ export function letGo(tab: Tab, note: string, button?: string, action?: () => vo
   tab.pty = null  // closing takes its exit handler away, so the tab is set as ended here
   tab.ended = true
   tab.input.splice(0).forEach((h) => h.dispose())
-  const closed = id !== null ? ptyClose(id).catch(noted('Could not close a terminal')) : Promise.resolve()
+  const closed = id !== null ? ptyClose(id).catch(noted('Could not close a terminal')).then(() => {}) : Promise.resolve()
   lostNote(tab, note, button, action)
   return closed
 }
