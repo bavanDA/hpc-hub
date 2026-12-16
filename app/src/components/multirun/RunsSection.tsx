@@ -28,7 +28,7 @@ export function RunsSection() {
   const readBoard = useCallback((r: RunSummary) => {
     call<RunStatus>('multirun.status', where(r))
       .then((s) => setBoards((b) => ({ ...b, [runKey(r)]: s.board })))
-      .catch(() => {})  // its tab shows no state; its board says why once picked
+      .catch(() => {})  // quiet: its tab shows no state; its board says why once picked
   }, [])
   useEffect(() => { runs?.forEach(readBoard) }, [runs, readBoard])
   const onBoard = useCallback((r: RunSummary, s: RunStatus) => setBoards((b) => ({ ...b, [runKey(r)]: s.board })), [])
