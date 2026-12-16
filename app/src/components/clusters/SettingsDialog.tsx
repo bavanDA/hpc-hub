@@ -7,6 +7,8 @@ import { ConfirmDialog } from '../e/ConfirmDialog'
 import { DialogNote } from '../e/DialogNote'
 import { EDialog } from '../e/EDialog'
 import { MainButton } from '../e/MainButton'
+import { SaveAsk } from '../e/SaveAsk'
+import { saveThen } from '../e/saveThen'
 import { useToast } from '../useToast'
 import { AuthenticatorHelp } from './AuthenticatorHelp'
 import { KeySetupDialog } from './KeySetupDialog'
@@ -53,7 +55,9 @@ export function SettingsDialog({ cluster, hint, onClose, start = '', advanced = 
   const close = () => (changed ? setOpen('leave') : onClose())
   const label = d.username_label || t('clusters.settings.username')
 
-  async function save() {
+  /** true once saved; a failed save says why in the window, which stays open */
+  async function save(): Promise<boolean> {
+    if (!saved || !info) return false  // still reading the settings: Save is off
     setBusy(true)
     setError('')
     try {
@@ -63,10 +67,11 @@ export function SettingsDialog({ cluster, hint, onClose, start = '', advanced = 
         await call('clusters.set_login', { cluster: d.id, kind: 'vpn', username: vpnUser, password: vpnPassword })
       }
       toast(t('clusters.settings.dialog.saved', { name: shortName(d) }))
-      onClose()
+      return true
     } catch (e) {
       setError((e as Error).message)
       setBusy(false)
+      return false
     }
   }
 
@@ -110,13 +115,13 @@ export function SettingsDialog({ cluster, hint, onClose, start = '', advanced = 
       <EDialog title={part === 'server' && isServer(d) ? t('clusters.server.label') : part ? TITLES[part] : t('clusters.settings.dialog.title', { name: cluster.name })} width={580}
         onClose={close} onBack={part ? back : undefined}
         actions={part && part !== entry ? <MainButton onClick={back}>{t('common.done')}</MainButton>
-          : <MainButton disabled={busy || !saved || !info} onClick={save}>{t('common.save')}</MainButton>}>
+          : <MainButton disabled={busy || !saved || !info} onClick={() => void saveThen(save, onClose)}>{t('common.save')}</MainButton>}>
         {hint && (part === '' || part === 'login') && <DialogNote>{hint}</DialogNote>}
         {(error || login.failed) && <DialogNote error report={error || undefined}>{error || login.failed}</DialogNote>}
         <div className="pb-3">{pages[part]}</div>
       </EDialog>
-      {open === 'leave' && <ConfirmDialog title={t('clusters.settings.dialog.leaveTitle')} danger
-        keep={t('clusters.settings.dialog.keepEditing')} confirm={t('clusters.settings.dialog.throwAway')} onClose={() => setOpen(null)} onConfirm={onClose} />}
+      {open === 'leave' && <SaveAsk onSave={() => void saveThen(save, onClose)} onDiscard={onClose}
+        onClose={() => setOpen(null)} />}
       {open === 'key' && <KeySetupDialog cluster={d} onClose={() => setOpen(null)} onDone={keyDone} />}
       {open === 'code' && <AuthenticatorHelp cluster={d} onClose={() => setOpen(null)} />}
       {open === 'forget' && <ConfirmDialog danger

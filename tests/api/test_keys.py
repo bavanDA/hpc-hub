@@ -104,6 +104,28 @@ def test_test_needs_a_key_and_a_name_then_asks_the_cluster(home, monkeypatch):
     assert asked == [("jdoe", "bouchet.ycrc.yale.edu", 22, "Yale", True)]
 
 
+def test_an_email_is_never_tested_as_the_user_name(home, monkeypatch):
+    """2026-12-16: an email typed as the NetID got "Yale hasn't picked up your key yet", which it never will."""
+    keys.create()
+    monkeypatch.setattr(my_key, "test", lambda *a: pytest.fail("an email is never tried"))
+    with pytest.raises(ValueError, match="Yale signs in with your NetID, not your email"):
+        keys.test("yale", "jane.doe@yale.edu")
+    with pytest.raises(ValueError, match="NetID"):
+        keys.test("yale", "jdoe@example.edu")
+
+
+def test_opening_the_key_page_or_saying_the_key_is_there_counts_as_adding_it(home, monkeypatch, tmp_path):
+    """A Connect refused soon after says to wait for the cluster to pick the key up (connect/key_added.py)."""
+    from hpc_hub.connect import key_added
+    monkeypatch.setattr(key_added, "log_dir", lambda: tmp_path)
+    assert not key_added.lately("yale")
+    keys.page_open("yale")
+    assert key_added.lately("yale") and not key_added.lately("wulver")
+    keys.added("wulver")
+    assert key_added.lately("wulver")
+    assert not key_added.lately("wulver", now=__import__("time").time() + key_added.WINDOW + 1)
+
+
 class FakeMaster:
     """asyncssh's login as test_asyncssh sees it: what it asks, then how it ends."""
     prompts: list[str] = []

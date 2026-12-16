@@ -73,6 +73,16 @@ def test_list_dir_of_a_path_like_an_option_deletes_nothing(tmp_path, monkeypatch
     assert (tmp_path / "keep" / "work.txt").read_text() == "x"
 
 
+@pytest.mark.parametrize("path", ["!", "(", ")", ","])
+def test_list_dir_of_a_path_like_finds_own_signs_lists_that_folder(tmp_path, monkeypatch, path):
+    """find reads "!", "(", ")" and "," as its own words too, not as a folder (an agent's hpchub ls can name any)."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "keep").mkdir()
+    (tmp_path / path).mkdir()
+    (tmp_path / path / "in.txt").write_text("y")
+    assert [e.name for e in remote_fs.list_dir(LocalShell(), path)] == ["in.txt"]
+
+
 def test_places(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / "work").mkdir(parents=True)

@@ -290,16 +290,6 @@ export function ActionSheet({ title, actions, onClose }:
   )
 }
 
-/** X on a sheet with unsaved changes asks first. Returns the close to give the sheet and the question to render. */
-export function useAskBeforeClose(dirty: boolean, onClose: () => void): [() => void, ReactNode] {
-  const [asking, setAsking] = useState(false)
-  const close = () => (dirty ? setAsking(true) : onClose())
-  const ask = asking && <ConfirmSheet title={t('phone.ui.askBeforeClose.title')} keep={t('phone.ui.askBeforeClose.keep')}
-    confirm={t('phone.ui.askBeforeClose.confirm')} danger
-    onClose={() => setAsking(false)} onConfirm={onClose} />
-  return [close, ask]
-}
-
 /** Filters as a row of chips; several can be on (state filters), or exactly one when one is set. */
 export function Chips<T extends string>({ options, value, onChange, one = false }: {
   options: readonly (readonly [T, string])[]; value: T[]; onChange: (v: T[]) => void; one?: boolean
