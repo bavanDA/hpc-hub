@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from ..compute import limits as slurm_limits
 from ..core.text import message, t, tn
 from ..files import remote_fs
+from ..files.status import size_text
 from . import picks, visits
 from .mailbox import Request, still_waiting
 from .picks import folder_on
@@ -33,9 +34,14 @@ class Context:
     copy: Callable[[str, dict, dict], dict] | None = None
     copying: Callable[[str], int] = lambda run_id: 0  # the run's data copies still going
     sent: Callable[[], None] = lambda: None  # a run was submitted: look after its clusters (visits.py)
-    # Direct cross-cluster file/folder copy & transfer status for hpchub copy / hpchub transfers
-    file_copy: Callable[[str, str, str, str, list[str], str, bool, bool], dict] | None = None
+    # hpchub copy: (source cluster id, its path, destination cluster id, folder there, *, skip, how, folder,
+    # wait_until, fallback) -> the transfer; None: nothing can copy here
+    file_copy: Callable[..., dict] | None = None
+    # hpchub transfers: (transfer id or "") -> the copies hpchub started, or that one
     file_transfers: Callable[[str], dict] | None = None
+    # (source cluster id, its path, destination cluster id, folder there, how) -> (the route: cluster, globus or
+    # laptop; why it isn't Globus), known before the copy starts and nothing started
+    copy_route: Callable[[str, str, str, str, str], tuple[str, str]] | None = None
 
 
 class Declined(Exception):
@@ -391,45 +397,47 @@ def stop_from_app(run: dict, ctx: Context, cid: str) -> dict | None:
 
 _SYSTEM_ROOTS = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/opt", "/proc", "/root",
                  "/run", "/sbin", "/srv", "/sys", "/usr", "/var")
+COPY_WAIT = 540.0  # seconds after hpchub wrote its request: it waits 600 (hpchub WAIT), so the answer goes before
+VIA_COMPUTER_MAX = 50 * 1000 ** 3  # bytes: a bigger copy through this computer is refused (Globus, or ask the person)
+SIZE_WAIT = 60  # seconds du may take to size the source; longer: unknown size
+
+
+def _bad_chars(raw: str) -> bool:
+    return any(c in raw for c in ("\x00", "\n", "\r"))
 
 
 def _clean_path(raw: str) -> str:
-    if not raw or any(c in raw for c in ("\x00", "\n", "\r")):
-        raise ValueError("Path contains invalid characters")
+    if not raw or _bad_chars(raw):
+        raise ValueError(t("backend.multirun.mailbox.badChars"))
     if not raw.startswith(("/", "~")):
-        raise ValueError(f"Path must be absolute (starting with / or ~): {raw}")
+        raise ValueError(t("backend.multirun.mailbox.notAbsolute", path=raw))
     return raw
 
 
 def _canonical(ssh, path: str, *, existing: bool) -> str:
-    """Resolve symlinks and '..' on the remote cluster so security checks inspect the real target path."""
+    """The real path on the cluster, links and '..' resolved, so the checks see where it really goes. Nothing usable
+    printed (a readlink without -f/-m, a path that isn't there, an error): refused, never checked by its name only."""
     flag = "-f" if existing else "-m"
     res = ssh.run(f"readlink {flag} -- {remote_fs.q(path)}", timeout=30)
-    out = res.stdout.strip()
-    if out.startswith("/"):
-        return posixpath.normpath(out)
-    # Minimal test doubles whose fake ssh returns empty stdout fall back to lexical normalization
-    return posixpath.normpath(path)
+    out = (res.stdout or "").strip()
+    if res.returncode != 0 or not out.startswith("/") or _bad_chars(out):
+        raise ValueError(t("backend.multirun.mailbox.cantCheck", path=path))
+    return posixpath.normpath(out)
 
 
-def _assert_safe_agent_path(real: str, home: str, *, allow_home_root: bool, label: str) -> None:
-    """Block sensitive paths for agent-initiated hpchub ls/copy: dotfiles & hidden config/secret directories
-    (~/.ssh, ~/.claude, ~/.codex, ~/.gemini, ~/.cursor, ~/.local, ~/.config, ~/.hpc-hub, .bashrc, etc.),
-    whole $HOME as a copy source, root '/', and system directories."""
-    if not real.startswith("/") or any(c in real for c in ("\x00", "\n", "\r")):
-        raise ValueError(f"Invalid {label} path")
+def _assert_safe_agent_path(real: str, home: str, *, allow_home_root: bool) -> None:
+    """Paths an agent's hpchub ls and copy can't use: hidden files and folders (~/.ssh, ~/.claude, ~/.codex,
+    ~/.config, ~/.hpc-hub, .bashrc and the like), the whole home folder as a copy source, / and system folders."""
+    if not real.startswith("/") or _bad_chars(real):
+        raise ValueError(t("backend.multirun.mailbox.notAbsolute", path=real))
     clean = posixpath.normpath(real)
-    if clean == "/":
-        raise ValueError(f"Refusing {label} path '/'")
-    if any(clean == root or clean.startswith(root + "/") for root in _SYSTEM_ROOTS):
-        raise ValueError(f"Refusing system {label} path: {clean}")
-    parts = [p for p in clean.split("/") if p]
-    if any(p.startswith(".") for p in parts):
-        raise ValueError(f"Refusing hidden/dotfile {label} path (secrets and shell config cannot be accessed): {clean}")
+    if clean == "/" or any(clean == root or clean.startswith(root + "/") for root in _SYSTEM_ROOTS):
+        raise ValueError(t("backend.multirun.mailbox.systemPath", path=clean))
+    if any(p.startswith(".") for p in clean.split("/") if p):
+        raise ValueError(t("backend.multirun.mailbox.hiddenPath", path=clean))
     clean_home = posixpath.normpath(home) if home and home.startswith("/") else ""
-    if clean_home and not allow_home_root:
-        if clean == clean_home or clean_home.startswith(clean + "/"):
-            raise ValueError(f"Refusing to copy the entire home directory ({clean}); pick a subfolder instead")
+    if clean_home and not allow_home_root and (clean == clean_home or clean_home.startswith(clean + "/")):
+        raise ValueError(t("backend.multirun.mailbox.wholeHome", path=clean))
 
 
 def ls_files(req: Request, cid: str, ctx: Context) -> dict:
@@ -444,23 +452,44 @@ def ls_files(req: Request, cid: str, ctx: Context) -> dict:
                 "places": [{"label": p.label, "path": p.path, "kind": p.kind} for p in places]}
     _clean_path(path)
     expanded = remote_fs.expand(s.ssh, path)
-    if not expanded.startswith("/"):
-        raise ValueError(f"Path must be absolute: {path}")
     home = _canonical(s.ssh, remote_fs.home(s.ssh), existing=False)
-    _assert_safe_agent_path(expanded, home, allow_home_root=True, label="ls")
+    _assert_safe_agent_path(expanded, home, allow_home_root=True)
     real = _canonical(s.ssh, expanded, existing=True)
-    _assert_safe_agent_path(real, home, allow_home_root=True, label="ls")
+    _assert_safe_agent_path(real, home, allow_home_root=True)
     entries = [e for e in remote_fs.list_dir(s.ssh, real) if not e.name.startswith(".")]
     return {"cluster": target, "name": s.cfg.name, "path": real,
             "items": [{"name": e.name, "is_dir": e.is_dir, "size": e.size} for e in entries[:200]],
             "truncated": len(entries) > 200}
 
 
+def _size(ssh, path: str) -> int | None:
+    """Bytes in path (du -sb), or None when du fails or takes too long."""
+    try:
+        res = ssh.run(f"timeout {SIZE_WAIT} du -sb -- {remote_fs.q(path)}", timeout=SIZE_WAIT + 30)
+    except Exception:  # noqa: BLE001 - the question then says "unknown size"
+        return None
+    lines = (res.stdout or "").strip().splitlines()
+    first = lines[-1].split("\t", 1)[0].strip() if lines else ""
+    return int(first) if first.isdigit() else None
+
+
+def _route_text(route: str, why: str, fallback: bool, cluster: str) -> str:
+    if route == "cluster":
+        return t("backend.multirun.mailbox.routeCluster", cluster=cluster)
+    if route == "globus":
+        return t("backend.multirun.mailbox.routeAuto" if fallback else "backend.multirun.mailbox.routeGlobus")
+    if why:
+        return t("backend.multirun.mailbox.routeComputerWhy", why=why)
+    return t("backend.multirun.mailbox.routeComputer")
+
+
 def copy_files(req: Request, cid: str, ctx: Context) -> dict:
-    """Copy a file or folder between connected clusters through Globus or HPC Hub (asks the user first).
-    Blocks hidden dotfiles/secret directories (~/.ssh, ~/.claude, .bashrc, etc.), whole $HOME, and system paths."""
-    if not ctx.file_copy:
-        raise RuntimeError(t("backend.multirun.mailbox.noCopy"))
+    """Copy a file or folder between connected clusters with Globus or through this computer, after your yes. The
+    question says how big it is, which way it goes and that files of the same names there are replaced. Hidden
+    files and folders (~/.ssh, ~/.claude, .bashrc and the like), the whole home folder and system folders can't be
+    copied."""
+    if not ctx.file_copy or not ctx.copy_route:
+        raise RuntimeError(t("backend.multirun.mailbox.noFileCopy"))
     args = req.args or {}
     src_cid = str(args.get("from") or cid).strip()
     dst_cid = str(args.get("to") or "").strip()
@@ -480,8 +509,8 @@ def copy_files(req: Request, cid: str, ctx: Context) -> dict:
         raise ValueError(t("backend.multirun.mailbox.badHow", how=how))
     skip = [str(x).strip() for x in (args.get("skip") or []) if str(x).strip()]
     for name in skip:
-        if "/" in name or name in (".", "..") or name.startswith("-") or any(c in name for c in ("\x00", "\n", "\r")):
-            raise ValueError(f"Invalid skip name: {name}")
+        if "/" in name or name in (".", "..") or name.startswith("-") or _bad_chars(name):
+            raise ValueError(t("backend.multirun.mailbox.badSkip", name=name))
     wait = bool(args.get("wait", True))
     sessions = connected(ctx, list(dict.fromkeys([src_cid, dst_cid])))
     src, dst = sessions[src_cid], sessions[dst_cid]
@@ -489,15 +518,15 @@ def copy_files(req: Request, cid: str, ctx: Context) -> dict:
     dst_expanded = remote_fs.expand(dst.ssh, into)
     src_home = _canonical(src.ssh, remote_fs.home(src.ssh), existing=False)
     dst_home = _canonical(dst.ssh, remote_fs.home(dst.ssh), existing=False)
-    _assert_safe_agent_path(src_expanded, src_home, allow_home_root=False, label="source")
-    _assert_safe_agent_path(dst_expanded, dst_home, allow_home_root=True, label="destination")
+    _assert_safe_agent_path(src_expanded, src_home, allow_home_root=False)
+    _assert_safe_agent_path(dst_expanded, dst_home, allow_home_root=True)
     src_real = _canonical(src.ssh, src_expanded, existing=True)
     dst_dir_real = _canonical(dst.ssh, dst_expanded, existing=False)
-    _assert_safe_agent_path(src_real, src_home, allow_home_root=False, label="source")
-    _assert_safe_agent_path(dst_dir_real, dst_home, allow_home_root=True, label="destination")
+    _assert_safe_agent_path(src_real, src_home, allow_home_root=False)
+    _assert_safe_agent_path(dst_dir_real, dst_home, allow_home_root=True)
     landing = posixpath.basename(src_real.rstrip("/"))
     if not landing or landing.startswith(".") or (dst_dir_real == dst_home and landing == "bin"):
-        raise ValueError(f"Refusing destination name '{landing}' in {dst_dir_real}")
+        raise ValueError(t("backend.multirun.mailbox.badLanding", name=landing, folder=dst_dir_real))
     probe = src.ssh.run(
         f"if [ -d {remote_fs.q(src_real)} ]; then echo dir; "
         f"elif [ -e {remote_fs.q(src_real)} ]; then echo file; fi",
@@ -505,19 +534,29 @@ def copy_files(req: Request, cid: str, ctx: Context) -> dict:
     ).stdout.strip()
     if probe not in ("dir", "file"):
         raise ValueError(t("backend.multirun.mailbox.noPath", path=src_real, cluster=src.cfg.name))
-    is_dir = probe == "dir"
+    size = _size(src.ssh, src_real)
+    route, why = ctx.copy_route(src_cid, src_real, dst_cid, dst_dir_real, how)
+    big = size is not None and size > VIA_COMPUTER_MAX
+    if route == "laptop" and big:
+        raise ValueError(t("backend.multirun.mailbox.tooBig", size=size_text(size),
+                           limit=size_text(VIA_COMPUTER_MAX)))
+    fallback = route == "globus" and how == "auto" and not big  # Globus can't start it: through this computer
     _asked(
         req, cid, ctx,
         t("backend.multirun.mailbox.copyTitle"),
         t("backend.multirun.mailbox.copyText", src_cluster=src.cfg.name, src_path=src_real,
-          dst_cluster=dst.cfg.name, dst_dir=dst_dir_real),
+          size=size_text(size) if size is not None else t("backend.multirun.mailbox.unknownSize"),
+          dst_cluster=dst.cfg.name, dst_dir=dst_dir_real, route=_route_text(route, why, fallback, src.cfg.name)),
         t("backend.multirun.mailbox.copyBtn"),
     )
-    return ctx.file_copy(src_cid, src_real, dst_cid, dst_dir_real, skip, how, is_dir, wait)
+    wait_until = (req.since or time.monotonic()) + COPY_WAIT if wait else 0.0
+    got = ctx.file_copy(src_cid, src_real, dst_cid, dst_dir_real, skip=skip, how=route, folder=probe == "dir",
+                        wait_until=wait_until, fallback=fallback)
+    return {**({"note": why} if why else {}), **got}
 
 
 def transfers_op(req: Request, _cid: str, ctx: Context) -> dict:
-    """List running/recent file transfers, or return one transfer by id."""
+    """The copies hpchub copy started (not the ones started in the app), or one of them by id."""
     if not ctx.file_transfers:
         return {"transfers": []}
     tid = str((req.args or {}).get("id") or "").strip()

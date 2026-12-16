@@ -26,7 +26,7 @@ OPS = [
     ("ls", "list storage folders or files on another connected cluster", '{"cluster": "wulver", "path": ""}'),
     ("copy", "copy a file or folder between connected clusters (HPC Hub asks first)",
      '{"path": "results", "to": "wulver", "into": "/scratch/you", "how": "auto|globus|laptop", "wait": true}'),
-    ("transfers", "check progress of running and recent copies", '{"id": ""}'),
+    ("transfers", "how the copies hpchub started are going", '{"id": ""}'),
 ]
 NAMES = [name for name, _, _ in OPS]
 MAILBOX = os.path.join(os.path.expanduser("~"), ".hpc-hub", "mailbox")

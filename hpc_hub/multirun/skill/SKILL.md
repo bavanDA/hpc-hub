@@ -83,17 +83,21 @@ with no run lists the runs in this project.
 
 When the user asks you to copy a file or folder to or from another cluster:
 
-1. Run `hpchub clusters` to see the connected cluster IDs (e.g. `yale`, `wulver`, `sdsc`, `delta`).
-2. Run `hpchub ls '{"cluster": "<target>", "path": ""}'` to discover the user's storage folders (`home`, `scratch`,
-   `project`) on the target cluster, or pass a `"path"` to inspect a specific folder.
+1. Run `hpchub clusters` to see the connected cluster ids.
+2. Run `hpchub ls '{"cluster": "<target>", "path": ""}'` to see the user's storage folders (home, scratch,
+   project) on that cluster, or give a `"path"` to list one folder.
 3. Run `hpchub copy '{"path": "<file-or-folder>", "to": "<target>", "into": "<dest-folder>", "how": "auto", "wait": true}'`.
-   - `"from"` defaults to the cluster you are running on; set `"from": "<other>"` and `"to": "<here>"` to pull files.
-   - `"path"` may be relative to your current directory or absolute.
-   - `"how": "auto"` uses Globus when ready (auto-starting Globus Connect Personal if needed) and falls back to
-     transferring through HPC Hub automatically so copies succeed without manual Globus setup.
-   - Optional `"skip": ["logs", ".git"]` excludes subfolder names; set `"wait": false` for huge background copies
-     and monitor with `hpchub transfers '{"id": "<transfer-id>"}'`.
-   - HPC Hub asks the user to confirm before starting the copy.
+   - `"from"` is the cluster you run on unless you name another; set `"from": "<other>"` and `"to": "<here>"` to
+     pull files here.
+   - `"path"` may be relative to your current folder, or a full path.
+   - `"how": "auto"` uses Globus when both clusters are set up for it, else copies through the user's computer.
+     Over 50 GB through the computer is refused: then use `"how": "globus"` or ask the user.
+   - `"skip": ["logs"]` leaves out subfolders by name. With `"wait": false` it answers at once; check on the copy
+     with `hpchub transfers '{"id": "<transfer-id>"}'`. `hpchub transfers` lists only the copies hpchub started.
+   - HPC Hub asks the user first, showing the size, the way it goes, and that files with the same names in the
+     destination are replaced.
+   - Hidden files and folders (names starting with a dot), the whole home folder and system folders can't be
+     copied or listed.
 
 ## Rules
 

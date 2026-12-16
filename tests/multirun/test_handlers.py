@@ -2,6 +2,7 @@
 in the app (and while hpchub still waits), and every failure becomes an error answer. Part A's ops are stand-ins
 here (tests/multirun/test_end_to_end.py runs the real ones); its plan and run files are real."""
 
+import posixpath
 from types import SimpleNamespace
 
 import pytest
@@ -432,115 +433,177 @@ def test_a_queue_for_small_jobs_in_the_settings_is_not_the_runs(world):
 
 # -- cross-cluster ls, copy and transfers for agents -----------------------------------------------------------
 
-def test_ls_lists_places_and_folder_without_asking(world, monkeypatch):
-    import subprocess
+class Cluster:
+    """A cluster's ssh for hpchub ls and copy: readlink resolves links like GNU readlink -f/-m does (gnu=False: a
+    BSD readlink, which has no -m and prints nothing), du -sb gives size, and the rest says what the path is."""
 
+    def __init__(self, links=None, kind="dir", size=None, gnu=True):
+        self.links, self.kind, self.size, self.gnu, self.ran = links or {}, kind, size, gnu, []
+
+    def run(self, cmd, timeout=30):
+        import shlex
+        import subprocess
+        self.ran.append(cmd)
+        words = shlex.split(cmd)
+        if words[0] == "readlink":
+            if not self.gnu:
+                return subprocess.CompletedProcess(cmd, 1, "", "readlink: illegal option -- m\n")
+            path = posixpath.normpath(words[-1])
+            for link, real in self.links.items():
+                if path == link or path.startswith(link + "/"):
+                    path = real + path[len(link):]
+            return subprocess.CompletedProcess(cmd, 0, path + "\n", "")
+        if "du" in words:
+            got = f"{self.size}\t{words[-1]}\n" if self.size is not None else ""
+            return subprocess.CompletedProcess(cmd, 0 if got else 124, got, "")
+        return subprocess.CompletedProcess(cmd, 0, self.kind + "\n", "")
+
+
+@pytest.fixture
+def clusters(world, monkeypatch):
+    from hpc_hub.files import remote_fs
+    world.up["wulver"].ssh, world.up["yale"].ssh = Cluster(), Cluster()
+    monkeypatch.setattr(remote_fs, "home", lambda ssh: "/home/jdoe")
+    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/home/jdoe" + p[1:] if p.startswith("~") else p)
+    world.copied, world.routes = [], []
+    world.route = ("laptop", "")
+
+    def file_copy(*a, **kw):
+        world.copied.append((a, kw))
+        return {"id": "tr1", "how": kw["how"], "finished": True}
+
+    def copy_route(*a):
+        world.routes.append(a)
+        return world.route
+    world.ctx.file_copy, world.ctx.copy_route = file_copy, copy_route
+    world.ctx.file_transfers = lambda tid: {"transfer": {"id": tid, "finished": True}} if tid else {"transfers": []}
+    return world
+
+
+def test_ls_lists_places_and_folder_without_asking(clusters, monkeypatch):
     from hpc_hub.files import remote_fs
 
-    world.up["yale"].ssh = SimpleNamespace(
-        run=lambda cmd, timeout=30: subprocess.CompletedProcess(cmd, 0, "", ""))
-    monkeypatch.setattr(remote_fs, "home", lambda ssh: "/home/u")
-    monkeypatch.setattr(remote_fs, "places", lambda ssh: [remote_fs.Place("Home", "/home/u", "home"),
-                                                          remote_fs.Place("Scratch", "/scratch/g/u", "scratch")])
-    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/scratch/g/u" if p == "/scratch/g/u" else p)
+    monkeypatch.setattr(remote_fs, "places", lambda ssh: [remote_fs.Place("Home", "/home/jdoe", "home"),
+                                                          remote_fs.Place("Scratch", "/scratch/groupA/jdoe",
+                                                                          "scratch")])
     monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [remote_fs.Entry("results", "d", 0, 0),
                                                                remote_fs.Entry(".ssh", "d", 0, 0),
                                                                remote_fs.Entry("a.txt", "f", 12, 0)])
-    got = _ask(world, "ls", {"cluster": "yale"})
-    assert got["ok"] and len(got["result"]["places"]) == 2 and world.asked == []
-    got2 = _ask(world, "ls", {"cluster": "yale", "path": "/scratch/g/u"})
+    got = _ask(clusters, "ls", {"cluster": "yale"})
+    assert got["ok"] and len(got["result"]["places"]) == 2 and clusters.asked == []
+    got2 = _ask(clusters, "ls", {"cluster": "yale", "path": "/scratch/groupA/jdoe"})
     assert got2["ok"] and [i["name"] for i in got2["result"]["items"]] == ["results", "a.txt"]
 
 
-def test_ls_blocks_find_flag_injection_and_hidden_paths(world, monkeypatch, tmp_path):
-    """Security: passing '-delete' or '~/.ssh' to hpchub ls or remote_fs.list_dir must NEVER delete files or read
-    secret folders."""
-    import subprocess
-
+def test_ls_blocks_find_words_hidden_and_system_paths(clusters, monkeypatch):
     from hpc_hub.files import remote_fs
-    from tests.helpers import LocalShell
 
-    # 1. Direct remote_fs.list_dir('-delete') on a real directory containing a file must NOT delete anything!
-    victim = tmp_path / "important.txt"
-    victim.write_text("keep me")
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(remote_fs.FsError):
-        remote_fs.list_dir(LocalShell(), "-delete")
-    assert victim.exists() and victim.read_text() == "keep me"
-
-    # 2. hpchub ls rejects find flags, relative paths, hidden dot-directories, and system directories
-    world.up["yale"].ssh = SimpleNamespace(
-        run=lambda cmd, timeout=30: subprocess.CompletedProcess(cmd, 0, "", ""))
-    monkeypatch.setattr(remote_fs, "home", lambda ssh: "/home/u")
-    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/home/u" + p[1:] if p.startswith("~") else p)
-    for bad in ("-delete", "-exec", "~/.ssh", "~/.claude", "/home/u/.bashrc", "/etc", "/"):
-        got = _ask(world, "ls", {"cluster": "yale", "path": bad})
+    listed = []
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: listed.append(p) or [])
+    for bad in ("-delete", "-exec", "~/.ssh", "~/.claude", "/home/jdoe/.bashrc", "/etc", "/"):
+        got = _ask(clusters, "ls", {"cluster": "yale", "path": bad})
         assert not got["ok"], f"ls should have blocked {bad!r}: {got}"
+    assert listed == []
 
 
-def test_copy_asks_user_resolves_relative_path_and_returns_status(world, monkeypatch):
-    import subprocess
-
+def test_a_link_into_ssh_keys_is_refused_by_where_it_goes(clusters, monkeypatch):
     from hpc_hub.files import remote_fs
 
-    copied = []
-    world.ctx.file_copy = lambda *a: copied.append(a) or {"id": "tr1", "how": "laptop", "finished": True}
-    world.ctx.file_transfers = lambda tid: {"transfer": {"id": tid, "finished": True}} if tid else {"transfers": []}
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [])
+    clusters.up["yale"].ssh.links = {"/home/jdoe/proj/keys": "/home/jdoe/.ssh"}
+    got = _ask(clusters, "ls", {"cluster": "yale", "path": "/home/jdoe/proj/keys"})
+    assert not got["ok"] and "/home/jdoe/.ssh is hidden" in got["error"]
+    got = _ask(clusters, "copy", {"from": "yale", "path": "/home/jdoe/proj/keys/id_ed25519", "to": "wulver",
+                                  "into": "/scratch/groupA/jdoe"})
+    assert not got["ok"] and "/home/jdoe/.ssh/id_ed25519 is hidden" in got["error"]
+    assert clusters.copied == [] and clusters.asked == []
 
-    def fake_run(cmd, timeout=30):
-        if cmd.startswith("readlink "):
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        return subprocess.CompletedProcess(cmd, 0, "dir\n", "")
 
-    world.up["wulver"].ssh = SimpleNamespace(run=fake_run)
-    world.up["yale"].ssh = SimpleNamespace(run=fake_run)
-    monkeypatch.setattr(remote_fs, "home", lambda ssh: "/home/u")
-    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/home/u" + p[1:] if p.startswith("~") else p)
+def test_a_path_readlink_cant_resolve_is_refused_not_checked_by_its_name(clusters, monkeypatch):
+    """No GNU readlink (BSD has no -m) or an error: the link above would pass a check of the name alone."""
+    from hpc_hub.files import remote_fs
 
-    got = _ask(world, "copy", {"path": "results", "to": "yale", "into": "/scratch/u", "how": "auto"})
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [])
+    clusters.up["yale"].ssh.gnu = False
+    clusters.up["yale"].ssh.links = {"/home/jdoe/proj/keys": "/home/jdoe/.ssh"}
+    got = _ask(clusters, "ls", {"cluster": "yale", "path": "/home/jdoe/proj/keys"})
+    assert not got["ok"] and "couldn't check where" in got["error"]
+    got = _ask(clusters, "copy", {"from": "yale", "path": "/home/jdoe/proj/keys/id_ed25519", "to": "wulver",
+                                  "into": "/scratch/groupA/jdoe"})
+    assert not got["ok"] and "couldn't check where" in got["error"]
+    assert clusters.copied == [] and clusters.asked == []
+
+
+def test_copy_asks_with_size_route_and_replacing_then_starts_it(clusters):
+    clusters.up["wulver"].ssh.size = 12_300_000_000
+    clusters.route = ("globus", "")
+    got = _ask(clusters, "copy", {"path": "results", "to": "yale", "into": "/scratch/groupA/jdoe", "how": "auto"})
     assert got["ok"] and got["result"]["id"] == "tr1"
-    assert len(world.asked) == 1 and "Wulver:/home/jdoe/proj/results" in world.asked[0][2]
-    assert copied == [("wulver", "/home/jdoe/proj/results", "yale", "/scratch/u", [], "auto", True, True)]
-    tr = _ask(world, "transfers", {"id": "tr1"})
+    text = clusters.asked[0][2]
+    assert "Wulver:/home/jdoe/proj/results (12.3 GB) into Yale:/scratch/groupA/jdoe" in text
+    assert "It goes with Globus. If Globus can't start it, it goes through this computer." in text
+    assert "Files and folders there with the same names are replaced." in text
+    assert clusters.routes == [("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", "auto")]
+    (args, kw), = clusters.copied
+    assert args == ("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe")
+    assert kw["how"] == "globus" and kw["fallback"] and kw["folder"] and kw["skip"] == []
+    tr = _ask(clusters, "transfers", {"id": "tr1"})
     assert tr == {"ok": True, "result": {"transfer": {"id": "tr1", "finished": True}}}
 
 
-def test_copy_blocks_ssh_keys_agent_credentials_home_and_bashrc_overwrite(world, monkeypatch):
-    """Security: agents cannot pull SSH keys, Claude/Codex credentials, or whole $HOME, nor overwrite .bashrc
-    or write into ~/.ssh / ~/.local/bin / ~/bin, even through symlinks."""
-    import subprocess
+def test_copy_through_this_computer_says_why_and_an_unknown_size(clusters):
+    clusters.route = ("laptop", "Sign in to Globus first, on the Globus page")
+    got = _ask(clusters, "copy", {"path": "results", "to": "yale", "into": "/scratch/groupA/jdoe"})
+    assert got["ok"] and got["result"]["note"] == "Sign in to Globus first, on the Globus page"
+    text = clusters.asked[0][2]
+    assert "(unknown size)" in text and "It goes through this computer, as Globus can't be used (Sign in" in text
+    assert clusters.copied[0][1]["fallback"] is False
 
-    from hpc_hub.files import remote_fs
 
-    copied = []
-    world.ctx.file_copy = lambda *a: copied.append(a) or {"id": "tr1"}
+def test_a_big_copy_through_this_computer_is_refused_before_asking(clusters):
+    clusters.up["wulver"].ssh.size = 60_000_000_000
+    got = _ask(clusters, "copy", {"path": "results", "to": "yale", "into": "/scratch/groupA/jdoe"})
+    assert not got["ok"] and "60.0 GB is too much to copy through this computer" in got["error"]
+    assert '"how": "globus"' in got["error"] and clusters.asked == [] and clusters.copied == []
+    clusters.route = ("globus", "")  # with Globus it may go, but never falls back to this computer
+    got = _ask(clusters, "copy", {"path": "results", "to": "yale", "into": "/scratch/groupA/jdoe"})
+    assert got["ok"] and clusters.copied[0][1]["fallback"] is False
+    assert "If Globus can't start it" not in clusters.asked[0][2]
 
-    def fake_run(cmd, timeout=30):
-        if "sneaky_link" in cmd and cmd.startswith("readlink -f"):
-            return subprocess.CompletedProcess(cmd, 0, "/home/u/.ssh/id_ed25519\n", "")
-        if cmd.startswith("readlink "):
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        return subprocess.CompletedProcess(cmd, 0, "file\n", "")
 
-    world.up["wulver"].ssh = SimpleNamespace(run=fake_run)
-    world.up["yale"].ssh = SimpleNamespace(run=fake_run)
-    monkeypatch.setattr(remote_fs, "home", lambda ssh: "/home/u")
-    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/home/u" + p[1:] if p.startswith("~") else p)
+def test_copy_waits_until_540_s_after_hpchub_wrote_the_request(clusters):
+    """hpchub gives up 600 s after writing its request: a slow yes leaves the copy less time to wait, not more."""
+    import time as clock
 
+    since = clock.monotonic() - 300  # the person took 5 minutes to say yes
+    req = Request("a1", "copy", {"path": "results", "to": "yale", "into": "/scratch/groupA/jdoe"},
+                  "/home/jdoe/proj", 1700000000.0, home="/home/jdoe", since=since)
+    assert handlers.handle(req, "wulver", clusters.ctx)["ok"]
+    assert clusters.copied[0][1]["wait_until"] == since + handlers.COPY_WAIT
+    _ask(clusters, "copy", {"path": "results", "to": "yale", "into": "/scratch/groupA/jdoe", "wait": False})
+    assert clusters.copied[1][1]["wait_until"] == 0.0
+
+
+def test_copy_blocks_ssh_keys_agent_credentials_home_and_bashrc_overwrite(clusters):
+    """Agents can't pull SSH keys, agent sign-ins or the whole home folder, nor overwrite .bashrc or write into
+    ~/.ssh, ~/.local/bin or ~/bin, also through links."""
+    clusters.up["yale"].ssh.links = {"/home/jdoe/proj/sneaky_link": "/home/jdoe/.ssh/id_ed25519"}
+    clusters.up["wulver"].ssh.kind = clusters.up["yale"].ssh.kind = "file"
     blocked = [
-        {"from": "yale", "path": "~/.ssh/id_ed25519", "to": "wulver", "into": "/scratch/u"},
-        {"from": "yale", "path": "~/.claude", "to": "wulver", "into": "/scratch/u"},
-        {"from": "yale", "path": "~", "to": "wulver", "into": "/scratch/u"},
-        {"from": "yale", "path": "/home/u", "to": "wulver", "into": "/scratch/u"},
-        {"from": "yale", "path": "/home/u/proj/sneaky_link", "to": "wulver", "into": "/scratch/u"},
+        {"from": "yale", "path": "~/.ssh/id_ed25519", "to": "wulver", "into": "/scratch/groupA/jdoe"},
+        {"from": "yale", "path": "~/.claude", "to": "wulver", "into": "/scratch/groupA/jdoe"},
+        {"from": "yale", "path": "~", "to": "wulver", "into": "/scratch/groupA/jdoe"},
+        {"from": "yale", "path": "/home/jdoe", "to": "wulver", "into": "/scratch/groupA/jdoe"},
+        {"from": "yale", "path": "/home/jdoe/proj/sneaky_link", "to": "wulver", "into": "/scratch/groupA/jdoe"},
         {"path": ".bashrc", "to": "yale", "into": "~"},
         {"path": "/home/jdoe/proj/.bashrc", "to": "yale", "into": "~"},
         {"path": "results", "to": "yale", "into": "~/.ssh"},
         {"path": "results", "to": "yale", "into": "~/.local/bin"},
         {"path": "/home/jdoe/bin", "to": "yale", "into": "~"},
-        {"from": "yale", "path": "/etc/passwd", "to": "wulver", "into": "/scratch/u"},
+        {"from": "yale", "path": "/etc/passwd", "to": "wulver", "into": "/scratch/groupA/jdoe"},
+        {"path": "results", "to": "yale", "into": "/scratch/groupA/jdoe", "skip": ["../x"]},
     ]
     for args in blocked:
-        got = _ask(world, "copy", args)
+        got = _ask(clusters, "copy", args)
         assert not got["ok"], f"copy should have blocked {args!r}: {got}"
-    assert copied == [] and world.asked == []
+    assert clusters.copied == [] and clusters.asked == []
