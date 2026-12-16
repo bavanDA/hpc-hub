@@ -3236,6 +3236,14 @@
         "jobsHereTip": "Untick to keep {cluster} in the run with no jobs. It can still hold the project or run the agent.",
         "jobsOff": "{cluster} stays in the run but gets no jobs.",
         "allOff": "Turn on Jobs here for at least one cluster."
+      },
+      "restart": {
+        "button": "Restart",
+        "tip": "Restart {who} here and continue this chat",
+        "confirmTitle": "Restart {who}?",
+        "confirmText": "The current reply stops.",
+        "done": "{who} restarted and resumed this chat.",
+        "fresh": "{who} restarted with a new chat. No chat was saved yet."
       }
     },
     "page": {
@@ -7502,7 +7510,9 @@
       "answerFirst": "Answer {agent}'s question first",
       "modeNotOffered": "{agent} didn't offer that mode. Some modes are only there when {agent} starts with them",
       "connectionLost": "The connection to {cluster} was lost. Reconnect it, then copy again.",
-      "failedExit": "{what} (exit {code})"
+      "failedExit": "{what} (exit {code})",
+      "restartNotOurs": "HPC Hub didn't start an agent in this tab",
+      "badChatId": "That chat id looks wrong"
     },
     "agents": {
       "couldNotSet": "could not set {setting}",

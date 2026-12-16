@@ -11,7 +11,7 @@ import uuid
 from concurrent.futures import Future
 from dataclasses import asdict, replace
 
-from ...agents import ask_all, catalog, chat_cache, notes, permissions
+from ...agents import ask_all, catalog, chat_agents, chat_agy, chat_cache, chat_view, notes, permissions
 from ...agents import chats as chat_store
 from ...compute import slurm
 from ...compute.limits import slurm_time
@@ -24,6 +24,7 @@ from ...files import remote_fs
 from ...terminals import tmux
 from ..hub import hub
 from ..server import method
+from . import chat as chat_methods
 from .clusters import _profile
 
 CHAT_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -174,7 +175,7 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     a = _agent(agent)
     c = getattr(s.cfg, a.id)
     if chat_id and not CHAT_ID.match(chat_id):
-        raise ValueError("That chat id looks wrong")
+        raise ValueError(t("backend.chat.badChatId"))
     folder = folder.strip() or "~"
     picked = _profile(c.compute if c.compute.cpus else s.cfg.profile, profile) if profile else None
     _set_options(a, c, options or {})
@@ -189,20 +190,7 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     hub().save_clusters()
 
     progress(cluster, f"Checking {a.name} on {s.cfg.name}…")
-    found = remote.look(s.ssh, c.command or a.id)
-    ours = (c.command or a.id) == _default_command(a) and a.id in catalog.INSTALL
-    if not found.kind:
-        if ours:
-            raise catalog.NotInstalled(f"{a.name} isn't installed on {s.cfg.name}")
-        raise RuntimeError(f"{a.name} not found: '{c.command}' is not on PATH or in ~/.bashrc on {s.cfg.name}")
-    run_as = c
-    if found.needs and found.native:  # an old npm copy comes first on PATH: the installed one runs instead
-        run_as = replace(c, command=found.native)
-    elif found.needs and ours:
-        raise catalog.NotInstalled(f"{a.name} on {s.cfg.name} is the Node.js version, and Node.js isn't there. "
-                                   f"Install {a.name} on its own, which needs nothing else")
-    elif found.needs:
-        raise RuntimeError(f"'{c.command}' needs Node.js, which isn't on {s.cfg.name}: load it in ~/.bashrc")
+    run_as = _runnable(s, a, c)
     # a server without Slurm: on the server itself (the choice stays saved)
     new_node = c.new_node and _slurm(s) and not session_node
     if new_node:
@@ -227,6 +215,74 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     line = catalog.command(a, run_as, chat_id, task, session_id, tag if a is catalog.AGY else "")
     return _tab(s, node, f"hpchub-{a.id}-{node.job_id}-{tag}", line, folder, title,
                 tmux.AGENT_COLORS.get(a.id, ""))
+
+
+def _runnable(s, a: catalog.Agent, c):
+    """The settings the agent runs with: c, or c with the installed copy when an old npm copy that needs Node.js
+    comes first on PATH. Raises when the agent isn't there or can't run."""
+    found = remote.look(s.ssh, c.command or a.id)
+    ours = (c.command or a.id) == _default_command(a) and a.id in catalog.INSTALL
+    if not found.kind:
+        if ours:
+            raise catalog.NotInstalled(f"{a.name} isn't installed on {s.cfg.name}")
+        raise RuntimeError(f"{a.name} not found: '{c.command}' is not on PATH or in ~/.bashrc on {s.cfg.name}")
+    if found.needs and found.native:  # an old npm copy comes first on PATH: the installed one runs instead
+        return replace(c, command=found.native)
+    if found.needs and ours:
+        raise catalog.NotInstalled(f"{a.name} on {s.cfg.name} is the Node.js version, and Node.js isn't there. "
+                                   f"Install {a.name} on its own, which needs nothing else")
+    if found.needs:
+        raise RuntimeError(f"'{c.command}' needs Node.js, which isn't on {s.cfg.name}: load it in ~/.bashrc")
+    return c
+
+
+# an agent tab HPC Hub started: hpchub-<agent>-<job>-<tag> (host-<tag> on a server without Slurm), as the Chat view
+# readers take them (chat_view.TAG, codex_where.TAB)
+AGENT_TAB = re.compile(r"^hpchub-(claude|agy|cursor)-(?:host-|\d*-?)[0-9a-f]{8}$"
+                       r"|^hpchub-(codex)-(?:\d+-|host-)?(?:[0-9a-f]{8}|\d{6})$")
+
+
+def restart_line(a: catalog.Agent, run_as, session: str, node: str, chat_id: str, folder: str) -> str:
+    """The shell line that starts the agent again in its tab's own tmux session (the pane's program, the agent, hung
+    or not, or the shell it left, is ended and replaced): with chat_id, resumed in folder with its own resume option
+    (catalog.command); without, the pane's first command again, so a chat nothing was saved in yet starts as it did."""
+    target = shlex.quote(f"={session}:")
+    if not chat_id:
+        return tmux.on(node, f"tmux respawn-pane -k -t {target}")
+    tag = chat_agy.tag_of(session) if a is catalog.AGY else ""  # agy logs to the same file the Chat view reads
+    line = catalog.command(a, run_as, chat_id, tag=tag)
+    return tmux.on(node, f"tmux respawn-pane -k -t {target} {shlex.quote(remote.node_shell(folder or '~', line))}")
+
+
+@method("tools.agent_restart", slow=True)
+def agent_restart(cluster: str, session: str, node: str = "", title: str = "", force: bool = False) -> dict:
+    """Restart: the agent of a tab started again in the tab's own session on its node, going on with the same chat
+    (chat.where finds it; each agent's resume option takes it). For an agent that exited or hung as much as for one
+    that runs. Only a tab HPC Hub started an agent in (its tmux name says so): no job and no other session is
+    touched. While the agent replies, nothing happens unless force (you said the reply may stop): {busy: true}."""
+    m = AGENT_TAB.match(session)
+    if not m:
+        raise ValueError(t("backend.chat.restartNotOurs"))
+    a = _agent(m.group(1) or m.group(2))
+    s = hub().connected(cluster)
+    look = chat_agents.agent(session).module
+    now = look.screen(s.ssh, session, node)
+    if now.get("gone"):
+        raise RuntimeError(t("backend.chat.ended", agent=a.name))
+    if now.get("busy") and not force:
+        return {"restarted": False, "busy": True}
+    run_as = _runnable(s, a, getattr(s.cfg, a.id))
+    try:
+        found = chat_methods.where(cluster, session, title)
+    except chat_view.NotSaved:  # nothing said to it yet: it starts as it first did
+        found = {"chat_id": "", "folder": ""}
+    chat_id = found["chat_id"]
+    if chat_id and not CHAT_ID.match(chat_id):
+        raise ValueError(t("backend.chat.badChatId"))
+    folder = (found["folder"] or tmux.folder_of(s.ssh, session, node)) if chat_id else ""
+    tmux.run(s.ssh, restart_line(a, run_as, session, node, chat_id, folder))
+    hub().log(s, f"Restarted {a.name} in {session}" + (" (same chat)" if chat_id else " (new start)"))
+    return {"restarted": True, "resumed": bool(chat_id)}
 
 
 def _default_command(a: catalog.Agent) -> str:

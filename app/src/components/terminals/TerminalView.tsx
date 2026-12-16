@@ -7,6 +7,8 @@ import { t } from '../../i18n'
 import { useGo } from '../../nav'
 import { ChatTitle } from '../chat/ChatTitle'
 import { ChatView } from '../chat/ChatView'
+import { offersRestart } from '../chat/restart'
+import { RestartButton } from '../chat/RestartButton'
 import { FileView } from '../chat/FileView'
 import { openSpot } from '../chat/openSpot'
 import { chatAgentOf } from '../chat/agents'
@@ -113,7 +115,9 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
         </div>
       ))}
       {chats && !chat && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2">{toggle}{title}</div>
+        <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2">{toggle}{title}
+          {/* the agent started again in this session, same chat; not while its session is over or coming back */}
+          {offersRestart(tab, card) && agent && <><span className="flex-1" /><RestartButton tab={tab} who={agent.name} /></>}</div>
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {rail ? <HistoryFrame tab={tab} shown={shown}>{terminal}</HistoryFrame> : terminal}
