@@ -86,6 +86,7 @@ GNU_TOOLS = {
     "files/test_remote_fs.py::test_list_dir_follows_link",
     "files/test_remote_fs.py::test_places",
     "files/test_remote_fs.py::test_list_dir_of_a_path_like_an_option_deletes_nothing",  # find -printf
+    "files/test_remote_fs.py::test_list_dir_of_a_path_like_finds_own_signs_lists_that_folder",  # find -printf
     "files/test_transfer.py::test_copy_folder_between_shells",
     "files/test_transfer.py::test_copy_leaves_out_skipped_subfolders",
     # the backup's scan is GNU find -printf, its jobs use readlink -f and GNU df
