@@ -17,6 +17,8 @@ import { NodeWindow } from './terminals/workspace/NodeWindow'
 import { ClusterBringNote } from './terminals/workspace/Notes'
 import { shortName } from './clusters/loginCopy'
 import { LogView } from './clusters/LogView'
+import { resetCluster, resetItems } from './clusters/reset'
+import { ResetDialog } from './clusters/ResetDialog'
 import { isServer, machineLine, noSlurm } from './clusters/server'
 import { dropCluster } from './clusters/store'
 import { SettingsDialog } from './clusters/SettingsDialog'
@@ -34,6 +36,7 @@ import { Spinner } from './ui/Spinner'
 import { useToast } from './useToast'
 
 type Open = null | 'settings' | 'login' | 'compute' | 'request' | 'phone' | 'release' | 'disconnect' | 'tools' | 'remove'
+  | 'reset'
   | { switch: { id: string; name: string }; vpnOnly: boolean }
 
 const AGENTS = (): [string, string, LucideIcon][] => [['agent:claude', 'Claude', agentIcon('claude')],
@@ -116,6 +119,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         onClick: () => (a.owned ? setOpen('release') : run('clusters.release_node')) }] : []),
       ...(s.state === 'Connected' ? [{ label: t('clusters.card.disconnect'), icon: Unplug, danger: true,
         onClick: () => (a?.owned ? setOpen('disconnect') : run('clusters.disconnect')) }] : [])],
+    resetItems(c, () => setOpen('reset')),  // a server you added has Remove server instead
   ]
   const agents: MenuItem[][] = [AGENTS().map(([key, label, icon]) => ({ label, icon,
     onClick: () => tools.open(c.id, c.name, key) }))]
@@ -208,6 +212,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         onConfirm={() => call('servers.remove', { cluster: c.id })
           .then(() => { dropCluster(c.id); toast(t('clusters.server.removed', { name: c.name })) })
           .catch((e: Error) => toast(e.message))} />}
+      {open === 'reset' && <ResetDialog cluster={c} onClose={close} onReset={() => void resetCluster(c, toast)} />}
       {open === 'phone' && <PairPhoneDialog only={[c.id]} onClose={close} />}
       {open === 'tools' && <ResearchSheet cluster={c.id} name={c.name} onClose={close}
         onAgent={(agent) => tools.open(c.id, c.name, `agent:${agent}`)} />}

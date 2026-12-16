@@ -951,7 +951,15 @@
       "releaseStay": "You stay connected, and your files stay where they are.",
       "disconnectTitle": "Disconnect {name}?",
       "stayConnected": "Stay connected",
-      "disconnectText": "{node} keeps running, with your terminals and agents. Reconnect to use them, or choose Release node to stop it."
+      "disconnectText": "{node} keeps running, with your terminals and agents. Reconnect to use them, or choose Release node to stop it.",
+      "reset": "Reset…",
+      "resetTitle": "Reset {name}?",
+      "resetConfirm": "Reset",
+      "resetDisconnects": "HPC Hub disconnects. Your jobs and nodes keep running.",
+      "resetForgets": "It forgets your saved username and password for {name}.",
+      "resetDefaults": "The settings go back to the ones HPC Hub comes with.",
+      "resetKeeps": "Nothing changes on the cluster, in ~/.ssh or on your other clusters.",
+      "resetDone": "{name} reset"
     },
     "switchVpn": {
       "title": "Disconnect {name}?",
@@ -7757,7 +7765,9 @@
     "clusters": {
       "keyPageCampus": "That page only loads on campus or on the VPN.",
       "queuesUnread": "The cluster didn't say how busy its queues are: {why}",
-      "queuesUnreadNoReason": "The cluster didn't say how busy its queues are (exit code {code})."
+      "queuesUnreadNoReason": "The cluster didn't say how busy its queues are (exit code {code}).",
+      "resetServer": "A server you added has no reset. Use Remove server instead.",
+      "resetStillDisconnecting": "{name} took too long to disconnect, so nothing was reset. Try again."
     },
     "multirun": {
       "joinComma": "{first}, {rest}",

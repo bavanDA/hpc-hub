@@ -491,3 +491,61 @@ def test_a_vpn_that_wants_a_username_first_says_so(monkeypatch):
     monkeypatch.setattr(vpn_mod, "end_stale_sign_ins", lambda: None)  # pkill: Linux and macOS only
     with pytest.raises(vpn_mod.VpnError, match="asks for a username first: add your VPN login"):
         v.authenticate("", "", ask=lambda p: None, on_duo=lambda: None)
+
+
+def test_reset_forgets_the_sign_in_and_puts_the_shipped_settings_back(hub, keyring):
+    """The card's Reset… (2026-12-16, the owner): disconnect, forget the saved sign-in, the shipped settings back.
+    Another cluster's login and settings stay; nothing on the cluster or in ~/.ssh is asked for."""
+    from hpc_hub.api.methods import logins as logins_mod
+    keyring["wulver", "ssh"] = Login("jdoe", "pw")
+    keyring["wulver", "vpn"] = Login("jdoe", "vpw")
+    keyring["sdsc", "ssh"] = Login("jdoe", "other")
+    logins_mod._memory()[("wulver", "ssh")] = "typed-now"
+    cfg, other = hub.sessions["wulver"].cfg, hub.sessions["sdsc"].cfg
+    shipped = next(c for c in config.default_clusters() if c.id == "wulver")
+    clusters.update("wulver", {"request_node_on_connect": False, "profile": {"cpus": 6, "partition": "debug"}})
+    clusters.update("sdsc", {"profile": {"cpus": 3}})
+    cfg.vpn.domains, cfg.profile.account = "lab.example.edu", "ab12"
+    hub.sessions["wulver"].state = State.CONNECTED
+    hub.saved = 0
+
+    out = clusters.reset("wulver")
+
+    assert hub.sessions["wulver"].calls == [("disconnect",)]  # Disconnect: the node and your jobs run on
+    assert ("wulver", "ssh") not in keyring and ("wulver", "vpn") not in keyring
+    assert ("wulver", "ssh") not in logins_mod._memory()
+    assert cfg == shipped and hub.sessions["wulver"].cfg is cfg  # the session keeps the same object
+    assert out["profile"]["cpus"] == shipped.profile.cpus and out["request_node_on_connect"]
+    assert hub.saved == 1
+    assert keyring["sdsc", "ssh"] == Login("jdoe", "other") and other.profile.cpus == 3  # other clusters kept
+    assert hub.sessions["sdsc"].calls == []
+
+
+def test_reset_of_a_disconnected_cluster_does_not_disconnect_it_again(hub, keyring):
+    keyring["sdsc", "ssh"] = Login("jdoe", "pw")
+    clusters.reset("sdsc")
+    assert hub.sessions["sdsc"].calls == [] and ("sdsc", "ssh") not in keyring
+
+
+def test_reset_waits_for_the_disconnect_and_changes_nothing_when_it_never_ends(hub, keyring, monkeypatch):
+    keyring["wulver", "ssh"] = Login("jdoe", "pw")
+    cfg = hub.sessions["wulver"].cfg
+    cfg.profile.cpus = 6
+    session = hub.sessions["wulver"]
+    session.state = State.CONNECTED
+    session.disconnect = lambda on_done=None: None  # still disconnecting
+    monkeypatch.setattr(clusters, "RESET_WAIT", 0.01)
+    with pytest.raises(RuntimeError, match="took too long to disconnect"):
+        clusters.reset("wulver")
+    assert keyring["wulver", "ssh"] == Login("jdoe", "pw") and cfg.profile.cpus == 6 and hub.saved == 0
+
+
+def test_a_server_you_added_has_no_reset(hub, keyring):
+    server = config.new_server("srv-lab-server", "Lab server")
+    server.host = "lab.example.edu"
+    hub.clusters.append(server)
+    hub.sessions[server.id] = FakeSession(server)
+    keyring[server.id, "ssh"] = Login("jdoe", "")
+    with pytest.raises(ValueError, match="Remove server"):
+        clusters.reset(server.id)
+    assert keyring[server.id, "ssh"] == Login("jdoe", "") and server.host == "lab.example.edu" and hub.saved == 0
