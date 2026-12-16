@@ -224,6 +224,28 @@ def _gnu_tools_for_the_stand_in_cluster(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_mailbox_reader_left():
+    """A mailbox reader a test starts (multirun's api.poller(), started by a cluster coming up) stops with the test.
+    Left running, it read the next test's stand-in clusters too and answered a request that test's own reader was
+    answering: two setups in one project raced in git, about 1 run in 10 (test_a_no_in_the_app_runs_nothing)."""
+    from hpc_hub.multirun import mailbox
+    started: list = []
+    real = mailbox.Poller.start
+
+    def start(self):
+        started.append(self)
+        return real(self)
+
+    mailbox.Poller.start = start
+    try:
+        yield
+    finally:
+        mailbox.Poller.start = real
+        for p in started:
+            p.stop.set()
+
+
+@pytest.fixture(autouse=True)
 def _own_cache_folder(tmp_path_factory, monkeypatch):
     """Logs and the chat lists the app keeps go to a temporary folder, never the user's ~/.cache."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("cache")))

@@ -274,7 +274,9 @@ def test_a_no_in_the_app_runs_nothing(lab):
 
     # a run set up with your yes, then a no to submit: no job goes anywhere
     lab.hub.yes = True
-    rid = lab.hpchub("setup", {"jobs": JOBS, "clusters": RANKED})["out"]["run"]
+    got = lab.hpchub("setup", {"jobs": JOBS, "clusters": RANKED})
+    assert got["ok"], got["err"]
+    rid = got["out"]["run"]
     lab.hub.yes = False
     got = lab.hpchub("submit", {"run": rid})
     assert not got["ok"] and "said no" in got["err"]
