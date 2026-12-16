@@ -35,28 +35,31 @@ export function KeyPanel(props: PanelProps) {
   const [vpnError, setVpnError] = useState('')
   const watching = hasVpn && !!c.key_page && !vpnUp && !works
   const reach = useKeyPageReach(c.id, watching)
-  const onNet = !hasVpn || vpnUp || reach === true
+  const reachOk = reach?.reachable ?? null
+  const onNet = !hasVpn || vpnUp || reachOk === true
   const needVpn = hasVpn && !onNet
-  const checkingNet = needVpn && watching && reach === null && !vpnBusy && !vpnError && session?.state !== 'Error'
+  const checkingNet = needVpn && watching && reachOk === null && !vpnBusy && !vpnError && session?.state !== 'Error'
   const reached = needVpn ? VPN : !s.key ? KEY : !s.added ? ADD : works ? TEST + 1 : TEST
   const at = open ?? reached
   const state = (n: number) => (n === at ? 'open' : n < reached ? 'done' : 'later')
   // seen only while watching (or the VPN is up): already being on campus doesn't auto-open the key page unexpectedly
-  const seen = !hasVpn ? null : vpnUp ? true : watching ? reach : null
+  const seen = !hasVpn ? null : vpnUp ? true : watching ? reachOk : null
   useCameUp(seen, () => { if (s.key && !s.added) s.openPage() })
   // a VPN that signs in with the username needs it first; one with a login of its own (Yale's Microsoft page) asks
   // for that on its page, so nothing is asked here (2026-11-22, owner: "why do you ask for username when you
   // don't need that")
   const askUser = !ownVpnLogin(c.vpn) && !known
   const ready = !askUser || !!user.trim()
-  // the VPN signs in with the username (Yale: the NetID), typed here when the test step hasn't had it yet; a failure
-  // is said, never swallowed (2026-11-22: "connect Yale VPN doesn't work" showed nothing)
+  // Key setup brings up HPC Hub's own VPN (setup: true) so it needs no admin and never leaves the cluster card in
+  // VPN only; a failure is said, never swallowed (2026-11-22: "connect Yale VPN doesn't work" showed nothing)
   const connectVpn = () => {
     setVpnError('')
-    call('clusters.connect', { cluster: c.id, vpn_only: true, username: user.trim() })
+    call('clusters.connect', { cluster: c.id, setup: true, username: user.trim() })
       .catch((e: Error) => setVpnError(e.message))
   }
-  const vpnDoneText = vpnUp ? t('clusters.login.vpnUp', { who: org }) : t('clusters.login.vpnNotNeeded', { who: org })
+  const vpnDoneText = (vpnUp || reach?.viaVpn)
+    ? t('clusters.login.vpnUp', { who: org })
+    : t('clusters.login.vpnNotNeeded', { who: org })
 
   return (
     <div className="flex flex-col">

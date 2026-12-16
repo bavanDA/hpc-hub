@@ -8,7 +8,7 @@ describe('Connect VPN in setup', () => {
   it('asks only for a username the VPN signs in with; a VPN with its own login asks on its page', () => {
     expect(panel).toContain('const askUser = !ownVpnLogin(c.vpn) && !known')
     expect(panel).not.toContain('vpn_username')
-    expect(panel).toContain("call('clusters.connect', { cluster: c.id, vpn_only: true, username: user.trim() })")
+    expect(panel).toContain("call('clusters.connect', { cluster: c.id, setup: true, username: user.trim() })")
     expect(panel).toContain('disabled={vpnBusy || !ready}')
   })
   it('says why it failed, never nothing', () => {
@@ -19,7 +19,7 @@ describe('Connect VPN in setup', () => {
   })
   it('opens the key page automatically once the network comes up and a key is ready', () => {
     expect(panel).toContain('useCameUp(seen, () => { if (s.key && !s.added) s.openPage() })')
-    expect(panel).toContain('const seen = !hasVpn ? null : vpnUp ? true : watching ? reach : null')
+    expect(panel).toContain('const seen = !hasVpn ? null : vpnUp ? true : watching ? reachOk : null')
   })
   it('puts VPN / campus check first (step 1), then SSH key steps', () => {
     expect(panel).toContain('const VPN = 0, KEY = hasVpn ? 1 : 0, ADD = hasVpn ? 2 : 1, TEST = hasVpn ? 3 : 2')

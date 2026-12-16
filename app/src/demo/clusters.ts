@@ -210,7 +210,7 @@ export function demoRemove(id: string) {
 
 export const demoClusters = () => clusters
 
-function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean }) {
+function connect({ cluster, vpn_only, setup }: { cluster: string; vpn_only?: boolean; setup?: boolean }) {
   const c = find(clusters, cluster)
   if (c.kind === 'server') {  // the key only: no VPN, no Duo, no node
     steps(cluster, [[0, { state: 'Signing in', detail: 'Signing in as jdoe with the key' }, 'Signing in as jdoe with the key'],
@@ -218,12 +218,14 @@ function connect({ cluster, vpn_only }: { cluster: string; vpn_only?: boolean })
         c.slurm ? 'Signed in' : 'Signed in, no Slurm here']])
     return null
   }
-  const node = c.request_node_on_connect && !vpn_only
+  const node = c.request_node_on_connect && !vpn_only && !setup
   const job = String(123500 + Math.floor(Math.random() * 400))
   const plan: Step[] = []
   if (c.vpn.enabled) plan.push([0, { state: 'Connecting VPN', detail: c.vpn.gateway }, `Starting VPN ${c.vpn.gateway}`])
-  if (vpn_only) {
-    plan.push([1500, { state: 'Connected', connected: false, detail: 'VPN only', vpn_kind: 'hpc_hub' }, 'VPN is up'])
+  if (setup) {
+    plan.push([1500, { state: 'Disconnected', connected: false, detail: '' }, 'VPN is up for key setup'])
+  } else if (vpn_only) {
+    plan.push([1500, { state: 'Connected', connected: false, detail: 'VPN only' }, 'VPN is up'])
   } else {
     plan.push([c.vpn.enabled ? 1200 : 0, { state: 'Signing in', detail: 'Signing in as jdoe' }, 'Signing in as jdoe'])
     plan.push(c.second_factor === 'code'

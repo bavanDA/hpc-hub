@@ -31,15 +31,15 @@ def page_reachable(cluster: str) -> dict:
     every second and goes on once it does (2026-11-23, owner: "check every second if they got connected")."""
     parts = urlsplit(hub().session(cluster).cfg.key_page)
     if not parts.hostname:
-        return {"reachable": False}
+        return {"reachable": False, "via_vpn": False}
     try:
         port = parts.port or (80 if parts.scheme == "http" else 443)
     except ValueError:  # quiet: a port that isn't a number can't be reached, which is the answer
-        return {"reachable": False}
+        return {"reachable": False, "via_vpn": False}
     local = tunnels.local_port(parts.hostname, port)
     if local and network.reachable("127.0.0.1", local, timeout=PAGE_WAIT):
-        return {"reachable": True}
-    return {"reachable": network.reachable(parts.hostname, port, timeout=PAGE_WAIT)}
+        return {"reachable": True, "via_vpn": True}
+    return {"reachable": network.reachable(parts.hostname, port, timeout=PAGE_WAIT), "via_vpn": False}
 
 
 @method("keys.page_open")

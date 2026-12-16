@@ -40,15 +40,12 @@ class AppSettings:
     # a choice between HPC Hub's own VPN and the system's from before 2026-12-02; no longer read, since connecting
     # always uses HPC Hub's own (connect/vpn_local.py). Kept so app.toml files that have it load as before
     vpn_mode: str = ""
-    # what a cluster card's VPN only connects (2026-12-15, owner): "hpc_hub", HPC Hub's own VPN (connect/vpn_local.py),
-    # no administrator; or "computer", the system's VPN (the helper on Windows and macOS, NetworkManager on Linux),
-    # which the browser and other programs use too. Connect is not affected
-    vpn_only_for: str = "hpc_hub"
+    # legacy setting from an earlier build; kept so older app.toml files load cleanly
+    vpn_only_for: str = ""
     hidden_groups: str = ""  # groups to bill left out of Get one: "wulver/2026-spring-...,sdsc/abc123"
 
 
 EXPERIMENTS = ("experimental_papers", "experimental_skills", "experimental_schedules")
 APPEARANCES = ("system", "light", "dark", "charcoal", "daylight", "frost", "dusk", "sand")
 TEXT_SIZES = ("small", "normal", "large", "larger")
-VPN_ONLY_FOR = ("hpc_hub", "computer")
 FONT_SIZE_RANGE = (8, 40)  # points of a terminal's or an editor's text, both ends included

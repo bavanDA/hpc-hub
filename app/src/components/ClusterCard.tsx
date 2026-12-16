@@ -20,7 +20,6 @@ import { LogView } from './clusters/LogView'
 import { isServer, machineLine, noSlurm } from './clusters/server'
 import { dropCluster } from './clusters/store'
 import { SettingsDialog } from './clusters/SettingsDialog'
-import { VpnKind } from './clusters/VpnKind'
 import { ConfirmDialog } from './e/ConfirmDialog'
 import { EButton } from './e/EButton'
 import { StatusDot, type Tone } from './e/StatusDot'
@@ -156,7 +155,6 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         )}
         {s.state === WAITING && <p className="-mt-1 text-sm text-dim">
           {t('clusters.card.waitingForNode')}</p>}
-        {vpnOnly && <VpnKind kind={s.vpn_kind} />}
 
         {connected && (
           <>
@@ -183,12 +181,15 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         )}
 
         {(idle || busy || vpnOnly) && (
-          <div className="flex items-center justify-end">
+          <div className="flex items-center justify-end gap-2">
             {busy
               ? <EButton disabled={s.state === 'Disconnecting'}
                   onClick={() => s.state === WAITING ? stopWaiting() : run('clusters.cancel')}>{stop}</EButton>
               : vpnOnly
-                ? <EButton onClick={() => run('clusters.disconnect')}>{t('clusters.card.disconnect')}</EButton>
+                ? <>
+                    <EButton onClick={() => run('clusters.disconnect')}>{t('clusters.card.disconnect')}</EButton>
+                    <EButton kind="primary" className="min-w-[120px]" onClick={() => connect()}>{t('clusters.card.connect')}</EButton>
+                  </>
                 : <EButton kind={primary ? 'primary' : 'plain'} className="min-w-[120px]" onClick={() => connect()}>
                     {dropped(s) ? t('clusters.card.reconnect') : s.state === 'Error' ? t('common.retry') : t('clusters.card.connect')}</EButton>}
           </div>
