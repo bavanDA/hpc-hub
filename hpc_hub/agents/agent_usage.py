@@ -9,12 +9,15 @@ from .catalog import BY_ID
 
 # Runs on the cluster (python3 3.6+). Reads only non-secret local records written by Claude Code, Codex,
 # Antigravity (agy), and Cursor. Never reads credential files or spends any API/model quota.
+# argv "fresh" (a click on Usage): Claude's numbers are asked of Claude Code itself by a separate `claude -p /usage`,
+# a local command that runs no model; the Claude the person chats with is never touched.
 SCRIPT = r'''
-import calendar, glob, json, os, re, shutil, signal, subprocess, time
+import calendar, glob, json, os, re, shutil, signal, subprocess, sys, time
 
 now = time.time()
-# the desktop waits 20 s for this whole script; stay well inside it
-deadline = now + 14
+FRESH = "fresh" in sys.argv[1:]
+# the desktop waits 20 s for this whole script (34 s when fresh); stay well inside it
+deadline = now + (26 if FRESH else 14)
 home = os.path.expanduser("~")
 agents = []
 
@@ -87,10 +90,10 @@ def claude_cached(path, cap=4194304):
             return val
     return None
 
-def run_bounded(argv, secs):
+def run_bounded(argv, secs, env=None):
     """(returncode, stdout) of a command cut off after secs with all its children, or None."""
     p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         universal_newlines=True, start_new_session=True)
+                         universal_newlines=True, start_new_session=True, env=env)
     try:
         out = p.communicate(timeout=secs)[0]
     except subprocess.TimeoutExpired:
@@ -132,6 +135,40 @@ def newest_files(root, suffix, max_entries):
         stack.extend(reversed(subs))
     return found
 
+def add_limits(limits, windows, seen_labels):
+    """Claude Code's usage rows (cachedUsageUtilization.utilization.limits, or /usage's usage_report), in its order."""
+    if not isinstance(limits, list):
+        return
+    for item in limits:
+        if not isinstance(item, dict):
+            continue
+        grp = str(item.get("group") or item.get("kind") or "").lower()
+        if "week" in grp or "seven" in grp:
+            kind, n = "week", 0
+        elif "5h" in grp or "five" in grp or "session" in grp:
+            kind, n = "hours", 5
+        else:
+            continue
+        model = ""
+        scope = item.get("scope")
+        if isinstance(scope, dict) and isinstance(scope.get("model"), dict):
+            model = str(scope["model"].get("display_name") or scope["model"].get("name") or "").strip()
+        if not model and "scoped" in str(item.get("kind") or "").lower():
+            sk = str(item.get("scope_key") or "").strip()
+            if sk:
+                model = sk[:1].upper() + sk[1:]
+        label = (kind, n, model)
+        if label in seen_labels:
+            continue
+        pct = item.get("percent")
+        if pct is None:
+            pct = item.get("percent_precise")
+        left = pct_left(pct)
+        if left is not None:
+            rs = parse_ts(item.get("resets_at") or item.get("resetsAt"))
+            windows.append(window(kind, n, model, left, rs))
+            seen_labels.add(label)
+
 def add_claude_cached(path, windows, seen_labels):
     """Read only cachedUsageUtilization from Claude Code's config json (never auth/account keys)."""
     if not os.path.isfile(path):
@@ -151,37 +188,7 @@ def add_claude_cached(path, windows, seen_labels):
     if not as_of and isinstance(bd, dict):
         as_of = parse_ts(bd.get("as_of"))
     as_of = as_of or mtime
-    limits = util.get("limits")
-    if isinstance(limits, list):
-        for item in limits:
-            if not isinstance(item, dict):
-                continue
-            grp = str(item.get("group") or item.get("kind") or "").lower()
-            if "week" in grp or "seven" in grp:
-                kind, n = "week", 0
-            elif "5h" in grp or "five" in grp or "session" in grp:
-                kind, n = "hours", 5
-            else:
-                continue
-            model = ""
-            scope = item.get("scope")
-            if isinstance(scope, dict) and isinstance(scope.get("model"), dict):
-                model = str(scope["model"].get("display_name") or scope["model"].get("name") or "").strip()
-            if not model and "scoped" in str(item.get("kind") or "").lower():
-                sk = str(item.get("scope_key") or "").strip()
-                if sk:
-                    model = sk[:1].upper() + sk[1:]
-            label = (kind, n, model)
-            if label in seen_labels:
-                continue
-            pct = item.get("percent")
-            if pct is None:
-                pct = item.get("percent_precise")
-            left = pct_left(pct)
-            if left is not None:
-                rs = parse_ts(item.get("resets_at") or item.get("resetsAt"))
-                windows.append(window(kind, n, model, left, rs))
-                seen_labels.add(label)
+    add_limits(util.get("limits"), windows, seen_labels)
     mapping = (
         ("seven_day", ("week", 0, "")),
         ("seven_day_opus", ("week", 0, "Opus")),
@@ -205,6 +212,40 @@ def add_claude_cached(path, windows, seen_labels):
                 seen_labels.add(label)
     return as_of if windows else 0
 
+def claude_bin():
+    for p in (shutil.which("claude"), os.path.join(home, ".local", "bin", "claude"),
+              os.path.join(home, ".claude", "local", "claude")):
+        if p and os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+def claude_now(windows, seen_labels):
+    """Claude Code's /usage, asked now by a separate `claude -p /usage`: a local command (no model, no tokens) in
+    its own process, never typed into the running chat, without the person's settings, hooks or MCP servers.
+    Claude Code also writes the answer to its config json, so later reads see it too. Its time, or 0."""
+    exe = claude_bin()
+    secs = min(12, deadline - time.time() - 8)  # leave the other agents their time
+    if not exe or secs < 3:
+        return 0
+    got = run_bounded([exe, "-p", "/usage", "--output-format", "stream-json", "--verbose",
+                       "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
+                      secs, dict(os.environ, DISABLE_AUTOUPDATER="1"))
+    if not got or got[0] != 0:
+        return 0
+    for raw in got[1].splitlines():
+        if '"usage_report"' not in raw:
+            continue
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        rep = d.get("usage_report") if isinstance(d, dict) else None
+        rl = rep.get("rate_limits") if isinstance(rep, dict) else None
+        add_limits(rl.get("limits") if isinstance(rl, dict) else None, windows, seen_labels)
+        if windows:
+            return int(time.time())
+    return 0
+
 # 1. Claude Code (~/.claude.json + ~/.claude)
 def read_claude():
     claude_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
@@ -215,11 +256,15 @@ def read_claude():
     as_of = 0
     plan = ""
     seen_labels = set()
-    for jp in claude_jsons:
-        got_ts = add_claude_cached(jp, windows, seen_labels)
-        if got_ts:
-            as_of = max(as_of, got_ts)
-            break
+    if FRESH:
+        as_of = claude_now(windows, seen_labels)
+    if not windows:
+        # both may be there (CLAUDE_CONFIG_DIR set in one shell, not in another): the one fetched last is current
+        for jp in claude_jsons:
+            got_w, got_seen = [], set()
+            got_ts = add_claude_cached(jp, got_w, got_seen)
+            if got_ts > as_of:
+                as_of, windows, seen_labels = got_ts, got_w, got_seen
     if not windows and os.path.isdir(claude_dir):
         files = sorted(glob.glob(os.path.join(claude_dir, "projects", "*", "*.jsonl")),
                        key=os.path.getmtime, reverse=True)[:16]
@@ -484,9 +529,10 @@ print(json.dumps({"agents": agents}))
 '''
 
 
-def read(ssh: SshMaster) -> dict:
-    """Read local usage/quota records for installed AI agents on the cluster."""
-    res = ssh.read(f"python3 -c {shlex.quote(SCRIPT)}", timeout=20)
+def read(ssh: SshMaster, fresh: bool = False) -> dict:
+    """Read local usage/quota records for installed AI agents on the cluster. fresh (a click on Usage): Claude's
+    numbers come from Claude Code's own /usage, asked now in a separate process (claude_now), not its cached copy."""
+    res = ssh.read(f"python3 -c {shlex.quote(SCRIPT)}" + (" fresh" if fresh else ""), timeout=34 if fresh else 20)
     if res.returncode != 0 or not (res.stdout or "").strip():
         return {"agents": []}
     try:
