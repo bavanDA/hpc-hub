@@ -251,9 +251,16 @@ class Globus:
         if not self.logged_in:
             raise GlobusError(text.t("backend.globus.signInFirst"))
         if time.time() > self.tokens.get("expires_at", 0) and self.tokens.get("refresh_token"):
-            resp = _http("POST", f"{AUTH}/token", form={
-                "grant_type": "refresh_token", "refresh_token": self.tokens["refresh_token"],
-                "client_id": self.client_id})
+            try:
+                resp = _http("POST", f"{AUTH}/token", form={
+                    "grant_type": "refresh_token", "refresh_token": self.tokens["refresh_token"],
+                    "client_id": self.client_id})
+            except GlobusError as e:
+                low = str(e).lower()
+                if "invalid_grant" in low or "http 400" in low or "http 401" in low:
+                    self.logout()
+                    raise GlobusError(text.t("backend.globus.signInFirst")) from e
+                raise
             fresh = transfer_tokens(resp)
             fresh["refresh_token"] = fresh["refresh_token"] or self.tokens["refresh_token"]
             self.tokens = fresh
@@ -286,8 +293,9 @@ class Globus:
         """sync_level 2: only files that are new or newer there. skip: folder names left out (at any depth)."""
         token = self._token()
         sid = _http("GET", f"{TRANSFER}/submission_id", token)["value"]
+        safe_label = re.sub(r"[^A-Za-z0-9 ._,\-()]", " ", label).strip()[:128] or "HPC Hub transfer"
         body = {"DATA_TYPE": "transfer", "submission_id": sid, "source_endpoint": src,
-                "destination_endpoint": dst, "label": label[:128], "sync_level": sync_level,
+                "destination_endpoint": dst, "label": safe_label, "sync_level": sync_level,
                 "DATA": [{"DATA_TYPE": "transfer_item", "source_path": src_path,
                           "destination_path": dst_path, "recursive": recursive}]}
         if skip:
@@ -300,9 +308,19 @@ class Globus:
         return parse_ls(_http("GET", f"{TRANSFER}/operation/endpoint/{collection}/ls?{q}", self._token()))
 
     def path_for(self, collection: str, real: str) -> str:
-        """The collection's name for a path on the cluster (see collection_path)."""
+        """The collection's name for a path on the cluster (see collection_path).
+        Globus Connect Personal restricts paths (-restrict-paths rw~/,rw/scratch/...) so ls("/") is permission-denied
+        even when real filesystem paths work directly; return real in that case."""
         if collection not in self._tops:
-            self._tops[collection] = {i.name for i in self.ls(collection, "/")[1]}
+            try:
+                self._tops[collection] = {i.name for i in self.ls(collection, "/")[1]}
+            except GlobusError as e:
+                if isinstance(e, NeedsSignIn):
+                    raise
+                low = str(e).lower()
+                if "permission denied" in low or "permissiondenied" in low or "not allowed" in low:
+                    return real
+                raise
         return collection_path(real, self._tops[collection])
 
     def needs(self, collection: str) -> NeedsSignIn | None:

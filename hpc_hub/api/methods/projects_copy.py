@@ -15,6 +15,7 @@ from ...files.status import size_text, task_line
 from ...globus import api as globus
 from ..hub import hub
 from ..server import method
+from . import globus as globus_methods
 from .projects import _find, _load, _lock, _save
 
 GLOBUS_POLL = 3
@@ -26,8 +27,7 @@ _running: dict[str, transfer.Progress] = {}  # by transfer id
 
 
 def _globus_client() -> globus.Globus | None:
-    cid = config.load_app(config.APP_FILE).globus_client_id
-    return globus.Globus(cid) if cid else None
+    return globus_methods.shared_client()
 
 
 def listed(items: list) -> str:
@@ -52,16 +52,31 @@ def _globus_missing(src: config.ClusterConfig, dst: config.ClusterConfig) -> str
 
 def _globus_cant(client: globus.Globus | None, src: config.ClusterConfig, path: str) -> str:
     """Why Globus can't take this folder from src, before anything starts (2026-12-08: a project in the home folder
-    on Expanse, whose collection has only projects and scratch, failed after Globus was chosen). "" when it can,
-    or when it can't be told now (Globus will say so itself)."""
+    on Expanse, whose collection has only projects and scratch, failed after Globus was chosen). Also surfaces
+    Globus sign-in/consent requirements (e.g. Yale's yale.edu session) so the user isn't led into a failing sync."""
     if not (client and client.logged_in and src.globus.collection_id):
         return ""
     try:
         client.path_for(src.globus.collection_id, path)
     except globus.NotInCollection as e:
         return text.t("backend.projects.globusCantReach", cluster=src.name, path=e.path, top=e.top)
-    except Exception as e:  # noqa: BLE001 - a sign-in it wants, or Globus away: the transfer itself says it
+    except globus.NeedsSignIn as e:
+        globus_methods.note_want(src.id, e)
+        return str(text.message(e))
+    except Exception as e:  # noqa: BLE001 - offline GCP is auto-started on submit; log anything else
         applog.note(f"projects: couldn't ask Globus about {src.name}'s folder first: {text.message(e)}")
+    return ""
+
+
+def _globus_needs(client: globus.Globus | None, cfg: config.ClusterConfig) -> str:
+    """Check whether a destination collection requires Globus sign-in or consent before starting."""
+    if not (client and client.logged_in and cfg.globus.collection_id):
+        return ""
+    ask = getattr(client, "needs", None)
+    need = ask(cfg.globus.collection_id) if callable(ask) else None
+    if need:
+        globus_methods.note_want(cfg.id, need)
+        return str(text.message(need))
     return ""
 
 
@@ -73,11 +88,13 @@ def copy_targets(id: str) -> dict:
     src = hub().session(p.cluster)
     others = [s for s in hub().sessions.values() if s is not src]
     missing = {s.cfg.id: _globus_missing(src.cfg, s.cfg) for s in others}
-    cant = _globus_cant(_globus_client(), src.cfg, p.path) if any(not m for m in missing.values()) else ""
+    client = _globus_client()
+    src_cant = _globus_cant(client, src.cfg, p.path) if any(not m for m in missing.values()) else ""
+    dst_cant = {s.cfg.id: ("" if missing[s.cfg.id] or src_cant else _globus_needs(client, s.cfg)) for s in others}
     return {"name": posixpath.basename(p.path.rstrip("/")), "copy_to": p.copy_to, "copy_into": p.copy_into,
             "targets": [{"id": s.cfg.id, "name": s.cfg.name, "connected": s.connected, "same": s is src,
                          "globus_missing": "" if s is src else missing[s.cfg.id],
-                         "globus_cant": "" if s is src or missing[s.cfg.id] else cant}
+                         "globus_cant": "" if s is src or missing[s.cfg.id] else (src_cant or dst_cant[s.cfg.id])}
                         for s in [src, *others]]}
 
 
@@ -175,13 +192,33 @@ def _here(s, path: str, parent: str, skip: list[str], size: int, job: str):
     return work
 
 
+def _globus_submit_with_personal(client: globus.Globus, src: config.ClusterConfig, path: str,
+                                 dst: config.ClusterConfig, dest: str, skip: list[str]) -> str:
+    """Submit a Globus transfer, auto-starting Globus Connect Personal (e.g. Wulver) if offline or path-restricted."""
+    a, b = src.globus.collection_id, dst.globus.collection_id
+    label = f"{posixpath.basename(path.rstrip('/'))} to {dst.name}"
+    for attempt in range(2):
+        try:
+            return client.submit(a, client.path_for(a, path), b, client.path_for(b, dest),
+                                 label, True, sync_level=2, skip=skip)
+        except globus.NeedsSignIn as e:
+            globus_methods.note_want(src.id if attempt == 0 else dst.id, e)
+            raise
+        except globus.GlobusError as e:
+            if attempt == 0 and (
+                globus_methods.ensure_personal(src.id, path, str(e))
+                or globus_methods.ensure_personal(dst.id, dest, str(e))
+            ):
+                continue
+            raise
+    raise AssertionError("unreachable")
+
+
 def _globus(client: globus.Globus, src: config.ClusterConfig, path: str, dst: config.ClusterConfig, dest: str,
             skip: list[str]):
     def work(p: transfer.Progress, report: _Report):
         report(text.t("backend.projects.sendingToGlobus"))
-        a, b = src.globus.collection_id, dst.globus.collection_id
-        task = client.submit(a, client.path_for(a, path), b, client.path_for(b, dest),
-                             f"{posixpath.basename(path.rstrip('/'))} to {dst.name}", True, sync_level=2, skip=skip)
+        task = _globus_submit_with_personal(client, src, path, dst, dest, skip)
         asked, fails = False, 0
         while not p.finished:
             if p.cancelled.is_set() and not asked:

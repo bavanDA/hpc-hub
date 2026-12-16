@@ -15,6 +15,7 @@ from ...files.status import size_text, task_line
 from ...globus import api as globus
 from ..hub import hub
 from ..server import method
+from . import globus as globus_methods
 
 GLOBUS_POLL = 3.0
 UPDATE_EVERY = 0.3
@@ -78,9 +79,14 @@ def _run(t: Transfer, work) -> None:
     emit(t)
 
 
+_REAL_GLOBUS = globus.Globus
+
+
 def _signed_in_globus() -> globus.Globus | None:
     cid = config.load_app().globus_client_id
-    client = globus.Globus(cid) if cid else None
+    if not cid:
+        return None
+    client = globus_methods.shared_client() if globus.Globus is _REAL_GLOBUS else globus.Globus(cid)
     return client if client and client.logged_in else None
 
 
@@ -148,9 +154,10 @@ def copy(src_cluster: str, src_path: str, dst_cluster: str, dst_dir: str, skip: 
             if not c.cfg.globus.collection_id:
                 raise RuntimeError(text.t("backend.globus.pickCollectionOf", cluster=c.cfg.name))
         title = text.t("backend.files.globusTitle", title=title)
-        work = partial(_globus, client=_globus_client(), a=src.cfg.globus.collection_id, src_path=src_path,
-                       b=dst.cfg.globus.collection_id, dst_path=posixpath.join(dst_dir, name),
-                       label=f"{name} to {dst.cfg.name}", folder=folder, skip=skip)
+        work = partial(_globus, client=_globus_client(), src_cluster=src_cluster, a=src.cfg.globus.collection_id,
+                       src_path=src_path, dst_cluster=dst_cluster, b=dst.cfg.globus.collection_id,
+                       dst_path=posixpath.join(dst_dir, name), label=f"{name} to {dst.cfg.name}",
+                       folder=folder, skip=skip)
     else:
         work = partial(_laptop, src=h.connected(src_cluster).ssh, src_path=src_path,
                        dst=h.connected(dst_cluster).ssh, dst_dir=dst_dir, skip=skip, total=total)
@@ -196,11 +203,25 @@ def _laptop(t: Transfer, src, src_path: str, dst, dst_dir: str, skip, total: int
 
 
 def _globus(t: Transfer, client: globus.Globus, a: str, src_path: str, b: str, dst_path: str, label: str,
-            folder: bool, skip) -> None:
+            folder: bool, skip, src_cluster: str = "", dst_cluster: str = "") -> None:
     t.status = text.t("backend.files.sendingToGlobus")
     emit(t)
-    t.task = client.submit(a, client.path_for(a, src_path), b, client.path_for(b, dst_path), label, folder,
-                           sync_level=2, skip=skip)
+    for attempt in range(2):
+        try:
+            t.task = client.submit(a, client.path_for(a, src_path), b, client.path_for(b, dst_path), label, folder,
+                                   sync_level=2, skip=skip)
+            break
+        except globus.NeedsSignIn as e:
+            if src_cluster:
+                globus_methods.note_want(src_cluster, e)
+            raise
+        except globus.GlobusError as e:
+            if attempt == 0 and (
+                (src_cluster and globus_methods.ensure_personal(src_cluster, src_path, str(e)))
+                or (dst_cluster and globus_methods.ensure_personal(dst_cluster, dst_path, str(e)))
+            ):
+                continue
+            raise
     if t.progress.cancelled.is_set():  # cancelled while it was being sent
         client.cancel(t.task)
     _watch(t, client)

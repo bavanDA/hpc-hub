@@ -40,6 +40,17 @@ def client() -> globus.Globus:
         return _client
 
 
+def shared_client() -> globus.Globus | None:
+    """The shared Globus client when a client id is configured, else None."""
+    cid = _app().globus_client_id
+    return client() if cid else None
+
+
+def note_want(cluster_id: str, err: globus.NeedsSignIn) -> None:
+    """Remember a collection's sign-in / consent requirement so consent_url() targets the right domain/scope."""
+    _wants[cluster_id] = err
+
+
 def _cluster(cid: str) -> config.ClusterConfig:
     for c in hub().clusters:
         if c.id == cid:
@@ -162,6 +173,7 @@ def finish_login(login_id: str, code: str) -> dict:
         raise globus.GlobusError(t("backend.globus.notAccepted", error=message(e))) from e
     _logins.pop(login_id, None)
     _wants.clear()  # check() asks again; anything left (a second domain) shows again
+    getattr(client(), "_tops", {}).clear()
     return _status(True)
 
 
@@ -291,11 +303,34 @@ def cancel(task_id: str) -> None:
 
 
 @method("globus.start_personal", slow=True)
-def start_personal(cluster: str, restart: bool = False) -> None:
+def start_personal(cluster: str, restart: bool = False, extra_paths: list[str] | None = None) -> None:
     """Your own collection (Wulver): start Globus Connect Personal on the login node, sharing your storage; restart:
     stop it first even when it runs with those folders."""
     s = hub().connected(cluster)
     folders = [p.path for p in remote_fs.storage(remote_fs.places(s.ssh)) if p.kind != "home"]
+    for extra in extra_paths or []:
+        if extra and extra not in folders:
+            folders.append(extra)
     res = s.ssh.on_login(personal.start_command(folders, restart), timeout=90)  # outlasts any job
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or t("backend.globus.couldNotStart"))
+
+
+def ensure_personal(cluster: str, path: str, err: str) -> bool:
+    """If a connected cluster uses Globus Connect Personal and failed because it is offline or doesn't share `path`,
+    start/restart Globus Connect Personal with `path` included. Returns True when restarted so caller can retry."""
+    is_offline = personal.offline(err)
+    is_denied = personal.denied(err)
+    if not (is_offline or is_denied):
+        return False
+    try:
+        s = hub().sessions.get(cluster)
+    except RuntimeError:  # quiet: backend not started yet
+        return False
+    if not s or not s.connected or not s.cfg.globus.collection_id:
+        return False
+    if not is_offline and not _personal(s.cfg):
+        return False
+    parent = posixpath.dirname(path.rstrip("/")) or path
+    start_personal(cluster, restart=is_denied, extra_paths=[parent])
+    return True

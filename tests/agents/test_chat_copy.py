@@ -64,3 +64,20 @@ def test_copy_files_the_chat_under_the_real_folder(tmp_path):
     assert folder == str(tmp_path / "mmfs1-scratch/groupB/myproj")
     new = wulver / ".claude/projects" / chat_copy.project_dir(folder)
     assert json.loads((new / "abc.jsonl").read_text())["cwd"] == folder
+
+
+def test_copy_falls_back_to_login_node_when_compute_node_ssh_fails(tmp_path):
+    """If node_argv exits 255 (dead compute node / LogLevel=ERROR silent fail), fall back to login-node argv."""
+    wulver, expanse = tmp_path / "w", tmp_path / "e"
+    pdir = wulver / ".claude/projects/-s-myproj"
+    pdir.mkdir(parents=True)
+    (pdir / "abc.jsonl").write_text(json.dumps({"type": "user", "cwd": "/s/myproj"}) + "\n")
+
+    class FlakyNodeShell(HomeShell):
+        def node_argv(self, command):
+            return ["bash", "-c", "exit 255"]
+
+    chat = chats.Chat("abc", "/s/myproj", "t", "", "", 0, 100, "-s-myproj")
+    folder = chat_copy.copy(HomeShell(wulver), chat, FlakyNodeShell(expanse), "~/myproj", transfer.Progress())
+    new = expanse / ".claude/projects" / chat_copy.project_dir(folder)
+    assert json.loads((new / "abc.jsonl").read_text())["cwd"] == folder
