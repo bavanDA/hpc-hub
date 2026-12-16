@@ -92,7 +92,7 @@ export function Usage() {
       report />
   } else if (!noAccounts && !accounts.data) body = <div className="grid h-full place-items-center"><Spinner size={24} /></div>
   else body = (
-    <div className="flex max-w-[900px] flex-col gap-6 px-4 pt-2 pb-6">
+    <div className={`flex ${tab === 'load' ? '' : 'max-w-[900px]'} flex-col gap-6 px-4 pt-2 pb-6`}>
       {tab === 'su' && <SuTab account={account} people={people.data} error={people.error} loading={people.loading}
         period={periods().find(([d]) => d === days)![1]}
         onPerson={(user) => go('jobs', { cluster: cluster.id, user })} />}

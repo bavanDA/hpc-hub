@@ -116,3 +116,8 @@ def test_the_rounds_end_by_themselves_and_start_again(tidy):
     while not tidy.done and time.monotonic() < end:
         time.sleep(0.01)
     assert tidy.done
+    # its round ends here too: a round still running after the test met the real ops.tidy, which failed on these
+    # stand-in clusters, and went on every 10 ms writing "Turbo: ... no attribute 'ssh'" into later tests' logs
+    while v._thread is not None and time.monotonic() < end:
+        time.sleep(0.01)
+    assert v._thread is None

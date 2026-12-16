@@ -109,6 +109,8 @@
       "noProfilesNote": "Install Google Chrome to pick a profile.",
       "clusters": "Clusters",
       "clustersNote": "Turn on the clusters you use. Hidden ones keep their settings.",
+      "servers": "Servers",
+      "serversNote": "Adds a server to the Clusters page after signing in with an SSH key.",
       "copyPaste": "Copy and paste",
       "selectToCopy": "Select to copy in terminals",
       "selectToCopyNote": "Highlighting text in a terminal copies it.",
@@ -2055,7 +2057,12 @@
         "freeHead": "Free",
         "nodesHead": "Nodes",
         "jobsHead": "Jobs",
-        "used": "{used} / {total} {unit}"
+        "used": "{used} / {total} {unit}",
+        "draining": {
+          "one": "1 draining",
+          "other": "{n} draining"
+        },
+        "noNewJobs": "No new jobs"
       },
       "overview": {
         "sortTime": "Sort: least time left",

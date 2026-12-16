@@ -42,7 +42,7 @@ export type Partition = {
 /** usage.busy: how busy a queue is, its cores, GPUs or MIG slices in use, its nodes and its jobs. gpu: the GPU
  * type's name, '' for a row of cores. A waiting job that names several queues counts for each. */
 export type BusyRow = { queue: string; gpu: string; unit: 'cores' | 'GPUs' | 'slices'; used: number; total: number
-  nodes_used: number; nodes_total: number; offline: number; up: boolean; order: number; running: number; pending: number }
+  nodes_used: number; nodes_total: number; offline: number; draining: number; up: boolean; order: number; running: number; pending: number }
 export type Busy = { rows: BusyRow[]; running: number; pending: number }
 
 /** usage.allocations: a group you can bill with its last 12 weeks and where this pace leads. */

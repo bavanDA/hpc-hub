@@ -56,7 +56,21 @@ def test_a_gpu_queue_has_a_row_per_gpu_type_in_gpus_or_slices():
     assert (small.used, small.total, small.unit) == (5, 14, "slices")
     assert got[("gpu", "A100, 20 GB slice")].used == 0  # the untyped count went to the typed entry
     l40 = got[("gpu", "L40")]
-    assert (l40.total, l40.offline, l40.nodes_total) == (0, 1, 0)  # draining: offline
+    # draining with a job on it: up and busy, taking no new jobs (it was offline, and a queue of such nodes showed Down)
+    assert (l40.used, l40.total, l40.offline, l40.nodes_total, l40.draining) == (1, 8, 0, 1, 1)
+
+
+def test_a_node_draining_with_jobs_on_it_is_up_and_a_drained_one_is_offline():
+    """Yale, 2026-12-16: both nodes of a queue were MIXED+DRAIN+REBOOT_REQUESTED, jobs running on them, and the queue
+    showed Down, No node is up, 2 offline. They run their jobs and take no new ones; one with none left is offline."""
+    text = ("HPCHUB_UP\nlab|up\nHPCHUB_NODES\n"
+            "NodeName=n0042 CPUAlloc=29 CPUTot=48 Gres=(null) Partitions=lab State=MIXED+DRAIN+REBOOT_REQUESTED\n"
+            "NodeName=n0043 CPUAlloc=48 CPUTot=48 Gres=(null) Partitions=lab State=ALLOCATED+DRAIN\n"
+            "NodeName=n0044 CPUAlloc=0 CPUTot=48 Gres=(null) Partitions=lab State=IDLE+DRAIN\n"
+            "NodeName=n0045 CPUAlloc=4 CPUTot=48 Gres=(null) Partitions=lab State=MIXED+DRAIN+NOT_RESPONDING\n"
+            "HPCHUB_QUEUE\n")
+    [r] = load.parse(text).rows
+    assert (r.used, r.total, r.nodes_used, r.nodes_total, r.draining, r.offline) == (77, 96, 2, 2, 2, 2)
 
 
 def test_a_queue_that_is_down_says_so_and_the_jobs_are_counted():
