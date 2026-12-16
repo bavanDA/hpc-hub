@@ -6687,7 +6687,8 @@
       "redirectElsewhere": "The VPN server {gateway} sent the sign-in on to {host}, which is another site, so it was stopped.",
       "helperDeclined": "You declined permission, so the VPN helper was not installed",
       "helperFailed": "The VPN helper could not be installed: {why}",
-      "exitCode": "exit code {code}"
+      "exitCode": "exit code {code}",
+      "certUnchecked": "HPC Hub couldn't verify the security certificate of {server}, so it didn't connect to the {who} VPN."
     },
     "app": {
       "sdscCodeSignIn": "Choose Log In Using Globus, then ACCESS CI, and sign in with your ACCESS login.",
