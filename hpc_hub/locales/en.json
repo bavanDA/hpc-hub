@@ -7910,7 +7910,8 @@
       "capBad": "The SU cap on {cluster} must be a whole number of SU, or empty for none.",
       "capNoRun": "Run {run} isn't on {cluster}.",
       "capOld": "This run was set up by an older HPC Hub, so {cluster} has no SU cap for it. A new run has one.",
-      "capFailed": "The SU cap on {cluster} couldn't be changed: {error}"
+      "capFailed": "The SU cap on {cluster} couldn't be changed: {error}",
+      "badRunId": "\"{run}\" is not the name of a run."
     },
     "servers": {
       "noSlurm": "{name} doesn't have Slurm.",

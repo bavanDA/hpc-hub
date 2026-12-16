@@ -722,6 +722,11 @@ def runs(ssh: Any, folder: str) -> list[dict]:
         except ValueError as e:
             applog.note(f"multirun: a run.json in {folder} isn't JSON ({e}): it isn't listed")
             continue
-        if isinstance(data, dict) and isinstance(data.get("id"), str):
-            found.append(data)
+        if not isinstance(data, dict) or not isinstance(data.get("id"), str):
+            continue
+        if not run_files.RUN_ID.fullmatch(data["id"]):  # it would go into shell lines on every cluster of the run
+            applog.note(f"multirun: a run.json in {folder} has an id that isn't a run's ({data['id'][:80]!r}): "
+                        "it isn't listed")
+            continue
+        found.append(data)
     return sorted(found, key=lambda r: -int(r.get("created") or 0))
