@@ -25,3 +25,22 @@ def test_open_url_passes_only_web_links(monkeypatch):
     assert browser.open_url("https://example.org/a", "Uni")
     assert calls[-1][-2:] == ["--", "https://example.org/a"]
     assert not browser.open_url("--gpu-launcher=evil", "Uni") and len(calls) == 1
+
+
+def test_profile_names_are_read_as_utf8_as_on_windows(tmp_path, monkeypatch):
+    """Chrome writes Local State in UTF-8, but Windows' Python reads text in its code page (cp1252) unless told: a
+    Persian name refused the whole file there (no profile listed, no picker, the default greyed out) and an accented
+    one came out garbled (2026-12-16 owner: "it used to ask which browser ... the default doesn't work")."""
+    from pathlib import Path
+
+    real = Path.read_text
+
+    def windows_read_text(self, encoding=None, errors=None, newline=None):  # Python's default on Windows
+        return real(self, encoding=encoding or "cp1252", errors=errors, newline=newline)
+
+    monkeypatch.setattr(Path, "read_text", windows_read_text)
+    (tmp_path / "Local State").write_bytes(json.dumps({"profile": {"info_cache": {
+        "Default": {"name": "Café"}, "Profile 2": {"name": "فیزیک"}}}}, ensure_ascii=False).encode())
+    found = browser.profiles(tmp_path)
+    assert [(p.folder, p.name) for p in found] == [("Default", "Café"), ("Profile 2", "فیزیک")]
+    assert browser.find("café", found).folder == "Default"
