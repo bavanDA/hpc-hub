@@ -9,6 +9,8 @@
     <!-- KeepAliveService.kt: keeps SSH connections open while you use other apps (Settings turns it off) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- KeepAliveService.kt: brief 5 s partial wake lock on AlarmManager heartbeat pulses so keepalives survive Doze -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- KeepAlivePlugin: asks you to let HPC Hub run without battery limits, only when you choose it in Settings -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- the notification plugin asks for this to bring back scheduled notifications after a reboot; HPC Hub schedules none -->

@@ -278,11 +278,14 @@ def test_cursor_tabs_get_this_reader():
 
 
 def test_cursor_sign_in_triggers_terminal_handoff():
-    raw = "\n".join([
-        "Starting login process...",
-        "Authenticating with Cursor...",
-        "Waiting for browser authentication...",
+    for raw in (
+        "Cursor Agent\nv2026.11.22\nPress any key to log in...\n",
+        "Signing in\nIf your browser didn't open, click this link to log in:\n"
+        "https://cursor.com/loginDeepControl?challenge=abc\n"
+        "Press q to show a QR code to log in from another device\n",
+        "Starting login process...\nAuthenticating with Cursor...\n"
+        "Waiting for browser authentication...\n"
         "Open a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=abc",
-    ])
-    s = chat_cursor.parse_screen(raw)
-    assert s["ask"] and s["ask"]["signIn"] is True
+    ):
+        s = chat_cursor.parse_screen(raw)
+        assert s["ask"] and s["ask"]["signIn"] is True

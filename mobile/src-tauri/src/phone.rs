@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -134,11 +134,41 @@ struct KeepAliveListenArgs {
 }
 
 /// Where the phone's events go: {kind: "network", network, type} when the default network changes (Android's
-/// network callback; the first one is the network there is now), {kind: "disconnect"} from the notification.
+/// network callback; the first one is the network there is now), {kind: "heartbeat"} from AlarmManager while the
+/// screen is off, and {kind: "disconnect"} from the notification. Handled directly in Rust -> Python stdin so they
+/// still work when Android pauses or throttles the WebView in the background.
 #[tauri::command]
 pub async fn keep_alive_listen<R: Runtime>(app: AppHandle<R>, channel: Channel<Value>) -> Result<Value, String> {
     let handle = app.try_state::<KeepAlive<R>>().ok_or(NOT_HERE)?.0.clone();
-    call(handle, "listen", KeepAliveListenArgs { channel }).await
+    let app_for_events = app.clone();
+    let native = Channel::new(move |body| {
+        if let InvokeResponseBody::Json(raw) = body
+            && let Ok(val) = serde_json::from_str::<Value>(&raw)
+        {
+            let kind = val.get("kind").and_then(Value::as_str).unwrap_or("");
+            if let Some(backend) = app_for_events.try_state::<crate::backend::Backend>() {
+                match kind {
+                    "heartbeat" => {
+                        let _ = backend.notify("app.heartbeat", serde_json::json!({}));
+                        return Ok(());
+                    }
+                    "network" => {
+                        let net = val.get("network").and_then(Value::as_str).unwrap_or("");
+                        let _ = backend.notify("app.network", serde_json::json!({ "network": net }));
+                        return Ok(());
+                    }
+                    "disconnect" => {
+                        let _ = backend.notify("app.disconnect_all", serde_json::json!({}));
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+            }
+            let _ = channel.send(val);
+        }
+        Ok(())
+    });
+    call(handle, "listen", KeepAliveListenArgs { channel: native }).await
 }
 
 #[tauri::command]

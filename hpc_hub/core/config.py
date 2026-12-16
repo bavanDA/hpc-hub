@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ..clusters import default_clusters
-from .app_settings import APPEARANCES, EXPERIMENTS, FONT_SIZE_RANGE, TEXT_SIZES, VPN_ONLY_FOR, AppSettings
+from .app_settings import APPEARANCES, EXPERIMENTS, FONT_SIZE_RANGE, TEXT_SIZES, AppSettings
 from .cluster_settings import (
     CHROME_WINDOW,
     LATEX_ENGINES,
@@ -28,7 +28,7 @@ from .toml_file import merge, table, toml_value, write_atomic
 
 __all__ = [
     "APPEARANCES", "APP_FILE", "CHROME_WINDOW", "CONFIG_DIR", "CONFIG_FILE", "EXPERIMENTS", "FONT_SIZE_RANGE",
-    "LATEX_ENGINES", "NO_CLUSTERS", "SERVER", "SERVER_ID", "TEXT_SIZES", "TUNNEL", "VPN_ONLY_FOR", "VPN_PROTOCOLS",
+    "LATEX_ENGINES", "NO_CLUSTERS", "SERVER", "SERVER_ID", "TEXT_SIZES", "TUNNEL", "VPN_PROTOCOLS",
     "AgentSettings", "AppSettings", "ClusterConfig", "ComputeProfile", "GlobusSettings", "LatexSettings", "Machine",
     "VpnSettings", "VsCodeSettings", "chosen", "default_clusters", "dumps", "first_run", "load", "load_app",
     "new_server", "remove", "save", "save_app", "save_chosen", "server_id", "short_time", "use_ids",
@@ -175,8 +175,6 @@ def load_app(path: Path = APP_FILE) -> AppSettings:
         app.appearance = "system"
     if app.text_size not in TEXT_SIZES:
         app.text_size = "normal"
-    if app.vpn_only_for not in VPN_ONLY_FOR:  # an app.toml edited by hand
-        app.vpn_only_for = "hpc_hub"
     low, high = FONT_SIZE_RANGE
     for key, usual in (("terminal_font_size", 14), ("code_font_size", 13)):  # an app.toml edited by hand
         if not low <= getattr(app, key) <= high:

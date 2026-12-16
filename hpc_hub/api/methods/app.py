@@ -84,3 +84,17 @@ def network(network: str = "") -> None:
     """The phone's default network, from Android's network callback ("" none; api/away.py)."""
     from .. import away as phone
     phone.network(str(network or ""))
+
+
+@method("app.heartbeat")
+def heartbeat() -> int:
+    """Periodic keepalive pulse from Android's foreground service while the screen is off."""
+    from .. import away as phone
+    return phone.heartbeat()
+
+
+@method("app.disconnect_all")
+def disconnect_all() -> int:
+    """Disconnect all connected/connecting clusters (from Android's ongoing notification)."""
+    from .. import away as phone
+    return phone.disconnect_all()

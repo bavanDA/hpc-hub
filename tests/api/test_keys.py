@@ -169,7 +169,7 @@ def test_no_page_or_a_bad_one_is_not_reachable(home, monkeypatch):
     cfg = hub_mod._hub.sessions["yale"].cfg
     for page in ("", "not a url", "https://keys.example.edu:99999/"):
         cfg.key_page = page
-        assert keys.page_reachable("yale") == {"reachable": False}
+        assert keys.page_reachable("yale") == {"reachable": False, "via_vpn": False}
 
 
 def test_it_answers_from_a_real_socket(home):
@@ -182,10 +182,10 @@ def test_it_answers_from_a_real_socket(home):
     port = server.getsockname()[1]
     cfg = hub_mod._hub.sessions["yale"].cfg
     cfg.key_page = f"https://127.0.0.1:{port}/"
-    assert keys.page_reachable("yale") == {"reachable": True}
+    assert keys.page_reachable("yale") == {"reachable": True, "via_vpn": False}
     server.close()
     start = time.monotonic()
-    assert keys.page_reachable("yale") == {"reachable": False}  # nothing there now
+    assert keys.page_reachable("yale") == {"reachable": False, "via_vpn": False}  # nothing there now
     assert time.monotonic() - start < 2
 
 

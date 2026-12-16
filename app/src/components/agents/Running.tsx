@@ -5,12 +5,14 @@ import { t } from '../../i18n'
 import { useGo } from '../../nav'
 import { AGENT_NAMES, type TmuxSession } from '../../types/terminals'
 import { shortName } from '../clusters/loginCopy'
+import { useClusters } from '../clusters/store'
 import { EButton } from '../e/EButton'
 import { EmptyState } from '../e/EmptyState'
 import { EPage } from '../e/EPage'
 import { IconBtn } from '../e/IconBtn'
 import { ItemRow } from '../e/ItemRow'
 import { List } from '../e/List'
+import { hasSeveralClusters } from '../multirun/picks'
 import { RunPickDialog } from '../multirun/RunPickDialog'
 import { useListings, useLive } from '../terminals/data'
 import { SessionMenu } from '../terminals/SessionMenu'
@@ -28,11 +30,13 @@ function title(s: TmuxSession): string {
 }
 
 export function Running() {
+  const { clusters } = useClusters()
   const live = useLive()
   const { listings, refresh } = useListings(live)
   const tools = useTools()
   const go = useGo()
   const [several, setSeveral] = useState(false)
+  const canTurbo = hasSeveralClusters(clusters)
   const rows: { cluster: string; name: string; s: TmuxSession }[] = []
   for (const c of live) {
     for (const s of listings[c.id]?.listing?.sessions ?? []) {
@@ -45,7 +49,7 @@ export function Running() {
     <EPage note={live.length ? '' : t('terminals.agents.running.connect')} actions={<>
       {loading && <Spinner />}
       <IconBtn icon={RefreshCw} label={t('common.refresh')} onClick={refresh} />
-      <EButton icon={Network} onClick={() => setSeveral(true)}>{t('multirun.start.menu')}</EButton>
+      {canTurbo && <EButton icon={Network} onClick={() => setSeveral(true)}>{t('multirun.start.menu')}</EButton>}
       <StartMenu onStart={(cluster, name, key) => tools.open(cluster, name, key)} />
     </>}>
       {!rows.length && !loading && <EmptyState icon={Bot} title={t('terminals.agents.running.none')}
