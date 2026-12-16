@@ -71,11 +71,25 @@ def duo_account_off_message(cfg: ClusterConfig) -> str:
     return t("backend.connect.duoAccountOff", name=cfg.name)
 
 
-def plain(err: str, cfg: ClusterConfig, duo_asked: bool = True) -> str:
+def email_not_id(cfg: ClusterConfig, username: str) -> str:
+    """The user name is an email where the cluster wants its own ID (Yale's NetID): what to do, else "". A campus
+    email for the cluster's own domain was made the ID before it got here (credentials.cluster_username)."""
+    if getattr(cfg, "is_server", False) or "@" not in username:
+        return ""
+    return t("backend.connect.emailNotId", who=cfg.who, label=cfg.username_label or t("backend.connect.usernameWord"))
+
+
+def plain(err: str, cfg: ClusterConfig, duo_asked: bool = True, username: str = "", key_new: bool = False) -> str:
     """A sentence for the card. Unknown errors pass through as they are (a Text keeps its key). duo_asked: Duo
     asked during this sign-in. A login that timed out before it did is not Duo's: "Duo wasn't approved in time" sent
-    you to your phone for a push that never came (2026-12-06)."""
+    you to your phone for a push that never came (2026-12-06). username: the one the sign-in used. key_new: you
+    added your key on the cluster's key page lately (key_added.py), which the cluster may not have picked up yet.
+    ssh's own words always look like an email ("jdoe@host: Permission denied"): only username is looked at."""
     low = err.lower()
+    if "permission denied" in low and (said := email_not_id(cfg, username)):
+        return said
+    if "permission denied" in low and cfg.key_page and key_new and not getattr(cfg, "is_server", False):
+        return t("backend.connect.keyNotYet", who=cfg.who)
     if getattr(cfg, "is_server", False):  # a server you added: its key, never a password or Duo
         if "ssh login timed out" in low:
             return t("backend.connect.signInTooSlow")

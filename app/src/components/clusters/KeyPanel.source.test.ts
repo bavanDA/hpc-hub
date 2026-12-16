@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import panel from './KeyPanel.tsx?raw'
+import signIn from './useKeySignIn.ts?raw'
 
 describe('Connect VPN in setup', () => {
   it('asks only for a username the VPN signs in with; a VPN with its own login asks on its page', () => {
@@ -31,5 +32,11 @@ describe('Connect VPN in setup', () => {
     expect(panel).toContain('const reach = useKeyPageReach(c.id, watching)')
     expect(panel).toContain('const needVpn = hasVpn && !onNet')
     expect(panel.indexOf('state(VPN)')).toBeLessThan(panel.indexOf('state(KEY)'))
+  })
+  // 2026-12-16: Connect right after adding the key said "Permission denied (publickey...)": Yale takes up to 10 minutes
+  it('tells the backend when you say the key is on the key page, so a refused Connect says to wait', () => {
+    expect(panel).toContain('const toTest = () => { s.saidAdded(); setOpen(null) }')
+    expect(panel).not.toContain('s.setAdded(true)')
+    expect(signIn).toContain("call('keys.added', { cluster: c.id })")
   })
 })

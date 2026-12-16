@@ -46,11 +46,13 @@ class Login:
 
 def cluster_username(host: str, typed: str) -> str:
     """The username as the cluster knows it. A campus email for this host's domain becomes its user part, so
-    "ab123@example.edu" logs in to login.example.edu as ab123. Anything else stays as typed."""
+    "ab123@example.edu" logs in to login.example.edu as ab123. Anything else stays as typed, a name.surname email
+    too: that part is no ID (Yale's email is first.last@yale.edu, its NetID ab123; cut, it signed in as first.last,
+    and the card's "Permission denied" never said the name was wrong). Kept whole, the card says it (messages.py)."""
     name = typed.strip()
     user, at, domain = name.rpartition("@")
     domain, host = domain.lower(), host.strip().lower()
-    if at and user and domain and (host == domain or host.endswith("." + domain)):
+    if at and user and "." not in user and domain and (host == domain or host.endswith("." + domain)):
         return user.lower()
     return name
 

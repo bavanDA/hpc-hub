@@ -269,3 +269,13 @@ def test_a_mailbox_that_is_a_link_is_not_read(tmp_path, monkeypatch):
     (tmp_path / ".hpc-hub" / "mailbox").symlink_to(other)
     _, found = mailbox.parse(LocalShell().read(mailbox.list_command()).stdout)
     assert found == []
+
+
+def test_a_request_knows_when_hpchub_wrote_it_on_this_computers_clock(home):
+    """hpchub's 10 minutes count from writing its request: a copy waits by that, not by when you said yes."""
+    _req(home, "a1", created=time.time() - 100)
+    seen = []
+    p = _poller(lambda req, cid: (seen.append(req.since), {"ok": True, "result": 1})[1])
+    p.pass_once(wait=True)
+    _res(home, "a1")
+    assert abs(seen[0] - (time.monotonic() - 100)) < 5

@@ -134,6 +134,26 @@ def test_globus_cancel_and_missing_collection(h, monkeypatch):
         copies.copy("sdsc", "/x/y", "yale", "/z", how="globus")
 
 
+@pytest.mark.parametrize("wants, named", [("col-yale", "yale"), ("col-wulver", "wulver")])
+def test_globus_sign_in_need_is_kept_for_the_cluster_that_wants_it(h, monkeypatch, wants, named):
+    """A sign-in the destination's collection wants was kept for the source cluster, so signing in asked for the
+    wrong one."""
+    from hpc_hub.api.methods import globus as globus_methods
+    from hpc_hub.globus import api as globus
+
+    class Wants(FakeGlobus):
+        def path_for(self, collection, real):
+            if collection == wants:
+                raise globus.SessionRequired(["example.edu"])
+            return real
+
+    monkeypatch.setattr(globus_methods, "_wants", {})
+    monkeypatch.setattr(copies, "_globus_client", lambda: Wants([]))
+    tid = copies.copy("wulver", "/home/jdoe/proj", "yale", "/home/jdoe/in", how="globus")["id"]
+    assert _wait(h, tid)["error"]
+    assert list(globus_methods._wants) == [named]
+
+
 def test_cancel_a_copy_through_laptop(h, tmp_path, monkeypatch):
     started = threading.Event()
     real = copies.transfer.copy

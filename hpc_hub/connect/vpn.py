@@ -22,6 +22,12 @@ from ..core.text import t
 from . import prompts
 
 PROMPT_END = re.compile(r"[:?\]]\s*$")
+# openconnect's question about a server certificate it couldn't check by itself (main.c validate_peer_cert), after
+# 'Certificate from VPN server "host" failed verification.' and the pin to trust it with ("--servercert pin-sha256:")
+CERT_QUESTION = re.compile(r"Enter 'yes' to accept, 'no' to abort")
+CERT_SERVER = re.compile(r'Certificate from VPN server "([^"]+)" failed verification')
+CERT_PIN = re.compile(r"--servercert\s+(pin-sha256:\S+)")
+CERT_REASON = re.compile(r"\bReason:\s*(.+)")
 NM_ENV = {**os.environ, "LC_ALL": "C"}
 
 
@@ -102,14 +108,18 @@ def run_interactive(
             pass
         raise VpnError(reason)
 
+    last_data = time.monotonic()
     while open_streams:
         if cancelled():
             stop(t("backend.vpn.cancelled"))
         if time.monotonic() > deadline:
             stop(t("backend.vpn.loginTimedOut"))
         try:
-            name, data = chunks.get(timeout=0.3)
+            name, data = chunks.get(timeout=0.1)
+            last_data = time.monotonic()
         except queue.Empty:  # quiet: nothing new, so look for a question waiting for its answer
+            if time.monotonic() - last_data < 0.3:
+                continue
             for name in ("err", "out"):
                 text = partial[name]
                 if text.strip() and PROMPT_END.search(text) and "=" not in text.split(":")[0]:
@@ -295,8 +305,16 @@ class Vpn:
         self.sms_sent = False
         self.password_refused = False
         no_user = []  # the VPN asked for a username and none is saved (a web sign-in never asks: for_connect)
+        said: list[str] = []  # openconnect's messages so far: the certificate question's server and pin
+        unchecked: list[str] = []  # a server whose certificate HPC Hub's own check didn't vouch for
+
+        def log(line: str) -> None:
+            said.append(line)
+            self.log(line)
 
         def answer(prompt: str) -> str | None:
+            if CERT_QUESTION.search(prompt):
+                return self._certificate(said, unchecked)
             kind = prompts.classify(prompt)
             if kind == prompts.USERNAME:
                 if not username:
@@ -327,10 +345,12 @@ class Vpn:
                 return password
             return ask(prompt)
 
-        code, out, err = run_interactive(argv, answer, self.log, timeout=300, cancelled=cancelled, env=env,
+        code, out, err = run_interactive(argv, answer, log, timeout=300, cancelled=cancelled, env=env,
                                          with_window=self.external_browser == str(SSO_BIN))
         result = parse_auth_output(out)
         if code != 0 or "COOKIE" not in result:
+            if unchecked:
+                raise VpnError(t("backend.vpn.certUnchecked", server=unchecked[0], who=self.cfg.who))
             if any("No SSO handler" in line for line in err):
                 raise NeedsWebLogin("VPN wants web sign-in")
             if no_user:
@@ -340,6 +360,37 @@ class Vpn:
             tail = next((line for line in reversed(err) if line.strip()), "")
             raise VpnError(t("backend.vpn.loginFailed", reason=tail) if tail else t("backend.vpn.loginFailedPlain"))
         return result
+
+    def _certificate(self, said: list[str], unchecked: list[str]) -> str:
+        """openconnect couldn't check the server's certificate by itself and asks to type yes (2026-12-16, the owner:
+        "when I wanted to connect Yale VPN, I had to write yes"; the question went to the prompt box). Its trust
+        store can lack a root this computer has (Windows' own store fills in roots when they are first needed).
+        HPC Hub checks the server itself, as the VPN's web sign-in does (vpn_sso.server_pin: the system's
+        certificate authorities and the server's name): yes only for exactly the key that check vouches for, else
+        no, and the card says why. Never asked, never yes without that check."""
+        server = next((m.group(1) for line in reversed(said) if (m := CERT_SERVER.search(line))), "")
+        pin = next((m.group(1) for line in reversed(said) if (m := CERT_PIN.search(line))), "")
+        reason = next((m.group(1).strip() for line in reversed(said) if (m := CERT_REASON.search(line))), "")
+        if not server or not pin:
+            self.log("vpn: openconnect asked to accept a certificate without saying whose, so HPC Hub said no")
+            unchecked.append(server or self.cfg.vpn.gateway)
+            return "no"
+        gw = urlsplit(self.cfg.vpn.gateway if "//" in self.cfg.vpn.gateway else "//" + self.cfg.vpn.gateway)
+        port = (gw.port or 443) if gw.hostname == server else 443
+        from . import vpn_sso  # it needs VpnError from here
+        try:
+            ours = vpn_sso.server_pin(server, port)
+        except (vpn_sso.SsoError, OSError, ValueError) as e:
+            ours, why = "", str(e)
+        else:
+            why = "its key is another one" if ours != pin else ""
+        if ours == pin:
+            self.log(f"vpn: openconnect couldn't check {server}'s certificate by itself ({reason or 'no reason'}); "
+                     "HPC Hub's own check of it passed, so it goes on")
+            return "yes"
+        self.log(f"vpn: {server}'s certificate didn't pass HPC Hub's check either ({why}), so the VPN stops")
+        unchecked.append(server)
+        return "no"
 
     def up(self, auth: dict[str, str], cancelled: Callable[[], bool] = lambda: False) -> None:
         if cancelled():
