@@ -428,3 +428,39 @@ def test_a_queue_for_small_jobs_in_the_settings_is_not_the_runs(world):
     yale = next(c for c in _clusters(world, {"id": "wulver"}, {"id": "yale"}) if c["id"] == "yale")
     assert yale["partition"] == "day"
     assert world.did("plan")[-1][3]["yale"]["max_node_cores"] == 64
+
+
+# -- cross-cluster ls, copy and transfers for agents -----------------------------------------------------------
+
+def test_ls_lists_places_and_folder_without_asking(world, monkeypatch):
+    from hpc_hub.files import remote_fs
+
+    monkeypatch.setattr(remote_fs, "places", lambda ssh: [remote_fs.Place("Home", "/home/u", "home"),
+                                                          remote_fs.Place("Scratch", "/scratch/g/u", "scratch")])
+    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/scratch/g/u" if p == "/scratch/g/u" else p)
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [remote_fs.Entry("results", "d", 0, 0),
+                                                               remote_fs.Entry("a.txt", "f", 12, 0)])
+    got = _ask(world, "ls", {"cluster": "yale"})
+    assert got["ok"] and len(got["result"]["places"]) == 2 and world.asked == []
+    got2 = _ask(world, "ls", {"cluster": "yale", "path": "/scratch/g/u"})
+    assert got2["ok"] and [i["name"] for i in got2["result"]["items"]] == ["results", "a.txt"]
+
+
+def test_copy_asks_user_resolves_relative_path_and_returns_status(world, monkeypatch):
+    import subprocess
+
+    from hpc_hub.files import remote_fs
+
+    copied = []
+    world.ctx.file_copy = lambda *a: copied.append(a) or {"id": "tr1", "how": "laptop", "finished": True}
+    world.ctx.file_transfers = lambda tid: {"transfer": {"id": tid, "finished": True}} if tid else {"transfers": []}
+    world.up["wulver"].ssh = SimpleNamespace(
+        run=lambda cmd, timeout=30: subprocess.CompletedProcess(cmd, 0, "dir\n", ""))
+    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: p.replace("~", "/home/u"))
+
+    got = _ask(world, "copy", {"path": "results", "to": "yale", "into": "/scratch/u", "how": "auto"})
+    assert got["ok"] and got["result"]["id"] == "tr1"
+    assert len(world.asked) == 1 and "Wulver:/home/jdoe/proj/results" in world.asked[0][2]
+    assert copied == [("wulver", "/home/jdoe/proj/results", "yale", "/scratch/u", [], "auto", True, True)]
+    tr = _ask(world, "transfers", {"id": "tr1"})
+    assert tr == {"ok": True, "result": {"transfer": {"id": "tr1", "finished": True}}}

@@ -11,13 +11,15 @@ from dataclasses import dataclass
 
 from ..compute import limits as slurm_limits
 from ..core.text import message, t, tn
+from ..files import remote_fs
 from . import picks, visits
 from .mailbox import Request, still_waiting
 from .picks import folder_on
 
-ASKS = ("setup", "submit", "stop")
-OPS = ("clusters", "plan", *ASKS, "status", "notes")
+ASKS = ("setup", "submit", "stop", "copy")
+OPS = ("clusters", "plan", *ASKS, "status", "notes", "ls", "transfers")
 DATA = ("none", "globus", "laptop")
+COPY_HOW = ("auto", "globus", "laptop")
 PICKED = ("partition", "account", "qos")  # what a picked cluster carries into run.json (empty: the cluster's own)
 
 
@@ -31,6 +33,9 @@ class Context:
     copy: Callable[[str, dict, dict], dict] | None = None
     copying: Callable[[str], int] = lambda run_id: 0  # the run's data copies still going
     sent: Callable[[], None] = lambda: None  # a run was submitted: look after its clusters (visits.py)
+    # Direct cross-cluster file/folder copy & transfer status for hpchub copy / hpchub transfers
+    file_copy: Callable[[str, str, str, str, list[str], str, bool, bool], dict] | None = None
+    file_transfers: Callable[[str], dict] | None = None
 
 
 class Declined(Exception):
@@ -384,5 +389,74 @@ def stop_from_app(run: dict, ctx: Context, cid: str) -> dict | None:
     return _a("ops").stop(sessions, run, lambda line: ctx.say(cid, line))
 
 
+def ls_files(req: Request, cid: str, ctx: Context) -> dict:
+    """List storage places (when path is empty) or directory entries on a connected cluster."""
+    args = req.args or {}
+    target = str(args.get("cluster") or cid).strip()
+    path = str(args.get("path") or "").strip()
+    s = connected(ctx, [target])[target]
+    if not path:
+        places = remote_fs.storage(remote_fs.places(s.ssh))
+        return {"cluster": target, "name": s.cfg.name,
+                "places": [{"label": p.label, "path": p.path, "kind": p.kind} for p in places]}
+    expanded = remote_fs.expand(s.ssh, path)
+    entries = remote_fs.list_dir(s.ssh, expanded)
+    return {"cluster": target, "name": s.cfg.name, "path": expanded,
+            "items": [{"name": e.name, "is_dir": e.is_dir, "size": e.size} for e in entries[:200]],
+            "truncated": len(entries) > 200}
+
+
+def copy_files(req: Request, cid: str, ctx: Context) -> dict:
+    """Copy a file or folder between connected clusters through Globus or HPC Hub (asks the user first)."""
+    if not ctx.file_copy:
+        raise RuntimeError(t("backend.multirun.mailbox.noCopy"))
+    args = req.args or {}
+    src_cid = str(args.get("from") or cid).strip()
+    dst_cid = str(args.get("to") or "").strip()
+    if not dst_cid:
+        raise ValueError(t("backend.multirun.mailbox.needTarget",
+                           example='{"path": "results", "to": "wulver", "into": "/scratch/you"}'))
+    raw_path = str(args.get("path") or (req.cwd if src_cid == cid else "")).strip()
+    if not raw_path:
+        raise ValueError(t("backend.multirun.mailbox.needPath",
+                           example='{"from": "wulver", "path": "/scratch/you/data", "to": "yale"}'))
+    if src_cid == cid and not raw_path.startswith(("/", "~")):
+        raw_path = posixpath.normpath(posixpath.join(req.cwd, raw_path))
+    into = str(args.get("into") or "~").strip() or "~"
+    how = str(args.get("how") or "auto").strip().lower()
+    if how not in COPY_HOW:
+        raise ValueError(t("backend.multirun.mailbox.badHow", how=how))
+    skip = [str(x).strip() for x in (args.get("skip") or []) if str(x).strip()]
+    wait = bool(args.get("wait", True))
+    sessions = connected(ctx, list(dict.fromkeys([src_cid, dst_cid])))
+    src, dst = sessions[src_cid], sessions[dst_cid]
+    src_path = remote_fs.expand(src.ssh, raw_path)
+    dst_dir = remote_fs.expand(dst.ssh, into)
+    probe = src.ssh.run(
+        f"if [ -d {remote_fs.q(src_path)} ]; then echo dir; "
+        f"elif [ -e {remote_fs.q(src_path)} ]; then echo file; fi",
+        timeout=30,
+    ).stdout.strip()
+    if probe not in ("dir", "file"):
+        raise ValueError(t("backend.multirun.mailbox.noPath", path=src_path, cluster=src.cfg.name))
+    is_dir = probe == "dir"
+    _asked(
+        req, cid, ctx,
+        t("backend.multirun.mailbox.copyTitle"),
+        t("backend.multirun.mailbox.copyText", src_cluster=src.cfg.name, src_path=src_path,
+          dst_cluster=dst.cfg.name, dst_dir=dst_dir),
+        t("backend.multirun.mailbox.copyBtn"),
+    )
+    return ctx.file_copy(src_cid, src_path, dst_cid, dst_dir, skip, how, is_dir, wait)
+
+
+def transfers_op(req: Request, _cid: str, ctx: Context) -> dict:
+    """List running/recent file transfers, or return one transfer by id."""
+    if not ctx.file_transfers:
+        return {"transfers": []}
+    tid = str((req.args or {}).get("id") or "").strip()
+    return ctx.file_transfers(tid)
+
+
 HANDLERS = {"clusters": clusters, "plan": plan, "setup": setup, "submit": submit, "status": status, "stop": stop,
-            "notes": notes}
+            "notes": notes, "ls": ls_files, "copy": copy_files, "transfers": transfers_op}

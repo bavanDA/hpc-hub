@@ -1,6 +1,6 @@
 ---
 name: hpchub
-description: Reach the user's other clusters and run Slurm jobs on them, one or several at once, with the hpchub command (HPC Hub). Use when the user asks whether you can reach or use another of their clusters, wants jobs to run on another cluster or on more than one, or asks how such a run is going. Never ssh or scp to another cluster.
+description: Reach the user's other clusters, copy files or folders between clusters, and run Slurm jobs on them, one or several at once, with the hpchub command (HPC Hub). Use when the user asks whether you can reach or use another of their clusters, asks you to copy a file or folder to or from another cluster, wants jobs to run on another cluster or on more than one, or asks how such a run is going. Never ssh or scp to another cluster.
 ---
 
 # Run jobs on several clusters with hpchub
@@ -79,9 +79,25 @@ How a run works:
 `hpchub stop '{"run": "<id>"}'` cancels the waiting jobs and the agent (HPC Hub asks first). `hpchub status`
 with no run lists the runs in this project.
 
+## Copy files or folders between clusters
+
+When the user asks you to copy a file or folder to or from another cluster:
+
+1. Run `hpchub clusters` to see the connected cluster IDs (e.g. `yale`, `wulver`, `sdsc`, `delta`).
+2. Run `hpchub ls '{"cluster": "<target>", "path": ""}'` to discover the user's storage folders (`home`, `scratch`,
+   `project`) on the target cluster, or pass a `"path"` to inspect a specific folder.
+3. Run `hpchub copy '{"path": "<file-or-folder>", "to": "<target>", "into": "<dest-folder>", "how": "auto", "wait": true}'`.
+   - `"from"` defaults to the cluster you are running on; set `"from": "<other>"` and `"to": "<here>"` to pull files.
+   - `"path"` may be relative to your current directory or absolute.
+   - `"how": "auto"` uses Globus when ready (auto-starting Globus Connect Personal if needed) and falls back to
+     transferring through HPC Hub automatically so copies succeed without manual Globus setup.
+   - Optional `"skip": ["logs", ".git"]` excludes subfolder names; set `"wait": false` for huge background copies
+     and monitor with `hpchub transfers '{"id": "<transfer-id>"}'`.
+   - HPC Hub asks the user to confirm before starting the copy.
+
 ## Rules
 
-- Each `setup`, `submit` and `stop` spends compute time or copies data: never run one the user has not agreed to.
+- Each `setup`, `submit`, `stop` and `copy` spends compute time or copies data: never run one the user has not agreed to.
 - When HPC Hub answers that the user said no, stop and ask what to change.
 - No answer for a while means HPC Hub may be closed or asking the user something: tell the user, do not retry in
   a loop.

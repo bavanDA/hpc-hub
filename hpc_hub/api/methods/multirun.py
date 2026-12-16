@@ -13,9 +13,10 @@ from ...multirun import handlers, install, mailbox, picks, visits
 from ...projects import store
 from ..hub import CONNECTED, hub
 from ..server import method
+from . import files_copy, projects_copy, tools
+from . import globus as globus_methods
 from . import jobs as job_list
 from . import projects as project_list
-from . import projects_copy, tools
 
 _poller: mailbox.Poller | None = None
 _lock = threading.Lock()
@@ -118,8 +119,78 @@ def _copying(run_id: str) -> int:
     return len(going)
 
 
+COPY_WAIT = 540.0  # seconds hpchub copy waits when wait=true (under hpchub CLI's 600 s mailbox timeout)
+
+
+def _pick_copy_how(src_cid: str, src_path: str, dst_cid: str, dst_dir: str, how: str) -> tuple[str, str]:
+    """Resolve 'auto' to 'globus' when both ends are Globus-ready, else fall back cleanly to 'laptop'."""
+    if src_cid == dst_cid or how == "laptop":
+        return ("cluster" if src_cid == dst_cid else "laptop"), ""
+    h = hub()
+    src, dst = h.session(src_cid), h.session(dst_cid)
+    client = globus_methods.shared_client()
+    if not (client and client.logged_in and src.cfg.globus.collection_id and dst.cfg.globus.collection_id):
+        if how == "globus":
+            raise RuntimeError(t("backend.globus.signInFirstOnPage"))
+        return "laptop", "Copied through HPC Hub (Globus is not set up for both clusters)"
+    dest = posixpath.join(dst_dir.rstrip("/") or "/", posixpath.basename(src_path.rstrip("/")))
+    for cid, cfg, path in ((src_cid, src.cfg, src_path), (dst_cid, dst.cfg, dest)):
+        try:
+            client.path_for(cfg.globus.collection_id, path)
+        except Exception as e:  # noqa: BLE001
+            err = str(e)
+            if globus_methods.ensure_personal(cid, path, err):
+                try:
+                    client.path_for(cfg.globus.collection_id, path)
+                    continue
+                except Exception as e2:  # noqa: BLE001
+                    e = e2
+            if how == "globus":
+                raise RuntimeError(message(e)) from e
+            return "laptop", f"Copied through HPC Hub (Globus on {cfg.name}: {message(e)})"
+    return "globus", ""
+
+
+def _file_copy(src_cid: str, src_path: str, dst_cid: str, dst_dir: str, skip: list[str], how: str,
+               is_dir: bool, wait: bool) -> dict:
+    picked, note = _pick_copy_how(src_cid, src_path, dst_cid, dst_dir, how)
+    got = files_copy.copy(src_cluster=src_cid, src_path=src_path, dst_cluster=dst_cid, dst_dir=dst_dir,
+                          skip=skip, how=picked, folder=is_dir)
+    tid = got["id"]
+    if wait:
+        deadline = time.monotonic() + COPY_WAIT
+        while time.monotonic() < deadline:
+            with files_copy._lock:
+                tr = files_copy._transfers.get(tid)
+                done = tr is None or tr.progress.finished
+            if done:
+                break
+            time.sleep(0.5)
+    with files_copy._lock:
+        tr = files_copy._transfers.get(tid)
+        snap = tr.json() if tr else {"id": tid, "finished": True, "status": "", "error": "", "done": 0, "total": 0}
+    if snap.get("error"):
+        raise RuntimeError(str(snap["error"]))
+    dest = posixpath.join(dst_dir.rstrip("/") or "/", posixpath.basename(src_path.rstrip("/")))
+    return {"id": tid, "how": picked, "from": src_cid, "to": dst_cid, "src": src_path, "dst": dest,
+            "finished": bool(snap.get("finished")), "status": str(snap.get("status") or ""),
+            "done": snap.get("done", 0), "total": snap.get("total", 0),
+            **({"note": note} if note else {})}
+
+
+def _file_transfers(tid: str) -> dict:
+    if tid:
+        with files_copy._lock:
+            tr = files_copy._transfers.get(tid)
+            if not tr:
+                raise ValueError(f"No transfer {tid}")
+            return {"transfer": tr.json()}
+    return {"transfers": files_copy.transfers()[:20]}
+
+
 def context() -> handlers.Context:
-    return handlers.Context(_up, _ask, _say, _copy, _copying, lambda: rounds().start())
+    return handlers.Context(_up, _ask, _say, _copy, _copying, lambda: rounds().start(),
+                            _file_copy, _file_transfers)
 
 
 def poller() -> mailbox.Poller:

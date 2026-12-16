@@ -35,10 +35,10 @@ def skill_text() -> str:
 
 
 def skill_line() -> str:
-    """Puts the hpchub skill in Claude's and Codex's skills folders (agents/skills.py TARGETS)."""
+    """Puts the hpchub skill in every supported agent's skills folder (agents/skills.py TARGETS)."""
     text = skill_text()
     steps = []
-    for agent in SKILL_FOR:
+    for agent in TARGETS:
         folder = f"{TARGETS[agent][1]}/hpchub"
         steps += [f'mkdir -p "$HOME"/{folder}', _put(f"{folder}/SKILL.md", text)]
     return " && ".join(steps)
