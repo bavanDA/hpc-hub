@@ -50,6 +50,8 @@ const clusters: Cluster[] = [
     machine: { os: 'Ubuntu 24.04', cores: 32, mem_gb: 125, gpus: ['NVIDIA A100', 'NVIDIA A100'], hostname: 'lab' } })]),
 ]
 
+const SHIPPED = structuredClone(clusters)  // what Reset puts back
+
 /** A server as servers.add answers with it. */
 export function demoServer(c: Pick<Cluster, 'id' | 'name' | 'host' | 'port' | 'slurm' | 'machine'>): Cluster {
   return { ...c, kind: 'server', request_node_on_connect: false, reuse_running_job: false,
@@ -257,6 +259,16 @@ export const answers: Record<string, unknown> = {
     steps(cluster, [[0, { state: 'Disconnecting' }, 'Disconnecting'],
       [1200, { state: 'Disconnected', connected: false, node: '', job: '' }, 'Disconnected']])
     return null
+  },
+  'clusters.reset': ({ cluster }: { cluster: string }) => {
+    const c = find(clusters, cluster)
+    if (c.kind === 'server') throw new Error('A server you added has no reset. Use Remove server instead.')
+    if (find(sessions, cluster).state !== 'Disconnected') {
+      steps(cluster, [[0, { state: 'Disconnecting' }, 'Disconnecting'],
+        [800, { state: 'Disconnected', connected: false, node: '', job: '' }, 'Disconnected']])
+    }
+    Object.assign(c, structuredClone(find(SHIPPED, cluster)))
+    return structuredClone(c)
   },
   'clusters.resend_duo': resendDuo,
   'clusters.cancel': ({ cluster }: { cluster: string }) => {

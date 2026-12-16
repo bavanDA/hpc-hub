@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..files import remote_fs
-from ..files.remote_fs import FsError, q
+from ..files.remote_fs import FsError, q, q_start
 
 MB = 1024 * 1024
 LIMIT = 2 * MB if sys.platform == "android" else 8 * MB  # bigger files open read-only, showing their end
@@ -164,7 +164,7 @@ def _glob(text: str) -> str:
 def find_command(root: str, query: str, cap: int = MAX_FOUND) -> str:
     prune = " -o ".join(f"-name {q(d)}" for d in SKIP_DIRS)
     name = f"-iname {q('*' + _glob(query.strip()) + '*')} " if query.strip() else ""
-    return (f"timeout 30 find {q(root)} -type d \\( {prune} \\) -prune -o -type f {name}-print 2>/dev/null"
+    return (f"timeout 30 find {q_start(root)} -type d \\( {prune} \\) -prune -o -type f {name}-print 2>/dev/null"
             f" | head -n {int(cap)}")
 
 

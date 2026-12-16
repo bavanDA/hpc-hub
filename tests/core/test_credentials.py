@@ -68,3 +68,6 @@ def test_cluster_username_drops_the_campus_email_domain():
     assert cluster_username("wulver.njit.edu", "AB123") == "AB123"  # no email: left as typed
     assert cluster_username("login.expanse.sdsc.edu", "jd@gmail.com") == "jd@gmail.com"  # another domain: kept
     assert cluster_username("wulver.njit.edu", "ab123@notnjit.edu") == "ab123@notnjit.edu"
+    # a name.surname email is no ID (Yale's email is first.last@yale.edu, its NetID ab123): kept whole, so the card
+    # can say the name is an email, never cut to "jane.doe", which only got Permission denied (2026-12-16)
+    assert cluster_username("bouchet.ycrc.yale.edu", "Jane.Doe@yale.edu") == "Jane.Doe@yale.edu"

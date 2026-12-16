@@ -15,6 +15,7 @@ from ...files.status import size_text, task_line
 from ...globus import api as globus
 from ..hub import hub
 from ..server import method
+from . import globus as globus_methods
 
 GLOBUS_POLL = 3.0
 UPDATE_EVERY = 0.3
@@ -150,7 +151,8 @@ def copy(src_cluster: str, src_path: str, dst_cluster: str, dst_dir: str, skip: 
         title = text.t("backend.files.globusTitle", title=title)
         work = partial(_globus, client=_globus_client(), a=src.cfg.globus.collection_id, src_path=src_path,
                        b=dst.cfg.globus.collection_id, dst_path=posixpath.join(dst_dir, name),
-                       label=f"{name} to {dst.cfg.name}", folder=folder, skip=skip)
+                       label=f"{name} to {dst.cfg.name}", folder=folder, skip=skip, src_cluster=src_cluster,
+                       dst_cluster=dst_cluster)
     else:
         work = partial(_laptop, src=h.connected(src_cluster).ssh, src_path=src_path,
                        dst=h.connected(dst_cluster).ssh, dst_dir=dst_dir, skip=skip, total=total)
@@ -196,10 +198,11 @@ def _laptop(t: Transfer, src, src_path: str, dst, dst_dir: str, skip, total: int
 
 
 def _globus(t: Transfer, client: globus.Globus, a: str, src_path: str, b: str, dst_path: str, label: str,
-            folder: bool, skip) -> None:
+            folder: bool, skip, src_cluster: str = "", dst_cluster: str = "") -> None:
     t.status = text.t("backend.files.sendingToGlobus")
     emit(t)
-    t.task = client.submit(a, client.path_for(a, src_path), b, client.path_for(b, dst_path), label, folder,
+    t.task = client.submit(a, globus_methods.named_path(client, src_cluster, a, src_path), b,
+                           globus_methods.named_path(client, dst_cluster, b, dst_path), label, folder,
                            sync_level=2, skip=skip)
     if t.progress.cancelled.is_set():  # cancelled while it was being sent
         client.cancel(t.task)
