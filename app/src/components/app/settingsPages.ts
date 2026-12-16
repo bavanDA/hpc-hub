@@ -17,14 +17,14 @@ export const PAGES: { id: PageId; title: TextKey }[] = [
 
 /** Every setting, by name. A row may draw as none (the menu bar on a Mac, Reset without a way to reset), or as
  *  several (one switch per cluster). */
-export type RowId = 'theme' | 'textSize' | 'clusters' | 'vpnOnly' | 'chromeProfiles' | 'linksDefault'
+export type RowId = 'theme' | 'textSize' | 'clusters' | 'addServer' | 'vpnOnly' | 'chromeProfiles' | 'linksDefault'
   | 'selectToCopy' | 'selectEverywhere' | 'rightClickPaste' | 'monoFont' | 'terminalSize' | 'codeSize' | 'monitorBar' | 'lookUp'
   | 'pairPhone'
   | 'checkUpdates' | 'beta' | 'report' | 'about' | 'community'
   | 'menuBar' | 'papers' | 'skills' | 'schedules' | 'paperAgent' | 'export' | 'import' | 'reset'
   | 'uninstall'
 
-export type SectionId = 'theme' | 'text' | 'clusters' | 'vpnOnly' | 'links' | 'copyPaste' | 'fonts' | 'terminals' | 'chats' | 'phone'
+export type SectionId = 'theme' | 'text' | 'clusters' | 'servers' | 'vpnOnly' | 'links' | 'copyPaste' | 'fonts' | 'terminals' | 'chats' | 'phone'
   | 'updates' | 'help' | 'community' | 'window' | 'tryEarly' | 'paperAgent' | 'backUp' | 'startOver'
 
 /** The pages' headings, in order, and the rows under each. */
@@ -33,6 +33,8 @@ export const LAYOUT: { page: PageId; section: SectionId; title: TextKey; rows: R
   // 2026-12-12: the text size of menus, lists, tabs and dialogs; terminals and code have their own (Fonts)
   { page: 'general', section: 'text', title: 'app.settings.text', rows: ['textSize'] },
   { page: 'clusters', section: 'clusters', title: 'app.settings.clusters', rows: ['clusters'] },
+  // 2026-12-15, owner: Add a server here too, as at the bottom of the Clusters page
+  { page: 'clusters', section: 'servers', title: 'app.settings.servers', rows: ['addServer'] },
   // 2026-12-15, owner: VPN only on HPC Hub's own VPN (no administrator) or on the computer's
   { page: 'clusters', section: 'vpnOnly', title: 'app.settings.vpnOnly.title', rows: ['vpnOnly'] },
   { page: 'terminals', section: 'copyPaste', title: 'app.settings.copyPaste',

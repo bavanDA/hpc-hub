@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { FONT_SIZES, installedFonts, setFonts, TEXT_SIZES, type TextSize } from '../../fonts'
 import { t } from '../../i18n'
+import { useGo } from '../../nav'
 import { call } from '../../rpc'
 import { THEMES } from '../../theme'
 import { EButton } from '../e/EButton'
@@ -27,6 +28,8 @@ import { openReport } from '../report/open'
 import { Spinner } from '../ui/Spinner'
 import { useToast } from '../useToast'
 import { AboutDialog } from './About'
+import { addServerWords, openAddServer } from './addServer'
+import { AddServerRow } from './AddServerRow'
 import { ExportDialog, ImportDialog } from './BackupFileDialog'
 import { UpdateRow } from './UpdateRow'
 import { checkUpdates } from './updates'
@@ -54,6 +57,7 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
     onReset?: (kind: 'reset' | 'uninstall') => void }) {
   const [inner, setInner] = useState<'' | 'phone' | 'about' | 'export' | 'import'>('')
   const toast = useToast()
+  const goPage = useGo()  // the main window's pages (Settings has its own: go)
   const [prefs, setPrefs] = useState<Preferences | null>(null)
   const [found, setFound] = useState<Profiles | null>(null)
   const [setup, setSetup] = useState<SetupStatus | null>(null)
@@ -142,6 +146,9 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
               }).catch((e: Error) => toast(e.message))
             }} /> }
       }),
+      // the same Add a server window as on the Clusters page, which opens there
+      addServer: () => [{ key: 'addServer', words: addServerWords(),
+        node: <AddServerRow key="addServer" onOpen={() => openAddServer(onClose, goPage)} /> }],
       // what Connect VPN only connects: HPC Hub only (the default, no administrator) or the whole computer
       vpnOnly: () => [{ key: 'vpnOnly', words: vpnOnlyWords(), node: <VpnOnlyChoice key="vpnOnly"
         value={prefs.vpn_only_for ?? 'hpc_hub'} onChange={(vpn_only_for) => save({ vpn_only_for })} /> }],

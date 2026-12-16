@@ -16,6 +16,7 @@ describe('the pages', () => {
   it("put each setting where the mockup's table says", () => {
     const table: Record<RowId, PageId> = {
       theme: 'general', textSize: 'general', clusters: 'clusters', vpnOnly: 'clusters',  // 2026-12-15: VPN only's kind
+      addServer: 'clusters',  // 2026-12-15: Add a server, as on the Clusters page
       chromeProfiles: 'advanced', linksDefault: 'advanced',
       selectToCopy: 'terminals', selectEverywhere: 'terminals', rightClickPaste: 'terminals', monitorBar: 'terminals',
       monoFont: 'terminals', terminalSize: 'terminals', codeSize: 'terminals',  // 2026-12-12: fonts
