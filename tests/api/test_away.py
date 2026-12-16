@@ -427,7 +427,10 @@ def test_disconnect_all_disconnects_every_active_session(monkeypatch):
     assert set(disconnected) == {"up", "err"}
 
 
-def test_healthy_nudges_local_vpn_tunnel_on_first_failure(monkeypatch):
+@pytest.mark.parametrize("platform, nudge", [("android", ["wulver"]), ("linux", []), ("win32", [])])
+def test_healthy_nudges_local_vpn_tunnel_on_first_failure(monkeypatch, platform, nudge):
+    """The phone's tunnel gets a nudge; a computer's VPN is left as it is: there the extra VPN check sent a reconnect
+    after another Wi-Fi or a wake down the wrong way, and Duo was asked again (2026-12-16)."""
     import subprocess
 
     from hpc_hub.connect import vpn_android
@@ -455,12 +458,13 @@ def test_healthy_nudges_local_vpn_tunnel_on_first_failure(monkeypatch):
     tunnels.use(cfg.host, cfg.port, 54321)
     monkeypatch.setattr(vpn_android, "reconnect", lambda cid: nudged.append(cid) or True)
     monkeypatch.setattr(session_mod.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(session_mod.sys, "platform", platform)
     try:
         assert s.healthy() is True
     finally:
         tunnels.drop(cfg.host, cfg.port)
-    assert nudged == ["wulver"]
-    assert any("nudged the VPN tunnel" in line for line in rec.lines)
+    assert nudged == nudge
+    assert any("nudged the VPN tunnel" in line for line in rec.lines) == bool(nudge)
 
 
 def test_coming_back_right_after_network_change_waits_briefly_to_settle():
