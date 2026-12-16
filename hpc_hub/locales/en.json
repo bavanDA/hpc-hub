@@ -6552,6 +6552,15 @@
       "refresh": "Look for runs again",
       "couldNotList": "Could not list the runs: {error}"
     },
+    "tabs": {
+      "label": "Runs",
+      "tab": "{project} · {run}",
+      "done": "Done ({n})",
+      "doneMenu": "Finished runs",
+      "doneItem": "{project} · {run} · {state}",
+      "twins": "{project} has {n} runs waiting with the same jobs. Each would run them.",
+      "stopOlder": "Stop the older one"
+    },
     "board": {
       "label": "Run {run}",
       "title": "{project} · run {run}",
