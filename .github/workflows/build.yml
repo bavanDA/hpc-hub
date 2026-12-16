@@ -309,6 +309,63 @@ jobs:
         if: inputs.store
         working-directory: app
         run: npm run tauri:release -- --features store --config src-tauri/tauri.microsoftstore.conf.json
+      # The Store's own package (MSIX): Microsoft signs it when it is uploaded and hosts it, so this one stays unsigned.
+      # The identity comes from the repository's variables MSIX_NAME, MSIX_PUBLISHER and MSIX_PUBLISHER_DISPLAY_NAME
+      # (Partner Center > Product identity); without them it is a package for testing only (docs/microsoft-store.md).
+      - name: The Microsoft Store package (MSIX)
+        if: inputs.store
+        shell: pwsh
+        env:
+          MSIX_NAME: ${{ vars.MSIX_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $v = python packaging/msix.py app/src-tauri/target/release msix-root --name "$env:MSIX_NAME" `
+            --publisher "$env:MSIX_PUBLISHER" --publisher-display-name "$env:MSIX_PUBLISHER_DISPLAY_NAME"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          New-Item -ItemType Directory -Force msix-out | Out-Null
+          & $kit.FullName pack /o /d msix-root /p "msix-out\HPC-Hub_${v}_x64.msix"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "MSIX_VERSION=$v" >> $env:GITHUB_ENV
+          "MSIX_KIT=$($kit.DirectoryName)" >> $env:GITHUB_ENV
+      # A copy signed with a certificate made for this run only, to install on a test computer: put the .cer in
+      # Trusted People first. The certificate's private key never leaves this runner's store and is deleted after.
+      - name: A test-signed copy of the MSIX
+        if: inputs.store
+        shell: pwsh
+        env:
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=HPC Hub Test' }}
+        run: |
+          New-Item -ItemType Directory -Force msix-test | Out-Null
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:MSIX_PUBLISHER `
+            -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(30)
+          try {
+            Export-Certificate -Cert $cert -FilePath msix-test\hpc-hub-test.cer | Out-Null
+            Copy-Item "msix-out\HPC-Hub_${env:MSIX_VERSION}_x64.msix" "msix-test\HPC-Hub_${env:MSIX_VERSION}_x64-test.msix"
+            & "$env:MSIX_KIT\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint `
+              "msix-test\HPC-Hub_${env:MSIX_VERSION}_x64-test.msix"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          } finally {
+            Remove-Item $cert.PSPath -DeleteKey
+          }
+      - uses: actions/upload-artifact@v7
+        if: inputs.store
+        with:
+          name: hpc-hub-store-msix
+          retention-days: 14
+          if-no-files-found: error
+          path: msix-out/*.msix
+      - uses: actions/upload-artifact@v7
+        if: inputs.store
+        with:
+          name: hpc-hub-store-msix-test
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            msix-test/*.msix
+            msix-test/*.cer
       - name: The Mac app is signed with HPC Hub's certificate
         if: runner.os == 'macOS' && env.HAS_MAC_CERT == 'true'
         shell: bash
