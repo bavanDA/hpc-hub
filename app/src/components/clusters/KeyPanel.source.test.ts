@@ -17,17 +17,19 @@ describe('Connect VPN in setup', () => {
     expect(panel).toContain('.catch((e: Error) => setVpnError(e.message))')
     expect(panel.match(/\{vpnError && <p className="text-sm text-bad">\{vpnError\}<\/p>\}/g)).toHaveLength(2)
   })
-  it("the key page opens by itself once the network is up, from step 2 only", () => {
-    expect(panel).toContain('useCameUp(seen, () => { if (at === ADD) s.openPage() })')
-    expect(panel).toContain("const seen = !c.vpn.enabled ? null : vpnUp ? true : watching ? reach : null")
+  it('opens the key page automatically once the network comes up and a key is ready', () => {
+    expect(panel).toContain('useCameUp(seen, () => { if (s.key && !s.added) s.openPage() })')
+    expect(panel).toContain('const seen = !hasVpn ? null : vpnUp ? true : watching ? reach : null')
   })
-  // 2026-11-23, owner: "if the user is not on Yale VPN you should only show connect to Yale, and check every second"
-  it('off the network, step 2 is only Connect: no key to copy, no "I\'m on campus"', () => {
-    expect(panel).toContain('{!needVpn && <div className="flex h-10')
+  it('puts VPN / campus check first (step 1), then SSH key steps', () => {
+    expect(panel).toContain('const VPN = 0, KEY = hasVpn ? 1 : 0, ADD = hasVpn ? 2 : 1, TEST = hasVpn ? 3 : 2')
+    expect(panel).toContain('const reached = needVpn ? VPN : !s.key ? KEY : !s.added ? ADD : works ? TEST + 1 : TEST')
+    expect(panel).toContain("t('clusters.login.vpnNotNeeded', { who: org })")
     expect(panel).not.toContain('ON_CAMPUS')
     expect(panel).not.toContain('setCampus')
-    expect(panel).toContain("const watching = c.vpn.enabled && !!c.key_page && at === ADD && !vpnUp")
+    expect(panel).toContain('const watching = hasVpn && !!c.key_page && !vpnUp && !works')
     expect(panel).toContain('const reach = useKeyPageReach(c.id, watching)')
-    expect(panel).toContain('const needVpn = c.vpn.enabled && !onNet')
+    expect(panel).toContain('const needVpn = hasVpn && !onNet')
+    expect(panel.indexOf('state(VPN)')).toBeLessThan(panel.indexOf('state(KEY)'))
   })
 })
