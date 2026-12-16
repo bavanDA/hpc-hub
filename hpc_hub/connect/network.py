@@ -1,12 +1,38 @@
 """Network probes: can we reach a host, over which interface and network, does the SSH link work."""
 
+import errno
+import os
+import select
 import socket
 import subprocess
 import threading
+import time
+from collections.abc import Callable
+from contextlib import contextmanager
 
 from ..core.ssh import SshMaster
 
 _why = threading.local()  # why the last reachable() or link_works() on this thread said no (last_failure)
+_cancel = threading.local()  # optional Callable[[], bool] active on this worker thread (cancel_with)
+
+_IN_PROGRESS = {errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EAGAIN, 10035}  # 10035: WSAEWOULDBLOCK on Windows
+_POLL = 0.1
+
+
+def is_cancelled() -> bool:
+    fn = getattr(_cancel, "fn", None)
+    return bool(fn and fn())
+
+
+@contextmanager
+def cancel_with(fn: Callable[[], bool]):
+    """Run network probes on this thread so they abort within ~0.1 s once fn() turns true."""
+    prev = getattr(_cancel, "fn", None)
+    _cancel.fn = fn
+    try:
+        yield
+    finally:
+        _cancel.fn = prev
 
 
 def last_failure() -> str:
@@ -21,10 +47,79 @@ def _failed(text: str) -> bool:
     return False
 
 
+def connect_socket(host: str, port: int, timeout: float = 3.0) -> socket.socket:
+    """Open a TCP socket like socket.create_connection, aborting within ~0.1 s if is_cancelled() turns true."""
+    if is_cancelled():
+        raise OSError(errno.ECANCELED, "cancelled")
+    if getattr(_cancel, "fn", None) is None:
+        return socket.create_connection((host, port), timeout=timeout)
+    deadline = time.monotonic() + timeout
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    if not infos:
+        raise OSError(f"getaddrinfo returned no addresses for {host}:{port}")
+    last_err: OSError | None = None
+    for family, socktype, proto, _canon, sockaddr in infos:
+        if is_cancelled():
+            raise OSError(errno.ECANCELED, "cancelled")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("timed out")
+        s = socket.socket(family, socktype, proto)
+        try:
+            s.setblocking(False)
+            err = s.connect_ex(sockaddr)
+            if err in _IN_PROGRESS:
+                while True:
+                    if is_cancelled():
+                        raise OSError(errno.ECANCELED, "cancelled")
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        raise TimeoutError("timed out")
+                    _, ready, _ = select.select([], [s], [], min(_POLL, rem))
+                    if ready:
+                        err = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                        break
+            if err != 0:
+                raise OSError(err, os_strerror(err))
+            s.setblocking(True)
+            s.settimeout(max(0.1, deadline - time.monotonic()))
+            return s
+        except OSError as e:
+            s.close()
+            if isinstance(e, TimeoutError) or e.errno == errno.ECANCELED:
+                raise
+            last_err = e
+    raise last_err or OSError(f"could not connect to {host}:{port}")
+
+
+def os_strerror(err: int) -> str:
+    try:
+        return os.strerror(err) if errno.errorcode.get(err) else str(err)
+    except ValueError:  # quiet: platform-specific winsock code
+        return str(err)
+
+
+def recv_cancelable(s: socket.socket, size: int, timeout: float) -> bytes:
+    """Read up to size bytes, aborting within ~0.1 s if is_cancelled() turns true."""
+    if getattr(_cancel, "fn", None) is None:
+        s.settimeout(timeout)
+        return s.recv(size)
+    deadline = time.monotonic() + timeout
+    while True:
+        if is_cancelled():
+            raise OSError(errno.ECANCELED, "cancelled")
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("timed out")
+        ready, _, _ = select.select([s], [], [], min(_POLL, rem))
+        if ready:
+            return s.recv(size)
+
+
 def reachable(host: str, port: int, timeout: float = 3.0) -> bool:
     _why.text = ""
     try:
-        with socket.create_connection((host, port), timeout=timeout):
+        with connect_socket(host, port, timeout=timeout):
             return True
     except TimeoutError:
         return _failed(f"no answer from {host}:{port} in {timeout:g} s")
@@ -37,9 +132,8 @@ def ssh_greets(host: str, port: int, timeout: float = 5.0) -> bool:
     or a Wi-Fi's sign-in page can take the connection with nothing behind it (2026-12-06)."""
     _why.text = ""
     try:
-        with socket.create_connection((host, port), timeout=timeout) as s:
-            s.settimeout(timeout)
-            hello = s.recv(64)
+        with connect_socket(host, port, timeout=timeout) as s:
+            hello = recv_cancelable(s, 64, timeout)
     except OSError as e:
         return _failed(f"{host}:{port} took the connection, but no SSH server said hello ({e.strerror or e})")
     if not hello.startswith(b"SSH-"):

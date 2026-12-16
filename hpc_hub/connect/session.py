@@ -29,7 +29,7 @@ from .messages import (
     plain,
     wrong_password,
 )
-from .network import last_failure, link_works, network_name, reachable, route_device, ssh_greets
+from .network import cancel_with, last_failure, link_works, network_name, reachable, route_device, ssh_greets
 from .nodes import NodesMixin
 from .state import State
 from .vpn import NeedsWebLogin, Vpn, VpnError
@@ -369,7 +369,8 @@ class ClusterSession(NodesMixin):
                 why = f"a test command failed: {e}"
             self._log(f"Connection check {attempt + 1} of 2: {why}")
             if attempt == 0:
-                if (self.vpn_used and tunnels.local_port(self.cfg.host, self.cfg.port or 22)
+                if (sys.platform == "android" and self.vpn_used
+                        and tunnels.local_port(self.cfg.host, self.cfg.port or 22)
                         and self.vpn.is_active()):
                     from . import vpn_android
                     if vpn_android.reconnect(self.cfg.id):
@@ -508,62 +509,72 @@ class ClusterSession(NodesMixin):
         self._stop_ssh()
         token = self.askpass.register(on_prompt)
         try:
-            self.vpn_used = False
-            if self.cfg.vpn.enabled:
-                up = self.vpn.is_active()
-                if up and not no_ssh and self.cfg.host:
-                    self._set(State.VPN, t("backend.connect.stepVpnStill", host=self.cfg.host))
-                    if not self._through_vpn():
-                        up = self._resume_vpn()
-                if up:
-                    self._log("VPN already up")
-                    self.vpn_used = True
-                else:
-                    direct = False
-                    if not no_ssh and self.cfg.host:
-                        self._set(State.VPN, t("backend.connect.stepDirect", host=self.cfg.host))
-                        direct = self._answers_directly()
-                    if direct:
-                        dev = route_device(self.cfg.host)
-                        if dev.startswith(("vpn", "tun", "cscotun", "wg", "ppp")):
-                            self._log(f"Already on a VPN that reaches {self.cfg.host} ({dev}), skipping VPN")
-                        elif not dev:  # Windows and macOS: no `ip route`, so which network it is can't be told
-                            self._log(f"{self.cfg.host} is reachable directly (the campus network, or a VPN of the "
-                                      "computer's own), skipping VPN")
-                        else:
-                            net = network_name(dev)
-                            self._log(f"On {net or 'the campus network'}, {self.cfg.host} is reachable directly, "
-                                      "skipping VPN")
-                    else:
-                        why = last_failure()
-                        if why and not no_ssh and self.cfg.host:  # what the campus check found
-                            self._log(f"{self.cfg.host} can't be reached directly ({why}), so the VPN connects")
-                        self._bring_up_vpn(vpn_login or ssh_login, token, vpn_kind if vpn_login else "ssh")
+            with cancel_with(self._attempt_over):
+                self.vpn_used = False
+                if self.cfg.vpn.enabled:
+                    if self._cancel.is_set():
+                        raise VpnError(CANCELLED)
+                    up = self.vpn.is_active()
+                    if up and not no_ssh and self.cfg.host:
+                        self._set(State.VPN, t("backend.connect.stepVpnStill", host=self.cfg.host))
+                        if not self._through_vpn():
+                            up = self._resume_vpn()
+                    if self._cancel.is_set():
+                        raise VpnError(CANCELLED)
+                    if up:
+                        self._log("VPN already up")
                         self.vpn_used = True
-            if self.vpn_setup:
-                # Key setup brought up HPC Hub's own VPN for the key page; leave the card clean (ready for Connect)
-                self.vpn_setup = False
-                self._set(State.DISCONNECTED)
-                return
-            if self.vpn_only:
-                self._set(State.CONNECTED, t("backend.connect.vpnOnly"))
-                return
-            self._set(State.SIGNING_IN, t("backend.connect.stepSsh", host=self.cfg.host, user=ssh_login.username))
-            if not self.cfg.host:
-                raise SshError(t("backend.connect.loginAddressEmpty"))
-            while True:
-                self.ssh = new_master(self.cfg, ssh_login.username, self.askpass.env(token), ssh_log, ask=on_prompt)
-                try:
-                    self.ssh.start(cancelled=self._attempt_over)
-                    break
-                except SshError:
-                    if duo_off or not self._start_again("ssh"):
-                        raise
-                    self.wrong_password = False  # ended by you, whatever it asked last
-                    handler_state.update({prompts.PASSWORD: 0, prompts.DUO: 0})
-            self._duo_over()  # approved: the card still says Duo while the limits are read
-            self._log("SSH session ready")
-            duo_pushes.answered(self.cfg.id)
+                    else:
+                        direct = False
+                        if not no_ssh and self.cfg.host:
+                            self._set(State.VPN, t("backend.connect.stepDirect", host=self.cfg.host))
+                            direct = self._answers_directly()
+                        if self._cancel.is_set():
+                            raise VpnError(CANCELLED)
+                        if direct:
+                            dev = route_device(self.cfg.host)
+                            if dev.startswith(("vpn", "tun", "cscotun", "wg", "ppp")):
+                                self._log(f"Already on a VPN that reaches {self.cfg.host} ({dev}), skipping VPN")
+                            elif not dev:  # Windows and macOS: no `ip route`, so which network it is can't be told
+                                self._log(f"{self.cfg.host} is reachable directly (the campus network, or a VPN of "
+                                          "the computer's own), skipping VPN")
+                            else:
+                                net = network_name(dev)
+                                self._log(f"On {net or 'the campus network'}, {self.cfg.host} is reachable directly, "
+                                          "skipping VPN")
+                        else:
+                            why = last_failure()
+                            if why and not no_ssh and self.cfg.host:  # what the campus check found
+                                self._log(f"{self.cfg.host} can't be reached directly ({why}), so the VPN connects")
+                            self._bring_up_vpn(vpn_login or ssh_login, token, vpn_kind if vpn_login else "ssh")
+                            self.vpn_used = True
+                if self._cancel.is_set():
+                    raise VpnError(CANCELLED)
+                if self.vpn_setup:
+                    # Key setup brought up HPC Hub's own VPN for the key page; leave the card clean (ready for Connect)
+                    self.vpn_setup = False
+                    self._set(State.DISCONNECTED)
+                    return
+                if self.vpn_only:
+                    self._set(State.CONNECTED, t("backend.connect.vpnOnly"))
+                    return
+                self._set(State.SIGNING_IN, t("backend.connect.stepSsh", host=self.cfg.host, user=ssh_login.username))
+                if not self.cfg.host:
+                    raise SshError(t("backend.connect.loginAddressEmpty"))
+                while True:
+                    self.ssh = new_master(self.cfg, ssh_login.username, self.askpass.env(token), ssh_log,
+                                          ask=on_prompt)
+                    try:
+                        self.ssh.start(cancelled=self._attempt_over)
+                        break
+                    except SshError:
+                        if duo_off or not self._start_again("ssh"):
+                            raise
+                        self.wrong_password = False  # ended by you, whatever it asked last
+                        handler_state.update({prompts.PASSWORD: 0, prompts.DUO: 0})
+                self._duo_over()  # approved: the card still says Duo while the limits are read
+                self._log("SSH session ready")
+                duo_pushes.answered(self.cfg.id)
         except (VpnError, SshError, OSError) as e:
             # OpenSSH's messages come on their own thread, so Duo's words may land after the password was asked again
             errors = list(getattr(self.ssh, "_errors", None) or [])
@@ -754,6 +765,8 @@ class ClusterSession(NodesMixin):
         return text
 
     def _bring_up_vpn(self, login: Login, token: str, kind: str = "ssh") -> None:
+        if self._cancel.is_set():
+            raise VpnError(CANCELLED)
         vpn = self.vpn
         if vpn.is_active():
             self._log("VPN already up")
@@ -761,8 +774,12 @@ class ClusterSession(NodesMixin):
         self._set(State.VPN, t("backend.connect.stepVpn", gateway=self.cfg.vpn.gateway))
         gw = urlsplit(self.cfg.vpn.gateway if "//" in self.cfg.vpn.gateway else "//" + self.cfg.vpn.gateway)
         if gw.hostname and not reachable(gw.hostname, gw.port or 443, timeout=8):
+            if self._cancel.is_set():
+                raise VpnError(CANCELLED)
             self._log(f"The VPN server can't be reached: {last_failure() or 'no reason given'}")
             raise VpnError(t("backend.vpn.cantReachServer", server=gw.hostname, host=self.cfg.host))
+        if self._cancel.is_set():
+            raise VpnError(CANCELLED)
         if not (self.vpn_only or self.vpn_setup or sys.platform == "android" or vpn_local.is_local(vpn)):
             self._log(f"HPC Hub's own VPN can't run here ({vpn_local.missing()}), so the system's VPN connects")
         vpn.ensure_profile()
@@ -799,6 +816,8 @@ class ClusterSession(NodesMixin):
                     auth = sign_in(prompts.TEXTED)
                     break
         except NeedsWebLogin:
+            if self._cancel.is_set():
+                raise VpnError(CANCELLED)
             self._duo_over()  # a page of its own: no push of ours waits there
             auth = self._web_vpn_login(login)
         self._push_agreed = False  # it was for the VPN's push only
@@ -814,13 +833,15 @@ class ClusterSession(NodesMixin):
         else the port opens."""
         port = self.cfg.port or 22
         for attempt in range(VPN_CHECKS):
+            if self._cancel.is_set():
+                return True  # stopping: nothing to start again
             local = tunnels.local_port(self.cfg.host, port)
             if ssh_answers(local, timeout=8) if local else reachable(self.cfg.host, port, timeout=5):
                 return True
             if self._cancel.is_set():
                 return True  # stopping: nothing to start again
             if attempt + 1 < VPN_CHECKS:
-                time.sleep(2)
+                self._cancel.wait(2)
         return False
 
     def _resume_vpn(self) -> bool:
@@ -853,7 +874,7 @@ class ClusterSession(NodesMixin):
             if time.monotonic() >= deadline:
                 self._log(f"{self.cfg.host} doesn't answer through the VPN yet; trying anyway")
                 return
-            time.sleep(0.5)
+            self._cancel.wait(0.5)
 
     def _web_vpn_login(self, login: Login) -> dict[str, str]:
         ua = self.cfg.vpn.useragent or "AnyConnect Linux_64 4.10.07061"

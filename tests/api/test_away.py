@@ -453,6 +453,7 @@ def test_healthy_nudges_local_vpn_tunnel_on_first_failure(monkeypatch):
 
     s.ssh = FlakySsh()
     tunnels.use(cfg.host, cfg.port, 54321)
+    monkeypatch.setattr(sys, "platform", "android")
     monkeypatch.setattr(vpn_android, "reconnect", lambda cid: nudged.append(cid) or True)
     monkeypatch.setattr(session_mod.time, "sleep", lambda _s: None)
     try:
