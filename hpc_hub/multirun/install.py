@@ -35,12 +35,16 @@ def skill_text() -> str:
 
 
 def skill_line() -> str:
-    """Puts the hpchub skill in every supported agent's skills folder (agents/skills.py TARGETS)."""
+    """Puts the hpchub skill in the agents' skills folders (agents/skills.py TARGETS): always Claude's and Codex's,
+    which a run's chat and watchers use; the others' only where that agent is set up (its folder in ~ is there)."""
     text = skill_text()
     steps = []
     for agent in TARGETS:
         folder = f"{TARGETS[agent][1]}/hpchub"
-        steps += [f'mkdir -p "$HOME"/{folder}', _put(f"{folder}/SKILL.md", text)]
+        put = f'mkdir -p "$HOME"/{folder} && {_put(f"{folder}/SKILL.md", text)}'
+        if agent not in SKILL_FOR:
+            put = f'if [ -d "$HOME"/{TARGETS[agent][1].split("/")[0]} ]; then {put}; fi'
+        steps.append(put)
     return " && ".join(steps)
 
 
