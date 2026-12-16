@@ -2187,7 +2187,7 @@
       "pasteIt": "Paste it on {who}'s key page.",
       "vpnFirst": "{who}'s key page only opens on {who}'s VPN. Connect to it first.",
       "vpnUp": "On {who}'s VPN",
-      "vpnWatch": "This goes on by itself once {who}'s network answers: on campus, or with {who}'s own VPN app, too.",
+      "vpnWatch": "Continues automatically once you're on campus or connected to {who}'s VPN.",
       "openPage": "Open key page",
       "pastedIt": "I pasted it",
       "alreadyAdded": "I already added this key",
