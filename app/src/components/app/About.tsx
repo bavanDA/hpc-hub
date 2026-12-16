@@ -8,6 +8,7 @@ import { openReport } from '../report/open'
 import { noted } from '../report/recent'
 import { Dialog } from '../ui/Dialog'
 import { openLink } from './openLink'
+import { useStoreBuild } from './storeBuild'
 import { checkUpdates, openUpdateDialog, useUpdateState } from './updates'
 
 export const DOCS = 'https://hpchub.staylazy.app'
@@ -47,6 +48,8 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
 
 function UpdateLine({ onUpdate }: { onUpdate: () => void }) {
   const s = useUpdateState()
+  const store = useStoreBuild()
+  if (store) return <span className="text-sm text-dim">{t('app.update.fromStore')}</span>
   if (s.kind === 'available' || ((s.kind === 'downloading' || s.kind === 'installing') && s.version)) {
     return <EButton kind="primary" onClick={onUpdate}>{t('app.about.updateTo', { version: s.version })}</EButton>
   }

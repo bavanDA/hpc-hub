@@ -239,7 +239,10 @@
       "again": "Install again",
       "againNotes": "Installs this version again. The last update didn't finish, so part of HPC Hub is still older. Your work on the cluster keeps running.",
       "againNone": "Couldn't find this version to install again. Download it from the releases page.",
-      "restarted": "HPC Hub's window stopped and was loaded again. Your clusters, jobs and terminals kept running."
+      "restarted": "HPC Hub's window stopped and was loaded again. Your clusters, jobs and terminals kept running.",
+      "fromStore": "Updates for HPC Hub come from the Microsoft Store.",
+      "unfinishedStore": "The update didn't finish. Part of HPC Hub is still on {version}. Get the update again from the Microsoft Store.",
+      "unfinishedOlderStore": "The update didn't finish. Part of HPC Hub is still an older version. Get the update again from the Microsoft Store."
     },
     "backupFile": {
       "whereTitle": "Save backup",

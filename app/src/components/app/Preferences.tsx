@@ -32,6 +32,7 @@ import { addServerWords, openAddServer } from './addServer'
 import { AddServerRow } from './AddServerRow'
 import { ExportDialog, ImportDialog } from './BackupFileDialog'
 import { UpdateRow } from './UpdateRow'
+import { storeBuild } from './storeBuild'
 import { checkUpdates } from './updates'
 import { forgetProfiles, getProfiles } from './openLink'
 import { PairPhoneDialog } from './PairPhoneDialog'
@@ -171,7 +172,8 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
       pairPhone: () => opens('pairPhone', t('app.pairPhone.setUpTitle'), () => setInner('phone'), { sub: t('app.settings.phoneNote') }),
       checkUpdates: () => [{ key: 'checkUpdates', words: words(t('app.update.check'), t('app.settings.checkNow')),
         node: <UpdateRow key="checkUpdates" onOpen={onClose} /> }],
-      beta: () => toggle('beta', t('app.settings.beta'), t('app.settings.betaNote'), !!prefs.beta_updates, (on) => {
+      // the Store build: the Store updates it, so there's no beta to get
+      beta: () => storeBuild() ? [] : toggle('beta', t('app.settings.beta'), t('app.settings.betaNote'), !!prefs.beta_updates, (on) => {
         save({ beta_updates: on })
         setTimeout(() => void checkUpdates(), 500)  // look now, on the new channel
       }),

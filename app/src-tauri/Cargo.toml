@@ -10,6 +10,11 @@ rust-version = "1.90"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+# The Microsoft Store build (docs/microsoft-store.md): the Store installs every update, so the app never updates
+# itself and uses no quick fixes. cargo/tauri build --features store
+store = []
+
 [lib]
 name = "hpc_hub_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

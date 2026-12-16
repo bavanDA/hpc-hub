@@ -5,6 +5,7 @@
 import { t, type TextKey } from '../../../i18n'
 import { THEMES, type Appearance } from '../../../theme'
 import type { Page } from '../pages'
+import { storeBuild } from '../storeBuild'
 import type { UpdateState } from '../updates'
 import { accelerator, keyParts, keyText, matches, OS, specFor, type KeyLike, type Keys, type Os, type Spec } from './keys'
 
@@ -198,7 +199,8 @@ export const COMMANDS: Command[] = [
         ? (v ? t('app.menu.mac.restartUpdate', { version: v }) : t('app.menu.mac.checkUpdates'))
         : (v ? t('app.menu.restartUpdate', { version: v }) : t('app.menu.checkUpdates'))
     },
-    strong: (c) => !!updateReady(c.update), run: (a) => a.update() },
+    strong: (c) => !!updateReady(c.update), run: (a) => a.update(),
+    hidden: () => storeBuild() },  // the Store build: the Store updates it
   { id: 'help.source', label: 'app.menu.source', mac: 'app.menu.mac.source', run: (a) => a.source() },
   { id: 'help.about', label: 'app.menu.about', mac: 'app.menu.mac.about', run: (a) => a.about() },
 

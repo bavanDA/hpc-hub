@@ -10,6 +10,7 @@ import { EDialog } from '../e/EDialog'
 import { MainButton } from '../e/MainButton'
 import { useToast } from '../useToast'
 import { openLink } from './openLink'
+import { storeBuild } from './storeBuild'
 import { onUnfinished, unfinishedUpdate } from './unfinishedUpdate'
 import { installUpdate, reinstall, RELEASES, setOpener, startUpdateChecks, useUpdateState } from './updates'
 import { restartNote } from './windowRestart'
@@ -60,7 +61,8 @@ export function UpdateChecker() {
     void restartNote().then((note) => { if (note) toast(note, { stay: true }) })  // the window came back from a crash
     // an update that left an older backend in place: said once, from app.version or a method it doesn't have yet;
     // Install again puts this version in again from here (no download page, which offers the release, not the beta)
-    const off = onUnfinished((note) => toast(note, { kind: 'error',
+    // (the Store build: the Store installs it again, so no button)
+    const off = onUnfinished((note) => toast(note, storeBuild() ? { kind: 'error' } : { kind: 'error',
       action: { label: t('app.update.again'), run: () => { void reinstall() } } }))
     void unfinishedUpdate()
     return () => { setOpener(null); off() }

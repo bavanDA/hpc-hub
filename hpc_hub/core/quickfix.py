@@ -50,8 +50,17 @@ class BadFix(Exception):
     """Not a quick fix this app takes: a bad signature, or a zip that isn't one."""
 
 
+def store_build() -> bool:
+    """The Microsoft Store build (the window sets HPC_HUB_STORE, app/src-tauri/src/lib.rs): the Store installs every
+    update, so it never takes a quick fix (downloaded code; Store policy 10.2.2)."""
+    return os.environ.get("HPC_HUB_STORE") == "1"
+
+
 def folder() -> Path | None:
-    """Where quick fixes are kept; None in a build that can't use them (a debug build, a browser)."""
+    """Where quick fixes are kept; None in a build that can't use them (a debug build, a browser, the Store build).
+    check, install and stage do nothing without it."""
+    if store_build():
+        return None
     d = os.environ.get("HPC_HUB_QUICKFIX_DIR", "")
     return Path(d) if d else None
 

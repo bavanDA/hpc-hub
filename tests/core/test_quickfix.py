@@ -155,6 +155,24 @@ def test_a_build_without_quick_fixes_offers_none(monkeypatch):
     assert quickfix.check(lambda url, limit: pytest.fail("no download")) is None
 
 
+def test_the_store_build_never_looks_for_or_installs_a_quick_fix(app, monkeypatch):
+    """The Microsoft Store installs every update: its build takes no quick fix, even with the folder set."""
+    monkeypatch.setenv("HPC_HUB_STORE", "1")
+    no_download = lambda url, limit: pytest.fail("no download in the Store build")  # noqa: E731
+    assert quickfix.store_build()
+    assert quickfix.folder() is None
+    assert quickfix.check(no_download) is None
+    assert quickfix.stage("1.0.0-beta.2", no_download) is None
+    fix = {"base": "1.0.0-beta.1", "number": 4, "url": URL, "signature": "s"}
+    with pytest.raises(quickfix.BadFix):
+        quickfix.install(fix, no_download)
+    assert not app.exists()
+    from hpc_hub.api.methods import updates
+    assert updates.quick_fix()["offered"] is None
+    monkeypatch.setenv("HPC_HUB_STORE", "0")
+    assert not quickfix.store_build() and quickfix.folder() == app
+
+
 def test_a_quick_fix_uses_the_bundles_helpers(tmp_path):
     """ssh starts bin/hpc-hub-askpass by path; a quick fix has no bin/, so the frozen bundle's is used."""
     from hpc_hub.core import paths

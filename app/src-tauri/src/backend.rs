@@ -126,6 +126,10 @@ fn spawn(app: &AppHandle) -> std::io::Result<Arc<Process>> {
     if let Ok(dir) = app.path().resource_dir() {
         cmd.env("HPC_HUB_RESOURCES", dir);
     }
+    // the Microsoft Store build: the backend never looks for or installs a quick fix (hpc_hub/core/quickfix.py)
+    if crate::STORE {
+        cmd.env("HPC_HUB_STORE", "1");
+    }
     // quick fixes: where they're kept, and the one in use (quickfix.rs)
     if let Some(fix) = app.try_state::<Option<crate::quickfix::QuickFix>>() {
         for (key, value) in fix.inner().iter().flat_map(|f| f.backend_env()) {

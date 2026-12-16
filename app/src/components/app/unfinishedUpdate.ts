@@ -7,19 +7,23 @@
 // Check for updates said she had the newest. Two more signs now: a backend that doesn't say what it was built as at
 // all (older than 0.2.7-beta.62, the first that did), and the backend answering that it has no such method (it is
 // older than the window that asks). Either one offers Install again (updates.ts reinstall), which installs this
-// version over itself from inside the app.
+// version over itself from inside the app. The Microsoft Store build has no Install again: the note says to get
+// the update again from the Store (storeBuild.ts).
 import { t } from '../../i18n'
 import { call } from '../../rpc'
 import { inTauri } from './platform'
+import { storeBuild, storeReady } from './storeBuild'
 
 export type AppVersion = { version: string; fix?: number | null; build?: string }
 
 /** What to tell you, or null: the same version, or a backend that isn't a frozen one (build ""). */
 export function unfinishedNote(v: AppVersion): string | null {
-  if (v.build === undefined) return t('app.update.unfinishedOlder')
+  if (v.build === undefined) return older()
   if (!v.build || v.build === v.version) return null
-  return t('app.update.unfinished', { version: v.build })
+  return t(storeBuild() ? 'app.update.unfinishedStore' : 'app.update.unfinished', { version: v.build })
 }
+
+const older = () => t(storeBuild() ? 'app.update.unfinishedOlderStore' : 'app.update.unfinishedOlder')
 
 let note: string | null = null
 const listeners = new Set<(note: string) => void>()
@@ -44,11 +48,12 @@ export function onUnfinished(fn: (note: string) => void): () => void {
 /** rpc.ts: the backend answered -32601 (no such method). Only the app's own window asks for methods, so a backend
  *  without one is older than the window. */
 export function missingMethod(_method: string) {
-  if (inTauri) found(t('app.update.unfinishedOlder'))  // the method is in the report's log (noteFailure)
+  if (inTauri) found(older())  // the method is in the report's log (noteFailure)
 }
 
 export async function unfinishedUpdate(): Promise<string | null> {
   if (!inTauri) return null
+  await storeReady  // which note to give
   const v = await call<AppVersion>('app.version').catch(() => null)  // quiet: rpc.ts keeps the failed call
   const text = v ? unfinishedNote(v) : null
   if (text) found(text)

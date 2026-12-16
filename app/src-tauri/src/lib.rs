@@ -16,6 +16,17 @@ mod window_crash;
 
 use tauri::{Manager, RunEvent};
 
+/// The Microsoft Store build (the cargo feature "store", docs/microsoft-store.md): the Store installs every update,
+/// so HPC Hub never looks for one, never installs one and uses no quick fix (downloaded code). The backend is told
+/// too (HPC_HUB_STORE, hpc_hub/core/quickfix.py).
+const STORE: bool = cfg!(feature = "store");
+
+/// Whether this is the Microsoft Store build: the window then shows no update buttons (app/src/components/app/store.ts).
+#[tauri::command]
+fn store_build() -> bool {
+    STORE
+}
+
 /// Before an update is installed: stop the backend, so the installer can replace its program (Windows can't replace
 /// a running .exe). Connections on the cluster (tmux, jobs) keep running; the new version picks them up.
 #[tauri::command]
@@ -84,6 +95,9 @@ const BETA_UPDATES: &str = "https://github.com/bavanDA/hpc-hub/releases/download
 #[tauri::command]
 async fn check_beta_update(webview: tauri::Webview) -> Result<Option<serde_json::Value>, String> {
     use tauri_plugin_updater::UpdaterExt;
+    if STORE {
+        return Ok(None); // the updater isn't there: the Store updates the app
+    }
     let url = tauri::Url::parse(BETA_UPDATES).map_err(|e| e.to_string())?;
     let updater = webview.updater_builder().endpoints(vec![url]).map_err(|e| e.to_string())?
         .build().map_err(|e| e.to_string())?;
@@ -98,6 +112,9 @@ async fn check_beta_update(webview: tauri::Webview) -> Result<Option<serde_json:
 #[tauri::command]
 async fn check_reinstall(webview: tauri::Webview, beta: bool) -> Result<Option<serde_json::Value>, String> {
     use tauri_plugin_updater::UpdaterExt;
+    if STORE {
+        return Ok(None); // the updater isn't there: the Store updates the app
+    }
     let mut files = vec![];
     if beta {
         files.push(Some(tauri::Url::parse(BETA_UPDATES).map_err(|e| e.to_string())?));
@@ -144,15 +161,19 @@ pub fn run() {
     // first: a panic anywhere from here on, choosing a quick fix or building the window too, goes in window.log
     applog::catch_panics();
     let mut context = tauri::generate_context!();
-    let fix = quickfix::apply(&mut context);
-    let app = tauri::Builder::default()
+    // the Store build: no quick fix, and no updater at all
+    let fix = if STORE { None } else { quickfix::apply(&mut context) };
+    let mut builder = tauri::Builder::default()
         // first, so a second copy hands over to this one and quits before it starts anything of its own
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| bring_back(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init());
+    if !STORE {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    let app = builder
         .plugin(tauri_plugin_process::init())
         // macOS: a click in the app's menu bar goes to the page, which runs the command (app_menu.rs)
         .on_menu_event(|app, event| app_menu::clicked(app, event.id().as_ref()))
@@ -186,6 +207,7 @@ pub fn run() {
             update_ready,
             check_beta_update,
             check_reinstall,
+            store_build,
             restart_app,
             quickfix::quick_fix_started,
             window_crash::window_restarted
@@ -249,6 +271,27 @@ mod tests {
         assert!(start.contains(".stdout(out).stderr(err)") && start.contains("applog::open()"));
         assert!(!start.contains(".stdout(Stdio::null()).stderr(Stdio::null())"));
         assert!(src.contains("applog::catch_panics();"));
+    }
+
+    /// The Microsoft Store build never updates itself: no updater, no quick fix, no update check, and the backend
+    /// knows it. The normal build keeps all of them.
+    #[test]
+    fn the_store_build_has_no_updater_and_no_quick_fix() {
+        let src = include_str!("lib.rs").replace("\r\n", "\n");
+        let run = &src[src.find("pub fn run()").unwrap()..];
+        assert!(run.contains("let fix = if STORE { None } else { quickfix::apply(&mut context) };"));
+        assert!(run.contains("if !STORE {\n        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());"));
+        let code = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
+        assert_eq!(code.matches("tauri_plugin_updater::Builder").count(), 1);
+        for check in ["async fn check_beta_update", "async fn check_reinstall"] {
+            let body = &src[src.find(check).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let early = body.find("if STORE {\n        return Ok(None);").unwrap();
+            assert!(early < body.find("updater_builder()").unwrap(), "{check} looks for an update in the Store build");
+        }
+        assert_eq!(super::store_build(), cfg!(feature = "store"));
+        let backend = include_str!("backend.rs");
+        assert!(backend.contains("if crate::STORE {\n        cmd.env(\"HPC_HUB_STORE\", \"1\");"));
     }
 
     /// 2026-12-06: panics were caught only from setup on, and a start that failed (the backend didn't start)

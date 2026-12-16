@@ -4,6 +4,7 @@
 // Quick fixes for this very version (quickFix below) every minute; with Beta updates on, betas too. Installed the same way.
 // While the window is hidden those quiet checks slow to every 15 minutes (quietChecks.ts).
 // In a plain browser (design work), ?update=0.9.0 pretends that version is out.
+// The Microsoft Store build does none of this: the Store installs every update (storeBuild.ts).
 import { invoke } from '@tauri-apps/api/core'
 import { useSyncExternalStore } from 'react'
 
@@ -12,6 +13,7 @@ import { call } from '../../rpc'
 import { noted } from '../report/recent'
 import { inTauri } from './platform'
 import { quietChecks, SHOWN_EVERY_MS } from './quietChecks'
+import { storeReady } from './storeBuild'
 import { unfinished } from './unfinishedUpdate'
 import { gone, newer, takesOver } from './versions'
 
@@ -40,7 +42,7 @@ const listeners = new Set<() => void>()
 export const getUpdate = () => state
 export function onUpdate(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } }
 function set(next: UpdateState) { state = next; listeners.forEach((fn) => fn()) }
-export const useUpdateState = () => useSyncExternalStore(onUpdate, getUpdate)
+export const useUpdateState = () => useSyncExternalStore(onUpdate, getUpdate, getUpdate)
 
 let opener: (() => void) | null = null
 /** The update window's way in (UpdateChecker); openUpdateDialog() opens it from anywhere. */
@@ -69,6 +71,7 @@ function demoUpdate(version: string): Found {
 /** Ask GitHub whether there is a newer version. */
 export async function checkUpdates(): Promise<UpdateState> {
   if (state.kind === 'downloading' || state.kind === 'installing') return state
+  if (await storeReady) return state  // the Store build: the Store updates it
   set({ kind: 'checking' })
   try {
     const demo = demoVersion()
@@ -117,6 +120,7 @@ async function again(): Promise<Found | null> {
 
 /** Install again (the note that the update didn't finish): this version over itself, in the update window. */
 export async function reinstall(): Promise<void> {
+  if (await storeReady) return  // the Store build: the Store installs it again
   if (state.kind === 'downloading' || state.kind === 'installing') { openUpdateDialog(); return }
   set({ kind: 'checking' })
   openUpdateDialog()
@@ -153,6 +157,7 @@ async function quickFix(): Promise<Found | null> {
  * are gone is looked up again and the newest is installed instead. */
 export async function installUpdate(): Promise<void> {
   if (!found || state.kind !== 'available' && state.kind !== 'error') return
+  if (await storeReady) return  // the Store build: the Store installs updates
   let { version, body = '' } = found
   let stopped = false  // the backend: once it's down, a failed install has to restart the app
   try {
@@ -215,6 +220,11 @@ let started = false
 export function startUpdateChecks(found: (version: string) => void) {
   if (started) return
   started = true
+  // the Store build: no checks at all, and no quick fix to keep (the window uses none)
+  void storeReady.then((store) => { if (!store) checkNowAndThen(found) })
+}
+
+function checkNowAndThen(found: (version: string) => void) {
   let told = ''
   const look = () => checkUpdates().then((s) => {
     if (s.kind === 'available' && s.version !== told) { told = s.version; found(s.version) }
