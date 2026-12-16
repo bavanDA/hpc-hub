@@ -117,7 +117,9 @@ jobs:
   python-fedora:
     runs-on: ubuntu-24.04
     container:
-      image: fedora:latest
+      # Fedora's own registry: Docker Hub's pull limit for GitHub's shared IPs failed this job (toomanyrequests,
+      # 2026-12-16)
+      image: quay.io/fedora/fedora:latest
       # an init that reaps: a stopped background job (a scan on the node) must not stay a zombie, as on a real system
       options: --init
     timeout-minutes: 20
