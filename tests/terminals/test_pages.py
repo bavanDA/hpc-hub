@@ -155,3 +155,16 @@ def test_a_reply_naming_the_page_it_updated():
     # 2026-12-02 owner case: the bar must offer the page this reply names (terminals/pageBar.ts)
     text = "The hyperparameter counts are now in reports/split_trees/trees.html"
     assert [x.url for x in links.find_links(text)] == ["reports/split_trees/trees.html"]
+
+
+@pytest.mark.parametrize("bad", ["--checkpoint-action=exec=touch_PWNED", "-C", "/etc/passwd", "../secret.txt",
+                                 "img/../../secret.txt"])
+def test_pack_never_hands_tar_an_option_or_a_file_outside_the_folder(bad):
+    """The names come from the page (the agent can write it): one that starts with "-" could be read as one of tar's
+    options by a tar that reads -T names as options, and none may leave the page's folder."""
+    line = pages.pack("/home/jdoe/site", ["index.html", bad])
+    assert "index.html" in line and bad not in line
+
+
+def test_references_never_start_with_a_dash():
+    assert pages.references('<img src="--checkpoint=1"><img src="-x.png"><img src="a.png">') == ["a.png"]
