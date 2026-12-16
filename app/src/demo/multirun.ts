@@ -1,19 +1,46 @@
-// Demo data for Run on several clusters: one made-up run of the thesis project on Wulver and Yale, as
-// multirun.runs and multirun.status send it, so the Jobs page shows its board. Wulver is at its SU cap (Change cap
-// raises it), Yale has none, and SDSC is in the run with Jobs here off (no jobs go there).
-import type { Pick, Picker, PickRow, RunList, RunStatus, SuLeft } from '../types/multirun'
+// Demo data for Run on several clusters: made-up runs as multirun.runs and multirun.status send them, so the Jobs page
+// shows its run tabs and boards. thesis r3fa91c is going: Wulver is at its SU cap (Change cap raises it), Yale has none,
+// and SDSC is in the run with Jobs here off (no jobs go there). genes has two runs waiting with the same jobs (the
+// yellow line; Stop the older one stops it here), and survey has two finished runs (the Done menu).
+import type { Board, Pick, Picker, PickRow, RunList, RunStatus, RunSummary, SuLeft } from '../types/multirun'
 import { demoConnected } from './clusters'
 import type { Started } from '../types/tools'
 
 const now = Math.floor(Date.now() / 1000)
 const FOLDER = '/mmfs1/project/mygroup/jdoe/thesis'
+const WULVER = { id: 'wulver', name: 'Wulver (NJIT)', rank: 1, agent: 'claude' }
+const YALE = { id: 'yale', name: 'Yale Bouchet', rank: 2, agent: '' }
+
+/** Another run of the demo: on Wulver and Yale, its project in the group's folder. */
+const other = (id: string, project: string, hours: number, jobs: number): RunSummary => ({ id, project, cluster: 'wulver',
+  cluster_name: 'Wulver (NJIT)', folder: `/mmfs1/project/mygroup/jdoe/${project}`, created: now - hours * 3600, jobs,
+  clusters: [WULVER, YALE] })
 
 const runs: RunList = {
   runs: [{ id: 'r3fa91c', project: 'thesis', cluster: 'wulver', cluster_name: 'Wulver (NJIT)', folder: FOLDER,
-    created: now - 5 * 3600, jobs: 7, clusters: [
-      { id: 'wulver', name: 'Wulver (NJIT)', rank: 1, agent: 'claude' },
-      { id: 'yale', name: 'Yale Bouchet', rank: 2, agent: '' }, { id: 'sdsc', name: 'SDSC Expanse', rank: 3, agent: '' }] }],
+    created: now - 5 * 3600, jobs: 7, clusters: [WULVER, YALE, { id: 'sdsc', name: 'SDSC Expanse', rank: 3, agent: '' }] },
+  other('r7b21c0', 'genes', 20, 5), other('r6e40d2', 'genes', 26, 5),
+  other('r1c09aa', 'survey', 50, 4), other('r0b55f1', 'survey', 120, 6)],
   errors: [],
+}
+
+// the other runs' jobs: [Wulver's copy, Yale's copy] for each
+const OTHER: Record<string, [string, string][]> = {
+  r7b21c0: Array(5).fill(['waiting', 'waiting']),
+  r6e40d2: Array(5).fill(['waiting', 'waiting']),
+  r1c09aa: [['done', 'cancelled'], ['failed', 'failed'], ['cancelled', 'done'], ['done', 'cancelled']],
+  r0b55f1: Array(6).fill(['done', 'cancelled']),
+}
+const stopped = new Set<string>()  // Stop all and Stop the older one cancel what waits
+
+function otherBoard(run: string): Board {
+  const name = run === 'r1c09aa' || run === 'r0b55f1' ? 's' : 'g'
+  const gone = (c: string) => stopped.has(run) && c === 'waiting' ? 'cancelled' : c
+  return {
+    jobs: OTHER[run].map(([w, y], i) => ({ name: `${name}0${i + 1}`, cells: { wulver: gone(w), yale: gone(y) } })),
+    watchers: { wulver: { agent: 'claude', last_look: stopped.has(run) || name === 's' ? null : now - 200, kind: 'scrontab' } },
+    notes: [], events: [],
+  }
 }
 
 // [job, Wulver's copy, Yale's copy ('' when the job is too big for Yale's nodes), the cluster that has it]
@@ -28,11 +55,14 @@ const spent: Record<string, number> = { wulver: 1_512, yale: 640, sdsc: 0 }
 const caps: Record<string, number | null> = { wulver: 1_500, yale: null, sdsc: null }
 const capped = (id: string) => caps[id] !== null && spent[id] >= (caps[id] ?? 0)
 
-function status(): RunStatus {
+function status({ run }: { run: string }): RunStatus {
+  if (run in OTHER) return { board: otherBoard(run), checked: Math.floor(Date.now() / 1000), missing: [], unread: [] }
   return {
     board: {
-      jobs: cells.map(([name, w, yale, by]) => {
-        const wulver = w === 'waiting' && name === 'g07' && capped('wulver') ? 'capped' : w  // not sent: Wulver is at its cap
+      jobs: cells.map(([name, w, y, by]) => {
+        const gone = (c: string) => stopped.has(run) && c === 'waiting' ? 'cancelled' : c
+        const yale = y && gone(y)
+        const wulver = w === 'waiting' && name === 'g07' && capped('wulver') ? 'capped' : gone(w)  // not sent: Wulver is at its cap
         return { name, cells: { ...(yale ? { wulver, yale } : { wulver }), sdsc: 'nojobs' } as Record<string, string>, claimed_by: by }
       }),
       watchers: { wulver: { agent: 'claude', last_look: now - 140, kind: 'scrontab' },
@@ -119,7 +149,7 @@ export const answers: Record<string, unknown> = {
   'multirun.save_picks': savePicks,
   'multirun.runs': runs,
   'multirun.status': status,
-  'multirun.stop': { stopped: true, result: null },
+  'multirun.stop': ({ run }: { run: string }) => { stopped.add(run); return { stopped: true, result: null } },
   'multirun.cap': ({ cid, cap }: { cid: string; cap: number | null }) => { caps[cid] = cap; return { cap } },
   'multirun.start': started,
   'multirun.chats': null,

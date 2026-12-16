@@ -20,13 +20,14 @@ import { CapDialog } from './CapDialog'
 export const EVERY_MS = 30_000  // the watchers look every ~5 min: reading the board more often shows nothing new
 
 /** One run: the SU each cluster spent against its cap, each job's copy on each cluster, the watchers, the shared notes and the latest events, read again every
- *  30 s while it is shown. */
-export function RunBoard({ run }: { run: RunSummary }) {
+ *  30 s while it is shown. onStatus: each board read, for the run's tab. */
+export function RunBoard({ run, onStatus }: { run: RunSummary; onStatus?: (run: RunSummary, s: RunStatus) => void }) {
   const toast = useToast()
   const where = { cluster: run.cluster, folder: run.folder, run: run.id }
   const { data: status, error, loading: reading, reload: read } = useCall<RunStatus>('multirun.status', where)
   const [stopping, setStopping] = useState(false)
   const [capping, setCapping] = useState<RunCluster | null>(null)
+  useEffect(() => { if (status) onStatus?.(run, status) }, [status, run, onStatus])
 
   useEffect(() => {
     const timer = setInterval(() => { if (!document.hidden) read() }, EVERY_MS)
