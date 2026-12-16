@@ -28,8 +28,7 @@ afterEach(clearDraft)
 describe('Add a server in Settings', () => {
   it('is a Servers section on the Clusters page, right under the clusters', () => {
     const page = LAYOUT.filter((s) => s.page === 'clusters')
-    expect(page.map((s) => [s.section, s.rows])).toEqual([['clusters', ['clusters']], ['servers', ['addServer']],
-      ['vpnOnly', ['vpnOnly']]])
+    expect(page.map((s) => [s.section, s.rows])).toEqual([['clusters', ['clusters']], ['servers', ['addServer']]])
     expect(en.app.settings.servers).toBe('Servers')
     expect(prefs).toMatch(/\n {6}addServer: \(\) => \[\{ key: 'addServer', words: addServerWords\(\),/)
   })
