@@ -85,6 +85,7 @@ GNU_TOOLS = {
     "files/test_remote_fs.py::test_roundtrip_on_local_shell",
     "files/test_remote_fs.py::test_list_dir_follows_link",
     "files/test_remote_fs.py::test_places",
+    "files/test_remote_fs.py::test_list_dir_of_a_path_like_an_option_deletes_nothing",  # find -printf
     "files/test_transfer.py::test_copy_folder_between_shells",
     "files/test_transfer.py::test_copy_leaves_out_skipped_subfolders",
     # the backup's scan is GNU find -printf, its jobs use readlink -f and GNU df
@@ -268,3 +269,18 @@ def _never_the_real_keyring(request, monkeypatch):
     monkeypatch.setattr(credentials, "_clear", lambda attrs: store.pop(key(attrs), None))
     yield
 
+
+
+@pytest.fixture(autouse=True)
+def _no_version_lookups_on_the_web(monkeypatch):
+    """Tools' newest-version lookups never reach the web in a test (2026-12-16: a test on GitHub's macOS machine
+    asked GitHub for uv's newest release and waited 4 s for "timed out"). Tests that want versions stub newest.get
+    or newest.SOURCES themselves, which wins over this."""
+    from hpc_hub.agents import newest
+
+    def offline(url: str) -> str:
+        raise OSError(f"no web in tests: {url}")
+    monkeypatch.setattr(newest, "get", offline)
+    newest.forget()
+    yield
+    newest.forget()

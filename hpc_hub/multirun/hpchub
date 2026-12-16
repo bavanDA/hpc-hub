@@ -23,6 +23,10 @@ OPS = [
     ("status", "each job on each cluster, the agent, notes and events; no run: the runs here", '{"run": "r3fa91c"}'),
     ("stop", "cancels the run's waiting jobs and its agent (HPC Hub asks first)", '{"run": "r3fa91c"}'),
     ("notes", "the run's shared notes", '{"run": "r3fa91c"}'),
+    ("ls", "list storage folders or files on another connected cluster", '{"cluster": "wulver", "path": ""}'),
+    ("copy", "copy a file or folder between connected clusters (HPC Hub asks first)",
+     '{"path": "results", "to": "wulver", "into": "/scratch/you", "how": "auto|globus|laptop", "wait": true}'),
+    ("transfers", "how the copies hpchub started are going", '{"id": ""}'),
 ]
 NAMES = [name for name, _, _ in OPS]
 MAILBOX = os.path.join(os.path.expanduser("~"), ".hpc-hub", "mailbox")
@@ -38,7 +42,7 @@ HELP = """hpchub: work with your other clusters through HPC Hub on your laptop.
 Ops:
 {ops}
 
-HPC Hub asks the person before setup, submit and stop. The answer is printed as JSON; the exit code is 1 when it
+HPC Hub asks the person before setup, submit, stop and copy. The answer is printed as JSON; the exit code is 1 when it
 failed (the reason goes to stderr). HPC Hub must be open on the laptop and connected to the clusters."""
 
 

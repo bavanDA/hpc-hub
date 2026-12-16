@@ -400,3 +400,37 @@ def test_globus_that_cannot_answer_now_does_not_block_the_copy(hub, tmp_path, mo
     _project(tmp_path)
     _globus_ready(hub, monkeypatch, Away())
     assert copies.copy_targets("proj")["targets"][1]["globus_cant"] == ""
+
+
+def test_a_sign_in_globus_wants_is_said_before_choosing(hub, tmp_path, monkeypatch):
+    """A collection that wants a sign-in (Yale: a yale.edu account) was passed over in silence, so Globus was picked
+    and the copy failed later. It is said up front, for the cluster that wants it."""
+    from hpc_hub.api.methods import globus as globus_methods
+    from hpc_hub.globus.api import SessionRequired
+
+    class Wants(FakeGlobus):
+        def __init__(self, src=False):
+            super().__init__()
+            self.src = src
+
+        def path_for(self, collection, real):
+            if self.src:
+                raise SessionRequired(["example.edu"])
+            return real
+
+        def needs(self, collection):
+            return SessionRequired(["example.edu"]) if collection == "c-yale" else None
+
+    _project(tmp_path)
+    monkeypatch.setattr(globus_methods, "_wants", {})
+    _globus_ready(hub, monkeypatch, Wants())
+    by_id = {x["id"]: x for x in copies.copy_targets("proj")["targets"]}
+    assert "example.edu" in by_id["yale"]["globus_cant"]
+    assert all(not x["globus_cant"] for c, x in by_id.items() if c != "yale")
+    assert list(globus_methods._wants) == ["yale"]
+
+    monkeypatch.setattr(globus_methods, "_wants", {})
+    _globus_ready(hub, monkeypatch, Wants(src=True))
+    by_id = {x["id"]: x for x in copies.copy_targets("proj")["targets"]}
+    assert all("example.edu" in x["globus_cant"] for c, x in by_id.items() if c != "wulver")
+    assert list(globus_methods._wants) == ["wulver"]

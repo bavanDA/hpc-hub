@@ -1,4 +1,5 @@
 import urllib.parse
+from types import SimpleNamespace
 
 import pytest
 
@@ -208,3 +209,62 @@ def test_transfer_tasks_cancel(h):
 def test_start_personal_needs_a_connection(h):
     with pytest.raises(RuntimeError, match="Connect"):
         m.start_personal("wulver")
+
+
+@pytest.mark.parametrize("kind, sent", [("GCP_mapped_collection", "real"), ("mapped_collection", None),
+                                         (None, None)])
+def test_path_for_uses_the_real_path_only_on_a_personal_collection_that_denies_root(monkeypatch, kind, sent):
+    """Globus Connect Personal started with -restrict-paths refuses ls('/'), but the real paths it shares work. A
+    managed collection that refuses keeps the error: its names may not be the real paths. kind None: the kind can't
+    be read, so the error stands too."""
+    g = globus.Globus("cid")
+    g.tokens = {"access_token": "tok", "expires_at": 9999999999}
+    monkeypatch.setattr(g, "ls", lambda col, path: (_ for _ in ()).throw(
+        globus.GlobusError("500 Command failed: Path not allowed")))
+
+    def collection(cid):
+        if kind is None:
+            raise globus.GlobusError("HTTP 503")
+        return SimpleNamespace(kind=kind)
+
+    monkeypatch.setattr(g, "collection", collection)
+    if sent:
+        assert g.path_for("gcp-id", "/scratch/groupA/jdoe/proj") == "/scratch/groupA/jdoe/proj"
+    else:
+        with pytest.raises(globus.GlobusError, match="Path not allowed"):
+            g.path_for("gcs-id", "/scratch/groupA/jdoe/proj")
+
+
+def test_path_for_never_swallows_a_sign_in_need(monkeypatch):
+    g = globus.Globus("cid")
+    g.tokens = {"access_token": "tok", "expires_at": 9999999999}
+    monkeypatch.setattr(g, "ls", lambda col, path: (_ for _ in ()).throw(globus.SessionRequired(["yale.edu"])))
+    monkeypatch.setattr(g, "collection", lambda cid: SimpleNamespace(kind="GCP_mapped_collection"))
+    with pytest.raises(globus.SessionRequired):
+        g.path_for("yale-id", "/home/u/proj")
+
+
+def test_submit_sanitizes_label_and_invalid_grant_clears_tokens(monkeypatch):
+    sent = []
+
+    def fake_http(method, url, token="", body=None, form=None):
+        sent.append((method, url, body, form))
+        if url.endswith("/submission_id"):
+            return {"value": "sub-1"}
+        if url.endswith("/transfer"):
+            return {"task_id": "t-1"}
+        raise globus.GlobusError("invalid_grant")
+
+    monkeypatch.setattr(globus, "_http", fake_http)
+    g = globus.Globus("cid")
+    g.tokens = {"access_token": "tok", "refresh_token": "ref", "expires_at": 9999999999}
+    assert g.submit("a", "/p", "b", "/q", "a/b:c → Wulver (NJIT)", True) == "t-1"
+    label = sent[-1][2]["label"]
+    assert "/" not in label and ":" not in label and "→" not in label and "Wulver (NJIT)" in label
+    # Expired access token with revoked refresh token clears saved tokens cleanly
+    g.tokens["expires_at"] = 0
+    cleared = []
+    monkeypatch.setattr(globus.credentials, "clear", lambda *a: cleared.append(a))
+    with pytest.raises(globus.GlobusError):
+        g._token()
+    assert not g.logged_in and cleared
