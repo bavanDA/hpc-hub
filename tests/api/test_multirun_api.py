@@ -10,6 +10,7 @@ from hpc_hub.api import hub as hub_mod
 from hpc_hub.api.methods import multirun as api
 from hpc_hub.api.methods import tools
 from hpc_hub.core.config import ClusterConfig
+from hpc_hub.globus import api as globus_api
 from hpc_hub.multirun import handlers
 from hpc_hub.projects import store
 from hpc_hub.projects.store import Project
@@ -329,3 +330,87 @@ def test_sus_come_from_the_usage_totals(world, turbo, monkeypatch):
     assert len(asked) == 1  # kept a while, as on the Jobs page
     with pytest.raises(RuntimeError):
         api.su("sdsc")  # not connected
+
+
+# -- hpchub copy and transfers: the route, the start, the wait and what an agent sees ------------------------------
+
+class FakeGlobus:
+    def __init__(self):
+        self.bad, self.asked = set(), []
+
+    def path_for(self, collection, path):
+        self.asked.append((collection, path))
+        if collection in self.bad:
+            raise globus_api.GlobusError("the collection is offline")
+        return path
+
+
+@pytest.fixture
+def agent_copy(world, monkeypatch):
+    from hpc_hub.api.methods import files_copy
+    from hpc_hub.api.methods import globus as globus_methods
+    for cid in ("wulver", "yale"):
+        world.hub.sessions[cid].cfg.globus.collection_id = f"coll-{cid}"
+    client = FakeGlobus()
+    monkeypatch.setattr(files_copy, "_signed_in_globus", lambda: client)
+    monkeypatch.setattr(files_copy, "_transfers", {})
+    monkeypatch.setattr(api, "_agent_copies", set())
+    monkeypatch.setattr(globus_methods, "start_personal",
+                        lambda *a, **k: pytest.fail("hpchub copy never starts Globus Connect Personal"))
+    started = []
+
+    def fake_copy(**kw):
+        started.append(kw)
+        if kw["how"] in world.broken_routes:
+            raise RuntimeError("Globus said no")
+        return {"id": files_copy.start("copy", kw["how"], world.work).id}
+    world.broken_routes, world.work = set(), lambda t: None
+    monkeypatch.setattr(files_copy, "copy", fake_copy)
+    return SimpleNamespace(world=world, client=client, started=started, files_copy=files_copy)
+
+
+def test_auto_takes_globus_when_both_ends_answer_else_this_computer(agent_copy):
+    assert api._copy_route("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", "auto") == (
+        "globus", "")
+    assert agent_copy.client.asked == [("coll-wulver", "/home/jdoe/proj/results"),
+                                   ("coll-yale", "/scratch/groupA/jdoe/results")]
+    agent_copy.client.bad.add("coll-yale")
+    assert api._copy_route("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", "auto") == (
+        "laptop", "Globus on Yale: the collection is offline")
+    with pytest.raises(RuntimeError, match="Globus on Yale: the collection is offline"):
+        api._copy_route("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", "globus")
+    assert api._copy_route("wulver", "/home/jdoe/a", "wulver", "/scratch/groupA/jdoe", "auto") == ("cluster", "")
+    assert api._copy_route("wulver", "/home/jdoe/a", "yale", "/scratch/groupA/jdoe", "laptop") == ("laptop", "")
+
+
+def test_auto_whose_globus_start_breaks_goes_through_this_computer(agent_copy):
+    agent_copy.world.broken_routes = {"globus"}
+    got = api._file_copy("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", skip=[], how="globus",
+                         folder=True, wait_until=0.0, fallback=True)
+    assert [k["how"] for k in agent_copy.started] == ["globus", "laptop"] and got["how"] == "laptop"
+    assert got["note"] == "Globus couldn't start it (Globus said no), so it goes through this computer."
+    with pytest.raises(RuntimeError, match="Globus said no"):  # "globus" asked for, or too big: no fallback
+        api._file_copy("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", skip=[], how="globus",
+                       folder=True, wait_until=0.0, fallback=False)
+
+
+def test_a_copy_waits_no_longer_than_its_deadline(agent_copy):
+    import threading
+    import time
+    go = threading.Event()
+    agent_copy.world.work = lambda t: go.wait(10)
+    began = time.monotonic()
+    got = api._file_copy("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", skip=[], how="laptop",
+                         folder=True, wait_until=began - 1, fallback=False)
+    assert time.monotonic() - began < 1 and got["finished"] is False
+    go.set()
+
+
+def test_hpchub_transfers_shows_only_the_copies_hpchub_started(agent_copy):
+    mine = api._file_copy("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", skip=[],
+                          how="laptop", folder=True, wait_until=0.0, fallback=False)["id"]
+    theirs = agent_copy.files_copy.start("thesis to Yale", "laptop", lambda t: None).id  # from the Files page
+    assert [x["id"] for x in api._file_transfers("")["transfers"]] == [mine]
+    assert api._file_transfers(mine)["transfer"]["id"] == mine
+    with pytest.raises(ValueError, match="hpchub copy started no copy"):
+        api._file_transfers(theirs)
