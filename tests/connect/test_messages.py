@@ -20,6 +20,26 @@ def test_refused_login_names_the_cluster_and_its_label():
     assert messages.plain("Permission denied (publickey)", YALE) == "Permission denied (publickey)"  # key flow says
 
 
+# 2026-12-16, twice from Windows: "Yale Bouchet: jdoe@bouchet.ycrc.yale.edu: Permission denied (publickey,keyboard-
+# interactive,password)." right after the key went on Yale's key page, which Yale takes up to 10 minutes to pick up
+def test_a_key_refused_soon_after_adding_it_says_to_wait_and_try_again():
+    err = "jdoe@bouchet.ycrc.yale.edu: Permission denied (publickey,keyboard-interactive,password)."
+    said = messages.plain(err, YALE, username="jdoe", key_new=True)
+    assert said == ("Yale may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then click "
+                    "Try again.")
+    assert messages.plain(err, YALE, username="jdoe") == err  # added long ago: the cluster's own words, as before
+    assert messages.plain(err, WULVER, username="jdoe", key_new=True) != said  # no key page there
+
+
+def test_an_email_as_the_user_name_says_to_use_the_clusters_own_id():
+    err = "jdoe@example.edu@bouchet.ycrc.yale.edu: Permission denied (publickey,keyboard-interactive,password)."
+    said = messages.plain(err, YALE, username="jdoe@example.edu", key_new=True)
+    assert said == "Your Yale user name is an email address. Open Settings and replace it with your Yale NetID."
+    assert "UCID" in messages.plain("Permission denied", WULVER, username="jdoe@example.edu")
+    # ssh's own words always read like an email (user@host): only the user name counts
+    assert "email" not in messages.plain("jdoe@wulver.njit.edu: Permission denied", WULVER, username="jdoe")
+
+
 def test_wrong_password_names_the_username():
     assert messages.wrong_password(WULVER, "ab123") == (
         "Wulver (NJIT) didn't accept the password for ab123. Type it again, or check your UCID.")

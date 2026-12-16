@@ -6755,7 +6755,9 @@
       "checkLaterVpn": "{name} can only be reached through its VPN. Your password will be checked when you connect. You can re-enter it if needed.",
       "checkLater": "This network can’t reach {name}. HPC Hub will check your password when you connect and ask again if needed.",
       "pickCluster": "Pick at least one cluster",
-      "usernameWord": "username"
+      "usernameWord": "username",
+      "keyNotYet": "{who} may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then click Try again.",
+      "emailNotId": "Your {who} user name is an email address. Open Settings and replace it with your {who} {label}."
     },
     "duo": {
       "typePasscode": "Type your Duo passcode",
@@ -6806,7 +6808,8 @@
       "couldNotFinish": "Could not finish",
       "added": "Key added. Connecting…",
       "wasThere": "Your key was on the cluster already. Connecting…",
-      "keyAndUsernameFirst": "Make a key and type your username first"
+      "keyAndUsernameFirst": "Make a key and type your username first",
+      "emailNotId": "{who} signs in with your {label}, not your email. Type your {label} here."
     },
     "browser": {
       "noChrome": "Google Chrome is not installed",

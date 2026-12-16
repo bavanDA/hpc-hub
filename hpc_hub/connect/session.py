@@ -16,7 +16,7 @@ from ..core.credentials import Login
 from ..core.paths import log_dir
 from ..core.ssh import SshError, SshMaster, new_master
 from ..core.text import message, t
-from . import chrome_window, duo_pushes, prompts, vpn_helper, vpn_local, vpn_sso
+from . import chrome_window, duo_pushes, key_added, prompts, vpn_helper, vpn_local, vpn_sso
 from .askpass_server import AskpassServer
 from .duo_resend import DuoResend
 from .messages import (
@@ -592,7 +592,8 @@ class ClusterSession(NodesMixin):
                 self._fail(wrong_password(self.cfg, ssh_login.username))
             else:
                 duo = any(prompts.classify(p) == prompts.DUO for p in asked)
-                self._fail(plain(self._no_code_hint(message(e), asked), self.cfg, duo_asked=duo))
+                self._fail(plain(self._no_code_hint(message(e), asked), self.cfg, duo_asked=duo,
+                                 username=ssh_login.username, key_new=key_added.lately(self.cfg.id)))
             return
         finally:
             self.askpass.unregister(token)
