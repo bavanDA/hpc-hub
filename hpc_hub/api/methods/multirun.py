@@ -13,9 +13,9 @@ from ...multirun import handlers, install, mailbox, picks, visits
 from ...projects import store
 from ..hub import CONNECTED, hub
 from ..server import method
+from . import files_copy, projects_copy, tools
 from . import jobs as job_list
 from . import projects as project_list
-from . import projects_copy, tools
 
 _poller: mailbox.Poller | None = None
 _lock = threading.Lock()
@@ -118,8 +118,93 @@ def _copying(run_id: str) -> int:
     return len(going)
 
 
+_agent_copies: set[str] = set()  # transfer ids hpchub copy started: hpchub transfers shows only these
+
+
+def _copy_route(src_cid: str, src_path: str, dst_cid: str, dst_dir: str, how: str) -> tuple[str, str]:
+    """Which way hpchub copy goes, as far as is known before it starts (nothing is started here): "cluster" (both
+    ends on one), "globus" or "laptop" (through this computer), and why it isn't Globus. "auto" takes Globus when
+    both clusters have a collection that answers, else this computer; "globus" then fails with the reason."""
+    if src_cid == dst_cid:
+        return "cluster", ""
+    if how == "laptop":
+        return "laptop", ""
+    h = hub()
+    src, dst = h.session(src_cid), h.session(dst_cid)
+    why = ""
+    client = files_copy._signed_in_globus()
+    if not client:
+        why = t("backend.globus.signInFirstOnPage")
+    else:
+        dest = posixpath.join(dst_dir.rstrip("/") or "/", posixpath.basename(src_path.rstrip("/")))
+        for cfg, path in ((src.cfg, src_path), (dst.cfg, dest)):
+            if not cfg.globus.collection_id:
+                why = t("backend.globus.pickCollectionOf", cluster=cfg.name)
+                break
+            try:
+                client.path_for(cfg.globus.collection_id, path)
+            except Exception as e:  # noqa: BLE001 - "auto" goes through this computer; "globus" says why
+                why = t("backend.multirun.mailbox.globusOn", cluster=cfg.name, error=message(e))
+                break
+    if not why:
+        return "globus", ""
+    if how == "globus":
+        raise RuntimeError(why)
+    return "laptop", why
+
+
+def _file_copy(src_cid: str, src_path: str, dst_cid: str, dst_dir: str, *, skip: list[str], how: str,
+               folder: bool, wait_until: float, fallback: bool) -> dict:
+    """Starts the copy you said yes to; waits for it until wait_until (time.monotonic(), 0: not at all), so hpchub
+    still waits for the answer. fallback: Globus can't start it, so it goes through this computer."""
+    note = ""
+
+    def start(route: str) -> str:
+        return files_copy.copy(src_cluster=src_cid, src_path=src_path, dst_cluster=dst_cid, dst_dir=dst_dir,
+                               skip=skip, how=route, folder=folder)["id"]
+    try:
+        tid = start(how)
+    except Exception as e:  # noqa: BLE001 - "auto": through this computer instead; else hpchub hears why
+        if not (how == "globus" and fallback):
+            raise
+        applog.note(f"hpchub copy: Globus couldn't start it, so it goes through this computer: {e}")
+        note = t("backend.multirun.mailbox.globusFellBack", error=message(e))
+        how = "laptop"
+        tid = start(how)
+    with files_copy._lock:
+        _agent_copies.add(tid)
+    while time.monotonic() < wait_until:
+        with files_copy._lock:
+            tr = files_copy._transfers.get(tid)
+            if tr is None or tr.progress.finished:
+                break
+        time.sleep(0.5)
+    with files_copy._lock:
+        tr = files_copy._transfers.get(tid)
+        snap = tr.json() if tr else {"id": tid, "finished": True, "status": "", "error": "", "done": 0, "total": 0}
+    if snap.get("error"):
+        raise RuntimeError(str(snap["error"]))
+    dest = posixpath.join(dst_dir.rstrip("/") or "/", posixpath.basename(src_path.rstrip("/")))
+    return {"id": tid, "how": how, "from": src_cid, "to": dst_cid, "src": src_path, "dst": dest,
+            "finished": bool(snap.get("finished")), "status": str(snap.get("status") or ""),
+            "done": snap.get("done", 0), "total": snap.get("total", 0), **({"note": note} if note else {})}
+
+
+def _file_transfers(tid: str) -> dict:
+    """hpchub transfers: only the copies hpchub copy started; the ones started in the app stay private."""
+    with files_copy._lock:
+        if tid:
+            tr = files_copy._transfers.get(tid) if tid in _agent_copies else None
+            if not tr:
+                raise ValueError(t("backend.multirun.mailbox.noTransfer", id=tid))
+            return {"transfer": tr.json()}
+        rows = [x.json() for x in reversed(files_copy._transfers.values()) if x.id in _agent_copies]
+    return {"transfers": rows[:20]}
+
+
 def context() -> handlers.Context:
-    return handlers.Context(_up, _ask, _say, _copy, _copying, lambda: rounds().start())
+    return handlers.Context(_up, _ask, _say, _copy, _copying, lambda: rounds().start(),
+                            file_copy=_file_copy, file_transfers=_file_transfers, copy_route=_copy_route)
 
 
 def poller() -> mailbox.Poller:

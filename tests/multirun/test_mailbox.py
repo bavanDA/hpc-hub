@@ -237,3 +237,13 @@ def test_from_hpchub_to_the_answer(home, tmp_path, monkeypatch):
 
 def test_request_defaults():
     assert Request("a1").args is None and not mailbox.stale(Request("a1", created=time.time()), time.time())
+
+
+def test_a_request_knows_when_hpchub_wrote_it_on_this_computers_clock(home):
+    """hpchub's 10 minutes count from writing its request: a copy waits by that, not by when you said yes."""
+    _req(home, "a1", created=time.time() - 100)
+    seen = []
+    p = _poller(lambda req, cid: (seen.append(req.since), {"ok": True, "result": 1})[1])
+    p.pass_once(wait=True)
+    _res(home, "a1")
+    assert abs(seen[0] - (time.monotonic() - 100)) < 5
