@@ -104,9 +104,18 @@ def expand(ssh: SshMaster, path: str) -> str:
     return home(ssh) + path[1:] if path.startswith("~") else path
 
 
+def _safe_find_path(path: str) -> str:
+    """Guard GNU find against path arguments starting with '-', '(', ')', '!' or ',' (which GNU find parses as
+    expressions like -delete or -exec even after '--'). Prefixing relative paths with './' guarantees a path."""
+    if not path or any(c in path for c in ("\x00", "\n", "\r")):
+        raise FsError("Invalid path")
+    return path if path.startswith("/") else "./" + path
+
+
 def list_dir(ssh: SshMaster, path: str) -> list[Entry]:
+    safe = _safe_find_path(path)
     # -H: if path is a link to a folder (Yale's ~/project_pi_xyz), list the folder it points to
-    return parse_listing(_run(ssh, f"find -H {q(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)}", timeout=60))
+    return parse_listing(_run(ssh, f"find -H {q(safe)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)}", timeout=60))
 
 
 # Where people keep work on clusters: $HOME, $SCRATCH/$PROJECT/$WORK, site scratch/project trees, links in ~.

@@ -433,17 +433,49 @@ def test_a_queue_for_small_jobs_in_the_settings_is_not_the_runs(world):
 # -- cross-cluster ls, copy and transfers for agents -----------------------------------------------------------
 
 def test_ls_lists_places_and_folder_without_asking(world, monkeypatch):
+    import subprocess
+
     from hpc_hub.files import remote_fs
 
+    world.up["yale"].ssh = SimpleNamespace(
+        run=lambda cmd, timeout=30: subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(remote_fs, "home", lambda ssh: "/home/u")
     monkeypatch.setattr(remote_fs, "places", lambda ssh: [remote_fs.Place("Home", "/home/u", "home"),
                                                           remote_fs.Place("Scratch", "/scratch/g/u", "scratch")])
     monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/scratch/g/u" if p == "/scratch/g/u" else p)
     monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [remote_fs.Entry("results", "d", 0, 0),
+                                                               remote_fs.Entry(".ssh", "d", 0, 0),
                                                                remote_fs.Entry("a.txt", "f", 12, 0)])
     got = _ask(world, "ls", {"cluster": "yale"})
     assert got["ok"] and len(got["result"]["places"]) == 2 and world.asked == []
     got2 = _ask(world, "ls", {"cluster": "yale", "path": "/scratch/g/u"})
     assert got2["ok"] and [i["name"] for i in got2["result"]["items"]] == ["results", "a.txt"]
+
+
+def test_ls_blocks_find_flag_injection_and_hidden_paths(world, monkeypatch, tmp_path):
+    """Security: passing '-delete' or '~/.ssh' to hpchub ls or remote_fs.list_dir must NEVER delete files or read
+    secret folders."""
+    import subprocess
+
+    from hpc_hub.files import remote_fs
+    from tests.helpers import LocalShell
+
+    # 1. Direct remote_fs.list_dir('-delete') on a real directory containing a file must NOT delete anything!
+    victim = tmp_path / "important.txt"
+    victim.write_text("keep me")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(remote_fs.FsError):
+        remote_fs.list_dir(LocalShell(), "-delete")
+    assert victim.exists() and victim.read_text() == "keep me"
+
+    # 2. hpchub ls rejects find flags, relative paths, hidden dot-directories, and system directories
+    world.up["yale"].ssh = SimpleNamespace(
+        run=lambda cmd, timeout=30: subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(remote_fs, "home", lambda ssh: "/home/u")
+    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/home/u" + p[1:] if p.startswith("~") else p)
+    for bad in ("-delete", "-exec", "~/.ssh", "~/.claude", "/home/u/.bashrc", "/etc", "/"):
+        got = _ask(world, "ls", {"cluster": "yale", "path": bad})
+        assert not got["ok"], f"ls should have blocked {bad!r}: {got}"
 
 
 def test_copy_asks_user_resolves_relative_path_and_returns_status(world, monkeypatch):
@@ -454,9 +486,16 @@ def test_copy_asks_user_resolves_relative_path_and_returns_status(world, monkeyp
     copied = []
     world.ctx.file_copy = lambda *a: copied.append(a) or {"id": "tr1", "how": "laptop", "finished": True}
     world.ctx.file_transfers = lambda tid: {"transfer": {"id": tid, "finished": True}} if tid else {"transfers": []}
-    world.up["wulver"].ssh = SimpleNamespace(
-        run=lambda cmd, timeout=30: subprocess.CompletedProcess(cmd, 0, "dir\n", ""))
-    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: p.replace("~", "/home/u"))
+
+    def fake_run(cmd, timeout=30):
+        if cmd.startswith("readlink "):
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "dir\n", "")
+
+    world.up["wulver"].ssh = SimpleNamespace(run=fake_run)
+    world.up["yale"].ssh = SimpleNamespace(run=fake_run)
+    monkeypatch.setattr(remote_fs, "home", lambda ssh: "/home/u")
+    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/home/u" + p[1:] if p.startswith("~") else p)
 
     got = _ask(world, "copy", {"path": "results", "to": "yale", "into": "/scratch/u", "how": "auto"})
     assert got["ok"] and got["result"]["id"] == "tr1"
@@ -464,3 +503,44 @@ def test_copy_asks_user_resolves_relative_path_and_returns_status(world, monkeyp
     assert copied == [("wulver", "/home/jdoe/proj/results", "yale", "/scratch/u", [], "auto", True, True)]
     tr = _ask(world, "transfers", {"id": "tr1"})
     assert tr == {"ok": True, "result": {"transfer": {"id": "tr1", "finished": True}}}
+
+
+def test_copy_blocks_ssh_keys_agent_credentials_home_and_bashrc_overwrite(world, monkeypatch):
+    """Security: agents cannot pull SSH keys, Claude/Codex credentials, or whole $HOME, nor overwrite .bashrc
+    or write into ~/.ssh / ~/.local/bin / ~/bin, even through symlinks."""
+    import subprocess
+
+    from hpc_hub.files import remote_fs
+
+    copied = []
+    world.ctx.file_copy = lambda *a: copied.append(a) or {"id": "tr1"}
+
+    def fake_run(cmd, timeout=30):
+        if "sneaky_link" in cmd and cmd.startswith("readlink -f"):
+            return subprocess.CompletedProcess(cmd, 0, "/home/u/.ssh/id_ed25519\n", "")
+        if cmd.startswith("readlink "):
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "file\n", "")
+
+    world.up["wulver"].ssh = SimpleNamespace(run=fake_run)
+    world.up["yale"].ssh = SimpleNamespace(run=fake_run)
+    monkeypatch.setattr(remote_fs, "home", lambda ssh: "/home/u")
+    monkeypatch.setattr(remote_fs, "expand", lambda ssh, p: "/home/u" + p[1:] if p.startswith("~") else p)
+
+    blocked = [
+        {"from": "yale", "path": "~/.ssh/id_ed25519", "to": "wulver", "into": "/scratch/u"},
+        {"from": "yale", "path": "~/.claude", "to": "wulver", "into": "/scratch/u"},
+        {"from": "yale", "path": "~", "to": "wulver", "into": "/scratch/u"},
+        {"from": "yale", "path": "/home/u", "to": "wulver", "into": "/scratch/u"},
+        {"from": "yale", "path": "/home/u/proj/sneaky_link", "to": "wulver", "into": "/scratch/u"},
+        {"path": ".bashrc", "to": "yale", "into": "~"},
+        {"path": "/home/jdoe/proj/.bashrc", "to": "yale", "into": "~"},
+        {"path": "results", "to": "yale", "into": "~/.ssh"},
+        {"path": "results", "to": "yale", "into": "~/.local/bin"},
+        {"path": "/home/jdoe/bin", "to": "yale", "into": "~"},
+        {"from": "yale", "path": "/etc/passwd", "to": "wulver", "into": "/scratch/u"},
+    ]
+    for args in blocked:
+        got = _ask(world, "copy", args)
+        assert not got["ok"], f"copy should have blocked {args!r}: {got}"
+    assert copied == [] and world.asked == []
