@@ -29,6 +29,15 @@ def test_the_command_and_both_skills_go_into_the_home_folder(tmp_path):
     assert not list(tmp_path.rglob("*.new"))
 
 
+def test_other_agents_get_the_skill_only_where_they_are_set_up(tmp_path):
+    _sh(install.install_line(), tmp_path)
+    assert not (tmp_path / ".cursor").exists() and not (tmp_path / ".gemini").exists()
+    (tmp_path / ".cursor").mkdir()
+    _sh(install.install_line(), tmp_path)
+    assert (tmp_path / ".cursor/skills/hpchub/SKILL.md").read_text() == install.skill_text()
+    assert not (tmp_path / ".gemini").exists()
+
+
 def test_a_second_install_changes_nothing(tmp_path):
     _sh(install.install_line(), tmp_path)
     tool = tmp_path / ".local/bin/hpchub"

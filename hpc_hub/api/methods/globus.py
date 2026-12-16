@@ -40,6 +40,22 @@ def client() -> globus.Globus:
         return _client
 
 
+def note_want(cluster_id: str, err: globus.NeedsSignIn) -> None:
+    """Remember a collection's sign-in / consent requirement so consent_url() targets the right domain/scope."""
+    _wants[cluster_id] = err
+
+
+def named_path(gc: globus.Globus, cluster_id: str, collection: str, path: str) -> str:
+    """gc.path_for, and a sign-in the collection wants is remembered for its own cluster (the source's or the
+    destination's), so signing in asks for the right one."""
+    try:
+        return gc.path_for(collection, path)
+    except globus.NeedsSignIn as e:
+        if cluster_id:
+            note_want(cluster_id, e)
+        raise
+
+
 def _cluster(cid: str) -> config.ClusterConfig:
     for c in hub().clusters:
         if c.id == cid:

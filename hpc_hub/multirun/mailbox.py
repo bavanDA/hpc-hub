@@ -36,6 +36,7 @@ class Request:
     created: float = 0.0
     home: str = ""  # the cluster's home folder
     error: str = ""  # the file couldn't be read as a request: answered with this
+    since: float = 0.0  # time.monotonic() here when hpchub wrote it (by the cluster's clock); 0: not known
 
 
 def list_command() -> str:
@@ -198,6 +199,7 @@ class Poller:
             error = req.error or t("backend.multirun.mailbox.stale")
             threading.Thread(target=self._send, args=(cid, s, req, {"ok": False, "error": error}), daemon=True).start()
             return
+        req.since = time.monotonic() - max(0.0, clock - req.created)  # hpchub's wait counts from then
         threading.Thread(target=self._answer, args=(cid, s, req), name=f"hpchub-{req.op}", daemon=True).start()
 
     def _answer(self, cid: str, s, req: Request) -> None:
