@@ -19,7 +19,8 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parents[1]
 TAURI = ROOT / "app" / "src-tauri"
 TEMPLATE = Path(__file__).resolve().parent / "msix" / "AppxManifest.xml"
-EXE = "hpc-hub.exe"  # the window's program, as cargo names it (Cargo.toml [package] name)
+EXE = "hpc-hub.exe"  # the window's program in the package
+BUILT = ("hpc-hub.exe", "HPC Hub.exe")  # as cargo names it (Cargo.toml), or as Tauri renames it (productName)
 BACKEND = "hpc-hub-backend.exe"  # bundle.externalBin, next to the window's program
 LOGOS = ("Square44x44Logo.png", "Square150x150Logo.png", "StoreLogo.png")
 DESCRIPTION = "Work on your HPC clusters"
@@ -58,14 +59,15 @@ def manifest(name: str, publisher: str, publisher_display_name: str, ver: str) -
 def gather(release: Path, out: Path) -> list[str]:
     """Copy what the installer would install into out: the window's program, the backend, the top-level DLLs and the
     resources (vpn/). Returns the copied paths, relative to out. Stops when the window or the backend is missing."""
-    for needed in (EXE, BACKEND):
-        if not (release / needed).is_file():
-            raise FileNotFoundError(f"{release / needed} is missing: build the window first (the Store build)")
+    window = next((release / n for n in BUILT if (release / n).is_file()), None)
+    for path, found in ((release / EXE, window), (release / BACKEND, (release / BACKEND).is_file())):
+        if not found:
+            raise FileNotFoundError(f"{path} is missing: build the window first (the Store build)")
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    files = [release / EXE, release / BACKEND, *sorted(release.glob("*.dll"))]
-    for f in files:
+    shutil.copy2(window, out / EXE)
+    for f in [release / BACKEND, *sorted(release.glob("*.dll"))]:
         shutil.copy2(f, out / f.name)
     vpn = release / "vpn"
     if vpn.is_dir():  # tauri.windows.conf.json's resources; the VPN needs them, the rest of the app doesn't

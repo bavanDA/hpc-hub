@@ -84,6 +84,15 @@ def test_the_folder_holds_what_the_installer_installs(tmp_path):
                           "vpn/openconnect/openconnect.exe", *(f"Assets/{n}" for n in msix.LOGOS)])
 
 
+def test_the_window_renamed_after_the_product_is_taken_too(tmp_path):
+    release = tmp_path / "release"
+    release.mkdir()
+    (release / "HPC Hub.exe").write_text("window")
+    (release / msix.BACKEND).write_text("backend")
+    msix.gather(release, tmp_path / "out")
+    assert (tmp_path / "out" / msix.EXE).read_text() == "window"
+
+
 def test_no_build_no_package(tmp_path):
     (tmp_path / "release").mkdir()
     with pytest.raises(FileNotFoundError):
