@@ -7447,6 +7447,7 @@
       "marksUnchecked": "Could not check the marks",
       "pageTooBig": "The page and its files are over {mb} MB",
       "pageNotFound": "Could not find {path}",
+      "pageNotPage": "{path} is not a web page (.html), so it was not opened",
       "pageUnread": "Could not read {path}",
       "tooMuchText": "That's too much text to send at once",
       "tmuxFailed": "tmux command failed",
