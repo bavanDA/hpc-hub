@@ -79,7 +79,7 @@ def test_how_busy_the_cluster_is_is_read_once_a_minute(fake):
     m._busy.clear()
     got = m.cluster_busy("wulver")
     assert got["rows"] == [{"queue": "general", "gpu": "", "unit": "cores", "used": 64, "total": 128,
-                            "nodes_used": 1, "nodes_total": 1, "offline": 0, "up": True, "order": 0,
+                            "nodes_used": 1, "nodes_total": 1, "offline": 0, "draining": 0, "up": True, "order": 0,
                             "running": 2, "pending": 1}]
     assert (got["running"], got["pending"]) == (2, 1)
     m.cluster_busy("wulver")
