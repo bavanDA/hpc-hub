@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from ..core.text import t
 from . import catalog
+from .newest import newer
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,8 @@ class Layout:
     home: str = ""  # with plain: a folder only that agent makes, so the program file is surely its own
     logout: str = ""  # its own sign-out ("logout": `codex logout`)
     stop: str = ""  # stops its background server ("remote-control stop")
+    update: str = "update"  # its own update to the newest version (`claude update`): all four have one
+    channel: str = ""  # prints the release channel it updates from, when it has a choice of them
 
 
 def _target(name: str) -> str:
@@ -41,7 +44,9 @@ LAYOUTS = {
         chats="~/.claude/projects",
         stays="backend.research.stays.claude",
         count="find \"$HOME/.claude/projects\" -mindepth 2 -maxdepth 2 -name '*.jsonl' 2>/dev/null",
-        version=f"basename {_target('claude')}"),
+        version=f"basename {_target('claude')}",
+        channel="sed -n 's/.*\"autoUpdatesChannel\"[[:space:]]*:[[:space:]]*\"\\([a-z]*\\)\".*/\\1/p' "
+                "\"$HOME/.claude/settings.json\" 2>/dev/null | head -n1"),
     "codex": Layout(
         links=(("codex", "packages/standalone/"),),
         program=("~/.codex/packages",),
@@ -132,7 +137,9 @@ if command -v elan >/dev/null 2>&1; then
 elif command -v lean >/dev/null 2>&1; then
   o lean.version "$(t 10 lean --version 2>/dev/null | head -n1)"
 fi
-if command -v uv >/dev/null 2>&1; then o uv.version "$(t 10 uv --version 2>/dev/null | head -n1)"; fi
+if command -v uv >/dev/null 2>&1; then o uv.version "$(t 10 uv --version 2>/dev/null | head -n1)"
+  if [ -f "$CONF/uv/uv-receipt.json" ]; then o uv.self yes; fi
+fi
 for c in conda mamba micromamba; do
   if command -v "$c" >/dev/null 2>&1; then o "conda.$c" "$(t 10 "$c" --version 2>/dev/null | head -n1)"; fi
 done
@@ -150,6 +157,8 @@ done
             lines.append(f'if [ -d {sh(lay.home)} ] && elf "$HOME/.local/bin/{lay.plain}"; then o {k}.native yes; fi')
         lines.append(f'if [ -n "$p" ]; then o {k}.version "$({lay.version})"; fi')
         lines.append(f'if [ -e {sh(lay.signin[0])} ]; then o {k}.signed yes; fi')
+        if lay.channel:
+            lines.append(f'o {k}.channel "$({lay.channel})"')
         lines.append(f'o {k}.chats "$({lay.count} | wc -l | tr -d " ")"')
         parts.append("{\n" + "\n".join(lines) + "\n} &\n")
     return ELF + "".join(parts) + "wait\n"
@@ -175,14 +184,22 @@ def _version(text: str) -> str:
     return m.group(0) if m else ""
 
 
-def summary(raw: dict[str, str], commands: dict[str, str] | None = None) -> dict:
-    """The check's lines as the sheet shows them."""
-    commands = commands or {}
+def _update(newest: str, have: str, ours: bool) -> str:
+    """newest when it is a later release than have, of a copy HPC Hub can update; else ""."""
+    return newest if ours and newer(newest, have) else ""
+
+
+def summary(raw: dict[str, str], commands: dict[str, str] | None = None, newest: dict[str, str] | None = None) -> dict:
+    """The check's lines as the sheet shows them. newest: the newest version of each tool (newest.SOURCES keys);
+    a row's update is the newer version its Update button installs, or "" (none, or not a copy it can update)."""
+    commands, newest = commands or {}, newest or {}
     gh_user = raw.get("gh.user", "")
     gh = {"installed": bool(raw.get("gh.path")), "path": raw.get("gh.path", ""),
           "version": _version(raw.get("gh.version", "")),
           "signed_in": bool(raw.get("gh.path")) and raw.get("gh.token") == "yes",
           "user": gh_user if raw.get("gh.token") == "yes" else "", "host": "github.com"}
+    # gh's update is its install again, which writes ~/.local/bin/gh: only that copy
+    gh["update"] = _update(newest.get("gh", ""), gh["version"], gh["path"].endswith("/.local/bin/gh"))
     toolchain = raw.get("lean.toolchain", "")
     toolchain = "" if "no installed" in toolchain.lower() else toolchain.replace("(default)", "").strip()
     lean_version = _version(toolchain.rsplit(":", 1)[-1]) if toolchain else _version(raw.get("lean.version", ""))
@@ -197,17 +214,32 @@ def summary(raw: dict[str, str], commands: dict[str, str] | None = None) -> dict
         k = f"agent.{a.id}"
         installed = bool(raw.get(f"{k}.path"))
         native = raw.get(f"{k}.native") == "yes"
+        version = raw.get(f"{k}.version", "").strip() if installed else ""
+        channel = raw.get(f"{k}.channel", "")
+        latest = newest.get(f"{a.id}.{channel}", "") if f"{a.id}.{channel}" in newest else newest.get(a.id, "")
         agents.append({
             "id": a.id, "name": a.name, "command": _cmd(a, commands.get(a.id, "")), "installed": installed,
-            "native": native, "version": raw.get(f"{k}.version", "").strip() if installed else "",
+            "native": native, "version": version, "update": _update(latest, version, installed and native),
             "signed_in": raw.get(f"{k}.signed") == "yes",
             "chats": int(raw.get(f"{k}.chats") or 0) if (raw.get(f"{k}.chats") or "0").isdigit() else 0,
             "can_uninstall": native, "can_sign_out": raw.get(f"{k}.signed") == "yes",
             "layout": layout_json(a.id)})
     return {"arch": raw.get("arch", ""), "gh": gh,
             "git": {"name": raw.get("git.name", ""), "email": raw.get("git.email", ""), "installed": "git.name" in raw},
-            "lean": lean, "uv": {"installed": "uv.version" in raw, "version": _version(raw.get("uv.version", ""))},
+            "lean": lean, "uv": uv(raw, newest),
             "conda": conda, "agents": agents}
+
+
+def uv(raw: dict[str, str], newest: dict[str, str]) -> dict:
+    """uv updates itself (uv self update) when its own installer put it there: that leaves a receipt."""
+    version = _version(raw.get("uv.version", ""))
+    return {"installed": "uv.version" in raw, "version": version,
+            "update": _update(newest.get("uv", ""), version, raw.get("uv.self") == "yes")}
+
+
+def update_line(agent: str) -> str:
+    """The agent's own update, run from its own installer's copy in ~/.local/bin."""
+    return f'"$HOME/.local/bin/{agent_bin(agent)}" {LAYOUTS[agent].update}'
 
 
 def layout_json(agent: str) -> dict:

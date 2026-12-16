@@ -18,7 +18,7 @@ import { Spinner } from '../ui/Spinner'
 import { useToast } from '../useToast'
 import { GhInstallDialog, GhSignInDialog, GitDialog, SignOutDialog, ToolInstallDialog, UninstallDialog } from './dialogs'
 import { GithubIcon, Group, ToolRow } from './parts'
-import { agentLine, checkedWords, condaLine, ghLine, gitLine, globusLine, leanLine, uvLine } from './words'
+import { agentLine, checkedWords, condaLine, ghLine, gitLine, globusLine, leanLine, updateTo, uvLine } from './words'
 
 type Open = null | 'gh-install' | 'gh-signin' | 'gh-signout' | { git: boolean } | { install: 'lean' | 'uv' }
   | { signout: AgentTool } | { uninstall: AgentTool }
@@ -67,6 +67,9 @@ export function ResearchSheet({ cluster, name, onClose, onAgent }:
 
   const btn = (label: string, onClick: () => void, quiet = false) =>
     <EButton small kind={quiet ? 'quiet' : 'plain'} onClick={onClick}>{label}</EButton>
+  // a newer version is out (tools.research asked where its installer looks): its own update, in a terminal
+  const update = (version: string, method: string, params: Record<string, unknown>) => updateTo(version)
+    && btn(updateTo(version), () => terminal(method, params))
   const more = (label: string, items: MenuItem[]) => items.length > 0 && (
     <Menu groups={[items]} label={label} trigger={<MoreVertical size={20} />}
       className="grid size-9 shrink-0 place-items-center rounded-full text-dim hover:bg-hover" />)
@@ -82,6 +85,7 @@ export function ResearchSheet({ cluster, name, onClose, onAgent }:
       <ToolRow key={a.id} icon={agentIcon(a.id)} name={a.name} line={agentLine(a)}>
         {!a.installed && btn(t('terminals.research.sheet.install'), () => terminal('tools.agent_install', { agent: a.id }))}
         {a.installed && !a.signed_in && btn(t('terminals.research.sheet.signIn'), () => { onClose(); onAgent(a.id) })}
+        {update(a.update, 'tools.agent_update', { agent: a.id })}
         {more(t('terminals.research.sheet.moreFor', { name: a.name }), items)}
       </ToolRow>
     )
@@ -104,6 +108,7 @@ export function ResearchSheet({ cluster, name, onClose, onAgent }:
               <ToolRow icon={GithubIcon} name="GitHub CLI (gh)" line={ghLine(d.gh)}>
                 {!d.gh.installed && btn(t('terminals.research.sheet.install'), () => setOpen('gh-install'))}
                 {d.gh.installed && !d.gh.signed_in && btn(t('terminals.research.sheet.signIn'), () => setOpen('gh-signin'))}
+                {update(d.gh.update, 'tools.tool_update', { tool: 'gh' })}
                 {d.gh.signed_in && more(t('terminals.research.sheet.moreFor', { name: 'GitHub CLI' }),
                   [{ label: t('terminals.research.sheet.signOutOf', { name: 'GitHub' }), icon: LogOut, onClick: () => setOpen('gh-signout') }])}
               </ToolRow>
@@ -118,6 +123,7 @@ export function ResearchSheet({ cluster, name, onClose, onAgent }:
               </ToolRow>
               <ToolRow icon={Package} name="uv" line={uvLine(d.uv)}>
                 {!d.uv.installed && btn(t('terminals.research.sheet.install'), () => setOpen({ install: 'uv' }))}
+                {update(d.uv.update, 'tools.tool_update', { tool: 'uv' })}
               </ToolRow>
               <ToolRow icon={Layers} name="Conda" line={condaLine(d.conda)} />
             </Group>

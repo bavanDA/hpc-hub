@@ -16,6 +16,7 @@ export type AgentTool = {
   installed: boolean
   native: boolean  // its own installer's copy in ~/.local/bin
   version: string
+  update: string  // a newer version its Update installs, or "" (up to date, unknown, or not its own installer's copy)
   signed_in: boolean
   chats: number
   can_uninstall: boolean
@@ -28,10 +29,10 @@ export type Research = {
   name: string
   checked: number  // seconds
   arch: string
-  gh: { installed: boolean; path: string; version: string; signed_in: boolean; user: string; host: string }
+  gh: { installed: boolean; path: string; version: string; signed_in: boolean; user: string; host: string; update: string }
   git: { name: string; email: string; installed: boolean }
   lean: { installed: boolean; version: string; elan: string; toolchain: string }
-  uv: { installed: boolean; version: string }
+  uv: { installed: boolean; version: string; update: string }  // update: as AgentTool's
   conda: { found: string[]; home: string; modules: string[] }
   agents: AgentTool[]
 }
