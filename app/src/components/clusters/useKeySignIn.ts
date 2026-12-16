@@ -7,6 +7,7 @@ import type { Cluster, KeyTest, MyKey } from '../../types/clusters'
 import { copyText } from '../app/clipboard'
 import { openSystem } from '../app/openLink'
 import { inTauri } from '../app/platform'
+import { noted } from '../report/recent'
 import { pickKeyFile } from './pickKeyFile'
 
 /** signedIn: the cluster is connected now, so the key works and the test step starts done. */
@@ -50,6 +51,12 @@ export function useKeySignIn({ cluster: c, user, onTested }: PanelProps) {
   return {
     key, how, added, copied, busy, test, error,
     setAdded, clearTest: () => { setTest(null); onTested?.(false) },
+    /** You said the key is on the key page (I pasted it, I already added this key). Yale takes up to 10 minutes to
+     *  pick it up: the backend notes when, so a Connect refused meanwhile says to wait (connect/key_added.py). */
+    saidAdded: () => {
+      setAdded(true)
+      call('keys.added', { cluster: c.id }).catch(noted('Could not note that the key was added'))
+    },
     make: () => run(async () => {
       setBusy(true)
       try { setKey(await call<MyKey>('keys.create')); setHow('made') } finally { setBusy(false) }

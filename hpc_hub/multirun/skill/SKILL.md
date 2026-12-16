@@ -1,6 +1,6 @@
 ---
 name: hpchub
-description: Reach the user's other clusters and run Slurm jobs on them, one or several at once, with the hpchub command (HPC Hub). Use when the user asks whether you can reach or use another of their clusters, wants jobs to run on another cluster or on more than one, or asks how such a run is going. Never ssh or scp to another cluster.
+description: Reach the user's other clusters, copy files or folders between clusters, and run Slurm jobs on them, one or several at once, with the hpchub command (HPC Hub). Use when the user asks whether you can reach or use another of their clusters, asks you to copy a file or folder to or from another cluster, wants jobs to run on another cluster or on more than one, or asks how such a run is going. Never ssh or scp to another cluster.
 ---
 
 # Run jobs on several clusters with hpchub
@@ -79,9 +79,29 @@ How a run works:
 `hpchub stop '{"run": "<id>"}'` cancels the waiting jobs and the agent (HPC Hub asks first). `hpchub status`
 with no run lists the runs in this project.
 
+## Copy files or folders between clusters
+
+When the user asks you to copy a file or folder to or from another cluster:
+
+1. Run `hpchub clusters` to see the connected cluster ids.
+2. Run `hpchub ls '{"cluster": "<target>", "path": ""}'` to see the user's storage folders (home, scratch,
+   project) on that cluster, or give a `"path"` to list one folder.
+3. Run `hpchub copy '{"path": "<file-or-folder>", "to": "<target>", "into": "<dest-folder>", "how": "auto", "wait": true}'`.
+   - `"from"` is the cluster you run on unless you name another; set `"from": "<other>"` and `"to": "<here>"` to
+     pull files here.
+   - `"path"` may be relative to your current folder, or a full path.
+   - `"how": "auto"` uses Globus when both clusters are set up for it, else copies through the user's computer.
+     Over 50 GB through the computer is refused: then use `"how": "globus"` or ask the user.
+   - `"skip": ["logs"]` leaves out subfolders by name. With `"wait": false` it answers at once; check on the copy
+     with `hpchub transfers '{"id": "<transfer-id>"}'`. `hpchub transfers` lists only the copies hpchub started.
+   - HPC Hub asks the user first, showing the size, the way it goes, and that files with the same names in the
+     destination are replaced.
+   - Hidden files and folders (names starting with a dot), the whole home folder and system folders can't be
+     copied or listed.
+
 ## Rules
 
-- Each `setup`, `submit` and `stop` spends compute time or copies data: never run one the user has not agreed to.
+- Each `setup`, `submit`, `stop` and `copy` spends compute time or copies data: never run one the user has not agreed to.
 - When HPC Hub answers that the user said no, stop and ask what to change.
 - No answer for a while means HPC Hub may be closed or asking the user something: tell the user, do not retry in
   a loop.

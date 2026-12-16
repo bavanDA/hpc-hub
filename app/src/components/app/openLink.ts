@@ -12,12 +12,22 @@ export const setAsk = (fn: Ask | null) => { ask = fn }
 
 let known: Profiles | null = null
 
-/** The Chrome profiles and the default, read once; Preferences calls forgetProfiles() after a change. None unless
- *  Settings > Advanced > Links > "Choose a Chrome profile for links" is on: then the backend doesn't look at Chrome. */
+/** The Chrome profiles and the default; Preferences calls forgetProfiles() after a change. None unless
+ *  Settings > Advanced > Links > "Choose a Chrome profile for links" is on: then the backend doesn't look at Chrome.
+ *  A list is kept once found; none, or a call that failed, is asked again next time: kept, one miss (the backend
+ *  busy at start, Chrome's file read while Chrome rewrote it) meant no picker and a greyed-out default until HPC Hub
+ *  restarted (2026-12-16 owner: "it used to ask which browser ... the default doesn't work"). */
 export function getProfiles(): Promise<Profiles> {
-  profiles ??= call<Profiles>('browser.profiles').catch(() => ({ profiles: [], default: '' }))
-    .then((p) => { known = p; return p })
-  return profiles
+  if (profiles) return profiles
+  const asked: Promise<Profiles> = call<Profiles>('browser.profiles')
+    .catch(() => ({ profiles: [], default: '' }))  // quiet: rpc.ts keeps the failed call; asked again next time
+    .then((p) => {
+      known = p
+      if (!p.profiles.length && profiles === asked) profiles = null
+      return p
+    })
+  profiles = asked
+  return asked
 }
 export const forgetProfiles = () => { profiles = null }
 
