@@ -1,0 +1,39 @@
+// Restart in an agent tab's top bar (2026-12-16 owner: "each chat should have restart button as well"): the agent
+// starts again in its own session on its node and goes on with the same chat (tools.agent_restart: each agent's
+// resume option). Mostly for an agent that exited or hung. While it replies, it asks first: the reply stops.
+// Not offered once the session is over (its node gone, or ended): the tab's own card offers Continue there.
+import { RotateCw } from 'lucide-react'
+import { useState } from 'react'
+
+import { t } from '../../i18n'
+import { ConfirmDialog } from '../e/ConfirmDialog'
+import { useToast } from '../useToast'
+import { restartAgent, type Where } from './restart'
+
+export function RestartButton({ tab, who, phone = false }: { tab: Where; who: string; phone?: boolean }) {
+  const toast = useToast()
+  const [asking, setAsking] = useState(false)
+  const [going, setGoing] = useState(false)
+  const restart = async (force: boolean) => {
+    setGoing(true)
+    try {
+      const got = await restartAgent(tab, force)
+      if (got === 'ask') setAsking(true)
+      else if (got !== 'none') toast(t(got === 'done' ? 'terminals.chat.restart.done' : 'terminals.chat.restart.fresh', { who }))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e))
+    } finally {
+      setGoing(false)
+    }
+  }
+  return <>
+    <button type="button" disabled={going} onClick={() => void restart(false)} title={t('terminals.chat.restart.tip', { who })}
+      className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
+        hover:bg-hover hover:text-text disabled:opacity-60 ${phone ? 'h-9 whitespace-nowrap active:bg-pressed' : 'h-8'}`}>
+      <RotateCw size={14} aria-hidden className={going ? 'animate-spin' : ''} />{t('terminals.chat.restart.button')}
+    </button>
+    {asking && <ConfirmDialog title={t('terminals.chat.restart.confirmTitle', { who })}
+      text={t('terminals.chat.restart.confirmText')} keep={t('common.cancel')} confirm={t('terminals.chat.restart.button')}
+      onConfirm={() => void restart(true)} onClose={() => setAsking(false)} />}
+  </>
+}
