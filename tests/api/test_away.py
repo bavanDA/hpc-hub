@@ -377,3 +377,101 @@ def test_the_held_log_line_says_what_reconnect_will_ask(monkeypatch):
     code = ClusterSession(ClusterConfig(id="c", name="C", host="login.example.edu", second_factor="code"), None, rec2)
     code._hold()
     assert any("asks for your code" in line for line in rec2.lines)
+
+
+def test_heartbeat_pokes_live_ssh_connections_only():
+    ssh_async = pytest.importorskip("hpc_hub.core.ssh_async")
+    from hpc_hub.api.methods import app
+
+    poked = []
+
+    class Conn:
+        def _make_keepalive_request(self):
+            return "keepalive"
+
+        def create_task(self, coro):
+            poked.append(coro)
+
+    live = ssh_async.AsyncSshMaster(ClusterConfig(id="live", name="L", host="h"), "jdoe", {}, print)
+    lost = ssh_async.AsyncSshMaster(ClusterConfig(id="lost", name="D", host="h"), "jdoe", {}, print)
+    live._conn = Conn()
+    lost._conn = Conn()
+    lost._lost = True
+    try:
+        assert app.heartbeat() >= 1
+        assert until(lambda: poked == ["keepalive"])
+    finally:
+        live._conn = None
+        lost._conn = None
+
+
+def test_disconnect_all_disconnects_every_active_session(monkeypatch):
+    from hpc_hub.api.methods import app
+
+    disconnected = []
+
+    class FakeSession:
+        def __init__(self, cid, state):
+            self.cid, self.state = cid, state
+
+        def disconnect(self):
+            disconnected.append(self.cid)
+
+    hub = SimpleNamespace(sessions={
+        "up": FakeSession("up", State.CONNECTED),
+        "err": FakeSession("err", State.ERROR),
+        "off": FakeSession("off", State.DISCONNECTED),
+    })
+    monkeypatch.setattr("hpc_hub.api.hub.hub", lambda: hub)
+    assert app.disconnect_all() == 2
+    assert set(disconnected) == {"up", "err"}
+
+
+def test_healthy_nudges_local_vpn_tunnel_on_first_failure(monkeypatch):
+    import subprocess
+
+    from hpc_hub.connect import vpn_android
+    from hpc_hub.core import tunnels
+
+    rec = Listener()
+    cfg = ClusterConfig(id="wulver", name="Wulver", host="wulver.example.edu", port=22)
+    cfg.vpn.enabled = True
+    s = ClusterSession(cfg, None, rec)
+    s.vpn_used = True
+    monkeypatch.setattr(ClusterSession, "vpn", property(lambda _self: SimpleNamespace(is_active=lambda: True)))
+    calls, nudged = [0], []
+
+    class FlakySsh:
+        def alive(self):
+            return True
+
+        def on_login(self, cmd, timeout=15):
+            calls[0] += 1
+            if calls[0] == 1:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    s.ssh = FlakySsh()
+    tunnels.use(cfg.host, cfg.port, 54321)
+    monkeypatch.setattr(vpn_android, "reconnect", lambda cid: nudged.append(cid) or True)
+    monkeypatch.setattr(session_mod.time, "sleep", lambda _s: None)
+    try:
+        assert s.healthy() is True
+    finally:
+        tunnels.drop(cfg.host, cfg.port)
+    assert nudged == ["wulver"]
+    assert any("nudged the VPN tunnel" in line for line in rec.lines)
+
+
+def test_coming_back_right_after_network_change_waits_briefly_to_settle():
+    s, awake = Checked(), []
+    h = Health(lambda: [s], every=60, tick=0.01, after_wake=0.0, on_awake=awake.append)
+    h.settle = 0.25
+    h.set_away(True)
+    running(h)
+    h.network_changed()
+    h.set_away(False)
+    time.sleep(0.08)
+    assert s.checks == 0  # waiting briefly for openconnect's SIGUSR2 reconnect
+    assert until(lambda: awake == ["wulver"], timeout=2)
+    h.stop.set()

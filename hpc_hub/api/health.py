@@ -112,7 +112,13 @@ class Health:
                             self.on_woke(asleep)
                         except Exception:  # noqa: BLE001 - measuring must never stop the checks
                             applog.note(f"Measuring the VPN after a sleep failed:\n{traceback.format_exc().rstrip()}")
-                    if not now and self.stop.wait(self.after_wake):
+                    # If a network switch just happened moments before returning to the app, give openconnect a few
+                    # seconds to finish reconnecting instead of probing a half-switched tunnel at t=0.
+                    wait_s = 0.0 if now else self.after_wake
+                    if now and self._net_at is not None and self._net_at > now_mono:
+                        wait_s = min(self._net_at - now_mono, 5.0)
+                        self._net_at = None
+                    if wait_s > 0 and self.stop.wait(wait_s):
                         return
                     wall, mono = time.time(), time.monotonic()
                     self.check_all(woke=True)

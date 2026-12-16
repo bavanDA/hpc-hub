@@ -369,6 +369,11 @@ class ClusterSession(NodesMixin):
                 why = f"a test command failed: {e}"
             self._log(f"Connection check {attempt + 1} of 2: {why}")
             if attempt == 0:
+                if (self.vpn_used and tunnels.local_port(self.cfg.host, self.cfg.port or 22)
+                        and self.vpn.is_active()):
+                    from . import vpn_android
+                    if vpn_android.reconnect(self.cfg.id):
+                        self._log("Connection check: nudged the VPN tunnel to reconnect")
                 time.sleep(5)
                 if self.ssh is None:  # disconnected while sleeping
                     return False
