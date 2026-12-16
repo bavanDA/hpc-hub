@@ -48,12 +48,12 @@ def _failed(text: str) -> bool:
 
 
 def connect_socket(host: str, port: int, timeout: float = 3.0) -> socket.socket:
-    """Open a TCP socket like socket.create_connection, aborting within ~0.1 s if is_cancelled() turns true."""
+    """Open a TCP socket like socket.create_connection (timeout per address), aborting within ~0.1 s once
+    is_cancelled() turns true."""
     if is_cancelled():
         raise OSError(errno.ECANCELED, "cancelled")
     if getattr(_cancel, "fn", None) is None:
         return socket.create_connection((host, port), timeout=timeout)
-    deadline = time.monotonic() + timeout
     infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
     if not infos:
         raise OSError(f"getaddrinfo returned no addresses for {host}:{port}")
@@ -61,35 +61,40 @@ def connect_socket(host: str, port: int, timeout: float = 3.0) -> socket.socket:
     for family, socktype, proto, _canon, sockaddr in infos:
         if is_cancelled():
             raise OSError(errno.ECANCELED, "cancelled")
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise TimeoutError("timed out")
+        deadline = time.monotonic() + timeout  # each address its own time, as socket.create_connection
         s = socket.socket(family, socktype, proto)
         try:
             s.setblocking(False)
             err = s.connect_ex(sockaddr)
             if err in _IN_PROGRESS:
-                while True:
-                    if is_cancelled():
-                        raise OSError(errno.ECANCELED, "cancelled")
-                    rem = deadline - time.monotonic()
-                    if rem <= 0:
-                        raise TimeoutError("timed out")
-                    _, ready, _ = select.select([], [s], [], min(_POLL, rem))
-                    if ready:
-                        err = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-                        break
+                err = _wait_connected(s, deadline)
             if err != 0:
                 raise OSError(err, os_strerror(err))
             s.setblocking(True)
-            s.settimeout(max(0.1, deadline - time.monotonic()))
+            s.settimeout(timeout)
             return s
         except OSError as e:
             s.close()
-            if isinstance(e, TimeoutError) or e.errno == errno.ECANCELED:
+            if e.errno == errno.ECANCELED:
                 raise
             last_err = e
     raise last_err or OSError(f"could not connect to {host}:{port}")
+
+
+def _wait_connected(s: socket.socket, deadline: float) -> int:
+    """Wait for a non-blocking connect to end: 0 when it's up, else its error. Windows tells a failed connect in
+    select's except list, not as writable: without it a refused port waited the whole timeout."""
+    while True:
+        if is_cancelled():
+            raise OSError(errno.ECANCELED, "cancelled")
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("timed out")
+        _, writable, failed = select.select([], [s], [s], min(_POLL, rem))
+        if failed:
+            return s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) or errno.ECONNREFUSED
+        if writable:
+            return s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
 
 
 def os_strerror(err: int) -> str:
