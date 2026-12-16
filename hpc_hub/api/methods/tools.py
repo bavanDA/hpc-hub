@@ -166,9 +166,10 @@ def _set_options(a: catalog.Agent, c, options: dict) -> None:
 @method("tools.agent_start", slow=True)
 def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", label: str = "", task: str = "",
                 options: dict | None = None, new_node: bool | None = None, remote_control: bool | None = None,
-                profile: dict | None = None) -> dict:
+                profile: dict | None = None, session_node: bool = False) -> dict:
     """Start (or resume chat_id) the agent in folder on a compute node; saves the choices first.
-    profile: resources when a node gets requested."""
+    profile: resources when a node gets requested. session_node: on the session's own node, whatever the agent's
+    saved new-node choice (kept as it is): a session brought back comes back on the node you got for it."""
     s = hub().connected(cluster)
     a = _agent(agent)
     c = getattr(s.cfg, a.id)
@@ -202,7 +203,8 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
                                    f"Install {a.name} on its own, which needs nothing else")
     elif found.needs:
         raise RuntimeError(f"'{c.command}' needs Node.js, which isn't on {s.cfg.name}: load it in ~/.bashrc")
-    new_node = c.new_node and _slurm(s)  # a server without Slurm: on the server itself (the choice stays saved)
+    # a server without Slurm: on the server itself (the choice stays saved)
+    new_node = c.new_node and _slurm(s) and not session_node
     if new_node:
         progress(cluster, f"Requesting a new node for {a.name} ({(picked or s.cfg.profile).summary()})…")
     elif not s.allocation and _slurm(s):

@@ -107,7 +107,8 @@ def _label(title: str) -> str:
 @method("workspace.bring_back", slow=True)
 def bring_back(cluster: str, session: str, message: str = "continue") -> dict:
     """One tab whose session died (or ended) as a new session: a Claude or ChatGPT chat resumed in its folder, then
-    sent message (none when it is empty); a shell opened again in its folder, on a compute node if it had one.
+    sent message (none when it is empty); a shell opened again in its folder, on a compute node if it had one. Both on
+    the session's node, also a chat whose agent starts on a new node of its own: that node is the one you got for it.
     Answers the new session's command line, as terminals.command does. Waits for the node when there is none."""
     s = hub().connected(cluster)
     tab = next((x for x in _load(s)["tabs"] if x["session"] == session), None)
@@ -120,6 +121,7 @@ def bring_back(cluster: str, session: str, message: str = "continue") -> dict:
     if agent in ws.CONTINUE_AGENTS:
         at = chat_methods.where(cluster, session, tab["title"])
         return tool_methods.agent_start(cluster, agent, folder=at.get("folder") or tab["folder"],
-                                        chat_id=at["chat_id"], label=_label(tab["title"]), task=message)
+                                        chat_id=at["chat_id"], label=_label(tab["title"]), task=message,
+                                        session_node=True)
     return terminal_methods.command(cluster, new={"name": tab["title"] or "Terminal", "color": tab["color"],
                                                   "folder": tab["folder"] or "~", "node": bool(tab["node"])})

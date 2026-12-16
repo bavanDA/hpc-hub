@@ -98,7 +98,7 @@ def test_a_claude_chat_resumes_in_its_folder_and_gets_continue(cluster, started)
     methods.bring_back("wulver", CLAUDE)
     assert started[0] == ("where", CLAUDE, "Claude · survey")
     assert started[1] == ("agent_start", "claude", {"folder": "/home/jdoe/survey", "chat_id": CHAT, "label": "survey",
-                                                     "task": "continue"})
+                                                     "task": "continue", "session_node": True})
 
 
 def test_a_chatgpt_chat_resumes_with_the_message_you_wrote(cluster, started):
@@ -201,3 +201,25 @@ def test_saved_tabs_that_cant_be_copied_are_left_as_they_are(tmp_path, monkeypat
     with pytest.raises(RuntimeError, match="or keep a copy of them, so they are left as they are: Disk quota"):
         methods.change("wulver", add=[{"session": SHELL, "title": "bootstrap"}])
     assert f.read_text() == torn
+
+
+# 2026-12-16: a chat whose agent is set to start on a new node of its own came back by asking Slurm for yet another
+# node, after Get node had just given one for it. That one waited in the queue, so the banner stayed at "0 of 1".
+
+def test_a_chat_set_to_its_own_node_comes_back_on_the_node_you_got(monkeypatch):
+    from hpc_hub.api.methods import tools
+    from tests.api.test_tools import FakeHub, FakeSession, FakeSsh
+
+    s = FakeSession(FakeSsh({"type -t": "@t=file\n"}), Allocation("812399", "n0057"))
+    s.cfg.codex.new_node = True
+    h = FakeHub(s)
+    monkeypatch.setattr(tools, "hub", lambda: h)
+    monkeypatch.setattr(methods, "hub", lambda: h)
+    monkeypatch.setattr(ws, "load", lambda ssh: ws.normal(ws.change(ws.empty(), [
+        {"session": CODEX, "title": "ChatGPT · thesis", "node": "n0042", "job": "812345",
+         "folder": "/home/jdoe/thesis"}], [], "ab12")))
+    monkeypatch.setattr(methods.chat_methods, "where", lambda cluster, session, title="": (
+        {"chat_id": "019a2b3c-4d5e-7f00-8111-222233334444", "folder": "/home/jdoe/thesis"}))
+    got = methods.bring_back("wulver", CODEX)
+    assert got["node"] == "n0057" and s.asked == [("main", None)]
+    assert s.cfg.codex.new_node  # the agent's own choice stays as it was, for the chats you start
