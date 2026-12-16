@@ -43,7 +43,7 @@ POSIX = {
     "api/test_permissions_api.py", "api/test_projects.py", "api/test_schedules_api.py", "api/test_skills_api.py",
     "api/test_backup.py", "backup/test_flow.py", "api/test_latex_assist_api.py", "connect/test_vpn_stale.py",
     "connect/test_vpn_helper.py", "connect/test_vpn_android.py",
-    "compute/test_slurm.py", "connect/test_askpass.py", "connect/test_session.py",
+    "compute/test_slurm.py", "connect/test_askpass.py", "connect/test_session.py", "core/test_scp_path.py",
     "connect/test_session_asyncssh.py", "core/test_paths.py", "core/test_remote.py",
     "files/test_remote_fs.py", "files/test_transfer.py", "latex/test_latex_git.py",
     "projects/test_projects.py", "terminals/test_tmux.py", "terminals/test_history.py",
