@@ -64,6 +64,9 @@ export function agentLine(a: AgentTool): Line {
   return { dot: 'ok', text: parts(t('terminals.research.line.signedIn'), a.version, chats) }
 }
 
+/** The Update button's words for a newer version ("Update to 2.1.348"), or "" when there is none: no button. */
+export const updateTo = (version: string) => (version ? t('terminals.research.sheet.updateTo', { version }) : '')
+
 /** "Checked just now", "Checked 5 min ago". */
 export function checkedWords(checked: number, now = Date.now() / 1000): string {
   const min = Math.floor((now - checked) / 60)

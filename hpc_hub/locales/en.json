@@ -3592,7 +3592,8 @@
         "openTransfer": "Open Transfer",
         "pickOne": "Pick one",
         "setUp": "Set up",
-        "inHome": "Everything installs in your home folder. Nothing needs admin rights."
+        "inHome": "Everything installs in your home folder. Nothing needs admin rights.",
+        "updateTo": "Update to {version}"
       },
       "line": {
         "notInstalled": "Not installed",
@@ -7632,7 +7633,14 @@
       "signInFailed": "The sign-in on {cluster} failed",
       "identityNotSaved": "git could not save your name and email",
       "notInstallable": "HPC Hub doesn't install {tool}",
-      "installTitle": "Install {name}"
+      "installTitle": "Install {name}",
+      "notUpdatable": "HPC Hub doesn't know how to update {tool}",
+      "update": {
+        "title": "Update {name}",
+        "running": "Updating {name} on this cluster:",
+        "done": "Done. Press Check again in HPC Hub's Tools to see the new version.",
+        "failed": "{name} did not update. The lines above say why."
+      }
     },
     "schedules": {
       "everyDay": "Every day at {time}",

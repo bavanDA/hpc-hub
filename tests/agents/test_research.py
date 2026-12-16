@@ -135,16 +135,16 @@ def test_the_check_finds_everything_and_never_shows_a_token(cluster):
     assert TOKEN not in res.stdout + res.stderr
     got = research.summary(research.parse(res.stdout))
     assert got["gh"] == {"installed": True, "path": str(home / ".local/bin/gh"), "version": "2.96.0",
-                         "signed_in": True, "user": "jdoe", "host": "github.com"}
+                         "signed_in": True, "user": "jdoe", "host": "github.com", "update": ""}
     assert got["git"]["name"] == "Jane Doe" and got["git"]["email"].startswith("1234567+jdoe@")
     assert got["lean"] == {"installed": True, "version": "4.36.0", "elan": "4.2.4",
                            "toolchain": "leanprover/lean4:v4.36.0"}
-    assert got["uv"] == {"installed": False, "version": ""}
+    assert got["uv"] == {"installed": False, "version": "", "update": ""}
     assert got["conda"]["found"] == ["micromamba 2.8.1"]
     a = {x["id"]: x for x in got["agents"]}
     assert a["claude"] | {"layout": None} == {
         "id": "claude", "name": "Claude", "command": "claude", "installed": True, "native": True, "version": "2.1.9",
-        "signed_in": True, "chats": 2, "can_uninstall": True, "can_sign_out": True, "layout": None}
+        "update": "", "signed_in": True, "chats": 2, "can_uninstall": True, "can_sign_out": True, "layout": None}
     assert (a["codex"]["installed"], a["codex"]["native"], a["codex"]["version"], a["codex"]["signed_in"],
             a["codex"]["chats"]) == (True, True, "0.170.1", False, 1)
     assert (a["agy"]["installed"], a["agy"]["native"], a["agy"]["signed_in"], a["agy"]["chats"]) == (
@@ -163,6 +163,55 @@ def test_signed_out_gh_and_nothing_installed(cluster):
     assert got["gh"]["installed"] and not got["gh"]["signed_in"] and got["gh"]["user"] == ""
     assert not got["git"]["name"] and not got["lean"]["installed"]
     assert [x["installed"] for x in got["agents"]] == [False] * 4
+
+
+NEWEST = {"claude": "2.1.12", "claude.stable": "2.1.10", "codex": "0.178.0", "agy": "1.5.32",
+          "cursor": "2026.12.15", "gh": "2.97.0", "uv": "0.11.6"}
+
+
+@on_linux_cluster
+def test_the_check_offers_updates_for_the_copies_it_can_update(cluster):
+    """2026-12-16, the owner: "if a new version comes up it should have option to show the update"."""
+    home, run = cluster
+    install_claude(home)
+    install_codex(home)
+    install_cursor(home)
+    fake_gh(home)
+    put(home / ".local/bin/uv", "#!/bin/sh\necho 'uv 0.11.4 (made up)'\n", 0o755)
+    put(home / ".config/uv/uv-receipt.json", "{}")  # uv's own installer leaves it: uv self update works
+    raw = research.parse(run(research.check_script()).stdout)
+    got = research.summary(raw, newest=NEWEST)
+    a = {x["id"]: x["update"] for x in got["agents"]}
+    assert a == {"claude": "2.1.12", "codex": "0.178.0", "agy": "", "cursor": "2026.12.15"}
+    assert got["gh"]["update"] == "2.97.0" and got["uv"]["update"] == "0.11.6"
+    # nothing newer, or nothing known: no update
+    same = research.summary(raw, newest={**NEWEST, "claude": "2.1.9", "codex": "", "gh": "2.96.0"})
+    assert [x["update"] for x in same["agents"]][:2] == ["", ""] and same["gh"]["update"] == ""
+    assert research.summary(raw)["agents"][0]["update"] == ""
+
+
+@on_linux_cluster
+def test_claude_on_the_stable_channel_is_offered_stable(cluster):
+    home, run = cluster
+    install_claude(home)
+    put(home / ".claude/settings.json", '{\n  "autoUpdatesChannel": "stable",\n  "model": "opus"\n}\n')
+    raw = research.parse(run(research.check_script()).stdout)
+    assert raw["agent.claude.channel"] == "stable"
+    claude = research.summary(raw, newest=NEWEST)["agents"][0]
+    assert claude["update"] == "2.1.10"
+
+
+@on_linux_cluster
+def test_no_update_for_a_copy_that_is_not_its_installers_own(cluster):
+    home, run = cluster
+    put(home / "elsewhere/bin/gh", "#!/bin/sh\necho 'gh version 2.90.0 (made up)'\n", 0o755)
+    put(home / ".local/bin/uv", "#!/bin/sh\necho 'uv 0.11.4'\n", 0o755)  # no receipt: a pip or module copy
+    put(home / "npm/bin/claude", "#!/bin/sh\necho 2.1.1\n", 0o755)
+    res = run(f'PATH="{home}/elsewhere/bin:{home}/npm/bin:$PATH"; ' + research.check_script())
+    got = research.summary(research.parse(res.stdout), newest=NEWEST)
+    assert got["gh"]["installed"] and got["gh"]["update"] == ""
+    assert got["uv"]["installed"] and got["uv"]["update"] == ""
+    assert got["agents"][0]["installed"] and not got["agents"][0]["native"] and got["agents"][0]["update"] == ""
 
 
 @on_linux_cluster

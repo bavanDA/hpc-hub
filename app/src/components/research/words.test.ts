@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AgentTool } from '../../types/research'
-import { agentLine, checkedWords, condaLine, ghLine, gitLine, leanLine, uvLine, globusLine } from './words'
+import { agentLine, checkedWords, condaLine, ghLine, gitLine, leanLine, updateTo, uvLine, globusLine } from './words'
 
 const gh = { installed: true, path: '/home/jdoe/.local/bin/gh', version: '2.96.0', signed_in: true, user: 'jdoe',
-  host: 'github.com' }
+  host: 'github.com', update: '' }
 const agent = (over: Partial<AgentTool>): AgentTool => ({ id: 'claude', name: 'Claude', command: 'claude',
-  installed: true, native: true, version: '2.1.333', signed_in: true, chats: 128, can_uninstall: true,
+  installed: true, native: true, version: '2.1.333', update: '', signed_in: true, chats: 128, can_uninstall: true,
   can_sign_out: true, layout: { program: [], signin: [], chats: '~/.claude/projects', stays: '', logout: '' },
   ...over })
 
@@ -28,7 +28,7 @@ describe('what the Tools rows say', () => {
   it('names versions', () => {
     expect(leanLine({ installed: true, version: '4.36.0', elan: '4.2.4', toolchain: '' }).text)
       .toBe('Lean 4.36.0 with elan 4.2.4')
-    expect(uvLine({ installed: true, version: '0.11.4' }).text).toBe('uv 0.11.4 · fast Python packages and environments')
+    expect(uvLine({ installed: true, version: '0.11.4', update: '' }).text).toBe('uv 0.11.4 · fast Python packages and environments')
     expect(condaLine({ found: ['micromamba 2.8.1'], home: '~/micromamba', modules: ['Miniforge3'] }).text)
       .toBe('micromamba 2.8.1 in your home · Miniforge3 module')
     expect(condaLine({ found: [], home: '', modules: [] })).toEqual({ dot: 'off', text: 'Not found' })
@@ -38,6 +38,12 @@ describe('what the Tools rows say', () => {
     expect(agentLine(agent({}))).toEqual({ dot: 'ok', text: 'Signed in · 2.1.333 · 128 chats' })
     expect(agentLine(agent({ signed_in: false, chats: 1 })).text).toBe('Installed 2.1.333 · Not signed in · 1 chat')
     expect(agentLine(agent({ installed: false, chats: 4 })).text).toBe('Not installed · 4 chats kept')
+  })
+
+  it('offers a newer version as an Update button, and none when there is none', () => {
+    expect(updateTo('2.1.348')).toBe('Update to 2.1.348')
+    expect(updateTo('2026.12.15')).toBe('Update to 2026.12.15')
+    expect(updateTo('')).toBe('')
   })
 
   it('uses no long dashes', () => {
