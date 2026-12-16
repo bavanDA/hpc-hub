@@ -1,6 +1,6 @@
 // The cluster card's Tools: what this cluster has for research, each with what you can do about it. It looks when
 // it opens (one quick read-only call on the login node), not on every page load; Check again looks once more.
-import { ArrowLeftRight, Ellipsis, GitCommitHorizontal, Layers, LogOut, Package, RefreshCw, Sigma, Trash2 } from 'lucide-react'
+import { ArrowLeftRight, GitCommitHorizontal, Layers, LogOut, MoreVertical, Package, RefreshCw, Sigma, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { t } from '../../i18n'
@@ -68,7 +68,7 @@ export function ResearchSheet({ cluster, name, onClose, onAgent }:
   const btn = (label: string, onClick: () => void, quiet = false) =>
     <EButton small kind={quiet ? 'quiet' : 'plain'} onClick={onClick}>{label}</EButton>
   const more = (label: string, items: MenuItem[]) => items.length > 0 && (
-    <Menu groups={[items]} label={label} trigger={<Ellipsis size={18} />}
+    <Menu groups={[items]} label={label} trigger={<MoreVertical size={20} />}
       className="grid size-9 shrink-0 place-items-center rounded-full text-dim hover:bg-hover" />)
 
   function agentRow(a: AgentTool) {
