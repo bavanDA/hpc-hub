@@ -69,5 +69,9 @@ print(subprocess.run(["readlink", "/proc/self/fd/0"], capture_output=True, text=
 
 
 def test_the_chat_copy_gives_ssh_its_own_stdin():
+    # every ssh of the copy goes through _run_ssh: a read gets DEVNULL, a write its data, never the window's pipe
     src = (ROOT / "hpc_hub" / "agents" / "chat_copy.py").read_text()
-    assert "stdin=subprocess.DEVNULL" in src.split("node_argv(f\"cat ")[1].split("\n")[1]
+    helper = src.split("def _run_ssh(")[1].split("\ndef ")[0]
+    assert ('kwargs["input" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL'
+            in helper)
+    assert src.count("subprocess.run(") == 1 and "subprocess.run(argv, **kwargs)" in helper

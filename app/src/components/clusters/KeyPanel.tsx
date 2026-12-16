@@ -25,7 +25,7 @@ export function KeyPanel(props: PanelProps) {
   const org = who(c)
   const file = s.key?.file ?? ''
   const keyLine = keyLineOf(s.how, file)
-  const toTest = () => { s.setAdded(true); setOpen(null) }
+  const toTest = () => { s.saidAdded(); setOpen(null) }
   // VPN / campus network comes first (step 1) for VPN clusters like Yale: check every second whether the cluster's
   // network answers (campus Wi-Fi, Yale's VPN app, or HPC Hub's VPN). Once up, step 1 finishes by itself and moves
   // to the SSH key steps; if the key is already there, the key page opens automatically when the network comes up.

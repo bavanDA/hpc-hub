@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useActiveCluster } from '@shared/components/clusters/active'
 import { shortName } from '@shared/components/clusters/loginCopy'
 import { NotConnected } from '@shared/components/clusters/NotConnected'
+import { SaveAsk } from '@shared/components/e/SaveAsk'
+import { saveThen } from '@shared/components/e/saveThen'
 import { ActivityDialog } from '@shared/components/permissions/ActivityDialog'
 import { askLabel } from '@shared/components/permissions/asks'
 import { CommandsDialog } from '@shared/components/permissions/CommandsDialog'
@@ -73,15 +75,18 @@ export function Permissions() {
   }
   const numbersOk = !draft || !perm?.lock.set_up || lockOk(draft.lock)
 
-  const save = () => {
-    if (!draft || !perm) return
+  /** true once saved; a failed save says why and answers false */
+  const save = (): Promise<boolean> => {
+    if (!draft || !perm) return Promise.resolve(false)
     setSaving(true)
-    call<ClaudePermissions>('permissions.save', { cluster, allowed: draft.allowed, trash: draft.trash, ask: draft.ask,
-      accept_edits: draft.accept_edits, lock_config: perm.lock.set_up ? draft.lock : null })
-      .then((p) => { show(p); toast(t('phone.agents.permissions.saved', { cluster: name })) })
-      .catch((e: Error) => toast(t('phone.agents.permissions.couldNotSave', { error: e.message })))
+    return call<ClaudePermissions>('permissions.save', { cluster, allowed: draft.allowed, trash: draft.trash,
+      ask: draft.ask, accept_edits: draft.accept_edits, lock_config: perm.lock.set_up ? draft.lock : null })
+      .then((p) => { show(p); toast(t('phone.agents.permissions.saved', { cluster: name })); return true })
+      .catch((e: Error) => { toast(t('phone.agents.permissions.couldNotSave', { error: e.message })); return false })
       .finally(() => setSaving(false))
   }
+  // leaving with changes: Save goes on once saved (a failed save stays here), Don't save goes on, Cancel stays
+  const proceed = (go: () => void) => () => { setLeaveGuard(null); go() }
   // The lock edits settings.json too: read it again before anything saves over it
   const lockDone = (message: string) => { setOpen(null); toast(message); load() }
   const lockAction = (method: string, message: string) => call(method, { cluster })
@@ -137,7 +142,7 @@ export function Permissions() {
         {connected && <>
           {loading && <Spinner />}
           <IconBtn icon={RefreshCw} label={t('phone.agents.permissions.reload')} onClick={load} />
-          <Button kind="primary" disabled={!dirty || saving || !numbersOk} onClick={save}>
+          <Button kind="primary" disabled={!dirty || saving || !numbersOk} onClick={() => void save()}>
             {saving && <Spinner size={14} />}{t('common.save')}</Button>
         </>}
       </PageBar>
@@ -167,9 +172,8 @@ export function Permissions() {
           onConfirm={() => lockAction('permissions.lock_off', t('phone.agents.permissions.lockOff'))} />
       )}
       {leaving && (
-        <ConfirmDialog title={t('phone.agents.permissions.throwAwayTitle')}
-          keep={t('phone.agents.permissions.keepEditing')} confirm={t('phone.agents.permissions.throwAway')} danger
-          onClose={() => setLeaving(null)} onConfirm={() => { setLeaveGuard(null); leaving() }} />
+        <SaveAsk Dialog={ConfirmDialog} onClose={() => setLeaving(null)} onDiscard={proceed(leaving)}
+          onSave={() => void saveThen(() => (numbersOk ? save() : Promise.resolve(false)), proceed(leaving))} />
       )}
     </>
   )
