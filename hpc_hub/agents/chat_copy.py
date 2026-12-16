@@ -66,8 +66,9 @@ def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress:
         raise _failed(got, src, t("backend.chat.unread"))
     data = moved(got.stdout, chat.cwd, folder)
     target = shlex.quote(f"{dst_dir}/{chat.id}.jsonl")
-    put = subprocess.run(dst.node_argv(f"mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && mv {target}.new "
-                                  f"{target}"), input=data, capture_output=True, timeout=600)
+    # umask 077: on a cluster others can read a home folder that isn't 700, and a chat can hold anything
+    put = subprocess.run(dst.node_argv(f"umask 077 && mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && "
+                                       f"mv {target}.new {target}"), input=data, capture_output=True, timeout=600)
     if put.returncode != 0:
         raise _failed(put, dst, t("backend.chat.notWritten"))
     progress.done += len(got.stdout)
