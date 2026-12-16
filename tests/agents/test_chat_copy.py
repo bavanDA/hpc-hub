@@ -77,11 +77,14 @@ def _one_chat(home):
 
 
 class GoneShell(HomeShell):
-    """A cluster whose login went away: writing on its node fails with nothing said."""
+    """A cluster whose login went away: writing the chat fails with nothing said, on the node and the login node."""
 
     def __init__(self, home, alive):
         super().__init__(home)
         self.cfg, self._alive = SimpleNamespace(name="Lab"), alive
+
+    def argv(self, command, tty=False):
+        return ["sh", "-c", "cat >/dev/null; exit 255"] if "cat >" in command else super().argv(command, tty)
 
     def node_argv(self, command, tty=False):
         return ["sh", "-c", "cat >/dev/null; exit 255"]
@@ -99,3 +102,46 @@ def test_a_copy_to_a_cluster_whose_connection_was_lost_says_so(tmp_path):
         chat_copy.copy(src, chat, GoneShell(tmp_path / "e", alive=False), "~/p", transfer.Progress())
     with pytest.raises(transfer.TransferError, match=r"^Could not write the chat \(exit 255\)$"):
         chat_copy.copy(src, chat, GoneShell(tmp_path / "e", alive=True), "~/p", transfer.Progress())
+
+
+def test_copy_falls_back_to_login_node_when_compute_node_ssh_fails(tmp_path):
+    """If node_argv exits 255 (dead compute node / LogLevel=ERROR silent fail), fall back to login-node argv."""
+    wulver, expanse = tmp_path / "w", tmp_path / "e"
+    pdir = wulver / ".claude/projects/-s-myproj"
+    pdir.mkdir(parents=True)
+    (pdir / "abc.jsonl").write_text(json.dumps({"type": "user", "cwd": "/s/myproj"}) + "\n")
+
+    class FlakyNodeShell(HomeShell):
+        def node_argv(self, command, tty=False):
+            return ["bash", "-c", "exit 255"]
+
+    chat = chats.Chat("abc", "/s/myproj", "t", "", "", 0, 100, "-s-myproj")
+    folder = chat_copy.copy(HomeShell(wulver), chat, FlakyNodeShell(expanse), "~/myproj", transfer.Progress())
+    new = expanse / ".claude/projects" / chat_copy.project_dir(folder)
+    assert json.loads((new / "abc.jsonl").read_text())["cwd"] == folder
+
+
+def test_copy_tries_again_when_the_cluster_refuses_a_session(monkeypatch, tmp_path):
+    """Too many sessions at once: ssh says "Session open refused by peer". The copy waits and tries again."""
+    from hpc_hub.core.ssh import REFUSED
+
+    chat, expanse = _one_chat(tmp_path / "w"), tmp_path / "e"
+    runs, waits = tmp_path / "runs", []
+
+    class BusyShell(HomeShell):
+        def node_argv(self, command, tty=False):
+            if "cat >" not in command:
+                return super().node_argv(command, tty)
+            busy = f"cat >/dev/null; echo 'channel 2: open failed: {REFUSED}' >&2; exit 255"
+            return ["sh", "-c", f'echo x >> "$0"; [ "$(wc -l < "$0")" -ge 3 ] || {{ {busy}; }}; exec "$@"', str(runs),
+                    *super().node_argv(command, tty)]
+
+        def argv(self, command, tty=False):
+            assert "cat >" not in command, "the node answered in the end: no login-node fallback"
+            return super().argv(command, tty)
+
+    monkeypatch.setattr(chat_copy, "time", SimpleNamespace(sleep=waits.append))
+    folder = chat_copy.copy(HomeShell(tmp_path / "w"), chat, BusyShell(expanse), "~/p", transfer.Progress())
+    new = expanse / ".claude/projects" / chat_copy.project_dir(folder)
+    assert json.loads((new / "abc.jsonl").read_text())["cwd"] == folder
+    assert runs.read_text().count("x") == 3 and waits == [0.5, 1.5]

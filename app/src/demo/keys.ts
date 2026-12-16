@@ -33,6 +33,7 @@ function qrSvg(): string {
 
 export const answers = {
   'keys.mine': () => mine,
+  'keys.added': () => null,
   'keys.qr': () => (mine ? qrSvg() : null),
   'keys.create': () => (mine ??= sample),
   'keys.use': ({ path }: { path: string }) => (mine = { ...sample, path, file: path.split('/').pop() ?? path,

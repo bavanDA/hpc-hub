@@ -1,5 +1,6 @@
 """Connect, disconnect and compute nodes per cluster, the settings the Clusters page may change, and its log."""
 
+import threading
 from dataclasses import fields, replace
 
 from ...compute import gpus as gpu_list
@@ -7,17 +8,19 @@ from ...compute import slurm, slurm_args
 from ...connect import vpn_helper
 from ...connect.state import State
 from ...core import applog, credentials
-from ...core.config import ComputeProfile
+from ...core.config import ComputeProfile, default_clusters
 from ...core.paths import log_dir
+from ...core.text import t
 from ..hub import hub
 from ..server import method
 from .app import cluster_json
-from .logins import for_connect, set_login
+from .logins import for_connect, forget_logins, set_login
 
 # extra_args stays out: free text that ends up on a command line
 PROFILE_KEYS = {f.name for f in fields(ComputeProfile)} - {"extra_args"}
 INT_KEYS = {"cpus", "mem_gb", "gpus"}
 LOG_TAIL = 200_000  # bytes read from the end of a log file
+RESET_WAIT = 60  # seconds Reset waits for the disconnect (the VPN going down) before it changes anything
 
 
 def _blocker(session):
@@ -175,6 +178,33 @@ def release_node(cluster: str) -> None:
     """Cancel the node the app asked for, or just stop using your own job. You stay connected. StopFailed when the
     cancel didn't go through: the node stays, its job may still run."""
     hub().connected(cluster).release_node()
+
+
+@method("clusters.reset", slow=True)
+def reset(cluster: str) -> dict:
+    """The card's Reset: disconnect (your jobs and the node run on, as Disconnect leaves them), forget the saved
+    sign-in (usernames and passwords, in the keyring and typed in this run), and put the cluster's settings back to
+    the ones HPC Hub ships. Nothing on the cluster, in ~/.ssh or of another cluster changes. A server you added has
+    no shipped settings to go back to: Remove is its reset. Answers the cluster's settings."""
+    s = hub().session(cluster)
+    cfg = s.cfg
+    if cfg.is_server:
+        raise ValueError(t("backend.clusters.resetServer"))
+    shipped = next((c for c in default_clusters() if c.id == cfg.id), None)
+    if shipped is None:
+        raise ValueError(t("backend.clusters.resetServer"))
+    hub().drop_questions(cfg.id)  # a sign-in waiting for a code or the window stops first
+    if s.state != State.DISCONNECTED:
+        done = threading.Event()
+        s.disconnect(on_done=done.set)
+        if not done.wait(RESET_WAIT):  # the old VPN settings may still be needed to take it down
+            raise RuntimeError(t("backend.clusters.resetStillDisconnecting", name=cfg.name))
+    forget_logins(cfg.id)
+    for f in fields(cfg):  # the session keeps this same object
+        setattr(cfg, f.name, getattr(shipped, f.name))
+    hub().save_clusters()
+    applog.note(f"{cfg.id}: reset to the shipped settings, saved sign-in forgotten")
+    return cluster_json(cfg)
 
 
 @method("clusters.update")

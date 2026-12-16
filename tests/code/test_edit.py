@@ -149,3 +149,12 @@ def test_decode_rules():
     assert edit.decode(b"a\r\nb", 4, 10, True) == ("a\nb", "crlf", False, "")
     assert edit.decode(b"a\nb", 3, 10, False) == ("a\nb", "lf", False, "No write permission")
     assert edit.encode("a\nb\n", "crlf") == b"a\r\nb\r\n" and edit.encode("a\r\nb", "lf") == b"a\nb"
+
+
+@pytest.mark.parametrize("root", ["-delete", "-fprint"])
+def test_finding_files_under_a_path_like_an_option_changes_nothing(tmp_path, monkeypatch, root):
+    """find took a starting path that starts with "-" as its own words ("-fprint" wrote a file named "-type")."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "keep.txt").write_text("x")
+    assert edit.find_files(LocalShell(), root) == []
+    assert sorted(os.listdir(tmp_path)) == ["keep.txt"] and (tmp_path / "keep.txt").read_text() == "x"

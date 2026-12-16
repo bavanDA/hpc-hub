@@ -94,6 +94,49 @@ def test_wrong_password(env):
     assert any("Permission denied" in line for line in rec.lines)  # the raw error stays in the log
 
 
+def key_cluster():
+    """A cluster that takes your SSH key from its key page (Yale's), and a password never."""
+    return ClusterConfig(id="t", name="Test", host="fake", org="Example", username_label="NetID",
+                         key_page="https://keys.example.edu/")
+
+
+def connect_with_key(server, username):
+    rec = Recorder()
+    s = ClusterSession(key_cluster(), server, rec)
+    s.connect(Login(username, ""), None)
+    assert rec.done.wait(20)
+    return s, rec
+
+
+# 2026-12-16, twice from Windows: Connect said "Permission denied (publickey,keyboard-interactive,password)." right
+# after the key went on the key page, which Yale takes up to 10 minutes to pick up
+def test_a_key_refused_right_after_adding_it_says_to_wait(env):
+    from hpc_hub.connect import key_added
+    server, _ = env
+    key_added.added("t")
+    s, rec = connect_with_key(server, "jdoe")
+    assert s.state == State.ERROR
+    assert s.detail == ("Example may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then "
+                        "click Try again.")
+    assert any("Permission denied" in line for line in rec.lines)  # the cluster's own words stay in the log
+
+
+def test_a_key_refused_long_after_adding_it_says_what_the_cluster_said(env):
+    from hpc_hub.connect import key_added
+    server, _ = env
+    key_added.added("t", now=__import__("time").time() - key_added.WINDOW - 1)
+    s, _ = connect_with_key(server, "jdoe")
+    assert s.state == State.ERROR and "Permission denied" in s.detail
+
+
+def test_an_email_as_the_user_name_says_the_cluster_wants_its_own_id(env):
+    server, _ = env
+    s, _ = connect_with_key(server, "jdoe@example.edu")
+    assert s.state == State.ERROR
+    assert s.detail == ("Your Example user name is an email address. Open Settings and replace it with your "
+                        "Example NetID.")
+
+
 def test_skips_vpn_when_reachable(env, monkeypatch):
     import socket
 

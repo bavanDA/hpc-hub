@@ -2,9 +2,17 @@
 
 from dataclasses import asdict
 
-from ...core import browser, config
+from ...core import applog, browser, config
 from ..server import method
 from .preferences import profiles_on
+
+_said: set[str] = set()  # each reason for no profiles goes to the log once, not at every link
+
+
+def _why_none(line: str) -> None:
+    if line not in _said:
+        _said.add(line)
+        applog.note(line)
 
 
 @method("browser.profiles")
@@ -15,7 +23,13 @@ def profiles() -> dict:
     app = config.load_app(config.APP_FILE)
     if not profiles_on(app):
         return {"profiles": [], "default": ""}
-    found = browser.profiles() if browser.chrome() else []
+    # with the switch on and none found, the log says why: a report about a greyed-out "Default for links" then
+    # tells whether Chrome wasn't found or its profile list wasn't (2026-12-16)
+    if not browser.chrome():
+        _why_none("browser: Chrome isn't installed where HPC Hub looks, so no Chrome profile is offered")
+        found = []
+    elif not (found := browser.profiles()):
+        _why_none("browser: Chrome is installed, but its profile list (Local State) wasn't found")
     return {"profiles": [asdict(p) for p in found], "default": app.browser_profile}
 
 
