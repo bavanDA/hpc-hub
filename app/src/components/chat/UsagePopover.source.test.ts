@@ -19,6 +19,6 @@ describe('a click on Usage asks Claude Code for its numbers now', () => {
   })
 
   it('says the click asks Claude Code', () => {
-    expect(en.terminals.chat.usage.footer).toContain('Opening this asks Claude Code for its numbers now.')
+    expect(en.terminals.chat.usage.footer).toContain("Opening this gets Claude Code's numbers now.")
   })
 })

@@ -3028,7 +3028,7 @@
         "noLocal": "{name} does not save usage locally. Run /usage in its terminal to check.",
         "checking": "Checking usage…",
         "noneFound": "No AI agent usage records found on this cluster yet.",
-        "footer": "Read from each program's own records; checking uses none of your limits. Opening this asks Claude Code for its numbers now.",
+        "footer": "Usage comes from each tool's own records and uses none of your limits. Opening this gets Claude Code's numbers now.",
         "justNow": "just now",
         "minAgo": "{n} min ago",
         "hoursAgo": "{n} h ago",
