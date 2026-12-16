@@ -30,6 +30,9 @@ class Layout:
     stop: str = ""  # stops its background server ("remote-control stop")
     update: str = "update"  # its own update to the newest version (`claude update`): all four have one
     channel: str = ""  # prints the release channel it updates from, when it has a choice of them
+    # a piece of its command's link target once its maker moved the command to another program: that program has a
+    # sign-in of its own, so the old one no longer counts (Cursor's CLI became Grok Build 2.0, 2026-12)
+    moved: str = ""
 
 
 def _target(name: str) -> str:
@@ -74,8 +77,12 @@ LAYOUTS = {
         stays="backend.research.stays.cursor",
         count="find \"$HOME/.cursor/projects\" -mindepth 3 -maxdepth 3 -type d -path '*/agent-transcripts/*' "
               "2>/dev/null",
-        version=f"basename \"$(dirname {_target('cursor-agent')})\" | cut -d- -f1",
-        logout="logout"),
+        # Cursor's own copy: versions/<version>-<build>/cursor-agent. Moved to Grok Build (`cursor-agent update
+        # --channel grok`, or Cursor's own background switch): ~/.grok/bin/agent-host -> agent-host-<version>-<os>-<cpu>
+        version=f'v={_target("cursor-agent")}; case "$v" in (*/.grok/*) basename "$(readlink "$HOME/.grok/bin/'
+                f'agent-host" 2>/dev/null)" | sed -E "s/^agent-host-([0-9.]+).*/\\1/";; (*) basename "$(dirname '
+                f'"$v")" | cut -d- -f1;; esac',
+        logout="logout", moved="/.grok/"),
 }
 
 # Chats and history: never removed. A path to remove may not be one of these, inside one, or hold one.
@@ -159,6 +166,8 @@ done
         lines.append(f'if [ -e {sh(lay.signin[0])} ]; then o {k}.signed yes; fi')
         if lay.channel:
             lines.append(f'o {k}.channel "$({lay.channel})"')
+        if lay.moved:
+            lines.append(f'case {_target(lay.links[0][0])} in *{lay.moved}*) o {k}.moved yes;; esac')
         lines.append(f'o {k}.chats "$({lay.count} | wc -l | tr -d " ")"')
         parts.append("{\n" + "\n".join(lines) + "\n} &\n")
     return ELF + "".join(parts) + "wait\n"
@@ -215,14 +224,19 @@ def summary(raw: dict[str, str], commands: dict[str, str] | None = None, newest:
         installed = bool(raw.get(f"{k}.path"))
         native = raw.get(f"{k}.native") == "yes"
         version = raw.get(f"{k}.version", "").strip() if installed else ""
+        # moved to another program (Grok Build): its sign-in isn't the one on disk, so it isn't signed in by that
+        moved = installed and raw.get(f"{k}.moved") == "yes"
+        signed = raw.get(f"{k}.signed") == "yes" and not moved
+        if moved and version:
+            version = t("backend.research.grokBuild", version=version)
         channel = raw.get(f"{k}.channel", "")
         latest = newest.get(f"{a.id}.{channel}", "") if f"{a.id}.{channel}" in newest else newest.get(a.id, "")
         agents.append({
             "id": a.id, "name": a.name, "command": _cmd(a, commands.get(a.id, "")), "installed": installed,
             "native": native, "version": version, "update": _update(latest, version, installed and native),
-            "signed_in": raw.get(f"{k}.signed") == "yes",
+            "signed_in": signed,
             "chats": int(raw.get(f"{k}.chats") or 0) if (raw.get(f"{k}.chats") or "0").isdigit() else 0,
-            "can_uninstall": native, "can_sign_out": raw.get(f"{k}.signed") == "yes",
+            "can_uninstall": native, "can_sign_out": signed,
             "layout": layout_json(a.id)})
     return {"arch": raw.get("arch", ""), "gh": gh,
             "git": {"name": raw.get("git.name", ""), "email": raw.get("git.email", ""), "installed": "git.name" in raw},

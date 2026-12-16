@@ -190,6 +190,42 @@ def test_the_check_offers_updates_for_the_copies_it_can_update(cluster):
     assert research.summary(raw)["agents"][0]["update"] == ""
 
 
+def move_cursor_to_grok(home):
+    """What Cursor's own background switch left on a cluster (2026-12-16): its commands point at Grok Build 2.0."""
+    agent_host = home / ".grok/downloads/agent-host-2.0.21-linux-x86_64"
+    put(agent_host, "#!/bin/sh\necho grok\n", 0o755)
+    (home / ".grok/bin").mkdir(parents=True)
+    os.symlink("../downloads/agent-host-2.0.21-linux-x86_64", home / ".grok/bin/agent-host")
+    for name in ("cursor-agent", "agent", "grok"):
+        (home / ".local/bin" / name).unlink(missing_ok=True)
+        link(home / ".local/bin" / name, home / ".grok/bin/agent-host")
+
+
+@on_linux_cluster
+def test_cursor_moved_to_grok_build_is_not_signed_in_by_the_old_sign_in(cluster):
+    """2026-12-16, the owner: a Cursor tab asked to sign in to Grok Build, "because I already logged in to the last
+    version". Cursor's CLI switched itself to Grok Build 2.0, which has its own sign-in: the Cursor CLI's auth.json
+    still on disk no longer counts, and the version is Grok Build's, not "bin"."""
+    home, run = cluster
+    install_cursor(home)
+    move_cursor_to_grok(home)
+    got = research.summary(research.parse(run(research.check_script()).stdout), newest=NEWEST)
+    cursor = {x["id"]: x for x in got["agents"]}["cursor"]
+    assert cursor["installed"] and cursor["version"] == "Grok Build 2.0.21"
+    assert not cursor["signed_in"] and not cursor["can_sign_out"]
+    # not Cursor's own copy any more: no Cursor update or uninstall offered for it
+    assert not cursor["native"] and cursor["update"] == "" and not cursor["can_uninstall"]
+
+
+@on_linux_cluster
+def test_cursor_s_own_copy_still_reads_its_version_and_sign_in(cluster):
+    home, run = cluster
+    install_cursor(home)
+    cursor = {x["id"]: x for x in research.summary(research.parse(run(research.check_script()).stdout))["agents"]}
+    assert (cursor["cursor"]["version"], cursor["cursor"]["signed_in"], cursor["cursor"]["native"]) == (
+        "2026.11.22", True, True)
+
+
 @on_linux_cluster
 def test_claude_on_the_stable_channel_is_offered_stable(cluster):
     home, run = cluster

@@ -7644,7 +7644,8 @@
         "running": "Updating {name} on this cluster:",
         "done": "Done. Press Check again in HPC Hub's Tools to see the new version.",
         "failed": "{name} did not update. The lines above say why."
-      }
+      },
+      "grokBuild": "Grok Build {version}"
     },
     "schedules": {
       "everyDay": "Every day at {time}",
