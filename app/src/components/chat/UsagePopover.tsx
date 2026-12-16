@@ -1,5 +1,6 @@
 // "Usage left" popover in the chat header: remaining weekly / 5-hour limits for Claude, Codex, Antigravity and Cursor,
-// read from each CLI's own local records on the cluster without spending any API quota.
+// read from each CLI's own local records on the cluster without spending any API quota. Opening the chat reads those
+// records only; a click on Usage (or Refresh) asks Claude Code's own /usage now, in a separate process on the cluster.
 import { BarChart3, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -31,17 +32,20 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState<UsageReport | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  const latest = useRef(0)
 
-  const refresh = useCallback(() => {
+  // fresh: Claude's numbers from Claude Code's /usage now, not its cached copy (a click; opening the chat reads only)
+  const refresh = useCallback((fresh: boolean) => {
     if (!cluster) return
+    const ask = ++latest.current  // a slower earlier answer never replaces a newer one
     setLoading(true)
-    call<UsageReport>('chat.agent_usage', { cluster })
-      .then((r) => setData(r))
-      .catch(() => setData((d) => d ?? { agents: [] }))  // quiet: optional usage summary; empty card shown on failure
-      .finally(() => setLoading(false))
+    call<UsageReport>('chat.agent_usage', { cluster, fresh })
+      .then((r) => { if (ask === latest.current) setData(r) })
+      .catch(() => { if (ask === latest.current) setData((d) => d ?? { agents: [] }) })  // quiet: optional summary
+      .finally(() => { if (ask === latest.current) setLoading(false) })
   }, [cluster])
 
-  useEffect(() => { setData(null); refresh() }, [refresh])
+  useEffect(() => { setData(null); refresh(false) }, [refresh])
 
   useEffect(() => {
     if (!open) return
@@ -63,7 +67,7 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
     <>
       <div className="mb-3 flex items-center gap-2">
         <h3 className="flex-1 text-base font-semibold">{t('terminals.chat.usage.title')}</h3>
-        <button type="button" onClick={refresh} disabled={loading}
+        <button type="button" onClick={() => refresh(true)} disabled={loading}
           aria-label={t('terminals.chat.usage.refresh')} title={t('terminals.chat.usage.refresh')}
           className="grid size-7 place-items-center rounded-md text-dim hover:bg-hover hover:text-text disabled:opacity-50">
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
@@ -136,7 +140,7 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
 
   return (
     <div ref={box} className="relative shrink-0">
-      <button type="button" onClick={() => { if (!open) refresh(); setOpen(!open) }}
+      <button type="button" onClick={() => { if (!open) refresh(true); setOpen(!open) }}
         aria-expanded={open} title={open ? undefined : t('terminals.chat.usage.tip')}
         onPointerDown={(e) => e.currentTarget.removeAttribute('title')}
         className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
