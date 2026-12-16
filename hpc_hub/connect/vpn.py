@@ -102,14 +102,18 @@ def run_interactive(
             pass
         raise VpnError(reason)
 
+    last_data = time.monotonic()
     while open_streams:
         if cancelled():
             stop(t("backend.vpn.cancelled"))
         if time.monotonic() > deadline:
             stop(t("backend.vpn.loginTimedOut"))
         try:
-            name, data = chunks.get(timeout=0.3)
+            name, data = chunks.get(timeout=0.1)
+            last_data = time.monotonic()
         except queue.Empty:  # quiet: nothing new, so look for a question waiting for its answer
+            if time.monotonic() - last_data < 0.3:
+                continue
             for name in ("err", "out"):
                 text = partial[name]
                 if text.strip() and PROMPT_END.search(text) and "=" not in text.split(":")[0]:

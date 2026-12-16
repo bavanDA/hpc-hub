@@ -50,6 +50,12 @@ def q(path: str) -> str:
     return shlex.quote(path)
 
 
+def q_start(path: str) -> str:
+    """q(path) for find's starting point: a path that starts with "-" would be read as find's own words ("-delete"
+    deletes), so it goes as "./-name"."""
+    return q("./" + path if path.startswith("-") else path)
+
+
 def parse_listing(text: str) -> list[Entry]:
     out = []
     for line in text.splitlines():
@@ -106,7 +112,8 @@ def expand(ssh: SshMaster, path: str) -> str:
 
 def list_dir(ssh: SshMaster, path: str) -> list[Entry]:
     # -H: if path is a link to a folder (Yale's ~/project_pi_xyz), list the folder it points to
-    return parse_listing(_run(ssh, f"find -H {q(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)}", timeout=60))
+    return parse_listing(_run(ssh, f"find -H {q_start(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)}",
+                              timeout=60))
 
 
 # Where people keep work on clusters: $HOME, $SCRATCH/$PROJECT/$WORK, site scratch/project trees, links in ~.

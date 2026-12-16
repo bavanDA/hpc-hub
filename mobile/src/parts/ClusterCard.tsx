@@ -46,7 +46,9 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const go = useGo()
   const [open, setOpen] = useState<Open>('')
   const [hint, setHint] = useState('')
+  const [stopping, setStopping] = useState(false)
   const busy = BUSY.includes(s.state)
+  useEffect(() => { if (!busy) setStopping(false) }, [busy])
   const idle = s.state === 'Disconnected' || s.state === 'Error'
   const connected = s.connected ?? s.state === 'Connected'
   const vpnOnly = s.state === 'Connected' && !connected
@@ -93,6 +95,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const agents: MenuItem[][] = [AGENTS.map(([start, label, icon]) => ({ label, icon,
     onClick: () => go('agents', { cluster: c.id, start }) }))]
   const stop = t(s.state === 'Disconnecting' ? 'phone.clusters.card.disconnecting'
+    : stopping ? 'phone.clusters.card.stopping'
     : s.state === WAITING ? 'phone.clusters.card.stopWaiting' : 'phone.clusters.card.stopSigningIn')
 
   return (
@@ -149,7 +152,9 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         {(idle || busy || vpnOnly) && (
           <div className="flex items-center justify-end gap-2">
             {busy
-              ? <Button disabled={s.state === 'Disconnecting'} onClick={() => s.state === WAITING ? stopWaiting() : run('clusters.cancel')}>{stop}</Button>
+              ? <Button disabled={stopping || s.state === 'Disconnecting'}
+                  onClick={() => { setStopping(true); void (s.state === WAITING ? stopWaiting() : run('clusters.cancel')) }}>
+                  {stopping && <Spinner />}{stop}</Button>
               : vpnOnly
                 ? <>
                     <Button onClick={() => run('clusters.disconnect')}>{t('phone.clusters.card.disconnect')}</Button>

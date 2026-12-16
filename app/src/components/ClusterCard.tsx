@@ -67,7 +67,9 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const tools = useTools()
   const [open, setOpen] = useState<Open>(null)
   const [hint, setHint] = useState('')
+  const [stopping, setStopping] = useState(false)
   const busy = BUSY.includes(s.state)
+  useEffect(() => { if (!busy) setStopping(false) }, [busy])
   const idle = s.state === 'Disconnected' || s.state === 'Error'
   const connected = s.connected ?? s.state === 'Connected'
   const vpnOnly = s.state === 'Connected' && !connected
@@ -119,8 +121,9 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   ]
   const agents: MenuItem[][] = [AGENTS().map(([key, label, icon]) => ({ label, icon,
     onClick: () => tools.open(c.id, c.name, key) }))]
-  const stop = s.state === 'Disconnecting' ? t('clusters.card.disconnecting') : s.state === WAITING
-    ? t('clusters.card.stopWaiting') : t('clusters.signIn.stop')
+  const stop = s.state === 'Disconnecting' ? t('clusters.card.disconnecting')
+    : stopping ? t('clusters.card.stopping')
+    : s.state === WAITING ? t('clusters.card.stopWaiting') : t('clusters.signIn.stop')
 
   return (
     <section aria-label={c.name} className="flex flex-col rounded-xl bg-card shadow-[var(--shadow-card)]">
@@ -183,8 +186,9 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         {(idle || busy || vpnOnly) && (
           <div className="flex items-center justify-end gap-2">
             {busy
-              ? <EButton disabled={s.state === 'Disconnecting'}
-                  onClick={() => s.state === WAITING ? stopWaiting() : run('clusters.cancel')}>{stop}</EButton>
+              ? <EButton disabled={stopping || s.state === 'Disconnecting'}
+                  onClick={() => { setStopping(true); void (s.state === WAITING ? stopWaiting() : run('clusters.cancel')) }}>
+                  {stopping && <Spinner />}{stop}</EButton>
               : vpnOnly
                 ? <>
                     <EButton onClick={() => run('clusters.disconnect')}>{t('clusters.card.disconnect')}</EButton>
