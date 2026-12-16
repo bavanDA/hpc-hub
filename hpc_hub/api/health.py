@@ -17,24 +17,53 @@ from ..core import applog
 EVERY = 30.0  # seconds between checks
 TICK = 5.0  # how often the loop looks at the clocks
 AFTER_WAKE = 5.0  # the network needs a moment after waking up
-JUMP = 20.0  # wall clock this far ahead of the monotonic clock: the computer slept
+WAKE_NET_WAIT = 25.0  # Windows: extra seconds after waking to let Wi-Fi / VPN come back before probing SSH
+WAKE_NET_POLL = 1.5
+JUMP = 20.0  # wall clock this far ahead of the awake clock: the computer slept
 SETTLE = 20.0  # after the phone changed networks, the VPN's moment to get back in before the check
 
 _current: "Health | None" = None  # the one python -m hpc_hub.api runs (start)
 
 
+def awake_time() -> float:
+    """Monotonic seconds that pause while the computer sleeps, hibernates, or is in Modern Standby.
+    On Linux and macOS time.monotonic() already pauses during sleep; on Windows time.monotonic() uses
+    GetTickCount64/QPC which keeps counting during sleep, so QueryUnbiasedInterruptTime is used instead."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ticks = ctypes.c_ulonglong()
+            if ctypes.windll.kernel32.QueryUnbiasedInterruptTime(ctypes.byref(ticks)):
+                return ticks.value * 1e-7
+        except (AttributeError, OSError):  # quiet: old or restricted Windows: fall back to monotonic
+            pass
+    return time.monotonic()
+
+
+def _set_ssh_sleeping(sleeping: bool) -> None:
+    try:
+        from ..core import ssh_async
+    except ImportError:  # quiet: no asyncssh (OpenSSH computers)
+        return
+    ssh_async.set_sleeping(sleeping)
+
+
 class Health:
     def __init__(self, sessions: Callable[[], Iterable], every: float = EVERY, tick: float = TICK,
                  after_wake: float = AFTER_WAKE, on_awake: Callable[[str], None] | None = None,
-                 on_woke: Callable[[float], None] | None = None):
+                 on_woke: Callable[[float], None] | None = None,
+                 network_back: Callable | None = None, wake_net_wait: float = WAKE_NET_WAIT):
         self.sessions, self.every, self.tick, self.after_wake = sessions, every, tick, after_wake
         self.on_awake = on_awake  # a cluster's login answered after waking: its terminals may attach again
         self.on_woke = on_woke  # the computer woke after sleeping this many seconds (connect/vpn_sleeps.py)
+        self.network_back = network_back  # optional reachability check before probing right after wake
+        self.wake_net_wait = wake_net_wait
         self.jumps = True  # watch the clocks (off once logind tells us instead)
         self.away = False  # the phone app is out of sight: no checks of its own (back, network_changed)
         self.settle = SETTLE
         self.stop = threading.Event()
         self._wake = threading.Event()  # something below changed: look now
+        self._sleeping = False  # computer is asleep / in Modern Standby: pause periodic checks & SSH keepalives
         self._woke = False  # the computer woke up (resumed), or you came back to the phone app (set_away)
         self._now = False  # that check goes at once, not after_wake later
         self._net_at: float | None = None  # monotonic time of the check due after a network change
@@ -72,8 +101,15 @@ class Health:
             with self._lock:
                 self._busy.discard(s.cfg.id)
 
+    def sleeping(self) -> None:
+        """The computer is about to sleep or enter Modern Standby (any thread): pause periodic checks and SSH
+        keepalives until waking so nothing probes a dead interface."""
+        self._sleeping = True
+        _set_ssh_sleeping(True)
+
     def resumed(self) -> None:
         """The computer woke up (any thread)."""
+        self._sleeping = False
         self._woke = True
         self._wake.set()
 
@@ -91,22 +127,42 @@ class Health:
         self._net_at = time.monotonic() + self.settle
         self._wake.set()
 
+    def _wait_for_network(self) -> bool:
+        """Wait up to wake_net_wait for at least one connected session's network to answer after waking.
+        False if the loop is stopping or the computer went back to sleep meanwhile."""
+        if not self.network_back or self.wake_net_wait <= 0:
+            return not self.stop.is_set() and not self._sleeping
+        connected = [s for s in list(self.sessions()) if s.state == State.CONNECTED]
+        if not connected:
+            return not self.stop.is_set() and not self._sleeping
+        deadline = time.monotonic() + self.wake_net_wait
+        while not self.stop.is_set() and not self._sleeping:
+            if any(self.network_back(s.cfg) for s in connected):
+                return True
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return True
+            if self.stop.wait(min(WAKE_NET_POLL, left)):
+                return False
+        return False
+
     def run(self) -> None:
-        wall, mono = time.time(), time.monotonic()
+        wall, mono = time.time(), awake_time()
         last = mono
         while not self.stop.is_set():
             try:  # 2026-12-06: an error here ended the thread, and nothing checked the connections again
                 due = self._net_at
                 self._wake.wait(self.tick if due is None else max(0.0, min(self.tick, due - time.monotonic())))
                 self._wake.clear()
-                now_wall, now_mono = time.time(), time.monotonic()
+                now_wall, now_mono = time.time(), awake_time()
                 # a phone out of sight sleeps between its wake-ups all the time: that is no reason to check
-                asleep = (now_wall - wall) - (now_mono - mono)  # the monotonic clock stops while the computer sleeps
+                asleep = (now_wall - wall) - (now_mono - mono)  # the awake clock stops while the computer sleeps
                 slept = self.jumps and not self.away and asleep > JUMP
                 wall, mono = now_wall, now_mono
                 if self._woke or slept:
                     woke_from_sleep = not self._now  # not you coming back to the phone app
                     self._woke, now, self._now = False, self._now, False
+                    self._sleeping = False
                     if self.on_woke and woke_from_sleep and asleep > JUMP:
                         try:
                             self.on_woke(asleep)
@@ -114,19 +170,24 @@ class Health:
                             applog.note(f"Measuring the VPN after a sleep failed:\n{traceback.format_exc().rstrip()}")
                     if not now and self.stop.wait(self.after_wake):
                         return
-                    wall, mono = time.time(), time.monotonic()
+                    if self._sleeping:  # a brief Modern Standby tick that went right back to sleep
+                        continue
+                    if not now and woke_from_sleep and not self._wait_for_network():
+                        continue
+                    _set_ssh_sleeping(False)
+                    wall, mono = time.time(), awake_time()
                     self.check_all(woke=True)
                     last = mono
-                elif self._net_at is not None and now_mono >= self._net_at:
+                elif self._net_at is not None and time.monotonic() >= self._net_at:
                     self._net_at = None
                     self.check_all()
                     last = now_mono
-                elif not self.away and now_mono - last >= self.every:
+                elif not self.away and not self._sleeping and now_mono - last >= self.every:
                     self.check_all()
                     last = now_mono
             except Exception:  # noqa: BLE001 - last resort: say why, and the next pass tries again
                 applog.note(f"Connection checks: a pass failed:\n{traceback.format_exc().rstrip()}")
-                last = time.monotonic()  # not again at once: the next one is due a full period later
+                last = awake_time()  # not again at once: the next one is due a full period later
                 if self.stop.wait(self.tick):
                     return
 
@@ -167,14 +228,20 @@ def start() -> Health:
     """Start watching the hub's sessions (python -m hpc_hub.api calls this once)."""
     global _current
     from ..connect import vpn_sleeps
-    from . import sleep_watch
+    from . import reconnect, sleep_watch
     from .hub import hub
     h = _current = Health(lambda: hub().sessions.values(),
                           on_awake=lambda cluster: hub().emit("awake", {"cluster": cluster}),
-                          on_woke=lambda slept: vpn_sleeps.after_wake(hub().sessions.values(), slept))
+                          on_woke=lambda slept: vpn_sleeps.after_wake(hub().sessions.values(), slept),
+                          network_back=reconnect.network_back if sys.platform == "win32" else None)
+
+    def before_sleep() -> None:
+        h.sleeping()
+        hub().before_sleep()
+
     # logind through jeepney (the app), else through PyGObject (run from the repository), else the clocks; the
     # clocks again if logind's bus goes away later (2026-12-06: until then nothing noticed waking up any more)
-    heard = (sleep_watch.start(hub().before_sleep, h.resumed, lost=lambda: setattr(h, "jumps", True))
+    heard = (sleep_watch.start(before_sleep, h.resumed, lost=lambda: setattr(h, "jumps", True))
              or watch_sleep(h.resumed))
     # Windows and macOS keep the clocks too: their notices (sleep_watch_win/_mac) have not been through a real sleep
     # in a built app yet, and a wake told twice is one check (run() takes both in one turn)

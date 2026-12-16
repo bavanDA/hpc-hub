@@ -468,6 +468,9 @@ def new_master(cfg: ClusterConfig, username: str, env: dict, log: Callable[[str]
     """The SSH login for one cluster. ask answers login questions (password, Duo, code) where no askpass
     helper can: asyncssh asks it directly; OpenSSH asks through env's askpass socket."""
     if backend() == "asyncssh":
+        from . import ssh_keeper
+        if ssh_keeper.enabled():
+            return ssh_keeper.PersistentSshMaster(cfg, username, env, log, ask)
         from .ssh_async import AsyncSshMaster
         return AsyncSshMaster(cfg, username, env, log, ask)
     return SshMaster(cfg, username, env, log)

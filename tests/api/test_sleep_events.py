@@ -93,3 +93,24 @@ def test_the_timer_of_an_earlier_sleep_says_nothing_about_the_next_one():
     assert seen == ["before", "after", "before", "after"]
     Timer.made[1].call()
     assert seen == ["before", "after", "before", "after"]
+
+
+def test_awake_timer_waits_for_awake_time_not_sleep_time(monkeypatch):
+    """On Windows threading.Timer counts sleep/Modern Standby time; _AwakeTimer counts awake_time() so it does
+    not fire while the laptop is still asleep."""
+    import time
+
+    from hpc_hub.api import health
+
+    clock = [100.0]
+    monkeypatch.setattr(health, "awake_time", lambda: clock[0])
+    seen: list[str] = []
+    e = Events(lambda: seen.append("before"), lambda: seen.append("after"), late=0.05)
+    e.sleeping()
+    time.sleep(0.12)
+    assert seen == ["before"]  # awake clock stood still: did not fire during sleep
+    clock[0] += 0.1
+    deadline = time.monotonic() + 3
+    while seen != ["before", "after"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert seen == ["before", "after"]
