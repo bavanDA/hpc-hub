@@ -124,3 +124,20 @@ def test_on_the_profiles_are_listed(chrome):
     assert preferences.get()["chrome_profiles"] is False  # off for everyone at first
     assert preferences.set_(chrome_profiles=True)["chrome_profiles"] is True
     assert [p["name"] for p in api.profiles()["profiles"]] == ["Home", "Uni"]
+
+
+def test_why_no_profiles_goes_to_the_log_once(chrome, monkeypatch):
+    """Switched on and none offered (the default greyed out on "System browser"): the log says whether Chrome or its
+    profile list wasn't found, once, so a report shows which (2026-12-16)."""
+    config.save_app(config.AppSettings(chrome_profiles=True), config.APP_FILE)
+    said = []
+    monkeypatch.setattr(api.applog, "note", said.append)
+    monkeypatch.setattr(api, "_said", set())
+    monkeypatch.setattr(browser.shutil, "which", lambda b: None)
+    api.profiles()
+    api.profiles()
+    assert len(said) == 1 and "Chrome isn't installed" in said[0]
+    monkeypatch.setattr(browser.shutil, "which", lambda b: "/usr/bin/google-chrome")
+    monkeypatch.setattr(browser, "CHROME_DIRS", [])
+    assert api.profiles()["profiles"] == []
+    assert len(said) == 2 and "profile list" in said[1]

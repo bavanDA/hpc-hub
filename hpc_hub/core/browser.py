@@ -58,7 +58,9 @@ def chrome() -> str:
 def profiles(config_dir: Path | None = None) -> list[Profile]:
     for d in [config_dir] if config_dir else CHROME_DIRS:
         try:
-            data = json.loads((d / "Local State").read_text())
+            # bytes: Chrome writes UTF-8, and Windows' Python reads text in the code page (cp1252), which garbles a
+            # name or refuses the whole file (a Persian or emoji name), so no profile showed (2026-12-16)
+            data = json.loads((d / "Local State").read_bytes())
         except FileNotFoundError:  # quiet: no Chrome settings there
             continue
         except (OSError, ValueError) as e:  # there, but unreadable: its profiles can't be offered, so say why
