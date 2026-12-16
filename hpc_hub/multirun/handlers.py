@@ -466,7 +466,7 @@ def _size(ssh, path: str) -> int | None:
     """Bytes in path (du -sb), or None when du fails or takes too long."""
     try:
         res = ssh.run(f"timeout {SIZE_WAIT} du -sb -- {remote_fs.q(path)}", timeout=SIZE_WAIT + 30)
-    except Exception:  # noqa: BLE001 - the question then says "unknown size"
+    except Exception:  # quiet: the question then says "unknown size"  # noqa: BLE001
         return None
     lines = (res.stdout or "").strip().splitlines()
     first = lines[-1].split("\t", 1)[0].strip() if lines else ""
