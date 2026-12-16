@@ -467,7 +467,10 @@ SIGN_IN = (
     "authenticating with cursor",
     "waiting for browser authentication",
     "cursor.com/logindeepcontrol",
+    "press any key to log in",
     "press any key to sign in",
+    "click this link to log in",
+    "press q to show a qr code to log in",
     "not logged in",
     "sign in to cursor",
 )
