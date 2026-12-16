@@ -19,6 +19,7 @@ from ..core import applog, tunnels
 from ..core.config import ClusterConfig
 from ..core.paths import runtime_dir
 from ..core.text import message, t
+from . import network
 from .vpn import Vpn, VpnError, nm_secrets
 
 OPENCONNECT = "libhpchub_openconnect.so"
@@ -106,8 +107,8 @@ def _is_openconnect(pid: int) -> bool:
 def ssh_answers(port: int, timeout: float = 5) -> bool:
     """The cluster's SSH server greets through the tunnel ("SSH-2.0-..."): the tunnel works end to end."""
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
-            return s.recv(64).startswith(b"SSH-")
+        with network.connect_socket("127.0.0.1", port, timeout=timeout) as s:
+            return network.recv_cancelable(s, 64, timeout).startswith(b"SSH-")
     except OSError:  # quiet: not yet; up() waits and says when it never does
         return False
 
@@ -294,7 +295,8 @@ class AndroidVpn(Vpn):
                 raise VpnError(t("backend.vpn.cancelled"))
             if proc.poll() is not None:
                 self.down()
-                time.sleep(0.5)  # its last words (a file on a computer, read every 0.2 s)
+                if not cancelled():
+                    time.sleep(0.5)  # its last words (a file on a computer, read every 0.2 s)
                 why = last[-1] if last else t("backend.vpn.openconnectStoppedCode", code=proc.returncode)
                 raise VpnError(t("backend.vpn.tunnelDownWhy", why=why))
             if ssh_answers(port, timeout=min(5, max(1, deadline - time.monotonic()))):
@@ -310,7 +312,7 @@ class AndroidVpn(Vpn):
             if cancelled():
                 self.down()
                 raise VpnError(t("backend.vpn.cancelled"))
-            time.sleep(0.5)
+            time.sleep(0.1)
         self.down()
         raise VpnError(t("backend.vpn.hostSilent", host=self.cfg.host))
 

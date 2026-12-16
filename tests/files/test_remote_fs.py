@@ -57,6 +57,22 @@ def test_list_dir_follows_link(tmp_path):
     assert [e.name for e in remote_fs.list_dir(LocalShell(), str(tmp_path / "link"))] == ["inside"]
 
 
+@pytest.mark.parametrize("path", ["-delete", "-exec"])
+def test_list_dir_of_a_path_like_an_option_deletes_nothing(tmp_path, monkeypatch, path):
+    """find took a path that starts with "-" as its own words: listing "-delete" deleted everything in the folder the
+    command ran in (the cluster's home)."""
+    monkeypatch.chdir(tmp_path)  # where the 'cluster' command runs
+    (tmp_path / "keep").mkdir()
+    (tmp_path / "keep" / "work.txt").write_text("x")
+    with pytest.raises(remote_fs.FsError):
+        remote_fs.list_dir(LocalShell(), path)
+    assert (tmp_path / "keep" / "work.txt").read_text() == "x"
+    (tmp_path / path).mkdir()  # a folder really named so is listed as one
+    (tmp_path / path / "in.txt").write_text("y")
+    assert [e.name for e in remote_fs.list_dir(LocalShell(), path)] == ["in.txt"]
+    assert (tmp_path / "keep" / "work.txt").read_text() == "x"
+
+
 def test_places(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / "work").mkdir(parents=True)
