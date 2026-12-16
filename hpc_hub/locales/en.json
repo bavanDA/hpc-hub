@@ -23,7 +23,9 @@
     "save": "Save",
     "show": "Show",
     "yes": "Yes",
-    "chosen": "Chosen"
+    "chosen": "Chosen",
+    "saveAsk": "Save your changes?",
+    "dontSave": "Don't save"
   },
   "app": {
     "resize": "Drag to change the width. Double-click for the usual width.",
@@ -742,9 +744,6 @@
       "unlocked": "Unlocked",
       "others": "ChatGPT and Antigravity ask before running commands.",
       "reload": "Reload from the cluster",
-      "throwAsk": "Throw away your changes?",
-      "keepEditing": "Keep editing",
-      "throw": "Throw away",
       "lockOffAsk": "Turn off the passcode lock on {name}?",
       "keepLock": "Keep the lock",
       "turnOff": "Turn off",
@@ -1396,9 +1395,6 @@
         "passwordRemoved": "Saved password removed",
         "labelForgotten": "{label} forgotten",
         "signedIn": "Signed in as {name}. Connecting to {cluster}",
-        "leaveTitle": "Throw away your changes?",
-        "keepEditing": "Keep editing",
-        "throwAway": "Throw away",
         "forgetTitle": "Forget your {label}?",
         "forgetKeyBody": "You'll type it next time you connect. Your key stays on this computer."
       },
@@ -5921,10 +5917,7 @@
         "keepLock": "Keep the lock",
         "turnOff": "Turn off",
         "turnOffText": "Claude takes messages without a code again.",
-        "lockOff": "Passcode lock is off",
-        "throwAwayTitle": "Throw away your changes?",
-        "keepEditing": "Keep editing",
-        "throwAway": "Throw away"
+        "lockOff": "Passcode lock is off"
       },
       "running": {
         "connectFirst": "Connect a cluster to see its agents.",
@@ -6217,13 +6210,7 @@
     "header": {
       "sidebar": "Show or hide the sidebar"
     },
-    "ui": {
-      "askBeforeClose": {
-        "title": "Throw away your changes?",
-        "keep": "Keep editing",
-        "confirm": "Throw away"
-      }
-    },
+    "ui": {},
     "noClusters": {
       "title": "No clusters set up",
       "text": "Add a cluster to see it here.",
@@ -6314,9 +6301,6 @@
         "passwordRemoved": "Saved password removed",
         "forgotten": "{label} forgotten",
         "forget": "Forget {label}",
-        "throwAwayTitle": "Throw away your changes?",
-        "keepEditing": "Keep editing",
-        "throwAway": "Throw away",
         "forgetTitle": "Forget your {label}?",
         "forgetKeyText": "You'll type it next time you connect. Your key stays on this phone."
       }
