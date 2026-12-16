@@ -4,7 +4,9 @@ import { useEvent } from '../../hooks'
 import { t as tr } from '../../i18n'
 import { call } from '../../rpc'
 import type { Transfer } from '../../types/files'
+import type { Cluster, Session } from '../../types/clusters'
 import type { JobList } from '../../types/jobs'
+import { noSlurm } from '../clusters/server'
 import { useClusters } from '../clusters/store'
 import { noted } from '../report/recent'
 import { leftText } from './leftText'
@@ -38,13 +40,20 @@ export function setHiddenPace(ms: number) {
   hiddenEvery = Math.max(EVERY_MS, ms)
 }
 
+/** The clusters whose jobs are looked at, as "id:job" words: each one signed in, but a server without Slurm, which has
+ *  no jobs (2026-12-16: asking it each minute only put "doesn't have Slurm" in the log). */
+export function watchedJobs(clusters: Cluster[] | null | undefined, sessions: Record<string, Session>): string {
+  return Object.values(sessions).filter((s) => s.connected && !noSlurm(clusters?.find((c) => c.id === s.id), s))
+    .map((s) => `${s.id}:${s.job ?? ''}`).join(' ')
+}
+
 export function useWatch() {
   const { clusters, sessions } = useClusters()
   const live = useRef<Record<string, Map<string, string>>>({})  // cluster: your running/waiting jobs, id: name
   const warned = useRef(new Set<string>())
   const copies = useRef(new Map<string, boolean>())  // transfer id: finished
   const names = Object.fromEntries((clusters ?? []).map((c) => [c.id, c.name]))
-  const up = Object.values(sessions).filter((s) => s.connected).map((s) => `${s.id}:${s.job ?? ''}`).join(' ')
+  const up = watchedJobs(clusters, sessions)
 
   useEffect(() => {
     const look = () => {
