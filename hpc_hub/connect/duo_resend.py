@@ -14,8 +14,9 @@ STEP = 5.0  # seconds added to the wait by each push
 
 
 def up(seconds: float) -> float:
-    """To the next hundredth: rounded down to 0, a press just then was still too early."""
-    return math.ceil(seconds * 100) / 100
+    """To the next hundredth: rounded down to 0, a press just then was still too early. A float error first goes
+    (Windows' clock can read the same time twice: (t + 5) - t gave 5.0000000000009, shown as 5.01)."""
+    return 0.0 if seconds <= 0 else max(math.ceil(round(seconds * 100, 6)) / 100, 0.01)
 
 
 class DuoResend:

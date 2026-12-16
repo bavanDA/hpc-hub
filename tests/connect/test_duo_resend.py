@@ -138,3 +138,13 @@ def test_ending_the_vpn_sign_in_closes_hpc_hubs_sign_in_window(tmp_path, ours):
     if not closed:
         os.kill(window, 9)
     assert closed == ours
+
+
+def test_the_wait_is_not_one_hundredth_too_long_from_a_float_error():
+    """Windows CI, 2026-12-15: the clock read the same time twice, (t + 5) - t came out 5.0000000000009, and the
+    wait showed 5.01 s. A press just after the wait still says 0.01, never 0 (0: nothing to send again)."""
+    t = 8187.799070003332
+    assert duo_resend.up((t + 5.0) - t) == 5.0
+    assert duo_resend.up(1e-9) == 0.01
+    assert duo_resend.up(4.991) == 5.0
+    assert duo_resend.up(0.0) == 0.0  # nothing left to wait
