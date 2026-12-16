@@ -7,6 +7,7 @@ HPC Hub puts this command in ~/.local/bin. Python 3.6 and its standard library o
 """
 import json
 import os
+import stat
 import sys
 import time
 import uuid
@@ -70,10 +71,28 @@ def tidy(folder, now):
             pass
 
 
-def request(op, args, folder=None):
-    folder = folder or MAILBOX
+def private(folder):
+    """The mailbox, yours only: nobody else on the cluster may put a request or an answer in it."""
     if not os.path.isdir(folder):
         os.makedirs(folder, 0o700)
+    st = os.lstat(folder)
+    if stat.S_ISLNK(st.st_mode) or st.st_uid != os.getuid():
+        raise OSError("%s is a link or isn't yours: HPC Hub reads only a folder of yours" % folder)
+    os.chmod(folder, 0o700)
+
+
+def yours(path):
+    """A plain file of yours (not a link): an answer anyone else put there isn't one."""
+    try:
+        st = os.lstat(path)
+    except OSError:  # quiet: no answer yet
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+
+
+def request(op, args, folder=None):
+    folder = folder or MAILBOX
+    private(folder)
     tidy(folder, time.time())
     rid = uuid.uuid4().hex
     put(os.path.join(folder, "req-%s.json" % rid),
@@ -93,7 +112,7 @@ def wait(rid, folder=None, limit=None, hint=None, every=None, err=None):
     start, hinted = time.time(), False
     try:
         while True:
-            if os.path.exists(res):
+            if yours(res):
                 try:
                     with open(res) as f:
                         got = json.load(f)
@@ -139,7 +158,12 @@ def main(argv, out=None, err=None):
     except ValueError as e:
         err.write("hpchub: %s\n" % e)
         return 2
-    got = wait(request(op, args), err=err)
+    try:
+        rid = request(op, args)
+    except OSError as e:
+        err.write("hpchub: %s\n" % e)
+        return 1
+    got = wait(rid, err=err)
     if got is None:
         err.write("hpchub: HPC Hub did not answer in %d minutes. Is it open on your laptop, and connected to this "
                   "cluster?\n" % (WAIT // 60))

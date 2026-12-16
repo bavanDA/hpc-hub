@@ -237,3 +237,35 @@ def test_from_hpchub_to_the_answer(home, tmp_path, monkeypatch):
 
 def test_request_defaults():
     assert Request("a1").args is None and not mailbox.stale(Request("a1", created=time.time()), time.time())
+
+
+# Another person on the cluster must never get a request to HPC Hub: the mailbox is yours only, and a request in it
+# that isn't a plain file of yours is not read (a folder left open by a umask of 002, a link put there).
+
+def test_the_mailbox_and_its_folder_are_made_yours_only_when_read(home):
+    os.chmod(home, 0o777)
+    os.chmod(home.parent, 0o775)
+    _req(home, "a1")
+    _, found = mailbox.parse(LocalShell().read(mailbox.list_command()).stdout)
+    assert [r.id for r in found] == ["a1"]
+    assert home.stat().st_mode & 0o777 == 0o700 and home.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_request_that_is_a_link_is_not_read(home, tmp_path):
+    planted = tmp_path / "elsewhere.json"
+    planted.write_text(json.dumps({"id": "a1", "op": "setup", "args": {}, "cwd": "/home/jdoe/proj",
+                                   "created": time.time()}))
+    (home / "req-a1.json").symlink_to(planted)
+    _, found = mailbox.parse(LocalShell().read(mailbox.list_command()).stdout)
+    assert found == []
+
+
+def test_a_mailbox_that_is_a_link_is_not_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    other = tmp_path / "shared"
+    other.mkdir()
+    _req(other, "a1")
+    (tmp_path / ".hpc-hub").mkdir()
+    (tmp_path / ".hpc-hub" / "mailbox").symlink_to(other)
+    _, found = mailbox.parse(LocalShell().read(mailbox.list_command()).stdout)
+    assert found == []
