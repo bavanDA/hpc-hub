@@ -28,6 +28,10 @@ on:
       notes:
         description: "What's new, shown in the app's update window"
         default: ''
+      store:
+        description: 'Microsoft Store installer only (Windows alone, never published, no updates in it)'
+        type: boolean
+        default: false
 
 # Releases one at a time; a test build never waits behind another build
 concurrency:
@@ -70,6 +74,13 @@ jobs:
         if: inputs.publish && !(inputs.linux && inputs.windows && inputs.macos)
         run: |
           echo "::error::Tick Linux, Windows and macOS to publish: the update file names all three"
+          exit 1
+      # The Microsoft Store build (docs/microsoft-store.md): the Store installs its updates, so it never updates itself
+      # and never goes out as a release or a beta here. Its installer is this run's artifact only.
+      - name: A Store build is Windows alone and never published
+        if: inputs.store && (inputs.publish || inputs.beta || inputs.linux || inputs.macos || !inputs.windows)
+        run: |
+          echo "::error::For the Store installer tick only Windows and store (not Linux, macOS, publish or beta)"
           exit 1
       - uses: actions/checkout@v7
       # A beta is the next version with this build's number: 0.2.5 released, so 0.2.6-beta.<run>. Newer than the
@@ -277,7 +288,7 @@ jobs:
           echo "APPLE_SIGNING_IDENTITY=$id" >> "$GITHUB_ENV"
 
       - name: Make update files too (when the key is set)
-        if: env.HAS_UPDATE_KEY == 'true'
+        if: env.HAS_UPDATE_KEY == 'true' && !inputs.store
         shell: bash
         run: |
           node -e "const f='packaging/tauri.release.json', c=JSON.parse(require('fs').readFileSync(f));
@@ -285,12 +296,19 @@ jobs:
       # A beta makes only what the updater installs (the MSI and the rpm don't take a version like 0.2.6-beta.12)
       - run: npm run tauri:release -- ${{ inputs.beta && (runner.os == 'Linux' && '--bundles appimage'
           || runner.os == 'Windows' && '--bundles nsis' || '--bundles app') || '' }}
+        if: ${{ !inputs.store }}
         working-directory: app
         env:
           # signs the update files (packaging/release.py puts the signatures in latest.json); the app only installs
           # updates signed with this key, whose public half is in app/src-tauri/tauri.conf.json
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # The Store build: no updater and no quick fixes (the cargo feature "store"), WebView2 inside the installer,
+      # and no update key anywhere near it (it makes no update files)
+      - name: The Microsoft Store installer
+        if: inputs.store
+        working-directory: app
+        run: npm run tauri:release -- --features store --config src-tauri/tauri.microsoftstore.conf.json
       - name: The Mac app is signed with HPC Hub's certificate
         if: runner.os == 'macOS' && env.HAS_MAC_CERT == 'true'
         shell: bash
@@ -304,7 +322,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: hpc-hub-${{ runner.os }}
+          name: hpc-hub-${{ inputs.store && 'store-' || '' }}${{ runner.os }}
           retention-days: 14
           if-no-files-found: error
           path: |
