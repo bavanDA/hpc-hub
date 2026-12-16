@@ -37,6 +37,20 @@ def real_path(ssh: SshMaster, path: str) -> str:
     return got or path
 
 
+def _failed(run: subprocess.CompletedProcess, ssh: SshMaster, fallback: str) -> transfer.TransferError:
+    """Why reading or writing the chat failed: ssh's own words; else a connection that is gone says so (2026-12-16:
+    Wulver stopped answering, HPC Hub let the login go, and the copy said only "Could not write the chat"); else the
+    exit code."""
+    said = run.stderr.decode(errors="replace").strip()
+    if said:
+        return transfer.TransferError(said)
+    alive = getattr(ssh, "alive", None)
+    if callable(alive) and not alive():
+        cfg = getattr(ssh, "cfg", None)
+        return transfer.TransferError(t("backend.chat.connectionLost", cluster=getattr(cfg, "name", "") or "?"))
+    return transfer.TransferError(t("backend.chat.failedExit", what=fallback, code=run.returncode))
+
+
 def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress: transfer.Progress,
          on_update: Callable[[transfer.Progress], None] = lambda p: None) -> str:
     """Blocking. Returns the folder on dst the chat now belongs to."""
@@ -49,13 +63,13 @@ def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress:
     got = subprocess.run(src.node_argv(f"cat {shlex.quote(f'{src_dir}/{chat.id}.jsonl')}"), capture_output=True,
                          stdin=subprocess.DEVNULL, timeout=600)  # never the window's pipe (api/__main__.py)
     if got.returncode != 0:
-        raise transfer.TransferError(got.stderr.decode(errors="replace").strip() or t("backend.chat.unread"))
+        raise _failed(got, src, t("backend.chat.unread"))
     data = moved(got.stdout, chat.cwd, folder)
     target = shlex.quote(f"{dst_dir}/{chat.id}.jsonl")
     put = subprocess.run(dst.node_argv(f"mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && mv {target}.new "
                                   f"{target}"), input=data, capture_output=True, timeout=600)
     if put.returncode != 0:
-        raise transfer.TransferError(put.stderr.decode(errors="replace").strip() or t("backend.chat.notWritten"))
+        raise _failed(put, dst, t("backend.chat.notWritten"))
     progress.done += len(got.stdout)
     on_update(progress)
 

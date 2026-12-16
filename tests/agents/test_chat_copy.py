@@ -1,5 +1,8 @@
 import json
 import os
+from types import SimpleNamespace
+
+import pytest
 
 from hpc_hub.agents import chat_copy, chats
 from hpc_hub.files import transfer
@@ -64,3 +67,35 @@ def test_copy_files_the_chat_under_the_real_folder(tmp_path):
     assert folder == str(tmp_path / "mmfs1-scratch/groupB/myproj")
     new = wulver / ".claude/projects" / chat_copy.project_dir(folder)
     assert json.loads((new / "abc.jsonl").read_text())["cwd"] == folder
+
+
+def _one_chat(home):
+    pdir = home / ".claude/projects/-s-myproj"
+    pdir.mkdir(parents=True)
+    (pdir / "abc.jsonl").write_text(json.dumps({"type": "user", "cwd": "/s/myproj"}) + "\n")
+    return chats.Chat("abc", "/s/myproj", "t", "", "", 0, 100, "-s-myproj")
+
+
+class GoneShell(HomeShell):
+    """A cluster whose login went away: writing on its node fails with nothing said."""
+
+    def __init__(self, home, alive):
+        super().__init__(home)
+        self.cfg, self._alive = SimpleNamespace(name="Lab"), alive
+
+    def node_argv(self, command, tty=False):
+        return ["sh", "-c", "cat >/dev/null; exit 255"]
+
+    def alive(self):
+        return self._alive
+
+
+def test_a_copy_to_a_cluster_whose_connection_was_lost_says_so(tmp_path):
+    """2026-12-16: Wulver stopped answering mid-copy and HPC Hub let the login go; the copy said only "Could not write
+    the chat"."""
+    chat, src = _one_chat(tmp_path / "w"), HomeShell(tmp_path / "w")
+    lost = "^The connection to Lab was lost. Reconnect it, then copy again.$"
+    with pytest.raises(transfer.TransferError, match=lost):
+        chat_copy.copy(src, chat, GoneShell(tmp_path / "e", alive=False), "~/p", transfer.Progress())
+    with pytest.raises(transfer.TransferError, match=r"^Could not write the chat \(exit 255\)$"):
+        chat_copy.copy(src, chat, GoneShell(tmp_path / "e", alive=True), "~/p", transfer.Progress())

@@ -7499,7 +7499,9 @@
       "noModes": "{agent} has no permission modes to switch here",
       "startingSwitch": "{agent} is still starting. Switch once its input box shows",
       "answerFirst": "Answer {agent}'s question first",
-      "modeNotOffered": "{agent} didn't offer that mode. Some modes are only there when {agent} starts with them"
+      "modeNotOffered": "{agent} didn't offer that mode. Some modes are only there when {agent} starts with them",
+      "connectionLost": "The connection to {cluster} was lost. Reconnect it, then copy again.",
+      "failedExit": "{what} (exit {code})"
     },
     "agents": {
       "couldNotSet": "could not set {setting}",
