@@ -5,7 +5,7 @@ import { t, tn } from '../../i18n'
 import type { Busy, BusyRow } from '../../types/usage'
 import { PickMenu } from '../ui/PickMenu'
 import { Pill } from '../ui/Pill'
-import { hiddenQueues, hot, noneUp, percent, rememberHiddenQueues, share, toggledQueue } from './busy'
+import { closed, hiddenQueues, hot, noneUp, percent, rememberHiddenQueues, share, toggledQueue } from './busy'
 
 /** Usage's Queues tab: the jobs running and waiting on the cluster, and a table with a line per queue (a GPU queue:
  * per GPU type) with its cores or GPUs in use, its nodes and its jobs, as OnDemand's System Status (2026-12-12: "there is
@@ -70,6 +70,7 @@ function QueueRow({ row: r, first }: { row: BusyRow; first: boolean }) {
       <td className={`py-2 pr-2 whitespace-nowrap ${first ? 'pl-4' : 'pl-8 text-dim'}`}>
         {first ? <><span className="font-semibold">{r.queue}</span>
           {r.gpu && <span className="ml-1.5 text-dim">{r.gpu}</span>}</> : r.gpu}
+        {!down && closed(r) && <span className="ml-2"><Pill kind="dim">{t('clusters.usage.load.noNewJobs')}</Pill></span>}
       </td>
       <td className={CELL}>
         {down ? <Pill kind="bad">{t('clusters.usage.load.down')}</Pill> : (
@@ -89,6 +90,7 @@ function QueueRow({ row: r, first }: { row: BusyRow; first: boolean }) {
       <td className={`${CELL} text-dim`}>
         {down ? (r.offline > 0 ? tn('clusters.usage.load.offline', r.offline) : '') : <>
           {t('clusters.usage.load.nodes', { used: r.nodes_used, total: r.nodes_total })}
+          {r.draining > 0 && <> · {tn('clusters.usage.load.draining', r.draining)}</>}
           {r.offline > 0 && <> · {tn('clusters.usage.load.offline', r.offline)}</>}</>}
       </td>
       <td className="py-2 pr-4 pl-2 text-right whitespace-nowrap text-dim">{first

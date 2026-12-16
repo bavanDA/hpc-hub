@@ -27,6 +27,10 @@ export function toggledQueue(hidden: Set<string>, queue: string): Set<string> {
  * PR 12: it showed as a red "100% in use" card). */
 export const noneUp = (r: Pick<BusyRow, 'total'>): boolean => r.total <= 0
 
+/** Every node up is draining: its jobs run on, and it takes no new ones (Yale, 2026-12-16, a reboot was asked for). */
+export const closed = (r: Pick<BusyRow, 'draining' | 'nodes_total'>): boolean =>
+  r.nodes_total > 0 && (r.draining ?? 0) >= r.nodes_total
+
 /** The share in use, 0 to 1; 0 for a queue with no node up (noneUp). */
 export const share = (r: Pick<BusyRow, 'used' | 'total'>): number =>
   r.total > 0 ? Math.max(0, Math.min(1, r.used / r.total)) : 0

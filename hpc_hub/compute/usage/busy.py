@@ -25,6 +25,14 @@ COMMAND = ("if command -v sinfo >/dev/null 2>&1 && command -v scontrol >/dev/nul
            f"echo {QUEUE}; squeue -h -a -o '%P|%T' 2>/dev/null | sort | uniq -c; (exit $s); "
            "else echo 'scontrol: command not found' >&2; (exit 127); fi")
 OFFLINE = re.compile(r"DOWN|DRAIN|MAINT|NOT_RESPONDING|POWER|INVAL|FAIL|FUTURE|UNKNOWN")
+# draining with jobs still on it (MIXED+DRAIN, ALLOCATED+DRAIN, sinfo's "draining"): up and busy, it takes no new jobs.
+# Yale, 2026-12-16: a queue whose two nodes were MIXED+DRAIN+REBOOT_REQUESTED showed Down, No node is up
+GONE = re.compile(r"DOWN|MAINT|NOT_RESPONDING|POWER|INVAL|FAIL|FUTURE|UNKNOWN")
+
+
+def _draining(state: str) -> bool:
+    busy = state.startswith(("MIXED", "ALLOCATED", "COMPLETING")) and "DRAIN" in state
+    return (busy or state.startswith("DRAINING")) and not GONE.search(state)
 FIELD = re.compile(r"(\w+)=(\S*)")
 
 
@@ -38,6 +46,7 @@ class Row:
     nodes_used: int = 0
     nodes_total: int = 0  # the nodes not offline
     offline: int = 0
+    draining: int = 0  # up, with jobs, taking no new ones (counted in nodes_total too)
     up: bool = True
     order: int = 0  # the queue's place in sinfo's list
     running: int = 0  # the queue's jobs
@@ -95,7 +104,9 @@ def parse(text: str, cluster_id: str = "") -> Load:
             order.setdefault(name, len(order))
         elif part == NODES and line.startswith("NodeName="):
             n = _node(line)
-            offline = bool(OFFLINE.search(n.get("State", "")))
+            state = n.get("State", "")
+            draining = _draining(state)
+            offline = not draining and bool(OFFLINE.search(state))
             cpu_used, cpu_total = int(n.get("CPUAlloc", "0") or 0), int(n.get("CPUTot", "0") or 0)
             types = _gpus(n.get("Gres", ""))
             used_by_type = _gpus_used(n.get("AllocTRES", ""), types)
@@ -106,10 +117,10 @@ def parse(text: str, cluster_id: str = "") -> Load:
                     for gtype, count in types:
                         label, _, is_slice = gpus.describe(gtype, site.untyped_gpu, site.gpu_types)
                         r = rows.setdefault((queue, gtype), Row(queue, label, "slices" if is_slice else "GPUs"))
-                        _count(r, offline, busy, used_by_type.get(gtype, 0), count)
+                        _count(r, offline, busy, used_by_type.get(gtype, 0), count, draining)
                 else:
                     r = rows.setdefault((queue, ""), Row(queue))
-                    _count(r, offline, busy, cpu_used, cpu_total)
+                    _count(r, offline, busy, cpu_used, cpu_total, draining)
         elif part == QUEUE:  # "   102 gpu,general|PENDING": a waiting job may name several queues
             m = re.fullmatch(r"(\d+)\s+(\S+)\|(\w+)", line)
             if not m or m.group(3) not in ("RUNNING", "PENDING"):
@@ -129,11 +140,12 @@ def parse(text: str, cluster_id: str = "") -> Load:
     return load
 
 
-def _count(r: Row, offline: bool, busy: bool, used: int, total: int) -> None:
+def _count(r: Row, offline: bool, busy: bool, used: int, total: int, draining: bool = False) -> None:
     if offline:
         r.offline += 1
         return
     r.nodes_total += 1
+    r.draining += draining
     r.total += total
     r.used += min(used, total)
     if busy:

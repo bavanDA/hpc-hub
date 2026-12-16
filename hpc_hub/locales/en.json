@@ -2071,7 +2071,12 @@
         "freeHead": "Free",
         "nodesHead": "Nodes",
         "jobsHead": "Jobs",
-        "used": "{used} / {total} {unit}"
+        "used": "{used} / {total} {unit}",
+        "draining": {
+          "one": "1 draining",
+          "other": "{n} draining"
+        },
+        "noNewJobs": "No new jobs"
       },
       "overview": {
         "sortTime": "Sort: least time left",
