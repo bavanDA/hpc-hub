@@ -53,7 +53,7 @@ export function copy(tab: Tab, notify: (text: string) => void) {
 
 export async function paste(tab: Tab, notify: (text: string) => void) {
   const image = await readImage()
-  if (image) return pasteImage(tab, image, notify)
+  if (image && tab.session) return pasteImage(tab, image, notify)
   const text = await readClipboard()
   if (text === null) notify(t('terminals.view.cantReadClipboard'))
   else if (text) tab.term.paste(text)
@@ -78,16 +78,11 @@ export function clipboardKeys(tab: Tab, notify: (text: string) => void) {
       copy(tab, notify)
       return false
     }
-    if (key === 'v' && e.shiftKey) {
+    if (key === 'v') {
+      // Ctrl+V and Ctrl+Shift+V both paste (an image goes up as a file; text pastes into xterm). Sending raw Ctrl+V
+      // (\x16) to agents over SSH makes them try to read the cluster's X11 clipboard (xclip) and fails.
       e.preventDefault()
-      paste(tab, notify)
-      return false
-    }
-    if (key === 'v' && tab.session) {
-      // Ctrl+V: agents paste an image with it, but they look at the cluster's clipboard. So an image on this
-      // computer's clipboard goes up as a file; anything else, Ctrl+V goes on to the program as before.
-      e.preventDefault()
-      void readImage().then((image) => image ? pasteImage(tab, image, notify) : term.input('\x16', true))
+      void paste(tab, notify)
       return false
     }
     return true

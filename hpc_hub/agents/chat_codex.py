@@ -65,7 +65,7 @@ def cwd_of(p):
         return d["payload"]["cwd"]
     except (OSError, ValueError, KeyError, TypeError):  # quiet: not a Codex session file: it has no folder
         return ""
-EVENTS = ("item_completed", "user_message", "agent_message", "agent_reasoning", "turn_aborted", "error")
+EVENTS = ("item_completed", "user_message", "agent_message", "agent_reasoning", "turn_aborted", "error", "warning")
 ITEMS = ("function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "local_shell_call",
          "web_search_call")
 skipped = set()
@@ -428,6 +428,8 @@ def _event(d: dict, out: list[dict]) -> None:
             out.append({"kind": "note", "id": uid, "text": t("backend.chat.stopped")})
         elif typ == "error" and str(p.get("message") or "").strip():
             out.append({"kind": "note", "id": uid, "text": str(p["message"]).strip()})
+        elif typ == "warning" and str(p.get("message") or "").strip():
+            out.append({"kind": "note", "id": uid, "text": str(p["message"]).strip(), "warn": True})
     elif kind == "response_item":
         typ = p.get("type")
         if typ in ("function_call_output", "custom_tool_call_output"):
@@ -563,8 +565,11 @@ def parse_screen(text: str, working: bool = False) -> dict:
         # a menu or a screen of Codex's this view can't read: say so, and the terminal answers it
         ask = {"question": t("backend.chat.waitingInTerminal", agent="ChatGPT"), "detail": "", "options": [],
                "permission": False}
-    return {"busy": busy and not ask, "background": False, "mode": "ask", "ask": ask, "ready": up or bool(ask),
-            "box": up and not ask, "draft": draft if up and not ask else "", "using": _using(lines)}
+    out = {"busy": busy and not ask, "background": False, "mode": "ask", "ask": ask, "ready": up or bool(ask),
+           "box": up and not ask, "draft": draft if up and not ask else "", "using": _using(lines)}
+    if warn := chat_view.limit_warning(lines):
+        out["warning"] = warn
+    return out
 
 
 SIGN_IN = (

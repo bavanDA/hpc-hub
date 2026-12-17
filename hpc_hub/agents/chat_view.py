@@ -637,6 +637,60 @@ def working_agents(under: list[str]) -> list[dict]:
     return out
 
 
+WARN_MARK = re.compile(r"^\s*[│|]?\s*⚠\ufe0f?\s*(.+?)\s*[│|]?\s*$")
+WARN_COUNT = re.compile(r"^\d+\s+warnings?\b|f2 to view", re.I)
+LIMIT_WORDS = re.compile(r"\b(limit|quota|rate[- ]?limit|usage|credits?|capacity|5-?h(?:our)?|weekly)\b", re.I)
+LIMIT_NOTICE = re.compile(
+    r"heads up,?\s+you have less than \d+%\s+of your .*limit"
+    r"|approaching\s+(?:your\s+)?(?:\d+-?h(?:our)?|weekly|daily|usage|rate|session)\s+limit"
+    r"|you(?:'ve| have)\s+(?:hit|reached)\s+your\s+(?:(?:\d+-?h(?:our)?|weekly|daily|usage|rate|session)\s+)?limit"
+    r"|(?:usage|rate|session|5-?h(?:our)?|weekly)\s+limit\s+(?:reached|exceeded|left)"
+    r"|you(?:'ve| have)\s+used\s+\d+%\s+of\s+your\s+(?:(?:\d+-?h(?:our)?|weekly|daily|usage|rate|session)\s+)?limit"
+    r"|out of\s+(?:extra\s+)?(?:usage|credits|quota)"
+    r"|quota\s+(?:exceeded|reached|exhausted|limit)",
+    re.I,
+)
+PROMPT_START = re.compile(r"^\s*[›❯>]")
+PROSE_START = re.compile(r"^\s*[•●⏺]")
+
+
+def limit_warning(lines: list[str]) -> str:
+    """Latest usage/rate-limit warning visible on the agent's terminal pane (e.g. Codex's
+    '⚠ Heads up, you have less than 5% of your 5h limit left. Run /status for a breakdown.' or Claude's
+    limit notices), or '' when none is showing."""
+    tail = lines[-35:]
+    # the agent's own reply or a tool's output (a bullet and the indented lines under it) is prose, not a notice:
+    # "you have hit your limit" in an answer, or a cluster's "Disk quota exceeded" under a command it ran
+    prose, inside = set(), False
+    for i, ln in enumerate(tail):
+        inside = bool(PROSE_START.match(ln)) or (inside and (not ln.strip() or ln[:1] in " \t") and not EDGE.match(ln))
+        if inside:
+            prose.add(i)
+    for i in range(len(tail) - 1, -1, -1):
+        ln = tail[i]
+        stripped = ln.strip()
+        if not stripped or i in prose or PROMPT_START.match(ln):
+            continue
+        m = WARN_MARK.match(ln)
+        if m:
+            body = m.group(1).strip()
+            if not body or WARN_COUNT.search(body):
+                continue
+            if i + 1 < len(tail) and tail[i + 1].startswith("  ") and tail[i + 1].strip() \
+                    and not WARN_MARK.match(tail[i + 1]) and not PROMPT_START.match(tail[i + 1]) \
+                    and not PROSE_START.match(tail[i + 1]) and not EDGE.match(tail[i + 1]):
+                body = f"{body} {tail[i + 1].strip()}"
+            if LIMIT_WORDS.search(body):
+                return body[:300]
+            continue
+        if PROSE_START.match(ln) or EDGE.match(ln):
+            continue
+        clean = stripped.strip("│| ").strip()
+        if len(clean) <= 240 and not WARN_COUNT.search(clean) and LIMIT_NOTICE.search(clean):
+            return clean
+    return ""
+
+
 def parse_screen(text: str) -> dict:
     """The pane (with its colours, or as plain text): busy (Claude is working), mode (ask, edits, plan or auto, from
     the footer), ask: a question with numbered choices waiting for an answer ({question, detail, options: [{key,
@@ -706,8 +760,11 @@ def parse_screen(text: str) -> dict:
     box = up and not ask
     # a shell command Claude runs now can go on in the background (Ctrl+B), as Claude says under it
     background = busy and not ask and "to run in background" in "\n".join(lines[-40:]).lower()
-    return {"busy": busy and not ask, "background": background, "mode": mode, "ask": ask, "ready": ready, "box": box,
-            "draft": _draft(lines, raw) if box else "", "agents": working_agents(lines[where[1] + 1:]) if where else []}
+    out = {"busy": busy and not ask, "background": background, "mode": mode, "ask": ask, "ready": ready, "box": box,
+           "draft": _draft(lines, raw) if box else "", "agents": working_agents(lines[where[1] + 1:]) if where else []}
+    if warn := limit_warning(lines):
+        out["warning"] = warn
+    return out
 
 
 def screen_line(session: str) -> str:

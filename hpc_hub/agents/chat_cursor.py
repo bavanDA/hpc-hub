@@ -243,7 +243,7 @@ def parse_models(text: str) -> list[dict]:
 
 def models(ssh: SshMaster) -> list[dict]:
     """Cursor's available models from `cursor-agent --list-models`, falling back to built-in defaults."""
-    res = ssh.read("cursor-agent --list-models 2>/dev/null", timeout=20)
+    res = ssh.read('export PATH="$HOME/.local/bin:$PATH"; cursor-agent --list-models 2>/dev/null', timeout=20)
     parsed = parse_models(res.stdout or "") if res.returncode == 0 else []
     return parsed or DEFAULT_MODELS
 
@@ -628,8 +628,11 @@ def parse_screen(text: str) -> dict:
     under = "\n".join(lines[where[1] + 1:where[1] + 4]).lower() if where else ""
     busy = up and BUSY in inside
     mode = "plan" if "plan (shift+tab" in under else "ask"
-    return {"busy": busy, "background": False, "mode": mode, "ask": ask, "ready": up or ask is not None,
-            "box": up, "draft": _draft(lines, raw, where) if up and where else ""}
+    out = {"busy": busy, "background": False, "mode": mode, "ask": ask, "ready": up or ask is not None,
+           "box": up, "draft": _draft(lines, raw, where) if up and where else ""}
+    if warn := chat_view.limit_warning(lines):
+        out["warning"] = warn
+    return out
 
 
 SIGN_IN = (

@@ -9,6 +9,7 @@ import { SelectField } from '@shared/components/e/SelectField'
 import { basename } from '@shared/components/files/format'
 import { chatPlace, sendable, when } from '@shared/components/tools/format'
 import { startAgent } from '@shared/components/tools/run'
+import { useLiveAgentOptions } from '@shared/components/tools/useLiveModels'
 import { Spinner } from '@shared/components/ui/Spinner'
 import { t } from '@shared/i18n'
 import { useGo } from '@shared/nav'
@@ -32,6 +33,7 @@ export function AgentSheet({ setup, agent: a, project = '', onClose }:
   const [fits, setFits] = useState(true)
   const [options, setOptions] = useState<Record<string, string>>(
     () => Object.fromEntries(a.options.map((o) => [o.key, String(s[o.key] ?? '')])))
+  const shownOptions = useLiveAgentOptions(setup.connected ? setup.id : '', a.id, a.options, options.model ?? '')
   const [chats, setChats] = useState<Chats | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
@@ -79,7 +81,7 @@ export function AgentSheet({ setup, agent: a, project = '', onClose }:
             : setup.node ? t('phone.agents.node.shares', { node: setup.node })
             : t('phone.agents.node.whenItStarts')} />
         {a.remote_label && <ToggleRow label={a.remote_label} sub={a.remote_hint} checked={remote} onChange={setRemote} />}
-        {a.options.map((o) => (
+        {shownOptions.map((o) => (
           <div key={o.key} className="border-b border-line px-5 pb-2">
             <SelectField label={o.label} value={options[o.key] ?? ''} options={o.choices}
               onChange={(v) => setOptions({ ...options, [o.key]: v })} />

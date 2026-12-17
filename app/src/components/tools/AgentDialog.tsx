@@ -23,6 +23,7 @@ import { Spinner } from '../ui/Spinner'
 import { FolderField } from './fields'
 import { chatPlace, sendable, when } from './format'
 import { startAgent } from './run'
+import { useLiveAgentOptions } from './useLiveModels'
 
 /** onBack: opened from another window (a project's Open), with an arrow back to it. */
 export function AgentDialog({ setup, agent: a, project = '', onClose, onBack }:
@@ -33,6 +34,7 @@ export function AgentDialog({ setup, agent: a, project = '', onClose, onBack }:
   const [newNode, setNewNode] = useState(s.new_node)
   const [options, setOptions] = useState<Record<string, string>>(
     () => Object.fromEntries(a.options.map((o) => [o.key, String(s[o.key] ?? '')])))
+  const shownOptions = useLiveAgentOptions(setup.connected ? setup.id : '', a.id, a.options, options.model ?? '')
   const [task, setTask] = useState('')
   const [profile, setProfile] = useState(a.profile)
   const [fits, setFits] = useState(true)
@@ -88,7 +90,7 @@ export function AgentDialog({ setup, agent: a, project = '', onClose, onBack }:
             : t('terminals.tools.agent.newNodeLater')} />}
         {a.remote_label && <ToggleRow label={a.remote_label} sub={a.remote_hint} checked={remote}
           onChange={setRemote} />}
-        {a.options.map((o) => (
+        {shownOptions.map((o) => (
           <div key={o.key} className="border-b border-line px-5 pb-2">
             <SelectField label={o.label} value={options[o.key] ?? ''} options={o.choices}
               onChange={(v) => setOptions({ ...options, [o.key]: v })} />

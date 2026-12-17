@@ -133,7 +133,7 @@ def _agent(a, agent_id: str, changes) -> None:
             a.workdir = _text(x, t("backend.settings.agentFolder", agent=agent.name)) or "~"
         elif x and x == options[k].blank:  # "auto": the first choice, kept as ""
             setattr(a, k, "")
-        elif x not in [value for value, _ in options[k].choices]:
+        elif not isinstance(x, str) or not options[k].accepts(x):
             raise ValueError(t("backend.settings.agentCantBe", agent=agent.name, option=options[k].label, value=str(x)))
         else:
             setattr(a, k, x)

@@ -306,3 +306,10 @@ describe('jumping up and down between prompts in the chat', () => {
     expect(view).toContain('onTouchStart={clearPromptJump}')
   })
 })
+
+describe('terminal limit warnings show in the chat view', () => {
+  it('renders screen warnings above the message box and warning notes in the conversation', () => {
+    expect(view).toContain('{screen?.warning && screen.warning !== dismissedWarn && (')
+    expect(view).toContain("if (it.kind === 'note' && it.warn) {")
+  })
+})

@@ -107,7 +107,7 @@ export function SettingsDialog({ cluster, hint, onClose, start = '', advanced = 
     compute: <ComputePart d={d} up={up} />,
     server: <ServerPart d={d} info={info} up={up} vpnLogin={vpnLogin} />,
     vscode: <VsCodePart d={d} up={up} />,
-    agents: <AgentsPart d={d} agents={info?.agents ?? []} up={up} />,
+    agents: <AgentsPart d={d} agents={info?.agents ?? []} up={up} connected={!!session?.connected} />,
   }
   const back = () => setPart('')
   return (

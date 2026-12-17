@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChatEvent } from '../chat/model'
 import type { Link } from '../../types/terminals'
-import { chatRead, freshEvents, freshLines, newestNamed, writtenPage } from './pageBar'
+import { chatRead, formatUpdated, freshEvents, freshLines, newestNamed, writtenPage } from './pageBar'
 
 // The backend's link finder, faked: every *.html word is a page; a vscode.dev tunnel link is a tunnel
-const h = vi.hoisted(() => ({ opened: [] as string[] }))
+const h = vi.hoisted(() => ({ opened: [] as string[], mtime: 0 }))
 vi.mock('../../rpc', () => ({
-  call: vi.fn(async (method: string, args: { text?: string; path?: string }) => {
+  call: vi.fn(async (method: string, args: { text?: string; path?: string; paths?: string[] }) => {
     if (method === 'terminals.page') { h.opened.push(args.path!); return '/tmp/x.html' }
+    if (method === 'code.stat') return (args.paths ?? []).map((p) => ({ path: p, exists: h.mtime > 0, mtime: h.mtime, size: 100, sha: 'x' }))
     if (method !== 'terminals.links') throw new Error(method)
     const out: Partial<Link>[] = []
     for (const m of (args.text ?? '').matchAll(/https:\/\/vscode\.dev\/tunnel\/([\w-]+)/g)) {
@@ -38,6 +39,7 @@ const pageBars = () => bars().filter((x) => x.startsWith('Web page'))
 
 beforeEach(() => {
   h.opened = []
+  h.mtime = 0
   tab = { key: 'wulver/hpchub-claude-1-ab12cd34', cluster: 'wulver', session: 'hpchub-claude-1-ab12cd34', node: 'n0042',
     banners: [], seen: new Set() } as unknown as Tab
 })
@@ -84,10 +86,37 @@ describe('the page bar', () => {
     expect(pageBars()).toEqual(['Web page index.html'])
   })
 
-  it('the same page named again while its bar is up stays one bar', async () => {
-    await chatPages(tab, [tool('t1', 'Write', { file_path: 'a.html', content: '' })])
-    await chatPages(tab, [text('m1', 'Open a.html to see it')])
-    expect(pageBars()).toEqual(['Web page a.html'])
+  it('the same page named again while its bar is up stays one bar; only a new write moves its updated time', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 11, 17, 14, 10, 5))
+      await chatPages(tab, [tool('t1', 'Write', { file_path: 'a.html', content: '' })])
+      const firstMeta = tab.banners[0].meta
+      expect(firstMeta).toMatch(/^Updated /)
+      vi.setSystemTime(new Date(2026, 11, 17, 14, 10, 42))
+      await chatPages(tab, [text('m1', 'Open a.html to see it')])  // named, not changed: the time stays
+      expect(pageBars()).toEqual(['Web page a.html'])
+      expect(tab.banners[0].meta).toBe(firstMeta)
+      await chatPages(tab, [tool('t2', 'Edit', { file_path: 'a.html' })])  // written again: the time moves
+      expect(pageBars()).toEqual(['Web page a.html'])
+      expect(tab.banners[0].meta).toMatch(/^Updated /)
+      expect(tab.banners[0].meta).not.toBe(firstMeta)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a page only named in a reply shows no made-up updated time', async () => {
+    await chatPages(tab, [text('m1', 'Open b.html to see it')])
+    expect(pageBars()).toEqual(['Web page b.html'])
+    expect(tab.banners[0].meta).toBeUndefined()
+  })
+
+  it('uses the file mtime from code.stat when available on the cluster', async () => {
+    const fixed = new Date(2026, 11, 16, 9, 30, 0).getTime()
+    h.mtime = Math.floor(fixed / 1000)
+    await chatPages(tab, [tool('t1', 'Edit', { file_path: '/proj/lessons.html' })], '/proj')
+    await vi.waitFor(() => expect(tab.banners[0].meta).toBe(formatUpdated(fixed)))
   })
 
   it('a Chat view read hands its new events to the bar, and only those', async () => {

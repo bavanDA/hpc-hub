@@ -6,7 +6,7 @@ import { t, tn } from '../../i18n'
 
 // line: the conversation line it came from (links say which line came before which: see onBranch in state.ts)
 export type ChatEvent = (
-  | { kind: 'user' | 'text' | 'command' | 'note'; id: string; text: string; hook?: Hook }
+  | { kind: 'user' | 'text' | 'command' | 'note'; id: string; text: string; hook?: Hook; warn?: boolean }
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown> }
   | { kind: 'result'; id: string; tool: string; text: string; error: boolean }) & { line?: string }
 
@@ -29,6 +29,7 @@ export type Screen = { busy: boolean; mode: Mode; ask: Ask | null; gone?: boolea
   box?: boolean  // Claude's input box shows (no question or menu in its place)
   agents?: AgentAtWork[]
   draft?: string
+  warning?: string  // usage/rate-limit warning visible on the agent's terminal screen
   using?: { model?: string; effort?: string } }  // ChatGPT: the model and reasoning level under its box  // what is in that box, not sent: a message Claude gave back when stopped, or one gone back to
 
 /** Claude is still starting: nothing to answer or switch yet (2026-11-20 report: nothing said so). */
@@ -37,7 +38,7 @@ export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask
  * and nothing looks again: so it said "working", with Stop, a question to answer or text in its box, for an agent
  * that is no longer there (2026-12-06 report: an ended chat read as a lost connection). Over: at rest. */
 export const atRest = (s: Screen | null, over: boolean): Screen | null =>
-  s && over ? { ...s, busy: false, background: false, ask: null, draft: '' } : s
+  s && over ? { ...s, busy: false, background: false, ask: null, draft: '', ...(s.warning ? { warning: '' } : {}) } : s
 export type Mode = 'ask' | 'edits' | 'plan' | 'auto'
 
 export type DiffLine = { kind: 'same' | 'del' | 'add'; text: string }
@@ -46,7 +47,8 @@ export type Todo = { text: string; status: 'pending' | 'in_progress' | 'complete
 export type Item =
   | { kind: 'user' | 'text' | 'command' | 'note'; id: string; text: string
       again?: boolean  // yours, stopped before Claude answered and sent again just below
-      hook?: Hook }
+      hook?: Hook
+      warn?: boolean }
   | { kind: 'tool'; id: string; name: string; verb: string; target: string; detail: string
       diff: DiffLine[] | null; todos: Todo[] | null; result: string | null; error: boolean }
 
@@ -153,7 +155,7 @@ export function sameItem(a: Item, b: Item): boolean {
     return a.name === b.name && a.verb === b.verb && a.target === b.target && a.detail === b.detail
       && a.diff === b.diff && a.todos === b.todos && a.result === b.result && a.error === b.error
   }
-  return a.kind !== 'tool' && b.kind !== 'tool' && a.text === b.text && !!a.again === !!b.again
+  return a.kind !== 'tool' && b.kind !== 'tool' && a.text === b.text && !!a.again === !!b.again && !!a.warn === !!b.warn
 }
 
 /** A note that a hook in Claude's setup refused something (chat_view.py _blocked): "message" when it was your
@@ -201,7 +203,8 @@ export function items(events: ChatEvent[], cwd = '', draft = '', links: Record<s
       const t = tools.get(e.tool)
       if (t) { t.result = e.text; t.error = e.error }
     } else {
-      const item = { kind: e.kind, id: e.id, text: e.text, ...(e.kind === 'note' && e.hook ? { hook: e.hook } : {}) }
+      const item = { kind: e.kind, id: e.id, text: e.text, ...(e.kind === 'note' && e.hook ? { hook: e.hook } : {}),
+        ...(e.kind === 'note' && e.warn ? { warn: true } : {}) }
       out.push(item)
       if (e.kind === 'user') { mine = item as Item & { kind: 'user' }; mineLine = e.line ?? ''; continue }
     }

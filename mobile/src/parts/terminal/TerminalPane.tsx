@@ -54,7 +54,10 @@ export function TerminalPane({ tab, shown }: { tab: Tab; shown: boolean }) {
       {tab.banners.filter((b) => !(card && b.id === tab.lost)).map((b) => (
         <div key={b.id} className="flex min-h-11 shrink-0 items-center gap-2 border-b border-line bg-accent/15 py-1 pr-1
           pl-4">
-          <span className="min-w-0 flex-1 text-sm break-words">{b.text}</span>
+          <span className="min-w-0 flex-1 text-sm break-words">
+            {b.text}
+            {b.meta && <span className="ml-1.5 text-dim">· {b.meta}</span>}
+          </span>
           {b.button && <Button small kind="primary" className="shrink-0"
             onClick={b.cluster ? () => go('clusters', { cluster: b.cluster! }) : b.action}>{b.button}</Button>}
           <IconBtn icon={X} label={t('phone.sessions.pane.dismiss')} small iconSize={14} onClick={() => dismiss(tab, b.id)} />

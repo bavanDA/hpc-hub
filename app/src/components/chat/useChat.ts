@@ -57,7 +57,7 @@ export function useChat(tab: Tab, shown: boolean) {
         const now = chatState(tab.key)
         const next = merge(now, r)
         put({ ...next, screen: stale ? now.screen : screen })
-        chatRead(tab, now.events, next.events)  // a page it just wrote or named: the page bar
+        chatRead(tab, now.events, next.events, next.cwd)  // a page it just wrote or named: the page bar
       } catch (e) {
         if (!stop) put({ ...chatState(tab.key), error: e instanceof Error ? e.message : String(e) })
       }

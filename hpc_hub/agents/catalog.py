@@ -8,6 +8,8 @@ from ..core.config import AgentSettings
 from ..core.text import t
 from .notes import NOTE
 
+MODEL_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
+
 
 @dataclass(frozen=True)
 class Option:
@@ -19,6 +21,13 @@ class Option:
     prefix: str = ""  # e.g. codex -c model_reasoning_effort=<value>
     switch: bool = False  # flag alone, no value
     blank: str = ""  # what nothing chosen means: the first choice, given to the agent ("" = no flag)
+    dynamic: bool = False  # choices can be refreshed live from the cluster CLI (e.g. agy models)
+
+    def accepts(self, value: str) -> bool:
+        """True when value is in the built-in choices, or a safe live model slug for dynamic options."""
+        if value in {v for v, _ in self.choices}:
+            return True
+        return self.dynamic and bool(MODEL_SLUG.fullmatch(value))
 
     def args(self, value: str) -> list[str]:
         value = value or self.blank
@@ -55,7 +64,7 @@ class Agent:
 
 CLAUDE = Agent("claude", "Claude", t("backend.agents.remote.remoteControl"), t("backend.agents.remote.claudeHint"), (
     Option("model", _option("model"), "--model",
-           (DEFAULT, ("opus", "Opus 5.5"), ("sonnet", "Sonnet 5.5"), ("haiku", "Haiku 5.5"))),
+           (DEFAULT, ("fable", "Fable"), ("opus", "Opus 5.5"), ("sonnet", "Sonnet 5.5"), ("haiku", "Haiku 5.5"))),
     # auto unless you pick another: Claude checks each step itself and asks only when one looks risky
     Option("mode", _option("permissionMode"), "--permission-mode",
            (_choice("", "auto"), _choice("manual", "askBeforeChanges"), _choice("acceptEdits", "acceptEdits"),
@@ -73,7 +82,7 @@ AGY = Agent("agy", "Antigravity", t("backend.agents.remote.remoteControl"),
                                                 ("gemini-4-carbon-high", "Gemini 4 Carbon"),
                                                 ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen"),
                                                 ("claude-opus-5-5-high", "Claude Opus 5.5"),
-                                                ("claude-sonnet-5-5-high", "Claude Sonnet 5.5"))),
+                                                ("claude-sonnet-5-5-high", "Claude Sonnet 5.5")), dynamic=True),
     Option("mode", _option("mode"), "--mode",
            (DEFAULT, _choice("accept-edits", "acceptEdits"), _choice("auto", "auto"), _choice("plan", "planOnly"))),
     Option("effort", _option("effort"), "--effort", EFFORT),
@@ -84,7 +93,7 @@ CURSOR = Agent("cursor", "Cursor", "", "", (
                                                 ("claude-opus-5-thinking-high", "Claude Opus 5"),
                                                 ("claude-sonnet-5-thinking-high", "Claude Sonnet 5"),
                                                 ("gpt-5.6-sol-high", "GPT-5.6 Sol"),
-                                                ("gemini-3.7-flash-high", "Gemini 3.7 Flash"))),
+                                                ("gemini-3.7-flash-high", "Gemini 3.7 Flash")), dynamic=True),
     Option("mode", _option("mode"), "--mode", (DEFAULT, _choice("plan", "planOnly"), _choice("ask", "askReadOnly"))),
     Option("sandbox", _option("sandbox"), "--sandbox",
            (DEFAULT, _choice("enabled", "on"), _choice("disabled", "off")))))

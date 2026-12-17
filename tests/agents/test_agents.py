@@ -108,6 +108,12 @@ def test_cluster_has_all_agents():
 def test_options_add_flags():
     s = AgentSettings(command="claude", model="opus", mode="plan", effort="high")
     assert agents.command(agents.CLAUDE, s) == C + "claude --model opus --permission-mode plan --effort high" + N
+    assert agents.command(agents.CLAUDE, AgentSettings(command="claude", model="fable")) == \
+        C + "claude --model fable --permission-mode auto" + N
+    claude_model = next(o for o in agents.CLAUDE.options if o.key == "model")
+    assert ("fable", "Fable") in claude_model.choices and not claude_model.accepts("gpt")
+    agy_model = next(o for o in agents.AGY.options if o.key == "model")
+    assert agy_model.accepts("gemini-4.5-pro-high") and not agy_model.accepts("--dangerous")
     c = AgentSettings(command="codex", sandbox="workspace-write", approval="never", effort="xhigh")
     assert agents.command(agents.CODEX, c) == \
         X("codex --no-daemon -s workspace-write -a never -c model_reasoning_effort=xhigh")

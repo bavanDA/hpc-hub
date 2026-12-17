@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { call } from '../../rpc'
-import { openSpot } from './openSpot'
+import { matchFoundFile, openSpot } from './openSpot'
 
 vi.mock('../../rpc', () => ({ call: vi.fn() }))
 const rpc = vi.mocked(call)
@@ -67,5 +67,39 @@ describe('a clicked path can show in the file viewer instead', () => {
     await openSpot('wulver', '', { path: '/home/jdoe/proj' }, go, say, view)
     expect(view).not.toHaveBeenCalled()
     expect(go).toHaveBeenCalledWith('code', { cluster: 'wulver', folder: '/home/jdoe/proj' })
+  })
+})
+
+describe('relative file names that live in a subfolder of cwd', () => {
+  const go = vi.fn(), say = vi.fn()
+  beforeEach(() => { rpc.mockReset(); go.mockReset(); say.mockReset() })
+
+  it('matches the shallowest exact path suffix, ignoring partial name matches', () => {
+    expect(matchFoundFile([
+      { path: '/proj/domain.tex', name: 'domain.tex' },
+      { path: '/proj/old/v1/main.tex', name: 'main.tex' },
+      { path: '/proj/paper/main.tex', name: 'main.tex' },
+    ], 'main.tex')).toBe('/proj/paper/main.tex')
+  })
+
+  it('searches under cwd when a clicked relative path like main.tex is not at the root', async () => {
+    rpc
+      .mockResolvedValueOnce([{ path: '/home/jdoe/thesis/main.tex', exists: false }])
+      .mockRejectedValueOnce(new Error('No such file'))
+      .mockResolvedValueOnce([{ path: '/home/jdoe/thesis/paper/main.tex', name: 'main.tex' }])
+    await openSpot('yale', '/home/jdoe/thesis', { path: 'main.tex', line: 5 }, go, say)
+    expect(rpc).toHaveBeenLastCalledWith('code.find_files', { cluster: 'yale', root: '/home/jdoe/thesis', query: 'main.tex' })
+    expect(go).toHaveBeenCalledWith('code', { cluster: 'yale', path: '/home/jdoe/thesis/paper/main.tex', line: '5' })
+    expect(say).not.toHaveBeenCalled()
+  })
+
+  it('reports nothing found when no file under cwd matches', async () => {
+    rpc
+      .mockResolvedValueOnce([{ path: '/home/jdoe/thesis/main.tex', exists: false }])
+      .mockRejectedValueOnce(new Error('No such file'))
+      .mockResolvedValueOnce([{ path: '/home/jdoe/thesis/domain.tex', name: 'domain.tex' }])
+    await openSpot('yale', '/home/jdoe/thesis', { path: 'main.tex' }, go, say)
+    expect(say).toHaveBeenCalledWith('No file or folder at /home/jdoe/thesis/main.tex')
+    expect(go).not.toHaveBeenCalled()
   })
 })

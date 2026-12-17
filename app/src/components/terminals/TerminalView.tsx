@@ -108,7 +108,10 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
     <div className={`absolute inset-0 flex flex-col ${shown ? '' : 'invisible'}`}>
       {tab.banners.filter((b) => !(card && b.id === tab.lost)).map((b) => (
         <div key={b.id} className="flex min-h-11 shrink-0 items-center gap-3 border-b border-line bg-accent/15 py-1 pr-2 pl-4">
-          <span className="min-w-0 flex-1 text-center text-sm">{b.text}</span>
+          <span className="min-w-0 flex-1 text-center text-sm">
+            {b.text}
+            {b.meta && <span className="ml-2 text-dim">· {b.meta}</span>}
+          </span>
           {b.button && <Button kind="suggested" onClick={b.cluster
             ? () => { setActiveCluster(b.cluster!); go('clusters') } : b.action}>{b.button}</Button>}
           <IconButton icon={X} label={t('terminals.view.dismiss')} size={14} onClick={() => dismiss(tab, b.id)} />
