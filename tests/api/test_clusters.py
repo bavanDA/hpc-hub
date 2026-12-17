@@ -151,7 +151,7 @@ def test_a_second_node_request_while_one_waits_is_refused(hub, monkeypatch):
     with pytest.raises(clusters.AlreadyWaiting, match="job 55735758 is still waiting") as e:
         clusters.request_node("sdsc")
     assert e.value.kind == "already-waiting" and not any(c[0] == "request_node" for c in s.calls)
-    assert clusters.waiting_node("sdsc") == {"job": "55735758", "reason": "Priority"}
+    assert clusters.waiting_node("sdsc") == {"job": "55735758", "reason": "Priority", "start": ""}
     clusters.request_node("sdsc", keep_waiting=True)  # keep waiting: the session follows that one
     assert ("request_node", None) in s.calls
     with pytest.raises(RuntimeError, match="isn't waiting"):

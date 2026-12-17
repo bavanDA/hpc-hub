@@ -5,6 +5,7 @@ import { t } from '../../i18n'
 import { useGo } from '../../nav'
 import { call } from '../../rpc'
 import { BUSY, stateLabel, WAITING, type Cluster, type Session } from '../../types/clusters'
+import { startEstimate, useNow, waitingNote } from '../jobs/startTime'
 import { sayStopFailed } from '../stopFailed'
 import { AlertDialog } from '../ui/AlertDialog'
 import { Button } from '../ui/Button'
@@ -24,6 +25,7 @@ export function NotConnected({ cluster, session, what, compact }:
   const busy = !!session && BUSY.includes(session.state)
   // signed in, its job in the queue: say so, not "Connecting" (2026-12-08 report), and stop it as the card does
   const waiting = session?.state === WAITING
+  const now = useNow(waiting && !!session?.waiting_start)
   const dropped = isDropped(session)
 
   const connect = async (force = false) => {
@@ -46,10 +48,12 @@ export function NotConnected({ cluster, session, what, compact }:
   let body
   if (compact) {
     const name = shortName(cluster)
+    const est = waiting ? startEstimate(session?.waiting_start, now) : ''
     body = (
       <div className="flex min-h-[52px] flex-wrap items-center gap-3 rounded-xl border border-line px-[18px] py-2.5">
         <span className="min-w-0 flex-1 text-dim">
-          {waiting ? t('clusters.notConnected.waitingFor', { name })
+          {waiting ? (est ? `${t('clusters.notConnected.waitingFor', { name })} · ${t('clusters.card.waitingEstimate', { when: est })}`
+            : t('clusters.notConnected.waitingFor', { name }))
             : busy ? t('clusters.notConnected.connectingTo', { name }) : dropped ? (session?.reconnecting
             ? t('clusters.notConnected.droppedReconnecting', { name }) : t('clusters.notConnected.droppedReconnect', { name, step: reconnectStep(cluster) }))
             : t('clusters.notConnected.connectToSee', { name })}
@@ -60,7 +64,10 @@ export function NotConnected({ cluster, session, what, compact }:
     )
   } else if (busy) {
     const name = shortName(cluster)
-    body = <EmptyState icon={Unplug} text={session?.detail || (session && stateLabel(session.state))}
+    const detail = session?.detail || (session && stateLabel(session.state))
+    const note = waiting && (session?.waiting_start || session?.waiting_reason)
+      ? waitingNote(session?.waiting_start, session?.waiting_reason, now) : ''
+    body = <EmptyState icon={Unplug} text={note ? (detail ? `${detail} · ${note}` : note) : detail}
       title={waiting ? t('clusters.notConnected.waitingFor', { name }) : t('clusters.notConnected.connectingTitle', { name })}
       action={<Button onClick={stop}>
         <Spinner size={14} />{waiting ? t('clusters.card.stopWaiting') : t('clusters.signIn.stop')}</Button>} />

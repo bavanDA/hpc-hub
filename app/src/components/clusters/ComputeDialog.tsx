@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { t } from '../../i18n'
 import { call, type CallError } from '../../rpc'
 import { summary, type Cluster, type Profile } from '../../types/clusters'
 import { ConfirmDialog } from '../e/ConfirmDialog'
@@ -7,6 +8,7 @@ import { EButton } from '../e/EButton'
 import { EDialog } from '../e/EDialog'
 import { MainButton } from '../e/MainButton'
 import { ToggleRow } from '../e/ToggleRow'
+import { startEstimate } from '../jobs/startTime'
 import { sayStopFailed } from '../stopFailed'
 import { Spinner } from '../ui/Spinner'
 import { useToast } from '../useToast'
@@ -16,7 +18,7 @@ import { clusterSnapshot, putCluster } from './store'
 import { afterRequest, freshArgs, ownLiveNode, type NodeChoice } from './freshNode'
 import { StillRunning } from './StillRunning'
 
-type Waiting = { job: string; reason: string }
+type Waiting = { job: string; reason: string; start?: string }
 
 export const ASK = 'Ask before each request'
 const ASK_SUB = 'Shows this window when you connect.'
@@ -82,9 +84,11 @@ export function ComputeDialog({ cluster: c, onClose, fresh = false }:
     } catch (e) { sayStopFailed(toast, e, () => cancelWaiting(job)) }  // a second request is refused while it waits
   }
 
+  const est = waiting ? startEstimate(waiting.start) : ''
   const question = waiting && <ConfirmDialog title={`You already asked for a node on ${shortName(c)}`}
     text={<><p>Job {waiting.job} is still waiting in the queue
-      {waiting.reason ? ` (Slurm says: ${waiting.reason})` : ''}. Asking again would put a second job in the
+      {waiting.reason ? ` (Slurm says: ${waiting.reason})` : ''}
+      {est ? t('clusters.card.waitingEstimateInline', { when: est }) : ''}. Asking again would put a second job in the
       queue.</p><p>Keep waiting for it, or cancel it and ask again.</p></>}
     keep="Keep waiting" confirm="Cancel it" danger onKeep={keepWaiting}
     onConfirm={() => void cancelWaiting(waiting.job)} onClose={() => setWaiting(null)} />

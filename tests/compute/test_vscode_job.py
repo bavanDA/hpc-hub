@@ -96,6 +96,12 @@ def test_the_command_ends_with_its_marker():
     assert vscode_job.status_command("42").rstrip().endswith("echo @@end")
 
 
+def test_queued_start_time_attaches_cluster_timezone():
+    raw = "@@state PENDING||Resources|2026-12-16T18:10:00\n@@done \n@@tz -0800\n@@log\n\n@@end\n"
+    got = vscode_job.status("42", raw)
+    assert got["phase"] == "queued" and got["start"] == "2026-12-16T18:10:00-08:00"
+
+
 # -- the VS Code command line, installed when the cluster has none (2026-12-01 report from a Mac) -------------------
 
 import shutil  # noqa: E402

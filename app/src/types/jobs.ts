@@ -25,6 +25,7 @@ export type Job = {
   limit_seconds: number
   elapsed_text: string // "1 h 12 min"; "" while waiting
   limit_text: string // "4 h", "3 days"
+  estimated_start?: string // Slurm's estimated start time (ISO-8601 with cluster offset) while pending; "" if unknown
   reason: string // why it waits, in words; "" unless pending
   qos_shown: string // the QoS when it isn't the usual one; else ""
   cancellable: boolean // yours, and still running or waiting

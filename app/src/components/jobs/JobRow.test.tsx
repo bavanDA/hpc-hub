@@ -33,4 +33,17 @@ describe('a job row', () => {
   it('names them on the phone too', () => {
     expect(phoneRow).toContain('{j.gpu && ')
   })
+  it('shows the estimated start time for a pending job when Slurm provides one', () => {
+    const soon = new Date(Date.now() + 12 * 60_000).toISOString()
+    const pendingWithEst = { ...job(''), state: 'PENDING', elapsed: '0:00', elapsed_text: '', where: '(Resources)',
+      reason: 'Waiting: not enough free nodes yet', estimated_start: soon }
+    const out = renderToStaticMarkup(<table><tbody><JobRow job={pendingWithEst} cols={COLUMNS}
+      anyCancel={false} picked={false} onPick={noop} onOpen={noop} onCancel={noop} /></tbody></table>)
+    expect(out).toMatch(/Starts ~1[12] min/)
+    expect(out).toContain('Estimated start:')
+    const pendingWithoutEst = { ...pendingWithEst, estimated_start: '' }
+    const fallback = renderToStaticMarkup(<table><tbody><JobRow job={pendingWithoutEst} cols={COLUMNS}
+      anyCancel={false} picked={false} onPick={noop} onOpen={noop} onCancel={noop} /></tbody></table>)
+    expect(fallback).toContain('not started')
+  })
 })

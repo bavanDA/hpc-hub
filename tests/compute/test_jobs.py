@@ -136,3 +136,15 @@ def test_the_command_runs_in_a_shell(tmp_path, scope, account):
                          env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "USER": "jdoe"})
     job, = jobs.parse_jobs(out.stdout)
     assert (job.job_id, job.billing) == ("21", 40) and "gres/gpu=1" in job.tres
+
+
+def test_pending_jobs_keep_estimated_start_with_cluster_timezone():
+    text = (
+        "101|train|jdoe|gpu|PENDING|0:00|4:00:00|4|16G|(Resources)|normal|101|2026-12-16T18:30:00\n"
+        "102|wait|jdoe|gpu|PENDING|0:00|4:00:00|4|16G|(Priority)|normal|102|N/A\n"
+        f"{jobs.TZ_MARK}\n"
+        "-0800\n"
+    )
+    a, b = jobs.parse_jobs(text)
+    assert a.start_time == "2026-12-16T18:30:00-08:00"
+    assert b.start_time == ""

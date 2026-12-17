@@ -89,3 +89,51 @@ def test_only_hpc_hubs_own_jobs_are_ours():
         assert slurm.is_ours(name), name
     for name in ("bash", "claude", "bench_b", "hpc-hubby", "my-hpc-hub", "HPC-HUB", ""):
         assert not slurm.is_ours(name), name
+
+
+def _fake_squeue(tmp_path, monkeypatch, script):
+    """A stand-in squeue on PATH, run for real in bash as the cluster's shell would."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "squeue"
+    fake.write_text("#!/bin/bash\n" + script)
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+
+
+def test_a_squeue_with_no_answer_is_never_read_as_an_empty_queue(tmp_path, monkeypatch):
+    """The estimated start look adds `date` after squeue: squeue's failure must still raise. Read as "no job", a
+    busy Slurm would end the wait as "left the queue" and put a second node request in the queue."""
+    import subprocess
+
+    import pytest
+
+    from tests.helpers import LocalShell
+
+    _fake_squeue(tmp_path, monkeypatch, 'echo "squeue: error: Socket timed out on send/recv" >&2; exit 1\n')
+    with pytest.raises(subprocess.CalledProcessError):
+        slurm.job_status(LocalShell(), "812345")
+    with pytest.raises(subprocess.CalledProcessError):
+        slurm.waiting_job(LocalShell())
+
+
+def test_job_status_reads_the_estimated_start_and_a_job_that_left(tmp_path, monkeypatch):
+    from tests.helpers import LocalShell
+
+    _fake_squeue(tmp_path, monkeypatch, 'echo "PENDING|Priority|2026-12-16T21:15:00"\n')
+    state, reason, start = slurm.job_status(LocalShell(), "812345")
+    assert (state, reason) == ("PENDING", "Priority")
+    assert start.startswith("2026-12-16T21:15:00") and start[-6] in "+-" and start[-3] == ":"
+    (tmp_path / "bin" / "squeue").write_text('#!/bin/bash\necho "PENDING|None|N/A"\n')
+    assert slurm.job_status(LocalShell(), "812345") == ("PENDING", "", "")
+    (tmp_path / "bin" / "squeue").write_text(
+        '#!/bin/bash\necho "slurm_load_jobs error: Invalid job id specified" >&2; exit 1\n')
+    assert slurm.job_status(LocalShell(), "812345") == ("", "", "")
+
+
+def test_normalize_start_takes_only_a_real_time():
+    for empty in ("", "N/A", "Unknown", "None", "(null)", "  ", "Tomorr 10:00", "12:30:00"):
+        assert slurm.normalize_start(empty, "-0500") == ""
+    assert slurm.normalize_start("2026-12-16T21:15:00", "-0500") == "2026-12-16T21:15:00-05:00"
+    assert slurm.normalize_start("2026-12-16T21:15:00", "") == "2026-12-16T21:15:00"
+    assert slurm.normalize_start("2026-12-16T21:15:00", "EST") == "2026-12-16T21:15:00"

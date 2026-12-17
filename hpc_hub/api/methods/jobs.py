@@ -29,7 +29,8 @@ def su_text(j: JobInfo, spent: float | None = None, most: float | None = None) -
     return f"{spent:,.1f}"
 
 
-FIELDS = tuple(f.name for f in fields(JobInfo) if f.name != "tres")  # the window gets its GPUs in words
+# GPUs in words; estimated_start is added below
+FIELDS = tuple(f.name for f in fields(JobInfo) if f.name not in ("tres", "start_time"))
 
 
 def job_json(j: JobInfo, me: str, cluster_id: str = "") -> dict:
@@ -43,6 +44,7 @@ def job_json(j: JobInfo, me: str, cluster_id: str = "") -> dict:
             "su": su_text(j, spent, most), "seconds": ran, "limit_seconds": limit,
             "elapsed_text": "" if pending else job_text.duration_text(ran),
             "limit_text": job_text.duration_text(limit) if limit else t("backend.jobs.noLimit"),
+            "estimated_start": j.start_time if pending else "",
             "reason": job_text.reason_text(j.where) if pending else "", "qos_shown": job_text.shown_qos(j),
             "cancellable": bool(me) and j.user == me and j.state in CANCELLABLE}
 

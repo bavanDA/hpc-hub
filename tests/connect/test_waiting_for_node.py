@@ -109,6 +109,26 @@ def test_files_stay_usable_while_waiting_and_switch_to_compute_node(wait):
     assert s.connected and s.ssh.work_node == "n0042"
 
 
+def test_follow_waiting_tracks_estimated_start_and_reason(wait):
+    seen = []
+
+    def record(s):
+        seen.append((s.waiting_job, s.waiting_start, s.waiting_reason))
+
+    s, got = wait(Ssh(
+        "PENDING|Resources|2026-12-16T21:15:00\nTZ|-0500",
+        "PENDING|Priority|2026-12-16T21:20:00\nTZ|-0500",
+        "RUNNING|None|2026-12-16T21:16:00\nTZ|-0500",
+    ), each_wait=record)
+    assert got == "granted"
+    assert seen == [
+        (JOB, "2026-12-16T21:15:00-05:00", "Waiting: not enough free nodes yet"),
+        (JOB, "2026-12-16T21:20:00-05:00", "Waiting: higher-priority jobs go first"),
+    ]
+    s._set(State.CONNECTED)
+    assert (s.waiting_job, s.waiting_start, s.waiting_reason) == ("", "", "")
+
+
 @pytest.mark.parametrize("how", ["stopped", "refused", "granted"])
 def test_an_agent_that_joins_a_wait_never_asks_for_a_second_node(monkeypatch, how):
     """An agent started while the card waits for a node waits for that same request. You pressing Stop waiting, or
@@ -172,3 +192,22 @@ def test_fresh_request_node_allocates_even_when_a_node_already_runs(monkeypatch)
     assert reused == []
     assert s.allocation is new
     assert s.state == State.CONNECTED
+
+
+def test_while_salloc_waits_the_card_gets_the_estimate_and_a_failed_look_is_skipped():
+    """_watch_pending: one squeue per tick while salloc waits; a look with no answer changes nothing, and the watch
+    ends once the job runs (salloc then says so itself)."""
+    s = ClusterSession(ClusterConfig(id="t", name="Test", host="login.example.edu"), None, Listener())
+    s.state, s.ssh = State.ALLOCATING, Ssh(
+        "PENDING|Resources|2026-12-16T21:15:00\nTZ|-0500", SLOW, "RUNNING|None|N/A\nTZ|-0500", "PENDING|x|y")
+    ticks = []
+
+    class Done:
+        def wait(self, seconds):
+            ticks.append(seconds)
+            return False
+    s._watch_pending(JOB, Done())
+    assert s.ssh.asked == 3 and s.ssh.states == ["PENDING|x|y"]  # stopped at RUNNING
+    assert (s.waiting_job, s.waiting_start, s.waiting_reason) == (
+        JOB, "2026-12-16T21:15:00-05:00", "Waiting: not enough free nodes yet")
+    assert ticks[1:] == [30.0, 30.0]  # no faster than Slurm's backfill makes a new estimate

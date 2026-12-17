@@ -7,6 +7,7 @@ import { t, tx, type TextKey } from '../../i18n'
 import { useGo } from '../../nav'
 import type { Target, VsStatus } from '../../types/tools'
 import { openLink } from '../app/openLink'
+import { startEstimate } from '../jobs/startTime'
 import { EButton } from '../e/EButton'
 import { List } from '../e/List'
 import { ReportLink } from '../report/ReportLink'
@@ -57,13 +58,7 @@ function Step({ state, title, sub, children }:
 
 const ORDER = ['queued', 'starting', 'login', 'ready'] as const
 
-function when(start: string) {
-  const at = new Date(start)
-  if (Number.isNaN(at.getTime())) return ''
-  const mins = Math.round((at.getTime() - Date.now()) / 60000)
-  const clock = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  return mins <= 1 ? t('terminals.tools.vscode.anyMoment') : mins < 90 ? t('terminals.tools.vscode.inAbout', { minutes: mins, clock }) : t('terminals.tools.vscode.around', { clock })
-}
+const when = (start: string) => startEstimate(start)
 
 // Slurm's reason for the wait, in words
 const WAIT: Record<string, TextKey> = { Priority: 'terminals.tools.vscode.waitPriority', Resources: 'terminals.tools.vscode.waitResources' }

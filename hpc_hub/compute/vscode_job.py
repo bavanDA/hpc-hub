@@ -9,6 +9,7 @@ from ..core.text import t
 from ..terminals import links
 from .job_log import log_path
 from .sbatch import BATCH_DIR
+from .slurm import normalize_start
 
 JOB_NAME = "hpc-hub-vscode"
 CLI_DIR = "$HOME/vscode_cli"
@@ -49,7 +50,8 @@ def status_command(job_id: str) -> str:
     fallback = f"$HOME/{BATCH_DIR}/{JOB_NAME}-{j}.out"
     return (f"q=$(squeue -h -j {j} -o '%T|%N|%r|%S' 2>/dev/null | head -1); echo \"@@state $q\"; "
             f"d=; [ -z \"$q\" ] && d=$(sacct -n -X -P -j {j} -o State,ExitCode 2>/dev/null | head -1); "
-            f"echo \"@@done $d\"; f=$({log_path(job_id)}); [ -n \"$f\" ] || f=\"{fallback}\"; "
+            f"echo \"@@done $d\"; echo \"@@tz $(date +%z 2>/dev/null)\"; f=$({log_path(job_id)}); "
+            f"[ -n \"$f\" ] || f=\"{fallback}\"; "
             f"echo @@log; [ -f \"$f\" ] && tail -c {LOG_BYTES} \"$f\"; echo; echo @@end")
 
 
@@ -86,7 +88,7 @@ def status(job_id: str, out: str) -> dict:
         "job": job_id, "state": state or done[0].split(" ")[0],
         "node": node if node and not node.startswith("(") else "",
         "reason": "" if reason in ("", "None") else reason,
-        "start": "" if start in ("", "N/A", "Unknown") else start,
+        "start": normalize_start(start, _field(out, "tz")),
         "tunnel": links.tunnel_name(tunnel.url) if tunnel else "", "url": tunnel.url if tunnel else "",
         "home": "/" + "/".join(tunnel.url.split("/")[5:]) if tunnel else "",
         "device": {"url": device.url, "code": device.code} if device and not tunnel else None,

@@ -7,14 +7,15 @@ from dataclasses import dataclass
 
 from ..core.ssh import SshMaster
 from ..core.text import t
-from .slurm import SlurmError
+from .slurm import SlurmError, normalize_start
 
 MINE, HISTORY, ALL, GROUP = "mine", "history", "all", "group"
 SCOPES = (MINE, GROUP, HISTORY, ALL)
-SQUEUE_FORMAT = "%i|%j|%u|%P|%T|%M|%l|%C|%m|%R|%q|%A"  # %A: the number of one job of an array, as -O JobID says it
+# %A: array job's single id, as -O JobID says it; %S: actual or estimated start time
+SQUEUE_FORMAT = "%i|%j|%u|%P|%T|%M|%l|%C|%m|%R|%q|%A|%S"
 SACCT_FIELDS = "JobID,JobName,User,Partition,State,Elapsed,Timelimit,AllocCPUS,ReqMem,NodeList,QOS,AllocTRES"
 MAX_ROWS = 5000
-BILLING, QOS_LIST = "HPCHUB_BILLING", "HPCHUB_QOS"
+BILLING, QOS_LIST, TZ_MARK = "HPCHUB_BILLING", "HPCHUB_QOS", "HPCHUB_TZ"
 # what each QoS charges
 QOS_PART = f"echo {QOS_LIST}; sacctmgr -n -P show qos format=name,usagefactor 2>/dev/null"
 
@@ -35,6 +36,7 @@ class JobInfo:
     tres: str = ""  # what Slurm counts for it: "cpu=4,mem=16G,node=1,billing=4,gres/gpu=1,gres/gpu:a100=1"
     billing: float = 0  # SU charged per hour (Slurm's billing TRES); 0 = unknown
     factor: float = 1.0  # the QoS usage factor: 0 means free
+    start_time: str = ""  # estimated or actual start time (ISO-8601 with cluster offset when known)
 
     @property
     def from_app(self) -> bool:
@@ -78,7 +80,8 @@ def _queued(who: str) -> str:
     """The queued jobs of who (squeue's options), then what Slurm counts for each: its billing and its GPUs, which
     squeue -o has no field for. For the same jobs: yours only left the GPU jobs of your group without their GPUs."""
     return (f"squeue -h{who} -o {shlex.quote(SQUEUE_FORMAT)} | head -n {MAX_ROWS}; echo {BILLING}; "
-            f"squeue -h{who} -O 'JobID:|,tres-alloc:|' 2>/dev/null | head -n {MAX_ROWS}; {QOS_PART}")
+            f"squeue -h{who} -O 'JobID:|,tres-alloc:|' 2>/dev/null | head -n {MAX_ROWS}; {QOS_PART}; "
+            f"echo {TZ_MARK}; date +%z 2>/dev/null")
 
 
 def jobs_command(scope: str, days: int = 7, account: str = "") -> str:
@@ -100,11 +103,15 @@ def _billing(tres: str) -> int:
 
 def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
     """per_su: Slurm's billing number for 1 SU an hour on this cluster."""
-    jobs, tres, ids, factors, part = [], {}, {}, {}, ""
+    jobs, tres, ids, factors, part, tz = [], {}, {}, {}, "", ""
     for line in text.splitlines():
         line = line.strip()
-        if line in (BILLING, QOS_LIST):
+        if line in (BILLING, QOS_LIST, TZ_MARK):
             part = line
+            continue
+        if part == TZ_MARK:
+            if line and not tz:
+                tz = line
             continue
         parts = line.split("|")
         if part == BILLING and len(parts) >= 2:
@@ -114,19 +121,22 @@ def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
                 factors[parts[0]] = float(parts[1])
             except ValueError:  # quiet: a QOS without a number counts as 1
                 pass
-        elif not part and len(parts) in (10, 11, 12) and parts[0]:
+        elif not part and len(parts) in (10, 11, 12, 13) and parts[0]:
             parts[4] = parts[4].split()[0] if parts[4] else ""  # "CANCELLED by 123" -> CANCELLED
             job = JobInfo(*parts[:11])
             if len(parts) == 12 and "=" in parts[11]:  # sacct's AllocTRES
                 job.tres = parts[11]
-            elif len(parts) == 12:  # squeue's %A
+            elif len(parts) >= 12:  # squeue's %A (and optional %S)
                 ids[job.job_id] = parts[11]
+                if len(parts) == 13:
+                    job.start_time = parts[12]
             jobs.append(job)
     for j in jobs:
         # a job of an array is 812345_7 in the list and a number of its own in the second part
         j.tres = j.tres or tres.get(ids.get(j.job_id, ""), "") or tres.get(j.job_id, "")
         j.billing = _billing(j.tres) / per_su
         j.factor = factors.get(j.qos, 1.0)
+        j.start_time = normalize_start(j.start_time, tz)
     return jobs
 
 

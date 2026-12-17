@@ -2,10 +2,18 @@ import { t } from '../../i18n'
 import type { Job } from '../../types/jobs'
 import { Meter } from '../ui/Meter'
 import { timeShare } from './format'
+import { shortStartEstimate, startEstimate } from './startTime'
 
-/** Running: a small bar and "1 h 12 min of 4 h". Waiting: "not started". Timed out: a full red bar. */
+/** Running: a small bar and "1 h 12 min of 4 h". Waiting: estimated start when Slurm gives one, else "not started". */
 export function TimeUsed({ job: j }: { job: Job }) {
-  if (j.state === 'PENDING') return <span className="text-dim">{t('clusters.jobs.timeUsed.notStarted')}</span>
+  if (j.state === 'PENDING') {
+    const est = shortStartEstimate(j.estimated_start)
+    if (!est) return <span className="text-dim">{t('clusters.jobs.timeUsed.notStarted')}</span>
+    return (
+      <span className="text-dim" title={t('clusters.jobs.timeUsed.estimatedTitle', { when: startEstimate(j.estimated_start) })}>
+        {t('clusters.jobs.timeUsed.startsIn', { when: est })}</span>
+    )
+  }
   return (
     <span className="flex items-center gap-2"
       title={t('clusters.jobs.timeUsed.title', { elapsed: j.elapsed_text, limit: j.limit_text })}>

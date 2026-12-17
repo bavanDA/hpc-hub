@@ -15,6 +15,7 @@ import { sayStopFailed } from '@shared/components/stopFailed'
 import { ClusterBringNote } from '@shared/components/terminals/workspace/Notes'
 import { IconTile } from '@shared/components/ui/IconTile'
 import { Spinner } from '@shared/components/ui/Spinner'
+import { useNow, waitingNote } from '@shared/components/jobs/startTime'
 import { t, tx } from '@shared/i18n'
 import { useGo } from '@shared/nav'
 import { call } from '@shared/rpc'
@@ -53,6 +54,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const connected = s.connected ?? s.state === 'Connected'
   const vpnOnly = s.state === 'Connected' && !connected
   const left = useTimeLeft(c.id, s.job ?? '')
+  const now = useNow(s.state === WAITING && !!s.waiting_start)
   const short = shortName(c)
   const [word, tone] = status(s, vpnOnly)
   const close = () => setOpen('')
@@ -123,7 +125,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
           </div>
         )}
         {s.state === WAITING && <p className="-mt-1 text-sm text-dim">
-          {t('phone.clusters.card.waiting')}</p>}
+          {s.waiting_start || s.waiting_reason ? waitingNote(s.waiting_start, s.waiting_reason, now) : t('phone.clusters.card.waiting')}</p>}
 
         {connected && <>
           {s.state !== WAITING && <div className="flex items-center gap-2.5">

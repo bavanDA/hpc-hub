@@ -179,7 +179,7 @@ def detail_groups(d: dict[str, str], cluster_id: str = "") -> list[dict]:
         ("status", [
             ("state", state_text(state, reason)),
             ("runTime", run_time),
-            ("started", when("StartTime", "Start")),
+            ("estimatedStart" if state == "PENDING" else "started", when("StartTime", "Start")),
             ("ends" if active else "ended", when("EndTime", "End")),
             ("submitted", when("SubmitTime", "Submit")),
             ("exitCode", "" if active else exit_text(get("ExitCode"))),
