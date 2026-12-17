@@ -32,7 +32,10 @@ from .text import t
 
 KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"  # where Windows' own OpenSSH keeps them too
 OPTIONS: dict = {}  # more asyncssh connect options (tests leave your keys and agent out)
-TOKEN = os.environ.setdefault(ssh_bridge.TOKEN_ENV, secrets.token_hex(16))  # children inherit it
+# the bridge's token: handed only to the bridge processes argv() starts (ssh_bridge.env_for), never put in
+# os.environ, where every program HPC Hub starts would inherit it
+TOKEN = secrets.token_hex(16)
+LINE_LIMIT = 16 * 1024 * 1024  # a request line: a command can be longer than asyncio's 64 KiB default
 AUTH = "publickey,keyboard-interactive,password"
 SHELL = "exec bash --norc --noprofile"
 TRIES = 3
@@ -438,11 +441,12 @@ class AsyncSshMaster(SshMaster):
                      "Signing in without them.")
             conn, _ = await connect(config=[])
         try:
-            self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0)
+            self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0, limit=LINE_LIMIT)
         except OSError:
             conn.close()
             raise
         self._port = self._bridge.sockets[0].getsockname()[1]
+        ssh_bridge.register(self._port, TOKEN)
         self._conn = conn
         if _sleeping:
             conn.set_keepalive(0, 0)
@@ -499,6 +503,7 @@ class AsyncSshMaster(SshMaster):
     def stop(self) -> None:
         self.close_shells()
         conn, bridge, listeners = self._conn, self._bridge, self._listeners
+        ssh_bridge.forget(self._port)
         self._conn, self._bridge, self._listeners, self._port = None, None, [], 0
         if conn or bridge:
             try:

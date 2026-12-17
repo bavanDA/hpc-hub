@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -41,6 +42,7 @@ def _restore_bridge_env(monkeypatch):
     """Keep bridge env/token isolated per test so later asyncssh tests see their own token."""
     prev_env = os.environ.get(ssh_bridge.TOKEN_ENV)
     monkeypatch.setattr(ssh_async, "TOKEN", ssh_async.TOKEN)
+    monkeypatch.setattr(ssh_bridge, "_tokens", {})
     yield
     if prev_env is None:
         os.environ.pop(ssh_bridge.TOKEN_ENV, None)
@@ -122,7 +124,8 @@ def test_keeper_bridge_forward_pty_and_sleep_pace(sshd, keeper, tmp_path):
     m.start(timeout=30)
     try:
         # Bridge argv works directly against the keeper's bridge port
-        res = subprocess.run(m.argv("cat; exit 4"), input=b"hello", capture_output=True, timeout=30)
+        argv = m.argv("cat; exit 4")
+        res = subprocess.run(argv, input=b"hello", capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
         assert (res.returncode, res.stdout) == (4, b"hello")
 
         # Port forwarding works
@@ -190,9 +193,9 @@ def test_keeper_state_file_and_env_never_leak_keeper_token(keeper):
     assert server.token not in raw_text
     assert server.bridge_token not in raw_text
 
-    # Keeper token is never placed in os.environ; bridge token is strictly separate.
+    # Neither token is placed in os.environ; the bridge token is strictly separate.
     assert ssh_keeper.TOKEN_ENV not in os.environ
-    assert os.environ.get(ssh_bridge.TOKEN_ENV) == server.bridge_token
+    assert ssh_bridge.TOKEN_ENV not in os.environ
     assert server.bridge_token != server.token
 
     # Calling the keeper control RPC with bridge_token (or a bad token) is rejected.
@@ -303,8 +306,14 @@ def test_ensure_keeper_subprocess_replaces_outdated_keeper_without_piling_up(tmp
     monkeypatch.setattr(ssh_keeper, "_tokens", {})
     monkeypatch.setenv("HPC_HUB_SSH_KEEPER_IDLE", "60")
     monkeypatch.setenv("HPC_HUB_SSH_KEEPER_TAG", "build-1")
+    # the keepers started here keep their token in a keyring of their own, never the real one (tests/keeper_child.py)
+    keyring_log = tmp_path / "keyring.log"
+    monkeypatch.setattr(ssh_keeper, "CHILD", "tests.keeper_child")
+    monkeypatch.setenv("HPC_HUB_TEST_KEYRING_LOG", str(keyring_log))
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
     first = ssh_keeper.ensure_keeper(state_path, wait=15.0)
     try:
+        assert "store" in keyring_log.read_text(encoding="utf-8").split()
         raw = json.loads(state_path.read_text(encoding="utf-8"))
         assert "token" not in raw and "bridge_token" not in raw
         assert first["tag"] == "build-1"
@@ -333,3 +342,120 @@ def test_code_tag_tracks_version_and_quickfix_number(monkeypatch):
     monkeypatch.setenv("HPC_HUB_QUICKFIX_NUMBER", "7")
     assert ssh_keeper.code_tag() == "0.2.10+qf7"
     assert ssh_keeper.code_tag() != base
+
+
+def _serve(server):
+    t = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
+    t.start()
+    deadline = time.monotonic() + 10
+    while not ssh_keeper._live_state(server.path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert ssh_keeper._live_state(server.path)
+    return t
+
+
+def slow(ask, seconds: float):
+    """A person who takes a while to type the password (and approve Duo)."""
+    def answer(prompt: str) -> str | None:
+        if prompts.classify(prompt) == prompts.PASSWORD:
+            time.sleep(seconds)
+        return ask(prompt)
+    return answer
+
+
+def test_a_slow_sign_in_keeps_a_fresh_keeper_up(sshd, tmp_path, monkeypatch):
+    """2026-12-17 review: the keeper quit after 15 s with no login kept, counting a sign-in still waiting for the
+    password or Duo as nothing: the sign-in failed and the approved Duo push was lost."""
+    monkeypatch.setattr(ssh_keeper, "_tokens", {})
+    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=0.5)
+    t = _serve(server)
+    cfg = ClusterConfig(id="wulver", name="Wulver", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=slow(answers([]), 2.0),
+                                       keeper_state=server.path)
+    try:
+        m.start(timeout=30)
+        assert m.alive() and t.is_alive()
+    finally:
+        m.stop()
+        t.join(timeout=10)
+
+
+def test_a_draining_keeper_waits_for_a_sign_in_in_progress(sshd, tmp_path, monkeypatch):
+    """An outdated keeper ends when its last login does, but not in the middle of the next one's sign-in."""
+    monkeypatch.setattr(ssh_keeper, "_tokens", {})
+    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=60.0)
+    t = _serve(server)
+    one = ssh_keeper.PersistentSshMaster(ClusterConfig(id="a", name="A", host="127.0.0.1", port=sshd.port), "u", {},
+                                         lambda _: None, ask=answers([]), keeper_state=server.path)
+    one.start(timeout=30)
+    server.draining = True
+    two = ssh_keeper.PersistentSshMaster(ClusterConfig(id="b", name="B", host="127.0.0.1", port=sshd.port), "u", {},
+                                         lambda _: None, ask=slow(answers([]), 2.0), keeper_state=server.path)
+    errors: list[Exception] = []
+
+    def sign_in():
+        try:
+            two.start(timeout=30)
+        except Exception as e:  # noqa: BLE001 - the test says which
+            errors.append(e)
+    signing = threading.Thread(target=sign_in)
+    signing.start()
+    time.sleep(0.5)  # B is waiting for its password now
+    one.stop()  # the last finished login goes
+    signing.join(30)
+    try:
+        assert not errors and two.alive()
+    finally:
+        two.stop()
+        t.join(timeout=10)
+    assert not t.is_alive()  # then it ends
+
+
+def test_a_request_longer_than_64_kib_reaches_the_cluster(sshd, keeper):
+    """Setting up an AI agent sends about 73 KB in one request (agents/notes.py prepare); asyncio's default limit of
+    64 KiB a line closed the connection, so the agent's tools never got installed on Windows."""
+    _server, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        long = ": " + "x" * 100_000 + "; echo through"
+        assert m.on_login(long, fast=False).stdout.strip() == "through"
+        argv = m.argv(long)  # the bridge's own request line too
+        res = subprocess.run(argv, capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
+        assert (res.returncode, res.stdout.strip()) == (0, b"through")
+    finally:
+        m.stop()
+
+
+def test_the_bridge_token_reaches_the_bridge_only(sshd, keeper):
+    """2026-12-17 review: the bridge's token was in the backend's environment, so every program HPC Hub started
+    (an editor, a browser, an AI agent's tools) could use it to run commands on the cluster."""
+    server, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        assert m.alive()
+        assert ssh_bridge.TOKEN_ENV not in os.environ
+        seen = subprocess.run([sys.executable, "-c", f"import os; print(os.environ.get({ssh_bridge.TOKEN_ENV!r}, ''))"],
+                              capture_output=True, text=True, timeout=30)
+        assert seen.stdout.strip() == ""
+        argv = m.argv("echo hi")
+        assert ssh_bridge.env_for(argv)[ssh_bridge.TOKEN_ENV] == server.bridge_token
+        assert ssh_bridge.TOKEN_ENV not in ssh_bridge.env_for([sys.executable, "-c", "pass"])
+        res = subprocess.run(argv, capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
+        assert res.stdout.strip() == b"hi"
+        refused = subprocess.run(argv, capture_output=True, timeout=30)  # a program without the token
+        assert refused.returncode != 0 and b"hi" not in refused.stdout
+    finally:
+        m.stop()
+
+
+def test_a_restarted_backend_finds_the_keeper_with_a_stale_cached_token(keeper, monkeypatch):
+    """The token kept in memory is by state file now (a one-file build's launcher pid isn't the keeper's), so an
+    old one can be left there: the keyring's then, and the running keeper is never taken for dead."""
+    server, state_path = keeper
+    ssh_keeper._remember_token(state_path, 1, "stale" * 8)
+    live = ssh_keeper._live_state(state_path)
+    assert live is not None and live["token"] == server.token

@@ -8,7 +8,7 @@ import subprocess
 import time
 from collections.abc import Callable
 
-from ..core import applog
+from ..core import applog, ssh_bridge
 from ..core.ssh import REFUSED, REFUSED_WAITS, SshMaster
 from ..core.text import t
 from ..files import remote_fs, transfer
@@ -25,6 +25,7 @@ def _run_ssh(ssh: SshMaster, command: str, data: bytes | None = None,
         argv = ssh.node_argv(command) if use_node else ssh.argv(command)
         if not use_node and argv == ssh.node_argv(command):
             break
+        kwargs["env"] = ssh_bridge.env_for(argv)
         for wait in (*REFUSED_WAITS, None):
             res = subprocess.run(argv, **kwargs)
             err = res.stderr.decode(errors="replace")

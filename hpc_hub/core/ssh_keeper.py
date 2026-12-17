@@ -51,6 +51,7 @@ except ImportError:  # quiet: Windows, which locks with msvcrt
     fcntl = None
 
 FLAG = "--ssh-keeper"
+CHILD = "hpc_hub.core.ssh_keeper"  # the module a keeper runs from source (tests run one that keeps the keyring fake)
 TOKEN_ENV = ssh_bridge.KEEPER_TOKEN_ENV
 KEYRING_CLUSTER = "ssh-keeper"
 KEYRING_KIND = "token"
@@ -72,7 +73,9 @@ ALLOWED_CMDS = frozenset({
 
 _spawn_lock = threading.Lock()
 _tokens_lock = threading.Lock()
-_tokens: dict[tuple[Path, int], str] = {}
+# the keeper token this backend handed over, by state file: not by pid, since in the one-file Windows build the
+# process started (a launcher) isn't the one that runs the keeper and writes its pid
+_tokens: dict[Path, str] = {}
 _made: dict[tuple, Path] = {}
 _exe_hashes: dict[tuple, str] = {}
 
@@ -284,12 +287,12 @@ def _owner_id(path: Path, pid: int, since: str) -> str:
 
 def _remember_token(path: Path, pid: int, token: str) -> None:
     with _tokens_lock:
-        _tokens[(_norm_path(path), pid)] = token
+        _tokens[_norm_path(path)] = token
 
 
 def _forget_token(path: Path, pid: int) -> None:
     with _tokens_lock:
-        _tokens.pop((_norm_path(path), pid), None)
+        _tokens.pop(_norm_path(path), None)
 
 
 def _save_keyring_token(path: Path, pid: int, since: str, token: str) -> bool:
@@ -302,12 +305,18 @@ def _save_keyring_token(path: Path, pid: int, since: str, token: str) -> bool:
         return False
 
 
-def _load_token(path: Path, pid: int, since: str) -> str:
-    key = (_norm_path(path), pid)
+def _cached_token(path: Path) -> str:
     with _tokens_lock:
-        cached = _tokens.get(key)
-    if cached:
+        return _tokens.get(_norm_path(path), "")
+
+
+def _load_token(path: Path, pid: int, since: str) -> str:
+    if cached := _cached_token(path):
         return cached
+    return _keyring_token(path, pid, since)
+
+
+def _keyring_token(path: Path, pid: int, since: str) -> str:
     owner = _owner_id(path, pid, since)
     try:
         credentials._forget({"cluster": KEYRING_CLUSTER, "kind": KEYRING_KIND})
@@ -402,16 +411,26 @@ def _live_state(path: Path | None = None) -> dict | None:
         now = _started(state["pid"])
         if now and now != since:
             return None
-    token = _load_token(path, state["pid"], since)
-    if not token:
+    ans, probe, tried = None, {}, set()
+    # the token handed over by this backend first, then the keyring's (a restarted backend): a cached one of a
+    # keeper replaced since is refused, and must not make the running keeper look dead (it would be ended)
+    for find in (lambda: _cached_token(path), lambda: _keyring_token(path, state["pid"], since)):
+        token = find()
+        if not token or token in tried:
+            continue
+        tried.add(token)
+        probe = {**state, "token": token}
+        ans = _ping(probe)
+        if ans and ans.get("ok") and ans.get("version") == VERSION and ans.get("pid") == state["pid"]:
+            _remember_token(path, state["pid"], token)
+            break
+        ans = None
+    if not ans:
         return None
-    probe = {**state, "token": token}
-    ans = _ping(probe)
-    if not ans or not ans.get("ok") or ans.get("version") != VERSION or ans.get("pid") != state["pid"]:
-        return None
+    token = probe["token"]
     bridge_token = str(ans.get("bridge_token") or "")
-    if bridge_token and bridge_token != token:
-        os.environ[ssh_bridge.TOKEN_ENV] = bridge_token
+    if bridge_token == token:
+        bridge_token = ""
     return {
         **probe,
         "bridge_token": bridge_token,
@@ -523,7 +542,7 @@ def ensure_keeper(path: Path | None = None, wait: float = START_WAIT) -> dict:
             if getattr(sys, "frozen", False):
                 argv = [str(lasting_exe()), FLAG, str(path)]
             else:
-                argv = [sys.executable, "-m", "hpc_hub.core.ssh_keeper", str(path)]
+                argv = [sys.executable, "-m", CHILD, str(path)]
             fd = os.open(_log_file(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             try:
                 if WINDOWS:
@@ -564,7 +583,7 @@ def ensure_keeper(path: Path | None = None, wait: float = START_WAIT) -> dict:
                 time.sleep(0.1)
         finally:
             spawn_lock.release()
-    raise SshError("The background SSH keeper did not start in time")
+    raise SshError(t("backend.ssh.keeperSlow"))
 
 
 # -- client side (inside hpc-hub-backend) ------------------------------------------------------------------
@@ -645,6 +664,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
         self._work_node_val = ""
         self._keeper_path = keeper_state
         self._state: dict | None = None
+        self._paced: dict | None = None  # the keeper state this master last sent its keepalive pace to
         super().__init__(cfg, username, env, log, ask)
 
     @property
@@ -685,9 +705,10 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
             self.slurm_path = str(ans["slurm_path"] or "")
         if "has_slurm" in ans:
             self.has_slurm = ans["has_slurm"]
-        bt = str(ans.get("bridge_token") or state.get("bridge_token") or "")
-        if bt and bt != state.get("token"):
-            os.environ[ssh_bridge.TOKEN_ENV] = bt
+        self._use_bridge(state, ans)
+        if self._paced is not state:  # picked up after a restart: the keeper may still pace as when asleep
+            self._paced = state
+            self.pace((0, 0) if ssh_async._sleeping else ssh_async._pace)
         if state.get("tag") and state.get("tag") != code_tag() and not state.get("draining"):
             _request_drain(state)
         return True
@@ -715,7 +736,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
             sock = socket.create_connection(("127.0.0.1", state["port"]), timeout=10.0)
         except OSError as e:
             self._state = None
-            raise SshError(f"Could not reach SSH keeper: {e}") from e
+            raise SshError(t("backend.ssh.keeperUnreachable", error=str(e))) from e
         with sock:
             sock.settimeout(0.25)
             sock.sendall((json.dumps(req, separators=(",", ":")) + "\n").encode("utf-8"))
@@ -736,7 +757,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
                     except TimeoutError:  # quiet: poll cancelled() every 0.25 s
                         continue
                     except OSError as e:
-                        raise SshError(f"SSH keeper disconnected during login: {e}") from e
+                        raise SshError(t("backend.ssh.keeperStopped", error=str(e))) from e
                     if not chunk:
                         raise SshError(t("backend.ssh.loginFailed"))
                     buf += chunk
@@ -753,17 +774,23 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
                     sock.sendall((json.dumps({"answer": ans}, separators=(",", ":")) + "\n").encode("utf-8"))
                 elif msg.get("ok"):
                     self._port = int(msg.get("bridge_port") or 0)
-                    bt = str(msg.get("bridge_token") or state.get("bridge_token") or "")
-                    if bt and bt != state.get("token"):
-                        os.environ[ssh_bridge.TOKEN_ENV] = bt
+                    self._use_bridge(state, msg)
+                    self._paced = state  # sent with the connect request
                     return
                 elif "error" in msg:
                     for line in msg.get("errors") or []:
                         self._errors.append(str(line))
                     raise SshError(str(msg["error"]))
 
+    def _use_bridge(self, state: dict, ans: dict) -> None:
+        """The keeper's bridge for this cluster: its token goes with its port, to the bridge processes only."""
+        bt = str(ans.get("bridge_token") or state.get("bridge_token") or "")
+        if bt and bt != state.get("token"):
+            ssh_bridge.register(self._port, bt)
+
     def stop(self) -> None:
         state = self._get_state()
+        ssh_bridge.forget(self._port)
         self._port = 0
         self._state = None
         if not state:
@@ -786,7 +813,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
     def _remote_cmd(self, fn: str, command: str, timeout: float, args: list, kwargs: dict):
         state = self._get_state()
         if not state:
-            return subprocess.CompletedProcess(command, 255, "", "Not connected to the cluster")
+            return subprocess.CompletedProcess(command, 255, "", t("backend.ssh.notConnected"))
         try:
             ans = _rpc(state, {"op": "cmd", "cluster": self.cfg.id, "fn": fn, "args": args, "kwargs": kwargs},
                        timeout=timeout + 20.0)
@@ -810,7 +837,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
             out = base64.b64decode(ans["out"]).decode("utf-8", errors="replace")
             err = base64.b64decode(ans["err"]).decode("utf-8", errors="replace")
             return subprocess.CompletedProcess(command, int(ans["rc"]), out, err)
-        return subprocess.CompletedProcess(command, 255, "", str(ans.get("error") or "Not connected to the cluster"))
+        return subprocess.CompletedProcess(command, 255, "", str(ans.get("error") or t("backend.ssh.notConnected")))
 
     def find_slurm(self, waits: tuple[float, ...] = (1.0, 3.0)) -> bool:
         return bool(self._remote_cmd("find_slurm", "", 120.0, [], {"waits": list(waits)}))
@@ -919,10 +946,16 @@ class KeeperServer:
         self.masters: dict[str, ssh_async.AsyncSshMaster] = {}
         self._lock = threading.Lock()
         self._last_active = time.monotonic()
+        self._busy = 0  # requests still running (a sign-in, a command, a terminal): the keeper stays for them
         self._stop_event: asyncio.Event | None = None
 
     def _touch(self) -> None:
         self._last_active = time.monotonic()
+
+    def _idle(self) -> bool:
+        """No login kept and nothing running: a sign-in still waiting for a password or Duo counts as running
+        (2026-12-17 review: the keeper quit 15 s into a slow sign-in, and the approved Duo push was lost)."""
+        return self._busy == 0 and self._live_count() == 0
 
     def _live_count(self) -> int:
         dead = [cid for cid, m in list(self.masters.items()) if not m.alive()]
@@ -931,7 +964,7 @@ class KeeperServer:
         return len(self.masters)
 
     def _maybe_finish_drain(self) -> None:
-        if self.draining and self._live_count() == 0 and self._stop_event:
+        if self.draining and self._idle() and self._stop_event:
             self._stop_event.set()
 
     async def _send_json(self, writer: asyncio.StreamWriter, obj: dict) -> None:
@@ -939,6 +972,7 @@ class KeeperServer:
         await writer.drain()
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        op = None
         try:
             raw = await asyncio.wait_for(reader.readline(), 10.0)
             if not raw:
@@ -948,43 +982,12 @@ class KeeperServer:
                 return
             op = req.get("op")
             self._touch()
-            if op == "ping":
-                await self._send_json(writer, {
-                    "ok": True, "version": VERSION, "pid": os.getpid(), "tag": self.tag,
-                    "live": self._live_count(), "draining": self.draining, "bridge_token": self.bridge_token,
-                })
-            elif op == "drain":
-                self.draining = True
-                live = self._live_count()
-                await self._send_json(writer, {"ok": True, "live": live})
-                self._maybe_finish_drain()
-            elif op == "alive":
-                await self._op_alive(req, writer)
-            elif op == "connect":
-                await self._op_connect(req, reader, writer)
-            elif op == "cmd":
-                await self._op_cmd(req, writer)
-            elif op == "node_argv":
-                await self._op_node_argv(req, writer)
-            elif op == "work_node":
-                m = self.masters.get(str(req.get("cluster", "")))
-                if m:
-                    m.work_node = str(req.get("node") or "")
-                await self._send_json(writer, {"ok": True})
-            elif op == "forward":
-                await self._op_forward(req, writer)
-            elif op == "pace":
-                await self._op_pace(req, writer)
-            elif op == "stop":
-                await self._op_stop(req, writer)
-            elif op == "pty":
-                await self._op_pty(req, reader, writer)
-            elif op == "shutdown":
-                await self._send_json(writer, {"ok": True})
-                if self._stop_event:
-                    self._stop_event.set()
-            else:
-                await self._send_json(writer, {"error": f"Unknown op {op}"})
+            self._busy += 1
+            try:
+                await self._dispatch(op, req, reader, writer)
+            finally:
+                self._busy -= 1
+                self._touch()
         except (ConnectionError, asyncio.IncompleteReadError, TimeoutError):  # quiet: client closed
             pass
         except Exception as e:  # noqa: BLE001 - keep the keeper alive across bad requests
@@ -994,6 +997,47 @@ class KeeperServer:
                 writer.close()
             except OSError:  # quiet: already closed
                 pass
+        if op is not None:
+            self._maybe_finish_drain()  # a draining keeper ends when its last login and request are done
+
+    async def _dispatch(self, op, req: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if op == "ping":
+            await self._send_json(writer, {
+                "ok": True, "version": VERSION, "pid": os.getpid(), "tag": self.tag,
+                "live": self._live_count(), "draining": self.draining, "bridge_token": self.bridge_token,
+            })
+        elif op == "drain":
+            self.draining = True
+            live = self._live_count()
+            await self._send_json(writer, {"ok": True, "live": live})
+            self._maybe_finish_drain()
+        elif op == "alive":
+            await self._op_alive(req, writer)
+        elif op == "connect":
+            await self._op_connect(req, reader, writer)
+        elif op == "cmd":
+            await self._op_cmd(req, writer)
+        elif op == "node_argv":
+            await self._op_node_argv(req, writer)
+        elif op == "work_node":
+            m = self.masters.get(str(req.get("cluster", "")))
+            if m:
+                m.work_node = str(req.get("node") or "")
+            await self._send_json(writer, {"ok": True})
+        elif op == "forward":
+            await self._op_forward(req, writer)
+        elif op == "pace":
+            await self._op_pace(req, writer)
+        elif op == "stop":
+            await self._op_stop(req, writer)
+        elif op == "pty":
+            await self._op_pty(req, reader, writer)
+        elif op == "shutdown":
+            await self._send_json(writer, {"ok": True})
+            if self._stop_event:
+                self._stop_event.set()
+        else:
+            await self._send_json(writer, {"error": f"Unknown op {op}"})
 
     async def _op_alive(self, req: dict, writer: asyncio.StreamWriter) -> None:
         cid = str(req.get("cluster", ""))
@@ -1093,7 +1137,7 @@ class KeeperServer:
         cid, fn = str(req.get("cluster", "")), str(req.get("fn", ""))
         m = self.masters.get(cid)
         if not m or not m.alive():
-            await self._send_json(writer, {"error": "Not connected to the cluster"})
+            await self._send_json(writer, {"error": t("backend.ssh.notConnected")})
             return
         if fn not in ALLOWED_CMDS:
             await self._send_json(writer, {"error": f"Disallowed command {fn}"})
@@ -1233,7 +1277,7 @@ class KeeperServer:
                 applog.note(f"ssh-keeper: superseded by pid {cur.get('pid')}; exiting")
                 self._stop_event.set()
                 return
-            if self._live_count() > 0:
+            if not self._idle():
                 self._touch()
             elif self.draining or time.monotonic() - self._last_active >= self.idle_exit:
                 self._stop_event.set()
@@ -1250,7 +1294,7 @@ class KeeperServer:
         reaper = None
         since = _started(os.getpid())
         try:
-            server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+            server = await asyncio.start_server(self._handle, "127.0.0.1", 0, limit=ssh_async.LINE_LIMIT)
             port = server.sockets[0].getsockname()[1]
             _remember_token(self.path, os.getpid(), self.token)
             _save_keyring_token(self.path, os.getpid(), since, self.token)

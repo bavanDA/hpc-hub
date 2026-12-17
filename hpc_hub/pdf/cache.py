@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from ..core import ssh_bridge
 from ..core.text import t
 from .readaloud.stream import _Loopback, span
 
@@ -202,8 +203,9 @@ def _download_raw(ssh, path: str, dst: Path, seconds: float) -> None:
     it passes MAX_BYTES (the file grew), so a hung ssh can't hold the file's lock for good."""
     expired = threading.Event()
     with tempfile.TemporaryFile() as err_out:  # a file, not a pipe: ssh can't block on a full stderr
-        proc = subprocess.Popen(ssh.argv(f"cat -- {shlex.quote(path)}"), stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=err_out)
+        argv = ssh.argv(f"cat -- {shlex.quote(path)}")
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err_out,
+                                env=ssh_bridge.env_for(argv))
         assert proc.stdout is not None
 
         def expire():

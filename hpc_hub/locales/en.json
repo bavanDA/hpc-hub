@@ -6826,7 +6826,10 @@
       "fileMissing": "Can't open {file}: the file isn't there",
       "connectFailed": "connect to host {host} port {port}: {error}",
       "notConnected": "Not connected to the cluster",
-      "noSsh": "SSH could not be started on this computer: {error}. Install OpenSSH and try again."
+      "noSsh": "SSH could not be started on this computer: {error}. Install OpenSSH and try again.",
+      "keeperSlow": "HPC Hub's SSH helper took too long to start. Connect again.",
+      "keeperUnreachable": "HPC Hub could not reach its SSH helper: {error}",
+      "keeperStopped": "HPC Hub's SSH helper stopped while you were signing in: {error}"
     },
     "pairing": {
       "wrongCode": "This code was made for another phone code. Type the code shown on this phone on the desktop again.",

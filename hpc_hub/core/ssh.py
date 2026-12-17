@@ -10,7 +10,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 
-from . import tunnels
+from . import ssh_bridge, tunnels
 from .config import ClusterConfig
 from .fastshell import NODE_SLOTS, FastShell, FastShellError
 from .paths import WINDOWS, runtime_dir
@@ -301,9 +301,10 @@ class SshMaster:
     def _run_plain(self, command: str, timeout: float) -> subprocess.CompletedProcess:
         for wait in (*REFUSED_WAITS, None):
             with self._plain:  # a burst (History opening) waits here instead of being refused by the server
+                argv = self.argv(command)
                 res = subprocess.run(
-                    self.argv(command), capture_output=True, text=True, errors="replace", timeout=timeout,
-                    stdin=subprocess.DEVNULL,
+                    argv, capture_output=True, text=True, errors="replace", timeout=timeout,
+                    stdin=subprocess.DEVNULL, env=ssh_bridge.env_for(argv),
                 )
             # the server's limit of sessions on one connection (MaxSessions): nothing ran, so wait for a free one
             if wait is None or REFUSED not in res.stderr:
@@ -444,7 +445,8 @@ class SshMaster:
         return shell
 
     def popen(self, command: str, **kwargs) -> subprocess.Popen:
-        return subprocess.Popen(self.argv(command), stdin=subprocess.DEVNULL, text=True, **kwargs)
+        argv = self.argv(command)
+        return subprocess.Popen(argv, stdin=subprocess.DEVNULL, text=True, env=ssh_bridge.env_for(argv), **kwargs)
 
     def forward(self, remote_host: str, remote_port: int) -> int:
         """Forward a free local port to remote_host:remote_port through the master."""

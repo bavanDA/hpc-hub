@@ -12,7 +12,7 @@ import pytest
 asyncssh = pytest.importorskip("asyncssh")
 
 from hpc_hub.connect import prompts  # noqa: E402
-from hpc_hub.core import ssh, ssh_async  # noqa: E402
+from hpc_hub.core import ssh, ssh_async, ssh_bridge  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
 
@@ -244,9 +244,10 @@ def test_a_timeout_stops_only_that_command(master, tmp_path):
 
 
 def test_argv_runs_on_the_connection(master):
-    """Code that starts ssh.argv(...) itself gets the bridge: stdin, stdout, stderr and the exit code."""
-    res = subprocess.run(master.argv("cat; echo bad >&2; exit 5"), input=b"data\x00\xff", capture_output=True,
-                         timeout=30)
+    """Code that starts ssh.argv(...) itself, with ssh_bridge.env_for(argv) (the bridge's token goes only to it),
+    gets the bridge: stdin, stdout, stderr and the exit code."""
+    argv = master.argv("cat; echo bad >&2; exit 5")
+    res = subprocess.run(argv, input=b"data\x00\xff", capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
     assert (res.returncode, res.stdout, res.stderr) == (5, b"data\x00\xff", b"bad\n")
     proc = master.popen("echo Pending; sleep 0.2; echo Granted", stdout=subprocess.PIPE)
     assert [line.strip() for line in proc.stdout] == ["Pending", "Granted"]
@@ -260,11 +261,16 @@ def test_bridge_needs_the_secret(master, monkeypatch):
 
 
 def test_stopping_the_local_process_closes_the_channel(master, sshd):
-    proc = subprocess.Popen(master.argv("echo started; sleep 30"), stdout=subprocess.PIPE)
+    argv = master.argv("echo started; sleep 30")
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, env=ssh_bridge.env_for(argv))
     assert proc.stdout.readline() == b"started\n"
     proc.kill()
     proc.wait(10)
     assert master.run("echo fine").stdout == "fine\n"
+
+
+def _bridged(argv: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, env=ssh_bridge.env_for(argv), **kwargs)
 
 
 def test_copies(master, sshd, tmp_path):
@@ -272,16 +278,16 @@ def test_copies(master, sshd, tmp_path):
     (local / "folder" / "sub").mkdir(parents=True)
     (local / "folder" / "sub" / "a.txt").write_text("hello")
     (sshd.root / "dest").mkdir()
-    up = subprocess.run(master.copy_argv(str(local / "folder"), ":/dest/"), capture_output=True, text=True)
+    up = _bridged(master.copy_argv(str(local / "folder"), ":/dest/"), capture_output=True, text=True)
     assert up.returncode == 0, up.stderr
     assert (sshd.root / "dest" / "folder" / "sub" / "a.txt").read_text() == "hello"
 
     (tmp_path / "back").mkdir()
-    down = subprocess.run(master.copy_argv(":/dest/folder", str(tmp_path / "back")), capture_output=True, text=True)
+    down = _bridged(master.copy_argv(":/dest/folder", str(tmp_path / "back")), capture_output=True, text=True)
     assert down.returncode == 0, down.stderr
     assert (tmp_path / "back" / "folder" / "sub" / "a.txt").read_text() == "hello"
 
-    missing = subprocess.run(master.copy_argv(":/nope", str(tmp_path)), capture_output=True, text=True)
+    missing = _bridged(master.copy_argv(":/nope", str(tmp_path)), capture_output=True, text=True)
     assert missing.returncode == 1 and missing.stderr.strip()
 
 
