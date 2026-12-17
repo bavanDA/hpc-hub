@@ -32,7 +32,7 @@ export function SessionList({ live, listings, tabs, current, onRefresh, onNew, o
         <IconButton icon={Plus} label={t('terminals.newTerminal.title')} onClick={onNew} />
         {onHide && <IconButton icon={PanelLeftClose} label={t('terminals.sessions.hide')} onClick={onHide} />}
       </PanelHead>
-      <div className="min-h-0 flex-1 overflow-auto pb-2">
+      <div className="min-h-0 flex-1 overflow-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {!live.length && <ListNote>{t('terminals.sessions.connect')}</ListNote>}
         {live.map((c) => (
           <ClusterSessions key={c.id} cluster={c} listed={listings[c.id]} tabs={tabs} current={current}

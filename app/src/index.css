@@ -122,6 +122,13 @@
 @layer base {
   * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
   *:hover { scrollbar-color: color-mix(in srgb, var(--color-text) 30%, transparent) transparent; }
+  /* WebKitGTK (Linux) ignores scrollbar-width/scrollbar-color; match the same thin hover-only look there. */
+  @supports not (scrollbar-color: auto) {
+    *::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb { background: transparent; border-radius: 9999px; }
+    *:hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--color-text) 30%, transparent); }
+  }
 }
 
 html, body, #root { height: 100%; }
