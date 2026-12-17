@@ -19,6 +19,12 @@ def helper(name: str, root: Path = ROOT, bundle: str | None = None) -> Path:
 ASKPASS_BIN = helper("hpc-hub-askpass")
 SSO_BIN = helper("hpc-hub-sso")
 WINDOWS = sys.platform == "win32"
+CREATE_NO_WINDOW = 0x0800_0000
+
+
+def no_window(flags: int = 0) -> dict[str, int]:
+    """Subprocess kwargs preventing Windows from opening a blank console window for background child processes."""
+    return {"creationflags": flags | CREATE_NO_WINDOW} if WINDOWS else {}
 
 
 def resources_dir() -> Path | None:

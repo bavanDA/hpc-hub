@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 
 from ....core import applog, ssh_bridge
 from ....core.config import LATEX_ENGINES
+from ....core.paths import no_window
 from ....core.text import t
 from ....latex import build as latexmk
 from ....latex import saved
@@ -67,7 +68,8 @@ def build(cluster: str, main: str) -> dict:
         _builds[b.id] = b
     argv = s.ssh.argv(command)
     b.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors="replace", bufsize=1, env=ssh_bridge.env_for(argv))
+                              text=True, errors="replace", bufsize=1, env=ssh_bridge.env_for(argv),
+                              **no_window())
     threading.Thread(target=_watch, args=(b,), daemon=True, name=f"latex-{b.id}").start()
     return {"id": b.id}
 

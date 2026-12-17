@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, ssh_bridge
+from ..core.paths import no_window
 from ..core.text import t
 from . import tmux
 
@@ -169,7 +170,8 @@ class Sampler:
         try:
             argv = self.ssh.argv(tmux.on(self.node, SCRIPT))
             proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    text=True, errors="replace", env=ssh_bridge.env_for(argv))
+                                    text=True, errors="replace", env=ssh_bridge.env_for(argv),
+                                    **no_window())
         except Exception as e:  # noqa: BLE001 - no ssh, or the connection is gone: the loop tries again later
             self._log(f"monitor: couldn't start sampling {self.node or 'the login node'}: {type(e).__name__}: {e}")
             return 0

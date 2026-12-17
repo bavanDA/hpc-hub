@@ -9,6 +9,7 @@ import traceback
 import uuid
 
 from . import applog
+from .paths import no_window
 
 SLOTS = 4  # commands one shell runs at once on the login node, which allows little CPU; more wait their turn
 NODE_SLOTS = 16  # the same on a compute node: most of these wait on the disk or Slurm, not the CPU
@@ -53,7 +54,7 @@ class FastShell:
         script = f"{launcher} -s {ready}"  # stdin is the script; $1 is the ready word
         try:
             self.proc = subprocess.Popen([*argv, script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL)
+                                         stderr=subprocess.DEVNULL, **no_window())
         except OSError as e:  # no ssh to start: callers expect FastShellError, and fall back to another way
             raise FastShellError(f"fast shell did not start ({type(e).__name__}: {e})") from e
         self.sel = selectors.DefaultSelector()

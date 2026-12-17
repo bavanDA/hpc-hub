@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, ssh_bridge, stall
+from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import message, t
 
@@ -116,7 +117,7 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
     progress.total = total or total_size(ssh, src)
     argv = ssh.argv(rsync_command(src, dest_dir, skip, job))
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            env=ssh_bridge.env_for(argv))
+                            env=ssh_bridge.env_for(argv), **no_window())
     pid, line, ended = [0], b"", threading.Event()
 
     def stop_when_asked():  # rsync says nothing while it lists the files: Stop can't wait for its next line

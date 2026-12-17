@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import BinaryIO
 
 from ..core import applog, ssh_bridge, stall
+from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import transfer
@@ -233,7 +234,8 @@ def pipe(ssh: SshMaster, script: str, args: list[str], data: bytes, timeout: flo
     """Run a bash script on the cluster with args, data on its stdin. Its stdout; FsError with its last error."""
     cmd = f"bash -c {q(script)} _ " + " ".join(q(a) for a in args)
     argv = ssh.node_argv(cmd)
-    res = subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=ssh_bridge.env_for(argv))
+    res = subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=ssh_bridge.env_for(argv),
+                         **no_window())
     return _piped(res.returncode, res.stdout, res.stderr)
 
 
@@ -246,7 +248,7 @@ def pipe_file(ssh: SshMaster, script: str, args: list[str], data: BinaryIO, sent
     cmd = f"bash -c {q(script)} _ " + " ".join(q(a) for a in args)
     argv = ssh.node_argv(cmd)
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         env=ssh_bridge.env_for(argv))
+                         env=ssh_bridge.env_for(argv), **no_window())
     late = threading.Timer(timeout, p.kill)  # a dead connection leaves the write below waiting for ever
     late.start()
     try:

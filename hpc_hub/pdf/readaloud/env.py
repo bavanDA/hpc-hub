@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from ...core import applog, ssh_bridge
+from ...core.paths import no_window
 from ...core.text import t
 
 PACKAGES = ["edge-tts==7.3.1",  # 7.2.8 now gets 403 from the service
@@ -59,7 +60,7 @@ def _step(argv: list[str], what: str, timeout: float) -> None:
     its reason was lost (Debian without python3-venv; Windows' Store stand-in for python; macOS' python3 that asks
     for the developer tools first). Now the log keeps what it said, and you see its last line."""
     try:
-        res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=clean())
+        res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=clean(), **no_window())
     except FileNotFoundError as e:  # what readaloud's _trouble knows as "no Python here": kept as it is
         applog.note(f"Read aloud: {what} couldn't start, {argv[0]} is missing: {e}")
         raise
