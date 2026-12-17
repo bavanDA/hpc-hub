@@ -29,7 +29,28 @@ export function getProfiles(): Promise<Profiles> {
   profiles = asked
   return asked
 }
-export const forgetProfiles = () => { profiles = null }
+const PROFILES_KEY = 'hpchub-profiles-changed'
+let rev = 0
+
+export const forgetProfiles = () => {
+  profiles = null
+  known = null
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(PROFILES_KEY, `${Date.now()}-${++rev}`)
+  } catch {  // quiet: storage blocked; only another window already open misses the notice
+  }
+}
+
+/** This window drops its cached Chrome profiles when Settings changes them in another window (a tab's own window
+ *  has no Settings). Answers how to stop. */
+export function followProfiles(): () => void {
+  const on = (e: StorageEvent) => {
+    if (e.key === PROFILES_KEY) { profiles = null; known = null }
+  }
+  window.addEventListener('storage', on)
+  return () => window.removeEventListener('storage', on)
+}
 
 /** Whether links may open in another Chrome profile (the switch is on and Chrome has some), as last read: a
  *  right-click menu, which can't wait, offers "Open in another Chrome profile" only then. */

@@ -24,7 +24,10 @@ use super::link::Link;
 const BUFFER: usize = 512 * 1024; // each way, per connection: the TCP window
 const CHUNK: usize = 16 * 1024;
 const TO_LOCAL_LIMIT: usize = 1024 * 1024; // bytes waiting for the local side before the stack stops reading
-const CONNECT_TIMEOUT: u64 = 60; // seconds without an answer, then the connection is given up
+const CONNECT_TIMEOUT: u64 = 60; // seconds without an answer while connecting
+// Once open, SSH runs its own keepalives (ServerAlive* = 180 s) and rides out brief drops (RIDE_OUT = 240 s):
+// aborting at 60 s killed the SSH connection before openconnect could reconnect after a sleep or Wi-Fi drop.
+pub const ESTABLISHED_TIMEOUT: u64 = 300;
 
 /// Where a local port leads.
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +108,7 @@ enum Stage {
 
 struct Conn {
     stage: Stage,
+    established: bool,
     socket: SocketHandle,
     target: usize,
     from_local: Receiver<Vec<u8>>, // empty: the local side closed its sending half
@@ -251,7 +255,7 @@ fn open(iface: &mut Interface, sockets: &mut SocketSet, resolver: SocketHandle, 
     reader(read_stream, chunks, events.clone());
     let queued = Arc::new(AtomicUsize::new(0));
     let to_local = writer(write_stream, queued.clone(), events.clone());
-    Ok(Conn { stage, socket: handle, target, from_local, pending: Vec::new(), local_done: false,
+    Ok(Conn { stage, established: false, socket: handle, target, from_local, pending: Vec::new(), local_done: false,
               to_local: Some(to_local), queued, local })
 }
 
@@ -343,6 +347,10 @@ fn service(c: &mut Conn, iface: &mut Interface, sockets: &mut SocketSet, resolve
     }
 
     let socket = sockets.get_mut::<tcp::Socket>(c.socket);
+    if !c.established && socket.state() == tcp::State::Established {
+        c.established = true;
+        socket.set_timeout(Some(SDuration::from_secs(ESTABLISHED_TIMEOUT)));
+    }
     // tunnel -> local, while the local side keeps up
     while socket.can_recv() && c.queued.load(Ordering::SeqCst) < TO_LOCAL_LIMIT {
         let Ok(chunk) = socket.recv(|buf| (buf.len(), buf.to_vec())) else { break };
@@ -409,7 +417,40 @@ pub fn full_name(host: &str, domains: &[String]) -> String {
     }
 }
 
-fn now() -> Instant {
+/// Awake monotonic time: pauses while the computer sleeps, hibernates, or is in Modern Standby.
+/// smoltcp's Instant::now() reads SystemTime::now() (wall clock), which jumped past the socket timeout on every wake
+/// and aborted the SSH TCP connection before openconnect could reconnect.
+#[cfg(windows)]
+pub(crate) fn now() -> Instant {
+    unsafe extern "system" {
+        fn QueryUnbiasedInterruptTime(unbiased_time: *mut u64) -> i32;
+    }
+    let mut ticks: u64 = 0;
+    // SAFETY: ticks is a valid pointer to a u64; kernel32 writes 100 ns awake ticks excluding sleep/hibernation.
+    if unsafe { QueryUnbiasedInterruptTime(&mut ticks) } != 0 {
+        Instant::from_micros((ticks / 10) as i64)
+    } else {
+        Instant::now()
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn now() -> Instant {
+    #[cfg(target_os = "macos")]
+    const CLOCK: libc::clockid_t = libc::CLOCK_UPTIME_RAW;
+    #[cfg(not(target_os = "macos"))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: ts is a valid timespec; clock_gettime fills it with monotonic time that pauses during sleep.
+    if unsafe { libc::clock_gettime(CLOCK, &mut ts) } == 0 {
+        Instant::from_micros(ts.tv_sec as i64 * 1_000_000 + ts.tv_nsec as i64 / 1_000)
+    } else {
+        Instant::now()
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
+pub(crate) fn now() -> Instant {
     Instant::now()
 }
 

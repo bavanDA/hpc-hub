@@ -104,6 +104,22 @@ def test_a_copy_to_a_cluster_whose_connection_was_lost_says_so(tmp_path):
         chat_copy.copy(src, chat, GoneShell(tmp_path / "e", alive=True), "~/p", transfer.Progress())
 
 
+def test_a_copied_chat_is_yours_only_on_a_cluster_shared_with_others(tmp_path):
+    """Other people on the cluster can read a home folder that isn't 700: the chat copied there (what you and the
+    agent said, file contents, maybe keys) and the folders made for it are only yours, whatever the umask."""
+    wulver, expanse = tmp_path / "w", tmp_path / "e"
+    chat = _one_chat(wulver)
+    expanse.mkdir()
+    old = os.umask(0o022)
+    try:
+        folder = chat_copy.copy(HomeShell(wulver), chat, HomeShell(expanse), "~/myproj", transfer.Progress())
+    finally:
+        os.umask(old)
+    new = expanse / ".claude/projects" / chat_copy.project_dir(folder)
+    for path in (expanse / ".claude", expanse / ".claude/projects", new, new / "abc.jsonl"):
+        assert os.stat(path).st_mode & 0o077 == 0, f"{path} is open to others: {oct(os.stat(path).st_mode)}"
+
+
 def test_copy_falls_back_to_login_node_when_compute_node_ssh_fails(tmp_path):
     """If node_argv exits 255 (dead compute node / LogLevel=ERROR silent fail), fall back to login-node argv."""
     wulver, expanse = tmp_path / "w", tmp_path / "e"
