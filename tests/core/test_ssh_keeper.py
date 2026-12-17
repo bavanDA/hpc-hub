@@ -413,20 +413,21 @@ def test_a_draining_keeper_waits_for_a_sign_in_in_progress(sshd, tmp_path, monke
 
 def test_a_request_longer_than_64_kib_reaches_the_cluster(sshd, keeper):
     """Setting up an AI agent sends about 73 KB in one request (agents/notes.py prepare); asyncio's default limit of
-    64 KiB a line closed the connection, so the agent's tools never got installed on Windows. The line is long, the
-    command isn't: JSON writes each non-ASCII letter as 6 bytes, so the command stays under the 32,767 characters
-    Windows allows a command line (this test's own SSH server runs it with the local bash; a cluster's sshd runs
-    the agent's whole 73 KB command, which the keeper sends over its SSH connection, no local program in between)."""
+    64 KiB a line closed the connection, so the agent's tools never got installed on Windows."""
     _server, state_path = keeper
     cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
     m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
     m.start(timeout=30)
     try:
-        long = ": " + "\u00e9" * 12_000 + "; echo through"
-        assert len(json.dumps({"command": long})) > 64 * 1024 and len(long) < 32_767 // 2
+        # to the keeper, then over its SSH connection: no local program in between, whatever the length
+        long = ": " + "x" * 100_000 + "; echo through"
         res = m.on_login(long, fast=False)
         assert res.stdout.strip() == "through", (res.returncode, res.stderr[-800:])
-        argv = m.argv(long)  # the bridge's own request line too
+        # the bridge's request line: its command is a local program's argument, which Windows stops at 32,767
+        # characters, so the line grows through JSON's 6-byte escape of each non-ASCII letter instead
+        wide = ": " + "\u00e9" * 12_000 + "; echo through"
+        assert len(json.dumps({"args": [wide]})) > 64 * 1024 and len(wide) < 32_767 // 2
+        argv = m.argv(wide)
         res = subprocess.run(argv, capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
         assert (res.returncode, res.stdout.strip()) == (0, b"through"), res.stderr[-800:]
     finally:

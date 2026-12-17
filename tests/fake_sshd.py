@@ -3,8 +3,10 @@ over keyboard-interactive (or plain password auth), commands run by the local ba
 forwarding, and PTYs that answer what they were opened with. Paths over SFTP are inside root."""
 
 import asyncio
+import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import asyncssh
@@ -102,9 +104,16 @@ class FakeSshd:
     async def _handle(self, process: asyncssh.SSHServerProcess) -> None:
         if process.get_terminal_type():
             return await self._pty(process)
+        command, script = process.command or "exec bash", None
+        if sys.platform == "win32" and (len(command) > 8000 or not command.isascii()):
+            # a cluster's sshd hands bash any command; Windows' command line stops at 32,767 characters, and Git
+            # bash's reading of it loses non-ASCII text: as a script file it arrives whole, as on a cluster
+            fd, script = tempfile.mkstemp(suffix=".sh")
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                f.write(command + "\n")
+        argv = [BASH, script.replace("\\", "/")] if script else [BASH, "-c", command]
         local = await asyncio.create_subprocess_exec(
-            BASH, "-c", process.command or "exec bash", stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
 
         async def feed():
             try:
@@ -124,6 +133,8 @@ class FakeSshd:
         await asyncio.gather(pump(local.stdout, process.stdout), pump(local.stderr, process.stderr))
         rc = await local.wait()
         feeder.cancel()
+        if script:
+            os.unlink(script)
         process.exit(rc)
 
     @staticmethod
