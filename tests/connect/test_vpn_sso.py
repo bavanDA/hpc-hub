@@ -153,6 +153,22 @@ def test_server_pin_format(monkeypatch):
     assert vpn_sso.server_pin("vpn.test") == "pin-sha256:" + base64.b64encode(hashlib.sha256(spki).digest()).decode()
 
 
+def test_sign_in_tls_is_at_least_1_2_and_checks_the_server(monkeypatch):
+    """CodeQL alert #7: the sign-in's TLS never allows TLS 1.0 or 1.1, whatever the Python or OpenSSL default."""
+    import ssl
+    ctx = vpn_sso.tls_context()
+    assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    https = [h for h in vpn_sso._OPENER.handlers if isinstance(h, vpn_sso.urllib.request.HTTPSHandler)]
+    assert len(https) == 1 and https[0]._context.minimum_version >= ssl.TLSVersion.TLSv1_2
+
+    class Loose:  # a build whose default still allowed the oldest TLS
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+    monkeypatch.setattr(vpn_sso.ssl, "create_default_context", Loose)
+    assert vpn_sso.tls_context().minimum_version == ssl.TLSVersion.TLSv1_2
+
+
 def test_password_only_goes_to_the_sign_in_site():
     pytest.importorskip("gi")
     from hpc_hub.connect.sso import may_fill, site

@@ -58,7 +58,7 @@ def duo_reply(prompt: str, answer: str) -> str:
 
 DUO_METHODS = ("push", "phone", "sms", "passcode")
 SEND, ASK, STOP = "send", "ask", "stop"
-ASK_PASSCODE = t("backend.duo.askPasscode")
+ASK_DUO_CODE = t("backend.duo.askPasscode")
 ASK_SMS = t("backend.duo.askSms")
 TEXTED = "texted"  # a VPN without a menu fails on "sms" and texts the codes: the second sign-in asks for one
 
@@ -86,7 +86,7 @@ def duo_action(prompt: str, answer: str, times: int) -> tuple[str, str]:
         return (ASK, ASK_SMS) if times == 1 else (STOP, "Duo didn't accept the passcode")
     method = duo_method(answer)
     if method == "passcode":
-        return (ASK, ASK_PASSCODE) if times == 1 else (STOP, "Duo didn't accept the passcode")
+        return (ASK, ASK_DUO_CODE) if times == 1 else (STOP, "Duo didn't accept the passcode")
     if method == "sms":
         if times == 1:
             option = _sms_option(prompt)

@@ -93,6 +93,6 @@ def test_after_a_vpn_texted_the_codes_it_asks_for_one():
 
 
 def test_passcode_asks_you_and_never_sends_on_its_own():
-    assert p.duo_action(NJIT_DUO, "passcode", 1) == (p.ASK, p.ASK_PASSCODE)
-    assert p.duo_action(ASA_DUO, "passcode", 1) == (p.ASK, p.ASK_PASSCODE)
+    assert p.duo_action(NJIT_DUO, "passcode", 1) == (p.ASK, p.ASK_DUO_CODE)
+    assert p.duo_action(ASA_DUO, "passcode", 1) == (p.ASK, p.ASK_DUO_CODE)
     assert p.duo_action(NJIT_DUO, "passcode", 2)[0] == p.STOP

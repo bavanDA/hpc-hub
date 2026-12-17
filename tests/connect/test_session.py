@@ -866,7 +866,7 @@ def test_duo_passcode_is_typed_once(env, monkeypatch):
     monkeypatch.setenv("FAKE_DUO_CODE", "246810")
     s, rec = duo_connect(server, "passcode", code="246810")
     assert s.state == State.CONNECTED and duo_answers(tmp) == ["246810"]
-    assert rec.asked == [(prompts.ASK_PASSCODE, False)] and State.DUO not in rec.states  # no push dialog
+    assert rec.asked == [(prompts.ASK_DUO_CODE, False)] and State.DUO not in rec.states  # no push dialog
 
 
 def test_duo_passcode_closed_stops_signing_in(env, monkeypatch):
