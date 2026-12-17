@@ -946,6 +946,7 @@
       "tools": "Tools",
       "reconnect": "Reconnect",
       "connect": "Connect",
+      "addSshKey": "Add SSH key",
       "releaseTitle": "Release node {node}?",
       "keepIt": "Keep it",
       "releaseStops": "Anything running on it stops.",
@@ -6249,6 +6250,7 @@
           "gettingNode": "Getting a node"
         },
         "signIn": "Sign in",
+        "addSshKey": "Add SSH key",
         "connectPhone": "Connect phone",
         "connectVpnOnly": "Connect VPN only",
         "releaseNode": "Release node",
@@ -6928,6 +6930,7 @@
       "vpnPasswordFor": "VPN password for {username} on {name}",
       "noPassword": "No password, so not connecting",
       "addUsername": "Add your {name} username in the cluster's settings first",
+      "addKey": "Add an SSH key for {name} in the cluster's settings first",
       "noKind": "No login kind {kind}",
       "usernameEmpty": "Username is empty"
     },

@@ -10,7 +10,7 @@ Forget saved password (the cluster's sign-in settings) removes it and keeps the 
 import json
 
 from ...connect import login_check
-from ...core import credentials
+from ...core import credentials, my_key
 from ...core.credentials import Login
 from ...core.text import t
 from ..hub import hub
@@ -41,6 +41,9 @@ def for_connect(cfg, vpn_only: bool = False) -> tuple[Login, Login | None]:
         # a server's user name is as typed and checked (Add a server): never shortened like a campus email
         ssh = Login(saved.username.strip() if cfg.is_server else credentials.cluster_username(cfg.host, saved.username),
                     saved.password or _memory().get((cfg.id, credentials.SSH), ""))
+    if not vpn_only and cfg.key_page and not cfg.password_too and not getattr(cfg, "is_server", False):
+        if not my_key.find(cfg.ssh_key):
+            raise ValueError(t("backend.logins.addKey", name=cfg.name))
     if not cfg.vpn.enabled:
         return ssh, None
     if not own_vpn:

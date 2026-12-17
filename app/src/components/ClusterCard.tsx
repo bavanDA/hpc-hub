@@ -198,8 +198,17 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
                     <EButton onClick={() => run('clusters.disconnect')}>{t('clusters.card.disconnect')}</EButton>
                     <EButton kind="primary" className="min-w-[120px]" onClick={() => connect()}>{t('clusters.card.connect')}</EButton>
                   </>
-                : <EButton kind={primary ? 'primary' : 'plain'} className="min-w-[120px]" onClick={() => connect()}>
-                    {dropped(s) ? t('clusters.card.reconnect') : s.state === 'Error' ? t('common.retry') : t('clusters.card.connect')}</EButton>}
+                : (() => {
+                    const needsKey = Boolean(c.key_page && !c.password_too && s.state === 'Error' && /permission denied/i.test(s.detail ?? ''))
+                    return <>
+                      {needsKey && (
+                        <EButton kind="primary" onClick={() => { setHint(''); setOpen('login') }}>
+                          {t('clusters.card.addSshKey')}</EButton>
+                      )}
+                      <EButton kind={primary && !needsKey ? 'primary' : 'plain'} className="min-w-[120px]" onClick={() => connect()}>
+                        {dropped(s) ? t('clusters.card.reconnect') : s.state === 'Error' ? t('common.retry') : t('clusters.card.connect')}</EButton>
+                    </>
+                  })()}
           </div>
         )}
       </div>

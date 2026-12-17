@@ -5,7 +5,7 @@ from hpc_hub.api.hub import Hub
 from hpc_hub.api.methods import clusters, logins, slurm_limits
 from hpc_hub.compute.limits import Limits
 from hpc_hub.connect.state import State
-from hpc_hub.core import config, credentials
+from hpc_hub.core import config, credentials, my_key
 from hpc_hub.core.credentials import Login
 
 
@@ -50,6 +50,8 @@ def hub(monkeypatch):
     h.clusters = config.default_clusters()
     h.sessions = {c.id: FakeSession(c) for c in h.clusters}
     monkeypatch.setattr(clusters.slurm, "waiting_job", lambda ssh: None)  # no node request waiting
+    fake_key = my_key.MyKey("/fake/id_ed25519", "ed25519", "ssh-ed25519 AAAA", 0)
+    monkeypatch.setattr(my_key, "find", lambda chosen="": fake_key)
     h.saved = 0
     h._questions = {}  # no sign-in waiting
 
@@ -73,6 +75,19 @@ def test_connect_needs_a_saved_login(hub, keyring):
     with pytest.raises(ValueError, match="settings"):
         clusters.connect("sdsc")
     assert hub.sessions["sdsc"].calls == []
+
+
+def test_key_page_cluster_connect_requires_ssh_key(hub, keyring, monkeypatch):
+    """Yale (key_page, no password_too) keeps asking to add an SSH key on Connect until a key exists, while
+    vpn_only / setup still allows connecting the VPN first so the user can open Yale's key page."""
+    keyring["yale", "ssh"] = Login("jdoe", "")
+    monkeypatch.setattr(my_key, "find", lambda chosen="": None)
+    with pytest.raises(ValueError, match="SSH key.*settings"):
+        clusters.connect("yale")
+    assert hub.sessions["yale"].calls == []
+    # Connecting VPN only (or setup) still works before a key is created.
+    assert clusters.connect("yale", vpn_only=True) is None
+    assert len(hub.sessions["yale"].calls) == 1
 
 
 def test_connect_uses_the_saved_logins(hub, keyring):

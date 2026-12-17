@@ -160,8 +160,17 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
                     <Button onClick={() => run('clusters.disconnect')}>{t('phone.clusters.card.disconnect')}</Button>
                     <Button kind="primary" className="min-w-[120px]" onClick={() => connect()}>{t('phone.clusters.card.connect')}</Button>
                   </>
-                : <Button kind={primary ? 'primary' : 'plain'} className="min-w-[120px]" onClick={() => connect()}>
-                    {t(s.state === 'Error' ? 'common.retry' : 'phone.clusters.card.connect')}</Button>}
+                : (() => {
+                    const needsKey = Boolean(c.key_page && !c.password_too && s.state === 'Error' && /permission denied/i.test(s.detail ?? ''))
+                    return <>
+                      {needsKey && (
+                        <Button kind="primary" onClick={() => { setHint(''); setOpen('login') }}>
+                          {t('phone.clusters.card.addSshKey')}</Button>
+                      )}
+                      <Button kind={primary && !needsKey ? 'primary' : 'plain'} className="min-w-[120px]" onClick={() => connect()}>
+                        {t(s.state === 'Error' ? 'common.retry' : 'phone.clusters.card.connect')}</Button>
+                    </>
+                  })()}
           </div>
         )}
       </div>
