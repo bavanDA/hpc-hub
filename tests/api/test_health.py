@@ -147,3 +147,70 @@ def test_windows_and_macos_keep_the_clock_check_while_their_sleep_notices_are_ne
     monkeypatch.setattr(health.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: None})())
     monkeypatch.setattr("sys.platform", platform)
     assert health.start().jumps is clocks
+
+
+def test_windows_sleep_pauses_checks_and_waits_for_network_after_wake(monkeypatch):
+    """During sleep / Modern Standby periodic checks and SSH keepalives pause; on wake the loop waits for the
+    network before resuming keepalives and probing SSH, and aborts if the laptop sleeps again mid-wait."""
+    a, _, _ = sessions()
+    sleep_calls: list[bool] = []
+    monkeypatch.setattr(health, "_set_ssh_sleeping", sleep_calls.append)
+    net_up = [False]
+    h = Health(lambda: [a], every=0.05, tick=0.01, after_wake=0.02,
+               network_back=lambda cfg: net_up[0], wake_net_wait=1.0)
+    monkeypatch.setattr(health, "WAKE_NET_POLL", 0.02)
+    t = run(h)
+    h.sleeping()
+    assert sleep_calls == [True]
+    time.sleep(0.15)
+    assert a.calls == []  # no periodic checks while asleep / in Modern Standby
+
+    h.resumed()
+    time.sleep(0.08)
+    assert a.calls == []  # still waiting for Wi-Fi / VPN before probing
+    net_up[0] = True
+    deadline = time.monotonic() + 3
+    while a.calls != ["healthy", "node"] and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert a.calls == ["healthy", "node"]
+    assert sleep_calls == [True, False]
+    h.stop.set()
+    t.join(2)
+
+
+def test_brief_standby_tick_that_sleeps_again_skips_probe(monkeypatch):
+    a, _, _ = sessions()
+    monkeypatch.setattr(health, "_set_ssh_sleeping", lambda _: None)
+    h = Health(lambda: [a], every=100, tick=0.01, after_wake=0.1,
+               network_back=lambda cfg: False, wake_net_wait=1.0)
+    t = run(h)
+    h.sleeping()
+    h.resumed()
+    time.sleep(0.02)
+    h.sleeping()  # back to Modern Standby before after_wake finished
+    time.sleep(0.2)
+    assert a.calls == []
+    h.stop.set()
+    t.join(2)
+
+
+def test_awake_clock_detects_sleep_even_when_monotonic_advances(monkeypatch):
+    """On Windows time.monotonic() advances during sleep; health.py uses awake_time() (QueryUnbiasedInterruptTime)
+    so wall - awake still measures the sleep and periodic checks don't fire immediately at t=0 on wake."""
+    a, _, _ = sessions()
+    wall_t, awake_t = [1000.0], [500.0]
+    monkeypatch.setattr(health.time, "time", lambda: wall_t[0])
+    monkeypatch.setattr(health, "awake_time", lambda: awake_t[0])
+    slept: list[float] = []
+    h = Health(lambda: [a], every=100, tick=0.01, after_wake=0.02, on_woke=slept.append)
+    t = run(h)
+    time.sleep(0.05)
+    assert a.calls == []
+    wall_t[0] += 1800.0  # 30 minutes asleep: wall clock jumped, awake clock paused
+    deadline = time.monotonic() + 3
+    while a.calls != ["healthy", "node"] and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert a.calls == ["healthy", "node"]
+    assert len(slept) == 1 and 1799 < slept[0] < 1801
+    h.stop.set()
+    t.join(2)

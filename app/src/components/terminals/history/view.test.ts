@@ -20,7 +20,8 @@ import { CHUNK, HistoryView, blockAround, stepFrom } from './view'
 const flush = () => new Promise((r) => setTimeout(r, 0))
 const win = (extra: object = {}) => ({ start: 0, rows: ['a'], total: 1000, history: 960, limit: 50000, height: 40,
   width: 80, alternate: false, in_mode: false, ...extra })
-const tab = { key: 'wulver/x', cluster: 'wulver', session: 'x', node: 'n1', term: { focus: () => {} } } as unknown as Tab
+const tab = { key: 'wulver/x', cluster: 'wulver', session: 'x', node: 'n1', pty: null, ended: false,
+  term: { focus: () => {} } } as unknown as Tab
 const made = (rows: Record<number, string>) => (y: number) => y in rows ? !rows[y].trim() : undefined
 
 describe('blockAround', () => {
@@ -70,6 +71,23 @@ describe('HistoryView', () => {
     await flush()
     expect(v.ended).toBe(true)
     expect(v.reading).toBe(false)
+  })
+
+  // 2026-12-17 report: an agent's tab said "This session has ended" while its agent ran. The tab's terminal starts
+  // before its session exists on the node, so the first look found nothing, and nothing looked again.
+  it('a running tab is not ended while its session is still starting, and the next look reads again', async () => {
+    const running = { ...tab, key: 'wulver/starting', pty: 7 } as unknown as Tab
+    answer.outline = { gone: true }
+    const v = new HistoryView(running)
+    v.refresh()
+    await flush()
+    expect(v.ended).toBe(false)
+    answer.outline = { ...win(), map: [], prompts: [] }
+    calls.length = 0
+    v.refresh()
+    await flush()
+    expect(calls.some((c) => c.method === 'terminals.outline')).toBe(true)
+    expect(v.ended).toBe(false)
   })
 
   it('reads only when you read: no calls until opened, windows bounded', async () => {

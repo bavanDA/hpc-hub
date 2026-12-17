@@ -1,3 +1,7 @@
+import subprocess
+
+import pytest
+
 from hpc_hub.agents import catalog as agents
 from hpc_hub.core.config import AgentSettings
 from tests.helpers import on_linux_cluster
@@ -52,10 +56,46 @@ def test_agy_logs_to_its_tabs_file():
 def test_cursor():
     s = AgentSettings(command="cursor-agent", model="auto", remote=True)
     assert agents.command(agents.CURSOR, s, "id9") == "cursor-agent --model auto --resume id9"
-    # a new chat by an id chosen here (an id it hasn't seen is a new chat): the Chat view finds its file by it
+    # a new chat by an id chosen here: the Chat view finds its file by it
     new = agents.command(agents.CURSOR, s, session_id="0ebb16f4-aaaa")
-    assert new == "cursor-agent --model auto --resume 0ebb16f4-aaaa"
+    assert new.startswith("{ hpchub_new=--resume; if ") and new.endswith(
+        'cursor-agent --model auto $hpchub_new 0ebb16f4-aaaa; }')
     assert agents.command(agents.CURSOR, s, "id9", session_id="0ebb16f4-aaaa").count("--resume") == 1
+
+
+def _fake_cursor(tmp_path, grok: bool):
+    """~/.local/bin/cursor-agent as a program that prints what it was given; with grok, a link into ~/.grok as after
+    Cursor's CLI moved itself to Grok Build."""
+    home = tmp_path / "home"
+    real = home / (".grok/bin/agent-host" if grok else ".local/share/cursor-agent/versions/2026.12.15-abc/cursor-agent")
+    real.parent.mkdir(parents=True)
+    real.write_text('#!/bin/sh\necho "$@"\n')
+    real.chmod(0o755)
+    bin_ = home / ".local/bin"
+    bin_.mkdir(parents=True)
+    (bin_ / "cursor-agent").symlink_to(real)
+    return {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(home)}
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("grok, flag", [(False, "--resume"), (True, "--session-id")])
+def test_a_new_cursor_chat_uses_the_flag_its_program_takes(tmp_path, grok, flag):
+    """2026-12-16: Cursor's CLI moved itself to Grok Build 2.0, which takes a new chat's id with --session-id; given to
+    --resume an id it hasn't seen opens its session picker, and the chat gets an id of its own the Chat view can't
+    find. The Cursor CLI still takes --resume."""
+    line = agents.command(agents.CURSOR, AgentSettings(command="cursor-agent", model="auto"),
+                          session_id="0ebb16f4-0000-4000-8000-000000000001", task="hi there")
+    out = subprocess.run(["bash", "-c", f"cd /tmp && {line}"], env=_fake_cursor(tmp_path, grok),
+                         capture_output=True, text=True)
+    assert out.stdout.split() == ["--model", "auto", flag, "0ebb16f4-0000-4000-8000-000000000001", "hi", "there"]
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("grok, said", [(False, "login"), (True, "login --device-auth")])
+def test_cursor_signs_in_the_way_its_program_takes(tmp_path, grok, said):
+    out = subprocess.run(["bash", "-c", f"if {agents.LOGIN['cursor']}; then echo ok; fi"],
+                         env=_fake_cursor(tmp_path, grok), capture_output=True, text=True)
+    assert out.stdout.splitlines() == [said, "ok"]
 
 
 def test_cluster_has_all_agents():

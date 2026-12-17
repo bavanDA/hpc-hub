@@ -32,7 +32,10 @@ from .text import t
 
 KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"  # where Windows' own OpenSSH keeps them too
 OPTIONS: dict = {}  # more asyncssh connect options (tests leave your keys and agent out)
-TOKEN = os.environ.setdefault(ssh_bridge.TOKEN_ENV, secrets.token_hex(16))  # children inherit it
+# the bridge's token: handed only to the bridge processes argv() starts (ssh_bridge.env_for), never put in
+# os.environ, where every program HPC Hub starts would inherit it
+TOKEN = secrets.token_hex(16)
+LINE_LIMIT = 16 * 1024 * 1024  # a request line: a command can be longer than asyncio's 64 KiB default
 AUTH = "publickey,keyboard-interactive,password"
 SHELL = "exec bash --norc --noprofile"
 TRIES = 3
@@ -42,6 +45,7 @@ NEAR = (15, 12)
 AWAY = (180, 3)
 
 _pace = NEAR
+_sleeping = False  # computer is asleep / in Modern Standby: keepalives pause so Windows TCP won't abort on wake
 _masters: "weakref.WeakSet[AsyncSshMaster]" = weakref.WeakSet()
 
 _loop: asyncio.AbstractEventLoop | None = None
@@ -312,7 +316,16 @@ class Channel:
     def resize(self, cols: int, rows: int) -> None:
         soon(self.proc.change_terminal_size, max(1, int(cols)), max(1, int(rows)))
 
-    def close(self) -> None:
+    def close(self, wait: float = 0.0) -> None:
+        if wait > 0:
+            async def _close() -> None:
+                self.proc.close()
+                await asyncio.sleep(0)  # let the transport write SSH_MSG_CHANNEL_CLOSE before the laptop sleeps
+            try:
+                call(_close(), wait)
+                return
+            except (OSError, asyncssh.Error, TimeoutError):  # quiet: channel already gone or loop busy
+                pass
         soon(self.proc.close)
 
 
@@ -321,8 +334,20 @@ def set_pace(away: bool) -> None:
     pace."""
     global _pace
     _pace = AWAY if away else NEAR
+    if not _sleeping:
+        for master in list(_masters):
+            master.pace(_pace)
+
+
+def set_sleeping(sleeping: bool) -> None:
+    """The computer is about to sleep / enter Modern Standby (True) or has woken and its network is ready (False):
+    pause SSH keepalives while asleep so no probe is written into a dead Windows NIC on wake (Windows TCP aborts
+    unacknowledged data in ~21 s, far sooner than Linux's ~15 min)."""
+    global _sleeping
+    _sleeping = sleeping
+    keepalive = (0, 0) if sleeping else _pace
     for master in list(_masters):
-        master.pace(_pace)
+        master.pace(keepalive)
 
 
 def poke_all() -> int:
@@ -416,12 +441,15 @@ class AsyncSshMaster(SshMaster):
                      "Signing in without them.")
             conn, _ = await connect(config=[])
         try:
-            self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0)
+            self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0, limit=LINE_LIMIT)
         except OSError:
             conn.close()
             raise
         self._port = self._bridge.sockets[0].getsockname()[1]
+        ssh_bridge.register(self._port, TOKEN)
         self._conn = conn
+        if _sleeping:
+            conn.set_keepalive(0, 0)
 
     def pace(self, keepalive: tuple[int, int]) -> None:
         """How often this login says it is there (NEAR or AWAY)."""
@@ -475,6 +503,7 @@ class AsyncSshMaster(SshMaster):
     def stop(self) -> None:
         self.close_shells()
         conn, bridge, listeners = self._conn, self._bridge, self._listeners
+        ssh_bridge.forget(self._port)
         self._conn, self._bridge, self._listeners, self._port = None, None, [], 0
         if conn or bridge:
             try:

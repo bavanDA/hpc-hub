@@ -56,7 +56,8 @@ a = Analysis(
     # couldn't read a run); ssh_async is imported only where it is the login (Windows), and asyncssh picks some of
     # its parts at run time
     hiddenimports=[*collect_submodules("hpc_hub.api.methods"), *collect_submodules("hpc_hub.multirun"),
-                   "hpc_hub.core.ssh_async", "hpc_hub.core.ssh_bridge", *collect_submodules("asyncssh")],
+                   "hpc_hub.core.ssh_async", "hpc_hub.core.ssh_bridge", "hpc_hub.core.ssh_keeper",
+                   *collect_submodules("asyncssh")],
     excludes=["gi", "tkinter"],  # no GTK in the backend: credentials falls back to keyring
     noarchive=False,
 )

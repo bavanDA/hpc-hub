@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 
 import { t } from '../../i18n'
 import { call } from '../../rpc'
-import { openSystem } from '../app/openLink'
+import { openLink } from '../app/openLink'
 import { CheckRow } from '../e/CheckRow'
 import { EButton } from '../e/EButton'
 import { Row } from '../e/Row'
@@ -77,7 +77,7 @@ export function SettingsCommunityRow() {
       .finally(() => setBusy(false))
   }
   const openPage = () => {
-    call<{ url: string }>('community.page').then((r) => openSystem(r.url))
+    call<{ url: string }>('community.page').then((r) => openLink(r.url))
       .catch((e: Error) => toast(t('app.community.couldNotOpen', { error: e.message })))
   }
   return <>

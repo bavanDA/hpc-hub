@@ -135,7 +135,7 @@ def test_agent_on_the_same_node_saves_choices(env):
 def test_a_new_cursor_chat_gets_its_id_in_the_tab_name(env):
     """The Chat view finds a Cursor tab's file by the id's start in its tmux name (agents/chat_cursor.py)."""
     got = tools.agent_start("wulver", "cursor", "~/survey")
-    m = re.search(r"--resume ([0-9a-f-]{36})", got["argv"][-1])
+    m = re.search(r"\$hpchub_new ([0-9a-f-]{36})", got["argv"][-1])
     assert m and got["name"] == f"hpchub-cursor-123-{m.group(1)[:8]}"
     again = tools.agent_start("wulver", "cursor", "~/survey", chat_id="0ebb16f4-0000-4000-8000-000000000001")
     assert again["name"] == "hpchub-cursor-123-0ebb16f4"

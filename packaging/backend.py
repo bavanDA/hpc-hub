@@ -42,6 +42,11 @@ if sys.argv[1:2] == ["--ssh-bridge"]:
 
     sys.exit(ssh_bridge.main(sys.argv[2:]))
 
+if sys.argv[1:2] == ["--ssh-keeper"]:
+    from hpc_hub.core import ssh_keeper
+
+    sys.exit(ssh_keeper.main(sys.argv[2:]))
+
 if sys.platform == "win32":  # the UI's JSON is UTF-8 (passwords, file names), not the console's code page
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")

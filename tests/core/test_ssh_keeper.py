@@ -1,0 +1,467 @@
+"""Persistent Windows SSH keeper (hpc_hub/core/ssh_keeper.py): keeps asyncssh sessions alive across backend restarts,
+quick fixes, and full updates so Windows stays connected like Linux's OpenSSH ControlMaster."""
+
+import asyncio
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+asyncssh = pytest.importorskip("asyncssh")
+
+from hpc_hub.connect import prompts  # noqa: E402
+from hpc_hub.connect import session as session_mod  # noqa: E402
+from hpc_hub.connect.session import ClusterSession, State  # noqa: E402
+from hpc_hub.core import credentials, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
+from hpc_hub.core.config import ClusterConfig  # noqa: E402
+from tests import fake_sshd  # noqa: E402
+
+
+def answers(asked: list[str]):
+    def ask(prompt: str) -> str | None:
+        asked.append(prompt)
+        kind = prompts.classify(prompt)
+        if kind == prompts.PASSWORD:
+            return fake_sshd.PASSWORD
+        if kind == prompts.DUO:
+            return prompts.duo_reply(prompt, "push")
+        return None
+    return ask
+
+
+@pytest.fixture(autouse=True)
+def _restore_bridge_env(monkeypatch):
+    """Keep bridge env/token isolated per test so later asyncssh tests see their own token."""
+    prev_env = os.environ.get(ssh_bridge.TOKEN_ENV)
+    monkeypatch.setattr(ssh_async, "TOKEN", ssh_async.TOKEN)
+    monkeypatch.setattr(ssh_bridge, "_tokens", {})
+    yield
+    if prev_env is None:
+        os.environ.pop(ssh_bridge.TOKEN_ENV, None)
+    else:
+        os.environ[ssh_bridge.TOKEN_ENV] = prev_env
+
+
+@pytest.fixture
+def keeper(tmp_path, monkeypatch):
+    """Run a real KeeperServer on a background thread (sharing fake_sshd's test asyncssh.OPTIONS)."""
+    state_path = tmp_path / "ssh-keeper.json"
+    token = secrets.token_hex(32)
+    bridge_token = secrets.token_hex(32)
+    monkeypatch.delenv(ssh_keeper.TOKEN_ENV, raising=False)
+    monkeypatch.delenv(ssh_bridge.TOKEN_ENV, raising=False)
+    monkeypatch.setattr(ssh_keeper, "_tokens", {})
+    server = ssh_keeper.KeeperServer(state_path, token, bridge_token=bridge_token, idle_exit=60.0)
+    t = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
+    t.start()
+    deadline = time.monotonic() + 10
+    while not ssh_keeper._live_state(state_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert ssh_keeper._live_state(state_path)
+    yield server, state_path
+    state = ssh_keeper._live_state(state_path)
+    if state:
+        ssh_keeper._rpc(state, {"op": "shutdown"}, timeout=5.0)
+    t.join(timeout=10)
+
+
+def test_connection_survives_backend_restart_and_session_adopt(sshd, keeper, monkeypatch):
+    """Simulates an update or quick fix: the first master goes away without calling stop(), a new master
+    (as in a restarted backend) adopts the live SSH session with no new login or Duo push."""
+    _server, state_path = keeper
+    cfg = ClusterConfig(id="wulver", name="Wulver", host="127.0.0.1", port=sshd.port)
+    asked: list[str] = []
+    lines: list[str] = []
+
+    m1 = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lines.append, ask=answers(asked), keeper_state=state_path)
+    assert isinstance(m1, ssh_async.AsyncSshMaster)
+    m1.start(timeout=30)
+    assert m1.alive()
+    assert asked == ["Password: ", fake_sshd.DUO]
+    assert m1.on_login("echo before-update", fast=False).stdout.strip() == "before-update"
+
+    # Backend restarts: m1 is discarded WITHOUT stop() (unlike Disconnect), and in-memory token cache is empty
+    # (the new backend must load the keeper token from the OS keyring, never from ssh-keeper.json).
+    del m1
+    ssh_keeper._tokens.clear()
+    monkeypatch.delenv(ssh_bridge.TOKEN_ENV, raising=False)
+
+    # New backend starts and adopts the still-running SSH session through ClusterSession.adopt().
+    monkeypatch.setattr(session_mod, "new_master", lambda c, u, env, log, ask=None: ssh_keeper.PersistentSshMaster(
+        c, u, env, log, ask, keeper_state=state_path))
+    monkeypatch.setattr(ClusterSession, "_reuse_running_job", lambda self, quiet=False: False)
+    monkeypatch.setattr(ClusterSession, "_read_limits", lambda self: None)
+    monkeypatch.setattr(ClusterSession, "_wait_for_earlier_request", lambda self: False)
+
+    seen_states, adopt_lines = [], []
+    listener = SimpleNamespace(state_changed=lambda s: seen_states.append(s.state),
+                               log=lambda s, line: adopt_lines.append(line))
+    s = ClusterSession(cfg, None, listener)
+    s.adopt("u")
+    assert s.state == State.CONNECTED
+    assert s.ssh is not None and s.ssh.alive()
+    assert any("Picked up running SSH session" in line for line in adopt_lines)
+    assert s.ssh.on_login("echo after-update", fast=False).stdout.strip() == "after-update"
+    assert len(sshd.duo) == 1  # no second Duo push!
+
+    # Explicit Disconnect stops the kept connection in the keeper.
+    s.ssh.stop()
+    assert not s.ssh.alive()
+
+
+def test_keeper_bridge_forward_pty_and_sleep_pace(sshd, keeper, tmp_path):
+    server, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        # Bridge argv works directly against the keeper's bridge port
+        argv = m.argv("cat; exit 4")
+        res = subprocess.run(argv, input=b"hello", capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
+        assert (res.returncode, res.stdout) == (4, b"hello")
+
+        # Port forwarding works
+        with socket.create_server(("127.0.0.1", 0)) as echo_srv:
+            def echo():
+                conn, _ = echo_srv.accept()
+                with conn:
+                    conn.sendall(conn.recv(64).upper())
+            threading.Thread(target=echo, daemon=True).start()
+            fwd = m.forward("127.0.0.1", echo_srv.getsockname()[1])
+            with socket.create_connection(("127.0.0.1", fwd), timeout=10) as c:
+                c.sendall(b"ping")
+                assert c.recv(64) == b"PING"
+
+        # PTY terminal channel works
+        out, ended, codes = bytearray(), threading.Event(), []
+        ch = m.open_channel("tmux attach -t x", 90, 25, out.extend, lambda c: (codes.append(c), ended.set()))
+        deadline = time.monotonic() + 10
+        while b"pty xterm-256color 90x25" not in out and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert b"pty xterm-256color 90x25" in out
+        ch.resize(110, 35)
+        deadline = time.monotonic() + 10
+        while b"size 110x35" not in out and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert b"size 110x35" in out
+        ch.write("exit\n")
+        assert ended.wait(10) and codes == [3]
+
+        # set_sleeping forwards keepalive pause/resume to the keeper's master
+        kept = server.masters["t"]
+        ssh_async.set_sleeping(True)
+        time.sleep(0.05)
+        assert kept._conn._keepalive_interval == 0
+        ssh_async.set_sleeping(False)
+        time.sleep(0.05)
+        assert kept._conn._keepalive_interval == ssh_async.NEAR[0]
+    finally:
+        ssh_async.set_sleeping(False)
+        m.stop()
+
+
+def test_lasting_exe_copies_outside_windows_install_dir(tmp_path, monkeypatch):
+    inst = tmp_path / "HPC Hub"
+    inst.mkdir()
+    exe = inst / "hpc-hub-backend.exe"
+    exe.write_bytes(b"fake-backend-v1")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(ssh_keeper, "WINDOWS", True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    ssh_keeper._made.clear()
+    copied = ssh_keeper.lasting_exe(exe)
+    assert inst not in copied.parents
+    assert copied.read_bytes() == b"fake-backend-v1"
+    assert copied.parent.parent == tmp_path / "local.hpchub.HpcHub" / "ssh"
+
+
+def test_keeper_state_file_and_env_never_leak_keeper_token(keeper):
+    """ssh-keeper.json holds zero tokens; keeper_token never enters os.environ; bridge_token cannot call keeper RPC."""
+    server, state_path = keeper
+    raw_text = state_path.read_text(encoding="utf-8")
+    on_disk = json.loads(raw_text)
+    assert "token" not in on_disk
+    assert "bridge_token" not in on_disk
+    assert server.token not in raw_text
+    assert server.bridge_token not in raw_text
+
+    # Neither token is placed in os.environ; the bridge token is strictly separate.
+    assert ssh_keeper.TOKEN_ENV not in os.environ
+    assert ssh_bridge.TOKEN_ENV not in os.environ
+    assert server.bridge_token != server.token
+
+    # Calling the keeper control RPC with bridge_token (or a bad token) is rejected.
+    for bad in (server.bridge_token, "wrong-token", ""):
+        with pytest.raises(OSError):
+            ssh_keeper._rpc({"port": on_disk["port"], "token": bad}, {"op": "ping"}, timeout=2.0)
+
+    # clean_env() strips both secret env vars from non-bridge child processes while keeping normal vars.
+    cleaned = ssh_bridge.clean_env({
+        "PATH": "/usr/bin",
+        ssh_bridge.TOKEN_ENV: server.bridge_token,
+        ssh_keeper.TOKEN_ENV: server.token,
+    })
+    assert cleaned == {"PATH": "/usr/bin"}
+
+
+def test_single_keeper_lock_prevents_duplicate_keepers(keeper):
+    """While a keeper holds ssh-keeper.lock, a second keeper exits immediately without overwriting ssh-keeper.json."""
+    first, state_path = keeper
+    before = json.loads(state_path.read_text(encoding="utf-8"))
+    second = ssh_keeper.KeeperServer(state_path, secrets.token_hex(32), idle_exit=60.0, lock_wait=0.05)
+    asyncio.run(second.serve())
+    after = json.loads(state_path.read_text(encoding="utf-8"))
+    assert after == before
+    assert ssh_keeper._live_state(state_path)["token"] == first.token
+
+
+def test_live_state_retries_transient_ping_timeout_without_orphaning(keeper, monkeypatch):
+    """One transient ping timeout (e.g. post-wake pause) retries instead of abandoning the live keeper."""
+    _server, state_path = keeper
+    real_rpc = ssh_keeper._rpc
+    calls = 0
+
+    def flaky_rpc(state, req, timeout=15.0):
+        nonlocal calls
+        calls += 1
+        if calls == 1 and req.get("op") == "ping":
+            raise TimeoutError("transient wake pause")
+        return real_rpc(state, req, timeout=timeout)
+
+    monkeypatch.setattr(ssh_keeper, "_rpc", flaky_rpc)
+    live = ssh_keeper._live_state(state_path)
+    assert live is not None
+    assert calls == 2
+
+
+def test_outdated_idle_keeper_shuts_down_immediately_on_sync(tmp_path, monkeypatch):
+    """After an update or quick fix, an idle outdated keeper exits immediately (not after 2 minutes)."""
+    state_path = tmp_path / "ssh-keeper.json"
+    monkeypatch.setattr(ssh_keeper, "_tokens", {})
+    server = ssh_keeper.KeeperServer(state_path, secrets.token_hex(32), idle_exit=120.0, tag="0.2.10")
+    t = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
+    t.start()
+    deadline = time.monotonic() + 10
+    while not ssh_keeper._live_state(state_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert ssh_keeper._live_state(state_path)["tag"] == "0.2.10"
+
+    # Quick fix arrives: sync_keeper stops the idle keeper right away.
+    monkeypatch.setenv("HPC_HUB_SSH_KEEPER_TAG", "0.2.10+qf1")
+    t0 = time.monotonic()
+    ssh_keeper.sync_keeper(state_path)
+    t.join(timeout=5)
+    assert not t.is_alive()
+    assert time.monotonic() - t0 < 5.0
+    assert not state_path.exists()
+    assert credentials.load(ssh_keeper.KEYRING_CLUSTER, ssh_keeper.KEYRING_KIND) is None
+
+
+def test_outdated_busy_keeper_keeps_login_then_exits_immediately_on_disconnect(sshd, tmp_path, monkeypatch):
+    """An outdated keeper with an active SSH login stays up (no second Duo push), drains, and exits the instant
+    the last cluster disconnects (0 s wait, not 2 minutes)."""
+    state_path = tmp_path / "ssh-keeper.json"
+    monkeypatch.setattr(ssh_keeper, "_tokens", {})
+    monkeypatch.setenv("HPC_HUB_SSH_KEEPER_TAG", "0.2.10")
+    server = ssh_keeper.KeeperServer(state_path, secrets.token_hex(32), idle_exit=120.0, tag="0.2.10")
+    t = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
+    t.start()
+    deadline = time.monotonic() + 10
+    while not ssh_keeper._live_state(state_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+    cfg = ClusterConfig(id="wulver", name="Wulver", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    assert m.alive() and len(sshd.duo) == 1
+
+    # Update / quick fix arrives while logged in: keep the session (no Duo!), mark keeper draining.
+    monkeypatch.setenv("HPC_HUB_SSH_KEEPER_TAG", "0.2.10+qf2")
+    ssh_keeper.sync_keeper(state_path)
+    assert server.draining is True
+    assert m.alive() and len(sshd.duo) == 1
+    assert m.on_login("echo still-connected", fast=False).stdout.strip() == "still-connected"
+
+    # Disconnecting the last cluster exits the draining keeper immediately (no 2-minute idle wait).
+    t0 = time.monotonic()
+    m.stop()
+    t.join(timeout=5)
+    assert not t.is_alive()
+    assert time.monotonic() - t0 < 5.0
+    assert not state_path.exists()
+
+
+def test_ensure_keeper_subprocess_replaces_outdated_keeper_without_piling_up(tmp_path, monkeypatch):
+    """Spawning a real keeper subprocess hands tokens over stdin (never env/file), and an update cleanly stops the
+    old keeper process before starting the new one so old keepers never pile up."""
+    state_path = tmp_path / "ssh-keeper.json"
+    monkeypatch.setattr(ssh_keeper, "_tokens", {})
+    monkeypatch.setenv("HPC_HUB_SSH_KEEPER_IDLE", "60")
+    monkeypatch.setenv("HPC_HUB_SSH_KEEPER_TAG", "build-1")
+    # the keepers started here keep their token in a keyring of their own, never the real one (tests/keeper_child.py)
+    keyring_log = tmp_path / "keyring.log"
+    monkeypatch.setattr(ssh_keeper, "CHILD", "tests.keeper_child")
+    monkeypatch.setenv("HPC_HUB_TEST_KEYRING_LOG", str(keyring_log))
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    first = ssh_keeper.ensure_keeper(state_path, wait=15.0)
+    try:
+        assert "store" in keyring_log.read_text(encoding="utf-8").split()
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+        assert "token" not in raw and "bridge_token" not in raw
+        assert first["tag"] == "build-1"
+        old_pid, old_since = first["pid"], first.get("since", "")
+
+        # Update arrives while idle: ensure_keeper stops build-1 and starts build-2.
+        monkeypatch.setenv("HPC_HUB_SSH_KEEPER_TAG", "build-2")
+        second = ssh_keeper.ensure_keeper(state_path, wait=15.0)
+        assert second["tag"] == "build-2"
+        assert second["pid"] != old_pid
+        if old_since:
+            assert ssh_keeper._started(old_pid) != old_since
+    finally:
+        if live := ssh_keeper._live_state(state_path):
+            ssh_keeper._stop_existing_keeper(state_path, live, wait=5.0)
+
+
+def test_code_tag_tracks_version_and_quickfix_number(monkeypatch):
+    monkeypatch.delenv("HPC_HUB_SSH_KEEPER_TAG", raising=False)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setenv("HPC_HUB_APP_VERSION", "0.2.10")
+    monkeypatch.delenv("HPC_HUB_QUICKFIX_NUMBER", raising=False)
+    base = ssh_keeper.code_tag()
+    assert base == "0.2.10"
+
+    monkeypatch.setenv("HPC_HUB_QUICKFIX_NUMBER", "7")
+    assert ssh_keeper.code_tag() == "0.2.10+qf7"
+    assert ssh_keeper.code_tag() != base
+
+
+def _serve(server):
+    t = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
+    t.start()
+    deadline = time.monotonic() + 10
+    while not ssh_keeper._live_state(server.path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert ssh_keeper._live_state(server.path)
+    return t
+
+
+def slow(ask, seconds: float):
+    """A person who takes a while to type the password (and approve Duo)."""
+    def answer(prompt: str) -> str | None:
+        if prompts.classify(prompt) == prompts.PASSWORD:
+            time.sleep(seconds)
+        return ask(prompt)
+    return answer
+
+
+def test_a_slow_sign_in_keeps_a_fresh_keeper_up(sshd, tmp_path, monkeypatch):
+    """2026-12-17 review: the keeper quit after 15 s with no login kept, counting a sign-in still waiting for the
+    password or Duo as nothing: the sign-in failed and the approved Duo push was lost."""
+    monkeypatch.setattr(ssh_keeper, "_tokens", {})
+    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=0.5)
+    t = _serve(server)
+    cfg = ClusterConfig(id="wulver", name="Wulver", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=slow(answers([]), 2.0),
+                                       keeper_state=server.path)
+    try:
+        m.start(timeout=30)
+        assert m.alive() and t.is_alive()
+    finally:
+        m.stop()
+        t.join(timeout=10)
+
+
+def test_a_draining_keeper_waits_for_a_sign_in_in_progress(sshd, tmp_path, monkeypatch):
+    """An outdated keeper ends when its last login does, but not in the middle of the next one's sign-in."""
+    monkeypatch.setattr(ssh_keeper, "_tokens", {})
+    server = ssh_keeper.KeeperServer(tmp_path / "ssh-keeper.json", secrets.token_hex(32), idle_exit=60.0)
+    t = _serve(server)
+    one = ssh_keeper.PersistentSshMaster(ClusterConfig(id="a", name="A", host="127.0.0.1", port=sshd.port), "u", {},
+                                         lambda _: None, ask=answers([]), keeper_state=server.path)
+    one.start(timeout=30)
+    server.draining = True
+    two = ssh_keeper.PersistentSshMaster(ClusterConfig(id="b", name="B", host="127.0.0.1", port=sshd.port), "u", {},
+                                         lambda _: None, ask=slow(answers([]), 2.0), keeper_state=server.path)
+    errors: list[Exception] = []
+
+    def sign_in():
+        try:
+            two.start(timeout=30)
+        except Exception as e:  # noqa: BLE001 - the test says which
+            errors.append(e)
+    signing = threading.Thread(target=sign_in)
+    signing.start()
+    time.sleep(0.5)  # B is waiting for its password now
+    one.stop()  # the last finished login goes
+    signing.join(30)
+    try:
+        assert not errors and two.alive()
+    finally:
+        two.stop()
+        t.join(timeout=10)
+    assert not t.is_alive()  # then it ends
+
+
+def test_a_request_longer_than_64_kib_reaches_the_cluster(sshd, keeper):
+    """Setting up an AI agent sends about 73 KB in one request (agents/notes.py prepare); asyncio's default limit of
+    64 KiB a line closed the connection, so the agent's tools never got installed on Windows."""
+    _server, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        # to the keeper, then over its SSH connection: no local program in between, whatever the length
+        long = ": " + "x" * 100_000 + "; echo through"
+        res = m.on_login(long, fast=False)
+        assert res.stdout.strip() == "through", (res.returncode, res.stderr[-800:])
+        # the bridge's request line: its command is a local program's argument, which Windows stops at 32,767
+        # characters, so the line grows through JSON's 6-byte escape of each non-ASCII letter instead
+        wide = ": " + "\u00e9" * 12_000 + "; echo through"
+        assert len(json.dumps({"args": [wide]})) > 64 * 1024 and len(wide) < 32_767 // 2
+        argv = m.argv(wide)
+        res = subprocess.run(argv, capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
+        assert (res.returncode, res.stdout.strip()) == (0, b"through"), res.stderr[-800:]
+    finally:
+        m.stop()
+
+
+def test_the_bridge_token_reaches_the_bridge_only(sshd, keeper):
+    """2026-12-17 review: the bridge's token was in the backend's environment, so every program HPC Hub started
+    (an editor, a browser, an AI agent's tools) could use it to run commands on the cluster."""
+    server, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        assert m.alive()
+        assert ssh_bridge.TOKEN_ENV not in os.environ
+        seen = subprocess.run([sys.executable, "-c", f"import os; print(os.environ.get({ssh_bridge.TOKEN_ENV!r}, ''))"],
+                              capture_output=True, text=True, timeout=30)
+        assert seen.stdout.strip() == ""
+        argv = m.argv("echo hi")
+        assert ssh_bridge.env_for(argv)[ssh_bridge.TOKEN_ENV] == server.bridge_token
+        assert ssh_bridge.TOKEN_ENV not in ssh_bridge.env_for([sys.executable, "-c", "pass"])
+        res = subprocess.run(argv, capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
+        assert res.stdout.strip() == b"hi"
+        refused = subprocess.run(argv, capture_output=True, timeout=30)  # a program without the token
+        assert refused.returncode != 0 and b"hi" not in refused.stdout
+    finally:
+        m.stop()
+
+
+def test_a_restarted_backend_finds_the_keeper_with_a_stale_cached_token(keeper, monkeypatch):
+    """The token kept in memory is by state file now (a one-file build's launcher pid isn't the keeper's), so an
+    old one can be left there: the keyring's then, and the running keeper is never taken for dead."""
+    server, state_path = keeper
+    ssh_keeper._remember_token(state_path, 1, "stale" * 8)
+    live = ssh_keeper._live_state(state_path)
+    assert live is not None and live["token"] == server.token

@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import applog, credentials
+from . import applog, credentials, ssh_bridge
 from .config import CONFIG_DIR
 from .paths import WINDOW_ID as IDENTIFIER
 from .paths import WINDOWS, log_dir, resources_dir, web_dir
@@ -240,7 +240,7 @@ def _start_windows(script: str) -> None:
     for flags in (NO_WINDOW | NEW_GROUP | BREAKAWAY, NO_WINDOW | NEW_GROUP):
         try:
             subprocess.Popen(argv, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
+                             stderr=subprocess.DEVNULL, env=ssh_bridge.clean_env())
             return
         except OSError:  # the job allows no breakaway: started inside it, which still outlives the app's quit
             if not flags & BREAKAWAY:
@@ -262,7 +262,7 @@ def after_quit(paths: list[Path], then: list[str], app_pid: int | None = None) -
               + (f"rm -rf -- {shlex.join(str(p) for p in paths)}; " if paths else "")
               + (shlex.join(then) if then else "true"))
     subprocess.Popen(["/bin/sh", "-c", script], start_new_session=True, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ssh_bridge.clean_env())
 
 
 def shown(p: Path) -> str:
