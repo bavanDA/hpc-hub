@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { t } from '../../i18n'
 import { call, type CallError } from '../../rpc'
 import { summary, type Cluster, type Profile } from '../../types/clusters'
 import { ConfirmDialog } from '../e/ConfirmDialog'
@@ -87,7 +88,7 @@ export function ComputeDialog({ cluster: c, onClose, fresh = false }:
   const question = waiting && <ConfirmDialog title={`You already asked for a node on ${shortName(c)}`}
     text={<><p>Job {waiting.job} is still waiting in the queue
       {waiting.reason ? ` (Slurm says: ${waiting.reason})` : ''}
-      {est ? ` — estimated start ${est}` : ''}. Asking again would put a second job in the
+      {est ? t('clusters.card.waitingEstimateInline', { when: est }) : ''}. Asking again would put a second job in the
       queue.</p><p>Keep waiting for it, or cancel it and ask again.</p></>}
     keep="Keep waiting" confirm="Cancel it" danger onKeep={keepWaiting}
     onConfirm={() => void cancelWaiting(waiting.job)} onClose={() => setWaiting(null)} />

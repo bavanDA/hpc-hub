@@ -17,6 +17,9 @@ from .state import State
 # HPC Hub's jobs that are never a node to work on: VS Code's is VS Code's, and a run on several clusters
 # (multirun) runs your script in its jobs and has its own watcher job
 NOT_REUSED = ("hpc-hub-vscode", "hpc-hub-run-")
+# while salloc waits: one squeue for the estimated start this often. Slurm's backfill, which makes the estimate,
+# runs every 30 s by default, so asking more often only adds load on the login node
+ESTIMATE_EVERY = 30.0
 STOP_WAIT = 90.0  # longest wait for Stop waiting's answer (stopped_waiting): scancel itself gives up after 60 s
 
 
@@ -374,7 +377,7 @@ class NodesMixin:
         """While salloc blocks waiting in the queue, poll Slurm for the job's estimated start time and reason."""
         wait = 1.5
         while not done.wait(wait):
-            wait = 15.0
+            wait = ESTIMATE_EVERY
             ssh = self.ssh
             if ssh is None or self._cancel.is_set() or self.state != State.ALLOCATING:
                 return

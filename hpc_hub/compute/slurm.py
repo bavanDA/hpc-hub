@@ -136,7 +136,8 @@ def job_state(ssh: SshMaster, job_id: str) -> str:
 
 def job_status(ssh: SshMaster, job_id: str) -> tuple[str, str, str]:
     """(state, reason, estimated_start) for one job; ("", "", "") once it leaves the queue. Raises like job_state."""
-    res = ssh.run(f'squeue -h -j {int(job_id)} -o "%T|%r|%S"; printf "{TZ_PREFIX}%s\\n" "$(date +%z 2>/dev/null)"')
+    # && keeps squeue's exit code: a squeue with no answer must raise, never read as "left the queue"
+    res = ssh.run(f'squeue -h -j {int(job_id)} -o "%T|%r|%S" && printf "{TZ_PREFIX}%s\\n" "$(date +%z 2>/dev/null)"')
     if res.returncode != 0:
         if "invalid job id" in (res.stderr + res.stdout).lower():
             return "", "", ""
@@ -170,7 +171,7 @@ class Waiting:
 def waiting_job(ssh: SshMaster, name: str = MAIN_JOB) -> Waiting | None:
     """Your newest job of this name still waiting in the queue: a node asked for earlier, maybe over a connection
     that dropped since (salloc on the login node doesn't notice while it waits, so the job stays queued)."""
-    res = ssh.run(f'squeue -h -u "$USER" -t PENDING -n {shlex.quote(name)} -o "%i|%r|%S"; '
+    res = ssh.run(f'squeue -h -u "$USER" -t PENDING -n {shlex.quote(name)} -o "%i|%r|%S" && '  # && as in job_status
                   f'printf "{TZ_PREFIX}%s\\n" "$(date +%z 2>/dev/null)"')
     if res.returncode != 0:
         raise subprocess.CalledProcessError(res.returncode, "squeue", res.stdout, res.stderr)

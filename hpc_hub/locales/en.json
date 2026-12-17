@@ -935,6 +935,7 @@
       "waitingEstimate": "Estimated start: {when}.",
       "waitingEstimateWhy": "{reason}. Estimated start: {when}.",
       "waitingReason": "{reason}.",
+      "waitingEstimateInline": ", estimated start {when}",
       "onNode": "On node {node} {job}",
       "jobLine": "· job {job}",
       "jobLineElsewhere": "· job {job}, started elsewhere",
@@ -3527,9 +3528,6 @@
           "one": "{n} core · {mem} · {used} of {limit}",
           "other": "{n} cores · {mem} · {used} of {limit}"
         },
-        "anyMoment": "any moment now",
-        "inAbout": "in about {minutes} min ({clock})",
-        "around": "around {clock}",
         "waitPriority": "other jobs are ahead",
         "waitResources": "waiting for a free node",
         "theApp": "the VS Code app",

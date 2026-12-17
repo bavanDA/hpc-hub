@@ -67,7 +67,7 @@ export function NotConnected({ cluster, session, what, compact }:
     const detail = session?.detail || (session && stateLabel(session.state))
     const note = waiting && (session?.waiting_start || session?.waiting_reason)
       ? waitingNote(session?.waiting_start, session?.waiting_reason, now) : ''
-    body = <EmptyState icon={Unplug} text={note ? (detail ? `${detail} — ${note}` : note) : detail}
+    body = <EmptyState icon={Unplug} text={note ? (detail ? `${detail} · ${note}` : note) : detail}
       title={waiting ? t('clusters.notConnected.waitingFor', { name }) : t('clusters.notConnected.connectingTitle', { name })}
       action={<Button onClick={stop}>
         <Spinner size={14} />{waiting ? t('clusters.card.stopWaiting') : t('clusters.signIn.stop')}</Button>} />

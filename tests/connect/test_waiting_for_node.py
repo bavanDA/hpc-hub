@@ -192,3 +192,22 @@ def test_fresh_request_node_allocates_even_when_a_node_already_runs(monkeypatch)
     assert reused == []
     assert s.allocation is new
     assert s.state == State.CONNECTED
+
+
+def test_while_salloc_waits_the_card_gets_the_estimate_and_a_failed_look_is_skipped():
+    """_watch_pending: one squeue per tick while salloc waits; a look with no answer changes nothing, and the watch
+    ends once the job runs (salloc then says so itself)."""
+    s = ClusterSession(ClusterConfig(id="t", name="Test", host="login.example.edu"), None, Listener())
+    s.state, s.ssh = State.ALLOCATING, Ssh(
+        "PENDING|Resources|2026-12-16T21:15:00\nTZ|-0500", SLOW, "RUNNING|None|N/A\nTZ|-0500", "PENDING|x|y")
+    ticks = []
+
+    class Done:
+        def wait(self, seconds):
+            ticks.append(seconds)
+            return False
+    s._watch_pending(JOB, Done())
+    assert s.ssh.asked == 3 and s.ssh.states == ["PENDING|x|y"]  # stopped at RUNNING
+    assert (s.waiting_job, s.waiting_start, s.waiting_reason) == (
+        JOB, "2026-12-16T21:15:00-05:00", "Waiting: not enough free nodes yet")
+    assert ticks[1:] == [30.0, 30.0]  # no faster than Slurm's backfill makes a new estimate

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { t } from '../../i18n'
 import { shortStartEstimate, startEstimate, waitingNote } from './startTime'
 
 describe('estimated start time formatting', () => {
@@ -51,5 +52,10 @@ describe('estimated start time formatting', () => {
     expect(waitingNote('', 'Waiting: higher-priority jobs go first', now))
       .toBe('Waiting: higher-priority jobs go first.')
     expect(waitingNote('', '', now)).toContain('Waiting for a free node')
+  })
+
+  it('joins the node dialog sentence without a dash', () => {
+    // "Job 812345 is still waiting in the queue, estimated start in about 15 min (20:15)."
+    expect(t('clusters.card.waitingEstimateInline', { when: 'in about 15 min' })).toBe(', estimated start in about 15 min')
   })
 })

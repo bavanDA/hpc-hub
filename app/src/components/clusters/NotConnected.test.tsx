@@ -113,6 +113,7 @@ describe('a cluster waiting for a node', () => {
     }).text
     expect(full).toContain('Estimated start:')
     expect(full).toContain('Waiting: not enough free nodes yet')
+    expect(full).not.toMatch(/[—–]/)  // the detail and the estimate are joined without a dash
     const short = page('Requesting compute node', { waiting_start: soon }, true).text
     expect(short).toContain('Estimated start:')
   })
