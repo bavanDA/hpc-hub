@@ -459,3 +459,64 @@ def test_unsigned_in_agents_are_hidden_from_usage(tmp_path):
     (cfg_cursor / "auth.json").write_text(json.dumps({"accessToken": "tok"}))
     by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
     assert set(by_id) == {"cursor"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fake claude and agy are #! scripts")
+def test_claude_and_agy_run_in_parallel_and_claude_returns_on_usage_report(tmp_path):
+    """Claude and Antigravity run in parallel threads, and claude_now returns as soon as usage_report arrives
+    rather than waiting for slow CLI teardown."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".gemini" / "antigravity-cli").mkdir(parents=True)
+    future = "2026-12-20T22:00:00+00:00"
+    rep = _usage_report([{"kind": "weekly_all", "group": "weekly", "percent": 20, "resets_at": future, "scope": None}])
+    _fake_claude(tmp_path, f"import time\ntime.sleep(0.4)\nprint(json.dumps({rep!r}), flush=True)\ntime.sleep(10)")
+    agy_out = json.dumps({"command": {"data": {"groups": [{"name": "Gemini models", "buckets": [
+        {"window": "weekly", "remaining_fraction": 0.75, "reset_time": future}]}]}}})
+    _fake_agy(tmp_path, f"import time\ntime.sleep(0.4)\nprint({agy_out!r})")
+
+    t0 = time.monotonic()
+    got = agent_usage.read(BinSsh(tmp_path), fresh=True)["agents"]
+    elapsed = time.monotonic() - t0
+    assert [a["id"] for a in got] == ["claude", "agy"]
+    assert got[0]["windows"][0]["left"] == 80
+    assert got[1]["windows"][0]["left"] == 75
+    assert elapsed < 3.0
+
+
+def test_read_cached_reuses_result_and_deduplicates_concurrent_fresh(monkeypatch):
+    import threading
+    agent_usage.clear_cache()
+    calls: list[bool] = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_read(_ssh, fresh=False):
+        calls.append(fresh)
+        if fresh and len(calls) == 1:
+            started.set()
+            release.wait(5)
+        return {"agents": [{"id": "claude", "name": "Claude", "plan": "", "as_of": 1, "windows": [], "untouched": []}]}
+
+    monkeypatch.setattr(agent_usage, "read", fake_read)
+    ssh = object()
+
+    # Two concurrent fresh=True calls coalesce into a single remote invocation.
+    results: list[dict] = []
+    t1 = threading.Thread(target=lambda: results.append(agent_usage.read_cached("wulver", ssh, fresh=True)))
+    t1.start()
+    assert started.wait(5)
+    t2 = threading.Thread(target=lambda: results.append(agent_usage.read_cached("wulver", ssh, fresh=True)))
+    t2.start()
+    time.sleep(0.05)
+    release.set()
+    t1.join(5)
+    t2.join(5)
+    assert len(results) == 2 and calls == [True]
+
+    # Subsequent fresh=False (tab switch) hits cache immediately with zero extra calls.
+    cached = agent_usage.read_cached("wulver", ssh, fresh=False)
+    assert cached == results[0] and calls == [True]
+
+    # A new SSH object (after reconnect) misses cache cleanly.
+    agent_usage.read_cached("wulver", object(), fresh=False)
+    assert calls == [True, False]

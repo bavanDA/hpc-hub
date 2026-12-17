@@ -80,7 +80,7 @@ def cursor_models(cluster: str) -> list[dict]:
 def agent_usage_read(cluster: str, fresh: bool = False) -> dict:
     """Usage left for the AI agents on the cluster, from their own records; uses none of their limits. fresh (a click
     on Usage): Claude's numbers are asked of Claude Code now (`claude -p /usage`, in its own process)."""
-    return agent_usage.read(hub().connected(cluster).ssh, fresh=bool(fresh))
+    return agent_usage.read_cached(cluster, hub().connected(cluster).ssh, fresh=bool(fresh))
 
 
 @method("chat.screen")

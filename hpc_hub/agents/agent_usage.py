@@ -2,6 +2,9 @@
 
 import json
 import shlex
+import threading
+import time
+from concurrent.futures import Future
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -12,14 +15,13 @@ from .catalog import BY_ID
 # argv "fresh" (a click on Usage): Claude's numbers are asked of Claude Code itself by a separate `claude -p /usage`,
 # a local command that runs no model; the Claude the person chats with is never touched.
 SCRIPT = r'''
-import calendar, glob, json, os, re, shutil, signal, subprocess, sys, time
+import calendar, glob, json, os, re, select, shutil, signal, subprocess, sys, threading, time
 
 now = time.time()
 FRESH = "fresh" in sys.argv[1:]
 # the desktop waits 20 s for this whole script (34 s when fresh); stay well inside it
 deadline = now + (26 if FRESH else 14)
 home = os.path.expanduser("~")
-agents = []
 
 def pct_left(used):
     try:
@@ -96,6 +98,19 @@ def claude_cached(path, cap=4194304):
             return val
     return None
 
+def _kill_proc(p):
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except (AttributeError, OSError):
+        try:
+            p.kill()
+        except OSError:
+            pass
+    try:
+        p.wait(timeout=1)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
 def run_bounded(argv, secs, env=None):
     """(returncode, stdout) of a command cut off after secs with all its children, or None."""
     p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -103,42 +118,44 @@ def run_bounded(argv, secs, env=None):
     try:
         out = p.communicate(timeout=secs)[0]
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except (AttributeError, OSError):
-            p.kill()
-        # wait for it alone: a child that slipped out of its group may still hold the output open
-        p.wait()
+        _kill_proc(p)
         p.stdout.close()
         return None
     return p.returncode, out
 
-def newest_files(root, suffix, max_entries):
-    """(mtime, path) of the newest-named files under root, looking at most max_entries folder entries:
-    Codex keeps rollouts in dated folders (sessions/2026/12/15) and dated names, so names sort by time."""
+def newest_files(root, suffix, max_entries, want=6):
+    """(mtime, path) of the newest-named files under root using scandir (zero stat calls on folders) and stopping
+    as soon as `want` newest-dated files are collected."""
     found = []
     seen = 0
     stack = [root]
-    while stack and seen < max_entries:
+    while stack and seen < max_entries and len(found) < want:
         folder = stack.pop()
         try:
-            names = sorted(os.listdir(folder), reverse=True)
+            with os.scandir(folder) as it:
+                entries = sorted(it, key=lambda e: e.name, reverse=True)
         except OSError:
             continue
         subs = []
-        for name in names:
+        for entry in entries:
             seen += 1
             if seen > max_entries:
                 break
-            path = os.path.join(folder, name)
-            if name.endswith(suffix):
+            if entry.name.endswith(suffix):
                 try:
-                    found.append((os.path.getmtime(path), path))
+                    found.append((entry.stat(follow_symlinks=False).st_mtime, entry.path))
                 except OSError:
                     pass
-            elif os.path.isdir(path):
-                subs.append(path)
-        stack.extend(reversed(subs))
+                if len(found) >= want:
+                    break
+            else:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        subs.append(entry.path)
+                except OSError:
+                    pass
+        if len(found) < want:
+            stack.extend(reversed(subs))
     return found
 
 def add_limits(limits, windows, seen_labels):
@@ -228,29 +245,82 @@ def claude_bin():
 def claude_now(windows, seen_labels):
     """Claude Code's /usage, asked now by a separate `claude -p /usage`: a local command (no model, no tokens) in
     its own process, never typed into the running chat, without the person's settings, hooks or MCP servers.
-    Claude Code also writes the answer to its config json, so later reads see it too. Its time, or 0."""
+    Streams stdout and returns as soon as usage_report arrives instead of waiting for full CLI shutdown."""
     exe = claude_bin()
-    secs = min(12, deadline - time.time() - 8)  # leave the other agents their time
+    secs = min(14, deadline - time.time() - 2)
     if not exe or secs < 3:
         return 0
-    got = run_bounded([exe, "-p", "/usage", "--output-format", "stream-json", "--verbose",
-                       "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
-                      secs, dict(os.environ, DISABLE_AUTOUPDATER="1"))
-    if not got or got[0] != 0:
-        return 0
-    for raw in got[1].splitlines():
-        if '"usage_report"' not in raw:
-            continue
+    p = subprocess.Popen(
+        [exe, "-p", "/usage", "--output-format", "stream-json", "--verbose",
+         "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        start_new_session=True, env=dict(os.environ, DISABLE_AUTOUPDATER="1"),
+    )
+    end = time.time() + secs
+    fd = p.stdout.fileno()
+    buf = b""
+    got_ts = 0
+    try:
+        while time.time() < end:
+            rem = max(0.05, end - time.time())
+            try:
+                ready, _, _ = select.select([fd], [], [], min(rem, 0.25))
+            except (OSError, ValueError):
+                break
+            if not ready:
+                if p.poll() is not None:
+                    break
+                continue
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            while b"\n" in buf:
+                raw_b, buf = buf.split(b"\n", 1)
+                raw = raw_b.decode("utf-8", "replace")
+                if '"usage_report"' not in raw:
+                    continue
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                rep = d.get("usage_report") if isinstance(d, dict) else None
+                rl = rep.get("rate_limits") if isinstance(rep, dict) else None
+                add_limits(rl.get("limits") if isinstance(rl, dict) else None, windows, seen_labels)
+                if windows:
+                    got_ts = int(time.time())
+                    break
+            if got_ts:
+                break
+        if not got_ts and buf:
+            raw = buf.decode("utf-8", "replace")
+            if '"usage_report"' in raw:
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    d = None
+                rep = d.get("usage_report") if isinstance(d, dict) else None
+                rl = rep.get("rate_limits") if isinstance(rep, dict) else None
+                add_limits(rl.get("limits") if isinstance(rl, dict) else None, windows, seen_labels)
+                if windows:
+                    got_ts = int(time.time())
+        if got_ts:
+            # brief grace so Claude Code can finish flushing .claude.json, then exit immediately
+            try:
+                p.wait(timeout=0.35)
+            except subprocess.TimeoutExpired:
+                _kill_proc(p)
+        elif p.poll() is None:
+            _kill_proc(p)
+    finally:
         try:
-            d = json.loads(raw)
-        except ValueError:
-            continue
-        rep = d.get("usage_report") if isinstance(d, dict) else None
-        rl = rep.get("rate_limits") if isinstance(rep, dict) else None
-        add_limits(rl.get("limits") if isinstance(rl, dict) else None, windows, seen_labels)
-        if windows:
-            return int(time.time())
-    return 0
+            p.stdout.close()
+        except OSError:
+            pass
+    return got_ts
 
 # 1. Claude Code (~/.claude.json + ~/.claude)
 def read_claude():
@@ -340,87 +410,88 @@ def read_claude():
     signed_in = (bool(os.environ.get("ANTHROPIC_API_KEY"))
                  or file_nonempty(os.path.join(claude_dir, ".credentials.json")))
     if not windows and not signed_in:
-        return
-    agents.append({"id": "claude", "plan": plan, "as_of": as_of,
-                   "windows": windows, "untouched": []})
+        return None
+    return {"id": "claude", "plan": plan, "as_of": as_of,
+            "windows": windows, "untouched": []}
 
 # 2. Codex / ChatGPT ($CODEX_HOME or ~/.codex)
 def read_codex():
     codex_dir = os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")
     if not os.path.isdir(codex_dir):
-        return
+        return None
     windows = []
     as_of = 0
     plan = ""
-    # bounded on NFS/GPFS: about 200 folder entries listed, the 3 newest files' tails, 8 MiB read in all
-    candidates = []
-    for sub in ("sessions", "archived_sessions"):
-        candidates += newest_files(os.path.join(codex_dir, sub), ".jsonl", 100)
-    candidates.sort(reverse=True)
+    # Check active sessions first; only walk archived_sessions if active sessions yielded nothing.
     budget = 8388608
-    for mtime_f, path in candidates[:3]:
-        mtime = int(mtime_f)
-        try:
-            size = os.path.getsize(path)
-        except OSError:
-            continue
-        for limit in (262144, 4194304):
-            limit = min(limit, budget)
-            if limit <= 0:
-                break
-            budget -= min(size, limit)
-            for raw in reversed(tail_lines(path, max_bytes=limit)):
-                if '"rate_limits"' not in raw:
-                    continue
-                try:
-                    d = json.loads(raw)
-                except ValueError:
-                    continue
-                p = d.get("payload") if isinstance(d, dict) else None
-                rl = p.get("rate_limits") if isinstance(p, dict) else None
-                if not isinstance(rl, dict):
-                    continue
-                found = []
-                for slot in ("secondary", "primary"):
-                    info = rl.get(slot)
-                    if not isinstance(info, dict):
-                        continue
-                    left = pct_left(info.get("used_percent"))
-                    if left is None:
-                        continue
-                    mins = int(info.get("window_minutes") or 0)
-                    if mins >= 10000:
-                        label = ("week", 0)
-                    elif mins >= 240:
-                        label = ("hours", int(round(mins / 60.0)))
-                    elif mins > 0:
-                        label = ("minutes", mins)
-                    else:
-                        label = ("week", 0) if slot == "secondary" else ("hours", 5)
-                    found.append(window(label[0], label[1], "", left, parse_ts(info.get("resets_at"))))
-                if found:
-                    pt = str(rl.get("plan_type") or "").strip()
-                    if pt:
-                        plan = pt
-                    as_of = parse_ts(d.get("timestamp")) or mtime
-                    windows = found
+    for sub in ("sessions", "archived_sessions"):
+        candidates = newest_files(os.path.join(codex_dir, sub), ".jsonl", 100, want=6)
+        candidates.sort(reverse=True)
+        for mtime_f, path in candidates[:3]:
+            mtime = int(mtime_f)
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                continue
+            for limit in (65536, 524288, 4194304):
+                limit = min(limit, budget)
+                if limit <= 0:
                     break
-            if windows or size <= limit:
+                budget -= min(size, limit)
+                for raw in reversed(tail_lines(path, max_bytes=limit)):
+                    if '"rate_limits"' not in raw:
+                        continue
+                    try:
+                        d = json.loads(raw)
+                    except ValueError:
+                        continue
+                    p = d.get("payload") if isinstance(d, dict) else None
+                    rl = p.get("rate_limits") if isinstance(p, dict) else None
+                    if not isinstance(rl, dict):
+                        continue
+                    found = []
+                    for slot in ("secondary", "primary"):
+                        info = rl.get(slot)
+                        if not isinstance(info, dict):
+                            continue
+                        left = pct_left(info.get("used_percent"))
+                        if left is None:
+                            continue
+                        mins = int(info.get("window_minutes") or 0)
+                        if mins >= 10000:
+                            label = ("week", 0)
+                        elif mins >= 240:
+                            label = ("hours", int(round(mins / 60.0)))
+                        elif mins > 0:
+                            label = ("minutes", mins)
+                        else:
+                            label = ("week", 0) if slot == "secondary" else ("hours", 5)
+                        found.append(window(label[0], label[1], "", left, parse_ts(info.get("resets_at"))))
+                    if found:
+                        pt = str(rl.get("plan_type") or "").strip()
+                        if pt:
+                            plan = pt
+                        as_of = parse_ts(d.get("timestamp")) or mtime
+                        windows = found
+                        break
+                if windows or size <= limit:
+                    break
+            if windows:
                 break
         if windows:
             break
     signed_in = (bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"))
                  or file_nonempty(os.path.join(codex_dir, "auth.json")))
     if not windows and not signed_in:
-        return
-    agents.append({"id": "codex", "plan": plan, "as_of": as_of,
-                   "windows": windows, "untouched": []})
+        return None
+    return {"id": "codex", "plan": plan, "as_of": as_of,
+            "windows": windows, "untouched": []}
 
 # 3. Antigravity (~/.gemini/antigravity-cli + `agy usage --json`)
 def read_agy():
     agy_dir = os.path.join(home, ".gemini", "antigravity-cli")
     if not os.path.isdir(agy_dir):
-        return
+        return None
     agy_bin = next((p for p in (
         shutil.which("agy"),
         os.path.join(home, ".local", "bin", "agy"),
@@ -513,9 +584,9 @@ def read_agy():
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
     if not windows and not untouched and (not agy_bin or (agy_got is not None and agy_code != 0)):
-        return
-    agents.append({"id": "agy", "plan": plan, "as_of": as_of,
-                   "windows": windows, "untouched": untouched})
+        return None
+    return {"id": "agy", "plan": plan, "as_of": as_of,
+            "windows": windows, "untouched": untouched}
 
 # 4. Cursor (~/.cursor)
 def cursor_signed_in(cursor_dir):
@@ -533,7 +604,7 @@ def cursor_signed_in(cursor_dir):
 def read_cursor():
     cursor_dir = os.environ.get("CURSOR_DATA_DIR") or os.path.join(home, ".cursor")
     if not os.path.isdir(cursor_dir) or not cursor_signed_in(cursor_dir):
-        return
+        return None
     windows = []
     as_of = 0
     plan = ""
@@ -546,17 +617,77 @@ def read_cursor():
             tier = d.get("plan") or d.get("tier") or d.get("membershipType")
             if isinstance(tier, str) and tier.strip():
                 plan = tier.strip()
-    agents.append({"id": "cursor", "plan": plan, "as_of": as_of,
-                   "windows": windows, "untouched": []})
+    return {"id": "cursor", "plan": plan, "as_of": as_of,
+            "windows": windows, "untouched": []}
 
-for reader in (read_claude, read_codex, read_agy, read_cursor):
+readers = (read_claude, read_codex, read_agy, read_cursor)
+results = [None] * len(readers)
+
+def _run_one(idx, fn):
     try:
-        reader()
+        results[idx] = fn()
     except Exception:
         pass  # one agent's odd records never blank the other agents' cards
 
+threads = [threading.Thread(target=_run_one, args=(i, fn), daemon=True) for i, fn in enumerate(readers)]
+for th in threads:
+    th.start()
+for th in threads:
+    rem = max(0.05, deadline - time.time())
+    th.join(rem)
+
+agents = [r for r in results if isinstance(r, dict)]
 print(json.dumps({"agents": agents}))
 '''
+
+
+CACHE_TTL = 60.0  # seconds a background (fresh=False) read reuses the last result for this SSH connection
+_cache_lock = threading.Lock()
+_cache: dict[tuple[str, int], tuple[float, dict]] = {}
+_inflight: dict[tuple[str, int, bool], Future] = {}
+
+
+def clear_cache() -> None:
+    """Drop cached usage reports (tests)."""
+    with _cache_lock:
+        _cache.clear()
+        _inflight.clear()
+
+
+def read_cached(cluster: str, ssh: SshMaster, fresh: bool = False) -> dict:
+    """Cached + in-flight-deduplicated wrapper around read(). Switching chat tabs (fresh=False) returns immediately
+    within CACHE_TTL; clicks (fresh=True) run once even if triggered twice while in flight and refresh the cache."""
+    key = (cluster, id(ssh))
+    now = time.monotonic()
+    with _cache_lock:
+        if not fresh:
+            hit = _cache.get(key)
+            if hit and now - hit[0] < CACHE_TTL:
+                return hit[1]
+        flight_key = (cluster, id(ssh), bool(fresh))
+        pending = _inflight.get(flight_key)
+        if pending is None:
+            pending = Future()
+            _inflight[flight_key] = pending
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        return pending.result()
+    try:
+        report = read(ssh, fresh=bool(fresh))
+        if report.get("agents"):
+            with _cache_lock:
+                _cache[key] = (time.monotonic(), report)
+        pending.set_result(report)
+        return report
+    except BaseException as exc:
+        pending.set_exception(exc)
+        raise
+    finally:
+        with _cache_lock:
+            if _inflight.get(flight_key) is pending:
+                del _inflight[flight_key]
 
 
 def read(ssh: SshMaster, fresh: bool = False) -> dict:
