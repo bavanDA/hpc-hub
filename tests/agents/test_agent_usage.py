@@ -459,3 +459,88 @@ def test_unsigned_in_agents_are_hidden_from_usage(tmp_path):
     (cfg_cursor / "auth.json").write_text(json.dumps({"accessToken": "tok"}))
     by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
     assert set(by_id) == {"cursor"}
+
+
+def _fake_codex(home, py_body: str):
+    """Cross-platform fake `codex` binary in ~/.local/bin (works on both Windows and POSIX)."""
+    local_bin = home / ".local" / "bin"
+    local_bin.mkdir(parents=True, exist_ok=True)
+    script = local_bin / "codex_stub.py"
+    script.write_text(py_body)
+    if sys.platform == "win32":
+        exe = local_bin / "codex.cmd"
+        exe.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n')
+    else:
+        exe = local_bin / "codex"
+        exe.write_text(f"#!{sys.executable}\n{py_body}\n")
+        exe.chmod(0o755)
+
+
+def test_a_click_asks_codex_its_usage_now(tmp_path):
+    """Browser/other-machine ChatGPT usage isn't in this cluster's rollout logs: fresh=True asks `codex app-server`."""
+    future = int(time.time()) + 3600
+    _codex_record(tmp_path, used=1.0)  # stale rollout: 99% left
+    marker = tmp_path / "codex-called.json"
+    _fake_codex(tmp_path, f"""
+import json, sys
+seen = []
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    seen.append(msg.get("method"))
+    if msg.get("id") == 1:
+        print(json.dumps({{"jsonrpc": "2.0", "id": 1, "result": {{"userAgent": "codex"}}}}), flush=True)
+    elif msg.get("id") == 2:
+        open({str(marker)!r}, "w").write(json.dumps({{"argv": sys.argv[1:], "methods": seen}}))
+        print(json.dumps({{
+            "jsonrpc": "2.0", "id": 2,
+            "result": {{"rateLimits": {{
+                "limitId": "codex", "planType": "plus",
+                "primary": {{"usedPercent": 100, "windowDurationMins": 300, "resetsAt": {future}}},
+                "secondary": {{"usedPercent": 1, "windowDurationMins": 10080, "resetsAt": {future + 86400}}},
+            }}}},
+        }}), flush=True)
+""")
+    # opening the chat reads only the rollout file, never starting codex
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
+    assert by_id["codex"]["windows"] == [
+        {"label": "Weekly", "left": 99, "resets_at": by_id["codex"]["windows"][0]["resets_at"], "reset_since": False},
+    ]
+    assert not marker.exists()
+
+    # clicking Usage / Refresh asks codex app-server live -> sees depleted 5-hour window (0% left)
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path), fresh=True)["agents"]}
+    codex = by_id["codex"]
+    assert codex["plan"] == "Plus plan"
+    assert [(w["label"], w["left"]) for w in codex["windows"]] == [("Weekly", 99), ("5-hour", 0)]
+    assert codex["as_of"] > time.time() - 60
+    called = json.loads(marker.read_text())
+    assert called["argv"] == ["app-server"]
+    assert called["methods"] == ["initialize", "initialized", "account/rateLimits/read"]
+
+
+def test_codex_app_server_failure_falls_back_to_rollout(tmp_path):
+    _codex_record(tmp_path, used=35.0)
+    _fake_codex(tmp_path, "import sys\nsys.exit(1)\n")
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path), fresh=True)["agents"]}
+    assert by_id["codex"]["windows"][0]["left"] == 65
+
+
+def test_codex_rollout_prefers_main_codex_bucket_over_secondary_model_bucket(tmp_path):
+    future = int(time.time()) + 3600
+    folder = tmp_path / ".codex" / "sessions" / "2026" / "12" / "16"
+    folder.mkdir(parents=True)
+    lines = [
+        json.dumps({"timestamp": "2026-12-16T23:00:00Z", "payload": {"rate_limits": {
+            "limit_id": "codex", "plan_type": "plus",
+            "primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": future},
+            "secondary": {"used_percent": 1.0, "window_minutes": 10080, "resets_at": future + 86400},
+        }}}),
+        json.dumps({"timestamp": "2026-12-16T23:01:00Z", "payload": {"rate_limits": {
+            "limit_id": "codex_bengalfox", "plan_type": "plus",
+            "primary": {"used_percent": 1.0, "window_minutes": 300, "resets_at": future},
+            "secondary": {"used_percent": 1.0, "window_minutes": 10080, "resets_at": future + 86400},
+        }}}),
+    ]
+    (folder / "rollout-multi.jsonl").write_text("\n".join(lines) + "\n")
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
+    assert [(w["label"], w["left"]) for w in by_id["codex"]["windows"]] == [("Weekly", 99), ("5-hour", 0)]

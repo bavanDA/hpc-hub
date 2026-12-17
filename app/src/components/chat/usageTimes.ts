@@ -26,3 +26,13 @@ export function whenText(ts: number): string {
   const day = d.toLocaleDateString([], { weekday: 'short' })
   return t('terminals.chat.usage.dayTime', { day, time })
 }
+
+/** The window shown on the header button: the most constrained active window (lowest % left), so a depleted
+ *  5-hour limit (0%) isn't hidden behind a nearly-full weekly limit (99%). */
+export function buttonWindow<T extends { left: number; reset_since: boolean }>(windows: T[] | undefined): T | undefined {
+  if (!windows?.length) return undefined
+  const active = windows.filter((w) => !w.reset_since)
+  return active.length
+    ? active.reduce((low, w) => (w.left < low.left ? w : low), active[0])
+    : windows[0]
+}
