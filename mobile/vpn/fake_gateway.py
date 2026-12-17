@@ -130,6 +130,7 @@ import hashlib  # noqa: E402
 spki = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
 PIN = "pin-sha256:" + base64.b64encode(hashlib.sha256(spki).digest()).decode()
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.minimum_version = ssl.TLSVersion.TLSv1_2  # a test gateway still offers only what real ones do
 ctx.load_cert_chain(TMP / "gw.pem", TMP / "gw.key")
 gw = socket.create_server(("127.0.0.1", 0))
 GW_PORT = gw.getsockname()[1]

@@ -2,6 +2,7 @@
 systems and versions; only the owner's key reads or changes them, and two wrong keys lock an address out for good.
 Made-up reports, keys and addresses (192.0.2.x, 198.51.100.x: documentation ranges) only."""
 
+import base64
 import importlib.util
 import json
 import sys
@@ -296,3 +297,48 @@ def test_an_older_inbox_gets_the_account_column_in_place(tmp_path, monkeypatch):
     assert con.execute("SELECT text, account FROM reports").fetchall() == [("old one", "")]
     mod.db().close()  # twice is fine
     con.close()
+
+
+def raw_get(base, path, key=KEY):
+    """GET a path exactly as written (urllib could tidy it), the way a hostile request might send it."""
+    import http.client
+    from urllib.parse import urlparse
+    url = urlparse(base)
+    con = http.client.HTTPConnection(url.hostname, url.port, timeout=10)
+    try:
+        con.putrequest("GET", path, skip_accept_encoding=True)
+        con.putheader("Authorization", f"Bearer {key}")
+        con.putheader("X-Real-IP", "192.0.2.1")
+        con.endheaders()
+        res = con.getresponse()
+        return res.status, res.read()
+    finally:
+        con.close()
+
+
+def test_a_screenshot_is_served_only_for_a_report_id_inside_the_shots_folder(inbox, tmp_path):
+    base, mod = inbox
+    png = b"\x89PNG\r\n\x1a\n" + b"made-up image"
+    code, out = call(base, "/v1/reports", {"kind": "user", "text": "a made-up report", "screenshot":
+                                           "data:image/png;base64," + base64.b64encode(png).decode()}, key="")
+    assert code == 201
+    assert raw_get(base, f"/v1/reports/{out['id']}/screenshot") == (200, png)
+    # a file in the shots folder that is not a report's, and files beside or above it, are never served
+    shots = tmp_path / "state" / "shots"
+    (shots / "notes.png").write_bytes(png)
+    (tmp_path / "state" / "outside.png").write_bytes(png)
+    for path in ("/v1/reports/notes/screenshot", "/v1/reports/../outside/screenshot",
+                 "/v1/reports/..%2Foutside/screenshot", "/v1/reports/%2e%2e%2foutside/screenshot",
+                 f"/v1/reports/{out['id']}/../screenshot", f"/v1/reports/x/{out['id']}/screenshot",
+                 "/v1/reports/20261201-ABCDEF/screenshot", "/v1/reports/20261201-abcdef%00/screenshot",
+                 "/v1/reports//screenshot"):
+        assert raw_get(base, path)[0] == 404, path
+    assert mod.shot_file("../../key") is None and mod.shot_file(out["id"] + "/..") is None
+    assert mod.shot_file("٢٠٢٦١٢٠١-abcdef") is None  # digits beyond ASCII are not a report id either
+
+
+def test_only_the_boards_own_files_are_served_by_name(inbox):
+    base, _ = inbox
+    assert raw_get(base, "/v1/board.js", key="")[0] == 200
+    for path in ("/v1/inbox.py", "/v1/../inbox.py", "/v1/board.js/../inbox.py", "/v1/key"):
+        assert raw_get(base, path, key="")[0] in (401, 404), path
