@@ -1,13 +1,15 @@
 import { t } from '../../i18n'
 import { call } from '../../rpc'
+import type { FileState } from '../../types/code'
 import type { Link } from '../../types/terminals'
 import { openLink } from '../app/openLink'
 import { inTauri } from '../app/platform'
 import { openHere as openSaved } from '../files/local'
 import type { ChatEvent } from '../chat/model'
+import { resolve } from '../chat/paths'
 import { banner, replaceBanner } from './banners'
 import { betterPagePath, linkBanner, mayHaveLinks, pageName, samePage } from './linkBanner'
-import { freshLines, listenToChats, newestNamed, writtenPage } from './pageBar'
+import { formatUpdated, freshLines, listenToChats, newestNamed, writtenPage } from './pageBar'
 import { tabNotify } from './tabNotify'
 import type { Tab } from './tabs'
 import { copyText } from './xterm'
@@ -56,23 +58,43 @@ function learnPage(tab: Tab, path: string, fresh = false) {
 }
 
 const pageBars = new WeakMap<Tab, { id: string; name: string }>()  // a tab's one page bar (pageBar.ts)
+const tabCwds = new WeakMap<Tab, string>()
+
+/** Fetch the file's real mtime on the cluster and update the active page banner's timestamp when available. */
+function refreshPageTime(tab: Tab, barId: string, path: string, b: { text: string; button: string }, open: () => void) {
+  if (!tab.cluster) return
+  const cwd = tabCwds.get(tab) ?? ''
+  const statPath = path.startsWith('/') || path.startsWith('~/') ? path : cwd ? resolve(path, cwd) : ''
+  if (!statPath) return
+  call<FileState[]>('code.stat', { cluster: tab.cluster, paths: [statPath] })
+    .then((rows) => {
+      const mtime = rows?.[0]?.exists ? rows[0].mtime : 0
+      if (!mtime || pageBars.get(tab)?.id !== barId) return
+      const nextId = replaceBanner(tab, barId, b.text, b.button, open, formatUpdated(mtime * 1000))
+      pageBars.set(tab, { id: nextId, name: pageName(path) })
+    })
+    .catch(() => {})  // quiet: local update time is already shown on the bar
+}
 
 /** The agent just wrote or named this page: the tab's page bar shows it, in the place of an older page's bar, and
- * comes back if you closed it. The same page while its bar is up: nothing changes. */
+ * comes back if you closed it. Re-editing the same page refreshes the last-updated time so edits are noticeable. */
 export function showPage(tab: Tab, path: string) {
   learnPage(tab, path, true)
   const name = pageName(path)
   const bar = pageBars.get(tab)
-  if (bar && bar.name === name && tab.banners.some((b) => b.id === bar.id)) return
   const b = linkBanner({ kind: 'page', url: path, code: '', host: '', port: 0 }, false)!
+  const best = pagesOf(tab).get(name) ?? path
   const open = () => openPage(tab, pagesOf(tab).get(name) ?? path)
-  const id = bar ? replaceBanner(tab, bar.id, b.text, b.button, open) : banner(tab, b.text, b.button, open)
+  const meta = formatUpdated(Date.now())
+  const id = bar ? replaceBanner(tab, bar.id, b.text, b.button, open, meta) : banner(tab, b.text, b.button, open, meta)
   pageBars.set(tab, { id, name })
+  refreshPageTime(tab, id, best, b, open)
 }
 
 /** New Chat view events (pageBar.ts chatRead): the page the latest of them wrote or named gets the bar. A reply
  * naming a page is read the way the terminal's text is (terminals.links). */
-export async function chatPages(tab: Tab, events: ChatEvent[]) {
+export async function chatPages(tab: Tab, events: ChatEvent[], cwd = '') {
+  if (cwd) tabCwds.set(tab, cwd)
   const named: string[] = []
   for (const e of events) {
     const wrote = writtenPage(e)
@@ -87,7 +109,7 @@ export async function chatPages(tab: Tab, events: ChatEvent[]) {
   named.forEach((p) => learnPage(tab, p))  // the bar opens the fullest path any of them gave
   if (named.length) showPage(tab, named[named.length - 1])
 }
-listenToChats((tab, events) => { void chatPages(tab, events) })
+listenToChats((tab, events, cwd) => { void chatPages(tab, events, cwd) })
 
 const screens = new WeakMap<Tab, Map<string, number>>()  // the page lines on a tab's screen at its last look
 

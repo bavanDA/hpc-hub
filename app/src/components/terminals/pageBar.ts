@@ -4,8 +4,20 @@
 // counts as named again: a new Write or Edit of the page, or a new reply naming it, in the Chat view's reading of the
 // agent's own file (chatPages in scanLinks.ts); in the plain terminal, a line naming it that is new on screen
 // (freshLines). Text that only stays on screen, scanned again every 700 ms, never brings a closed bar back.
+import { t } from '../../i18n'
 import type { ChatEvent } from '../chat/model'
 import type { Tab } from './tabs'
+
+/** Format a page's last-updated timestamp for the top bar: time with seconds if today, else short date + time. */
+export function formatUpdated(ms: number, now = Date.now()): string {
+  const d = new Date(ms)
+  const ref = new Date(now)
+  const sameDay = d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate()
+  const time = sameDay
+    ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+    : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  return t('terminals.links.pageUpdated', { time })
+}
 
 export const isPage = (path: string) => /\.html?$/i.test(path.trim())
 
@@ -29,13 +41,13 @@ export function freshEvents(before: ChatEvent[], after: ChatEvent[]): ChatEvent[
 
 // What a Chat view read brings goes to scanLinks.ts chatPages, which registers itself here: the chat's code stays
 // free of the terminal's (opening files, the window)
-let onChat: ((tab: Tab, events: ChatEvent[]) => void) | null = null
-export const listenToChats = (fn: (tab: Tab, events: ChatEvent[]) => void) => { onChat = fn }
+let onChat: ((tab: Tab, events: ChatEvent[], cwd?: string) => void) | null = null
+export const listenToChats = (fn: (tab: Tab, events: ChatEvent[], cwd?: string) => void) => { onChat = fn }
 
 /** A Chat view read: its new events may write or name a page (the bar). */
-export function chatRead(tab: Tab, before: ChatEvent[], after: ChatEvent[]) {
+export function chatRead(tab: Tab, before: ChatEvent[], after: ChatEvent[], cwd?: string) {
   const fresh = freshEvents(before, after)
-  if (fresh.length) onChat?.(tab, fresh)
+  if (fresh.length) onChat?.(tab, fresh, cwd)
 }
 
 const MAY_NAME_PAGE = /\.html?\b/i

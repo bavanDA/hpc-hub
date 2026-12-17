@@ -27,7 +27,7 @@ import { chatTeller } from '../multirun/chatTabs'
 // the run of a tab's terminal that counts: one let go of (or started again) while it was still opening must close
 const runs = new WeakMap<Tab, object>()
 
-export type Banner = { id: string; text: string; button?: string; action?: () => void; cluster?: string }
+export type Banner = { id: string; text: string; meta?: string; button?: string; action?: () => void; cluster?: string }
 
 export type Tab = {
   key: string  // "<cluster>/<tmux session>", or "log/<n>" for a command that is not a session

@@ -20,8 +20,8 @@ export function LoadTab({ cluster, busy, error }: { cluster: string; busy: Busy 
   const note = error ? t('clusters.usage.load.couldNotLoad', { error }) : !busy ? t('common.loading')
     : `${tn('clusters.usage.load.running', busy.running)} · ${tn('clusters.usage.load.waiting', busy.pending)}`
   return (
-    <section className="flex flex-col gap-1.5">
-      <div className="flex min-h-9 items-center gap-2 px-4">
+    <section className="flex min-h-0 flex-1 flex-col gap-1.5">
+      <div className="flex min-h-9 shrink-0 items-center gap-2 px-4">
         <p className="flex-1 text-sm text-dim">{note}</p>
         {queues.length > 0 && <PickMenu icon={ListFilter} label={t('clusters.usage.load.queues')}
           note={t('clusters.usage.load.queuesNote')} items={queues.map((q) => ({ key: q, title: q }))}
@@ -31,9 +31,9 @@ export function LoadTab({ cluster, busy, error }: { cluster: string; busy: Busy 
       {busy && busy.rows.length > 0 && !rows.length && (
         <p className="px-4 text-sm text-dim">{t('clusters.usage.load.allHidden')}</p>)}
       {rows.length > 0 && (
-        <div className="overflow-x-auto border-y border-line">
+        <div className="min-h-0 flex-1 overflow-auto border-y border-line scheme-light-dark">
           <table className="w-full border-collapse text-base tabular-nums">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-window">
               <tr className="border-b border-line text-left text-xs whitespace-nowrap text-dim">
                 <th className="py-2.5 pr-2 pl-4 font-semibold">{t('clusters.usage.load.queue')}</th>
                 <th className={`${HEAD} w-[24%]`}>{t('clusters.usage.load.inUseHead')}</th>

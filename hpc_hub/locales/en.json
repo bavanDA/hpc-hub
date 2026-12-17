@@ -3398,7 +3398,8 @@
       "webPagePort": "A web page is running on {where}:{port}",
       "openHere": "Open on this computer",
       "pair": "ChatGPT pairing code {code}. In the ChatGPT app: Codex, connect a machine, enter the code.",
-      "page": "Web page {name}"
+      "page": "Web page {name}",
+      "pageUpdated": "Updated {time}"
     },
     "ended": {
       "agent": "This {agent} session has ended. Continue the chat where it stopped, or close this tab.",

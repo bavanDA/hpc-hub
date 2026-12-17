@@ -98,4 +98,10 @@ describe('the Queues tab', () => {
     expect(out).toContain('1 draining')
     expect(out).not.toContain('No new jobs')
   })
+
+  it('scrolls the table inside the visible viewport with a sticky header so wide columns are never clipped off-screen', () => {
+    const out = html(busy)
+    expect(out).toContain('min-h-0 flex-1 overflow-auto border-y border-line scheme-light-dark')
+    expect(out).toContain('<thead class="sticky top-0 z-10 bg-window">')
+  })
 })
