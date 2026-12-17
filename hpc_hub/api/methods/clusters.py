@@ -133,9 +133,9 @@ class AlreadyWaiting(RuntimeError):
 
 @method("clusters.waiting_node", slurm=True)
 def waiting_node(cluster: str) -> dict | None:
-    """The app's node request still in the queue, if any: {job, reason}."""
+    """The app's node request still in the queue, if any: {job, reason, start}."""
     w = slurm.waiting_job(hub().connected(cluster).ssh)
-    return {"job": w.job_id, "reason": "" if w.reason in ("", "None") else w.reason} if w else None
+    return {"job": w.job_id, "reason": "" if w.reason in ("", "None") else w.reason, "start": w.start} if w else None
 
 
 @method("clusters.cancel_waiting", slurm=True)

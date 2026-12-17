@@ -109,6 +109,26 @@ def test_files_stay_usable_while_waiting_and_switch_to_compute_node(wait):
     assert s.connected and s.ssh.work_node == "n0042"
 
 
+def test_follow_waiting_tracks_estimated_start_and_reason(wait):
+    seen = []
+
+    def record(s):
+        seen.append((s.waiting_job, s.waiting_start, s.waiting_reason))
+
+    s, got = wait(Ssh(
+        "PENDING|Resources|2026-12-16T21:15:00\nTZ|-0500",
+        "PENDING|Priority|2026-12-16T21:20:00\nTZ|-0500",
+        "RUNNING|None|2026-12-16T21:16:00\nTZ|-0500",
+    ), each_wait=record)
+    assert got == "granted"
+    assert seen == [
+        (JOB, "2026-12-16T21:15:00-05:00", "Waiting: not enough free nodes yet"),
+        (JOB, "2026-12-16T21:20:00-05:00", "Waiting: higher-priority jobs go first"),
+    ]
+    s._set(State.CONNECTED)
+    assert (s.waiting_job, s.waiting_start, s.waiting_reason) == ("", "", "")
+
+
 @pytest.mark.parametrize("how", ["stopped", "refused", "granted"])
 def test_an_agent_that_joins_a_wait_never_asks_for_a_second_node(monkeypatch, how):
     """An agent started while the card waits for a node waits for that same request. You pressing Stop waiting, or

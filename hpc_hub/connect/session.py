@@ -107,6 +107,9 @@ class ClusterSession(NodesMixin):
         self.needs_password = False  # the last sign-in (reconnecting by itself) had no password and asked nobody
         self.unstopped: set[str] = set()  # the app's node requests whose Stop waiting scancel failed (nodes.py)
         self.stop_failed: StopFailed | None = None  # the last Stop waiting's, when its scancel failed
+        self.waiting_job = ""  # job id waiting in Slurm while State.ALLOCATING
+        self.waiting_start = ""  # Slurm's estimated start time (ISO-8601 with cluster offset), or ""
+        self.waiting_reason = ""  # plain-English reason the node request waits, or ""
         self.admin = False  # a server: your account there is in a sudo group (People), read at each sign-in
 
     @property
@@ -155,6 +158,8 @@ class ClusterSession(NodesMixin):
         self.duo_for = duo_for if state == State.DUO else ""
         if state != State.DUO:
             self._duo_over()
+        if state != State.ALLOCATING:
+            self.waiting_job = self.waiting_start = self.waiting_reason = ""
         self.listener.state_changed(self)
 
     def _log(self, line: str) -> None:

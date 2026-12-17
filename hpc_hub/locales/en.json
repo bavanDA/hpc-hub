@@ -932,6 +932,9 @@
       "droppedDetail": "{detail}. Reconnect {step}.",
       "droppedReconnecting": "{detail}. When the network is back, HPC Hub picks it up again if your sign-in is still open, with no Duo.",
       "waitingForNode": "Waiting for a free node. Usually under a minute, longer when the cluster is busy.",
+      "waitingEstimate": "Estimated start: {when}.",
+      "waitingEstimateWhy": "{reason}. Estimated start: {when}.",
+      "waitingReason": "{reason}.",
       "onNode": "On node {node} {job}",
       "jobLine": "· job {job}",
       "jobLineElsewhere": "· job {job}, started elsewhere",
@@ -1875,8 +1878,23 @@
         "details": "Details",
         "cancel": "Cancel job…"
       },
+      "startTime": {
+        "anyMoment": "any moment now",
+        "inMinutes": "in about {minutes} min ({clock})",
+        "hours": "{h} h",
+        "hoursMinutes": "{h} h {m} min",
+        "inSpan": "in about {span} ({clock})",
+        "tomorrow": "tomorrow at {clock}",
+        "onDay": "{day}, {clock}",
+        "shortAnyMoment": "any moment",
+        "shortMinutes": "~{minutes} min",
+        "shortSpan": "~{span}",
+        "shortTomorrow": "tomorrow {clock}"
+      },
       "timeUsed": {
         "notStarted": "not started",
+        "startsIn": "Starts {when}",
+        "estimatedTitle": "Estimated start: {when}",
         "title": "{elapsed} of {limit}",
         "meter": "Time used",
         "ofLimit": "of {limit}"
@@ -3365,10 +3383,12 @@
     "job": {
       "ended": "job {id} ended",
       "waiting": "job {id} waiting",
+      "waitingEstimate": "job {id} waiting ({when})",
       "left": "job {id} · {left} left",
       "id": "job {id}",
       "tipEnded": "Slurm job {id} has ended: it is no longer in your jobs, and what ran in it stopped with it.",
       "tipWaiting": "Slurm job {id} is waiting in the queue.",
+      "tipWaitingEstimate": "Slurm job {id} is waiting in the queue. Estimated start: {when}.",
       "tipRunning": "Slurm job {id} is running.",
       "tipRunningOn": "Slurm job {id} on {node} is running.",
       "tipRunningLeft": "Slurm job {id} is running, {left} before its time limit.",
@@ -7390,6 +7410,7 @@
         "row": {
           "state": "State",
           "runTime": "Run time",
+          "estimatedStart": "Estimated start",
           "started": "Started",
           "ends": "Ends",
           "ended": "Ended",

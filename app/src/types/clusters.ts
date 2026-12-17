@@ -114,6 +114,9 @@ export type Session = {
   node?: string
   job?: string
   owned?: boolean
+  waiting_job?: string  // job id waiting in Slurm while state === WAITING
+  waiting_start?: string  // Slurm's estimated start time (ISO-8601 with cluster offset), or ""
+  waiting_reason?: string  // plain-English reason the node request waits, or ""
   pick_node?: boolean  // connected, waiting for you to pick a node (ask_node)
   reconnecting?: boolean  // dropped; connects again by itself once the network is back (api/reconnect.py)
   wrong_password?: boolean  // the last sign-in failed because the cluster refused the password

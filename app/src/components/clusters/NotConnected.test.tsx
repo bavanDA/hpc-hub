@@ -16,7 +16,7 @@ let answer: () => Promise<unknown> = () => Promise.resolve(null)
 
 vi.mock('react', async (real) => {
   const react = await real<typeof import('react')>()
-  return { ...react, useState: (first: unknown) => [first, () => {}] }
+  return { ...react, useState: (first: unknown) => [typeof first === 'function' ? first() : first, () => {}], useEffect: () => {} }
 })
 vi.mock('../../rpc', () => ({
   call: (method: string, params: Record<string, unknown>) => { calls.push([method, params]); return answer() },
@@ -102,6 +102,19 @@ describe('a cluster waiting for a node', () => {
     const { text } = page('Requesting compute node', {}, true)
     expect(text).toContain(named(N.waitingFor))
     expect(text).not.toContain(named(N.connectingTo))
+  })
+
+  it('shows the estimated start time while waiting when Slurm provides one', () => {
+    const soon = new Date(Date.now() + 15 * 60_000).toISOString()
+    const full = page('Requesting compute node', {
+      detail: 'Waiting for a node (job 812345)',
+      waiting_start: soon,
+      waiting_reason: 'Waiting: not enough free nodes yet',
+    }).text
+    expect(full).toContain('Estimated start:')
+    expect(full).toContain('Waiting: not enough free nodes yet')
+    const short = page('Requesting compute node', { waiting_start: soon }, true).text
+    expect(short).toContain('Estimated start:')
   })
 
   it('has no dash in its words', () => {

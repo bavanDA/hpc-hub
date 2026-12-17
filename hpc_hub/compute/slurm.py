@@ -1,5 +1,6 @@
 """Your Slurm jobs: find them, read their state and node, cancel them."""
 
+import re
 import shlex
 import subprocess
 import time
@@ -92,6 +93,36 @@ def cancel(ssh: SshMaster, job_id: str) -> None:
     raise StopFailed(str(job))
 
 
+EMPTY_START = ("", "N/A", "Unknown", "None", "(null)")
+TZ_RE = re.compile(r"^[+-]\d{4}$")
+TZ_PREFIX = "TZ|"
+
+
+def normalize_start(start: str, tz: str = "") -> str:
+    """Slurm's %S ("2026-12-16T21:15:00" or "N/A") -> ISO-8601 with the cluster's offset when known, else ""."""
+    s = start.strip()
+    if s in EMPTY_START or len(s) < 16 or "T" not in s:
+        return ""
+    z = tz.strip()
+    if TZ_RE.match(z) and not re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", s):
+        return f"{s}{z[:3]}:{z[3:]}"
+    return s
+
+
+def _split_tz(stdout: str) -> tuple[list[str], str]:
+    """Separate data lines from the trailing TZ|<offset> line."""
+    lines, tz = [], ""
+    for raw in stdout.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith(TZ_PREFIX):
+            tz = line[len(TZ_PREFIX):].strip()
+        else:
+            lines.append(line)
+    return lines, tz
+
+
 def job_state(ssh: SshMaster, job_id: str) -> str:
     """RUNNING, PENDING…; "" for a job no longer in the queue. Raises when squeue gave no answer (the connection
     dropped, Slurm busy): that is not "ended" (2026-11-23: after a laptop's sleep the node was let go)."""
@@ -101,6 +132,23 @@ def job_state(ssh: SshMaster, job_id: str) -> str:
     if "invalid job id" in (res.stderr + res.stdout).lower():  # squeue's answer for a job that has left the queue
         return ""
     raise subprocess.CalledProcessError(res.returncode, "squeue", res.stdout, res.stderr)
+
+
+def job_status(ssh: SshMaster, job_id: str) -> tuple[str, str, str]:
+    """(state, reason, estimated_start) for one job; ("", "", "") once it leaves the queue. Raises like job_state."""
+    res = ssh.run(f'squeue -h -j {int(job_id)} -o "%T|%r|%S"; printf "{TZ_PREFIX}%s\\n" "$(date +%z 2>/dev/null)"')
+    if res.returncode != 0:
+        if "invalid job id" in (res.stderr + res.stdout).lower():
+            return "", "", ""
+        raise subprocess.CalledProcessError(res.returncode, "squeue", res.stdout, res.stderr)
+    lines, tz = _split_tz(res.stdout)
+    if not lines:
+        return "", "", ""
+    parts = (lines[0].split("|") + ["", "", ""])[:3]
+    state = parts[0].strip()
+    reason = "" if parts[1].strip() in ("", "None", "(null)") else parts[1].strip()
+    start = normalize_start(parts[2], tz) if state in ("PENDING", "REQUEUED") else ""
+    return state, reason, start
 
 
 def node_of(ssh: SshMaster, job_id: str) -> str:
@@ -116,16 +164,23 @@ def node_of(ssh: SshMaster, job_id: str) -> str:
 class Waiting:
     job_id: str
     reason: str  # Slurm's: Priority, Resources...
+    start: str = ""  # ISO-8601 estimated start time (with cluster offset when known), or ""
 
 
 def waiting_job(ssh: SshMaster, name: str = MAIN_JOB) -> Waiting | None:
     """Your newest job of this name still waiting in the queue: a node asked for earlier, maybe over a connection
     that dropped since (salloc on the login node doesn't notice while it waits, so the job stays queued)."""
-    res = ssh.run(f'squeue -h -u "$USER" -t PENDING -n {shlex.quote(name)} -o "%i|%r"')
+    res = ssh.run(f'squeue -h -u "$USER" -t PENDING -n {shlex.quote(name)} -o "%i|%r|%S"; '
+                  f'printf "{TZ_PREFIX}%s\\n" "$(date +%z 2>/dev/null)"')
     if res.returncode != 0:
         raise subprocess.CalledProcessError(res.returncode, "squeue", res.stdout, res.stderr)
-    found = [Waiting(*parts) for line in res.stdout.splitlines()
-             if len(parts := line.strip().split("|")) == 2 and parts[0].isdigit()]
+    lines, tz = _split_tz(res.stdout)
+    found = []
+    for line in lines:
+        parts = line.split("|")
+        if len(parts) in (2, 3) and parts[0].isdigit():
+            start = normalize_start(parts[2], tz) if len(parts) == 3 else ""
+            found.append(Waiting(parts[0], parts[1], start))
     return max(found, key=lambda w: int(w.job_id), default=None)
 
 

@@ -5,6 +5,7 @@ import { Check, ChevronDown, ChevronUp, MoreVertical } from 'lucide-react'
 
 import type { Sort } from '@shared/components/jobs/columns'
 import { reasonText, stateName, timeShare } from '@shared/components/jobs/format'
+import { shortStartEstimate } from '@shared/components/jobs/startTime'
 import { Meter } from '@shared/components/ui/Meter'
 import { t, type TextKey } from '@shared/i18n'
 import type { Job } from '@shared/types/jobs'
@@ -32,7 +33,10 @@ function Tick({ label, checked, onChange }: { label: string; checked: boolean; o
 }
 
 function TimeUsed({ job: j }: { job: Job }) {
-  if (j.state === 'PENDING') return <span className="text-dim">{t('phone.jobs.list.notStarted')}</span>
+  if (j.state === 'PENDING') {
+    const est = shortStartEstimate(j.estimated_start)
+    return <span className="text-dim">{est ? t('clusters.jobs.timeUsed.startsIn', { when: est }) : t('phone.jobs.list.notStarted')}</span>
+  }
   return (
     <span className="flex items-center gap-1.5 whitespace-nowrap tabular-nums">
       {j.limit_seconds > 0 && <Meter value={timeShare(j)} label={t('phone.jobs.list.timeUsed')} className="w-[22px] shrink-0" />}

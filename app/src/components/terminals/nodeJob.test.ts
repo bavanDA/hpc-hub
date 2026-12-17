@@ -41,8 +41,15 @@ describe('the job of a tab', () => {
     expect(jobTip(j, 'n0042', duration)).toContain('has ended')
   })
 
-  it('waiting in the queue says so', () => {
-    expect(nodeJob('hpchub-claude-1621596-3f2a9c1e', '', [job({ state: 'PENDING' })])!.state).toBe('waiting')
+  it('waiting in the queue says so, with the estimated start time once Slurm gives one', () => {
+    const plain = nodeJob('hpchub-claude-1621596-3f2a9c1e', '', [job({ state: 'PENDING' })])!
+    expect(plain.state).toBe('waiting')
+    expect(jobText(plain, duration)).toBe('job 1621596 waiting')
+
+    const soon = new Date(Date.now() + 10 * 60_000).toISOString()
+    const withEst = nodeJob('hpchub-claude-1621596-3f2a9c1e', '', [job({ state: 'PENDING', estimated_start: soon })])!
+    expect(jobText(withEst, duration)).toMatch(/^job 1621596 waiting \(~(9|10) min\)$/)
+    expect(jobTip(withEst, '', duration)).toContain('Estimated start:')
   })
 
   it('before your jobs are read: the id alone, never "ended"', () => {

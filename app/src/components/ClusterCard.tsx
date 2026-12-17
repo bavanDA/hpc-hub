@@ -25,6 +25,7 @@ import { SettingsDialog } from './clusters/SettingsDialog'
 import { ConfirmDialog } from './e/ConfirmDialog'
 import { EButton } from './e/EButton'
 import { StatusDot, type Tone } from './e/StatusDot'
+import { useNow, waitingNote } from './jobs/startTime'
 import { Menu, type MenuItem } from './projects/Menu'
 import { sayStopFailed } from './stopFailed'
 import { useTools } from './tools/useTools'
@@ -77,6 +78,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const connected = s.connected ?? s.state === 'Connected'
   const vpnOnly = s.state === 'Connected' && !connected
   const left = useTimeLeft(c.id, s.job ?? '')
+  const now = useNow(s.state === WAITING && !!s.waiting_start)
   const short = shortName(c)
   const [word, tone] = status(s, vpnOnly)
   // a server you added: a Server label and what Check read on it, never its address (no hostname under a name).
@@ -161,7 +163,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
           </div>
         )}
         {s.state === WAITING && <p className="-mt-1 text-sm text-dim">
-          {t('clusters.card.waitingForNode')}</p>}
+          {waitingNote(s.waiting_start, s.waiting_reason, now)}</p>}
 
         {connected && (
           <>

@@ -44,6 +44,9 @@ def test_waiting_job_details():
                                                 "Account": "mygroup", "StartTime": "Unknown"}))
     assert status == {"State": "Waiting: not enough free nodes yet", "Run time": "3 days asked"}
     assert res == {"Queue": "general", "Priority": "Low", "Charged to": "mygroup"} and files == {}
+    est_status, _, _ = _rows(t.detail_groups({"JobState": "PENDING", "Reason": "Priority",
+                                              "TimeLimit": "04:00:00", "StartTime": "2026-12-16T21:15:00"}))
+    assert est_status["Estimated start"] == "Dec 16, 21:15" and "Started" not in est_status
 
 
 def test_finished_job_details_from_sacct():

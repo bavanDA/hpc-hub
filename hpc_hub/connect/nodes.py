@@ -6,7 +6,7 @@ import time
 import traceback
 from dataclasses import replace
 
-from ..compute import groups, limits, salloc, slurm
+from ..compute import groups, job_text, limits, salloc, slurm
 from ..compute.slurm import Allocation, SlurmError, StopFailed
 from ..core import config
 from ..core.config import ComputeProfile
@@ -290,16 +290,23 @@ class NodesMixin:
             self._log(f"Couldn't look for a node request already in the queue: {message(e)}")
             waiting = None
         if waiting:  # asked for earlier (the connection may have dropped since): never a second one in the queue
-            got = self._follow_waiting(waiting.job_id)
+            got = self._follow_waiting(waiting.job_id, waiting.reason, waiting.start)
             if got != "gone":
                 if got != "unstopped":  # that one says why on the card
                     self._set(State.CONNECTED)  # stopped: back to Get one, nothing more to say
                 return
         self._set(State.ALLOCATING, profile.summary())
+        done = threading.Event()
+
+        def on_pending(job: str) -> None:
+            self.waiting_job, self.waiting_start, self.waiting_reason = job, "", ""
+            self._set(State.ALLOCATING, t("backend.node.waiting", job=job))
+            threading.Thread(target=self._watch_pending, args=(job, done), daemon=True).start()
+
         try:
             self.allocation = salloc.allocate(
                 self.ssh, self.fit(profile), self._log,
-                on_pending=lambda job: self._set(State.ALLOCATING, t("backend.node.waiting", job=job)),
+                on_pending=on_pending,
                 cancelled=self._cancel.is_set,
             )
         except (SlurmError, OSError, subprocess.SubprocessError) as e:
@@ -314,6 +321,8 @@ class NodesMixin:
             self._log(f"Node request failed: {why}")
             self._set(State.CONNECTED, t("backend.node.noNode", why=why))
             return
+        finally:
+            done.set()
         self._set(State.CONNECTED)
 
     def _allocate_guarded(self, profile: ComputeProfile | None = None, fresh: bool = False) -> None:
@@ -347,17 +356,46 @@ class NodesMixin:
         if not waiting:
             return False
         self._cancel.clear()
-        self._follow_waiting(waiting.job_id)
+        self._follow_waiting(waiting.job_id, waiting.reason, waiting.start)
         if self.state == State.ALLOCATING:
             self._set(State.CONNECTED)
         return True
 
-    def _follow_waiting(self, job_id: str) -> str:
+    def _update_wait(self, job_id: str, reason: str, start: str) -> None:
+        """Keep the card's estimated start time and wait reason fresh while waiting in Slurm."""
+        if self.state != State.ALLOCATING:
+            return
+        why = str(job_text.reason_text(f"({reason})")) if reason else ""
+        if (job_id, why, start) != (self.waiting_job, self.waiting_reason, self.waiting_start):
+            self.waiting_job, self.waiting_reason, self.waiting_start = job_id, why, start
+            self.listener.state_changed(self)
+
+    def _watch_pending(self, job_id: str, done: threading.Event) -> None:
+        """While salloc blocks waiting in the queue, poll Slurm for the job's estimated start time and reason."""
+        wait = 1.5
+        while not done.wait(wait):
+            wait = 15.0
+            ssh = self.ssh
+            if ssh is None or self._cancel.is_set() or self.state != State.ALLOCATING:
+                return
+            try:
+                state, reason, start = slurm.job_status(ssh, job_id)
+            except (OSError, subprocess.SubprocessError, SshError):  # quiet: best-effort estimate; retried next tick
+                continue
+            if state in ("PENDING", "REQUEUED"):
+                self._update_wait(job_id, reason, start)
+            elif state:
+                return
+
+    def _follow_waiting(self, job_id: str, reason: str = "", start: str = "") -> str:
         """Wait for a node asked for earlier instead of asking again. "granted" (self.allocation is it), "stopped"
         (you stopped waiting: the job is cancelled, like a request of this session), "unstopped" (you stopped
         waiting but its scancel didn't go through: the card says so), "lost" (the connection went) or "gone" (the
         job ended without a node, so asking again is right)."""
         self._log(f"Job {job_id} asked for a node earlier and is still in the queue. Waiting for it")
+        self.waiting_job = job_id
+        self.waiting_reason = str(job_text.reason_text(f"({reason})")) if reason else ""
+        self.waiting_start = start
         self._set(State.ALLOCATING, t("backend.node.waiting", job=job_id))
         said = ""  # why the last look failed, logged once
         while True:
@@ -374,7 +412,7 @@ class NodesMixin:
             # a look with no answer (Slurm busy, the network gone for a minute) says nothing about the job: it is asked
             # again. 2026-12-08 report: one squeue that took over 60 s ended the wait as "Unexpected error"
             try:
-                state = slurm.job_state(ssh, job_id)
+                state, why, est = slurm.job_status(ssh, job_id)
                 node = slurm.node_of(ssh, job_id) if state == "RUNNING" else ""
             except SlurmError as e:
                 self._log(f"Job {job_id} runs, but its node couldn't be read: {message(e)}")
@@ -393,6 +431,8 @@ class NodesMixin:
             if state not in ("PENDING", "CONFIGURING"):
                 self._log(f"Job {job_id} left the queue without a node" + (f" ({state})" if state else ""))
                 return "gone"
+            if state == "PENDING":
+                self._update_wait(job_id, why, est)
             self._cancel.wait(5)
 
     def _release(self, job_id: str) -> None:
