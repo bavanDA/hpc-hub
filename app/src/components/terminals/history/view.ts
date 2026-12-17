@@ -114,7 +114,7 @@ export class HistoryView {
     try {
       const a = await call<MarksAnswer>('terminals.marks', this.where())
       this.marks = a.marks
-      if (a.ended) this.ended = true
+      if (a.ended && !this.running()) this.ended = true
       this.changed()
     } catch (e) {
       this.fail(e)
@@ -145,8 +145,14 @@ export class HistoryView {
     for (const y of this.rows.keys()) if (y >= row) this.stale.add(y)
   }
 
+  /** The tab's own terminal runs: its session is there, or still starting on the node (an agent's tab starts before
+   * its session exists). 2026-12-17 report: it said "This session has ended" while its agent ran. */
+  private running() { return this.tab.pty !== null && !this.tab.ended }
+
+  /** The session isn't there. While the tab still runs that is not the end, and the next look reads again. */
   private gone() {
-    this.ended = true
+    this.outlineAt = 0
+    this.ended = !this.running()
     this.map = []
     this.error = ''
     this.changed()

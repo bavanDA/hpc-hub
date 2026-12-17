@@ -108,6 +108,35 @@ def test_safe_name(asked, got):
     assert files_local.safe_name(asked) == got
 
 
+def test_a_cluster_file_name_never_leads_out_of_the_folder_on_windows(h, tmp_path, monkeypatch):
+    """Anyone in a shared group folder names its files: on Windows "..\\..\\Startup\\run.bat" (a fine name on Linux)
+    or "C:run.bat" saved as is would land outside the folder Download was given (Startup: it runs at sign-in)."""
+    from pathlib import PureWindowsPath
+    monkeypatch.setattr(files_local, "WINDOWS", True, raising=False)
+    remote = tmp_path / "scratch" / "groupA"
+    remote.mkdir(parents=True)
+    local = tmp_path / "Downloads" / "HPC Hub" / "wulver"
+    for name in ("..\\..\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\run.bat",
+                 "C:run.bat", "con.txt"):
+        (remote / name).write_text("x")
+        got = files_local.download("wulver", str(remote / name), str(local))
+        assert PureWindowsPath(got["path"]).parent == PureWindowsPath(str(local)), got["path"]
+        assert not set(PureWindowsPath(got["path"]).name) & set(':\\/'), got["path"]
+        assert PureWindowsPath(got["path"]).name.split(".")[0].upper() != "CON"
+        assert _wait(h, got["id"])["error"] == ""
+
+
+@pytest.mark.parametrize(("name", "windows", "got"), [
+    ("run_12:30.log", False, "run_12:30.log"), (".bashrc", False, ".bashrc"), ("a\\b.txt", False, "a\\b.txt"),
+    ("..", False, ""), (".", False, ""), ("...", False, "..."),
+    ("run_12:30.log", True, "run_12_30.log"), (".bashrc", True, ".bashrc"), ("..\\..\\x.bat", True, ".._.._x.bat"),
+    ("C:x.bat", True, "C_x.bat"), ("nul", True, "_nul"), ("x. ", True, "x"), ("..", True, ""), ("...", True, ""),
+])
+def test_own_name(name, windows, got):
+    """Only Windows changes the cluster's own name: elsewhere run_12:30.log downloads as run_12:30.log."""
+    assert files_local.own_name(name, windows=windows) == got
+
+
 def test_download_a_folder(h, tmp_path):
     (tmp_path / "remote" / "results").mkdir(parents=True)
     (tmp_path / "remote" / "results" / "x.txt").write_text("x")

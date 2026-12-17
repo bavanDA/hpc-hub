@@ -15,9 +15,53 @@ import threading
 from pathlib import Path
 
 TOKEN_ENV = "HPC_HUB_SSH_BRIDGE"
+KEEPER_TOKEN_ENV = "HPC_HUB_SSH_KEEPER_TOKEN"
+_SECRET_ENVS = (TOKEN_ENV, KEEPER_TOKEN_ENV)
 FLAG = "--ssh-bridge"
 HEAD = struct.Struct(">cI")
 CHUNK = 65536
+
+
+_tokens: dict[int, str] = {}  # bridge port -> its token; never in os.environ, so no other child inherits one
+
+
+def clean_env(base: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for any child process that is NOT ssh_bridge: strips SSH bridge and keeper tokens so spawned apps
+    (VS Code, browsers, VPN helpers, openers, the keeper itself) can never inherit them."""
+    src = os.environ if base is None else base
+    return {k: v for k, v in src.items() if k not in _SECRET_ENVS}
+
+
+def register(port: int, token: str) -> None:
+    """The token of the bridge listening on port (ssh_async in this process, or the SSH keeper's)."""
+    if port and token:
+        _tokens[int(port)] = token
+
+
+def forget(port: int) -> None:
+    _tokens.pop(int(port or 0), None)
+
+
+def bridge_port(argv: list[str]) -> int | None:
+    """The port an argv() command line goes to; None for any other program (OpenSSH's ssh or scp)."""
+    if len(argv) > 2 and argv[1] == FLAG:
+        rest = argv[2:]
+    elif len(argv) > 3 and argv[1] == "-I" and Path(argv[2]).name == "ssh_bridge.py":
+        rest = argv[3:]
+    else:
+        return None
+    return int(rest[0]) if rest and rest[0].isdigit() else None
+
+
+def env_for(argv: list[str], base: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment to start argv with: clean_env(), plus the bridge's token when argv is the bridge. The token
+    goes only to the bridge process that needs it (2026-12-17 review: in os.environ every program HPC Hub started,
+    an AI agent's tools included, could read it and run commands on the cluster)."""
+    env = clean_env(base)
+    port = bridge_port(argv)
+    if port is not None and (token := _tokens.get(port)):
+        env[TOKEN_ENV] = token
+    return env
 
 
 def frame(kind: bytes, data: bytes = b"") -> bytes:

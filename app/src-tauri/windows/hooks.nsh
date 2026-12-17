@@ -20,7 +20,7 @@
 !macro NSIS_HOOK_PREINSTALL
   Push $0
   System::Call 'Kernel32::SetEnvironmentVariable(t "HPCHUB_INSTDIR", t "$INSTDIR")i.r0'
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d=[IO.Path]::GetFullPath($$env:HPCHUB_INSTDIR).TrimEnd('\')+'\';$$l=Join-Path $$env:TEMP 'hpc-hub-update.log';$$m={@(Get-CimInstance Win32_Process|?{$$_.ExecutablePath -and $$_.ProcessId -ne $$PID -and $$_.ExecutablePath.StartsWith($$d,[StringComparison]::OrdinalIgnoreCase)})};$$n={($$args[0]|%{$$_.Name+' '+$$_.ProcessId})-join ', '};$$p=&$$m;Set-Content $$l -Encoding UTF8 ((Get-Date -f s)+' into '+$$d+' running: '+(&$$n $$p));for($$i=0;$$p -and $$i -lt 40;$$i++){$$p|%{Stop-Process -Id $$_.ProcessId -Force -EA 0};sleep -m 500;$$p=&$$m};Add-Content $$l -Encoding UTF8 ((Get-Date -f s)+' still running: '+(&$$n $$p))"`
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d=[IO.Path]::GetFullPath($$env:HPCHUB_INSTDIR).TrimEnd('\')+'\';$$l=Join-Path $$env:TEMP 'hpc-hub-update.log';$$m={@(Get-CimInstance Win32_Process|?{$$_.ExecutablePath -and $$_.ProcessId -ne $$PID -and $$_.ExecutablePath.StartsWith($$d,[StringComparison]::OrdinalIgnoreCase) -and $$_.ExecutablePath -notmatch '\\vpn\\[0-9a-f]{16}\\'})};$$n={($$args[0]|%{$$_.Name+' '+$$_.ProcessId})-join ', '};$$p=&$$m;Set-Content $$l -Encoding UTF8 ((Get-Date -f s)+' into '+$$d+' running: '+(&$$n $$p));for($$i=0;$$p -and $$i -lt 40;$$i++){$$p|%{Stop-Process -Id $$_.ProcessId -Force -EA 0};sleep -m 500;$$p=&$$m};Add-Content $$l -Encoding UTF8 ((Get-Date -f s)+' still running: '+(&$$n $$p))"`
   Pop $0
   Pop $0
 !macroend

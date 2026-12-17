@@ -55,6 +55,18 @@ fn short_names_get_the_vpns_domain() {
     assert_eq!(full_name("login1", &[]), "login1");
 }
 
+#[test]
+fn established_timeout_outlasts_ssh_keepalive_and_clock_is_monotonic() {
+    assert!(stack::ESTABLISHED_TIMEOUT >= 240);
+    let a = stack::now();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let b = stack::now();
+    assert!(b >= a);
+    let src = include_str!("stack.rs");
+    assert!(src.contains("QueryUnbiasedInterruptTime"), "Windows must pause tunnel timers during sleep");
+    assert!(src.contains("CLOCK_MONOTONIC") && src.contains("CLOCK_UPTIME_RAW"));
+}
+
 #[cfg(unix)]
 #[path = "far_side.rs"]
 mod far_side;

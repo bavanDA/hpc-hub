@@ -6,6 +6,7 @@ import { call } from '../../../rpc'
 import { followFonts, setFonts } from '../../../fonts'
 import { followAppearance, setAppearance } from '../../../theme'
 import type { TmuxSession } from '../../../types/terminals'
+import { followProfiles } from '../../app/openLink'
 import { fontsOf, type Preferences } from '../../app/types'
 import { load } from '../../clusters/store'
 import { noted } from '../../report/recent'
@@ -75,8 +76,8 @@ export function TabWindow() {
       openSession(spec.cluster, { name: spec.session, kind: spec.kind, node: spec.node, title: spec.title,
         color: spec.color } as TmuxSession)
     }
-    // a theme or fonts picked in the main window while this one is open show here too
-    const stops = [followAppearance(), followFonts()]
+    // a theme, fonts or link profile picked in the main window while this one is open show here too
+    const stops = [followAppearance(), followFonts(), followProfiles()]
     return () => stops.forEach((stop) => stop())
   }, [spec])
   // another page (a file in Code, a cluster to sign in to) is the main window's

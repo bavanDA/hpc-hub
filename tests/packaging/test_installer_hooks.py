@@ -44,6 +44,7 @@ def test_it_stops_every_program_from_the_install_folder_only():
     assert "$$_.ProcessId -ne $$PID" in text  # never itself
     assert ".Name -eq" not in text and "-contains $$_.Name" not in text  # no list of names
     assert "for($$i=0;$$p -and $$i -lt 40;$$i++)" in text and "Stop-Process -Id $$_.ProcessId -Force" in text
+    assert r"-notmatch '\\vpn\\[0-9a-f]{16}\\'" in text  # leaves legacy lasting VPN copies running across update
 
 
 def test_it_writes_what_it_found_where_a_report_reads_it():

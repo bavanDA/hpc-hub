@@ -757,6 +757,17 @@ def test_the_vpn_programs_run_from_a_copy_outside_the_app(tmp_path, monkeypatch)
     assert vpn_local.lasting(oc, tunnel) == (oc2, tunnel2)  # the same copy next time
 
 
+def test_windows_vpn_copies_live_outside_the_install_folder(tmp_path, monkeypatch):
+    """Windows NSIS installs into %LOCALAPPDATA%\\HPC Hub and kills every running process inside it on update;
+    lasting copies must live outside that folder so updates leave the VPN running."""
+    monkeypatch.setattr(vpn_local, "WINDOWS", True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    instdir = tmp_path / "HPC Hub"
+    copies = vpn_local._copies()
+    assert instdir not in copies.parents and copies != instdir
+    assert copies == tmp_path / "local.hpchub.HpcHub" / "vpn"
+
+
 def test_linux_copies_only_the_forwarder_as_openconnect_is_the_computers(tmp_path, monkeypatch):
     _, _, tunnel = _app(tmp_path, monkeypatch)
     system = Path("/usr/bin/openconnect")

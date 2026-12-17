@@ -21,7 +21,7 @@ import urllib.parse
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from ..core import browser, paths
+from ..core import browser, paths, ssh_bridge
 from ..core.config import CHROME_WINDOW
 from ..core.text import message, t
 from ..core.websocket import Closed as SocketClosed
@@ -94,7 +94,7 @@ class _Pipe:
         self.w, self.r, self.buf = to_chrome[1], from_chrome[0], b""
         argv = [*command, f"--user-data-dir={folder}", "--remote-debugging-pipe", *flags]
         try:
-            self.pid = os.posix_spawn(command[0], argv, os.environ, setsid=True, file_actions=[
+            self.pid = os.posix_spawn(command[0], argv, ssh_bridge.clean_env(), setsid=True, file_actions=[
                 (os.POSIX_SPAWN_DUP2, ends[0], 3), (os.POSIX_SPAWN_DUP2, ends[1], 4),
                 (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
                 (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0),
@@ -157,7 +157,8 @@ class _Port:
         argv = [*command, f"--user-data-dir={folder}", "--remote-debugging-port=0", *flags]
         self.ws: WebSocket | None = None
         self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
+                                     stderr=subprocess.DEVNULL, start_new_session=os.name == "posix",
+                                     env=ssh_bridge.clean_env())
         end = time.monotonic() + START_WAIT
         while (found := read_port_file(port_file)) is None:
             if self.proc.poll() is not None:  # handed the page to a window of ours that is open, and quit
