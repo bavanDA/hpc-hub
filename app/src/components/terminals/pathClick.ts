@@ -7,4 +7,9 @@ export function onPathClick(key: string, fn: (path: string) => void): () => void
   return () => { if (showing.get(key) === fn) showing.delete(key) }
 }
 
-export const clickPath = (key: string, path: string) => showing.get(key)?.(path)
+/** A click in tab key: only the function that tab's view gave onPathClick runs. The key holds a cluster's session
+ * name, so it is looked up in the Map (never on an object, where "constructor" or "__proto__" would find something). */
+export function clickPath(key: string, path: string): void {
+  const fn = showing.get(key)
+  if (typeof fn === 'function') fn(path)
+}
