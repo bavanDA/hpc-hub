@@ -5,7 +5,7 @@
 // shows only on hover, the Model and Effort lists as panels from the bottom, Stop beside Send. The phone has no
 // terminal (2026-12-01 owner: "the terminal is very hard to use"), so nothing there leads into one: a menu of the
 // agent's own is closed with Esc, and a / command that opens one is left for the computer.
-import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, Copy, FileText, Gauge, ListTodo, Loader2, Network, Pencil, Search, Square, SquareTerminal, Wrench } from 'lucide-react'
+import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, Copy, FileText, Gauge, ListTodo, Loader2, Network, Pencil, Search, Square, SquareTerminal, TriangleAlert, Wrench, X } from 'lucide-react'
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as PasteEvent, type ReactNode } from 'react'
 
 import { t, tx } from '../../i18n'
@@ -225,6 +225,10 @@ const Row = memo(function Row({ it, rise }: { it: Item; rise: string }) {
     return <div role="alert" className={`rounded-xl border border-line-strong bg-warn-bg px-4 py-3 text-sm whitespace-pre-wrap${rise}`}>
       <b>{it.text.split('\n')[0]}</b>{it.text.includes('\n') && <>{'\n'}<Hl text={it.text.slice(it.text.indexOf('\n') + 1)} /></>}</div>
   }
+  if (it.kind === 'note' && it.warn) {
+    return <div role="status" className={`flex items-start gap-2 rounded-xl border border-warn/50 bg-warn-bg px-3.5 py-2.5 text-sm whitespace-pre-wrap${rise}`}>
+      <TriangleAlert size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden /><span><Hl text={it.text} /></span></div>
+  }
   if (it.kind === 'note') return <div className={`text-center text-xs whitespace-pre-wrap text-dim${rise}`}><Hl text={it.text} /></div>
   return <Prose text={it.text} rise={rise} />
 }, (a, b) => a.rise === b.rise && sameItem(a.it, b.it))
@@ -304,6 +308,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
+  const [dismissedWarn, setDismissedWarn] = useState('')  // dismissed screen warning text (a newer warning shows again)
   const [draft, setDraft] = useState(() => loadDraft(tab))  // what you typed comes back with the view
   const [slash, setSlash] = useState(false)
   const [menuAt, setMenuAt] = useState<{ x: number; y: number; items: MenuItem[][] } | null>(null)
@@ -943,6 +948,16 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
                   className={`shrink-0 rounded-md border border-line-strong bg-window hover:bg-hover ${phone ? 'h-9 px-3' : 'px-2 py-0.5 text-xs'}`}>
                   {t('terminals.chat.view.editCopy', { who })}</button>
               )}
+            </div>
+          )}
+          {screen?.warning && screen.warning !== dismissedWarn && (
+            <div role="status" className="mb-2 flex items-start gap-2 rounded-lg border border-warn/50 bg-warn-bg px-3 py-2 text-sm">
+              <TriangleAlert size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{screen.warning}</span>
+              <button type="button" onClick={() => setDismissedWarn(screen.warning!)} aria-label={t('terminals.view.dismiss')}
+                className="shrink-0 rounded-md p-0.5 text-dim hover:bg-hover hover:text-text">
+                <X size={14} aria-hidden />
+              </button>
             </div>
           )}
           <AgentsAtWork agents={screen?.agents} phone={phone} />

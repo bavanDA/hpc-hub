@@ -20,7 +20,7 @@ function agent(id: string, name: string, command: string, remote: [string, strin
 const AGENTS: AgentInfo[] = [
   agent('claude', 'Claude', 'claude', ['Remote control', 'Use this session from claude.ai/code or the Claude app'], [
     { key: 'model', label: 'Model',
-      choices: [['', 'Default'], ['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']] },
+      choices: [['', 'Default'], ['fable', 'Fable'], ['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']] },
     { key: 'mode', label: 'Permission mode', choices: [['', 'Auto'], ['manual', 'Ask before changes'], ['acceptEdits', 'Accept edits'],
       ['plan', 'Plan only'], ['dontAsk', "Don't ask"]] },
     { key: 'effort', label: 'Effort', choices: EFFORT }]),

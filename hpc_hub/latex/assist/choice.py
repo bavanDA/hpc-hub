@@ -39,7 +39,7 @@ def check(agent: str, model: str = "", effort: str = "") -> Choice:
         if not o:
             out[key] = ""
             continue
-        if value not in {v for v, _ in o.choices}:
+        if not o.accepts(value):
             raise ValueError(t("backend.latex.assist.noOption", agent=a.name, option=o.label.lower(), value=value))
         out[key] = value
     return Choice(a.id, out["model"], out["effort"])

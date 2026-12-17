@@ -171,6 +171,11 @@ def test_agent_checks_what_you_send(env):
     with pytest.raises(ValueError):
         tools.agent_start("wulver", "claude", options={"model": "--dangerous"})
     with pytest.raises(ValueError):
+        tools.agent_start("wulver", "agy", options={"model": "--dangerous"})
+    assert "--model fable" in tools.agent_start("wulver", "claude", options={"model": "fable"})["argv"][-1]
+    assert "--model gemini-4.5-pro-high" in tools.agent_start(
+        "wulver", "agy", options={"model": "gemini-4.5-pro-high"})["argv"][-1]
+    with pytest.raises(ValueError):
         tools.agent_start("wulver", "claude", profile={"cpus": 0})
     env.s.ssh.answers["type -t"] = ""
     with pytest.raises(catalog.NotInstalled, match="Claude isn't installed on") as missing:

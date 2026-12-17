@@ -282,3 +282,10 @@ describe("the chat's folder opens in Code", () => {
     expect(chatTitle).toContain("title={t('code.markdown.openInCode', { path: folder })}")
   })
 })
+
+describe('terminal limit warnings show in the chat view', () => {
+  it('renders screen warnings above the message box and warning notes in the conversation', () => {
+    expect(view).toContain('{screen?.warning && screen.warning !== dismissedWarn && (')
+    expect(view).toContain("if (it.kind === 'note' && it.warn) {")
+  })
+})

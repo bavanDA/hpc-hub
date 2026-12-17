@@ -411,8 +411,11 @@ def parse_screen(text: str) -> dict:
         top, bottom = where
         rows = lines[top + 1:bottom]
         draft = "\n".join([re.sub(r"^\s*>\s?", "", rows[0])] + [r[2:] for r in rows[1:]]).strip()
-    return {"busy": busy and not ask, "background": False, "mode": mode, "ask": ask, "ready": up or bool(ask),
-            "box": up and not ask, "draft": draft}
+    out = {"busy": busy and not ask, "background": False, "mode": mode, "ask": ask, "ready": up or bool(ask),
+           "box": up and not ask, "draft": draft}
+    if warn := chat_view.limit_warning(lines):
+        out["warning"] = warn
+    return out
 
 
 def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
@@ -544,6 +547,6 @@ def parse_models(text: str) -> list[dict]:
 
 def models(ssh: SshMaster) -> list[dict]:
     """Antigravity's available models from `agy models` on the cluster, falling back to built-in defaults."""
-    res = ssh.read("agy models 2>/dev/null", timeout=20)
+    res = ssh.read('export PATH="$HOME/.local/bin:$PATH"; agy models 2>/dev/null', timeout=20)
     parsed = parse_models(res.stdout or "") if res.returncode == 0 else []
     return parsed or DEFAULT_MODELS
