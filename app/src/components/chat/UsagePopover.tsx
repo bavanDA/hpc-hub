@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../i18n'
 import { call } from '../../rpc'
-import { agoText, whenText } from './usageTimes'
+import { agoText, buttonWindow, whenText } from './usageTimes'
 
 export type UsageWindow = { label: string; left: number; resets_at: number; reset_since: boolean }
 export type AgentUsage = {
@@ -58,7 +58,7 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
 
   if (!cluster) return null
   const mine = data?.agents.find((a) => a.id === agentId)
-  const primary = mine?.windows.find((w) => !w.reset_since) ?? mine?.windows[0]
+  const primary = buttonWindow(mine?.windows)
   const label = primary && !primary.reset_since
     ? t('terminals.chat.usage.buttonLeft', { name: agentName, pct: primary.left })
     : t('terminals.chat.usage.button')

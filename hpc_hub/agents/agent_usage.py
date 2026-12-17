@@ -9,10 +9,11 @@ from .catalog import BY_ID
 
 # Runs on the cluster (python3 3.6+). Reads only non-secret local records written by Claude Code, Codex,
 # Antigravity (agy), and Cursor. Never reads credential files or spends any API/model quota.
-# argv "fresh" (a click on Usage): Claude's numbers are asked of Claude Code itself by a separate `claude -p /usage`,
-# a local command that runs no model; the Claude the person chats with is never touched.
+# argv "fresh" (a click on Usage): Claude's numbers are asked of Claude Code (`claude -p /usage`) and Codex's
+# numbers are asked of Codex (`codex app-server` account/rateLimits/read), both local metadata queries that run no
+# model and spend no tokens; the running chats are never touched.
 SCRIPT = r'''
-import calendar, glob, json, os, re, shutil, signal, subprocess, sys, time
+import calendar, glob, json, os, re, shutil, signal, subprocess, sys, threading, time
 
 now = time.time()
 FRESH = "fresh" in sys.argv[1:]
@@ -345,6 +346,117 @@ def read_claude():
                    "windows": windows, "untouched": []})
 
 # 2. Codex / ChatGPT ($CODEX_HOME or ~/.codex)
+def codex_bin():
+    for p in (shutil.which("codex"), os.path.join(home, ".local", "bin", "codex")):
+        if p and os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+def parse_codex_limits(rl):
+    if not isinstance(rl, dict):
+        return [], ""
+    found = []
+    for slot in ("secondary", "primary"):
+        info = rl.get(slot)
+        if not isinstance(info, dict):
+            continue
+        used = info.get("used_percent")
+        if used is None:
+            used = info.get("usedPercent")
+        left = pct_left(used)
+        if left is None:
+            continue
+        mins = int(info.get("window_minutes") or info.get("windowDurationMins") or 0)
+        if mins >= 10000:
+            label = ("week", 0)
+        elif mins >= 240:
+            label = ("hours", int(round(mins / 60.0)))
+        elif mins > 0:
+            label = ("minutes", mins)
+        else:
+            label = ("week", 0) if slot == "secondary" else ("hours", 5)
+        rs = parse_ts(info.get("resets_at") or info.get("resetsAt"))
+        found.append(window(label[0], label[1], "", left, rs))
+    plan = str(rl.get("plan_type") or rl.get("planType") or "").strip()
+    return found, plan
+
+def codex_now():
+    """Ask Codex CLI's app-server for current account rate limits (no model, no tokens) so browser/other-machine
+    ChatGPT usage updates immediately on Refresh instead of showing stale local rollout logs."""
+    exe = codex_bin()
+    secs = min(8, deadline - time.time() - 5)  # leave time for the remaining agents
+    if not exe or secs < 2:
+        return [], "", 0
+    try:
+        p = subprocess.Popen(
+            [exe, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            universal_newlines=True, start_new_session=os.name == "posix",
+        )
+    except OSError:
+        return [], "", 0
+
+    def kill_proc():
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (AttributeError, OSError):
+            try:
+                p.kill()
+            except OSError:
+                pass  # quiet: it has already exited
+
+    def read_id(want):
+        while True:
+            raw = p.stdout.readline()
+            if not raw:
+                return None
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(msg, dict) and msg.get("id") == want:
+                return msg
+
+    timer = threading.Timer(secs, kill_proc)
+    timer.daemon = True
+    timer.start()
+    try:
+        p.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"clientInfo": {"name": "hpc-hub", "title": "HPC Hub", "version": "1.0"}},
+        }) + "\n")
+        p.stdin.flush()
+        init = read_id(1)
+        if not isinstance(init, dict) or "error" in init:
+            return [], "", 0
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "initialized", "params": {}}) + "\n")
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}}) + "\n")
+        p.stdin.flush()
+        ans = read_id(2)
+        res = ans.get("result") if isinstance(ans, dict) else None
+        if not isinstance(res, dict):
+            return [], "", 0
+        rl = res.get("rateLimits") or res.get("rate_limits")
+        if not isinstance(rl, dict):
+            by_id = res.get("rateLimitsByLimitId") or res.get("rate_limits_by_limit_id")
+            if isinstance(by_id, dict):
+                rl = by_id.get("codex") or next((v for v in by_id.values() if isinstance(v, dict)), None)
+        found, plan = parse_codex_limits(rl)
+        return (found, plan, int(time.time())) if found else ([], "", 0)
+    except (OSError, ValueError):
+        return [], "", 0
+    finally:
+        timer.cancel()
+        kill_proc()
+        for pipe in (p.stdin, p.stdout):
+            try:
+                pipe.close()
+            except OSError:
+                pass  # quiet: a pipe to a killed process may fail to flush
+        try:
+            p.wait()
+        except OSError:
+            pass  # quiet: already reaped
+
 def read_codex():
     codex_dir = os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")
     if not os.path.isdir(codex_dir):
@@ -352,11 +464,15 @@ def read_codex():
     windows = []
     as_of = 0
     plan = ""
+    if FRESH:
+        windows, plan, as_of = codex_now()
     # bounded on NFS/GPFS: about 200 folder entries listed, the 3 newest files' tails, 8 MiB read in all
+    fallback = None
     candidates = []
-    for sub in ("sessions", "archived_sessions"):
-        candidates += newest_files(os.path.join(codex_dir, sub), ".jsonl", 100)
-    candidates.sort(reverse=True)
+    if not windows:
+        for sub in ("sessions", "archived_sessions"):
+            candidates += newest_files(os.path.join(codex_dir, sub), ".jsonl", 100)
+        candidates.sort(reverse=True)
     budget = 8388608
     for mtime_f, path in candidates[:3]:
         mtime = int(mtime_f)
@@ -380,35 +496,24 @@ def read_codex():
                 rl = p.get("rate_limits") if isinstance(p, dict) else None
                 if not isinstance(rl, dict):
                     continue
-                found = []
-                for slot in ("secondary", "primary"):
-                    info = rl.get(slot)
-                    if not isinstance(info, dict):
-                        continue
-                    left = pct_left(info.get("used_percent"))
-                    if left is None:
-                        continue
-                    mins = int(info.get("window_minutes") or 0)
-                    if mins >= 10000:
-                        label = ("week", 0)
-                    elif mins >= 240:
-                        label = ("hours", int(round(mins / 60.0)))
-                    elif mins > 0:
-                        label = ("minutes", mins)
-                    else:
-                        label = ("week", 0) if slot == "secondary" else ("hours", 5)
-                    found.append(window(label[0], label[1], "", left, parse_ts(info.get("resets_at"))))
-                if found:
-                    pt = str(rl.get("plan_type") or "").strip()
-                    if pt:
-                        plan = pt
-                    as_of = parse_ts(d.get("timestamp")) or mtime
+                found, pt = parse_codex_limits(rl)
+                if not found:
+                    continue
+                ts = parse_ts(d.get("timestamp")) or mtime
+                lid = str(rl.get("limit_id") or rl.get("limitId") or "").strip().lower()
+                if lid in ("", "codex"):
+                    plan = pt or plan
+                    as_of = ts
                     windows = found
                     break
+                if fallback is None:
+                    fallback = (found, pt, ts)
             if windows or size <= limit:
                 break
         if windows:
             break
+    if not windows and fallback is not None:
+        windows, plan, as_of = fallback
     signed_in = (bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"))
                  or file_nonempty(os.path.join(codex_dir, "auth.json")))
     if not windows and not signed_in:
@@ -561,7 +666,8 @@ print(json.dumps({"agents": agents}))
 
 def read(ssh: SshMaster, fresh: bool = False) -> dict:
     """Read local usage/quota records for installed AI agents on the cluster. fresh (a click on Usage): Claude's
-    numbers come from Claude Code's own /usage, asked now in a separate process (claude_now), not its cached copy."""
+    numbers come from Claude Code's `/usage` and Codex's from `codex app-server` (`account/rateLimits/read`),
+    asked live in separate processes without spending any tokens."""
     res = ssh.read(f"python3 -c {shlex.quote(SCRIPT)}" + (" fresh" if fresh else ""), timeout=34 if fresh else 20)
     if res.returncode != 0 or not (res.stdout or "").strip():
         return {"agents": []}
