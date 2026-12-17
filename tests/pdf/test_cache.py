@@ -162,6 +162,23 @@ def test_only_the_apps_own_page_may_read_it(cache, ssh):
         assert resp.headers["Access-Control-Allow-Origin"] is None
 
 
+def test_an_origin_with_a_line_break_never_reaches_a_header(cache, ssh):
+    """CodeQL alert #23: a folded Origin header (its value then holds CR/LF) is not echoed, so it can't add a header
+    of its own to the answer."""
+    import socket
+    from urllib.parse import urlsplit
+    url = urlsplit(_get(cache, ssh)["url"])
+    request = (f"GET {url.path} HTTP/1.1\r\nHost: {url.netloc}\r\nConnection: close\r\n"
+               f"Origin: {sorted(pdf_cache.ORIGINS)[0]}\r\n X-Injected: yes\r\n\r\n").encode()
+    with socket.create_connection((url.hostname, url.port), timeout=10) as s:
+        s.sendall(request)
+        answer = b""
+        while chunk := s.recv(65536):
+            answer += chunk
+    head = answer.split(b"\r\n\r\n", 1)[0].decode(errors="replace").lower()
+    assert head.startswith("http/1.") and "access-control-allow-origin" not in head and "x-injected" not in head
+
+
 def test_folders_of_runs_that_were_killed_go(tmp_path, ssh):
     parent = tmp_path / "cache"
     parent.mkdir()

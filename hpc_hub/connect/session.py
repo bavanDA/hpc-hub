@@ -24,10 +24,10 @@ from .messages import (
     banner_link,
     duo_account_off,
     duo_account_off_message,
+    login_refused,
     maintenance_message,
     maintenance_notice,
     plain,
-    wrong_password,
 )
 from .network import cancel_with, last_failure, link_works, network_name, reachable, route_device, ssh_greets
 from .nodes import NodesMixin
@@ -604,7 +604,7 @@ class ClusterSession(NodesMixin):
                 self._log("Signing in again needs your password, which HPC Hub doesn't keep, so it waits for you")
                 self._fail(t("backend.connect.needsPassword"))
             elif self.wrong_password and not self._cancel.is_set():
-                self._fail(wrong_password(self.cfg, ssh_login.username))
+                self._fail(login_refused(self.cfg, ssh_login.username))
             else:
                 duo = any(prompts.classify(p) == prompts.DUO for p in asked)
                 self._fail(plain(self._no_code_hint(message(e), asked), self.cfg, duo_asked=duo,

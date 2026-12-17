@@ -85,7 +85,16 @@ class _KeepPostRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_OPENER = urllib.request.build_opener(_KeepPostRedirect)
+def tls_context() -> ssl.SSLContext:
+    """The TLS every VPN sign-in request uses: certificates and host names checked, TLS 1.2 at least (Python's own
+    default since 3.10, said here so the build's Python or OpenSSL can't lower it; every university gateway and
+    sign-in page speaks 1.2)."""
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
+_OPENER = urllib.request.build_opener(_KeepPostRedirect, urllib.request.HTTPSHandler(context=tls_context()))
 
 
 def _post(url: str, body: str, useragent: str) -> tuple[str, str]:
@@ -148,7 +157,7 @@ def server_pin(host: str, port: int = 443) -> str:
     """openconnect-style pin-sha256 of the server's public key (NetworkManager needs it)."""
     from cryptography import x509
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-    ctx = ssl.create_default_context()
+    ctx = tls_context()
     try:
         with (socket.create_connection((host, port), timeout=20) as raw,
               ctx.wrap_socket(raw, server_hostname=host) as tls):

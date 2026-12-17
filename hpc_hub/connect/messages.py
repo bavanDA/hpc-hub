@@ -9,8 +9,8 @@ from ..core.text import t
 CANCELLED = t("backend.connect.cancelled")
 
 
-def wrong_password(cfg: ClusterConfig, username: str) -> str:
-    """The cluster asked for the password a second time: the one we sent was refused."""
+def login_refused(cfg: ClusterConfig, username: str) -> str:
+    """The card's words when the cluster asked for the password a second time: the one we sent was refused."""
     label = cfg.username_label or t("backend.connect.usernameWord")
     return t("backend.connect.wrongPassword", name=cfg.name, username=username, label=label)
 
