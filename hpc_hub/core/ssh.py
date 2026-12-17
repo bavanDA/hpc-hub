@@ -69,7 +69,7 @@ def scp_sftp() -> bool:
     if _scp_sftp is None:
         try:
             res = subprocess.run(["ssh", "-V"], capture_output=True, text=True, errors="replace", timeout=10,
-                                 stdin=subprocess.DEVNULL)
+                                 stdin=subprocess.DEVNULL, **no_window())
             said = res.stderr + res.stdout
         except (OSError, subprocess.SubprocessError) as e:  # no ssh: no scp either, which its own start says
             said = f"{type(e).__name__}: {e}"

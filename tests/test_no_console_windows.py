@@ -32,6 +32,7 @@ EXEMPT_FUNCS = {
     ("core/reset.py", "remove_vpn_helper"),  # macOS osascript branch
     ("core/reset.py", "parent_of"),  # macOS ps branch
     ("core/reset.py", "after_quit"),  # POSIX /bin/sh branch (Windows uses _start_windows with NO_WINDOW)
+    ("core/ssh_keeper.py", "ensure_keeper"),  # POSIX branch (the Windows one right above is detached, no window)
 }
 
 
@@ -77,3 +78,33 @@ def test_all_windows_background_subprocesses_hide_console_window():
 
         walk(tree)
     assert missing == [], f"Background subprocess calls missing CREATE_NO_WINDOW / no_window(): {missing}"
+
+
+def test_wrappers_keep_a_callers_flags_and_add_no_window(monkeypatch):
+    """stall.popen and ssh's version check, as on Windows: no console, and a caller's own flags kept."""
+    import subprocess
+
+    from hpc_hub.core import ssh, stall
+
+    seen: list[dict] = []
+
+    def fake_popen(argv, **kw):
+        seen.append(kw)
+        raise OSError("not started in this test")
+
+    def fake_run(argv, **kw):
+        seen.append(kw)
+        return subprocess.CompletedProcess(argv, 0, "", "OpenSSH_for_Windows_9.5p1")
+
+    monkeypatch.setattr(paths, "WINDOWS", True)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    try:
+        stall.popen(["scp", "a", "b"], creationflags=0x200, env={"A": "1"})
+    except OSError:  # quiet: the fake never starts anything; only its arguments are checked
+        pass
+    assert seen[-1]["creationflags"] == paths.CREATE_NO_WINDOW | 0x200
+    assert seen[-1]["env"] == {"A": "1"}
+    monkeypatch.setattr(ssh, "_scp_sftp", None)
+    assert ssh.scp_sftp() is True
+    assert seen[-1]["creationflags"] == paths.CREATE_NO_WINDOW
