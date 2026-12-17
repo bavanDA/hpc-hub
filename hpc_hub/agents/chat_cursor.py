@@ -11,6 +11,15 @@ HPC Hub starts a new Cursor chat with --resume <a new id> (catalog.command; curs
 as a new chat by that id), and the tab's tmux name ends in the id's first 8 characters (hpchub-cursor-<job>-<tag>),
 so the file is found from the tab alone, as for Claude (chat_view.py).
 
+Grok Build (2026-12-16: Cursor's CLI moved itself to Grok Build 2.0; cursor-agent then runs ~/.grok/bin/agent-host)
+writes each session to ~/.grok/sessions/<folder, URL-encoded>/<session id>/updates.jsonl ($GROK_HOME instead of ~/.grok
+when that is set): one JSON-RPC line per Agent Client Protocol session update, {"method": "session/update" (or
+"_x.ai/session/update"), "params": {"sessionId", "update": {"sessionUpdate": "user_message_chunk" |
+"agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan" | ...}}}. A message comes
+in pieces, one line each, while it is written: they're joined into one item, and the pieces at the end of a file
+written in the last few seconds wait for the next read (READ_HOLD), so a message is shown once, whole. HPC Hub starts
+a new Grok Build chat with --session-id <a new id> (catalog.command), so the tab finds it the same way.
+
 What waits on you (Cursor's "Run this command?", the workspace trust question) isn't in the file: it is read from
 the pane's screen (parse_screen) and answered with the keys Cursor names beside each choice."""
 
@@ -26,6 +35,7 @@ from . import chat_view
 
 NAME = "Cursor"
 MODES = False  # Cursor's Shift+Tab goes Agent, Plan, Debug, Ask: not Claude's modes for chat.mode to switch
+READ_HOLD = 3  # seconds: a Grok Build message's last pieces in a file written this recently wait for the next read
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string
 TAG = re.compile(r"^hpchub-cursor-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
@@ -33,14 +43,30 @@ TAG = re.compile(r"^hpchub-cursor-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a ser
 # Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since}. Prints one JSON object; each
 # line read comes with "_at", where it starts in the file.
 SCRIPT = r'''
-import base64, glob, json, os, sys
+import base64, glob, json, os, sys, time
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
 READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
+HOLD = float(sys.argv[4]) if len(sys.argv) > 4 else 0
 data_dir = os.environ.get("CURSOR_DATA_DIR", "").strip() or os.path.expanduser("~/.cursor")
 root = os.path.realpath(os.path.join(data_dir, "projects"))
+grok_home = os.environ.get("GROK_HOME", "").strip() or os.path.expanduser("~/.grok")
+groot = os.path.realpath(os.path.join(grok_home, "sessions"))
+def is_grok(p):
+    r = os.path.realpath(p)
+    return r.startswith(groot + os.sep) and os.path.basename(r) == "updates.jsonl"
 def ours(p):
     r = os.path.realpath(p)
+    if is_grok(p):
+        return True
     return r.startswith(root + os.sep) and r.endswith(".jsonl") and os.sep + "agent-transcripts" + os.sep in r
+def grok_chats(group, tag):
+    return [p for p in glob.glob(os.path.join(group, tag + "*", "updates.jsonl")) if is_grok(p)]
+def piece(d):
+    u = d.get("params") if isinstance(d.get("params"), dict) else {}
+    for x in (u.get("update"), d.get("update"), d):
+        if isinstance(x, dict) and isinstance(x.get("sessionUpdate"), str):
+            return x["sessionUpdate"].endswith("_chunk")
+    return False
 def shrink(v):
     if isinstance(v, str):
         return v if len(v) <= STRING_MAX else v[:STRING_MAX] + "\n[%d more characters]" % (len(v) - STRING_MAX)
@@ -58,11 +84,13 @@ if path and not ours(path):
     path = ""
 if not path and a.get("tag"):
     found = chats(os.path.join(root, "*", "agent-transcripts"), a["tag"])
+    found += grok_chats(os.path.join(groot, "*"), a["tag"])
     found.sort(key=os.path.getmtime)
     path = found[-1] if found else ""
 offset = int(a.get("offset", -1))
-if path and a.get("since"):  # after /clear Cursor writes a new chat in the same folder
-    newer = [p for p in chats(os.path.dirname(os.path.dirname(path)), "")
+if path and a.get("since"):  # after /clear Cursor (and Grok Build, /new) writes a new chat in the same folder
+    group = os.path.dirname(os.path.dirname(path))
+    newer = [p for p in (grok_chats(group, "") if is_grok(path) else chats(group, ""))
              if p != path and os.path.getmtime(p) >= a["since"]]
     if newer:
         newer.sort(key=os.path.getmtime)
@@ -97,6 +125,13 @@ for raw in data[skip:done].split(b"\n"):
         d = shrink(d)
         d["_at"] = here
         lines.append(d)
+held = len(lines)
+if HOLD and is_grok(path) and os.path.getmtime(path) > time.time() - HOLD:  # a message still being written
+    while held and piece(lines[held - 1]):
+        held -= 1
+    if held < len(lines):
+        done = lines[held]["_at"] - start
+        lines = lines[:held]
 shown = path.replace(home, "~", 1) if path.startswith(home + os.sep) else path
 print(json.dumps({"file": shown, "offset": start + done, "size": size, "trimmed": trimmed, "reset": reset,
                   "lines": lines}))
@@ -111,14 +146,31 @@ def tag_of(session: str) -> str:
 
 WHERE = r'''
 import glob, json, os, sys
+from urllib.parse import unquote
 tag = sys.argv[1]
 data_dir = os.environ.get("CURSOR_DATA_DIR", "").strip() or os.path.expanduser("~/.cursor")
 root = os.path.realpath(os.path.join(data_dir, "projects"))
+grok_home = os.environ.get("GROK_HOME", "").strip() or os.path.expanduser("~/.grok")
+groot = os.path.realpath(os.path.join(grok_home, "sessions"))
 found = [p for p in glob.glob(os.path.join(root, "*", "agent-transcripts", tag + "*", tag + "*.jsonl"))
          if os.path.realpath(p).startswith(root + os.sep)]
+found += [p for p in glob.glob(os.path.join(groot, "*", tag + "*", "updates.jsonl"))
+          if os.path.realpath(p).startswith(groot + os.sep)]
 found.sort(key=os.path.getmtime)
-cid = os.path.basename(found[-1])[:-len(".jsonl")] if found else ""
-print(json.dumps({"chat_id": cid, "folder": ""}))
+cid, folder = "", ""
+if found and os.path.basename(found[-1]) == "updates.jsonl":  # Grok Build: the folder names the session's own
+    cid = os.path.basename(os.path.dirname(found[-1]))
+    group = os.path.dirname(os.path.dirname(found[-1]))
+    try:
+        with open(os.path.join(group, ".cwd")) as f:  # a name too long to encode: the path is kept here
+            folder = f.read().strip()
+    except (IOError, OSError):  # quiet: the usual case, the group's name is the folder, URL-encoded
+        folder = unquote(os.path.basename(group))
+    if not folder.startswith("/"):
+        folder = ""
+elif found:
+    cid = os.path.basename(found[-1])[:-len(".jsonl")]
+print(json.dumps({"chat_id": cid, "folder": folder}))
 '''
 
 
@@ -198,7 +250,7 @@ def models(ssh: SshMaster) -> list[dict]:
 
 def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0) -> str:
     args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset, "since": since}).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX}"
+    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {READ_HOLD}"
 
 
 def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:
@@ -274,10 +326,127 @@ def _tool(name: str, given) -> tuple[str, dict]:
     return name, i
 
 
+def _update(d) -> dict | None:
+    """A Grok Build line's session update ({"sessionUpdate": ...}), from its JSON-RPC envelope; None for others."""
+    if not isinstance(d, dict):
+        return None
+    params = d.get("params") if isinstance(d.get("params"), dict) else {}
+    for u in (params.get("update"), d.get("update"), d):
+        if isinstance(u, dict) and isinstance(u.get("sessionUpdate"), str):
+            return u
+    return None
+
+
+def _texts(content) -> str:
+    """The text in an update's content: one block ({"type": "text", "text"}), a list of them, or ACP's tool call
+    content ([{"type": "content", "content": {"type": "text", "text"}}]); diffs and terminals left out."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        if content.get("type") == "content":
+            return _texts(content.get("content"))
+        return str(content.get("text", "")) if content.get("type", "text") == "text" else ""
+    if isinstance(content, list):
+        return "".join(_texts(c) for c in content)
+    return ""
+
+
+def _output(u: dict) -> str:
+    text = _texts(u.get("content"))
+    raw = u.get("rawOutput")
+    if not text and isinstance(raw, str):
+        text = raw
+    elif not text and isinstance(raw, dict):
+        text = "\n".join(str(raw[k]) for k in ("output", "stdout", "stderr", "error") if raw.get(k))
+    return text.strip()
+
+
+def _grok_tool(u: dict) -> tuple[str, dict]:
+    """A Grok Build tool call (ACP: a kind, a title, rawInput, locations) in the names and fields the view knows from
+    Claude (model.ts describe)."""
+    raw = u.get("rawInput")
+    i = dict(raw) if isinstance(raw, dict) else ({"input": raw} if raw is not None else {})
+    title = str(u.get("title") or "")
+    places = u.get("locations") if isinstance(u.get("locations"), list) else []
+    path = next((str(p["path"]) for p in places if isinstance(p, dict) and p.get("path")), "")
+    path = path or str(i.get("file_path") or i.get("path") or "")
+    kind = u.get("kind")
+    if kind == "read":
+        return "Read", {**i, "file_path": path}
+    if kind in ("edit", "delete", "move"):
+        return "Edit", {**i, "file_path": path}
+    if kind == "execute":
+        return "Bash", {**i, "command": str(i.get("command") or title)}
+    if kind == "search":
+        return "Grep", {**i, "pattern": str(i.get("pattern") or i.get("query") or title), "path": path}
+    if kind == "fetch":
+        return "WebFetch", {**i, "url": str(i.get("url") or title)}
+    if kind == "think":
+        return "Thinking", {"text": title}
+    return title or str(kind or "tool"), i
+
+
+CHUNK = {"user_message_chunk": "user", "agent_message_chunk": "text", "agent_thought_chunk": "thought"}
+
+
+def grok_events(lines: list[dict]) -> list[dict]:
+    """Grok Build's session updates as the view's items: a message's pieces joined into one (its id: where the first
+    starts), each tool call with its result once it has one, and its plan as a to-do list."""
+    out: list[dict] = []
+    run: list = []  # the message being joined: [kind, line, pieces]
+
+    def flush():
+        if not run:
+            return
+        kind, at, pieces = run
+        run.clear()
+        text = "".join(pieces).strip()
+        if kind == "user":
+            text = _said(text)
+        if not text:
+            return
+        if kind == "thought":
+            out.append({"kind": "tool", "id": at, "name": "Thinking", "input": {"text": text}, "line": at})
+            out.append({"kind": "result", "id": f"{at}-r", "tool": at, "text": "", "error": False, "line": at})
+        else:
+            out.append({"kind": kind, "id": at, "text": text, "line": at})
+
+    for d in lines:
+        u = _update(d)
+        if u is None:
+            continue
+        at = str(d.get("_at", len(out)))
+        kind = u["sessionUpdate"]
+        if kind in CHUNK:
+            if run and run[0] == CHUNK[kind]:
+                run[2].append(_texts(u.get("content")))
+            else:
+                flush()
+                run.extend([CHUNK[kind], at, [_texts(u.get("content"))]])
+            continue
+        flush()
+        call = str(u.get("toolCallId") or at)
+        if kind == "tool_call":
+            name, given = _grok_tool(u)
+            out.append({"kind": "tool", "id": f"tool-{call}", "name": name, "input": given, "line": at})
+        if kind in ("tool_call", "tool_call_update") and u.get("status") in ("completed", "failed"):
+            out.append({"kind": "result", "id": f"{at}-r", "tool": f"tool-{call}", "text": _output(u),
+                        "error": u.get("status") == "failed", "line": at})
+        elif kind == "plan" and isinstance(u.get("entries"), list):
+            todos = [{"content": str(e.get("content", "")), "status": str(e.get("status", "pending"))}
+                     for e in u["entries"] if isinstance(e, dict) and e.get("content")]
+            out.append({"kind": "tool", "id": at, "name": "TodoWrite", "input": {"todos": todos}, "line": at})
+            out.append({"kind": "result", "id": f"{at}-r", "tool": at, "text": "", "error": False, "line": at})
+    flush()
+    return out
+
+
 def events(lines: list[dict]) -> list[dict]:
     """Cursor's lines as the view's items (the same as chat_view.events gives for Claude): your messages, its text,
     its tool calls (each with an empty result: Cursor writes none), and a note when a turn was stopped or ended in
-    an error."""
+    an error. Grok Build's lines: grok_events."""
+    if any(_update(d) is not None for d in lines):
+        return grok_events(lines)
     out: list[dict] = []
     for d in lines:
         if not isinstance(d, dict):
@@ -473,6 +642,7 @@ SIGN_IN = (
     "press q to show a qr code to log in",
     "not logged in",
     "sign in to cursor",
+    "choose a sign-in method",  # Grok Build's first screen: Sign in with Cursor, with Grok, or an API key
 )
 
 
