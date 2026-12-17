@@ -287,10 +287,16 @@ describe('jumping up and down between prompts in the chat', () => {
   it('marks user prompts in the conversation and offers Previous/Next prompt controls on desktop and phone', () => {
     expect(view).toContain('data-prompt={it.id}')
     expect(view).toContain('data-prompt={p.id}')
-    expect(view).toContain("aria-label={t('terminals.history.previousPrompt')}")
-    expect(view).toContain("aria-label={t('terminals.history.nextPrompt')}")
-    expect(view).toContain('onClick={() => jumpPrompt(-1)}')
-    expect(view).toContain('onClick={() => jumpPrompt(1)}')
+    expect(view).toContain("promptButton(ArrowUp, t('terminals.history.previousPrompt'), -1)")
+    expect(view).toContain("promptButton(ArrowDown, t('terminals.history.nextPrompt'), 1)")
+    expect(view).toContain('<button type="button" aria-label={label} title={label} onClick={() => jumpPrompt(dir)}')
+    expect(view).toContain("<div role=\"group\" aria-label={t('terminals.history.prompts')}")
+  })
+
+  it('keeps the Prompts group as tall as the header buttons beside it (h-8, h-9 on the phone), not taller', () => {
+    const nav = view.slice(view.indexOf('const promptNav = ('), view.indexOf('const small = phone ?'))
+    expect(nav).toContain("${phone ? 'h-9' : 'h-8'}")
+    expect(nav).not.toMatch(/border-line-strong p-0\.5/)  // padding all round made it 2px taller than Limits
   })
 
   it('fetches earlier messages when stepping up past the first loaded prompt, and clears jump memory on manual scroll', () => {

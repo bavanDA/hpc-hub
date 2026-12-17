@@ -802,19 +802,19 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       <Network size={14} aria-hidden />{t('terminals.chat.runClusters.button')}
     </button>
   )
+  // Prompts up/down, as the Terminal tab's history bar has them; one bordered group as tall as the buttons beside it
+  const promptButton = (Icon: typeof ArrowUp, label: string, dir: 1 | -1) => (
+    <button type="button" aria-label={label} title={label} onClick={() => jumpPrompt(dir)}
+      className={`grid shrink-0 place-items-center rounded-md text-dim transition-colors duration-90 hover:bg-hover hover:text-text
+        active:bg-pressed ${phone ? 'size-8' : 'size-7'}`}>
+      <Icon size={phone ? 16 : 15} aria-hidden />
+    </button>
+  )
   const promptNav = (
     <div role="group" aria-label={t('terminals.history.prompts')}
-      className="flex shrink-0 items-center gap-0.5 rounded-lg border border-line-strong p-0.5">
-      <button type="button" aria-label={t('terminals.history.previousPrompt')} title={t('terminals.history.previousPrompt')}
-        onClick={() => jumpPrompt(-1)}
-        className={`grid place-items-center rounded-md text-dim hover:bg-hover hover:text-text active:bg-pressed ${phone ? 'size-8' : 'size-7'}`}>
-        <ArrowUp size={phone ? 16 : 15} aria-hidden />
-      </button>
-      <button type="button" aria-label={t('terminals.history.nextPrompt')} title={t('terminals.history.nextPrompt')}
-        onClick={() => jumpPrompt(1)}
-        className={`grid place-items-center rounded-md text-dim hover:bg-hover hover:text-text active:bg-pressed ${phone ? 'size-8' : 'size-7'}`}>
-        <ArrowDown size={phone ? 16 : 15} aria-hidden />
-      </button>
+      className={`flex shrink-0 items-center gap-0.5 rounded-lg border border-line-strong px-0.5 ${phone ? 'h-9' : 'h-8'}`}>
+      {promptButton(ArrowUp, t('terminals.history.previousPrompt'), -1)}
+      {promptButton(ArrowDown, t('terminals.history.nextPrompt'), 1)}
       {!phone && <span className="pr-2 pl-0.5 text-sm text-dim select-none">{t('terminals.history.prompts')}</span>}
     </div>
   )
