@@ -91,7 +91,9 @@ def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress:
         raise _failed(got, src, t("backend.chat.unread"))
     data = moved(got.stdout, chat.cwd, folder)
     target = shlex.quote(f"{dst_dir}/{chat.id}.jsonl")
-    put = _run_ssh(dst, f"mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && mv {target}.new {target}", data=data)
+    # umask 077: on a cluster others can read a home folder that isn't 700, and a chat can hold anything
+    put = _run_ssh(dst, f"umask 077 && mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && "
+                        f"mv {target}.new {target}", data=data)
     if put.returncode != 0:
         applog.note(f"chat_copy: writing {dst_dir}/{chat.id}.jsonl failed (exit {put.returncode}): "
                     f"{put.stderr.decode(errors='replace').strip()}")
