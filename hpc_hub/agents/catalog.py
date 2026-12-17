@@ -104,8 +104,28 @@ LOGIN = {
     "claude": "claude auth login",
     "codex": "codex login --device-auth",
     "agy": "agy login --no-browser",
-    "cursor": "NO_OPEN_BROWSER=1 cursor-agent login",
+    "cursor": "",  # set below: grok_or_cursor (Cursor's CLI may have moved itself to Grok Build)
 }
+
+
+def is_grok(exe: str) -> str:
+    """A shell test: has this Cursor command moved to Grok Build? (2026-12-16: Cursor's CLI switched itself to Grok
+    Build 2.0 in the background; cursor-agent then points into ~/.grok, as research.py's moved check reads.) Grok Build
+    takes another sign-in and starts a new chat by an id with --session-id, where the Cursor CLI took --resume."""
+    first = shlex.split(exe)[0] if exe.strip() else "cursor-agent"
+    return (f'case "$(readlink -f "$(command -v {shlex.quote(first)})" 2>/dev/null)" in '
+            f"(*/.grok/*) true;; (*) false;; esac")
+
+
+def grok_or_cursor(exe: str, grok: str, cursor: str) -> str:
+    """One shell command: grok when the Cursor command is Grok Build now, else cursor. In braces, so `cd folder && ...`
+    before it still holds it back."""
+    return f"{{ if {is_grok(exe)}; then {grok}; else {cursor}; fi; }}"
+
+
+# Grok Build signs in with a code to type on any device (device auth); the Cursor CLI prints a link
+LOGIN["cursor"] = grok_or_cursor("cursor-agent", "cursor-agent login --device-auth",
+                                 "NO_OPEN_BROWSER=1 cursor-agent login")
 
 
 class NotInstalled(RuntimeError):
@@ -195,8 +215,12 @@ def command(agent: Agent, s: AgentSettings, chat_id: str = "", task: str = "", s
         args += ["--conversation", chat] if agent is AGY else ["--resume", chat]
     elif session_id and agent is CLAUDE:
         args += ["--session-id", shlex.quote(session_id)]
-    elif session_id and agent is CURSOR:  # an id cursor-agent hasn't seen starts a new chat by that id
-        args += ["--resume", shlex.quote(session_id)]
+    elif session_id and agent is CURSOR:  # the Chat view finds the new chat's file by this id (chat_cursor.py)
+        # the Cursor CLI starts a new chat by an id it hasn't seen given to --resume; Grok Build, which Cursor's CLI
+        # moved itself to, would open its session picker for one and pick an id of its own: it takes --session-id
+        line = " ".join([base, *args, "$hpchub_new", shlex.quote(session_id), *_task(agent, task)])
+        return ("{ hpchub_new=--resume; if " + is_grok(base) + "; then hpchub_new=--session-id; fi; "
+                + line + "; }")
     if agent is CLAUDE:
         args += CLAUDE_NOTE
     keep = ""
