@@ -7,12 +7,13 @@ import re
 import shutil
 from pathlib import Path
 
-from ...core import downloads, stall, text
+from ...core import config, downloads, stall, text
 from ...files import local_clipboard, remote_fs, transfer
 from ...files.status import size_text
 from ..hub import hub
 from ..server import method
 from .files_copy import Transfer, emit, start
+from .preferences import profiles_on
 
 LOCAL_EVERY = 0.5  # seconds between reads of a download's size on disk
 REMOTE_EVERY = 2.0  # seconds between asks for an upload's size on the cluster
@@ -88,8 +89,11 @@ def here_folder(cluster: str) -> str:
 
 @method("files.open_here")
 def open_here(path: str) -> None:
-    """Open a file saved under Downloads/HPC Hub with this computer's app for it."""
-    downloads.open_here(path)
+    """Open a file saved under Downloads/HPC Hub with this computer's app for it (or the default Chrome profile
+    for an HTML page)."""
+    app = config.load_app(config.APP_FILE)
+    profile = app.browser_profile if profiles_on(app) else ""
+    downloads.open_here(path, profile=profile)
 
 
 @method("files.show_here")

@@ -2,7 +2,7 @@ import { ExternalLink, X } from 'lucide-react'
 
 import { t, tn } from '../../i18n'
 import type { Task } from '../../types/globus'
-import { openSystem } from '../app/openLink'
+import { openLink } from '../app/openLink'
 import { size } from '../files/format'
 import { IconButton } from '../ui/IconButton'
 import { Pill } from '../ui/Pill'
@@ -34,7 +34,7 @@ export function TaskRow({ t: task, onCancel, names }:
         {task.active && <IconButton icon={X} label={t('clusters.globus.task.cancel')} size={16}
           onClick={() => onCancel(task.task_id)} />}
         {failed && <IconButton icon={ExternalLink} label={t('clusters.globus.task.openInGlobus')} size={16}
-          onClick={() => openSystem(`https://app.globus.org/activity/${task.task_id}`)} />}
+          onClick={() => openLink(`https://app.globus.org/activity/${task.task_id}`)} />}
       </div>} />
   )
 }
