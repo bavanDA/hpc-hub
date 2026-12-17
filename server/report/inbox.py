@@ -52,6 +52,9 @@ LOCK_AFTER = 2  # wrong keys from one address before it is never let in again
 LOCKOUT = "lockout.db"  # in STATE: the addresses' wrong tries, kept as keyed hashes only, and the hash's secret
 ACCOUNT_HEADER = "X-HPC-Hub-Account"
 SITE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{20,80}$")  # the community site's tokens (the bot's web.TOKEN)
+REPORT_ID = re.compile(r"[0-9]{8}-[0-9a-f]{6}")  # what do_POST makes: the day, then 3 random bytes in hex
+PAGES = {"/v1/bugs": ("board.html", "text/html; charset=utf-8"), "/v1/board.js": ("board.js", "text/javascript"),
+         "/v1/board.css": ("board.css", "text/css")}  # the board's own files, the only files served by name
 
 
 def account_of(header: str | None) -> str:
@@ -252,6 +255,18 @@ def used() -> int:
     return sum(f.stat().st_size for f in STATE.rglob("*") if f.is_file())
 
 
+def shot_file(rid: str) -> Path | None:
+    """Where report rid's screenshot is kept, or None for anything that isn't a report id (the id comes from the
+    request's path, so it never names a file outside the shots folder)."""
+    if not REPORT_ID.fullmatch(rid):
+        return None
+    shots = os.path.realpath(STATE / "shots")
+    f = os.path.realpath(os.path.join(shots, rid + ".png"))
+    if not f.startswith(shots + os.sep):
+        return None
+    return Path(f)
+
+
 def clean(body: dict) -> dict:
     """The fields we keep, as text within their limits; ValueError for a report that isn't one."""
     out = {}
@@ -328,9 +343,10 @@ class Inbox(BaseHTTPRequestHandler):
             return right
         return key_try(address, right)
 
-    def file(self, name: str, kind: str) -> None:
-        """The board's page, script or style (no data in them). The page also loads /community/static/*, the same
-        site: 'self' covers it."""
+    def file(self, page: str) -> None:
+        """The board's page, script or style (no data in them), by its path in PAGES. The page also loads
+        /community/static/*, the same site: 'self' covers it."""
+        name, kind = PAGES[page]
         data = (HERE / name).read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", kind)
@@ -397,17 +413,14 @@ class Inbox(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             return self.answer(200, {"ok": True})
-        if self.path == "/v1/bugs":
-            return self.file("board.html", "text/html; charset=utf-8")
-        if self.path in ("/v1/board.js", "/v1/board.css"):
-            name = self.path.split("/")[-1]
-            return self.file(name, "text/javascript" if name.endswith(".js") else "text/css")
+        if self.path in PAGES:
+            return self.file(self.path)
         if not self.owner():
             return self.answer(401 if self.path.startswith("/v1/") else 404, {"error": "Not here"})
         if self.path.startswith("/v1/reports/") and self.path.endswith("/screenshot"):
-            rid = self.path.split("/")[3]
-            f = STATE / "shots" / f"{rid}.png"
-            if "/" in rid or ".." in rid or not f.exists():
+            parts = self.path.split("/")
+            f = shot_file(parts[3]) if len(parts) == 5 else None
+            if f is None or not f.is_file():
                 return self.answer(404, {"error": "No screenshot"})
             data = f.read_bytes()
             self.send_response(200)
