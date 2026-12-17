@@ -10,7 +10,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import applog
+from . import applog, ssh_bridge
 from .text import t
 
 APP_FOLDER = "HPC Hub"
@@ -53,6 +53,7 @@ def _start(argv: list[str], **kw) -> None:
     """Start this computer's opener (xdg-open, open, explorer). One that isn't installed is an error the window
     shows; one that ends with an error is logged. 2026-12-06: both were silent, so "Open" just did nothing."""
     try:
+        kw = {"env": ssh_bridge.clean_env(), **kw}
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 **kw)
     except OSError as e:

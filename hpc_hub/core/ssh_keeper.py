@@ -4,10 +4,20 @@ Windows' built-in OpenSSH lacks ControlMaster, so HPC Hub uses asyncssh. Previou
 inside hpc-hub-backend.exe, which meant every update, quick fix, or app restart closed every SSH login and forced a
 fresh sign-in and Duo push.
 
-This module runs a detached background keeper process (copied outside $INSTDIR on frozen Windows builds so the NSIS
-update installer never kills it) that owns the AsyncSshMaster connections on its event loop. A new backend adopts the
-running SSH logins through runtime_dir()/ssh-keeper.json (loopback TCP + per-keeper 256-bit secret token). When all
-clusters disconnect, the keeper exits cleanly on its own.
+This module runs a single detached background keeper process (copied outside $INSTDIR on frozen Windows builds so the
+NSIS update installer never kills it) that owns the AsyncSshMaster connections on its event loop.
+
+Security & lifecycle:
+- runtime_dir()/ssh-keeper.json stores only non-secret metadata (pid, port, version, tag, since) — never any token.
+- The keeper's 256-bit control token is handed to the child once over a private stdin pipe (never env vars or argv) and
+  persisted across backend restarts only in the OS keyring (Windows Credential Manager / Keychain / Secret Service).
+- A separate 256-bit bridge token is used exclusively for ssh_bridge and is never accepted by the keeper control RPC;
+  non-bridge child processes strip both token env vars via ssh_bridge.clean_env().
+- An exclusive lock file (ssh-keeper.lock) guarantees at most one keeper ever runs; old/stale keepers are shut down
+  cleanly before a replacement starts so keepers never pile up or cause extra Duo pushes.
+- Each keeper advertises code_tag() (app version + frozen exe hash + quick fix number). When an update or quick fix
+  arrives, an idle keeper is replaced immediately (0 s wait); one holding active logins is marked draining so logins
+  stay up with no extra Duo push and the keeper exits the instant the last cluster disconnects.
 """
 
 import asyncio
@@ -28,16 +38,24 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import applog, ssh_async, ssh_bridge, tunnels
+from . import applog, credentials, quickfix, ssh_async, ssh_bridge, tunnels
 from .config import ClusterConfig
 from .paths import WINDOW_ID, WINDOWS, runtime_dir
 from .ssh import NODE_SSH, SshError
 from .text import t
 
+try:
+    import fcntl
+except ImportError:  # quiet: Windows, which locks with msvcrt
+    import msvcrt
+    fcntl = None
+
 FLAG = "--ssh-keeper"
-TOKEN_ENV = "HPC_HUB_SSH_KEEPER_TOKEN"
-VERSION = 1
-IDLE_EXIT = 120.0  # seconds with zero live connections before the keeper exits cleanly
+TOKEN_ENV = ssh_bridge.KEEPER_TOKEN_ENV
+KEYRING_CLUSTER = "ssh-keeper"
+KEYRING_KIND = "token"
+VERSION = 2
+IDLE_EXIT = 15.0  # seconds with zero live connections before the keeper exits cleanly (0 s when draining)
 START_WAIT = 15.0  # seconds to wait for a freshly spawned keeper to write its state file
 KEEP_DAYS = 7
 DONE = ".complete"
@@ -53,7 +71,10 @@ ALLOWED_CMDS = frozenset({
 })
 
 _spawn_lock = threading.Lock()
+_tokens_lock = threading.Lock()
+_tokens: dict[tuple[Path, int], str] = {}
 _made: dict[tuple, Path] = {}
+_exe_hashes: dict[tuple, str] = {}
 
 
 def enabled() -> bool:
@@ -82,6 +103,37 @@ def _copies() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub" / "ssh"
 
 
+def _exe_tag(exe: Path | None = None) -> str:
+    """Short sha256 tag of the frozen executable ("" when running from source)."""
+    src = Path(exe or sys.executable)
+    if not getattr(sys, "frozen", False):
+        return ""
+    try:
+        st = src.stat()
+        key = (str(src), st.st_size, st.st_mtime_ns)
+        if key not in _exe_hashes:
+            digest = hashlib.sha256()
+            with open(src, "rb") as fh:
+                while chunk := fh.read(1024 * 1024):
+                    digest.update(chunk)
+            _exe_hashes[key] = digest.hexdigest()[:16]
+        return _exe_hashes[key]
+    except OSError:  # quiet: fall back to app version + quick fix number
+        return ""
+
+
+def code_tag() -> str:
+    """Identifies the exact app build and quick fix running here, so an outdated keeper is drained or replaced."""
+    if override := os.environ.get("HPC_HUB_SSH_KEEPER_TAG"):
+        return override
+    parts = [quickfix.app_version()]
+    if exe := _exe_tag():
+        parts.append(exe)
+    if qf := os.environ.get("HPC_HUB_QUICKFIX_NUMBER", ""):
+        parts.append(f"qf{qf}")
+    return "+".join(parts)
+
+
 def lasting_exe(exe: Path | None = None) -> Path:
     """Frozen Windows executable copied outside $INSTDIR; returns exe unchanged when not frozen or on copy error."""
     src = Path(exe or sys.executable)
@@ -91,11 +143,9 @@ def lasting_exe(exe: Path | None = None) -> Path:
         st = src.stat()
         key = (str(src), st.st_size, st.st_mtime_ns)
         if key not in _made or not (_made[key] / DONE).is_file():
-            digest = hashlib.sha256()
-            with open(src, "rb") as fh:
-                while chunk := fh.read(1024 * 1024):
-                    digest.update(chunk)
-            tag = digest.hexdigest()[:16]
+            tag = _exe_tag(src)
+            if not tag:
+                return src
             home = _copies() / tag
             if not (home / DONE).is_file():
                 part = _copies() / f".{tag}.{os.getpid()}"
@@ -134,13 +184,157 @@ def _tidy(keep: Path) -> None:
             shutil.rmtree(old, ignore_errors=True)
 
 
+class _FileLock:
+    """Exclusive cross-process lock file (fcntl on POSIX, msvcrt on Windows). Released automatically on process exit."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._fh = None
+
+    def acquire(self, wait: float = 0.0) -> bool:
+        if self._fh is not None:
+            return True
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + wait
+        while True:
+            fh = open(self.path, "a+")  # not "w": never truncate while another process holds the lock
+            try:
+                if fcntl:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                else:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                self._fh = fh
+                return True
+            except OSError:  # quiet: another process holds the lock
+                fh.close()
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.05)
+
+    def release(self) -> None:
+        fh, self._fh = self._fh, None
+        if fh is None:
+            return
+        try:
+            if fcntl:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+            else:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:  # quiet: closing the file below releases the lock too
+            pass
+        fh.close()
+
+
+def _lock_path(path: Path) -> Path:
+    return path.with_suffix(".lock")
+
+
+def _spawn_lock_path(path: Path) -> Path:
+    return path.with_suffix(".spawn.lock")
+
+
+def _keeper_lock_free(path: Path) -> bool:
+    lock = _FileLock(_lock_path(path))
+    if not lock.acquire(wait=0.0):
+        return False
+    lock.release()
+    return True
+
+
 def _started(pid: int) -> str:
     """Process start timestamp so a reused PID is never mistaken for our keeper."""
     from ..connect import vpn_local
     return vpn_local.started(pid)
 
 
-def _read_state(path: Path | None = None) -> dict | None:
+def _image(pid: int) -> str:
+    from ..connect import vpn_local
+    return vpn_local.image(pid)
+
+
+def _is_our_keeper_pid(pid: int, since: str) -> bool:
+    """True only when pid is verified to be our keeper process (never an unrelated reused PID)."""
+    if not pid or pid == os.getpid():
+        return False
+    if not since:
+        return False
+    now = _started(pid)
+    if not now or now != since:
+        return False
+    img = _image(pid).lower()
+    if not img:
+        return False
+    stem = Path(sys.executable).stem.lower()
+    return ("hpc-hub" in img) or ("python" in img) or (bool(stem) and stem in img)
+
+
+def _norm_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:  # quiet: parent may not exist yet
+        return path
+
+
+def _owner_id(path: Path, pid: int, since: str) -> str:
+    scope = hashlib.sha256(str(_norm_path(path)).encode("utf-8")).hexdigest()[:12]
+    return f"{pid}:{since}:{scope}"
+
+
+def _remember_token(path: Path, pid: int, token: str) -> None:
+    with _tokens_lock:
+        _tokens[(_norm_path(path), pid)] = token
+
+
+def _forget_token(path: Path, pid: int) -> None:
+    with _tokens_lock:
+        _tokens.pop((_norm_path(path), pid), None)
+
+
+def _save_keyring_token(path: Path, pid: int, since: str, token: str) -> bool:
+    owner = _owner_id(path, pid, since)
+    try:
+        credentials.save(KEYRING_CLUSTER, KEYRING_KIND, credentials.Login(owner, token))
+        return True
+    except Exception as e:  # noqa: BLE001 - headless/locked keyring: in-memory token still works for this process
+        applog.note(f"ssh-keeper: couldn't store keeper token in keyring ({type(e).__name__}: {e})")
+        return False
+
+
+def _load_token(path: Path, pid: int, since: str) -> str:
+    key = (_norm_path(path), pid)
+    with _tokens_lock:
+        cached = _tokens.get(key)
+    if cached:
+        return cached
+    owner = _owner_id(path, pid, since)
+    try:
+        credentials._forget({"cluster": KEYRING_CLUSTER, "kind": KEYRING_KIND})
+        saved = credentials.load(KEYRING_CLUSTER, KEYRING_KIND)
+    except Exception as e:  # noqa: BLE001 - keyring unavailable or locked
+        applog.note(f"ssh-keeper: couldn't read keeper token from keyring ({type(e).__name__}: {e})")
+        return ""
+    if saved and saved.username == owner and saved.password:
+        _remember_token(path, pid, saved.password)
+        return saved.password
+    return ""
+
+
+def _clear_keyring_token(path: Path, pid: int, since: str) -> None:
+    _forget_token(path, pid)
+    owner = _owner_id(path, pid, since)
+    try:
+        credentials._forget({"cluster": KEYRING_CLUSTER, "kind": KEYRING_KIND})
+        saved = credentials.load(KEYRING_CLUSTER, KEYRING_KIND)
+        if saved and saved.username == owner:
+            credentials.clear(KEYRING_CLUSTER, KEYRING_KIND)
+    except Exception:  # noqa: BLE001
+        # quiet: best-effort cleanup on keeper exit
+        pass
+
+
+def _read_raw_state(path: Path | None = None) -> dict | None:
     path = path or state_file()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -149,15 +343,24 @@ def _read_state(path: Path | None = None) -> dict | None:
     except (OSError, ValueError) as e:
         applog.note(f"ssh: keeper state ({path.name}) couldn't be read: {type(e).__name__}: {e}")
         return None
-    if (isinstance(data, dict) and isinstance(data.get("pid"), int) and isinstance(data.get("port"), int)
-            and isinstance(data.get("token"), str) and data.get("version") == VERSION):
+    if isinstance(data, dict) and isinstance(data.get("pid"), int) and isinstance(data.get("port"), int):
+        return data
+    return None
+
+
+def _read_state(path: Path | None = None) -> dict | None:
+    data = _read_raw_state(path)
+    if data and data.get("version") == VERSION:
         return data
     return None
 
 
 def _write_state(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Never persist any secret token on disk (only non-secret process/port metadata).
+    clean = {k: v for k, v in data.items() if k not in ("token", "bridge_token")}
     tmp = path.with_suffix(f".tmp.{os.getpid()}")
-    raw = json.dumps(data).encode("utf-8")
+    raw = json.dumps(clean).encode("utf-8")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.write(fd, raw)
@@ -177,62 +380,190 @@ def _rpc(state: dict, req: dict, timeout: float = 15.0) -> dict:
     return json.loads(line.decode("utf-8"))
 
 
-def _live_state(path: Path | None = None) -> dict | None:
-    state = _read_state(path)
-    if not state:
-        return None
-    since = state.get("since")
-    if since:
-        now = _started(state["pid"])
-        if not now or now != since:
+def _ping(state: dict) -> dict | None:
+    """Ping the keeper with one retry on TimeoutError so a momentary post-wake pause never orphans a live keeper."""
+    for timeout in (3.0, 5.0):
+        try:
+            return _rpc(state, {"op": "ping"}, timeout=timeout)
+        except TimeoutError:  # quiet: retry once before concluding the keeper is unresponsive
+            continue
+        except (OSError, ValueError):  # quiet: connection refused or keeper closed
             return None
-    try:
-        ans = _rpc(state, {"op": "ping"}, timeout=3.0)
-    except (OSError, ValueError):  # quiet: stale state file; keeper has exited
-        return None
-    if ans.get("ok") and ans.get("version") == VERSION:
-        os.environ[ssh_bridge.TOKEN_ENV] = state["token"]
-        return state
     return None
 
 
-def ensure_keeper(path: Path | None = None, wait: float = START_WAIT) -> dict:
-    """Return the running keeper's state, spawning a detached keeper if none is running."""
+def _live_state(path: Path | None = None) -> dict | None:
     path = path or state_file()
+    state = _read_state(path)
+    if not state:
+        return None
+    since = str(state.get("since") or "")
+    if since:
+        now = _started(state["pid"])
+        if now and now != since:
+            return None
+    token = _load_token(path, state["pid"], since)
+    if not token:
+        return None
+    probe = {**state, "token": token}
+    ans = _ping(probe)
+    if not ans or not ans.get("ok") or ans.get("version") != VERSION or ans.get("pid") != state["pid"]:
+        return None
+    bridge_token = str(ans.get("bridge_token") or "")
+    if bridge_token and bridge_token != token:
+        os.environ[ssh_bridge.TOKEN_ENV] = bridge_token
+    return {
+        **probe,
+        "bridge_token": bridge_token,
+        "tag": str(ans.get("tag") or state.get("tag") or ""),
+        "live": int(ans.get("live") or 0),
+        "draining": bool(ans.get("draining")),
+    }
+
+
+def _request_drain(state: dict) -> None:
+    try:
+        _rpc(state, {"op": "drain"}, timeout=5.0)
+        state["draining"] = True
+    except (OSError, ValueError):  # quiet: keeper exited meanwhile
+        pass
+
+
+def _wait_for_exit(path: Path, pid: int, since: str, wait: float) -> bool:
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        lock_free = _keeper_lock_free(path)
+        proc_gone = not (since and _started(pid) == since)
+        if lock_free and (proc_gone or pid == os.getpid()):
+            return True
+        time.sleep(0.05)
+    return _keeper_lock_free(path)
+
+
+def _stop_existing_keeper(path: Path, state: dict, wait: float = 5.0) -> None:
+    """Ask a reachable keeper to shut down and wait for it to release its lock before spawning a replacement."""
+    pid = int(state.get("pid") or 0)
+    since = str(state.get("since") or "")
+    try:
+        _rpc(state, {"op": "shutdown"}, timeout=5.0)
+    except (OSError, ValueError):  # quiet: keeper already shutting down
+        pass
+    if _wait_for_exit(path, pid, since, wait):
+        return
+    if _is_our_keeper_pid(pid, since):
+        from ..connect import vpn_local
+        applog.note(f"ssh-keeper: pid {pid} did not exit in time; ending it so a new keeper can start")
+        vpn_local.end(pid)
+        _wait_for_exit(path, pid, since, 2.0)
+
+
+def _stop_stale_keeper(path: Path, wait: float = 3.0) -> None:
+    """Clean up an incompatible or unresponsive keeper (e.g. older protocol version) so keepers never pile up."""
+    raw = _read_raw_state(path)
+    if not raw:
+        return
+    pid = int(raw.get("pid") or 0)
+    since = str(raw.get("since") or "")
+    if _is_our_keeper_pid(pid, since):
+        from ..connect import vpn_local
+        applog.note(f"ssh-keeper: ending unresponsive or incompatible keeper pid {pid}")
+        vpn_local.end(pid)
+        _wait_for_exit(path, pid, since, wait)
+
+
+def sync_keeper(path: Path | None = None) -> None:
+    """Bring any running keeper in line with this build / quick fix: replace immediately if idle, drain if busy."""
+    path = path or state_file()
+    live = _live_state(path)
+    if not live or live.get("tag") == code_tag():
+        return
+    if live.get("live", 0) > 0:
+        if not live.get("draining"):
+            applog.note(f"ssh-keeper: marking outdated keeper ({live.get('tag')}) draining; "
+                        f"{live.get('live')} active login(s) kept")
+            _request_drain(live)
+    else:
+        applog.note(f"ssh-keeper: stopping idle outdated keeper ({live.get('tag')}) for {code_tag()}")
+        _stop_existing_keeper(path, live)
+
+
+def ensure_keeper(path: Path | None = None, wait: float = START_WAIT) -> dict:
+    """Return the running keeper's state, draining or replacing an outdated keeper and spawning one if needed."""
+    path = path or state_file()
+    want_tag = code_tag()
     if live := _live_state(path):
-        return live
-    with _spawn_lock:
-        if live := _live_state(path):
+        if live.get("tag") == want_tag:
             return live
+        if live.get("live", 0) > 0:
+            if not live.get("draining"):
+                _request_drain(live)
+            return live
+    with _spawn_lock:
+        spawn_lock = _FileLock(_spawn_lock_path(path))
+        spawn_lock.acquire(wait=wait)
         try:
-            path.unlink()
-        except OSError:  # quiet: none yet, or replaced meanwhile
-            pass
-        token = secrets.token_hex(32)
-        env = {**os.environ, TOKEN_ENV: token, ssh_bridge.TOKEN_ENV: token}
-        if getattr(sys, "frozen", False):
-            argv = [str(lasting_exe()), FLAG, str(path)]
-        else:
-            argv = [sys.executable, "-m", "hpc_hub.core.ssh_keeper", str(path)]
-        fd = os.open(_log_file(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:
-            if WINDOWS:
-                subprocess.Popen(
-                    argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fd,
-                    close_fds=True, creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
-                )
-            else:
-                subprocess.Popen(
-                    argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fd,
-                    close_fds=True, start_new_session=True,
-                )
-        finally:
-            os.close(fd)
-        deadline = time.monotonic() + wait
-        while time.monotonic() < deadline:
             if live := _live_state(path):
-                return live
-            time.sleep(0.1)
+                if live.get("tag") == want_tag:
+                    return live
+                if live.get("live", 0) > 0:
+                    if not live.get("draining"):
+                        _request_drain(live)
+                    return live
+                applog.note(f"ssh-keeper: replacing idle outdated keeper ({live.get('tag')}) with {want_tag}")
+                _stop_existing_keeper(path, live)
+            else:
+                _stop_stale_keeper(path)
+            try:
+                path.unlink()
+            except OSError:  # quiet: none yet, or replaced meanwhile
+                pass
+            token = secrets.token_hex(32)
+            bridge_token = secrets.token_hex(32)
+            env = ssh_bridge.clean_env()
+            if getattr(sys, "frozen", False):
+                argv = [str(lasting_exe()), FLAG, str(path)]
+            else:
+                argv = [sys.executable, "-m", "hpc_hub.core.ssh_keeper", str(path)]
+            fd = os.open(_log_file(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                if WINDOWS:
+                    proc = subprocess.Popen(
+                        argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
+                        close_fds=True, creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                    )
+                else:
+                    proc = subprocess.Popen(
+                        argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
+                        close_fds=True, start_new_session=True,
+                    )
+            finally:
+                os.close(fd)
+            _remember_token(path, proc.pid, token)
+            bootstrap = (json.dumps({"token": token, "bridge_token": bridge_token},
+                                    separators=(",", ":")) + "\n").encode("utf-8")
+            try:
+                assert proc.stdin is not None
+                proc.stdin.write(bootstrap)
+                proc.stdin.flush()
+            except OSError:  # quiet: child exited early (e.g. lost lock race); loop below checks state
+                pass
+            finally:
+                try:
+                    if proc.stdin is not None:
+                        proc.stdin.close()
+                except OSError:  # quiet: pipe already closed
+                    pass
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline:
+                if live := _live_state(path):
+                    return live
+                if proc.poll() is not None:
+                    if live := _live_state(path):
+                        return live
+                    break
+                time.sleep(0.1)
+        finally:
+            spawn_lock.release()
     raise SshError("The background SSH keeper did not start in time")
 
 
@@ -354,7 +685,11 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
             self.slurm_path = str(ans["slurm_path"] or "")
         if "has_slurm" in ans:
             self.has_slurm = ans["has_slurm"]
-        os.environ[ssh_bridge.TOKEN_ENV] = state["token"]
+        bt = str(ans.get("bridge_token") or state.get("bridge_token") or "")
+        if bt and bt != state.get("token"):
+            os.environ[ssh_bridge.TOKEN_ENV] = bt
+        if state.get("tag") and state.get("tag") != code_tag() and not state.get("draining"):
+            _request_drain(state)
         return True
 
     def start(self, timeout: float = 180, cancelled: Callable[[], bool] = lambda: False) -> None:
@@ -418,7 +753,9 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
                     sock.sendall((json.dumps({"answer": ans}, separators=(",", ":")) + "\n").encode("utf-8"))
                 elif msg.get("ok"):
                     self._port = int(msg.get("bridge_port") or 0)
-                    os.environ[ssh_bridge.TOKEN_ENV] = state["token"]
+                    bt = str(msg.get("bridge_token") or state.get("bridge_token") or "")
+                    if bt and bt != state.get("token"):
+                        os.environ[ssh_bridge.TOKEN_ENV] = bt
                     return
                 elif "error" in msg:
                     for line in msg.get("errors") or []:
@@ -428,6 +765,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
     def stop(self) -> None:
         state = self._get_state()
         self._port = 0
+        self._state = None
         if not state:
             return
         try:
@@ -568,10 +906,16 @@ def _safe_write(writer: asyncio.StreamWriter, data: bytes) -> None:
 
 
 class KeeperServer:
-    def __init__(self, path: Path, token: str, idle_exit: float = IDLE_EXIT):
+    def __init__(self, path: Path, token: str, bridge_token: str | None = None, idle_exit: float = IDLE_EXIT,
+                 tag: str | None = None, lock_wait: float = 5.0):
         self.path = path
         self.token = token
+        self.bridge_token = bridge_token if (bridge_token and bridge_token != token) else secrets.token_hex(32)
         self.idle_exit = idle_exit
+        self.tag = code_tag() if tag is None else tag
+        self.draining = False
+        self.lock_wait = lock_wait
+        self._file_lock = _FileLock(_lock_path(path))
         self.masters: dict[str, ssh_async.AsyncSshMaster] = {}
         self._lock = threading.Lock()
         self._last_active = time.monotonic()
@@ -579,6 +923,16 @@ class KeeperServer:
 
     def _touch(self) -> None:
         self._last_active = time.monotonic()
+
+    def _live_count(self) -> int:
+        dead = [cid for cid, m in list(self.masters.items()) if not m.alive()]
+        for cid in dead:
+            self.masters.pop(cid, None)
+        return len(self.masters)
+
+    def _maybe_finish_drain(self) -> None:
+        if self.draining and self._live_count() == 0 and self._stop_event:
+            self._stop_event.set()
 
     async def _send_json(self, writer: asyncio.StreamWriter, obj: dict) -> None:
         writer.write((json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8"))
@@ -595,7 +949,15 @@ class KeeperServer:
             op = req.get("op")
             self._touch()
             if op == "ping":
-                await self._send_json(writer, {"ok": True, "version": VERSION})
+                await self._send_json(writer, {
+                    "ok": True, "version": VERSION, "pid": os.getpid(), "tag": self.tag,
+                    "live": self._live_count(), "draining": self.draining, "bridge_token": self.bridge_token,
+                })
+            elif op == "drain":
+                self.draining = True
+                live = self._live_count()
+                await self._send_json(writer, {"ok": True, "live": live})
+                self._maybe_finish_drain()
             elif op == "alive":
                 await self._op_alive(req, writer)
             elif op == "connect":
@@ -642,10 +1004,12 @@ class KeeperServer:
                   and m.username == req.get("username"))
         if ok:
             await self._send_json(writer, {
-                "alive": True, "bridge_port": m._port, "slurm_path": m.slurm_path, "has_slurm": m.has_slurm,
+                "alive": True, "bridge_port": m._port, "bridge_token": self.bridge_token,
+                "slurm_path": m.slurm_path, "has_slurm": m.has_slurm,
             })
         else:
             await self._send_json(writer, {"alive": False})
+            self._maybe_finish_drain()
 
     async def _op_connect(self, req: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         cid = str(req["cluster"])
@@ -723,7 +1087,7 @@ class KeeperServer:
         if isinstance(ka, list) and len(ka) == 2:
             m.pace((int(ka[0]), int(ka[1])))
         self.masters[cid] = m
-        await self._send_json(writer, {"ok": True, "bridge_port": m._port})
+        await self._send_json(writer, {"ok": True, "bridge_port": m._port, "bridge_token": self.bridge_token})
 
     async def _op_cmd(self, req: dict, writer: asyncio.StreamWriter) -> None:
         cid, fn = str(req.get("cluster", "")), str(req.get("fn", ""))
@@ -789,6 +1153,7 @@ class KeeperServer:
         if m:
             await asyncio.to_thread(m.stop)
         await self._send_json(writer, {"ok": True})
+        self._maybe_finish_drain()
 
     async def _op_pty(self, req: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         m = self.masters.get(str(req.get("cluster", "")))
@@ -861,45 +1226,92 @@ class KeeperServer:
 
     async def _reaper(self) -> None:
         while not self._stop_event.is_set():
-            await asyncio.sleep(min(30.0, max(1.0, self.idle_exit / 4)))
-            live = any(m.alive() for m in list(self.masters.values()))
-            if live:
+            step = 0.5 if self.draining else min(5.0, max(0.5, self.idle_exit / 4))
+            await asyncio.sleep(step)
+            cur = _read_raw_state(self.path)
+            if cur and cur.get("pid") != os.getpid():
+                applog.note(f"ssh-keeper: superseded by pid {cur.get('pid')}; exiting")
+                self._stop_event.set()
+                return
+            if self._live_count() > 0:
                 self._touch()
-            elif time.monotonic() - self._last_active >= self.idle_exit:
+            elif self.draining or time.monotonic() - self._last_active >= self.idle_exit:
                 self._stop_event.set()
                 return
 
     async def serve(self) -> None:
         self._stop_event = asyncio.Event()
-        server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
-        port = server.sockets[0].getsockname()[1]
-        note = {"pid": os.getpid(), "port": port, "token": self.token, "version": VERSION}
-        if since := _started(os.getpid()):
-            note["since"] = since
-        _write_state(self.path, note)
-        reaper = asyncio.create_task(self._reaper())
+        if not self._file_lock.acquire(wait=self.lock_wait):
+            applog.note("ssh-keeper: another keeper already holds the lock; exiting")
+            return
+        prev_bridge_token = ssh_async.TOKEN
+        ssh_async.TOKEN = self.bridge_token
+        server = None
+        reaper = None
+        since = _started(os.getpid())
         try:
+            server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+            port = server.sockets[0].getsockname()[1]
+            _remember_token(self.path, os.getpid(), self.token)
+            _save_keyring_token(self.path, os.getpid(), since, self.token)
+            note = {"pid": os.getpid(), "port": port, "version": VERSION, "tag": self.tag}
+            if since:
+                note["since"] = since
+            _write_state(self.path, note)
+            reaper = asyncio.create_task(self._reaper())
             await self._stop_event.wait()
         finally:
-            reaper.cancel()
-            server.close()
+            if reaper:
+                reaper.cancel()
+            if server:
+                server.close()
             for m in list(self.masters.values()):
                 await asyncio.to_thread(m.stop)
             self.masters.clear()
+            ssh_async.TOKEN = prev_bridge_token
+            _clear_keyring_token(self.path, os.getpid(), since)
             try:
-                if (_read_state(self.path) or {}).get("pid") == os.getpid():
+                if (_read_raw_state(self.path) or {}).get("pid") == os.getpid():
                     self.path.unlink()
             except OSError:  # quiet: state file already removed
                 pass
+            self._file_lock.release()
+
+
+def _read_stdin_tokens() -> tuple[str, str]:
+    """Read one-time JSON credentials from the parent's stdin pipe (never env vars or argv) and close stdin."""
+    token, bridge_token = "", ""
+    try:
+        if sys.stdin and not sys.stdin.isatty():
+            raw = sys.stdin.buffer.readline()
+            if raw:
+                data = json.loads(raw.decode("utf-8"))
+                if isinstance(data, dict):
+                    token = str(data.get("token") or "")
+                    bridge_token = str(data.get("bridge_token") or "")
+    except (OSError, ValueError) as e:
+        applog.note(f"ssh-keeper: couldn't read startup tokens from stdin: {type(e).__name__}: {e}")
+    finally:
+        try:
+            if sys.stdin and not sys.stdin.closed:
+                sys.stdin.close()
+        except OSError:  # quiet: stdin already closed
+            pass
+    if not token:
+        token = secrets.token_hex(32)
+    if not bridge_token or bridge_token == token:
+        bridge_token = secrets.token_hex(32)
+    return token, bridge_token
 
 
 def main(args: list[str]) -> int:
     path = Path(args[0]) if args else state_file()
-    token = os.environ.get(TOKEN_ENV) or os.environ.get(ssh_bridge.TOKEN_ENV) or secrets.token_hex(32)
-    os.environ[ssh_bridge.TOKEN_ENV] = token
-    ssh_async.TOKEN = token
+    token, bridge_token = _read_stdin_tokens()
+    os.environ.pop(TOKEN_ENV, None)
+    os.environ.pop(ssh_bridge.TOKEN_ENV, None)
+    ssh_async.TOKEN = bridge_token
     idle = float(os.environ.get("HPC_HUB_SSH_KEEPER_IDLE") or IDLE_EXIT)
-    asyncio.run(KeeperServer(path, token, idle_exit=idle).serve())
+    asyncio.run(KeeperServer(path, token, bridge_token=bridge_token, idle_exit=idle).serve())
     return 0
 
 

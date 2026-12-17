@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ..core import applog, tunnels
+from ..core import applog, ssh_bridge, tunnels
 from ..core.config import ClusterConfig
 from ..core.paths import runtime_dir
 from ..core.text import message, t
@@ -180,7 +180,7 @@ class AndroidVpn(Vpn):
 
     def _spawn(self, argv: list[str]) -> subprocess.Popen:
         return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                start_new_session=True)
+                                start_new_session=True, env=ssh_bridge.clean_env())
 
     def _running(self, pid: int) -> bool:
         return _is_openconnect(pid)

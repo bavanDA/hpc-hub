@@ -9,7 +9,7 @@ import sys
 import threading
 
 from ...compute import job_log, sbatch, slurm, vscode_job
-from ...core import remote
+from ...core import remote, ssh_bridge
 from ...core.text import t
 from ...files import remote_fs
 from ...terminals import links, tmux
@@ -137,7 +137,8 @@ def vscode_open(tunnel: str, folder: str = "", target: str = "desktop") -> dict:
     if app:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.Popen([app, "--folder-uri", desktop], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, creationflags=flags)
+                         stderr=subprocess.DEVNULL, start_new_session=True, creationflags=flags,
+                         env=ssh_bridge.clean_env())
         return {"app": True, "url": desktop, "missing": False}
     return {"app": False, "url": browser, "missing": target == "desktop"}
 

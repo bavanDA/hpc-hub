@@ -15,9 +15,18 @@ import threading
 from pathlib import Path
 
 TOKEN_ENV = "HPC_HUB_SSH_BRIDGE"
+KEEPER_TOKEN_ENV = "HPC_HUB_SSH_KEEPER_TOKEN"
+_SECRET_ENVS = (TOKEN_ENV, KEEPER_TOKEN_ENV)
 FLAG = "--ssh-bridge"
 HEAD = struct.Struct(">cI")
 CHUNK = 65536
+
+
+def clean_env(base: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for any child process that is NOT ssh_bridge: strips SSH bridge and keeper tokens so spawned apps
+    (VS Code, browsers, VPN helpers, openers, the keeper itself) can never inherit them."""
+    src = os.environ if base is None else base
+    return {k: v for k, v in src.items() if k not in _SECRET_ENVS}
 
 
 def frame(kind: bytes, data: bytes = b"") -> bytes:

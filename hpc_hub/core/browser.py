@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import applog
+from . import applog, ssh_bridge
 
 CHROME_BINS = ["google-chrome", "google-chrome-stable", "chromium-browser", "chromium"]  # Linux, on PATH
 MAC_APPS = ["Google Chrome.app/Contents/MacOS/Google Chrome", "Chromium.app/Contents/MacOS/Chromium"]
@@ -86,7 +86,8 @@ def open_url(url: str, profile_name: str) -> bool:
         return False
     try:
         subprocess.Popen([binary, f"--profile-directory={p.folder}", "--", url], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         env=ssh_bridge.clean_env())
     except OSError as e:  # Chrome went away since it was found, or can't be run: the system browser opens it
         applog.note(f"browser: couldn't start Chrome ({binary}): {type(e).__name__}: {e}; using the system browser")
         return False

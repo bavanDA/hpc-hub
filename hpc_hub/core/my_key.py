@@ -11,7 +11,7 @@ import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from . import applog
+from . import applog, ssh_bridge
 from .text import t
 
 NAMES = ("id_ed25519", "id_ecdsa", "id_rsa")  # the ones ssh tries by itself, best first
@@ -249,7 +249,7 @@ def verdict(output: str, code: int, who: str, vpn: bool = False) -> Result:
 def test(key: MyKey, user: str, host: str, port: int, who: str, vpn: bool = False, command: str = "true") -> Result:
     try:
         p = subprocess.run(test_argv(key, user, host, port, command), capture_output=True, text=True,
-                           errors="replace", timeout=40, stdin=subprocess.DEVNULL)
+                           errors="replace", timeout=40, stdin=subprocess.DEVNULL, env=ssh_bridge.clean_env())
     except FileNotFoundError:
         return Result("no_ssh", who)
     except subprocess.TimeoutExpired:

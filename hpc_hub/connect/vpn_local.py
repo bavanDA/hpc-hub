@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ..core import applog
+from ..core import applog, ssh_bridge
 from ..core.config import ClusterConfig
 from ..core.paths import SSO_BIN, WINDOW_ID, WINDOWS, resources_dir, runtime_dir
 from ..core.text import t
@@ -399,11 +399,12 @@ class LocalVpn(vpn_android.AndroidVpn):
                 fd = None
         stderr: int = fd if fd is not None else subprocess.DEVNULL
         try:
+            env = ssh_bridge.clean_env()
             if WINDOWS:
                 return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr,
-                                        creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+                                        creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, env=env)
             return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr,
-                                    start_new_session=True)
+                                    start_new_session=True, env=env)
         finally:
             if fd is not None:
                 os.close(fd)
