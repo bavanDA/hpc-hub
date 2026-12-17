@@ -29,6 +29,7 @@
   },
   "app": {
     "resize": "Drag to change the width. Double-click for the usual width.",
+    "resizeWindow": "Drag to resize window",
     "sidebar": {
       "pages": {
         "clusters": "Clusters",

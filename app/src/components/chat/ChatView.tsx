@@ -770,7 +770,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         {restart}
       </div>
       )}
-      {viewing && <FileView cluster={tab.cluster} path={viewing} onClose={() => setViewing(null)}
+      {viewing && <FileView cluster={tab.cluster} path={viewing} phone={phone} onClose={() => setViewing(null)}
         onCode={phone ? undefined : () => { setViewing(null); void openSpot(tab.cluster, state.cwd, { path: viewing }, go, (text) => toast(text)) }}
         onFolder={phone ? undefined : () => { setViewing(null); go('files', { cluster: tab.cluster, path: parent(resolve(viewing, state.cwd)) }) }} />}
       {turbo && <RunClustersDialog cluster={tab.cluster} folder={state.cwd} onClose={() => setTurbo(false)}

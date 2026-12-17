@@ -15,6 +15,8 @@ import { IconButton } from '../ui/IconButton'
 import { OnTop } from '../ui/OnTop'
 import { Spinner } from '../ui/Spinner'
 import { useEscape } from '../ui/useEscape'
+import { useWindowFrame } from '../ui/useWindowFrame'
+import { FILE_VIEW_FRAME } from '../ui/windowFrame'
 import { fileKind } from './fileKind'
 import { PagePreview } from './PagePreview'
 import { nameOf } from './pasteFile'
@@ -39,25 +41,35 @@ function Read({ cluster, path }: { cluster: string; path: string }) {
   return <Content data={got.data} />
 }
 
-export function FileView({ cluster, path, onCode, onFolder, onClose }: { cluster: string; path: string
-  onCode?: () => void; onFolder?: () => void; onClose: () => void }) {
+export function FileView({ cluster, path, phone = false, onCode, onFolder, onClose }: { cluster: string; path: string
+  phone?: boolean; onCode?: () => void; onFolder?: () => void; onClose: () => void }) {
   useEscape(onClose)
   const name = nameOf(path)
+  const frame = useWindowFrame(FILE_VIEW_FRAME, !phone)
   return (
     <OnTop>
-      <div className="dialog-scrim fixed inset-0 z-40 grid place-items-center bg-scrim p-4" onMouseDown={onClose}>
-        <div role="dialog" aria-modal="true" aria-label={name} onMouseDown={(e) => e.stopPropagation()}
-          className="dialog-in flex h-[92vh] w-[1000px] max-w-full flex-col overflow-hidden rounded-xl bg-window shadow-[var(--shadow-dialog)]">
-          <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
-            <h2 className="min-w-0 flex-1 truncate font-semibold" title={path}>{name}</h2>
-            {onFolder && <IconButton icon={FolderOpen} label={t('terminals.chat.file.inFiles')} onClick={onFolder} />}
-            {onCode && <IconButton icon={SquareArrowOutUpRight} label={t('terminals.chat.file.inCode')} onClick={onCode} />}
-            <IconButton icon={X} label={t('common.close')} size={18} onClick={onClose} />
+      <div className={phone ? 'dialog-scrim fixed inset-0 z-40 grid place-items-center bg-scrim p-4'
+        : 'dialog-scrim fixed inset-0 z-40 bg-scrim'} onMouseDown={onClose}>
+        <div role="dialog" aria-modal="true" aria-label={name} style={frame.style}
+          onMouseDown={(e) => e.stopPropagation()}
+          className={phone
+            ? 'dialog-in flex h-[92vh] w-[1000px] max-w-full flex-col overflow-hidden rounded-xl bg-window shadow-[var(--shadow-dialog)]'
+            : 'dialog-in absolute rounded-xl bg-window shadow-[var(--shadow-dialog)]'}>
+          <div className="flex h-full w-full flex-col overflow-hidden rounded-xl">
+            <div {...frame.dragProps}
+              className={`flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4 ${
+                phone ? '' : 'cursor-grab touch-none select-none active:cursor-grabbing'}`}>
+              <h2 className="min-w-0 flex-1 truncate font-semibold" title={path}>{name}</h2>
+              {onFolder && <IconButton icon={FolderOpen} label={t('terminals.chat.file.inFiles')} onClick={onFolder} />}
+              {onCode && <IconButton icon={SquareArrowOutUpRight} label={t('terminals.chat.file.inCode')} onClick={onCode} />}
+              <IconButton icon={X} label={t('common.close')} size={18} onClick={onClose} />
+            </div>
+            <div className={`relative min-h-0 flex-1 overflow-hidden ${frame.dragging ? 'pointer-events-none select-none' : ''}`}>
+              {fileKind(path) === 'pdf' ? <PdfPreview cluster={cluster} path={path} stamp={`${cluster}:${path}`} />
+                : <Read key={`${cluster}:${path}`} cluster={cluster} path={path} />}
+            </div>
           </div>
-          <div className="relative min-h-0 flex-1 overflow-hidden">
-            {fileKind(path) === 'pdf' ? <PdfPreview cluster={cluster} path={path} stamp={`${cluster}:${path}`} />
-              : <Read key={`${cluster}:${path}`} cluster={cluster} path={path} />}
-          </div>
+          {frame.handles}
         </div>
       </div>
     </OnTop>
