@@ -282,3 +282,21 @@ describe("the chat's folder opens in Code", () => {
     expect(chatTitle).toContain("title={t('code.markdown.openInCode', { path: folder })}")
   })
 })
+
+describe('jumping up and down between prompts in the chat', () => {
+  it('marks user prompts in the conversation and offers Previous/Next prompt controls on desktop and phone', () => {
+    expect(view).toContain('data-prompt={it.id}')
+    expect(view).toContain('data-prompt={p.id}')
+    expect(view).toContain("aria-label={t('terminals.history.previousPrompt')}")
+    expect(view).toContain("aria-label={t('terminals.history.nextPrompt')}")
+    expect(view).toContain('onClick={() => jumpPrompt(-1)}')
+    expect(view).toContain('onClick={() => jumpPrompt(1)}')
+  })
+
+  it('fetches earlier messages when stepping up past the first loaded prompt, and clears jump memory on manual scroll', () => {
+    expect(view).toContain('if (dir < 0 && state.start > 0)')
+    expect(view).toContain('earlierPrompt(spots, want.beforeId)')
+    expect(view).toContain('onPointerDownCapture={clearPromptJump}')
+    expect(view).toContain('onTouchStart={clearPromptJump}')
+  })
+})

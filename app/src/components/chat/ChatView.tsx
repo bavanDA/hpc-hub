@@ -34,6 +34,7 @@ import { chatAgentOf, CHAT_AGENTS } from './agents'
 import { arrive, history, rises, type Arrivals } from './arrivals'
 import { isEcho, loadDraft, saveDraft, type Sent } from './draft'
 import { kept, placeOf, type Place } from './keepPlace'
+import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODELS, MODES, modelFamily, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
@@ -208,14 +209,14 @@ const Row = memo(function Row({ it, rise }: { it: Item; rise: string }) {
   if (it.kind === 'tool') return <ToolCard t={it} rise={rise} />
   if (it.kind === 'user' && it.again) {  // stopped before an answer, sent again below: kept, quietly
     return (
-      <div className={`flex ${most} flex-col items-end gap-1 self-end${rise}`}>
+      <div data-prompt={it.id} className={`flex ${most} flex-col items-end gap-1 rounded-2xl self-end${rise}`}>
         <Said text={it.text} className="rounded-2xl border border-dashed border-line-strong px-4 py-2.5 whitespace-pre-wrap text-dim" />
         <span className="text-xs text-dim">{t('terminals.chat.view.stoppedBefore', { who })}</span>
       </div>
     )
   }
   if (it.kind === 'user') {
-    return <div className={`flex ${most} flex-col items-end self-end${rise}`}>
+    return <div data-prompt={it.id} className={`flex ${most} flex-col items-end rounded-2xl self-end${rise}`}>
       <Said text={it.text} className="rounded-2xl rounded-br-md border border-line/70 bg-control px-4 py-2.5 whitespace-pre-wrap shadow-[0_1px_2px_rgb(0_0_0/0.04)] [overflow-wrap:anywhere]" /></div>
   }
   if (it.kind === 'command') {
@@ -466,17 +467,83 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     lastTip.current = tip
   }, [tip])
   const endLabel = t(below ? 'terminals.chat.view.newMessages' : 'terminals.chat.view.toEnd')
-  const follow = () => { atEnd.current = true; setBelow(false); setAway(false); toEnd(true) }
+  const jumpedPrompt = useRef<string | null>(null)  // the prompt you last jumped to: Up and Down step from it
+  const wantEarlier = useRef<{ beforeId: string | null; hops: number } | null>(null)
+  useEffect(() => { jumpedPrompt.current = null; wantEarlier.current = null }, [tab.key, state.file])
+  useEffect(() => { if (!readingBack && state.error) wantEarlier.current = null }, [readingBack, state.error])
+  const clearPromptJump = () => { jumpedPrompt.current = null; wantEarlier.current = null }
+  const follow = () => { clearPromptJump(); atEnd.current = true; setBelow(false); setAway(false); toEnd(true) }
+  const focusPrompt = (spot: PromptSpot, target: HTMLElement) => {
+    const el = list.current
+    if (!el) return
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight)
+    const targetTop = Math.max(0, Math.min(spot.top - PROMPT_PAD, maxTop))
+    jumpedPrompt.current = spot.id
+    wantEarlier.current = null
+    atEnd.current = maxTop - targetTop < 80
+    if (atEnd.current) { setBelow(false); setAway(false) }
+    gliding.current = false
+    el.scrollTo({ top: targetTop, behavior: calm() ? 'auto' : 'smooth' })
+    if (!calm() && typeof target.animate === 'function') {
+      target.animate([
+        { boxShadow: '0 0 0 2px var(--color-accent)', backgroundColor: 'var(--color-accent-soft)' },
+        { boxShadow: '0 0 0 2px transparent', backgroundColor: 'transparent' },
+      ], { duration: 1100, easing: 'ease-out' })
+    }
+  }
+  const MAX_EARLIER_HOPS = 5
+  const jumpPrompt = (dir: 1 | -1) => {
+    const el = list.current, body = content.current
+    if (!el || !body) return
+    const measured = promptSpots(el, body)
+    const spots = measured.map((m) => m.spot)
+    const picked = nextPrompt(spots, dir, { jumpedId: jumpedPrompt.current, scrollTop: el.scrollTop, atEnd: atEnd.current })
+    if (picked) {
+      const found = measured.find((m) => m.spot.id === picked.id)
+      if (found) focusPrompt(found.spot, found.el)
+      return
+    }
+    if (dir < 0 && state.start > 0) {
+      wantEarlier.current = { beforeId: spots[0]?.id ?? null, hops: 0 }
+      if (!readingBack) {
+        place.current = placeOf(el, body)
+        void earlier()
+      }
+      return
+    }
+    wantEarlier.current = null
+    if (dir > 0 && !atEnd.current) follow()
+    toast(spots.length ? (dir > 0 ? t('terminals.history.lastPrompt') : t('terminals.history.firstPrompt')) : t('terminals.history.noPrompts'))
+  }
   // what came before is put above: the view stays on the line you were reading, not on the new top (the web view's
   // own anchoring is off on the list, so this is the one adjustment). By that row's own move: what came in below
   // meanwhile is not counted (keepPlace.ts)
   useLayoutEffect(() => {
     const el = list.current, body = content.current, at = place.current
     place.current = null
-    if (!el || !body || !at) return
-    const by = kept(at, body)
-    if (by > 0) el.scrollTop += by
-  }, [state.start])
+    if (el && body && at) {
+      const by = kept(at, body)
+      if (by > 0) el.scrollTop += by
+    }
+    const want = wantEarlier.current
+    if (!want || !el || !body) return
+    const measured = promptSpots(el, body)
+    const spots = measured.map((m) => m.spot)
+    const picked = earlierPrompt(spots, want.beforeId)
+    if (picked) {
+      const found = measured.find((m) => m.spot.id === picked.id)
+      if (found) focusPrompt(found.spot, found.el)
+      return
+    }
+    if (state.start > 0 && want.hops < MAX_EARLIER_HOPS) {
+      wantEarlier.current = { ...want, hops: want.hops + 1 }
+      place.current = placeOf(el, body)
+      void earlier()
+      return
+    }
+    wantEarlier.current = null
+    if (state.start === 0) toast(spots.length ? t('terminals.history.firstPrompt') : t('terminals.history.noPrompts'))
+  }, [state.start])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const fail = (e: Error) => toast(e.message, { kind: 'error' })
   // a picture pasted into the message box goes up to the cluster and waits above the box, shown small; its path goes
@@ -735,6 +802,22 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       <Network size={14} aria-hidden />{t('terminals.chat.runClusters.button')}
     </button>
   )
+  const promptNav = (
+    <div role="group" aria-label={t('terminals.history.prompts')}
+      className="flex shrink-0 items-center gap-0.5 rounded-lg border border-line-strong p-0.5">
+      <button type="button" aria-label={t('terminals.history.previousPrompt')} title={t('terminals.history.previousPrompt')}
+        onClick={() => jumpPrompt(-1)}
+        className={`grid place-items-center rounded-md text-dim hover:bg-hover hover:text-text active:bg-pressed ${phone ? 'size-8' : 'size-7'}`}>
+        <ArrowUp size={phone ? 16 : 15} aria-hidden />
+      </button>
+      <button type="button" aria-label={t('terminals.history.nextPrompt')} title={t('terminals.history.nextPrompt')}
+        onClick={() => jumpPrompt(1)}
+        className={`grid place-items-center rounded-md text-dim hover:bg-hover hover:text-text active:bg-pressed ${phone ? 'size-8' : 'size-7'}`}>
+        <ArrowDown size={phone ? 16 : 15} aria-hidden />
+      </button>
+      {!phone && <span className="pr-2 pl-0.5 text-sm text-dim select-none">{t('terminals.history.prompts')}</span>}
+    </div>
+  )
   const small = phone ? 'h-10 px-3.5 text-sm active:bg-pressed' : 'h-8 px-3 text-sm'  // a button in a card
 
   return (
@@ -752,6 +835,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         // above already names the chat.
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-3">
           {toggle}
+          {promptNav}
           {controls
             ? <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-3 [scrollbar-width:none]">{controls}{limits}{restart}</div>
             : <><div className={`min-w-0 flex-1${limits || restart ? '' : ' pr-3'}`}>{title}</div>
@@ -761,6 +845,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
         {toggle}
         {title}
+        {promptNav}
         <span className="flex-1" />
         {runClusters}
         {limits}
@@ -814,9 +899,11 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         /* you scrolling (the wheel, a touch, a drag on the bar, keys) ends a glide of ours: from there you decide */
         onWheel={(e) => { if (e.deltaY < 0) gliding.current = false }}
         /* the dictionary card stays by its word: you scrolling away closes it (new messages coming in don't) */
-        onWheelCapture={() => { if (word) setWord(null) }}
+        onWheelCapture={() => { if (word) setWord(null); clearPromptJump() }}
+        onPointerDownCapture={clearPromptJump}
+        onTouchStart={clearPromptJump}
         onPointerDown={() => { gliding.current = false }}
-        onKeyDown={() => { gliding.current = false }}>
+        onKeyDown={() => { gliding.current = false; clearPromptJump() }}>
         <div ref={content} className={`mx-auto flex w-full max-w-[820px] flex-col gap-3.5 ${phone ? 'px-3 pt-3' : 'px-6 pt-5'} pb-3`}>
           {state.unknown && phone && (
             <div className="rounded-xl border border-line bg-card p-4 text-sm">
@@ -844,7 +931,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               : t('terminals.chat.view.earlier')}</div>}
           {shownItems.map((it) => <Row key={it.id} it={it} rise={rise(it.id)} />)}
           {left.map((p) => (  // yours, on its way: dimmed until Claude's file has it, then that one stands here
-            <div key={p.id} className={`chat-in flex ${phone ? 'max-w-[88%]' : 'max-w-[78%]'} flex-col items-end gap-1 self-end`}>
+            <div key={p.id} data-prompt={p.id} className={`chat-in flex ${phone ? 'max-w-[88%]' : 'max-w-[78%]'} flex-col items-end gap-1 rounded-2xl self-end`}>
               <Said text={p.text} className="rounded-2xl rounded-br-md border border-line/70 bg-control px-4 py-2.5 whitespace-pre-wrap opacity-60 [overflow-wrap:anywhere]" />
               <span className="flex items-center gap-1.5 text-xs text-dim">
                 {!over && <span className="size-1.5 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />}
