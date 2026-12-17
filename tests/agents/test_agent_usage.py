@@ -42,6 +42,7 @@ def test_agent_usage_reads_codex_and_claude_records(tmp_path):
     # Codex rollout with rate_limits
     codex_dir = tmp_path / ".codex" / "sessions" / "2026" / "12" / "14"
     codex_dir.mkdir(parents=True)
+    (tmp_path / ".codex" / "auth.json").write_text('{"tokens": true}')
     future = int(time.time()) + 86400
     past = int(time.time()) - 1800
     (codex_dir / "rollout-demo.jsonl").write_text(json.dumps({
@@ -58,6 +59,7 @@ def test_agent_usage_reads_codex_and_claude_records(tmp_path):
     # Claude project jsonl with structured rate_limits
     claude_dir = tmp_path / ".claude" / "projects" / "demo"
     claude_dir.mkdir(parents=True)
+    (tmp_path / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
     (claude_dir / "abc.jsonl").write_text(json.dumps({
         "rate_limits": {
             "seven_day": {"utilization": 0.37, "resets_at": future},
@@ -92,6 +94,7 @@ def test_agent_usage_reads_claude_json_codex_large_and_agy_cli(tmp_path):
     future = int(time.time()) + 86400
     # Claude ~/.claude.json cachedUsageUtilization (takes priority over project JSONLs)
     (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
     (tmp_path / ".claude.json").write_text(json.dumps({
         "cachedUsageUtilization": {
             "fetchedAtMs": int((time.time() - 300) * 1000),
@@ -111,6 +114,7 @@ def test_agent_usage_reads_claude_json_codex_large_and_agy_cli(tmp_path):
     # Codex rollout whose rate_limits sits >256 KB before the end of the file
     codex_dir = tmp_path / ".codex" / "sessions" / "2026" / "12" / "15"
     codex_dir.mkdir(parents=True)
+    (tmp_path / ".codex" / "auth.json").write_text('{"tokens": true}')
     rl_line = json.dumps({
         "timestamp": "2026-12-15T12:00:00Z",
         "payload": {"rate_limits": {
@@ -252,9 +256,11 @@ class BinSsh(LocalHomeSsh):
         return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
 
 
-def _codex_record(home, used=35.0, day="15", name="rollout-demo.jsonl"):
+def _codex_record(home, used=35.0, day="15", name="rollout-demo.jsonl", auth=True):
     folder = home / ".codex" / "sessions" / "2026" / "12" / day
     folder.mkdir(parents=True, exist_ok=True)
+    if auth:
+        (home / ".codex" / "auth.json").write_text('{"tokens": true}')
     path = folder / name
     path.write_text(json.dumps({"timestamp": "2026-12-15T12:00:00Z", "payload": {"rate_limits": {
         "secondary": {"used_percent": used, "window_minutes": 10080, "resets_at": int(time.time()) + 86400},
@@ -356,6 +362,7 @@ def test_big_claude_json_is_skipped(tmp_path):
     # a ~/.claude.json of many MB is never loaded whole; the project records are read instead
     projects = tmp_path / ".claude" / "projects" / "demo"
     projects.mkdir(parents=True)
+    (tmp_path / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
     (projects / "abc.jsonl").write_text(json.dumps({"rate_limits": {"seven_day": {"utilization": 0.37}}}) + "\n")
     (tmp_path / ".claude.json").write_text(json.dumps({
         "history": ["x" * (6 * 1024 * 1024)], "cachedUsageUtilization": _claude_cached(62)}))
@@ -365,6 +372,7 @@ def test_big_claude_json_is_skipped(tmp_path):
 
 def test_claude_json_usage_found_after_a_quoted_look_alike(tmp_path):
     (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
     (tmp_path / ".claude.json").write_text(json.dumps({
         "history": [{"display": '"cachedUsageUtilization": {"utilization": {}}'}],
         "cachedUsageUtilization": _claude_cached(62)}))
@@ -375,6 +383,7 @@ def test_claude_json_usage_found_after_a_quoted_look_alike(tmp_path):
 def test_the_claude_json_fetched_last_wins(tmp_path):
     # an old ~/.claude/.claude.json (CLAUDE_CONFIG_DIR set once) never hides the current ~/.claude.json
     (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
     old = _claude_cached(90)
     old["fetchedAtMs"] -= 3 * 86400 * 1000
     (tmp_path / ".claude" / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": old}))
@@ -402,6 +411,7 @@ def _fake_claude(home, body: str):
 def test_a_click_asks_claude_code_its_usage_now(tmp_path):
     # the cached copy is old; a click (fresh) asks Claude Code's own /usage in a separate process
     (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
     stale = _claude_cached(62)
     stale["fetchedAtMs"] -= 2 * 86400 * 1000
     (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": stale}))
@@ -433,6 +443,7 @@ def test_a_click_asks_claude_code_its_usage_now(tmp_path):
                                   "print(json.dumps({'usage_report': {'rate_limits': None}}))"])
 def test_claude_code_without_an_answer_leaves_the_cached_copy(tmp_path, body):
     (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
     (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": _claude_cached(62)}))
     _fake_claude(tmp_path, body)
     by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path), fresh=True)["agents"]}
@@ -466,6 +477,7 @@ def test_claude_and_agy_run_in_parallel_and_claude_returns_on_usage_report(tmp_p
     """Claude and Antigravity run in parallel threads, and claude_now returns as soon as usage_report arrives
     rather than waiting for slow CLI teardown."""
     (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
     (tmp_path / ".gemini" / "antigravity-cli").mkdir(parents=True)
     future = "2026-12-20T22:00:00+00:00"
     rep = _usage_report([{"kind": "weekly_all", "group": "weekly", "percent": 20, "resets_at": future, "scope": None}])
@@ -520,3 +532,12 @@ def test_read_cached_reuses_result_and_deduplicates_concurrent_fresh(monkeypatch
     # A new SSH object (after reconnect) misses cache cleanly.
     agent_usage.read_cached("wulver", object(), fresh=False)
     assert calls == [True, False]
+
+
+def test_signed_out_codex_and_claude_with_old_chats_are_hidden_from_usage(tmp_path):
+    """After signing out of ChatGPT (auth.json removed) or Claude (.credentials.json removed), leftover chat
+    rollouts / cachedUsageUtilization must NOT keep showing them in Usage left."""
+    _codex_record(tmp_path, used=97.0, day="15", name="rollout-old.jsonl", auth=False)
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": _claude_cached(40)}))
+    assert agent_usage.read(LocalHomeSsh(tmp_path))["agents"] == []

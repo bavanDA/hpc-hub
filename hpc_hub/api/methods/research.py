@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import time
 
-from ...agents import newest, research
+from ...agents import agent_usage, newest, research
 from ...core import ssh_bridge
 from ...core.text import t
 from ...terminals import tmux
@@ -216,7 +216,9 @@ def agent_signout(cluster: str, agent: str) -> dict:
     """Only the agent's sign-in goes (its own logout where it has one). The program and all chats stay."""
     s = hub().connected(cluster)
     _agent(agent)
-    return research.done_lists(_run(s, research.signout_script(agent), timeout=90))
+    done = research.done_lists(_run(s, research.signout_script(agent), timeout=90))
+    agent_usage.clear_cache()
+    return done
 
 
 @method("tools.agent_uninstall", slow=True)
@@ -225,4 +227,6 @@ def agent_uninstall(cluster: str, agent: str, signin: bool = False) -> dict:
     server stops first. Its chats, settings and history stay."""
     s = hub().connected(cluster)
     _agent(agent)
-    return research.done_lists(_run(s, research.uninstall_script(agent, bool(signin)), timeout=120))
+    done = research.done_lists(_run(s, research.uninstall_script(agent, bool(signin)), timeout=120))
+    agent_usage.clear_cache()
+    return done

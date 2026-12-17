@@ -28,6 +28,7 @@ class Layout:
     home: str = ""  # with plain: a folder only that agent makes, so the program file is surely its own
     logout: str = ""  # its own sign-out ("logout": `codex logout`)
     stop: str = ""  # stops its background server ("remote-control stop")
+    signin_extra: tuple[str, ...] = ()  # auxiliary auth/daemon caches cleared quietly on sign-out
     update: str = "update"  # its own update to the newest version (`claude update`): all four have one
     channel: str = ""  # prints the release channel it updates from, when it has a choice of them
     # a piece of its command's link target once its maker moved the command to another program: that program has a
@@ -58,7 +59,9 @@ LAYOUTS = {
         stays="backend.research.stays.codex",
         count="find \"$CODEX/sessions\" \"$CODEX/archived_sessions\" -name 'rollout-*.jsonl' 2>/dev/null",
         version="basename \"$(readlink \"$CODEX/packages/standalone/current\" 2>/dev/null)\" | cut -d- -f1",
-        logout="logout", stop="remote-control stop"),
+        logout="logout", stop="remote-control stop",
+        signin_extra=("~/.codex/auth.json.lock", "~/.codex/auth.lock", "~/.codex/models_cache.json",
+                      "~/.codex/app-server-daemon", "~/.codex/app-server-control", "~/.config/codex/auth.json")),
     "agy": Layout(
         links=(),
         plain="agy", home="~/.gemini/antigravity-cli",
@@ -163,7 +166,7 @@ done
         if lay.plain:
             lines.append(f'if [ -d {sh(lay.home)} ] && elf "$HOME/.local/bin/{lay.plain}"; then o {k}.native yes; fi')
         lines.append(f'if [ -n "$p" ]; then o {k}.version "$({lay.version})"; fi')
-        lines.append(f'if [ -e {sh(lay.signin[0])} ]; then o {k}.signed yes; fi')
+        lines.append(f'if [ -s {sh(lay.signin[0])} ]; then o {k}.signed yes; fi')
         if lay.channel:
             lines.append(f'o {k}.channel "$({lay.channel})"')
         if lay.moved:
@@ -278,19 +281,49 @@ def _remove(path: str) -> str:
     return f'if [ -e {sh(path)} ] || [ -L {sh(path)} ]; then rm -rf {sh(path)} && o removed {shlex.quote(path)}; fi'
 
 
-def _signout_lines(agent: str) -> list[str]:
+def _remove_quiet(path: str) -> str:
+    return f'if [ -e {sh(path)} ] || [ -L {sh(path)} ]; then rm -rf {sh(path)} || true; fi'
+
+
+def _find_bin(agent: str) -> str:
+    name = agent_bin(agent)
+    return f'b="$HOME/.local/bin/{name}"; [ -x "$b" ] || b=$(command -v {shlex.quote(name)} 2>/dev/null || true)'
+
+
+def _stop_lines(agent: str) -> list[str]:
+    lay = LAYOUTS[agent]
+    lines: list[str] = []
+    if lay.stop:
+        lines.append(_find_bin(agent))
+        lines.append(f'if [ -n "$b" ] && [ -x "$b" ]; then t 30 "$b" {lay.stop} </dev/null >/dev/null 2>&1; fi')
+    if agent == "codex":
+        # Stop any lingering app-server daemon so it can't hold an in-memory session or rewrite auth.json
+        lines.append('for pf in "$CODEX/app-server-daemon/daemon.pid" "$CODEX/app-server-daemon/daemon-updater.pid"; '
+                     'do if [ -f "$pf" ]; then pid=$(grep -oE "[0-9]+" "$pf" | head -n1); '
+                     '[ -n "$pid" ] && kill "$pid" 2>/dev/null || true; fi; done')
+    return lines
+
+
+def _signout_lines(agent: str, stop: bool = True) -> list[str]:
     lay = LAYOUTS[agent]
     _guard(lay.signin)
-    lines = []
-    if lay.logout:  # its own sign-out first: it also clears what it keeps elsewhere
-        b = f'"$HOME/.local/bin/{agent_bin(agent)}"'
-        lines.append(f'if [ -x {b} ]; then t 30 {b} {lay.logout} </dev/null >/dev/null 2>&1; fi')
-    return lines + [_remove(p) for p in lay.signin]
+    _guard(lay.signin_extra)
+    lines = _stop_lines(agent) if stop else []
+    if lay.logout:  # its own sign-out first: it also clears what it keeps elsewhere (e.g. keyring)
+        lines.append(_find_bin(agent))
+        lines.append(f'if [ -n "$b" ] && [ -x "$b" ]; then t 30 "$b" {lay.logout} </dev/null >/dev/null 2>&1; fi')
+    lines += [_remove(p) for p in lay.signin]
+    if agent == "codex":
+        # Also remove $HOME/.codex/auth.json if CODEX_HOME pointed elsewhere
+        lines.append('if [ "$CODEX" != "$HOME/.codex" ] && [ -e "$HOME/.codex/auth.json" ]; then '
+                     'rm -f "$HOME/.codex/auth.json" || true; fi')
+    lines += [_remove_quiet(p) for p in lay.signin_extra]
+    return lines
 
 
 def signout_script(agent: str) -> str:
-    """Sign out of the agent on this cluster: only its sign-in goes. Tabs already open keep working."""
-    return PRELUDE + "\n".join(_signout_lines(agent)) + "\n"
+    """Sign out of the agent on this cluster: stops its background server and removes its sign-in. Chats stay."""
+    return PRELUDE + "\n".join(_signout_lines(agent, stop=True)) + "\n"
 
 
 def uninstall_script(agent: str, signin: bool = False) -> str:
@@ -298,12 +331,9 @@ def uninstall_script(agent: str, signin: bool = False) -> str:
     stops first. Never its chats, settings or history."""
     lay = LAYOUTS[agent]
     _guard(lay.program)
-    lines = []
-    if lay.stop:
-        b = f'"$HOME/.local/bin/{agent_bin(agent)}"'
-        lines.append(f'if [ -x {b} ]; then t 30 {b} {lay.stop} </dev/null >/dev/null 2>&1; fi')
+    lines = _stop_lines(agent)
     if signin:
-        lines += _signout_lines(agent)
+        lines += _signout_lines(agent, stop=False)
     for name, piece in lay.links:
         f = f'"$HOME/.local/bin/{name}"'
         lines.append(f'if [ -L {f} ]; then case {_target(name)} in *{piece}*) rm -f {f} && o removed '

@@ -326,8 +326,10 @@ def claude_now(windows, seen_labels):
 def read_claude():
     claude_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
     claude_jsons = [os.path.join(claude_dir, ".claude.json"), os.path.join(home, ".claude.json")]
-    if not (os.path.isdir(claude_dir) or any(os.path.isfile(p) for p in claude_jsons)):
-        return
+    signed_in = (bool(os.environ.get("ANTHROPIC_API_KEY"))
+                 or file_nonempty(os.path.join(claude_dir, ".credentials.json")))
+    if not signed_in:
+        return None
     windows = []
     as_of = 0
     plan = ""
@@ -407,10 +409,6 @@ def read_claude():
                             as_of = max(as_of, mtime)
             if windows:
                 break
-    signed_in = (bool(os.environ.get("ANTHROPIC_API_KEY"))
-                 or file_nonempty(os.path.join(claude_dir, ".credentials.json")))
-    if not windows and not signed_in:
-        return None
     return {"id": "claude", "plan": plan, "as_of": as_of,
             "windows": windows, "untouched": []}
 
@@ -418,6 +416,10 @@ def read_claude():
 def read_codex():
     codex_dir = os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")
     if not os.path.isdir(codex_dir):
+        return None
+    signed_in = (bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"))
+                 or file_nonempty(os.path.join(codex_dir, "auth.json")))
+    if not signed_in:
         return None
     windows = []
     as_of = 0
@@ -480,10 +482,6 @@ def read_codex():
                 break
         if windows:
             break
-    signed_in = (bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"))
-                 or file_nonempty(os.path.join(codex_dir, "auth.json")))
-    if not windows and not signed_in:
-        return None
     return {"id": "codex", "plan": plan, "as_of": as_of,
             "windows": windows, "untouched": []}
 

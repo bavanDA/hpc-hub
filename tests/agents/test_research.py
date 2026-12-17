@@ -324,6 +324,44 @@ def test_sign_out_keeps_the_program_and_chats(cluster):
 
 
 @on_linux_cluster
+def test_codex_sign_out_stops_server_runs_logout_and_clears_auth_and_daemon_state(cluster):
+    """Signing out of ChatGPT stops Codex's background server, runs codex logout (even if installed outside
+    ~/.local/bin), clears auth.json + locks + model cache + daemon sockets, and keeps chats/config."""
+    home, run = cluster
+    install_codex(home)
+    put(home / ".codex/auth.json.lock", "")
+    put(home / ".codex/models_cache.json", '{"models": []}')
+    put(home / ".codex/app-server-daemon/daemon.lock", "")
+    put(home / ".codex/app-server-control/app-server-startup.lock", "")
+    put(home / ".config/codex/auth.json", "{}", 0o600)
+
+    res = run(research.signout_script("codex"))
+    assert res.returncode == 0, res.stderr
+    assert (home / "codex-ran").read_text().splitlines() == ["remote-control stop", "logout"]
+    for gone in (".codex/auth.json", ".codex/auth.json.lock", ".codex/models_cache.json",
+                 ".codex/app-server-daemon", ".codex/app-server-control", ".config/codex/auth.json"):
+        assert not (home / gone).exists(), gone
+    # Program, chats, config, and history stay intact
+    assert (home / ".local/bin/codex").exists()
+    assert (home / ".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-abc.jsonl").exists()
+    assert (home / ".codex/config.toml").exists() and (home / ".codex/history.jsonl").exists()
+    # Tools check now reports ChatGPT as signed out
+    got = research.summary(research.parse(run(research.check_script()).stdout))
+    codex = {x["id"]: x for x in got["agents"]}["codex"]
+    assert codex["installed"] and not codex["signed_in"] and not codex["can_sign_out"]
+
+    # Also works when codex lives on PATH (e.g. npm) instead of ~/.local/bin
+    (home / ".local/bin/codex").unlink()
+    (home / "codex-ran").unlink()
+    put(home / "npm/bin/codex", f"#!/bin/sh\necho \"$@\" >> {home}/codex-ran\nexit 0\n", 0o755)
+    put(home / ".codex/auth.json", '{"tokens": {}}', 0o600)
+    res = run(f'PATH="{home}/npm/bin:$PATH"; ' + research.signout_script("codex"))
+    assert res.returncode == 0, res.stderr
+    assert (home / "codex-ran").read_text().splitlines() == ["remote-control stop", "logout"]
+    assert not (home / ".codex/auth.json").exists()
+
+
+@on_linux_cluster
 def test_gh_sign_in_gives_the_code_then_finishes(cluster):
     home, run = cluster
     fake_gh(home, signed=False)
@@ -356,14 +394,16 @@ def test_gh_sign_out_and_git_identity(cluster):
 
 def test_no_script_removes_chats_or_history():
     for agent, lay in research.LAYOUTS.items():
-        for path in lay.program + lay.signin:
+        for path in lay.program + lay.signin + lay.signin_extra:
             assert not research.protected(path), path
         assert research.protected(lay.chats)
         commands = {f'"$HOME/.local/bin/{n}"' for n, _ in lay.links} | ({f'"$HOME/.local/bin/{lay.plain}"'}
                                                                          if lay.plain else set())
         for signin in (False, True):
             gone = set(re.findall(r"rm -r?f (\S+)", research.uninstall_script(agent, signin)))
-            allowed = commands | {research.sh(p) for p in lay.program + (lay.signin if signin else ())}
+            extra = (lay.signin + lay.signin_extra) if signin else ()
+            fallback = {'"$HOME/.codex/auth.json"'} if (signin and agent == "codex") else set()
+            allowed = commands | fallback | {research.sh(p) for p in lay.program + extra}
             assert gone == allowed, agent
 
 
