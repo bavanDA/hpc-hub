@@ -19,8 +19,8 @@ describe('a click on Usage asks Claude Code for its numbers now', () => {
     expect(pill).toContain('.then((r) => { if (ask === latest.current) setData(r) })')
   })
 
-  it('says the click asks Claude Code', () => {
-    expect(en.terminals.chat.usage.footer).toContain("Opening this gets Claude Code's numbers now.")
+  it('says the click asks Claude Code and Codex', () => {
+    expect(en.terminals.chat.usage.footer).toContain("Opening this gets Claude Code's and Codex's numbers now.")
   })
 
   it('header button shows the lowest remaining active window, not a fuller weekly window', () => {

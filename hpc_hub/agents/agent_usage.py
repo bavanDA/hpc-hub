@@ -402,7 +402,7 @@ def codex_now():
             try:
                 p.kill()
             except OSError:
-                pass
+                pass  # quiet: it has already exited
 
     def read_id(want):
         while True:
@@ -451,11 +451,11 @@ def codex_now():
             try:
                 pipe.close()
             except OSError:
-                pass
+                pass  # quiet: a pipe to a killed process may fail to flush
         try:
             p.wait()
         except OSError:
-            pass
+            pass  # quiet: already reaped
 
 def read_codex():
     codex_dir = os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")
