@@ -40,10 +40,15 @@ class Request:
 
 
 def list_command() -> str:
-    """The cluster's clock, then every waiting request: its file name after MARK, then its JSON."""
-    return (f'date +%s; d="$HOME"/{FOLDER}; [ -d "$d" ] || exit 0; cd "$d" || exit 0; '
-            f'for f in req-*.json; do [ -f "$f" ] || continue; printf "%s%s\\n" {shlex.quote(MARK)} "$f"; '
-            f'head -c {BIGGEST} "$f"; echo; done')
+    """The cluster's clock, then every waiting request: its file name after MARK, then its JSON. Only yours: the
+    mailbox and the folder it is in are made yours only (as workspace.py does), a mailbox that is a link or someone
+    else's is not read, and neither is a request that isn't a plain file of yours, so nobody else on the cluster can
+    put one there (their umask of 002 and a shared group, a link in an open folder)."""
+    top = FOLDER.split("/")[0]
+    return (f'date +%s; h="$HOME"/{top}; d="$HOME"/{FOLDER}; [ -d "$d" ] || exit 0; '
+            '[ -O "$h" ] && [ ! -L "$d" ] && [ -O "$d" ] && chmod 700 "$h" "$d" && cd "$d" || exit 0; '
+            'for f in req-*.json; do [ -f "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || continue; '
+            f'printf "%s%s\\n" {shlex.quote(MARK)} "$f"; head -c {BIGGEST} "$f"; echo; done')
 
 
 def parse(text: str) -> tuple[float, list[Request]]:

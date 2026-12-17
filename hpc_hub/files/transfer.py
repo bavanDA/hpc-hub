@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..core import applog, stall
+from ..core import applog, ssh_bridge, stall
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import message, t
@@ -115,8 +115,9 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
     """Blocking. Copies src into dest_dir on the same cluster with rsync on the cluster itself (nothing passes
     through the laptop), on job's compute node when there is one. Copying again only sends what changed."""
     progress.total = total or total_size(ssh, src)
-    proc = subprocess.Popen(ssh.argv(rsync_command(src, dest_dir, skip, job)), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **no_window())
+    argv = ssh.argv(rsync_command(src, dest_dir, skip, job))
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=ssh_bridge.env_for(argv), **no_window())
     pid, line, ended = [0], b"", threading.Event()
 
     def stop_when_asked():  # rsync says nothing while it lists the files: Stop can't wait for its next line

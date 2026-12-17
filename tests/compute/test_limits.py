@@ -190,6 +190,38 @@ def test_every_question_runs_at_once_and_the_answers_come_back_in_order(tmp_path
     assert not [p for p in tmp_path.iterdir() if p.name != "bin"]  # its folder of answers is gone
 
 
+def test_the_answers_never_go_in_a_folder_of_a_known_name(tmp_path):
+    """With a TMPDIR that isn't there mktemp fails, and the answers went in /tmp/hpchub-limits-<pid>, made with
+    mkdir -p: another user of the login node could make that folder first, with links in it to your files, which the
+    answers would then write over. Now the folder is always a new one of mktemp's (in your home folder then)."""
+    import os
+    import shutil
+    import subprocess
+    import sys
+    if not shutil.which("bash") or sys.platform == "win32":
+        import pytest
+        pytest.skip("needs a Unix bash")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    made = tmp_path / "mkdir.log"
+    stubs = {  # mkdir only notes what it was asked: nothing is made in the real /tmp
+        "mkdir": f'printf "%s\\n" "$*" >> {made}',
+        "sinfo": 'case "$*" in *%G*) echo "gpu|gpu:a100:4";; *) echo "shared*|2-00:00:00|128|249325";; esac',
+        "sacctmgr": 'case "$*" in *defaultqos*) echo "ab12|normal|normal";; *defaultaccount*) echo ab12;; esac',
+    }
+    for name, body in stubs.items():
+        (bin_ / name).write_text(f"#!/bin/bash\n{body}\n")
+        (bin_ / name).chmod(0o755)
+    home = tmp_path / "home" / "jdoe"
+    home.mkdir(parents=True)
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "USER": "jdoe", "HOME": str(home),
+           "TMPDIR": str(tmp_path / "not-there")}
+    out = subprocess.run(["bash", "-c", limits.FETCH], capture_output=True, text=True, env=env, timeout=30).stdout
+    assert "hpchub-limits-" not in (made.read_text() if made.exists() else "")
+    assert limits.parse(out).default_partition == "shared"  # answered all the same
+    assert not list(home.iterdir())  # and its folder is gone
+
+
 def test_a_queue_of_mixed_nodes_is_read_one_kind_at_a_time():
     """sinfo without -e sums a queue of 48-, 64-, 128- and 192-core nodes up as "48+": HPC Hub took that for 48 cores
     and refused 128-core jobs a queue could take (2026-12-14, a cluster's day queue)."""

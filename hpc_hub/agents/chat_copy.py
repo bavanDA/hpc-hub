@@ -8,7 +8,7 @@ import subprocess
 import time
 from collections.abc import Callable
 
-from ..core import applog
+from ..core import applog, ssh_bridge
 from ..core.paths import no_window
 from ..core.ssh import REFUSED, REFUSED_WAITS, SshMaster
 from ..core.text import t
@@ -26,6 +26,7 @@ def _run_ssh(ssh: SshMaster, command: str, data: bytes | None = None,
         argv = ssh.node_argv(command) if use_node else ssh.argv(command)
         if not use_node and argv == ssh.node_argv(command):
             break
+        kwargs["env"] = ssh_bridge.env_for(argv)
         for wait in (*REFUSED_WAITS, None):
             res = subprocess.run(argv, **kwargs)
             err = res.stderr.decode(errors="replace")
@@ -92,7 +93,9 @@ def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress:
         raise _failed(got, src, t("backend.chat.unread"))
     data = moved(got.stdout, chat.cwd, folder)
     target = shlex.quote(f"{dst_dir}/{chat.id}.jsonl")
-    put = _run_ssh(dst, f"mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && mv {target}.new {target}", data=data)
+    # umask 077: on a cluster others can read a home folder that isn't 700, and a chat can hold anything
+    put = _run_ssh(dst, f"umask 077 && mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && "
+                        f"mv {target}.new {target}", data=data)
     if put.returncode != 0:
         applog.note(f"chat_copy: writing {dst_dir}/{chat.id}.jsonl failed (exit {put.returncode}): "
                     f"{put.stderr.decode(errors='replace').strip()}")

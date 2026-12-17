@@ -10,7 +10,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import applog
+from . import applog, browser, ssh_bridge
 from .text import t
 
 APP_FOLDER = "HPC Hub"
@@ -53,6 +53,7 @@ def _start(argv: list[str], **kw) -> None:
     """Start this computer's opener (xdg-open, open, explorer). One that isn't installed is an error the window
     shows; one that ends with an error is logged. 2026-12-06: both were silent, so "Open" just did nothing."""
     try:
+        kw = {"env": ssh_bridge.clean_env(), **kw}
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 **kw)
     except OSError as e:
@@ -68,12 +69,15 @@ def _said_when_done(proc, program: str) -> None:
         applog.note(f"{program} couldn't open a saved file (exit code {code})")
 
 
-def open_here(path: str) -> None:
-    """Open a file that came from a cluster with this computer's own app for it (a page: the browser). Only files
-    under Downloads/HPC Hub: this is not a way to start any program."""
+def open_here(path: str, profile: str = "") -> None:
+    """Open a file that came from a cluster with this computer's own app for it (an HTML page: your default Chrome
+    profile when one is set, else the system browser). Only files under Downloads/HPC Hub: this is not a way to
+    start any program."""
     p = Path(path)
     if not inside_app_folder(p) or not p.exists():
         raise ValueError(t("backend.core.notSaved", path=path))
+    if profile and browser.open_file(p, profile):
+        return
     if sys.platform == "win32":
         os.startfile(str(p))  # noqa: S606 - the file's own app, as a double click would
         return

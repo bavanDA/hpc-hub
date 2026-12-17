@@ -11,7 +11,7 @@ import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from . import applog
+from . import applog, ssh_bridge
 from .paths import no_window
 from .text import t
 
@@ -250,7 +250,8 @@ def verdict(output: str, code: int, who: str, vpn: bool = False) -> Result:
 def test(key: MyKey, user: str, host: str, port: int, who: str, vpn: bool = False, command: str = "true") -> Result:
     try:
         p = subprocess.run(test_argv(key, user, host, port, command), capture_output=True, text=True,
-                           errors="replace", timeout=40, stdin=subprocess.DEVNULL, **no_window())
+                           errors="replace", timeout=40, stdin=subprocess.DEVNULL, env=ssh_bridge.clean_env(),
+                           **no_window())
     except FileNotFoundError:
         return Result("no_ssh", who)
     except subprocess.TimeoutExpired:

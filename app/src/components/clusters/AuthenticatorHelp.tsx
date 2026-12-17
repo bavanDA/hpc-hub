@@ -2,7 +2,7 @@ import { Copy, ExternalLink } from 'lucide-react'
 
 import { t } from '../../i18n'
 import type { Cluster } from '../../types/clusters'
-import { openSystem } from '../app/openLink'
+import { openLink } from '../app/openLink'
 import { EButton } from '../e/EButton'
 import { EDialog } from '../e/EDialog'
 import { MainButton } from '../e/MainButton'
@@ -40,7 +40,7 @@ export function AuthenticatorHelp({ cluster: c, onClose }: { cluster: Cluster; o
   return (
     <EDialog title={t('clusters.authenticator.title', { name: c.name })} width={560} onClose={onClose} actions={url && <>
       <EButton icon={Copy} onClick={copy}>{t('clusters.authenticator.copyLink')}</EButton>
-      <MainButton className="flex-1" onClick={() => openSystem(url)}>
+      <MainButton className="flex-1" onClick={() => openLink(url)}>
         {t('clusters.authenticator.openSite', { site })}<ExternalLink size={16} /></MainButton>
     </>}>
       <p className="px-5 pb-1 text-dim">{t('clusters.authenticator.intro', { name: short })}</p>
