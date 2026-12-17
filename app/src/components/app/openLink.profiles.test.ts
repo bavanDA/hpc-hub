@@ -80,7 +80,10 @@ describe("Chrome's profiles", () => {
       // simulate the cache still being populated in this window before the storage event arrives
       call.mockReset().mockResolvedValueOnce(UNI).mockResolvedValueOnce(WORK)
       expect(await getProfiles()).toEqual(UNI)
+      expect(chromeProfilesListed()).toBe(true)
       listeners.get('storage')?.forEach((fn) => fn({ key } as StorageEvent))
+      // the right-click menu's answer goes with the list: no "another profile" offered from a list now gone
+      expect(chromeProfilesListed()).toBe(false)
       expect(await getProfiles()).toEqual(WORK)
       stop()
     } finally {

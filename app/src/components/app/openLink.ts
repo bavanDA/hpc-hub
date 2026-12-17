@@ -34,6 +34,7 @@ let rev = 0
 
 export const forgetProfiles = () => {
   profiles = null
+  known = null
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') return
   try {
     localStorage.setItem(PROFILES_KEY, `${Date.now()}-${++rev}`)
@@ -45,7 +46,7 @@ export const forgetProfiles = () => {
  *  has no Settings). Answers how to stop. */
 export function followProfiles(): () => void {
   const on = (e: StorageEvent) => {
-    if (e.key === PROFILES_KEY) profiles = null
+    if (e.key === PROFILES_KEY) { profiles = null; known = null }
   }
   window.addEventListener('storage', on)
   return () => window.removeEventListener('storage', on)
