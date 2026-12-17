@@ -424,10 +424,11 @@ def test_a_request_longer_than_64_kib_reaches_the_cluster(sshd, keeper):
     try:
         long = ": " + "\u00e9" * 12_000 + "; echo through"
         assert len(json.dumps({"command": long})) > 64 * 1024 and len(long) < 32_767 // 2
-        assert m.on_login(long, fast=False).stdout.strip() == "through"
+        res = m.on_login(long, fast=False)
+        assert res.stdout.strip() == "through", (res.returncode, res.stderr[-800:])
         argv = m.argv(long)  # the bridge's own request line too
         res = subprocess.run(argv, capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
-        assert (res.returncode, res.stdout.strip()) == (0, b"through")
+        assert (res.returncode, res.stdout.strip()) == (0, b"through"), res.stderr[-800:]
     finally:
         m.stop()
 
