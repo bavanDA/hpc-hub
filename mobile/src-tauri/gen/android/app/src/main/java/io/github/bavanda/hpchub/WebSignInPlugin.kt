@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -138,9 +139,16 @@ class WebSignInPlugin(private val activity: Activity) : Plugin(activity) {
         val early = args.clicks.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         if (early) WebViewCompat.addDocumentStartJavaScript(this, args.clicks, setOf("*"))
         webViewClient = object : WebViewClient() { // links stay in this page
+          override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val scheme = (request.url?.scheme ?: "").lowercase()
+            return scheme !in setOf("https", "http", "about", "blob", "data")
+          }
           override fun onPageFinished(view: WebView, url: String) {
             if (done) return
-            if (args.finalUrl.isNotEmpty() && url.startsWith(args.finalUrl)) return finish(jar(args.finalUrl))
+            if (args.finalUrl.isNotEmpty() && url.startsWith(args.finalUrl)) {
+              val found = jar(args.finalUrl).ifEmpty { jar(url) }
+              return finish(found)
+            }
             if (!early && args.clicks.isNotEmpty()) view.evaluateJavascript(args.clicks, null)
             if (fill.isNotEmpty() && !donePass && !(args.userOnly && doneUser) && !off && !timer) later(SETTLE)
           }

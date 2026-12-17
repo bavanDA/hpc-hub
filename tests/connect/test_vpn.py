@@ -152,3 +152,86 @@ def test_vpn_duo_closed_question_sends_nothing(gateway):
     with pytest.raises(vpn.VpnError):
         sign_in(v, duo=lambda prompt, times: None)
     assert not v.sms_sent
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for openconnect")
+def test_saml_browser_hang_raises_needs_web_login_immediately(tmp_path):
+    """Android's openconnect 9.x prints 'Please complete the authentication process in the browser window.' and
+    'Failed to spawn external browser for ...' and waits forever instead of printing 'No SSO handler'."""
+    import time
+    script = tmp_path / "saml_hang.py"
+    script.write_text(textwrap.dedent("""\
+        import sys, time
+        sys.stderr.write("XML POST enabled\\n")
+        sys.stderr.write("Please complete the authentication process in the browser window.\\n")
+        sys.stderr.write("Failed to spawn external browser for https://vpn4.its.yale.edu/+CSCOE+/saml/sp/login\\n")
+        sys.stderr.flush()
+        time.sleep(60)
+    """))
+    wrapper = tmp_path / "openconnect"
+    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {script}\n")
+    wrapper.chmod(0o755)
+    cfg = config.ClusterConfig(id="yale", name="Yale", host="bouchet.ycrc.yale.edu")
+    cfg.vpn.gateway = "access.yale.edu"
+    v = vpn.Vpn(cfg, lambda _: None)
+    v.openconnect = str(wrapper)
+    v.external_browser = ""
+
+    t0 = time.monotonic()
+    with pytest.raises(vpn.NeedsWebLogin):
+        v.authenticate("", "", ask=lambda p: None, on_duo=lambda: None)
+    assert time.monotonic() - t0 < 5.0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for openconnect")
+def test_external_browser_message_does_not_abort_when_browser_is_configured(tmp_path, monkeypatch):
+    """On Linux with hpc-hub-sso configured, 'Please complete the authentication process in the browser window.' is
+    expected while the window signs in and must NOT abort openconnect."""
+    script = tmp_path / "saml_ok.py"
+    script.write_text(textwrap.dedent("""\
+        import sys
+        sys.stderr.write("Please complete the authentication process in the browser window.\\n")
+        sys.stderr.flush()
+        print("COOKIE='saml-ok'")
+        print("HOST='vpn4.its.yale.edu'")
+    """))
+    wrapper = tmp_path / "openconnect"
+    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {script}\n")
+    wrapper.chmod(0o755)
+    cfg = config.ClusterConfig(id="yale", name="Yale", host="bouchet.ycrc.yale.edu")
+    cfg.vpn.gateway = "access.yale.edu"
+    v = vpn.Vpn(cfg, lambda _: None)
+    v.openconnect = str(wrapper)
+    v.external_browser = "/usr/bin/hpc-hub-sso"
+    monkeypatch.setattr(vpn, "end_stale_sign_ins", lambda: None)
+
+    res = v.authenticate("", "", ask=lambda p: None, on_duo=lambda: None)
+    assert res["COOKIE"] == "saml-ok"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for openconnect")
+def test_failed_to_spawn_external_browser_falls_back_even_with_browser_set(tmp_path, monkeypatch):
+    """If openconnect fails to spawn the configured external browser, fall back to NeedsWebLogin instead of hanging."""
+    import time
+    script = tmp_path / "saml_fail.py"
+    script.write_text(textwrap.dedent("""\
+        import sys, time
+        sys.stderr.write("Please complete the authentication process in the browser window.\\n")
+        sys.stderr.write("Failed to spawn external browser for https://vpn4.its.yale.edu/+CSCOE+/saml/sp/login\\n")
+        sys.stderr.flush()
+        time.sleep(60)
+    """))
+    wrapper = tmp_path / "openconnect"
+    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {script}\n")
+    wrapper.chmod(0o755)
+    cfg = config.ClusterConfig(id="yale", name="Yale", host="bouchet.ycrc.yale.edu")
+    cfg.vpn.gateway = "access.yale.edu"
+    v = vpn.Vpn(cfg, lambda _: None)
+    v.openconnect = str(wrapper)
+    v.external_browser = "/usr/bin/hpc-hub-sso"
+    monkeypatch.setattr(vpn, "end_stale_sign_ins", lambda: None)
+
+    t0 = time.monotonic()
+    with pytest.raises(vpn.NeedsWebLogin):
+        v.authenticate("", "", ask=lambda p: None, on_duo=lambda: None)
+    assert time.monotonic() - t0 < 5.0

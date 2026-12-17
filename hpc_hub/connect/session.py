@@ -807,6 +807,8 @@ class ClusterSession(NodesMixin):
                 try:
                     auth = sign_in()
                     break
+                except NeedsWebLogin:
+                    raise
                 except VpnError:
                     if self._start_again("vpn"):
                         continue

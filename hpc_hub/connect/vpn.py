@@ -29,6 +29,11 @@ CERT_SERVER = re.compile(r'Certificate from VPN server "([^"]+)" failed verifica
 CERT_PIN = re.compile(r"--servercert\s+(pin-sha256:\S+)")
 CERT_REASON = re.compile(r"\bReason:\s*(.+)")
 NM_ENV = {**os.environ, "LC_ALL": "C"}
+# openconnect 8.x prints "No SSO handler" and exits; openconnect 9.x (Android) tries to spawn an external
+# browser even without --external-browser, prints "Failed to spawn external browser", and waits on its local
+# callback port forever unless we stop it and hand over to the app's web sign-in (vpn_sso).
+WEB_LOGIN_ERRORS = ("No SSO handler", "Failed to spawn external browser")
+WEB_LOGIN_BROWSER = "Please complete the authentication process in the browser window"
 
 
 class VpnError(Exception):
@@ -63,6 +68,7 @@ def run_interactive(
     cancelled: Callable[[], bool] = lambda: False,
     env: dict | None = None,
     with_window: bool = False,
+    web_login_on_browser: bool = False,
 ) -> tuple[int, list[str], list[str]]:
     """Run a prompting program, answering prompts. Returns (code, stdout lines, stderr lines).
     with_window: it opens HPC Hub's sign-in window, which goes with it when the sign-in is stopped.
@@ -92,7 +98,7 @@ def run_interactive(
     open_streams = 2
     deadline = time.monotonic() + timeout
 
-    def stop(reason: str):
+    def _kill_proc() -> None:
         if with_window and hasattr(os, "killpg"):  # a session of its own (above): openconnect and the window
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
@@ -106,6 +112,9 @@ def run_interactive(
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:  # quiet: don't hang cancel/timeout on a stuck child
             pass
+
+    def stop(reason: str):
+        _kill_proc()
         raise VpnError(reason)
 
     last_data = time.monotonic()
@@ -143,6 +152,10 @@ def run_interactive(
             lines[name].append(line)
             if name == "err" and line.strip():
                 log(f"vpn: {line.strip()}")
+                if (any(hint in line for hint in WEB_LOGIN_ERRORS)
+                        or (web_login_on_browser and WEB_LOGIN_BROWSER in line)):
+                    _kill_proc()
+                    raise NeedsWebLogin("VPN wants web sign-in")
     for name in ("out", "err"):
         if partial[name]:
             lines[name].append(partial[name])
@@ -345,13 +358,17 @@ class Vpn:
                 return password
             return ask(prompt)
 
-        code, out, err = run_interactive(argv, answer, log, timeout=300, cancelled=cancelled, env=env,
-                                         with_window=self.external_browser == str(SSO_BIN))
+        code, out, err = run_interactive(
+            argv, answer, log, timeout=300, cancelled=cancelled, env=env,
+            with_window=self.external_browser == str(SSO_BIN),
+            web_login_on_browser=not self.external_browser,
+        )
         result = parse_auth_output(out)
         if code != 0 or "COOKIE" not in result:
             if unchecked:
                 raise VpnError(t("backend.vpn.certUnchecked", server=unchecked[0], who=self.cfg.who))
-            if any("No SSO handler" in line for line in err):
+            if (any(hint in line for line in err for hint in WEB_LOGIN_ERRORS)
+                    or (not self.external_browser and any(WEB_LOGIN_BROWSER in line for line in err))):
                 raise NeedsWebLogin("VPN wants web sign-in")
             if no_user:
                 raise VpnError(t("backend.vpn.needsUsername", name=self.cfg.name))
