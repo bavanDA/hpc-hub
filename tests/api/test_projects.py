@@ -13,6 +13,7 @@ from hpc_hub.api.methods import projects_copy as copies
 from hpc_hub.api.methods import projects_git as git
 from hpc_hub.core import config
 from hpc_hub.core.config import ClusterConfig
+from hpc_hub.core.text import t
 from hpc_hub.files import remote_fs, transfer
 from hpc_hub.globus.api import TaskInfo
 from hpc_hub.projects import store
@@ -425,12 +426,13 @@ def test_a_sign_in_globus_wants_is_said_before_choosing(hub, tmp_path, monkeypat
     monkeypatch.setattr(globus_methods, "_wants", {})
     _globus_ready(hub, monkeypatch, Wants())
     by_id = {x["id"]: x for x in copies.copy_targets("proj")["targets"]}
-    assert "example.edu" in by_id["yale"]["globus_cant"]
+    sign_in = t("backend.globus.signInWith", domain="example.edu")
+    assert by_id["yale"]["globus_cant"] == sign_in
     assert all(not x["globus_cant"] for c, x in by_id.items() if c != "yale")
     assert list(globus_methods._wants) == ["yale"]
 
     monkeypatch.setattr(globus_methods, "_wants", {})
     _globus_ready(hub, monkeypatch, Wants(src=True))
     by_id = {x["id"]: x for x in copies.copy_targets("proj")["targets"]}
-    assert all("example.edu" in x["globus_cant"] for c, x in by_id.items() if c != "wulver")
+    assert all(x["globus_cant"] == sign_in for c, x in by_id.items() if c != "wulver")
     assert list(globus_methods._wants) == ["wulver"]

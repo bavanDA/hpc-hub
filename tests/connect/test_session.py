@@ -10,6 +10,7 @@ from hpc_hub.connect.askpass_server import AskpassServer
 from hpc_hub.connect.session import ClusterSession, State
 from hpc_hub.core.config import ClusterConfig
 from hpc_hub.core.credentials import Login
+from hpc_hub.core.text import t
 
 FAKE_BIN = Path(__file__).parent / "fake_bin"
 
@@ -457,7 +458,8 @@ def test_code_cluster_without_authenticator_says_so():
     s = object.__new__(ClusterSession)
     s.cfg = next(c for c in config.default_clusters() if c.id == "sdsc")
     denied = "bd@login.expanse.sdsc.edu: Permission denied (gssapi-with-mic,keyboard-interactive,hostbased)."
-    assert "passive.sdsc.edu" in s._no_code_hint(denied, [])
+    assert s._no_code_hint(denied, []) == t("backend.connect.noAuthenticatorAt", name="SDSC Expanse",
+                                            page="https://passive.sdsc.edu")
     assert s._no_code_hint(denied, ["Verification code:"]) == denied  # it asked: a wrong code, not this
     s.cfg = config.default_clusters()[0]
     assert s._no_code_hint(denied, []) == denied

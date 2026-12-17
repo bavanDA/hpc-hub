@@ -28,7 +28,7 @@ vi.stubGlobal('document', { createElement: () => ({}) })
 
 import { openLink } from '../app/openLink'
 import { clickLink, makeTab } from './makeTab'
-import { onPathClick } from './pathClick'
+import { clickPath, onPathClick } from './pathClick'
 import { copyText } from './xterm'
 
 const LOGIN = 'https://claude.com/cai/oauth/authorize?code=true&client_id=00000000-0000-0000-0000-000000000000' +
@@ -90,6 +90,17 @@ describe('file paths in a terminal tab', () => {
     stop(); stop2()
     links[1].activate()  // nothing shows the tab: nothing happens
     expect(seen).toHaveLength(1)
+  })
+  it('a tab key named like an object\'s own method calls nothing (the key holds a session name from the cluster)', () => {
+    const seen: string[] = []
+    const stop = onPathClick('wulver/tmux-1', (p) => seen.push(p))
+    for (const key of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'wulver/__proto__', 'get', 'set']) {
+      expect(() => clickPath(key, '/home/jdoe/a.txt')).not.toThrow()
+    }
+    expect(seen).toEqual([])
+    clickPath('wulver/tmux-1', '/home/jdoe/a.txt')
+    expect(seen).toEqual(['/home/jdoe/a.txt'])
+    stop()
   })
   it("a laptop terminal's paths stay text (its files are on no cluster)", () => {
     makeTab('local/1', { ...fields, cluster: '' })

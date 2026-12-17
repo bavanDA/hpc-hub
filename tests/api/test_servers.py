@@ -24,6 +24,7 @@ from hpc_hub.api.methods import (
 from hpc_hub.connect.session import ClusterSession
 from hpc_hub.connect.state import State
 from hpc_hub.core import config, credentials, my_key
+from hpc_hub.core.text import t
 
 PROBE_OUT = "@os Ubuntu 24.04.1 LTS\n@cores 32\n@mem 131595532\n@gpu NVIDIA A100-SXM4-80GB\n" \
             "@gpu NVIDIA A100-SXM4-80GB\n@host n0042\n@slurm no\n"
@@ -143,7 +144,8 @@ def test_check_without_an_answer_from_the_probe_is_not_ok(h, key, monkeypatch):
 def test_check_unreachable(h, key, monkeypatch):
     _ssh_answers(monkeypatch, 255, stderr="ssh: connect to host lab.example.edu port 22: Connection refused\n")
     got = servers.check("lab.example.edu", 22, "jdoe", key.path)
-    assert got["reason"] == "unreachable" and "lab.example.edu" in got["text"]
+    assert got["reason"] == "unreachable"
+    assert got["text"] == t("backend.servers.check.unreachable", host="lab.example.edu")
 
 
 def test_check_without_an_ssh_program_goes_through_asyncssh(h, key, monkeypatch):
@@ -177,7 +179,7 @@ def test_bad_addresses_ports_and_users_are_refused_before_ssh(h, key, monkeypatc
 def test_copy_key_terminal_asks_for_the_password_in_the_terminal_only(h, key):
     got = servers.copy_key_terminal("lab.example.edu", 2222, "jdoe", key.path)
     argv = got["argv"]
-    assert got["title"] == "Put the key on lab.example.edu" or "lab.example.edu" in got["title"]
+    assert got["title"] == t("backend.servers.putKey.title", host="lab.example.edu")
     assert argv[0] == "ssh" and "PubkeyAuthentication=no" in argv and "ControlPath=none" in argv
     assert argv[argv.index("-p") + 1] == "2222" and argv[argv.index("-l") + 1] == "jdoe"
     assert argv[argv.index("--") + 1] == "lab.example.edu"

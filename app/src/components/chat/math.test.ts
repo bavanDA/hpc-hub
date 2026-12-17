@@ -10,14 +10,19 @@ import { MarkdownView } from '../markdown/MarkdownView'
 vi.mock('../../rpc', () => ({ call: vi.fn() }))  // the backend needs a window
 vi.mock('../app/platform', () => ({ inTauri: false, isMac: false }))
 
+/** React's escapes back to characters, in one pass: "&amp;lt;" is the text "&lt;", not "<". */
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#x27': "'" }
+const unescapeHtml = (s: string) => s.replace(/&(amp|lt|gt|quot|#x27);/g, (_, e: string) => ENTITIES[e])
+
 const reply = (text: string, find = '') =>
   renderToStaticMarkup(createElement(MarkdownView, { text, look: 'chat', find, onSpot: () => {} }))
 /** The TeX of each formula drawn, inline (I) or display (D). */
 const math = (html: string) => [...html.matchAll(/<span class="katex(-display)?">(?:<span class="katex">)?.*?<annotation encoding="application\/x-tex">(.*?)<\/annotation>/g)]
-  .map((m) => [m[1] ? 'D' : 'I', m[2].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')])
+  .map((m) => [m[1] ? 'D' : 'I', unescapeHtml(m[2])])
 /** The text of the page, without tags. */
-const plain = (html: string) => html.replace(/<span class="katex[\s\S]*?<\/annotation>[\s\S]*?(?=<\/p>|<\/td>|<\/div>|$)/g, '[math]')
-  .replace(/<[^>]+>/g, '').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+const plain = (html: string) => unescapeHtml(html
+  .replace(/<span class="katex[\s\S]*?<\/annotation>[\s\S]*?(?=<\/p>|<\/td>|<\/div>|$)/g, '[math]')
+  .replace(/<[^>]+>/g, ''))
 
 describe('math inside a line', () => {
   it('\\( … \\) is math, as Codex writes it', () => {
@@ -36,6 +41,9 @@ describe('math inside a line', () => {
       expect(plain(html)).toBe(t)
     }
     expect(plain(reply('a literal \\$x\\$ here'))).toBe('a literal $x$ here')
+  })
+  it('text that looks like an escape stays as written (the helper reads it in one pass)', () => {
+    expect(plain(reply('type `&lt;b&gt;` and `&amp;`'))).toBe('type &lt;b&gt; and &amp;')
   })
   it('math in a table cell and inside bold is math too', () => {
     const html = reply('| Path | Chance |\n|---|---|\n| First | \\(3/4\\) |')
