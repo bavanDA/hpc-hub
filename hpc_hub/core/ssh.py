@@ -13,7 +13,7 @@ from collections.abc import Callable
 from . import tunnels
 from .config import ClusterConfig
 from .fastshell import NODE_SLOTS, FastShell, FastShellError
-from .paths import WINDOWS, runtime_dir
+from .paths import WINDOWS, no_window, runtime_dir
 from .text import t
 
 COMMON = [
@@ -159,7 +159,7 @@ class SshMaster:
         try:
             self.proc = subprocess.Popen(
                 argv, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
+                stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True, **no_window(),
             )
         except OSError as e:  # no ssh program on this computer (or it can't be run)
             self.log(f"ssh: couldn't start ssh: {type(e).__name__}: {e}")
@@ -204,7 +204,7 @@ class SshMaster:
         check = ["ssh", "-O", "check", *self._target()]
         try:
             return subprocess.run(check, capture_output=True, stdin=subprocess.DEVNULL,
-                                  timeout=CONTROL_WAIT).returncode == 0
+                                  timeout=CONTROL_WAIT, **no_window()).returncode == 0
         except subprocess.TimeoutExpired:  # 2026-12-06: had no limit, so a stuck master held up every caller
             self.log(f"ssh: the SSH login didn't answer a check in {CONTROL_WAIT} s: counted as gone")
             return False
@@ -271,7 +271,7 @@ class SshMaster:
             with self._plain:  # a burst (History opening) waits here instead of being refused by the server
                 res = subprocess.run(
                     self.argv(command), capture_output=True, text=True, errors="replace", timeout=timeout,
-                    stdin=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL, **no_window(),
                 )
             # the server's limit of sessions on one connection (MaxSessions): nothing ran, so wait for a free one
             if wait is None or REFUSED not in res.stderr:
@@ -412,7 +412,8 @@ class SshMaster:
         return shell
 
     def popen(self, command: str, **kwargs) -> subprocess.Popen:
-        return subprocess.Popen(self.argv(command), stdin=subprocess.DEVNULL, text=True, **kwargs)
+        flags = kwargs.pop("creationflags", 0)
+        return subprocess.Popen(self.argv(command), stdin=subprocess.DEVNULL, text=True, **no_window(flags), **kwargs)
 
     def forward(self, remote_host: str, remote_port: int) -> int:
         """Forward a free local port to remote_host:remote_port through the master."""
@@ -422,7 +423,8 @@ class SshMaster:
         spec = f"127.0.0.1:{local}:{remote_host}:{int(remote_port)}"
         try:
             res = subprocess.run(["ssh", "-O", "forward", "-L", spec, *self._target()], capture_output=True,
-                                 stdin=subprocess.DEVNULL, text=True, errors="replace", timeout=CONTROL_WAIT)
+                                 stdin=subprocess.DEVNULL, text=True, errors="replace", timeout=CONTROL_WAIT,
+                                 **no_window())
         except (OSError, subprocess.TimeoutExpired) as e:
             self.log(f"ssh: forwarding a port to {remote_host}:{remote_port} failed: {type(e).__name__}: {e}")
             raise SshError(t("backend.ssh.forwardFailedWhy", error=str(e))) from e
@@ -444,7 +446,7 @@ class SshMaster:
         if self.control_path.exists():  # fails only when the login has ended already, which is the aim
             try:
                 subprocess.run(["ssh", "-O", "exit", *self._target()], capture_output=True, stdin=subprocess.DEVNULL,
-                               timeout=CONTROL_WAIT)
+                               timeout=CONTROL_WAIT, **no_window())
             except (OSError, subprocess.TimeoutExpired) as e:  # the process is ended below either way
                 self.log(f"ssh: asking the SSH login to end failed: {type(e).__name__}: {e}")
         if self.proc and self.proc.poll() is None:

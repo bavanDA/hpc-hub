@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 
 from . import applog
+from .paths import no_window
 from .text import Text, tn
 
 STALL_LIMIT = 180.0  # seconds without any data moving before a copy is stopped (tests shrink it)
@@ -105,7 +106,8 @@ class Sampler:
 
 def popen(argv: list[str], **kwargs) -> subprocess.Popen:
     """A copy program in a process group of its own, so kill() takes its helpers too (scp's ssh)."""
-    return subprocess.Popen(argv, start_new_session=os.name != "nt", **kwargs)
+    flags = kwargs.pop("creationflags", 0)
+    return subprocess.Popen(argv, start_new_session=os.name != "nt", **no_window(flags), **kwargs)
 
 
 def kill(proc: subprocess.Popen) -> None:

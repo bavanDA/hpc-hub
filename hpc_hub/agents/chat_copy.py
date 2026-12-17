@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 
 from ..core import applog
+from ..core.paths import no_window
 from ..core.ssh import REFUSED, REFUSED_WAITS, SshMaster
 from ..core.text import t
 from ..files import remote_fs, transfer
@@ -18,7 +19,7 @@ from .chats import Chat
 def _run_ssh(ssh: SshMaster, command: str, data: bytes | None = None,
              timeout: float = 600) -> subprocess.CompletedProcess:
     """Run an SSH command carrying stdin/stdout with MaxSessions retry and login-node fallback if node SSH fails."""
-    kwargs = {"capture_output": True, "timeout": timeout}
+    kwargs = {"capture_output": True, "timeout": timeout, **no_window()}
     kwargs["input" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL
     res = None
     for use_node in (True, False):

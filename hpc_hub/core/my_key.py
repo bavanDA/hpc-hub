@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import applog
+from .paths import no_window
 from .text import t
 
 NAMES = ("id_ed25519", "id_ecdsa", "id_rsa")  # the ones ssh tries by itself, best first
@@ -249,7 +250,7 @@ def verdict(output: str, code: int, who: str, vpn: bool = False) -> Result:
 def test(key: MyKey, user: str, host: str, port: int, who: str, vpn: bool = False, command: str = "true") -> Result:
     try:
         p = subprocess.run(test_argv(key, user, host, port, command), capture_output=True, text=True,
-                           errors="replace", timeout=40, stdin=subprocess.DEVNULL)
+                           errors="replace", timeout=40, stdin=subprocess.DEVNULL, **no_window())
     except FileNotFoundError:
         return Result("no_ssh", who)
     except subprocess.TimeoutExpired:

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core import applog
+from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
 
@@ -194,6 +195,6 @@ def save_command(p: Permissions) -> str:
 
 def save(ssh: SshMaster, p: Permissions) -> None:
     res = subprocess.run(ssh.node_argv(save_command(p)), input=json.dumps(apply(p), indent=2) + "\n",
-                         capture_output=True, text=True, timeout=60)
+                         capture_output=True, text=True, timeout=60, **no_window())
     if res.returncode != 0:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsNotSaved"))

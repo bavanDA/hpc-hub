@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog
+from ..core.paths import no_window
 from ..core.text import t
 from . import tmux
 
@@ -168,7 +169,8 @@ class Sampler:
         """Run the script until it ends or nobody watches. Gives how many samples came."""
         try:
             proc = subprocess.Popen(self.ssh.argv(tmux.on(self.node, SCRIPT)), stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace",
+                                    **no_window())
         except Exception as e:  # noqa: BLE001 - no ssh, or the connection is gone: the loop tries again later
             self._log(f"monitor: couldn't start sampling {self.node or 'the login node'}: {type(e).__name__}: {e}")
             return 0

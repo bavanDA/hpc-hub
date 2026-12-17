@@ -6,6 +6,7 @@ import subprocess
 import time
 
 from ...core import applog
+from ...core.paths import no_window
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ..guard_files import remote_lock as rl
@@ -51,7 +52,7 @@ def install(ssh: SshMaster, secret: str) -> None:
     _run(ssh, _install_bin(ssh))
     # the secret goes through stdin, so it never shows up in ps on the shared login node
     res = subprocess.run(ssh.node_argv(f"~/{BIN} setup --stdin"), input=secret + "\n", capture_output=True, text=True,
-                         timeout=60)
+                         timeout=60, **no_window())
     if res.returncode != 0:
         raise OSError(res.stderr.strip() or t("backend.agents.lock.setupFailed"))
 

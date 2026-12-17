@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, stall
+from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import message, t
 
@@ -115,7 +116,7 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
     through the laptop), on job's compute node when there is one. Copying again only sends what changed."""
     progress.total = total or total_size(ssh, src)
     proc = subprocess.Popen(ssh.argv(rsync_command(src, dest_dir, skip, job)), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **no_window())
     pid, line, ended = [0], b"", threading.Event()
 
     def stop_when_asked():  # rsync says nothing while it lists the files: Stop can't wait for its next line

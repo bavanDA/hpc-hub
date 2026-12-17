@@ -8,6 +8,7 @@ import subprocess
 import time
 
 from ...agents import newest, research
+from ...core.paths import no_window
 from ...core.text import t
 from ...terminals import tmux
 from ..hub import hub
@@ -116,7 +117,7 @@ def gh_token(cluster: str, token: str) -> dict:
     script = research.gh_token_script()
     try:
         res = subprocess.run(s.ssh.argv(f"bash -c {shlex.quote(script)}"), input=token + "\n", capture_output=True,
-                             text=True, timeout=120)
+                             text=True, timeout=120, **no_window())
     except subprocess.TimeoutExpired as e:
         raise RuntimeError(t("backend.research.tokenTimeout")) from e
     got = research.parse(res.stdout or "")
