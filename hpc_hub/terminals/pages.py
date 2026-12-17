@@ -52,10 +52,17 @@ def where(path: str, cwd: str = "", session: str = "") -> str:
 
 
 def pack(folder: str, names: list[str]) -> str:
-    """Shell line: the files (relative to folder) that are there, as a tar in base64. Missing ones are left out."""
-    files = " ".join(shlex.quote(n) for n in names)
+    """Shell line: the files (relative to folder) that are there, as a tar in base64. Missing ones are left out, and so
+    is a name that leaves the folder or starts with "-" (an older tar may read a -T name as one of its options)."""
+    files = " ".join(shlex.quote(n) for n in names if inside(n))
     return (f"cd -- {shlex.quote(folder)} && for f in {files}; do [ -f \"$f\" ] && printf '%s\\0' \"$f\"; done "
             f"| tar --null -T - -cf - | head -c {MAX_PAGE + 1} | base64 -w0")
+
+
+def inside(name: str) -> bool:
+    """A path from the page's folder that stays in it and can't be taken for an option."""
+    norm = posixpath.normpath(name) if name else ""
+    return bool(norm) and norm not in (".", "..") and not norm.startswith(("-", "/", "../"))
 
 
 def references(text: str, of: str = "") -> list[str]:
@@ -68,7 +75,7 @@ def references(text: str, of: str = "") -> list[str]:
         if not ref or re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I) or ref.startswith(("/", "\\")):
             continue
         norm = posixpath.normpath(posixpath.join(here, ref))
-        if norm.startswith("..") or norm in (".", "") or norm in out:
+        if norm.startswith("..") or not inside(norm) or norm in out:
             continue
         out.append(norm)
     return out

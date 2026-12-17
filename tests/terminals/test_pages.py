@@ -179,3 +179,16 @@ def test_a_page_that_links_to_another_page_still_opens(tmp_path):
     (site / "index.html").symlink_to("real.htm")
     got = pages.fetch(sh, str(site / "index.html"), str(tmp_path / "here"))
     assert got.name == "real.htm" and got.read_text() == "<p>hi</p>"
+
+
+@pytest.mark.parametrize("bad", ["--checkpoint-action=exec=touch_PWNED", "-C", "/etc/passwd", "../secret.txt",
+                                 "img/../../secret.txt"])
+def test_pack_never_hands_tar_an_option_or_a_file_outside_the_folder(bad):
+    """The names come from the page (the agent can write it): one that starts with "-" could be read as one of tar's
+    options by a tar that reads -T names as options, and none may leave the page's folder."""
+    line = pages.pack("/home/jdoe/site", ["index.html", bad])
+    assert "index.html" in line and bad not in line
+
+
+def test_references_never_start_with_a_dash():
+    assert pages.references('<img src="--checkpoint=1"><img src="-x.png"><img src="a.png">') == ["a.png"]
