@@ -30,9 +30,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ..core import applog
+from ..core import applog, ssh_bridge
 from ..core.config import ClusterConfig
-from ..core.paths import SSO_BIN, WINDOWS, resources_dir, runtime_dir
+from ..core.paths import SSO_BIN, WINDOW_ID, WINDOWS, resources_dir, runtime_dir
 from ..core.text import t
 from . import key_page_proxy, vpn_android, vpn_helper
 from .vpn import VpnError
@@ -95,11 +95,21 @@ def _last_copy(found: tuple[Path, Path]) -> tuple[Path, Path] | None:
     def whole(home: Path) -> bool:
         return (bool(_OURS.fullmatch(home.name)) and (home / DONE).is_file() and (home / TUNNEL).is_file()
                 and (home / "openconnect" / OPENCONNECT).is_file())
-    try:
-        homes = sorted((h for h in _copies().iterdir() if whole(h)), key=lambda h: (h / DONE).stat().st_mtime)
-    except OSError:  # quiet: no copies; missing() says which program isn't there
+    roots = [_copies()]
+    if WINDOWS:  # an earlier copy before _copies() moved out of the install folder (%LOCALAPPDATA%\HPC Hub)
+        legacy = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "HPC Hub" / "vpn"
+        if legacy != roots[0]:
+            roots.append(legacy)
+    found_homes = []
+    for root in roots:
+        try:
+            found_homes.extend(h for h in root.iterdir() if whole(h))
+        except OSError:  # quiet: no copies there; missing() says which program isn't there
+            continue
+    if not found_homes:
         return None
-    return (homes[-1] / "openconnect" / OPENCONNECT, homes[-1] / TUNNEL) if homes else None
+    homes = sorted(found_homes, key=lambda h: (h / DONE).stat().st_mtime)
+    return (homes[-1] / "openconnect" / OPENCONNECT, homes[-1] / TUNNEL)
 
 
 KEEP_DAYS = 7  # another version's copy unused this long goes (a VPN still running from it was used since)
@@ -109,9 +119,11 @@ _HALF = re.compile(r"\.[0-9a-f]{16}\.\d+")  # one being made: .<copy>.<process>
 
 
 def _copies() -> Path:
-    """Where the copies go: %LOCALAPPDATA%\\HPC Hub\\vpn on Windows, <data>/hpc-hub/vpn elsewhere."""
+    """Where the copies go: %LOCALAPPDATA%\\local.hpchub.HpcHub\\vpn on Windows (outside %LOCALAPPDATA%\\HPC Hub,
+    where the NSIS installer installs the app and its preinstall hook stops every running program),
+    <data>/hpc-hub/vpn elsewhere."""
     if WINDOWS:
-        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "HPC Hub" / "vpn"
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / WINDOW_ID / "vpn"
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub" / "vpn"
 
 
@@ -387,11 +399,12 @@ class LocalVpn(vpn_android.AndroidVpn):
                 fd = None
         stderr: int = fd if fd is not None else subprocess.DEVNULL
         try:
+            env = ssh_bridge.clean_env()
             if WINDOWS:
                 return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr,
-                                        creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+                                        creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, env=env)
             return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr,
-                                    start_new_session=True)
+                                    start_new_session=True, env=env)
         finally:
             if fd is not None:
                 os.close(fd)

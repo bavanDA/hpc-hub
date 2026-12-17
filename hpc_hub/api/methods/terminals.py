@@ -403,4 +403,4 @@ def resize(id: int, cols: int, rows: int) -> None:
 def close(id: int) -> None:
     """Detach: the channel closes (tmux keeps the session); term-exit follows."""
     if channel := _channel(id):
-        channel.close()
+        channel.close(wait=0.5)

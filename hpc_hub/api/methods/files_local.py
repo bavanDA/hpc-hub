@@ -5,16 +5,19 @@ import os
 import posixpath
 import re
 import shutil
+import sys
 from pathlib import Path
 
-from ...core import downloads, stall, text
+from ...core import config, downloads, stall, text
 from ...files import local_clipboard, remote_fs, transfer
 from ...files.status import size_text
 from ..hub import hub
 from ..server import method
 from .files_copy import Transfer, emit, start
+from .preferences import profiles_on
 
 LOCAL_EVERY = 0.5  # seconds between reads of a download's size on disk
+WINDOWS = sys.platform == "win32"
 REMOTE_EVERY = 2.0  # seconds between asks for an upload's size on the cluster
 
 
@@ -57,6 +60,19 @@ def safe_name(name: str) -> str:
     return "" if name.strip("._ ") == "" else name
 
 
+def own_name(name: str, windows: bool | None = None) -> str:
+    """A file's name on the cluster as its name here, "" when it can't be one. On Windows a backslash, a colon or a
+    device name in it would make the name a path out of the folder ("..\\..\\Startup\\x.bat", "C:x.bat"): anyone who
+    can name a file in a shared folder chooses it, so there they become "_" (as safe_name does). Elsewhere a name
+    from the cluster has no "/" and stays as it is (run_12:30.log), but never "." or ".."."""
+    if WINDOWS if windows is None else windows:
+        name = BAD_IN_NAME.sub("_", name).rstrip(". ")  # Windows cuts dots and spaces at the end itself
+        if name.split(".")[0].upper() in WINDOWS_DEVICES:
+            name = "_" + name
+        return "" if name.strip(". ") == "" else name
+    return "" if name in ("", ".", "..") or "/" in name or "\0" in name else name
+
+
 def _remove(path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path, ignore_errors=True)
@@ -88,8 +104,11 @@ def here_folder(cluster: str) -> str:
 
 @method("files.open_here")
 def open_here(path: str) -> None:
-    """Open a file saved under Downloads/HPC Hub with this computer's app for it."""
-    downloads.open_here(path)
+    """Open a file saved under Downloads/HPC Hub with this computer's app for it (or the default Chrome profile
+    for an HTML page)."""
+    app = config.load_app(config.APP_FILE)
+    profile = app.browser_profile if profiles_on(app) else ""
+    downloads.open_here(path, profile=profile)
 
 
 @method("files.show_here")
@@ -151,7 +170,7 @@ def download(cluster: str, remote_path: str, local_dir: str, name: str = "") -> 
     s = hub().connected(cluster)
     folder = Path(local_dir).expanduser()
     folder.mkdir(parents=True, exist_ok=True)
-    name = safe_name(name) or posixpath.basename(remote_path.rstrip("/"))
+    name = safe_name(name) or own_name(posixpath.basename(remote_path.rstrip("/")))
     if not name:
         raise ValueError(text.t("backend.files.pickToDownload"))
     target = free_name(folder, name)

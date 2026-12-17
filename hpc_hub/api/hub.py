@@ -96,6 +96,12 @@ class Hub:
             except Exception as e:  # noqa: BLE001 - a cluster we can't pick up stays disconnected
                 say(s, f"Couldn't pick up the connection from before: {type(e).__name__}: {e}")
                 applog.note(traceback.format_exc().rstrip())
+        from ..core import ssh_keeper
+        if ssh_keeper.enabled():
+            try:
+                ssh_keeper.sync_keeper()
+            except Exception as e:  # noqa: BLE001 - keeper sync is best-effort on startup
+                applog.note(f"ssh-keeper: startup sync failed: {type(e).__name__}: {e}")
 
     def use_clusters(self, ids: list[str]) -> None:
         """Change which clusters the app shows (first run, or Settings). A connected one can't be dropped."""

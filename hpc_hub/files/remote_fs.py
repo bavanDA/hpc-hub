@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from ..core import applog, stall
+from ..core import applog, ssh_bridge, stall
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import transfer
@@ -232,7 +232,8 @@ def _piped(code: int, out: bytes, err: bytes) -> str:
 def pipe(ssh: SshMaster, script: str, args: list[str], data: bytes, timeout: float = 300) -> str:
     """Run a bash script on the cluster with args, data on its stdin. Its stdout; FsError with its last error."""
     cmd = f"bash -c {q(script)} _ " + " ".join(q(a) for a in args)
-    res = subprocess.run(ssh.node_argv(cmd), input=data, capture_output=True, timeout=timeout)
+    argv = ssh.node_argv(cmd)
+    res = subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=ssh_bridge.env_for(argv))
     return _piped(res.returncode, res.stdout, res.stderr)
 
 
@@ -243,7 +244,9 @@ def pipe_file(ssh: SshMaster, script: str, args: list[str], data: BinaryIO, sent
               timeout: float = 900) -> str:
     """pipe for an open file, a piece at a time: sent(bytes so far) after each, for a percentage."""
     cmd = f"bash -c {q(script)} _ " + " ".join(q(a) for a in args)
-    p = subprocess.Popen(ssh.node_argv(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    argv = ssh.node_argv(cmd)
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         env=ssh_bridge.env_for(argv))
     late = threading.Timer(timeout, p.kill)  # a dead connection leaves the write below waiting for ever
     late.start()
     try:

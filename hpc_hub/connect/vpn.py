@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
-from ..core import applog
+from ..core import applog, ssh_bridge
 from ..core.config import ClusterConfig
 from ..core.paths import SSO_BIN, WINDOWS, runtime_dir
 from ..core.text import t
@@ -71,7 +71,7 @@ def run_interactive(
     """
     proc = subprocess.Popen(
         argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        start_new_session=True, env=env, creationflags=0x0800_0000 if WINDOWS else 0,  # no console window
+        start_new_session=True, env=ssh_bridge.clean_env(env), creationflags=0x0800_0000 if WINDOWS else 0,
     )
     chunks: queue.Queue = queue.Queue()
 

@@ -30,6 +30,7 @@ On each cluster, ~/.hpc-hub/runs/<run>/ (that cluster's own):
 
 import base64
 import json
+import re
 import secrets
 import shlex
 import time
@@ -54,6 +55,9 @@ RUNS = ".hpchub/runs"  # on that branch
 HOME_RUNS = ".hpc-hub/runs"  # under $HOME on each cluster
 JOB_PREFIX = "hpc-hub-run-"  # never a node to reuse (connect/nodes.py NOT_REUSED)
 FIX_TRIES = 2
+# A run's id goes into shell lines and file names on every cluster of the run, and HPC Hub reads it from run.json on
+# GitHub, which the agent can write: one that isn't like this never reaches a shell (new_run_id makes them)
+RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SIZES = ("max_node_mem_gb", "max_node_cores")  # a cluster's biggest node, kept in run.json for its plan
 BILLING = ("partition", "account", "qos")  # the queue, group and priority picked for a cluster; none: its settings'
 
@@ -72,6 +76,13 @@ def new_run_id() -> str:
     return "r" + secrets.token_hex(3)
 
 
+def checked(run_id: str) -> str:
+    """The run id, when it is one (RUN_ID); else ValueError."""
+    if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+        raise ValueError(t("backend.multirun.badRunId", run=str(run_id)[:80]))
+    return run_id
+
+
 def job_name(run_id: str, job: str) -> str:
     return f"{JOB_PREFIX}{run_id}-{job}"
 
@@ -81,17 +92,17 @@ def watcher_name(run_id: str) -> str:
 
 
 def folder(run_id: str) -> str:
-    return f"{RUNS}/{run_id}"
+    return f"{RUNS}/{checked(run_id)}"
 
 
 def base(run_id: str) -> str:
     """The run's folder on a cluster, as a shell word."""
-    return f'"$HOME"/{HOME_RUNS}/{run_id}'
+    return f'"$HOME"/{HOME_RUNS}/{checked(run_id)}'
 
 
 def sync_bin(run_id: str) -> str:
     """The scripts in the cluster's sync clone, as a shell word."""
-    return f'"$HOME"/{HOME_RUNS}/{run_id}/sync/{RUNS}/{run_id}/bin'
+    return f'"$HOME"/{HOME_RUNS}/{checked(run_id)}/sync/{RUNS}/{run_id}/bin'
 
 
 def normalized(run: dict) -> dict:

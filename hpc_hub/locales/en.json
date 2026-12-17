@@ -6846,7 +6846,10 @@
       "fileMissing": "Can't open {file}: the file isn't there",
       "connectFailed": "connect to host {host} port {port}: {error}",
       "notConnected": "Not connected to the cluster",
-      "noSsh": "SSH could not be started on this computer: {error}. Install OpenSSH and try again."
+      "noSsh": "SSH could not be started on this computer: {error}. Install OpenSSH and try again.",
+      "keeperSlow": "HPC Hub's SSH helper took too long to start. Connect again.",
+      "keeperUnreachable": "HPC Hub could not reach its SSH helper: {error}",
+      "keeperStopped": "HPC Hub's SSH helper stopped while you were signing in: {error}"
     },
     "pairing": {
       "wrongCode": "This code was made for another phone code. Type the code shown on this phone on the desktop again.",
@@ -7466,6 +7469,7 @@
       "marksUnchecked": "Could not check the marks",
       "pageTooBig": "The page and its files are over {mb} MB",
       "pageNotFound": "Could not find {path}",
+      "pageNotPage": "{path} is not a web page (.html), so it was not opened",
       "pageUnread": "Could not read {path}",
       "tooMuchText": "That's too much text to send at once",
       "tmuxFailed": "tmux command failed",
@@ -7958,7 +7962,8 @@
       "capBad": "The SU cap on {cluster} must be a whole number of SU, or empty for none.",
       "capNoRun": "Run {run} isn't on {cluster}.",
       "capOld": "This run was set up by an older HPC Hub, so {cluster} has no SU cap for it. A new run has one.",
-      "capFailed": "The SU cap on {cluster} couldn't be changed: {error}"
+      "capFailed": "The SU cap on {cluster} couldn't be changed: {error}",
+      "badRunId": "\"{run}\" is not the name of a run."
     },
     "servers": {
       "noSlurm": "{name} doesn't have Slurm.",

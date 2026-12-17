@@ -79,6 +79,21 @@ describe('a terminal while the laptop sleeps', () => {
     expect(call).toHaveBeenCalledWith('app.ready_to_sleep')
   })
 
+  it('waits for ptyClose to finish before saying ready_to_sleep', async () => {
+    getState().tabs.splice(0)
+    const tab = await opened()
+    let finishClose!: () => void
+    vi.mocked(ptyClose).mockImplementationOnce(() => new Promise<void>((r) => { finishClose = r }))
+    h.listeners.sleeping({})
+    await flush()
+    expect(ptyClose).toHaveBeenCalledWith(1)
+    expect(tab.pty).toBeNull()
+    expect(call).not.toHaveBeenCalledWith('app.ready_to_sleep')
+    finishClose()
+    await flush()
+    expect(call).toHaveBeenCalledWith('app.ready_to_sleep')
+  })
+
   it('attaches again once the login answers after waking', async () => {
     const tab = await opened()
     h.listeners.sleeping({})

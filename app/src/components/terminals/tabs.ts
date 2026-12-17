@@ -294,25 +294,28 @@ const napping = new WeakSet<Tab>()
 const SLEEP_NOTE = 'Paused while the laptop sleeps. It comes back when you do.'
 
 /** note: what the paused tab says (the phone app pauses them while it is out of sight, mobile/src/parts/away.ts). */
-export function sleepNow(tabs: Tab[] = getState().tabs, note: string = SLEEP_NOTE) {
+export function sleepNow(tabs: Tab[] = getState().tabs, note: string = SLEEP_NOTE): Promise<unknown> {
+  const closing: Promise<unknown>[] = []
   for (const tab of tabs) {
     if (!tab.session || tab.pty === null || tab.ended) continue
     napping.add(tab)
-    letGo(tab, note)
+    closing.push(letGo(tab, note))
   }
+  return Promise.allSettled(closing)
 }
 
 /** The tab stops showing its session, which runs on: attachAgain shows it again. note: what the tab says meanwhile,
  * with a button when there is something to do about it. */
-export function letGo(tab: Tab, note: string, button?: string, action?: () => void) {
+export function letGo(tab: Tab, note: string, button?: string, action?: () => void): Promise<void> {
   const id = tab.pty
   runs.delete(tab)
   tab.argv = null
   tab.pty = null  // closing takes its exit handler away, so the tab is set as ended here
   tab.ended = true
   tab.input.splice(0).forEach((h) => h.dispose())
-  if (id !== null) ptyClose(id).catch(noted('Could not close a terminal'))
+  const closed = id !== null ? ptyClose(id).catch(noted('Could not close a terminal')).then(() => {}) : Promise.resolve()
   lostNote(tab, note, button, action)
+  return closed
 }
 
 /** The cluster's login answered after waking, or it signed in again: its paused terminals attach again. */
@@ -325,7 +328,8 @@ export function wake(cluster: string, tabs: Tab[] = getState().tabs) {
 }
 
 on('sleeping', () => {
-  sleepNow()
-  call('app.ready_to_sleep').catch(() => {})  // quiet: rpc.ts keeps the failed call
+  void sleepNow().finally(() => {
+    call('app.ready_to_sleep').catch(() => {})  // quiet: rpc.ts keeps the failed call
+  })
 })
 on('awake', (d) => wake((d as { cluster: string }).cluster))

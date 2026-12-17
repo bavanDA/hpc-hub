@@ -44,3 +44,20 @@ def test_profile_names_are_read_as_utf8_as_on_windows(tmp_path, monkeypatch):
     found = browser.profiles(tmp_path)
     assert [(p.folder, p.name) for p in found] == [("Default", "Café"), ("Profile 2", "فیزیک")]
     assert browser.find("café", found).folder == "Default"
+
+
+def test_open_file_opens_only_html_pages_in_the_profile(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(browser, "chrome", lambda: "/usr/bin/chrome")
+    monkeypatch.setattr(browser, "find", lambda name: browser.Profile("Profile 1", "Work"))
+    monkeypatch.setattr(browser.subprocess, "Popen", lambda argv, **kw: calls.append(argv))
+    page = tmp_path / "report.html"
+    page.write_text("<h1>hi</h1>")
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.5")
+    assert browser.open_file(page, "Work") is True
+    assert calls == [["/usr/bin/chrome", "--profile-directory=Profile 1", "--", page.resolve().as_uri()]]
+    assert browser.open_file(pdf, "Work") is False
+    assert browser.open_file(tmp_path / "missing.html", "Work") is False
+    assert browser.open_file(page, "") is False
+    assert len(calls) == 1

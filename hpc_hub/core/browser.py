@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import applog
+from . import applog, ssh_bridge
 
 CHROME_BINS = ["google-chrome", "google-chrome-stable", "chromium-browser", "chromium"]  # Linux, on PATH
 MAC_APPS = ["Google Chrome.app/Contents/MacOS/Google Chrome", "Chromium.app/Contents/MacOS/Chromium"]
@@ -80,16 +80,33 @@ def find(name: str, found: list[Profile] | None = None) -> Profile | None:
     return next((p for p in (profiles() if found is None else found) if p.name.lower() == want), None) if want else None
 
 
-def open_url(url: str, profile_name: str) -> bool:
-    """True if Chrome took it; False means: use the system browser. Web links only, after "--", so a link
-    from a server can never pass as a Chrome option."""
+HTML_EXTS = (".html", ".htm")
+
+
+def _launch(target: str, profile_name: str) -> bool:
     binary, p = chrome(), find(profile_name)
-    if not (binary and p and url.lower().startswith(("https://", "http://"))):
+    if not (binary and p):
         return False
     try:
-        subprocess.Popen([binary, f"--profile-directory={p.folder}", "--", url], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        subprocess.Popen([binary, f"--profile-directory={p.folder}", "--", target], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         env=ssh_bridge.clean_env())
     except OSError as e:  # Chrome went away since it was found, or can't be run: the system browser opens it
         applog.note(f"browser: couldn't start Chrome ({binary}): {type(e).__name__}: {e}; using the system browser")
         return False
     return True
+
+
+def open_url(url: str, profile_name: str) -> bool:
+    """True if Chrome took it; False means: use the system browser. Web links only, after "--", so a link
+    from a server can never pass as a Chrome option."""
+    if not url.lower().startswith(("https://", "http://")):
+        return False
+    return _launch(url, profile_name)
+
+
+def open_file(path: Path, profile_name: str) -> bool:
+    """True if Chrome took a saved HTML page in that profile; False means: use the system opener."""
+    if not profile_name or path.suffix.lower() not in HTML_EXTS or not path.is_file():
+        return False
+    return _launch(path.resolve().as_uri(), profile_name)

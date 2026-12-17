@@ -112,3 +112,19 @@ def test_an_opener_that_fails_is_logged(tmp_path, monkeypatch):
     monkeypatch.setattr(downloads.threading, "Thread", Now)
     downloads.open_here(str(page))
     assert lines == ["xdg-open couldn't open a saved file (exit code 4)"]
+
+
+def test_open_here_uses_chosen_chrome_profile_for_html_pages(tmp_path, monkeypatch):
+    page = _saved(tmp_path, monkeypatch)
+    pdf = page.parent / "notes.pdf"
+    pdf.write_bytes(b"%PDF-1.5")
+    chrome_calls, sys_calls = [], []
+    monkeypatch.setattr(downloads.browser, "open_file",
+                        lambda p, prof: chrome_calls.append((p, prof)) or p.suffix == ".html")
+    monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: sys_calls.append(argv) or Done())
+    downloads.open_here(str(page), profile="Work")
+    assert chrome_calls == [(page, "Work")] and sys_calls == []
+    # non-HTML files still use the system app, and an empty profile skips Chrome
+    downloads.open_here(str(pdf), profile="Work")
+    downloads.open_here(str(page), profile="")
+    assert [c[-1] for c in sys_calls] == [str(pdf), str(page)]
