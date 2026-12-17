@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from hpc_hub.agents import newest
 from hpc_hub.agents import research as scripts
 from hpc_hub.api.methods import research
 from hpc_hub.core.config import ClusterConfig
@@ -68,7 +69,15 @@ def ssh(monkeypatch):
     s._log = s.said.append
     ssh.session = s
     monkeypatch.setattr(research, "hub", lambda: SimpleNamespace(connected=lambda c: s))
-    return ssh
+    # the newest versions: made up, never the real web
+    monkeypatch.setattr(newest, "SOURCES", {k: (lambda v=v: v) for k, v in NEWEST.items()})
+    newest.forget()
+    yield ssh
+    newest.forget()
+
+
+NEWEST = {"claude": "2.1.348", "claude.stable": "2.1.345", "codex": "0.178.0", "agy": "1.5.32",
+          "cursor": "2026.12.15", "gh": "2.97.0", "uv": "0.11.6"}
 
 
 def test_check_gives_each_row(ssh):
@@ -78,7 +87,7 @@ def test_check_gives_each_row(ssh):
     assert getattr(ssh, "read_too", False)  # a read: on your compute node when you have one, not the busy login node
     assert got["name"] == "Wulver" and got["arch"] == "x86_64"
     assert got["gh"] == {"installed": True, "path": "/home/jdoe/.local/bin/gh", "version": "2.96.0",
-                         "signed_in": True, "user": "jdoe", "host": "github.com"}
+                         "signed_in": True, "user": "jdoe", "host": "github.com", "update": "2.97.0"}
     assert got["lean"]["installed"] and got["lean"]["version"] == "4.36.0-rc2" and got["lean"]["elan"] == "4.2.4"
     assert not got["uv"]["installed"]
     assert got["conda"] == {"found": ["micromamba 2.8.1"], "home": "~/micromamba", "modules": ["Miniforge3"]}
@@ -201,3 +210,39 @@ def test_the_check_says_how_long_it_took_and_where(ssh):
     said = [x for x in ssh.session.said if x.startswith("Tools check took")]
     assert len(said) == 2
     assert said[0].endswith("(on the login node)") and said[1].endswith("(on n0042)")
+
+
+def test_the_check_offers_each_newer_version(ssh):
+    ssh.answer = WULVER
+    a = {x["id"]: x for x in research.check("wulver")["agents"]}
+    assert a["claude"]["update"] == "2.1.348" and a["codex"]["update"] == "0.178.0"
+    assert a["agy"]["update"] == ""  # not installed
+    assert a["cursor"]["update"] == ""  # installed another way (/usr/local/bin): its own update isn't HPC Hub's
+
+
+def test_the_check_shows_no_update_when_the_newest_cant_be_read(ssh, monkeypatch):
+    monkeypatch.setattr(newest, "SOURCES", {k: (lambda: (_ for _ in ()).throw(OSError("offline"))) for k in NEWEST})
+    ssh.answer = WULVER
+    got = research.check("wulver")
+    assert got["gh"]["update"] == "" and all(x["update"] == "" for x in got["agents"])
+
+
+@pytest.mark.parametrize("agent, line", [
+    ("claude", '"$HOME/.local/bin/claude" update'), ("codex", '"$HOME/.local/bin/codex" update'),
+    ("agy", '"$HOME/.local/bin/agy" update'), ("cursor", '"$HOME/.local/bin/cursor-agent" update')])
+def test_update_runs_the_agents_own_update_in_a_terminal(ssh, agent, line):
+    tab = research.agent_update("wulver", agent)
+    assert tab["argv"][:2] == ["ssh", "-tt"] and tab["node"] == ""  # the login node, like Install
+    assert tab["name"].startswith(f"hpchub-install-update-{agent}-") and tab["title"].startswith("Update ")
+    assert line in tab["argv"][-1] and "exec bash -l" in tab["argv"][-1]
+    with pytest.raises(ValueError):
+        research.agent_update("wulver", "nope")
+
+
+def test_update_gh_and_uv(ssh):
+    gh = research.tool_update("wulver", "gh")
+    assert gh["title"] == "Update GitHub CLI" and "sha256sum -c" in gh["argv"][-1]
+    uv = research.tool_update("wulver", "uv")
+    assert uv["title"] == "Update uv" and "uv self update" in uv["argv"][-1]
+    with pytest.raises(ValueError, match="update lean"):
+        research.tool_update("wulver", "lean")

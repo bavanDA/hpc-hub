@@ -36,13 +36,19 @@ class Request:
     created: float = 0.0
     home: str = ""  # the cluster's home folder
     error: str = ""  # the file couldn't be read as a request: answered with this
+    since: float = 0.0  # time.monotonic() here when hpchub wrote it (by the cluster's clock); 0: not known
 
 
 def list_command() -> str:
-    """The cluster's clock, then every waiting request: its file name after MARK, then its JSON."""
-    return (f'date +%s; d="$HOME"/{FOLDER}; [ -d "$d" ] || exit 0; cd "$d" || exit 0; '
-            f'for f in req-*.json; do [ -f "$f" ] || continue; printf "%s%s\\n" {shlex.quote(MARK)} "$f"; '
-            f'head -c {BIGGEST} "$f"; echo; done')
+    """The cluster's clock, then every waiting request: its file name after MARK, then its JSON. Only yours: the
+    mailbox and the folder it is in are made yours only (as workspace.py does), a mailbox that is a link or someone
+    else's is not read, and neither is a request that isn't a plain file of yours, so nobody else on the cluster can
+    put one there (their umask of 002 and a shared group, a link in an open folder)."""
+    top = FOLDER.split("/")[0]
+    return (f'date +%s; h="$HOME"/{top}; d="$HOME"/{FOLDER}; [ -d "$d" ] || exit 0; '
+            '[ -O "$h" ] && [ ! -L "$d" ] && [ -O "$d" ] && chmod 700 "$h" "$d" && cd "$d" || exit 0; '
+            'for f in req-*.json; do [ -f "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || continue; '
+            f'printf "%s%s\\n" {shlex.quote(MARK)} "$f"; head -c {BIGGEST} "$f"; echo; done')
 
 
 def parse(text: str) -> tuple[float, list[Request]]:
@@ -198,6 +204,7 @@ class Poller:
             error = req.error or t("backend.multirun.mailbox.stale")
             threading.Thread(target=self._send, args=(cid, s, req, {"ok": False, "error": error}), daemon=True).start()
             return
+        req.since = time.monotonic() - max(0.0, clock - req.created)  # hpchub's wait counts from then
         threading.Thread(target=self._answer, args=(cid, s, req), name=f"hpchub-{req.op}", daemon=True).start()
 
     def _answer(self, cid: str, s, req: Request) -> None:

@@ -13,8 +13,7 @@ def app_file(tmp_path, monkeypatch):
 OFF = {"experimental_papers": False, "experimental_skills": False, "experimental_schedules": False}
 # 2026-12-12: the window's text size, and the font and sizes of terminals and code
 FONTS = {"text_size": "normal", "mono_font": "", "terminal_font_size": 14, "code_font_size": 13}
-# 2026-12-15: what VPN only connects, HPC Hub only by default (tests/connect/test_vpn_only_kind.py)
-REST = {**FONTS, "vpn_only_for": "hpc_hub"}
+REST = {**FONTS}
 
 
 def test_defaults(app_file):

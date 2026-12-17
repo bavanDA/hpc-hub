@@ -12,14 +12,45 @@ export const setAsk = (fn: Ask | null) => { ask = fn }
 
 let known: Profiles | null = null
 
-/** The Chrome profiles and the default, read once; Preferences calls forgetProfiles() after a change. None unless
- *  Settings > Advanced > Links > "Choose a Chrome profile for links" is on: then the backend doesn't look at Chrome. */
+/** The Chrome profiles and the default; Preferences calls forgetProfiles() after a change. None unless
+ *  Settings > Advanced > Links > "Choose a Chrome profile for links" is on: then the backend doesn't look at Chrome.
+ *  A list is kept once found; none, or a call that failed, is asked again next time: kept, one miss (the backend
+ *  busy at start, Chrome's file read while Chrome rewrote it) meant no picker and a greyed-out default until HPC Hub
+ *  restarted (2026-12-16 owner: "it used to ask which browser ... the default doesn't work"). */
 export function getProfiles(): Promise<Profiles> {
-  profiles ??= call<Profiles>('browser.profiles').catch(() => ({ profiles: [], default: '' }))
-    .then((p) => { known = p; return p })
-  return profiles
+  if (profiles) return profiles
+  const asked: Promise<Profiles> = call<Profiles>('browser.profiles')
+    .catch(() => ({ profiles: [], default: '' }))  // quiet: rpc.ts keeps the failed call; asked again next time
+    .then((p) => {
+      known = p
+      if (!p.profiles.length && profiles === asked) profiles = null
+      return p
+    })
+  profiles = asked
+  return asked
 }
-export const forgetProfiles = () => { profiles = null }
+const PROFILES_KEY = 'hpchub-profiles-changed'
+let rev = 0
+
+export const forgetProfiles = () => {
+  profiles = null
+  known = null
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(PROFILES_KEY, `${Date.now()}-${++rev}`)
+  } catch {  // quiet: storage blocked; only another window already open misses the notice
+  }
+}
+
+/** This window drops its cached Chrome profiles when Settings changes them in another window (a tab's own window
+ *  has no Settings). Answers how to stop. */
+export function followProfiles(): () => void {
+  const on = (e: StorageEvent) => {
+    if (e.key === PROFILES_KEY) { profiles = null; known = null }
+  }
+  window.addEventListener('storage', on)
+  return () => window.removeEventListener('storage', on)
+}
 
 /** Whether links may open in another Chrome profile (the switch is on and Chrome has some), as last read: a
  *  right-click menu, which can't wait, offers "Open in another Chrome profile" only then. */

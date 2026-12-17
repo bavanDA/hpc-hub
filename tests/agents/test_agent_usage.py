@@ -315,6 +315,7 @@ def test_slow_agy_is_cut_short_and_never_blanks_other_agents(tmp_path):
 def test_codex_scan_reads_only_a_few_newest_files(tmp_path):
     # the limits sit in an older file behind newer, big files without any: never read 100 MB to find them
     _codex_record(tmp_path, day="01", name="rollout-old.jsonl")
+    (tmp_path / ".codex" / "auth.json").write_text('{"tokens": true}')
     filler = (json.dumps({"payload": {"text": "x" * 1000}}) + "\n") * 3000
     later = time.time() + 10
     for i in range(4):
@@ -330,6 +331,7 @@ def test_codex_scan_lists_a_bounded_number_of_files(tmp_path):
     # the newest day's 250 files fill the listing; an older day is never walked
     day = tmp_path / ".codex" / "sessions" / "2026" / "12" / "15"
     day.mkdir(parents=True)
+    (tmp_path / ".codex" / "auth.json").write_text('{"tokens": true}')
     for i in range(250):
         (day / f"rollout-{i:03d}.jsonl").write_text("{}\n")
     old = _codex_record(tmp_path, day="01", name="rollout-old.jsonl")
@@ -368,3 +370,92 @@ def test_claude_json_usage_found_after_a_quoted_look_alike(tmp_path):
         "cachedUsageUtilization": _claude_cached(62)}))
     by_id = {a["id"]: a for a in agent_usage.read(LocalHomeSsh(tmp_path))["agents"]}
     assert by_id["claude"]["windows"][0]["left"] == 38
+
+
+def test_the_claude_json_fetched_last_wins(tmp_path):
+    # an old ~/.claude/.claude.json (CLAUDE_CONFIG_DIR set once) never hides the current ~/.claude.json
+    (tmp_path / ".claude").mkdir()
+    old = _claude_cached(90)
+    old["fetchedAtMs"] -= 3 * 86400 * 1000
+    (tmp_path / ".claude" / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": old}))
+    (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": _claude_cached(10)}))
+    by_id = {a["id"]: a for a in agent_usage.read(LocalHomeSsh(tmp_path))["agents"]}
+    assert by_id["claude"]["windows"][0]["left"] == 90
+    assert by_id["claude"]["as_of"] > time.time() - 60
+
+
+def _usage_report(limits):
+    return {"type": "assistant", "local_command_run": {"command": "usage", "args": ""},
+            "usage_report": {"session": {"total_cost_usd": 0}, "rate_limits": {"limits": limits}}}
+
+
+def _fake_claude(home, body: str):
+    local_bin = home / ".local" / "bin"
+    local_bin.mkdir(parents=True, exist_ok=True)
+    exe = local_bin / "claude"
+    exe.write_text(f"#!{sys.executable}\nimport json, sys\n"
+                   f"open({str(home / 'claude-argv.json')!r}, 'w').write(json.dumps(sys.argv[1:]))\n{body}\n")
+    exe.chmod(0o755)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake claude is a #! script")
+def test_a_click_asks_claude_code_its_usage_now(tmp_path):
+    # the cached copy is old; a click (fresh) asks Claude Code's own /usage in a separate process
+    (tmp_path / ".claude").mkdir()
+    stale = _claude_cached(62)
+    stale["fetchedAtMs"] -= 2 * 86400 * 1000
+    (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": stale}))
+    future = "2026-12-20T22:00:00+00:00"
+    lines = [{"type": "system", "subtype": "init"}, _usage_report([
+        {"kind": "session", "group": "session", "percent": 40, "resets_at": future, "scope": None},
+        {"kind": "weekly_all", "group": "weekly", "percent": 6, "resets_at": future, "scope": None},
+        {"kind": "weekly_scoped", "group": "weekly", "percent": 0, "resets_at": future,
+         "scope": {"model": {"display_name": "Fable"}, "surface": None}},
+    ]), {"type": "result", "subtype": "success", "total_cost_usd": 0}]
+    _fake_claude(tmp_path, f"for d in {lines!r}:\n    print(json.dumps(d))")
+
+    # opening the chat reads the cached copy only, Claude Code is not run
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
+    assert by_id["claude"]["windows"][0]["left"] == 38
+    assert not (tmp_path / "claude-argv.json").exists()
+
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path), fresh=True)["agents"]}
+    claude = by_id["claude"]
+    assert [(w["label"], w["left"]) for w in claude["windows"]] == [
+        ("5-hour", 60), ("Weekly", 94), ("Weekly · Fable", 100)]
+    assert claude["as_of"] > time.time() - 60
+    argv = json.loads((tmp_path / "claude-argv.json").read_text())
+    assert argv[:2] == ["-p", "/usage"] and "--no-session-persistence" in argv
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake claude is a #! script")
+@pytest.mark.parametrize("body", ["sys.exit(1)", "print('{}')", "print(json.dumps({'usage_report': None}))",
+                                  "print(json.dumps({'usage_report': {'rate_limits': None}}))"])
+def test_claude_code_without_an_answer_leaves_the_cached_copy(tmp_path, body):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": _claude_cached(62)}))
+    _fake_claude(tmp_path, body)
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path), fresh=True)["agents"]}
+    assert by_id["claude"]["windows"][0]["left"] == 38
+
+
+def test_unsigned_in_agents_are_hidden_from_usage(tmp_path):
+    """Config folders left behind without an active sign-in (e.g. ~/.cursor on Yale) must not show up."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".gemini" / "antigravity-cli").mkdir(parents=True)
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor" / "cli-config.json").write_text(json.dumps({"version": 1}))
+    cfg_cursor = tmp_path / ".config" / "cursor"
+    cfg_cursor.mkdir(parents=True)
+    # Signed-out Cursor auth.json (written by `cursor-agent logout`) must stay hidden
+    (cfg_cursor / "auth.json").write_text(json.dumps({"signedOut": True}))
+    if sys.platform != "win32":
+        _fake_agy(tmp_path, "import sys\nsys.exit(1)")
+
+    assert agent_usage.read(BinSsh(tmp_path))["agents"] == []
+
+    # Once Cursor has an active token in ~/.config/cursor/auth.json, its card appears
+    (cfg_cursor / "auth.json").write_text(json.dumps({"accessToken": "tok"}))
+    by_id = {a["id"]: a for a in agent_usage.read(BinSsh(tmp_path))["agents"]}
+    assert set(by_id) == {"cursor"}

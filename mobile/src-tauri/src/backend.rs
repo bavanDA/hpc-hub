@@ -15,12 +15,24 @@ pub struct Backend {
     child: Mutex<Child>,
 }
 
+impl Backend {
+    pub fn send_line(&self, line: &str) -> Result<(), String> {
+        let mut stdin = self.stdin.lock().map_err(|e| e.to_string())?;
+        let stdin = stdin.as_mut().ok_or("The backend has stopped")?;
+        writeln!(stdin, "{}", line.trim()).and_then(|_| stdin.flush()).map_err(|e| e.to_string())
+    }
+
+    /// Send a JSON-RPC notification straight to the Python backend without going through the WebView.
+    pub fn notify(&self, method: &str, params: serde_json::Value) -> Result<(), String> {
+        let msg = serde_json::json!({ "jsonrpc": "2.0", "method": method, "params": params });
+        self.send_line(&msg.to_string())
+    }
+}
+
 /// One JSON-RPC message from the UI to the backend.
 #[tauri::command]
 pub fn rpc_send(line: String, backend: State<Backend>) -> Result<(), String> {
-    let mut stdin = backend.stdin.lock().map_err(|e| e.to_string())?;
-    let stdin = stdin.as_mut().ok_or("The backend has stopped")?;
-    writeln!(stdin, "{}", line.trim()).and_then(|_| stdin.flush()).map_err(|e| e.to_string())
+    backend.send_line(&line)
 }
 
 pub fn start(app: &AppHandle) -> std::io::Result<Backend> {

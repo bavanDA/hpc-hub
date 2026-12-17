@@ -128,6 +128,12 @@ export const answers: Record<string, unknown> = {
     return { replaced: false }
   },
   'chat.stop': () => ({ stopped: false }),
+  // Restart: asks first while the demo's Claude replies, then goes on with the same chat
+  'tools.agent_restart': ({ force }: { force?: boolean }) => {
+    if (Date.now() < busyUntil && !force) return { restarted: false, busy: true }
+    busyUntil = 0
+    return { restarted: true, resumed: true }
+  },
   'chat.clear': () => ({ cleared: false }),
   'chat.close_menu': () => ({ closed: false }),
   'chat.mode': ({ mode: m }: { mode: Screen['mode'] }): Screen => { mode = m; return { busy: false, mode, ask: answered ? null : ASK } },

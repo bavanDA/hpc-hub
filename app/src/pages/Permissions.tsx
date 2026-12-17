@@ -9,6 +9,8 @@ import { EButton } from '../components/e/EButton'
 import { EmptyState } from '../components/e/EmptyState'
 import { EPage } from '../components/e/EPage'
 import { IconBtn } from '../components/e/IconBtn'
+import { SaveAsk } from '../components/e/SaveAsk'
+import { saveThen } from '../components/e/saveThen'
 import { Section } from '../components/e/Section'
 import { ToggleRow } from '../components/e/ToggleRow'
 import { askLabel } from '../components/permissions/asks'
@@ -67,15 +69,18 @@ export function Permissions() {
   }
   const numbersOk = !draft || !perm?.lock.set_up || lockOk(draft.lock)
 
-  const save = () => {
-    if (!draft || !perm) return
+  /** true once saved; a failed save says why and answers false */
+  const save = (): Promise<boolean> => {
+    if (!draft || !perm) return Promise.resolve(false)
     setSaving(true)
-    call<ClaudePermissions>('permissions.save', { cluster, allowed: draft.allowed, trash: draft.trash, ask: draft.ask,
-      accept_edits: draft.accept_edits, lock_config: perm.lock.set_up ? draft.lock : null })
-      .then((p) => { show(p); toast(t('app.permissionsPage.saved', { name })) })
-      .catch((e: Error) => toast(t('app.permissionsPage.couldNotSave', { error: e.message })))
+    return call<ClaudePermissions>('permissions.save', { cluster, allowed: draft.allowed, trash: draft.trash,
+      ask: draft.ask, accept_edits: draft.accept_edits, lock_config: perm.lock.set_up ? draft.lock : null })
+      .then((p) => { show(p); toast(t('app.permissionsPage.saved', { name })); return true })
+      .catch((e: Error) => { toast(t('app.permissionsPage.couldNotSave', { error: e.message })); return false })
       .finally(() => setSaving(false))
   }
+  // leaving with changes: Save goes on once saved (a failed save stays here), Don't save goes on, Cancel stays
+  const proceed = (go: () => void) => () => { setLeaveGuard(null); go() }
   // The lock edits settings.json too: read it again before anything saves over it
   const lockDone = (message: string) => { setLockDialog(null); toast(message); load() }
   const lockAction = (method: string, message: string) => call(method, { cluster })
@@ -116,17 +121,15 @@ export function Permissions() {
     <EPage actions={connected && <>
       {loading && <Spinner />}
       <IconBtn icon={RefreshCw} label={t('app.permissionsPage.reload')} onClick={load} />
-      <EButton kind="primary" disabled={!dirty || saving || !numbersOk} onClick={save}>
+      <EButton kind="primary" disabled={!dirty || saving || !numbersOk} onClick={() => void save()}>
         {saving && <Spinner size={14} />}{t('common.save')}</EButton>
     </>}>
       {body}
       {lockDialog === 'setup' && <LockSetupDialog cluster={cluster} name={name} onClose={() => setLockDialog(null)}
         onDone={lockDone} />}
       {leaving && (
-        <Confirm title={t('app.permissionsPage.throwAsk')} keep={t('app.permissionsPage.keepEditing')}
-          act={t('app.permissionsPage.throw')}
-          onClose={() => setLeaving(null)}
-          onAct={() => { const go = leaving; setLeaving(null); setLeaveGuard(null); go() }} />
+        <SaveAsk onClose={() => setLeaving(null)} onDiscard={proceed(leaving)}
+          onSave={() => void saveThen(() => (numbersOk ? save() : Promise.resolve(false)), proceed(leaving))} />
       )}
       {lockDialog === 'off' && (
         <Confirm title={t('app.permissionsPage.lockOffAsk', { name })} keep={t('app.permissionsPage.keepLock')}

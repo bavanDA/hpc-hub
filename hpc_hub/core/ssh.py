@@ -57,6 +57,38 @@ class SshError(Exception):
     pass
 
 
+OPENSSH_VERSION = re.compile(r"OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)")
+_scp_sftp: bool | None = None  # scp_sftp's answer, asked once
+
+
+def scp_sftp() -> bool:
+    """Whether this computer's scp takes a cluster path as it is: OpenSSH 9.0 and later copy over SFTP. Before that
+    (Ubuntu 22.04's 8.9) scp hands the path to the cluster's shell, which runs what is in it: a file named
+    "$(...)" in a shared folder ran its command as you when you downloaded it. Not known: taken as the old kind."""
+    global _scp_sftp
+    if _scp_sftp is None:
+        try:
+            res = subprocess.run(["ssh", "-V"], capture_output=True, text=True, errors="replace", timeout=10,
+                                 stdin=subprocess.DEVNULL)
+            said = res.stderr + res.stdout
+        except (OSError, subprocess.SubprocessError) as e:  # no ssh: no scp either, which its own start says
+            said = f"{type(e).__name__}: {e}"
+        m = OPENSSH_VERSION.search(said)
+        _scp_sftp = bool(m) and (int(m.group(1)), int(m.group(2))) >= (9, 0)
+    return _scp_sftp
+
+
+def scp_path(path: str, sftp: bool | None = None) -> str:
+    """A path on the cluster as scp must be given it: as it is over SFTP, else quoted for the cluster's shell (~/
+    still names your home folder)."""
+    if not path or (scp_sftp() if sftp is None else sftp):  # "": the home folder either way
+        return path
+    if path == "~" or path.startswith("~/"):
+        rest = path[2:]
+        return "~/" + shlex.quote(rest) if rest else path
+    return shlex.quote(path)
+
+
 class SshMaster:
     def __init__(self, cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None]):
         self.cfg = cfg
@@ -434,7 +466,7 @@ class SshMaster:
 
     def copy_argv(self, src: str, dst: str) -> list[str]:
         """scp argv riding the master. Remote paths are written as ':path'."""
-        fix = lambda p: f"{self.cfg.host}:{p[1:]}" if p.startswith(":") else p  # noqa: E731
+        fix = lambda p: f"{self.cfg.host}:{scp_path(p[1:])}" if p.startswith(":") else p  # noqa: E731
         return ["scp", "-r", "-q", "-o", "ControlMaster=no", "-o", "BatchMode=yes",
                 "-o", f"ControlPath={self.control_path}", "-o", f"User={self.username}", "-P", str(self.cfg.port),
                 "--", fix(src), fix(dst)]

@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from hpc_hub.api.methods import browser as api
-from hpc_hub.core import browser, config
+from hpc_hub.api.methods import files_local
+from hpc_hub.core import browser, config, downloads
 
 
 @pytest.fixture
@@ -124,3 +125,42 @@ def test_on_the_profiles_are_listed(chrome):
     assert preferences.get()["chrome_profiles"] is False  # off for everyone at first
     assert preferences.set_(chrome_profiles=True)["chrome_profiles"] is True
     assert [p["name"] for p in api.profiles()["profiles"]] == ["Home", "Uni"]
+
+
+def test_why_no_profiles_goes_to_the_log_once(chrome, monkeypatch):
+    """Switched on and none offered (the default greyed out on "System browser"): the log says whether Chrome or its
+    profile list wasn't found, once, so a report shows which (2026-12-16)."""
+    config.save_app(config.AppSettings(chrome_profiles=True), config.APP_FILE)
+    said = []
+    monkeypatch.setattr(api.applog, "note", said.append)
+    monkeypatch.setattr(api, "_said", set())
+    monkeypatch.setattr(browser.shutil, "which", lambda b: None)
+    api.profiles()
+    api.profiles()
+    assert len(said) == 1 and "Chrome isn't installed" in said[0]
+    monkeypatch.setattr(browser.shutil, "which", lambda b: "/usr/bin/google-chrome")
+    monkeypatch.setattr(browser, "CHROME_DIRS", [])
+    assert api.profiles()["profiles"] == []
+    assert len(said) == 2 and "profile list" in said[1]
+
+
+def test_open_here_uses_default_chrome_profile_only_when_enabled(chrome, tmp_path, monkeypatch):
+    monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
+    monkeypatch.setattr(downloads.sys, "platform", "linux")
+    page = downloads.cluster_folder("wulver") / "index.html"
+    page.write_text("<h1>hi</h1>")
+
+    # off: Chrome's Local State is never read, and the system opener runs
+    done = type("P", (), {"wait": lambda self: 0})()
+    opened = []
+    monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: opened.append(argv) or done)
+    orig_find = browser.find
+    monkeypatch.setattr(browser, "find", lambda *a: pytest.fail("Chrome's Local State was read"))
+    files_local.open_here(str(page))
+    assert opened == [["xdg-open", str(page)]]
+
+    # on with default "Uni": opens the saved HTML file in Uni's Chrome profile
+    monkeypatch.setattr(browser, "find", orig_find)
+    config.save_app(config.AppSettings(chrome_profiles=True, browser_profile="Uni"), config.APP_FILE)
+    files_local.open_here(str(page))
+    assert opened[-1] == ["google-chrome", "--profile-directory=Profile 2", "--", page.resolve().as_uri()]

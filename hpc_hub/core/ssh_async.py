@@ -347,6 +347,16 @@ def set_sleeping(sleeping: bool) -> None:
         master.pace(keepalive)
 
 
+def poke_all() -> int:
+    """Send one SSH keepalive on every live connection right now (Android's AlarmManager heartbeat while the CPU
+    was suspended). Refreshes carrier/Wi-Fi NAT mappings and VPN tunnels without waiting for frozen monotonic timers."""
+    sent = 0
+    for master in list(_masters):
+        if master.poke():
+            sent += 1
+    return sent
+
+
 class AsyncSshMaster(SshMaster):
     def __init__(self, cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None],
                  ask: Callable[[str], str | None] | None = None):
@@ -442,6 +452,22 @@ class AsyncSshMaster(SshMaster):
         conn = self._conn
         if conn is not None and not self._lost:
             loop().call_soon_threadsafe(conn.set_keepalive, *keepalive)
+
+    def poke(self) -> bool:
+        """Send one keepalive@openssh.com request now without advancing the failure counter toward disconnect."""
+        conn = self._conn
+        if conn is None or self._lost:
+            return False
+
+        def send() -> None:
+            if self._conn is not conn or self._lost:
+                return
+            make = getattr(conn, "_make_keepalive_request", None)
+            if callable(make):
+                conn.create_task(make())
+
+        loop().call_soon_threadsafe(send)
+        return True
 
     def _log_lines(self, text: str) -> None:
         for line in text.splitlines():

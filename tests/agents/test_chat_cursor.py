@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from hpc_hub.agents import chat_agents, chat_cursor
+from tests.agents.test_agent_usage import LocalHomeSsh
 
 CID = "0ebb16f4-0000-4000-8000-000000000001"
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the reader runs on the cluster's Linux")
@@ -278,11 +279,105 @@ def test_cursor_tabs_get_this_reader():
 
 
 def test_cursor_sign_in_triggers_terminal_handoff():
-    raw = "\n".join([
-        "Starting login process...",
-        "Authenticating with Cursor...",
-        "Waiting for browser authentication...",
+    for raw in (
+        "Cursor Agent\nv2026.11.22\nPress any key to log in...\n",
+        "Signing in\nIf your browser didn't open, click this link to log in:\n"
+        "https://cursor.com/loginDeepControl?challenge=abc\n"
+        "Press q to show a QR code to log in from another device\n",
+        "Starting login process...\nAuthenticating with Cursor...\n"
+        "Waiting for browser authentication...\n"
         "Open a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=abc",
-    ])
-    s = chat_cursor.parse_screen(raw)
-    assert s["ask"] and s["ask"]["signIn"] is True
+    ):
+        s = chat_cursor.parse_screen(raw)
+        assert s["ask"] and s["ask"]["signIn"] is True
+
+
+# -- Grok Build, which Cursor's CLI moved itself to (2026-12-16) --------------------------------------------------
+# ~/.grok/sessions/<folder, URL-encoded>/<session id>/updates.jsonl: one JSON-RPC line per ACP session update, in the
+# shape Grok Build's docs and its readers describe (made-up chat)
+
+def update(**u) -> str:
+    return line(jsonrpc="2.0", method="session/update", params={"sessionId": CID, "update": u})
+
+
+def piece(kind: str, text: str) -> str:
+    return update(sessionUpdate=kind, content={"type": "text", "text": text})
+
+
+GROK = (piece("user_message_chunk", "Why did k=80 ") + piece("user_message_chunk", "fail?")
+        + piece("agent_thought_chunk", "Look at the log first.")
+        + update(sessionUpdate="tool_call", toolCallId="call_1", title="tail -5 logs/run.out", kind="execute",
+                 status="pending", rawInput={"command": "tail -5 logs/run.out"})
+        + update(sessionUpdate="tool_call_update", toolCallId="call_1", status="completed",
+                 content=[{"type": "content", "content": {"type": "text", "text": "Killed: out of memory"}}])
+        + update(sessionUpdate="plan", entries=[{"content": "Raise --mem", "priority": "high", "status": "pending"}])
+        + piece("agent_message_chunk", "It ran out ") + piece("agent_message_chunk", "of memory."))
+
+
+@pytest.fixture
+def grok(tmp_path):
+    folder = tmp_path / ".grok" / "sessions" / "%2Fhome%2Fjdoe%2Fsurvey" / CID
+    folder.mkdir(parents=True)
+    (folder / "chat_history.jsonl").write_text(USER)  # Grok's other files in the folder: never read
+    return tmp_path, folder / "updates.jsonl"
+
+
+def written_a_while_ago(path):
+    os.utime(path, (path.stat().st_mtime - 60, path.stat().st_mtime - 60))
+
+
+def test_a_grok_build_chat_is_found_by_the_tab_and_shown_whole(grok):
+    h, chat = grok
+    chat.write_text(GROK)
+    written_a_while_ago(chat)
+    got = run(h, env={"GROK_HOME": ""})
+    assert got["file"] == f"~/.grok/sessions/%2Fhome%2Fjdoe%2Fsurvey/{CID}/updates.jsonl"
+    items = chat_cursor.events(got["lines"])
+    shown = [(e["kind"], e.get("text") or e.get("name")) for e in items if e["kind"] != "result"]
+    assert shown == [("user", "Why did k=80 fail?"), ("tool", "Thinking"), ("tool", "Bash"), ("tool", "TodoWrite"),
+                     ("text", "It ran out of memory.")]
+    bash = next(e for e in items if e.get("name") == "Bash")
+    assert bash["input"]["command"] == "tail -5 logs/run.out"
+    assert {"kind": "result", "tool": bash["id"], "text": "Killed: out of memory", "error": False}.items() <= next(
+        e for e in items if e["kind"] == "result" and e["tool"] == bash["id"]).items()
+    todo = next(e for e in items if e.get("name") == "TodoWrite")
+    assert todo["input"]["todos"] == [{"content": "Raise --mem", "status": "pending"}]
+
+
+def test_a_grok_build_message_still_being_written_waits_for_the_next_read(grok):
+    """Its pieces come one line each: shown at once they'd be one item per piece, and the next read's pieces a second
+    message. The last pieces of a file written just now wait; the read goes on from the first of them."""
+    h, chat = grok
+    chat.write_text(GROK)
+    now = run(h, env={"GROK_HOME": ""})
+    held = GROK.rfind(piece("agent_message_chunk", "It ran out "))
+    assert now["offset"] == held and all(chat_cursor._update(d)["sessionUpdate"] != "agent_message_chunk"
+                                         for d in now["lines"])
+    written_a_while_ago(chat)
+    later = run(h, env={"GROK_HOME": ""}, file=now["file"], offset=now["offset"])
+    assert [e["text"] for e in chat_cursor.events(later["lines"])] == ["It ran out of memory."]
+    assert later["offset"] == len(GROK)
+
+
+def test_only_grok_builds_own_session_file(grok):
+    h, chat = grok
+    chat.write_text(GROK)
+    other = f"~/.grok/sessions/%2Fhome%2Fjdoe%2Fsurvey/{CID}/chat_history.jsonl"
+    assert run(h, tag="", file=other, env={"GROK_HOME": ""}) == {"waiting": True}
+    assert run(h, tag="", file="~/.grok/sessions/../notes/updates.jsonl", env={"GROK_HOME": ""}) == {"waiting": True}
+
+
+def test_a_grok_build_chat_is_continued_in_its_folder(grok):
+    h, chat = grok
+    chat.write_text(GROK)
+    assert chat_cursor.where(LocalHomeSsh(h), f"hpchub-cursor-812345-{CID[:8]}") == {"chat_id": CID,
+                                                                                    "folder": "/home/jdoe/survey"}
+
+
+def test_grok_builds_sign_in_screen_says_to_sign_in():
+    """Cursor's CLI moved to Grok Build asks to sign in again, on a screen of its own."""
+    screen = "\n".join(["", "Grok Build", "v2.0.21", "", "Choose a sign-in method", "",
+                        "▶ Sign in with Cursor", "  For Cursor and unified accounts", "", "  Sign in with Grok",
+                        "  For Grok and unified accounts", "", "Select ↑/↓ | Continue Enter | Quit Ctrl+q"])
+    got = chat_cursor.parse_screen(screen)
+    assert got["ask"] and got["ask"]["signIn"] and not got["box"]

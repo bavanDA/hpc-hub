@@ -2,6 +2,8 @@ import { ClipboardCopy, Copy, EllipsisVertical, FileText, Folder, GitBranch, Net
 
 import { t } from '../../i18n'
 import type { Project } from '../../types/projects'
+import { useClusters } from '../clusters/store'
+import { hasSeveralClusters } from '../multirun/picks'
 import { EButton } from '../e/EButton'
 import { StatusDot } from '../e/StatusDot'
 import { COLUMNS, type Column } from './columns'
@@ -42,6 +44,8 @@ export function ProjectRow({ p, live, act }: { p: Project; live: Live; act: RowA
         </span>)
     }
   }
+  const { clusters } = useClusters()
+  const canTurbo = hasSeveralClusters(clusters)
   return (
     <tr className="border-b border-line hover:bg-hover">
       {COLUMNS.map((c, i) => (
@@ -59,7 +63,7 @@ export function ProjectRow({ p, live, act }: { p: Project; live: Live; act: RowA
             groups={[[
               { label: t('common.edit'), icon: Pencil, onClick: () => act.edit(p) },
               { label: t('app.projects.row.copyPath'), icon: ClipboardCopy, onClick: () => act.copyPath(p) },
-            ], known ? [{ label: t('multirun.start.menu'), icon: Network, onClick: () => act.several(p) }] : [],
+            ], known && canTurbo ? [{ label: t('multirun.start.menu'), icon: Network, onClick: () => act.several(p) }] : [],
             [{ label: t('app.projects.row.remove'), icon: Trash2, danger: true, onClick: () => act.remove(p) }]]} />
         </div>
       </td>

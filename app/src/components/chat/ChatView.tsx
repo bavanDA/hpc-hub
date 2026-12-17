@@ -15,6 +15,8 @@ import { ContextMenu, type MenuItem } from '../files/ContextMenu'
 import { parent } from '../files/format'
 import { chatMenu } from './chatMenu'
 import { openLimits } from './limits'
+import { useClusters } from '../clusters/store'
+import { hasSeveralClusters } from '../multirun/picks'
 import { RunClustersDialog } from '../multirun/RunClustersDialog'
 import { inTauri } from '../app/platform'
 import { chromeProfilesListed, getProfiles, openLink, pickProfile } from '../app/openLink'
@@ -44,6 +46,8 @@ import { FileChip } from './FileChip'
 import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
 import { resolve, type Spot } from './paths'
+import { offersRestart } from './restart'
+import { RestartButton } from './RestartButton'
 import { UsagePopover } from './UsagePopover'
 import { useChat } from './useChat'
 import { useDictionary } from './dictionarySetting'
@@ -718,10 +722,13 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
       <Gauge size={14} aria-hidden />{t('terminals.chat.view.limits')}
     </button>
   )
+  // start the agent again in this session, same chat; not once the session is over (its card offers Continue)
+  const restart = offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} />
   const usage = tab.cluster && <UsagePopover cluster={tab.cluster} agentId={agent.id} agentName={who} phone={phone} />
   // Turbo (owner, 2026-12-08): the clusters this project's runs use, picked in a window; the picks go into the chat
+  const { clusters } = useClusters()
   const [turbo, setTurbo] = useState(false)
-  const runClusters = !phone && tab.cluster && state.cwd && (agent.id === 'claude' || agent.id === 'codex') && (
+  const runClusters = !phone && hasSeveralClusters(clusters) && tab.cluster && state.cwd && (agent.id === 'claude' || agent.id === 'codex') && (
     <button type="button" onClick={() => setTurbo(true)} title={t('terminals.chat.runClusters.tip')}
       className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
         hover:bg-hover hover:text-text">
@@ -746,9 +753,9 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-3">
           {toggle}
           {controls
-            ? <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-3 [scrollbar-width:none]">{controls}{limits}</div>
-            : <><div className={`min-w-0 flex-1${limits ? '' : ' pr-3'}`}>{title}</div>
-              {limits && <div className="shrink-0 pr-3">{limits}</div>}</>}
+            ? <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-3 [scrollbar-width:none]">{controls}{limits}{restart}</div>
+            : <><div className={`min-w-0 flex-1${limits || restart ? '' : ' pr-3'}`}>{title}</div>
+              {(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{restart}</div>}</>}
         </div>
       ) : (
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
@@ -760,6 +767,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
         {controls}
         {extraControls}
         {usage}
+        {restart}
       </div>
       )}
       {viewing && <FileView cluster={tab.cluster} path={viewing} onClose={() => setViewing(null)}

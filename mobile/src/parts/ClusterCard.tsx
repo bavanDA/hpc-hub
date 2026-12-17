@@ -12,7 +12,6 @@ import { shortName } from '@shared/components/clusters/loginCopy'
 import { LogView } from '@shared/components/clusters/LogView'
 import { ReportLink } from '@shared/components/report/ReportLink'
 import { sayStopFailed } from '@shared/components/stopFailed'
-import { VpnKind } from '@shared/components/clusters/VpnKind'
 import { ClusterBringNote } from '@shared/components/terminals/workspace/Notes'
 import { IconTile } from '@shared/components/ui/IconTile'
 import { Spinner } from '@shared/components/ui/Spinner'
@@ -47,7 +46,9 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const go = useGo()
   const [open, setOpen] = useState<Open>('')
   const [hint, setHint] = useState('')
+  const [stopping, setStopping] = useState(false)
   const busy = BUSY.includes(s.state)
+  useEffect(() => { if (!busy) setStopping(false) }, [busy])
   const idle = s.state === 'Disconnected' || s.state === 'Error'
   const connected = s.connected ?? s.state === 'Connected'
   const vpnOnly = s.state === 'Connected' && !connected
@@ -94,6 +95,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const agents: MenuItem[][] = [AGENTS.map(([start, label, icon]) => ({ label, icon,
     onClick: () => go('agents', { cluster: c.id, start }) }))]
   const stop = t(s.state === 'Disconnecting' ? 'phone.clusters.card.disconnecting'
+    : stopping ? 'phone.clusters.card.stopping'
     : s.state === WAITING ? 'phone.clusters.card.stopWaiting' : 'phone.clusters.card.stopSigningIn')
 
   return (
@@ -122,7 +124,6 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         )}
         {s.state === WAITING && <p className="-mt-1 text-sm text-dim">
           {t('phone.clusters.card.waiting')}</p>}
-        {vpnOnly && <VpnKind kind={s.vpn_kind} phone />}
 
         {connected && <>
           {s.state !== WAITING && <div className="flex items-center gap-2.5">
@@ -149,11 +150,16 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
         </>}
 
         {(idle || busy || vpnOnly) && (
-          <div className="flex items-center justify-end">
+          <div className="flex items-center justify-end gap-2">
             {busy
-              ? <Button disabled={s.state === 'Disconnecting'} onClick={() => s.state === WAITING ? stopWaiting() : run('clusters.cancel')}>{stop}</Button>
+              ? <Button disabled={stopping || s.state === 'Disconnecting'}
+                  onClick={() => { setStopping(true); void (s.state === WAITING ? stopWaiting() : run('clusters.cancel')) }}>
+                  {stopping && <Spinner />}{stop}</Button>
               : vpnOnly
-                ? <Button onClick={() => run('clusters.disconnect')}>{t('phone.clusters.card.disconnect')}</Button>
+                ? <>
+                    <Button onClick={() => run('clusters.disconnect')}>{t('phone.clusters.card.disconnect')}</Button>
+                    <Button kind="primary" className="min-w-[120px]" onClick={() => connect()}>{t('phone.clusters.card.connect')}</Button>
+                  </>
                 : <Button kind={primary ? 'primary' : 'plain'} className="min-w-[120px]" onClick={() => connect()}>
                     {t(s.state === 'Error' ? 'common.retry' : 'phone.clusters.card.connect')}</Button>}
           </div>

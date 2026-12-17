@@ -159,3 +159,19 @@ def test_as_a_command_with_arguments_on_stdin(tmp_path):
     th.join()
     assert res.returncode == 0, res.stderr
     assert json.loads(res.stdout) == {"checks": []} and seen[0]["args"] == {"jobs": [{"name": "g07"}]}
+
+
+def test_the_mailbox_is_made_yours_only_even_when_it_was_open(hpchub, tmp_path):
+    folder = tmp_path / "mailbox"
+    folder.mkdir(mode=0o777)
+    os.chmod(folder, 0o777)
+    hpchub.request("status", {})
+    assert oct(folder.stat().st_mode & 0o777) == "0o700"
+
+
+def test_an_answer_that_is_a_link_is_not_taken(hpchub, tmp_path):
+    rid = hpchub.request("status", {})
+    planted = tmp_path / "planted.json"
+    planted.write_text(json.dumps({"id": rid, "ok": True, "result": "planted"}))
+    (tmp_path / "mailbox" / f"res-{rid}.json").symlink_to(planted)
+    assert hpchub.wait(rid, limit=0.3, hint=5, err=io.StringIO()) is None

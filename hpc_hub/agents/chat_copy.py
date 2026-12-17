@@ -5,12 +5,36 @@ import posixpath
 import re
 import shlex
 import subprocess
+import time
 from collections.abc import Callable
 
-from ..core.ssh import SshMaster
+from ..core import applog
+from ..core.ssh import REFUSED, REFUSED_WAITS, SshMaster
 from ..core.text import t
 from ..files import remote_fs, transfer
 from .chats import Chat
+
+
+def _run_ssh(ssh: SshMaster, command: str, data: bytes | None = None,
+             timeout: float = 600) -> subprocess.CompletedProcess:
+    """Run an SSH command carrying stdin/stdout with MaxSessions retry and login-node fallback if node SSH fails."""
+    kwargs = {"capture_output": True, "timeout": timeout}
+    kwargs["input" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL
+    res = None
+    for use_node in (True, False):
+        argv = ssh.node_argv(command) if use_node else ssh.argv(command)
+        if not use_node and argv == ssh.node_argv(command):
+            break
+        for wait in (*REFUSED_WAITS, None):
+            res = subprocess.run(argv, **kwargs)
+            err = res.stderr.decode(errors="replace")
+            if wait is None or REFUSED not in err:
+                break
+            time.sleep(wait)
+        if res.returncode != 255:  # only ssh itself failing goes to the login node
+            break
+    assert res is not None
+    return res
 
 
 def project_dir(folder: str) -> str:
@@ -37,6 +61,20 @@ def real_path(ssh: SshMaster, path: str) -> str:
     return got or path
 
 
+def _failed(run: subprocess.CompletedProcess, ssh: SshMaster, fallback: str) -> transfer.TransferError:
+    """Why reading or writing the chat failed: ssh's own words; else a connection that is gone says so (2026-12-16:
+    Wulver stopped answering, HPC Hub let the login go, and the copy said only "Could not write the chat"); else the
+    exit code."""
+    said = run.stderr.decode(errors="replace").strip()
+    if said:
+        return transfer.TransferError(said)
+    alive = getattr(ssh, "alive", None)
+    if callable(alive) and not alive():
+        cfg = getattr(ssh, "cfg", None)
+        return transfer.TransferError(t("backend.chat.connectionLost", cluster=getattr(cfg, "name", "") or "?"))
+    return transfer.TransferError(t("backend.chat.failedExit", what=fallback, code=run.returncode))
+
+
 def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress: transfer.Progress,
          on_update: Callable[[transfer.Progress], None] = lambda p: None) -> str:
     """Blocking. Returns the folder on dst the chat now belongs to."""
@@ -46,16 +84,20 @@ def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress:
     dst_dir = posixpath.join(dst_home, ".claude/projects", project_dir(folder))
     progress.total = progress.total or chat.size
 
-    got = subprocess.run(src.node_argv(f"cat {shlex.quote(f'{src_dir}/{chat.id}.jsonl')}"), capture_output=True,
-                         stdin=subprocess.DEVNULL, timeout=600)  # never the window's pipe (api/__main__.py)
+    got = _run_ssh(src, f"cat {shlex.quote(f'{src_dir}/{chat.id}.jsonl')}")
     if got.returncode != 0:
-        raise transfer.TransferError(got.stderr.decode(errors="replace").strip() or t("backend.chat.unread"))
+        applog.note(f"chat_copy: reading {src_dir}/{chat.id}.jsonl failed (exit {got.returncode}): "
+                    f"{got.stderr.decode(errors='replace').strip()}")
+        raise _failed(got, src, t("backend.chat.unread"))
     data = moved(got.stdout, chat.cwd, folder)
     target = shlex.quote(f"{dst_dir}/{chat.id}.jsonl")
-    put = subprocess.run(dst.node_argv(f"mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && mv {target}.new "
-                                  f"{target}"), input=data, capture_output=True, timeout=600)
+    # umask 077: on a cluster others can read a home folder that isn't 700, and a chat can hold anything
+    put = _run_ssh(dst, f"umask 077 && mkdir -p {shlex.quote(dst_dir)} && cat > {target}.new && "
+                        f"mv {target}.new {target}", data=data)
     if put.returncode != 0:
-        raise transfer.TransferError(put.stderr.decode(errors="replace").strip() or t("backend.chat.notWritten"))
+        applog.note(f"chat_copy: writing {dst_dir}/{chat.id}.jsonl failed (exit {put.returncode}): "
+                    f"{put.stderr.decode(errors='replace').strip()}")
+        raise _failed(put, dst, t("backend.chat.notWritten"))
     progress.done += len(got.stdout)
     on_update(progress)
 

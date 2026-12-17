@@ -43,7 +43,7 @@ POSIX = {
     "api/test_permissions_api.py", "api/test_projects.py", "api/test_schedules_api.py", "api/test_skills_api.py",
     "api/test_backup.py", "backup/test_flow.py", "api/test_latex_assist_api.py", "connect/test_vpn_stale.py",
     "connect/test_vpn_helper.py", "connect/test_vpn_android.py",
-    "compute/test_slurm.py", "connect/test_askpass.py", "connect/test_session.py",
+    "compute/test_slurm.py", "connect/test_askpass.py", "connect/test_session.py", "core/test_scp_path.py",
     "connect/test_session_asyncssh.py", "core/test_paths.py", "core/test_remote.py",
     "files/test_remote_fs.py", "files/test_transfer.py", "latex/test_latex_git.py",
     "projects/test_projects.py", "terminals/test_tmux.py", "terminals/test_history.py",
@@ -85,6 +85,8 @@ GNU_TOOLS = {
     "files/test_remote_fs.py::test_roundtrip_on_local_shell",
     "files/test_remote_fs.py::test_list_dir_follows_link",
     "files/test_remote_fs.py::test_places",
+    "files/test_remote_fs.py::test_list_dir_of_a_path_like_an_option_deletes_nothing",  # find -printf
+    "files/test_remote_fs.py::test_list_dir_of_a_path_like_finds_own_signs_lists_that_folder",  # find -printf
     "files/test_transfer.py::test_copy_folder_between_shells",
     "files/test_transfer.py::test_copy_leaves_out_skipped_subfolders",
     # the backup's scan is GNU find -printf, its jobs use readlink -f and GNU df
@@ -145,7 +147,9 @@ GNU_TOOLS = {
         "test_the_sign_in_installs_gh_from_its_release_then_signs_in", "test_a_release_that_does_not_match_its_sum")),
     *(f"terminals/test_pages.py::{t}" for t in (  # realpath -e
         "test_fetch", "test_fetch_follows_links", "test_same_folder_names_kept_apart",
-        "test_a_relative_page_not_in_the_session_folder_is_found_below_it")),
+        "test_a_relative_page_not_in_the_session_folder_is_found_below_it",
+        "test_a_page_that_links_to_a_program_is_not_brought_here",
+        "test_a_page_that_links_to_another_page_still_opens")),
     *(f"api/test_terminals.py::{t}" for t in (  # realpath -e
         "test_code_opens_a_page_by_its_full_path_with_its_files", "test_code_page_that_is_gone_says_so")),
     "multirun/test_claim.py::test_a_lock_left_by_a_dead_job_is_taken_over",  # touch -d, stat -c
@@ -268,3 +272,18 @@ def _never_the_real_keyring(request, monkeypatch):
     monkeypatch.setattr(credentials, "_clear", lambda attrs: store.pop(key(attrs), None))
     yield
 
+
+
+@pytest.fixture(autouse=True)
+def _no_version_lookups_on_the_web(monkeypatch):
+    """Tools' newest-version lookups never reach the web in a test (2026-12-16: a test on GitHub's macOS machine
+    asked GitHub for uv's newest release and waited 4 s for "timed out"). Tests that want versions stub newest.get
+    or newest.SOURCES themselves, which wins over this."""
+    from hpc_hub.agents import newest
+
+    def offline(url: str) -> str:
+        raise OSError(f"no web in tests: {url}")
+    monkeypatch.setattr(newest, "get", offline)
+    newest.forget()
+    yield
+    newest.forget()

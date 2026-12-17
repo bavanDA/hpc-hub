@@ -5,8 +5,9 @@ import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type { Cluster, KeyTest, MyKey } from '../../types/clusters'
 import { copyText } from '../app/clipboard'
-import { openSystem } from '../app/openLink'
+import { openLink } from '../app/openLink'
 import { inTauri } from '../app/platform'
+import { noted } from '../report/recent'
 import { pickKeyFile } from './pickKeyFile'
 
 /** signedIn: the cluster is connected now, so the key works and the test step starts done. */
@@ -17,11 +18,11 @@ export type PanelProps = { cluster: Cluster; user: string; onUser: (u: string) =
  * in your browser. A failure is said (fail), never a silent switch to the browser: with HPC Hub's VPN the browser
  * can't reach the page either (review of PR #17). */
 export async function openKeyPage(c: Cluster, fail: (why: string) => void): Promise<void> {
-  if (!inTauri) { await openSystem(c.key_page!); return }
+  if (!inTauri) { await openLink(c.key_page!); return }
   try {
     const { url, proxy } = await call<{ url: string; proxy: string }>('keys.page_open', { cluster: c.id })
     if (proxy) await invoke('open_key_page', { url: url || c.key_page!, proxyUrl: proxy, title: c.name })
-    else await openSystem(url || c.key_page!)
+    else await openLink(url || c.key_page!)
   } catch (e) {
     fail(t('clusters.keyPanel.pageNotOpened', { error: e instanceof Error ? e.message : String(e) }))
   }
@@ -50,6 +51,12 @@ export function useKeySignIn({ cluster: c, user, onTested }: PanelProps) {
   return {
     key, how, added, copied, busy, test, error,
     setAdded, clearTest: () => { setTest(null); onTested?.(false) },
+    /** You said the key is on the key page (I pasted it, I already added this key). Yale takes up to 10 minutes to
+     *  pick it up: the backend notes when, so a Connect refused meanwhile says to wait (connect/key_added.py). */
+    saidAdded: () => {
+      setAdded(true)
+      call('keys.added', { cluster: c.id }).catch(noted('Could not note that the key was added'))
+    },
     make: () => run(async () => {
       setBusy(true)
       try { setKey(await call<MyKey>('keys.create')); setHow('made') } finally { setBusy(false) }

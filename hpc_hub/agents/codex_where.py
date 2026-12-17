@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, tzinfo
 
 from ..core.ssh import SshMaster
 from ..core.text import t
+from . import chat_view
 
 TAB = re.compile(r"^hpchub-codex-(?:(\d+)-|host-)?([0-9a-f]{8}|\d{6})$")  # host: a server without Slurm
 SKEW = 120  # seconds this computer's clock and the cluster's may differ
@@ -175,5 +176,5 @@ def where(ssh: SshMaster, session: str, title: str = "", tz: tzinfo | None = Non
     names its folder."""
     found = find(ssh, session, title, tz)
     if not found:
-        raise RuntimeError(t(NONE))
+        raise chat_view.NotSaved(t(NONE))
     return {"chat_id": found.id, "folder": found.cwd}

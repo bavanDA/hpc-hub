@@ -2,8 +2,8 @@
 
 from urllib.parse import urlsplit
 
-from ...connect import key_page_proxy, network
-from ...core import my_key, pairing, tunnels
+from ...connect import key_added, key_page_proxy, network
+from ...core import credentials, my_key, pairing, tunnels
 from ...core.text import t
 from ..hub import hub
 from ..server import method
@@ -31,22 +31,32 @@ def page_reachable(cluster: str) -> dict:
     every second and goes on once it does (2026-11-23, owner: "check every second if they got connected")."""
     parts = urlsplit(hub().session(cluster).cfg.key_page)
     if not parts.hostname:
-        return {"reachable": False}
+        return {"reachable": False, "via_vpn": False}
     try:
         port = parts.port or (80 if parts.scheme == "http" else 443)
     except ValueError:  # quiet: a port that isn't a number can't be reached, which is the answer
-        return {"reachable": False}
+        return {"reachable": False, "via_vpn": False}
     local = tunnels.local_port(parts.hostname, port)
     if local and network.reachable("127.0.0.1", local, timeout=PAGE_WAIT):
-        return {"reachable": True}
-    return {"reachable": network.reachable(parts.hostname, port, timeout=PAGE_WAIT)}
+        return {"reachable": True, "via_vpn": True}
+    return {"reachable": network.reachable(parts.hostname, port, timeout=PAGE_WAIT), "via_vpn": False}
 
 
 @method("keys.page_open")
 def page_open(cluster: str) -> dict:
-    """URL of the cluster's key page and, when routed through HPC Hub's no-admin VPN, the local HTTP CONNECT proxy."""
+    """URL of the cluster's key page and, when routed through HPC Hub's no-admin VPN, the local HTTP CONNECT proxy.
+    Opening it counts as adding your key now (key_added.py): a refused key says to wait for a while."""
     url = hub().session(cluster).cfg.key_page
+    key_added.added(cluster)
     return {"url": url, "proxy": key_page_proxy.proxy_url_for(url)}
+
+
+@method("keys.added")
+def added(cluster: str) -> None:
+    """You said you added your key on the cluster's key page (I pasted it, I already added this key): the cluster
+    may take a while to pick it up, which a refused Connect says for a while (key_added.py)."""
+    hub().session(cluster)  # a cluster that is there
+    key_added.added(cluster)
 
 
 @method("keys.create")
@@ -79,8 +89,14 @@ def test(cluster: str, username: str) -> dict:
     there are a key and a username."""
     cfg = hub().session(cluster).cfg
     key = my_key.find(cfg.ssh_key)
-    if not key or not username.strip():
+    # as Connect will use it (logins.set_login); a server's as typed
+    username = username.strip() if cfg.is_server else credentials.cluster_username(cfg.host, username)
+    if not key or not username:
         raise ValueError(t("backend.keys.keyAndUsernameFirst"))
+    # tried, an email got "not picked up yet", which it never will be (2026-12-16)
+    if "@" in username and not cfg.is_server:
+        raise ValueError(t("backend.keys.emailNotId", who=cfg.who,
+                           label=cfg.username_label or t("backend.connect.usernameWord")))
     if tunnels.local_port(cfg.host, cfg.port):
         return my_key.test_asyncssh(key, username.strip(), cfg).json()
     result = my_key.test(key, username.strip(), cfg.host, cfg.port, cfg.who, cfg.vpn.enabled)

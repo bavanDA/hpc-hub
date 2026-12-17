@@ -10,7 +10,7 @@ import signIn from './CommunitySignIn.tsx?raw'
 import { ReportCommunityLine, SettingsCommunityLine } from './CommunityRows'
 
 vi.mock('../../rpc', () => ({ call: vi.fn() }))
-vi.mock('../app/openLink', () => ({ openSystem: vi.fn() }))
+vi.mock('../app/openLink', () => ({ openLink: vi.fn() }))
 vi.mock('../useToast', () => ({ useToast: () => vi.fn() }))
 
 const c = en.app.community

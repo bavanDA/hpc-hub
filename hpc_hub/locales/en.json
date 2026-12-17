@@ -23,7 +23,9 @@
     "save": "Save",
     "show": "Show",
     "yes": "Yes",
-    "chosen": "Chosen"
+    "chosen": "Chosen",
+    "saveAsk": "Save your changes?",
+    "dontSave": "Don't save"
   },
   "app": {
     "resize": "Drag to change the width. Double-click for the usual width.",
@@ -111,15 +113,6 @@
       "clustersNote": "Turn on the clusters you use. Hidden ones keep their settings.",
       "servers": "Servers",
       "serversNote": "Adds a server to the Clusters page after signing in with an SSH key.",
-      "vpnOnly": {
-        "title": "Where to use the VPN",
-        "intro": "{button} in the cluster card's menu starts the university VPN without signing you in to the cluster.",
-        "hubOnly": "HPC Hub only",
-        "hubOnlyNote": "No administrator permission is needed. Your browser and other programs don't use the VPN.",
-        "computer": "Whole computer",
-        "computerNote": "Your browser and other programs can reach the university's private sites. On Windows and macOS, the system asks for administrator permission the first time. On Linux, it usually doesn't.",
-        "note": "This setting applies only to VPN only. It doesn't affect Connect."
-      },
       "copyPaste": "Copy and paste",
       "selectToCopy": "Select to copy in terminals",
       "selectToCopyNote": "Highlighting text in a terminal copies it.",
@@ -751,9 +744,6 @@
       "unlocked": "Unlocked",
       "others": "ChatGPT and Antigravity ask before running commands.",
       "reload": "Reload from the cluster",
-      "throwAsk": "Throw away your changes?",
-      "keepEditing": "Keep editing",
-      "throw": "Throw away",
       "lockOffAsk": "Turn off the passcode lock on {name}?",
       "keepLock": "Keep the lock",
       "turnOff": "Turn off",
@@ -931,15 +921,11 @@
       "askAllAgents": "Ask all agents",
       "connectPhone": "Connect phone",
       "connectVpnOnly": "Connect VPN only",
-      "vpnKind": {
-        "hubOnly": "VPN on · HPC Hub only",
-        "computer": "VPN on · Whole computer",
-        "hubOnlyNote": "Your browser doesn't use the VPN. To change this, select Whole computer in Settings > Clusters."
-      },
       "releaseNode": "Release node",
       "stopUsingNode": "Stop using this node",
       "disconnect": "Disconnect",
       "disconnecting": "Disconnecting",
+      "stopping": "Stopping…",
       "stopWaiting": "Stop waiting",
       "settingsLabel": "{name} settings",
       "moreLabel": "More options for {name}",
@@ -966,7 +952,15 @@
       "releaseStay": "You stay connected, and your files stay where they are.",
       "disconnectTitle": "Disconnect {name}?",
       "stayConnected": "Stay connected",
-      "disconnectText": "{node} keeps running, with your terminals and agents. Reconnect to use them, or choose Release node to stop it."
+      "disconnectText": "{node} keeps running, with your terminals and agents. Reconnect to use them, or choose Release node to stop it.",
+      "reset": "Reset…",
+      "resetTitle": "Reset {name}?",
+      "resetConfirm": "Reset",
+      "resetDisconnects": "HPC Hub disconnects. Your jobs and nodes keep running.",
+      "resetForgets": "It forgets your saved username and password for {name}.",
+      "resetDefaults": "The settings go back to the ones HPC Hub comes with.",
+      "resetKeeps": "Nothing changes on the cluster, in ~/.ssh or on your other clusters.",
+      "resetDone": "{name} reset"
     },
     "switchVpn": {
       "title": "Disconnect {name}?",
@@ -1410,9 +1404,6 @@
         "passwordRemoved": "Saved password removed",
         "labelForgotten": "{label} forgotten",
         "signedIn": "Signed in as {name}. Connecting to {cluster}",
-        "leaveTitle": "Throw away your changes?",
-        "keepEditing": "Keep editing",
-        "throwAway": "Throw away",
         "forgetTitle": "Forget your {label}?",
         "forgetKeyBody": "You'll type it next time you connect. Your key stays on this computer."
       },
@@ -2192,9 +2183,13 @@
       "copyKey": "Copy",
       "copied": "Copied",
       "pasteIt": "Paste it on {who}'s key page.",
-      "vpnFirst": "{who}'s key page only opens on {who}'s VPN. Connect to it first.",
-      "vpnUp": "On {who}'s VPN",
-      "vpnWatch": "This goes on by itself once {who}'s network answers: on campus, or with {who}'s own VPN app, too.",
+      "stepVpn": "Connect to {who} VPN",
+      "stepVpnDone": "{who} VPN",
+      "vpnChecking": "Checking {who}'s network...",
+      "vpnFirst": "Connect to {who}'s VPN first so you can add your SSH key and sign in.",
+      "vpnUp": "Connected to {who}'s VPN.",
+      "vpnNotNeeded": "You're on campus (or already on {who}'s VPN), so you don't need to connect VPN.",
+      "vpnWatch": "Already on campus or using {who}'s VPN app? This step finishes automatically once connected.",
       "openPage": "Open key page",
       "pastedIt": "I pasted it",
       "alreadyAdded": "I already added this key",
@@ -3028,7 +3023,7 @@
         "noLocal": "{name} does not save usage locally. Run /usage in its terminal to check.",
         "checking": "Checking usage…",
         "noneFound": "No AI agent usage records found on this cluster yet.",
-        "footer": "Read from each program's own records; checking uses none of your limits. Claude's numbers update when Claude Code checks /usage.",
+        "footer": "Usage comes from each tool's own records and uses none of your limits. Opening this gets Claude Code's numbers now.",
         "justNow": "just now",
         "minAgo": "{n} min ago",
         "hoursAgo": "{n} h ago",
@@ -3236,6 +3231,14 @@
         "jobsHereTip": "Untick to keep {cluster} in the run with no jobs. It can still hold the project or run the agent.",
         "jobsOff": "{cluster} stays in the run but gets no jobs.",
         "allOff": "Turn on Jobs here for at least one cluster."
+      },
+      "restart": {
+        "button": "Restart",
+        "tip": "Restart {who} here and continue this chat",
+        "confirmTitle": "Restart {who}?",
+        "confirmText": "The current reply stops.",
+        "done": "{who} restarted and resumed this chat.",
+        "fresh": "{who} restarted with a new chat. No chat was saved yet."
       }
     },
     "page": {
@@ -3592,7 +3595,8 @@
         "openTransfer": "Open Transfer",
         "pickOne": "Pick one",
         "setUp": "Set up",
-        "inHome": "Everything installs in your home folder. Nothing needs admin rights."
+        "inHome": "Everything installs in your home folder. Nothing needs admin rights.",
+        "updateTo": "Update to {version}"
       },
       "line": {
         "notInstalled": "Not installed",
@@ -5922,10 +5926,7 @@
         "keepLock": "Keep the lock",
         "turnOff": "Turn off",
         "turnOffText": "Claude takes messages without a code again.",
-        "lockOff": "Passcode lock is off",
-        "throwAwayTitle": "Throw away your changes?",
-        "keepEditing": "Keep editing",
-        "throwAway": "Throw away"
+        "lockOff": "Passcode lock is off"
       },
       "running": {
         "connectFirst": "Connect a cluster to see its agents.",
@@ -6218,13 +6219,7 @@
     "header": {
       "sidebar": "Show or hide the sidebar"
     },
-    "ui": {
-      "askBeforeClose": {
-        "title": "Throw away your changes?",
-        "keep": "Keep editing",
-        "confirm": "Throw away"
-      }
-    },
+    "ui": {},
     "noClusters": {
       "title": "No clusters set up",
       "text": "Add a cluster to see it here.",
@@ -6256,14 +6251,11 @@
         "signIn": "Sign in",
         "connectPhone": "Connect phone",
         "connectVpnOnly": "Connect VPN only",
-        "vpnKind": {
-          "hubOnly": "VPN on · HPC Hub only",
-          "computer": "VPN on · Whole computer"
-        },
         "releaseNode": "Release node",
         "stopUsingNode": "Stop using this node",
         "disconnect": "Disconnect",
         "disconnecting": "Disconnecting",
+        "stopping": "Stopping…",
         "stopWaiting": "Stop waiting",
         "stopSigningIn": "Stop signing in",
         "moreFor": "More options for {name}",
@@ -6319,9 +6311,6 @@
         "passwordRemoved": "Saved password removed",
         "forgotten": "{label} forgotten",
         "forget": "Forget {label}",
-        "throwAwayTitle": "Throw away your changes?",
-        "keepEditing": "Keep editing",
-        "throwAway": "Throw away",
         "forgetTitle": "Forget your {label}?",
         "forgetKeyText": "You'll type it next time you connect. Your key stays on this phone."
       }
@@ -6557,6 +6546,15 @@
       "refresh": "Look for runs again",
       "couldNotList": "Could not list the runs: {error}"
     },
+    "tabs": {
+      "label": "Runs",
+      "tab": "{project} · {run}",
+      "done": "Done ({n})",
+      "doneMenu": "Finished runs",
+      "doneItem": "{project} · {run} · {state}",
+      "twins": "{project} has {n} runs waiting with the same jobs. Each would run them.",
+      "stopOlder": "Stop the older one"
+    },
     "board": {
       "label": "Run {run}",
       "title": "{project} · run {run}",
@@ -6683,7 +6681,8 @@
       "redirectElsewhere": "The VPN server {gateway} sent the sign-in on to {host}, which is another site, so it was stopped.",
       "helperDeclined": "You declined permission, so the VPN helper was not installed",
       "helperFailed": "The VPN helper could not be installed: {why}",
-      "exitCode": "exit code {code}"
+      "exitCode": "exit code {code}",
+      "certUnchecked": "HPC Hub couldn't verify the security certificate of {server}, so it didn't connect to the {who} VPN."
     },
     "app": {
       "sdscCodeSignIn": "Choose Log In Using Globus, then ACCESS CI, and sign in with your ACCESS login.",
@@ -6750,7 +6749,9 @@
       "checkLaterVpn": "{name} can only be reached through its VPN. Your password will be checked when you connect. You can re-enter it if needed.",
       "checkLater": "This network can’t reach {name}. HPC Hub will check your password when you connect and ask again if needed.",
       "pickCluster": "Pick at least one cluster",
-      "usernameWord": "username"
+      "usernameWord": "username",
+      "keyNotYet": "{who} may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then click Try again.",
+      "emailNotId": "Your {who} user name is an email address. Open Settings and replace it with your {who} {label}."
     },
     "duo": {
       "typePasscode": "Type your Duo passcode",
@@ -6801,7 +6802,8 @@
       "couldNotFinish": "Could not finish",
       "added": "Key added. Connecting…",
       "wasThere": "Your key was on the cluster already. Connecting…",
-      "keyAndUsernameFirst": "Make a key and type your username first"
+      "keyAndUsernameFirst": "Make a key and type your username first",
+      "emailNotId": "{who} signs in with your {label}, not your email. Type your {label} here."
     },
     "browser": {
       "noChrome": "Google Chrome is not installed",
@@ -6916,7 +6918,6 @@
       "lockCodeWrong": "That code doesn't match. Check the phone's clock and try again",
       "appearanceIs": "Appearance is one of {choices}",
       "textSizeIs": "Text size is one of {choices}",
-      "vpnOnlyForIs": "VPN only is for one of {choices}",
       "fontSizeIs": "A font size is a whole number from {low} to {high}"
     },
     "logins": {
@@ -7444,6 +7445,7 @@
       "marksUnchecked": "Could not check the marks",
       "pageTooBig": "The page and its files are over {mb} MB",
       "pageNotFound": "Could not find {path}",
+      "pageNotPage": "{path} is not a web page (.html), so it was not opened",
       "pageUnread": "Could not read {path}",
       "tooMuchText": "That's too much text to send at once",
       "tmuxFailed": "tmux command failed",
@@ -7499,7 +7501,11 @@
       "noModes": "{agent} has no permission modes to switch here",
       "startingSwitch": "{agent} is still starting. Switch once its input box shows",
       "answerFirst": "Answer {agent}'s question first",
-      "modeNotOffered": "{agent} didn't offer that mode. Some modes are only there when {agent} starts with them"
+      "modeNotOffered": "{agent} didn't offer that mode. Some modes are only there when {agent} starts with them",
+      "connectionLost": "The connection to {cluster} was lost. Reconnect it, then copy again.",
+      "failedExit": "{what} (exit {code})",
+      "restartNotOurs": "HPC Hub didn't start an agent in this tab",
+      "badChatId": "That chat id looks wrong"
     },
     "agents": {
       "couldNotSet": "could not set {setting}",
@@ -7632,7 +7638,15 @@
       "signInFailed": "The sign-in on {cluster} failed",
       "identityNotSaved": "git could not save your name and email",
       "notInstallable": "HPC Hub doesn't install {tool}",
-      "installTitle": "Install {name}"
+      "installTitle": "Install {name}",
+      "notUpdatable": "HPC Hub doesn't know how to update {tool}",
+      "update": {
+        "title": "Update {name}",
+        "running": "Updating {name} on this cluster:",
+        "done": "Done. Press Check again in HPC Hub's Tools to see the new version.",
+        "failed": "{name} did not update. The lines above say why."
+      },
+      "grokBuild": "Grok Build {version}"
     },
     "schedules": {
       "everyDay": "Every day at {time}",
@@ -7759,7 +7773,9 @@
     "clusters": {
       "keyPageCampus": "That page only loads on campus or on the VPN.",
       "queuesUnread": "The cluster didn't say how busy its queues are: {why}",
-      "queuesUnreadNoReason": "The cluster didn't say how busy its queues are (exit code {code})."
+      "queuesUnreadNoReason": "The cluster didn't say how busy its queues are (exit code {code}).",
+      "resetServer": "A server you added has no reset. Use Remove server instead.",
+      "resetStillDisconnecting": "{name} took too long to disconnect, so nothing was reset. Try again."
     },
     "multirun": {
       "joinComma": "{first}, {rest}",
@@ -7857,6 +7873,32 @@
         "stopTitle": "Stop the run?",
         "stopText": "Stop run {run} on {clusters}: its waiting jobs and its agent are cancelled.",
         "stop": "Stop",
+        "copyTitle": "Copy files to another cluster?",
+        "copyText": "An agent asks to copy {src_cluster}:{src_path} ({size}) into {dst_cluster}:{dst_dir}. {route} Files and folders there with the same names are replaced.",
+        "copyBtn": "Copy",
+        "needTarget": "Name the destination cluster: {example}",
+        "needPath": "Name the file or folder to copy: {example}",
+        "badHow": "\"how\" is auto, globus or laptop, not {how}.",
+        "noPath": "{path} was not found on {cluster}.",
+        "unknownSize": "unknown size",
+        "routeCluster": "It is copied on {cluster} itself.",
+        "routeGlobus": "It goes with Globus.",
+        "routeAuto": "It goes with Globus. If Globus can't start it, it goes through this computer.",
+        "routeComputer": "It goes through this computer.",
+        "routeComputerWhy": "It goes through this computer, as Globus can't be used ({why}).",
+        "globusOn": "Globus on {cluster}: {error}",
+        "globusFellBack": "Globus couldn't start it ({error}), so it goes through this computer.",
+        "tooBig": "{size} is too much to copy through this computer (at most {limit}). Use \"how\": \"globus\", or ask the person how to copy it.",
+        "noFileCopy": "HPC Hub can't copy files right now.",
+        "badChars": "A path can't have line breaks or null characters.",
+        "notAbsolute": "Give a full path, starting with / or ~: {path}",
+        "cantCheck": "HPC Hub couldn't check where {path} really goes, so it isn't used.",
+        "systemPath": "{path} is a system folder, so HPC Hub doesn't use it.",
+        "hiddenPath": "{path} is hidden (a name in it starts with a dot), so HPC Hub doesn't use it. Hidden files can hold keys and settings.",
+        "wholeHome": "HPC Hub doesn't copy the whole home folder ({path}). Pick a folder in it.",
+        "badSkip": "\"skip\" takes folder names only, not {name}.",
+        "badLanding": "HPC Hub doesn't copy {name} into {folder}.",
+        "noTransfer": "hpchub copy started no copy {id}. hpchub transfers lists the ones it started.",
         "task": "Use the hpchub skill to run this project's jobs on several of my clusters.",
         "chatLabel": "Several clusters",
         "hereMissing": "Put {cluster} in the clusters: the project is there, so the run starts from it. You can turn off Jobs here for it in the Turbo window.",
@@ -7896,7 +7938,8 @@
       "capBad": "The SU cap on {cluster} must be a whole number of SU, or empty for none.",
       "capNoRun": "Run {run} isn't on {cluster}.",
       "capOld": "This run was set up by an older HPC Hub, so {cluster} has no SU cap for it. A new run has one.",
-      "capFailed": "The SU cap on {cluster} couldn't be changed: {error}"
+      "capFailed": "The SU cap on {cluster} couldn't be changed: {error}",
+      "badRunId": "\"{run}\" is not the name of a run."
     },
     "servers": {
       "noSlurm": "{name} doesn't have Slurm.",
