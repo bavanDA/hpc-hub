@@ -155,3 +155,27 @@ def test_a_reply_naming_the_page_it_updated():
     # 2026-12-02 owner case: the bar must offer the page this reply names (terminals/pageBar.ts)
     text = "The hyperparameter counts are now in reports/split_trees/trees.html"
     assert [x.url for x in links.find_links(text)] == ["reports/split_trees/trees.html"]
+
+
+@on_linux_cluster
+def test_a_page_that_links_to_a_program_is_not_brought_here(tmp_path):
+    # report.html on the cluster is a link to run.bat: realpath names run.bat, which open_here would have started
+    # with this computer's own app for it (Windows runs a .bat, .exe, .hta or .lnk at once)
+    site = tmp_path / "remote"
+    site.mkdir()
+    (site / "run.bat").write_text("calc.exe\r\n")
+    (site / "report.html").symlink_to("run.bat")
+    here = tmp_path / "here"
+    with pytest.raises(pages.PageError):
+        pages.fetch(sh, str(site / "report.html"), str(here))
+    assert not any(p.is_file() for p in here.rglob("*")) if here.exists() else True
+
+
+@on_linux_cluster
+def test_a_page_that_links_to_another_page_still_opens(tmp_path):
+    site = tmp_path / "remote"
+    site.mkdir()
+    (site / "real.htm").write_text("<p>hi</p>")
+    (site / "index.html").symlink_to("real.htm")
+    got = pages.fetch(sh, str(site / "index.html"), str(tmp_path / "here"))
+    assert got.name == "real.htm" and got.read_text() == "<p>hi</p>"

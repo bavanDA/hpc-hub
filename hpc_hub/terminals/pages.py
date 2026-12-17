@@ -97,6 +97,10 @@ def unpack(data: str, into: Path) -> list[str]:
     return got
 
 
+def _page(name: str) -> bool:
+    return name.lower().endswith((".html", ".htm"))
+
+
 def _readable(name: str) -> bool:
     return name.lower().endswith((".html", ".htm", ".css", ".svg"))  # what can name more files
 
@@ -111,6 +115,10 @@ def fetch(run: Callable[[str], str], path: str, local_dir: str, session: str = "
         raise PageError(t("backend.terminals.pageNotFound", path=path))
     full_path = full[-1]
     folder, name = posixpath.split(full_path)
+    # what the path really is (realpath follows links): a page.html that is a link to run.bat would come here as
+    # run.bat, and opening it here starts it (Windows runs a .bat, .exe, .hta or .lnk with no question)
+    if not _page(name):
+        raise PageError(t("backend.terminals.pageNotPage", path=full_path))
     tag = hashlib.sha1(folder.encode()).hexdigest()[:6]
     into = Path(local_dir) / f"{posixpath.basename(folder) or 'page'}-{tag}"
     into.mkdir(parents=True, exist_ok=True)
