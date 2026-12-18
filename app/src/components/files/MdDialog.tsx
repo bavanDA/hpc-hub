@@ -1,10 +1,11 @@
-import { Download, Pencil, X } from 'lucide-react'
+import { Download, Pencil, PictureInPicture2, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 
 import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type { FileData } from '../../types/files'
 import { Button } from '../ui/Button'
+import { canPopOutFile, openFileWindow, type WindowBounds } from '../ui/fileWindow'
 import { OnTop } from '../ui/OnTop'
 import { Spinner } from '../ui/Spinner'
 import { useWindowFrame } from '../ui/useWindowFrame'
@@ -21,7 +22,11 @@ export function MdDialog({ cluster, path, subtitle, onClose, onEdit, onDownload,
   const [data, setData] = useState<FileData | null>(null)
   const [error, setError] = useState('')
   const source = useMemo(() => ({ cluster, dir: parent(path) }), [cluster, path])
-  const frame = useWindowFrame(MD_DIALOG_FRAME)
+  const poppable = canPopOutFile()
+  const popOut = (bounds?: WindowBounds) => {
+    void openFileWindow({ kind: 'md', cluster, path, title: basename(path), subtitle }, bounds).then((ok) => { if (ok) onClose() })
+  }
+  const frame = useWindowFrame(MD_DIALOG_FRAME, true, poppable ? popOut : undefined)
 
   useEffect(() => {
     let live = true
@@ -52,6 +57,12 @@ export function MdDialog({ cluster, path, subtitle, onClose, onEdit, onDownload,
               </div>
               <div className="flex w-[240px] shrink-0 items-center justify-end gap-1 max-md:w-auto">
                 <Button size="sm" onClick={onEdit}><Pencil size={14} className="text-dim" /> {t('code.files.md.editInCode')}</Button>
+                {poppable && <button aria-label={t('app.openInWindow')} title={t('app.openInWindow')}
+                  onClick={() => popOut({
+                    x: window.screenX + frame.rect.x, y: window.screenY + frame.rect.y,
+                    width: frame.rect.width, height: frame.rect.height,
+                  })} className="grid size-9 place-items-center rounded-full hover:bg-hover">
+                  <PictureInPicture2 size={16} /></button>}
                 {onDownload && <button aria-label={t('code.files.md.download')} title={t('code.files.md.download')}
                   onClick={onDownload} className="grid size-9 place-items-center rounded-full hover:bg-hover">
                   <Download size={16} /></button>}

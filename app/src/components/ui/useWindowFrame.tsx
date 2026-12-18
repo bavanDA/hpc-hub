@@ -1,6 +1,7 @@
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../i18n'
+import { outsideViewport, popOutBounds, type WindowBounds } from './fileWindowSpec'
 import {
   canDragFrom, clearRect, clampRect, defaultRect, edgeCursor, loadRect, moveRect, resizeRect, saveRect,
   type Edge, type FrameSpec, type Rect, type Viewport,
@@ -22,8 +23,13 @@ function viewport(): Viewport {
   return { width: window.innerWidth, height: window.innerHeight }
 }
 
-/** Movable and resizable frame state for an overlay window. Double-click the header to restore default size and center. */
-export function useWindowFrame(spec: FrameSpec, enabled = true) {
+/** Movable and resizable frame state for an overlay window. Double-click the header to restore default size and center.
+ *  When onDragOut is given, dragging the header outside the main window pops the preview into a native OS window. */
+export function useWindowFrame(
+  spec: FrameSpec,
+  enabled = true,
+  onDragOut?: (bounds: Required<WindowBounds>) => void,
+) {
   const initial = useRef<{ rect: Rect; custom: boolean } | null>(null)
   if (!initial.current) initial.current = loadRect(spec, viewport())
 
@@ -32,6 +38,8 @@ export function useWindowFrame(spec: FrameSpec, enabled = true) {
   const customRef = useRef(initial.current.custom)
   const rectRef = useRef(rect)
   rectRef.current = rect
+  const dragOutRef = useRef(onDragOut)
+  dragOutRef.current = onDragOut
   const stopRef = useRef<(() => void) | null>(null)
 
   useEffect(() => () => { stopRef.current?.() }, [])
@@ -60,16 +68,29 @@ export function useWindowFrame(spec: FrameSpec, enabled = true) {
     const fromX = e.clientX
     const fromY = e.clientY
     const start = rectRef.current
+    const grabX = fromX - start.x
+    const grabY = fromY - start.y
     const prevCursor = document.body.style.cursor
     const prevSelect = document.body.style.userSelect
     let moved = false
+    let popped = false
     let latest = start
 
     document.body.style.cursor = mode === 'move' ? 'grabbing' : edgeCursor(mode)
     document.body.style.userSelect = 'none'
     setDragging(true)
 
+    const tryPopOut = (m: PointerEvent) => {
+      if (popped || mode !== 'move' || !dragOutRef.current) return false
+      if (!outsideViewport(m.clientX, m.clientY, viewport())) return false
+      popped = true
+      finish()
+      dragOutRef.current(popOutBounds(m.screenX, m.screenY, grabX, grabY, start))
+      return true
+    }
+
     const onMove = (m: PointerEvent) => {
+      if (tryPopOut(m)) return
       const dx = m.clientX - fromX
       const dy = m.clientY - fromY
       if (!moved && (dx !== 0 || dy !== 0)) moved = true
@@ -79,16 +100,21 @@ export function useWindowFrame(spec: FrameSpec, enabled = true) {
       setRect(latest)
     }
 
+    const onUp = (m: PointerEvent) => {
+      if (tryPopOut(m)) return
+      finish()
+    }
+
     const finish = () => {
       stopRef.current = null
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', finish)
       window.removeEventListener('blur', finish)
       document.body.style.cursor = prevCursor
       document.body.style.userSelect = prevSelect
       setDragging(false)
-      if (moved) {
+      if (moved && !popped) {
         customRef.current = true
         saveRect(spec, latest)
       }
@@ -96,7 +122,7 @@ export function useWindowFrame(spec: FrameSpec, enabled = true) {
 
     stopRef.current = finish
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', finish)
     window.addEventListener('blur', finish)
   }, [enabled, spec])

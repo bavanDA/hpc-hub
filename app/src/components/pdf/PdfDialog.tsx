@@ -1,9 +1,10 @@
-import { X } from 'lucide-react'
+import { PictureInPicture2, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import { t } from '../../i18n'
 import { readFile } from './load'
 import { ReadablePdf } from './ReadAloud'
+import { canPopOutFile, openFileWindow, type WindowBounds } from '../ui/fileWindow'
 import { OnTop } from '../ui/OnTop'
 import { useWindowFrame } from '../ui/useWindowFrame'
 import { PDF_DIALOG_FRAME } from '../ui/windowFrame'
@@ -17,7 +18,11 @@ export function PdfDialog({ cluster, path, subtitle, onClose }:
   const [focused, setFocused] = useState(false)  // Just the PDF: the title row hides too
   const name = path.split('/').pop() || path
   const source = useMemo(() => ({ cluster, path }), [cluster, path])
-  const frame = useWindowFrame(PDF_DIALOG_FRAME, !focused)
+  const poppable = !focused && canPopOutFile()
+  const popOut = (bounds?: WindowBounds) => {
+    void openFileWindow({ kind: 'pdf', cluster, path, title: name, subtitle }, bounds).then((ok) => { if (ok) onClose() })
+  }
+  const frame = useWindowFrame(PDF_DIALOG_FRAME, !focused, poppable ? popOut : undefined)
 
   useEffect(() => {
     const ac = new AbortController()
@@ -49,8 +54,16 @@ export function PdfDialog({ cluster, path, subtitle, onClose }:
                 <div className="truncate text-md font-semibold">{name}</div>
                 {subtitle && <div className="truncate text-xs text-dim">{subtitle}</div>}
               </div>
-              <button aria-label={t('common.close')} title={t('common.close')} onClick={onClose}
-                className="grid size-9 place-items-center rounded-full hover:bg-hover"><X size={16} /></button>
+              <div className="flex items-center gap-1">
+                {poppable && <button aria-label={t('app.openInWindow')} title={t('app.openInWindow')}
+                  onClick={() => popOut({
+                    x: window.screenX + frame.rect.x, y: window.screenY + frame.rect.y,
+                    width: frame.rect.width, height: frame.rect.height,
+                  })} className="grid size-9 place-items-center rounded-full hover:bg-hover">
+                  <PictureInPicture2 size={16} /></button>}
+                <button aria-label={t('common.close')} title={t('common.close')} onClick={onClose}
+                  className="grid size-9 place-items-center rounded-full hover:bg-hover"><X size={16} /></button>
+              </div>
             </div>
             <div className={`min-h-0 flex-1 ${focused ? '' : 'border-t border-line'} ${frame.dragging ? 'pointer-events-none select-none' : ''}`}>
               <ReadablePdf data={data} source={source} zoom="auto" memory={`${cluster}:${path}`} loading={!data} progress={progress}

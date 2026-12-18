@@ -9,13 +9,14 @@ import shlex
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
-from ..core import applog, ssh_bridge
+from ..core import applog, browser, ssh_bridge
 from ..core.config import ClusterConfig
 from ..core.paths import SSO_BIN, WINDOWS, runtime_dir
 from ..core.text import t
@@ -291,9 +292,10 @@ class Vpn:
         argv = [self.openconnect, "--authenticate", "--protocol", v.protocol]
         if username:
             argv += ["--user", username]
-        if self.external_browser:
+        ext = self.external_browser or ("" if sys.platform.startswith("linux") else browser.vpn_external_browser())
+        if ext:
             end_stale_sign_ins()
-            argv += ["--external-browser", self.external_browser]
+            argv += ["--external-browser", ext]
         argv += self.extra_args
         if v.useragent:
             argv += ["--useragent", v.useragent]
@@ -351,7 +353,7 @@ class Vpn:
         if code != 0 or "COOKIE" not in result:
             if unchecked:
                 raise VpnError(t("backend.vpn.certUnchecked", server=unchecked[0], who=self.cfg.who))
-            if any("No SSO handler" in line for line in err):
+            if any("No SSO handler" in line or "Failed to spawn external browser" in line for line in err):
                 raise NeedsWebLogin("VPN wants web sign-in")
             if no_user:
                 raise VpnError(t("backend.vpn.needsUsername", name=self.cfg.name))

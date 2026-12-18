@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  fileWindowAddress, fileWindowSpecOf, outsideViewport, popOutBounds,
+} from './fileWindowSpec'
+import {
   canDragFrom, clampRect, clearRect, defaultRect, EDGE_PAD, edgeCursor, FILE_VIEW_FRAME, loadRect, MD_DIALOG_FRAME,
   moveRect, PDF_DIALOG_FRAME, resizeRect, saveRect, type Rect,
 } from './windowFrame'
+import mainTsx from '../../main.tsx?raw'
 import chatView from '../chat/ChatView.tsx?raw'
 import fileView from '../chat/FileView.tsx?raw'
 import mdDialog from '../files/MdDialog.tsx?raw'
@@ -149,21 +153,40 @@ describe('windowFrame persistence', () => {
   })
 })
 
-describe('preview windows wire up move and resize', () => {
-  it('FileView uses useWindowFrame on desktop and stays fixed on phone', () => {
-    expect(fileView).toContain('const frame = useWindowFrame(FILE_VIEW_FRAME, !phone)')
+describe('preview windows wire up move, resize, and pop-out outside the main window', () => {
+  it('FileView uses useWindowFrame on desktop with pop-out, and stays fixed on phone', () => {
+    expect(fileView).toContain('const frame = useWindowFrame(FILE_VIEW_FRAME, !phone, poppable ? popOut : undefined)')
     expect(fileView).toContain('{...frame.dragProps}')
     expect(fileView).toContain('{frame.handles}')
     expect(fileView).toContain("frame.dragging ? 'pointer-events-none select-none' : ''")
+    expect(fileView).toContain("t('app.openInWindow')")
     expect(chatView).toContain('phone={phone}')
   })
 
-  it('PdfDialog and MdDialog use useWindowFrame, with PdfDialog disabling it in focus mode', () => {
-    expect(pdfDialog).toContain('const frame = useWindowFrame(PDF_DIALOG_FRAME, !focused)')
+  it('PdfDialog and MdDialog use useWindowFrame with pop-out, with PdfDialog disabling it in focus mode', () => {
+    expect(pdfDialog).toContain('const frame = useWindowFrame(PDF_DIALOG_FRAME, !focused, poppable ? popOut : undefined)')
     expect(pdfDialog).toContain('{...frame.dragProps}')
     expect(pdfDialog).toContain('{frame.handles}')
-    expect(mdDialog).toContain('const frame = useWindowFrame(MD_DIALOG_FRAME)')
+    expect(mdDialog).toContain('const frame = useWindowFrame(MD_DIALOG_FRAME, true, poppable ? popOut : undefined)')
     expect(mdDialog).toContain('{...frame.dragProps}')
     expect(mdDialog).toContain('{frame.handles}')
+  })
+
+  it('encodes and parses standalone file preview window specs and drag-out bounds', () => {
+    const url = fileWindowAddress({ kind: 'file', cluster: 'yale', path: '/a/dscan7.pdf', title: 'dscan7.pdf' }, 10042)
+    expect(url).toContain('fileView=1')
+    const spec = fileWindowSpecOf(url.slice(url.indexOf('?')))
+    expect(spec).toEqual({
+      window: 10042, kind: 'file', cluster: 'yale', path: '/a/dscan7.pdf', title: 'dscan7.pdf', subtitle: undefined,
+    })
+    expect(fileWindowSpecOf('?window=2&cluster=yale&session=s')).toBeNull()
+
+    expect(outsideViewport(100, 100, { width: 1200, height: 800 })).toBe(false)
+    expect(outsideViewport(-30, 100, { width: 1200, height: 800 })).toBe(true)
+    expect(outsideViewport(1230, 100, { width: 1200, height: 800 })).toBe(true)
+    expect(popOutBounds(-400, 120, 80, 20, { width: 900, height: 700 })).toEqual({
+      x: -480, y: 100, width: 900, height: 700,
+    })
+    expect(mainTsx).toContain('fileWindow ? <PageBoundary whole><FileWindowPage /></PageBoundary>')
   })
 })
