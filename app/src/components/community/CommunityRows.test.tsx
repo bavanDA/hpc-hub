@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { en } from '../../i18n'
 import dialog from '../report/ReportDialog.tsx?raw'
 import signIn from './CommunitySignIn.tsx?raw'
+import rows from './CommunityRows.tsx?raw'
 import { ReportCommunityLine, SettingsCommunityLine } from './CommunityRows'
 
 vi.mock('../../rpc', () => ({ call: vi.fn() }))
@@ -27,7 +28,12 @@ describe('the Report window', () => {
     expect(got).toContain(c.signIn)
     expect(got).not.toContain('role="checkbox"')
   })
-  it('has a ticked box with who you are and, on the waitlist, that points come only after approval', () => {
+  it('starts every report without your name, also right after signing in from it (2026-12-18)', () => {
+    expect(dialog).toContain('const [count, setCount] = useState(false)')
+    expect(rows).not.toContain('onCount(true)')
+    expect(c.reportBox).toBe('Put my name on this report ({who})')
+  })
+  it('has a box with who you are and, on the waitlist, that points come only after approval', () => {
     const got = html(<ReportCommunityLine status={waiting} count={true} onCount={noop} noted onSignIn={noop} />)
     expect(got).toContain(c.reportBox.replace('{who}', 'j***@example.edu'))
     expect(got).toContain('aria-checked="true"')

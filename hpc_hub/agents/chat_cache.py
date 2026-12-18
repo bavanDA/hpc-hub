@@ -11,8 +11,12 @@ from ..core.paths import log_dir
 from .chats import Chat
 
 
+def _folder():
+    return log_dir() / "chats"
+
+
 def _file(key: str):
-    folder = log_dir() / "chats"
+    folder = _folder()
     folder.mkdir(mode=0o700, exist_ok=True)
     return folder / (hashlib.sha256(key.encode()).hexdigest()[:24] + ".json")
 
@@ -36,3 +40,18 @@ def recall(key: str) -> tuple[list[Chat], dict] | None:
         return [Chat(**c) for c in data.pop("chats")], data
     except (OSError, ValueError, TypeError, KeyError):  # quiet: none kept yet (or damaged): the fresh list comes
         return None
+
+
+def forget_all() -> int:
+    """Settings > Clear chat previews and drafts: every kept chat list goes (titles and first and last lines), and
+    nothing else in the cache folder. The agents' own chats (~/.claude, ~/.codex, on the clusters) stay. Returns how
+    many lists went; one that can't be removed raises, so the window says so."""
+    folder = _folder()
+    if not folder.is_dir() or folder.is_symlink():
+        return 0
+    gone = 0
+    for f in folder.iterdir():
+        if f.suffix in (".json", ".tmp") and f.is_file() and not f.is_symlink():
+            f.unlink()
+            gone += f.suffix == ".json"
+    return gone

@@ -1,6 +1,7 @@
 """Settings > Reset HPC Hub and Uninstall HPC Hub (core/reset.py). The window disconnects first, asks before either,
-and quits right after: the folders go once it has closed."""
+and quits right after: the folders go once it has closed. Also Clear chat previews and drafts, which only asks."""
 
+from ...agents import chat_cache
 from ...core import applog, config, reset
 from ...core.text import t
 from ..server import method
@@ -31,6 +32,12 @@ def reset_app() -> dict:
     forgot = reset.forget_logins(_cluster_ids())
     reset.after_quit([p for p in reset.places() if p.exists()], [])
     return {"logins": forgot}
+
+
+@method("app.clear_chats")
+def clear_chats() -> dict:
+    """The chat lists kept on this computer (chat_cache). The window clears the unsent drafts in its own storage."""
+    return {"lists": chat_cache.forget_all()}
 
 
 @method("app.uninstall")

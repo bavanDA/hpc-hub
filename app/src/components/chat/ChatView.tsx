@@ -32,7 +32,7 @@ import { toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
 import { arrive, history, rises, type Arrivals } from './arrivals'
-import { isEcho, loadDraft, saveDraft, type Sent } from './draft'
+import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft, type Sent } from './draft'
 import { kept, placeOf, type Place } from './keepPlace'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODELS, MODES, modelFamily, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
@@ -362,6 +362,11 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     setDraft((d) => d.trim() ? d : given)
   }, [given, echo])
   useEffect(() => saveDraft(tab, draft), [tab, draft])
+  useEffect(() => {  // Settings > Clear chat previews and drafts: the open box empties too
+    const cleared = () => setDraft('')
+    window.addEventListener(DRAFTS_CLEARED, cleared)
+    return () => window.removeEventListener(DRAFTS_CLEARED, cleared)
+  }, [])
   const wait = starting(screen)  // Claude is still starting: say so, and nothing to switch yet
   const ask = screen?.ask ?? null
   // Claude's sign-in is done in the terminal: there by itself, once each time it shows (signIn.ts)
