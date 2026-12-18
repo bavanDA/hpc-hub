@@ -108,3 +108,20 @@ def test_wrappers_keep_a_callers_flags_and_add_no_window(monkeypatch):
     monkeypatch.setattr(ssh, "_scp_sftp", None)
     assert ssh.scp_sftp() is True
     assert seen[-1]["creationflags"] == paths.CREATE_NO_WINDOW
+
+
+def test_create_no_window_never_combined_with_detached_process():
+    """Win32 CreateProcess ignores CREATE_NO_WINDOW when DETACHED_PROCESS is also set, opening a visible cmd window."""
+    bad: list[str] = []
+    for path in sorted(ROOT.rglob("*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        src = path.read_text(encoding="utf-8")
+        if "DETACHED_PROCESS" not in src or "CREATE_NO_WINDOW" not in src:
+            continue
+        tree = ast.parse(src, filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.keyword) and node.arg == "creationflags":
+                names = {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}
+                if "DETACHED_PROCESS" in names and "CREATE_NO_WINDOW" in names:
+                    bad.append(f"{rel}:{node.lineno}")
+    assert bad == [], f"DETACHED_PROCESS combined with CREATE_NO_WINDOW (breaks window hiding): {bad}"

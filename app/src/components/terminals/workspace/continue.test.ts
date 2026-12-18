@@ -75,12 +75,12 @@ describe('Continue on a dead tab', () => {
     expect(h.calls.filter(([m]) => m === 'workspace.bring_back')).toEqual([])
   })
 
-  it('with a node brings the chat back on it at once, and sends "continue"', async () => {
+  it('with a node brings the chat back on it at once, without sending an automatic message', async () => {
     h.open.add(`wulver/${CLAUDE}`)
     h.sessions = { wulver: { id: 'wulver', state: 'Connected', connected: true, node: 'n0057', job: '812399' } }
     continueTab('wulver', wulver, kept, job, 'n0057')
     await flush()
-    expect(h.calls).toContainEqual(['workspace.bring_back', { cluster: 'wulver', session: CLAUDE, message: 'continue' }])
+    expect(h.calls).toContainEqual(['workspace.bring_back', { cluster: 'wulver', session: CLAUDE, message: '' }])
     expect(revive).toHaveBeenCalledOnce()  // into its old tab
     expect(nodeWindowNow()).toBeNull()
     expect(getStore().runs.wulver).toBeUndefined()  // one Continue leaves no note behind

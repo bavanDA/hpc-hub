@@ -94,11 +94,11 @@ def started(monkeypatch):
     return calls
 
 
-def test_a_claude_chat_resumes_in_its_folder_and_gets_continue(cluster, started):
+def test_a_claude_chat_resumes_in_its_folder_without_a_message(cluster, started):
     methods.bring_back("wulver", CLAUDE)
     assert started[0] == ("where", CLAUDE, "Claude · survey")
     assert started[1] == ("agent_start", "claude", {"folder": "/home/jdoe/survey", "chat_id": CHAT, "label": "survey",
-                                                     "task": "continue", "session_node": True})
+                                                     "task": "", "session_node": True})
 
 
 def test_a_chatgpt_chat_resumes_with_the_message_you_wrote(cluster, started):

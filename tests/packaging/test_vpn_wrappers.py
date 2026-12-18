@@ -281,3 +281,17 @@ def test_js_split_dns_refuses_bad_input():
            ["njit.edu.", "x", "10.0.0.1"], ["njit.edu", "x", "$(id)"]]
     for case, result in zip(bad, dns_command_js([[*c, "connect", "C:\\Windows"] for c in bad])):
         assert "error" in result, case
+
+
+def test_windows_external_browser_patch_refuses_unsafe_sign_in_addresses():
+    """The sign-in address comes from the VPN server: openconnect.exe must refuse one that isn't http(s) (ShellExecute
+    "open" would run a program or open a file it names) or that has a quote, backslash or line break (it could end
+    its argument in the browser's command line), before either way of starting the browser."""
+    patch = (VPN / "openconnect-windows-external-browser.patch").read_text(encoding="utf-8")
+    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    check = added.index('_strnicmp(vpninfo->sso_login, "https://", 8)')
+    assert '_strnicmp(vpninfo->sso_login, "http://", 7)' in added
+    assert added.index('strpbrk(vpninfo->sso_login, "\\"\\\\\\r\\n")') < added.index("ShellExecute")
+    assert check < added.index("ShellExecute") < added.index("CreateProcessW")
+    fetch = (VPN.parent / "fetch_openconnect_windows.sh").read_text(encoding="utf-8")
+    assert "openconnect-windows-external-browser.patch" in fetch

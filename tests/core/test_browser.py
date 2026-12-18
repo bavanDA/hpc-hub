@@ -61,3 +61,48 @@ def test_open_file_opens_only_html_pages_in_the_profile(tmp_path, monkeypatch):
     assert browser.open_file(tmp_path / "missing.html", "Work") is False
     assert browser.open_file(page, "") is False
     assert len(calls) == 1
+
+
+def test_external_browser_command_for_vpn(tmp_path, monkeypatch):
+    from hpc_hub.connect import vpn
+    from hpc_hub.core import config
+    from hpc_hub.core.cluster_settings import ClusterConfig, VpnSettings
+
+    monkeypatch.setattr(browser, "chrome", lambda: r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+    monkeypatch.setattr(browser, "profiles", lambda: [browser.Profile("Profile 1", "Work")])
+
+    win_cmd = browser.external_browser("Work", folder=tmp_path, platform="win32")
+    assert "chrome.exe" in win_cmd and "--profile-directory=Profile 1" in win_cmd and win_cmd.endswith(" --")
+    assert browser.external_browser("Unknown", folder=tmp_path, platform="win32") == ""
+
+    sh_path = browser.external_browser("Work", folder=tmp_path, platform="darwin")
+    assert sh_path.endswith("vpn-browser.sh")
+    assert "--profile-directory=Profile 1" in (tmp_path / "vpn-browser.sh").read_text(encoding="utf-8")
+
+    app_file = tmp_path / "app.toml"
+    config.save_app(config.AppSettings(chrome_profiles=True, browser_profile="Work"), app_file)
+    assert "Profile 1" in browser.vpn_external_browser(app_file=app_file, folder=tmp_path, platform="win32")
+    config.save_app(config.AppSettings(chrome_profiles=False, browser_profile=""), app_file)
+    assert browser.vpn_external_browser(app_file=app_file, folder=tmp_path, platform="win32") == ""
+
+    # Vpn.authenticate passes --external-browser on Windows when configured, and falls back to NeedsWebLogin on error
+    cfg = ClusterConfig(id="yale", name="Yale", host="bouchet.example.edu",
+                        vpn=VpnSettings(enabled=True, gateway="access.example.edu"))
+    v = vpn.Vpn(cfg, lambda _: None)
+    v.external_browser = ""
+    seen: list[list[str]] = []
+
+    def fake_run(argv, *a, **k):
+        seen.append(argv)
+        return 1, [], ["Failed to spawn external browser for https://vpn.example.edu/login"]
+
+    monkeypatch.setattr(vpn.sys, "platform", "win32")
+    monkeypatch.setattr(browser, "vpn_external_browser", lambda: win_cmd)
+    monkeypatch.setattr(vpn, "run_interactive", fake_run)
+    monkeypatch.setattr(vpn, "end_stale_sign_ins", lambda: None)
+    try:
+        v.authenticate("jdoe", "pw", lambda _: None, lambda: None)
+        raise AssertionError("expected NeedsWebLogin")
+    except vpn.NeedsWebLogin:
+        pass
+    assert seen[0][seen[0].index("--external-browser") + 1] == win_cmd

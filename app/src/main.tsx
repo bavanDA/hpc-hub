@@ -8,7 +8,8 @@ import { installPageGuard } from './components/app/pageGuard'
 import { inWebDemo } from './components/app/platform'
 import { installSelectCopy } from './components/app/selectCopy'
 import { installTextWrap } from './components/app/textWrap'
-import { tabWindow } from './components/app/windowNumber'
+import { fileWindow, tabWindow } from './components/app/windowNumber'
+import { FileWindowPage } from './components/chat/FileWindowPage'
 import { installCatchers } from './components/report/catchers'
 import { PageBoundary } from './components/report/PageBoundary'
 import { PartBoundary } from './components/report/PartBoundary'
@@ -24,8 +25,10 @@ if (inWebDemo) document.documentElement.classList.add('web-demo')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {/* a tab in a window of its own shows that tab and nothing else (terminals/window/) */}
-    {tabWindow ? <PageBoundary whole><TabWindow /></PageBoundary> : <PageBoundary whole><App /></PageBoundary>}
+    {/* a popped-out file preview or tab window shows only that view */}
+    {fileWindow ? <PageBoundary whole><FileWindowPage /></PageBoundary>
+      : tabWindow ? <PageBoundary whole><TabWindow /></PageBoundary>
+      : <PageBoundary whole><App /></PageBoundary>}
     {/* over every screen, and outside the app's own boundary: it must show even when the app's screens fail */}
     <PartBoundary name="backend stopped banner" className="fixed inset-x-0 top-0 z-[100] bg-bad-bg p-2">
       <BackendStopped /></PartBoundary>

@@ -8,7 +8,7 @@ import { Spinner } from '../../ui/Spinner'
 import { close, type Tab } from '../tabs'
 import { askMain } from '../window/ask'
 import { continueTab } from './continue'
-import { canBringBack, chatOf, CONTINUE } from './picks'
+import { canBringBack, chatOf } from './picks'
 import { StateMark } from './StateMark'
 import type { TabFacts } from './useMark'
 import { clock, goneText } from './words'
@@ -54,7 +54,7 @@ export function EndCard({ tab, facts }: { tab: Tab; facts: TabFacts }) {
     )
   }
   const what = !can ? t('terminals.bringBack.card.cannot')
-    : chat ? t('terminals.bringBack.card.chatWhat', { message: CONTINUE })
+    : chat ? t('terminals.bringBack.card.chatWhat')
     : t('terminals.bringBack.card.shellWhat', { folder: kept.folder || '~' })
   return (
     <Card>
