@@ -2,19 +2,29 @@
 # passing external_browser as lpOperation (the shell verb) instead of launching it as a program, so --external-browser
 # always failed with SE_ERR_NOASSOC and openconnect could only open the OS default browser (ignoring a chosen Chrome
 # profile). When external_browser is set to a command line (anything other than NULL, "", or "open"), launch it via
-# CreateProcessW with the quoted sso_login URL appended. Applied by packaging/fetch_openconnect_windows.sh.
+# CreateProcessW with the quoted sso_login URL appended. sso_login comes from the server, so both ways first refuse
+# anything that is not an http(s) address or that has a quote, backslash or line break: ShellExecute "open" would
+# otherwise run a program or open a file it names. Applied by packaging/fetch_openconnect_windows.sh.
 diff -ru a/openconnect-9.21/hpke.c b/openconnect-9.21/hpke.c
---- a/openconnect-9.21/hpke.c	2026-01-25 17:40:45.000000000 -0500
-+++ b/openconnect-9.21/hpke.c	2026-12-17 20:45:00.000000000 -0500
-@@ -83,16 +83,52 @@
- 	HINSTANCE rv;
- 	char *errstr;
- 
+--- a/openconnect-9.21/hpke.c
++++ b/openconnect-9.21/hpke.c
+@@ -86,11 +86,52 @@
  	vpn_progress(vpninfo, PRG_TRACE, _("Spawning external browser '%s'\n"),
  		     vpninfo->external_browser);
  
 -	rv = ShellExecute(NULL, vpninfo->external_browser, vpninfo->sso_login,
 -			  NULL, NULL, SW_SHOWNORMAL);
++	/* sso_login comes from the server: only a web address, so it can never name a program or a file to open,
++	 * and no quote, backslash or line break, so it stays one argument of the browser's command line */
++	if (!vpninfo->sso_login || (_strnicmp(vpninfo->sso_login, "https://", 8) &&
++				    _strnicmp(vpninfo->sso_login, "http://", 7)) ||
++	    strpbrk(vpninfo->sso_login, "\"\\\r\n")) {
++		vpn_progress(vpninfo, PRG_ERR, "Refusing unsafe external browser URL\n");
++		return -EINVAL;
++	}
+ 
+-	if ((intptr_t)rv > 32)
+-		return 0;
 +	if (!vpninfo->external_browser || !vpninfo->external_browser[0] ||
 +	    !_stricmp(vpninfo->external_browser, "open")) {
 +		rv = ShellExecute(NULL, "open", vpninfo->sso_login,
@@ -30,10 +40,6 @@ diff -ru a/openconnect-9.21/hpke.c b/openconnect-9.21/hpke.c
 +		STARTUPINFOW si;
 +		PROCESS_INFORMATION pi;
 +
-+		if (strpbrk(vpninfo->sso_login, "\"\r\n")) {
-+			vpn_progress(vpninfo, PRG_ERR, "Refusing unsafe external browser URL\n");
-+			return -EINVAL;
-+		}
 +		cmd = malloc(blen + ulen + 4);
 +		if (!cmd)
 +			return -ENOMEM;
@@ -57,10 +63,5 @@ diff -ru a/openconnect-9.21/hpke.c b/openconnect-9.21/hpke.c
 +		free(cmd_w);
 +	}
  
--	if ((intptr_t)rv > 32)
--		return 0;
--
  	errstr = openconnect__win32_strerror(GetLastError());
  	vpn_progress(vpninfo, PRG_ERR, "Failed to spawn browser: %s\n",
- 		     errstr);
- 	free(errstr);
