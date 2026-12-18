@@ -333,6 +333,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      # the build records (gh attestation verify <file> --repo bavanDA/hpc-hub)
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -351,6 +354,12 @@ jobs:
           printf '%s\n' "${NOTES:-HPC Hub $V}" > notes.txt
           python3 packaging/release.py built out "$V" notes.txt ${{ inputs.beta && '--beta' || '' }}
           ls -la out
+      # A build record for every file the release gets (installers, update files, latest.json, the install scripts,
+      # SHA256SUMS.txt), made before anything is published: no record, no release
+      - name: Build records of the release files
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: out/*
       - name: Publish the beta
         if: inputs.beta
         env:

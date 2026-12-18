@@ -74,6 +74,20 @@ Or download from [Releases](https://github.com/bavanDA/hpc-hub/releases). Guide:
 **Android** (preview): the same pages, made for your phone. Sign in by scanning a QR code from the desktop app, and approve
 Duo on the phone. It isn't in a store yet: see the [Android guide](https://hpchub.staylazy.app/phone.html).
 
+### Verify your download
+
+Check the file's build record with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify <file> --repo bavanDA/hpc-hub
+```
+
+Then check its SHA-256 against `SHA256SUMS.txt` from the same release:
+
+- Linux: `sha256sum -c --ignore-missing SHA256SUMS.txt`
+- macOS: `shasum -a 256 <file>`, then compare with the file's line in `SHA256SUMS.txt`
+- Windows (PowerShell): `Get-FileHash <file>`, then compare the same way
+
 ## Supported clusters
 
 Built in: SDSC Expanse, NCSA Delta, NJIT Wulver, and Yale Bouchet.

@@ -7,6 +7,7 @@ import { EButton } from '../e/EButton'
 import { openReport } from '../report/open'
 import { noted } from '../report/recent'
 import { Dialog } from '../ui/Dialog'
+import { BUILD_COMMIT, BuildInfo } from './BuildInfo'
 import { openLink } from './openLink'
 import { checkUpdates, openUpdateDialog, useUpdateState } from './updates'
 
@@ -31,6 +32,7 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
         </div>
         <h2 className="mt-2 text-xl font-semibold">HPC Hub</h2>
         {version && <span className="text-sm text-dim tabular-nums">{t('app.about.version', { version })}</span>}
+        <BuildInfo commit={BUILD_COMMIT} />
         <p className="font-semibold">{t('app.about.motto')}</p>
         <p className="text-dim">{t('app.about.what')}</p>
         <UpdateLine onUpdate={() => { onClose(); openUpdateDialog() }} />
