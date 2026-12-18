@@ -210,10 +210,12 @@
     "about": {
       "version": "Version {version}",
       "versionFix": "{version}, quick fix {fix}",
+      "commit": "Commit {commit}",
       "motto": "Focus on your research, not on the cluster.",
       "what": "Every HPC cluster you use, in one app: connect, get a compute node, and open VS Code, Claude or a terminal on it.",
       "docs": "Docs",
       "source": "Source code",
+      "buildRecord": "Build record",
       "report": "Report a problem",
       "license": "Free and open source, under the MIT license.",
       "updateTo": "Update to {version}",

@@ -87,6 +87,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      # the build records (gh attestation verify <file> --repo bavanDA/hpc-hub)
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -114,6 +117,17 @@ jobs:
         run: |
           node "$RUNNER_TEMP/signer/node_modules/@tauri-apps/cli/tauri.js" signer sign out/quick-fix-*.zip > /dev/null
           python3 packaging/quick_fix.py --add-signature out
+      - name: The feed's name
+        env:
+          FEED: ${{ needs.build.outputs.feed }}
+        run: '[ "$FEED" = quick-fix.json ] || mv out/quick-fix.json "out/$FEED"'
+      # build records of the signed zip and its feed, before they are published
+      - name: Build records of the quick fix
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            out/quick-fix-*.zip
+            out/${{ needs.build.outputs.feed }}
       - name: Publish next to the beta
         env:
           GH_TOKEN: ${{ github.token }}
@@ -121,6 +135,5 @@ jobs:
           V: ${{ needs.build.outputs.version }}
         run: |
           gh release upload beta out/quick-fix-*.zip --clobber -R "${{ github.repository }}"
-          [ "$FEED" = quick-fix.json ] || mv out/quick-fix.json "out/$FEED"
           gh release upload beta "out/$FEED" --clobber -R "${{ github.repository }}"
           echo "Quick fix ${{ github.run_number }} for $V is out"
