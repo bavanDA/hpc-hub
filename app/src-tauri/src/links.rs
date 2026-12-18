@@ -96,7 +96,7 @@ fn in_front(win: &gtk::ApplicationWindow, url: &str) -> Result<(), String> {
             None => ctx.unsetenv(key),
         }
     }
-    if let Some(token) = ctx.startup_notify_id(&browser, &[gtk::gio::File::for_uri(url)]) {
+    if let Some(token) = ctx.startup_notify_id(Some(&browser), &[gtk::gio::File::for_uri(url)]) {
         ctx.setenv("XDG_ACTIVATION_TOKEN", token.as_str());
         ctx.setenv("DESKTOP_STARTUP_ID", token.as_str());
     }
