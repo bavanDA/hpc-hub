@@ -2,13 +2,14 @@
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import applog, ssh_bridge
+from . import applog, config, paths, ssh_bridge
 
 CHROME_BINS = ["google-chrome", "google-chrome-stable", "chromium-browser", "chromium"]  # Linux, on PATH
 MAC_APPS = ["Google Chrome.app/Contents/MacOS/Google Chrome", "Chromium.app/Contents/MacOS/Chromium"]
@@ -110,3 +111,31 @@ def open_file(path: Path, profile_name: str) -> bool:
     if not profile_name or path.suffix.lower() not in HTML_EXTS or not path.is_file():
         return False
     return _launch(path.resolve().as_uri(), profile_name)
+
+
+def external_browser(profile_name: str, folder: Path | None = None, platform: str = sys.platform) -> str:
+    """Value for openconnect --external-browser so VPN SSO opens in that Chrome profile, or "" if unavailable.
+    Windows: a command line launched directly by our patched openconnect (hpke.c). POSIX: a small launcher script."""
+    binary, p = chrome(), find(profile_name)
+    if not (binary and p):
+        return ""
+    argv = [binary, f"--profile-directory={p.folder}", "--"]
+    if platform == "win32":
+        return subprocess.list2cmdline(argv)
+    target = (folder or paths.runtime_dir()) / "vpn-browser.sh"
+    body = f"#!/bin/sh\nexec {shlex.join(argv)} \"$1\"\n"
+    try:
+        target.write_text(body, encoding="utf-8")
+        os.chmod(target, 0o700)
+    except OSError as e:  # cannot create launcher: openconnect falls back to the system browser
+        applog.note(f"browser: couldn't write VPN browser launcher ({target}): {type(e).__name__}: {e}")
+        return ""
+    return str(target)
+
+
+def vpn_external_browser(app_file: Path | None = None, folder: Path | None = None, platform: str = sys.platform) -> str:
+    """Configured Chrome profile launcher for openconnect --external-browser, or "" when using the system browser."""
+    app = config.load_app(app_file or config.APP_FILE)
+    if not app.browser_profile:
+        return ""
+    return external_browser(app.browser_profile, folder=folder, platform=platform)

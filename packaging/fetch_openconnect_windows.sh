@@ -55,6 +55,8 @@ sed -i 's|#include <sec_api/stdlib_s.h>|#include <stdlib.h>|' "$SRC/compat.c"
 grep -q 'sec_api/stdlib_s.h' "$SRC/compat.c" && { echo "compat.c patch did not apply" >&2; exit 1; }
 # --script-tun on Windows (a named pipe for the tunnel): the VPN without administrator, hpc-hub-vpn-tunnel
 patch -d "$WORK" -p1 <"$ROOT/packaging/vpn/openconnect-windows-script-tun.patch" || die "the script-tun patch did not apply"
+# --external-browser on Windows: launch the given browser command line (e.g. a chosen Chrome profile) instead of passing it as ShellExecute's verb
+patch -d "$WORK" -p1 <"$ROOT/packaging/vpn/openconnect-windows-external-browser.patch" || die "the external-browser patch did not apply"
 (
 	cd "$SRC"
 	./configure --build="$MINGW_CHOST" --host="$MINGW_CHOST" \

@@ -1,0 +1,66 @@
+# openconnect 9.21 on Windows: upstream hpke.c calls ShellExecute(NULL, vpninfo->external_browser, vpninfo->sso_login, ...)
+# passing external_browser as lpOperation (the shell verb) instead of launching it as a program, so --external-browser
+# always failed with SE_ERR_NOASSOC and openconnect could only open the OS default browser (ignoring a chosen Chrome
+# profile). When external_browser is set to a command line (anything other than NULL, "", or "open"), launch it via
+# CreateProcessW with the quoted sso_login URL appended. Applied by packaging/fetch_openconnect_windows.sh.
+diff -ru a/openconnect-9.21/hpke.c b/openconnect-9.21/hpke.c
+--- a/openconnect-9.21/hpke.c	2026-01-25 17:40:45.000000000 -0500
++++ b/openconnect-9.21/hpke.c	2026-12-17 20:45:00.000000000 -0500
+@@ -83,16 +83,52 @@
+ 	HINSTANCE rv;
+ 	char *errstr;
+ 
+ 	vpn_progress(vpninfo, PRG_TRACE, _("Spawning external browser '%s'\n"),
+ 		     vpninfo->external_browser);
+ 
+-	rv = ShellExecute(NULL, vpninfo->external_browser, vpninfo->sso_login,
+-			  NULL, NULL, SW_SHOWNORMAL);
++	if (!vpninfo->external_browser || !vpninfo->external_browser[0] ||
++	    !_stricmp(vpninfo->external_browser, "open")) {
++		rv = ShellExecute(NULL, "open", vpninfo->sso_login,
++				  NULL, NULL, SW_SHOWNORMAL);
++		if ((intptr_t)rv > 32)
++			return 0;
++	} else {
++		size_t blen = strlen(vpninfo->external_browser);
++		size_t ulen = strlen(vpninfo->sso_login);
++		char *cmd;
++		wchar_t *cmd_w;
++		int nr_chars;
++		STARTUPINFOW si;
++		PROCESS_INFORMATION pi;
++
++		if (strpbrk(vpninfo->sso_login, "\"\r\n")) {
++			vpn_progress(vpninfo, PRG_ERR, "Refusing unsafe external browser URL\n");
++			return -EINVAL;
++		}
++		cmd = malloc(blen + ulen + 4);
++		if (!cmd)
++			return -ENOMEM;
++		snprintf(cmd, blen + ulen + 4, "%s \"%s\"", vpninfo->external_browser, vpninfo->sso_login);
++		nr_chars = MultiByteToWideChar(CP_UTF8, 0, cmd, -1, NULL, 0);
++		cmd_w = nr_chars > 0 ? malloc((size_t)nr_chars * sizeof(wchar_t)) : NULL;
++		if (!cmd_w) {
++			free(cmd);
++			return -ENOMEM;
++		}
++		MultiByteToWideChar(CP_UTF8, 0, cmd, -1, cmd_w, nr_chars);
++		free(cmd);
++		memset(&si, 0, sizeof(si));
++		si.cb = sizeof(si);
++		if (CreateProcessW(NULL, cmd_w, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
++			free(cmd_w);
++			CloseHandle(pi.hThread);
++			CloseHandle(pi.hProcess);
++			return 0;
++		}
++		free(cmd_w);
++	}
+ 
+-	if ((intptr_t)rv > 32)
+-		return 0;
+-
+ 	errstr = openconnect__win32_strerror(GetLastError());
+ 	vpn_progress(vpninfo, PRG_ERR, "Failed to spawn browser: %s\n",
+ 		     errstr);
+ 	free(errstr);
