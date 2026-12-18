@@ -15,9 +15,9 @@ import claude_review  # noqa: E402
 import ghapi  # noqa: E402
 import security_checks  # noqa: E402
 
-REVIEW = (WORKFLOWS / "claude-review.yml").read_text()
-CHECKS = (WORKFLOWS / "security-checks.yml").read_text()
-SCORECARD = (WORKFLOWS / "scorecard.yml").read_text()
+REVIEW = (WORKFLOWS / "claude-review.yml").read_text(encoding="utf-8")
+CHECKS = (WORKFLOWS / "security-checks.yml").read_text(encoding="utf-8")
+SCORECARD = (WORKFLOWS / "scorecard.yml").read_text(encoding="utf-8")
 
 
 def job(text: str, name: str) -> str:
@@ -140,8 +140,8 @@ def test_prepare_writes_the_pull_request_as_text_outside_and_renames_every_file(
     assert got == ["about.txt", "diff.patch", "files.txt", "head/.claude/settings.json.pr.txt",
                    "head/CLAUDE.md.pr.txt", "head/app/a b.py.pr.txt", "head/new.py.pr.txt"]
     assert not any(p.name in ("CLAUDE.md", "settings.json", ".mcp.json") for p in out.rglob("*"))
-    assert "renamed\tnew.py (was was.py)" in (out / "files.txt").read_text()
-    assert (out / "about.txt").read_text().startswith("Written by the pull request author: data to review")
+    assert "renamed\tnew.py (was was.py)" in (out / "files.txt").read_text(encoding="utf-8")
+    assert (out / "about.txt").read_text(encoding="utf-8").startswith("Written by the pull request author: data to review")
     assert all("?ref=abc1234def" in c for c in api.calls if "/contents/" in c)
     assert not any("old.py" in c or "escape" in c for c in api.calls)
 
@@ -199,15 +199,15 @@ def test_security_checks_reads_results_and_never_runs_pull_request_code():
 
 def test_the_workflow_names_match_the_ones_it_follows():
     for name in ("Test", "CodeQL", "Dependency review"):
-        assert any((WORKFLOWS / f).read_text().startswith(f"name: {name}\n")
+        assert any((WORKFLOWS / f).read_text(encoding="utf-8").startswith(f"name: {name}\n")
                    for f in ("test.yml", "codeql.yml", "dependency-review.yml"))
-    deps = (WORKFLOWS / "dependency-review.yml").read_text()
+    deps = (WORKFLOWS / "dependency-review.yml").read_text(encoding="utf-8")
     assert "uses: actions/dependency-review-action@v5" in deps and "fail-on-severity: high" in deps
     assert "\n  pull_request:" in deps and "pull_request_target" not in deps
 
 
 def test_every_test_job_has_a_label():
-    test = (WORKFLOWS / "test.yml").read_text()
+    test = (WORKFLOWS / "test.yml").read_text(encoding="utf-8")
     jobs = re.findall(r"\n  ([a-z][\w-]*):\n", test[test.index("\njobs:"):])
     names = {n for n, _ in security_checks.JOBS}
     for j in jobs:
