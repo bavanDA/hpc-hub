@@ -11,8 +11,6 @@ export type Draft = {
   messages: Record<string, string>
 }
 
-export const CONTINUE = 'continue'
-
 /** The agent of a chat HPC Hub can resume, '' for a shell. */
 export function chatOf(session: string): 'claude' | 'codex' | 'agy' | 'cursor' | '' {
   const m = /^hpchub-(claude|codex|agy|cursor)-/.exec(session)

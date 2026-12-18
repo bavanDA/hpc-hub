@@ -1,7 +1,7 @@
 """Your open tabs kept on each cluster (terminals/workspace.py): every computer opens the same ones, and the
 sessions that died with their compute node come back on a new one ("Bring back" in the Get a node window, Continue
 on a dead tab). Bringing one back uses what Continue on an ended tab uses: chat.where finds the chat, and
-tools.agent_start resumes it in its folder, here with a first message ("continue"); a shell opens again in its
+tools.agent_start resumes it in its folder, with a first message only when you wrote one; a shell opens again in its
 folder (terminals.command)."""
 
 import json
@@ -105,7 +105,7 @@ def _label(title: str) -> str:
 
 
 @method("workspace.bring_back", slow=True)
-def bring_back(cluster: str, session: str, message: str = "continue") -> dict:
+def bring_back(cluster: str, session: str, message: str = "") -> dict:
     """One tab whose session died (or ended) as a new session: a Claude or ChatGPT chat resumed in its folder, then
     sent message (none when it is empty); a shell opened again in its folder, on a compute node if it had one. Both on
     the session's node, also a chat whose agent starts on a new node of its own: that node is the one you got for it.
