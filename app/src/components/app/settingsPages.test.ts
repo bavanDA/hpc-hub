@@ -24,7 +24,7 @@ describe('the pages', () => {
       pairPhone: 'phone',
       checkUpdates: 'updates', beta: 'updates', about: 'help', report: 'help', community: 'help',
       menuBar: 'advanced', papers: 'advanced', skills: 'advanced', schedules: 'advanced', paperAgent: 'advanced',
-      export: 'advanced', import: 'advanced', reset: 'advanced', uninstall: 'advanced',
+      export: 'advanced', import: 'advanced', clearChats: 'advanced', reset: 'advanced', uninstall: 'advanced',
     }
     for (const [row, page] of Object.entries(table)) expect([row, pageOf(row as RowId)]).toEqual([row, page])
     const all = LAYOUT.flatMap((s) => s.rows)

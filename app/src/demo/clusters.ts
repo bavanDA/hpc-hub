@@ -249,6 +249,7 @@ export const answers: Record<string, unknown> = {
   'backup_file.export': () => ({ path: '/home/jdoe/Documents/hpc-hub-backup-2026-11-18.hpchub', ...BACKUP }),
   'backup_file.inspect': () => BACKUP,
   'backup_file.restore': () => ({ files: 3, logins: 3, aside: '' }),
+  'app.clear_chats': { lists: 0 },
   'app.reset_info': { folders: ['~/.config/hpc-hub', '~/.cache/hpc-hub', '~/.local/share/hpc-hub'],
     clusters: ['Wulver (NJIT)', 'Yale Bouchet'], kept: KEPT },
   'clusters.list': () => none() ? [] : clusters,  // ?noclusters: the app after the welcome's Skip

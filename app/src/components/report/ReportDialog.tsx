@@ -1,7 +1,7 @@
 // The report window: what will be sent, in full, as the backend scrubbed it (report.preview), an optional note and
 // email, a screenshot only when ticked, taken now, pasted (Ctrl+V), or taken after Minimize (the report waits
-// in a small bar while you go to the screen that shows it), and your community site sign-in when you have one and
-// leave its box ticked. Send posts exactly what the window shows (report.send).
+// in a small bar while you go to the screen that shows it), and your community site sign-in only when you have one
+// and tick its box (off for every report). Send posts exactly what the window shows (report.send).
 import { Camera, CircleCheck } from 'lucide-react'
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 
@@ -40,7 +40,7 @@ export function ReportDialog({ start, onClose }: { start: ReportStart; onClose: 
   const [sent, setSent] = useState('')
   const [small, setSmall] = useState(false)  // minimized to a bar, to take the screenshot of another screen
   const [pasted, setPasted] = useState(false)
-  const [count, setCount] = useState(true)  // with your community sign-in, when you have one
+  const [count, setCount] = useState(false)  // with your community sign-in: only when you tick it (2026-12-18)
   const bar = useRef<HTMLDivElement>(null)
   const marker = useRef<HTMLSpanElement>(null)
   const problem = useRef<HTMLDivElement>(null)

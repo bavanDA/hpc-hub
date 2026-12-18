@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import view from './ChatView.tsx?raw'
 import run from '../terminals/workspace/run.ts?raw'
 import tabs from '../terminals/tabs.ts?raw'
-import { DRAFT_MAX, ECHO_MS, isEcho, loadDraft, moveDraft, saveDraft } from './draft'
+import { clearDrafts, DRAFT_MAX, ECHO_MS, isEcho, loadDraft, moveDraft, saveDraft } from './draft'
 
 const store = new Map<string, string>()
 beforeEach(() => {
@@ -16,6 +16,8 @@ beforeEach(() => {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => { store.set(k, v) },
       removeItem: (k: string) => { store.delete(k) },
+      get length() { return store.size },
+      key: (i: number) => [...store.keys()][i] ?? null,
     },
   })
 })
@@ -48,6 +50,27 @@ describe('the text you typed', () => {
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw new Error('off') } })
     expect(() => saveDraft(tab, 'hi')).not.toThrow()
     expect(loadDraft(tab)).toBe('')
+  })
+})
+
+describe('Clear chat previews and drafts (Settings)', () => {
+  it('forgets every unsent draft and nothing else in the window storage', () => {
+    saveDraft(tab, 'half a message')
+    saveDraft({ cluster: 'delta', session: 'hpchub-claude-1700000-cd34ef56' }, 'another one')
+    const others = { 'hpchub-appearance': 'dark', 'hpchub-chat-view': 'terminal', 'hpc-hub.settings.page': 'advanced',
+      'hpchub.renameChat': 'off' }
+    for (const [k, v] of Object.entries(others)) store.set(k, v)
+    expect(clearDrafts()).toBe(2)
+    expect(loadDraft(tab)).toBe('')
+    expect(Object.fromEntries(store)).toEqual(others)
+    expect(clearDrafts()).toBe(0)
+  })
+  it('empties the box of a chat open at the time', async () => {
+    expect(view).toContain('window.addEventListener(DRAFTS_CLEARED, cleared)')
+    const prefs = (await import('../app/Preferences.tsx?raw')).default
+    expect(prefs).toContain('window.dispatchEvent(new Event(DRAFTS_CLEARED))')
+    expect(prefs).toContain("call('app.clear_chats')")
+    expect(prefs).toMatch(/inner === 'clearChats' && <ConfirmDialog/)  // asks first
   })
 })
 

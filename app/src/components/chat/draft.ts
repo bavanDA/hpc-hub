@@ -37,6 +37,21 @@ export function moveDraft(cluster: string, from: string, to: string) {
   if (moved) saveDraft({ cluster, session: from }, '')  // else it stays where it was: the only copy
 }
 
+/** Said on the window when the drafts were cleared: an open chat empties its box too. */
+export const DRAFTS_CLEARED = 'hpchub-chat-drafts-cleared'
+
+/** Settings > Clear chat previews and drafts: every chat box's unsent text on this computer goes, and nothing else
+ *  kept in the window's storage. Returns how many went. */
+export function clearDrafts(store: Pick<Storage, 'length' | 'key' | 'removeItem'> = localStorage): number {
+  const keys: string[] = []
+  for (let i = 0; i < store.length; i++) {
+    const k = store.key(i)
+    if (k?.startsWith(PREFIX)) keys.push(k)
+  }
+  for (const k of keys) store.removeItem(k)
+  return keys.length
+}
+
 // What Claude's own box shows just after you send is your message on its way (the paste before Enter takes it, or
 // Claude's "[Pasted text #1 +12 lines]" for it), not text to bring back into yours. The view took it for a message
 // Claude gave back and put it in the box again, so the box still showed it after it was sent (2026-11-24 report).

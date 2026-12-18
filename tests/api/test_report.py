@@ -187,15 +187,17 @@ def test_screenshot_must_be_a_small_png(stand_in):
 TOKEN = "tok-jdoe-0123456789abcdef"  # a made-up community site token
 
 
-def test_signed_in_to_the_community_site_the_token_goes_in_a_header_unless_unticked(stand_in, monkeypatch):
+def test_signed_in_to_the_community_site_the_token_goes_in_a_header_only_when_ticked(stand_in, monkeypatch):
     from hpc_hub.core import community
     saved: dict = {}
     monkeypatch.setattr(credentials, "load", lambda cid, kind: saved.get((cid, kind)))
-    report.send({"kind": "user", "text": "hi"})
+    report.send({"kind": "user", "text": "hi"}, count=True)
     assert "x-hpc-hub-account" not in stand_in.headers[-1]  # not signed in: as before
     saved[community.KEY] = Login("j***@example.edu", TOKEN)
-    report.send({"kind": "user", "text": "hi"})
-    assert stand_in.headers[-1]["x-hpc-hub-account"] == TOKEN
-    assert TOKEN not in json.dumps(stand_in.got[-1])  # never in the report itself
+    report.send({"kind": "user", "text": "hi"})  # signed in, box not ticked (2026-12-18: off by default)
+    assert "x-hpc-hub-account" not in stand_in.headers[-1]
     report.send({"kind": "user", "text": "hi"}, count=False)
     assert "x-hpc-hub-account" not in stand_in.headers[-1]
+    report.send({"kind": "user", "text": "hi"}, count=True)
+    assert stand_in.headers[-1]["x-hpc-hub-account"] == TOKEN
+    assert TOKEN not in json.dumps(stand_in.got[-1])  # never in the report itself

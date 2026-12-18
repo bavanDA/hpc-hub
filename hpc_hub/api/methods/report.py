@@ -259,11 +259,11 @@ def _refused(e: urllib.error.HTTPError) -> Text:
 
 
 @method("report.send")
-def send(report: dict, screenshot: str = "", count: bool = True) -> dict:
+def send(report: dict, screenshot: str = "", count: bool = False) -> dict:
     """Post the report as the review window showed it, plus the screenshot if the person ticked it. Scrubbed again
-    on the way out, which changes nothing that was already scrubbed. count: when signed in to the community site,
-    the site token goes with it (a header the inbox keeps only a hash of), so it counts for you there; the window's
-    box can turn that off. {"id": the server's id for it}."""
+    on the way out, which changes nothing that was already scrubbed. count: the person ticked the window's box (off
+    for every report, 2026-12-18), so when signed in to the community site the site token goes with it (a header
+    the inbox keeps only a hash of) and it counts for them there. {"id": the server's id for it}."""
     if report.get("kind") not in KINDS:
         raise ValueError("No report kind")
     k = known()
