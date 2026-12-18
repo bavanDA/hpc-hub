@@ -12,7 +12,7 @@ EN = Path(dictionary.__file__).resolve().parents[2] / "locales" / "en.json"
 
 
 def test_the_setting_names_every_site_that_gets_the_word():
-    note = json.loads(EN.read_text())["app"]["settings"]["lookUpNote"]
+    note = json.loads(EN.read_text(encoding="utf-8"))["app"]["settings"]["lookUpNote"]
     for url in (dictionary.FREE_DICT, dictionary.WIKTIONARY):
         host = urllib.parse.urlsplit(url).hostname
         assert host.removeprefix("api.") in note, host

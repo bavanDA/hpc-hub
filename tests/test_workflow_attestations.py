@@ -14,7 +14,7 @@ RECORDS = "      id-token: write\n      attestations: write\n"
 
 def job(workflow: str, name: str) -> str:
     """One job's text, up to the next line indented exactly two spaces (the next job)."""
-    text = (WORKFLOWS / workflow).read_text()
+    text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
     start = text.index(f"\n  {name}:\n")
     end = re.search(r"\n  [^ \n]", text[start + 1:])
     return text[start:start + 1 + end.start() if end else len(text)]
