@@ -252,9 +252,11 @@ def _handler(find) -> type[BaseHTTPRequestHandler]:
             self._send(body=True)
 
         def _allow(self) -> None:
-            """Only the app's own page may read the bytes from another origin: its Origin is echoed, no other."""
-            origin = self.headers.get("Origin")
-            if origin in ORIGINS:
+            """Only the app's own page may read the bytes from another origin: its Origin is echoed, no other. What
+            goes in the header is our own copy from ORIGINS, never the request's text."""
+            sent = self.headers.get("Origin")
+            origin = next((o for o in sorted(ORIGINS) if o == sent), None)
+            if origin:
                 self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
 

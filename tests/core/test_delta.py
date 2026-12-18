@@ -1,6 +1,8 @@
 """NCSA Delta, built in (2026-11-23, owner: "can you add NCSA Delta as well"). Its facts are from NCSA's Delta docs
 (hpc_hub/clusters/delta.py)."""
 
+from urllib.parse import urlsplit
+
 from hpc_hub import clusters
 from hpc_hub.connect import prompts
 from hpc_hub.core import config
@@ -35,7 +37,8 @@ def test_jobs_go_to_its_queues():
     site = clusters.site("delta")
     assert {queue for _, queue in site.gpu_docs} == {"gpuA100x4", "gpuA40x4", "gpuA100x8", "gpuH200x8", "gpuMI100x8"}
     assert site.help_email == "help@ncsa.illinois.edu"
-    assert site.purge and site.purge.days == 0 and "docs.ncsa.illinois.edu" in site.purge.source_url
+    assert site.purge and site.purge.days == 0
+    assert urlsplit(site.purge.source_url).hostname == "docs.ncsa.illinois.edu"
 
 
 # sinfo -h -o '%P|%G' on Delta, 2026-12-06 (the owner's of the report, with a GPU allocation only)

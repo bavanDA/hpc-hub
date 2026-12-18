@@ -9,6 +9,7 @@ import pytest
 from hpc_hub.connect import vpn_helper
 from hpc_hub.connect.vpn import VpnError
 from hpc_hub.core import config
+from hpc_hub.core.text import t
 
 
 class FakeHelper:
@@ -234,10 +235,10 @@ YALE_AUTH = {"COOKIE": "webvpn=abc", "HOST": "vpn4.its.yale.edu", "FINGERPRINT":
 
 def test_the_helper_trusts_the_servers_yales_gateway_hands_you_to():
     known = vpn_helper.KNOWN_GATEWAYS
-    assert "access.yale.edu" in known
-    assert {f"vpn{n}.its.yale.edu" for n in (3, 4, 5, 6)} <= set(known)
+    assert {"access.yale.edu", *(f"vpn{n}.its.yale.edu" for n in (3, 4, 5, 6))} <= set(known)
     args = vpn_helper.install_args(["access.yale.edu"], "501", Path("/x"))
-    assert "vpn4.its.yale.edu" in args and args.count("--gateway") == len(set(known))
+    gateways = [args[i + 1] for i, a in enumerate(args) if a == "--gateway"]
+    assert sorted(gateways) == sorted(set(known))  # each known server once, Yale's included
 
 
 def test_the_helpers_refusal_names_the_server():
@@ -263,7 +264,8 @@ def test_a_helper_set_up_before_it_knew_yales_servers_is_set_up_again_once(tmp_p
         v.up(YALE_AUTH)
         assert v.is_active()
         assert installed == [["access.yale.edu", "vpn4.its.yale.edu"]]
-        assert "vpn4.its.yale.edu" in asked[0] and "permission once more" in asked[0]
+        assert asked == [t("backend.vpn.askAgain", name=yale.short or yale.name, host="vpn4.its.yale.edu",
+                           system="Windows" if vpn_helper.WINDOWS else "macOS")]
         assert [r["op"] for r in helper.requests].count("up") == 2  # refused, then through
         v.up(YALE_AUTH)  # trusted now: nothing asked again
         assert len(installed) == 1 and len(asked) == 1

@@ -10,7 +10,7 @@ from ..core.config import ClusterConfig
 from ..core.ssh import SshError, new_master
 from ..core.text import message, t
 from . import prompts
-from .messages import plain, wrong_password
+from .messages import login_refused, plain
 from .network import reachable
 
 TIMEOUT = 45
@@ -48,5 +48,5 @@ def check(cfg: ClusterConfig, askpass, username: str, password: str) -> dict:
     if seen["past"]:
         return {"ok": True, "text": ""}
     if seen["passwords"] > 1:
-        return {"ok": False, "text": wrong_password(cfg, username)}
+        return {"ok": False, "text": login_refused(cfg, username)}
     return {"ok": None, "text": plain(failed, cfg)}

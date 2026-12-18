@@ -41,7 +41,7 @@ def test_an_email_as_the_user_name_says_to_use_the_clusters_own_id():
 
 
 def test_wrong_password_names_the_username():
-    assert messages.wrong_password(WULVER, "ab123") == (
+    assert messages.login_refused(WULVER, "ab123") == (
         "Wulver (NJIT) didn't accept the password for ab123. Type it again, or check your UCID.")
 
 
