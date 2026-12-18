@@ -63,7 +63,6 @@ DONE = ".complete"
 _OURS = re.compile(r"[0-9a-f]{16}")
 _HALF = re.compile(r"\.[0-9a-f]{16}\.\d+")
 
-DETACHED_PROCESS = 0x0000_0008
 CREATE_NEW_PROCESS_GROUP = 0x0000_0200
 CREATE_NO_WINDOW = 0x0800_0000
 
@@ -546,9 +545,11 @@ def ensure_keeper(path: Path | None = None, wait: float = START_WAIT) -> dict:
             fd = os.open(_log_file(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             try:
                 if WINDOWS:
+                    # Never combine DETACHED_PROCESS with CREATE_NO_WINDOW: Win32 ignores CREATE_NO_WINDOW when both
+                    # are set, which pops open a visible Windows Terminal window for hpc-hub-backend.exe.
                     proc = subprocess.Popen(
                         argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
-                        close_fds=True, creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                        close_fds=True, creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
                     )
                 else:
                     proc = subprocess.Popen(
