@@ -1,7 +1,6 @@
-// What "Bring back" in the Get a node window lists and starts with (the owner's mockup, with his answers of
-// 2026-12-02): every session that died with your last node, each ticked; a session that finished by itself is not
-// listed. Nothing unticked is remembered. Agents resume their chat and get a message, "continue" unless you change
-// it; shells open again in their folder.
+// What "Bring back" in the Get a node window lists and starts with: every session that died with your last node,
+// each ticked; a session that finished by itself is not listed. Nothing unticked is remembered. Agents resume their
+// chat quietly (sending a message only when you add one via Edit); shells open again in their folder.
 import type { Profile } from '../../../types/clusters'
 import { minutes, slurmTime } from '../../clusters/time'
 import type { DeadJob, KeptTab, Workspace } from './types'
@@ -34,7 +33,7 @@ export function startDraft(w: Workspace, also = ''): Draft {
   return {
     ids,
     picks: Object.fromEntries(ids.map((id) => [id, true])),
-    messages: Object.fromEntries(ids.filter(chatOf).map((id) => [id, CONTINUE])),
+    messages: Object.fromEntries(ids.filter(chatOf).map((id) => [id, ''])),
   }
 }
 
@@ -45,7 +44,7 @@ export function updateDraft(d: Draft, w: Workspace, also = ''): Draft {
   return {
     ids: fresh.ids,
     picks: Object.fromEntries(fresh.ids.map((id) => [id, d.picks[id] ?? true])),
-    messages: Object.fromEntries(fresh.ids.filter(chatOf).map((id) => [id, d.messages[id] ?? CONTINUE])),
+    messages: Object.fromEntries(fresh.ids.filter(chatOf).map((id) => [id, d.messages[id] ?? ''])),
   }
 }
 

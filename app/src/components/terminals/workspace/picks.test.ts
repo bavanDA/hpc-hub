@@ -41,10 +41,10 @@ describe('Bring back\'s list', () => {
   it('lists the tab whose Continue or Open again opened it, too', () => {
     expect(startDraft(space, PREP).ids).toEqual([CLAUDE, CODEX, SHELL, PREP])
   })
-  it('gives each agent "continue", a shell nothing', () => {
+  it('starts each agent without an automatic message, and a shell with nothing', () => {
     const d = startDraft(space)
-    expect(d.messages).toEqual({ [CLAUDE]: 'continue', [CODEX]: 'continue' })
-    expect(chosen(d)).toEqual([{ session: CLAUDE, message: 'continue' }, { session: CODEX, message: 'continue' },
+    expect(d.messages).toEqual({ [CLAUDE]: '', [CODEX]: '' })
+    expect(chosen(d)).toEqual([{ session: CLAUDE, message: '' }, { session: CODEX, message: '' },
       { session: SHELL, message: '' }])
   })
   it('brings back only what stays ticked, with the message you wrote', () => {
