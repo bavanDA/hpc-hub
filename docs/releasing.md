@@ -46,7 +46,8 @@ saved password after the next update, nothing worse. An Apple Developer ID ($99 
          -f macos=true -f notes="Fixes for VS Code"
 
 The `release` job then makes a normal GitHub release `v<version>` with the installers, `SHA256SUMS.txt` and
-`latest.json` (made by `packaging/release.py`). It must not be a pre-release: `releases/latest` skips those, so the
+`latest.json` (made by `packaging/release.py`), and an SBOM (CycloneDX JSON) of each system's frozen backend
+(`HPC-Hub_<version>_backend_<system>.cdx.json`, made by `packaging/sbom.py` from `packaging/locks/`). It must not be a pre-release: `releases/latest` skips those, so the
 apps would never see it. Everyone running an earlier version gets the Update button within half a day.
 
 A test build (no publish) ticks only the systems it needs: Linux alone is the default and takes about 4 minutes. Test

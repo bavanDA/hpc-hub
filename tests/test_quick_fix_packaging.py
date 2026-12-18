@@ -12,8 +12,9 @@ spec.loader.exec_module(quick_fix)
 def test_rust_and_packaging_changes_need_a_build():
     assert quick_fix.needs_build(["hpc_hub/core/x.py", "app/src/App.tsx", "app/package.json"]) == []
     assert quick_fix.needs_build(["app/src-tauri/src/lib.rs", "packaging/requirements-backend.txt",
-                                  "packaging/backend.py", "hpc_hub/x.py"]) == [
-        "app/src-tauri/src/lib.rs", "packaging/requirements-backend.txt", "packaging/backend.py"]
+                                  "packaging/backend.py", "hpc_hub/x.py", "packaging/locks/backend-linux.txt"]) == [
+        "app/src-tauri/src/lib.rs", "packaging/requirements-backend.txt", "packaging/backend.py",
+        "packaging/locks/backend-linux.txt"]
 
 
 def test_pack_takes_the_window_and_the_package_at_the_betas_version(tmp_path):

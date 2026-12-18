@@ -95,7 +95,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: packaging/requirements-backend.txt
+          cache-dependency-path: |
+            packaging/requirements-backend.txt
+            packaging/locks/*.txt
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -125,11 +127,14 @@ jobs:
         with:
           path: app/src-tauri/binaries
           key: backend-${{ runner.os }}-${{ hashFiles('hpc_hub/**', 'bin/**', 'packaging/backend*',
-            'packaging/build_backend.py', 'packaging/requirements-backend.txt') }}
+            'packaging/build_backend.py', 'packaging/requirements-backend.txt', 'packaging/locks/*.txt') }}
       - name: Frozen backend
         if: steps.backend.outputs.cache-hit != 'true'
+        shell: bash
         run: |
-          pip install -r packaging/requirements-backend.txt
+          # this system's lock (packaging/lock_deps.py makes them): exact versions, checked by hash, wheels only
+          os=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+          pip install --require-hashes --only-binary :all: -r "packaging/locks/backend-$os.txt"
           python packaging/build_backend.py
       - name: Frozen backend answers
         timeout-minutes: 2
@@ -350,6 +355,11 @@ jobs:
           echo "V=$V" >> "$GITHUB_ENV"
           printf '%s\n' "${NOTES:-HPC Hub $V}" > notes.txt
           python3 packaging/release.py built out "$V" notes.txt ${{ inputs.beta && '--beta' || '' }}
+          # an SBOM (CycloneDX) of the frozen backend's Python libraries for each system built, from its lock
+          for d in built/hpc-hub-*; do
+            os=$(basename "$d" | sed 's/^hpc-hub-//' | tr '[:upper:]' '[:lower:]')
+            python3 packaging/sbom.py "packaging/locks/backend-$os.txt" "out/HPC-Hub_${V}_backend_$os.cdx.json" "$V"
+          done
           ls -la out
       - name: Publish the beta
         if: inputs.beta

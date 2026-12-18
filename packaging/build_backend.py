@@ -3,6 +3,8 @@ app/src-tauri/binaries/hpc-hub-backend-<target triple>[.exe].
 
     pip install -r packaging/requirements-backend.txt
     python packaging/build_backend.py
+
+A release build installs packaging/locks/backend-<system>.txt instead (exact versions, packaging/lock_deps.py).
 """
 
 import shutil
