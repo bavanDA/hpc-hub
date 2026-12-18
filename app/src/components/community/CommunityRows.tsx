@@ -27,7 +27,8 @@ function useCommunity(): [CommunityStatus | null, (s: CommunityStatus) => void] 
   return [status, setStatus]
 }
 
-/** In the Report window. count: whether this report goes with your sign-in (on by default when signed in). noted:
+/** In the Report window. count: whether this report goes with your sign-in (off until you tick it, also right after
+ *  signing in here: 2026-12-18, a report carries your name only by your choice). noted:
  *  the person wrote a note; without one the report earns no points (the site decides that from what is sent). */
 export function ReportCommunityRow({ count, onCount, noted }:
   { count: boolean; onCount: (on: boolean) => void; noted: boolean }) {
@@ -41,7 +42,6 @@ export function ReportCommunityRow({ count, onCount, noted }:
     {signing && <CommunitySignIn onClose={() => setSigning(false)} onSignedIn={(s) => {
       setSigning(false)
       setStatus(s)
-      onCount(true)
       toast(t('app.community.signedIn', { who: whoOf(s) }))
     }} />}
   </>

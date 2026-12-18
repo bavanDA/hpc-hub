@@ -21,7 +21,7 @@ export type RowId = 'theme' | 'textSize' | 'clusters' | 'addServer' | 'chromePro
   | 'selectToCopy' | 'selectEverywhere' | 'rightClickPaste' | 'monoFont' | 'terminalSize' | 'codeSize' | 'monitorBar' | 'lookUp'
   | 'pairPhone'
   | 'checkUpdates' | 'beta' | 'report' | 'about' | 'community'
-  | 'menuBar' | 'papers' | 'skills' | 'schedules' | 'paperAgent' | 'export' | 'import' | 'reset'
+  | 'menuBar' | 'papers' | 'skills' | 'schedules' | 'paperAgent' | 'export' | 'import' | 'clearChats' | 'reset'
   | 'uninstall'
 
 export type SectionId = 'theme' | 'text' | 'clusters' | 'servers' | 'links' | 'copyPaste' | 'fonts' | 'terminals' | 'chats' | 'phone'
@@ -50,7 +50,7 @@ export const LAYOUT: { page: PageId; section: SectionId; title: TextKey; rows: R
   // the Chrome profile picker: few want it, and it looks at Chrome (owner, 2026-12-02: "it should be in advanced")
   { page: 'advanced', section: 'links', title: 'app.settings.links', rows: ['chromeProfiles', 'linksDefault'] },
   { page: 'advanced', section: 'backUp', title: 'app.settings.backUp', rows: ['export', 'import'] },
-  { page: 'advanced', section: 'startOver', title: 'app.settings.startOver', rows: ['reset', 'uninstall'] },
+  { page: 'advanced', section: 'startOver', title: 'app.settings.startOver', rows: ['clearChats', 'reset', 'uninstall'] },
 ]
 
 /** The page a row is on. */

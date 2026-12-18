@@ -10,6 +10,7 @@ import { t } from '../../i18n'
 import { useGo } from '../../nav'
 import { call } from '../../rpc'
 import { THEMES } from '../../theme'
+import { ConfirmDialog } from '../e/ConfirmDialog'
 import { EButton } from '../e/EButton'
 import { EDialog } from '../e/EDialog'
 import { Row } from '../e/Row'
@@ -17,6 +18,7 @@ import { SearchField } from '../e/SearchField'
 import { Section } from '../e/Section'
 import { ToggleRow } from '../e/ToggleRow'
 import { Select } from '../jobs/Select'
+import { clearDrafts, DRAFTS_CLEARED } from '../chat/draft'
 import { setDictionary } from '../chat/dictionarySetting'
 import { noted } from '../report/recent'
 import { setMonitorBar } from '../terminals/monitorBarSetting'
@@ -53,7 +55,7 @@ const words = (...parts: (string | undefined)[]) => parts.filter(Boolean).join('
 export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit, onReset }:
   { onClose: () => void; onExperimental: (e: Experiments) => void; onDisconnectAndQuit: () => void
     onReset?: (kind: 'reset' | 'uninstall') => void }) {
-  const [inner, setInner] = useState<'' | 'phone' | 'about' | 'export' | 'import'>('')
+  const [inner, setInner] = useState<'' | 'phone' | 'about' | 'export' | 'import' | 'clearChats'>('')
   const toast = useToast()
   const goPage = useGo()  // the main window's pages (Settings has its own: go)
   const [prefs, setPrefs] = useState<Preferences | null>(null)
@@ -84,6 +86,13 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
       setMenuBar(!!p.menu_bar)
       setFonts(fontsOf(p))
     }).catch((e: Error) => toast(t('app.settings.couldNotSave', { error: e.message })))
+  }
+  // the kept chat lists (backend) and the chat boxes' unsent text (this window's storage); nothing else
+  const clearChats = () => {
+    try { clearDrafts() } catch { /* quiet: storage blocked, so no drafts were kept */ }
+    window.dispatchEvent(new Event(DRAFTS_CLEARED))
+    call('app.clear_chats').then(() => toast(t('app.settings.clearChatsDone')),
+      (e: Error) => toast(t('app.settings.couldNotClearChats', { error: e.message })))
   }
   // to the top first, while the old page is still there to scroll (see toTop)
   const go = (p: PageId) => { toTop(grid.current); setQuery(''); setPage(p); rememberPage(p) }
@@ -192,6 +201,8 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
         words: words(t('app.settings.papers.agent'), t('app.settings.papers.note')), node: <PaperAgentRow key="paperAgent" /> }],
       export: () => opens('export', t('app.backupFile.exportTitle'), () => setInner('export')),
       import: () => opens('import', t('app.backupFile.importTitle'), () => setInner('import')),
+      clearChats: () => opens('clearChats', t('app.settings.clearChats'), () => setInner('clearChats'),
+        { sub: t('app.settings.clearChatsNote'), danger: true }),
       reset: () => !onReset ? [] : opens('reset', t('app.settings.reset'), () => onReset('reset'),
         { sub: t('app.settings.resetNote'), danger: true }),
       uninstall: () => !onReset ? [] : opens('uninstall', t('app.settings.uninstall'), () => onReset('uninstall'),
@@ -257,6 +268,9 @@ export function PreferencesDialog({ onClose, onExperimental, onDisconnectAndQuit
       {inner === 'about' && <AboutDialog onClose={() => setInner('')} />}
       {inner === 'export' && <ExportDialog onClose={() => setInner('')} />}
       {inner === 'import' && <ImportDialog onClose={() => setInner('')} />}
+      {inner === 'clearChats' && <ConfirmDialog title={t('app.settings.clearChatsAsk')}
+        text={<p>{t('app.settings.clearChatsText')}</p>} keep={t('common.cancel')} confirm={t('app.settings.clearChatsAct')}
+        danger onConfirm={clearChats} onClose={() => setInner('')} />}
     </EDialog>
   )
 }
