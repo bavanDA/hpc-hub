@@ -1,0 +1,24 @@
+name: Feature idea
+description: Suggest a change to HPC Hub.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to do?
+    validations:
+      required: true
+  - type: textarea
+    id: current-workflow
+    attributes:
+      label: How do you do it today?
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Android
+        - All

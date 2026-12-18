@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a problem with HPC Hub.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public.** Before posting, remove passwords, tokens, SSH keys, VPN cookies, your username, home folder paths, job IDs and research data. Use made-up values like `jdoe` or `/home/jdoe`.
+
+        To send a log privately, use **Settings > Help > Report a problem** in HPC Hub.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that led to the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+  - type: input
+    id: version
+    attributes:
+      label: HPC Hub version
+      description: Find it in Settings > Help > About HPC Hub.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Android
+    validations:
+      required: true
+  - type: dropdown
+    id: cluster
+    attributes:
+      label: Cluster
+      options:
+        - Wulver (NJIT)
+        - Yale Bouchet
+        - SDSC Expanse
+        - NCSA Delta
+        - A server I added
+        - Other / not cluster related
+  - type: textarea
+    id: screenshots-logs
+    attributes:
+      label: Screenshots or log lines
+      description: Remove private details before attaching screenshots or pasting logs.
