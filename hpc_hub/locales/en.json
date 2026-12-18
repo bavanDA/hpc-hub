@@ -30,6 +30,7 @@
   "app": {
     "resize": "Drag to change the width. Double-click for the usual width.",
     "resizeWindow": "Drag to resize window",
+    "openInWindow": "Open in its own window",
     "sidebar": {
       "pages": {
         "clusters": "Clusters",
@@ -3903,7 +3904,7 @@
         "endedChat": "This chat finished by itself at {time}. It is above.",
         "openAgain": "Open again",
         "cannot": "HPC Hub can't bring this one back. Close the tab, and start it again yourself.",
-        "chatWhat": "Continue brings this chat back on a node and sends it \"{message}\".",
+        "chatWhat": "Continue brings this chat back on a node.",
         "shellWhat": "Continue opens it again in {folder} on a node.",
         "continueOn": "Continue on {node}",
         "requestNewNode": "Request new node",
