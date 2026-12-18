@@ -1,0 +1,38 @@
+name: Security checks
+
+# One comment on each pull request with the facts of its newest commit: CodeQL and its new alerts, dependency
+# review, secret scanning settings and test.yml's jobs (.github/ci/security_checks.py). It runs after each of those
+# workflows ends, from main's copy of this file, and writes the whole comment again from what the API says then.
+# workflow_run, so a fork's pull request gets the comment too: this job never checks out or runs the pull
+# request's code, only main's .github/ci, and reads everything else through the API.
+on:
+  workflow_run:
+    workflows: [Test, CodeQL, Dependency review]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  # one at a time per commit; the last one to run sees every result
+  group: security-checks-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  summary:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      security-events: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/ci
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/ci/security_checks.py

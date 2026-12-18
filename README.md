@@ -12,6 +12,7 @@
   <a href="https://github.com/bavanDA/hpc-hub/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bavanDA/hpc-hub?include_prereleases"></a>
   <a href="https://hpchub.staylazy.app/install.html"><img alt="Windows, macOS, Linux and Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/bavanDA/hpc-hub"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/bavanDA/hpc-hub"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/bavanDA/hpc-hub/badge"></a>
 </p>
 
 <p align="center">

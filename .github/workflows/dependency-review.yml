@@ -1,0 +1,26 @@
+name: Dependency review
+
+# New or changed dependencies in a pull request (npm, Cargo, pip and the actions used): fails when one has a known
+# vulnerability of high or critical severity. The Security checks comment shows the result.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high

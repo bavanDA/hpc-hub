@@ -1,0 +1,50 @@
+name: Scorecard
+
+# OpenSSF Scorecard: checks the repository's own setup (branch rules, pinned actions, token permissions, ...) each
+# week and on each push to main. Results go to the Security tab and to api.scorecard.dev for the README's badge.
+# The Scorecard API rejects results from a workflow with top-level env or write permissions, or with any other
+# step or action in this job (github.com/ossf/scorecard-action#workflow-restrictions).
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analysis:
+    if: github.event.repository.default_branch == github.ref_name
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      security-events: write
+      id-token: write
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # no floating v2 tag: the newest release, by name
+      - uses: ossf/scorecard-action@v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+          fail_on_publish_error: true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+      - if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif
