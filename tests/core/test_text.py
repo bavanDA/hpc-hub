@@ -104,6 +104,21 @@ def test_every_key_the_backend_uses_is_in_the_words_file():
     assert not missing, missing
 
 
+def test_mutmuts_mutants_are_not_the_modules_keys():
+    """The mutation job runs every test in mutmut's copy, where a mutant may hold a key in lower case."""
+    source = (
+        "def x_go__mutmut_orig(self):\n"
+        "    return t(\"backend.vpn.askAgain\", host=1)\n"
+        "def x_go__mutmut_1(self):\n"
+        "    return t(\"backend.vpn.askagain\", host=1)\n"
+        "class A:\n"
+        "    def xǁAǁgo__mutmut_2(self):\n"
+        "        return tn(\"BACKEND.VPN.ASKAGAIN\", 1)\n"
+        "def plain():\n"
+        "    return tn(\"backend.files.copied\", 2)\n")
+    assert keys_used(source) == {"backend.vpn.askAgain", "backend.files.copied"}
+
+
 def test_the_words_file_ships_with_the_backend():
     assert text.FILE == ROOT / "hpc_hub" / "locales" / "en.json"
     assert "locales" in (ROOT / "packaging" / "backend.spec").read_text()  # the built backend (PyInstaller)
