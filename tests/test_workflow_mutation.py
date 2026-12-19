@@ -427,3 +427,16 @@ def test_nothing_to_mutate_is_neutral_not_a_failure(tmp_path, capsys, monkeypatc
     (cargo / "exit").write_text("0\n")  # finished, and no mutant in the changed lines
     code, text = run_summary(capsys, "cargo", cargo.parent)
     assert code == 0 and "Nothing to mutate" in text
+
+
+def test_mutants_cannot_reach_the_checkout_and_the_summary_is_not_theirs():
+    # #74's run: a mutant of hpc_hub/latex/sync ran git in mutants/, git found the checkout above it, and its
+    # rebase left conflict markers in .github/ci/mutation.py, so the summary step died on a SyntaxError
+    job = WORKFLOW[WORKFLOW.index("\n  python:\n"):WORKFLOW.index("\n  typescript:\n")]
+    run = job[job.index("- name: Mutants of the changed modules"):]
+    env = run[:run.index("run: |")]
+    assert "GIT_CEILING_DIRECTORIES: ${{ github.workspace }}" in env  # git in mutants/ finds no repository
+    script = run[run.index("run: |"):]
+    assert script.index('cp .github/ci/mutation.py "$RUNNER_TEMP/mutation.py"') < script.index("mutmut run")
+    summary = job[job.index("summary mutmut") - 200:job.index("summary mutmut")]
+    assert summary.rstrip().endswith('run: python "$RUNNER_TEMP/mutation.py"')
