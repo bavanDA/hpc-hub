@@ -69,12 +69,13 @@ SCRON_TIME = "01:30:00"  # one look from scrontab: an agent's fix may take up to
 # what the watcher's Claude may do without asking (nobody is there to answer): read and change files in its own copy
 # of the project (a git worktree on a fix branch: watch.sh proposes the change to you), commit there, and look at
 # jobs. Never sbatch or scancel: the watcher does that. No git pull or push: what it commits stays on its branch.
-CLAUDE_TOOLS = ("Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),"
+# No git log or git diff either: both write a file of any name with --output (Read and Grep read instead).
+CLAUDE_TOOLS = ("Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git add:*),"
                 "Bash(git commit:*),Bash(scontrol show:*),Bash(squeue:*),"
                 "Bash(sacct:*),Bash(cat:*),Bash(tail:*),Bash(head:*),Bash(ls:*),Bash(grep:*)")
 # what it may never change, even where it may edit: git's own files (hooks run on the next commit) and the project's
 # agent settings and instructions, which the next agent in that folder would load
-CLAUDE_DENIED = ",".join(f"{tool}(./{path})" for path in (".git/**", ".claude/**", ".mcp.json", "CLAUDE.md",
+CLAUDE_DENIED = ",".join(f"{tool}(./{path})" for path in (".git", ".git/**", ".claude/**", ".mcp.json", "CLAUDE.md",
                                                           "AGENTS.md") for tool in ("Edit", "Write"))
 
 

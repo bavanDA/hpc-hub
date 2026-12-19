@@ -336,7 +336,6 @@ def test_the_agent_writes_only_its_own_folder_never_the_watchers_files(w):
     assert out == str(w.base("wulver") / "agent-out")
 
 
-@pytest.mark.xfail(strict=True, reason="git on the copy follows its .git file")
 def test_git_on_the_agents_copy_uses_the_copys_own_repository(w):
     fake = w.fake("wulver")
     other = fake / "other"
@@ -352,7 +351,6 @@ def test_git_on_the_agents_copy_uses_the_copys_own_repository(w):
     assert "more" in git("--git-dir", str(w.hub), "show", f"{FIX}:more.txt")  # its change is proposed all the same
 
 
-@pytest.mark.xfail(strict=True, reason="a look that could not lock logged the proposal's wait after you merged it")
 def test_a_proposal_merged_before_it_was_logged_is_not_said_to_wait(w):
     lock = w.sync("wulver") / ".git" / "hpchub.lock"
     (w.fake("wulver") / "agent-script").write_text(f"mkdir {lock}\n")  # the clone is busy when the agent is done

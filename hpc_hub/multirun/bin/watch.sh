@@ -83,14 +83,19 @@ copy_for_fix() {  # copy_for_fix <folder> <branch> <commit>: a worktree of the p
   mkdir -p "$(dirname "$1")" && pg -C "$PROJECT" worktree add -q -b "$2" "$1" "$3" >/dev/null 2>&1
 }
 
+wg() {  # git on the agent's copy ($wt), with the repository it was made with ($wgd), whatever its .git file says
+  # now, and with no hooks or file monitor: the agent could write any file there
+  pg --git-dir="$wgd" --work-tree="$wt" -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
+}
+
 drop_copy() {  # drop_copy <folder> [-d <branch>]: the agent's worktree goes; its branch stays (a proposal) or goes too
-  pg -C "$PROJECT" worktree remove --force "$1" >/dev/null 2>&1 || rm -rf "$1"
+  pg -C "$PROJECT" -c core.fsmonitor=false worktree remove --force "$1" >/dev/null 2>&1 || rm -rf "$1"
   pg -C "$PROJECT" worktree prune >/dev/null 2>&1
   if [ "${2:-}" = -d ]; then pg -C "$PROJECT" branch -D "$3" >/dev/null 2>&1; fi
   return 0
 }
 
-propose() {  # propose <job> <branch> <your branch> <folder>: the fix branch on GitHub and a pull request into your
+propose() {  # propose <job> <branch> <your branch>: the fix branch on GitHub and a pull request into your
   # branch. Its line in proposed/<job> (branch, commit, your branch, the pull request's address) and the sizes the
   # agent asked for, kept until you merged it. 1 when the branch could not be pushed
   pg -C "$PROJECT" push -q origin "$2" >/dev/null 2>&1 || return 1
@@ -108,7 +113,7 @@ propose() {  # propose <job> <branch> <your branch> <folder>: the fix branch on 
   mkdir -p "$BASE/proposed"
   rm -rf "$BASE/proposed/$1.opts"
   cp -R "$OUTD/opts" "$BASE/proposed/$1.opts" 2>/dev/null
-  echo "$2 $(git -C "$4" rev-parse HEAD) $3 $url" > "$BASE/proposed/$1"
+  echo "$2 $(wg rev-parse HEAD) $3 $url" > "$BASE/proposed/$1"
 }
 
 answered() {  # answered <branch> <commit> <your branch> <address>: MERGED, CLOSED or OPEN (not answered yet)
@@ -203,7 +208,8 @@ for JOB in $todo; do
     start=$(git -C "$PROJECT" rev-parse HEAD 2>/dev/null)
     fixb="hpc-hub-fix/$RUN-$JOB-$((tries + 1))"
     wt="$BASE/fix/$JOB"
-    if [ -z "$start" ] || ! copy_for_fix "$wt" "$fixb" "$start"; then
+    if [ -z "$start" ] || ! copy_for_fix "$wt" "$fixb" "$start" ||
+       ! wgd=$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null); then  # before the agent ran there
       say "could not make a copy of $PROJECT for the fix of $JOB: next time"
       continue
     fi
@@ -248,11 +254,11 @@ for JOB in $todo; do
     code=$?
     if [ "$code" -eq 0 ]; then
       # what it left uncommitted is part of its proposal too: nothing it wrote reaches your folder
-      if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then
-        pg -C "$wt" add -A >/dev/null 2>&1 && pg -C "$wt" commit -q -m "The rest of the fix of $JOB (HPC Hub)" >/dev/null 2>&1
+      if [ -n "$(wg status --porcelain 2>/dev/null)" ]; then
+        wg add -A >/dev/null 2>&1 && wg commit -q -m "The rest of the fix of $JOB (HPC Hub)" >/dev/null 2>&1
       fi
-      if [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" != "$start" ]; then
-        if propose "$JOB" "$fixb" "$yours" "$wt"; then
+      if [ "$(wg rev-parse HEAD 2>/dev/null)" != "$start" ]; then
+        if propose "$JOB" "$fixb" "$yours"; then
           code=proposed
         else
           say "could not push the fix branch $fixb of $JOB"
@@ -268,9 +274,10 @@ for JOB in $todo; do
   pull || say "git pull failed: going by what this clone has"
   note_in
   if [ "$code" = proposed ]; then
-    p_url=""
-    read -r _ _ _ p_url < "$BASE/proposed/$JOB"
-    event proposed "$JOB" "try $((tries + 1)) waits for you: ${p_url:-branch hpc-hub-fix/$RUN-$JOB-$((tries + 1))}"
+    # still there: it waits for you. Gone: you answered it before this could be logged, and 4. logged that
+    if read -r p_branch _ _ p_url < "$BASE/proposed/$JOB" 2>/dev/null; then
+      event proposed "$JOB" "try $((tries + 1)) waits for you: ${p_url:-branch $p_branch}"
+    fi
   elif [ "$code" -ne 0 ]; then
     event failed "$JOB" "gave up: the agent stopped with exit $code"
   else

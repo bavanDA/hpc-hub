@@ -252,13 +252,11 @@ def test_the_watchers_claude_cannot_pull_or_change_git_or_its_own_settings():
         assert rule in text
 
 
-@pytest.mark.xfail(strict=True, reason="git log and git diff are allowed, and both write files with --output")
 def test_the_watchers_claude_runs_no_command_that_writes_a_file_by_its_options():
     tools = run_files.CLAUDE_TOOLS.split(",")
     assert not [x for x in tools if x.startswith(("Bash(git log", "Bash(git diff"))]  # Read and Grep read instead
 
 
-@pytest.mark.xfail(strict=True, reason="only what is inside .git is kept from edits")
 def test_the_watchers_claude_cannot_edit_the_git_file_of_its_copy():
     denied = run_files.CLAUDE_DENIED.split(",")
     assert "Edit(./.git)" in denied and "Write(./.git)" in denied
