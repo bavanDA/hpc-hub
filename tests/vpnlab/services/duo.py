@@ -130,7 +130,22 @@ def origin_of(nas: str) -> str:
     return "vpn" if nas.startswith("gw") else "ssh"
 
 
+def plain_attributes(data: bytes) -> bool:
+    """Every attribute has a sane length and none is Vendor-Specific (26): pyrad 2.5 loops forever on a vendor
+    sub-attribute of length 0, and the lab's clients never send vendor attributes, so such a packet is dropped first."""
+    if len(data) < 20:
+        return False
+    i, end = 20, min(len(data), int.from_bytes(data[2:4], "big"))
+    while i < end:
+        if i + 2 > end or data[i] == 26 or data[i + 1] < 2:
+            return False
+        i += data[i + 1]
+    return i == end
+
+
 def answer(data: bytes) -> bytes | None:
+    if not plain_attributes(data):
+        return None  # malformed or vendor attributes: dropped before pyrad sees them
     try:
         request = AuthPacket(secret=SECRET, dict=DICTIONARY, packet=data)
     except PacketError:
