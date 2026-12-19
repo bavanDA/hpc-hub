@@ -63,6 +63,18 @@ def test_the_loop_keeps_its_limits():
     assert areas == [f"A{i}" for i in range(1, 24)]  # every area of the test plan
 
 
+def test_the_mutation_round_runs_in_a_throwaway_worktree():
+    hunter = (SKILLS / "edge-case-hunter" / "SKILL.md").read_text(encoding="utf-8")
+    rnd = hunter[hunter.index("**Mutation round**"):hunter.index("## Report")]
+    add, remove = rnd.index('git worktree add "$W" HEAD'), rnd.index('git worktree remove --force "$W"')
+    # the tools that rewrite source files in place run only between the two, in $W
+    runs = list(re.finditer(r"(?:mutmut run|stryker run|cargo mutants)[^`]*", rnd))
+    assert len(runs) == 4 and all(add < run.start() < remove for run in runs)
+    for tool in ("Python, in `$W`", "TypeScript, in `$W/app`", "Rust, in `$W/app/<crate>`"):
+        assert tool in rnd
+    assert "npx" not in rnd and "npm install" not in rnd  # Stryker from .github/ci/mutation's lock
+
+
 def test_every_file_a_skill_names_exists():
     # a skill that names a missing script makes the agent skip the check or invent one
     named = set()

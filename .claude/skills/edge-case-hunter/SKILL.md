@@ -51,13 +51,23 @@ Scope: $ARGUMENTS (one area from `checklists.md`, or one module). If none was gi
 5. **Hand off** to `/edge-case-verifier <test ids>` (a fresh context). Remove or fix every test it rejects; never
    argue a rejection into a pass by weakening the assertion.
 6. **Mutation round** (at most 3, then stop and hand to the owner): run the mutation tool on the area's files and
-   read the survivors.
-   - Python: write a throwaway `setup.cfg` with `[mutmut]`, `source_paths=hpc_hub/`, `only_mutate=<files>` and
-     `pytest_add_cli_args_test_selection=<test files>`, then `mutmut run` and `mutmut results`. Delete the
-     `setup.cfg` and `mutants/` after (the repository has no `setup.cfg`).
-   - TypeScript (in `app/`): `npx stryker run --inPlace --mutate <file> --testRunner vitest --reporters clear-text`
-     (in place: a copy of `app/` can't import `../hpc_hub/locales/en.json`; Stryker puts the files back after).
-   - Rust: `cargo mutants --in-diff <diff file>` or `cargo mutants -f <file>`, in the crate's folder.
+   read the survivors. Always in a throwaway worktree, never the developer's tree: Stryker's `--inPlace` and
+   cargo-mutants' `--in-place` rewrite source files, and a run that is stopped halfway leaves them mutated.
+   ```bash
+   R=$(git rev-parse --show-toplevel); W="$TMPDIR/hunt-mutants-$$"; git worktree add "$W" HEAD
+   (git diff --name-only HEAD; git ls-files -o --exclude-standard) | sort -u | while read -r f; do
+     [ -f "$f" ] && mkdir -p "$W/$(dirname "$f")" && cp "$f" "$W/$f"; done  # your uncommitted tests
+   ```
+   - Python, in `$W`: write `setup.cfg` with `[mutmut]`, `source_paths=hpc_hub/`, `only_mutate=<files>` and
+     `pytest_add_cli_args_test_selection=<test files>`, then `mutmut run` and `mutmut results`.
+   - TypeScript, in `$W/app`: link the app's packages (`ln -s "$R/app/node_modules" node_modules`), take
+     Stryker from its lock, checked by hash (`cp -R ../.github/ci/mutation .stryker-ci && (cd .stryker-ci &&
+     npm ci --ignore-scripts)`), then `.stryker-ci/node_modules/.bin/stryker run --inPlace --mutate <file>
+     --testRunner vitest --reporters clear-text` (in place: Stryker's own copy of `app/` can't import
+     `../hpc_hub/locales/en.json`).
+   - Rust, in `$W/app/<crate>` (`mkdir -p "$W/app/src-tauri/vpn"` first; the build script wants it):
+     `cargo mutants --in-place --in-diff <diff file>` or `cargo mutants --in-place -f <file>`.
+   - Then `git worktree remove --force "$W"`. Nothing of the run is left in the developer's tree.
    For each survivor decide: equivalent (no test can see it; note why), unreachable, or a missing test. Write the
    missing tests (back to step 3) and hand them to the verifier again.
 
