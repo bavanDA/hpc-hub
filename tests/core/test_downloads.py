@@ -166,8 +166,6 @@ def test_open_here_opens_documents_without_their_exec_bit(tmp_path, monkeypatch,
     assert f.stat().st_mode & 0o111 == 0
 
 
-@pytest.mark.xfail(strict=True, reason="sibling of TM-L02: open_here looks at the link's name, so notes.pdf that is a "
-                   "link to run.command is opened, and the opener runs what it leads to")
 def test_a_link_named_as_a_document_to_a_program_is_shown_not_opened(tmp_path, monkeypatch):
     monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
     monkeypatch.setattr(downloads.sys, "platform", "darwin")

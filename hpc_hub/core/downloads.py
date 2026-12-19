@@ -82,8 +82,13 @@ DOCUMENTS = frozenset("""
 
 
 def is_document(p: Path) -> bool:
-    """A file of a type in DOCUMENTS, or a plain folder (one with no extension: never an .app bundle)."""
-    return p.suffix == "" if p.is_dir() else p.suffix.lower() in DOCUMENTS
+    """A file of a type in DOCUMENTS, or a plain folder (one with no extension: never an .app bundle); a link only
+    when both its own name and what it leads to are (notes.pdf leading to run.command is not)."""
+    try:
+        real = p.resolve()
+    except OSError:  # quiet: a link that can't be followed is not a document; the caller shows it in its folder
+        return False
+    return all((q.suffix == "" if real.is_dir() else q.suffix.lower() in DOCUMENTS) for q in (p, real))
 
 
 def _as_downloaded(p: Path) -> None:
