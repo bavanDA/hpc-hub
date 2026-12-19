@@ -275,3 +275,27 @@ def test_a_chat_saved_under_its_tabs_title_isnt_named_claude_twice(env, label):
     """2026-12-09 report: a tab said "Claude · Claude · …" after its chat was resumed from the list of chats."""
     got = tools.agent_start("wulver", "claude", "~/survey", chat_id="3f2a9c1e-0000-4000-8000-000000000001", label=label)
     assert got["title"] == "Claude · survey"
+
+
+@pytest.fixture
+def one_second(monkeypatch):
+    """Every clock reading in the same second (two clicks, or the laptop and the phone, which share the cluster's
+    tmux)."""
+    monkeypatch.setattr(tools.time, "strftime", lambda fmt, *a: "141500")
+
+
+def test_two_codex_tabs_started_in_one_second_are_two_sessions(env, one_second):
+    """VA-p18: a new Codex chat's tag was the clock to the second: the second tab attached to the first's tmux."""
+    a, b = tools.agent_start("wulver", "codex"), tools.agent_start("wulver", "codex")
+    assert a["name"] != b["name"]
+    assert all(tools.AGENT_TAB.match(x["name"]) for x in (a, b))  # Restart and the Chat view still know them
+
+
+def test_two_installs_or_asks_started_in_one_second_are_two_sessions(env, one_second):
+    """VA-p19: install and Ask all tabs were named by the clock to the second."""
+    a, b = tools.agent_install("wulver", "codex"), tools.agent_install("wulver", "codex")
+    assert a["name"] != b["name"]
+    x = tools.ask_start("wulver", "~", "~/a", "hi", ["claude"])
+    y = tools.ask_start("wulver", "~", "~/b", "hi", ["claude"])
+    assert x["name"] != y["name"]
+    assert all(re.fullmatch(r"hpchub-ask-123-[0-9a-z]+", n["name"]) for n in (x, y))  # nodeJob.ts reads the job
