@@ -252,3 +252,132 @@ mod tests {
         assert!(!is_host(""));
     }
 }
+
+/// Property tests (proptest, fixed seeds): the checks above against what their doc comments and
+/// docs/design/vpn-helper.md ("Protocol") promise, on generated input. The helper runs as root (or SYSTEM), so a check
+/// that lets a wrong value through is a way in.
+#[cfg(test)]
+mod props {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use super::*;
+
+    fn settings(seed: u64) -> ProptestConfig {
+        ProptestConfig {
+            cases: 512,
+            rng_seed: RngSeed::Fixed(seed),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn gateways() -> Vec<String> {
+        vec!["vpn.example.edu".into(), "access.example.org".into()]
+    }
+
+    /// host with each letter upper or lower case.
+    fn any_case(host: &'static str) -> impl Strategy<Value = String> {
+        proptest::collection::vec(any::<bool>(), host.len()).prop_map(move |up| {
+            host.chars().zip(up).map(|(c, u)| if u { c.to_ascii_uppercase() } else { c }).collect()
+        })
+    }
+
+    fn ip() -> impl Strategy<Value = String> {
+        prop_oneof![
+            any::<[u8; 4]>().prop_map(|a| Ipv4Addr::from(a).to_string()),
+            any::<[u16; 8]>().prop_map(|a| Ipv6Addr::from(a).to_string()),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(settings(1101))]
+
+        /// "https://host[:port][/path] with host in gateways (any case). Returns the host, lowercase."
+        #[test]
+        fn a_gateway_url_in_any_case_with_any_port_and_path_gives_its_host(
+            host in prop_oneof![any_case("vpn.example.edu"), any_case("access.example.org")],
+            upper in any::<bool>(),
+            port in proptest::option::of(1u16..=u16::MAX),
+            path in "(/[A-Za-z0-9._~%!$&'()*+,;=:@-]{0,12}){0,4}(\\?[A-Za-z0-9=&%-]{0,16})?"
+        ) {
+            let scheme = if upper { "HTTPS://" } else { "https://" };
+            let port = port.map(|p| format!(":{p}")).unwrap_or_default();
+            let url = format!("{scheme}{host}{port}{path}");
+            prop_assert_eq!(check_url(&url, &gateways()), Ok(host.to_ascii_lowercase()));
+        }
+
+        /// No url names a gateway it doesn't go to: whatever is let through has a gateway right after https://, ended
+        /// by the port, the path or nothing, and no spaces, backslashes or line breaks for openconnect's command line
+        /// (user@host, host.evil, a gateway's name in the path or after #).
+        #[test]
+        fn a_url_is_let_through_only_for_the_gateway_it_goes_to(
+            url in prop_oneof![
+                any::<String>(),
+                "[hH][tT][tT][pP][sS]://[ -~]{0,40}",
+                (prop_oneof![Just("vpn.example.edu"), Just("evil.example.com"), Just("VPN.example.EDU")],
+                    "[@:./?#\\\\ a-z0-9-]{0,12}",
+                    prop_oneof![Just("vpn.example.edu"), Just("evil.example.com"), Just("")])
+                    .prop_map(|(a, mid, b)| format!("https://{a}{mid}{b}")),
+            ]
+        ) {
+            if let Ok(host) = check_url(&url, &gateways()) {
+                prop_assert!(gateways().contains(&host), "{}", url);
+                let rest = url[8..].to_ascii_lowercase();
+                prop_assert!(rest.starts_with(&host), "{}", url);
+                let after = rest[host.len()..].chars().next();
+                prop_assert!(matches!(after, None | Some(':' | '/' | '?' | '#')), "{}", url);
+                prop_assert!(!url.contains([' ', '\t', '\\', '\n', '\r', '\0']), "{}", url);
+            }
+        }
+
+        /// "A network in CIDR form, IPv4 or IPv6": an address and a length up to 32 or 128, nothing else.
+        #[test]
+        fn a_network_is_an_address_and_a_length_that_fits_it(
+            v4 in any::<[u8; 4]>(), v6 in any::<[u16; 8]>(), len in 0u16..1000, six in any::<bool>(),
+            junk in any::<String>()
+        ) {
+            let (addr, most) =
+                if six { (Ipv6Addr::from(v6).to_string(), 128) } else { (Ipv4Addr::from(v4).to_string(), 32) };
+            prop_assert_eq!(is_cidr(&format!("{addr}/{len}")), len <= most);
+            for bad in [addr.clone(), format!("{addr}/"), format!("{addr}/+{}", len % 10), format!("{addr}/{len} ")] {
+                prop_assert!(!is_cidr(&bad), "{}", bad);
+            }
+            let _ = is_cidr(&junk); // never panics
+        }
+
+        /// "No newline, carriage return or NUL, and at most 8 KB" (bytes, so 8 KB of "é" is too long).
+        #[test]
+        fn a_string_passes_when_it_is_one_line_of_at_most_8_kb(
+            s in prop_oneof![
+                any::<String>(),
+                "[a\\n\\r\\x00é]{0,8}",
+                Just("a".repeat(MAX_STR)),
+                Just("a".repeat(MAX_STR + 1)),
+                Just(format!("{}é", "a".repeat(MAX_STR - 1))),
+            ]
+        ) {
+            let ok = s.len() <= MAX_STR && !s.contains(['\n', '\r', '\0']);
+            prop_assert_eq!(check_str("x", &s).is_ok(), ok);
+        }
+
+        /// "--resolve: empty, or host:ip for the gateway's own host" (any case), IPv4 or IPv6.
+        #[test]
+        fn resolve_is_the_gateways_own_host_and_an_address(
+            host in any_case("vpn.example.edu"), ip in ip(), other in "[a-z]{1,8}\\.example\\.edu"
+        ) {
+            prop_assert!(check_resolve("", "vpn.example.edu").is_ok());
+            let good = format!("{host}:{ip}");
+            prop_assert!(check_resolve(&good, "vpn.example.edu").is_ok(), "{}", good);
+            for bad in [format!("{host}:{ip}x"), format!("{host}:")] {
+                prop_assert!(check_resolve(&bad, "vpn.example.edu").is_err(), "{}", bad);
+            }
+            if other != "vpn.example.edu" {
+                let bad = format!("{other}:{ip}");
+                prop_assert!(check_resolve(&bad, "vpn.example.edu").is_err(), "{}", bad);
+            }
+        }
+    }
+}
