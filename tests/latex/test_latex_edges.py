@@ -218,3 +218,22 @@ def test_the_build_runs_latexmk_on_exactly_the_main_file_named(tmp_path):
 
 if sys.platform == "win32":
     pytestmark = pytest.mark.skip(reason="git and bash stand in for the cluster")
+
+
+@on_linux_cluster
+@pytest.mark.xfail(strict=True, reason="VA-nl1: latex.tree prints 'd path' / 'f path' a line each, so a file named "
+                   "'x\\nf ghost.tex' lists ghost.tex, which isn't there")
+def test_the_papers_tree_never_lists_a_file_that_isnt_there(tmp_path, monkeypatch):
+    """VA-nl1 (variant of H01): the Papers file tree lists each file under its own name, a newline or CR in it too."""
+    import types
+
+    from hpc_hub.api.methods.latex import files as latex_files
+    (tmp_path / "main.tex").write_text("\\documentclass{article}\n")
+    (tmp_path / "x\nf ghost.tex").write_text("")
+    (tmp_path / "sub\r").mkdir()
+    (tmp_path / "sub\r" / "a.tex").write_text("")
+    fake = types.SimpleNamespace(connected=lambda cluster: types.SimpleNamespace(ssh=LocalShell()))
+    monkeypatch.setattr(latex_files, "hub", lambda: fake)
+    listed = latex_files.tree("wulver", str(tmp_path))
+    assert sorted((e["kind"], e["path"]) for e in listed) == [
+        ("d", "sub\r"), ("f", "main.tex"), ("f", "sub\r/a.tex"), ("f", "x\nf ghost.tex")], listed
