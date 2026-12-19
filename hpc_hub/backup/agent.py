@@ -55,7 +55,7 @@ def clean(text: object, limit: int) -> str:
 
 def _safe_glob(glob: object) -> str:
     g = str(glob or "")
-    return g if GLOB.match(g) and ".." not in g else ""
+    return g if GLOB.fullmatch(g) and ".." not in g else ""
 
 
 def validate(raw: str, folders: list[str]) -> dict:

@@ -1,0 +1,248 @@
+name: Desktop E2E
+
+# The real app end to end, where unit tests can't reach (app/e2e/): its window in the system's own webview with the
+# real backend behind it, on Linux (WebKitGTK) and Windows (WebView2), and the Windows update from the last release
+# over a running copy (the installer lock came back three times). No cluster, VPN, login or secret is used.
+on:
+  pull_request:
+    paths:
+      - "app/**"
+      - "hpc_hub/api/**"
+      - "packaging/**"
+      - ".github/workflows/e2e-desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TAURI_DRIVER_VERSION: 2.2.0
+
+jobs:
+  linux:
+    name: Linux real app (WebKitGTK)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45  # room for apt-install.sh to try other mirrors
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # the packages of the last install that worked (apt-install.sh APT_SAVE), a new key each week
+      - id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ~/apt-save
+          key: apt-e2e-${{ runner.os }}-${{ steps.week.outputs.week }}
+          restore-keys: apt-e2e-${{ runner.os }}-
+      - name: Tauri's Linux libraries, WebKitWebDriver and a virtual screen
+        run: |
+          bash .github/apt-install.sh libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev webkit2gtk-driver xvfb xauth dbus dbus-x11 libgl1-mesa-dri gnome-keyring
+        env:
+          APT_SAVE: ~/apt-save
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/requirements-backend.txt
+      # a debug build runs the backend as python -m hpc_hub.api from the repository (src-tauri/src/backend.rs)
+      - run: pip install -r packaging/requirements-backend.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - name: tauri-driver from an earlier run
+        id: driver
+        uses: actions/cache@v6
+        with:
+          path: ~/tauri-driver
+          key: tauri-driver-${{ env.TAURI_DRIVER_VERSION }}-${{ runner.os }}
+      - if: steps.driver.outputs.cache-hit != 'true'
+        run: cargo install tauri-driver --version "$TAURI_DRIVER_VERSION" --locked --root ~/tauri-driver
+      - run: npm ci --ignore-scripts
+        working-directory: app
+      # the window with its pages built in, as a release has them; debug, so the backend is this checkout's Python
+      - name: The app (debug build)
+        working-directory: app
+        run: |
+          mkdir -p src-tauri/vpn  # tauri.linux.conf.json ships it
+          npx tauri build --debug --no-bundle
+      - name: The real app's checks
+        timeout-minutes: 10
+        run: |
+          driver="$HOME/tauri-driver/bin/tauri-driver"
+          # a home of its own: a first start, and nothing of the runner's
+          export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" \
+            XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
+            XDG_RUNTIME_DIR="$RUNNER_TEMP/run" HPC_HUB_PYTHON="$(command -v python)"
+          mkdir -p "$HOME" && mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+          # a desktop's session: a screen, a session bus and an unlocked keyring (the backend keeps logins there)
+          xvfb-run -a --server-args="-screen 0 1280x800x24" dbus-run-session -- bash -c '
+            echo -n e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            exec node app/e2e/smoke.mjs --app app/src-tauri/target/debug/hpc-hub --driver "$0" --out e2e-out' "$driver"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-linux
+          retention-days: 7
+          path: e2e-out/
+
+  windows:
+    name: Windows real app (WebView2)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/requirements-backend.txt
+      - run: pip install -r packaging/requirements-backend.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - name: tauri-driver from an earlier run
+        id: driver
+        uses: actions/cache@v6
+        with:
+          path: ~/tauri-driver
+          key: tauri-driver-${{ env.TAURI_DRIVER_VERSION }}-${{ runner.os }}
+      - if: steps.driver.outputs.cache-hit != 'true'
+        run: cargo install tauri-driver --version "$TAURI_DRIVER_VERSION" --locked --root ~/tauri-driver
+      - name: msedgedriver for this runner's WebView2
+        shell: pwsh
+        run: ./app/e2e/edgedriver.ps1 "$env:RUNNER_TEMP\edgedriver"
+      - run: npm ci --ignore-scripts
+        working-directory: app
+      # The window's own WebView2 arguments (wry's, kept here) displace the ones msedgedriver passes in
+      # WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, so its debugging port never opened ("DevToolsActivePort file doesn't
+      # exist", 2026-12-19). This build alone adds the port to them; the user data folder still comes from the driver.
+      - name: The app (debug build, with WebView2's debugging port for the driver)
+        working-directory: app
+        run: |
+          mkdir -p src-tauri/vpn  # tauri.windows.conf.json ships it
+          node -e "const c = require('./src-tauri/tauri.conf.json'), w = { ...c.app.windows[0], additionalBrowserArgs:
+            '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=0' };
+            require('fs').writeFileSync('e2e.tauri.json', JSON.stringify({ app: { windows: [w] } }))"
+          cat e2e.tauri.json
+          npx tauri build --debug --no-bundle --config e2e.tauri.json
+      - name: The real app's checks
+        timeout-minutes: 10
+        run: |
+          HPC_HUB_PYTHON="$(cygpath -w "$(command -v python)")" node app/e2e/smoke.mjs \
+            --app app/src-tauri/target/debug/hpc-hub.exe --driver "$(cygpath -w ~/tauri-driver/bin/tauri-driver.exe)" \
+            --native-driver "$MSEDGEDRIVER" --out e2e-out
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-windows
+          retention-days: 7
+          path: e2e-out/
+
+  # The installer as users get it: the last release installed and running, then this build's installer over it.
+  # This build is the next version (a beta's number, never published), so the check can tell the two apart.
+  windows-upgrade:
+    name: Windows update from the last release
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: This build's version (the next one, as a beta)
+        run: |
+          V=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          IFS=. read -r a b c <<< "${V%%-*}"
+          N="$a.$b.$((c + 1))-beta.0"
+          node -e "const f='app/src-tauri/tauri.conf.json', c=JSON.parse(require('fs').readFileSync(f));
+            c.version='$N'; require('fs').writeFileSync(f, JSON.stringify(c, null, 2))"
+          sed -i "s/^__version__ = .*/__version__ = \"$N\"/" hpc_hub/__init__.py
+          grep -q "\"$N\"" hpc_hub/__init__.py
+          echo "N=$N" >> "$GITHUB_ENV"
+          echo "This build: $N"
+      - name: The last release's installer (N-1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          mkdir -p old
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D old -p '*_windows_x64-setup.exe' -p SHA256SUMS.txt
+          (cd old && grep -- '_windows_x64-setup.exe' SHA256SUMS.txt | sha256sum -c -)
+          echo "OLD=$(cygpath -w "$(ls "$PWD"/old/*_windows_x64-setup.exe)")" >> "$GITHUB_ENV"
+          echo "N-1: $tag"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/locks/backend-windows.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      # as build.yml makes it; kept until the Python changes (the version above is fixed for each, so it is too)
+      - name: Frozen backend from an earlier run
+        id: backend
+        uses: actions/cache@v6
+        with:
+          path: app/src-tauri/binaries
+          key: e2e-backend-${{ runner.os }}-${{ hashFiles('hpc_hub/**', 'bin/**', 'packaging/backend*',
+            'packaging/build_backend.py', 'packaging/requirements-backend.txt', 'packaging/locks/*.txt') }}
+      - name: Frozen backend
+        if: steps.backend.outputs.cache-hit != 'true'
+        run: |
+          pip install --require-hashes --only-binary :all: -r packaging/locks/backend-windows.txt
+          python packaging/build_backend.py
+      - name: Frozen backend answers
+        timeout-minutes: 2
+        run: |
+          echo '{"jsonrpc":"2.0","id":1,"method":"app.version"}' |
+            app/src-tauri/binaries/hpc-hub-backend-* | grep "\"version\": *\"$N\""
+      - run: npm ci --ignore-scripts
+        working-directory: app
+      # the NSIS installer only, the one the updater runs; no VPN files (build.yml builds openconnect for 15 min)
+      - name: This build's installer (N)
+        working-directory: app
+        run: |
+          mkdir -p src-tauri/vpn
+          npm run tauri:release -- --bundles nsis
+          echo "NEW=$(cygpath -w "$(ls "$PWD"/src-tauri/target/release/bundle/nsis/*-setup.exe)")" >> "$GITHUB_ENV"
+      - name: N-1, running, updated to N
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./app/e2e/windows-upgrade.ps1 -Old $env:OLD -New $env:NEW -Expect $env:N -Out e2e-out
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-windows-upgrade
+          retention-days: 7
+          path: |
+            e2e-out/
+            app/src-tauri/target/release/bundle/nsis/*-setup.exe

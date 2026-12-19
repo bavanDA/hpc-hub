@@ -5,6 +5,7 @@
 import { t } from '../../i18n'
 import type { Job } from '../../types/jobs'
 import { shortStartEstimate, startEstimate } from '../jobs/startTime'
+import { ON_NODES, WAITING } from '../jobs/states'
 
 // agents and Ask all (hpchub-ask-<job>-<time>); not plain terminals, named hpchub-term-<date>-<time>
 const AGENT_TAB = /^hpchub-(?!term-)[a-z0-9]+-(\d+)-[0-9a-z]+$/
@@ -24,8 +25,8 @@ export type NodeJob = {
 const ended = (id: string): NodeJob => ({ id, state: 'ended', left: null })
 
 function of(j: Job): NodeJob {
-  if (j.state === 'PENDING') return { id: j.job_id, state: 'waiting', left: null, start: j.estimated_start || '' }
-  if (j.state === 'RUNNING' || j.state === 'COMPLETING' || j.state === 'SUSPENDED') {
+  if (WAITING.has(j.state)) return { id: j.job_id, state: 'waiting', left: null, start: j.estimated_start || '' }
+  if (ON_NODES.has(j.state)) {
     return { id: j.job_id, state: 'running', left: j.limit_seconds ? Math.max(0, j.limit_seconds - j.seconds) : null }
   }
   return ended(j.job_id)
@@ -40,7 +41,7 @@ export function nodeJob(session: string, node: string, jobs: Job[] | null): Node
     return j ? of(j) : ended(id)
   }
   if (!node || jobs === null) return null
-  const here = jobs.filter((x) => x.state === 'RUNNING' && x.where.split(',').map((n) => n.trim()).includes(node))
+  const here = jobs.filter((x) => ON_NODES.has(x.state) && x.where.split(',').map((n) => n.trim()).includes(node))
   return here.length ? of(here[0]) : null
 }
 

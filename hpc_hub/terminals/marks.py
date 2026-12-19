@@ -148,9 +148,10 @@ def resolve(ssh: SshMaster, session: str, node: str, marks: list[dict]) -> dict:
     text = res.stdout
     if res.returncode != 0 and history.GONE not in text:
         raise RuntimeError(res.stderr.strip() or t("backend.terminals.marksUnchecked"))
-    ended = text.split("\n", 1)[0].strip() == history.GONE
+    got = history.answer(text)
+    ended = got is None
     hits: dict[int, list[int]] = {}
-    for line in text.split("\n")[1:]:
+    for line in got[1] if got else []:
         parts = line.split()
         if len(parts) == 2 and all(x.lstrip("-").isdigit() for x in parts):
             hits.setdefault(int(parts[0]), []).append(int(parts[1]))

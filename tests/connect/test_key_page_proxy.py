@@ -235,15 +235,27 @@ def test_key_page_proxy_forwards_bytes_sent_with_the_header():
 
 
 def test_key_page_proxy_limits_header_and_connections(monkeypatch):
+    """The browser sees the 431 and the close a moment before the proxy's thread frees its slot (on a busy node the
+    next connection came first and got 503). The second connection waits for that thread, as no browser holds the
+    64 connections it would take to notice."""
     tunnel = _listener_socket()
     tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
     monkeypatch.setattr(key_page_proxy, "MAX_CONNECTIONS", 1)
     monkeypatch.setattr(key_page_proxy, "TIMEOUT", 1)
+    handled = threading.Event()
+    handle = key_page_proxy._Proxy._handle
+
+    def handle_then_tell(self, client):
+        handle(self, client)
+        handled.set()
+
+    monkeypatch.setattr(key_page_proxy._Proxy, "_handle", handle_then_tell)
     try:
         proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
         with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
             c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\nX: " + b"a" * 20000)
             assert b"431" in c.recv(512)
+        assert handled.wait(5)
         with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as held:
             held.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
             assert b"200" in held.recv(512)

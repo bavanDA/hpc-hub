@@ -49,6 +49,11 @@ jobs:
           - os: skip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30  # a stuck macOS job costs at most 300 of the month's minutes
+    # The signing secrets are in the release environment, which only main can use (docs/releasing.md): a release,
+    # a beta and any build of main enter it, so a release or a beta from another branch is refused before it starts.
+    # A test build of another branch runs outside it (an empty name is no environment), so with no update key or Mac
+    # certificate: not signed.
+    environment: ${{ (inputs.publish || inputs.beta || github.ref == 'refs/heads/main') && 'release' || '' }}
     # The secrets are given to the steps that need them, never to the whole job: npm's packages run in npm ci and
     # the window's build, and none of them may read the update key (it signs what every app installs). Only
     # whether each is set is known job-wide.
@@ -59,7 +64,7 @@ jobs:
       - name: A release needs the update key
         if: inputs.publish && env.HAS_UPDATE_KEY != 'true'
         run: |
-          echo "::error::Set the TAURI_SIGNING_PRIVATE_KEY secret first (see docs/releasing.md)"
+          echo "::error::Give the release environment the TAURI_SIGNING_PRIVATE_KEY secret (docs/releasing.md)"
           exit 1
       - name: A release or a beta, not both
         if: inputs.publish && inputs.beta

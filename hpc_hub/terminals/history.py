@@ -3,6 +3,7 @@ Read only and safe to repeat; nothing here runs until you look at the rail or th
 are counted from the top of its history (0 is the oldest kept line), so tmux's own numbers (0 is the first visible
 line, below that history) never leave this file."""
 
+import re
 import shlex
 
 from ..core.ssh import SshMaster
@@ -14,6 +15,7 @@ WINDOW_MAX = 500
 BUCKETS = 300  # rows in the map, by default
 BUCKETS_MAX = 1000
 GONE = "@@GONE"
+META_MARK = "@@META"  # the line with the pane's facts: lines before it (a ~/.bashrc that echoes) aren't the answer
 TIMEOUT = 20
 META = "#{history_size} #{history_limit} #{pane_height} #{pane_width} #{alternate_on} #{pane_in_mode}"
 
@@ -56,11 +58,29 @@ def with_meta(name: str, body: str) -> str:
     a first line with the pane's facts. Otherwise answers GONE. One shell line, one round trip."""
     t = _opt(name)
     return (f"if tmux has-session -t {t} 2>/dev/null && m=$(tmux display-message -p -t {t} {shlex.quote(META)}); "
-            f"then printf '%s\\n' \"$m\"; ( set -- $m; H=$1; T=$(($1+$3)); {body} ); else echo {GONE}; fi")
+            f"then printf '{META_MARK} %s\\n' \"$m\"; ( set -- $m; H=$1; T=$(($1+$3)); {body} ); else echo {GONE}; fi")
 
 
 def _ints(line: str) -> list[int]:
-    return [int(x) for x in line.split()]
+    return [int(x) for x in line.split() if re.fullmatch(r"-?[0-9]+", x)]
+
+
+def answer(stdout: str) -> tuple[dict, list[str]] | None:
+    """The pane's facts and the lines after them; None when the session is gone. No facts: an empty pane."""
+    lines = stdout.split("\n")
+    for i, line in enumerate(lines):
+        if line.strip() == GONE:
+            return None
+        if line.startswith(META_MARK + " "):
+            return _head(line[len(META_MARK) + 1:]), lines[i + 1:]
+    return _head(""), []
+
+
+def _read(ssh: SshMaster, node: str, line: str, timeout: float = TIMEOUT) -> str:
+    res = read(ssh, node, line, timeout)
+    if res.returncode != 0 and GONE not in res.stdout:
+        raise RuntimeError(res.stderr.strip() or t("backend.terminals.historyUnread"))
+    return res.stdout
 
 
 def window_line(name: str, start: int | None, count: int) -> str:
@@ -78,11 +98,10 @@ def _head(line: str) -> dict:
 
 
 def parse_window(stdout: str, start: int | None, count: int) -> dict:
-    lines = stdout.split("\n")
-    if not lines or lines[0].strip() == GONE:
+    got = answer(stdout)
+    if got is None:
         return {"gone": True}
-    meta = _head(lines[0])
-    rows = lines[1:]
+    meta, rows = got
     if rows and rows[-1] == "":
         rows.pop()
     total = meta["total"]
@@ -92,10 +111,7 @@ def parse_window(stdout: str, start: int | None, count: int) -> dict:
 
 def window(ssh: SshMaster, session: str, node: str, start: int | None, count: int) -> dict:
     count = max(1, min(int(count), WINDOW_MAX))
-    res = read(ssh, node, window_line(session, start, count))
-    if res.returncode != 0 and GONE not in res.stdout:
-        raise RuntimeError(res.stderr.strip() or t("backend.terminals.historyUnread"))
-    return parse_window(res.stdout, start, count)
+    return parse_window(_read(ssh, node, window_line(session, start, count)), start, count)
 
 
 def outline_line(name: str, buckets: int) -> str:
@@ -105,11 +121,11 @@ def outline_line(name: str, buckets: int) -> str:
 
 
 def parse_outline(stdout: str) -> dict:
-    lines = stdout.split("\n")
-    if not lines or lines[0].strip() == GONE:
+    got = answer(stdout)
+    if got is None:
         return {"gone": True}
-    meta = _head(lines[0])
-    by = {w.split(" ", 1)[0]: w.split(" ", 1)[1] if " " in w else "" for w in lines[1:] if w}
+    meta, lines = got
+    by = {w.split(" ", 1)[0]: w.split(" ", 1)[1] if " " in w else "" for w in lines if w}
     nums = _ints(by.get("BUCKETS", ""))
     return {**meta, "map": [[nums[i], nums[i + 1]] for i in range(0, len(nums) - 1, 2)],
             "prompts": _ints(by.get("PROMPTS", ""))}
@@ -117,7 +133,4 @@ def parse_outline(stdout: str) -> dict:
 
 def outline(ssh: SshMaster, session: str, node: str, buckets: int) -> dict:
     buckets = max(1, min(int(buckets), BUCKETS_MAX))
-    res = read(ssh, node, outline_line(session, buckets), timeout=45)
-    if res.returncode != 0 and GONE not in res.stdout:
-        raise RuntimeError(res.stderr.strip() or t("backend.terminals.historyUnread"))
-    return parse_outline(res.stdout)
+    return parse_outline(_read(ssh, node, outline_line(session, buckets), timeout=45))

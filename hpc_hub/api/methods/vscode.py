@@ -130,7 +130,7 @@ def _code_app() -> str:
 @method("tools.vscode_open")
 def vscode_open(tunnel: str, folder: str = "", target: str = "desktop") -> dict:
     """In the VS Code app when it is installed here, else in the browser."""
-    if not TUNNEL.match(tunnel):
+    if not TUNNEL.fullmatch(tunnel):
         raise ValueError(t("backend.vscode.badTunnel"))
     desktop, browser = links.tunnel_urls(tunnel, folder)
     app = _code_app() if target == "desktop" else ""
