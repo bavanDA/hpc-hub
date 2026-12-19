@@ -4,9 +4,9 @@ With --ssh-bridge it is the bridge instead (hpc_hub/core/ssh_bridge.py): the asy
 command lines through it, since a frozen app has no python to start that file with.
 
 A quick fix (hpc_hub/core/quickfix.py) runs from its signed zip: every process started here (the backend, each bridge,
-the keeper) checks <number>/fix.zip again and imports the fix's hpc_hub from the bytes it checked, never from the
-loose py/ folder a program of yours could change after the window's check (hpc_hub/core/fixload.py, TM-L03). If the
-fix doesn't check out or doesn't import, the built-in package runs."""
+the keeper) checks <number>/fix.zip again and imports the fix's hpc_hub from the bytes it checked, not from the
+unpacked py/ folder (hpc_hub/core/fixload.py). If the fix doesn't check out or doesn't import, the built-in package
+runs."""
 
 import os
 import sys

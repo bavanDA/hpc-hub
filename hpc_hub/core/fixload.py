@@ -1,15 +1,14 @@
-"""A quick fix's Python, run from the signed zip's own bytes (TM-L03). Used by the build's backend program
+"""A quick fix's Python, run from the signed zip's own bytes. Used by the build's backend program
 (packaging/backend.py) at the start of every process (the backend, each --ssh-bridge, the --ssh-keeper), before
 anything of the fix is imported; it is always the build's copy that runs, so a fix that changes this file needs a
 new build (packaging/quick_fix.py NEEDS_BUILD).
 
-The quick-fix folder is yours to write: the window checks the kept zip at its start and puts py/ back the way the
-zip has it (app/src-tauri/src/quickfix.rs), but a keeper started later, or one that runs for days, imported py/ as
-it was then, and a program of yours that changed one file there ran in the keeper, with every login and no Duo.
-So each process reads <number>/fix.zip once, checks that very data against the update key and that its signed
-fix.json is for this version and number, and imports the fix's modules from those bytes, held in memory: nothing it
-imports is read from disk again. A fix that doesn't check out isn't used; the process runs the build's own code and
-says why on stderr.
+The window checks the kept zip at its start and puts py/ back the way the zip has it
+(app/src-tauri/src/quickfix.rs); the processes started after that load the fix the same checked way themselves, so
+what they run is always what was signed. Each process reads <number>/fix.zip once, checks that very data against the
+update key and that its signed fix.json is for this version and number, and imports the fix's modules from those
+bytes, held in memory: nothing it imports is read from disk again. A fix that doesn't check out isn't used; the
+process runs the build's own code and says why on stderr.
 
 What the package reads as files (hpc_hub/locales/en.json, the scripts copied to the clusters, the read-aloud workers
 run by path) is the zip's, written at start to a new folder only you can enter, which goes when the process ends

@@ -1,8 +1,6 @@
-"""TM-L03 (threat model, 2026-12-19): a quick fix's Python ran from loose files. The window checks the signed zip once,
-at its start, and puts py/ back the way the zip has it; every backend, --ssh-bridge and --ssh-keeper started after
-that imported py/ from disk. A program of yours that changed one file there, or put a new one in api/methods,
-ran in the keeper: every login with no Duo, and the keeper's token. Each process now checks the kept zip itself and
-imports from the bytes it checked (hpc_hub/core/fixload.py, packaging/backend.py)."""
+"""Loading a quick fix's Python (hpc_hub/core/fixload.py, packaging/backend.py): the backend, --ssh-bridge and
+--ssh-keeper each check the kept zip themselves and import the fix from the bytes they checked, so what runs is what
+the zip holds, whatever the unpacked py/ folder holds."""
 
 import io
 import json
@@ -85,16 +83,16 @@ def backend(tmp_path: Path, fix: Path, pub: str, *args: str,
     return res, mark.read_text() if mark.exists() else ""
 
 
-# what each kind of process imports from the fix that leads to its own code: the keeper holds the logins
+# each kind of backend process, and a module of the fix it imports
 WHO = [(["--ssh-bridge"], "core/ssh_bridge.py"), (["--ssh-keeper"], "core/ssh_keeper.py"), ([], "api/__main__.py")]
 
 
 @pytest.mark.parametrize(("args", "module"), WHO)
-def test_a_fix_file_changed_after_the_check_never_runs(tmp_path, args, module):
+def test_each_process_runs_the_zips_code_not_the_unpacked_files(tmp_path, args, module):
     sk, pub = keypair()
     data = a_fix(package({module: MARK.format(what="signed") + EXIT}))
     fix = installed(tmp_path / "quick-fix", data, signed(sk, data))
-    # after the window's check, a program of yours changes one file
+    # py/ no longer matches the zip
     (fix / "py" / "hpc_hub" / module).write_text(
         MARK.format(what="changed") + EXIT + (ROOT / "hpc_hub" / module).read_text(encoding="utf-8"),
         encoding="utf-8")
@@ -102,15 +100,15 @@ def test_a_fix_file_changed_after_the_check_never_runs(tmp_path, args, module):
     assert mark == "signed\n", res.stderr
 
 
-def test_a_file_planted_beside_the_fix_is_never_imported(tmp_path):
-    """api.methods.load_all imports every module it finds in api/methods: one put there after the check ran."""
+def test_an_extra_file_in_py_is_never_imported(tmp_path):
+    """api.methods.load_all imports every module it finds in api/methods: only the zip's are found."""
     sk, pub = keypair()
     data = a_fix(package({"core/ssh_bridge.py": MARK.format(what="signed"),
                           "api/methods/zz_signed.py": MARK.format(what="signed method")}))
     fix = installed(tmp_path / "quick-fix", data, signed(sk, data))
-    (fix / "py" / "hpc_hub" / "api" / "methods" / "planted.py").write_text(MARK.format(what="planted"))
+    (fix / "py" / "hpc_hub" / "api" / "methods" / "extra.py").write_text(MARK.format(what="extra"))
     res, mark = backend(tmp_path, fix, pub, "--ssh-bridge")
-    # the fix's own methods are still found (pkgutil.iter_modules over its bytes); the planted one isn't
+    # the fix's own methods are found (pkgutil.iter_modules over its bytes); the extra file isn't
     assert sorted(mark.splitlines()) == ["signed", "signed method"], res.stderr
     assert res.returncode == 2  # the bridge's usage: it ran
 
@@ -157,8 +155,8 @@ def test_the_loader_imports_from_the_checked_bytes_only(tmp_path):
     }, sk)
     fix = installed(tmp_path / "quick-fix", data, sig)
     (fix / "py" / "toyfix" / "sub" / "mod.py").write_text("VALUE = 'changed'\n")
-    (fix / "py" / "toyfix" / "sub" / "planted.py").write_text("")
-    # a crafted cache beside it: code no signature covers (it was test_terminal_argv's no-__pycache__ check)
+    (fix / "py" / "toyfix" / "sub" / "extra.py").write_text("")
+    # a stray bytecode cache beside it, which the zip doesn't have (it was test_terminal_argv's no-__pycache__ check)
     cache = fix / "py" / "toyfix" / "sub" / "__pycache__"
     cache.mkdir()
     import importlib.util as iu
@@ -186,7 +184,7 @@ def test_the_loader_imports_from_the_checked_bytes_only(tmp_path):
         assert (home / "toyfix" / "scripts" / "tool.py").read_bytes() == b"print('a script run by path')\n"
         assert not (home / "toyfix" / "sub" / "mod.py").exists(), "modules come from memory, not a file"
         assert not list(home.rglob("__pycache__")), "no bytecode is written beside the fix's files"
-        assert [p.name for p in fix.rglob("__pycache__")] == ["__pycache__"]  # only the crafted one
+        assert [p.name for p in fix.rglob("__pycache__")] == ["__pycache__"]  # only the stray one
         if os.name == "posix":
             assert stat.S_IMODE(home.stat().st_mode) == 0o700
     finally:
