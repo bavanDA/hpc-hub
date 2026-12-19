@@ -126,6 +126,9 @@ GNU_TOOLS = {
         "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # sha1sum, stat -c
         "test_an_empty_notes_file_takes_a_new_note",
         "test_changes_name_non_ascii_files_as_they_are")),  # head -z
+    *(f"terminals/test_terminal_state_edges.py::{t}" for t in (  # the monitor's script: timeout 5 df
+        "test_a_host_without_proc_net_dev_still_shows_cpu_and_memory",
+        "test_a_host_with_no_disks_listed_shows_none_and_goes_on")),
     *(f"projects/test_projects_edges.py::{t}" for t in (  # the shared list's sync script, as in api/test_projects.py
         "test_a_shared_list_in_another_shape_is_never_written_over_without_a_copy",
         "test_a_name_from_another_device_with_a_control_character_keeps_the_list_readable")),
