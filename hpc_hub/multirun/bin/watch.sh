@@ -51,7 +51,7 @@ agent() {  # agent <prompt file> <log name> <folder>: run the agent in folder (i
 }
 
 note_in() {  # the agent's note (note.md) into the shared notes, under the lock
-  [ -f "$OUTD/note.md" ] && [ ! -L "$OUTD/note.md" ] && [ -s "$OUTD/note.md" ] || return 0
+  if [ ! -f "$OUTD/note.md" ] || [ -L "$OUTD/note.md" ] || [ ! -s "$OUTD/note.md" ]; then return 0; fi
   { echo; echo "## $(date -u +%Y-%m-%dT%H:%M:%SZ) $AGENT on $CL"; echo
     sed 's/^## /### /' "$OUTD/note.md"; } >> "$R/notes.md"
   rm -f "$OUTD/note.md"
@@ -61,7 +61,7 @@ opts_in() {  # opts_in <job> <folder>: the sizes the agent wrote in folder for t
   # go to waiting jobs) into the run's files, where every cluster's submit.sh reads them
   mkdir -p "$R/opts"
   for j in $JOBS; do
-    [ -f "$2/$j" ] && [ ! -L "$2/$j" ] && [ -s "$2/$j" ] || continue
+    if [ ! -f "$2/$j" ] || [ -L "$2/$j" ] || [ ! -s "$2/$j" ]; then continue; fi  # a plain file, not a link
     if [ "$j" != "$1" ]; then
       if [ "$APPLY" != true ] || [ -n "$(owner "$j")" ] || settled "$j"; then continue; fi
     fi
