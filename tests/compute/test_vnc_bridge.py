@@ -6,6 +6,8 @@ import socket
 import struct
 import threading
 
+import pytest
+
 from hpc_hub.compute import vnc_bridge
 
 
@@ -97,3 +99,75 @@ def test_frames_of_every_length():
         with a, b:
             threading.Thread(target=a.sendall, args=(data,), daemon=True).start()
             assert vnc_bridge.read_frame(b) == (2, b"x" * n)
+
+
+@pytest.mark.xfail(strict=True, reason="VA-p17: read_frame takes the frame length the viewer sends (up to 2**64) and "
+                   "reads that much into memory, growing a bytes object a recv at a time")
+@pytest.mark.parametrize("length", [vnc_bridge.MAX_FRAME + 1 if hasattr(vnc_bridge, "MAX_FRAME") else 2 ** 25,
+                                    2 ** 40, 2 ** 63])
+def test_a_frame_longer_than_any_viewer_sends_ends_the_connection(length):
+    a, b = socket.socketpair()
+    with a, b:
+        a.sendall(struct.pack("!BBQ", 0x82, 0x80 | 127, length) + os.urandom(4) + b"x" * 1000)
+        a.shutdown(socket.SHUT_WR)
+        b.settimeout(5)
+        with pytest.raises(ConnectionError, match="too long"):
+            vnc_bridge.read_frame(b)
+
+
+def test_a_viewers_biggest_frames_still_go_through():
+    """noVNC's own messages are small; a clipboard paste is the biggest (a few MB)."""
+    n = 4 * 1024 * 1024
+    data = vnc_bridge.frame(b"x" * n)
+    a, b = socket.socketpair()
+    with a, b:
+        threading.Thread(target=a.sendall, args=(data,), daemon=True).start()
+        assert vnc_bridge.read_frame(b) == (2, b"x" * n)
+
+
+class Gate:
+    """The desktop job's gate (desktop_job.GATE) run here, in front of a stand-in VNC server on this computer."""
+
+    def __init__(self, tmp_path):
+        import subprocess
+        import sys
+        import time
+
+        from hpc_hub.compute import desktop_job
+        vnc, _ = echo_server()
+        self.d = tmp_path
+        (tmp_path / "key").write_text("k" * 40 + "\n")
+        (tmp_path / "display").write_text(str(vnc - desktop_job.FIRST_PORT))
+        (tmp_path / "gate.py").write_text(desktop_job.GATE)
+        self.proc = subprocess.Popen([sys.executable, str(tmp_path / "gate.py"), str(tmp_path)])
+        for _ in range(100):
+            if (tmp_path / "gate").exists():
+                break
+            time.sleep(0.05)
+        self.port = int((tmp_path / "gate").read_text())
+
+    def close(self):
+        self.proc.kill()
+        self.proc.wait()
+
+
+@pytest.mark.xfail(strict=True, reason="TM-C04: the desktop's VNC server listens on the node for anyone on the "
+                   "cluster, behind an 8-character VNC password; nothing stands in front of it")
+def test_the_gate_lets_only_the_key_through(tmp_path):
+    gate = Gate(tmp_path)
+    try:
+        assert gate.port != 0
+        wrong = socket.create_connection(("127.0.0.1", gate.port), timeout=5)
+        with wrong:
+            wrong.sendall(b"x" * 40)
+            assert wrong.recv(100) == b""  # closed: VNC never spoke
+        bridge = vnc_bridge.Bridge("127.0.0.1", gate.port, preface=b"k" * 40)
+        try:
+            s, head = upgrade(bridge.port, bridge.token)
+            with s:
+                assert b" 101 " in head
+                assert vnc_bridge.read_frame(s) == (2, b"RFB 003.008\n")
+        finally:
+            bridge.close()
+    finally:
+        gate.close()

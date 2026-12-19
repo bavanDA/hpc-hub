@@ -42,6 +42,23 @@ def test_open_forwards_the_port_and_gives_the_viewer_its_way_in(env):
     assert desktop.open_("wulver", "777")["url"] == got["url"], "opening again reuses the bridge"
 
 
+@pytest.mark.xfail(strict=True, reason="TM-C04: open forwarded the VNC port itself, which every cluster user can reach")
+def test_open_forwards_the_gate_and_the_bridge_gives_it_the_key(env):
+    gated = READY.replace("@@error", "@@gate 41234\n@@error")
+    env.s.ssh.answers.update({"@@display": gated, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
+    got = desktop.open_("wulver", "778")
+    assert env.s.ssh.forwarded == ("n0042", 41234)
+    assert desktop._bridges["wulver/778"].preface == b"k" * 40 and got["password"] == "Ab3dEf9h"
+
+
+@pytest.mark.xfail(strict=True, reason="TM-C04: an older desktop without a gate was opened straight to its VNC port")
+def test_a_desktop_of_an_older_hpc_hub_is_not_opened(env):
+    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n"})
+    with pytest.raises(RuntimeError, match="older HPC Hub"):
+        desktop.open_("wulver", "779")
+    assert getattr(env.s.ssh, "forwarded", None) is None
+
+
 def test_open_before_it_is_ready_says_so(env):
     queued = "@@state PENDING|(Priority)|Priority\n@@done \n@@display \n@@error \n@@end\n"
     env.s.ssh.answers.update({"@@display": queued})

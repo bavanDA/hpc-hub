@@ -1,3 +1,5 @@
+import pytest
+
 from hpc_hub.compute.usage import accounts
 
 
@@ -38,3 +40,31 @@ def test_an_account_that_cant_run_jobs_is_not_on_usage():
     ssh = SimpleNamespace(read=lambda script, timeout=60: SimpleNamespace(
         returncode=0, stdout="noalloc||0|0\nab12-delta-cpu||600|0\n", stderr=""))
     assert [a.account for a in accounts.account_usage(ssh)] == ["ab12-delta-cpu"]
+
+
+def _junk(rng, depth=0):
+    """A JSON value of any shape, as getusage could print in place of a number or a list."""
+    r = rng.random()
+    if depth > 2 or r < 0.5:
+        return rng.choice([None, True, False, 0, -3, 2.5, "", "n/a", "12", "x" * 20, [], {}])
+    if r < 0.75:
+        return [_junk(rng, depth + 1) for _ in range(rng.randint(0, 3))]
+    return {rng.choice(["rows", "su_hours", "username", "fy", "bill_rate"]): _junk(rng, depth + 1)
+            for _ in range(rng.randint(0, 3))}
+
+
+@pytest.mark.xfail(strict=True, reason="VA-p04: getusage JSON null, rows null or su_hours 'n/a' or a list raise "
+                   "AttributeError/TypeError/ValueError outside the try, and the whole Usage list fails")
+def test_getusage_one_odd_account_never_loses_the_others():
+    import json
+    import random
+    rng = random.Random(4004)
+    good = {"rows": [{"username": "me", "su_hours": 3}], "fy": "FY27"}
+    fixed = [None, {"rows": None}, {"rows": [{"su_hours": "n/a", "username": "me"}]},
+             {"rows": [{"su_hours": [1], "username": "me"}]}, {"rows": "x"}, {"bill_rate": "n/a"}, [1, 2]]
+    cases = [[a] for a in fixed] + [[_junk(rng) for _ in range(rng.randint(1, 3))] for _ in range(300)]
+    for answers in cases:
+        text = "@USER me\n@ACCOUNT good\n" + json.dumps(good) + "\n" + "".join(
+            f"@ACCOUNT a{k}\n{json.dumps(a)}\n" for k, a in enumerate(answers))
+        got = accounts.parse_getusage(text)
+        assert any(u.account == "good" and u.mine == 3 for u in got), (answers, got)

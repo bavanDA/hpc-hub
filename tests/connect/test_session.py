@@ -1134,3 +1134,34 @@ def test_when_its_node_ends_it_does_not_move_onto_yours(env, monkeypatch):
     rec.done.clear()
     s.disconnect()
     assert rec.done.wait(20)
+
+
+@pytest.mark.xfail(strict=True, reason="F04: with no limits kept from before, they are read on a thread of their own, "
+                   "and a node asked for before that read ends is fitted without them: no QoS is named, and Slurm "
+                   "refuses it on a cluster whose groups have no default QoS (Wulver)")
+def test_a_node_asked_for_while_the_first_limits_read_runs_waits_for_them(monkeypatch):
+    import subprocess
+    import time
+
+    from hpc_hub.compute import limits
+    from hpc_hub.core import config
+    from tests.compute.test_limits import WULVER
+
+    class Ssh:
+        def run(self, cmd, timeout=60):
+            return subprocess.CompletedProcess(cmd, 0, "lab\n" if "defaultaccount" in cmd else "", "")
+        on_login = run
+
+    def slow(ssh, cluster_id):  # sinfo and sacctmgr slow to answer (a busy login node)
+        time.sleep(1.5)
+        got = limits.parse(WULVER)
+        got.account_qos = {"lab": ["low", "standard"]}
+        got.rules = {"general": {"DenyQos": "debug"}}
+        return got
+    monkeypatch.setattr(limits, "fetch", slow)
+    s = object.__new__(ClusterSession)
+    s.cfg, s.ssh, s.default_account, s.limits = config.default_clusters()[0], Ssh(), None, None
+    s._log = lambda line: None
+    s._read_limits()  # a first sign-in on this computer: none kept
+    p = s.fit(config.ComputeProfile(cpus=4, mem_gb=16, time="01:00:00"))
+    assert p.qos == "standard"

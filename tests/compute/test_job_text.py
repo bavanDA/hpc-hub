@@ -1,3 +1,5 @@
+import pytest
+
 from hpc_hub.compute import job_text as t
 from hpc_hub.compute import jobs
 
@@ -80,3 +82,17 @@ def test_a_job_held_by_maintenance_says_so():
 
 def test_a_job_over_its_queue_limit_says_what_it_waits_for():
     assert t.reason_text("(QOSMaxJobsPerUserLimit)") == "Waiting: one of your jobs must end first"
+
+
+DENIED_REASONS = [
+    "(Job's QOS not permitted to use this partition (general denies debug,course including debug))",  # Slurm 26
+    "(Job's account not permitted to use this partition (gpu allows lab not other))",
+    "(InvalidQOS)", "(InvalidAccount)",  # https://slurm.schedmd.com/job_reason_codes.html
+]
+
+
+@pytest.mark.xfail(strict=True, reason="F01: these reasons are not in job_text.REASONS, so a job that can never "
+                   "start reads 'Waiting: ...' on the Jobs page (Wulver prints the first one today)")
+@pytest.mark.parametrize("where", DENIED_REASONS)
+def test_a_job_the_queue_refuses_is_said_to_never_start(where):
+    assert t.reason_text(where).startswith("Won't start"), t.reason_text(where)
