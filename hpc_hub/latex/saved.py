@@ -90,7 +90,8 @@ def versions(ssh: SshMaster, folder: str, branch: str = "") -> list[dict]:
     you were on), previous}."""
     G = g(folder)
     b = branch or run(ssh, f"{G} branch --show-current").strip()
-    res = ssh.run(f"{G} log --first-parent -n 400 --format={shlex.quote(VERSION_FMT)} {_ref(b)} --", timeout=60)
+    res = ssh.run(f"{G} log --first-parent -n 400 --format={shlex.quote(VERSION_FMT)} {shlex.quote(_ref(b))} --",
+                  timeout=60)
     if res.returncode != 0:
         return []
     out = []
@@ -117,18 +118,20 @@ def prune(ssh: SshMaster, folder: str, days: int = KEEP_DAYS, branch: str = "") 
     keep = [v for v in found if v["time"] >= cut]
     if len(keep) == len(found):
         return 0
-    ref = _ref(b)
+    qref = shlex.quote(_ref(b))
     if not keep:
-        run(ssh, f"{G} update-ref -d {ref}")
+        run(ssh, f"{G} update-ref -d {qref}")
         return len(found)
     lines = [f"cd {shlex.quote(folder)}", f"export {ENV}", IDENTITY, 'prev=""']
     for v in reversed(keep):
         date = f"@{v['time']} +0000"
-        lines.append(f"msg=$(git log -1 --format=%B {v['hash']}) && t=$(git rev-parse {v['hash']}^{{tree}}) && "
+        h, tree = shlex.quote(v["hash"]), shlex.quote(v["hash"] + "^{tree}")
+        base = f"-p {shlex.quote(v['base'])}" if v["base"] else ""
+        lines.append(f"msg=$(git log -1 --format=%B {h}) && t=$(git rev-parse {tree}) && "
                      f"prev=$(GIT_AUTHOR_DATE={shlex.quote(date)} GIT_COMMITTER_DATE={shlex.quote(date)} "
-                     f"git commit-tree \"$t\" ${{prev:+-p \"$prev\"}} {('-p ' + v['base']) if v['base'] else ''} "
+                     f"git commit-tree \"$t\" ${{prev:+-p \"$prev\"}} {base} "
                      f"-m \"$msg\") || exit 1")
-    lines.append(f"git update-ref -m prune {ref} \"$prev\"")
+    lines.append(f"git update-ref -m prune {qref} \"$prev\"")
     run(ssh, " && ".join(lines[:3]) + "; " + "; ".join(lines[3:]))
     return len(found) - len(keep)
 
@@ -150,7 +153,8 @@ def restore(ssh: SshMaster, folder: str, version: str) -> dict:
     G = g(folder)
     q = shlex.quote(rev(version))
     run(ssh, f"cd {shlex.quote(folder)} && top=$(git rev-parse --show-toplevel) && "
-             f"{G} diff --binary --no-color {before} {q} -- . {SKIP} | (cd \"$top\" && {ENV} git apply --binary -)")
+             f"{G} diff --binary --no-color {shlex.quote(before)} {q} -- . {SKIP} | "
+             f"(cd \"$top\" && {ENV} git apply --binary -)")
     return {"before": before}
 
 

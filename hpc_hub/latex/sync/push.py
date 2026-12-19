@@ -50,10 +50,10 @@ def start(ssh: SshMaster, folder: str, push: bool, step: Step) -> dict:
         aside = saved.snapshot(ssh, root, "Put aside", new_files=False)["commit"]
         st["aside"] = aside
         save(ssh, st)
-        run(ssh, f"{G} update-ref {ORIG} {head} && {G} update-ref {ASIDE} {aside} && "
+        run(ssh, f"{G} update-ref {ORIG} {shlex.quote(head)} && {G} update-ref {ASIDE} {shlex.quote(aside)} && "
             f"{G} reset -q && {G} reset -q --hard")  # unstaged first: a file only staged stays, as a new file
     else:
-        run(ssh, f"{G} update-ref {ORIG} {head}")
+        run(ssh, f"{G} update-ref {ORIG} {shlex.quote(head)}")
     st["stage"] = "pull"
     save(ssh, st)
     return _pull(ssh, st, step)
@@ -129,8 +129,9 @@ def _back(ssh: SshMaster, st: dict, step: Step) -> dict:
     G, root = g(st["root"]), shlex.quote(st["root"])
     if st["aside"]:
         step(t("backend.latex.sync.bringBack"))
-        files = [f for f in run(ssh, f"{G} diff --name-only {st['orig']} {st['aside']}").splitlines() if f]
-        patch = f"{G} diff --binary --no-color {st['orig']} {st['aside']}"
+        ids = f"{shlex.quote(st['orig'])} {shlex.quote(st['aside'])}"
+        files = [f for f in run(ssh, f"{G} diff --name-only {ids}").splitlines() if f]
+        patch = f"{G} diff --binary --no-color {ids}"
         res = ssh.run(f"cd {root} && {patch} | {ENV} git apply --binary -", timeout=120)
         if res.returncode != 0:
             # what came in touched the same lines: a three-way apply leaves the spots marked in the files

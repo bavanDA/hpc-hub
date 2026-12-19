@@ -53,7 +53,7 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
         tex, base = "hpc-hub-diff.tex", "hpc-hub-diff"
         old_main, new_main = posixpath.join(old_wt, w["main"]), posixpath.join(new_wt, w["main"])
         prep = (f"{{ command -v latexdiff >/dev/null 2>&1 || exit {NO_LATEXDIFF}; }} && "
-                f"git -C {root} worktree add -f --detach -q {shlex.quote(old_wt)} {old_commit} && "
+                f"git -C {root} worktree add -f --detach -q {shlex.quote(old_wt)} {shlex.quote(old_commit)} && "
                 f"latexdiff --flatten {shlex.quote(old_main)} {shlex.quote(new_main)} > {tex} && ")
     build = latex.build_script(posixpath.join(new_wt, main_dir, tex), plain)  # cd there && latexmk ...
     work = posixpath.join(new_wt, main_dir)
@@ -62,7 +62,7 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
              f"rm -rf {shlex.quote(new_wt)} {shlex.quote(old_wt)}; git -C {root} worktree prune")
     body = (f"export {ENV}; trap {shlex.quote(clean)} EXIT; mkdir -p {shlex.quote(cache)} && "
             f"rm -rf {shlex.quote(new_wt)} {shlex.quote(old_wt)} && "
-            f"git -C {root} worktree add -f --detach -q {shlex.quote(new_wt)} {new_commit} && "
+            f"git -C {root} worktree add -f --detach -q {shlex.quote(new_wt)} {shlex.quote(new_commit)} && "
             f"cd {shlex.quote(work)} && {prep}{build} && "
             f"cp {shlex.quote(posixpath.join(work, base + '.pdf'))} {shlex.quote(pdf)} && "
             f"{{ cp {shlex.quote(posixpath.join(work, base + '.synctex.gz'))} "

@@ -109,4 +109,4 @@ def push(ssh: SshMaster, folder: str) -> str:
 def show(ssh: SshMaster, folder: str, commit: str) -> str:
     if not all(c in "0123456789abcdef" for c in commit):
         raise GitError(t("backend.latex.badCommitId"))
-    return _git(ssh, folder, f"show --stat --patch --no-color {commit} | head -c 400000")
+    return _git(ssh, folder, f"show --stat --patch --no-color {shlex.quote(commit)} | head -c 400000")
