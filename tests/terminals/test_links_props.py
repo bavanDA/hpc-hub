@@ -53,9 +53,6 @@ def test_a_page_path_a_program_cut_at_any_column_but_inside_its_ending_reads_bac
     assert checked > CASES  # most cases are checked
 
 
-@pytest.mark.xfail(strict=True, reason="a page path whose row ends inside its .html ending is lost (the next row "
-                   "starts with 'tml' or '.html', which PAGE_RE doesn't take) or read as the .htm file next to it "
-                   "(row 'report.htm', then 'l'), which the cluster doesn't have")
 def test_a_page_path_cut_inside_its_html_ending_reads_back_whole():
     path = "/home/jdoe/thesis/notes/report.html"
     line = "Wrote the summary to " + path + " for you."
@@ -108,8 +105,6 @@ def test_punctuation_around_a_link_stays_out_of_it(around):
     assert (link.kind, link.url) == (links.REMOTE, URL)
 
 
-@pytest.mark.xfail(strict=True, reason="URL_RE takes the backtick, so a link printed as `https://...` (a Markdown "
-                   "code span) opens with a ` at its end; RFC 3986 has no ` in a URI")
 def test_a_link_in_backticks_leaves_the_backticks_out():
     [link] = links.find_links(f"Remote control: `{URL}`")
     assert link.url == URL
@@ -147,18 +142,12 @@ def test_a_link_or_page_is_never_made_up():
 
 @pytest.mark.parametrize("text", ["see https://slurm.schedmd.com[1] for more", "https://example.org]",
                                   "see [the docs](https://example.org] and", "Open http://localhost:PORT/ to see it"])
-@pytest.mark.xfail(strict=True, reason="links.classify raises ValueError from urlsplit for a web address with [ or ] "
-                   "after its host ('Invalid IPv6 URL', a footnote mark [1]) or a port that isn't a number "
-                   "(http://localhost:PORT/), so terminals.links fails for the whole screen and no banner or page bar "
-                   "shows while that text is on it (vscode_job.find_links reads a log with it too)")
 def test_an_odd_web_address_gives_the_screens_other_links_and_no_error(text):
     found = links.find_links(text + "\nRemote control: " + URL)
     assert URL in [link.url for link in found]
 
 
 @pytest.mark.parametrize("around", ["{}!", "{}?", "see [{}]", "{{x: {}}}", "{}?!"])
-@pytest.mark.xfail(strict=True, reason="VA-p21: classify trims only '.,;:' off a link's end, where the app's "
-                   "wrappedLinks.ts TRAILING trims .,;:!?'\")]}> too, so a link before ! or ] keeps it")
 def test_a_link_ends_where_the_app_says_it_ends(around):
     """VA-p21: the same sentence punctuation is left off a link's end here as in the app window
     (app/src/components/terminals/wrappedLinks.ts TRAILING)."""
@@ -166,8 +155,6 @@ def test_a_link_ends_where_the_app_says_it_ends(around):
     assert (link.kind, link.url) == (links.REMOTE, URL)
 
 
-@pytest.mark.xfail(strict=True, reason="tunnel_name calls urlsplit, which raises ValueError on a '[' after the host; "
-                   "the job's tunnel link comes from grep 'https://vscode.dev/tunnel/[^ ]*' over the job's log")
 def test_a_tunnel_name_from_an_odd_link_is_empty_not_an_error():
     """Sibling of H23: vscode.info reads the tunnel's name from the last vscode.dev link in the job's log."""
     assert links.tunnel_name("https://vscode.dev[1]/tunnel/x") == ""
