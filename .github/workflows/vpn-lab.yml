@@ -1,0 +1,89 @@
+name: VPN lab
+
+# HPC Hub's real VPN, sign-in and SSH code against a fake university (tests/vpnlab/README.md): two ocserv gateways,
+# a fake Duo that counts pushes, a fake identity provider, a campus network behind the VPN with a real sshd, and
+# fault switches. Nothing reaches a real VPN, identity provider or cluster; no secret is used. Root on the runner
+# only adds the lab's names to /etc/hosts; the gateways' tun devices are inside their own containers (Docker gives
+# them /dev/net/tun and NET_ADMIN), and HPC Hub's own VPN needs none (openconnect --script-tun, userspace tunnel).
+on:
+  pull_request:
+    paths:
+      - "hpc_hub/connect/**"
+      - "tests/vpnlab/**"
+      - "mobile/vpn/**"
+      - "app/vpn-helper/**"
+      - ".github/workflows/vpn-lab.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "41 5 * * *"  # nightly: the gateways' packages move under it (Debian testing)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vpn-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lab:
+    name: Fake VPN lab (ocserv, Duo, campus)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60  # room for apt-install.sh to try other mirrors, and a first build of the image
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      # the packages of the last install that worked (apt-install.sh APT_SAVE), a new key each week
+      - uses: actions/cache@v6
+        with:
+          path: ~/apt-save
+          key: apt-vpnlab-${{ runner.os }}-${{ steps.week.outputs.week }}
+          restore-keys: apt-vpnlab-${{ runner.os }}-
+      - name: openconnect, as on a Linux laptop
+        run: bash .github/apt-install.sh openconnect
+        env:
+          APT_SAVE: ~/apt-save
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/requirements-backend.txt
+      - run: pip install pytest -r packaging/requirements-backend.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/vpn-helper
+      - name: HPC Hub's VPN tunnel
+        run: cargo build --release --manifest-path app/vpn-helper/Cargo.toml --bin hpc-hub-vpn-tunnel
+      # the lab's one image, kept a week (Debian testing moves: the nightly run meets the new ocserv soon enough)
+      - uses: actions/cache@v6
+        with:
+          path: ~/vpnlab-image
+          key: vpnlab-image-${{ hashFiles('tests/vpnlab/image/Dockerfile') }}-${{ steps.week.outputs.week }}
+      - name: The lab's image
+        run: |
+          if [ -f ~/vpnlab-image/image.tar ]; then
+            docker load -i ~/vpnlab-image/image.tar
+          else
+            docker build -t hpchub-vpnlab:latest tests/vpnlab/image
+            mkdir -p ~/vpnlab-image && docker save hpchub-vpnlab:latest -o ~/vpnlab-image/image.tar
+          fi
+          docker run --rm hpchub-vpnlab:latest sh -c 'ocserv --version | head -1; dpkg -l ocserv openssh-server libpam-radius-auth | tail -3'
+      - name: The lab's names on this runner (the only step with root)
+        run: python3 -m tests.vpnlab.lab hosts | sudo tee -a /etc/hosts
+      - name: The lab's flows
+        env:
+          HPC_HUB_VPNLAB: "1"
+          HPC_HUB_VPNLAB_LOGS: ${{ runner.temp }}/vpnlab-logs
+          HPC_HUB_TEST_TUNNEL: app/vpn-helper/target/release/hpc-hub-vpn-tunnel
+        run: |
+          openconnect --version | head -2
+          python -m pytest tests/vpnlab -v -rsxX
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vpnlab-logs
+          path: ${{ runner.temp }}/vpnlab-logs
+          if-no-files-found: ignore
