@@ -86,7 +86,12 @@ class Hub:
         threading.Thread(target=self._adopt_all, daemon=True).start()
 
     def _adopt_all(self) -> None:
-        """Connections still up from before a restart are used as they are."""
+        """Connections still up from before a restart are used as they are, except an older HPC Hub's OpenSSH ones,
+        which any program of yours could use: those are closed (core/ssh.py close_old_masters)."""
+        try:
+            ssh.close_old_masters(applog.note)
+        except Exception as e:  # noqa: BLE001 - the clusters below are still picked up
+            applog.note(f"ssh: closing an older HPC Hub's SSH logins failed: {type(e).__name__}: {e}")
         for s in list(self.sessions.values()):  # Settings may change the clusters meanwhile
             try:  # a keyring hiccup on one cluster must not stop the others
                 login = credentials.load(s.cfg.id, credentials.SSH)

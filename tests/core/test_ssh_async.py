@@ -1,4 +1,5 @@
-"""The asyncssh login (Windows' SSH) against an SSH server in this process (tests/fake_sshd.py)."""
+"""The asyncssh login (the closed login every system signs in with) against an SSH server in this process
+(tests/fake_sshd.py)."""
 
 import asyncio
 import socket
@@ -46,16 +47,13 @@ def master(sshd):
     m.stop()
 
 
-def test_picks_asyncssh_on_windows(monkeypatch):
+def test_picks_the_closed_login_on_every_system_and_openssh_only_when_asked(monkeypatch):
     monkeypatch.delenv("HPC_HUB_SSH", raising=False)
     cfg = ClusterConfig(id="t", name="Test", host="h")
-    monkeypatch.setattr(ssh, "WINDOWS", False)
+    # Linux and macOS as Windows: no ControlMaster socket other programs could use
+    assert isinstance(ssh.new_master(cfg, "u", {}, print), ssh_async.AsyncSshMaster)
+    monkeypatch.setenv("HPC_HUB_SSH", "openssh")
     assert type(ssh.new_master(cfg, "u", {}, print)) is ssh.SshMaster
-    monkeypatch.setattr(ssh, "WINDOWS", True)
-    assert isinstance(ssh.new_master(cfg, "u", {}, print), ssh_async.AsyncSshMaster)
-    monkeypatch.setattr(ssh, "WINDOWS", False)
-    monkeypatch.setenv("HPC_HUB_SSH", "asyncssh")
-    assert isinstance(ssh.new_master(cfg, "u", {}, print), ssh_async.AsyncSshMaster)
 
 
 def test_password_then_duo_push(sshd):
@@ -123,6 +121,111 @@ def test_changed_host_key_is_refused(sshd):
     ssh_async.KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {other[0]} {other[1]}\n")
     with pytest.raises(ssh.SshError, match="Host key verification failed"):
         login(sshd, answers([]))
+
+
+def test_a_key_the_computer_pins_still_refuses_a_changed_one(sshd):
+    """/etc/ssh/ssh_known_hosts, as OpenSSH reads it: a cluster key an administrator pinned there makes a different
+    key fail, though your own known_hosts doesn't know the cluster, and nothing is added to yours."""
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().split()
+    ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {other[0]} {other[1]}\n")
+    with pytest.raises(ssh.SshError, match="Host key verification failed") as e:
+        login(sshd, answers([]))
+    assert str(ssh_async.SYSTEM_KNOWN_HOSTS) in str(e.value)
+    assert ssh_async.KNOWN_HOSTS.read_text() == ""
+
+
+def test_a_bad_line_in_the_computers_known_hosts_is_skipped_as_openssh_skips_it(sshd):
+    """asyncssh refuses a whole known_hosts file over one line it can't read; OpenSSH skips the line. A pinned key
+    next to a bad line still refuses a changed one, and a file of nothing but bad lines doesn't stop the login."""
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().split()
+    ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"garbage\n[127.0.0.1]:{sshd.port} {other[0]} {other[1]}\nhost3")
+    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+        login(sshd, answers([]))
+    assert ssh_async.KNOWN_HOSTS.read_text() == ""
+
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text("garbage\nhost3\n")
+    m = login(sshd, answers([]))
+    try:
+        assert m.alive()
+        assert any("ssh_known_hosts: 2 line(s) couldn't be read and were skipped" in line for line in m.lines)
+        assert f"[127.0.0.1]:{sshd.port} ssh-ed25519 " in ssh_async.KNOWN_HOSTS.read_text()  # new, so yours
+    finally:
+        m.stop()
+
+
+def test_a_known_hosts_that_cant_be_read_when_a_key_is_checked_never_takes_it_as_new(sshd, monkeypatch):
+    """Deciding whether a key is new fails closed: a file that couldn't be read then might have held the cluster's
+    other key, so the key is refused, never added."""
+    read = ssh_async.AsyncSshMaster._read_known
+
+    def unreadable_when_checking(self, path, strict=False, say=True):
+        if strict:
+            raise PermissionError(13, "Permission denied", str(path))
+        return read(self, path, strict, say)
+
+    monkeypatch.setattr(ssh_async.AsyncSshMaster, "_read_known", unreadable_when_checking)
+    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+        login(sshd, answers([]))
+    assert not ssh_async.KNOWN_HOSTS.exists() or ssh_async.KNOWN_HOSTS.read_text() == ""
+
+
+def _pub(key) -> str:
+    return " ".join(key.export_public_key().decode().split()[:2])
+
+
+HOSTA = "hosta ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+
+
+@pytest.mark.parametrize("yours", [HOSTA, "# my hosts"])
+def test_your_known_hosts_without_a_last_newline_never_hides_the_computers_pin(sshd, yours):
+    """Your file's last line, with no newline, never runs into the computer's first line (2026-12-19: joined as
+    text, the computer's pin became part of your comment, and another key for the host was added as new)."""
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    for f in (ssh_async.KNOWN_HOSTS, ssh_async.SYSTEM_KNOWN_HOSTS):
+        f.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text(yours)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {_pub(other)}\n")
+    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+        login(sshd, answers([]))
+    assert ssh_async.KNOWN_HOSTS.read_text() == yours
+
+
+def test_a_key_the_computer_revokes_on_its_first_line_is_refused(sshd):
+    """@revoked on the computer's first line, after a file of yours with no last newline, still refuses the key, at
+    the login and in the accept-new check alike, and the key is never added."""
+    for f in (ssh_async.KNOWN_HOSTS, ssh_async.SYSTEM_KNOWN_HOSTS):
+        f.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text("# my hosts")
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"@revoked [127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n")
+    with pytest.raises(ssh.SshError):
+        login(sshd, answers([]))
+    m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port), "u", {},
+                                 lambda line: None)
+    assert m._accept_new("127.0.0.1", "127.0.0.1", sshd.port, sshd.key.convert_to_public()) is False
+    assert ssh_async.KNOWN_HOSTS.read_text() == "# my hosts"
+
+
+def test_a_new_key_is_added_on_a_line_of_its_own_after_a_last_line_with_no_newline(sshd):
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text("# my hosts")
+    login(sshd, answers([])).stop()
+    lines = ssh_async.KNOWN_HOSTS.read_text().splitlines()
+    assert lines == ["# my hosts", f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}"]
+
+
+def test_a_key_the_computer_pins_is_trusted_and_never_copied_to_yours(sshd):
+    real = sshd.key.export_public_key().decode().split()
+    ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {real[0]} {real[1]}\n")
+    m = login(sshd, answers([]))
+    try:
+        assert m.alive()
+        assert ssh_async.KNOWN_HOSTS.read_text() == ""  # accept-new writes only a new host, and only to yours
+        assert ssh_async.SYSTEM_KNOWN_HOSTS.read_text().count("\n") == 1
+    finally:
+        m.stop()
 
 
 class Forward:
