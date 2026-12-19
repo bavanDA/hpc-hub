@@ -7182,7 +7182,8 @@
         "tooMany": "This paper has too many notes. Remove some done ones first.",
         "gone": "That note is gone",
         "notesKept": "Couldn't read this paper's notes; kept a copy at {path}.",
-        "notesNoCopy": "Couldn't read this paper's notes ({path}) or keep a copy of them, so they are left as they are: {error}"
+        "notesNoCopy": "Couldn't read this paper's notes ({path}) or keep a copy of them, so they are left as they are: {error}",
+        "cantRead": "Couldn't read this paper's notes ({path}): {error}"
       },
       "versionPdf": {
         "noLatexdiff": "latexdiff is not on {cluster}. Add it to the build setup (for example module load texlive) or ask your cluster's admins for it.",

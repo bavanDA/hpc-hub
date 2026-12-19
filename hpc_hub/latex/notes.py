@@ -1,5 +1,7 @@
 """Notes live in <git dir>/hpc-hub/notes.json: next to the paper, never committed or pushed."""
 
+import base64
+import binascii
 import hashlib
 import json
 import posixpath
@@ -26,18 +28,48 @@ def _where(ssh: SshMaster, folder: str) -> tuple[str, str, str]:
     return posixpath.join(p[0].strip(), "hpc-hub", "notes.json"), (who[0] if who else ""), p[2].strip()
 
 
-def _read(ssh: SshMaster, path: str) -> tuple[list[dict], str]:
-    """The notes and the hash of the file as read ("" when there is none). A damaged file is kept as a copy first, as
-    the next note written replaces it: no copy, RuntimeError (the file is left as it is). 2026-12-07: a damaged file
-    showed no notes and the next note wrote over it (the hash check passed: it was the damaged file's hash)."""
-    res = ssh.run(f"cat {shlex.quote(path)} 2>/dev/null", timeout=30)
-    raw = res.stdout if res.returncode == 0 else ""
+VERSION = 1  # notes.json's format
+
+
+def _notes(raw: bytes) -> list:
+    """The notes in the file's bytes; ValueError when the file isn't this HPC Hub's notes file: not JSON, not an
+    object, "notes" not a list, or a newer format (an older HPC Hub would lose what it adds)."""
     if not raw.strip():
+        return []  # empty: no notes, nothing to lose
+    data = json.loads(raw.decode("utf-8"))
+    if data == {}:
+        return []
+    version = data.get("version", VERSION) if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("notes"), list):
+        raise ValueError(f'a {type(data).__name__} without a list of "notes"')
+    if not isinstance(version, int) or isinstance(version, bool) or version > VERSION:
+        raise ValueError(f"version {version!r}, newer than this HPC Hub's ({VERSION})")
+    return data["notes"]
+
+
+def _read(ssh: SshMaster, path: str) -> tuple[list[dict], str]:
+    """The notes and the hash of the file's bytes ("" when there is none; WRITE_SH compares the same hash). A file
+    that isn't HPC Hub's notes is kept as a copy first, as the next note written replaces it: no copy, RuntimeError
+    (the file is left as it is). 2026-12-07: a damaged file showed no notes and the next note wrote over it (the
+    hash check passed: it was the damaged file's hash). Read as base64: the bytes, so the hash is of what is there
+    (text mode turned CRLF into LF, and an empty file read as no file, whose hash never matched)."""
+    p = shlex.quote(path)
+    res = ssh.run(f"if [ -e {p} ]; then echo HAVE && base64 -w0 < {p}; else echo NONE; fi", timeout=30)
+    head, _, body = res.stdout.partition("\n")
+    if res.returncode != 0 or head.strip() not in ("HAVE", "NONE"):
+        raise RuntimeError(t("backend.latex.notes.cantRead", path=path,
+                             error=res.stderr.strip() or f"exit code {res.returncode}"))
+    if head.strip() == "NONE":
         return [], ""
+    try:
+        raw = base64.b64decode(body.strip(), validate=True)
+    except (binascii.Error, ValueError) as e:
+        raise RuntimeError(t("backend.latex.notes.cantRead", path=path, error=str(e))) from e
+    digest = hashlib.sha1(raw).hexdigest()
     say = getattr(ssh, "log", applog.note)
     try:
-        notes = json.loads(raw).get("notes", [])
-    except (ValueError, AttributeError) as e:
+        notes = _notes(raw)
+    except ValueError as e:  # UnicodeDecodeError and json's errors are ValueErrors
         say(f"Notes: {path} isn't HPC Hub's notes file ({type(e).__name__}: {e}): it shows none")
         try:
             kept = remote_fs.keep_bad_copy(ssh, path)
@@ -45,7 +77,7 @@ def _read(ssh: SshMaster, path: str) -> tuple[list[dict], str]:
             raise RuntimeError(t("backend.latex.notes.notesNoCopy", path=path, error=str(why))) from why
         say(t("backend.latex.notes.notesKept", path=kept))
         notes = []
-    return [n for n in notes if isinstance(n, dict) and n.get("id")], hashlib.sha1(raw.encode()).hexdigest()
+    return [n for n in notes if isinstance(n, dict) and isinstance(n.get("id"), str) and n["id"]], digest
 
 
 # replace_file under a lock, only when the file still has the hash it was read with
@@ -61,7 +93,7 @@ replace_file "$1"
 
 def _write(ssh: SshMaster, path: str, notes: list[dict], expect: str) -> bool:
     """False when someone wrote the file since it was read."""
-    data = json.dumps({"version": 1, "notes": notes}, indent=1).encode()
+    data = json.dumps({"version": VERSION, "notes": notes}, indent=1).encode()
     try:
         remote_fs.pipe(ssh, WRITE_SH, [path, expect], data)
     except remote_fs.FsError:
