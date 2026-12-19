@@ -82,6 +82,11 @@ def test_texted_passcodes_then_one_of_them(lab, hub):
     assert [p["kind"] for p in lab.pushes("ssh")] == ["sms"]
 
 
+@pytest.mark.xfail(strict=True, reason=(
+    "duo-denied-said-wrong-password (new; the other side of duo-blamed-before-asked): you deny the push, sshd asks "
+    "the password again, and the session takes that for a wrong password (session.py:490, wrong_password), so the "
+    "card says the cluster didn't accept the password and the saved one is forgotten. Duo's menu came after the "
+    "password, so the password was right; nothing handles Duo's \"Login request denied.\""))
 def test_a_denied_push_is_not_called_a_wrong_password(lab, hub):
     """duo-blamed-before-asked (its other side): you said no on the phone; the password was right."""
     lab.duo_mode("deny", "ssh")

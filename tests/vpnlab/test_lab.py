@@ -10,7 +10,7 @@ import subprocess
 import pytest
 
 from hpc_hub.connect import vpn_sso
-from hpc_hub.core import tunnels
+from hpc_hub.core import ssh, tunnels
 
 
 def test_both_gateways_run_ocserv_1_6(lab):
@@ -41,10 +41,12 @@ def test_off_campus_the_login_node_is_out_of_reach_and_its_name_answers_nothing(
             s.recv(10)
 
 
+@pytest.mark.parametrize("how", ["verbose", "quiet", "hpc-hub-master"])
 @pytest.mark.parametrize("mode, said", [("deny", "Login request denied."), ("disabled", "Your account is disabled")])
-def test_the_login_node_shows_why_duo_refused_to_plain_openssh(lab, hub, tmp_path, mode, said):
+def test_the_login_node_shows_why_duo_refused_to_plain_openssh(lab, hub, tmp_path, mode, said, how):
     """What the login node sends when Duo refuses (pam_duo shows it, image/login.sh does the same), as plain OpenSSH
-    prints it, without HPC Hub: through a tunnel of HPC Hub's own, ssh -v answering the password and "1"."""
+    prints it, without HPC Hub: through a tunnel of HPC Hub's own, answering the password and "1". how: with -v;
+    without; with the options HPC Hub's own login uses (core/ssh.py SshMaster.start)."""
     vpn = hub.vpn(hub.cluster())
     vpn.up(vpn.authenticate("jdoe", lab.secrets.password, ask=lambda p: None, on_duo=lambda: None))
     port = tunnels.local_port("login.example.edu", 22)
@@ -55,9 +57,13 @@ def test_the_login_node_shows_why_duo_refused_to_plain_openssh(lab, hub, tmp_pat
     answers.chmod(0o700)
     env = {**os.environ, "SSH_ASKPASS": str(answers), "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": ":0",
            "LAB_SSH_PASSWORD": lab.secrets.password}
+    flags = {"verbose": ["-v"], "quiet": [],
+             "hpc-hub-master": ["-M", "-N", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *ssh.COMMON,
+                                "-S", str(tmp_path / "cm")]}[how]
     res = subprocess.run(
-        ["ssh", "-v", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+        ["ssh", *flags, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
          "-o", "PreferredAuthentications=keyboard-interactive", "-o", "NumberOfPasswordPrompts=1",
-         "-o", "HostName=127.0.0.1", "-p", str(port), "-l", "jdoe", "login.example.edu", "true"],
+         "-o", "HostName=127.0.0.1", "-p", str(port), "-l", "jdoe", "login.example.edu",
+         *([] if how == "hpc-hub-master" else ["true"])],
         env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     assert res.returncode != 0 and said in res.stderr, res.stderr[-3000:]

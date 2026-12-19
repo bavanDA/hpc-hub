@@ -52,6 +52,14 @@ socket; and for the app's sign-in page on Windows and macOS (the session's `web_
 | `idp family/fault` | two-step, one-box; locked, error500, remember | |
 | `maintenance` | The login node's banner says it is out of service, and every password is refused | maintenance-said-wrong-password |
 
+## Bugs the lab found (strict xfail tests, product code untouched)
+
+| Test | Bug | What happens |
+|---|---|---|
+| `test_a_wrong_vpn_password_says_the_vpn_refused_it` | vpn-wrong-password-said-cancelled (new) | The gateway asks the password again; `run_interactive` stops with "VPN login cancelled" (vpn.py:130) before `authenticate`'s rejectedPassword branch (vpn.py:361) is reached |
+| `test_the_vpns_duo_menu_is_answered_as_duo_not_as_a_second_password` | vpn-duo-menu-as-password2 (new) | ocserv asks a RADIUS challenge (Duo's menu) as a field labelled "Password2:"; `prompts.classify` sees only the label, so the sign-in stops as a second password |
+| `test_a_sign_in_window_that_cant_start_ends_the_sign_in_within_a_minute` | vpn-browser-spawn-fail-waits (new) | openconnect 9.12 says "Failed to spawn external browser" and waits on (hpke.c); HPC Hub reads that line only once openconnect ends, so the sign-in waits out 300 s |
+
 ## Run it
 
 CI does it all (`vpn-lab.yml`): openconnect from apt, `cargo build --bin hpc-hub-vpn-tunnel` in `app/vpn-helper`, the
