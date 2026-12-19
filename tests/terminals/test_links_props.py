@@ -86,10 +86,7 @@ def test_a_sign_in_or_remote_link_a_program_cut_at_60_columns_or_more_reads_back
         assert found == [url], f"case {case} at {width} columns: {text!r}"
 
 
-@pytest.mark.parametrize("width", [40, 50])
-@pytest.mark.xfail(strict=True, reason="links.unwrap joins a row to the link above only when that row ends in '/' "
-                   "or is at least 60 characters long, so in a terminal narrower than 60 columns (a split pane, the "
-                   "phone) a wrapped sign-in link is not found and no sign-in banner shows")
+@pytest.mark.parametrize("width", [24, 30, 40, 50])
 def test_a_sign_in_link_wrapped_in_a_narrow_terminal_reads_back_whole(width):
     url = ("https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1234567890&redirect_uri=https%3A"
            "%2F%2Fantigravity.google%2Foauth-callback&state=xyz123")

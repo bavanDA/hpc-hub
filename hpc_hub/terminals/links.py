@@ -61,23 +61,33 @@ def classify(url: str, text: str = "", node: str = "") -> Link:
     return Link(OTHER, url)
 
 
+MIN_EDGE = 20  # narrower than this is no terminal a sign-in link is shown in
 URL_PART_RE = re.compile(r"^[A-Za-z0-9._~:/?#\[\]@!$&*+,;=%-]+$")
 
 
 def unwrap(text: str) -> str:
     """Join links that a boxed TUI split over lines ("https://x.com/r/" then "abc-v2" on the next line, or a long
-    OAuth sign-in URL wrapped across multiple rows)."""
+    OAuth sign-in URL wrapped across multiple rows). A row that ends in a link joins the next when it ends in "/",
+    is 60 characters or more, or runs to the screen's edge in a narrow terminal (a split pane, the phone): the
+    widest row, when two or more rows reach it, so one long line alone isn't taken for the edge."""
     lines = text.splitlines()
+    widths = [len(x.rstrip()) for x in lines]
+    wide = max(widths, default=0)
+    edge = wide if wide >= MIN_EDGE and widths.count(wide) >= 2 else 0
     out: list[str] = []
-    for line in lines:
+    joined = []  # was each row in out a row that ran to the edge
+    for line, width in zip(lines, widths, strict=True):
         prev = out[-1].rstrip() if out else ""
         piece = line.strip()
         if prev and piece and URL_PART_RE.match(piece) and not piece.startswith(("http://", "https://")):
             found = URL_RE.findall(prev)
-            if found and prev.endswith(found[-1]) and (prev.endswith("/") or len(prev) >= 60):
+            at_edge = bool(edge) and joined[-1]
+            if found and prev.endswith(found[-1]) and (prev.endswith("/") or len(prev) >= 60 or at_edge):
                 out[-1] = prev + piece
+                joined[-1] = width == edge  # the joined row reached the edge too: the link goes on
                 continue
         out.append(line)
+        joined.append(width == edge)
     return "\n".join(out)
 
 
