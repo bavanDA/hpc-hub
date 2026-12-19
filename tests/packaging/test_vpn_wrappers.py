@@ -42,7 +42,7 @@ EXAMPLE_VARS = {
 }
 BAD_ROUTES = ["10.0.0.0/33", "10.0.0/8", "256.1.1.1/8", "010.0.0.0/8", "10.0.0.0/", "10.0.0.0/08",
               "1.2.3.4/8/9", "1.2.3.4/x", "*", "fe80::/129", "fe80::zz/64", "10.0.0.0;reboot"]
-# H36's siblings: no empty label and no single label (a whole top-level domain's names to the VPN's DNS servers)
+# no empty label and no single label (a whole top-level domain's names would go to the VPN's DNS servers)
 BAD_DOMAINS = ["a;b", "$(id)", "x/y", "*", ".", "..", "a..b", ".njit.edu", "njit.edu.", "edu", "localhost"]
 
 

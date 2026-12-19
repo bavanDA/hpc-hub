@@ -60,9 +60,8 @@ and our wrapper `hpchub-script.sh` / `hpchub-script.js`), and `config.json`.
 The helper never runs anything from a folder the user can write: install copies everything into the admin-owned
 folder, and the service runs only that copy.
 
-The app's folder is one its user can change (a per-user install on Windows), and install runs as admin, so a
-program of the user's could swap a DLL there just before the permission prompt (threat model L05). So install
-copies only the files the helper was built with: the release build fills `app/src-tauri/vpn/openconnect` first and
+The app's folder is one its user can change (a per-user install on Windows), while install runs as admin. So
+install copies only the files the helper was built with: the release build fills `app/src-tauri/vpn/openconnect` first and
 builds the helper with `HPCHUB_VPN_BUNDLE=../src-tauri/vpn/openconnect`, and `build.rs` builds in the path, SHA-256
 and executable bit of each file there. Install reads each one once, checks its SHA-256 and writes those same
 bytes; any difference, a missing file or a helper built without the list (tests, local builds) and it installs
@@ -81,7 +80,7 @@ from the same folder; only code-signing the Windows and macOS builds closes that
  "pins": {"vpn.example.edu": ["pin-sha256:..."]}}  // certificate pins an administrator accepted, per gateway
 ```
 
-Everything the helper trusts is written here at install time, as admin (threat model L04); a request can only
+Everything the helper trusts is written here at install time, as admin; a request can only
 pick among it. The app installs with the built-in clusters' gateways and DNS suffixes plus the connecting
 cluster's own. A config.json without `domains` or `pins` (an older helper's) allows no split DNS and no pins,
 never everything; the app installs the helper again anyway, as protocol 3 differs from the 2 an older one answers.
@@ -124,8 +123,7 @@ suffixes and certificate pins only from config.json (below).
 
 `servercert` is the sign-in's pin, and the helper passes it to openconnect only when config.json `pins` has it
 for that gateway. Otherwise openconnect checks the certificate against the certificate authorities itself (the
-system's on Windows, `openconnect/cert.pem` in the install folder on macOS), so whoever asks can't send the
-helper's openconnect to a server of their own with that server's pin, whatever `resolve` says. When openconnect
+system's on Windows, `openconnect/cert.pem` in the install folder on macOS), whatever `resolve` says. When openconnect
 can't check a gateway's certificate by itself (Windows' store lacks a root it fills in only when first needed,
 as at sign-in), the tunnel goes down with openconnect's `--servercert pin-sha256:...` line; when that pin is the
 sign-in's, the app asks and installs the helper again with `--pin <host>=<pin>`. A refused DNS domain of the

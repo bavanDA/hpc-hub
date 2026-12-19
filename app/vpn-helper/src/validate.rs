@@ -129,7 +129,7 @@ pub fn is_protocol(s: &str) -> bool {
 }
 
 /// `--resolve`: empty, or `host:ip` for the gateway's own host, with an address a gateway can have (never this
-/// computer's). Which server it is doesn't rest on this: openconnect checks its certificate (TM-L04).
+/// computer's). Which server it is doesn't rest on this: openconnect checks its certificate.
 pub fn check_resolve(s: &str, host: &str) -> Result<(), String> {
     if s.is_empty() {
         return Ok(());
@@ -258,7 +258,7 @@ mod tests {
         assert!(!is_domain("$(x)"));
     }
 
-    /// H36: "." and ".." (and any empty label) are not DNS domains, and neither is a single label: the helper writes
+    /// "." and ".." (and any empty label) are not DNS domains, and neither is a single label: the helper writes
     /// /etc/resolver/<domain> (macOS) or an NRPT rule (Windows) for each one, so "edu" would send every .edu name
     /// on the computer to the VPN's DNS servers.
     #[test]
@@ -274,7 +274,7 @@ mod tests {
         }
     }
 
-    /// TM-L04: the gateway's address (`--resolve`) is a server out there, never this computer, a broadcast or a
+    /// The gateway's address (`--resolve`) is a server out there, never this computer, a broadcast or a
     /// multicast address.
     #[test]
     fn resolve_is_never_this_computer_or_a_group_address() {
@@ -308,7 +308,7 @@ mod tests {
         for ok in ["example.edu", "EXAMPLE.edu", "cs.example.edu", "a.b.example.edu", "other.org", "x.other.org"] {
             assert!(domain_allowed(ok, &suffixes), "{ok}");
         }
-        for bad in ["edu", "notexample.edu", "example.edu.evil.com", "example.org", "org", ""] {
+        for bad in ["edu", "notexample.edu", "example.edu.example.com", "example.org", "org", ""] {
             assert!(!domain_allowed(bad, &suffixes), "{bad}");
         }
         assert!(!domain_allowed("example.edu", &[]));

@@ -2,7 +2,7 @@
 //! register the service (Windows) or launchd daemon (macOS) and start it.
 //!
 //! The files come from the app's own folder, which its user can change (a per-user install on Windows), while install
-//! runs as admin (TM-L05). So only the files this helper was built with are copied: their SHA-256 is built into it
+//! runs as admin. So only the files this helper was built with are copied: their SHA-256 is built into it
 //! (build.rs, from HPCHUB_VPN_BUNDLE), each one is checked as it is read, and the bytes checked are the bytes written.
 
 use std::fs::{self, File};
@@ -25,9 +25,9 @@ const MAX_FILE: u64 = 256 * 1024 * 1024;
 pub struct Install {
     pub users: Vec<String>,
     pub gateways: Vec<String>,
-    /// DNS suffixes split DNS may name (TM-L04)
+    /// DNS suffixes split DNS may name
     pub domains: Vec<String>,
-    /// (gateway, pin-sha256) an administrator accepts for that gateway (TM-L04)
+    /// (gateway, pin-sha256) an administrator accepts for that gateway
     pub pins: Vec<(String, String)>,
     pub from: PathBuf,
 }
@@ -515,7 +515,7 @@ mod tests {
         l.iter().map(|(p, h, x)| (*p, h.as_str(), *x)).collect()
     }
 
-    /// TM-L05: install copies from the app's folder, which its user can change, into the admin-only one: only the
+    /// Install copies from the app's folder, which its user can change, into the admin-only one: only the
     /// files the helper was built with (their SHA-256 is built into it, build.rs), checked as read, and the bytes
     /// checked are the bytes written.
     #[test]
@@ -536,9 +536,9 @@ mod tests {
     }
 
     #[test]
-    fn a_swapped_file_is_refused_before_anything_is_copied() {
-        let (_t, from, to) = bundle("swap");
-        fs::write(from.join("lib/libx.dylib"), "evil").unwrap();
+    fn a_changed_file_is_refused_before_anything_is_copied() {
+        let (_t, from, to) = bundle("changed");
+        fs::write(from.join("lib/libx.dylib"), "changed").unwrap();
         let l = list();
         let err = read_verified(&from, &as_refs(&l)).err().expect("refused");
         assert!(err.contains("libx.dylib"), "{err}");

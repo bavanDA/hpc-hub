@@ -1,4 +1,4 @@
-//! The list of files `install` may copy into the admin-only folder, with their SHA-256 (TM-L05, src/install.rs):
+//! The list of files `install` may copy into the admin-only folder, with their SHA-256 (src/install.rs):
 //! made from HPCHUB_VPN_BUNDLE, the openconnect folder that ships beside this helper as `<resources>/vpn/openconnect`
 //! (the release build sets it to ../src-tauri/vpn/openconnect, filled before the helper is built: build.yml). A
 //! relative path is taken from this crate's folder. Without it the list is empty and the helper installs nothing

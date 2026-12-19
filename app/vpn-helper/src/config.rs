@@ -1,5 +1,5 @@
 //! config.json in the install folder: who may ask, for which gateways, which DNS suffixes split DNS may name, and
-//! which certificate pins an administrator accepted. All of it is written at install time, as admin (TM-L04).
+//! which certificate pins an administrator accepted. All of it is written at install time, as admin.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -166,7 +166,7 @@ mod tests {
         assert!(serde_json::from_str::<Config>(v2).unwrap().check().is_err());
     }
 
-    /// TM-L04: what install records is checked like a request: DNS suffixes are real domains (no "edu", no "."),
+    /// What install records is checked like a request: DNS suffixes are real domains (no "edu", no "."),
     /// and a pin is a pin-sha256 for one of the gateways.
     #[test]
     fn refuses_bad_domains_and_pins() {

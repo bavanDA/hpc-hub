@@ -158,7 +158,7 @@ def test_the_app_and_the_helper_speak_the_same_version():
     assert f'pub const VERSION: &str = "{vpn_helper.VERSION}";' in rust
 
 
-# -- TM-L04: the helper (root or SYSTEM) takes DNS suffixes and certificate pins only from its install --------------
+# -- the helper takes DNS suffixes and certificate pins only from its install -----------------------------------------
 
 def test_install_records_the_dns_suffixes_and_the_pins_the_helper_may_use():
     args = vpn_helper.install_args(["vpn.example.edu"], "4242", Path("/x"), domains=["CS.example.edu", "njit.edu"],
@@ -181,7 +181,7 @@ def test_installing_records_the_clusters_own_dns_suffixes(tmp_path, wulver, monk
 
 @pytest.mark.parametrize("domain", ["edu", "~edu", ".", "~.", "..", "a..b", ".njit.edu", "njit.edu.", "-x.edu"])
 def test_a_domain_the_helper_refuses_is_said_before_installing(tmp_path, wulver, monkeypatch, domain):
-    """H36's sibling: the helper refuses single labels and empty labels, so the app says so first, and never asks
+    """The helper refuses single labels and empty labels, so the app says so first, and never asks
     for permission to set the helper up with them."""
     installed, asked = [], []
     monkeypatch.setattr(vpn_helper, "install", lambda gateways, **more: installed.append(gateways))

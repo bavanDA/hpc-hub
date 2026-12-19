@@ -192,7 +192,7 @@ jobs:
         shell: bash
         env:
           # the helper is built with the SHA-256 of each file of this folder, and installs only files that match
-          # (TM-L05, app/vpn-helper/build.rs); relative to app/vpn-helper
+          # (app/vpn-helper/build.rs); relative to app/vpn-helper
           HPCHUB_VPN_BUNDLE: ../src-tauri/vpn/openconnect
         run: |
           cargo build --release --manifest-path app/vpn-helper/Cargo.toml
@@ -326,7 +326,7 @@ jobs:
         shell: bash
         run: |
           # signing seals Resources but must not change them: the helper installs only files with the SHA-256 it
-          # was built with (TM-L05)
+          # was built with
           app=$(ls -d app/src-tauri/target/release/bundle/macos/*.app)
           "$app/Contents/Resources/vpn/hpc-hub-vpn-helper" verify --from "$app/Contents/Resources/vpn"
 

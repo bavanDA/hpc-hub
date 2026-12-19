@@ -10,7 +10,7 @@ use crate::validate::{
 
 /// The protocol version `{"op": "version"}` answers; the app installs the helper again when it differs.
 /// 2: several tunnels side by side, each with a name (up, status and down carry it).
-/// 3: DNS suffixes and certificate pins come from config.json, written at install time (TM-L04); a helper set up
+/// 3: DNS suffixes and certificate pins come from config.json, written at install time; a helper set up
 ///    by an older app has neither, so the app sets it up again.
 pub const VERSION: &str = "3";
 
@@ -101,8 +101,7 @@ pub fn check_up(up: &Up, config: &Config) -> Result<String, String> {
 }
 
 /// `up` as the helper runs it: checked (`check_up`), and with the caller's certificate pin kept only when an
-/// administrator recorded it for this gateway. Without one openconnect checks the server's certificate itself, so a
-/// caller can't send the helper's openconnect (root or SYSTEM) to a server of its own with that server's pin.
+/// administrator recorded it for this gateway. Without one openconnect checks the server's certificate itself.
 pub fn admit(mut up: Up, config: &Config) -> Result<(Up, String), String> {
     let host = check_up(&up, config)?;
     if !config.trusts_pin(&host, &up.servercert) {
@@ -181,9 +180,8 @@ mod tests {
         assert!(check_up(&u, &gws()).is_ok());
     }
 
-    /// TM-L04: the caller's certificate pin is used only when an administrator recorded it for that gateway at
-    /// install time (config.json "pins"). Otherwise openconnect checks the server's certificate itself, so a caller
-    /// can't point the helper's openconnect (root or SYSTEM) at a server of its own with a pin of its own.
+    /// The caller's certificate pin is used only when an administrator recorded it for that gateway at
+    /// install time (config.json "pins"). Otherwise openconnect checks the server's certificate itself.
     #[test]
     fn only_pins_an_administrator_recorded_are_used() {
         let (u, host) = admit(up(), &gws()).unwrap();
@@ -205,7 +203,7 @@ mod tests {
         assert_eq!(admit(up(), &cfg).unwrap().0.servercert, "", "that pin is another gateway's");
     }
 
-    /// TM-L04: split DNS only for the DNS suffixes recorded at install time (and the names under them).
+    /// Split DNS only for the DNS suffixes recorded at install time (and the names under them).
     #[test]
     fn domains_must_be_ones_the_helper_was_set_up_for() {
         for ok in [vec![], vec!["example.edu"], vec!["cs.example.edu", "EXAMPLE.edu"]] {
@@ -213,7 +211,7 @@ mod tests {
             u.domains = ok.iter().map(|d| d.to_string()).collect();
             assert!(check_up(&u, &gws()).is_ok(), "{ok:?}");
         }
-        for bad in ["example.org", "edu", "notexample.edu", "example.edu.evil.com", ".", "..", "com"] {
+        for bad in ["example.org", "edu", "notexample.edu", "example.edu.example.com", ".", "..", "com"] {
             let mut u = up();
             u.domains = vec!["example.edu".into(), bad.into()];
             assert!(check_up(&u, &gws()).is_err(), "{bad}");
@@ -226,7 +224,7 @@ mod tests {
         assert!(check_up(&up(), &cfg).is_err(), "a config without domains allows no split DNS");
     }
 
-    /// TM-L04: split routes are parts of the internet; a route for all of it is a full tunnel, which is asked for by
+    /// Split routes are parts of the internet; a route for all of it is a full tunnel, which is asked for by
     /// sending no routes (then the gateway's own routes apply).
     #[test]
     fn a_route_for_the_whole_internet_is_refused() {

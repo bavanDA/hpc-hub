@@ -52,7 +52,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn start(dir: &Path, users: &[String]) -> Helper {
     let config = dir.join("config.json");
-    // the pin is recorded for access.example.org only (TM-L04): vpn.example.edu's openconnect checks the certificate
+    // the pin is recorded for access.example.org only: vpn.example.edu's openconnect checks the certificate
     let cfg = json!({"version": 1, "users": users,
                      "gateways": ["vpn.example.edu", "access.example.org", "bad.example.org", "stubborn.example.org"],
                      "domains": ["example.edu"], "pins": {"access.example.org": [PIN]}});
@@ -196,7 +196,7 @@ fn failure_and_refusals() {
     let mut bad = up_msg("wulver", "https://vpn.example.edu");
     bad["domains"] = json!(["example.edu; reboot"]);
     assert_eq!(ask(&h, &bad)["ok"], false);
-    // TM-L04: only the DNS suffixes and routes the helper was set up for
+    // only the DNS suffixes and routes the helper was set up for
     for domains in [json!(["edu"]), json!(["."]), json!([".."]), json!(["example.org"]), json!(["com", "example.edu"])] {
         let mut bad = up_msg("wulver", "https://vpn.example.edu");
         bad["domains"] = domains.clone();
@@ -222,7 +222,7 @@ fn failure_and_refusals() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// TM-L04: the caller's pin goes to openconnect only for a gateway an administrator recorded it for; else
+/// The caller's pin goes to openconnect only for a gateway an administrator recorded it for; else
 /// openconnect checks the certificate itself, with the install folder's CA list when there is one.
 #[test]
 fn only_a_recorded_pin_reaches_openconnect() {
@@ -249,7 +249,7 @@ fn only_a_recorded_pin_reaches_openconnect() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// TM-L05: `verify` checks a folder against the files the helper was built with; a test build has none, so it says
+/// `verify` checks a folder against the files the helper was built with; a test build has none, so it says
 /// so (build.yml runs it on the release's own folder).
 #[test]
 fn verify_without_a_list_refuses() {

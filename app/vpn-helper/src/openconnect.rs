@@ -118,7 +118,7 @@ mod tests {
         assert_eq!(a.last().unwrap(), "https://vpn.example.edu/group");
     }
 
-    /// TM-L04: no pin (the caller's wasn't one an administrator recorded): no --servercert, so openconnect checks
+    /// No pin (the caller's wasn't one an administrator recorded): no --servercert, so openconnect checks
     /// the certificate against the certificate authorities, with the CA list in the install folder when there is
     /// one (macOS: the shipped openconnect knows no system certificates).
     #[test]

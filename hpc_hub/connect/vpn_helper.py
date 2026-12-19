@@ -22,7 +22,7 @@ from ..core.text import message, t
 from .vpn import CERT_PIN, CERT_SERVER, Vpn, VpnError, joined, nm_secrets, split_errors
 
 # the protocol this app speaks (2: a named tunnel per cluster; 3: DNS suffixes and certificate pins only from the
-# helper's install, TM-L04); an older helper is installed again
+# helper's install); an older helper is installed again
 VERSION = "3"
 PIPE = r"\\.\pipe\hpc-hub-vpn"
 SOCKET = "/var/run/hpc-hub-vpn.sock"
@@ -149,7 +149,7 @@ def _user_id() -> str:
 
 def install_args(gateways: list[str], user: str, source: Path, domains: Iterable[str] = (),
                  pins: Iterable[tuple[str, str]] = ()) -> list[str]:
-    """The helper takes only what these record (TM-L04): the gateways, the DNS suffixes split DNS may name (the
+    """The helper takes only what these record: the gateways, the DNS suffixes split DNS may name (the
     built-in clusters' and `domains`), and certificate pins you accepted for a gateway (`pins`: (host, pin))."""
     args = ["install", "--user", user, "--from", str(source)]
     for g in dict.fromkeys(h.lower() for h in [*KNOWN_GATEWAYS, *gateways] if h):
