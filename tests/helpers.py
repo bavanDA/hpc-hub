@@ -38,3 +38,12 @@ class LocalShell:
 
     def copy_argv(self, src, dst):
         return ["cp", "-r", src.lstrip(":"), dst.lstrip(":")]
+
+
+# Property tests: random cases from fixed seeds, the same on every run and system; each assert names its case
+CASES = 300
+SHELL_CHARS = " \t'\"$`\\;&|<>(){}[]*?!#~=%^,.:@+-_\naZ09\u00e9\u4e2d\U0001f642"
+
+
+def random_text(rng, most: int = 20, chars: str = SHELL_CHARS, least: int = 1) -> str:
+    return "".join(rng.choice(chars) for _ in range(rng.randint(least, most)))

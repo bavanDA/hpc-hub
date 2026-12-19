@@ -1,0 +1,9 @@
+{
+  "name": "hpc-hub-mutation-stryker",
+  "private": true,
+  "description": "StrykerJS for .github/workflows/mutation.yml only, not one of the app's dependencies. The job copies this folder into app/ so the Vitest runner finds the app's own vitest. Lock: npm install --package-lock-only.",
+  "devDependencies": {
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/vitest-runner": "10.2.0"
+  }
+}

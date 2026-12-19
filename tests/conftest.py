@@ -22,6 +22,12 @@ for _name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_H
 # deleted the real vpn-wulver.json, so the running HPC Hub lost its VPN: it couldn't pick it up or stop it, and
 # signed in to a second one (2026-12-06). A short name: Unix sockets go in it.
 os.environ["XDG_RUNTIME_DIR"] = str(_HOME / "run")
+# The app signs in with the closed login (core/ssh_async.py) on every system, tested against tests/fake_sshd.py
+# (the sshd fixture, which asks for it itself). The posix tests' stand-in cluster is OpenSSH's instead: the fake ssh
+# in tests/connect/fake_bin, which rides the OpenSSH ControlMaster login (core/ssh.py SshMaster), so on Linux and
+# macOS a test gets that one unless it asks for another. Windows has no OpenSSH stand-in: its tests keep the default.
+if sys.platform != "win32":
+    os.environ.setdefault("HPC_HUB_SSH", "openssh")
 
 # Run from inside tmux (a terminal or an agent of HPC Hub's own), tmux follows $TMUX to that server and never looks
 # at TMUX_TMPDIR: the tmux tests' sessions, and their "tmux kill-server", went to the person's real one (2026-12-06:
@@ -48,7 +54,7 @@ POSIX = {
     "files/test_remote_fs.py", "files/test_transfer.py", "latex/test_latex_git.py",
     "projects/test_projects.py", "terminals/test_tmux.py", "terminals/test_history.py",
     "multirun/test_claim.py", "multirun/test_watch.py", "multirun/test_run_files.py", "multirun/test_ops.py",
-    "packaging/test_pr_notes.py",
+    "packaging/test_pr_notes.py", "core/test_shell_quoting_props.py",
 }
 # single posix tests in files that otherwise run on Windows
 POSIX_TESTS = {
@@ -65,6 +71,9 @@ POSIX_TESTS = {
     "core/test_ssh_keys.py::test_authorize_replaces_the_last_phone_key",  # sh: it runs on the cluster
     "core/test_vault_file.py::test_saved_encrypted_and_private",  # 0600 mode: the vault is Android only
     "backup/test_units.py::test_summary_reads_odd_names_and_never_opens_files",  # Linux file name bytes
+    *(f"compute/test_slurm_args_props.py::{t}" for t in (  # salloc's arguments as bash reads them
+        "test_salloc_gets_exactly_the_profiles_arguments_and_runs_nothing_else",
+        "test_extra_options_typed_with_shell_words_stay_words")),
 }
 
 GNU_TOOLS = {
@@ -119,6 +128,16 @@ GNU_TOOLS = {
         "test_a_shared_list_that_cant_be_read_is_kept_before_the_sync_writes_over_it",
         "test_a_second_bad_list_never_writes_over_the_first_copy")),
     "latex/test_notes.py::test_damaged_notes_are_kept_before_the_next_note_writes_over_them",  # sha1sum, stat -c
+    *(f"latex/test_latex_edges.py::{t}" for t in (
+        "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # sha1sum, stat -c
+        "test_an_empty_notes_file_takes_a_new_note",
+        "test_changes_name_non_ascii_files_as_they_are")),  # head -z
+    *(f"terminals/test_terminal_state_edges.py::{t}" for t in (  # the monitor's script: timeout 5 df
+        "test_a_host_without_proc_net_dev_still_shows_cpu_and_memory",
+        "test_a_host_with_no_disks_listed_shows_none_and_goes_on")),
+    *(f"projects/test_projects_edges.py::{t}" for t in (  # the shared list's sync script, as in api/test_projects.py
+        "test_a_shared_list_in_another_shape_is_never_written_over_without_a_copy",
+        "test_a_name_from_another_device_with_a_control_character_keeps_the_list_readable")),
     "api/test_terminals.py::test_a_pasted_image_lands_in_a_private_folder_and_gives_its_path",
     "api/test_terminals.py::test_old_pastes_are_cleaned_up",
     "backup/test_flow.py::test_a_scan_runs_on_the_node_without_a_new_job",  # setsid
@@ -128,6 +147,14 @@ GNU_TOOLS = {
         "test_big_outputs_at_once_stay_whole", "test_a_shell_can_be_given_more_room",
         "test_a_slow_command_does_not_hold_up_the_others", "test_a_timeout_stops_only_that_command",
         "test_the_lock_is_free_after_a_timeout")),
+    *(f"core/test_kept_shell_faults.py::{t}" for t in (  # the kept shell's results, sized with stat -c%s
+        "test_output_that_is_not_text_comes_back_and_the_shell_goes_on",
+        "test_output_that_looks_like_the_shells_framing_stays_with_its_command",
+        "test_a_command_that_reads_stdin_cannot_swallow_the_next_ones",
+        "test_a_command_that_leaves_a_program_running_answers_at_once",
+        "test_a_connection_that_drops_mid_command_says_so_at_once_and_that_it_may_have_run",
+        "test_a_frozen_connection_gives_a_timeout_not_a_hang_and_the_shell_comes_back",
+        "test_a_command_that_does_not_parse_stops_only_that_command")),
     *(f"core/test_ssh_async.py::{t}" for t in (
         "test_a_tunnel_port_keeps_the_cluster_name_for_the_host_key", "test_commands_run_at_the_same_time",
         "test_big_outputs_at_once_stay_whole", "test_a_timeout_stops_only_that_command")),
@@ -212,11 +239,23 @@ def sshd(tmp_path, monkeypatch):
 
     monkeypatch.setenv("HPC_HUB_SSH", "asyncssh")  # a session here must never start OpenSSH against it
     monkeypatch.setattr(ssh_async, "KNOWN_HOSTS", tmp_path / "ssh" / "known_hosts")
+    monkeypatch.setattr(ssh_async, "SYSTEM_KNOWN_HOSTS", tmp_path / "etc" / "ssh_known_hosts")  # never the real one
     monkeypatch.setattr(ssh_async, "OPTIONS", {"client_keys": None, "agent_path": None, "config": []})
     server = fake_sshd.FakeSshd(tmp_path / "remote")
     server.start()
     yield server
     server.stop()
+
+
+@pytest.fixture
+def trace(tmp_path):
+    """Opt in: a TraceRecorder (tests/trace/recorder.py) the fakes write what they saw to. At teardown the checker
+    must find no contradiction: no second job for one intent, no push you didn't ask for, no job let go on a poll
+    that didn't say it ended. The trace stays in tmp_path/trace.jsonl to read."""
+    from tests.trace.recorder import TraceRecorder
+    recorder = TraceRecorder(tmp_path / "trace.jsonl")
+    yield recorder
+    recorder.verify()
 
 
 @pytest.fixture(autouse=True)

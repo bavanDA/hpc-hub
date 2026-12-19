@@ -31,7 +31,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8.1"
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
@@ -49,3 +49,5 @@ lto = true
 [dev-dependencies]
 # the tests' make-believe cluster: a second stack on the tunnel's other end, with a DNS server
 smoltcp = { version = "0.14", default-features = false, features = ["socket-udp"] }
+# property tests of the request checks with fixed seeds (validate.rs); std only, no forking runner
+proptest = { version = "1.12", default-features = false, features = ["std"] }

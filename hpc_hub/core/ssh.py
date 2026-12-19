@@ -1,16 +1,25 @@
-"""One SSH ControlMaster per cluster, so Duo is asked once. Windows' OpenSSH has none: there it is ssh_async.py."""
+"""SshMaster: the SSH login for one cluster, signed in once so Duo is asked once.
+
+Every desktop (Windows, macOS, Linux) and the phone use the closed login, ssh_async.py's AsyncSshMaster (in the SSH
+keeper, ssh_keeper.py, on a desktop): no other program can ride it. This module's own SshMaster is the OpenSSH
+ControlMaster that Linux and macOS used until 2026-12-19: its socket (cm-<cluster> in runtime_dir()) let any program
+running as you run commands on the cluster with your login, no password or Duo asked. It is used now only when
+HPC_HUB_SSH=openssh asks for it (tests/connect/fake_bin/ssh stands in for OpenSSH in the tests), and
+close_old_masters() ends one an older HPC Hub left running.
+"""
 
 import os
 import re
 import shlex
 import socket
+import stat
 import subprocess
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
 
-from . import ssh_bridge, tunnels
+from . import applog, ssh_bridge, tunnels
 from .config import ClusterConfig
 from .fastshell import NODE_SLOTS, FastShell, FastShellError
 from .paths import WINDOWS, no_window, runtime_dir
@@ -496,18 +505,70 @@ class SshMaster:
 
 
 def backend() -> str:
-    """openssh (a ControlMaster per cluster) on Linux and macOS, asyncssh on Windows. HPC_HUB_SSH picks one."""
-    return os.environ.get("HPC_HUB_SSH") or ("asyncssh" if WINDOWS else "openssh")
+    """asyncssh, the closed login, on every system. Only HPC_HUB_SSH=openssh, exactly, brings back the OpenSSH
+    ControlMaster, whose socket any program running as you can use: for the tests' OpenSSH stand-in, never the app's
+    own choice. Any other value (a typo, "OpenSSH ", "1") is the closed login."""
+    return "openssh" if os.environ.get("HPC_HUB_SSH") == "openssh" else "asyncssh"
+
+
+_warned_openssh = False
+
+
+def _warn_openssh() -> None:
+    """Said once in HPC Hub's log: the login other programs can use is on, and what turned it on."""
+    global _warned_openssh
+    if not _warned_openssh:
+        _warned_openssh = True
+        applog.note("ssh: Warning: HPC_HUB_SSH=openssh: signing in with OpenSSH's ControlMaster, whose socket any "
+                    "program running as you can use to run commands on the cluster. Unset it for the closed login.")
+
+
+OLD_SOCKETS = "cm-*"  # SshMaster.control_path
+
+
+def close_old_masters(log: Callable[[str], None]) -> int:
+    """End the OpenSSH ControlMasters an older HPC Hub left running on Linux or macOS (until 2026-12-19 every login was
+    one), and remove their sockets: through one any program running as you could run commands on the cluster with
+    your login, without a password or Duo. You sign in once more instead. Nothing when the OpenSSH login is the one
+    in use (HPC_HUB_SSH=openssh). Gives how many sockets were closed."""
+    if WINDOWS or backend() == "openssh":
+        return 0
+    try:
+        found = sorted(runtime_dir().glob(OLD_SOCKETS))
+    except (OSError, RuntimeError) as e:  # no runtime folder of yours: then no socket of HPC Hub's is in it either
+        log(f"ssh: couldn't look for logins left open by an older HPC Hub: {type(e).__name__}: {e}")
+        return 0
+    closed = 0
+    for path in found:
+        try:
+            if not stat.S_ISSOCK(path.lstat().st_mode):
+                continue
+        except OSError:  # quiet: gone meanwhile, which is the aim
+            continue
+        try:  # the host is a placeholder: with -O, ssh only talks to the master on the socket
+            subprocess.run(["ssh", "-o", "ControlMaster=no", "-S", str(path), "-O", "exit", "--", "old-login"],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=CONTROL_WAIT, **no_window())
+        except (OSError, subprocess.TimeoutExpired) as e:  # removing the socket below still locks it
+            log(f"ssh: asking an older HPC Hub's SSH login ({path.name}) to end failed: {type(e).__name__}: {e}")
+        try:
+            path.unlink(missing_ok=True)  # once gone, no program can reach a master still running
+        except OSError as e:
+            log(f"ssh: couldn't remove an older HPC Hub's SSH socket {path}: {type(e).__name__}: {e}")
+            continue
+        closed += 1
+        log(f"ssh: closed an SSH login an older HPC Hub left open ({path.name}): other programs could use it")
+    return closed
 
 
 def new_master(cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None],
                ask: Callable[[str], str | None] | None = None) -> SshMaster:
     """The SSH login for one cluster. ask answers login questions (password, Duo, code) where no askpass
     helper can: asyncssh asks it directly; OpenSSH asks through env's askpass socket."""
-    if backend() == "asyncssh":
-        from . import ssh_keeper
-        if ssh_keeper.enabled():
-            return ssh_keeper.PersistentSshMaster(cfg, username, env, log, ask)
-        from .ssh_async import AsyncSshMaster
-        return AsyncSshMaster(cfg, username, env, log, ask)
-    return SshMaster(cfg, username, env, log)
+    if backend() == "openssh":
+        _warn_openssh()
+        return SshMaster(cfg, username, env, log)
+    from . import ssh_keeper
+    if ssh_keeper.enabled():
+        return ssh_keeper.PersistentSshMaster(cfg, username, env, log, ask)
+    from .ssh_async import AsyncSshMaster
+    return AsyncSshMaster(cfg, username, env, log, ask)

@@ -518,3 +518,66 @@ mod tests {
         assert_eq!(got.iter().map(|(_, d)| d.clone()).collect::<Vec<_>>(), vec![b"1".to_vec(), b"23".to_vec()]);
     }
 }
+
+/// Property tests (proptest, fixed seed): the backend's "pty-argv" event (hpc_hub/api/hub.py) gives back its argv,
+/// whatever words it holds, and nothing else does; and batches sends "everything, in order".
+#[cfg(test)]
+mod props {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use super::{batches, made_argv};
+
+    fn settings(seed: u64) -> ProptestConfig {
+        ProptestConfig {
+            cases: 512,
+            rng_seed: RngSeed::Fixed(seed),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(settings(2401))]
+
+        #[test]
+        fn an_argv_event_gives_back_its_argv_and_nothing_else_does(
+            argv in proptest::collection::vec(any::<String>(), 0..8), junk in any::<String>()
+        ) {
+            let event = |name: &str, id: Option<u32>| {
+                let mut v = serde_json::json!({"jsonrpc": "2.0", "method": "event",
+                    "params": {"name": name, "data": {"argv": &argv}}});
+                if let Some(id) = id {
+                    v["id"] = id.into();
+                }
+                v.to_string()
+            };
+            prop_assert_eq!(made_argv(&event("pty-argv", None)), Some(argv.clone()));
+            prop_assert_eq!(made_argv(&event("pty-argv", Some(3))), None); // an answer, not an event
+            prop_assert_eq!(made_argv(&event("terminal-output", None)), None);
+            let _ = made_argv(&junk); // never panics
+            let _ = made_argv(&format!("{{\"pty-argv\": {junk:?}}}"));
+        }
+
+        #[test]
+        fn batches_send_everything_in_order(
+            chunks in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..300), 0..40),
+            most in 1usize..2000
+        ) {
+            let (tx, rx) = mpsc::channel();
+            for c in &chunks {
+                tx.send(c.clone()).unwrap();
+            }
+            drop(tx);
+            let mut sent: Vec<Vec<u8>> = Vec::new();
+            batches(rx, Duration::from_millis(1), most, |b| sent.push(b.to_vec()));
+            prop_assert_eq!(sent.concat(), chunks.concat());
+            for b in &sent {
+                prop_assert!(b.len() < most + 300, "{} bytes, most {}", b.len(), most); // one chunk past it at most
+            }
+        }
+    }
+}

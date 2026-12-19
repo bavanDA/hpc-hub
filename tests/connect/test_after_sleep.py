@@ -14,10 +14,12 @@ from hpc_hub.connect.session import ClusterSession, State
 
 class Ssh:
     def __init__(self, res: subprocess.CompletedProcess):
-        self.res, self.ran = res, []
+        self.res, self.ran, self.trace = res, [], None
 
     def run(self, command, timeout=60, fast=None):
         self.ran.append(command)
+        if self.trace:  # what this answer tells about the job, for the trace
+            self.trace.refresh(self.trace.new_poll(), {"1659999": meaning(self.res)})
         return self.res
 
     def find_slurm(self):
@@ -26,6 +28,12 @@ class Ssh:
 
 def done(code: int, out: str = "", err: str = "") -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess("squeue", code, out, err)
+
+
+def meaning(res: subprocess.CompletedProcess) -> str:
+    if res.returncode == 0:
+        return "active" if "RUNNING" in res.stdout else "ended"
+    return "ended" if "Invalid job id" in res.stderr else "unknown"
 
 
 # -- job_state ------------------------------------------------------------------------------------------------
@@ -53,7 +61,7 @@ def test_no_answer_from_slurm_is_not_an_ended_job(res):
 
 # -- signing in again --------------------------------------------------------------------------------------------
 
-def session(res: subprocess.CompletedProcess, reuse=lambda: False):
+def session(res: subprocess.CompletedProcess, reuse=lambda: False, trace=None):
     s = object.__new__(ClusterSession)
     s.ssh, s.lines, s.states, s.vpn_only = Ssh(res), [], [], False
     s.allocation = Allocation("1659999", "n0042")
@@ -63,11 +71,14 @@ def session(res: subprocess.CompletedProcess, reuse=lambda: False):
     s._wait_for_earlier_request = lambda: False
     s._log = s.lines.append
     s._set = lambda state, detail="": s.states.append(state)
+    if trace:
+        s.ssh.trace = trace
+        trace.watch_allocation(s)
     return s
 
 
-def test_signed_in_again_with_no_answer_from_slurm_keeps_the_node():
-    s = session(done(255, "", "connection to the cluster broke"))
+def test_signed_in_again_with_no_answer_from_slurm_keeps_the_node(trace):
+    s = session(done(255, "", "connection to the cluster broke"), trace=trace)
     s._after_login()
     assert s.allocation is not None and s.allocation.node == "n0042"
     assert s.states == [State.CONNECTED]
@@ -80,8 +91,8 @@ def test_signed_in_again_with_the_job_running_reuses_it():
     assert s.allocation.job_id == "1659999" and "Reusing job 1659999 on n0042" in s.lines
 
 
-def test_signed_in_again_after_the_job_really_ended_lets_it_go():
-    s = session(done(1, "", "slurm_load_jobs error: Invalid job id specified"))
+def test_signed_in_again_after_the_job_really_ended_lets_it_go(trace):
+    s = session(done(1, "", "slurm_load_jobs error: Invalid job id specified"), trace=trace)
     s._after_login()
     assert s.allocation is None and s.states == [State.CONNECTED]
     assert not any("keeping job" in line for line in s.lines)
@@ -94,9 +105,9 @@ def test_with_no_node_nothing_is_asked():
     assert s.ssh.ran == [] and s.allocation is None
 
 
-def test_a_kept_node_is_checked_again_before_use():
+def test_a_kept_node_is_checked_again_before_use(trace):
     """check_node (before a terminal or an agent uses the node) lets it go only once Slurm says it ended."""
-    s = session(done(255))
+    s = session(done(255), trace=trace)
     s.state = State.CONNECTED
     s.check_node()
     assert s.allocation is not None  # still can't tell

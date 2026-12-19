@@ -225,8 +225,11 @@ def test_the_update_key_never_shares_a_job_with_npm():
     build, sign = text.split("\n  sign:\n")
     assert "npm ci" in build and "SIGNING" not in build and "contents: write" not in build
     assert "GH_TOKEN" not in build.split("- run: npm ci")[1]  # only the step that reads the beta's version has it
-    assert "npm ci" not in sign and "cache: npm" not in sign
-    assert "--ignore-scripts" in sign and "@tauri-apps/cli@$V" in sign
+    assert "cache: npm" not in sign and "npm install" not in sign
+    # only the signer's lock, written from the app's (packaging/signer_lock.py), never the app's packages
+    assert [ln.strip() for ln in sign.splitlines() if "npm ci" in ln and "#" not in ln] == [
+        'npm ci --prefix "$RUNNER_TEMP/signer" --ignore-scripts --no-audit --no-fund']
+    assert 'python3 packaging/signer_lock.py app/package-lock.json "$RUNNER_TEMP/signer"' in sign
     steps = sign.split("\n      - ")
     with_key = [st for st in steps if "TAURI_SIGNING_PRIVATE_KEY" in st]
     assert len(with_key) == 1 and with_key[0].startswith("name: Sign")

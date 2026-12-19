@@ -9,7 +9,7 @@ from ..core.text import t
 from ..terminals import links
 from .job_log import log_path
 from .sbatch import BATCH_DIR
-from .slurm import normalize_start
+from .slurm import STILL_ON, normalize_start
 
 JOB_NAME = "hpc-hub-vscode"
 CLI_DIR = "$HOME/vscode_cli"
@@ -60,8 +60,6 @@ def _field(out: str, tag: str) -> str:
     return m.group(1).strip() if m else ""
 
 
-# sacct's states for a job that hasn't finished: with squeue saying nothing, it was squeue that failed
-STILL_ON = ("PENDING", "RUNNING", "CONFIGURING", "COMPLETING", "REQUEUED", "SUSPENDED", "RESIZING")
 UNREADABLE = "backend.vscode.stateUnread"
 
 

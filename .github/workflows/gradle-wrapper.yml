@@ -1,0 +1,27 @@
+name: Gradle wrapper
+
+# The Android project's gradle-wrapper.jar is a binary kept in the repository: its checksum must be one of Gradle's
+# own releases, so a changed jar can't run code in an Android build. On every push and pull request, with no path
+# filter and on its own: OpenSSF Scorecard's Binary artifacts check counts the jar as checked only when a workflow
+# with this action passed on the newest commit, and this one ends long before Scorecard's run after a push.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gradle-wrapper-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0

@@ -46,3 +46,7 @@ gtk = "=0.19.0"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
+
+[dev-dependencies]
+# property tests of pure helpers with fixed seeds (screen_fit, sso, quickfix, pty, fonts); std only, no forking runner
+proptest = { version = "1.12", default-features = false, features = ["std"] }

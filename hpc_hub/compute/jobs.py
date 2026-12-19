@@ -16,6 +16,8 @@ SQUEUE_FORMAT = "%i|%j|%u|%P|%T|%M|%l|%C|%m|%R|%q|%A|%S"
 SACCT_FIELDS = "JobID,JobName,User,Partition,State,Elapsed,Timelimit,AllocCPUS,ReqMem,NodeList,QOS,AllocTRES"
 MAX_ROWS = 5000
 BILLING, QOS_LIST, TZ_MARK = "HPCHUB_BILLING", "HPCHUB_QOS", "HPCHUB_TZ"
+# squeue or sacct failed: the parts after it still run, so the exit code is theirs (Slurm busy after a wake)
+FAILED = "HPCHUB_FAILED"
 # what each QoS charges
 QOS_PART = f"echo {QOS_LIST}; sacctmgr -n -P show qos format=name,usagefactor 2>/dev/null"
 
@@ -79,7 +81,8 @@ MY_ACCOUNTS = 'a=$(sacctmgr -n -P show assoc user="$USER" format=account 2>/dev/
 def _queued(who: str) -> str:
     """The queued jobs of who (squeue's options), then what Slurm counts for each: its billing and its GPUs, which
     squeue -o has no field for. For the same jobs: yours only left the GPU jobs of your group without their GPUs."""
-    return (f"squeue -h{who} -o {shlex.quote(SQUEUE_FORMAT)} | head -n {MAX_ROWS}; echo {BILLING}; "
+    return (f"{{ squeue -h{who} -o {shlex.quote(SQUEUE_FORMAT)} || echo {FAILED}; }} | head -n {MAX_ROWS}; "
+            f"echo {BILLING}; "
             f"squeue -h{who} -O 'JobID:|,tres-alloc:|' 2>/dev/null | head -n {MAX_ROWS}; {QOS_PART}; "
             f"echo {TZ_MARK}; date +%z 2>/dev/null")
 
@@ -87,8 +90,8 @@ def _queued(who: str) -> str:
 def jobs_command(scope: str, days: int = 7, account: str = "") -> str:
     """account: with the group scope, only that group's jobs."""
     if scope == HISTORY:
-        return (f'sacct -n -P -X -u "$USER" -S now-{int(days)}days '
-                f"-o {SACCT_FIELDS} | tail -n {MAX_ROWS}; {QOS_PART}")
+        return (f'{{ sacct -n -P -X -u "$USER" -S now-{int(days)}days '
+                f"-o {SACCT_FIELDS} || echo {FAILED}; }} | tail -n {MAX_ROWS}; {QOS_PART}")
     if scope == GROUP and account:
         return _queued(f" -A {shlex.quote(account)}")
     if scope == GROUP:  # no accounts found: just yours
@@ -99,6 +102,23 @@ def jobs_command(scope: str, days: int = 7, account: str = "") -> str:
 def _billing(tres: str) -> int:
     m = re.search(r"billing=(\d+)", tres)
     return int(m.group(1)) if m else 0
+
+
+# every state squeue and sacct name (squeue's JOB STATE CODES): where one is tells where a job's name ends
+SLURM_STATES = {"BOOT_FAIL", "CANCELLED", "COMPLETED", "CONFIGURING", "COMPLETING", "DEADLINE", "FAILED", "NODE_FAIL",
+                "OUT_OF_MEMORY", "PENDING", "PREEMPTED", "RUNNING", "RESV_DEL_HOLD", "REQUEUE_FED", "REQUEUE_HOLD",
+                "REQUEUED", "RESIZING", "REVOKED", "SIGNALING", "SPECIAL_EXIT", "STAGE_OUT", "STOPPED", "SUSPENDED",
+                "TIMEOUT"}
+
+
+def _whole_name(parts: list[str]) -> list[str]:
+    """A job named a|b (sbatch -J takes it) splits into more pieces. Its name is what comes before the user and
+    partition, whose state is the third field after it: squeue's lines have 11 fields after the name, sacct's 10."""
+    for after in (11, 10):
+        k = len(parts) - 1 - after  # pieces of the name
+        if k > 1 and (parts[k + 3].split() or [""])[0] in SLURM_STATES:
+            return [parts[0], "|".join(parts[1:k + 1]), *parts[k + 1:]]
+    return parts
 
 
 def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
@@ -113,7 +133,7 @@ def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
             if line and not tz:
                 tz = line
             continue
-        parts = line.split("|")
+        parts = line.split("|") if part else _whole_name(line.split("|"))
         if part == BILLING and len(parts) >= 2:
             tres[parts[0].strip()] = parts[1].strip()
         elif part == QOS_LIST and len(parts) >= 2:
@@ -142,7 +162,7 @@ def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
 
 def list_jobs(ssh: SshMaster, scope: str, days: int = 7, account: str = "", per_su: int = 1) -> list[JobInfo]:
     res = ssh.read(jobs_command(scope, days, account), timeout=60)
-    if res.returncode != 0 and not res.stdout.strip():
+    if (res.returncode != 0 and not res.stdout.strip()) or re.search(rf"^{FAILED}$", res.stdout, re.M):
         raise SlurmError(res.stderr.strip() or t("backend.jobs.listFailed"))
     jobs = parse_jobs(res.stdout, per_su)
     return sorted(jobs, key=lambda j: _id_key(j.job_id), reverse=True)
@@ -183,8 +203,12 @@ def wait_gone(ssh: SshMaster, job_id: str, seconds: float = 15) -> bool:
     """After scancel: True once the job no longer runs or waits."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        state = ssh.run(f"squeue -h -j {shlex.quote(job_id)} -o %T 2>/dev/null").stdout.strip()
-        if state in ("", "CANCELLED", "COMPLETED"):
+        res = ssh.run(f"squeue -h -j {shlex.quote(job_id)} -o %T")
+        state = res.stdout.strip()
+        if res.returncode != 0:  # gone, or Slurm busy (Socket timed out): that one isn't gone yet
+            if "invalid job id" in res.stderr.lower():
+                return True
+        elif state in ("", "CANCELLED", "COMPLETED"):
             return True
         time.sleep(1.5)
     return False

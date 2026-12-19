@@ -14,9 +14,23 @@ app/src-tauri/vpn/
 # Tools
 .pytest_cache/
 .ruff_cache/
+# mutation runs (.github/workflows/mutation.yml, the edge-case hunter skill)
+/mutants/
+/app/.stryker-tmp/
+/app/.stryker-ci/
+/app/reports/
+mutants.out/
+mutants.out.old/
 
-# Local, never shared
-.claude/
+# Local, never shared, except the project's edge-case skills (.claude/skills/edge-case-*)
+/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/edge-case-hunter/
+!/.claude/skills/edge-case-verifier/
+# and every .claude/ folder below the root, and Claude Code's local settings anywhere
+/*/**/.claude/
+settings.local.json
 .env
 *.log
 .idea/
