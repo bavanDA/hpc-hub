@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The linters test.yml's python job runs: shellcheck (every *.sh, and every workflow's run: blocks through
-# actionlint), actionlint (the workflows) and zizmor (the workflows' security), for Linux x86-64. Each is a pinned
+# actionlint), actionlint and zizmor (the workflows), for Linux x86-64. Each is a pinned
 # release file, checked by its SHA-256 before it is unpacked (the same hash as the release's own digest on GitHub).
 # To move one: change its version and hash here (gh release download -R <repo> <tag> -p <file>; sha256sum <file>).
 #

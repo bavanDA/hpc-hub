@@ -64,7 +64,7 @@ fn short_names_get_the_vpns_domain() {
 
 #[test]
 fn established_timeout_outlasts_ssh_keepalive_and_clock_is_monotonic() {
-    assert!(stack::ESTABLISHED_TIMEOUT >= 240);
+    const { assert!(stack::ESTABLISHED_TIMEOUT >= 240) };
     let a = stack::now();
     std::thread::sleep(std::time::Duration::from_millis(5));
     let b = stack::now();

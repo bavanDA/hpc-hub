@@ -341,7 +341,7 @@ jobs:
   # every test on every system, alongside the installers: nothing is published unless they all pass
   tests:
     if: inputs.publish || inputs.beta
-    # $/: this repository at this commit, never a file a step left in the workspace (GitHub, 2026-07-30)
+    # $/: this repository at this commit (GitHub's self-repository syntax, 2026-07-30)
     uses: $/.github/workflows/test.yml
     permissions:
       contents: read

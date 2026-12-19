@@ -48,8 +48,8 @@ jobs:
       - run: ruff check hpc_hub tests packaging
       - run: python -m pytest -q
       # the shell scripts and the workflows: shellcheck (every *.sh, .shellcheckrc; actionlint runs it on each run:
-      # block too), actionlint and zizmor (the workflows' security, with the API checks: a commit no tag points to,
-      # an action with a known hole). Pinned releases, each checked by its SHA-256 (.github/lint-tools.sh)
+      # block too), actionlint and zizmor (workflow linting at its default settings). Pinned releases, each checked
+      # by its SHA-256 (.github/lint-tools.sh)
       - run: bash .github/lint-tools.sh "$RUNNER_TEMP/lint-tools" && echo "$RUNNER_TEMP/lint-tools" >> "$GITHUB_PATH"
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck

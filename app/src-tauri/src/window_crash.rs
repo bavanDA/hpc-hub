@@ -52,6 +52,8 @@ pub fn window_restarted(state: tauri::State<'_, State>) -> bool {
     crate::applog::lock(&state, "the window's crash count").take_untold()
 }
 
+// the stopped page is shown on Linux and Windows only (macOS reloads by itself, see watch)
+#[cfg(any(target_os = "linux", windows, test))]
 fn html(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -60,6 +62,7 @@ fn html(s: &str) -> String {
 }
 
 /// The page shown when the window keeps stopping: what happened, that work goes on, and Try again (the app's url).
+#[cfg(any(target_os = "linux", windows, test))]
 pub fn stopped_page(url: &str) -> String {
     format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><title>HPC Hub</title><style>
@@ -90,6 +93,7 @@ pub fn watch(app: &tauri::App) {
     let Some(w) = app.get_webview_window("main") else {
         return;
     };
+    #[cfg(any(target_os = "linux", windows))]
     let url = w.url().map(|u| u.to_string()).unwrap_or_default();
     let handle = app.handle().clone();
     // why: what the system said, for window.log (it used to go to stderr only, which a release build throws away)
