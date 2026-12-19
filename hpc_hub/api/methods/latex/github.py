@@ -2,7 +2,6 @@
 cluster, its official release goes into ~/.local/bin first (no root)."""
 
 import shlex
-import time
 
 from ....latex.github import FIND_GH
 from ....terminals import tmux
@@ -68,6 +67,6 @@ def gh_sign_in(cluster: str) -> dict:
     """A terminal on the login node that signs in to GitHub with gh (installing it first when it isn't there), for
     the Papers' pull and push to github.com. The app's git then uses gh, and nothing else changes."""
     s = hub().connected(cluster)
-    name, title = f"hpchub-gh-{time.strftime('%H%M%S')}", "Sign in to GitHub"
+    name, title = f"hpchub-gh-{tmux.stamp()}", "Sign in to GitHub"
     line = tmux.open_line(name, f"bash -c {shlex.quote(sign_in_script())}", title)
     return {"argv": s.ssh.argv(line, tty=True), "name": name, "node": "", "title": title, "color": ""}

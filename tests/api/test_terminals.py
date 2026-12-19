@@ -287,9 +287,6 @@ def _same_second(monkeypatch, module):
         fmt, "141500"))
 
 
-@pytest.mark.xfail(strict=True, reason="VA-ts1: a new terminal is named by the second it started "
-                   "(hpchub-term-%m%d-%H%M%S) and tmux's create-or-attach then attaches the second click to the "
-                   "first one's shell")
 def test_two_new_terminals_in_the_same_second_are_two_sessions(monkeypatch):
     """VA-ts1: two new terminals started in one second (two clicks, the laptop and the phone, which share the
     cluster's tmux) are two sessions, each named as a plain terminal."""
@@ -303,8 +300,6 @@ def test_two_new_terminals_in_the_same_second_are_two_sessions(monkeypatch):
     assert a["name"] != b["name"] and all(x["name"].startswith("hpchub-term-1219-") for x in (a, b))
 
 
-@pytest.mark.xfail(strict=True, reason="Session.job reads any hpchub-<word>-<digits>- name as an agent's job, so a "
-                   "plain terminal hpchub-term-1219-141500 'runs in job 1219' and the list says its node was released")
 def test_a_plain_terminal_runs_in_no_job():
     """Sibling of VA-ts1: only an agent's or Ask all's tab names its job (as the app's nodeJob.ts AGENT_TAB)."""
     from hpc_hub.terminals import tmux

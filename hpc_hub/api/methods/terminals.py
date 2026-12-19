@@ -62,7 +62,7 @@ def command(cluster: str, session: str | None = None, node: str = "", kind: str 
     if new.get("node") and not (a and a.node):
         raise RuntimeError(t("backend.terminals.noNode"))
     where = a.node if new.get("node") and a else ""
-    name = f"hpchub-term-{time.strftime('%m%d-%H%M%S')}"
+    name = f"hpchub-term-{time.strftime('%m%d')}-{tmux.stamp()}"
     label, color = (new.get("name") or "Terminal").strip(), new.get("color") or ""
     cmd = f"bash -c {shlex.quote(remote.cd_part(new.get('folder') or '~') + '; exec bash -l')}"
     line = tmux.open_line(name, cmd, label, color, node=where)

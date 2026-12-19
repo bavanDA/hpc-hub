@@ -1,6 +1,7 @@
 import json
 import re
 import subprocess
+import time
 
 import pytest
 
@@ -277,10 +278,8 @@ def test_a_chat_saved_under_its_tabs_title_isnt_named_claude_twice(env, label):
     assert got["title"] == "Claude · survey"
 
 
-@pytest.mark.xfail(strict=True, reason="sibling of VA-ts1: a Codex tab with no chat id, an install tab and an Ask all "
-                   "tab are named by the second they started, so two in one second share one tmux session")
 def test_tabs_started_in_the_same_second_are_two_sessions(env, monkeypatch):
-    monkeypatch.setattr(tools.time, "strftime", lambda fmt, *a: "141500")
+    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")  # every clock reading in one second
     a = tools.agent_start("wulver", "codex", "~/survey")
     b = tools.agent_start("wulver", "codex", "~/survey")
     assert a["name"] != b["name"] and a["name"].startswith("hpchub-codex-123-")

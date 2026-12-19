@@ -7,6 +7,7 @@ import os
 import random
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -237,13 +238,11 @@ def test_the_papers_tree_never_lists_a_file_that_isnt_there(tmp_path, monkeypatc
         ("d", "sub\r"), ("f", "main.tex"), ("f", "sub\r/a.tex"), ("f", "x\nf ghost.tex")], listed
 
 
-@pytest.mark.xfail(strict=True, reason="sibling of VA-ts1: the GitHub sign-in tab is named hpchub-gh-%H%M%S, so two "
-                   "in one second (or the same second another day) attach to the first one")
 def test_two_github_sign_in_tabs_in_the_same_second_are_two_sessions(monkeypatch):
     import types
 
     from hpc_hub.api.methods.latex import github as gh_api
     s = types.SimpleNamespace(ssh=types.SimpleNamespace(argv=lambda line, tty=False: [line]))
     monkeypatch.setattr(gh_api, "hub", lambda: types.SimpleNamespace(connected=lambda c: s))
-    monkeypatch.setattr(gh_api.time, "strftime", lambda fmt, *a: "141500")
+    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")
     assert gh_api.gh_sign_in("wulver")["name"] != gh_api.gh_sign_in("wulver")["name"]
