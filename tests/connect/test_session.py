@@ -1136,10 +1136,10 @@ def test_when_its_node_ends_it_does_not_move_onto_yours(env, monkeypatch):
     assert rec.done.wait(20)
 
 
-@pytest.mark.xfail(strict=True, reason="F04: with no limits kept from before, they are read on a thread of their own, "
-                   "and a node asked for before that read ends is fitted without them: no QoS is named, and Slurm "
-                   "refuses it on a cluster whose groups have no default QoS (Wulver)")
 def test_a_node_asked_for_while_the_first_limits_read_runs_waits_for_them(monkeypatch):
+    """F04: with no limits kept from before, they are read on a thread of their own, and a node asked for before that
+    read ended was fitted without them: no QoS named, and Slurm refused it on a cluster whose groups have no default
+    QoS (Wulver)."""
     import subprocess
     import time
 

@@ -40,6 +40,9 @@ def host() -> Allocation:
     return Allocation(job_id=HOST_JOB, node="", owned=False)
 
 
+LIMITS_WAIT = 90.0  # seconds a node request waits for the first limits read (limits.fetch gives up after 30)
+
+
 class NodesMixin:
     """ClusterSession's node handling. Uses self.ssh, self.cfg, self.limits, self.allocation, self.default_account,
     self._cancel, self._set and self._log."""
@@ -52,6 +55,7 @@ class NodesMixin:
         """The profile with your default account named when none is set, and its time cut to what its queue
         allows (Slurm would refuse it otherwise). A priority the queue refuses, or a GPU queue without a GPU, stops
         here with what to change. Blocking; worker thread."""
+        self._wait_for_limits()
         if not profile.account:
             profile = replace(profile, account=self._billed())
         refused = self.limits.refused_qos(profile.partition, profile.qos, profile.account) if self.limits else ""
@@ -111,13 +115,28 @@ class NodesMixin:
         return self.default_account or ""
 
     def _read_limits(self) -> None:
+        done = threading.Event()
+        self._limits_reading = done
+
         def run():
             try:
                 self.limits = limits.fetch(self.ssh, self.cfg.id)
             except (SshError, OSError, subprocess.SubprocessError) as e:
                 # without them a request can't be fitted to its queue's limits, so Slurm may refuse it: say why
                 self._log(f"Couldn't read the cluster's Slurm limits: {message(e)}")
+            finally:
+                done.set()
         threading.Thread(target=run, daemon=True).start()
+
+    def _wait_for_limits(self) -> None:
+        """No limits kept from before (a first sign-in on this computer) while they are being read: a node asked for
+        now waits for them, as it can't be fitted without them (no QoS named: Wulver's groups have no default one,
+        so Slurm refuses it, F04). Blocking; worker thread. Not for ever: a read that hangs is the request's to
+        survive, as before."""
+        reading = getattr(self, "_limits_reading", None)
+        if self.limits is None and reading is not None and not reading.is_set():
+            self._log("Waiting for the cluster's Slurm limits before asking for a node")
+            reading.wait(LIMITS_WAIT)
 
     def request_node(self, profile: ComputeProfile | None = None, fresh: bool = False) -> None:
         """Ask for a node on an already connected session (profile: what you picked, else the saved one).
