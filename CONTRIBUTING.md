@@ -64,6 +64,10 @@ Guidelines:
 - UI text: plain and short, no em or en dashes.
 - Commits: atomic, `type(scope): short msg`.
 
+Fixing bugs from the bug ledger: add a line `Ledger: H01, VA-a1, TM-C05` to the pull request's description with
+the ids it fixes. When it merges, the Studio marks them done ([docs/studio-status.md](docs/studio-status.md), which
+also has the owner's one-time setup).
+
 Releasing a version (the update key, the Build workflow's publish option): [docs/releasing.md](docs/releasing.md).
 
 Docs: `pip install -r wiki/requirements.txt`, then `mkdocs serve -f wiki/mkdocs.yml` shows the guides at

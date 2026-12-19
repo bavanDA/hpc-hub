@@ -1,0 +1,42 @@
+name: Studio status
+
+# When a pull request merges into main, mark the ledger bugs it fixed (its `Ledger: H01, VA-a1` line) as done in the
+# owner's Studio, with a note naming the pull request (.github/ci/studio_status.py, docs/studio-status.md).
+# push, not pull_request_target: it runs after the merge, from main's own copy of this file and the script, and
+# never checks out or runs a pull request's code. The pull request body is read through the API as data.
+# The Studio token is a secret of the `studio` environment, which only main can enter. Without it (a fork, or before
+# the owner sets it up) the job ends successfully with a notice.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  # one at a time, in merge order; never cancel a run that may be half way through its updates
+  group: studio-status
+  cancel-in-progress: false
+
+jobs:
+  mark-done:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: studio
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ci
+          persist-credentials: false
+      - name: Mark the merged pull request's ledger bugs done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          STUDIO_URL: ${{ vars.STUDIO_URL }}
+          STUDIO_PROJECT: ${{ vars.STUDIO_PROJECT }}
+          STUDIO_TOKEN: ${{ secrets.STUDIO_TOKEN }}
+        run: python3 .github/ci/studio_status.py
