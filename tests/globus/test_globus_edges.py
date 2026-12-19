@@ -86,6 +86,34 @@ def test_error_bodies_that_arent_globus_json_still_say_the_http_code(monkeypatch
             assert said == f"HTTP {code}", (i, body, said)
 
 
+@pytest.mark.parametrize("body", [b"[]", b"null", b'"Bad gateway"', b"42", b'{"message": {"text": "x"}}',
+                                  b'{"authorization_parameters": [1]}'])
+@pytest.mark.xfail(strict=True, reason="VA-gh1: _http calls err.get on whatever JSON the error body holds, so a "
+                   "list, null or string body raises AttributeError, not GlobusError")
+def test_an_error_body_that_is_json_of_another_shape_says_globus_error(monkeypatch, body):
+    """VA-gh1 (variant of the JSON-shape bugs): a proxy's or gateway's error body that is JSON but not Globus's
+    object is a GlobusError, never AttributeError; its message is always words."""
+    _http_error(monkeypatch, 502, body)
+    with pytest.raises(globus.GlobusError) as e:
+        globus._http("GET", "https://transfer.api.globus.org/v0.10/task_list")
+    assert isinstance(e.value.args[0] if e.value.args else "", str), e.value.args
+
+
+@pytest.mark.parametrize("body", [b"[]", b"null", b'"ok"'])
+@pytest.mark.xfail(strict=True, reason="VA-gh1 sibling: a 200 answer that is JSON but not an object is returned as "
+                   "it is, and the caller's .get raises AttributeError")
+def test_an_answer_that_is_json_of_another_shape_says_globus_error(monkeypatch, body):
+    class Page(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.close()
+    monkeypatch.setattr(globus.urllib.request, "urlopen", lambda req, timeout=60: Page(body))
+    with pytest.raises(globus.GlobusError):
+        globus._http("GET", "https://transfer.api.globus.org/v0.10/task_list")
+
+
 @pytest.fixture
 def keyring(monkeypatch):
     saved = {}
