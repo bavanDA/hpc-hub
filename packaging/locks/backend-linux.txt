@@ -1,5 +1,5 @@
 # The frozen backend's Python libraries on linux, Python 3.12. Made by python packaging/lock_deps.py
-# from packaging/requirements-backend.txt, sha256 28d2e62fc993915b05b98c311e86ff3876e64c70f32fc8930f91f33d4223ddd5. Don't edit: change that file and run it.
+# from packaging/requirements-backend.txt, sha256 8bd02f1dab24b09dc38228af3cf67c2e798308d069dce47bc6a10793b6521ff1. Don't edit: change that file and run it.
 altgraph==0.17.5 \
     --hash=sha256:c87b395dd12fabde9c99573a9749d67da8d29ef9de0125c7f536699b4a9bc9e7 \
     --hash=sha256:f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597
