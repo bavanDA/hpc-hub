@@ -330,3 +330,94 @@ def test_each_run_keeps_its_exit_code_for_the_summary(name, tool):
     assert f'echo "$code" > "$RUNNER_TEMP/{tool}-exit"' in j and "|| code=$?" in j
     assert f'"$RUNNER_TEMP/{tool}-exit" >> "$GITHUB_STEP_SUMMARY"' in j
     assert "ended with" not in j  # a failed run is not swallowed by an echo
+
+
+# The checks the "Protect main" ruleset requires (Settings > Rules): test.yml's jobs. A job of another workflow with
+# the same name would add a second check run of that name, which can satisfy it or fail it.
+REQUIRED = {"python", "python-windows", "python-fedora", "app", "mobile", "rust (windows-latest)"}
+
+
+def check_names(text: str) -> set[str]:
+    """Each job's check name: its name: if it has one, else its id."""
+    jobs: dict[str, str] = {}
+    job = None
+    for line in text[text.index("\njobs:\n") + 7:].splitlines():
+        if m := re.fullmatch(r"  ([A-Za-z0-9_-]+):\s*", line):
+            job = jobs[m[1]] = m[1]
+        elif job and (m := re.fullmatch(r"    name: (.+)", line)):
+            jobs[job] = m[1].strip().strip("'\"")
+    return set(jobs.values())
+
+
+def test_no_other_workflow_has_a_check_named_like_a_required_one():
+    for wf in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        if wf.name == "test.yml":
+            continue
+        names = check_names(wf.read_text(encoding="utf-8"))
+        same = {n for n in names if n in REQUIRED or n.split(" (")[0] in {r.split(" (")[0] for r in REQUIRED}}
+        assert not same, f"{wf.name}: {same} share a required check's name"
+    assert {"mutation-targets", "mutation-python", "mutation-typescript", "mutation-rust"} == check_names(WORKFLOW)
+
+
+def test_the_mutmut_parser_fails_closed_on_what_it_does_not_know(tmp_path, capsys):
+    results, ended = tmp_path / "results.txt", tmp_path / "exit"
+    ended.write_text("0\n")
+    results.write_text("Warning: something\n")  # not a mutant
+    code, text = run_summary(capsys, "mutmut", results, ended)
+    assert code != 0 and "All" not in text
+    results.write_text("    m.x_f__mutmut_1: killed\n    m.x_f__mutmut_2: brand new status\n")
+    code, text = run_summary(capsys, "mutmut", results, ended)
+    assert code != 0 and "brand new status" in text
+    results.write_text("    m.x_f__mutmut_1: killed\n    m.x_f__mutmut_2: suspicious\n    m.x_f__mutmut_3: segfault\n")
+    code, text = run_summary(capsys, "mutmut", results, ended)  # suspicious: not known to be caught
+    assert code == 0 and "1 of 3 mutants were not caught" in text and "(suspicious)" in text
+    report, ended = tmp_path / "mutation.json", tmp_path / "exit"
+    for status in ("Weird", None):
+        report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": [{"status": "Killed"}, {"status": status}]}}}))
+        code, text = run_summary(capsys, "stryker", report, ended)
+        assert code != 0 and str(status) in text
+
+
+def test_a_broken_exit_file_or_none_fails_without_a_traceback(tmp_path, capsys):
+    results = tmp_path / "results.txt"
+    results.write_text("    m.x_f__mutmut_1: killed\n")
+    for said in ("--5", "abc", "", "0\n1", "1e3"):
+        (tmp_path / "exit").write_text(said)
+        code, text = run_summary(capsys, "mutmut", results, tmp_path / "exit")
+        assert code != 0 and "did not finish" in text, said
+    for tool, path in (("mutmut", results), ("stryker", tmp_path / "r.json")):
+        (tmp_path / "r.json").write_text(json.dumps({"files": {"a.ts": {"mutants": [{"status": "Killed"}]}}}))
+        code, text = run_summary(capsys, tool, path)  # no exit file: whether it finished is unknown
+        assert code != 0 and "did not finish" in text
+
+
+def test_nothing_to_mutate_is_neutral_not_a_failure(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FILES", "hpc_hub/a.py hpc_hub/b.py")
+    results, ended = tmp_path / "results.txt", tmp_path / "exit"
+    results.write_text("")
+    ended.write_text("1\n")  # mutmut stops with 1 when no mutant was made
+    meta = tmp_path / "mutants" / "hpc_hub"
+    meta.mkdir(parents=True)
+    (meta / "a.py.meta").write_text(json.dumps({"exit_code_by_key": {}}))
+    code, text = run_summary(capsys, "mutmut", results, ended, tmp_path / "mutants")
+    assert code != 0 and "did not finish" in text  # b.py was never mutated: not "nothing to mutate"
+    (meta / "b.py.meta").write_text(json.dumps({"exit_code_by_key": {}}))
+    code, text = run_summary(capsys, "mutmut", results, ended, tmp_path / "mutants")
+    assert code == 0 and "Nothing to mutate" in text
+    (meta / "b.py.meta").write_text(json.dumps({"exit_code_by_key": {"hpc_hub.b.x_f__mutmut_1": None}}))
+    code, text = run_summary(capsys, "mutmut", results, ended, tmp_path / "mutants")
+    assert code != 0 and "Nothing to mutate" not in text  # a mutant was made and never tested
+    report = tmp_path / "mutation.json"
+    report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": []}}}))
+    ended.write_text("0\n")
+    code, text = run_summary(capsys, "stryker", report, ended)
+    assert code == 0 and "Nothing to mutate" in text
+    ended.write_text("1\n")
+    code, text = run_summary(capsys, "stryker", report, ended)
+    assert code != 0
+    cargo = tmp_path / "cargo" / "src-tauri"
+    cargo.mkdir(parents=True)
+    (cargo / "exit").write_text("0\n")  # finished, and no mutant in the changed lines
+    code, text = run_summary(capsys, "cargo", cargo.parent)
+    assert code == 0 and "Nothing to mutate" in text
