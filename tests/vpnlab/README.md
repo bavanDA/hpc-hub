@@ -27,7 +27,7 @@ Nothing here reaches a real VPN, identity provider, Duo or cluster: names are ma
 | asa.py | A small AnyConnect XML answerer | What a Cisco ASA does and ocserv never does on command: 302 to another gateway, the error cookie, a cut-off answer, a web page instead of XML |
 | idp.py | A tiny OpenID Connect provider | Two page shapes the sign-in window's fill-in script meets (`sso.py` STEP_JS): username page then password page; one box at a time with `#idSIButton9` and "Stay signed in?"; RS256 tokens, PKCE, the nonce |
 | duo.py | One Duo for everything | RADIUS as a Duo authentication proxy speaks it (automatic push, or the menu as an Access-Challenge), the web sign-in's Duo page, and a count of every push with where it came from |
-| login | OpenSSH sshd on the campus network | Keyboard-interactive through PAM: password, then Duo's menu (`1. Duo Push ...`), the banner file the maintenance switch fills |
+| login | OpenSSH sshd on the campus network | Keyboard-interactive through PAM: password, then Duo's menu (`1. Duo Push ...`) through pam_radius_auth to duo.py, and when Duo says no, its words as text with no question (pam_exec, as pam_duo sends them; the plan's own PAM module wasn't needed); the banner file the maintenance switch fills |
 | dns | dnsmasq on the campus network | The campus name of login.example.edu, reached only through the VPN |
 | campus22.py | login.example.edu off campus | The firewall takes port 22 and nothing answers (campus-check-open-port) |
 
@@ -60,6 +60,7 @@ socket; and for the app's sign-in page on Windows and macOS (the session's `web_
 | `test_the_vpns_duo_menu_is_answered_as_duo_not_as_a_second_password` | vpn-duo-menu-as-password2 (new) | ocserv asks a RADIUS challenge (Duo's menu) as a field labelled "Password2:"; `prompts.classify` sees only the label, so the sign-in stops as a second password |
 | `test_a_sign_in_window_that_cant_start_ends_the_sign_in_within_a_minute` | vpn-browser-spawn-fail-waits (new) | openconnect 9.12 says "Failed to spawn external browser" and waits on (hpke.c); HPC Hub reads that line only once openconnect ends, so the sign-in waits out 300 s |
 | `test_the_apps_own_sign_in_page_signs_in_where_openconnect_cant`, `test_a_gateway_that_answers_302_hands_the_sign_in_to_another_host` | vpn-sso-ignores-webvpn-cookie (new) | ocserv gives the session only as `Set-Cookie: webvpn=` (an ASA also sends `<session-token>`); `vpn_sso.parse_session` reads only `<session-token>`, so the app's own sign-in page can't finish on ocserv though ocserv took it |
+| `test_duo_saying_the_account_is_disabled_is_not_a_wrong_password` | duo-disabled-said-wrong-password (open on Ubuntu 24.04) | Duo's "account is disabled" comes as keyboard-interactive text with no question; Ubuntu 24.04's OpenSSH (9.6p1-3ubuntu13) shows that only with -v, so the session's check of ssh's messages never sees it and the card says wrong password |
 | `test_a_denied_push_is_not_called_a_wrong_password` | duo-denied-said-wrong-password (new; the other side of duo-blamed-before-asked) | You deny the push, sshd asks the password again, and the session says the cluster didn't accept the password (and forgets it), though Duo's menu came after the right password |
 
 ## Run it
