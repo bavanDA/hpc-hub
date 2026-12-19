@@ -1,0 +1,70 @@
+name: Fake cluster
+
+# HPC Hub's backend against a real Slurm (26.05, as Wulver runs) and a real sshd, in containers (tests/cluster): the
+# password and Duo, nodes, queues, accounts, jobs and accounting. It runs pull request code, so it gets no secret and
+# no write permission, and publishes nothing.
+on:
+  pull_request:
+    paths:
+      - "hpc_hub/compute/**"
+      - "hpc_hub/connect/**"
+      - "hpc_hub/core/ssh.py"
+      - "tests/cluster/**"
+      - ".github/workflows/fake-cluster.yml"
+  workflow_dispatch:
+  # every night too: a change elsewhere (the session, the RPC layer) can break it without touching those paths
+  schedule:
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fake-cluster-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  slurm:
+    name: Real Slurm and sshd
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/test-locks/test-linux.txt
+      - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
+      # the cluster's image is built once per change to tests/cluster/image: a cached copy needs no Docker Hub pull,
+      # whose limit for GitHub's shared addresses failed a job before (toomanyrequests, 2026-12-16)
+      - name: The cluster's image from an earlier run
+        id: image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fake-cluster-image
+          key: fake-cluster-image-${{ hashFiles('tests/cluster/image/**') }}
+      - if: steps.image.outputs.cache-hit == 'true'
+        run: docker load -i ~/fake-cluster-image/image.tar
+      - if: steps.image.outputs.cache-hit != 'true'
+        name: Build the cluster's image
+        run: |
+          docker compose -f tests/cluster/compose.yml build
+          mkdir -p ~/fake-cluster-image
+          docker save hpchub-fake-cluster:local -o ~/fake-cluster-image/image.tar
+      # saved now, not at the job's end: a failing test must not cost the next run the build
+      - if: steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/fake-cluster-image
+          key: fake-cluster-image-${{ hashFiles('tests/cluster/image/**') }}
+      - name: The tests (they start the cluster and stop it)
+        run: python -m pytest tests/cluster -v -rsx --durations=20 -p no:cacheprovider
+        env:
+          HPCHUB_FAKE_CLUSTER: "1"
+          HPCHUB_FC_KEEP: "1"  # for the logs below; the runner is thrown away after
+      - if: failure()
+        name: What the cluster's daemons said
+        run: docker compose -f tests/cluster/compose.yml -p hpchub-fake-cluster logs --no-color --tail 300 || true

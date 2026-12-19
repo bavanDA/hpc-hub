@@ -1,0 +1,3 @@
+# Who reviews what. Either maintainer can approve any change, so a pull request by one is reviewed by the other.
+# Nothing is required by this file alone: a branch rule must turn on "Require review from Code Owners" for that.
+* @bavanDA @AtiehBaratinia

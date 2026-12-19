@@ -23,7 +23,7 @@ def load(name: str):
 lock_deps = load("lock_deps")
 sbom = load("sbom")
 SYS_PLATFORM = {"linux": "linux", "windows": "win32", "macos": "darwin"}
-RELOCK = "the lock is behind packaging/requirements-backend.txt: run python packaging/lock_deps.py"
+RELOCK = "a lock is behind packaging/requirements-*.txt: run python packaging/lock_deps.py"
 
 
 def named(system: str) -> list[str]:
@@ -60,6 +60,30 @@ def test_every_library_the_input_names_is_pinned_with_hashes(system):
         assert pin["hashes"], f"{name} has no hash"
     assert "jeepney" in named("linux") and "jeepney" not in named("windows")  # the marker is read
 
+
+
+@pytest.mark.parametrize("system", list(lock_deps.PLATFORMS))
+def test_the_test_lock_is_current_and_has_the_backends_versions(system):
+    lock = lock_deps.tests_lock_path(system)
+    assert lock.exists(), RELOCK
+    assert f"sha256 {lock_deps.tests_input_hash()}" in lock.read_text(encoding="utf-8").split("\n", 2)[1], RELOCK
+    tests = sbom.parse(lock.read_text(encoding="utf-8"))
+    for name, pin in sbom.parse(lock_deps.lock_path(system).read_text(encoding="utf-8")).items():
+        assert tests.get(name, {}).get("version") == pin["version"], f"{name}: {RELOCK}"
+    for name in ("pytest", "ruff"):
+        assert name in tests, f"{name}: {RELOCK}"
+    assert all(pin["hashes"] for pin in tests.values())
+
+
+def test_the_test_jobs_install_by_hash():
+    """No pip install from a range in CI: every one takes a lock, checked by hash (Scorecard's Pinned
+    dependencies). Fedora's job is the exception: its Python is Fedora's, newer than the locks' 3.12."""
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        wf, text = path.name, path.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            if "pip install" not in line or "runuser -u tester" in line:
+                continue
+            assert re.search(r"--require-hashes --only-binary '?:all:'? -r \S*locks/", line), (wf, line)
 
 def test_the_input_hash_ignores_windows_line_endings(tmp_path):
     (tmp_path / "a.txt").write_bytes(b"keyring>=25\nasyncssh\n")
