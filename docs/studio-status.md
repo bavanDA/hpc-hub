@@ -24,6 +24,10 @@ The workflow runs once the merge is pushed to `main`. For each id it:
 - skips a bug that already has this pull request's note (a re-run adds nothing);
 - warns and goes on when the Studio has no bug with that id.
 
+It finds bugs with one list of the project's bugs (`GET /api/v1/bugs?project=hpc-hub`, up to 500), or past 500 with
+one exact lookup per id (`GET /api/v1/bugs?project=hpc-hub&key=<id>`), and keeps only an exact match of project and
+id.
+
 The run's summary lists what was updated, not found and skipped. It never runs a pull request's code: it starts from
 `main`'s own copy after the merge, and reads the description through the API as data.
 

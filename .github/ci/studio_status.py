@@ -149,9 +149,13 @@ class Studio:
             raise StudioError(status, _say(message) or "no message")
         raise StudioError(0, "gave up")
 
-    def bugs(self, project: str, q: str = "") -> tuple[list[dict], bool]:
-        """Bugs of a project (removed and uncounted ones too); and whether that was all of them."""
-        params = {"project": project, "counted": "0", "removed": "1", "sort": "id", **({"q": q} if q else {})}
+    def bugs(self, project: str, key: str = "") -> tuple[list[dict], bool]:
+        """Bugs of a project (removed and uncounted ones too); and whether that was all of them. With a key: the bug
+        with that ledger id (`key`, the exact lookup), narrowed by `q` too for a Studio without `key`; the caller
+        keeps only an exact match either way."""
+        params = {"project": project, "counted": "0", "removed": "1", "sort": "id"}
+        if key:
+            params |= {"key": key, "q": key}
         got = self.request("GET", "/api/v1/bugs?" + urllib.parse.urlencode(params))
         rows = [b for b in got.get("bugs", []) if b.get("project") == project]
         return rows, int(got.get("returned", len(rows))) >= int(got.get("total", 0))
@@ -160,6 +164,7 @@ class Studio:
         return self.request("GET", f"/api/v1/bugs/{int(bug_id)}")["bug"]
 
     def patch(self, bug_id: int, fields: dict) -> dict:
+        """The answer is only {ok, id} for a token without bugs:read; nothing here reads more of it."""
         return self.request("PATCH", f"/api/v1/bugs/{int(bug_id)}", fields, retry_5xx=False)
 
 
@@ -179,7 +184,7 @@ def find(studio: Studio, project: str, ids: list[str]) -> dict[str, dict]:
         return {i: by_key[i] for i in ids if i in by_key}
     found = {}
     for i in ids:
-        hit = [b for b in studio.bugs(project, q=i)[0] if b.get("key") == i]
+        hit = [b for b in studio.bugs(project, key=i)[0] if b.get("key") == i]
         if hit:
             found[i] = hit[0]
     return found

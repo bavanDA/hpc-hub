@@ -99,6 +99,7 @@ class FakeStudio:
         self.fail: list[tuple[int, dict]] = []  # answers to give first: (status, headers)
         self.patch_lands_then_502 = False
         self.redirect = False
+        self.key_lookup = True  # GET /api/v1/bugs?project=&key= (exact); False: a Studio that ignores key
 
     def handle(self, h: BaseHTTPRequestHandler, method: str):
         n = int(h.headers.get("Content-Length") or 0)
@@ -115,6 +116,7 @@ class FakeStudio:
         q = urllib.parse.parse_qs(url.query)
         if method == "GET" and url.path == "/api/v1/bugs":
             rows = [b for b in self.bugs.values() if b["project"] == q["project"][0]
+                    and (not q.get("key") or not self.key_lookup or q["key"][0] == b["key"])
                     and (not q.get("q") or q["q"][0].lower() in (b["key"] + b.get("title", "")).lower())]
             out = [{k: v for k, v in b.items() if k != "owner_note"} for b in rows[:self.list_limit]]
             return self.answer(h, 200, {"ok": True, "total": len(rows), "returned": len(out), "bugs": out})
@@ -128,6 +130,8 @@ class FakeStudio:
             if self.patch_lands_then_502:
                 self.patch_lands_then_502 = False
                 return self.answer(h, 502, {"ok": False, "message": "Bad gateway"})
+        if method == "PATCH":  # the Studio after the review fix: no bug in a PATCH answer
+            return self.answer(h, 200, {"ok": True, "id": b["id"]})
         return self.answer(h, 200, {"ok": True, "bug": b})
 
     @staticmethod
@@ -203,14 +207,15 @@ def test_running_again_does_not_add_the_note_twice(studio):
     assert run(client, ["H01"], pr=43).updated == ["H01"]  # a second fix of the same bug is noted too
 
 
-def test_more_bugs_than_one_list_holds_are_found_one_search_each(studio):
+@pytest.mark.parametrize("key_lookup", [True, False])
+def test_more_bugs_than_one_list_holds_are_found_one_lookup_each(studio, key_lookup):
     fake, client, _ = studio
-    fake.list_limit = 2
+    fake.list_limit, fake.key_lookup = 2, key_lookup
     report = run(client, ["H01", "TM-C05", "Z99"])
     assert report.updated == ["H01", "TM-C05"] and report.not_found == ["Z99"]
-    searched = [urllib.parse.parse_qs(urllib.parse.urlsplit(r[1]).query).get("q") for r in fake.requests
-                if r[0] == "GET"]
-    assert searched == [None, ["H01"], ["TM-C05"], ["Z99"]]
+    asked = [urllib.parse.parse_qs(urllib.parse.urlsplit(r[1]).query) for r in fake.requests if r[0] == "GET"]
+    assert [a.get("key") for a in asked] == [None, ["H01"], ["TM-C05"], ["Z99"]]
+    assert all(a["project"] == ["hpc-hub"] for a in asked)
     assert fake.bugs[4]["owner_status"] == "new"  # the search for H01 also finds H010; only the exact key counts
 
 
