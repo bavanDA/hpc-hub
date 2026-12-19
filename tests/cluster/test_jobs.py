@@ -92,8 +92,11 @@ def test_a_job_name_as_typed_is_listed_whole(cluster, sessions, name):
     assert listed(s)[job].name == name
 
 
-@pytest.mark.xfail(strict=True, reason="bug: a job name with '|' splits the squeue row (SQUEUE_FORMAT uses '|' as "
-                                       "its separator), so parse_jobs drops the job: it never shows on the Jobs page")
+BAR = ("bug: a job name with '|' splits the squeue row (SQUEUE_FORMAT uses '|' as its separator), so parse_jobs "
+       "drops the job: it never shows on the Jobs page")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=BAR)
 def test_a_job_name_with_a_bar_is_still_listed(cluster, sessions):
     job = cluster.sbatch("jdoe", "--job-name=fit|plot", *STD)
     s, _ = sessions.connect()

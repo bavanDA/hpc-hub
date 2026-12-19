@@ -65,6 +65,7 @@ ctld)
     wait "$ctld"
     ;;
 node)
+    for i in 0 1; do [ -e "/dev/fake_gpu$i" ] || mknod -m 666 "/dev/fake_gpu$i" c 1 3; done  # gres.conf's GPUs
     /usr/sbin/sshd -f /etc/ssh/sshd_config.node
     wait_port slurmctld 6817
     exec /usr/sbin/slurmd -D -N "$(hostname -s)"

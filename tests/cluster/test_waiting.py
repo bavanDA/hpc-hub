@@ -126,10 +126,12 @@ def test_a_reservation_for_a_few_nodes_is_no_maintenance(cluster, sessions):
 
 
 
-@pytest.mark.xfail(strict=True, reason="bug: Slurm 26's reason for a QoS the queue denies (\"Job's QOS not "
-                                       "permitted to use this partition (general denies debug,course including "
-                                       "debug)\") is not in job_text.REASONS, so the Jobs page says \"Waiting: ...\" "
-                                       "for a job that can never start (Wulver prints it today)")
+DENIED = ("bug: Slurm 26's reason for a QoS the queue denies (\"Job's QOS not permitted to use this partition "
+          "(general denies debug,course including debug)\") is not in job_text.REASONS, so the Jobs page says "
+          "\"Waiting: ...\" for a job that can never start (Wulver prints it today)")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=DENIED)
 def test_a_priority_the_queue_denies_is_said_to_never_start(cluster, sessions):
     job = cluster.sbatch("jdoe", "-p", "general", "-q", "debug", "--mem=500M", "--time=00:10:00")
     s, _ = sessions.connect()
