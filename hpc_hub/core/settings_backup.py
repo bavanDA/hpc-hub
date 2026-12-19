@@ -204,11 +204,11 @@ def _settings_of(files) -> dict[str, str]:
                 and not name.startswith(".")):
             continue
         if not isinstance(text, str):
-            raise BackupError(t("backend.core.backupBadSetting", file=name, where="not text"))
+            raise BackupError(t("backend.core.backupFileNotText", file=name))
         try:
             data = tomllib.loads(text) if name.endswith(".toml") else json.loads(text)
-        except (ValueError, RecursionError) as e:
-            raise BackupError(t("backend.core.backupBadSetting", file=name, where=str(e)[:100])) from None
+        except (ValueError, RecursionError):  # the parser's own words stay out: they are Python's, not ours
+            raise BackupError(t("backend.core.backupFileUnreadable", file=name)) from None
         if name in ("clusters.toml", "app.toml"):
             top = "clusters" if name == "clusters.toml" else "app"
             if not isinstance(data.get(top, {}), dict):

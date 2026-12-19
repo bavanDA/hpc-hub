@@ -149,9 +149,9 @@ def test_text_with_a_lone_surrogate_gets_an_answer(inbox, field):
 
 
 @pytest.mark.parametrize("path", ["/v1/reports", "/v1/bugs", "/v1/label"])
-@pytest.mark.parametrize("length", ["ten", "-1", "1e3", ""])
+@pytest.mark.parametrize("length", ["ten", "-1", "1e3", "", "\u00b2", "1\u00b9"])
 def test_a_content_length_that_is_not_a_number_gets_an_answer(inbox, path, length):
-    """A Content-Length that is not a number gets an answer."""
+    """A Content-Length that is not a number, Unicode digits included, gets an answer."""
     import http.client
     base, _ = inbox
     c = http.client.HTTPConnection("127.0.0.1", int(base.rsplit(":", 1)[1]), timeout=10)

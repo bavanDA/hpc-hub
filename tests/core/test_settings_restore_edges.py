@@ -60,6 +60,22 @@ def test_settings_the_dialog_would_refuse_are_refused_on_import_and_nothing_chan
     assert _untouched(folder) and not vault
 
 
+@pytest.mark.parametrize("files, key", [
+    ({"app.toml": {"app": {"appearance": "light"}}}, "backend.core.backupFileNotText"),
+    ({"app.toml": "[app\nappearance = 'light'\n"}, "backend.core.backupFileUnreadable"),
+    ({"layout.json": "{not json"}, "backend.core.backupFileUnreadable"),
+])
+def test_a_backup_file_that_is_no_settings_says_so_in_the_apps_words(home, files, key):
+    """The refusal reads from en.json: no English typed in the code ("not text") and no Python parser's words
+    (tomllib's "Expected ']'", json's "Expecting property name") in what the person sees."""
+    from hpc_hub.core.text import t
+    name = next(iter(files))
+    with pytest.raises(backup.BackupError) as e:
+        backup.restore({"files": files, "logins": []})
+    assert str(e.value) == t(key, file=name)
+    assert "not text" not in str(e.value) and "Expect" not in str(e.value)
+
+
 @pytest.mark.parametrize("login", [{"cluster": "wulver\n", "kind": "ssh"}, {"cluster": "wulver", "kind": "ssh\x00"},
                                    {"cluster": 5, "kind": "ssh"}, {"cluster": "wulver", "kind": "ssh", "username": 7}])
 def test_a_login_of_another_shape_is_left_out_of_the_import_and_its_summary(home, login):
