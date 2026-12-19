@@ -292,3 +292,15 @@ def test_writing_a_file_whose_name_ends_in_a_newline_replaces_that_file(tmp_path
     f.write_bytes(b"one\n")
     remote_fs.write_bytes(LocalShell(), str(f), b"two\n")
     assert f.read_bytes() == b"two\n" and sorted(p.name for p in tmp_path.iterdir()) == [name]
+
+
+@pytest.mark.parametrize("name", ["ends in a newline\n", "\n", "dir\n/"])
+@pytest.mark.xfail(strict=True, reason="MOVE_SH takes the name with $(basename), which drops its trailing newlines, "
+                   "so the file is moved under another name")
+def test_moving_a_file_whose_name_ends_in_a_newline_keeps_its_name(tmp_path, name):
+    """Sibling of the write_bytes test above: files.move keeps every name as it is."""
+    (tmp_path / "into").mkdir()
+    src = tmp_path / name
+    src.mkdir() if name.endswith("/") else src.write_bytes(b"x")
+    assert remote_fs.move(LocalShell(), [str(tmp_path) + "/" + name], str(tmp_path / "into")) == []
+    assert sorted(p.name for p in (tmp_path / "into").iterdir()) == [name.rstrip("/")]
