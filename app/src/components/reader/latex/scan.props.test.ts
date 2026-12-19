@@ -18,12 +18,12 @@ function reference(s: string): string {
 }
 
 describe('the LaTeX reader strips comments', () => {
-  it.fails('after a \\\\ line break, and keeps an escaped \\%', () => {
+  it('after a \\\\ line break, and keeps an escaped \\%', () => {
     expect(stripComments('Name \\\\% a note\nnext')).toBe('Name \\\\\nnext')
     expect(stripComments('50\\% done \\\\\\% kept % gone')).toBe('50\\% done \\\\\\% kept ')
   })
 
-  it.fails('as LaTeX would, on any line that keeps some text', async () => {
+  it('as LaTeX would, on any line that keeps some text', async () => {
     const tex = fc.array(fc.constantFrom('a', ' ', '\\', '%', '{', '}', 'x'), { maxLength: 12 }).map((c) => c.join(''))
     await fc.assert(fc.property(tex, (line) => {
       fc.pre(!/^[ \t]*%/.test(line))  // a line that is only a comment goes whole (the reader's own rule)
