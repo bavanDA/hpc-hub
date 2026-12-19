@@ -87,6 +87,33 @@ def test_summary_reads_odd_names_and_never_opens_files(tmp_path):
     assert set(names) <= set(listed) and "a/bad\udcffbyte" in listed
 
 
+@pytest.mark.xfail(strict=True, reason="VA-p13: find prints a link's target and the path in one record split by "
+                   "\\037, so a target that holds \\x1f shifts the path: the record names a file that isn't there")
+@pytest.mark.parametrize("target", ["/elsewhere\x1f40\x1fb/c", "\x1f", "t\x1f\x1f"])
+def test_a_link_whose_target_holds_the_separator_keeps_its_record(tmp_path, target):
+    """VA-p13: a group member can make a link in shared scratch whose target holds \\x1f; the scan's records (find's
+    real output, as the job runs it) still name each file as it is, the link as a link."""
+    import shutil
+    import subprocess
+    if not shutil.which("find") or subprocess.run(["find", "--version"], capture_output=True).returncode:
+        pytest.skip("GNU find runs the scan on the cluster")
+    scratch = tmp_path / "scratch"
+    (scratch / "a").mkdir(parents=True)
+    os.symlink(target, scratch / "a" / "link")
+    (scratch / "a" / "f.csv").write_text("x")
+    walk = scan.walk_command(str(scratch), True, Purge(days=0), 14, 0, 60)
+    stream = subprocess.run(["bash", "-c", walk], capture_output=True, env={**os.environ, "S": str(scratch)}).stdout
+    out = tmp_path / "out"
+    out.mkdir()
+    args = {"days": 30, "basis": "oldest", "horizon": 14, "now": NOW, "depth": 3, "busy": [], "expected": 0,
+            "scratch": str(scratch), "id": "x"}
+    s = summarize.summarize(io.BytesIO(stream), args, str(out))
+    listed = sorted(os.fsdecode(r).split("\x1f", 5)[5] for r in (out / "files.list0").read_bytes().split(b"\0") if r)
+    kinds = sorted(os.fsdecode(r).split("\x1f", 5)[4] for r in (out / "files.list0").read_bytes().split(b"\0") if r)
+    assert s["files"] == 2 and listed == ["a/f.csv", "a/link"] and kinds == ["f", "l"], (listed, kinds)
+    assert s["folders"][0]["links_out"] == 1
+
+
 def test_remote_scripts_run_on_old_python():
     for src in (scan.remote_source("classify", "summarize"), scan.remote_source("context"),
                 scan.remote_source("listfilter")):
