@@ -124,7 +124,7 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         f'{headless(agent, settings, chr(34) + "$DIR/task.md" + chr(34))} > "$OUT/$(date +%F-%H%M).md" 2>&1',
     ])
     lines = ["#!/bin/bash -l", f"#SBATCH --job-name={s.job_name}", '#SBATCH --output=logs/slurm-%j.out']
-    lines += [f"#SBATCH {a}" for a in slurm_args.resource_args(replace(profile, time=limits.slurm_time(s.minutes)))]
+    lines += slurm_args.sbatch_lines(replace(profile, time=limits.slurm_time(s.minutes)))
     return "\n".join(lines + ["", body, ""])
 
 

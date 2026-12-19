@@ -15,7 +15,7 @@ ID_RE = re.compile(r"^[0-9a-f]{6,32}$")
 
 
 def check_id(job_id: str) -> str:
-    if not ID_RE.match(job_id or ""):
+    if not ID_RE.fullmatch(job_id or ""):
         raise ValueError(t("backend.latex.assist.badJobId"))
     return job_id
 

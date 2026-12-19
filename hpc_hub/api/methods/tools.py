@@ -174,7 +174,7 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     s = hub().connected(cluster)
     a = _agent(agent)
     c = getattr(s.cfg, a.id)
-    if chat_id and not CHAT_ID.match(chat_id):
+    if chat_id and not CHAT_ID.fullmatch(chat_id):
         raise ValueError(t("backend.chat.badChatId"))
     folder = folder.strip() or "~"
     picked = _profile(c.compute if c.compute.cpus else s.cfg.profile, profile) if profile else None
@@ -277,7 +277,7 @@ def agent_restart(cluster: str, session: str, node: str = "", title: str = "", f
     except chat_view.NotSaved:  # nothing said to it yet: it starts as it first did
         found = {"chat_id": "", "folder": ""}
     chat_id = found["chat_id"]
-    if chat_id and not CHAT_ID.match(chat_id):
+    if chat_id and not CHAT_ID.fullmatch(chat_id):
         raise ValueError(t("backend.chat.badChatId"))
     folder = (found["folder"] or tmux.folder_of(s.ssh, session, node)) if chat_id else ""
     tmux.run(s.ssh, restart_line(a, run_as, session, node, chat_id, folder))
