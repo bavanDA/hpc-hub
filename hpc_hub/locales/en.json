@@ -7453,6 +7453,7 @@
       "noLimit": "no limit",
       "noScope": "No scope {scope}",
       "listFailed": "Could not list jobs",
+      "queueUnread": "Slurm didn't answer, so HPC Hub can't tell which jobs you have. Try again soon. ({why})",
       "badId": "Bad job id",
       "noNode": "Job {job} has no node",
       "openScript": "Open a job script first",

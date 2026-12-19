@@ -63,6 +63,8 @@ class _Server(asyncssh.SSHServer):
         if self.step == 2:
             return False
         self.sshd.duo.append(list(responses))
+        if self.sshd.trace:  # a push counted at the source, for the trace's check of pushes nobody asked for
+            self.sshd.trace.push()
         if len(self.sshd.duo) <= self.sshd.unanswered:
             return self._nobody()
         return list(responses) == ["1"]
@@ -86,6 +88,7 @@ class FakeSshd:
         self.unanswered = 0  # the first pushes, this many, that nobody answers
         self.maintenance = False  # down for maintenance: the banner says so, and every password is refused
         self.duo_off = False  # Duo says the account is disabled after the right password (Wulver, 2026-12-08)
+        self.trace = None  # a TraceRecorder (tests/trace/recorder.py) that gets each push
         self.key = asyncssh.generate_private_key("ssh-ed25519")
         self.server = None
         self.port = 0

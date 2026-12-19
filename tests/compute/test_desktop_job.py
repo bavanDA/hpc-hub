@@ -82,6 +82,13 @@ def test_an_ended_desktop_says_why():
         desktop_job.status("1", "@@state RUNNING|n0042|None\n")  # cut off
 
 
+@pytest.mark.parametrize("done", ["RUNNING", "PENDING", "CONFIGURING"])
+def test_a_squeue_that_failed_is_not_an_ended_desktop(done):
+    """squeue said nothing (Slurm busy after a wake) while sacct still has the job running: ask again."""
+    with pytest.raises(RuntimeError, match="Trying again"):
+        desktop_job.status("1", f"@@state \n@@done {done}\n@@display 3\n@@error \n@@end\n")
+
+
 def test_the_screen_size_stays_sane():
     assert "-geometry 640x480" in desktop_job.body(10, 10)
     assert "-geometry 7680x4320" in desktop_job.body(99999, 99999)

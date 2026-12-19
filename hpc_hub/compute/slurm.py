@@ -11,6 +11,10 @@ from ..core.ssh import SshError, SshMaster
 from ..core.text import t
 
 MAIN_JOB = "hpc-hub"  # the node the app asks for on connect
+# A job still in the queue (squeue's JOB STATE CODES), as app/src/components/jobs/states.ts has it. sacct saying
+# one of these while squeue says nothing means squeue failed, not that the job ended.
+STILL_ON = ("PENDING", "REQUEUED", "REQUEUE_FED", "REQUEUE_HOLD", "RESV_DEL_HOLD", "SPECIAL_EXIT", "RUNNING",
+            "CONFIGURING", "COMPLETING", "SUSPENDED", "STOPPED", "RESIZING", "SIGNALING", "STAGE_OUT")
 
 
 class SlurmError(Exception):
@@ -38,9 +42,16 @@ JOBS_FORMAT = "%i|%j|%N|%P"
 def find_job(ssh: SshMaster, names: list[str]) -> Job | None:
     res = ssh.run(f'squeue -h -u "$USER" -t PENDING,RUNNING -n {shlex.quote(",".join(names))} '
                   f"-o {shlex.quote(JOBS_FORMAT)}")
+    if res.returncode != 0:  # Slurm busy (Socket timed out): not "none", or a second one gets submitted
+        raise SlurmError(t("backend.jobs.queueUnread", why=_last(res.stderr) or f"exit code {res.returncode}"))
     jobs = [Job(*parts) for line in res.stdout.splitlines()
             if len(parts := line.strip().split("|")) == 4 and parts[0].isdigit()]
     return max(jobs, key=lambda j: int(j.job_id), default=None)
+
+
+def _last(text: str) -> str:
+    lines = text.strip().splitlines()
+    return lines[-1].strip() if lines else ""
 
 
 def default_account(ssh: SshMaster) -> str:
