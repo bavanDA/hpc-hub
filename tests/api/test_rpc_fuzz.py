@@ -145,11 +145,17 @@ def test_an_answer_that_cant_be_json_is_an_error_not_a_wait():
     assert got[0]["id"] == 6 and got[0]["error"]["code"] == -32603
 
 
-@pytest.mark.xfail(strict=True, reason="Server.send writes json.dumps' NaN as it is (allow_nan defaults to True); "
-                                       "JSON.parse in app/src/rpc.ts throws on it, so the call never resolves")
 def test_an_answer_with_nan_is_still_json_the_window_reads():
     got = _serve([_call(rid=7, name="fuzz.nan")])
-    assert [m["id"] for m in got] == [7]
+    assert [m["id"] for m in got] == [7] and got[0]["result"] is None
+
+
+def test_nan_and_infinity_deep_in_an_answer_are_null_and_the_rest_is_kept():
+    out = io.StringIO()
+    Server(out=out).send({"jsonrpc": "2.0", "id": 8, "result": {"su": [1.5, float("inf")], "rate": -float("inf"),
+                                                                 "used": (float("nan"), 2), "name": "jdoe"}})
+    assert _strict(out.getvalue()) == {"jsonrpc": "2.0", "id": 8,
+                                       "result": {"su": [1.5, None], "rate": None, "used": [None, 2], "name": "jdoe"}}
 
 
 def test_many_broken_and_good_requests_mixed_get_one_answer_each():
