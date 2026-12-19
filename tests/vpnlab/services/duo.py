@@ -5,7 +5,8 @@
   at once ("auto", Duo's automatic push) or an Access-Challenge carries Duo's menu ("challenge"), whose answer
   (1 push, 2 phone call, 3 texts, or a passcode) comes back in the next Access-Request.
 - The web sign-in's Duo page (idp.py) asks over HTTP: POST /web/push, GET /web/status.
-- Tests steer it and read it over HTTP (port 8080): /mode, /style, /maintenance, /pushes, /reset.
+- Tests steer it and read it over HTTP (port 8080): /mode, /style, /maintenance, /pushes, /reset. The login
+  node's PAM reads /said: why Duo last refused, which pam_duo shows and pam_radius_auth doesn't.
 
 Modes per user, or per user and origin (vpn, ssh, web): approve, deny, after:N (approve after N s), timeout:N (no
 answer, refused after N s), disabled, locked, passcode:CODE (only that passcode is taken; pushes are approved).
@@ -53,6 +54,7 @@ class Brain:
             self.tries: list[dict] = []  # every first-factor try: user, origin, ok
             self.challenges: dict[bytes, str] = {}  # RADIUS State -> user
             self.web: dict[str, dict] = {}  # web push transaction -> its state
+            self.said: dict[str, str] = {}  # "user@origin" -> why Duo last refused (not a wrong password)
 
     def mode(self, user: str, origin: str) -> str:
         with self.lock:
@@ -159,14 +161,17 @@ def answer(data: bytes) -> bytes | None:
     origin = origin_of(attrs.get(NAS_IDENTIFIER, b"").decode(errors="replace"))
     state = attrs.get(STATE)
 
-    def reply(code: int, text: str = "", extra: list[tuple[int, bytes]] | None = None) -> bytes:
+    def reply(code: int, text: str = "", extra: list[tuple[int, bytes]] | None = None, duo: bool = True) -> bytes:
         log(NAME, f"RADIUS {origin} {user}: {({2: 'accept', 3: 'reject', 11: 'challenge'})[code]} {text[:40]!r}")
+        if code == ACCESS_REJECT and duo and text:
+            with BRAIN.lock:  # for the login node's PAM to show, as pam_duo does (image/login.sh)
+                BRAIN.said[f"{user}@{origin}"] = text
         return packet(code, ident, request_auth, [*(extra or []), *messages(text)])
 
     if state is None:
         ok, why = BRAIN.first_factor(user, password, origin)
         if not ok:
-            return reply(ACCESS_REJECT, why)
+            return reply(ACCESS_REJECT, why, duo=False)  # the password's no: nothing of Duo's to show
         if off := BRAIN.account_off(user, origin):
             return reply(ACCESS_REJECT, off)
         with BRAIN.lock:
@@ -238,6 +243,10 @@ class Control(Handler):
             return self.send(200, "ok")
         if self.path_only == "/pushes":
             return self.send_json(BRAIN.snapshot())
+        if self.path_only == "/said":  # why Duo refused last, once (the login node's PAM shows it)
+            with BRAIN.lock:
+                text = BRAIN.said.pop(f"{self.query.get('user', '')}@{self.query.get('origin', 'ssh')}", "")
+            return self.send(200, text + "\n" if text else "")
         if self.path_only == "/web/status":
             with BRAIN.lock:
                 txn = BRAIN.web.get(self.query.get("txn", ""))

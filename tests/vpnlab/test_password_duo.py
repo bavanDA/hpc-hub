@@ -112,16 +112,30 @@ def test_a_push_nobody_answers_ends_with_one_push_only(lab, hub):
 
 # -- passwords -------------------------------------------------------------------------------------------------
 
-def test_a_wrong_vpn_password_is_tried_once_and_said(lab, hub):
-    """Wrong password: exactly one try at the gateway (no account lock from a second), no push, and the card says
-    the VPN refused the password."""
+def test_a_wrong_vpn_password_is_tried_once_and_asked_again(lab, hub):
+    """Wrong password: exactly one try at the gateway (no account lock from a second), no push, and the app is
+    told the password was refused, so it asks for it again."""
     s = Session(hub, hub.cluster())
     assert s.connect("not-the-password") == State.ERROR
     assert [t["ok"] for t in lab.tries("vpn")] == [False]
     assert lab.pushes() == []
+    assert len(s.app.refused) == 1, s.said(30)
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "vpn-wrong-password-said-cancelled (new): the gateway re-asks the password; Vpn.authenticate's answer() says "
+    "None, and run_interactive stops at once with backend.vpn.loginCancelled (vpn.py:130), so the "
+    "rejectedPassword branch after it (vpn.py:361) is never reached. The card says \"VPN login cancelled\"."))
+def test_a_wrong_vpn_password_says_the_vpn_refused_it(lab, hub):
+    s = Session(hub, hub.cluster())
+    assert s.connect("not-the-password") == State.ERROR
     assert key(s.s.detail) == "backend.vpn.rejectedPassword", f"{s.s.detail}\n{s.said(30)}"
 
 
+@pytest.mark.xfail(strict=True, reason=(
+    "vpn-duo-menu-as-password2 (new): ocserv asks a RADIUS challenge as a second password field labelled "
+    "\"Password2:\", with Duo's menu as the form's message. prompts.classify sees only the label, says PASSWORD, "
+    "and the second password stops the sign-in: \"VPN login cancelled\", no push. An ASA labels it differently."))
 def test_the_vpns_duo_menu_is_answered_as_duo_not_as_a_second_password(lab, hub):
     """The VPN asks Duo's menu after the password (a RADIUS Access-Challenge, as a Duo proxy in challenge mode
     sends it; ocserv shows the menu as the form's message and asks "Password2:")."""

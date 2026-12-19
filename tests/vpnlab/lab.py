@@ -215,14 +215,16 @@ class Lab:
         self.http("http://login.example.edu:8080/ctl/mode", {"mode": mode})
 
     # -- the gateways' own view --
-    def users(self, gateway: str = "gw-a") -> list[dict]:
-        """occtl's list of connected VPN sessions (a second one for jdoe means a sign-in wasn't reused)."""
+    def users(self, gateway: str = "gw-a", signed_in: bool = True) -> list[dict]:
+        """occtl's list of connected VPN sessions (a second one for jdoe means a sign-in wasn't reused). signed_in:
+        only those past the sign-in; occtl also lists a connection still signing in, as user "(none)"."""
         res = self.exec(gateway, "occtl", "-s", "/run/ocserv/occtl.socket", "--json", "show", "users", check=False)
         try:
             found = json.loads(res.stdout or "[]")
         except ValueError:
             raise LabError(f"occtl said: {res.stdout[:300]} {res.stderr[:300]}") from None
-        return found if isinstance(found, list) else []
+        found = found if isinstance(found, list) else []
+        return [u for u in found if u.get("Username") not in (None, "", "(none)")] if signed_in else found
 
     def wait_users(self, count: int, gateway: str = "gw-a", timeout: float = 20) -> list[dict]:
         deadline = time.monotonic() + timeout
@@ -289,8 +291,9 @@ class Lab:
         for gw in GATEWAYS:
             self.exec(gw, "sh", "-c", "iptables -F LAB; iptables -F LABIN; rm -f /run/lab/no-data-until-restart",
                       check=False)
-            for user in {u.get("Username") for u in self.users(gw)} - {None}:
-                self.kick(user, gw)
+            for session in self.users(gw, signed_in=False):  # by ID: one still signing in has no user name
+                self.exec(gw, "occtl", "-s", "/run/ocserv/occtl.socket", "terminate", "id", str(session.get("ID")),
+                          check=False)
         if self.compose("ps", "--status", "running", "-q", "dns", check=False).stdout.strip() == "":
             self.dns(True)
         self.exec("login", "sh", "-c", ": > /run/lab/banner", check=False)

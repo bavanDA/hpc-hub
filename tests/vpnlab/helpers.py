@@ -40,6 +40,7 @@ class App:
         self.codes: list[str] = []
         self.web: list[str] = []  # each web sign-in's login URL
         self.held_count = 0
+        self.refused: list[str] = []  # each password the session said was refused ("ssh" or "vpn")
         self.done = threading.Event()
 
     def state_changed(self, s):
@@ -68,6 +69,10 @@ class App:
 
     def held(self, s):
         self.held_count += 1
+
+    def password_refused(self, s, kind):
+        """The app forgets that saved password and asks for it again (api/methods/logins.password_refused)."""
+        self.refused.append(kind)
 
     def lost(self, s):
         pass

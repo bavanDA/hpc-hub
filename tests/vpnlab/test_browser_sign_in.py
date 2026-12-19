@@ -19,10 +19,14 @@ GW = "vpn4.example.edu"
 
 @pytest.fixture
 def app_page(monkeypatch, tmp_path):
-    """The app's own sign-in page, as on Windows and macOS: no sign-in window for openconnect."""
-    gone = tmp_path / "no-window"
-    monkeypatch.setattr(vpn_local, "SSO_BIN", gone)
-    monkeypatch.setattr(vpn_mod, "SSO_BIN", gone)
+    """The app's own sign-in page: openconnect can't open a browser (its "Failed to spawn external browser"; the
+    phone's has none), so the session signs in itself (vpn_sso). Without --external-browser at all, the runner's
+    openconnect would start the runner's own browser (xdg-open) and wait for it."""
+    cant = tmp_path / "no-window"
+    cant.write_text("not a program\n")
+    cant.chmod(0o644)
+    monkeypatch.setattr(vpn_local, "SSO_BIN", cant)
+    monkeypatch.setattr(vpn_mod, "SSO_BIN", cant)
 
 
 @pytest.mark.parametrize("family", ["two-step", "one-box"])

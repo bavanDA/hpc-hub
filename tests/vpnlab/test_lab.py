@@ -12,7 +12,8 @@ from hpc_hub.connect import vpn_sso
 
 def test_both_gateways_run_ocserv_1_6(lab):
     for gw in ("gw-a", "gw-sso"):
-        said = lab.exec(gw, "ocserv", "--version").stdout
+        res = lab.exec(gw, "ocserv", "--version")
+        said = res.stdout + res.stderr  # ocserv prints it on stderr
         found = re.search(r"\b(\d+)\.(\d+)\.\d+", said)
         assert found and (int(found[1]), int(found[2])) >= (1, 6), said
 
