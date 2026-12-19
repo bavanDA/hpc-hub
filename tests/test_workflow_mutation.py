@@ -174,14 +174,14 @@ def test_changed_lists_added_and_modified_files_not_deleted_ones(tmp_path, monke
 def test_the_summary_lists_what_survived():
     results = "    hpc_hub.core.stall.x_run__mutmut_1: killed\n    hpc_hub.core.stall.x_run__mutmut_2: survived\n" \
               "    hpc_hub.core.stall.x_ok__mutmut_1: no tests\n    hpc_hub.core.stall.x_ok__mutmut_2: timeout\n"
-    found, total = mutation.mutmut_outcomes(results)
+    found, total, *_ = mutation.mutmut_outcomes(results)
     assert total == 4 and found == ["`hpc_hub.core.stall.x_run__mutmut_2` (survived)",
                                     "`hpc_hub.core.stall.x_ok__mutmut_1` (no tests)"]
     report = {"files": {"src/rpc.ts": {"mutants": [
         {"status": "Killed", "mutatorName": "EqualityOperator", "location": {"start": {"line": 3}}},
         {"status": "Survived", "mutatorName": "BooleanLiteral", "location": {"start": {"line": 9}}},
         {"status": "NoCoverage", "mutatorName": "StringLiteral"}]}}}
-    assert mutation.stryker_outcomes(report) == (
+    assert mutation.stryker_outcomes(report)[:2] == (
         ["`src/rpc.ts:9` BooleanLiteral (Survived)", "`src/rpc.ts:?` StringLiteral (NoCoverage)"], 3)
 
 
@@ -235,7 +235,7 @@ def test_the_cli_writes_output_lines_and_refuses_unknown_commands(monkeypatch, c
     assert mutation.main(["mutmut-config"]) == 0
     assert "only_mutate=\n    hpc_hub/core/stall.py\n" in capsys.readouterr().out
     assert mutation.main(["nope"]) == 2
-    assert mutation.stryker_outcomes({"files": {}}) == ([], 0)  # nothing tested, not "all caught"
+    assert mutation.stryker_outcomes({"files": {}})[:2] == ([], 0)  # nothing tested, not "all caught"
 
 
 def tracked() -> list[str]:
