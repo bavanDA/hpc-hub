@@ -118,9 +118,12 @@ def test_a_new_node_that_breaks_still_answers(monkeypatch):
 
 # -- the VPN from before ---------------------------------------------------------------------------------------
 
-def test_a_vpn_note_that_cant_be_read_says_why_once(capsys):
+def test_a_vpn_note_that_cant_be_read_says_why_once(capsys, monkeypatch):
     """Unread, the VPN from before isn't picked up, and Connect starts a second one: the owner's rule is that HPC
     Hub's VPN outlives the window and is reused. Said once, not at every 30 s check."""
+    # what was said is kept for the process: a run before this one in the same process (mutmut runs the tests twice
+    # in one, its stats and then its clean run) had said it already, and this one saw it said 0 times
+    monkeypatch.setattr(vpn_android, "_said_note", set())
     note = runtime_dir() / "vpn-garbled.json"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("{not json")
