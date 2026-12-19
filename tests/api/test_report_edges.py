@@ -155,3 +155,39 @@ def test_text_with_a_lone_surrogate_gets_an_answer(inbox, field):
     body = {"kind": "user", "text": "Chat broke at", field: "cut emoji \ud83d here"}
     code, out = _post(base, json.dumps(body).encode())  # ensure_ascii: written as \ud83d, as the window does
     assert code in (201, 400), out
+
+
+@pytest.mark.parametrize("path", ["/v1/reports", "/v1/bugs", "/v1/label"])
+@pytest.mark.parametrize("length", ["ten", "-1", "1e3", ""])
+def test_a_content_length_that_is_not_a_number_gets_an_answer(inbox, path, length):
+    """VA-in1: int(Content-Length) ran before any try, so "ten" closed the connection with no answer."""
+    import http.client
+    base, _ = inbox
+    c = http.client.HTTPConnection("127.0.0.1", int(base.rsplit(":", 1)[1]), timeout=10)
+    c.putrequest("POST", path)
+    c.putheader("Content-Length", length)
+    c.putheader("Authorization", "Bearer test-owner-key")
+    c.endheaders()
+    try:
+        status = c.getresponse().status
+    except (http.client.RemoteDisconnected, ConnectionError) as e:
+        raise AssertionError(f"no answer: {e!r}") from None
+    finally:
+        c.close()
+    assert 400 <= status < 500
+
+
+@pytest.mark.parametrize("path", ["/v1/bugs", "/v1/label"])
+def test_the_owners_changes_nested_too_deep_get_an_answer(inbox, path):
+    """H13's sibling in owner_post: the board's changes are parsed the same way."""
+    base, _ = inbox
+    req = urllib.request.Request(base + path, data=b"[" * 50_000 + b"]" * 50_000,
+                                 headers={"Authorization": "Bearer test-owner-key"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            code = r.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except (urllib.error.URLError, ConnectionError) as e:
+        raise AssertionError(f"no answer: {e!r}") from None
+    assert 400 <= code < 500

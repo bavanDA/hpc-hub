@@ -123,3 +123,25 @@ def test_a_python_repr_with_a_secret_scrubs_the_same_twice(line):
     once = scrub(line)
     assert "hunter2" not in once and "abc123def" not in once
     assert scrub(once) == once
+
+
+@pytest.mark.parametrize("line", ["openconnect --pass=hunter2 vpn.example.edu", "tool --pwd=hunter2 x",
+                                  "duo --otp=482913 now", "passcode=482913", "PASSCODE: 482913", "pin=4829",
+                                  "mount -o user=jdoe,pass=hunter2 //files.example.edu/x"])
+def test_password_and_one_time_code_flags_are_hidden(line):
+    """H37: --pass=, --pwd=, --otp= and passcode= carried their secret into a report. The window's own copy
+    (app/src/components/report/diskLog.ts) hides the same keys."""
+    once = scrub(line)
+    assert "hunter2" not in once and "482913" not in once and "4829" not in once, once
+    assert scrub(once) == once
+
+
+def test_quoted_secrets_keep_their_quotes_so_what_follows_stays():
+    """H12: a quoted value is hidden inside its quotes, so the `)` or `.` after it is never taken the second time."""
+    rng = random.Random("quoted")
+    for case in range(CASES):
+        quote = rng.choice("'\"")
+        line = (random_text(rng, 8, chars=ALNUM + " (") + f"password={quote}{_token(rng, 10)}{quote}"
+                + rng.choice(AFTER) + random_text(rng, 8, chars=ALNUM + " ).,"))
+        once = scrub(line)
+        assert f"password={quote}<hidden>{quote}" in once and scrub(once) == once, (case, line, once)

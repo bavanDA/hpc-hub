@@ -176,6 +176,30 @@ describe('what is written', () => {
       'Could not save | at save (main.js:1) | at click (main.js:2)')
   })
 
+  it('leaves no part of a secret that the cut before hiding goes through (VA-p14)', () => {
+    const jwt = `eyJ${'a'.repeat(40)}.${'b'.repeat(40)}.${'c'.repeat(40)}`
+    const token = `ghp_${'Z'.repeat(36)}`
+    for (let at = LINE_MAX * 4 - 130; at < LINE_MAX * 4 + 5; at++) {
+      for (const secret of [jwt, token, `Bearer ${'k'.repeat(30)}`]) {
+        // blank lines go when the lines are made one: the secret's surviving part ends up inside LINE_MAX
+        const out = clean(`Could not sign in\n${' '.repeat(at)}\n${secret} after`)
+        for (const piece of ['aaaaaaaa', 'bbbbbbbb', 'cccccccc', 'ZZZZZZZZ', 'kkkkkkkk', 'eyJaaa', 'ghp_Z']) {
+          expect(out).not.toContain(piece)
+        }
+      }
+    }
+  })
+
+  it('hides passcode and one-time code flags as the backend does (H37)', () => {
+    for (const line of ['passcode=482913', 'duo --otp=482913', 'vpn --pass=482913', 'tool --pwd=482913', 'pin=482913']) {
+      expect(clean(line)).not.toContain('482913')
+    }
+  })
+
+  it('keeps a quoted secret in its quotes, so what follows stays (H12)', () => {
+    expect(clean("Login(username='jdoe', password='s3cret-pw') ok")).toBe("Login(username='jdoe', password='<hidden>') ok")
+  })
+
   it('hides a private key whole', () => {
     const out = clean('key: -----BEGIN OPENSSH PRIVATE KEY-----\nabc\ndef\n-----END OPENSSH PRIVATE KEY----- done')
     expect(out).not.toContain('abc')

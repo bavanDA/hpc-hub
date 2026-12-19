@@ -342,3 +342,12 @@ def test_only_the_boards_own_files_are_served_by_name(inbox):
     assert raw_get(base, "/v1/board.js", key="")[0] == 200
     for path in ("/v1/inbox.py", "/v1/../inbox.py", "/v1/board.js/../inbox.py", "/v1/key"):
         assert raw_get(base, path, key="")[0] in (401, 404), path
+
+
+@pytest.mark.parametrize("bug_id", ["crash\n", "crash ", "crash\nother", "Crash"])
+def test_a_bug_label_is_the_whole_value_or_refused(inbox, bug_id):
+    """VA-b2: LABEL.match let "crash\\n" in ($ matches before a final newline); labels_of() splits on whitespace,
+    so that bug's reports then read as done while it is open."""
+    _, mod = inbox
+    with pytest.raises(ValueError):
+        mod.save_bug(mod.Inbox.con, {"id": bug_id, "title": "it crashes"})
