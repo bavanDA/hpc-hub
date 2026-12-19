@@ -7,6 +7,7 @@ from hpc_hub.agents import catalog, schedules
 from hpc_hub.backup import copy, remind, scan
 from hpc_hub.backup.model import Purge
 from hpc_hub.compute import sbatch
+from hpc_hub.compute.slurm import SlurmError
 from hpc_hub.core.config import AgentSettings, ComputeProfile
 
 PURGE = Purge(days=30, basis="mtime")
@@ -42,7 +43,7 @@ def header(text: str) -> list[str]:
 def test_an_extra_option_with_a_line_break_never_leaves_its_sbatch_line(writer, extra):
     try:
         text = str(WRITERS[writer](ComputeProfile(extra_args=extra)))
-    except ValueError:  # SlurmError is one: refusing it is right too
+    except (ValueError, SlurmError):  # refusing it is right too
         return
     assert all(ln.startswith(("#!", "#SBATCH")) for ln in header(text)), header(text)
 
@@ -50,7 +51,6 @@ def test_an_extra_option_with_a_line_break_never_leaves_its_sbatch_line(writer, 
 def test_a_hand_written_extra_option_with_a_newline_is_refused_before_sbatch(tmp_path):
     """The variant analysis' case (V-c1): clusters.toml as a hand edit or a restored backup can hold it."""
     from hpc_hub.compute import slurm_args
-    from hpc_hub.compute.slurm import SlurmError
     from hpc_hub.core import config
     cid = config.default_clusters()[0].id
     f = tmp_path / "clusters.toml"
@@ -68,6 +68,6 @@ def test_a_job_name_with_a_line_break_never_leaves_its_sbatch_line(name):
     """Sibling: sbatch.batch_script wrote --job-name and --output without directive()."""
     try:
         text = sbatch.batch_script(ComputeProfile(), name, "true")
-    except ValueError:
+    except (ValueError, SlurmError):
         return
     assert all(ln.startswith(("#!", "#SBATCH")) for ln in header(text)), header(text)
