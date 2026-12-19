@@ -85,6 +85,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # the update key is a secret of the release environment, which only main can use: a quick fix comes from main
+    environment: release
     permissions:
       contents: write
       # the build records (gh attestation verify <file> --repo bavanDA/hpc-hub)

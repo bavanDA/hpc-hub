@@ -230,6 +230,17 @@ def sshd(tmp_path, monkeypatch):
     server.stop()
 
 
+@pytest.fixture
+def trace(tmp_path):
+    """Opt in: a TraceRecorder (tests/trace/recorder.py) the fakes write what they saw to. At teardown the checker
+    must find no contradiction: no second job for one intent, no push you didn't ask for, no job let go on a poll
+    that didn't say it ended. The trace stays in tmp_path/trace.jsonl to read."""
+    from tests.trace.recorder import TraceRecorder
+    recorder = TraceRecorder(tmp_path / "trace.jsonl")
+    yield recorder
+    recorder.verify()
+
+
 @pytest.fixture(autouse=True)
 def _gnu_tools_for_the_stand_in_cluster(request, monkeypatch):
     """macOS: a test whose stand-in cluster needs GNU tools gets Homebrew's first in PATH, as a cluster has them.

@@ -1,0 +1,8 @@
+{"event":"accepted","intent":"i1","job":"j1"}
+{"event":"accepted","intent":"i1","job":"j1"}
+{"event":"accepted","intent":"i2","job":"j2"}
+{"event":"push","origin":"user"}
+{"event":"refresh","poll":"p1","job":"j1","result":"unknown"}
+{"event":"refresh","poll":"p2","job":"j1","result":"ended"}
+{"event":"remove","poll":"p2","job":"j1"}
+{"event":"end"}

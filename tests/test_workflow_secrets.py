@@ -1,5 +1,7 @@
-"""The update key signs what every HPC Hub installs: no step that runs npm packages' code may see it."""
+"""The update key signs what every HPC Hub installs: no step that runs npm packages' code may see it, and only jobs
+of the release environment (main only) get it."""
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,3 +44,46 @@ def test_only_fsevents_needs_an_install_script():
     lock = json.loads((ROOT / "app" / "package-lock.json").read_text())
     scripts = [k for k, v in lock["packages"].items() if v.get("hasInstallScript")]
     assert scripts in ([], ["node_modules/fsevents"]), scripts
+
+
+# --- the release environment ----------------------------------------------------------------------------------------
+# The signing secrets live in the release environment, which only main can use (docs/releasing.md): a job may name one
+# only if it enters that environment, and a release, a beta and a quick fix always do.
+
+SIGNING = re.compile(r"secrets\.(TAURI_SIGNING_PRIVATE_KEY|MACOS_SIGN_P12)")  # and their _PASSWORD secrets
+ALWAYS = "    environment: release\n"
+RELEASES_AND_MAIN = ("    environment: ${{ (inputs.publish || inputs.beta || github.ref == 'refs/heads/main') "
+                     "&& 'release' || '' }}\n")
+
+
+def jobs(workflow: Path) -> dict[str, str]:
+    """Each job's text, by name: from its name line to the next line indented exactly two spaces."""
+    text = workflow.read_text(encoding="utf-8")
+    body = text[text.index("\njobs:\n") + len("\njobs:\n"):]
+    starts = [m for m in re.finditer(r"^  ([A-Za-z0-9_-]+):\n", body, re.M)]
+    return {m.group(1): body[m.start():starts[i + 1].start() if i + 1 < len(starts) else len(body)]
+            for i, m in enumerate(starts)}
+
+
+def test_signing_secrets_are_only_in_jobs_of_the_release_environment():
+    found = {}
+    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = workflow.read_text(encoding="utf-8")
+        before_jobs = text[:text.index("\njobs:\n")]
+        assert not SIGNING.search(before_jobs), workflow.name  # never workflow-wide
+        for name, job in jobs(workflow).items():
+            if SIGNING.search(job):
+                head = job[:job.index("    steps:\n")] if "    steps:\n" in job else job
+                found[f"{workflow.name}:{name}"] = head
+    assert set(found) == {"build.yml:installers", "quick-fix.yml:sign"}, sorted(found)
+    assert RELEASES_AND_MAIN in found["build.yml:installers"]
+    assert ALWAYS in found["quick-fix.yml:sign"]
+
+
+def test_publishing_jobs_need_the_jobs_that_entered_the_environment():
+    """A release or beta publishes only after the installers ran in the release environment; a quick fix publishes
+    from its signing job, which is always in it."""
+    release = jobs(ROOT / ".github" / "workflows" / "build.yml")["release"]
+    assert "needs: [installers, tests]" in release and "    if: inputs.publish || inputs.beta\n" in release
+    sign = jobs(ROOT / ".github" / "workflows" / "quick-fix.yml")["sign"]
+    assert "gh release upload beta" in sign
