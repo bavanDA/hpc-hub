@@ -137,10 +137,6 @@ def test_installing_a_skill_with_an_odd_folder_name_copies_it_there(tmp_path, fo
 
 @posix
 @pytest.mark.parametrize("neighbour, folder", [("notes", "notes|old"), ("backslash", "back\\slash")])
-@pytest.mark.xfail(strict=True, reason="skills.SCAN hands the folder to awk -v, which reads backslash escapes "
-                   "('back\\slash' becomes 'backslash'), and prints path|name|description, which parse splits on the "
-                   "first | ('notes|old' becomes 'notes'): the folder is listed as its neighbour, so Remove on it "
-                   "deletes the neighbour, and the real folder is never listed")
 def test_a_skill_folder_with_a_bar_or_backslash_lists_as_itself(tmp_path, neighbour, folder):
     skill(tmp_path, neighbour)
     skill(tmp_path, folder)
@@ -149,10 +145,6 @@ def test_a_skill_folder_with_a_bar_or_backslash_lists_as_itself(tmp_path, neighb
 
 
 @posix
-@pytest.mark.xfail(strict=True, reason="skills.SCAN's awk takes a first line that isn't exactly '---' as no front "
-                   "matter, so a SKILL.md with Windows line ends ('---\\r') is never listed: the catalog's own files "
-                   "on a Windows checkout (no eol attribute for them in .gitattributes, core.autocrlf), sent by "
-                   "skills.install_local, never show as added")
 def test_a_skill_file_with_windows_line_ends_lists_as_added(tmp_path):
     skill(tmp_path, "tdd", "---\r\nname: tdd\r\ndescription: Test first.\r\n---\r\nbody\r\n")
     [found] = scan(tmp_path)

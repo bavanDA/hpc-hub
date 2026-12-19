@@ -17,13 +17,22 @@ MANAGED = ("/synced/", "/.system/")
 REPOS = ".hpc-hub/skill-repos"
 DEFAULT_REPO = "https://github.com/mattpocock/skills.git"
 
-# prints: path|name|description for every SKILL.md under the given folders
+# prints name<US>description<US>path (US: the unit separator, \x1f) for every SKILL.md under the given folders. The
+# path comes last and whole, so a folder named with | or \ lists as itself (H27: awk -v read backslash escapes, and a
+# split on the first | named the neighbour, which Remove then deleted); a separator in a name or description is
+# dropped. A folder whose name holds a line break can't be named on one line: it isn't listed. Windows line ends
+# (CRLF) are read as line ends (H28).
+SEP = "\x1f"
 SCAN = r"""for base in "$@"; do
   [ -d "$base" ] || continue
-  find -L "$base" -maxdepth 6 -name SKILL.md -not -path '*/.git/*' 2>/dev/null | sort | while IFS= read -r f; do
-    awk -v path="$(dirname "$f")" 'NR==1 && $0!="---" {bad=1; exit} /^---/ {n++; if (n==2) exit; next}
+  find -L "$base" -maxdepth 6 -name SKILL.md -not -path '*/.git/*' -print0 2>/dev/null | sort -z |
+  while IFS= read -r -d '' f; do
+    case "$f" in *$'\n'*|*$'\r'*) continue ;; esac
+    HPCHUB_SKILL="$(dirname "$f")" awk 'BEGIN {path = ENVIRON["HPCHUB_SKILL"]} {sub(/\r$/, "")}
+      NR==1 && $0!="---" {bad=1; exit} /^---/ {n++; if (n==2) exit; next}
       /^name:/ {sub(/^name: */, ""); name=$0} /^description:/ {sub(/^description: */, ""); desc=$0}
-      END {if (!bad) {gsub(/^"|"$/, "", desc); print path "|" name "|" desc}}' "$f"
+      END {if (!bad) {gsub(/^"|"$/, "", desc); gsub(/\037/, "", name); gsub(/\037/, "", desc)
+                      printf "%s\037%s\037%s\n", name, desc, path}}' "$f"
   done
 done"""
 
@@ -43,10 +52,10 @@ class Skill:
 
 def parse(text: str, target: str = "") -> list[Skill]:
     out = []
-    for line in text.splitlines():
-        parts = line.split("|", 2)
-        if len(parts) == 3 and parts[0].startswith("/"):
-            path, name, desc = parts
+    for line in text.split("\n"):
+        parts = line.split(SEP, 2)
+        if len(parts) == 3 and parts[2].startswith("/"):
+            name, desc, path = parts
             out.append(Skill(path, name or path.rsplit("/", 1)[-1], desc.strip(), target,
                              any(m in path + "/" for m in MANAGED)))
     return out
