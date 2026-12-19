@@ -272,6 +272,31 @@ def test_changes_to_the_same_file_can_still_come_along(repo, sh):
     assert "\\section{More}" in text and "twice" in text
 
 
+# Git allows ; $ ( ) { } ` | & < > ' " in branch and remote names (not spaces): a name someone else picked is data,
+# never shell. ${IFS} stands in for the space git refuses.
+HOSTILE_BRANCH = "x;touch${IFS}pwned"
+HOSTILE_REMOTE = "r;touch${IFS}pwned${IFS}"  # what follows it (/branch) becomes a second file
+
+
+def test_keep_on_a_branch_named_like_shell_runs_no_shell(repo, sh, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _two_branches(repo)
+    git(repo, "checkout", "-q", "-b", HOSTILE_BRANCH)
+    (repo / "sections/appendix.tex").write_text(APPENDIX.replace("once more", "three times"))
+    r = branches.switch(sh, str(repo), "reviewer-2", "keep", lambda s: None)
+    assert not (tmp_path / "pwned").exists(), "the branch name ran as shell"
+    assert r["kept"] == 1 and r["from"] == HOSTILE_BRANCH
+    assert git(repo, "rev-parse", "-q", "--verify", f"refs/hpc-hub/aside/{HOSTILE_BRANCH}", check=False).strip()
+
+
+def test_a_remote_named_like_shell_runs_no_shell(repo, sh, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    git(repo, "remote", "add", HOSTILE_REMOTE, str(tmp_path / "nowhere.git"))
+    with pytest.raises(GitError):
+        branches.check(sh, str(repo), "no-such-branch")
+    assert not (tmp_path / "pwned").exists(), "the remote name ran as shell"
+
+
 def test_new_branch(repo, sh):
     (repo / "x.tex").write_text("x\n")
     assert branches.new_branch(sh, str(repo), "camera-ready") == "camera-ready"
