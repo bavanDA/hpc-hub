@@ -1,5 +1,5 @@
 fn main() {
-    // Threat model L01: the app's own commands, listed, so Tauri's ACL decides who may call each one. No window gets
+    // The app's own commands, listed, so Tauri's ACL decides who may call each one. No window gets
     // a command unless capabilities/ grants it: main gets them all, tab-* the backend, terminals, links and the
     // clipboard, and the sign-in and key page windows (someone else's page) none. src/ipc.rs checks the same in
     // each command, and its tests keep this list, lib.rs's generate_handler! and capabilities/ in step.

@@ -1,8 +1,7 @@
 """The part of a host name one owner holds (its registrable domain, "site"), by the Public Suffix List.
 
 vpn.njit.edu -> njit.edu, vpn.ox.ac.uk -> ox.ac.uk, vpn.uni.k12.tx.us -> uni.k12.tx.us, jdoe.github.io ->
-jdoe.github.io. Before 2026-12 the sign-in took a host's last two labels (three under a country's ac, co, edu...), so
-every host under tx.us, gob.mx or github.io counted as one site and could get the saved password (threat model L08).
+jdoe.github.io.
 
 public_suffix_list.dat next to this file is https://publicsuffix.org/list/public_suffix_list.dat, unchanged (MPL-2.0,
 its header says so). app/src-tauri/src/psl.rs reads the same file into the desktop and phone apps;
@@ -16,7 +15,7 @@ from functools import cache
 from pathlib import Path
 
 LIST = Path(__file__).with_name("public_suffix_list.dat")
-# Sign-in services where anyone can make a tenant (uni.okta.com, attacker.okta.com) that the list doesn't name: each
+# Sign-in services where anyone can make a tenant (uni.okta.com, other.okta.com) that the list doesn't name: each
 # tenant is a site of its own. The same in app/src-tauri/src/psl.rs.
 TENANTS = ("okta.com", "okta-emea.com", "oktapreview.com")
 

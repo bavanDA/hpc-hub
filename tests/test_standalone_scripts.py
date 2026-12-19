@@ -29,7 +29,7 @@ def test_the_spec_ships_them_as_source():
 
 
 def test_the_spec_ships_the_public_suffix_list():
-    """sso.py loads psl.py by path, and psl.py reads the list next to it (threat model L08)."""
+    """sso.py loads psl.py by path, and psl.py reads the list next to it."""
     spec = (PKG.parent / "packaging" / "backend.spec").read_text()
     assert '"public_suffix_list.dat"' in spec and (PKG / "connect" / "public_suffix_list.dat").is_file()
 

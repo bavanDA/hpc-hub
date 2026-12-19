@@ -147,7 +147,7 @@ def site(host: str) -> str:
 
 def may_fill(uri: str, start: str) -> bool:
     """Type the password only over https, on the sign-in start page's own host or site or a known sign-in host,
-    so a link or redirect to another site never gets it (nor a neighbour on a shared suffix, threat model L08). A
+    so a link or redirect to another site never gets it (nor a neighbour on a shared suffix). A
     host under the site counts only when its own site is that site: a public suffix under it (student pages) is
     someone else's."""
     page = urlparse(uri)

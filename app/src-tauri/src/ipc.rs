@@ -1,4 +1,4 @@
-//! Which windows may call HPC Hub's commands (threat model L01). The main window may call all of them; the tab
+//! Which windows may call HPC Hub's commands. The main window may call all of them; the tab
 //! and file windows it opens (tab-3, tab-file-7) the backend, terminals, links and the clipboard. The sign-in and
 //! key page windows (sso-*, key-page-*) show someone else's page and may call none. Two locks that say the same:
 //! build.rs lists the commands (AppManifest), so Tauri refuses any that capabilities/ doesn't grant the window,
@@ -148,7 +148,7 @@ mod tests {
             .collect()
     }
 
-    /// TM-L01: a window that shows someone else's page (a sign-in, a key page) must not reach the backend or the
+    /// A window that shows someone else's page (a sign-in, a key page) must not reach the backend or the
     /// terminals. Every command checks which window called it before it does anything.
     #[test]
     fn every_command_checks_its_window_first() {
@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(checked, registered());
     }
 
-    /// TM-L01: the ACL lists the app's commands (build.rs), so Tauri itself refuses a command no capability grants
+    /// The ACL lists the app's commands (build.rs), so Tauri itself refuses a command no capability grants
     /// the window: the main window all of them, the tab windows the ones their code checks for (app_window).
     #[test]
     fn the_acl_grants_the_commands_only_to_the_apps_own_windows() {

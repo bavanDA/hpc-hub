@@ -126,7 +126,7 @@ pub fn site(host: &str) -> String {
 }
 
 /// Type the password only over https, on the sign-in start page's own host or site or a known sign-in host, so a
-/// link or redirect to another site never gets it (nor a neighbour on a shared suffix, threat model L08). A host
+/// link or redirect to another site never gets it (nor a neighbour on a shared suffix). A host
 /// under the site counts only when its own site is that site: a public suffix under it (student pages) is someone
 /// else's. Okta only as the university's own tenant.
 pub fn may_fill(uri: &str, start: &str) -> bool {
@@ -702,12 +702,12 @@ mod tests {
         assert!(!may_fill("https://uni.edu.evil.example/login", start));
         assert!(!may_fill("https://evil.example/?next=uni.edu", start));
         assert!(may_fill("https://uni.okta.com/app/saml", start));
-        assert!(!may_fill("https://attacker.okta.com/app/saml", start));
+        assert!(!may_fill("https://other.okta.com/app/saml", start));
         assert!(!may_fill("not a url", start));
         assert!(!may_fill("https://idp.uni.edu/login", "about:blank"));
     }
 
-    /// Threat model L08: the site is the registrable domain by the Public Suffix List, not the last two or three
+    /// The site is the registrable domain by the Public Suffix List, not the last two or three
     /// labels. tests/connect/psl_cases.json: the list's own tests and HPC Hub's cases (psl.py answers them too).
     #[test]
     fn site_is_the_registrable_domain() {
@@ -723,16 +723,16 @@ mod tests {
     #[test]
     fn the_password_never_goes_to_a_neighbour_on_a_shared_suffix() {
         for (start, neighbour, own) in [
-            ("https://vpn.uni.k12.tx.us/", "https://evil.k12.tx.us/login", "https://idp.uni.k12.tx.us/"),
-            ("https://vpn.uni.gob.mx/", "https://evil.gob.mx/", "https://sso.uni.gob.mx/"),
-            ("https://jdoe.github.io/vpn", "https://evil.github.io/", "https://jdoe.github.io/idp"),
-            ("https://sso.uni.herokuapp.com/", "https://evil.herokuapp.com/", "https://idp.uni.herokuapp.com/"),
-            ("https://uni.okta.com/app/vpn", "https://attacker.okta.com/", "https://uni.okta.com/login"),
-            ("https://github.io/", "https://evil.github.io/", "https://github.io/login"),
+            ("https://vpn.uni.k12.tx.us/", "https://other.k12.tx.us/login", "https://idp.uni.k12.tx.us/"),
+            ("https://vpn.uni.gob.mx/", "https://other.gob.mx/", "https://sso.uni.gob.mx/"),
+            ("https://jdoe.github.io/vpn", "https://other.github.io/", "https://jdoe.github.io/idp"),
+            ("https://sso.uni.herokuapp.com/", "https://other.herokuapp.com/", "https://idp.uni.herokuapp.com/"),
+            ("https://uni.okta.com/app/vpn", "https://other.okta.com/", "https://uni.okta.com/login"),
+            ("https://github.io/", "https://other.github.io/", "https://github.io/login"),
             // a public suffix under the university's own domain (student pages): someone else's site
-            ("https://vpn.rit.edu/", "https://evil.git-pages.rit.edu/login", "https://idp.rit.edu/"),
+            ("https://vpn.rit.edu/", "https://other.git-pages.rit.edu/login", "https://idp.rit.edu/"),
             ("https://vpn.rit.edu/", "https://git-pages.rit.edu/", "https://rit.edu/"),
-            ("https://vpn.amazonaws.com/", "https://evil.us-east-1.elb.amazonaws.com/", "https://sso.amazonaws.com/"),
+            ("https://vpn.amazonaws.com/", "https://other.us-east-1.elb.amazonaws.com/", "https://sso.amazonaws.com/"),
         ] {
             assert!(!may_fill(neighbour, start), "{neighbour} from {start}");
             assert!(may_fill(own, start), "{own} from {start}");

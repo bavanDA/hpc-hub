@@ -1,4 +1,4 @@
-//! Which webviews may call the phone app's commands (threat model L01, as app/src-tauri/src/ipc.rs): the app's one
+//! Which webviews may call the phone app's commands (as app/src-tauri/src/ipc.rs): the app's one
 //! window, "main". Web sign-ins open in Android's own WebView (WebSignInPlugin.kt), which has no Tauri IPC; should a
 //! Tauri window ever show someone else's page, it gets no command. Two locks that say the same: build.rs lists the
 //! commands (AppManifest) and capabilities/default.json grants them to main only, and each command checks its caller
@@ -40,7 +40,7 @@ mod tests {
         names(between(&read("src/lib.rs"), "generate_handler![", "]"))
     }
 
-    /// TM-L01: every #[tauri::command] in src/ starts by checking that the app's own window called it.
+    /// Every #[tauri::command] in src/ starts by checking that the app's own window called it.
     #[test]
     fn every_command_checks_its_window_first() {
         let mut checked = BTreeSet::new();
@@ -62,7 +62,7 @@ mod tests {
         assert_eq!(checked, registered());
     }
 
-    /// TM-L01: the ACL lists the app's commands (build.rs) and grants them to the main window only.
+    /// The ACL lists the app's commands (build.rs) and grants them to the main window only.
     #[test]
     fn the_acl_grants_the_commands_only_to_the_main_window() {
         let manifest = names(between(&read("build.rs"), ".commands(&[", "])"));

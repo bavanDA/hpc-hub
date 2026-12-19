@@ -115,7 +115,7 @@ const DONE_USER: &str = "__hpcHubDoneUser__";
 const DONE_PASS: &str = "__hpcHubDonePass__";
 
 /// The part of a host name one owner holds, by the Public Suffix List (psl.rs, the desktop's): vpn.njit.edu ->
-/// njit.edu, jdoe.github.io -> jdoe.github.io; "" for a public suffix itself (github.io), threat model L08.
+/// njit.edu, jdoe.github.io -> jdoe.github.io; "" for a public suffix itself (github.io).
 fn site(host: &str) -> String {
     crate::psl::registrable(host)
 }
@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(site("access.yale.edu"), "yale.edu");
     }
 
-    /// Threat model L08: the site the password may go to is the registrable domain by the Public Suffix List, not
+    /// The site the password may go to is the registrable domain by the Public Suffix List, not
     /// the last two or three labels (the cases app/src-tauri/src/sso.rs and hpc_hub/connect/psl.py answer too).
     #[test]
     fn site_is_the_registrable_domain() {
@@ -356,7 +356,7 @@ mod tests {
         }
     }
 
-    /// A neighbour on a shared suffix is neither the site nor one of the hosts (threat model L08).
+    /// A neighbour on a shared suffix is neither the site nor one of the hosts.
     #[test]
     fn the_login_goes_only_to_the_start_pages_own_site() {
         let targets = |url: &str| fill_targets(&Url::parse(url).unwrap());
@@ -368,11 +368,11 @@ mod tests {
         assert!(hosts.contains(&"github.io".to_string()) && !hosts.iter().any(|h| h.ends_with(".github.io")));
         let (site, hosts, _) = targets("https://uni.okta.com/app/vpn");
         assert_eq!(site, "uni.okta.com");
-        assert!(!hosts.iter().any(|h| h == "attacker.okta.com"));
+        assert!(!hosts.iter().any(|h| h == "other.okta.com"));
     }
 
     /// A public suffix under the start page's own site (student pages, a cloud's hosts) is someone else's:
-    /// WebSignInPlugin.kt refuses a host equal to or under each of these (threat model L08).
+    /// WebSignInPlugin.kt refuses a host equal to or under each of these.
     #[test]
     fn the_login_never_goes_to_a_public_suffix_under_the_site() {
         let (site, _, not_under) = fill_targets(&Url::parse("https://vpn.rit.edu/").unwrap());

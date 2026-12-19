@@ -8,7 +8,7 @@ mod backend;
 mod duo;
 mod ipc;
 mod phone;
-// the desktop's own file: one Public Suffix List and one reading of it (threat model L08)
+// the desktop's own file: one Public Suffix List and one reading of it
 #[path = "../../../app/src-tauri/src/psl.rs"]
 mod psl;
 mod scan;

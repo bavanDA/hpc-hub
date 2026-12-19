@@ -3,7 +3,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
     }
-    // Threat model L01: the app's own commands, listed, so Tauri's ACL decides who may call each one:
+    // The app's own commands, listed, so Tauri's ACL decides who may call each one:
     // capabilities/default.json grants them to the main window only. src/ipc.rs checks the same in each command, and
     // its tests keep this list, lib.rs's generate_handler! and the capability in step.
     let commands = tauri_build::AppManifest::new().commands(&[
