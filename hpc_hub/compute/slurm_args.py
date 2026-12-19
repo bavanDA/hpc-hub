@@ -10,6 +10,7 @@ from .job_text import joined
 from .slurm import SlurmError
 
 SAFE = re.compile(r"^[A-Za-z0-9_.,:=+-]*$")
+PLAIN = re.compile(r"[^\s'\"\\#]*")
 TIME = re.compile(r"^(\d+-)?\d{1,2}(:\d{2}){0,2}$")
 
 
@@ -44,6 +45,19 @@ def resource_args(p: ComputeProfile) -> list[str]:
     if p.gpus:
         args.append(gpus.gres_arg(p.gpu_type, p.gpus))
     return args + shlex.split(p.extra_args)
+
+
+def directive(arg: str) -> str:
+    """One option as an #SBATCH line has it. sbatch splits the line at spaces, takes quotes and a backslash before
+    any character, and a # starts a comment (get_argument in Slurm's src/sbatch/opt.c), so an option with any of
+    those goes in double quotes, with a backslash before each " and \\ in it."""
+    if PLAIN.fullmatch(arg):
+        return arg
+    return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def sbatch_lines(p: ComputeProfile) -> list[str]:
+    return [f"#SBATCH {directive(a)}" for a in resource_args(p)]
 
 
 def checked(p: ComputeProfile) -> None:
