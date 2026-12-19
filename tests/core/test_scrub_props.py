@@ -1,0 +1,125 @@
+"""The bug report scrubber (core/scrub.py) as properties: secrets made up at random, inside log lines made up at
+random, never survive, and scrubbing twice changes nothing (its notes: "Every report runs through scrub() before it
+is shown or sent ... Running it twice changes nothing"). Seeded cases, the same on every run (tests/helpers.py)."""
+
+import random
+import string
+
+import pytest
+
+from hpc_hub.core.scrub import Known, scrub
+from tests.helpers import CASES, SHELL_CHARS, random_text
+
+ALNUM = string.ascii_letters + string.digits
+WORDS = ["Connecting", "to", "login.example.edu", "job", "1234", "failed:", "ok", "ssh", "->", "(", ")", "[x]", ",",
+         "2026-12-19", "15:02:11", "exit", "code", "255"]
+BEFORE = [" ", "\n", "\t", ": ", " (", "=", ", ", "\r\n"]
+AFTER = [" ", "\n", ")", ",", ";", ".", "\r\n"]
+
+
+def _token(rng, n, chars=ALNUM):
+    return "".join(rng.choice(chars) for _ in range(n))
+
+
+# the token kinds the scrubber's notes and patterns name: GitHub, OpenAI-style sk-, Slack, AWS and Google keys,
+# JWTs (Globus and SSO pages hand them out), long hex session ids and base64 tokens
+TOKENS = {
+    "github": lambda r: "ghp_" + _token(r, r.randint(36, 40)),
+    "github_pat": lambda r: "github_pat_" + _token(r, r.randint(22, 60), ALNUM + "_"),
+    "sk": lambda r: "sk-" + _token(r, r.randint(20, 60), ALNUM + "-_"),
+    "slack": lambda r: "xoxb-" + _token(r, r.randint(10, 40), ALNUM + "-"),
+    "aws": lambda r: "AKIA" + _token(r, 16, string.ascii_uppercase + string.digits),
+    "google": lambda r: "AIza" + _token(r, 35, ALNUM + "-_"),
+    "jwt": lambda r: "eyJ" + ".".join(_token(r, r.randint(10, 60), ALNUM + "-_") for _ in range(3)),
+    "hex": lambda r: _token(r, r.randint(32, 64), "0123456789abcdef"),
+    "base64": lambda r: "Zx9" + _token(r, r.randint(29, 60), ALNUM + "+="),
+}
+
+
+def _line(rng, piece: str) -> str:
+    ctx = [rng.choice(WORDS) for _ in range(rng.randint(0, 6))]
+    return " ".join(ctx[:3]) + rng.choice(BEFORE) + piece + rng.choice(AFTER) + " ".join(ctx[3:])
+
+
+@pytest.mark.parametrize("kind", sorted(TOKENS))
+def test_generated_tokens_never_survive_in_generated_log_lines(kind):
+    rng = random.Random(f"token-{kind}")
+    for case in range(CASES):
+        secret = TOKENS[kind](rng)
+        text = _line(rng, secret)
+        out = scrub(text)
+        assert secret not in out, (case, text, out)
+        assert "<hidden>" in out, (case, text, out)
+
+
+KEYS = ["password", "Password", "PASSWORD", "passwd", "passphrase", "token", "access_token", "auth_token",
+        "api_key", "api-key", "apiKey", "secret", "client_secret", "cookie", "sessionid", "session_id", "pwd",
+        "otp", "totp", "X-Api-Key"]
+FORMS = ["{k}={v}", "{k}: {v}", '"{k}": "{v}"', "'{k}': '{v}'", "{k} = {v}", "{k}={v}&page=2", "?{k}={v}",
+         '{k}="{v}"']
+VALUE = ALNUM + "!@#$%^*-_+./~"  # no quote, comma, ; & } ]: those end an unquoted value
+
+
+def test_generated_key_value_secrets_never_survive():
+    """key=value, key: value and "key": "value" where the key names a secret (scrub.py _KEY_VALUE)."""
+    rng = random.Random("key-value")
+    for case in range(CASES * 3):
+        secret = rng.choice(ALNUM) + _token(rng, rng.randint(5, 30), VALUE)
+        piece = rng.choice(FORMS).format(k=rng.choice(KEYS), v=secret)
+        text = _line(rng, piece)
+        out = scrub(text)
+        assert secret not in out, (case, text, out)
+
+
+def test_saved_passwords_with_any_characters_never_survive_anywhere():
+    """Known.secrets: a saved password is hidden wherever it shows up, even where no key names it. Passwords hold
+    any character people type: quotes, $, backslashes, spaces, regex characters."""
+    rng = random.Random("saved-passwords")
+    printable = "".join(c for c in SHELL_CHARS if c not in "\n\t")
+    for case in range(CASES):
+        secret = random_text(rng, 24, printable, least=4)
+        if not secret.strip() or "<hidden>" in secret:
+            continue
+        noise = random_text(rng, 30, ALNUM + " :/._-()\n")
+        text = noise + secret + rng.choice(AFTER) + noise + rng.choice(BEFORE) + secret
+        out = scrub(text, Known(secrets={secret}))
+        assert secret not in out, (case, text, out)
+
+
+def test_known_names_go_as_whole_words_and_stay_inside_other_words():
+    """A cluster user name becomes <user> as a whole word (jdoe in /home/jdoe or jdoe_old, not in jdoex), any case."""
+    rng = random.Random("names")
+    for case in range(CASES):
+        name = rng.choice(string.ascii_lowercase) + _token(rng, rng.randint(2, 10), string.ascii_lowercase +
+                                                           string.digits)
+        word = name.upper() if rng.random() < 0.3 else name
+        text = f"ssh -l {word} login.example.edu; cd /project/{word}/run; {name}x and x{name} stay"
+        out = scrub(text, Known(users={name}))
+        assert out == f"ssh -l <user> login.example.edu; cd /project/<user>/run; {name}x and x{name} stay", (case, out)
+
+
+def test_scrubbing_twice_changes_nothing_on_generated_logs():
+    """What the review window shows (report.preview) is scrubbed again by report.send: it must not change."""
+    rng = random.Random("twice")
+    known = Known(users={"jdoe"}, accounts={"abc123"}, hosts={"jdoe-laptop"}, homes={"/home/jdoe"})
+    pieces = [lambda: TOKENS[rng.choice(sorted(TOKENS))](rng), lambda: "jdoe", lambda: "/home/jdoe/x",
+              lambda: "jane@example.edu", lambda: "10.0.0.7", lambda: "Cookie: a=b",
+              lambda: "Bearer " + _token(rng, 20),
+              lambda: f"password={_token(rng, 10)}", lambda: random_text(rng, 12)]
+    for case in range(CASES):
+        text = " ".join(rng.choice(pieces)() for _ in range(rng.randint(1, 8)))
+        once = scrub(text, known)
+        assert scrub(once, known) == once, (case, text, once)
+
+
+@pytest.mark.xfail(strict=True, reason="scrub() leaves a quoted secret as `password=<hidden>` but the closing "
+                   "quote goes with it, so the `)` or `.` right after becomes part of an unquoted value the second "
+                   "time and is eaten: `Login(username='jdoe', password='x')` scrubs to `...password=<hidden>)` "
+                   "and then to `...password=<hidden>`. report.send scrubs the shown report again, so what is sent "
+                   "is not what was shown")
+@pytest.mark.parametrize("line", ["Login(username='jdoe', password='hunter2')",
+                                  'requests.post(url, token="abc123def").json()'])
+def test_a_python_repr_with_a_secret_scrubs_the_same_twice(line):
+    once = scrub(line)
+    assert "hunter2" not in once and "abc123def" not in once
+    assert scrub(once) == once
