@@ -166,7 +166,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: app/src-tauri/vpn/openconnect
-          key: openconnect-${{ runner.os }}-${{ hashFiles('packaging/fetch_openconnect_*.sh', 'packaging/vpn/*') }}
+          key: openconnect-${{ runner.os }}-${{ hashFiles('packaging/fetch_openconnect_*.sh', 'packaging/vpn/*', 'packaging/openconnect_pins.py') }}
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         if: runner.os == 'Windows' && steps.openconnect.outputs.cache-hit != 'true'
         with:
@@ -179,7 +179,7 @@ jobs:
         run: bash packaging/fetch_openconnect_windows.sh
       - name: openconnect (macOS, Homebrew's)
         if: runner.os == 'macOS' && steps.openconnect.outputs.cache-hit != 'true'
-        timeout-minutes: 8  # dylibbundler waits for an answer if it can't find a library
+        timeout-minutes: 10  # dylibbundler waits for an answer if it can't find a library; brew updates first
         run: bash packaging/fetch_openconnect_macos.sh
       - name: Keep openconnect for the next build
         if: runner.os != 'Linux' && steps.openconnect.outputs.cache-hit != 'true'
