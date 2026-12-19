@@ -6,8 +6,9 @@ letting identity providers (Microsoft, Yale CAS, Duo) go directly over the inter
 
 Anything on this computer can reach 127.0.0.1, so it is no open proxy (review of PR #17: a CONNECT to 127.0.0.1's
 other ports went through): the key page's own host and port go to the tunnel, any other host only on 443 and only
-to a public address, the one that was checked (not the name again, so DNS can't change it in between). It closes
-when that cluster's VPN goes down (vpn_local.LocalVpn.down and is_active)."""
+to a public address, the one that was checked (not the name again, so DNS can't change it in between). Only your
+own programs may use it (core/loopback.py; TM-L07: another user's went through your VPN). It closes when that
+cluster's VPN goes down (vpn_local.LocalVpn.down and is_active)."""
 
 import ipaddress
 import socket
@@ -15,7 +16,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from ..core import tunnels
+from ..core import loopback, tunnels
 
 BUF = 65536
 TIMEOUT = 20  # seconds for the browser's CONNECT header, and to reach the other end
@@ -122,6 +123,10 @@ class _Proxy:
             if self._closed:
                 client.close()
                 return
+            if not loopback.sock_from_you(client, "key page proxy"):
+                _answer(client, b"403 Forbidden")
+                client.close()
+                continue
             if not self._slots.acquire(blocking=False):
                 _answer(client, b"503 Service Unavailable")
                 client.close()

@@ -28,7 +28,7 @@ from pathlib import Path
 
 import asyncssh
 
-from . import applog, ssh_bridge, stall, tunnels
+from . import applog, loopback, ssh_bridge, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .ssh import CHANNEL, SshError, SshMaster
@@ -660,7 +660,14 @@ class AsyncSshMaster(SshMaster):
         if conn is None:
             raise SshError(t("backend.ssh.notConnected"))
         try:
-            listener = call(conn.forward_local_port("127.0.0.1", 0, remote_host, int(remote_port)), 30)
+            port = [0]  # the listener's, once it has one: the end another program connects to
+
+            def yours(orig_host: str, orig_port: int) -> bool:  # TM-L07: not another user's program (Linux)
+                return loopback.from_you((orig_host, orig_port), ("127.0.0.1", port[0]), "SSH port forward")
+
+            listener = call(conn.forward_local_port("127.0.0.1", 0, remote_host, int(remote_port),
+                                                    accept_handler=yours), 30)
+            port[0] = listener.get_port()
         except (OSError, asyncssh.Error, TimeoutError) as e:
             raise SshError(t("backend.ssh.forwardFailedWhy", error=str(e)))
         self._listeners.append(listener)
@@ -698,6 +705,9 @@ class AsyncSshMaster(SshMaster):
 
     async def _serve_bridge(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
+            sock = writer.get_extra_info("socket")
+            if sock is None or not loopback.sock_from_you(sock, "ssh bridge"):  # its token, too, below
+                return
             header = await asyncio.wait_for(read_request(reader, TOKEN), 10)
             if header is None:
                 self.log("ssh: a local program without HPC Hub's token asked to use the connection: refused")

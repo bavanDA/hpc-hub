@@ -1,16 +1,19 @@
 """The Desktop's viewer (noVNC, in the app) speaks WebSocket; a VNC server speaks plain TCP. This bridge, on this
 computer only, turns one into the other: the VNC port is already forwarded here over SSH, and the viewer connects to
 ws://127.0.0.1:<port>/<token>. The token is a one-time secret in the path, so a web page open in a browser on this
-computer can't reach the desktop through it. Standard library only (RFC 6455, binary frames)."""
+computer can't reach the desktop through it: each URL lets in one viewer, and opening the Desktop again gets a new
+one. On Linux another user's program is refused even with a token (core/loopback.py, TM-L07). Standard library
+only (RFC 6455, binary frames)."""
 
 import base64
 import hashlib
+import hmac
 import secrets
 import socket
 import struct
 import threading
 
-from ..core import applog
+from ..core import applog, loopback
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 MAX_HEADER = 16384
@@ -22,7 +25,9 @@ class Bridge:
 
     def __init__(self, target_host: str, target_port: int):
         self.target = (target_host, target_port)
-        self.token = secrets.token_urlsafe(24)
+        self._lock = threading.Lock()
+        self._tokens: set[str] = set()  # handed out and not used yet: each lets in one viewer
+        self.token = self._new_token()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(4)
@@ -30,9 +35,26 @@ class Bridge:
         self.closed = False
         threading.Thread(target=self._accept, daemon=True, name="vnc-bridge").start()
 
+    def _new_token(self) -> str:
+        token = secrets.token_urlsafe(24)
+        with self._lock:
+            self._tokens.add(token)
+        return token
+
     @property
     def url(self) -> str:
+        """The viewer's address, with a new one-time token each time it is asked for (desktop.open)."""
+        self.token = self._new_token()
         return f"ws://127.0.0.1:{self.port}/{self.token}"
+
+    def _take(self, head: bytes) -> bytes | None:
+        """The 101 answer for a request with a token not used yet, which it uses up; None for anything else."""
+        with self._lock:
+            for token in list(self._tokens):
+                if (reply := handshake(head, token)) is not None:
+                    self._tokens.discard(token)
+                    return reply
+        return None
 
     def close(self) -> None:
         self.closed = True
@@ -55,9 +77,10 @@ class Bridge:
         with conn:
             conn.settimeout(10)
             head = _read_head(conn)
-            reply = handshake(head, self.token) if head is not None else None
+            mine = head is not None and loopback.sock_from_you(conn, "Desktop viewer bridge")
+            reply = self._take(head) if mine else None  # another user's program uses up no token
             if reply is None:
-                applog.note("Desktop: the viewer bridge refused a connection without its token")
+                applog.note("Desktop: the viewer bridge refused a connection without a token it handed out")
                 try:
                     conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                 except OSError:  # quiet: that viewer has gone already
@@ -102,7 +125,9 @@ def handshake(head: bytes, token: str) -> bytes | None:
     except UnicodeDecodeError:  # quiet: not a request, refused
         return None
     parts = lines[0].split(" ")
-    if len(parts) != 3 or parts[0] != "GET" or parts[1].lstrip("/").split("?")[0] != token:
+    if len(parts) != 3 or parts[0] != "GET":
+        return None
+    if not hmac.compare_digest(parts[1].lstrip("/").split("?")[0].encode(), token.encode()):  # constant time
         return None
     fields = {}
     for line in lines[1:]:

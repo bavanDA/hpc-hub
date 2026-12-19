@@ -410,7 +410,6 @@ def test_forward(master):
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the owner of a loopback connection: /proc/net/tcp")
-@pytest.mark.xfail(strict=True, reason="TM-L07: a port forward on 127.0.0.1 takes any local user's program")
 def test_a_forward_refuses_another_users_program(master, monkeypatch):
     with socket.create_server(("127.0.0.1", 0)) as server:
         def echo():

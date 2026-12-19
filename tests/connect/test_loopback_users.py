@@ -79,14 +79,11 @@ def test_the_key_page_proxy_serves_you(key_page_tunnel):
 
 
 @linux_only
-@pytest.mark.xfail(strict=True, reason="TM-L07: the key page's CONNECT proxy has no authentication: any local user's "
-                   "program goes through your VPN to the key page")
 def test_the_key_page_proxy_refuses_another_users_program(key_page_tunnel, someone_else):
     got = through_proxy()
     assert b"200" not in got.split(b"\r\n", 1)[0] and b"TUNNEL" not in got, got
 
 
-@pytest.mark.xfail(strict=True, reason="TM-L07: the viewer bridge's token can be used again and again")
 def test_a_viewer_token_lets_in_one_viewer():
     port, _ = echo_server()
     bridge = vnc_bridge.Bridge("127.0.0.1", port)
@@ -104,7 +101,6 @@ def test_a_viewer_token_lets_in_one_viewer():
         bridge.close()
 
 
-@pytest.mark.xfail(strict=True, reason="TM-L07: the viewer bridge compares its token with !=")
 def test_the_viewer_token_is_compared_in_constant_time(monkeypatch):
     import hmac
     seen = []
@@ -116,7 +112,6 @@ def test_the_viewer_token_is_compared_in_constant_time(monkeypatch):
 
 
 @linux_only
-@pytest.mark.xfail(strict=True, reason="TM-L07: the viewer bridge takes another user's viewer that has the token")
 def test_the_viewer_bridge_refuses_another_users_program(someone_else):
     port, _ = echo_server()
     bridge = vnc_bridge.Bridge("127.0.0.1", port)

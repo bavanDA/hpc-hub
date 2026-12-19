@@ -40,7 +40,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import applog, credentials, quickfix, ssh_async, ssh_bridge, tunnels
+from . import applog, credentials, loopback, quickfix, ssh_async, ssh_bridge, tunnels
 from .config import ClusterConfig
 from .paths import WINDOW_ID, WINDOWS, runtime_dir
 from .ssh import NODE_SSH, SshError
@@ -1040,6 +1040,9 @@ class KeeperServer:
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         op = None
         try:
+            sock = writer.get_extra_info("socket")
+            if sock is None or not loopback.sock_from_you(sock, "ssh-keeper"):  # its token, too, below
+                return
             req = await asyncio.wait_for(ssh_async.read_request(reader, self.token), 10.0)
             if req is None:  # no token, a wrong one, or nothing: nothing more is read from it
                 return
