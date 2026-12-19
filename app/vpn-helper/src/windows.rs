@@ -82,19 +82,29 @@ fn service_main(_args: Vec<OsString>) {
             _ => ServiceControlHandlerResult::NotImplemented,
         }
     };
-    let Ok(status) = service_control_handler::register(SERVICE, on_control) else { return };
+    let Ok(status) = service_control_handler::register(SERVICE, on_control) else {
+        return;
+    };
     let set = |state, accept, code| {
         let _ = status.set_service_status(ServiceStatus {
             service_type: ServiceType::OWN_PROCESS,
             current_state: state,
             controls_accepted: accept,
-            exit_code: if code == 0 { ServiceExitCode::Win32(0) } else { ServiceExitCode::ServiceSpecific(code) },
+            exit_code: if code == 0 {
+                ServiceExitCode::Win32(0)
+            } else {
+                ServiceExitCode::ServiceSpecific(code)
+            },
             checkpoint: 0,
             wait_hint: Duration::from_secs(20),
             process_id: None,
         });
     };
-    set(ServiceState::Running, ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN, 0);
+    set(
+        ServiceState::Running,
+        ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+        0,
+    );
     let (srv, name) = (server.clone(), pipe.clone());
     let failed = thread::spawn(move || {
         let result = serve_pipe(srv, &name);
@@ -107,7 +117,11 @@ fn service_main(_args: Vec<OsString>) {
     let _ = stop_rx.recv();
     set(ServiceState::StopPending, ServiceControlAccept::empty(), 0);
     server.tunnels.down_all();
-    let code = if failed.is_finished() && failed.join().unwrap_or(true) { 1 } else { 0 };
+    let code = if failed.is_finished() && failed.join().unwrap_or(true) {
+        1
+    } else {
+        0
+    };
     set(ServiceState::Stopped, ServiceControlAccept::empty(), code);
 }
 
@@ -134,7 +148,10 @@ impl Descriptor {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(w.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut())
         };
         if ok == 0 {
-            return Err(format!("Bad pipe security descriptor: {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "Bad pipe security descriptor: {}",
+                std::io::Error::last_os_error()
+            ));
         }
         Ok(Descriptor(sd))
     }
@@ -160,14 +177,27 @@ pub fn serve_pipe(server: Arc<Server>, name: &str) -> Result<(), String> {
         let open_mode = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
         let pipe_mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
         let h = unsafe {
-            CreateNamedPipeW(name_w.as_ptr(), open_mode, pipe_mode, PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, &sa)
+            CreateNamedPipeW(
+                name_w.as_ptr(),
+                open_mode,
+                pipe_mode,
+                PIPE_UNLIMITED_INSTANCES,
+                65536,
+                65536,
+                0,
+                &sa,
+            )
         };
         if h == INVALID_HANDLE_VALUE {
-            return Err(format!("Can't create the pipe {name}: {}", std::io::Error::last_os_error()));
+            return Err(format!(
+                "Can't create the pipe {name}: {}",
+                std::io::Error::last_os_error()
+            ));
         }
         first = false;
         let conn = unsafe { File::from_raw_handle(h as _) }; // closes the handle when dropped
-        let connected = unsafe { ConnectNamedPipe(h, null_mut()) } != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+        let connected =
+            unsafe { ConnectNamedPipe(h, null_mut()) } != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
         if !connected {
             continue;
         }

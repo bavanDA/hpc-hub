@@ -16,7 +16,11 @@ pub struct Config {
 impl Config {
     pub fn new(users: Vec<String>, gateways: Vec<String>) -> Result<Self, String> {
         let gateways = gateways.into_iter().map(|g| g.to_ascii_lowercase()).collect();
-        let c = Config { version: 1, users, gateways };
+        let c = Config {
+            version: 1,
+            users,
+            gateways,
+        };
         c.check()?;
         Ok(c)
     }
@@ -71,8 +75,15 @@ mod sddl_tests {
 
     #[test]
     fn pipe_sddl() {
-        let c = Config { version: 1, users: vec!["S-1-5-21-1-2-3-1001".into()], gateways: vec!["g.example".into()] };
-        assert_eq!(c.pipe_sddl(), "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;S-1-5-21-1-2-3-1001)");
+        let c = Config {
+            version: 1,
+            users: vec!["S-1-5-21-1-2-3-1001".into()],
+            gateways: vec!["g.example".into()],
+        };
+        assert_eq!(
+            c.pipe_sddl(),
+            "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;S-1-5-21-1-2-3-1001)"
+        );
     }
 }
 

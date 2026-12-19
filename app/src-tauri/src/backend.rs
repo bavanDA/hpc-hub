@@ -45,7 +45,10 @@ pub struct Ended {
 }
 
 fn ended(crashed: bool) -> Ended {
-    Ended { crashed, log: applog::dir().map(|d| d.display().to_string()) }
+    Ended {
+        crashed,
+        log: applog::dir().map(|d| d.display().to_string()),
+    }
 }
 
 /// One JSON-RPC message from the UI to the backend.
@@ -54,7 +57,9 @@ pub fn rpc_send(line: String, backend: State<Backend>) -> Result<(), String> {
     let process = backend.now();
     let mut stdin = applog::lock(&process.stdin, "the backend's input");
     let stdin = stdin.as_mut().ok_or("The backend has stopped")?;
-    writeln!(stdin, "{}", line.trim()).and_then(|_| stdin.flush()).map_err(|e| e.to_string())
+    writeln!(stdin, "{}", line.trim())
+        .and_then(|_| stdin.flush())
+        .map_err(|e| e.to_string())
 }
 
 /// Asked by the page when it starts: did the backend stop by itself? Then it shows the banner again (a page loaded
@@ -75,8 +80,13 @@ pub async fn backend_restart(app: AppHandle) -> Result<(), String> {
 #[cfg(debug_assertions)]
 fn command() -> std::io::Result<Command> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let python = std::env::var("HPC_HUB_PYTHON")
-        .unwrap_or_else(|_| if cfg!(windows) { "python".into() } else { "python3".into() });
+    let python = std::env::var("HPC_HUB_PYTHON").unwrap_or_else(|_| {
+        if cfg!(windows) {
+            "python".into()
+        } else {
+            "python3".into()
+        }
+    });
     let mut cmd = Command::new(python);
     cmd.args(["-m", "hpc_hub.api"]).current_dir(root);
     Ok(cmd)
@@ -94,7 +104,10 @@ fn override_backend(exe: Option<std::ffi::OsString>) -> Option<std::ffi::OsStrin
 }
 
 pub fn start(app: &AppHandle) -> std::io::Result<Backend> {
-    Ok(Backend { now: Mutex::new(spawn(app)?), restarting: Mutex::new(()) })
+    Ok(Backend {
+        now: Mutex::new(spawn(app)?),
+        restarting: Mutex::new(()),
+    })
 }
 
 /// Stops the backend now running, if it still is (as asked: no banner), and starts a new one.
@@ -133,12 +146,19 @@ fn spawn(app: &AppHandle) -> std::io::Result<Arc<Process>> {
         }
     }
     // the program's file name only: its folder has your user name in it
-    let program = std::path::Path::new(cmd.get_program()).file_name().map(|n| n.to_string_lossy().into_owned());
+    let program = std::path::Path::new(cmd.get_program())
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned());
     let program = program.unwrap_or_default();
-    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().map_err(|e| {
-        applog::note(&format!("the backend ({program}) couldn't start: {e}"));
-        e
-    })?;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|e| {
+            applog::note(&format!("the backend ({program}) couldn't start: {e}"));
+            e
+        })?;
     let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {
         let _ = child.kill(); // quiet: it is useless without its pipes; the error below says why
         return Err(std::io::Error::other("the backend started without its pipes"));
@@ -170,7 +190,10 @@ fn spawn(app: &AppHandle) -> std::io::Result<Arc<Process>> {
         });
         this.crashed.store(crashed, Ordering::SeqCst);
         // one that was restarted already: the page now talks to the new one, and must not hear the old one's end
-        let current = handle.try_state::<Backend>().map(|b| Arc::ptr_eq(&b.now(), &this)).unwrap_or(true);
+        let current = handle
+            .try_state::<Backend>()
+            .map(|b| Arc::ptr_eq(&b.now(), &this))
+            .unwrap_or(true);
         if current && let Err(e) = handle.emit("rpc-closed", ended(crashed)) {
             applog::note(&format!("the page couldn't be told the backend stopped: {e}"));
         }
@@ -230,7 +253,10 @@ fn read_until_end(
 ) -> bool {
     let read = pump(stdout, line);
     let status = exit_status(child, Duration::from_secs(3));
-    let why = read.err().map(|e| format!("; reading its output failed: {e}")).unwrap_or_default();
+    let why = read
+        .err()
+        .map(|e| format!("; reading its output failed: {e}"))
+        .unwrap_or_default();
     if stopping.load(Ordering::SeqCst) {
         applog::note(&format!("the backend stopped as asked: {status}{why}"));
         false
@@ -247,7 +273,9 @@ pub const BYE: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"app.bye\"}\n";
 /// On exit: closing stdin lets the backend finish by itself (a frozen one then removes its unpacked files),
 /// and it is killed if it takes too long.
 pub fn stop(app: &AppHandle) {
-    let Some(backend) = app.try_state::<Backend>() else { return };
+    let Some(backend) = app.try_state::<Backend>() else {
+        return;
+    };
     end(&backend.now());
 }
 
@@ -316,7 +344,10 @@ mod tests {
         let mut lines = vec![];
         pump(out, |l| lines.push(l)).unwrap();
         assert_eq!(lines.len(), 4, "{lines:?}");
-        assert_eq!((lines[0].as_str(), lines[2].as_str(), lines[3].as_str()), ("{\"a\":1}", "{\"b\":2}", "last"));
+        assert_eq!(
+            (lines[0].as_str(), lines[2].as_str(), lines[3].as_str()),
+            ("{\"a\":1}", "{\"b\":2}", "last")
+        );
         assert!(lines[1].ends_with(" caf\u{fffd}"));
     }
 
@@ -329,7 +360,12 @@ mod tests {
 
     #[test]
     fn a_read_that_fails_is_an_error_not_a_quiet_end() {
-        assert!(pump(Broken, |_| {}).unwrap_err().to_string().contains("pipe broke in a test"));
+        assert!(
+            pump(Broken, |_| {})
+                .unwrap_err()
+                .to_string()
+                .contains("pipe broke in a test")
+        );
     }
 
     fn exits(code: u32) -> Child {
@@ -348,7 +384,8 @@ mod tests {
     /// The line says this exit code after what: the log is shared by every test and each line starts with the time,
     /// so "44" alone also matched a line logged at 17:27:44 by another test (CI, 2026-12-07).
     fn says_code(line: &str, what: &str, code: &str) -> bool {
-        line.split_once(what).is_some_and(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).any(|n| n == code))
+        line.split_once(what)
+            .is_some_and(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).any(|n| n == code))
     }
 
     #[test]
@@ -356,7 +393,11 @@ mod tests {
         let at = "2026-12-07T17:27:44 the backend stopped unexpectedly: exit status: 43";
         assert!(says_code(at, "the backend stopped unexpectedly: ", "43"));
         assert!(!says_code(at, "the backend stopped unexpectedly: ", "44"));
-        assert!(says_code("t the backend stopped as asked: exit code: 44", "the backend stopped as asked: ", "44"));
+        assert!(says_code(
+            "t the backend stopped as asked: exit code: 44",
+            "the backend stopped as asked: ",
+            "44"
+        ));
     }
 
     #[test]
@@ -365,12 +406,20 @@ mod tests {
         let (out, input) = (child.stdout.take().unwrap(), child.stdin.take());
         let (child, stdin) = (Mutex::new(child), Mutex::new(input));
         let mut lines = vec![];
-        assert!(read_until_end(out, &child, &stdin, &AtomicBool::new(false), |l| lines.push(l)), "a crash");
+        assert!(
+            read_until_end(out, &child, &stdin, &AtomicBool::new(false), |l| lines.push(l)),
+            "a crash"
+        );
         assert_eq!(lines, vec!["hello".to_string()]);
         let log = applog::read();
-        let said = log.lines().find(|l| says_code(l, "the backend stopped unexpectedly: ", "43"));
+        let said = log
+            .lines()
+            .find(|l| says_code(l, "the backend stopped unexpectedly: ", "43"));
         assert!(said.is_some(), "{log}");
-        assert!(stdin.lock().unwrap().is_none(), "the page's next call hears the backend has stopped");
+        assert!(
+            stdin.lock().unwrap().is_none(),
+            "the page's next call hears the backend has stopped"
+        );
     }
 
     #[test]
@@ -378,10 +427,21 @@ mod tests {
         let mut child = exits(44);
         let (out, input) = (child.stdout.take().unwrap(), child.stdin.take());
         let (child, stdin) = (Mutex::new(child), Mutex::new(input));
-        assert!(!read_until_end(out, &child, &stdin, &AtomicBool::new(true), |_| {}), "no crash: no banner");
+        assert!(
+            !read_until_end(out, &child, &stdin, &AtomicBool::new(true), |_| {}),
+            "no crash: no banner"
+        );
         let log = applog::read();
-        assert!(log.lines().any(|l| says_code(l, "the backend stopped as asked: ", "44")), "{log}");
-        assert!(!log.lines().any(|l| says_code(l, "the backend stopped unexpectedly: ", "44")), "{log}");
+        assert!(
+            log.lines()
+                .any(|l| says_code(l, "the backend stopped as asked: ", "44")),
+            "{log}"
+        );
+        assert!(
+            !log.lines()
+                .any(|l| says_code(l, "the backend stopped unexpectedly: ", "44")),
+            "{log}"
+        );
     }
 
     /// A process that runs until its input closes, as the backend does.
@@ -409,14 +469,16 @@ mod tests {
         let process = Arc::new(waits_for_input());
         let out = applog::lock(&process.child, "test").stdout.take().unwrap();
         let reading = process.clone();
-        let reader = std::thread::spawn(move || {
-            read_until_end(out, &reading.child, &reading.stdin, &reading.stopping, |_| {})
-        });
+        let reader =
+            std::thread::spawn(move || read_until_end(out, &reading.child, &reading.stdin, &reading.stopping, |_| {}));
         end(&process);
         assert!(!reader.join().unwrap(), "a stop on purpose read as a crash");
         assert!(process.stopping.load(Ordering::SeqCst));
         assert!(applog::lock(&process.stdin, "test").is_none());
-        assert!(applog::lock(&process.child, "test").try_wait().unwrap().is_some(), "still running");
+        assert!(
+            applog::lock(&process.child, "test").try_wait().unwrap().is_some(),
+            "still running"
+        );
     }
 
     /// The page reads these two names (app/src/components/app/backendGone.ts).
@@ -424,8 +486,16 @@ mod tests {
     fn the_page_hears_whether_it_crashed_and_where_the_log_is() {
         let said = serde_json::to_value(ended(true)).unwrap();
         assert_eq!(said["crashed"], serde_json::Value::Bool(true));
-        assert!(said["log"].as_str().is_some_and(|l| l.contains("hpc-hub-window-log-test")), "{said}");
-        assert_eq!(serde_json::to_value(ended(false)).unwrap()["crashed"], serde_json::Value::Bool(false));
+        assert!(
+            said["log"]
+                .as_str()
+                .is_some_and(|l| l.contains("hpc-hub-window-log-test")),
+            "{said}"
+        );
+        assert_eq!(
+            serde_json::to_value(ended(false)).unwrap()["crashed"],
+            serde_json::Value::Bool(false)
+        );
     }
 
     /// Restart ends the old backend as asked before it starts the new one, and the old one's end is not told to the
@@ -435,7 +505,10 @@ mod tests {
         let src = include_str!("backend.rs").replace("\r\n", "\n");
         let restart = &src[src.find("pub fn restart(").unwrap()..];
         let restart = &restart[..restart.find("\n}\n").unwrap()];
-        let (end_at, spawn_at) = (restart.find("end(&backend.now())").unwrap(), restart.find("spawn(app)?").unwrap());
+        let (end_at, spawn_at) = (
+            restart.find("end(&backend.now())").unwrap(),
+            restart.find("spawn(app)?").unwrap(),
+        );
         assert!(end_at < spawn_at && spawn_at < restart.find("= new;").unwrap());
         assert!(restart.contains("applog::lock(&backend.restarting"));
         assert!(src.contains("if current && let Err(e) = handle.emit(\"rpc-closed\", ended(crashed))"));
@@ -455,7 +528,12 @@ mod tests {
     fn the_window_allows_no_plugins_base_or_form_posts() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let csp = conf["app"]["security"]["csp"].as_str().unwrap();
-        for rule in ["object-src 'none'", "base-uri 'none'", "form-action 'none'", "default-src 'self'"] {
+        for rule in [
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'none'",
+            "default-src 'self'",
+        ] {
             assert!(csp.split(';').any(|r| r.trim() == rule), "no {rule} in {csp}");
         }
     }

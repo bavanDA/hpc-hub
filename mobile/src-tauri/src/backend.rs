@@ -19,7 +19,9 @@ impl Backend {
     pub fn send_line(&self, line: &str) -> Result<(), String> {
         let mut stdin = self.stdin.lock().map_err(|e| e.to_string())?;
         let stdin = stdin.as_mut().ok_or("The backend has stopped")?;
-        writeln!(stdin, "{}", line.trim()).and_then(|_| stdin.flush()).map_err(|e| e.to_string())
+        writeln!(stdin, "{}", line.trim())
+            .and_then(|_| stdin.flush())
+            .map_err(|e| e.to_string())
     }
 
     /// Send a JSON-RPC notification straight to the Python backend without going through the WebView.
@@ -60,12 +62,17 @@ pub fn start(app: &AppHandle) -> std::io::Result<Backend> {
             log(&line);
         }
     });
-    Ok(Backend { stdin: Mutex::new(Some(stdin)), child: Mutex::new(child) })
+    Ok(Backend {
+        stdin: Mutex::new(Some(stdin)),
+        child: Mutex::new(child),
+    })
 }
 
 /// On exit: closing stdin lets the backend finish by itself, and it is killed if it takes too long.
 pub fn stop(app: &AppHandle) {
-    let Some(backend) = app.try_state::<Backend>() else { return };
+    let Some(backend) = app.try_state::<Backend>() else {
+        return;
+    };
     if let Ok(mut stdin) = backend.stdin.lock() {
         stdin.take();
     }

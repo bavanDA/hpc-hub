@@ -31,7 +31,11 @@ impl Crashes {
         self.times.retain(|t| now.duration_since(*t) < WITHIN);
         self.times.push(now);
         self.untold = true;
-        if self.times.len() > MAX { Next::GiveUp } else { Next::Reload }
+        if self.times.len() > MAX {
+            Next::GiveUp
+        } else {
+            Next::Reload
+        }
     }
 
     /// True once after each crash: the page, loaded again, says the window restarted.
@@ -49,12 +53,16 @@ pub fn window_restarted(state: tauri::State<'_, State>) -> bool {
 }
 
 fn html(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// The page shown when the window keeps stopping: what happened, that work goes on, and Try again (the app's url).
 pub fn stopped_page(url: &str) -> String {
-    format!(r#"<!doctype html><html><head><meta charset="utf-8"><title>HPC Hub</title><style>
+    format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>HPC Hub</title><style>
 :root {{ color-scheme: light dark; --bg: #fafafa; --text: #1f1f1f; --soft: #5e5e5e; --button: #1c71d8; }}
 @media (prefers-color-scheme: dark) {{ :root {{ --bg: #1e1e1e; --text: #f0f0f0; --soft: #b0b0b0; --button: #78aeed; }} }}
 body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text);
@@ -70,14 +78,18 @@ a {{ display: inline-block; padding: 8px 16px; border-radius: 6px; background: v
 connections, jobs and terminals are still running.</p>
 <p>If it keeps happening, quit HPC Hub and open it again.</p>
 <a href="{}">Try again</a>
-</main></body></html>"#, html(url))
+</main></body></html>"#,
+        html(url)
+    )
 }
 
 /// From now on, the main window comes back after its web process dies.
 pub fn watch(app: &tauri::App) {
     use tauri::Manager;
     app.manage(State::default());
-    let Some(w) = app.get_webview_window("main") else { return };
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
     let url = w.url().map(|u| u.to_string()).unwrap_or_default();
     let handle = app.handle().clone();
     // why: what the system said, for window.log (it used to go to stderr only, which a release build throws away)
@@ -112,21 +124,29 @@ pub fn watch(app: &tauri::App) {
             Err(e) => return crate::applog::note(&format!("the window's crashes can't be watched: {e}")),
         };
         let mut token = 0;
-        let added = core.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(move |sender, args| {
-            let (Some(view), Some(args)) = (sender, args) else { return Ok(()) };
-            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-            args.ProcessFailedKind(&mut kind)?;
-            // the page's own process; when WebView2 itself is gone there is nothing left to load into, but the log
-            // still says so (0: WebView2 itself, 2: a frame, 3-6: its GPU and helper processes)
-            if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
-                crate::applog::note(&format!("a WebView2 process of the window stopped (kind {}); not reloaded", kind.0));
-                return Ok(());
-            }
-            match next("WebView2 render process exited") {
-                Next::Reload => view.Reload(),
-                Next::GiveUp => view.NavigateToString(&windows_core::HSTRING::from(stopped_page(&url))),
-            }
-        })), &mut token);
+        let added = core.add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |sender, args| {
+                let (Some(view), Some(args)) = (sender, args) else {
+                    return Ok(());
+                };
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                args.ProcessFailedKind(&mut kind)?;
+                // the page's own process; when WebView2 itself is gone there is nothing left to load into, but the log
+                // still says so (0: WebView2 itself, 2: a frame, 3-6: its GPU and helper processes)
+                if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                    crate::applog::note(&format!(
+                        "a WebView2 process of the window stopped (kind {}); not reloaded",
+                        kind.0
+                    ));
+                    return Ok(());
+                }
+                match next("WebView2 render process exited") {
+                    Next::Reload => view.Reload(),
+                    Next::GiveUp => view.NavigateToString(&windows_core::HSTRING::from(stopped_page(&url))),
+                }
+            })),
+            &mut token,
+        );
         if let Err(e) = added {
             crate::applog::note(&format!("the window's crashes can't be watched: {e}"));
         }

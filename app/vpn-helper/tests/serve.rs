@@ -124,14 +124,23 @@ fn version_status_up_down() {
     assert_eq!(s["state"], "down");
     assert_eq!(s["log"], json!([]));
 
-    assert_eq!(ask(&h, &up_msg("wulver", "https://VPN.example.edu/group")), json!({"ok": true}));
+    assert_eq!(
+        ask(&h, &up_msg("wulver", "https://VPN.example.edu/group")),
+        json!({"ok": true})
+    );
     let s = wait_state(&h, "wulver", "up");
     assert_eq!(s["gateway"], "vpn.example.edu");
     assert_eq!(s["error"], "");
     let log: Vec<String> = serde_json::from_value(s["log"].clone()).unwrap();
     assert!(log.contains(&"stdin closed".to_string()), "{log:?}");
-    assert!(log.contains(&"cookie=***".to_string()), "the cookie is never logged: {log:?}");
-    assert!(log.contains(&"routes=10.0.0.0/8 192.0.2.0/24 domains=example.edu tag=wulver".to_string()), "{log:?}");
+    assert!(
+        log.contains(&"cookie=***".to_string()),
+        "the cookie is never logged: {log:?}"
+    );
+    assert!(
+        log.contains(&"routes=10.0.0.0/8 192.0.2.0/24 domains=example.edu tag=wulver".to_string()),
+        "{log:?}"
+    );
     let args = log.iter().find(|l| l.starts_with("args: ")).unwrap();
     let script = dir.join("openconnect/hpchub-script.sh");
     assert_eq!(
@@ -145,7 +154,10 @@ fn version_status_up_down() {
     assert!(!s.to_string().contains("s3cret"));
 
     // up again: the old one is stopped first
-    assert_eq!(ask(&h, &up_msg("wulver", "https://vpn.example.edu")), json!({"ok": true}));
+    assert_eq!(
+        ask(&h, &up_msg("wulver", "https://vpn.example.edu")),
+        json!({"ok": true})
+    );
     wait_state(&h, "wulver", "up");
 
     assert_eq!(down(&h, "wulver"), json!({"ok": true}));
@@ -166,7 +178,10 @@ fn failure_and_refusals() {
     let h = start(&dir, &[my_uid().to_string()]);
 
     // openconnect fails: down with its last error line
-    assert_eq!(ask(&h, &up_msg("wulver", "https://bad.example.org")), json!({"ok": true}));
+    assert_eq!(
+        ask(&h, &up_msg("wulver", "https://bad.example.org")),
+        json!({"ok": true})
+    );
     let s = wait_state(&h, "wulver", "down");
     assert_eq!(s["error"], "Failed to connect to bad.example.org");
     assert_eq!(s["gateway"], "bad.example.org");
@@ -207,11 +222,17 @@ fn failure_and_refusals() {
 fn kills_after_five_seconds() {
     let dir = temp_dir("stubborn");
     let h = start(&dir, &[my_uid().to_string()]);
-    assert_eq!(ask(&h, &up_msg("wulver", "https://stubborn.example.org")), json!({"ok": true}));
+    assert_eq!(
+        ask(&h, &up_msg("wulver", "https://stubborn.example.org")),
+        json!({"ok": true})
+    );
     wait_state(&h, "wulver", "up");
     let t = Instant::now();
     assert_eq!(down(&h, "wulver"), json!({"ok": true}));
-    assert!(t.elapsed() >= Duration::from_secs(5), "SIGINT is ignored, so it took the kill");
+    assert!(
+        t.elapsed() >= Duration::from_secs(5),
+        "SIGINT is ignored, so it took the kill"
+    );
     let s = status(&h, "wulver");
     assert_eq!(s["state"], "down");
     assert_eq!(s["error"], "");
@@ -238,19 +259,38 @@ fn other_uid_is_refused() {
 fn two_tunnels_side_by_side() {
     let dir = temp_dir("two");
     let h = start(&dir, &[my_uid().to_string()]);
-    assert_eq!(ask(&h, &up_msg("wulver", "https://vpn.example.edu")), json!({"ok": true}));
-    assert_eq!(ask(&h, &up_msg("yale", "https://access.example.org")), json!({"ok": true}));
+    assert_eq!(
+        ask(&h, &up_msg("wulver", "https://vpn.example.edu")),
+        json!({"ok": true})
+    );
+    assert_eq!(
+        ask(&h, &up_msg("yale", "https://access.example.org")),
+        json!({"ok": true})
+    );
     let w = wait_state(&h, "wulver", "up");
     let y = wait_state(&h, "yale", "up");
-    assert_eq!((w["gateway"].as_str(), y["gateway"].as_str()), (Some("vpn.example.edu"), Some("access.example.org")));
-    assert!(y["log"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().ends_with("tag=yale")), "{y}");
+    assert_eq!(
+        (w["gateway"].as_str(), y["gateway"].as_str()),
+        (Some("vpn.example.edu"), Some("access.example.org"))
+    );
+    assert!(
+        y["log"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l.as_str().unwrap().ends_with("tag=yale")),
+        "{y}"
+    );
 
     // one down, the other stays up
     assert_eq!(down(&h, "wulver"), json!({"ok": true}));
     assert_eq!(status(&h, "wulver")["state"], "down");
     assert_eq!(status(&h, "yale")["state"], "up");
     // and it can come back while the other runs
-    assert_eq!(ask(&h, &up_msg("wulver", "https://vpn.example.edu")), json!({"ok": true}));
+    assert_eq!(
+        ask(&h, &up_msg("wulver", "https://vpn.example.edu")),
+        json!({"ok": true})
+    );
     wait_state(&h, "wulver", "up");
     assert_eq!(status(&h, "yale")["state"], "up");
     // a name never started is down
@@ -258,13 +298,20 @@ fn two_tunnels_side_by_side() {
 
     // at most eight at once
     for n in 0..6 {
-        assert_eq!(ask(&h, &up_msg(&format!("c{n}"), "https://vpn.example.edu"))["ok"], true);
+        assert_eq!(
+            ask(&h, &up_msg(&format!("c{n}"), "https://vpn.example.edu"))["ok"],
+            true
+        );
     }
     let a = ask(&h, &up_msg("ninth", "https://vpn.example.edu"));
     assert_eq!(a["ok"], false, "{a}");
     assert!(a["error"].as_str().unwrap().contains("disconnect one first"), "{a}");
     assert_eq!(down(&h, "c0"), json!({"ok": true}));
-    assert_eq!(ask(&h, &up_msg("ninth", "https://vpn.example.edu"))["ok"], true, "a stopped one makes room");
+    assert_eq!(
+        ask(&h, &up_msg("ninth", "https://vpn.example.edu"))["ok"],
+        true,
+        "a stopped one makes room"
+    );
     drop(h);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -273,12 +320,21 @@ fn two_tunnels_side_by_side() {
 fn sigterm_takes_every_tunnel_down() {
     let dir = temp_dir("term");
     let mut h = start(&dir, &[my_uid().to_string()]);
-    assert_eq!(ask(&h, &up_msg("wulver", "https://vpn.example.edu")), json!({"ok": true}));
-    assert_eq!(ask(&h, &up_msg("yale", "https://access.example.org")), json!({"ok": true}));
+    assert_eq!(
+        ask(&h, &up_msg("wulver", "https://vpn.example.edu")),
+        json!({"ok": true})
+    );
+    assert_eq!(
+        ask(&h, &up_msg("yale", "https://access.example.org")),
+        json!({"ok": true})
+    );
     wait_state(&h, "wulver", "up");
     wait_state(&h, "yale", "up");
-    let pids: Vec<i32> =
-        fs::read_to_string(dir.join("openconnect/pids")).unwrap().lines().map(|l| l.parse().unwrap()).collect();
+    let pids: Vec<i32> = fs::read_to_string(dir.join("openconnect/pids"))
+        .unwrap()
+        .lines()
+        .map(|l| l.parse().unwrap())
+        .collect();
     assert_eq!(pids.len(), 2);
     unsafe { libc::kill(h.child.id() as i32, libc::SIGTERM) };
     let status = h.child.wait().unwrap();

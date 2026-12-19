@@ -1,13 +1,13 @@
 //! HPC Hub's window. The Python backend runs as a child process (backend.rs) and talks JSON-RPC with the UI;
 //! terminals run in PTYs (pty.rs). See docs/design/tauri.md.
 
-mod clipboard_files;
-mod links;
 mod app_menu;
 mod applog;
-mod hostenv;
 mod backend;
+mod clipboard_files;
 pub mod fonts;
+mod hostenv;
+mod links;
 mod pty;
 mod quickfix;
 mod screen_fit;
@@ -35,7 +35,9 @@ fn restart_app(app: tauri::AppHandle) {
                 app.exit(0);
                 return;
             }
-            Err(e) => applog::note(&format!("the updated AppImage can't be started after this one quits: {e}")),
+            Err(e) => applog::note(&format!(
+                "the updated AppImage can't be started after this one quits: {e}"
+            )),
         }
     }
     app.request_restart();
@@ -55,15 +57,18 @@ fn start_after_exit(image: &std::ffi::OsStr) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let mut cmd = Command::new("/bin/sh");
-    cmd.args(["-c", AFTER_EXIT, "sh"]).arg(std::process::id().to_string()).arg(image);
+    cmd.args(["-c", AFTER_EXIT, "sh"])
+        .arg(std::process::id().to_string())
+        .arg(image);
     // its output to window.log, not nowhere: the copy started here had none, so when it closed by itself nothing
     // said why (2026-12-06). exec keeps these, so the new window and its backend write there
     let out = applog::open().map(Stdio::from).unwrap_or_else(Stdio::null);
     let err = applog::open().map(Stdio::from).unwrap_or_else(Stdio::null);
     applog::note("HPC Hub restarts for an update");
     cmd.stdin(Stdio::null()).stdout(out).stderr(err).process_group(0);
-    let vars: Vec<(String, String)> =
-        std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
+    let vars: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
     for (key, value) in hostenv::changes(&vars).unwrap_or_default() {
         match value {
             Some(v) => cmd.env(key, v),
@@ -85,8 +90,12 @@ const BETA_UPDATES: &str = "https://github.com/bavanDA/hpc-hub/releases/download
 async fn check_beta_update(webview: tauri::Webview) -> Result<Option<serde_json::Value>, String> {
     use tauri_plugin_updater::UpdaterExt;
     let url = tauri::Url::parse(BETA_UPDATES).map_err(|e| e.to_string())?;
-    let updater = webview.updater_builder().endpoints(vec![url]).map_err(|e| e.to_string())?
-        .build().map_err(|e| e.to_string())?;
+    let updater = webview
+        .updater_builder()
+        .endpoints(vec![url])
+        .map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())?;
     let update = updater.check().await.map_err(|e| e.to_string())?;
     Ok(update.map(|u| offer(&webview, u)))
 }
@@ -105,7 +114,9 @@ async fn check_reinstall(webview: tauri::Webview, beta: bool) -> Result<Option<s
     files.push(None); // the release's file, from tauri.conf.json
     let mut last = Ok(None);
     for file in files {
-        let mut builder = webview.updater_builder().version_comparator(|current, remote| remote.version >= current);
+        let mut builder = webview
+            .updater_builder()
+            .version_comparator(|current, remote| remote.version >= current);
         if let Some(url) = file {
             builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
         }
@@ -230,10 +241,14 @@ mod tests {
         let mut old = Command::new("sleep").arg("1").spawn().unwrap();
         let begun = Instant::now();
         let mut waiter = Command::new("/bin/sh")
-            .args(["-c", AFTER_EXIT, "sh"]).arg(old.id().to_string()).arg(&program).spawn().unwrap();
+            .args(["-c", AFTER_EXIT, "sh"])
+            .arg(old.id().to_string())
+            .arg(&program)
+            .spawn()
+            .unwrap();
         std::thread::sleep(Duration::from_millis(500));
         assert!(!mark.exists(), "started while the old copy still ran");
-        old.wait().unwrap();  // reaped, as the desktop does
+        old.wait().unwrap(); // reaped, as the desktop does
         waiter.wait().unwrap();
         assert!(mark.exists() && begun.elapsed() >= Duration::from_millis(900));
         std::fs::remove_dir_all(&dir).unwrap();

@@ -42,5 +42,8 @@ fn main() {
         }
         std::process::exit(0); // the server went away
     });
-    far_side::run(&Stdio(rx, Mutex::new(std::io::stdout())), Arc::new(AtomicBool::new(false)));
+    far_side::run(
+        &Stdio(rx, Mutex::new(std::io::stdout())),
+        Arc::new(AtomicBool::new(false)),
+    );
 }
