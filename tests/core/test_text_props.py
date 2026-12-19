@@ -6,8 +6,6 @@ import json
 import random
 import re
 
-import pytest
-
 from hpc_hub.core import text
 from hpc_hub.core.text import t, tn
 from tests.helpers import CASES, random_text
@@ -66,9 +64,6 @@ def test_every_slot_is_filled_with_the_value_given():
             assert not SLOT.search(said) and (n_value == 1 or str(n_value) in said), (key, n_value, said)
 
 
-@pytest.mark.xfail(strict=True, reason="text._fill replaces slot after slot in the finished string, so a value that "
-                   "holds another slot's name is filled again: t('backend.core.cantRead', path='~/notes/{error}.md', "
-                   "error='Permission denied') says \"Can't read ~/notes/Permission denied.md: Permission denied\"")
 def test_a_value_is_put_in_as_it_is_even_with_braces_in_it():
     """A file name or a cluster's own error can hold braces (a template folder "{name}", a shell's "${error}"):
     what was given is what shows."""
