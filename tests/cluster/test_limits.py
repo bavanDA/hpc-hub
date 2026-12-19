@@ -53,7 +53,7 @@ def test_my_groups_and_what_each_may_use(cluster, sessions):
     assert set(lim.account_qos["lab"]) == {"debug", "low", "standard"}
     assert set(lim.account_qos["biglab"]) == {"debug", "high_biglab", "normal"}
     assert lim.account_qos["2025-spring-cs-100-jdoe"] == ["course"]
-    assert lim.qos_to_name("general", "lab") == "standard" and lim.qos_to_name("debug", "lab") == ""
+    assert lim.qos_to_name("general", "lab") == "standard" and lim.qos_to_name("debug", "lab") == "debug"
 
 
 def test_which_queues_are_mine(cluster, sessions):

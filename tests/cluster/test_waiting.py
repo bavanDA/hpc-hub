@@ -3,6 +3,8 @@ docs and from what clusters printed; here real Slurm 26.05 prints them), and the
 
 import time
 
+import pytest
+
 from hpc_hub.compute import job_text, jobs, maintenance
 
 STD = ("-q", "standard", "--mem=500M", "--time=00:10:00")
@@ -122,3 +124,15 @@ def test_a_reservation_for_a_few_nodes_is_no_maintenance(cluster, sessions):
     s, _ = sessions.connect()
     assert maintenance.next_maintenance(s.ssh) is None
 
+
+
+@pytest.mark.xfail(strict=True, reason="bug: Slurm 26's reason for a QoS the queue denies (\"Job's QOS not "
+                                       "permitted to use this partition (general denies debug,course including "
+                                       "debug)\") is not in job_text.REASONS, so the Jobs page says \"Waiting: ...\" "
+                                       "for a job that can never start (Wulver prints it today)")
+def test_a_priority_the_queue_denies_is_said_to_never_start(cluster, sessions):
+    job = cluster.sbatch("jdoe", "-p", "general", "-q", "debug", "--mem=500M", "--time=00:10:00")
+    s, _ = sessions.connect()
+    said = reason(cluster, job)
+    assert "QOS" in said and "not permitted" in said, said
+    assert shown(s, job).startswith("Won't start"), shown(s, job)
