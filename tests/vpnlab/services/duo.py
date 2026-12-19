@@ -124,6 +124,7 @@ def hidden_password(value: bytes, authenticator: bytes) -> str:
     out, last = b"", authenticator
     for i in range(0, len(value), 16):
         block = value[i:i + 16]
+        # RFC 2865 fixes MD5 here, so the fake RADIUS server has to use it too (a test-only fake, no real secret)
         pad = hashlib.md5(SECRET + last).digest()
         out += bytes(a ^ b for a, b in zip(block, pad))
         last = block
@@ -138,6 +139,7 @@ def packet(code: int, ident: int, request_auth: bytes, attrs: list[tuple[int, by
     head = struct.pack("!BBH", code, ident, 20 + len(body))
     mac = hmac.new(SECRET, head + request_auth + body, hashlib.md5).digest()
     body = body[:-16] + mac
+    # RFC 2865 3's Response Authenticator is MD5 by definition: a test-only fake server, no real secret
     response_auth = hashlib.md5(head + request_auth + body + SECRET).digest()
     return head + response_auth + body
 
