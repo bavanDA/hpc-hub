@@ -400,3 +400,17 @@ def test_an_old_version_builds_in_a_worktree_and_latexdiff_missing_is_explained(
     assert res.returncode == pdfdiff.NO_LATEXDIFF
     assert "latexdiff is not on Wulver" in pdfdiff.explain(res.returncode, res.stdout, "Wulver", True)
     assert git(repo, "worktree", "list").count("\n") == 1
+
+
+def test_untracked_file_names_are_not_options_to_find(repo, sh):
+    # an untracked file named -fprint followed by one named 0out made find write "." over 0out (review of #65, N2)
+    (repo / "-fprint").write_text("x\n")
+    (repo / "0out").write_text("keep me\n")
+    (repo / "-delete").write_text("x\n")
+    s = saved.snapshot(sh, str(repo), "Test")
+    assert (repo / "0out").read_text() == "keep me\n" and (repo / "-delete").exists()
+    names = git(repo, "ls-tree", "-r", "--name-only", s["commit"]).split()
+    assert {"-fprint", "0out", "-delete"} <= set(names)
+    (repo / "-size").write_text("y" * (11 << 20))  # over BIG: left out of the version, found by its own name
+    names = git(repo, "ls-tree", "-r", "--name-only", saved.snapshot(sh, str(repo), "Test")["commit"]).split()
+    assert "-size" not in names and "0out" in names
