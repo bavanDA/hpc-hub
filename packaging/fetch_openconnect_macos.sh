@@ -3,16 +3,24 @@
 # loaded from @executable_path/lib), plus vpnc-script, our wrapper and the licenses, in
 # app/src-tauri/vpn/openconnect/. See docs/design/vpn-helper.md.
 #
+# Homebrew installs only its current bottles, so the formulae are held to packaging/vpn/openconnect-macos.lock
+# instead: each must be the locked version, poured from the bottle with the locked SHA-256 (Homebrew checks the
+# download against the SHA-256 in its signed API; openconnect_pins.py check-brew holds that to the lock), and
+# need only locked formulae. When Homebrew moves on this stops: run python packaging/openconnect_pins.py lock
+# macos and review the change.
+#
 #     packaging/fetch_openconnect_macos.sh      (CI: macos-15, arm64)
 set -euo pipefail
 
-OC_VERSION=9.21  # what Homebrew had when this was written; another one only warns
+OC_VERSION=9.21  # the lock's; tests/packaging/test_openconnect_pins.py keeps them the same
 VPNC_SCRIPTS_COMMIT=ce9e961bd0f6b867e1c7c35f78f6fb973f6ff101
 VPNC_SCRIPT_SHA256=f0c4d936a382f07711263242699b5e2d85d1ace37136bb78785d352997c17742
 VPNC_SCRIPTS_COPYING_SHA256=8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=$ROOT/app/src-tauri/vpn/openconnect
+LOCK=$ROOT/packaging/vpn/openconnect-macos.lock
+PINS=$ROOT/packaging/openconnect_pins.py
 
 die() {
 	echo "error: $*" >&2
@@ -27,15 +35,24 @@ fetch() {
 
 [ "$(uname -s)" = Darwin ] || die "this is for macOS"
 command -v brew >/dev/null || die "Homebrew is needed (https://brew.sh)"
+# the lock has the bottles of macOS 15 on Apple silicon (build.yml's macos-15)
+case "$(uname -m)/$(sw_vers -productVersion | cut -d. -f1)" in
+arm64/15) TAG=arm64_sequoia ;;
+*) die "the lock is for macOS 15 on Apple silicon; this is $(uname -m) macOS $(sw_vers -productVersion)" ;;
+esac
 
-export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+# Homebrew updates its formula list first (not the runner image's old one, which would never match the lock)
+export HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
 export HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
-brew install openconnect dylibbundler
+brew install openconnect dylibbundler ca-certificates
+# shellcheck disable=SC2046 # one formula a line, no spaces
+brew info --json=v2 $(python3 -I "$PINS" names "$LOCK") | python3 -I "$PINS" check-brew "$LOCK" "$TAG" ||
+	die "Homebrew's formulae are not the locked ones (above)"
 
 BREW=$(brew --prefix)
 KEG=$(brew --prefix openconnect)
-version=$(brew list --versions openconnect | awk '{print $2}')
-[ "$version" = "$OC_VERSION" ] || echo "::warning::Homebrew's openconnect is $version, not $OC_VERSION"
+version=$(basename "$(cd "$KEG" && pwd -P)")
+[ "$version" = "$OC_VERSION" ] || die "Homebrew's openconnect is $version, not $OC_VERSION"
 src=$KEG/bin/openconnect
 [ -x "$src" ] || src=$KEG/sbin/openconnect
 [ -x "$src" ] || die "no openconnect program in $KEG"
@@ -98,6 +115,8 @@ for lib in "$OUT"/lib/*.dylib; do
 	formula=${rest%%/*}
 	rest=${rest#*/}
 	keg=$BREW/Cellar/$formula/${rest%%/*}
+	want=$(awk -v f="$formula" '$1 == f {print $2}' "$LOCK")
+	[ "$want" = "${rest%%/*}" ] || die "$name comes from $formula ${rest%%/*}, the lock says ${want:-nothing}"
 	[ -d "$OUT/licenses/$formula" ] && continue
 	copy_licenses "$keg" "$OUT/licenses/$formula"
 	formula_info "$formula" "$OUT/licenses/$formula"
