@@ -1,0 +1,147 @@
+{
+ "_": "The Homebrew bottles fetch_openconnect_macos.sh unpacks (arm64_sequoia, by SHA-256 from https://ghcr.io/v2/homebrew/core), and the CA bundle it ships. Made by python packaging/openconnect_pins.py lock macos from openconnect, dylibbundler and all they need. Don't edit: run it.",
+ "ca_bundle": {
+  "sha256": "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12",
+  "url": "https://curl.se/ca/cacert-2026-12-03.pem"
+ },
+ "formulae": {
+  "ca-certificates": {
+   "dependencies": [],
+   "homepage": "https://curl.se/docs/caextract.html",
+   "license": "MPL-2.0",
+   "sha256": "e1aab6afe1de59785c1f8ae904b26146abab439ff21954bc3bca35002c5b2eac",
+   "version": "2026-12-03"
+  },
+  "dylibbundler": {
+   "dependencies": [],
+   "homepage": "https://github.com/auriamg/macdylibbundler",
+   "license": "MIT",
+   "sha256": "26795436a10e6ed4ff9114682bf35cde4ce4dc3c69f93d8b6d41b34010f60d2a",
+   "version": "1.0.5"
+  },
+  "gettext": {
+   "dependencies": [
+    "json-c",
+    "libunistring"
+   ],
+   "homepage": "https://www.gnu.org/software/gettext/",
+   "license": "GPL-3.0-or-later AND LGPL-2.1-or-later",
+   "sha256": "98a116d35792ccd730360ffc8c0d8fc5799b2282b96bb7696192c573f064a331",
+   "version": "1.0"
+  },
+  "gmp": {
+   "dependencies": [],
+   "homepage": "https://gmplib.org/",
+   "license": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+   "sha256": "b30bf31c50c294e0981d2a7cb4c149e9c43f50f3cf4f7f552c3dcf9da66b95b5",
+   "version": "6.3.0"
+  },
+  "gnutls": {
+   "dependencies": [
+    "ca-certificates",
+    "gettext",
+    "gmp",
+    "libidn2",
+    "libtasn1",
+    "libunistring",
+    "nettle",
+    "p11-kit"
+   ],
+   "homepage": "https://gnutls.org/",
+   "license": "LGPL-2.1-or-later AND GPL-3.0-only",
+   "sha256": "0f91625c5ac8e6d4542de6eb8b484fa78074dc9b23c01afa7471cd08f2d9791f",
+   "version": "3.8.14"
+  },
+  "json-c": {
+   "dependencies": [],
+   "homepage": "https://github.com/json-c/json-c/wiki",
+   "license": "MIT",
+   "sha256": "5624048dbb067f1a6d3784081029c3d738edeefd57188ce6724bb93d01aa53aa",
+   "version": "0.19"
+  },
+  "libidn2": {
+   "dependencies": [
+    "gettext",
+    "libunistring"
+   ],
+   "homepage": "https://www.gnu.org/software/libidn/#libidn2",
+   "license": "(GPL-2.0-or-later OR LGPL-3.0-or-later) AND (Unicode-TOU AND Unicode-DFS-2016) AND GPL-3.0-or-later AND LGPL-2.1-or-later AND FSFAP-no-warranty-disclaimer",
+   "sha256": "1eb02bfa40ec00b7ea64d8608fcf2115069d99de5a35eb3e2b3ac444a695ea46",
+   "version": "2.3.8"
+  },
+  "libtasn1": {
+   "dependencies": [],
+   "homepage": "https://www.gnu.org/software/libtasn1/",
+   "license": "LGPL-2.1-or-later",
+   "sha256": "973e0fd7d529808f53fa9ae281020bcbcc750a1dff60e5e5bc37c0da274cca5e",
+   "version": "4.21.0"
+  },
+  "libtomcrypt": {
+   "dependencies": [
+    "gmp",
+    "libtommath"
+   ],
+   "homepage": "https://www.libtom.net/",
+   "license": "Unlicense",
+   "sha256": "244b29efcfb583713abea15ac3f2e9db78db69e446590a0fde61f7f95e68312f",
+   "version": "1.18.2_1"
+  },
+  "libtommath": {
+   "dependencies": [],
+   "homepage": "https://www.libtom.net/LibTomMath/",
+   "license": "Unlicense",
+   "sha256": "180de0f47bf4ce7ec3a513db509d368e148b42e50cf310666bf9c60a78cf778b",
+   "version": "1.3.0"
+  },
+  "libunistring": {
+   "dependencies": [],
+   "homepage": "https://www.gnu.org/software/libunistring/",
+   "license": "GPL-2.0-or-later OR LGPL-3.0-or-later",
+   "sha256": "5001abe192babcfaf0f97ad322e2e59958d0d991de3da9f2e941b24924b8a2b8",
+   "version": "1.5"
+  },
+  "nettle": {
+   "dependencies": [
+    "gmp"
+   ],
+   "homepage": "https://www.lysator.liu.se/~nisse/nettle/",
+   "license": "GPL-2.0-or-later OR LGPL-3.0-or-later",
+   "sha256": "01050aa13ce3825fc1b81f1a3c5994a165301b9d5223a9fb9015d122bde5ca3e",
+   "version": "4.0"
+  },
+  "openconnect": {
+   "dependencies": [
+    "gettext",
+    "gmp",
+    "gnutls",
+    "nettle",
+    "p11-kit",
+    "stoken"
+   ],
+   "homepage": "https://www.infradead.org/openconnect/",
+   "license": "LGPL-2.1-only",
+   "sha256": "e435e4d4b91995be58f866b8012adda7dcb7cfbdff02fa7abcbf017f0b389fc3",
+   "version": "9.21"
+  },
+  "p11-kit": {
+   "dependencies": [
+    "ca-certificates",
+    "libtasn1"
+   ],
+   "homepage": "https://p11-glue.github.io/p11-glue/p11-kit.html",
+   "license": "BSD-3-Clause",
+   "sha256": "5d529f086a87a2d2e6dc22b48e43502943cbd900bc2e3350a32b1337078eabb2",
+   "version": "0.26.6"
+  },
+  "stoken": {
+   "dependencies": [
+    "libtomcrypt"
+   ],
+   "homepage": "https://github.com/stoken-dev/stoken",
+   "license": "LGPL-2.1-or-later",
+   "sha256": "6dd71ade20837819b4d7278cff667d12707a25506af24d3c0fd63f146f21be52",
+   "version": "0.93_2"
+  }
+ },
+ "tag": "arm64_sequoia"
+}

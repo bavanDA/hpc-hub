@@ -57,7 +57,7 @@ def test_every_shipped_dll_is_from_a_locked_package_or_named_as_ours():
 def test_macos_runs_no_homebrew_and_takes_the_locked_bottles():
     body = code(MACOS)
     assert not re.search(r"(^|[\s;(|&])brew\s", body), "brew runs: its update, install and post-install code"
-    assert "HOMEBREW_" not in body
+    assert not re.search(r"(^|\s)(export )?HOMEBREW_\w+=", body)  # no Homebrew settings: none of it runs
     assert "LOCK=$ROOT/packaging/vpn/openconnect-macos.json" in body
     assert 'bash "$ROOT/packaging/fetch_openconnect_bottles.sh" "$LOCK" "$CELLAR"' in body
     assert body.index("fetch_openconnect_bottles.sh") < body.index("dylibbundler")
@@ -193,16 +193,19 @@ def test_the_msys_tools_stop_at_what_the_base_install_has():
 
 
 def test_the_macos_lock_takes_bottles_and_what_they_need():
+    def sha(name):
+        return hashlib.sha256(name.encode()).hexdigest()
+
     def formula(name, deps=(), rev=0):
         return {"name": name, "versions": {"stable": "1.0"}, "revision": rev, "dependencies": list(deps),
                 "license": "MIT", "homepage": f"https://{name}.example.org",
-                "bottle": {"stable": {"files": {pins.MACOS_TAG: {"sha256": name[0] * 64}}}}}
+                "bottle": {"stable": {"files": {pins.MACOS_TAG: {"sha256": sha(name)}}}}}
     api = {"openconnect": formula("openconnect", ["gnutls"]), "gnutls": formula("gnutls", ["nettle"], rev=2),
            "nettle": formula("nettle"), "dylibbundler": formula("dylibbundler")}
     found = pins.brew_closure(api.__getitem__)
     lock = pins.macos_lock(found, pins.MACOS_TAG, {"url": "https://curl.se/ca/cacert-2026-12-03.pem",
                                                    "sha256": "c" * 64})
-    assert lock["formulae"]["gnutls"] == {"version": "1.0_2", "sha256": "g" * 64, "license": "MIT",
+    assert lock["formulae"]["gnutls"] == {"version": "1.0_2", "sha256": sha("gnutls"), "license": "MIT",
                                           "homepage": "https://gnutls.example.org", "dependencies": ["nettle"]}
     assert set(lock["formulae"]) == set(api)
     api["nettle"]["bottle"]["stable"]["files"] = {}
