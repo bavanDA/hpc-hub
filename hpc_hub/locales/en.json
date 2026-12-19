@@ -2990,6 +2990,7 @@
         "downloadFailed": "Download failed: {error}",
         "uploaded": "Uploaded {name}",
         "savedCouldNotOpen": "Saved to {path}. Could not open it: {error}",
+        "shownNotOpened": "Saved to {path}. A file of this kind can start a program, so it is shown in its folder instead of opened.",
         "saved": "Saved to {path}",
         "uploading": "Uploading {what}. Progress is below",
         "downloadTo": "Download {name} to",

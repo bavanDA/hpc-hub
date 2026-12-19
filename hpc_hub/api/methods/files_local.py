@@ -103,12 +103,12 @@ def here_folder(cluster: str) -> str:
 
 
 @method("files.open_here")
-def open_here(path: str) -> None:
+def open_here(path: str) -> str:
     """Open a file saved under Downloads/HPC Hub with this computer's app for it (or the default Chrome profile
-    for an HTML page)."""
+    for an HTML page): "opened"; a file that can start a program is shown in its folder instead: "shown"."""
     app = config.load_app(config.APP_FILE)
     profile = app.browser_profile if profiles_on(app) else ""
-    downloads.open_here(path, profile=profile)
+    return downloads.open_here(path, profile=profile)
 
 
 @method("files.show_here")

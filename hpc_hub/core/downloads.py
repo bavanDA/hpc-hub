@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import applog, browser, ssh_bridge
@@ -69,20 +70,60 @@ def _said_when_done(proc, program: str) -> None:
         applog.note(f"{program} couldn't open a saved file (exit code {code})")
 
 
-def open_here(path: str, profile: str = "") -> None:
+# What "Open on this computer" opens with this computer's app for it: documents, pictures, media and data, whose apps
+# don't run what is in them on their own. Anything else (.bat, .lnk, .hta, .exe, .command, .app, .sh, .py, .js,
+# macro documents, a file with no extension...) can start a program, and anyone who can write to a shared folder on
+# the cluster could have put it there (threat model L02): it is shown in its folder instead, where you decide.
+DOCUMENTS = frozenset("""
+.pdf .txt .text .md .markdown .rst .tex .bib .log .out .err .csv .tsv .json .yaml .yml .toml .ini .cfg .conf .xml
+.html .htm .svg .ipynb .png .jpg .jpeg .gif .webp .bmp .tif .tiff .heic .ico .eps .mp4 .mov .m4v .webm .mkv .avi
+.mp3 .wav .flac .ogg .m4a .docx .xlsx .pptx .odt .ods .odp .odg .rtf .epub
+""".split())
+
+
+def is_document(p: Path) -> bool:
+    """A file of a type in DOCUMENTS, or a plain folder (one with no extension: never an .app bundle)."""
+    return p.suffix == "" if p.is_dir() else p.suffix.lower() in DOCUMENTS
+
+
+def _as_downloaded(p: Path) -> None:
+    """Mark a saved file as one from elsewhere, as a browser marks a download: no exec bit, and on Windows the
+    Mark of the Web (Office opens it in Protected View, SmartScreen looks at it), on macOS the quarantine flag."""
+    try:
+        if p.is_file() and p.stat().st_mode & 0o111:
+            p.chmod(p.stat().st_mode & ~0o111)
+        if sys.platform == "win32" and p.is_file():
+            with open(f"{p}:Zone.Identifier", "w", encoding="ascii") as fh:
+                fh.write("[ZoneTransfer]\r\nZoneId=3\r\n")
+        elif sys.platform == "darwin":
+            flag = f"0081;{int(time.time()):x};HPC Hub;"
+            subprocess.run(["xattr", "-w", "com.apple.quarantine", flag, str(p)], capture_output=True, timeout=10,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:  # opened all the same: say why it wasn't marked
+        applog.note(f"couldn't mark a saved file as downloaded ({p.name}): {type(e).__name__}: {e}")
+
+
+def open_here(path: str, profile: str = "") -> str:
     """Open a file that came from a cluster with this computer's own app for it (an HTML page: your default Chrome
-    profile when one is set, else the system browser). Only files under Downloads/HPC Hub: this is not a way to
-    start any program."""
+    profile when one is set, else the system browser): "opened". Only files under Downloads/HPC Hub, and only
+    documents (DOCUMENTS): this is not a way to start any program, so anything else is shown in its folder:
+    "shown"."""
     p = Path(path)
     if not inside_app_folder(p) or not p.exists():
         raise ValueError(t("backend.core.notSaved", path=path))
+    if not is_document(p):
+        applog.note(f"Open on this computer: {p.name} can start a program, so it is shown in its folder instead")
+        show_here(path)
+        return "shown"
+    _as_downloaded(p)
     if profile and browser.open_file(p, profile):
-        return
+        return "opened"
     if sys.platform == "win32":
-        os.startfile(str(p))  # noqa: S606 - the file's own app, as a double click would
-        return
+        os.startfile(str(p))  # noqa: S606 - a document's own app, as a double click would (DOCUMENTS only)
+        return "opened"
     opener = "open" if sys.platform == "darwin" else "xdg-open"
     _start([opener, str(p)], start_new_session=True)
+    return "opened"
 
 
 def show_here(path: str) -> None:

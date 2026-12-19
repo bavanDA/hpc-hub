@@ -34,8 +34,13 @@ export async function openFolder(cluster: string): Promise<string> {
   return call<string>('files.here_folder', { cluster })  // the backend: Tauri finds none when Downloads is home
 }
 
-/** Open a file saved under Downloads/HPC Hub with this computer's app for it (a page: the browser). */
-export const openHere = (path: string) => call('files.open_here', { path })
+/** Open a file saved under Downloads/HPC Hub with this computer's app for it (a page: the browser): 'opened'. A file
+ *  that can start a program (.bat, .lnk, .command, a script...) is shown in its folder instead: 'shown'. */
+export const openHere = (path: string) => call<'opened' | 'shown' | null>('files.open_here', { path })
+
+/** What to say after openHere answered how: nothing when it opened (an older backend answers null). */
+export const openedWords = (how: unknown, path: string) =>
+  how === 'shown' ? t('code.files.local.shownNotOpened', { path }) : ''
 
 const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
 
@@ -51,6 +56,7 @@ export function useLocalFiles(cluster: string, clusterName: string) {
       toast(t('code.files.local.uploaded', { name: copiedName(x) }))
     } else if (m.open && m.path && inTauri) {
       openHere(m.path)
+        .then((how) => { const said = openedWords(how, m.path ?? ''); if (said) toast(said) })
         .catch((e: Error) => toast(t('code.files.local.savedCouldNotOpen', { path: m.path ?? '', error: e.message ?? String(e) })))
     } else {
       toast(t('code.files.local.saved', { path: m.path ?? '' }))
