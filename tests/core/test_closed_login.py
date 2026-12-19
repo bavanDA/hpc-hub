@@ -21,7 +21,7 @@ asyncssh = pytest.importorskip("asyncssh")
 
 from hpc_hub.api.hub import Hub  # noqa: E402
 from hpc_hub.connect import prompts  # noqa: E402
-from hpc_hub.core import paths, ssh, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
+from hpc_hub.core import applog, paths, ssh, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.files import remote_fs  # noqa: E402
 from tests import fake_sshd  # noqa: E402
@@ -78,6 +78,27 @@ def test_every_desktop_signs_in_with_the_closed_login(monkeypatch):
     assert isinstance(master, ssh_keeper.PersistentSshMaster) and master.control_path is None
     monkeypatch.setenv("HPC_HUB_SSH", "openssh")
     assert type(ssh.new_master(cfg, "jdoe", {}, print)) is ssh.SshMaster
+
+
+@pytest.mark.parametrize("value", ["OpenSSH", "openssh ", " openssh", "1", "yes", "ssh", "asyncssh", ""])
+def test_only_exactly_openssh_turns_the_open_login_on(value, monkeypatch):
+    """A typo or any other value keeps the closed login: the open one must be asked for by its exact name."""
+    monkeypatch.setenv("HPC_HUB_SSH", value)
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"config": []})  # no keeper: the in-process closed login
+    assert ssh.backend() == "asyncssh"
+    master = ssh.new_master(ClusterConfig(id="wulver", name="Wulver", host="login.example.edu"), "jdoe", {}, print)
+    assert isinstance(master, ssh_async.AsyncSshMaster)
+
+
+def test_the_open_login_is_said_in_the_log_once(monkeypatch):
+    monkeypatch.setenv("HPC_HUB_SSH", "openssh")
+    monkeypatch.setattr(ssh, "_warned_openssh", False)
+    said: list[str] = []
+    monkeypatch.setattr(applog, "note", said.append)
+    cfg = ClusterConfig(id="wulver", name="Wulver", host="login.example.edu")
+    for _ in range(2):
+        assert type(ssh.new_master(cfg, "jdoe", {}, print)) is ssh.SshMaster
+    assert len(said) == 1 and "HPC_HUB_SSH=openssh" in said[0] and "any program running as you" in said[0]
 
 
 def test_a_second_local_process_cannot_use_the_login(login, short_runtime):
@@ -166,12 +187,19 @@ def test_an_older_hpc_hubs_open_login_is_closed(short_runtime, fake_ssh, monkeyp
     try:
         monkeypatch.setenv("HPC_HUB_SSH", "openssh")  # the OpenSSH login asked for: its sockets are in use
         assert ssh.close_old_masters(lines.append) == 0 and old.exists()
+        monkeypatch.setenv("HPC_HUB_SSH", "OpenSSH")  # not exactly the name: the closed login, so they go
+        assert ssh.close_old_masters(lines.append) == 1 and not old.exists()
+        listening.close()
+        listening = socket.socket(socket.AF_UNIX)
+        listening.bind(str(old))
+        listening.listen()
         monkeypatch.delenv("HPC_HUB_SSH")
         assert ssh.close_old_masters(lines.append) == 1
     finally:
         listening.close()
     assert not old.exists() and note.exists()
-    assert fake_ssh.read_text().split() == ["-o", "ControlMaster=no", "-S", str(old), "-O", "exit", "--", "old-login"]
+    asked = [line.split() for line in fake_ssh.read_text().splitlines()]
+    assert asked == [["-o", "ControlMaster=no", "-S", str(old), "-O", "exit", "--", "old-login"]] * 2
     assert any("an older HPC Hub left open (cm-wulver)" in line for line in lines)
 
 

@@ -19,7 +19,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 
-from . import ssh_bridge, tunnels
+from . import applog, ssh_bridge, tunnels
 from .config import ClusterConfig
 from .fastshell import NODE_SLOTS, FastShell, FastShellError
 from .paths import WINDOWS, no_window, runtime_dir
@@ -505,9 +505,22 @@ class SshMaster:
 
 
 def backend() -> str:
-    """asyncssh, the closed login, on every system. HPC_HUB_SSH=openssh brings back the OpenSSH ControlMaster, whose
-    socket any program running as you can use: for the tests' OpenSSH stand-in, never the app's own choice."""
-    return os.environ.get("HPC_HUB_SSH") or "asyncssh"
+    """asyncssh, the closed login, on every system. Only HPC_HUB_SSH=openssh, exactly, brings back the OpenSSH
+    ControlMaster, whose socket any program running as you can use: for the tests' OpenSSH stand-in, never the app's
+    own choice. Any other value (a typo, "OpenSSH ", "1") is the closed login."""
+    return "openssh" if os.environ.get("HPC_HUB_SSH") == "openssh" else "asyncssh"
+
+
+_warned_openssh = False
+
+
+def _warn_openssh() -> None:
+    """Said once in HPC Hub's log: the login other programs can use is on, and what turned it on."""
+    global _warned_openssh
+    if not _warned_openssh:
+        _warned_openssh = True
+        applog.note("ssh: Warning: HPC_HUB_SSH=openssh: signing in with OpenSSH's ControlMaster, whose socket any "
+                    "program running as you can use to run commands on the cluster. Unset it for the closed login.")
 
 
 OLD_SOCKETS = "cm-*"  # SshMaster.control_path
@@ -551,10 +564,11 @@ def new_master(cfg: ClusterConfig, username: str, env: dict, log: Callable[[str]
                ask: Callable[[str], str | None] | None = None) -> SshMaster:
     """The SSH login for one cluster. ask answers login questions (password, Duo, code) where no askpass
     helper can: asyncssh asks it directly; OpenSSH asks through env's askpass socket."""
-    if backend() == "asyncssh":
-        from . import ssh_keeper
-        if ssh_keeper.enabled():
-            return ssh_keeper.PersistentSshMaster(cfg, username, env, log, ask)
-        from .ssh_async import AsyncSshMaster
-        return AsyncSshMaster(cfg, username, env, log, ask)
-    return SshMaster(cfg, username, env, log)
+    if backend() == "openssh":
+        _warn_openssh()
+        return SshMaster(cfg, username, env, log)
+    from . import ssh_keeper
+    if ssh_keeper.enabled():
+        return ssh_keeper.PersistentSshMaster(cfg, username, env, log, ask)
+    from .ssh_async import AsyncSshMaster
+    return AsyncSshMaster(cfg, username, env, log, ask)
