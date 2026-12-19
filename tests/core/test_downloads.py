@@ -164,3 +164,18 @@ def test_open_here_opens_documents_without_their_exec_bit(tmp_path, monkeypatch,
     f.chmod(0o755)
     assert downloads.open_here(str(f)) == "opened" and started == [["xdg-open", str(f)]]
     assert f.stat().st_mode & 0o111 == 0
+
+
+@pytest.mark.xfail(strict=True, reason="sibling of TM-L02: open_here looks at the link's name, so notes.pdf that is a "
+                   "link to run.command is opened, and the opener runs what it leads to")
+def test_a_link_named_as_a_document_to_a_program_is_shown_not_opened(tmp_path, monkeypatch):
+    monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
+    monkeypatch.setattr(downloads.sys, "platform", "darwin")
+    started = []
+    monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: started.append(argv) or Done())
+    monkeypatch.setattr(downloads.subprocess, "run", lambda *a, **k: None)
+    folder = downloads.cluster_folder("wulver")
+    (folder / "run.command").write_text("echo hi")
+    (folder / "notes.pdf").symlink_to(folder / "run.command")
+    assert downloads.open_here(str(folder / "notes.pdf")) == "shown"
+    assert started == [["open", "-R", str(folder / "notes.pdf")]]
