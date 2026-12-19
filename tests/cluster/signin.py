@@ -87,7 +87,7 @@ class Sessions:
     def connect(self, user: str = "jdoe", password: str | None = PASSWORD, wait_for=SETTLED, **cfg) -> tuple:
         s, rec = self.new(user, password, **cfg)
         s.connect(Login(user, password or ""), None)
-        wait(s, rec, lambda x: x.state in wait_for and x.state != State.ALLOCATING)
+        wait(s, rec, lambda x: x.state in wait_for)
         return s, rec
 
     def close(self) -> None:
