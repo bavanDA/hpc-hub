@@ -1,4 +1,4 @@
-"""Stands in for `ssh host command` and `scp` when the login is an asyncssh connection (Windows): it runs the
+"""Stands in for `ssh host command` and `scp` when the login is an asyncssh connection (every system): it runs the
 command on that connection through a loopback socket. Stdlib only, since it runs as its own process.
 
 Wire: a JSON line {"token", "op", "args"}, then frames of a kind byte, a 4-byte big-endian length and the data:
