@@ -2,12 +2,15 @@
 browser sign-in served as Cisco's sso-v2 (what HPC Hub's own code reads), the campus reachable only through a VPN,
 and off campus a login.example.edu whose port 22 opens and stays silent."""
 
+import os
 import re
 import socket
+import subprocess
 
 import pytest
 
 from hpc_hub.connect import vpn_sso
+from hpc_hub.core import tunnels
 
 
 def test_both_gateways_run_ocserv_1_6(lab):
@@ -36,3 +39,25 @@ def test_off_campus_the_login_node_is_out_of_reach_and_its_name_answers_nothing(
         s.settimeout(3)
         with pytest.raises(TimeoutError):
             s.recv(10)
+
+
+@pytest.mark.parametrize("mode, said", [("deny", "Login request denied."), ("disabled", "Your account is disabled")])
+def test_the_login_node_shows_why_duo_refused_to_plain_openssh(lab, hub, tmp_path, mode, said):
+    """What the login node sends when Duo refuses (pam_duo shows it, image/login.sh does the same), as plain OpenSSH
+    prints it, without HPC Hub: through a tunnel of HPC Hub's own, ssh -v answering the password and "1"."""
+    vpn = hub.vpn(hub.cluster())
+    vpn.up(vpn.authenticate("jdoe", lab.secrets.password, ask=lambda p: None, on_duo=lambda: None))
+    port = tunnels.local_port("login.example.edu", 22)
+    lab.duo_mode(mode, "ssh")
+    answers = tmp_path / "answers"
+    answers.write_text(
+        '#!/bin/sh\ncase "$1" in *assword*) printf "%s\\n" "$LAB_SSH_PASSWORD";; *) echo 1;; esac\n')
+    answers.chmod(0o700)
+    env = {**os.environ, "SSH_ASKPASS": str(answers), "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": ":0",
+           "LAB_SSH_PASSWORD": lab.secrets.password}
+    res = subprocess.run(
+        ["ssh", "-v", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+         "-o", "PreferredAuthentications=keyboard-interactive", "-o", "NumberOfPasswordPrompts=1",
+         "-o", "HostName=127.0.0.1", "-p", str(port), "-l", "jdoe", "login.example.edu", "true"],
+        env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert res.returncode != 0 and said in res.stderr, res.stderr[-3000:]

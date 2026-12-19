@@ -6,11 +6,14 @@ SAML gateways do it) and the ASA quirks gateway in front of it (asa.example.edu)
 - Windows, macOS and the phone: openconnect can't, so the app does the sign-in itself (vpn_sso: start, the app's
   sign-in page, finish) and starts the tunnel with the session cookie it got."""
 
+import time
+
 import pytest
 
 from hpc_hub.connect import vpn as vpn_mod
 from hpc_hub.connect import vpn_local
 from hpc_hub.connect.session import State
+from hpc_hub.connect.vpn import NeedsWebLogin
 
 from .helpers import Session, key, wait_for
 
@@ -18,15 +21,23 @@ GW = "vpn4.example.edu"
 
 
 @pytest.fixture
-def app_page(monkeypatch, tmp_path):
-    """The app's own sign-in page: openconnect can't open a browser (its "Failed to spawn external browser"; the
-    phone's has none), so the session signs in itself (vpn_sso). Without --external-browser at all, the runner's
-    openconnect would start the runner's own browser (xdg-open) and wait for it."""
-    cant = tmp_path / "no-window"
-    cant.write_text("not a program\n")
-    cant.chmod(0o644)
-    monkeypatch.setattr(vpn_local, "SSO_BIN", cant)
-    monkeypatch.setattr(vpn_mod, "SSO_BIN", cant)
+def app_page(monkeypatch):
+    """The app's own sign-in page (vpn_sso), as for an ASA that offers only the embedded sign-in (Yale's): there
+    openconnect has no web view, says "No SSO handler" and ends (openconnect 9.12 library.c), and Vpn.authenticate
+    raises NeedsWebLogin. ocserv offers openconnect its external-browser mode instead, so here authenticate says it
+    straight away."""
+    def no_sso_handler(self, *args, **kwargs):
+        self.log("vpn: No SSO handler")
+        raise NeedsWebLogin("VPN wants web sign-in")
+    monkeypatch.setattr(vpn_local.LocalVpn, "authenticate", no_sso_handler)
+
+
+@pytest.fixture(params=["sign-in-window", "app-page"])
+def way(request):
+    """Both ways a browser sign-in goes: openconnect with HPC Hub's sign-in window (Linux), the app's own page."""
+    if request.param == "app-page":
+        request.getfixturevalue("app_page")
+    return request.param
 
 
 @pytest.mark.parametrize("family", ["two-step", "one-box"])
@@ -69,7 +80,7 @@ def test_a_302_with_openconnects_own_sign_in_reaches_vpn4_too(lab, hub):
     assert len(lab.users("gw-sso")) == 1
 
 
-def test_the_gateways_error_cookie_is_shown(lab, hub, app_page):
+def test_the_gateways_error_cookie_is_shown(lab, hub, way):
     """The gateway's sign-in ends with its error cookie (acSamlv2Error) instead of the token: its words are shown,
     and nothing else is tried."""
     lab.asa_mode("error-cookie")
@@ -80,7 +91,7 @@ def test_the_gateways_error_cookie_is_shown(lab, hub, app_page):
 
 
 @pytest.mark.parametrize("mode", ["malformed-xml", "portal-html"])
-def test_a_gateway_answer_that_isnt_the_sign_in_says_so_without_a_crash(lab, hub, app_page, mode):
+def test_a_gateway_answer_that_isnt_the_sign_in_says_so_without_a_crash(lab, hub, way, mode):
     lab.asa_mode(mode)
     s = Session(hub, hub.cluster("asa.example.edu"))
     assert s.connect(lab.secrets.password) == State.ERROR
@@ -105,3 +116,22 @@ def test_reconnecting_by_itself_never_opens_a_sign_in_page(lab, hub, app_page):
     s.s.mark_lost()
     assert s.connect(lab.secrets.password, auto=True, quiet=True) == State.ERROR
     assert len(s.app.web) == 1 and len(lab.pushes()) == 2
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "vpn-browser-spawn-fail-waits (new): openconnect 9.12 says \"Failed to spawn external browser\" and then keeps "
+    "waiting for the browser (hpke.c handle_external_browser, cancellable_accept). Vpn.authenticate looks for that "
+    "line only after openconnect ends (vpn.py:356), so the sign-in waits out its 300 s instead of turning to the "
+    "app's own sign-in page or saying why."))
+def test_a_sign_in_window_that_cant_start_ends_the_sign_in_within_a_minute(lab, hub, tmp_path, monkeypatch):
+    """Linux with the sign-in window not runnable (or Windows and macOS with a browser profile whose launcher is
+    gone): the connect ends, or goes on in the app's page, within a minute."""
+    cant = tmp_path / "hpc-hub-sso"
+    cant.write_text("not a program\n")
+    cant.chmod(0o644)
+    monkeypatch.setattr(vpn_local, "SSO_BIN", cant)
+    monkeypatch.setattr(vpn_mod, "SSO_BIN", cant)
+    s = Session(hub, hub.cluster(GW))
+    began = time.monotonic()
+    s.connect(lab.secrets.password, wait=60)
+    assert time.monotonic() - began < 60
