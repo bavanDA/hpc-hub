@@ -233,14 +233,14 @@ class Said:
         return subprocess.CompletedProcess(command, 1, self.out, "capture-pane: timed out")
 
 
-@pytest.mark.xfail(strict=True, reason="VA-p16: GONE is looked for anywhere in the output, pane text included, so a "
-                   "failed read whose pane shows that word is taken as an answer instead of an error")
 def test_a_failed_read_is_an_error_even_when_the_pane_shows_the_gone_marker():
+    """VA-p16: GONE was looked for anywhere in the output, pane text included, so a failed read whose pane showed that
+    word was taken as an answer instead of an error."""
     with pytest.raises(RuntimeError, match="timed out"):
         history.window(Said(), "hpchub-term-1", "", 0, 10)
 
 
-@pytest.mark.xfail(strict=True, reason="VA-p16 sibling: marks.resolve has the same check")
 def test_marks_say_a_failed_read_even_when_the_pane_shows_the_gone_marker():
+    """VA-p16's sibling: marks.resolve had the same check."""
     with pytest.raises(RuntimeError, match="timed out"):
         marks.resolve(Said(), "hpchub-term-1", "", [{"id": "ab12", "name": "x", "text": "GONE"}])

@@ -150,9 +150,9 @@ def resolve(ssh: SshMaster, session: str, node: str, marks: list[dict]) -> dict:
         return {"marks": [], "ended": False}
     res = history.read(ssh, node, find_line(session, marks), timeout=45)
     text = res.stdout
-    if res.returncode != 0 and history.GONE not in text:
-        raise RuntimeError(res.stderr.strip() or t("backend.terminals.marksUnchecked"))
     got = history.answer(text)
+    if res.returncode != 0 and got is not None:  # the session's own GONE line only, not the word in its pane text
+        raise RuntimeError(res.stderr.strip() or t("backend.terminals.marksUnchecked"))
     ended = got is None
     hits: dict[int, list[int]] = {}
     for line in got[1] if got else []:
