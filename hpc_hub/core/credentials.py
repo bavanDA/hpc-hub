@@ -104,8 +104,33 @@ def save(cluster_id: str, kind: str, login: Login) -> None:
         _cache[_key(attrs)] = secret
 
 
+_said_no_service = False  # "no Secret Service here" is said once, not for every cluster at every start
+_NO_SERVICE = ("org.freedesktop.secrets", "secret service", "serviceunknown", "autolaunch",
+               "dbus_session_bus_address", "could not connect to d-bus", "cannot spawn a message bus")
+
+
+def no_service(e: BaseException) -> bool:
+    """Linux with no Secret Service to ask (no keyring daemon, no D-Bus session): secretstorage's
+    SecretServiceNotAvailableException, or libsecret's GLib.Error saying the same (D03)."""
+    if type(e).__name__ == "SecretServiceNotAvailableException":
+        return True
+    return sys.platform.startswith("linux") and any(w in str(e).lower() for w in _NO_SERVICE)
+
+
 def load(cluster_id: str, kind: str) -> Login | None:
-    secret = _cached_lookup(_attrs(cluster_id, kind))
+    """The saved login, or None: none saved, or no Secret Service here to keep one (said once in the log; saving
+    still raises, so Remember my password says why)."""
+    global _said_no_service
+    try:
+        secret = _cached_lookup(_attrs(cluster_id, kind))
+    except Exception as e:
+        if not no_service(e):
+            raise
+        if not _said_no_service:
+            _said_no_service = True
+            applog.note(f"keyring: no Secret Service here ({type(e).__name__}): no saved logins can be read. "
+                        "Install GNOME Keyring or KWallet to keep them")
+        return None
     if not secret:
         return None
     try:

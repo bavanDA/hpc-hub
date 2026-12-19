@@ -73,10 +73,6 @@ def test_cluster_username_drops_the_campus_email_domain():
     assert cluster_username("bouchet.ycrc.yale.edu", "Jane.Doe@yale.edu") == "Jane.Doe@yale.edu"
 
 
-D03 = pytest.mark.xfail(strict=True, reason=(
-    "D03: a Linux desktop with no Secret Service: credentials.load raised SecretServiceNotAvailableException, and "
-    "the hub's start (_adopt_all) logged its traceback for every cluster"))
-
 
 def _no_secret_service(monkeypatch):
     import secretstorage
@@ -91,7 +87,6 @@ def _no_secret_service(monkeypatch):
     credentials._forget({})
 
 
-@D03
 def test_no_secret_service_is_no_saved_login_and_said_once(monkeypatch, capsys):
     _no_secret_service(monkeypatch)
     assert credentials.load("c1", credentials.SSH) is None
@@ -100,7 +95,6 @@ def test_no_secret_service_is_no_saved_login_and_said_once(monkeypatch, capsys):
     assert err.count("Secret Service") == 1 and "Traceback" not in err, err
 
 
-@D03
 def test_saving_with_no_secret_service_still_says_why(monkeypatch):
     _no_secret_service(monkeypatch)
     with pytest.raises(Exception, match="org.freedesktop.secrets"):
@@ -108,7 +102,6 @@ def test_saving_with_no_secret_service_still_says_why(monkeypatch):
     assert credentials.load("c1", credentials.SSH) is None  # and loading doesn't raise after that either
 
 
-@D03
 def test_the_hubs_start_logs_no_traceback_without_a_secret_service(monkeypatch, capsys):
     from hpc_hub.api import hub as hub_mod
     _no_secret_service(monkeypatch)
@@ -120,4 +113,12 @@ def test_the_hubs_start_logs_no_traceback_without_a_secret_service(monkeypatch, 
     monkeypatch.setattr("hpc_hub.core.ssh_keeper.enabled", lambda: False)
     hub_mod.Hub._adopt_all(h)
     assert picked == [""]
+    assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.xfail(strict=True, reason="D03 sibling: clearing a login (Forget, Reset) with no Secret Service raised, "
+                   "though nothing can be saved there to clear")
+def test_clearing_with_no_secret_service_is_done_already(monkeypatch, capsys):
+    _no_secret_service(monkeypatch)
+    credentials.clear("c1", credentials.SSH)
     assert "Traceback" not in capsys.readouterr().err
