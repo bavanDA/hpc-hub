@@ -334,3 +334,35 @@ def test_the_agent_writes_only_its_own_folder_never_the_watchers_files(w):
     watch(w)
     out = (w.fake("wulver") / "prompts" / "1.out").read_text().strip()
     assert out == str(w.base("wulver") / "agent-out")
+
+
+@pytest.mark.xfail(strict=True, reason="git on the copy follows its .git file")
+def test_git_on_the_agents_copy_uses_the_copys_own_repository(w):
+    fake = w.fake("wulver")
+    other = fake / "other"
+    git("init", "-q", str(other))
+    for name, line in (("monitor", "touch ran-monitor; exit 1"), ("hooks/pre-commit", "touch ran-hook")):
+        (other / ".git" / name).write_text(f"#!/bin/sh\ncd {fake} && {line}\n")
+        (other / ".git" / name).chmod(0o755)
+    git("config", "core.fsmonitor", str(other / ".git" / "monitor"), cwd=other)
+    (fake / "agent-script").write_text(f'echo "gitdir: {other}/.git" > .git; echo more > more.txt\n')
+    fails_on(w, "bouchet")
+    watch(w)
+    assert not (fake / "ran-monitor").exists() and not (fake / "ran-hook").exists()
+    assert "more" in git("--git-dir", str(w.hub), "show", f"{FIX}:more.txt")  # its change is proposed all the same
+
+
+@pytest.mark.xfail(strict=True, reason="a look that could not lock logged the proposal's wait after you merged it")
+def test_a_proposal_merged_before_it_was_logged_is_not_said_to_wait(w):
+    lock = w.sync("wulver") / ".git" / "hpchub.lock"
+    (w.fake("wulver") / "agent-script").write_text(f"mkdir {lock}\n")  # the clone is busy when the agent is done
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w, HPCHUB_LOCK_WAIT=2)
+    (w.fake("wulver") / "agent-script").unlink()
+    lock.rmdir()
+    git("--git-dir", str(w.hub), "update-ref", "refs/heads/main", f"refs/heads/{FIX}")
+    (w.fake("wulver") / "pr-state").write_text("MERGED\n")
+    watch(w)
+    assert [e[3] for e in w.events("fixed")] == ["g00"]
+    assert not [e for e in w.events("proposed") if "waits for you" in e[4]]
