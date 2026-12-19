@@ -51,7 +51,8 @@ jobs:
           cache-dependency-path: .github/ci/mutation/requirements.txt
       # the backend's libraries, pytest and mutmut: exact versions, checked by hash, wheels only (made by
       # python .github/ci/mutation.py lock)
-      - run: pip install --require-hashes --only-binary :all: -r .github/ci/mutation/requirements.txt
+      - run: |
+          pip install --require-hashes --only-binary :all: -r .github/ci/mutation/requirements.txt
       - name: Mutants of the changed modules
         env:
           FILES: ${{ needs.targets.outputs.python }}

@@ -63,6 +63,14 @@ def test_the_tools_are_pinned_and_checked_by_hash():
     assert "cargo install --locked cargo-mutants@27.1.0" in job("rust")
 
 
+def test_no_plain_value_holds_what_yaml_reads_as_a_key_or_a_comment():
+    # "--only-binary :all: -r" outside a block made the whole file invalid: GitHub ran nothing and failed the push
+    for number, line in enumerate(WORKFLOW.splitlines(), 1):
+        m = re.match(r"\s*(?:- )?[\w-]+: (?![|>\"'])(.+)", line)
+        if m and not line.lstrip().startswith("#"):
+            assert ": " not in m[1] and " #" not in m[1], f"mutation.yml:{number}: use a | block"
+
+
 def test_the_python_lock_pins_every_library_with_its_hashes_and_follows_its_input():
     lock = (mutation.TOOLS / "requirements.txt").read_text(encoding="utf-8")
     assert f"sha256 {mutation.input_hash()}" in lock.split("\n", 2)[1], "run python .github/ci/mutation.py lock"
