@@ -1,0 +1,153 @@
+//! The part of a host name one owner holds (its registrable domain, "site"), by the Public Suffix List:
+//! vpn.njit.edu -> njit.edu, vpn.ox.ac.uk -> ox.ac.uk, vpn.uni.k12.tx.us -> uni.k12.tx.us, jdoe.github.io ->
+//! jdoe.github.io. Before 2026-12 the sign-in took a host's last two labels (three under a country's ac, co,
+//! edu...), so every host under tx.us, gob.mx or github.io counted as one site and could get the saved password
+//! (threat model L08).
+//!
+//! The list is hpc_hub/connect/public_suffix_list.dat, https://publicsuffix.org/list/public_suffix_list.dat unchanged
+//! (MPL-2.0, its header says so), built in. A copy of hpc_hub/connect/psl.py; the phone app (mobile/src-tauri) uses
+//! this very file. tests/connect/psl_cases.json holds the cases all of them must answer alike.
+
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+const LIST: &str = include_str!("../../../hpc_hub/connect/public_suffix_list.dat");
+
+/// Sign-in services where anyone can make a tenant (uni.okta.com, attacker.okta.com) that the list doesn't name:
+/// each tenant is a site of its own (psl.py TENANTS).
+const TENANTS: [&str; 3] = ["okta.com", "okta-emea.com", "oktapreview.com"];
+
+fn rules() -> &'static HashSet<String> {
+    static RULES: OnceLock<HashSet<String>> = OnceLock::new();
+    RULES.get_or_init(|| parse(LIST))
+}
+
+fn parse(text: &str) -> HashSet<String> {
+    let mut found: HashSet<String> = TENANTS.iter().map(|t| t.to_string()).collect();
+    for rule in text.lines().filter_map(|line| line.split_whitespace().next()) {
+        if !rule.starts_with("//") {
+            found.insert(rule.to_lowercase().split('.').map(ascii_label).collect::<Vec<_>>().join("."));
+        }
+    }
+    found
+}
+
+/// A label as the address bar sends it: non-ASCII as punycode (xn--), the way the list's rules are matched.
+fn ascii_label(label: &str) -> String {
+    if label.is_ascii() { label.to_string() } else { format!("xn--{}", punycode(label)) }
+}
+
+/// RFC 3492's encoding, as Python's "punycode" codec does it (psl.py).
+fn punycode(input: &str) -> String {
+    const BASE: u64 = 36;
+    const TMIN: u64 = 1;
+    const TMAX: u64 = 26;
+    fn digit(d: u64) -> char {
+        (if d < 26 { b'a' + d as u8 } else { b'0' + (d - 26) as u8 }) as char
+    }
+    fn adapt(delta: u64, points: u64, first: bool) -> u64 {
+        let mut delta = if first { delta / 700 } else { delta / 2 };
+        delta += delta / points;
+        let mut k = 0;
+        while delta > ((BASE - TMIN) * TMAX) / 2 {
+            delta /= BASE - TMIN;
+            k += BASE;
+        }
+        k + (BASE - TMIN + 1) * delta / (delta + 38)
+    }
+    let points: Vec<u64> = input.chars().map(|c| c as u64).collect();
+    let mut out: String = input.chars().filter(char::is_ascii).collect();
+    let basic = out.len() as u64;
+    if basic > 0 {
+        out.push('-');
+    }
+    let (mut n, mut delta, mut bias, mut done) = (128u64, 0u64, 72u64, basic);
+    while (done as usize) < points.len() {
+        let Some(&m) = points.iter().filter(|&&c| c >= n).min() else { break };
+        delta += (m - n) * (done + 1);
+        n = m;
+        for &c in &points {
+            if c < n {
+                delta += 1;
+            }
+            if c == n {
+                let (mut q, mut k) = (delta, BASE);
+                loop {
+                    let t = if k <= bias { TMIN } else if k >= bias + TMAX { TMAX } else { k - bias };
+                    if q < t {
+                        break;
+                    }
+                    out.push(digit(t + (q - t) % (BASE - t)));
+                    q = (q - t) / (BASE - t);
+                    k += BASE;
+                }
+                out.push(digit(q));
+                bias = adapt(delta, done + 1, done == basic);
+                delta = 0;
+                done += 1;
+            }
+        }
+        delta += 1;
+        n += 1;
+    }
+    out
+}
+
+/// How many labels at the end are a public suffix: an exception rule (!) wins, then the longest rule, a wildcard
+/// (*) standing for any one label; the default rule "*" is one label.
+fn suffix_len(labels: &[String], known: &HashSet<String>) -> usize {
+    let (n, mut best) = (labels.len(), 1);
+    for i in 0..n {
+        let name = labels[i..].join(".");
+        if known.contains(&format!("!{name}")) {
+            return n - i - 1;
+        }
+        if known.contains(&name) || (i + 1 < n && known.contains(&format!("*.{}", labels[i + 1..].join(".")))) {
+            best = best.max(n - i);
+        }
+    }
+    best
+}
+
+/// The host's registrable domain, lowercase and in ASCII. "" when the host is itself a public suffix (com, co.uk,
+/// github.io) or not a host name. An IP address stands for itself.
+pub fn registrable(host: &str) -> String {
+    let host = host.trim().to_lowercase();
+    let host = host.trim_end_matches('.');
+    if host.is_empty() {
+        return String::new();
+    }
+    if host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>().is_ok() {
+        return host.to_string();
+    }
+    let labels: Vec<String> = host.split('.').map(ascii_label).collect();
+    if labels.iter().any(String::is_empty) {
+        return String::new();
+    }
+    let keep = suffix_len(&labels, rules()) + 1;
+    if labels.len() < keep { String::new() } else { labels[labels.len() - keep..].join(".") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn punycode_as_rfc_3492_and_python() {
+        assert_eq!(punycode("公司"), "55qx5d");
+        assert_eq!(punycode("рф"), "p1ai");
+        assert_eq!(punycode("bücher"), "bcher-kva");
+        assert_eq!(punycode("食狮"), "85x722f");
+        assert_eq!(ascii_label("中国"), "xn--fiqs8s");
+        assert_eq!(ascii_label("njit"), "njit");
+    }
+
+    #[test]
+    fn the_list_is_built_in() {
+        let known = rules();
+        assert!(known.len() > 9000, "{}", known.len());
+        for rule in ["com", "co.uk", "github.io", "k12.tx.us", "*.ck", "!www.ck", "xn--55qx5d.cn", "okta.com"] {
+            assert!(known.contains(rule), "{rule}");
+        }
+    }
+}

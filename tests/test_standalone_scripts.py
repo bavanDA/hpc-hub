@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 PKG = Path(__file__).resolve().parent.parent / "hpc_hub"
-ALONE = ["connect/sso.py", "connect/askpass.py", "pdf/readaloud/worker.py", "pdf/readaloud/words_worker.py"]
+ALONE = ["connect/sso.py", "connect/psl.py", "connect/askpass.py", "pdf/readaloud/worker.py",
+         "pdf/readaloud/words_worker.py"]
 
 
 @pytest.mark.parametrize("name", ALONE)
@@ -25,6 +26,12 @@ def test_the_spec_ships_them_as_source():
     spec = (PKG.parent / "packaging" / "backend.spec").read_text()
     for name in ALONE:
         assert Path(name).name in spec
+
+
+def test_the_spec_ships_the_public_suffix_list():
+    """sso.py loads psl.py by path, and psl.py reads the list next to it (threat model L08)."""
+    spec = (PKG.parent / "packaging" / "backend.spec").read_text()
+    assert '"public_suffix_list.dat"' in spec and (PKG / "connect" / "public_suffix_list.dat").is_file()
 
 
 def test_the_spec_ships_what_backups_paste_into_their_scripts():

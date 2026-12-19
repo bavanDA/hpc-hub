@@ -7,6 +7,9 @@
 mod backend;
 mod duo;
 mod phone;
+// the desktop's own file: one Public Suffix List and one reading of it (threat model L08)
+#[path = "../../../app/src-tauri/src/psl.rs"]
+mod psl;
 mod scan;
 mod websignin;
 

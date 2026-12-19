@@ -4,6 +4,7 @@ Fills the saved username/password once; you approve Duo on your phone.
 Standalone: only gi + stdlib, run with python3 -I.
 """
 
+import importlib.util
 import json
 import os
 import socket
@@ -123,22 +124,38 @@ def ask_app(prompt: str) -> str | None:
 SIGN_IN_HOSTS = ("login.microsoftonline.com", "login.microsoft.com", "accounts.google.com")
 
 
+def _psl():
+    """psl.py next to this file, loaded by its path: run alone (python3 -I), this file can't import hpc_hub."""
+    try:
+        spec = importlib.util.spec_from_file_location("hpc_hub_sso_psl", Path(__file__).with_name("psl.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.registrable
+    except (OSError, ImportError, AttributeError) as e:  # then each host is only its own site
+        sys.stderr.write(f"hpc-hub-sso: no public suffix list ({type(e).__name__}: {e})\n")
+        return lambda host: (host or "").strip().lower().rstrip(".")
+
+
+_registrable = _psl()
+
+
 def site(host: str) -> str:
-    """The part of a host name an organization owns: vpn.njit.edu -> njit.edu, vpn.ox.ac.uk -> ox.ac.uk."""
-    labels = host.lower().rstrip(".").split(".")
-    second = len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in ("ac", "co", "edu", "gov", "org", "net", "com")
-    return ".".join(labels[-3:] if second else labels[-2:])
+    """The part of a host name one owner holds, by the Public Suffix List (psl.py): vpn.njit.edu -> njit.edu,
+    vpn.ox.ac.uk -> ox.ac.uk, jdoe.github.io -> jdoe.github.io; "" for a public suffix itself (github.io)."""
+    return _registrable(host)
 
 
 def may_fill(uri: str, start: str) -> bool:
-    """Type the password only over https, on the sign-in start page's own site or a known sign-in host,
-    so a link or redirect to another site never gets it."""
+    """Type the password only over https, on the sign-in start page's own host or site or a known sign-in host,
+    so a link or redirect to another site never gets it (nor a neighbour on a shared suffix, threat model L08)."""
     page = urlparse(uri)
-    host, home = (page.hostname or "").lower(), site(urlparse(start).hostname or "")
+    host, start_host = (page.hostname or "").lower(), (urlparse(start).hostname or "").lower().rstrip(".")
+    home = site(start_host)
     if page.scheme != "https" or not host:
         return False
     okta = f"{home.split('.')[0]}.okta.com" if home else ""
-    return host in (*SIGN_IN_HOSTS, okta) or bool(home) and (host == home or host.endswith("." + home))
+    return (host in (*SIGN_IN_HOSTS, okta) or bool(start_host) and host == start_host
+            or bool(home) and (host == home or host.endswith("." + home)))
 
 
 DUO_SITE = "duosecurity.com"

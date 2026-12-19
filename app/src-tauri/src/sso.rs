@@ -118,29 +118,27 @@ const CLICKED: &str = "!!(window.__hpcHubLinkClicked && window.__hpcHubLinkClick
 /// Sign-in hosts outside the university's own site that may get the password (hpc_hub/connect/sso.py).
 const SIGN_IN_HOSTS: [&str; 3] = ["login.microsoftonline.com", "login.microsoft.com", "accounts.google.com"];
 
-/// The part of a host name an organization owns: vpn.njit.edu -> njit.edu, vpn.ox.ac.uk -> ox.ac.uk.
+/// The part of a host name one owner holds, by the Public Suffix List (psl.rs): vpn.njit.edu -> njit.edu,
+/// vpn.ox.ac.uk -> ox.ac.uk, jdoe.github.io -> jdoe.github.io; "" for a public suffix itself (github.io).
 pub fn site(host: &str) -> String {
-    let host = host.to_lowercase();
-    let labels: Vec<&str> = host.trim_end_matches('.').split('.').collect();
-    let n = labels.len();
-    let second = n > 2
-        && labels[n - 1].len() == 2
-        && ["ac", "co", "edu", "gov", "org", "net", "com"].contains(&labels[n - 2]);
-    labels[n.saturating_sub(if second { 3 } else { 2 })..].join(".")
+    crate::psl::registrable(host)
 }
 
-/// Type the password only over https, on the sign-in start page's own site or a known sign-in host, so a link
-/// or redirect to another site never gets it. Okta only as the university's own tenant.
+/// Type the password only over https, on the sign-in start page's own host or site or a known sign-in host, so a
+/// link or redirect to another site never gets it (nor a neighbour on a shared suffix, threat model L08). Okta only
+/// as the university's own tenant.
 pub fn may_fill(uri: &str, start: &str) -> bool {
     let Ok(page) = Url::parse(uri) else { return false };
     let host = page.host_str().unwrap_or("").to_lowercase();
-    let home = Url::parse(start).ok().and_then(|u| u.host_str().map(site)).unwrap_or_default();
+    let start_host = Url::parse(start).ok().and_then(|u| u.host_str().map(str::to_lowercase)).unwrap_or_default();
+    let home = site(&start_host);
     if page.scheme() != "https" || host.is_empty() {
         return false;
     }
     let okta = home.split('.').next().filter(|s| !s.is_empty()).map(|s| format!("{s}.okta.com"));
     SIGN_IN_HOSTS.contains(&host.as_str())
         || okta.as_deref() == Some(host.as_str())
+        || (!start_host.is_empty() && host == start_host)
         || (!home.is_empty() && (host == home || host.ends_with(&format!(".{home}"))))
 }
 
@@ -798,15 +796,15 @@ mod props {
 
         #[test]
         fn the_password_goes_only_to_the_universitys_own_site_over_https(
-            school in label().prop_filter("a second-level word", |s| {
-                !["ac", "co", "edu", "gov", "org", "net", "com"].contains(&s.as_str())
-            }),
+            school in label(),
             tld in prop_oneof![Just("edu"), Just("org"), Just("ac.uk"), Just("edu.au"), Just("de")],
             sub in proptest::collection::vec(label(), 0..3),
             start_sub in proptest::collection::vec(label(), 1..3),
             path in "(/[a-zA-Z0-9._~-]{0,8}){0,3}(\\?[a-z=&]{0,10})?"
         ) {
             let home = format!("{school}.{tld}");
+            // a school named like a public suffix under its country (co.uk, nsw.edu.au) owns no site there
+            prop_assume!(site(&home) == home);
             let start_host = format!("{}.{home}", start_sub.join("."));
             prop_assert_eq!(site(&start_host), home.clone());
             let start = format!("https://{start_host}/");

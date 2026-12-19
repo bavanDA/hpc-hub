@@ -8,6 +8,7 @@ mod applog;
 mod hostenv;
 mod backend;
 pub mod fonts;
+mod psl;
 mod pty;
 mod quickfix;
 mod screen_fit;

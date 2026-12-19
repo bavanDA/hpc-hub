@@ -114,15 +114,26 @@ const SIGN_IN_HOSTS: [&str; 3] = ["login.microsoftonline.com", "login.microsoft.
 const DONE_USER: &str = "__hpcHubDoneUser__";
 const DONE_PASS: &str = "__hpcHubDonePass__";
 
-/// The part of a host name an organization owns: vpn.njit.edu -> njit.edu, vpn.ox.ac.uk -> ox.ac.uk (sso.rs).
+/// The part of a host name one owner holds, by the Public Suffix List (psl.rs, the desktop's): vpn.njit.edu ->
+/// njit.edu, jdoe.github.io -> jdoe.github.io; "" for a public suffix itself (github.io), threat model L08.
 fn site(host: &str) -> String {
-    let host = host.to_lowercase();
-    let labels: Vec<&str> = host.trim_end_matches('.').split('.').collect();
-    let n = labels.len();
-    let second = n > 2
-        && labels[n - 1].len() == 2
-        && ["ac", "co", "edu", "gov", "org", "net", "com"].contains(&labels[n - 2]);
-    labels[n.saturating_sub(if second { 3 } else { 2 })..].join(".")
+    crate::psl::registrable(host)
+}
+
+/// Where WebSignInPlugin.kt may fill in the login: the start page's site (fill_site, its hosts too), and these hosts
+/// (fill_hosts): the start page's own, the known sign-in hosts and the university's own Okta tenant (anyone can make
+/// one). A start page on a public suffix itself has no site: its own host only.
+fn fill_targets(start: &Url) -> (String, Vec<String>) {
+    let start_host = start.host_str().unwrap_or("").to_lowercase();
+    let home = site(&start_host);
+    let mut hosts: Vec<String> = SIGN_IN_HOSTS.iter().map(|h| h.to_string()).collect();
+    if let Some(org) = home.split('.').next().filter(|s| !s.is_empty()) {
+        hosts.push(format!("{org}.okta.com"));
+    }
+    if !start_host.is_empty() {
+        hosts.push(start_host);
+    }
+    (home, hosts)
 }
 
 fn decode(s: &str) -> String {
@@ -249,17 +260,12 @@ pub async fn vpn_sign_in<R: Runtime>(app: AppHandle<R>, req: SignIn) -> Result<D
     if start.scheme() != "https" {
         return Err("The sign-in page is not https".into());
     }
-    let home = start.host_str().map(site).unwrap_or_default();
+    let (home, hosts) = fill_targets(&start);
     tauri::async_runtime::spawn_blocking(move || {
         let (username, password) = match &req.fill {
             Some(fill) => (ask(fill, SSO_USER).unwrap_or_default(), ask(fill, SSO_PASS).unwrap_or_default()),
             None => (String::new(), String::new()),
         };
-        // Okta only as the university's own tenant (njit.okta.com for vpn.njit.edu): anyone can make one
-        let mut hosts: Vec<String> = SIGN_IN_HOSTS.iter().map(|h| h.to_string()).collect();
-        if let Some(org) = home.split('.').next().filter(|s| !s.is_empty()) {
-            hosts.push(format!("{org}.okta.com"));
-        }
         let args = Args {
             url: req.login_url,
             title: req.title,
@@ -341,6 +347,21 @@ mod tests {
             let (host, want) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
             assert_eq!(site(host), want, "{host}");
         }
+    }
+
+    /// A neighbour on a shared suffix is neither the site nor one of the hosts (threat model L08).
+    #[test]
+    fn the_login_goes_only_to_the_start_pages_own_site() {
+        let targets = |url: &str| fill_targets(&Url::parse(url).unwrap());
+        let (site, hosts) = targets("https://vpn.uni.k12.tx.us/+CSCOE+/saml/sp/login");
+        assert_eq!(site, "uni.k12.tx.us");
+        assert!(hosts.contains(&"uni.okta.com".to_string()) && hosts.contains(&"vpn.uni.k12.tx.us".to_string()));
+        let (site, hosts) = targets("https://github.io/");
+        assert_eq!(site, "", "a public suffix is no one's site");
+        assert!(hosts.contains(&"github.io".to_string()) && !hosts.iter().any(|h| h.ends_with(".github.io")));
+        let (site, hosts) = targets("https://uni.okta.com/app/vpn");
+        assert_eq!(site, "uni.okta.com");
+        assert!(!hosts.iter().any(|h| h == "attacker.okta.com"));
     }
 
     #[test]
