@@ -71,11 +71,11 @@ def test_classify(path, kind):
 def test_summary_reads_odd_names_and_never_opens_files(tmp_path):
     def rec(path, days_old, size=10, kind="f", target=""):
         t = NOW - days_old * DAY
-        return "\x1f".join(map(str, [t, t, t, "-", size, 8, 1, kind, target, path])).encode() + b"\0"
+        return "\x1f".join(map(str, [t, t, t, "-", size, 8, 1, kind, target])).encode() + b"\0" + path.encode() + b"\0"
 
     names = ["a/new\nline.csv", "a/tab\tname.csv", "a/-rf", "a/résumé.md", "a/fresh.csv"]
     data = b"".join(rec(n, 1 if "fresh" in n else 40) for n in names) + rec("a/out", 40, kind="l", target="/etc")
-    data += "\x1f".join(["1", "1", "1", "-", "1", "0", "1", "f", "", "a/bad\udcffbyte"]).encode(
+    data += "\x1f".join(["1", "1", "1", "-", "1", "0", "1", "f", ""]).encode() + b"\0" + "a/bad\udcffbyte".encode(
         "utf-8", "surrogateescape") + b"\0"
     args = {"days": 30, "basis": "oldest", "horizon": 14, "now": NOW, "depth": 3, "busy": ["a"], "expected": 0,
             "scratch": str(tmp_path), "id": "x"}
@@ -87,8 +87,6 @@ def test_summary_reads_odd_names_and_never_opens_files(tmp_path):
     assert set(names) <= set(listed) and "a/bad\udcffbyte" in listed
 
 
-@pytest.mark.xfail(strict=True, reason="VA-p13: find prints a link's target and the path in one record split by "
-                   "\\037, so a target that holds \\x1f shifts the path: the record names a file that isn't there")
 @pytest.mark.parametrize("target", ["/elsewhere\x1f40\x1fb/c", "\x1f", "t\x1f\x1f"])
 def test_a_link_whose_target_holds_the_separator_keeps_its_record(tmp_path, target):
     """VA-p13: a group member can make a link in shared scratch whose target holds \\x1f; the scan's records (find's

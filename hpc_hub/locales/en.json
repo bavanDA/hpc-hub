@@ -7100,6 +7100,7 @@
       "noScratch": "No scratch folder found on {cluster}",
       "noAgent": "No agent {agent}",
       "noResultsYet": "The scan has no results yet",
+      "summaryUnreadable": "The scan's summary can't be read: {error}",
       "planChanged": "The plan changed. Try it first again.",
       "doesNotFit": "This does not fit in project.",
       "tryFirst": "Try it first.",
