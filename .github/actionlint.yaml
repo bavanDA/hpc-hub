@@ -1,0 +1,7 @@
+# actionlint 1.7.12, the newest, doesn't know GitHub's self-repository syntax (uses: $/..., 2026-07-30; open as
+# rhysd/actionlint#711), which zizmor's self-repository audit asks for: only that message, only for Build's call of
+# this repository's own test.yml
+paths:
+  .github/workflows/build.yml:
+    ignore:
+      - 'reusable workflow call "\$/\.github/workflows/test\.yml" at "uses" is not following the format'

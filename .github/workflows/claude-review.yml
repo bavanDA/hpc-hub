@@ -8,7 +8,7 @@ name: Claude review
 # would load its CLAUDE.md, .claude/ or .mcp.json. Claude can only read files; it can't run commands, edit, or go
 # online, and its answer is posted by a later job that has no token of Claude's.
 on:
-  pull_request_target:
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] main's file and checkout only; the PR is text (above)
     types: [opened, synchronize, ready_for_review]
 
 permissions: {}

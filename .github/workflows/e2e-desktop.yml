@@ -88,10 +88,11 @@ jobs:
         run: |
           driver="$HOME/tauri-driver/bin/tauri-driver"
           # a home of its own: a first start, and nothing of the runner's
+          python=$(command -v python)
           export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME="$RUNNER_TEMP/home/.config" \
             XDG_CACHE_HOME="$RUNNER_TEMP/home/.cache" XDG_DATA_HOME="$RUNNER_TEMP/home/.local/share" \
-            XDG_RUNTIME_DIR="$RUNNER_TEMP/run" HPC_HUB_PYTHON="$(command -v python)"
-          mkdir -p "$HOME" && mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+            XDG_RUNTIME_DIR="$RUNNER_TEMP/run" HPC_HUB_PYTHON="$python"
+          mkdir -p "$HOME" "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
           # a desktop's session: a screen, a session bus and an unlocked keyring (the backend keeps logins there)
           xvfb-run -a --server-args="-screen 0 1280x800x24" dbus-run-session -- bash -c '
             echo -n e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
@@ -229,8 +230,8 @@ jobs:
       - name: Frozen backend answers
         timeout-minutes: 2
         run: |
-          echo '{"jsonrpc":"2.0","id":1,"method":"app.version"}' |
-            app/src-tauri/binaries/hpc-hub-backend-* | grep "\"version\": *\"$N\""
+          backend=(app/src-tauri/binaries/hpc-hub-backend-*)
+          echo '{"jsonrpc":"2.0","id":1,"method":"app.version"}' | "${backend[0]}" | grep "\"version\": *\"$N\""
       - run: npm ci --ignore-scripts
         working-directory: app
       # the NSIS installer only, the one the updater runs; no VPN files (build.yml builds openconnect for 15 min)

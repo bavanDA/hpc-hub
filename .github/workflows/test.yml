@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 45  # room for apt-install.sh to try other mirrors
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: week
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       # the packages of the last install that worked (apt-install.sh APT_SAVE): no mirror needed when they still fit;
@@ -45,6 +47,18 @@ jobs:
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
       - run: ruff check hpc_hub tests packaging
       - run: python -m pytest -q
+      # the shell scripts and the workflows: shellcheck (every *.sh, .shellcheckrc; actionlint runs it on each run:
+      # block too), actionlint and zizmor (the workflows' security, with the API checks: a commit no tag points to,
+      # an action with a known hole). Pinned releases, each checked by its SHA-256 (.github/lint-tools.sh)
+      - run: bash .github/lint-tools.sh "$RUNNER_TEMP/lint-tools" && echo "$RUNNER_TEMP/lint-tools" >> "$GITHUB_PATH"
+      - name: shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+      - name: actionlint
+        run: actionlint
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: zizmor .
 
   python-windows:
     # on every push too: the repository is public, so GitHub's Windows runners cost nothing
@@ -52,6 +66,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -65,6 +81,8 @@ jobs:
     timeout-minutes: 55  # room for apt-install.sh to try other mirrors
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -91,15 +109,31 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: app/src-tauri
+          workspaces: |
+            app/src-tauri
+            mobile/src-tauri
       # tauri.linux.conf.json ships app/src-tauri/vpn/ (Build puts the VPN tunnel there); the build script only
       # needs it there
       - run: mkdir -p app/src-tauri/vpn
       # the window shell's own tests: quick fixes checked at start, terminals start only the backend's ssh, ...
       - run: cargo test --locked --lib
         working-directory: app/src-tauri
+      # every crate in rustfmt's style (rustfmt.toml), and no clippy warning; the VPN helper's clippy runs in the rust
+      # job, on the systems it ships on
+      - name: cargo fmt
+        run: |
+          cargo fmt --check --manifest-path app/src-tauri/Cargo.toml
+          cargo fmt --check --manifest-path app/vpn-helper/Cargo.toml
+          cargo fmt --check --manifest-path mobile/src-tauri/Cargo.toml
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: app/src-tauri
+      # the phone app's crate, built for Linux: its build script only needs its screens' folder there
+      - run: mkdir -p mobile/dist
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: mobile/src-tauri
 
   # 2026-11-24, owner: "I fix a bug in fedora, and then I see I got same error in mac". The same tests on macOS and on
   # Fedora (newer Python, OpenSSL and glib than Ubuntu's)
@@ -108,6 +142,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # GNU tools for the stand-in cluster, as every Linux cluster has them (tests/conftest.py puts them first in
       # PATH only for the tests that need them; the others see macOS's own)
       - run: brew install tmux coreutils findutils gnu-sed grep gnu-tar util-linux rsync
@@ -124,7 +160,10 @@ jobs:
     container:
       # Fedora's own registry: Docker Hub's pull limit for GitHub's shared IPs failed this job (toomanyrequests,
       # 2026-12-16)
-      image: quay.io/fedora/fedora:latest
+      # Fedora 45 (the newest release), pinned by digest so a moved tag can't change what runs. When a new Fedora is
+      # out: curl -sI https://quay.io/v2/fedora/fedora/manifests/<version> -H 'Accept:
+      # application/vnd.oci.image.index.v1+json' | grep -i docker-content-digest
+      image: quay.io/fedora/fedora:45@sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3
       # an init that reaps: a stopped background job (a scan on the node) must not stay a zombie, as on a real system
       options: --init
     timeout-minutes: 20
@@ -132,6 +171,8 @@ jobs:
       # the container is a bare Fedora: rsync and hostname are on every cluster and desktop, so the stand-in needs them
       - run: dnf install -y -q git python3 python3-pip tmux bash openssh-clients procps-ng which findutils diffutils rsync hostname util-linux
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # as a user, not the container's root: the app never runs as root (the lock's setup refuses root, root writes
       # read-only files)
       - run: |
@@ -157,6 +198,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -171,6 +214,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
@@ -180,6 +224,11 @@ jobs:
         working-directory: app/src-tauri
       - run: cargo test --locked
         working-directory: app/vpn-helper
+      # no clippy warning in this system's code (the app job checks Linux's and the style)
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: app/src-tauri
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: app/vpn-helper
 
   # the phone app shares the desktop's screens (@shared): a change there must not break it unseen
   mobile:
@@ -187,6 +236,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
