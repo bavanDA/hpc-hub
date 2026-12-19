@@ -13,7 +13,7 @@ describe('gb', () => {
     expect(gbOf(2048)).toBe('2.00 TB')
   })
   // H30 sibling: from 999.5 GB the number rounded to "1000 GB" after the unit was picked
-  it.fails('never says 1000 GB', () => {
+  it('never says 1000 GB', () => {
     expect(gb(999.7 * GB)).toBe('0.98 TB')
     expect(gbOf(999.7)).toBe('0.98 TB')
   })
