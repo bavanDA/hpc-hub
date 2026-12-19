@@ -98,9 +98,10 @@ def test_a_command_that_does_not_parse_stops_only_that_command(shell, broken):
     assert shell.run("echo next", 2).stdout == "next\n" and shell.alive
 
 
-def test_an_open_quote_is_bash_saying_so(shell):
+def test_an_open_quote_is_a_failed_command(shell):
+    """An error, not an answer nor a wait: bash 5 says "unexpected EOF"; macOS's bash 3.2 only exits 1."""
     res = shell.run("echo 'open", 2)
-    assert res.returncode != 0 and "EOF" in res.stderr
+    assert res.returncode != 0 and res.stdout == ""
 
 
 class Kept:
