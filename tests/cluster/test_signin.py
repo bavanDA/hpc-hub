@@ -52,7 +52,11 @@ def test_slurm_is_found_on_the_login_shells_path_only(cluster, sessions):
     assert s.ssh.slurm_path and "/opt/slurm/bin" in s.ssh.slurm_path.split(":")
     assert "login shell's PATH only" in rec.text()
     assert s.ssh.run("squeue -h -o %i").returncode == 0  # HPC Hub's own commands get that PATH
-    raw = s.ssh._run_plain("command -v squeue || echo none", 30).stdout.strip()  # what a plain ssh command sees
+    found, s.ssh.slurm_path = s.ssh.slurm_path, ""
+    try:  # what a plain ssh command sees, without the PATH HPC Hub found
+        raw = s.ssh._run_plain("command -v squeue || echo none", 30).stdout.strip()
+    finally:
+        s.ssh.slurm_path = found
     assert raw == "none", raw
     assert plain.endswith("squeue")  # a login shell (bash -lc) has it
 

@@ -82,8 +82,8 @@ def test_cancel_through_the_app_and_it_is_gone(cluster, app):
 
 def test_submit_a_script_from_its_own_folder(cluster, app):
     s, _ = app
-    cluster.as_user("jdoe", "mkdir -p ~/proj && printf '#!/bin/bash -l\\n#SBATCH -q standard --mem=500M -t 5\\n"
-                            "command -v squeue > out.txt\\n' > ~/proj/run.sh")
+    cluster.as_user("jdoe", "mkdir -p ~/proj && printf '#!/bin/bash -l\\n#SBATCH -q standard\\n#SBATCH --mem=500M\\n"
+                            "#SBATCH -t 5\\ncommand -v squeue > out.txt\\n' > ~/proj/run.sh")
     job = m_jobs.submit(s.cfg.id, "~/proj/run.sh")["job_id"]
     cluster.wait_state(job, "COMPLETED", "", seconds=90)
     out = cluster.as_user("jdoe", "cat ~/proj/out.txt").stdout.strip()
