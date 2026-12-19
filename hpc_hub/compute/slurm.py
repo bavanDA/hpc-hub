@@ -38,9 +38,16 @@ JOBS_FORMAT = "%i|%j|%N|%P"
 def find_job(ssh: SshMaster, names: list[str]) -> Job | None:
     res = ssh.run(f'squeue -h -u "$USER" -t PENDING,RUNNING -n {shlex.quote(",".join(names))} '
                   f"-o {shlex.quote(JOBS_FORMAT)}")
+    if res.returncode != 0:  # Slurm busy (Socket timed out): not "none", or a second one gets submitted
+        raise SlurmError(t("backend.jobs.queueUnread", why=_last(res.stderr) or f"exit code {res.returncode}"))
     jobs = [Job(*parts) for line in res.stdout.splitlines()
             if len(parts := line.strip().split("|")) == 4 and parts[0].isdigit()]
     return max(jobs, key=lambda j: int(j.job_id), default=None)
+
+
+def _last(text: str) -> str:
+    lines = text.strip().splitlines()
+    return lines[-1].strip() if lines else ""
 
 
 def default_account(ssh: SshMaster) -> str:
