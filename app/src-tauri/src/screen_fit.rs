@@ -98,3 +98,53 @@ mod tests {
         assert_eq!(fitted((1200, 800), (0, 0), (0, 0), LEAST, 16), None);
     }
 }
+
+/// Property tests (proptest, fixed seed) of fitted's doc comment: None when the window fits; else inside the free
+/// area, centered, a gap around it when there is room, never below the smallest size unless the area is smaller.
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use super::fitted;
+
+    fn settings(seed: u64) -> ProptestConfig {
+        ProptestConfig {
+            cases: 512,
+            rng_seed: RngSeed::Fixed(seed),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(settings(2101))]
+
+        #[test]
+        fn the_window_fits_the_free_area_centered_with_its_gap(
+            w in 1u32..6000, h in 1u32..4000, ax in -4000i32..4000, ay in -4000i32..4000,
+            aw in 0u32..6000, ah in 0u32..4000, lw in 0u32..900, lh in 0u32..900, gap in 0u32..64
+        ) {
+            let got = fitted((w, h), (ax, ay), (aw, ah), (lw, lh), gap);
+            if aw == 0 || ah == 0 || (w <= aw && h <= ah) {
+                prop_assert_eq!(got, None);
+            } else {
+                let ((nw, nh), (x, y)) = got.unwrap();
+                for (size, new, room, least, at, pos) in [(w, nw, aw, lw, ax, x), (h, nh, ah, lh, ay, y)] {
+                    prop_assert!(new <= room && new <= size, "{} -> {} in {}", size, new, room);
+                    if size <= room {
+                        prop_assert_eq!(new, size);
+                    } else {
+                        prop_assert!(new >= least.min(room), "{} under {}", new, least);
+                        if room >= 2 * gap + least {
+                            prop_assert_eq!(new, room - 2 * gap);
+                        }
+                    }
+                    let before = i64::from(pos) - i64::from(at);
+                    let after = i64::from(at) + i64::from(room) - i64::from(pos) - i64::from(new);
+                    prop_assert!(before >= 0 && after >= 0 && (before - after).abs() <= 1, "{} {}", before, after);
+                }
+            }
+        }
+    }
+}

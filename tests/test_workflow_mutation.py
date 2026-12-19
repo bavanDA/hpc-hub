@@ -1,0 +1,238 @@
+"""The pull request's mutation run (.github/workflows/mutation.yml, .github/ci/mutation.py): changed code only, read
+only, never fails the pull request, and its summary never says "all caught" when nothing ran. Read as text, like
+tests/test_workflow_attestations.py: CI's test runs have no YAML library."""
+
+import configparser
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = (ROOT / ".github" / "workflows" / "mutation.yml").read_text(encoding="utf-8")
+sys.path.insert(0, str(ROOT / ".github" / "ci"))
+
+import mutation  # noqa: E402
+
+
+def job(name: str) -> str:
+    start = WORKFLOW.index(f"\n  {name}:\n")
+    end = re.search(r"\n  [^ \n#]", WORKFLOW[start + 1:])
+    return WORKFLOW[start:start + 1 + end.start() if end else len(WORKFLOW)]
+
+
+def code(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+
+def test_it_runs_on_pull_requests_only_with_a_read_only_token_and_no_secrets():
+    on = WORKFLOW[WORKFLOW.index("\non:\n"):WORKFLOW.index("\npermissions:")]
+    assert "\n  pull_request:\n" in on and "pull_request_target" not in on and "workflow_run" not in on
+    assert "\npermissions:\n  contents: read\n" in WORKFLOW
+    body = code(WORKFLOW)
+    assert "secrets." not in body and ": write" not in body and "id-token" not in body
+    assert body.count("uses: actions/checkout@") == body.count("persist-credentials: false") == 4
+    assert "${{ github.event.pull_request.title" not in body and "${{ github.head_ref" not in body
+    for line in body.splitlines():  # values from the event reach the shell through env, never pasted into a script
+        if line.strip().startswith("run:"):
+            assert "${{" not in line, line
+
+
+@pytest.mark.parametrize("name", ["python", "typescript", "rust"])
+def test_each_tool_reports_without_failing_the_pull_request(name):
+    j = job(name)
+    assert "    needs: targets\n" in j and "    continue-on-error: true\n" in j
+    assert re.search(r"\n    timeout-minutes: \d+\n", j)
+    assert f"if: needs.targets.outputs.{'ts' if name == 'typescript' else name} != ''" in j
+    summary = [s for s in j.split("\n      - ") if "mutation.py summary" in s]
+    assert len(summary) == 1 and summary[0].startswith("if: always()") and '>> "$GITHUB_STEP_SUMMARY"' in summary[0]
+
+
+def test_the_tools_are_pinned_and_checked_by_hash():
+    install = "pip install --require-hashes --only-binary :all: -r .github/ci/mutation/locks/mutmut-linux.txt"
+    python = code(job("python"))
+    assert install in python and "pip install" not in python.replace(install, "")  # nothing installed unchecked
+    ts = code(job("typescript"))
+    assert "npm install" not in ts and "npx " not in ts  # npx fetches whatever version is newest
+    assert "cp -R .github/ci/mutation app/.stryker-ci" in ts
+    assert "npm ci --ignore-scripts --no-audit --no-fund\n        working-directory: app/.stryker-ci" in ts
+    assert ".stryker-ci/node_modules/.bin/stryker run" in ts
+    assert "cargo install --locked cargo-mutants@27.1.0" in job("rust")
+
+
+def test_no_plain_value_holds_what_yaml_reads_as_a_key():
+    # "--only-binary :all: -r" outside a block made the whole file invalid: GitHub ran nothing and failed the push
+    for number, line in enumerate(WORKFLOW.splitlines(), 1):
+        m = re.match(r"\s*(?:- )?[\w-]+: (?![|>\"'])(.+)", line)
+        if m and not line.lstrip().startswith("#"):
+            assert ": " not in m[1].split(" # ")[0], f"mutation.yml:{number}: use a | block"
+
+
+def test_the_python_lock_pins_every_library_with_its_hashes_and_follows_its_input():
+    lock = mutation.LOCK.read_text(encoding="utf-8")
+    assert f"sha256 {mutation.input_hash()}" in lock.split("\n", 2)[1], "run python .github/ci/mutation.py lock"
+    pinned = re.findall(r"^([a-z0-9][\w.-]*)==(\S+) \\\n(?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+", lock, re.M)
+    assert len(pinned) == len(re.findall(r"^\S", lock, re.M)) - 2  # every line but the header's two is a pin
+    assert {("mutmut", "3.10.0")} <= set(pinned) and {"pytest", "asyncssh", "keyring"} <= {n for n, _ in pinned}
+    source = (mutation.TOOLS / "requirements.in").read_text()
+    assert "-r ../../../packaging/requirements-test.txt" in source  # the test jobs' libraries,
+    assert "-c ../../../packaging/test-locks/test-linux.txt" in source  # at their versions
+
+
+def test_the_stryker_lock_holds_stryker_only_from_the_registry_with_no_install_scripts():
+    wanted = {"@stryker-mutator/core": "10.2.0", "@stryker-mutator/vitest-runner": "10.2.0"}
+    assert json.loads((mutation.TOOLS / "package.json").read_text())["devDependencies"] == wanted
+    packages = json.loads((mutation.TOOLS / "package-lock.json").read_text())["packages"]
+    assert packages[""]["devDependencies"] == wanted  # the lock was made from this package.json
+    for name, version in wanted.items():
+        assert packages[f"node_modules/{name}"]["version"] == version
+    for name, entry in packages.items():
+        if name:
+            assert entry["resolved"].startswith("https://registry.npmjs.org/"), name
+            assert entry["integrity"].startswith("sha512-") and not entry.get("hasInstallScript"), name
+    # vitest is the runner's peer: the app's own copy, never a second one in the lock
+    assert "legacy-peer-deps=true" in (mutation.TOOLS / ".npmrc").read_text()
+    assert not [n for n in packages if n.endswith("node_modules/vitest")]
+
+
+def test_each_tool_gets_only_the_changed_code():
+    assert 'mutation.py targets "$BASE"' in job("targets") and "fetch-depth: 0" in job("targets")
+    assert "mutmut-config > setup.cfg" in job("python")
+    assert '--mutate "$FILES"' in job("typescript") and "--inPlace" in job("typescript")
+    rust = job("rust")
+    assert 'diff --relative "$BASE...HEAD" -- src' in rust and '--in-diff "$RUNNER_TEMP/$name.diff"' in rust
+    assert "--cargo-arg=--locked" in rust
+
+
+def test_the_files_each_tool_mutates():
+    paths = ["hpc_hub/core/stall.py", "hpc_hub/api/methods/files.py", "hpc_hub/vendor/x.py", "tests/core/t.py",
+             "app/src/rpc.ts", "app/src/rpc.test.ts", "app/src/demo/jobs.ts", "app/src/types/a.d.ts",
+             "app/src/components/x/View.tsx", "app/src-tauri/src/links.rs", "app/src-tauri/build.rs",
+             "app/vpn-helper/tests/a.rs", "README.md"]
+    assert mutation.python_files(paths) == ["hpc_hub/core/stall.py", "hpc_hub/api/methods/files.py"]
+    assert mutation.ts_files(paths) == ["app/src/rpc.ts", "app/src/components/x/View.tsx"]
+    assert mutation.rust_crates(paths) == ["app/src-tauri"]
+    assert mutation.rust_crates(["app/vpn-helper/src/dns.rs"]) == ["app/vpn-helper"]
+
+
+def test_a_module_is_tested_with_its_own_folder_of_tests(tmp_path):
+    for d in ("tests/core", "tests/api"):
+        (tmp_path / d).mkdir(parents=True)
+    assert mutation.python_tests(["hpc_hub/core/stall.py", "hpc_hub/api/methods/files.py"], tmp_path) == [
+        "tests/api/", "tests/core/"]
+    assert mutation.python_tests(["hpc_hub/globus/api.py"], tmp_path) == ["tests/"]  # no folder of its own
+    assert mutation.python_tests(["hpc_hub/core/x.py", "hpc_hub/__init__.py"], tmp_path) == ["tests/"]
+    # the real layout: every feature folder has its tests folder (CONTRIBUTING.md)
+    for area in ("core", "files", "compute", "agents"):
+        assert mutation.python_tests([f"hpc_hub/{area}/x.py"]) == [f"tests/{area}/"]
+
+
+def test_the_mutmut_config_names_the_files_and_tests():
+    text = mutation.mutmut_config(["hpc_hub/core/stall.py", "hpc_hub/core/a b.py"], ["tests/core/"])
+    cfg = configparser.ConfigParser()
+    cfg.read_string(text)
+    m = cfg["mutmut"]
+    assert m["source_paths"] == "hpc_hub/"
+    assert m["only_mutate"].split("\n")[1:] == ["hpc_hub/core/stall.py", "hpc_hub/core/a b.py"]
+    assert m["pytest_add_cli_args_test_selection"].strip() == "tests/core/"
+    assert "packaging/" in m["also_copy"] and "bin/" in m["also_copy"]
+
+
+def test_targets_reads_the_pull_requests_changes(tmp_path, monkeypatch):
+    monkeypatch.setattr(mutation, "changed", lambda base: ["hpc_hub/core/stall.py", "app/src/rpc.ts",
+                                                          "app/src/nav.ts", "app/vpn-helper/src/dns.rs"])
+    lines = dict(line.split("=", 1) for line in mutation.targets("origin/main").splitlines())
+    assert lines == {"python": "hpc_hub/core/stall.py", "python_tests": "tests/core/", "ts": "src/rpc.ts,src/nav.ts",
+                     "rust": "app/vpn-helper"}
+    monkeypatch.setattr(mutation, "changed", lambda base: [f"hpc_hub/core/m{i}.py" for i in range(20)])
+    assert len(mutation.targets("origin/main").splitlines()[0].split("=")[1].split()) == mutation.MOST
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="git's three-dot diff in a scratch repository")
+def test_changed_lists_added_and_modified_files_not_deleted_ones(tmp_path, monkeypatch):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=jdoe", "-c", "user.email=jdoe@example.edu", *args], cwd=tmp_path,
+                       check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    (tmp_path / "old.py").write_text("a\n")
+    (tmp_path / "keep.py").write_text("a\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("checkout", "-qb", "pr")
+    (tmp_path / "keep.py").write_text("b\n")
+    (tmp_path / "new file.py").write_text("c\n")
+    (tmp_path / "old.py").unlink()
+    git("add", "-A")
+    git("commit", "-qm", "change")
+    monkeypatch.setattr(mutation, "ROOT", tmp_path)
+    assert mutation.changed("main") == ["keep.py", "new file.py"]
+
+
+def test_the_summary_lists_what_survived():
+    results = "    hpc_hub.core.stall.x_run__mutmut_1: killed\n    hpc_hub.core.stall.x_run__mutmut_2: survived\n" \
+              "    hpc_hub.core.stall.x_ok__mutmut_1: no tests\n    hpc_hub.core.stall.x_ok__mutmut_2: timeout\n"
+    found, total = mutation.mutmut_outcomes(results)
+    assert total == 4 and found == ["`hpc_hub.core.stall.x_run__mutmut_2` (survived)",
+                                    "`hpc_hub.core.stall.x_ok__mutmut_1` (no tests)"]
+    report = {"files": {"src/rpc.ts": {"mutants": [
+        {"status": "Killed", "mutatorName": "EqualityOperator", "location": {"start": {"line": 3}}},
+        {"status": "Survived", "mutatorName": "BooleanLiteral", "location": {"start": {"line": 9}}},
+        {"status": "NoCoverage", "mutatorName": "StringLiteral"}]}}}
+    assert mutation.stryker_outcomes(report) == (
+        ["`src/rpc.ts:9` BooleanLiteral (Survived)", "`src/rpc.ts:?` StringLiteral (NoCoverage)"], 3)
+
+
+def test_the_summary_never_says_all_caught_when_nothing_ran(tmp_path):
+    for tool in ("mutmut", "stryker", "cargo"):
+        assert "did not finish" in mutation.summary(tool, tmp_path / "missing")
+    (tmp_path / "empty.txt").write_text("")
+    assert "No mutants were tested" in mutation.summary("mutmut", tmp_path / "empty.txt")
+    (tmp_path / "bad.json").write_text("{not json")
+    assert "did not finish" in mutation.summary("stryker", tmp_path / "bad.json")
+    cargo = tmp_path / "cargo"
+    cargo.mkdir()
+    assert "did not finish" in mutation.summary("cargo", cargo)  # no crate ran
+    (cargo / "vpn-helper").mkdir()
+    assert "did not finish" in mutation.summary("cargo", cargo)  # it never wrote its exit code
+    (cargo / "vpn-helper" / "exit").write_text("4\n")
+    assert "did not finish" in mutation.summary("cargo", cargo)  # its tests failed before any mutant
+    tauri = cargo / "src-tauri"
+    tauri.mkdir()
+    (tauri / "exit").write_text("0\n")  # finished, and wrote no outcomes: nothing in the changed lines to mutate
+    text = mutation.summary("cargo", cargo)
+    assert "No mutants were tested" in text and "vpn-helper: did not finish (the tests fail before any mutant)" in text
+    (tauri / "mutants.out").mkdir()
+    (tauri / "mutants.out" / "caught.txt").write_text("src/links.rs:4:5: replace f -> bool with true\n")
+    (tauri / "mutants.out" / "missed.txt").write_text("")
+    assert "All 1 mutants were caught" in mutation.summary("cargo", cargo)
+    (tauri / "mutants.out" / "missed.txt").write_text("src/links.rs:9:1: replace g -> u8 with 0\n")
+    (tauri / "exit").write_text("2\n")
+    text = mutation.summary("cargo", cargo)
+    assert "1 of 2 mutants were not caught" in text and "`src-tauri/src/links.rs:9:1: replace g -> u8 with 0`" in text
+
+
+def test_the_rust_step_keeps_each_crates_exit_code():
+    rust = job("rust")
+    assert "|| code=$?" in rust and 'echo "$code" > "$RUNNER_TEMP/mutants/$name/exit"' in rust
+    assert set(mutation.CARGO_ENDED) == {0, 1, 2, 3, 4, 5, 6, 70}  # mutants.rs/exit-codes.html
+    assert [c for c, why in mutation.CARGO_ENDED.items() if not why] == [0, 2, 3]
+
+
+def test_a_long_list_is_cut_and_counted(tmp_path):
+    lines = "".join(f"    m.x_f__mutmut_{i}: survived\n" for i in range(mutation.SHOWN + 5))
+    (tmp_path / "r.txt").write_text(lines)
+    text = mutation.summary("mutmut", tmp_path / "r.txt")
+    assert text.count("\n- ") == mutation.SHOWN and "And 5 more." in text
+    assert "\u2014" not in text and "\u2013" not in text  # no em or en dashes (CONTRIBUTING.md)
+
+
+def test_the_cli_writes_output_lines_and_refuses_unknown_commands(monkeypatch, capsys):
+    monkeypatch.setenv("FILES", "hpc_hub/core/stall.py")
+    monkeypatch.setenv("TESTS", "tests/core/")
+    assert mutation.main(["mutmut-config"]) == 0
+    assert "only_mutate=\n    hpc_hub/core/stall.py\n" in capsys.readouterr().out
+    assert mutation.main(["nope"]) == 2
+    assert mutation.stryker_outcomes({"files": {}}) == ([], 0)  # nothing tested, not "all caught"

@@ -170,9 +170,11 @@ def test_windows_sleep_pauses_checks_and_waits_for_network_after_wake(monkeypatc
     assert a.calls == []  # still waiting for Wi-Fi / VPN before probing
     net_up[0] = True
     deadline = time.monotonic() + 3
-    while a.calls != ["healthy", "node"] and time.monotonic() < deadline:
+    while len(a.calls) < 2 and time.monotonic() < deadline:
         time.sleep(0.02)
-    assert a.calls == ["healthy", "node"]
+    # the wake's probe comes first; the periodic checks (every 0.05 s) go on after it, so on a slow runner more
+    # calls may already be there when this thread looks
+    assert a.calls[:2] == ["healthy", "node"]
     assert sleep_calls == [True, False]
     h.stop.set()
     t.join(2)

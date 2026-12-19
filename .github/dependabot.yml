@@ -5,6 +5,7 @@
 # Not here, on purpose:
 # - packaging/locks/ and packaging/test-locks/: made by packaging/lock_deps.py from the requirements files below.
 #   Refresh them with `python packaging/lock_deps.py --upgrade`, which keeps the two in step.
+# - .github/ci/mutation/locks/: made by `python .github/ci/mutation.py lock` from the test lock's versions and mutmut.
 # - mobile/src-tauri/gen/android (Gradle): Tauri generates it, and no workflow builds Android, so an update there
 #   could not be checked. Its wrapper jar is checked by .github/workflows/gradle-wrapper.yml.
 version: 2
@@ -25,7 +26,7 @@ updates:
     open-pull-requests-limit: 5
 
   - package-ecosystem: npm
-    directories: [/app, /mobile]
+    directories: [/app, /mobile, /.github/ci/mutation]  # the last: Stryker, for the mutation job only
     schedule:
       interval: weekly
       day: monday

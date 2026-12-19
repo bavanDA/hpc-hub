@@ -742,3 +742,70 @@ mod tests {
         assert!(a.starts_with("key-page-") && b.starts_with("key-page-"));
     }
 }
+
+/// Property tests (proptest, fixed seed) of may_fill's promise: "Type the password only over https, on the sign-in
+/// start page's own site or a known sign-in host, so a link or redirect to another site never gets it."
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use super::{may_fill, site};
+
+    fn settings(seed: u64) -> ProptestConfig {
+        ProptestConfig {
+            cases: 512,
+            rng_seed: RngSeed::Fixed(seed),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn label() -> impl Strategy<Value = String> {
+        "[a-z0-9]([a-z0-9-]{0,8}[a-z0-9])?"
+    }
+
+    proptest! {
+        #![proptest_config(settings(2201))]
+
+        #[test]
+        fn the_password_goes_only_to_the_universitys_own_site_over_https(
+            school in label().prop_filter("a second-level word", |s| {
+                !["ac", "co", "edu", "gov", "org", "net", "com"].contains(&s.as_str())
+            }),
+            tld in prop_oneof![Just("edu"), Just("org"), Just("ac.uk"), Just("edu.au"), Just("de")],
+            sub in proptest::collection::vec(label(), 0..3),
+            start_sub in proptest::collection::vec(label(), 1..3),
+            path in "(/[a-zA-Z0-9._~-]{0,8}){0,3}(\\?[a-z=&]{0,10})?"
+        ) {
+            let home = format!("{school}.{tld}");
+            let start_host = format!("{}.{home}", start_sub.join("."));
+            prop_assert_eq!(site(&start_host), home.clone());
+            let start = format!("https://{start_host}/");
+            let page = if sub.is_empty() {
+                format!("https://{home}{path}")
+            } else {
+                format!("https://{}.{home}{path}", sub.join("."))
+            };
+            prop_assert!(may_fill(&page, &start), "{}", page);
+            prop_assert!(may_fill(&page.to_ascii_uppercase(), &start), "{}", page);
+            let microsoft = format!("https://login.microsoftonline.com{path}");
+            prop_assert!(may_fill(&microsoft, &start), "{}", microsoft);
+            prop_assert!(!may_fill(&page.replacen("https://", "http://", 1), &start), "{}", page);
+            // another site that only looks like it
+            for evil in [
+                format!("https://{home}.evil.example{path}"),
+                format!("https://evil{home}{path}"),
+                format!("https://{home}@evil.example{path}"),
+                format!("https://evil.example/{home}"),
+                format!("https://evil.example{path}#.{home}"),
+                format!("https://evil.example\\@{home}/"),
+                format!("https://x{school}.okta.com/"),
+                format!("https://{school}-{tld}.example.com/"),
+                format!("javascript://{home}/%0aalert(1)"),
+            ] {
+                prop_assert!(!may_fill(&evil, &start), "{}", evil);
+            }
+        }
+    }
+}
