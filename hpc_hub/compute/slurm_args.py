@@ -20,11 +20,11 @@ def validate(p: ComputeProfile) -> list[str]:
         errors.append(t("backend.compute.coresAtLeast1"))
     if p.mem_gb < 1:
         errors.append(t("backend.compute.memoryAtLeast1"))
-    if not TIME.match(p.time):
+    if not TIME.fullmatch(p.time):
         errors.append(t("backend.compute.timeFormat"))
     for label, value in (("queue", p.partition), ("account", p.account), ("billing", p.qos),
                          ("gpuType", p.gpu_type)):
-        if not SAFE.match(value):
+        if not SAFE.fullmatch(value):
             errors.append(t(f"backend.compute.invalidChars.{label}"))
     try:
         shlex.split(p.extra_args)

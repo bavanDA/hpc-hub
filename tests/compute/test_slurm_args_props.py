@@ -50,8 +50,6 @@ def test_any_unsafe_character_in_a_name_is_refused():
             slurm_args.checked(p)
 
 
-@pytest.mark.xfail(strict=True, reason="SAFE and TIME end in $, which also matches before a final newline, so "
-                                       "'general\\n' or '4:00:00\\n' pass the checks and reach salloc and sbatch")
 @pytest.mark.parametrize("field", [*FIELDS, "time"])
 def test_a_name_or_time_ending_in_a_newline_is_refused(field):
     p = ComputeProfile(partition="general", account="jdoe_lab", qos="standard", gpu_type="a100", time="4:00:00")
