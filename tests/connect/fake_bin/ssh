@@ -23,8 +23,22 @@ def ask(prompt):
     return r.stdout.strip()
 
 if "-M" in args:
+    if "-v" in args:  # OpenSSH's debug1 lines, which HPC Hub reads only for Duo's words (and keeps out of its log)
+        print("debug1: Reading configuration data /etc/ssh/ssh_config", file=sys.stderr)
+        print("debug1: Authenticating to fake:22 as 'u'", file=sys.stderr)
     if ask("(u@fake) Password: ") != "pw":
         print("Permission denied", file=sys.stderr); sys.exit(255)
+    after = os.environ.get("FAKE_DUO_AFTER")  # what Duo does after the right password, as the real cluster does it
+    if after == "off":  # Duo's words as keyboard-interactive text with no question: OpenSSH 9.6 (Ubuntu 24.04)
+        if "-v" in args:  # shows them only at debug1, then sshd asks the password again
+            print("debug1: input_userauth_info_req: kbd int inst: Your account is disabled and cannot access this "
+                  "application. Please contact your IT help desk.", file=sys.stderr)
+        ask("(u@fake) Password: ")
+        print("u@fake: Permission denied (keyboard-interactive).", file=sys.stderr); sys.exit(255)
+    if after == "deny":  # you said no on the phone: pam_duo fails and sshd asks the password again
+        ask("Passcode or option (1-2): ")
+        ask("(u@fake) Password: ")
+        print("u@fake: Permission denied (keyboard-interactive).", file=sys.stderr); sys.exit(255)
     menu = os.environ.get("FAKE_DUO_MENU")  # Duo's real menu: 1 push, 2 phone call, 3 texts, or a passcode
     if menu:
         q = ("Duo two-factor login for u\n\nEnter a passcode or select one of the following options:\n\n"
