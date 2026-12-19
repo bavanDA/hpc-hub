@@ -136,7 +136,7 @@ def test_prepare_writes_the_pull_request_as_text_outside_and_renames_every_file(
                           "logo.png": b"\x89PNG\0\0", "new.py": b"y = 2\n", "../escape.py": b"bad"})
     out = tmp_path / "pr"
     assert claude_review.prepare(api, 7, out) == 7
-    got = sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file())
+    got = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert got == ["about.txt", "diff.patch", "files.txt", "head/.claude/settings.json.pr.txt",
                    "head/CLAUDE.md.pr.txt", "head/app/a b.py.pr.txt", "head/new.py.pr.txt"]
     assert not any(p.name in ("CLAUDE.md", "settings.json", ".mcp.json") for p in out.rglob("*"))
