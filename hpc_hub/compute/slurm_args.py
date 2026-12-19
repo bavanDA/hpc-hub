@@ -10,6 +10,7 @@ from .job_text import joined
 from .slurm import SlurmError
 
 SAFE = re.compile(r"^[A-Za-z0-9_.,:=+-]*$")
+CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")  # a newline would end the #SBATCH line it is on (L10); a tab is a space
 PLAIN = re.compile(r"[^\s'\"\\#]*")
 TIME = re.compile(r"^(\d+-)?\d{1,2}(:\d{2}){0,2}$")
 
@@ -26,10 +27,13 @@ def validate(p: ComputeProfile) -> list[str]:
                          ("gpuType", p.gpu_type)):
         if not SAFE.fullmatch(value):
             errors.append(t(f"backend.compute.invalidChars.{label}"))
-    try:
-        shlex.split(p.extra_args)
-    except ValueError:
-        errors.append(t("backend.compute.unbalancedQuotes"))
+    if CONTROL.search(p.extra_args):  # clusters.toml written by hand, or a settings backup restored (L10)
+        errors.append(t("backend.compute.extraOneLine"))
+    else:
+        try:
+            shlex.split(p.extra_args)
+        except ValueError:
+            errors.append(t("backend.compute.unbalancedQuotes"))
     return errors
 
 
@@ -50,7 +54,11 @@ def resource_args(p: ComputeProfile) -> list[str]:
 def directive(arg: str) -> str:
     """One option as an #SBATCH line has it. sbatch splits the line at spaces, takes quotes and a backslash before
     any character, and a # starts a comment (get_argument in Slurm's src/sbatch/opt.c), so an option with any of
-    those goes in double quotes, with a backslash before each " and \\ in it."""
+    those goes in double quotes, with a backslash before each " and \\ in it. A line break or another control
+    character can't be said on one line: SlurmError (L10: a newline started a line of its own, run by bash, and
+    sbatch stopped reading #SBATCH options there)."""
+    if CONTROL.search(arg):
+        raise SlurmError(t("backend.compute.extraOneLine"))
     if PLAIN.fullmatch(arg):
         return arg
     return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'

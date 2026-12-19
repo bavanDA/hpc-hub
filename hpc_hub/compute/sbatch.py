@@ -7,14 +7,15 @@ from ..core.config import ComputeProfile
 from ..core.ssh import SshMaster
 from ..core.text import t
 from .slurm import SlurmError
-from .slurm_args import checked, sbatch_lines
+from .slurm_args import checked, directive, sbatch_lines
 
 BATCH_DIR = ".hpc-hub"  # under $HOME on the cluster
 
 
 def batch_script(p: ComputeProfile, job_name: str, body: str) -> str:
     """Script for sbatch; the log lands in ~/.hpc-hub/<name>-<job>.out."""
-    lines = ["#!/bin/bash -l", f"#SBATCH --job-name={job_name}", f"#SBATCH --output={job_name}-%j.out"]
+    lines = ["#!/bin/bash -l", f"#SBATCH {directive('--job-name=' + job_name)}",
+             f"#SBATCH {directive('--output=' + job_name + '-%j.out')}"]
     lines += sbatch_lines(p)
     return "\n".join(lines + ["", body, ""])
 

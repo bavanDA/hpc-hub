@@ -7338,6 +7338,7 @@
         "gpuType": "GPU type has invalid characters"
       },
       "unbalancedQuotes": "Extra arguments have unbalanced quotes",
+      "extraOneLine": "Slurm options must be one line: take out the line break",
       "queueTakesPriority": "The {queue} queue takes priority {choices}, not {qos}.",
       "queueTakesOnly": "The {queue} queue takes priority {choices} only.",
       "accountCantUseQueue": "Your account can't use the {queue} queue.",

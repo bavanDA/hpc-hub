@@ -44,7 +44,7 @@ def scheduled_script(s: schedules.Schedule, profile: ComputeProfile) -> str:
             "agent": "", "scheduled": True}
     lines = [
         "#!/bin/bash -l",
-        f"#SBATCH --job-name={s.job_name}",
+        f"#SBATCH {slurm_args.directive('--job-name=' + s.job_name)}",
         "#SBATCH --output=logs/slurm-%j.out",
         *slurm_args.sbatch_lines(profile),
         "",

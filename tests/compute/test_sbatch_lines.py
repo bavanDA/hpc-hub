@@ -27,11 +27,9 @@ def test_an_option_with_a_space_is_one_sbatch_option(writer):
     assert '#SBATCH "--comment=my run"\n' in text and "#SBATCH --exclusive\n" in text
 
 
-NEWLINE = pytest.mark.xfail(strict=True, reason="L10: directive() quotes spaces, quotes, # and \\ but leaves a newline "
-                            "inside the quotes, and checked() looks at extra_args for balanced quotes only, so a "
-                            "newline in an extra option (clusters.toml written by hand, or a settings backup restored) "
-                            "puts a line of its own between the #SBATCH lines: bash runs it and sbatch stops reading "
-                            "options there")
+# L10: directive() quoted spaces, quotes, # and \ but left a newline inside the quotes, and checked() looked at
+# extra_args for balanced quotes only, so a newline in an extra option (clusters.toml written by hand, or a settings
+# backup restored) put a line of its own between the #SBATCH lines: bash ran it and sbatch stopped reading options
 
 
 def header(text: str) -> list[str]:
@@ -39,7 +37,6 @@ def header(text: str) -> list[str]:
     return text.split("\n\n")[0].splitlines()
 
 
-@NEWLINE
 @pytest.mark.parametrize("writer", WRITERS)
 @pytest.mark.parametrize("extra", ["--comment='a\nhostname'", "--comment=\"a\nsleep 9\""])
 def test_an_extra_option_with_a_line_break_never_leaves_its_sbatch_line(writer, extra):
@@ -50,7 +47,6 @@ def test_an_extra_option_with_a_line_break_never_leaves_its_sbatch_line(writer, 
     assert all(ln.startswith(("#!", "#SBATCH")) for ln in header(text)), header(text)
 
 
-@NEWLINE
 def test_a_hand_written_extra_option_with_a_newline_is_refused_before_sbatch(tmp_path):
     """The variant analysis' case (V-c1): clusters.toml as a hand edit or a restored backup can hold it."""
     from hpc_hub.compute import slurm_args
@@ -62,9 +58,11 @@ def test_a_hand_written_extra_option_with_a_newline_is_refused_before_sbatch(tmp
     p = next(c for c in config.load(f) if c.id == cid).profile
     with pytest.raises(SlurmError, match="one line"):
         slurm_args.checked(p)
+    for bad in ("a\rb", "a\x00b", "a\x1bb"):  # no other control character either
+        with pytest.raises(SlurmError, match="one line"):
+            slurm_args.directive(f"--comment={bad}")
 
 
-@NEWLINE
 @pytest.mark.parametrize("name", ["hpc-hub-x\nhostname", "hpc-hub-x\r"])
 def test_a_job_name_with_a_line_break_never_leaves_its_sbatch_line(name):
     """Sibling: sbatch.batch_script wrote --job-name and --output without directive()."""
