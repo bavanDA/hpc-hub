@@ -54,7 +54,8 @@ def listed(out, name):
     return [os.fsdecode(p) for p in data.split(b"\0") if p]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the copy's file list is made on the cluster, which runs Linux")
+@pytest.mark.skipif(sys.platform != "linux", reason="the copy's file list is made on the cluster, which runs Linux "
+                    "(macOS and Windows refuse some of its names)")
 def test_the_copy_list_holds_only_what_the_plan_keeps_and_never_a_busy_file(tmp_path):
     rng = random.Random(1801)
     for case in range(40):
@@ -90,7 +91,8 @@ def test_the_copy_list_holds_only_what_the_plan_keeps_and_never_a_busy_file(tmp_
         assert summary["hash"] == "abc123" and set(summary["busy"]) <= set(by_path), case
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the scan runs on the cluster's Linux, with names Windows refuses")
+@pytest.mark.skipif(sys.platform != "linux", reason="the scan runs on the cluster's Linux, with names macOS and "
+                    "Windows refuse")
 def test_a_file_gone_since_the_scan_is_left_out_not_an_error(tmp_path):
     rng = random.Random(1802)
     scratch, files = scratch_tree(tmp_path, rng, 3)
