@@ -238,8 +238,6 @@ def test_a_lasting_copy_that_changed_or_isnt_only_yours_is_made_again(tmp_path, 
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="owners and modes: macOS and Linux")
-@pytest.mark.xfail(strict=True, reason="L49: on reuse only ssh/, the tag's folder and the file are checked; a "
-                   "folder above them (hpc-hub, ~/.local/share) that others may write to lets them swap ssh/")
 def test_a_lasting_copy_under_a_folder_others_may_change_is_not_used(tmp_path, monkeypatch):
     app = tmp_path / "app"
     app.mkdir()
@@ -583,8 +581,6 @@ def test_a_restarted_backend_finds_the_keeper_with_a_stale_cached_token(keeper, 
 
 
 @pytest.mark.parametrize("bad", [b"[1]\n", b'"answer"\n', b"7\n", b"null\n"])
-@pytest.mark.xfail(strict=True, reason="VA-p02: a line that is JSON but not an object ends read_client with "
-                   "AttributeError and nobody answers the question, which then waits 600 s")
 def test_a_line_that_isnt_an_object_ends_the_sign_in_at_once(sshd, keeper, bad):
     _server, state_path = keeper
     state = ssh_keeper._live_state(state_path)

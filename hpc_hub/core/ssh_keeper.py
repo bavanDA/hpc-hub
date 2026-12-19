@@ -135,6 +135,20 @@ def _only_yours(path: Path) -> bool:
     return not stat.S_ISLNK(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
 
 
+def _safe_above(folder: Path) -> bool:
+    """No one else can rename or replace what is in folder or any folder above it: each is yours or root's, and one
+    that others may write to is sticky (as /tmp), so they can't move what is yours in it. Windows: always (its
+    %LOCALAPPDATA% is private to you)."""
+    if WINDOWS:
+        return True
+    for d in (folder, *folder.parents):
+        st = d.stat()  # a link above is followed: what counts is the folder the path reaches
+        if st.st_uid not in (os.getuid(), 0) or (st.st_mode & 0o022 and not st.st_mode & stat.S_ISVTX):
+            applog.note(f"ssh-keeper: {d} can be changed by others, so no keeper copy is kept under it")
+            return False
+    return True
+
+
 def _copy_ok(home: Path, name: str, tag: str) -> bool:
     """A finished copy that is still the executable it was made from: its folders and file are only yours, and its
     sha256 matches the tag it is filed under. Anything else (changed, or swapped by another program) is made again
@@ -143,7 +157,8 @@ def _copy_ok(home: Path, name: str, tag: str) -> bool:
     try:
         if not (home / DONE).is_file() or not stat.S_ISREG(exe.lstat().st_mode):
             return False
-        if not all(_only_yours(p) for p in (home.parent, home, exe)):
+        # every folder of HPC Hub's down to the file (2026-12 review, L49: ssh/'s own parent wasn't checked)
+        if not all(_only_yours(p) for p in (home.parent.parent, home.parent, home, exe)):
             applog.note(f"ssh-keeper: the keeper's copy in {home} isn't only yours: making it again")
             return False
         if _sha_tag(exe) != tag:
@@ -194,6 +209,9 @@ def lasting_exe(exe: Path | None = None) -> Path:
         if not tag:
             return src
         home = _copies() / tag
+        above = _copies().parent.parent  # ~/.local/share, %LOCALAPPDATA%: not HPC Hub's to change
+        if above.exists() and not _safe_above(above):
+            raise OSError(f"{above} or a folder above it can be changed by others")
         # checked every time a keeper starts from it, not only when it was made: a copy changed since would run as
         # the keeper, which holds your logins
         if not _copy_ok(home, src.name, tag):
@@ -1148,16 +1166,20 @@ class KeeperServer:
                     pending[0] = None
 
         async def read_client() -> None:
+            """The client's answers. Anything but {"answer": text} or {"cancel": true} ends the sign-in, so a
+            question never waits its 600 s for an answer that can't come (VA-p02: a line that was JSON but not an
+            object ended this reader with AttributeError, and nobody answered)."""
             try:
                 while raw := await reader.readline():
                     msg = json.loads(raw.decode("utf-8"))
-                    if msg.get("cancel"):
-                        cancel_ev.set()
-                        deliver(None)
-                        return
+                    if not isinstance(msg, dict) or msg.get("cancel"):
+                        if not isinstance(msg, dict):
+                            applog.note(f"ssh-keeper[{cid}]: the sign-in's client sent a line that isn't an object")
+                        break
                     if "answer" in msg:
-                        deliver(msg["answer"])
-            except (OSError, ValueError):  # quiet: client closed
+                        answer = msg["answer"]
+                        deliver(answer if answer is None or isinstance(answer, str) else None)
+            except (OSError, ValueError):  # quiet: client closed, or sent what isn't JSON: the sign-in ends below
                 pass
             cancel_ev.set()
             deliver(None)
