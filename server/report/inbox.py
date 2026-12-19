@@ -380,9 +380,8 @@ class Inbox(BaseHTTPRequestHandler):
             return None
         try:
             body = json.loads(self.rfile.read(n))
-        except (ValueError, RecursionError) as e:  # UnicodeDecodeError is a ValueError
-            self.answer(400, {"error": "Send a JSON object" if isinstance(e, RecursionError) else
-                              f"Not JSON: {str(e)[:200]}"})
+        except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
+            self.answer(400, {"error": "Send a JSON object"})
             return None
         if not isinstance(body, dict):
             self.answer(400, {"error": "Send a JSON object"})
