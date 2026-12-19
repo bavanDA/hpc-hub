@@ -34,7 +34,9 @@ def _target(ssh: SshMaster, folder: str, name: str) -> dict:
     if ssh.run(f"{G} rev-parse -q --verify refs/heads/{shlex.quote(local)}", timeout=30).returncode == 0:
         return {"name": local, "ref": f"refs/heads/{local}", "remote_only": False, "remote": ""}
     for r in ([name.split("/", 1)[0]] if local != name else []) + remotes:
-        if ssh.run(f"{G} rev-parse -q --verify refs/remotes/{r}/{shlex.quote(local)}", timeout=30).returncode == 0:
+        # r is a remote name from the repository: data, quoted like the branch (git allows ; $ ( ) in it)
+        if ssh.run(f"{G} rev-parse -q --verify {shlex.quote(f'refs/remotes/{r}/{local}')}",
+                   timeout=30).returncode == 0:
             return {"name": local, "ref": f"refs/remotes/{r}/{local}", "remote_only": True, "remote": r}
     raise GitError(t("backend.latex.branches.noBranch", name=name))
 
@@ -101,7 +103,9 @@ def switch(ssh: SshMaster, folder: str, target: str, mode: str, step: Callable[[
     step(tn("backend.latex.branches.updating", c["files"]))
     if mode == "keep" and tracked:
         aside = saved.snapshot(ssh, folder, f"Kept on {here}", new_files=False)["commit"]
-        run(ssh, f"{G} update-ref {ASIDE}{here} {aside} && {G} reset -q && {G} reset -q --hard")
+        # here is whatever the branch is called (git allows ; $ ( ) in it): data, quoted
+        run(ssh, f"{G} update-ref {shlex.quote(ASIDE + here)} {shlex.quote(aside)} && {G} reset -q && "
+                 f"{G} reset -q --hard")
         tracked = []
     merge = "-m" if tracked else ""
     if tg["remote_only"]:
@@ -125,7 +129,7 @@ def switch(ssh: SshMaster, folder: str, target: str, mode: str, step: Callable[[
 def restore_aside(ssh: SshMaster, folder: str, branch: str) -> str:
     """Changes kept with a branch come back when you are on it again: "back", "kept" (they would not apply
     cleanly, so they wait), or "" (none)."""
-    G, ref = g(folder), f"{ASIDE}{rev(branch)}"
+    G, ref = g(folder), shlex.quote(ASIDE + branch)  # quoted, not rev(): any name git allows, incl. one you left
     aside = ssh.run(f"{G} rev-parse -q --verify {ref}", timeout=30).stdout.strip()
     if not aside:
         return ""
