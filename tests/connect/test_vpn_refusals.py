@@ -29,6 +29,11 @@ OCSERV = textwrap.dedent(f"""
         sys.stderr.flush()
         time.sleep(60)
         sys.exit(1)
+    if mode == "spawn-windows":  # HPC Hub's Windows build (packaging/vpn/openconnect-windows-external-browser.patch)
+        sys.stderr.write("Failed to spawn browser: The system cannot find the file specified.\\n")
+        sys.stderr.flush()
+        time.sleep(60)
+        sys.exit(1)
     sys.stderr.write("Please enter your username and password.\\n")
     pw = ask("Password:")
     while pw != "pw":  # ocserv shows the form again after a wrong password
@@ -135,8 +140,9 @@ def test_a_numbered_second_password_field_is_duo(label):
 
 @pytest.mark.xfail(strict=True, reason="V03: 'Failed to spawn external browser' is read only after openconnect "
                    "ends, so the sign-in waits out its 300 s")
-def test_a_browser_that_cant_start_ends_the_sign_in_at_once(monkeypatch, gateway):
-    monkeypatch.setenv("FAKE_OC_MODE", "spawn")
+@pytest.mark.parametrize("mode", ["spawn", "spawn-windows"])
+def test_a_browser_that_cant_start_ends_the_sign_in_at_once(monkeypatch, gateway, mode):
+    monkeypatch.setenv("FAKE_OC_MODE", mode)
     v, _ = gateway
     began = time.monotonic()
     with pytest.raises(vpn.NeedsWebLogin):
