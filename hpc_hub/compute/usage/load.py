@@ -23,9 +23,14 @@ class Partition:
     pending: int = 0
 
 
+GRES_ENTRY = re.compile(r"gpu(?::[^:,()]+)?:(\d+)")
+
+
 def _gpus(spec: str) -> int:
-    """'gpu:a100_40g:4,gpu:a100_20g:1(IDX:4)' -> 5"""
-    return sum(int(m) for m in re.findall(r"gpu:[^:,]+:(\d+)", spec))
+    """'gpu:a100_40g:4,gpu:a100_20g:1(IDX:4)' -> 5; 'gpu:4' (Expanse: no type) -> 4, as gpus.GRES reads it (PB-07:
+    only typed entries were counted). The parts in brackets (IDX:0,2-3) hold commas of their own: gone first."""
+    entries = re.sub(r"\([^)]*\)", "", spec).split(",")
+    return sum(int(m.group(1)) for m in (GRES_ENTRY.fullmatch(e.strip()) for e in entries) if m)
 
 
 def parse_load(text: str) -> list[Partition]:

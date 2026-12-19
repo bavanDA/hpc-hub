@@ -1,4 +1,3 @@
-import pytest
 
 from hpc_hub.compute.usage import load
 
@@ -27,11 +26,9 @@ def gres_entries(rng):
              rng.choice(["", "(S:0-1)", "(IDX:0-3)", "(IDX:N/A)", "(IDX:0,2-3)"])) for _ in range(rng.randint(0, 3))]
 
 
-UNTYPED = pytest.mark.xfail(strict=True, reason="PB-07: load._gpus counts only gpu:<type>:<n>, so the untyped 'gpu:4' "
-                            "(Expanse) counts 0 GPUs on the Usage page")
+# PB-07: load._gpus counted only gpu:<type>:<n>, so the untyped 'gpu:4' (Expanse) counted 0 GPUs on the Usage page
 
 
-@UNTYPED
 def test_load_counts_every_gpu_typed_or_not():
     """Partition.gpus_total is the GPUs in the partition; the rest of the app reads 'gpu:4' as 4 (gpus.GRES)."""
     import random
@@ -45,7 +42,6 @@ def test_load_counts_every_gpu_typed_or_not():
         assert (p.gpus_total, p.gpus_used) == want, (text, p)
 
 
-@UNTYPED
 def test_load_and_the_job_form_agree_on_a_gres_entrys_count():
     from hpc_hub.compute import gpus
     for t in ("", "a100", "a100_10g", "rtx_5000_ada"):
