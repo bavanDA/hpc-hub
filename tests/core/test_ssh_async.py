@@ -171,6 +171,50 @@ def test_a_known_hosts_that_cant_be_read_when_a_key_is_checked_never_takes_it_as
     assert not ssh_async.KNOWN_HOSTS.exists() or ssh_async.KNOWN_HOSTS.read_text() == ""
 
 
+def _pub(key) -> str:
+    return " ".join(key.export_public_key().decode().split()[:2])
+
+
+HOSTA = "hosta ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+
+
+@pytest.mark.parametrize("yours", [HOSTA, "# my hosts"])
+def test_your_known_hosts_without_a_last_newline_never_hides_the_computers_pin(sshd, yours):
+    """Your file's last line, with no newline, never runs into the computer's first line (2026-12-19: joined as
+    text, the computer's pin became part of your comment, and another key for the host was added as new)."""
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    for f in (ssh_async.KNOWN_HOSTS, ssh_async.SYSTEM_KNOWN_HOSTS):
+        f.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text(yours)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {_pub(other)}\n")
+    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+        login(sshd, answers([]))
+    assert ssh_async.KNOWN_HOSTS.read_text() == yours
+
+
+def test_a_key_the_computer_revokes_on_its_first_line_is_refused(sshd):
+    """@revoked on the computer's first line, after a file of yours with no last newline, still refuses the key, at
+    the login and in the accept-new check alike, and the key is never added."""
+    for f in (ssh_async.KNOWN_HOSTS, ssh_async.SYSTEM_KNOWN_HOSTS):
+        f.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text("# my hosts")
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"@revoked [127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n")
+    with pytest.raises(ssh.SshError):
+        login(sshd, answers([]))
+    m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port), "u", {},
+                                 lambda line: None)
+    assert m._accept_new("127.0.0.1", "127.0.0.1", sshd.port, sshd.key.convert_to_public()) is False
+    assert ssh_async.KNOWN_HOSTS.read_text() == "# my hosts"
+
+
+def test_a_new_key_is_added_on_a_line_of_its_own_after_a_last_line_with_no_newline(sshd):
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text("# my hosts")
+    login(sshd, answers([])).stop()
+    lines = ssh_async.KNOWN_HOSTS.read_text().splitlines()
+    assert lines == ["# my hosts", f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}"]
+
+
 def test_a_key_the_computer_pins_is_trusted_and_never_copied_to_yours(sshd):
     real = sshd.key.export_public_key().decode().split()
     ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True)

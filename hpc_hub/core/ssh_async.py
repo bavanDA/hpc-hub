@@ -516,9 +516,10 @@ class AsyncSshMaster(SshMaster):
         return files
 
     def _read_known(self, path: Path, strict: bool = False, say: bool = True) -> str:
-        """path's known_hosts lines. A line that can't be read is skipped, as OpenSSH skips it (asyncssh refuses
-        the whole file over one). A file that can't be read gives none, except when strict (deciding whether a
-        key is new): then its OSError goes up, so a key is never taken as new because its file couldn't be read."""
+        """path's known_hosts lines, ending in a newline. A line that can't be read is skipped, as OpenSSH skips it
+        (asyncssh refuses the whole file over one). A file that can't be read gives none, except when strict
+        (deciding whether a key is new): then its OSError goes up, so a key is never taken as new because its file
+        couldn't be read."""
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except FileNotFoundError:  # quiet: none (yet): nothing known from it
@@ -529,6 +530,8 @@ class AsyncSshMaster(SshMaster):
             if say:
                 self.log(f"ssh: {path} couldn't be read ({e}): its host keys aren't used")
             return ""
+        if text and not text.endswith("\n"):
+            text += "\n"  # a last line with no newline is still a line of its own
         try:
             asyncssh.import_known_hosts(text)
             return text
@@ -546,8 +549,13 @@ class AsyncSshMaster(SshMaster):
         return "".join(good)
 
     def _known_hosts(self, strict: bool = False, say: bool = True) -> "asyncssh.SSHKnownHosts":
-        """The host keys the login trusts: both files, as OpenSSH reads both."""
-        return asyncssh.import_known_hosts("".join(self._read_known(f, strict, say) for f in self._known_files()))
+        """The host keys the login trusts: both files, as OpenSSH reads both. Each file is loaded on its own, never
+        joined as text, so no line of one can run into the other's (2026-12-19: a user file with no last newline
+        made the computer's first line, a pin or @revoked, part of a comment)."""
+        known = asyncssh.SSHKnownHosts()
+        for f in self._known_files():
+            known.load(self._read_known(f, strict, say))
+        return known
 
     def _pinned_in(self) -> Path:
         """The file that holds this cluster's other key, for the message when its key changed."""
@@ -567,13 +575,18 @@ class AsyncSshMaster(SshMaster):
             self.log(f"ssh: the known hosts couldn't be read ({type(e).__name__}: {e}), so {host}'s key isn't "
                      "accepted")
             return False
-        if known[0] or known[1]:
+        if known[0] or known[1] or key in known[2]:  # asyncssh refuses a revoked key before asking; refused here too
             return False
         entry = host if port == 22 else f"[{host}]:{port}"
         kind, data = key.export_public_key().decode().split()[:2]
         try:
-            with open(KNOWN_HOSTS, "a", encoding="utf-8") as fh:
-                fh.write(f"{entry} {kind} {data}\n")
+            with open(KNOWN_HOSTS, "a+b") as fh:
+                fh.seek(0, os.SEEK_END)
+                if fh.tell():  # a file whose last line has no newline: the new line starts on its own
+                    fh.seek(-1, os.SEEK_END)
+                    if fh.read(1) != b"\n":
+                        fh.write(b"\n")
+                fh.write(f"{entry} {kind} {data}\n".encode())
         except OSError as e:
             self.log(f"ssh: {entry}'s key couldn't be saved in {KNOWN_HOSTS}: {e}")
         self.log(f"ssh: Warning: Permanently added '{entry}' ({kind}) to the list of known hosts.")
