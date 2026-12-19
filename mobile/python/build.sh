@@ -107,12 +107,12 @@ fi
 
 # The bundle: standard library without what an app never uses, then site-packages
 rm -rf stage && mkdir -p stage/lib
-cp -r "$STDLIB" stage/lib/
+cp -R "$STDLIB" stage/lib/
 LIB=stage/lib/$(basename "$STDLIB")
 rm -rf "$LIB"/{test,idlelib,tkinter,turtledemo,ensurepip,pydoc_data,site-packages}
 SITE=$LIB/site-packages
 mkdir -p "$SITE"
-for whl in wheels/cffi-$CFFI_VERSION-*.whl wheels/cryptography-$CRYPTOGRAPHY_VERSION-*.whl; do
+for whl in wheels/cffi-"$CFFI_VERSION"-*.whl wheels/cryptography-"$CRYPTOGRAPHY_VERSION"-*.whl; do
 	python3 -m zipfile -e "$whl" "$SITE"
 done
 venv/bin/python -m pip download -q --no-deps --only-binary :all: --require-hashes -r "$HERE/requirements.txt" -d pure
@@ -121,7 +121,8 @@ for whl in pure/*.whl; do python3 -m zipfile -e "$whl" "$SITE"; done
 # CPython's own modules do; abi3 wheels (cryptography) don't
 PYLIB=libpython${PY_VERSION%.*}.so
 find "$SITE" -name '*.so' | while read -r so; do
-	readelf -d "$so" | grep -q "\[$PYLIB\]" || venv/bin/patchelf --add-needed "$PYLIB" "$so"
+	# not readelf | grep -q: under pipefail, readelf cut off by grep's early exit would read as "not named"
+	grep -q "\[$PYLIB\]" < <(readelf -d "$so") || venv/bin/patchelf --add-needed "$PYLIB" "$so"
 done
 # hpc_hub without the GTK app (its screens and the GTK entry point)
 (cd "$ROOT" && find hpc_hub -type f ! -path '*/__pycache__/*' ! -path '*/ui/*' ! -path 'hpc_hub/app.py' \

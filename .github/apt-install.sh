@@ -12,7 +12,8 @@ set -u
 save=${APT_SAVE:-}
 save=${save/#\~/$HOME}  # "~/apt-save" from a workflow's env
 if [ -n "$save" ] && compgen -G "$save/*.deb" >/dev/null; then
-  echo "apt: $(ls "$save"/*.deb | wc -l) packages an earlier run saved"
+  saved=("$save"/*.deb)
+  echo "apt: ${#saved[@]} packages an earlier run saved"
   sudo cp "$save"/*.deb /var/cache/apt/archives/
   timeout 240 sudo apt-get install -y -q --no-install-recommends --no-download "$@" && exit 0
   echo "apt: the image's package lists want other versions; updating them"
@@ -32,7 +33,7 @@ for try in 0 1 2 3; do
   if timeout 180 "${apt[@]}" update -q && timeout 360 "${apt[@]}" install -y -q --no-install-recommends "$@"; then
     if [ -n "$save" ] && compgen -G "/var/cache/apt/archives/*.deb" >/dev/null; then
       mkdir -p "$save" && rm -f "$save"/*.deb && cp /var/cache/apt/archives/*.deb "$save"/ &&
-        echo "apt: saved $(ls "$save"/*.deb | wc -l) packages for the next run"
+        saved=("$save"/*.deb) && echo "apt: saved ${#saved[@]} packages for the next run"
     fi
     exit 0
   fi
