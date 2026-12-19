@@ -332,6 +332,17 @@ mod tests {
         assert_eq!(site("access.yale.edu"), "yale.edu");
     }
 
+    /// Threat model L08: the site the password may go to is the registrable domain by the Public Suffix List, not
+    /// the last two or three labels (the cases app/src-tauri/src/sso.rs and hpc_hub/connect/psl.py answer too).
+    #[test]
+    fn site_is_the_registrable_domain() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../../tests/connect/psl_cases.json")).unwrap();
+        for case in doc["official"].as_array().unwrap().iter().chain(doc["ours"].as_array().unwrap()) {
+            let (host, want) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
+            assert_eq!(site(host), want, "{host}");
+        }
+    }
+
     #[test]
     fn error_cookie_is_unescaped() {
         assert_eq!(decode("Account%20locked"), "Account locked");

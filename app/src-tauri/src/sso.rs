@@ -709,6 +709,34 @@ mod tests {
         assert!(!may_fill("https://idp.uni.edu/login", "about:blank"));
     }
 
+    /// Threat model L08: the site is the registrable domain by the Public Suffix List, not the last two or three
+    /// labels. tests/connect/psl_cases.json: the list's own tests and HPC Hub's cases (psl.py answers them too).
+    #[test]
+    fn site_is_the_registrable_domain() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../../tests/connect/psl_cases.json")).unwrap();
+        for case in doc["official"].as_array().unwrap().iter().chain(doc["ours"].as_array().unwrap()) {
+            let (host, want) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
+            assert_eq!(site(host), want, "{host}");
+        }
+    }
+
+    /// Hosts on a shared suffix belong to different owners (any school under k12.tx.us, any page on github.io,
+    /// any Okta tenant): a neighbour never gets the password (the same cases as tests/connect/test_vpn_sso.py).
+    #[test]
+    fn the_password_never_goes_to_a_neighbour_on_a_shared_suffix() {
+        for (start, neighbour, own) in [
+            ("https://vpn.uni.k12.tx.us/", "https://evil.k12.tx.us/login", "https://idp.uni.k12.tx.us/"),
+            ("https://vpn.uni.gob.mx/", "https://evil.gob.mx/", "https://sso.uni.gob.mx/"),
+            ("https://jdoe.github.io/vpn", "https://evil.github.io/", "https://jdoe.github.io/idp"),
+            ("https://sso.uni.herokuapp.com/", "https://evil.herokuapp.com/", "https://idp.uni.herokuapp.com/"),
+            ("https://uni.okta.com/app/vpn", "https://attacker.okta.com/", "https://uni.okta.com/login"),
+            ("https://github.io/", "https://evil.github.io/", "https://github.io/login"),
+        ] {
+            assert!(!may_fill(neighbour, start), "{neighbour} from {start}");
+            assert!(may_fill(own, start), "{own} from {start}");
+        }
+    }
+
     #[test]
     fn error_cookie_is_unescaped() {
         assert_eq!(decode("Account%20locked%21"), "Account locked!");
