@@ -45,7 +45,7 @@ def new_id(now: float | None = None) -> str:
 
 
 def check_id(ask_id: str) -> str:
-    if not ID.match(ask_id or ""):
+    if not ID.fullmatch(ask_id or ""):
         raise ValueError(t("backend.code.badAskId"))
     return ask_id
 
