@@ -202,3 +202,29 @@ def test_choices_are_saved_to_a_new_file_that_takes_the_old_ones_place(env):
     assert choices.stat().st_ino != before  # written whole elsewhere, then moved in: never half
     assert json.loads(choices.read_text()) == [{"path": "runs/sweep", "class": "code", "keep": False}]
     assert sorted(p.name for p in folder.iterdir()) == ["choices.json"]  # no leftover
+
+
+@pytest.mark.parametrize("text", ["[]", "null", '"done"', "{not json", '{"purge": [30]}', '{"purge": "30 days"}'])
+@pytest.mark.xfail(strict=True, reason="VA-p03: _summary uses summary.json's shape unchecked: a list, null or a "
+                   "purge that isn't an object raises TypeError or AttributeError, and broken JSON a raw ValueError")
+def test_a_summary_of_another_shape_says_so_in_words(monkeypatch, text):
+    """VA-p03: summary.json comes from the cluster (a job that was cut off, an older or newer HPC Hub, a hand edit);
+    one the app can't read is said in words, never a Python error."""
+    monkeypatch.setattr(backup, "_fetch", lambda cluster, scan_id, name: text)
+    monkeypatch.setattr(backup, "scans", lambda cluster, limit=10: [{"id": "s1", "policy": {"purge": {"days": 30}}}])
+    monkeypatch.setattr(backup, "_summaries", {})
+    with pytest.raises(RuntimeError) as e:
+        backup._summary("wulver", "s1")
+    assert type(e.value) is RuntimeError and "summary" in str(e.value).lower()
+
+
+@pytest.mark.parametrize("pol", [{"purge": [1]}, {"purge": None, "destinations": "x"}, "policy"])
+@pytest.mark.xfail(strict=True, reason="VA-p03 sibling: the scan's saved policy (meta.json on the cluster) is used "
+                   "unchecked too: a purge that isn't an object raises TypeError")
+def test_a_summary_with_a_saved_policy_of_another_shape_still_reads(monkeypatch, pol):
+    monkeypatch.setattr(backup, "_fetch", lambda cluster, scan_id, name: '{"id": "s1", "files": 3}')
+    monkeypatch.setattr(backup, "scans", lambda cluster, limit=10: [{"id": "s1", "policy": pol}])
+    monkeypatch.setattr(backup, "_policy", lambda cluster: {"purge": {"days": 30}, "destinations": []})
+    monkeypatch.setattr(backup, "_summaries", {})
+    got = backup._summary("wulver", "s1")
+    assert got["files"] == 3 and isinstance(got["purge"], dict) and isinstance(got["destinations"], list)
