@@ -6655,6 +6655,7 @@
   "backend": {
     "vpn": {
       "rejectedPassword": "VPN rejected the password",
+      "programsChanged": "HPC Hub's copy of its VPN programs was changed after it was made, and it couldn't be made again from the app, so the VPN doesn't start. Install HPC Hub again.",
       "duoDenied": "The VPN took your password, but the Duo request was denied. Click Try again and approve it on your phone.",
       "passwordExpired": "The VPN took your password, but it has expired and must be changed first. Change it on your university's password page, then connect again with the new one.",
       "loginFailed": "VPN login failed: {reason}",

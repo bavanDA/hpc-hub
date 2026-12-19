@@ -23,6 +23,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -93,8 +94,8 @@ def _last_copy(found: tuple[Path, Path]) -> tuple[Path, Path] | None:
         return None
 
     def whole(home: Path) -> bool:
-        return (bool(_OURS.fullmatch(home.name)) and (home / DONE).is_file() and (home / TUNNEL).is_file()
-                and (home / "openconnect" / OPENCONNECT).is_file())
+        return ((home / TUNNEL).is_file() and (home / "openconnect" / OPENCONNECT).is_file()
+                and intact(home))  # no app's programs to compare with: its own name (their hash) says it
     roots = [_copies()]
     if WINDOWS:  # an earlier copy before _copies() moved out of the install folder (%LOCALAPPDATA%\HPC Hub)
         legacy = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "HPC Hub" / "vpn"
@@ -145,7 +146,7 @@ def _files(oc: Path, tunnel: Path) -> list[tuple[Path, str]]:
     return [(f, name) for name, f in out.items()]
 
 
-_made: dict[tuple, Path] = {}
+_made: dict[tuple, tuple[Path, tuple]] = {}  # the app's programs (paths, sizes, times) -> their copy, and its stamp
 _copy_failed: set[str] = set()  # why copies failed, each said once (LocalVpn is made on every look at the VPN)
 _pumps: dict[str, tuple[threading.Event, threading.Thread]] = {}  # cluster id -> active _pump stop signal & thread
 
@@ -161,12 +162,12 @@ def lasting(oc: Path, tunnel: Path, log: Callable[[str], None] | None = None) ->
     files = _files(oc, tunnel)
     try:
         key = tuple((str(f), f.stat().st_size, f.stat().st_mtime_ns) for f, _ in files)
-        if key not in _made or not (_made[key] / DONE).is_file():
-            digest = hashlib.sha256()
-            for f, name in files:
-                digest.update(name.encode() + b"\0" + f.read_bytes() + b"\0")
-            _made[key] = _copy(files, digest.hexdigest()[:16])
-        home = _made[key]
+        home, seen = _made.get(key, (None, ()))
+        # the copy as it was last checked (its files' sizes and times): anything else is hashed again (TM-L06), and
+        # each start hashes it anyway (LocalVpn._checked)
+        if home is None or _stamp(home) != seen or not intact(home):
+            home = _copy(files, _digest(files))
+            _made[key] = (home, _stamp(home))
         (home / DONE).touch()
         _tidy(home)
     except OSError as e:
@@ -180,23 +181,73 @@ def lasting(oc: Path, tunnel: Path, log: Callable[[str], None] | None = None) ->
     return moved_oc, home / tunnel.name
 
 
+def _digest(files: list[tuple[Path, str]]) -> str:
+    """The copy's tag: the sha256 of its files' names and bytes, in the order of their names."""
+    digest = hashlib.sha256()
+    for f, name in sorted(files, key=lambda pair: pair[1]):
+        digest.update(name.encode() + b"\0" + f.read_bytes() + b"\0")
+    return digest.hexdigest()[:16]
+
+
+def _only_yours(st: os.stat_result) -> bool:
+    """Owned by you and not writable by others. Windows: always (%LOCALAPPDATA% is private to you)."""
+    return WINDOWS or (st.st_uid == os.getuid() and not st.st_mode & 0o022)
+
+
+def _stamp(home: Path) -> tuple:
+    """The copy's files as stat sees them: a cheap look whether it changed since it was hashed."""
+    try:
+        return tuple(sorted((p.relative_to(home).as_posix(), st.st_size, st.st_mtime_ns, st.st_ino)
+                            for p in home.rglob("*") if p.name != DONE and stat.S_ISREG((st := p.lstat()).st_mode)))
+    except OSError:  # quiet: gone or unreadable: it is hashed (and made again) instead
+        return ()
+
+
+def intact(home: Path) -> bool:
+    """A whole copy that is still what it was made from (TM-L06): its files hash to the name it is filed under, none
+    is a link, and none (nor its folders) can be changed by others. The keeper's copy is checked the same way
+    (ssh_keeper._copy_ok)."""
+    try:
+        if not _OURS.fullmatch(home.name) or not (home / DONE).is_file():
+            return False
+        if not all(_only_yours(d.lstat()) for d in (home.parent, home)):
+            return False
+        files = []
+        for p in home.rglob("*"):
+            st = p.lstat()
+            if stat.S_ISLNK(st.st_mode) or not _only_yours(st):
+                return False
+            if stat.S_ISREG(st.st_mode) and p != home / DONE:
+                files.append((p, p.relative_to(home).as_posix()))
+        return _digest(files) == home.name
+    except OSError:  # quiet: unreadable or gone, so not trusted: the caller makes it again or says why
+        return False
+
+
 def _copy(files: list[tuple[Path, str]], tag: str) -> Path:
     home = _copies() / tag
-    if (home / DONE).is_file():
+    if intact(home):
         return home
+    _copies().mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not WINDOWS and _copies().lstat().st_uid == os.getuid():
+        os.chmod(_copies(), 0o700)  # only you may rename what is in it
     part = _copies() / f".{tag}.{os.getpid()}"
     shutil.rmtree(part, ignore_errors=True)
+    part.mkdir(mode=0o700)
     for f, name in files:
-        (part / name).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for d in reversed((part / name).relative_to(part).parents[:-1]):  # each folder only yours, not umask's
+            (part / d).mkdir(mode=0o700, exist_ok=True)
         shutil.copy2(f, part / name)
-    (part / DONE).touch()
-    shutil.rmtree(home, ignore_errors=True)  # half a copy, from a start that stopped midway
+        if not WINDOWS:  # the app's own mode may let its group write: the copy is only yours to change
+            os.chmod(part / name, (part / name).stat().st_mode & 0o755)
+    (part / DONE).touch(mode=0o600)
+    shutil.rmtree(home, ignore_errors=True)  # half a copy, from a start that stopped midway, or one that changed
     try:
         os.replace(part, home)
     except OSError:  # another HPC Hub made it meanwhile
         shutil.rmtree(part, ignore_errors=True)
-        if not (home / DONE).is_file():
-            raise
+    if not intact(home):
+        raise OSError(f"the copy in {home} isn't the app's programs")
     return home
 
 
@@ -475,8 +526,31 @@ class LocalVpn(vpn_android.AndroidVpn):
     def _since(self, pid: int) -> str:
         return started(pid)
 
+    def _checked(self) -> None:
+        """Right before openconnect or the forwarder runs (the sign-in hands it the password, the tunnel the
+        cookie): the copy they run from is hashed again, and made again from the app's own if it changed since
+        (TM-L06). One that can't be made right stops the VPN."""
+        home = Path(self.ocproxy).parent
+        if not (_OURS.fullmatch(home.name) and (home / DONE).exists()) or intact(home):
+            return  # not a copy (the app's own programs, or the computer's), or still what it was made from
+        self.log(f"vpn: HPC Hub's copy of its VPN programs in {home} changed since it was made: making it again")
+        found = programs()
+        if found and _installed(found[1]):
+            found = lasting(*found, log=self.log)
+        if not found:
+            raise VpnError(t("backend.vpn.programsChanged"))
+        self.openconnect, self.ocproxy = (str(found[0]), str(found[1]))
+        made = Path(self.ocproxy).parent
+        if _OURS.fullmatch(made.name) and (made / DONE).exists() and not intact(made):
+            raise VpnError(t("backend.vpn.programsChanged"))
+
+    def authenticate(self, *args, **kwargs) -> dict[str, str]:
+        self._checked()
+        return super().authenticate(*args, **kwargs)
+
     def up(self, auth: dict[str, str], wait: float = 0,
            cancelled: Callable[[], bool] = lambda: False) -> None:
+        self._checked()
         super().up(auth, wait=wait, cancelled=cancelled)
         self._note_tunnel()
 

@@ -928,8 +928,6 @@ def test_the_vpn_outlives_the_apps_folder_and_the_next_window_takes_it_up(server
 
 # -- TM-L06: a copy is checked again before it runs (the keeper's copy always was: ssh_keeper._copy_ok) ----------------
 
-@pytest.mark.xfail(strict=True, reason="TM-L06: lasting() trusts a finished copy (and its in-memory cache) without "
-                   "hashing it again, so a replaced openconnect would get the VPN's password and cookie")
 def test_a_copy_changed_after_it_was_made_is_made_again(tmp_path, monkeypatch):
     res, oc, tunnel = _app(tmp_path, monkeypatch)
     oc2, tunnel2 = vpn_local.lasting(oc, tunnel)
@@ -941,8 +939,6 @@ def test_a_copy_changed_after_it_was_made_is_made_again(tmp_path, monkeypatch):
     assert (oc2.parent / "lib" / "libgnutls.dylib").read_bytes() == b"lib v1"
 
 
-@pytest.mark.xfail(strict=True, reason="TM-L06: the last whole copy runs, when the app's own programs are gone, "
-                   "without a check that it is still what it was")
 def test_a_changed_copy_is_not_the_last_copy_that_runs(tmp_path, monkeypatch):
     res, oc, tunnel = _windows_app(tmp_path, monkeypatch)
     copy = vpn_local.lasting(oc, tunnel)
@@ -953,8 +949,6 @@ def test_a_changed_copy_is_not_the_last_copy_that_runs(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a script stands in for openconnect")
-@pytest.mark.xfail(strict=True, reason="TM-L06: nothing checks the copy between the window's start and the sign-in "
-                   "or the tunnel's start")
 def test_the_copy_is_checked_again_right_before_openconnect_runs(tmp_path, monkeypatch):
     from hpc_hub.connect import vpn as vpn_mod
     res, oc, tunnel = _app(tmp_path, monkeypatch)
