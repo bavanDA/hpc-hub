@@ -45,7 +45,7 @@ fn restart_app(app: tauri::AppHandle) {
 
 /// $1: this copy's process, $2: the program. Waits for $1 to end (a zombie counts as ended: it holds nothing), at
 /// most 30 s, then starts $2.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 const AFTER_EXIT: &str = r#"i=0
 while s=$(ps -o stat= -p "$1" 2>/dev/null) && [ "${s#Z}" = "$s" ] && [ $i -lt 150 ]; do sleep 0.2; i=$((i+1)); done
 exec "$2""#;
@@ -223,14 +223,13 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::AFTER_EXIT;
-    use std::process::Command;
-    use std::time::{Duration, Instant};
-
     /// The new copy starts only once the old one has quit (it holds the one-copy lock until then).
     #[cfg(unix)]
     #[test]
     fn after_an_update_the_new_copy_starts_once_the_old_one_has_quit() {
+        use super::AFTER_EXIT;
+        use std::process::Command;
+        use std::time::{Duration, Instant};
         let dir = std::env::temp_dir().join(format!("hpc-hub-restart-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mark = dir.join("started");

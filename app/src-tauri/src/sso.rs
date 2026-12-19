@@ -160,12 +160,13 @@ fn decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         let hex = |c: u8| (c as char).to_digit(16);
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push((h * 16 + l) as u8);
-                i += 3;
-                continue;
-            }
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+            continue;
         }
         out.push(b[i]);
         i += 1;
@@ -461,17 +462,15 @@ fn navigating(app: &AppHandle, run: &Shared, url: &Url) -> bool {
             !r.password.is_empty() && !r.done_pass && !r.off && !r.finished,
         )
     };
-    if active {
-        if let Some(w) = app.get_webview_window(&label(&id)) {
-            let run = run.clone();
-            let asked = w.eval_with_callback(CLICKED, move |out| {
-                if out.trim() == "true" {
-                    lock(&run).off = true;
-                }
-            });
-            if let Err(e) = asked {
-                crate::applog::note(&format!("sign-in: can't tell whether you clicked a link: {e}"));
+    if active && let Some(w) = app.get_webview_window(&label(&id)) {
+        let run = run.clone();
+        let asked = w.eval_with_callback(CLICKED, move |out| {
+            if out.trim() == "true" {
+                lock(&run).off = true;
             }
+        });
+        if let Err(e) = asked {
+            crate::applog::note(&format!("sign-in: can't tell whether you clicked a link: {e}"));
         }
     }
     true
