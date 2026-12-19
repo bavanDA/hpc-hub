@@ -6,7 +6,7 @@
 # - packaging/locks/ and packaging/test-locks/: made by packaging/lock_deps.py from the requirements files below.
 #   Refresh them with `python packaging/lock_deps.py --upgrade`, which keeps the two in step.
 # - mobile/src-tauri/gen/android (Gradle): Tauri generates it, and no workflow builds Android, so an update there
-#   could not be checked. Its wrapper is checked by .github/workflows/gradle-wrapper.yml.
+#   could not be checked. Its wrapper jar is checked by .github/workflows/gradle-wrapper.yml.
 version: 2
 
 updates:
