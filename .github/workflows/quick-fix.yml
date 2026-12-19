@@ -57,6 +57,19 @@ jobs:
             FEED=quick-fix.json
           fi
           C=$(git rev-list -n 1 "$T")
+          # the commit it was built from, as the build wrote it into the release (source.json, attested with the
+          # rest): a tag can be moved, and the beta tag stays behind when GitHub refuses to move it
+          if gh release download "$T" --pattern source.json --output source.json 2>/dev/null; then
+            S=$(node -p "require('./source.json').commit")
+            if [ "$(node -p "require('./source.json').version")" != "$V" ] || ! [[ "$S" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::$T's source.json is not for $V"
+              exit 1
+            fi
+            [ "$S" = "$C" ] || echo "::warning::The $T tag is on $C, but $V was built from $S: comparing with $S"
+            C="$S"
+          else
+            echo "::warning::$T has no source.json (released before 2026-12-19): comparing with the $T tag's commit $C"
+          fi
           echo "$V from $C"
           echo "feed=$FEED" >> "$GITHUB_OUTPUT"
           echo "version=$V" >> "$GITHUB_OUTPUT"
