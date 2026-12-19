@@ -1,0 +1,134 @@
+name: Mutation
+
+# Plants small bugs (mutants) in the code a pull request changes and lists the ones no test noticed: mutmut for
+# Python, StrykerJS for TypeScript, cargo-mutants --in-diff for Rust (step 6 of the test plan). It only reports, in
+# each job's summary: it never fails the pull request (for now). .github/ci/mutation.py picks the files.
+on:
+  pull_request:
+    paths: ["hpc_hub/**.py", "app/src/**.ts", "app/src/**.tsx", "app/src-tauri/src/**.rs", "app/vpn-helper/src/**.rs"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  targets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.pick.outputs.python }}
+      python_tests: ${{ steps.pick.outputs.python_tests }}
+      ts: ${{ steps.pick.outputs.ts }}
+      rust: ${{ steps.pick.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pick
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: python3 .github/ci/mutation.py targets "$BASE" | tee -a "$GITHUB_OUTPUT"
+
+  python:
+    needs: targets
+    if: needs.targets.outputs.python != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash .github/apt-install.sh tmux
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/requirements-backend.txt
+      - run: pip install pytest mutmut==3.10.0 -r packaging/requirements-backend.txt
+      - name: Mutants of the changed modules
+        env:
+          FILES: ${{ needs.targets.outputs.python }}
+          TESTS: ${{ needs.targets.outputs.python_tests }}
+        run: |
+          python .github/ci/mutation.py mutmut-config > setup.cfg
+          cat setup.cfg
+          mutmut run --max-children 4 || echo "mutmut ended with $?"
+          mutmut results --all true > mutmut-results.txt || echo "mutmut results ended with $?"
+      - if: always()
+        run: python .github/ci/mutation.py summary mutmut mutmut-results.txt >> "$GITHUB_STEP_SUMMARY"
+
+  typescript:
+    needs: targets
+    if: needs.targets.outputs.ts != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      # pinned, and only in this job: Stryker is not one of the app's dependencies
+      - run: npm install --no-save --ignore-scripts @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0
+        working-directory: app
+      - name: Mutants of the changed files
+        env:
+          FILES: ${{ needs.targets.outputs.ts }}
+        working-directory: app
+        run: >-
+          npx stryker run --testRunner vitest --mutate "$FILES" --reporters clear-text,json --concurrency 2
+          || echo "stryker ended with $?"
+      - if: always()
+        run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json >> "$GITHUB_STEP_SUMMARY"
+
+  rust:
+    needs: targets
+    if: needs.targets.outputs.rust != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tauri's Linux libraries
+        if: contains(needs.targets.outputs.rust, 'app/src-tauri')
+        run: bash .github/apt-install.sh libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev libayatana-appindicator3-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            app/src-tauri
+            app/vpn-helper
+      - run: cargo install --locked cargo-mutants@27.1.0
+      # the build script only needs the folder (test.yml)
+      - run: mkdir -p app/src-tauri/vpn
+      - name: Mutants in the changed lines
+        env:
+          BASE: origin/${{ github.base_ref }}
+          CRATES: ${{ needs.targets.outputs.rust }}
+        run: |
+          for crate in $CRATES; do
+            name=$(basename "$crate")
+            git -C "$crate" diff --relative "$BASE...HEAD" -- src > "$RUNNER_TEMP/$name.diff"
+            mkdir -p "$RUNNER_TEMP/mutants/$name"
+            lib=""
+            if [ "$name" = src-tauri ]; then lib=--cargo-test-arg=--lib; fi  # as test.yml runs it
+            # --in-place: the checkout is thrown away anyway, and the cached build is reused
+            (cd "$crate" && cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --in-place --cargo-arg=--locked $lib \
+              --output "$RUNNER_TEMP/mutants/$name") || echo "cargo mutants ($name) ended with $?"
+          done
+      - if: always()
+        run: python3 .github/ci/mutation.py summary cargo "$RUNNER_TEMP/mutants" >> "$GITHUB_STEP_SUMMARY"
