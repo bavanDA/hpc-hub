@@ -444,3 +444,11 @@ def test_the_python_job_lists_the_tests_left_out(tmp_path, capsys):
     assert 'mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" "$RUNNER_TEMP/mutmut-left-out.txt"' in python
     conftest = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
     assert 'pluginmanager.register(mutmut_guard' in conftest
+
+
+def test_strykers_backup_of_app_is_outside_app():
+    """--inPlace backs the whole of app/ up into tempDirName first, test files too. Left at app/.stryker-tmp, Vitest
+    found those copies, whose ../../hpc_hub/locales/en.json is not there: the first test run failed and no mutant was
+    tested. The backup goes to the runner's temp folder, which no test run looks in."""
+    run = code(job("typescript"))
+    assert '--tempDirName "$RUNNER_TEMP/stryker-tmp"' in run
