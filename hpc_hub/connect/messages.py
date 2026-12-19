@@ -92,12 +92,12 @@ EXPIRED = ("password has expired", "required to change your password", "password
            "must change your password")
 
 
-def password_expired(line: str) -> bool:
+def says_expired(line: str) -> bool:
     low = line.lower()
     return any(words in low for words in EXPIRED)
 
 
-def password_expired_message(cfg: ClusterConfig) -> str:
+def must_change_message(cfg: ClusterConfig) -> str:
     """The password was right, but the cluster wants it changed first, which HPC Hub doesn't do for you."""
     return t("backend.connect.passwordExpired", name=cfg.name)
 

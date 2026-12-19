@@ -16,7 +16,7 @@ from .messages import (
     login_refused,
     maintenance_message,
     maintenance_notice,
-    password_expired_message,
+    must_change_message,
     plain,
 )
 from .network import reachable
@@ -66,7 +66,7 @@ def check(cfg: ClusterConfig, askpass, username: str, password: str) -> dict:
         askpass.unregister(token)
         master.stop()
     if seen["change"]:  # right, but it must be changed before the cluster lets you in
-        return {"ok": None, "text": password_expired_message(cfg)}
+        return {"ok": None, "text": must_change_message(cfg)}
     if seen["past"]:
         return {"ok": True, "text": ""}
     errors = list(getattr(master, "_errors", None) or [])  # OpenSSH's own thread may say it after the question

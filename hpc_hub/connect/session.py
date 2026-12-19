@@ -29,9 +29,9 @@ from .messages import (
     login_refused,
     maintenance_message,
     maintenance_notice,
-    password_expired,
-    password_expired_message,
+    must_change_message,
     plain,
+    says_expired,
 )
 from .network import cancel_with, last_failure, link_works, network_name, reachable, route_device, ssh_greets
 from .nodes import NodesMixin
@@ -458,7 +458,7 @@ class ClusterSession(NodesMixin):
                 links.append(url)
             if not duo_off and duo_account_off(line):
                 duo_off.append(line)
-            if not expired and password_expired(line):
+            if not expired and says_expired(line):
                 expired.append(line)
             if why := duo_said_no(line):  # Duo's no, said (OpenSSH shows it now that its debug1 is read: ssh.py)
                 duo_no.append(why)
@@ -629,7 +629,7 @@ class ClusterSession(NodesMixin):
             if expired and not self.needs_password:
                 self.wrong_password = False
                 if not self._cancel.is_set():
-                    self._fail(password_expired_message(self.cfg))
+                    self._fail(must_change_message(self.cfg))
                     return
             said_no = duo_no or [why for line in errors if (why := duo_said_no(line))]
             again = handler_state[prompts.PASSWORD] > 1
