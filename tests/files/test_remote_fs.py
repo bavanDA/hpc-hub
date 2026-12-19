@@ -300,3 +300,26 @@ def test_moving_a_file_whose_name_ends_in_a_newline_keeps_its_name(tmp_path, nam
     src.mkdir() if name.endswith("/") else src.write_bytes(b"x")
     assert remote_fs.move(LocalShell(), [str(tmp_path) + "/" + name], str(tmp_path / "into")) == []
     assert sorted(p.name for p in (tmp_path / "into").iterdir()) == [name.rstrip("/")]
+
+
+@pytest.mark.parametrize("rest", ["bob/x", "bob", "jdoe2/notes", "nosuchuser-hpchub/x", "$(touch ran)/x", "a b/c"])
+@pytest.mark.xfail(strict=True, reason="PB-08: expand glues anything after ~ onto your home, so '~bob/x' becomes "
+                   "/home/<you>bob/x, which is another person's home when a user <you>bob exists")
+def test_expand_turns_only_your_own_tilde_into_your_home(tmp_path, monkeypatch, rest):
+    """PB-08 (POSIX tilde-prefix): '~' and '~/x' are your home; '~name/x' is name's home (the cluster's to say), or
+    the path as it was when there is no such user, never your home with 'name' glued on; nothing in it runs."""
+    monkeypatch.setenv("HOME", str(tmp_path / "jdoe"))
+    monkeypatch.chdir(tmp_path)
+    sh = LocalShell()
+    assert remote_fs.expand(sh, "~") == str(tmp_path / "jdoe")
+    assert remote_fs.expand(sh, "~/x y") == str(tmp_path / "jdoe" / "x y")
+    got = remote_fs.expand(sh, "~" + rest)
+    assert not got.startswith(str(tmp_path / "jdoe")) and not (tmp_path / "ran").exists(), got
+    assert got == "~" + rest or got.startswith("/"), got
+
+
+@pytest.mark.xfail(strict=True, reason="PB-08: '~root/x' becomes <your home>root/x")
+def test_expand_finds_another_users_home():
+    """PB-08: root's home is the cluster's answer for ~root."""
+    import pwd
+    assert remote_fs.expand(LocalShell(), "~root/x") in ("~root/x", pwd.getpwnam("root").pw_dir.rstrip("/") + "/x")
