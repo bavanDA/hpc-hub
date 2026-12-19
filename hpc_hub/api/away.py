@@ -60,7 +60,7 @@ def _note(text: str) -> None:
 def _pace(away: bool) -> None:
     try:
         from ..core import ssh_async
-    except ImportError:  # quiet: no asyncssh here (OpenSSH computers); their keepalives are ssh's own
+    except ImportError:  # quiet: no asyncssh here (the OpenSSH login); its keepalives are ssh's own
         return
     ssh_async.set_pace(away)
 

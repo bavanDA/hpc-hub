@@ -1,11 +1,13 @@
-"""Persistent SSH connection keeper for Windows (analogous to OpenSSH's ControlMaster on Linux/macOS).
+"""Persistent SSH connection keeper for the desktop (Windows, macOS, Linux): the closed login outlives the app.
 
-Windows' built-in OpenSSH lacks ControlMaster, so HPC Hub uses asyncssh. Previously each asyncssh connection lived
-inside hpc-hub-backend.exe, which meant every update, quick fix, or app restart closed every SSH login and forced a
-fresh sign-in and Duo push.
+Every desktop signs in with asyncssh (ssh_async.py), never with a socket other programs can ride (OpenSSH's
+ControlMaster: Linux and macOS used it until 2026-12-19, and Windows' OpenSSH has none). Previously each asyncssh
+connection lived inside the backend, which meant every update, quick fix, or app restart closed every SSH login and
+forced a fresh sign-in and Duo push.
 
-This module runs a single detached background keeper process (copied outside $INSTDIR on frozen Windows builds so the
-NSIS update installer never kills it) that owns the AsyncSshMaster connections on its event loop.
+This module runs a single detached background keeper process (copied outside the app's folder on frozen builds, so
+an update, the NSIS installer on Windows or an AppImage that unmounts on Linux, never takes it away) that owns the
+AsyncSshMaster connections on its event loop.
 
 Security & lifecycle:
 - runtime_dir()/ssh-keeper.json stores only non-secret metadata (pid, port, version, tag, since) — never any token.
@@ -23,7 +25,6 @@ Security & lifecycle:
 import asyncio
 import base64
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -31,6 +32,7 @@ import secrets
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -65,6 +67,7 @@ _HALF = re.compile(r"\.[0-9a-f]{16}\.\d+")
 
 CREATE_NEW_PROCESS_GROUP = 0x0000_0200
 CREATE_NO_WINDOW = 0x0800_0000
+MAC = sys.platform == "darwin"
 
 ALLOWED_CMDS = frozenset({
     "run", "on_login", "read", "run_on_node", "run_on_host", "once_on_host", "find_slurm", "close_shells",
@@ -75,18 +78,18 @@ _tokens_lock = threading.Lock()
 # the keeper token this backend handed over, by state file: not by pid, since in the one-file Windows build the
 # process started (a launcher) isn't the one that runs the keeper and writes its pid
 _tokens: dict[Path, str] = {}
-_made: dict[tuple, Path] = {}
 _exe_hashes: dict[tuple, str] = {}
 
 
 def enabled() -> bool:
-    """Use the detached SSH keeper on Windows desktop (never on Android, disabled with HPC_HUB_SSH_PERSIST=0 or
-    when tests inject in-process asyncssh.OPTIONS)."""
+    """Use the detached SSH keeper on every desktop: Windows, macOS and Linux (never on Android, disabled with
+    HPC_HUB_SSH_PERSIST=0 or when tests inject in-process asyncssh.OPTIONS). On macOS and Linux it keeps a login
+    through app restarts and updates, as the OpenSSH ControlMaster it replaced did, without its open socket."""
     if sys.platform == "android" or os.environ.get("HPC_HUB_SSH_PERSIST") == "0":
         return False
     if os.environ.get("HPC_HUB_SSH_PERSIST") == "1":
         return True
-    return WINDOWS and not ssh_async.OPTIONS
+    return not ssh_async.OPTIONS
 
 
 def state_file() -> Path:
@@ -98,11 +101,58 @@ def _log_file() -> Path:
 
 
 def _copies() -> Path:
-    """Lasting copies of the frozen backend executable, outside $INSTDIR (%LOCALAPPDATA%\\HPC Hub) so Windows NSIS
-    updates leave the running SSH keeper untouched."""
+    """Lasting copies of the frozen backend executable, outside the app's folder, so updates leave the running SSH
+    keeper untouched: %LOCALAPPDATA%\\HPC Hub on Windows (NSIS replaces the files in use), ~/.local/share/hpc-hub on
+    Linux (an AppImage's folder goes away when the app quits)."""
     if WINDOWS:
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / WINDOW_ID / "ssh"
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub" / "ssh"
+
+
+def _sha_tag(path: Path) -> str:
+    """The first 16 hex digits of path's sha256: a frozen executable's tag (_exe_tag)."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()[:16]
+
+
+def _private_dirs(*dirs: Path) -> None:
+    """Make dirs (parents first) only yours: 0700 on macOS and Linux. Windows' %LOCALAPPDATA% is private already."""
+    for d in dirs:
+        d.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not WINDOWS and d.lstat().st_uid == os.getuid():
+            os.chmod(d, 0o700)
+
+
+def _only_yours(path: Path) -> bool:
+    """path is yours and no one else may change it: not a link, owned by you, not group- or world-writable.
+    Windows: always (its %LOCALAPPDATA% is private to you)."""
+    if WINDOWS:
+        return True
+    st = path.lstat()
+    return not stat.S_ISLNK(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
+
+
+def _copy_ok(home: Path, name: str, tag: str) -> bool:
+    """A finished copy that is still the executable it was made from: its folders and file are only yours, and its
+    sha256 matches the tag it is filed under. Anything else (changed, or swapped by another program) is made again
+    before a keeper starts from it."""
+    exe = home / name
+    try:
+        if not (home / DONE).is_file() or not stat.S_ISREG(exe.lstat().st_mode):
+            return False
+        if not all(_only_yours(p) for p in (home.parent, home, exe)):
+            applog.note(f"ssh-keeper: the keeper's copy in {home} isn't only yours: making it again")
+            return False
+        if _sha_tag(exe) != tag:
+            applog.note(f"ssh-keeper: the keeper's copy in {home} changed since it was made: making it again")
+            return False
+        return True
+    except OSError as e:  # unreadable or gone: made again
+        applog.note(f"ssh-keeper: the keeper's copy in {home} couldn't be checked ({e}): making it again")
+        return False
 
 
 def _exe_tag(exe: Path | None = None) -> str:
@@ -114,11 +164,7 @@ def _exe_tag(exe: Path | None = None) -> str:
         st = src.stat()
         key = (str(src), st.st_size, st.st_mtime_ns)
         if key not in _exe_hashes:
-            digest = hashlib.sha256()
-            with open(src, "rb") as fh:
-                while chunk := fh.read(1024 * 1024):
-                    digest.update(chunk)
-            _exe_hashes[key] = digest.hexdigest()[:16]
+            _exe_hashes[key] = _sha_tag(src)
         return _exe_hashes[key]
     except OSError:  # quiet: fall back to app version + quick fix number
         return ""
@@ -137,33 +183,34 @@ def code_tag() -> str:
 
 
 def lasting_exe(exe: Path | None = None) -> Path:
-    """Frozen Windows executable copied outside $INSTDIR; returns exe unchanged when not frozen or on copy error."""
+    """Frozen executable copied outside the app's folder; returns exe unchanged when not frozen, on macOS, or on copy
+    error. macOS: an update puts a new app in the old one's place and the running keeper keeps the file it started
+    from, and the Keychain knows the keeper's token by the program that saved it, so the keeper is the app's own."""
     src = Path(exe or sys.executable)
-    if not getattr(sys, "frozen", False):
+    if not getattr(sys, "frozen", False) or MAC:
         return src
     try:
-        st = src.stat()
-        key = (str(src), st.st_size, st.st_mtime_ns)
-        if key not in _made or not (_made[key] / DONE).is_file():
-            tag = _exe_tag(src)
-            if not tag:
-                return src
-            home = _copies() / tag
-            if not (home / DONE).is_file():
-                part = _copies() / f".{tag}.{os.getpid()}"
+        tag = _exe_tag(src)
+        if not tag:
+            return src
+        home = _copies() / tag
+        # checked every time a keeper starts from it, not only when it was made: a copy changed since would run as
+        # the keeper, which holds your logins
+        if not _copy_ok(home, src.name, tag):
+            _private_dirs(_copies().parent, _copies())
+            part = _copies() / f".{tag}.{os.getpid()}"
+            shutil.rmtree(part, ignore_errors=True)
+            part.mkdir(mode=0o700)
+            shutil.copy2(src, part / src.name)
+            os.chmod(part / src.name, 0o700)  # not the app's own mode: only you may change what the keeper runs
+            (part / DONE).touch()
+            shutil.rmtree(home, ignore_errors=True)
+            try:
+                os.replace(part, home)
+            except OSError:  # quiet: another HPC Hub made the copy meanwhile; checked below either way
                 shutil.rmtree(part, ignore_errors=True)
-                part.mkdir(mode=0o700, parents=True, exist_ok=True)
-                shutil.copy2(src, part / src.name)
-                (part / DONE).touch()
-                shutil.rmtree(home, ignore_errors=True)
-                try:
-                    os.replace(part, home)
-                except OSError:  # quiet: another HPC Hub made the copy meanwhile
-                    shutil.rmtree(part, ignore_errors=True)
-                    if not (home / DONE).is_file():
-                        raise
-            _made[key] = home
-        home = _made[key]
+            if not _copy_ok(home, src.name, tag):
+                raise OSError(f"the copy in {home} isn't the app's executable")
         (home / DONE).touch()
         _tidy(home)
         return home / src.name
@@ -658,7 +705,7 @@ class _KeeperChannel:
 
 class PersistentSshMaster(ssh_async.AsyncSshMaster):
     """AsyncSshMaster whose live SSH connection lives in the detached keeper process, so it outlives updates,
-    quick fixes, and app restarts on Windows."""
+    quick fixes, and app restarts on every desktop."""
 
     def __init__(self, cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None],
                  ask: Callable[[str], str | None] | None = None, keeper_state: Path | None = None):
@@ -975,11 +1022,8 @@ class KeeperServer:
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         op = None
         try:
-            raw = await asyncio.wait_for(reader.readline(), 10.0)
-            if not raw:
-                return
-            req = json.loads(raw.decode("utf-8"))
-            if not isinstance(req, dict) or not hmac.compare_digest(str(req.get("token", "")), self.token):
+            req = await asyncio.wait_for(ssh_async.read_request(reader, self.token), 10.0)
+            if req is None:  # no token, a wrong one, or nothing: nothing more is read from it
                 return
             op = req.get("op")
             self._touch()

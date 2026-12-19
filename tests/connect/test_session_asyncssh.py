@@ -1,4 +1,4 @@
-"""The whole connect flow on the asyncssh login (Windows): password and Duo answered by the session, a compute
+"""The whole connect flow on the asyncssh login (every system): password and Duo answered by the session, a compute
 node from salloc (through the bridge), left running on disconnect. The cluster is tests/fake_sshd.py, its Slurm
 three scripts."""
 
