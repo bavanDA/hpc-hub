@@ -204,7 +204,7 @@ def test_no_job_script_can_change_scratch():
                            p.hash, ComputeProfile(), total_bytes=10 ** 13),
                remind.scheduled_script(remind.schedule("/scratch/jdoe", Purge(days=30), "wulver"), ComputeProfile())]
     for text in scripts:
-        text = text.replace(hub_dir.PRIVATE, "")  # closes ~/.hpc-hub to others (TM-C09): never scratch
+        text = text.replace(hub_dir.PRIVATE, "")  # keeps ~/.hpc-hub private: never scratch
         for word in ("--delete", "remove-source", "touch ", "chmod", "chown", "setfattr", "lfs migrate",
                      "lfs setstripe", "utime", "truncate", "unlink", "shutil", "rmdir"):
             assert word not in text

@@ -121,7 +121,7 @@ def sync(cluster: str) -> bool:
                             **{prefix + k: v for k, v in gone.items()}})
         out = shared.shared_json(merged, gone)
     if out != theirs:
-        made = s.ssh.run(hub_dir.PRIVATE, timeout=60)  # often the first writer there (each sign-in): private, TM-C09
+        made = s.ssh.run(hub_dir.PRIVATE, timeout=60)  # often the first writer there (each sign-in)
         if made.returncode != 0:
             raise remote_fs.FsError(made.stderr.strip() or t("backend.files.failed", error="mkdir ~/.hpc-hub"))
         remote_fs.write_bytes(s.ssh, path, json.dumps(out, indent=1).encode())

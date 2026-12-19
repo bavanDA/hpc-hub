@@ -1137,9 +1137,8 @@ def test_when_its_node_ends_it_does_not_move_onto_yours(env, monkeypatch):
 
 
 def test_a_node_asked_for_while_the_first_limits_read_runs_waits_for_them(monkeypatch):
-    """F04: with no limits kept from before, they are read on a thread of their own, and a node asked for before that
-    read ended was fitted without them: no QoS named, and Slurm refused it on a cluster whose groups have no default
-    QoS (Wulver)."""
+    """With no limits kept from before, they are read on a thread of their own; a node asked for meanwhile waits for
+    them, so it names a QoS (Wulver's groups have no default one)."""
     import subprocess
     import time
 

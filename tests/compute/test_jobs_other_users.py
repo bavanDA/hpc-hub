@@ -1,6 +1,6 @@
 """The Jobs page in the group (and all) scope lists other people's jobs, with names they chose: Slurm keeps a job name
-as given (sbatch -J), newline and all. Nothing another member names a job may fake a row of the list or the app's
-own marker that squeue failed (L07, VA-p15). A stand-in squeue prints what its -o format asks for, as Slurm does."""
+as given (sbatch -J), newline and all. Each such name stays in its own row, and none reads as the app's own marker
+that squeue failed. A stand-in squeue prints what its -o format asks for, as Slurm does."""
 
 import os
 import subprocess
@@ -13,8 +13,8 @@ from tests.helpers import on_linux_cluster
 
 # job id, name, user: the second is another member's, its name made to look like more lines
 ROWS = [("812", "train", "jdoe"),
-        ("811", f"x\n{jobs.FAILED}\n999|fake|root|general|RUNNING|1:00|4:00:00|128|1T|n9|standard|999|N/A",
-         "mallory"),
+        ("811", f"x\n{jobs.FAILED}\n999|other|root|general|RUNNING|1:00|4:00:00|128|1T|n9|standard|999|N/A",
+         "asmith"),
         ("810", "eval", "jdoe")]
 
 SQUEUE = r'''import sys
@@ -66,8 +66,7 @@ def shell(tmp_path):
 @on_linux_cluster
 @pytest.mark.parametrize("scope", [jobs.GROUP, jobs.ALL])
 def test_another_members_job_name_never_reads_as_squeue_failing(shell, scope):
-    """L07: HPCHUB_FAILED was searched in the whole output, which in the group scope holds other members' job names:
-    a job named with a line HPCHUB_FAILED failed the list."""
+    """A job name with a line HPCHUB_FAILED in it is a name, not squeue failing."""
     listed = jobs.list_jobs(shell, scope, account="lab" if scope == jobs.GROUP else "")
     assert {j.job_id for j in listed} >= {"812", "810"}
 
@@ -75,12 +74,11 @@ def test_another_members_job_name_never_reads_as_squeue_failing(shell, scope):
 @on_linux_cluster
 @pytest.mark.parametrize("scope", [jobs.GROUP, jobs.ALL])
 def test_another_members_job_name_never_makes_a_row_of_its_own(shell, scope, monkeypatch):
-    """VA-p15: a job name with a newline started what read as a row of its own, so another member could put a fake
-    job in your list."""
-    monkeypatch.setattr(jobs, "FAILED", "HPCHUB_FAILED_NOT_IN_THE_NAME")  # only the fake row here
+    """A job name with a newline in it stays part of its own row."""
+    monkeypatch.setattr(jobs, "FAILED", "HPCHUB_FAILED_NOT_IN_THE_NAME")  # only the row in the name here
     listed = jobs.list_jobs(shell, scope, account="lab" if scope == jobs.GROUP else "")
     assert sorted(j.job_id for j in listed) == ["810", "811", "812"]
-    assert next(j for j in listed if j.job_id == "811").user == "mallory"
+    assert next(j for j in listed if j.job_id == "811").user == "asmith"
 
 
 @on_linux_cluster

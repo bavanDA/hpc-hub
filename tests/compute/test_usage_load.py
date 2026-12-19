@@ -26,7 +26,7 @@ def gres_entries(rng):
              rng.choice(["", "(S:0-1)", "(IDX:0-3)", "(IDX:N/A)", "(IDX:0,2-3)"])) for _ in range(rng.randint(0, 3))]
 
 
-# PB-07: load._gpus counted only gpu:<type>:<n>, so the untyped 'gpu:4' (Expanse) counted 0 GPUs on the Usage page
+# GPUs typed (gpu:a100:4) or not (gpu:4, as on Expanse) count the same on the Usage page
 
 
 def test_load_counts_every_gpu_typed_or_not():

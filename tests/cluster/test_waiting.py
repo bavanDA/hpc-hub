@@ -126,9 +126,8 @@ def test_a_reservation_for_a_few_nodes_is_no_maintenance(cluster, sessions):
 
 
 def test_a_priority_the_queue_denies_is_said_to_never_start(cluster, sessions):
-    """F01: Slurm 26's reason for a QoS the queue denies ("Job's QOS not permitted to use this partition (general
-    denies debug,course including debug)") was not in job_text.REASONS, so the Jobs page said "Waiting: ..." for a
-    job that can never start (Wulver prints it today)."""
+    """Slurm 26's reason for a QoS the queue denies ("Job's QOS not permitted to use this partition (general denies
+    debug,course including debug)", as Wulver prints it) reads as a job that won't start."""
     job = cluster.sbatch("jdoe", "-p", "general", "-q", "debug", "--mem=500M", "--time=00:10:00")
     s, _ = sessions.connect()
     said = reason(cluster, job)

@@ -38,10 +38,9 @@ def slow_limits(monkeypatch):
 
 
 def test_the_first_connect_that_asks_a_node_gets_one(cluster, sessions, slow_limits):
-    """F04: with no limits kept from before (a first sign-in on this computer) they are read on a thread of their own,
-    and a node asked for before that read ended (a node on connect, an agent's extra node) was fitted without them: no
-    QoS named, and on a cluster whose groups have no default QoS (Wulver) Slurm refused it with 'Invalid qos
-    specification'. A request now waits for that read."""
+    """With no limits kept from before (a first sign-in on this computer) they are read on a thread of their own; a
+    node asked for meanwhile (a node on connect, an agent's extra node) waits for that read, so it names a QoS (Wulver's
+    groups have no default one)."""
     s, rec = sessions.connect(request_node_on_connect=True)
     wait(s, rec, lambda x: x.state == State.CONNECTED and not (x._thread and x._thread.is_alive()))
     assert s.allocation, f"{s.detail}\n{rec.text()}"

@@ -1,6 +1,5 @@
 """~/.hpc-hub on the cluster holds job logs (a VS Code job's device code among them), a desktop's password, pasted
-images and terminals' state. Whichever feature makes it first makes it private (700): the threat model's C09 found
-sbatch.submit making it with a plain mkdir -p (755 with the usual umask), closed only later by the Terminals page."""
+images and terminals' state. Whichever feature makes it first makes it private (700), with the usual umask 022 too."""
 
 import importlib
 import os
@@ -20,8 +19,7 @@ from hpc_hub.terminals import marks
 
 asks_script = importlib.import_module("hpc_hub.code.asks.script")  # the package exports a function of that name
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash and its file modes")
-# TM-C09: these writers made ~/.hpc-hub with a plain mkdir -p, so with the usual umask 022 other users could read the
-# job logs and files in it until something closed it
+# every writer under ~/.hpc-hub, each run with umask 022
 
 
 class Shell:

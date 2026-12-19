@@ -40,8 +40,7 @@ def test_a_multirun_job_named_with_a_newline_after_it_is_refused():
     assert plan._valid_jobs([{"name": "train\n", "mem": "4G", "cpus": 1}], checks) == [] and not checks[0]["ok"]
 
 
-# L12: checks the earlier fullmatch sweep missed took a value with a newline after it (re.match with a pattern
-# ending in $, which matches before a last newline)
+# More checks of whole values: re.match with a pattern ending in $ also matches before a last newline
 
 
 class _Read:
@@ -106,7 +105,7 @@ def test_the_cluster_side_agy_reader_checks_the_whole_tag():
 
 def test_a_schedule_time_with_a_newline_after_it_reads_as_the_time_without_it():
     """api/methods/schedules.clean strips the time before TIME_RE sees it, so '07:30\\n' is '07:30' there and no
-    newline reaches the schedule: not a way in (L12 row's third check); it uses fullmatch now all the same."""
+    newline reaches the schedule; it uses fullmatch all the same."""
     from hpc_hub.api.methods import schedules
     s = schedules.clean({"name": "nightly", "task": "x", "time": "07:30\n", "days": [1]})
     assert s.time == "07:30"

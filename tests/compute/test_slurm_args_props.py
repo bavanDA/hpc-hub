@@ -27,7 +27,7 @@ def _profile(rng, extra: str = "") -> ComputeProfile:
 
 
 def _tokens(rng) -> list[str]:
-    """Options with any character but a line break, which no #SBATCH line can hold (L10: refused)."""
+    """Options with any character but a line break, which no #SBATCH line can hold (refused)."""
     return [f"--{rng.choice(['comment', 'constraint', 'mail-type', 'x'])}={random_text(rng, 12, ONE_LINE)}"
             for _ in range(rng.randint(0, 3))]
 

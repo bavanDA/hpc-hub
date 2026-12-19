@@ -94,8 +94,7 @@ def test_the_screen_size_stays_sane():
     assert "-geometry 7680x4320" in desktop_job.body(99999, 99999)
 
 
-# TM-C04: TurboVNC ran without -localhost, so its port on the node was open to every cluster user, behind an
-# 8-character VNC password, with no gate and no long key in front of it
+# VNC listens on the node itself only; a gate with a long key stands in front of it
 
 
 @on_linux_cluster

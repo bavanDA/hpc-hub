@@ -53,8 +53,7 @@ def _junk(rng, depth=0):
 
 
 def test_getusage_one_odd_account_never_loses_the_others():
-    """VA-p04: getusage JSON null, rows null or su_hours 'n/a' or a list raised AttributeError/TypeError/ValueError
-    outside the try, and the whole Usage list failed."""
+    """getusage JSON null, rows null, su_hours 'n/a' or a list: that group is left out or read as 0, never the rest."""
     import json
     import random
     rng = random.Random(4004)

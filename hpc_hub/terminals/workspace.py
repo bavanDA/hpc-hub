@@ -117,7 +117,7 @@ def parse(text: str) -> dict:
         return empty()
     data = json.loads(text)
     tabs = data.get("tabs") if isinstance(data, dict) else None
-    if tabs is not None and not isinstance(tabs, list):  # a number, true, an object: unreadable, kept (H24)
+    if tabs is not None and not isinstance(tabs, list):  # a number, true, an object: unreadable, kept
         raise ValueError(f"its tabs are a {type(tabs).__name__}, not a list")
     return normal(data)
 

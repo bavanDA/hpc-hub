@@ -55,7 +55,7 @@ def parse_getusage(text: str) -> list[AccountUsage]:
         except ValueError as e:  # getusage said something else (an error): that group isn't shown
             applog.note(f"Usage: getusage's answer for {account} isn't JSON ({e})")
             continue
-        if not isinstance(d, dict):  # VA-p04: null or a list raised outside the try, and no group was shown
+        if not isinstance(d, dict):  # null or a list: that group is left out, the others shown
             applog.note(f"Usage: getusage's answer for {account} isn't an object")
             continue
         rows = d.get("rows")

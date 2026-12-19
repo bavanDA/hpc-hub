@@ -44,7 +44,7 @@ def test_open_forwards_the_port_and_gives_the_viewer_its_way_in(env):
 
 
 def test_open_forwards_the_gate_and_the_bridge_gives_it_the_key(env):
-    """TM-C04: open forwarded the VNC port itself, which every cluster user could reach."""
+    """open forwards the gate's port, and the bridge sends the gate its key first."""
     env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
     got = desktop.open_("wulver", "778")
     assert env.s.ssh.forwarded == ("n0042", 41234)
@@ -52,7 +52,7 @@ def test_open_forwards_the_gate_and_the_bridge_gives_it_the_key(env):
 
 
 def test_a_desktop_of_an_older_hpc_hub_is_not_opened(env):
-    """TM-C04: an older desktop without a gate was opened straight to its VNC port."""
+    """A desktop started by an older HPC Hub has no gate: it is not opened, and the message says what to do."""
     env.s.ssh.answers.update({"@@display": OLDER, "/password": "Ab3dEf9h\n"})
     with pytest.raises(RuntimeError, match="older HPC Hub"):
         desktop.open_("wulver", "779")

@@ -93,6 +93,6 @@ DENIED_REASONS = [
 
 @pytest.mark.parametrize("where", DENIED_REASONS)
 def test_a_job_the_queue_refuses_is_said_to_never_start(where):
-    """F01: these reasons were not in job_text.REASONS, so a job that can never start read 'Waiting: ...' on the Jobs
-    page (Wulver prints the first one today)."""
+    """A queue that refuses the job's priority or group: the job won't start, and the Jobs page says so (Wulver prints
+    the first one today)."""
     assert t.reason_text(where).startswith("Won't start"), t.reason_text(where)

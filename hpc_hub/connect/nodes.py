@@ -131,7 +131,7 @@ class NodesMixin:
     def _wait_for_limits(self) -> None:
         """No limits kept from before (a first sign-in on this computer) while they are being read: a node asked for
         now waits for them, as it can't be fitted without them (no QoS named: Wulver's groups have no default one,
-        so Slurm refuses it, F04). Blocking; worker thread. Not for ever: a read that hangs is the request's to
+        so Slurm refuses it). Blocking; worker thread. Not for ever: a read that hangs is the request's to
         survive, as before."""
         reading = getattr(self, "_limits_reading", None)
         if self.limits is None and reading is not None and not reading.is_set():

@@ -441,8 +441,7 @@ def test_a_sign_in_globus_wants_is_said_before_choosing(hub, tmp_path, monkeypat
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the cluster's file modes")
 def test_the_shared_list_folder_is_made_private(hub, tmp_path):
-    """TM-C09's sibling: the first sync made ~/.hpc-hub with a plain mkdir -p (755), and sync runs at every sign-in:
-    often the first writer there."""
+    """Sync runs at every sign-in, so it is often the first to write ~/.hpc-hub: it makes it private (700)."""
     import os
     import stat
     old = os.umask(0o022)  # the usual umask on a cluster

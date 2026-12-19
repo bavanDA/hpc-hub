@@ -42,7 +42,7 @@ describe('sizes and rates', () => {
     }), { seed: 9202, numRuns: 500 })
   })
 
-  // H30: the unit was picked before the number was rounded, so from 999.5 of a unit up to 1000 the bar said "1000 B",
+  // The unit was picked before the number was rounded, so from 999.5 of a unit up to 1000 the bar said "1000 B",
   // "1000 kB" (size(999_960)), "1000 MB" or "1000 GB" where the next unit's "1.0" is meant. Counting in thousands,
   // each number but the last unit's stays under 1000.
   it('keep each number under 1000 by moving to the next unit', async () => {

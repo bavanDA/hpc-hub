@@ -28,9 +28,8 @@ def test_an_option_with_a_space_is_one_sbatch_option(writer):
     assert '#SBATCH "--comment=my run"\n' in text and "#SBATCH --exclusive\n" in text
 
 
-# L10: directive() quoted spaces, quotes, # and \ but left a newline inside the quotes, and checked() looked at
-# extra_args for balanced quotes only, so a newline in an extra option (clusters.toml written by hand, or a settings
-# backup restored) put a line of its own between the #SBATCH lines: bash ran it and sbatch stopped reading options
+# A line break in an extra option (clusters.toml written by hand, or a settings backup restored) or a job name never
+# makes a line of its own between the #SBATCH lines: it is refused
 
 
 def header(text: str) -> list[str]:
@@ -49,7 +48,7 @@ def test_an_extra_option_with_a_line_break_never_leaves_its_sbatch_line(writer, 
 
 
 def test_a_hand_written_extra_option_with_a_newline_is_refused_before_sbatch(tmp_path):
-    """The variant analysis' case (V-c1): clusters.toml as a hand edit or a restored backup can hold it."""
+    """clusters.toml as a hand edit or a restored backup can hold it."""
     from hpc_hub.compute import slurm_args
     from hpc_hub.core import config
     cid = config.default_clusters()[0].id

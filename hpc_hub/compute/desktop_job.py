@@ -3,10 +3,9 @@
 The job starts TurboVNC (as Open OnDemand's desktop does; TigerVNC's vncserver works too) in the foreground, so the
 desktop ends with the job. VNC listens on the node itself only (-localhost), with a password made for this desktop.
 In front of it a small gate (GATE, python3) listens on the node for HPC Hub: a connection gets through only after it
-sent the gate's key, 40 random letters and digits. Other users of the cluster could reach a VNC port open on the node
-and try 8-character passwords (VNC's own limit) until one worked (threat model C04). The password, the key and the
-display and port they got are kept in ~/.hpc-hub/desktop/<job>/, where only you can read them (never in the job's
-log); HPC Hub forwards the gate's port over SSH and the viewer connects through vnc_bridge, which sends the key.
+sent the gate's key, 40 random letters and digits (a VNC password has 8 characters at most). The password, the key
+and the display and port they got are kept in ~/.hpc-hub/desktop/<job>/, where only you can read them (never in the
+job's log); HPC Hub forwards the gate's port over SSH and the viewer connects through vnc_bridge, which sends the key.
 
 body(...) is the job's script; status_command(job) / status(job, out) read how far it got."""
 

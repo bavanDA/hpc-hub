@@ -82,7 +82,7 @@ MY_ACCOUNTS = 'a=$(sacctmgr -n -P show assoc user="$USER" format=account 2>/dev/
 def _marked(tag: str) -> tuple[str, str, str, str]:
     """FAILED, BILLING, QOS_LIST and TZ_MARK as one listing writes them. With a tag (list_jobs makes a new one each
     time) nobody else can write them: in the group and all scopes the output holds other people's job names, which
-    Slurm keeps as given, newlines and all (L07, VA-p15)."""
+    Slurm keeps as given, newlines and all."""
     failed, billing, qos_list, tz_mark = (f"{m}-{tag}" if tag else m for m in (FAILED, BILLING, QOS_LIST, TZ_MARK))
     return failed, billing, qos_list, tz_mark
 
@@ -199,7 +199,7 @@ def parse_jobs(text: str, per_su: int = 1, tag: str = "", rows_tagged: bool = Tr
 
 
 def new_tag() -> str:
-    """A new one for each listing: no job name can hold it (L07, VA-p15)."""
+    """A new one for each listing: no job name can hold it."""
     return secrets.token_hex(8)
 
 

@@ -16,7 +16,7 @@ GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 MAX_HEADER = 16384
 CHUNK = 65536
 # The longest frame a viewer may send: noVNC's own messages are a few bytes, a clipboard paste the biggest (a few MB).
-# The length comes from the viewer, up to 2**64: never read more than this into memory (VA-p17)
+# The length comes from the viewer, up to 2**64: never read more than this into memory
 MAX_FRAME = 16 * 1024 * 1024
 
 

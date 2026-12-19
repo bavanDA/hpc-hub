@@ -66,9 +66,8 @@ class Marks:
     pytest.param(lambda text: marks.load(Marks(text), "hpchub-term-1"), '{"version": 1, "marks": 3}', id="marks"),
 ])
 def test_a_state_file_whose_list_is_a_number_reads_or_says_it_cant(read, text):
-    """H24: a tabs or marks list that is a number or true raised TypeError ('int object is not iterable'):
-    workspace.parse promises ValueError, so the copy-and-start-over path in api/methods/workspace._load never ran
-    and Terminals showed Python's words on every read and change."""
+    """A tabs or marks list that is a number or true reads as damaged (ValueError, so api/methods/workspace._load
+    keeps a copy and starts over) or as no marks, never as Python's words."""
     try:
         read(text)
     except ValueError:

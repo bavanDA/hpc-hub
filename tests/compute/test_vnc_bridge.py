@@ -103,7 +103,7 @@ def test_frames_of_every_length():
 
 @pytest.mark.parametrize("length", [vnc_bridge.MAX_FRAME + 1, 2 ** 40, 2 ** 63])
 def test_a_frame_longer_than_any_viewer_sends_ends_the_connection(length):
-    """VA-p17: read_frame took the frame length the viewer sends (up to 2**64) and read that much into memory."""
+    """A frame length over MAX_FRAME (the viewer may say up to 2**64) ends the connection before anything is read."""
     a, b = socket.socketpair()
     with a, b:
         a.sendall(struct.pack("!BBQ", 0x82, 0x80 | 127, length) + os.urandom(4) + b"x" * 1000)
@@ -150,8 +150,7 @@ class Gate:
 
 
 def test_the_gate_lets_only_the_key_through(tmp_path):
-    """TM-C04: the desktop's VNC server listened on the node for anyone on the cluster, behind an 8-character VNC
-    password, with nothing in front of it."""
+    """The desktop's gate relays to VNC only after the right key."""
     gate = Gate(tmp_path)
     try:
         assert gate.port != 0
