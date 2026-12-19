@@ -77,10 +77,10 @@ describe('sizes', () => {
     }), { seed: 6105, numRuns: 1000 })
   })
 
-  // Bug: from 999,500 bytes up to 999,999 (and the same just under each 1000 of the next units), the number is
-  // rounded after the unit is picked, so the page says "1000 kB" where "1 MB" is meant: size(999_999) is
-  // "1000 kB", size(999_999_999) is "1000 MB". Each unit's number should stay under 1000 (powers of 1000).
-  it.fails('keep each number under 1000 by moving to the next unit', async () => {
+  // H29: from 999,500 bytes up to 999,999 (and the same just under each 1000 of the next units), the number was
+  // rounded after the unit was picked, so the page said "1000 kB" where "1 MB" is meant. Each unit's number stays
+  // under 1000 (powers of 1000).
+  it('keep each number under 1000 by moving to the next unit', async () => {
     await fc.assert(fc.property(fc.integer({ min: 1, max: 4 }).chain((e) =>
       fc.integer({ min: 1000 ** e * 999.5, max: 1000 ** (e + 1) - 1 })), (n) => {
       expect(bytesOf(size(n)).value).toBeLessThan(1000)

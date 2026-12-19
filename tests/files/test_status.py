@@ -21,8 +21,6 @@ def test_task_line():
 
 
 @pytest.mark.parametrize("n", [999_950, 999_999, 999_960_000, 999_999_999_999, 999_950_000_000])
-@pytest.mark.xfail(strict=True, reason="VA-fmt2: size_text picks the unit on the raw number, then rounds to one "
-                   "decimal, so 999,960 bytes reads '1000.0 kB'")
 def test_each_number_stays_under_1000_of_its_unit(n):
     """VA-fmt2 (the backend's twin of H29): a copy's progress and a Globus task line move to the next unit rather
     than say 1000 of one; the number is still the size, to within rounding."""
