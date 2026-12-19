@@ -189,7 +189,8 @@ def test_the_summary_never_says_all_caught_when_nothing_ran(tmp_path):
     for tool in ("mutmut", "stryker", "cargo"):
         assert "did not finish" in mutation.summary(tool, tmp_path / "missing")
     (tmp_path / "empty.txt").write_text("")
-    assert "No mutants were tested" in mutation.summary("mutmut", tmp_path / "empty.txt")
+    (tmp_path / "exit").write_text("0\n")
+    assert "No mutants were tested" in mutation.summary("mutmut", tmp_path / "empty.txt", tmp_path / "exit")
     (tmp_path / "bad.json").write_text("{not json")
     assert "did not finish" in mutation.summary("stryker", tmp_path / "bad.json")
     cargo = tmp_path / "cargo"
@@ -224,7 +225,8 @@ def test_the_rust_step_keeps_each_crates_exit_code():
 def test_a_long_list_is_cut_and_counted(tmp_path):
     lines = "".join(f"    m.x_f__mutmut_{i}: survived\n" for i in range(mutation.SHOWN + 5))
     (tmp_path / "r.txt").write_text(lines)
-    text = mutation.summary("mutmut", tmp_path / "r.txt")
+    (tmp_path / "exit").write_text("0\n")
+    text = mutation.summary("mutmut", tmp_path / "r.txt", tmp_path / "exit")
     assert text.count("\n- ") == mutation.SHOWN and "And 5 more." in text
     assert "\u2014" not in text and "\u2013" not in text  # no em or en dashes (CONTRIBUTING.md)
 
@@ -285,8 +287,8 @@ def test_a_stryker_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
     report, ended = tmp_path / "mutation.json", tmp_path / "exit"
     ended.write_text("0\n")
     report.write_text(json.dumps({"files": {}}))
-    code, text = run_summary(capsys, "stryker", report, ended)
-    assert code != 0 and "0 mutants" in text
+    code, text = run_summary(capsys, "stryker", report, ended)  # it made no mutant: nothing to mutate, not a failure
+    assert code == 0 and "Nothing to mutate" in text
     report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": [{"status": "Ignored"}, {"status": "Pending"},
                                                                      {"status": "CompileError"}]}}}))
     code, text = run_summary(capsys, "stryker", report, ended)
@@ -328,7 +330,7 @@ def test_a_cargo_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
 def test_each_run_keeps_its_exit_code_for_the_summary(name, tool):
     j = code(job(name))
     assert f'echo "$code" > "$RUNNER_TEMP/{tool}-exit"' in j and "|| code=$?" in j
-    assert f'"$RUNNER_TEMP/{tool}-exit" >> "$GITHUB_STEP_SUMMARY"' in j
+    assert re.search(rf'summary {tool} \S+ "\$RUNNER_TEMP/{tool}-exit"( mutants)? >> "\$GITHUB_STEP_SUMMARY"', j)
     assert "ended with" not in j  # a failed run is not swallowed by an echo
 
 
@@ -376,6 +378,10 @@ def test_the_mutmut_parser_fails_closed_on_what_it_does_not_know(tmp_path, capsy
         report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": [{"status": "Killed"}, {"status": status}]}}}))
         code, text = run_summary(capsys, "stryker", report, ended)
         assert code != 0 and str(status) in text
+    for broken in ([], {"files": []}, {"files": {"a.ts": {"mutants": "x"}}}, {"files": {"a.ts": [1]}}):
+        report.write_text(json.dumps(broken))
+        code, text = run_summary(capsys, "stryker", report, ended)  # not a report: no traceback, and not "nothing"
+        assert code != 0 and "did not finish" in text, broken
 
 
 def test_a_broken_exit_file_or_none_fails_without_a_traceback(tmp_path, capsys):
