@@ -1,0 +1,103 @@
+"""Flows through the browser sign-in: gw-sso (vpn4.example.edu, ocserv's OIDC sign-in in Cisco's sso-v2 form, as
+SAML gateways do it) and the ASA quirks gateway in front of it (asa.example.edu). Two ways HPC Hub does it:
+
+- Linux: openconnect --authenticate --external-browser opens HPC Hub's sign-in window (here the lab's browser in
+  its place), which fills in the saved login and hands the result back to openconnect.
+- Windows, macOS and the phone: openconnect can't, so the app does the sign-in itself (vpn_sso: start, the app's
+  sign-in page, finish) and starts the tunnel with the session cookie it got."""
+
+import pytest
+
+from hpc_hub.connect import vpn as vpn_mod
+from hpc_hub.connect import vpn_local
+from hpc_hub.connect.session import State
+
+from .helpers import Session, key, wait_for
+
+GW = "vpn4.example.edu"
+
+
+@pytest.fixture
+def app_page(monkeypatch, tmp_path):
+    """The app's own sign-in page, as on Windows and macOS: no sign-in window for openconnect."""
+    gone = tmp_path / "no-window"
+    monkeypatch.setattr(vpn_local, "SSO_BIN", gone)
+    monkeypatch.setattr(vpn_mod, "SSO_BIN", gone)
+
+
+@pytest.mark.parametrize("family", ["two-step", "one-box"])
+def test_the_sign_in_window_fills_the_login_in_and_the_vpn_comes_up(lab, hub, family):
+    """Linux, openconnect's external browser: both page shapes (a username page then a password page; one box at a
+    time with "Stay signed in?"), the web Duo push, then the tunnel and SSH. One push for each sign-in."""
+    lab.idp("/ctl/family", {"family": family})
+    s = Session(hub, hub.cluster(GW))
+    assert s.connect(lab.secrets.password) == State.CONNECTED, f"{s.s.detail}\n{s.said(50)}\n{hub.browser_said()}"
+    assert [p["origin"] for p in lab.pushes()] == ["web", "ssh"]
+    assert any("handed back" in line for line in hub.browser_said()), hub.browser_said()
+    assert len(lab.users("gw-sso")) == 1
+    assert State.DUO in s.app.states
+
+
+def test_the_apps_own_sign_in_page_signs_in_where_openconnect_cant(lab, hub, app_page):
+    """Windows, macOS, the phone (yale-vpn-default-browser): openconnect has no browser, so the app signs in on its
+    own page (vpn_sso), and the tunnel starts with the cookie it got."""
+    s = Session(hub, hub.cluster(GW))
+    assert s.connect(lab.secrets.password) == State.CONNECTED, f"{s.s.detail}\n{s.said(50)}"
+    assert len(s.app.web) == 1 and s.app.web[0].startswith("https://idp.example.edu/authorize?")
+    assert [p["origin"] for p in lab.pushes()] == ["web", "ssh"]
+    assert len(lab.users("gw-sso")) == 1
+
+
+def test_a_gateway_that_answers_302_hands_the_sign_in_to_another_host(lab, hub, app_page):
+    """yale-vpn-helper-vpn4: access.example.edu answers the sign-in's POST with 302 to vpn4 (a load balancer). The
+    sign-in goes on there with the same POST (vpn_sso._KeepPostRedirect) and the tunnel goes to vpn4."""
+    lab.asa_mode("redirect")
+    s = Session(hub, hub.cluster("asa.example.edu"))
+    assert s.connect(lab.secrets.password) == State.CONNECTED, f"{s.s.detail}\n{s.said(50)}"
+    assert len(lab.users("gw-sso")) == 1
+
+
+def test_a_302_with_openconnects_own_sign_in_reaches_vpn4_too(lab, hub):
+    """yale-vpn-helper-vpn4, Linux: openconnect follows the 302 itself, then opens the sign-in window for vpn4."""
+    lab.asa_mode("redirect")
+    s = Session(hub, hub.cluster("asa.example.edu"))
+    assert s.connect(lab.secrets.password) == State.CONNECTED, f"{s.s.detail}\n{s.said(50)}\n{hub.browser_said()}"
+    assert len(lab.users("gw-sso")) == 1
+
+
+def test_the_gateways_error_cookie_is_shown(lab, hub, app_page):
+    """The gateway's sign-in ends with its error cookie (acSamlv2Error) instead of the token: its words are shown,
+    and nothing else is tried."""
+    lab.asa_mode("error-cookie")
+    s = Session(hub, hub.cluster("asa.example.edu"))
+    assert s.connect(lab.secrets.password) == State.ERROR
+    assert "Account locked" in str(s.s.detail), f"{s.s.detail}\n{s.said(30)}"
+    assert lab.pushes() == []
+
+
+@pytest.mark.parametrize("mode", ["malformed-xml", "portal-html"])
+def test_a_gateway_answer_that_isnt_the_sign_in_says_so_without_a_crash(lab, hub, app_page, mode):
+    lab.asa_mode(mode)
+    s = Session(hub, hub.cluster("asa.example.edu"))
+    assert s.connect(lab.secrets.password) == State.ERROR
+    assert key(s.s.detail) != "backend.connect.unexpected", f"{s.s.detail}\n{s.said(30)}"
+    assert not any("Traceback" in line for line in s.app.lines), s.said(40)
+
+
+def test_a_web_duo_push_denied_ends_the_sign_in(lab, hub, app_page):
+    lab.duo_mode("deny", "web")
+    s = Session(hub, hub.cluster(GW))
+    assert s.connect(lab.secrets.password) == State.ERROR
+    assert len(lab.pushes("web")) == 1 and lab.users("gw-sso") == []
+
+
+def test_reconnecting_by_itself_never_opens_a_sign_in_page(lab, hub, app_page):
+    """auto-reconnect-surprise-duo: after the gateway ended the session, the quiet try neither opens the web
+    sign-in nor sends a push; it waits for you."""
+    s = Session(hub, hub.cluster(GW))
+    assert s.connect(lab.secrets.password) == State.CONNECTED, s.said(50)
+    lab.kick(gateway="gw-sso")
+    wait_for(lambda: not s.s.vpn.is_active(), 60, what="openconnect kept running after the server ended it")
+    s.s.mark_lost()
+    assert s.connect(lab.secrets.password, auto=True, quiet=True) == State.ERROR
+    assert len(s.app.web) == 1 and len(lab.pushes()) == 2

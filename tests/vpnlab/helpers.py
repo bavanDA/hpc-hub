@@ -104,8 +104,9 @@ class Session:
 
     def connect(self, password: str, vpn_password: str | None = None, wait: float = 150, **how) -> State:
         self.app.done.clear()
-        vpn_login = Login("jdoe", vpn_password) if vpn_password is not None else None
-        self.s.connect(Login("jdoe", password), vpn_login, **how)
+        # as the app does it (api/methods/logins.for_connect): the VPN gets the SSH login, or its own
+        vpn_login = Login("jdoe", password if vpn_password is None else vpn_password)
+        self.s.connect(Login("jdoe", password), vpn_login if self.s.cfg.vpn.enabled else None, **how)
         if not self.app.done.wait(wait):
             pytest.fail(f"the connect never ended; last lines:\n{self.said(40)}")
         return self.s.state
@@ -122,3 +123,8 @@ class Session:
         if self.s.state != State.DISCONNECTED:
             self.disconnect()
         self.askpass.stop()
+
+
+def key(text) -> str:
+    """The text key of a card's message (core/text.Text), or the message itself when it has none."""
+    return getattr(text, "key", "") or str(text)

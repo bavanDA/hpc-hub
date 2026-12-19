@@ -191,8 +191,9 @@ class Lab:
     def duo(self, path: str, data: dict | None = None) -> dict:
         return self.http(f"http://duo.example.edu:8080{path}", data)
 
-    def duo_mode(self, mode: str, user: str = USER) -> None:
-        self.duo("/mode", {"user": user, "mode": mode})
+    def duo_mode(self, mode: str, origin: str = "", user: str = USER) -> None:
+        """duo:<mode> for every Duo question of user's, or only those of one origin (vpn, ssh, web)."""
+        self.duo("/mode", {"user": user, "mode": mode, "origin": origin})
 
     def duo_style(self, origin: str, style: str) -> None:
         self.duo("/style", {"origin": origin, "style": style})

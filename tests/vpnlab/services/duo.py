@@ -7,8 +7,9 @@
 - The web sign-in's Duo page (idp.py) asks over HTTP: POST /web/push, GET /web/status.
 - Tests steer it and read it over HTTP (port 8080): /mode, /style, /maintenance, /pushes, /reset.
 
-Modes per user: approve, deny, after:N (approve after N s), timeout:N (no answer, refused after N s), disabled,
-locked, passcode:CODE (only that passcode is taken; pushes are approved). Made-up user and texts only."""
+Modes per user, or per user and origin (vpn, ssh, web): approve, deny, after:N (approve after N s), timeout:N (no
+answer, refused after N s), disabled, locked, passcode:CODE (only that passcode is taken; pushes are approved).
+Made-up user and texts only."""
 
 import hashlib
 import hmac
@@ -45,7 +46,7 @@ class Brain:
 
     def reset(self) -> None:
         with self.lock:
-            self.modes: dict[str, str] = {}
+            self.modes: dict[str, str] = {}  # "user" or "user@origin" (vpn, ssh, web) -> mode
             self.styles = {"vpn": "auto", "ssh": "challenge"}
             self.maintenance = False
             self.pushes: list[dict] = []  # every push or call: user, origin (vpn, ssh, web), kind, at, result
@@ -53,9 +54,9 @@ class Brain:
             self.challenges: dict[bytes, str] = {}  # RADIUS State -> user
             self.web: dict[str, dict] = {}  # web push transaction -> its state
 
-    def mode(self, user: str) -> str:
+    def mode(self, user: str, origin: str) -> str:
         with self.lock:
-            return self.modes.get(user, "approve")
+            return self.modes.get(f"{user}@{origin}") or self.modes.get(user, "approve")
 
     def first_factor(self, user: str, password: str, origin: str) -> tuple[bool, str]:
         ok = user == USER and password == PASSWORD
@@ -64,13 +65,13 @@ class Brain:
             refuse = self.maintenance and origin == "ssh"
         return ok and not refuse, "" if ok else "Wrong username or password"
 
-    def account_off(self, user: str) -> str:
-        mode = self.mode(user)
+    def account_off(self, user: str, origin: str) -> str:
+        mode = self.mode(user, origin)
         return DISABLED if mode == "disabled" else LOCKED if mode == "locked" else ""
 
     def push(self, user: str, origin: str, kind: str = "push") -> tuple[bool, str]:
         """Send a push (or call) and wait for its answer, as the mode says."""
-        mode = self.mode(user)
+        mode = self.mode(user, origin)
         entry = {"user": user, "origin": origin, "kind": kind, "at": time.time(), "result": "waiting"}
         with self.lock:
             self.pushes.append(entry)
@@ -90,8 +91,8 @@ class Brain:
             entry["result"] = "approved" if ok else ("timeout" if said == TIMED_OUT else "denied")
         return ok, said
 
-    def passcode(self, user: str, code: str) -> bool:
-        mode = self.mode(user)
+    def passcode(self, user: str, origin: str, code: str) -> bool:
+        mode = self.mode(user, origin)
         return mode.startswith("passcode:") and code == mode.split(":", 1)[1]
 
     def snapshot(self) -> dict:
@@ -166,7 +167,7 @@ def answer(data: bytes) -> bytes | None:
         ok, why = BRAIN.first_factor(user, password, origin)
         if not ok:
             return reply(ACCESS_REJECT, why)
-        if off := BRAIN.account_off(user):
+        if off := BRAIN.account_off(user, origin):
             return reply(ACCESS_REJECT, off)
         with BRAIN.lock:
             style = BRAIN.styles.get(origin, "challenge")
@@ -192,7 +193,7 @@ def answer(data: bytes) -> bytes | None:
             BRAIN.challenges[token] = user
             BRAIN.pushes.append({"user": user, "origin": origin, "kind": "sms", "at": time.time(), "result": "sent"})
         return reply(ACCESS_CHALLENGE, "New SMS passcodes sent.\n" + MENU.format(user=user), [(STATE, token)])
-    if BRAIN.passcode(user, choice):
+    if BRAIN.passcode(user, origin, choice):
         return reply(ACCESS_ACCEPT)
     return reply(ACCESS_REJECT, "Incorrect passcode. Please try again.")
 
@@ -250,7 +251,8 @@ class Control(Handler):
             return self.send_json({"ok": True})
         if self.path_only == "/mode":
             with BRAIN.lock:
-                BRAIN.modes[data.get("user") or USER] = str(data.get("mode") or "approve")
+                who = str(data.get("user") or USER) + (f"@{data['origin']}" if data.get("origin") else "")
+                BRAIN.modes[who] = str(data.get("mode") or "approve")
             return self.send_json({"ok": True})
         if self.path_only == "/style":
             with BRAIN.lock:
@@ -263,7 +265,7 @@ class Control(Handler):
         if self.path_only == "/web/push":
             user = str(data.get("user") or "")
             txn = secrets.token_urlsafe(12)
-            off = BRAIN.account_off(user)
+            off = BRAIN.account_off(user, "web")
             state = {"state": "disabled" if off else "waiting", "message": off}
             with BRAIN.lock:
                 BRAIN.web[txn] = state

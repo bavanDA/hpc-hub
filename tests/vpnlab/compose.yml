@@ -37,6 +37,9 @@ networks:
       config: [{subnet: 172.30.0.0/24}]
   campus:
     internal: true
+    driver_opts:
+      # no address of the laptop's on this network (Docker 28): it reaches the campus only through a VPN
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
     ipam:
       config: [{subnet: 10.20.0.0/24}]
 

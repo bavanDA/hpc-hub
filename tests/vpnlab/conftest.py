@@ -5,12 +5,13 @@ import os
 import shlex
 import shutil
 import sys
+import urllib.request
 from pathlib import Path
 
 import pytest
 
 from hpc_hub.connect import vpn as vpn_mod
-from hpc_hub.connect import vpn_android, vpn_local
+from hpc_hub.connect import vpn_android, vpn_local, vpn_sso
 from hpc_hub.core.config import ClusterConfig
 
 from .lab import HOSTS, Lab
@@ -122,7 +123,11 @@ def hub(lab, tmp_path, tmp_path_factory, monkeypatch):
     monkeypatch.setenv("HPC_HUB_VPN_DIR", str(folder))
     # short: SSH's control socket lives here, and a socket's path has at most 107 bytes
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path_factory.mktemp("run")))
-    monkeypatch.setenv("SSL_CERT_FILE", str(lab.ca))  # vpn_sso's checks (ssl.create_default_context)
+    # the lab's certificate authority, as if it were in the system's store: vpn_sso's checks
+    # (ssl.create_default_context), and its opener, made when it was imported
+    monkeypatch.setenv("SSL_CERT_FILE", str(lab.ca))
+    monkeypatch.setattr(vpn_sso, "_OPENER", urllib.request.build_opener(
+        vpn_sso._KeepPostRedirect, urllib.request.HTTPSHandler(context=vpn_sso.tls_context())))
     monkeypatch.setenv("LAB_CA", str(lab.ca))
     browser_log = tmp_path / "browser.log"
     monkeypatch.setenv("LAB_BROWSER_LOG", str(browser_log))
