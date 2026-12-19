@@ -15,6 +15,9 @@ from ..core import applog
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 MAX_HEADER = 16384
 CHUNK = 65536
+# The longest frame a viewer may send: noVNC's own messages are a few bytes, a clipboard paste the biggest (a few MB).
+# The length comes from the viewer, up to 2**64: never read more than this into memory (VA-p17)
+MAX_FRAME = 16 * 1024 * 1024
 
 
 class Bridge:
@@ -132,13 +135,13 @@ def frame(payload: bytes, opcode: int = 2) -> bytes:
 
 
 def _exactly(conn: socket.socket, n: int) -> bytes:
-    buf = b""
+    buf = bytearray()
     while len(buf) < n:
-        got = conn.recv(n - len(buf))
+        got = conn.recv(min(n - len(buf), CHUNK))
         if not got:
             raise ConnectionError("closed")
         buf += got
-    return buf
+    return bytes(buf)
 
 
 def read_frame(conn: socket.socket) -> tuple[int, bytes]:
@@ -149,6 +152,8 @@ def read_frame(conn: socket.socket) -> tuple[int, bytes]:
         n = struct.unpack("!H", _exactly(conn, 2))[0]
     elif n == 127:
         n = struct.unpack("!Q", _exactly(conn, 8))[0]
+    if n > MAX_FRAME:
+        raise ConnectionError(f"a frame too long: {n} bytes")
     mask = _exactly(conn, 4) if b2 & 0x80 else b""
     data = _exactly(conn, n)
     if mask:

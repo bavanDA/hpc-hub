@@ -101,11 +101,9 @@ def test_frames_of_every_length():
             assert vnc_bridge.read_frame(b) == (2, b"x" * n)
 
 
-@pytest.mark.xfail(strict=True, reason="VA-p17: read_frame takes the frame length the viewer sends (up to 2**64) and "
-                   "reads that much into memory, growing a bytes object a recv at a time")
-@pytest.mark.parametrize("length", [vnc_bridge.MAX_FRAME + 1 if hasattr(vnc_bridge, "MAX_FRAME") else 2 ** 25,
-                                    2 ** 40, 2 ** 63])
+@pytest.mark.parametrize("length", [vnc_bridge.MAX_FRAME + 1, 2 ** 40, 2 ** 63])
 def test_a_frame_longer_than_any_viewer_sends_ends_the_connection(length):
+    """VA-p17: read_frame took the frame length the viewer sends (up to 2**64) and read that much into memory."""
     a, b = socket.socketpair()
     with a, b:
         a.sendall(struct.pack("!BBQ", 0x82, 0x80 | 127, length) + os.urandom(4) + b"x" * 1000)
