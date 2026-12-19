@@ -29,7 +29,7 @@ class FakeSsh:
 
     def run(self, command, timeout=60, fast=None):
         self.ran.append(command)
-        out = (SQUEUE if command.startswith("squeue -h -u") else USAGE if "expanse-client" in command
+        out = (SQUEUE if command.startswith("{ squeue -h -u") else USAGE if "expanse-client" in command
                else SCONTROL if command.startswith("scontrol show job") else "")
         return subprocess.CompletedProcess(command, 0, out, "")
     on_login = run
@@ -208,7 +208,7 @@ def test_a_job_with_a_gpu_says_so_in_the_list(session, monkeypatch):
                f"{jobs.BILLING}\n21|cpu=8,mem=64G,node=1,billing=40,gres/gpu=2,gres/gpu:a100=2|\n"
                "20|cpu=8,mem=64G,node=1,billing=8|\n")
     monkeypatch.setattr(session.ssh, "read", lambda command, timeout=60, fast=None: subprocess.CompletedProcess(
-        command, 0, listing if command.startswith("squeue") else "", ""))
+        command, 0, listing if command.startswith("{ squeue") else "", ""))
     train, prep = m.list_jobs("wulver")["jobs"]
     assert (train["name"], train["gpu"]) == ("train", "2 × A100")
     assert prep["gpu"] == ""

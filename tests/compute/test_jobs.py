@@ -42,7 +42,7 @@ def test_jobs_command():
     assert "-u" not in jobs.jobs_command(jobs.ALL).split(";")[0]
     assert "-A mygroup" in jobs.jobs_command(jobs.GROUP, account="mygroup")
     assert "sacctmgr" in jobs.jobs_command(jobs.GROUP)  # no group picked: all of yours
-    assert jobs.jobs_command(jobs.HISTORY, 3).startswith('sacct -n -P -X -u "$USER" -S now-3days')
+    assert jobs.jobs_command(jobs.HISTORY, 3).startswith('{ sacct -n -P -X -u "$USER" -S now-3days')
 
 
 def test_wait_gone(monkeypatch):
@@ -62,6 +62,23 @@ def test_wait_gone(monkeypatch):
     clock = iter(range(0, 100, 5))
     monkeypatch.setattr(jobs.time, "monotonic", lambda: next(clock))
     assert not jobs.wait_gone(Stuck(), "42", seconds=12)
+
+
+def test_wait_gone_a_busy_slurm_is_not_gone(monkeypatch):
+    said = iter([(1, "squeue: error: Socket timed out on send/recv operation"),
+                 (1, "slurm_load_jobs error: Invalid job id specified")])
+
+    class Ssh:
+        def __init__(self):
+            self.asked = 0
+
+        def run(self, cmd, timeout=60):
+            self.asked += 1
+            code, err = next(said)
+            return subprocess.CompletedProcess(cmd, code, "", err)
+    monkeypatch.setattr(jobs.time, "sleep", lambda _s: None)
+    ssh = Ssh()
+    assert jobs.wait_gone(ssh, "42") and ssh.asked == 2
 
 
 def test_parse_details():
@@ -136,6 +153,21 @@ def test_the_command_runs_in_a_shell(tmp_path, scope, account):
                          env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "USER": "jdoe"})
     job, = jobs.parse_jobs(out.stdout)
     assert (job.job_id, job.billing) == ("21", 40) and "gres/gpu=1" in job.tres
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("scope", [jobs.MINE, jobs.ALL, jobs.GROUP, jobs.HISTORY])
+def test_slurm_that_fails_is_an_error_not_no_jobs(tmp_path, scope):
+    for name in ("squeue", "sacct", "sacctmgr"):
+        (tmp_path / name).write_text("#!/bin/sh\necho 'error: Socket timed out on send/recv operation' >&2\nexit 1\n")
+        (tmp_path / name).chmod(0o755)
+
+    class Ssh:
+        def read(self, cmd, timeout=60):
+            return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True,
+                                  env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "USER": "jdoe"})
+    with pytest.raises(jobs.SlurmError, match="Socket timed out"):
+        jobs.list_jobs(Ssh(), scope)
 
 
 def test_pending_jobs_keep_estimated_start_with_cluster_timezone():

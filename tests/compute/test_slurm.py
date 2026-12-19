@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 from hpc_hub.compute import job_log, salloc, sbatch, slurm, slurm_args
 from hpc_hub.core.config import ComputeProfile
 
@@ -137,3 +140,10 @@ def test_normalize_start_takes_only_a_real_time():
     assert slurm.normalize_start("2026-12-16T21:15:00", "-0500") == "2026-12-16T21:15:00-05:00"
     assert slurm.normalize_start("2026-12-16T21:15:00", "") == "2026-12-16T21:15:00"
     assert slurm.normalize_start("2026-12-16T21:15:00", "EST") == "2026-12-16T21:15:00"
+
+
+def test_the_app_and_the_backend_agree_on_which_jobs_are_still_on():
+    ts = (Path(__file__).parents[2] / "app/src/components/jobs/states.ts").read_text()
+    sets = {m[0]: set(re.findall(r"'([A-Z_]+)'", m[1])) for m in re.findall(r"export const (\w+) = new Set\(\[(.*?)\]",
+                                                                             ts, re.S)}
+    assert sets["WAITING"] | sets["ON_NODES"] == set(slurm.STILL_ON)

@@ -13,13 +13,13 @@ Updates are signed, and the app installs only what this key signed. Its public h
 `~/.tauri/hpc-hub-updater.key` (never in the repository). Losing it means users have to install the next version by
 hand, so keep a copy somewhere safe, such as a password manager.
 
-Give it to GitHub Actions once:
+Give it to GitHub Actions once, as a secret of the `release` environment (below):
 
-    gh secret set TAURI_SIGNING_PRIVATE_KEY -R bavanDA/hpc-hub < ~/.tauri/hpc-hub-updater.key
+    gh secret set TAURI_SIGNING_PRIVATE_KEY --env release -R bavanDA/hpc-hub < ~/.tauri/hpc-hub-updater.key
 
 The key has no password, so nothing else is needed: the workflow passes an empty password when the
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secret doesn't exist. (Set that secret only if you make a key with a password;
-`gh secret set` asks for the value when `--body ""` is empty.)
+`gh secret set` asks for the value when `--body ""` is empty; give it `--env release` too.)
 
 ## Once: the Mac signing certificate
 
@@ -29,20 +29,38 @@ macOS: the Keychain asks once ("Always Allow") instead of after every update. Th
 `~/.tauri/hpc-hub-macos-signing.p12`, its password in `~/.tauri/hpc-hub-macos-signing.password` (never in the
 repository; back them up with the update key). GitHub Actions has them as two secrets:
 
-    base64 -w0 ~/.tauri/hpc-hub-macos-signing.p12 | gh secret set MACOS_SIGN_P12 -R bavanDA/hpc-hub
-    gh secret set MACOS_SIGN_P12_PASSWORD -R bavanDA/hpc-hub < ~/.tauri/hpc-hub-macos-signing.password
+    base64 -w0 ~/.tauri/hpc-hub-macos-signing.p12 | gh secret set MACOS_SIGN_P12 --env release -R bavanDA/hpc-hub
+    gh secret set MACOS_SIGN_P12_PASSWORD --env release -R bavanDA/hpc-hub < ~/.tauri/hpc-hub-macos-signing.password
 
 Without them the Mac build is not signed (as before). Losing the certificate means one more Keychain question per
 saved password after the next update, nothing worse. An Apple Developer ID ($99 a year) would replace it later.
+
+## The release environment (main only)
+
+The signing secrets are secrets of the repository's `release` environment, not repository-wide ones: anyone with
+write access could read a repository secret from a workflow on their own branch, but a job enters `release` only when
+it runs from `main` (its deployment branch policy; administrators can't bypass it). So releases, betas and quick
+fixes are run from `main`; one from another branch is refused before anything is signed ("Branch ... is not allowed
+to deploy to release"). The jobs that take the secrets:
+
+- **Build**, `installers`: enters `release` for a release, a beta, or any build of `main`. A test build of another
+  branch runs outside it, so it has no update key or Mac certificate: no update files, and the Mac app is not signed.
+- **Quick fix**, `sign`: always in `release`.
+
+`tests/test_workflow_secrets.py` checks that no other job names these secrets. Environment secrets win over
+repository secrets of the same name, so a copy left repository-wide changes nothing for these jobs, but it is still
+readable from any branch: once a beta from `main` has signed with the environment's copies, delete the repository
+ones (`gh secret delete <NAME> -R bavanDA/hpc-hub`). Required reviewers (an approval click before each release) can be
+added to the environment in Settings, Environments, release, if wanted; there are none now.
 
 ## Each release
 
 1. Raise the version in the files the last `chore(release)` commit changed (`app/src-tauri/tauri.conf.json`,
    `app/src-tauri/Cargo.toml`, `app/package.json`, `hpc_hub/__init__.py`, and the `mobile/` ones), commit and push.
-2. Run the **Build** workflow on that branch with **publish**, **Linux**, **Windows** and **macOS** ticked, and a
-   line in **notes**:
+2. Merge it into `main`, then run the **Build** workflow on `main` with **publish**, **Linux**, **Windows** and
+   **macOS** ticked, and a line in **notes**:
 
-       gh workflow run build.yml -R bavanDA/hpc-hub --ref <branch> -f publish=true -f linux=true -f windows=true \
+       gh workflow run build.yml -R bavanDA/hpc-hub --ref main -f publish=true -f linux=true -f windows=true \
          -f macos=true -f notes="Fixes for VS Code"
 
 The `release` job then makes a normal GitHub release `v<version>` with the installers, `SHA256SUMS.txt` and
@@ -51,14 +69,16 @@ The `release` job then makes a normal GitHub release `v<version>` with the insta
 apps would never see it. Everyone running an earlier version gets the Update button within half a day.
 
 A test build (no publish) ticks only the systems it needs: Linux alone is the default and takes about 4 minutes. Test
-builds never wait for each other, and reuse the frozen backend when no Python changed.
+builds work on any branch (only builds of `main` are signed), never wait for each other, and reuse the frozen backend
+when no Python changed.
 
 ## Betas
 
-A fix can reach people who turned on **Beta updates** (Settings, HPC Hub) within minutes, without a release: run
-**Build** with **beta** ticked and only the systems that need it (Linux alone takes about 4 minutes):
+A fix can reach people who turned on **Beta updates** (Settings, HPC Hub) within minutes, without a release: merge it
+into `main` and run **Build** there with **beta** ticked and only the systems that need it (Linux alone takes about 4
+minutes):
 
-    gh workflow run build.yml -R bavanDA/hpc-hub --ref <branch> -f beta=true -f linux=true -f notes="Paste works on Ubuntu"
+    gh workflow run build.yml -R bavanDA/hpc-hub --ref main -f beta=true -f linux=true -f notes="Paste works on Ubuntu"
 
 Nothing in the repository changes. The build is the next version with the build's number (0.2.5 released, so
 0.2.6-beta.<run>), makes only what the updater installs (AppImage, the Windows setup, the Mac app), and replaces the
@@ -69,10 +89,11 @@ Versions released before 0.2.1 have no updater, so their users install 0.2.1 onc
 
 ### Quick fixes (about a minute)
 
-A fix to the window (app/src) or the Python (hpc_hub) doesn't need a build: run **Quick fix**, and apps on the
-current beta with Beta updates on offer it within a minute (they look every minute) as "<beta> fix <n>":
+A fix to the window (app/src) or the Python (hpc_hub) doesn't need a build: merge it into `main` and run
+**Quick fix** there, and apps on the current beta with Beta updates on offer it within a minute (they look every
+minute) as "<beta> fix <n>":
 
-    gh workflow run quick-fix.yml -R bavanDA/hpc-hub --ref <branch> -f notes="Paste works on Ubuntu"
+    gh workflow run quick-fix.yml -R bavanDA/hpc-hub --ref main -f notes="Paste works on Ubuntu"
 
 It builds the window, zips it with the hpc_hub package, signs the zip with the update key and puts it next to the
 beta's installers (`quick-fix-<n>.zip`, `quick-fix.json`). Installing downloads it, checks the signature and

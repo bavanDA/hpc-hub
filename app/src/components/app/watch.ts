@@ -8,6 +8,7 @@ import type { Cluster, Session } from '../../types/clusters'
 import type { JobList } from '../../types/jobs'
 import { noSlurm } from '../clusters/server'
 import { useClusters } from '../clusters/store'
+import { LIVE } from '../jobs/states'
 import { noted } from '../report/recent'
 import { leftText } from './leftText'
 import { notify } from './notify'
@@ -15,7 +16,6 @@ import { notify } from './notify'
 const EVERY_MS = 60_000
 let hiddenEvery = EVERY_MS  // the phone app looks less often while out of sight (setHiddenPace)
 const WARN_SECONDS = 15 * 60
-const LIVE = new Set(['RUNNING', 'PENDING', 'CONFIGURING', 'COMPLETING', 'SUSPENDED'])
 
 /** Seconds left on a cluster's node, and when that was measured (Date.now()). */
 type Left = { job: string; seconds: number; at: number }
