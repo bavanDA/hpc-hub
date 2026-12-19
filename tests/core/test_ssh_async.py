@@ -135,6 +135,42 @@ def test_a_key_the_computer_pins_still_refuses_a_changed_one(sshd):
     assert ssh_async.KNOWN_HOSTS.read_text() == ""
 
 
+def test_a_bad_line_in_the_computers_known_hosts_is_skipped_as_openssh_skips_it(sshd):
+    """asyncssh refuses a whole known_hosts file over one line it can't read; OpenSSH skips the line. A pinned key
+    next to a bad line still refuses a changed one, and a file of nothing but bad lines doesn't stop the login."""
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().split()
+    ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"garbage\n[127.0.0.1]:{sshd.port} {other[0]} {other[1]}\nhost3")
+    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+        login(sshd, answers([]))
+    assert ssh_async.KNOWN_HOSTS.read_text() == ""
+
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text("garbage\nhost3\n")
+    m = login(sshd, answers([]))
+    try:
+        assert m.alive()
+        assert any("ssh_known_hosts: 2 line(s) couldn't be read and were skipped" in line for line in m.lines)
+        assert f"[127.0.0.1]:{sshd.port} ssh-ed25519 " in ssh_async.KNOWN_HOSTS.read_text()  # new, so yours
+    finally:
+        m.stop()
+
+
+def test_a_known_hosts_that_cant_be_read_when_a_key_is_checked_never_takes_it_as_new(sshd, monkeypatch):
+    """Deciding whether a key is new fails closed: a file that couldn't be read then might have held the cluster's
+    other key, so the key is refused, never added."""
+    read = ssh_async.AsyncSshMaster._read_known
+
+    def unreadable_when_checking(self, path, strict=False, say=True):
+        if strict:
+            raise PermissionError(13, "Permission denied", str(path))
+        return read(self, path, strict, say)
+
+    monkeypatch.setattr(ssh_async.AsyncSshMaster, "_read_known", unreadable_when_checking)
+    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+        login(sshd, answers([]))
+    assert not ssh_async.KNOWN_HOSTS.exists() or ssh_async.KNOWN_HOSTS.read_text() == ""
+
+
 def test_a_key_the_computer_pins_is_trusted_and_never_copied_to_yours(sshd):
     real = sshd.key.export_public_key().decode().split()
     ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True)

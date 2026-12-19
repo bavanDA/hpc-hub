@@ -515,18 +515,45 @@ class AsyncSshMaster(SshMaster):
             files.append(SYSTEM_KNOWN_HOSTS)
         return files
 
-    def _known_hosts(self) -> "asyncssh.SSHKnownHosts":
+    def _read_known(self, path: Path, strict: bool = False, say: bool = True) -> str:
+        """path's known_hosts lines. A line that can't be read is skipped, as OpenSSH skips it (asyncssh refuses
+        the whole file over one). A file that can't be read gives none, except when strict (deciding whether a
+        key is new): then its OSError goes up, so a key is never taken as new because its file couldn't be read."""
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:  # quiet: none (yet): nothing known from it
+            return ""
+        except OSError as e:
+            if strict:
+                raise
+            if say:
+                self.log(f"ssh: {path} couldn't be read ({e}): its host keys aren't used")
+            return ""
+        try:
+            asyncssh.import_known_hosts(text)
+            return text
+        except ValueError:  # quiet: one bad line or more; the good ones are kept below, and the skip is said
+            pass
+        good, bad = [], 0
+        for line in text.splitlines(keepends=True):
+            try:
+                asyncssh.import_known_hosts(line)
+                good.append(line if line.endswith("\n") else line + "\n")
+            except ValueError:  # quiet: counted, and said below
+                bad += 1
+        if say:
+            self.log(f"ssh: {path}: {bad} line(s) couldn't be read and were skipped, as OpenSSH skips them")
+        return "".join(good)
+
+    def _known_hosts(self, strict: bool = False, say: bool = True) -> "asyncssh.SSHKnownHosts":
         """The host keys the login trusts: both files, as OpenSSH reads both."""
-        return asyncssh.read_known_hosts([str(f) for f in self._known_files()])
+        return asyncssh.import_known_hosts("".join(self._read_known(f, strict, say) for f in self._known_files()))
 
     def _pinned_in(self) -> Path:
         """The file that holds this cluster's other key, for the message when its key changed."""
         port = None if self.cfg.port == 22 else self.cfg.port
         for f in self._known_files():
-            try:
-                known = asyncssh.read_known_hosts(str(f)).match(self.cfg.host, "", port)
-            except (OSError, ValueError, asyncssh.Error):  # quiet: said when the login read it; try the next file
-                continue
+            known = asyncssh.import_known_hosts(self._read_known(f, say=False)).match(self.cfg.host, "", port)
             if known[0] or known[1]:
                 return f
         return KNOWN_HOSTS
@@ -535,10 +562,11 @@ class AsyncSshMaster(SshMaster):
         """OpenSSH's StrictHostKeyChecking=accept-new: a new host is remembered (in your known_hosts only), a changed
         key refused, whether your file or the computer's knew the host."""
         try:
-            known = self._known_hosts().match(host, addr, None if port == 22 else port)
-        except (OSError, ValueError, asyncssh.Error) as e:
-            self.log(f"ssh: {KNOWN_HOSTS} couldn't be read ({e}), so {host} counts as a new host")
-            known = ((), ())
+            known = self._known_hosts(strict=True, say=False).match(host, addr, None if port == 22 else port)
+        except (OSError, ValueError, asyncssh.Error) as e:  # fail closed: a key whose file couldn't be read isn't new
+            self.log(f"ssh: the known hosts couldn't be read ({type(e).__name__}: {e}), so {host}'s key isn't "
+                     "accepted")
+            return False
         if known[0] or known[1]:
             return False
         entry = host if port == 22 else f"[{host}]:{port}"
