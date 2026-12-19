@@ -34,6 +34,10 @@ push to `/var/lib/fakeduo/pushes.log`. `/var/lib/fakeduo/maintenance` makes it r
 
 ## Running it
 
+> **Warning: the nodes run as privileged containers** (slurmd needs it), so code on a branch can reach the host
+> through them. Run the cluster only for code you trust. For a branch or pull request you haven't read, leave it to
+> CI, where the runner is thrown away after the job.
+
 It needs Docker with compose v2. Linux and macOS work, and on macOS the nodes are privileged containers in the
 Docker VM.
 

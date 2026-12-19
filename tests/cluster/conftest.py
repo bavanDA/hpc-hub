@@ -13,6 +13,8 @@ import sys
 
 import pytest
 
+from hpc_hub.core import ssh
+
 from . import fake
 from .signin import Sessions
 
@@ -57,7 +59,9 @@ def cluster(fake_cluster):
 @pytest.fixture
 def sessions(cluster, monkeypatch, tmp_path):
     """HPC Hub's sessions to the cluster, each with a cluster id of its own (so no login is picked up from another
-    test), all disconnected after the test."""
+    test), all disconnected after the test. OpenSSH keeps the login's host key in a known_hosts of the test's own,
+    never in yours (~/.ssh/known_hosts)."""
+    monkeypatch.setattr(ssh, "COMMON", [*ssh.COMMON, "-o", f"UserKnownHostsFile={tmp_path / 'known_hosts'}"])
     made = Sessions(cluster)
     real = made.new
 

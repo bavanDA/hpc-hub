@@ -92,15 +92,12 @@ def test_a_job_name_as_typed_is_listed_whole(cluster, sessions, name):
     assert listed(s)[job].name == name
 
 
-BAR = ("bug: a job name with '|' splits the squeue row (SQUEUE_FORMAT uses '|' as its separator), so parse_jobs "
-       "drops the job: it never shows on the Jobs page")
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=BAR)
 def test_a_job_name_with_a_bar_is_still_listed(cluster, sessions):
     job = cluster.sbatch("jdoe", "--job-name=fit|plot", *STD)
     s, _ = sessions.connect()
-    assert job in listed(s)
+    mine = listed(s)
+    assert job in mine and mine[job].name == "fit|plot", mine.get(job)
+    assert mine[job].partition == "general" and mine[job].qos == "standard", mine[job]
 
 
 def test_history_comes_from_sacct_with_the_end_state(cluster, sessions):

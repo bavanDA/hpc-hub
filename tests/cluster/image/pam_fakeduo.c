@@ -69,6 +69,7 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
                         " 1. Duo Push to XXX-XXX-1234\n 2. Phone call to XXX-XXX-1234\n\nPasscode or option (1-2): ",
                         user);
     if (rc != PAM_SUCCESS || !answer) {
+        free(answer); /* pam_prompt may have set it before failing; free(NULL) is fine */
         note(user, "-", "no-answer");
         return PAM_AUTH_ERR;
     }

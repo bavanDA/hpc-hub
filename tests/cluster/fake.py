@@ -23,8 +23,9 @@ def docker() -> list[str]:
 
 
 def host_key() -> str:
-    """The login node's host key, the same on every run: made from a fixed seed, so it is no secret, and a person's
-    known_hosts never sees it change when the image is built again (OpenSSH reads it from your real home)."""
+    """The login node's host key, the same on every run: made from a fixed seed, so it is no secret, and a known_hosts
+    that has it never sees it change when the image is built again. The tests keep theirs under tmp_path
+    (conftest.sessions); an ssh you type yourself to 127.0.0.1:2222 keeps it in your own."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     seed = hashlib.sha256(b"hpc-hub fake cluster login host key").digest()
