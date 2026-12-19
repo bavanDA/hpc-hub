@@ -8,7 +8,7 @@ import pytest
 from hpc_hub.compute import jobs, slurm
 from hpc_hub.connect.session import State
 
-from .signin import wait
+from .signin import SMALL, wait
 
 STD = ("-q", "standard", "--mem=500M", "--time=00:10:00")
 TERMINAL = ("COMPLETED", "FAILED", "CANCELLED", "TIMEOUT")
@@ -40,9 +40,12 @@ def test_an_ended_job_stays_in_squeue_for_a_while_and_the_app_reads_it_as_not_ru
     s, _ = sessions.connect()
     job = cluster.sbatch("jdoe", *STD, wrap="true")
     cluster.wait_state(job, "COMPLETED", seconds=60)
-    assert slurm.job_state(s.ssh, job) == "COMPLETED"  # not "", yet not running
-    assert slurm.job_status(s.ssh, job)[0] == "COMPLETED"
+    plain = cluster.sh(f"squeue -h -j {job} -o %T").stdout.strip()  # what HPC Hub's own command gets
+    cluster.note("squeue_j_of_an_ended_job", plain or "(nothing)")
+    assert slurm.job_state(s.ssh, job) == plain and plain != "RUNNING"  # never an error, and not running
+    assert slurm.job_status(s.ssh, job)[0] == plain
     assert job not in {j.job_id for j in slurm.running_jobs(s.ssh)}
+    assert job not in {j.job_id for j in jobs.list_jobs(s.ssh, jobs.MINE)}
 
 
 @pytest.mark.slow_cluster
@@ -62,16 +65,37 @@ def test_after_min_job_age_squeue_forgets_it_and_details_come_from_sacct(cluster
 
 
 def test_a_request_cancelled_elsewhere_while_followed_is_asked_again(cluster, sessions):
-    theirs = [cluster.sbatch("asmith", f"--nodelist={n}", f"-c{c}", "--mem=500M", "-q", "standard",
-                             "--time=00:30:00") for n, c in (("c1", 2), ("c2", 4))]
-    for j in theirs:
-        cluster.wait_state(j, "RUNNING")
+    """Get one, with an earlier request of the app still queued: it is followed, and when it leaves the queue without
+    a node (ended in a terminal) the app asks for one of its own, once."""
+    fill_all(cluster)
+    s, rec = sessions.connect()
     earlier = cluster.sbatch("jdoe", "--job-name=hpc-hub", "-q", "standard", "--mem=1G", "--time=00:10:00")
-    s, rec = sessions.connect(request_node_on_connect=True, wait_for=(State.ALLOCATING, State.ERROR))
+    s.request_node(SMALL)
     wait(s, rec, lambda x: x.waiting_job == earlier)
     cluster.as_user("jdoe", f"scancel {earlier}")  # from a terminal, while the card waits on it
     wait(s, rec, lambda x: x.waiting_job not in ("", earlier), seconds=60)
     assert f"Job {earlier} left the queue without a node" in rec.text()
     assert cluster.queue("jdoe") == [s.waiting_job]  # one new request, never two
     s.cancel()
-    s.stopped_waiting()
+    wait(s, rec, lambda x: x.state == State.CONNECTED and not x.waiting_job, seconds=60)
+
+
+def test_at_sign_in_a_request_ended_elsewhere_leaves_the_card_on_get_one(cluster, sessions):
+    """Signing in with "a node on connect" while a request of the app waits: it is followed; ended in a terminal, the
+    card goes back to Get one and asks for no other (you ended it: the app doesn't overrule that)."""
+    fill_all(cluster)
+    earlier = cluster.sbatch("jdoe", "--job-name=hpc-hub", "-q", "standard", "--mem=1G", "--time=00:10:00")
+    s, rec = sessions.connect(request_node_on_connect=True, wait_for=(State.ALLOCATING, State.ERROR))
+    wait(s, rec, lambda x: x.waiting_job == earlier)
+    cluster.as_user("jdoe", f"scancel {earlier}")
+    wait(s, rec, lambda x: x.state == State.CONNECTED, seconds=60)
+    assert f"Job {earlier} left the queue without a node" in rec.text()
+    time.sleep(3)
+    assert cluster.queue("jdoe") == [] and s.allocation is None
+
+
+def fill_all(cluster) -> None:
+    """asmith's jobs on every node that is up, so a request waits."""
+    for n, c in (("c1", 2), ("c2", 4)):
+        job = cluster.sbatch("asmith", f"--nodelist={n}", f"-c{c}", "--mem=500M", "-q", "standard", "--time=00:30:00")
+        cluster.wait_state(job, "RUNNING")

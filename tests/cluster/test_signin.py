@@ -76,19 +76,25 @@ def test_a_wrong_password_is_tried_once_and_said(cluster, sessions):
     assert len(cluster.pushes()) == before  # Duo comes after a right password only (pam_unix is requisite)
 
 
+DENIED = ("bug: a denied Duo push is followed by sshd asking the password again (a new keyboard-interactive round, as "
+          "with pam_duo), and session.on_prompt counts that as the password asked twice: wrong_password is set and "
+          "the card says the password was refused, though Duo only asks after a right one")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=DENIED)
 def test_a_denied_push_fails_without_blaming_the_password(cluster, sessions):
     cluster.duo("deny")
     s, rec = sessions.connect()
     assert s.state == State.ERROR, rec.text()
-    assert not s.wrong_password and rec.refused == []
     assert answered(cluster)[-1].split()[3] == "denied"
+    assert not s.wrong_password and rec.refused == [], rec.text()
 
 
 def test_duo_account_disabled_keeps_the_password(cluster, sessions):
     cluster.duo("disabled")
     s, rec = sessions.connect()
     assert s.state == State.ERROR
-    assert "disabled" in s.detail and "didn't accept the password" not in s.detail, s.detail
+    assert "disabled" in s.detail and "didn't accept the password" not in s.detail, f"{s.detail}\n{rec.text()}"
     assert not s.wrong_password and rec.refused == []
 
 

@@ -58,8 +58,9 @@ class Cluster:
         return out.strip().split(";")[0]
 
     def state(self, job: str) -> str:
-        """squeue's state of the job; "" once squeue no longer has it."""
-        return self.sh(f"squeue -h -j {int(job)} -o %T 2>/dev/null; true").stdout.strip()
+        """The state Slurm still holds for the job (an ended one too, for MinJobAge); "" once it let the job go.
+        -t all: squeue -j alone leaves out ended jobs on Slurm 26 (seen on the first CI run)."""
+        return self.sh(f"squeue -h -t all -j {int(job)} -o %T 2>/dev/null; true").stdout.strip()
 
     def job(self, job: str) -> dict[str, str]:
         """scontrol show job, as fields (empty once Slurm has let it go)."""
