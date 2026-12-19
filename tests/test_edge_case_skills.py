@@ -1,0 +1,116 @@
+"""The project's edge-case skills (.claude/skills/edge-case-hunter, edge-case-verifier): the hunter edits test files
+only and cites its sources, the verifier runs in a fresh context and edits nothing, and neither adds hooks or
+reaches the network (the test plan's safety notes)."""
+
+import importlib.util
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILLS = ROOT / ".claude" / "skills"
+
+
+def front(name: str) -> dict[str, str]:
+    text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    assert text.startswith("---\n")
+    head = text.split("---\n", 2)[1]
+    return dict(line.split(": ", 1) for line in head.splitlines() if ": " in line and not line.startswith(" "))
+
+
+def body(name: str) -> str:
+    """The instructions, with line breaks as spaces."""
+    return " ".join((SKILLS / name / "SKILL.md").read_text(encoding="utf-8").split("---\n", 2)[2].split())
+
+
+def test_the_hunter_runs_only_when_asked_and_has_no_web_tools():
+    f = front("edge-case-hunter")
+    assert f["name"] == "edge-case-hunter" and f["disable-model-invocation"] == "true"
+    assert {"WebFetch", "WebSearch"} <= set(f["disallowed-tools"].split())
+    assert "allowed-tools" not in f  # it asks before running anything the session does not already allow
+
+
+def test_the_verifier_is_a_fresh_context_that_cannot_edit():
+    f = front("edge-case-verifier")
+    assert f["name"] == "edge-case-verifier" and f["context"] == "fork"
+    assert {"Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"} <= set(f["disallowed-tools"].split())
+    assert "allowed-tools" not in f
+
+
+@pytest.mark.parametrize("name", ["edge-case-hunter", "edge-case-verifier"])
+def test_no_hooks_network_or_other_ai_services(name):
+    folder = SKILLS / name
+    text = "\n".join(p.read_text(encoding="utf-8") for p in folder.iterdir() if p.is_file())
+    assert "hooks" not in front(name)
+    assert not re.search(r"https?://", text)
+    for word in ("curl ", "wget ", "pip install", "npm install", "openai", "gemini", "codex exec"):
+        assert word not in text.lower(), word
+
+
+def test_the_loop_keeps_its_limits():
+    hunter, verifier = body("edge-case-hunter"), body("edge-case-verifier")
+    assert "at most 3" in hunter and "Edit test files only" in hunter and "Cite the promise" in hunter
+    assert "/edge-case-verifier" in hunter and "never weaken" in verifier
+    assert "5 times" in verifier and "10" in verifier and "never in the working tree" in verifier
+    for verdict in ("CONFIRMED-BUG", "VALID-GUARD", "REJECT", "UNCHECKED"):
+        assert verdict in verifier
+    assert "checklists.md" in hunter and (SKILLS / "edge-case-hunter" / "checklists.md").is_file()
+    areas = re.findall(r"^## (A\d+) ", (SKILLS / "edge-case-hunter" / "checklists.md").read_text(encoding="utf-8"),
+                       re.M)
+    assert areas == [f"A{i}" for i in range(1, 24)]  # every area of the test plan
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="git check-ignore with forward-slash paths")
+def test_only_the_edge_case_skills_are_shared_from_dot_claude():
+    def ignored(path: str) -> bool:
+        return subprocess.run(["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT).returncode == 0
+    assert not ignored(".claude/skills/edge-case-hunter/SKILL.md")
+    assert not ignored(".claude/skills/edge-case-verifier/SKILL.md")
+    for local in (".claude/settings.local.json", ".claude/settings.json", ".claude/skills/tdd/SKILL.md",
+                  ".claude/agents/x.md"):
+        assert ignored(local), local
+
+
+def load_scope():
+    spec = importlib.util.spec_from_file_location("scope", SKILLS / "edge-case-hunter" / "scope.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a scratch git repository with POSIX paths")
+def test_the_scope_check_lists_every_change_that_is_not_a_test(tmp_path, monkeypatch):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=jdoe", "-c", "user.email=jdoe@example.edu", *args], cwd=tmp_path,
+                       check=True, capture_output=True)
+    rust = "pub fn f() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn one() {}\n}\n"
+    files = {"hpc_hub/a.py": "x = 1\n", "tests/test_a.py": "", "app/src/rpc.ts": "", "app/src-tauri/src/l.rs": rust}
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    monkeypatch.chdir(tmp_path)
+    scope = load_scope()
+    assert scope.main() == []
+
+    (tmp_path / "tests/test_a.py").write_text("def test_x():\n    pass\n")
+    (tmp_path / "tests/core").mkdir()
+    (tmp_path / "tests/core/test_new.py").write_text("")
+    (tmp_path / "app/src/rpc.props.test.ts").write_text("")
+    (tmp_path / "app/src-tauri/src/l.rs").write_text(rust.replace("fn one() {}", "fn one() {}\n    #[test]\n"
+                                                                  "    fn two() {}"))
+    assert scope.main() == []  # tests, and a Rust change inside its test module, are in scope
+
+    (tmp_path / "hpc_hub/a.py").write_text("x = 2\n")
+    (tmp_path / "app/src/new.ts").write_text("")
+    (tmp_path / "app/src-tauri/src/l.rs").write_text(rust.replace("    1\n", "    2\n"))
+    assert scope.main() == ["app/src-tauri/src/l.rs", "app/src/new.ts", "hpc_hub/a.py"]
+
+    (tmp_path / "app/src-tauri/src/l.rs").write_text(rust)
+    (tmp_path / "hpc_hub/a.py").unlink()
+    assert scope.main() == ["app/src/new.ts", "hpc_hub/a.py"]  # a deleted product file is out of scope too

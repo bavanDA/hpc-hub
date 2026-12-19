@@ -15,8 +15,12 @@ app/src-tauri/vpn/
 .pytest_cache/
 .ruff_cache/
 
-# Local, never shared
-.claude/
+# Local, never shared, except the project's edge-case skills (.claude/skills/edge-case-*)
+/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/edge-case-hunter/
+!/.claude/skills/edge-case-verifier/
 .env
 *.log
 .idea/
