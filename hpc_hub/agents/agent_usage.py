@@ -14,6 +14,14 @@ from .catalog import BY_ID
 # model and spend no tokens; the running chats are never touched.
 SCRIPT = r'''
 import calendar, glob, json, os, re, shutil, signal, subprocess, sys, threading, time
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 
 now = time.time()
 FRESH = "fresh" in sys.argv[1:]
@@ -273,10 +281,9 @@ def read_claude():
             if got_ts > as_of:
                 as_of, windows, seen_labels = got_ts, got_w, got_seen
     if not windows and os.path.isdir(claude_dir):
-        files = sorted(glob.glob(os.path.join(claude_dir, "projects", "*", "*.jsonl")),
-                       key=os.path.getmtime, reverse=True)[:16]
-        for path in files:
-            mtime = int(os.path.getmtime(path))
+        files = list(reversed(aged(glob.glob(os.path.join(claude_dir, "projects", "*", "*.jsonl")))))[:16]
+        for when, path in files:
+            mtime = int(when)
             for raw in reversed(tail_lines(path)):
                 if not any(k in raw for k in (
                     "rate_limits", "rateLimits", "quotaLimits", "five_hour", "seven_day", "% used", "% left"
@@ -536,8 +543,8 @@ def read_agy():
     as_of = 0
     plan = ""
     if os.path.isdir(agy_dir):
-        for path in sorted(glob.glob(os.path.join(agy_dir, "cache", "*.json")) +
-                           glob.glob(os.path.join(agy_dir, "*.json")), key=os.path.getmtime, reverse=True):
+        for when, path in reversed(aged(glob.glob(os.path.join(agy_dir, "cache", "*.json")) +
+                                        glob.glob(os.path.join(agy_dir, "*.json")))):
             bn = os.path.basename(path).lower()
             if any(s in bn for s in ("auth", "token", "cred", "secret", "key")):
                 continue
@@ -546,7 +553,7 @@ def read_agy():
                 continue
             buckets = d.get("buckets") or d.get("quotas") or d.get("quota") or d.get("windows")
             if isinstance(buckets, list):
-                as_of = max(as_of, int(os.path.getmtime(path)))
+                as_of = max(as_of, int(when))
                 for b in buckets:
                     if not isinstance(b, dict):
                         continue

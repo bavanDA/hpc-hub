@@ -65,14 +65,54 @@ class Permissions:
     ask: set[str] = field(default_factory=lambda: set(ASKS))
     accept_edits: bool = True  # Claude edits files without asking
     settings: dict = field(default_factory=dict)  # the whole settings.json, kept as is apart from our keys
+    migrated: bool = False  # the old suggestion, saved as it came, read as the new one (saving writes it)
 
     @property
     def custom(self) -> list[str]:
         return sorted(self.allowed - KNOWN)
 
 
+# What the page suggests, ticked on a cluster never set up. Headless runs (schedules, Ask all,
+# code asks) use the list with nobody watching, so it holds only programs that look at things or make a folder:
+# nothing that runs other code (shells, interpreters, compilers, make, xargs, timeout, find -exec, sed's e, awk's
+# system(), rg --pre, sort --compress-program, tar's --to-command, module files, sbatch/srun scripts, git hooks and
+# aliases), nothing that reaches another machine (curl, wget, ssh, scp, rsync, git push, gh), and nothing that
+# overwrites files outside the folder (cp, mv, ln, tee, chmod). Each group still lists them all: tick what you want.
+# The app's own commands are in: hpchub-size, Slurm's read-only commands, and trash (with the trash switch).
+SUGGESTED = set("""grep head tail cat ls cd pwd echo printf cut uniq wc nl tr diff cmp comm paste column tac which
+    type file stat du df realpath readlink basename dirname date seq sleep true test hostname nproc lscpu free ps
+    pgrep md5sum sha256sum strings od xxd jq tree zcat mkdir touch squeue sacct sinfo sacctmgr sreport sstat seff
+    sshare sprio scontrol quota hpchub-size""".split())
+# What HPC Hub suggested before (every group, all ticked). A list saved with all of it was the old suggestion taken
+# as it came, so it is narrowed to SUGGESTED once (parse, migrate), the person's own extra commands kept.
+OLD_DEFAULT = set("""grep rg head tail cat less ls cd pwd echo printf sed awk cut sort uniq wc nl tr diff cmp comm
+    paste column tac find which type file stat du df realpath readlink basename dirname date seq sleep true test env
+    printenv export source hostname nproc lscpu free ps pgrep ulimit md5sum sha256sum strings ldd od xxd jq tree
+    zcat mkdir cp mv ln touch tee chmod rmdir zip unzip tar gzip gunzip xargs timeout python3 python bash sh make
+    cmake gcc g++ nvcc gdb perf pdflatex latexmk bibtex biber pdftotext pdfinfo pdftoppm squeue sacct sinfo sacctmgr
+    sreport sstat seff sshare sprio scontrol sbatch srun module ml quota hpchub-size git gh ssh scp rsync curl wget
+    kill pkill codex claude""".split())
+DEFAULTS = 2  # guard.json's "defaults": the suggestion a list was saved under (none: an older HPC Hub's)
+
+
 def defaults() -> set[str]:
-    return set(KNOWN)
+    return set(SUGGESTED)
+
+
+def _rules(perm: dict, key: str) -> list[str]:
+    """A rule list as Claude reads it: one rule written as a string is that rule; anything else that isn't a list of
+    strings holds no rules (a hand edit or another tool: the page still opens, and saving keeps the strings)."""
+    value = perm.get(key)
+    if isinstance(value, str):
+        value = [value]
+    return [r for r in value if isinstance(r, str)] if isinstance(value, list) else []
+
+
+def _asks(value) -> set[str]:
+    """guard.json's ask list: one ask written as a string is that ask (not its letters); only the asks we know."""
+    if isinstance(value, str):
+        value = [value]
+    return {a for a in value if isinstance(a, str) and a in ASKS} if isinstance(value, list) else set()
 
 
 def parse(settings_text: str, guard_text: str) -> Permissions:
@@ -85,7 +125,7 @@ def parse(settings_text: str, guard_text: str) -> Permissions:
         applog.note(f"Permissions: ~/{SETTINGS} on the cluster isn't a JSON object: it is read as empty")
         settings = {}
     perm = settings.get("permissions") if isinstance(settings.get("permissions"), dict) else {}
-    allowed = {m.group(1) for r in perm.get("allow", []) if isinstance(r, str) and (m := RULE.match(r))}
+    allowed = {m.group(1) for r in _rules(perm, "allow") if (m := RULE.fullmatch(r))}
     try:
         guard = json.loads(guard_text) if guard_text.strip() else None
     except ValueError as e:
@@ -97,22 +137,27 @@ def parse(settings_text: str, guard_text: str) -> Permissions:
     has_hook = GUARD.split("/")[-1] in json.dumps(settings.get("hooks", {}))
     if not has_hook:  # never set up by HPC Hub: start from the suggested list
         return Permissions(allowed=allowed or defaults(), accept_edits=True, settings=settings)
-    return Permissions(allowed=allowed, trash=bool(guard.get("trash", True)) if guard else True,
-                       ask=set(guard.get("ask", [])) if guard else set(ASKS),
-                       accept_edits=perm.get("defaultMode") == "acceptEdits", settings=settings)
+    migrated = False
+    if not (guard and guard.get("defaults") == DEFAULTS) and OLD_DEFAULT <= allowed:
+        allowed, migrated = (allowed - OLD_DEFAULT) | defaults(), True
+    return Permissions(allowed=allowed, trash=guard.get("trash", True) is not False if guard else True,
+                       ask=_asks(guard.get("ask", [])) if guard else set(ASKS),
+                       accept_edits=perm.get("defaultMode") == "acceptEdits", settings=settings, migrated=migrated)
 
 
 def apply(p: Permissions) -> dict:
     """settings.json with our choices; rules and keys we don't manage are kept."""
     s = json.loads(json.dumps(p.settings))
-    perm = s.setdefault("permissions", {})
-    ours = lambda r: bool(RULE.match(r))  # noqa: E731
+    if not isinstance(s.get("permissions"), dict):  # a shape Claude doesn't write: ours replaces it (.bak keeps it)
+        s["permissions"] = {}
+    perm = s["permissions"]
+    ours = lambda r: bool(RULE.fullmatch(r))  # noqa: E731
     allowed = set(p.allowed) | ({"trash"} if p.trash else set())
-    perm["allow"] = [r for r in perm.get("allow", []) if not ours(r)] + [f"Bash({c}:*)" for c in sorted(allowed)]
-    deny = [r for r in perm.get("deny", []) if r != "Bash(rm:*)"]
+    perm["allow"] = [r for r in _rules(perm, "allow") if not ours(r)] + [f"Bash({c}:*)" for c in sorted(allowed)]
+    deny = [r for r in _rules(perm, "deny") if r != "Bash(rm:*)"]
     perm["deny"] = deny + (["Bash(rm:*)"] if p.trash else [])
     managed_ask = {"Bash(scancel:*)", "Bash(git push --force:*)", "Bash(git push -f:*)"}
-    ask = [r for r in perm.get("ask", []) if r not in managed_ask]
+    ask = [r for r in _rules(perm, "ask") if r not in managed_ask]
     if "scancel" in p.ask:
         ask.append("Bash(scancel:*)")
     if "force_push" in p.ask:
@@ -122,7 +167,11 @@ def apply(p: Permissions) -> dict:
         perm["defaultMode"] = "acceptEdits"
     elif perm.get("defaultMode") == "acceptEdits":
         del perm["defaultMode"]
-    pre = s.setdefault("hooks", {}).setdefault("PreToolUse", [])
+    if not isinstance(s.get("hooks"), dict):
+        s["hooks"] = {}
+    if not isinstance(s["hooks"].get("PreToolUse"), list):
+        s["hooks"]["PreToolUse"] = []
+    pre = s["hooks"]["PreToolUse"]
     pre[:] = [h for h in pre if "guard.py" not in json.dumps(h)]
     pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 ~/{GUARD}"}]})
     return s
@@ -177,7 +226,7 @@ def _write(path: str, text: str, mode: str = "") -> str:
 def save_command(p: Permissions) -> str:
     """Writes the hook files; settings.json itself comes on stdin (it can hold API keys, and a command line
     shows in ps on the shared login node)."""
-    guard = {"trash": p.trash, "ask": sorted(p.ask)}
+    guard = {"trash": p.trash, "ask": sorted(p.ask), "defaults": DEFAULTS}
     steps = [
         "umask 077",  # settings.json can hold API keys: only you may read what we write
         "mkdir -p ~/.claude/hooks ~/.local/bin",
@@ -199,3 +248,24 @@ def save(ssh: SshMaster, p: Permissions) -> None:
                          timeout=60, env=ssh_bridge.env_for(argv), **no_window())
     if res.returncode != 0:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsNotSaved"))
+
+
+def migrate(ssh: SshMaster) -> bool:
+    """A list an older HPC Hub saved with its whole old suggestion (shells, interpreters, network tools) is saved again
+    with the narrow one, once; nothing else in the files changes. True when it was. Run before agents start."""
+    p = read(ssh)
+    if not p.migrated:
+        return False
+    save(ssh, p)
+    applog.note("Permissions: the old suggested allow list on the cluster was narrowed (no shells, interpreters or "
+                "network tools without asking); commands you added are kept")
+    return True
+
+
+def migrate_quietly(ssh: SshMaster) -> None:
+    """migrate before Claude starts; a cluster it fails on starts Claude as it is, and the log says why."""
+    try:
+        migrate(ssh)
+    except Exception as e:  # noqa: BLE001 - starting the agent goes on; the log says why
+        getattr(ssh, "log", applog.note)(f"Permissions: the old suggested allow list couldn't be narrowed: "
+                                         f"{type(e).__name__}: {e}")

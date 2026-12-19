@@ -3,18 +3,21 @@
 Wulver has scrontab off, so each schedule is a batch job that waits (sbatch --begin) and first queues its
 next run. Files: ~/.hpc-hub/schedules/<name>/{schedule.json, task.md, run.sbatch, enabled, logs/}."""
 
+import base64
 import json
 import re
 import shlex
+import subprocess
 from dataclasses import asdict, dataclass, field, fields, replace
 
 from ..compute import limits, slurm_args
 from ..compute.job_text import joined
-from ..core import applog
+from ..core import applog, hub_dir, ssh_bridge
 from ..core.config import AgentSettings, ComputeProfile
+from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
-from .ask_all import headless, shell_path
+from .ask_all import OWN_FOLDER, headless, shell_path
 from .catalog import BY_ID, Agent
 
 ROOT = ".hpc-hub/schedules"  # under $HOME
@@ -119,9 +122,12 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         '  sbatch --quiet --begin="$(next_run)" "$DIR/run.sbatch"',
         "fi",
         'OUT="$DIR/logs"',
-        'mkdir -p "$OUT"',
+        f'{hub_dir.PRIVATE} && mkdir -p "$OUT"',  # ~/.hpc-hub only yours, even if something made it open before
         f"cd {shell_path(s.folder)} || exit 1",
-        f'{headless(agent, settings, chr(34) + "$DIR/task.md" + chr(34))} > "$OUT/$(date +%F-%H%M).md" 2>&1',
+        'LOG="$OUT/$(date +%F-%H%M).md"',
+        OWN_FOLDER,
+        'hpchub_own_folder > "$LOG" 2>&1 || exit 1  # its agent files are yours alone: the log says why not',
+        f'{headless(agent, settings, chr(34) + "$DIR/task.md" + chr(34))} > "$LOG" 2>&1',
     ])
     lines = ["#!/bin/bash -l", f"#SBATCH --job-name={s.job_name}", '#SBATCH --output=logs/slurm-%j.out']
     lines += slurm_args.sbatch_lines(replace(profile, time=limits.slurm_time(s.minutes)))
@@ -149,16 +155,23 @@ def profile_for(s: Schedule, base: ComputeProfile) -> ComputeProfile:
     return p
 
 
+def save_input(s: Schedule) -> str:
+    """What save_command reads on stdin: schedule.json and task.md, one base64 line each. They hold the task, which
+    stays off the command line."""
+    return "\n".join(base64.b64encode(x.encode()).decode() for x in (json.dumps(asdict(s)), s.task)) + "\n"
+
+
 def save_command(s: Schedule, settings: AgentSettings, profile: ComputeProfile) -> str:
-    """Write the schedule's files, then (re)queue it: cancel the waiting job, submit for the next time."""
+    """Write the schedule's files (schedule.json and task.md from save_input on stdin), then (re)queue it: cancel the
+    waiting job, submit for the next time. The folder is only yours: its task is."""
     agent = BY_ID[s.agent]
     profile = profile_for(s, profile)
     d = folder_of(s.name)
-    meta = json.dumps(asdict(s))
     steps = [
-        f"mkdir -p {d}/logs",
-        f"printf %s {shlex.quote(meta)} > {d}/schedule.json",
-        f"printf %s {shlex.quote(s.task)} > {d}/task.md",
+        f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {d}/logs && chmod 700 {d}",
+        "{ IFS= read -r meta && IFS= read -r task; }",
+        f'printf %s "$meta" | base64 -d > {d}/schedule.json',
+        f'printf %s "$task" | base64 -d > {d}/task.md',
         f"printf %s {shlex.quote(script(s, agent, settings, profile))} > {d}/run.sbatch",
         f"scancel --quiet --state=PENDING --name={shlex.quote(s.job_name)} 2>/dev/null; true",
     ]
@@ -169,7 +182,17 @@ def save_command(s: Schedule, settings: AgentSettings, profile: ComputeProfile) 
                   f'sbatch --parsable --begin="$(next_run)" run.sbatch']
     else:
         steps.append(f"rm -f {d}/enabled")
-    return " && ".join(steps[:4]) + "; " + "; ".join(steps[4:])
+    return " && ".join(steps[:5]) + "; " + "; ".join(steps[5:])
+
+
+def save(ssh: SshMaster, s: Schedule, settings: AgentSettings, profile: ComputeProfile, failed: str) -> str:
+    """save_command with save_input on its stdin. Its output (the job id); ValueError with the cluster's words."""
+    argv = ssh.node_argv(save_command(s, settings, profile))
+    res = subprocess.run(argv, input=save_input(s), capture_output=True, text=True, timeout=60,
+                         env=ssh_bridge.env_for(argv), **no_window())
+    if res.returncode != 0:
+        raise ValueError(res.stderr.strip() or failed)
+    return res.stdout.strip()
 
 
 def run_now_command(name: str) -> str:
