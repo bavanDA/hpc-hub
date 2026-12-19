@@ -13,7 +13,7 @@ mkdir -p /run/sshd /run/lab
 # here so the address is in it: pam_exec gives the program only PAM's environment.
 cat > /run/lab/duo-said <<SAID
 #!/bin/sh
-exec curl -sf --max-time 5 "http://$LAB_DUO_IP:8080/said?origin=ssh&user=\$PAM_USER"
+exec curl -sfG --max-time 5 --data-urlencode origin=ssh --data-urlencode "user=\$PAM_USER" "http://$LAB_DUO_IP:8080/said"
 SAID
 chmod 755 /run/lab/duo-said
 cat > /etc/pam.d/sshd <<'PAM'
