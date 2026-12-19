@@ -22,8 +22,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 REPO = "bavanDA/hpc-hub"
 # changed since the beta, these need a new build: the window's Rust, what it bundles, the backend's libraries
+# hpc_hub/core/fixload.py loads a fix, so the build's own copy is always the one that runs (packaging/backend.py)
 NEEDS_BUILD = ("app/src-tauri/", "app/vpn-helper/", "packaging/backend", "packaging/build_backend.py",
-               "packaging/requirements-backend.txt", "packaging/locks/", "packaging/tauri.", "pyproject.toml", "bin/")
+               "packaging/requirements-backend.txt", "packaging/locks/", "packaging/tauri.", "pyproject.toml", "bin/",
+               "hpc_hub/core/fixload.py")
 
 
 def needs_build(changed: list[str]) -> list[str]:
