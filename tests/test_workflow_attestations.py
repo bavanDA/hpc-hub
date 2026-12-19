@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-ATTEST = "uses: actions/attest-build-provenance@v4"
+ATTEST = "uses: actions/attest-build-provenance@"  # pinned by commit (test_workflow_pinning.py)
 PERMISSIONS = "    permissions:\n      contents: write\n"
 RECORDS = "      id-token: write\n      attestations: write\n"
 
