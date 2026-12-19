@@ -7388,6 +7388,8 @@
         "groupAtLimit": "Waiting: your group is at its limit",
         "queueAtLimit": "Waiting: this queue is at its limit",
         "nodesDown": "Waiting: its nodes are down",
+        "priorityRefused": "Won't start: this queue doesn't take its priority",
+        "accountRefused": "Won't start: this queue doesn't take its group",
         "start": "Waiting to start",
         "slurm": "Waiting: {reason}"
       },
