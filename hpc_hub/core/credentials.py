@@ -147,6 +147,9 @@ def clear(cluster_id: str, kind: str) -> None:
     attrs = _attrs(cluster_id, kind)
     try:
         _clear(attrs)
+    except Exception as e:
+        if not no_service(e):  # with no Secret Service nothing was saved: cleared already (D03)
+            raise
     finally:
         _forget(attrs)  # even when the clear failed: the keyring is asked again
 

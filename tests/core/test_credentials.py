@@ -116,8 +116,6 @@ def test_the_hubs_start_logs_no_traceback_without_a_secret_service(monkeypatch, 
     assert "Traceback" not in capsys.readouterr().err
 
 
-@pytest.mark.xfail(strict=True, reason="D03 sibling: clearing a login (Forget, Reset) with no Secret Service raised, "
-                   "though nothing can be saved there to clear")
 def test_clearing_with_no_secret_service_is_done_already(monkeypatch, capsys):
     _no_secret_service(monkeypatch)
     credentials.clear("c1", credentials.SSH)
