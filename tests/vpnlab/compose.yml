@@ -1,0 +1,139 @@
+# The fake VPN lab (tests/vpnlab/README.md). lab.py starts it with LAB_SRC (this folder), LAB_RUN (certificates and
+# configs made for the run) and the run's made-up secrets. The laptop is the machine running the tests: it reaches
+# the "outside" network only, and the campus network only through a VPN.
+name: hpchub-vpnlab
+
+x-box: &box
+  image: ${LAB_IMAGE:-hpchub-vpnlab:latest}
+  pull_policy: never
+  init: true
+  restart: "no"
+  volumes:
+    - ${LAB_SRC:?}:/lab/src:ro
+    - ${LAB_RUN:?}:/lab/run:ro
+
+x-env: &env
+  LAB_USER: jdoe
+  LAB_PASSWORD: ${LAB_PASSWORD:?}
+  LAB_RADIUS_SECRET: ${LAB_RADIUS_SECRET:?}
+  LAB_OIDC_SECRET: ${LAB_OIDC_SECRET:?}
+  PYTHONUNBUFFERED: "1"
+
+x-gateway: &gateway
+  <<: *box
+  cap_add: [NET_ADMIN]
+  devices: ["/dev/net/tun:/dev/net/tun"]
+  sysctls:
+    net.ipv4.ip_forward: "1"
+  healthcheck:
+    test: ["CMD", "curl", "-sk", "-o", "/dev/null", "https://127.0.0.1/"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+networks:
+  outside:
+    ipam:
+      config: [{subnet: 172.30.0.0/24}]
+  campus:
+    internal: true
+    driver_opts:
+      # no address of the laptop's on this network (Docker 28): it reaches the campus only through a VPN
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config: [{subnet: 10.20.0.0/24}]
+
+services:
+  duo:
+    <<: *box
+    environment:
+      <<: *env
+      LAB_DUO_ADDRS: "172.30.0.21,10.20.0.21"  # RADIUS on its own two addresses only
+    command: ["python3", "/lab/src/services/duo.py"]
+    networks:
+      outside: {ipv4_address: 172.30.0.21}
+      campus: {ipv4_address: 10.20.0.21}
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/health"]
+      interval: 1s
+      retries: 30
+
+  idp:
+    <<: *box
+    environment:
+      <<: *env
+      LAB_CERT: /lab/run/certs/idp.pem
+      LAB_KEY: /lab/run/certs/idp.key
+      LAB_DUO_URL: http://172.30.0.21:8080
+    command: ["python3", "/lab/src/services/idp.py"]
+    networks:
+      outside:
+        ipv4_address: 172.30.0.20
+        aliases: [idp.example.edu]
+    healthcheck:
+      test: ["CMD", "curl", "-sfk", "https://127.0.0.1/health"]
+      interval: 1s
+      retries: 30
+
+  asa:
+    <<: *box
+    environment:
+      <<: *env
+      LAB_CERT: /lab/run/certs/asa.pem
+      LAB_KEY: /lab/run/certs/asa.key
+    command: ["python3", "/lab/src/services/asa.py"]
+    networks:
+      outside: {ipv4_address: 172.30.0.12}
+    healthcheck:
+      test: ["CMD", "curl", "-sfk", "https://127.0.0.1/health"]
+      interval: 1s
+      retries: 30
+
+  campus22:
+    <<: *box
+    environment: *env
+    command: ["python3", "/lab/src/services/campus22.py"]
+    networks:
+      outside: {ipv4_address: 172.30.0.22}
+      campus: {ipv4_address: 10.20.0.22}
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/health"]
+      interval: 1s
+      retries: 30
+
+  dns:
+    <<: *box
+    command: ["sh", "/lab/src/image/dns.sh"]
+    networks:
+      campus: {ipv4_address: 10.20.0.53}
+
+  login:
+    <<: *box
+    environment:
+      <<: *env
+      LAB_DUO_IP: 10.20.0.21
+    command: ["sh", "/lab/src/image/login.sh"]
+    networks:
+      campus: {ipv4_address: 10.20.0.11}
+    healthcheck:
+      test: ["CMD", "sh", "-c", "ss -ltn | grep -q ':22 '"]
+      interval: 1s
+      retries: 30
+
+  gw-a:
+    <<: *gateway
+    command: ["sh", "/lab/src/image/gw.sh", "gw-a", "10.30.0.0/24"]
+    networks:
+      outside: {ipv4_address: 172.30.0.10}
+      campus: {ipv4_address: 10.20.0.2}
+    depends_on:
+      duo: {condition: service_healthy}
+
+  gw-sso:
+    <<: *gateway
+    command: ["sh", "/lab/src/image/gw.sh", "gw-sso", "10.31.0.0/24"]
+    networks:
+      outside: {ipv4_address: 172.30.0.14}
+      campus: {ipv4_address: 10.20.0.3}
+    depends_on:
+      idp: {condition: service_healthy}
