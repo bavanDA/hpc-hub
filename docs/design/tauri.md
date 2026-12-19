@@ -23,7 +23,7 @@ One app that looks good on all three systems. The screens are rebuilt as a web U
 | Piece | Linux | macOS | Windows |
 |---|---|---|---|
 | Secrets | `keyring` (Secret Service) | `keyring` (Keychain) | `keyring` (Credential Manager) |
-| SSH | OpenSSH ControlMaster | OpenSSH ControlMaster | asyncssh (no ControlMaster in Windows OpenSSH) |
+| SSH | asyncssh, the closed login, in the SSH keeper | the same | the same |
 | VPN | NetworkManager | openconnect with an admin helper | openconnect + wintun, admin |
 
 ## How a feature is built
@@ -92,14 +92,16 @@ Each step ships with the GTK app still working, until the Tauri app has every pa
 8. Experimental: LaTeX (with PDF viewer), skills, scheduled agents. **Done**
 9. macOS: Keychain (done, through `keyring`), VPN (openconnect needs an admin helper), first test on a Mac.
 10. Windows. **Backend and terminals done, not yet run on a real Windows machine.**
-    - SSH: `core/ssh_async.py`, which `core/ssh.new_master` picks on Windows (`HPC_HUB_SSH=asyncssh` tries it
-      anywhere). One asyncssh connection per cluster: your keys in `%USERPROFILE%\.ssh` and the agent, then
-      keyboard-interactive or password, answered by the session's own questions (password, Duo push, code);
-      known_hosts like `accept-new`; keepalives every 30 s. Quick commands use shells kept open on it (the
-      fastshell protocol), the rest channels of their own; `forward()` is asyncssh port forwarding. Code that
-      starts `ssh.argv()` or `copy_argv()` itself (uploads, saves, transfers, salloc) gets `core/ssh_bridge.py`,
-      which runs the command, or an SFTP copy, on that connection through a loopback socket guarded by a secret
-      in the environment (`hpc-hub-backend --ssh-bridge` when frozen). Linux and macOS keep OpenSSH.
+    - SSH: `core/ssh_async.py`, which `core/ssh.new_master` picks on every system since 2026-12-19 (Linux and macOS
+      used OpenSSH's ControlMaster before; `HPC_HUB_SSH=openssh` still picks that one, for the tests' OpenSSH
+      stand-in; see "The closed login" below). One asyncssh connection per cluster: your keys in
+      `%USERPROFILE%\.ssh` (`~/.ssh`) and the agent, then keyboard-interactive or password, answered by the
+      session's own questions (password, Duo push, code); known_hosts like `accept-new`; keepalives every 15 s.
+      Quick commands use shells kept open on it (the fastshell protocol), the rest channels of their own;
+      `forward()` is asyncssh port forwarding. Code that starts `ssh.argv()` or `copy_argv()` itself (uploads,
+      saves, transfers, salloc) gets `core/ssh_bridge.py`, which runs the command, or an SFTP copy, on that
+      connection through a loopback socket guarded by a secret in the environment (`hpc-hub-backend --ssh-bridge`
+      when frozen).
     - Terminals: there `argv(tty=True)` is `["hpc-hub-channel", cluster, command]`, and
       `components/terminals/pty.ts` opens it with `terminals.open_channel` (a PTY channel on the connection;
       `terminals.write`, `resize`, `close`; output as `term-data` and `term-exit` events) instead of Rust's PTY.
@@ -117,3 +119,36 @@ Each step ships with the GTK app still working, until the Tauri app has every pa
       - The in-app VPN sign-in window can't fill your login there (`sso.rs` reads the askpass socket).
       - VPN: openconnect with wintun, as admin.
 11. Remove the GTK screens, once the Tauri app has been used for real on Linux.
+
+## The closed login (Linux, macOS and Windows)
+
+Until 2026-12-19 Linux and macOS signed in with an OpenSSH ControlMaster per cluster (`core/ssh.py` `SshMaster`):
+a socket, `cm-<cluster>` in the runtime folder (`$XDG_RUNTIME_DIR/hpc-hub`, or `/tmp/hpc-hub-<uid>/hpc-hub`, 0700
+and yours). Other people on the computer (root aside) couldn't reach it, but any program running as you could:
+`ssh -S <socket> -O check x`, then `ssh -S <socket> cluster command`, `-O forward` and `scp -o ControlPath=...`
+ran on the cluster with your login, never asked for a password or Duo, and left no trace in HPC Hub.
+
+Every system now signs in as Windows did: one asyncssh connection per cluster, in the SSH keeper
+(`core/ssh_keeper.py`), a process of HPC Hub's own that outlives app restarts, updates and quick fixes as the
+ControlMaster did. Nothing on disk leads to it:
+
+- The keeper's control port (127.0.0.1) answers only its 256-bit token, which the backend hands it on a pipe and
+  keeps in the system's keyring (Keychain, Secret Service, Credential Manager), never in a file, an argument or the
+  environment. `ssh-keeper.json` holds only its pid and port.
+- Commands HPC Hub starts as local programs (`ssh.argv()`, `copy_argv()`: saves, uploads, downloads, transfers,
+  salloc, the CPU monitor) go through `core/ssh_bridge.py` with a separate bridge token, put only in that bridge
+  process's environment (`ssh_bridge.env_for`). Every other program HPC Hub starts gets `clean_env()`.
+- Terminals are PTY channels the backend streams (`terminals.open_channel`), not a local ssh. Port forwards
+  (VS Code and desktop links) are asyncssh's, on 127.0.0.1, as OpenSSH's `-O forward` was.
+- At start the backend ends the ControlMasters an older HPC Hub left running and removes their sockets
+  (`ssh.close_old_masters`): you sign in once more after the update.
+
+What it doesn't stop: a program running as you that sets out to steal the login can still read the keeper's token
+from an unlocked Secret Service or Credential Manager (macOS's Keychain asks you before another program reads it),
+read a bridge process's environment while one runs, or attach a debugger to HPC Hub. That takes an attack aimed at
+HPC Hub; before, one `ssh -S` did it. Forwarded ports on 127.0.0.1 are open to local programs, as before.
+
+Differences from OpenSSH that remain: asyncssh reads `~/.ssh/config` but ignores the options it doesn't know
+(`ControlMaster`, `ControlPath`, `UseKeychain`, ...); it checks `~/.ssh/known_hosts` only (not
+`/etc/ssh/ssh_known_hosts`; a new host is added, `accept-new`); and a key with a passphrase that isn't in your
+SSH agent is skipped instead of asked for.
