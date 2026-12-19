@@ -155,7 +155,9 @@ def parse_session(xml: str, set_cookies: list[str] = ()) -> str:
     """The VPN session: an ASA's <session-token>, or ocserv's, which comes only as Set-Cookie: webvpn= (V04)."""
     token = _tag(xml, "session-token") or webvpn_cookie(list(set_cookies))
     if token:
-        return token
+        # named: openconnect splits the cookie it's given on its first '=', and ocserv's is base64, often ending in
+        # one; "webvpn=<token>" is what openconnect itself keeps a session-token as, so an ASA's is the same to it
+        return f"webvpn={token}"
     msg = _tag(xml, "message") or _tag(xml, "error") or t("backend.vpn.signInRefused")
     raise SsoError(msg)
 

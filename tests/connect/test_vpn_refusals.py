@@ -39,9 +39,9 @@ OCSERV = textwrap.dedent(f"""
     while pw != "pw":  # ocserv shows the form again after a wrong password
         sys.stderr.write("Login failed.\\nPlease enter your username and password.\\n")
         pw = ask("Password:")
-    if mode == "challenge":  # a RADIUS Access-Challenge: Duo's menu is the form's message, the field "Password2:"
+    if mode.startswith("challenge"):  # a RADIUS Access-Challenge: Duo's menu is the form's message, then a field
         sys.stderr.write("{MENU}\\n")
-        got = ask("Password2:")
+        got = ask("Password:" if mode == "challenge-plain" else "Password2:")
         open(os.environ["FAKE_VPN_LOG"], "a").write(got + "\\n")
         if got not in ("1", "push"):
             sys.stderr.write("Login failed.\\n"); sys.exit(1)
@@ -122,6 +122,15 @@ def test_the_vpns_duo_menu_asked_as_password2_is_answered_as_duo(monkeypatch, ga
     assert log.read_text() == "1\n"  # the menu's push line, as Settings' Duo method says
 
 
+@pytest.mark.xfail(strict=True, reason="V02: ocserv 1.x labels the RADIUS challenge's field \"Password:\" (seen in "
+                   "the VPN lab), so Duo's menu, the form's message, went unseen and the push was a wrong password")
+def test_the_vpns_duo_menu_asked_as_a_plain_password_is_answered_as_duo(monkeypatch, gateway):
+    monkeypatch.setenv("FAKE_OC_MODE", "challenge-plain")
+    v, log = gateway
+    assert sign_in(v)["COOKIE"] == "abc=123"
+    assert log.read_text() == "1\n"
+
+
 @pytest.mark.parametrize("label", ["Password2:", "Password 2:", "password2:"])
 def test_a_numbered_second_password_field_is_duo(label):
     assert prompts.classify(label) == prompts.DUO
@@ -155,8 +164,6 @@ def openconnect_sends(cookie: str) -> str | None:
     return found.get("webvpn")
 
 
-@pytest.mark.xfail(strict=True, reason="V04: ocserv's webvpn cookie is base64 and may end in '='; handed to "
-                   "openconnect bare, its first '=' splits it and the gateway gets no cookie ('no cookie found')")
 def test_the_app_page_takes_ocservs_webvpn_cookie():
     cookies = ["webvpn=; Secure; HttpOnly", "webvpn=AbC+123/session==; Secure; HttpOnly",
                "webvpncontext=x; Secure"]
