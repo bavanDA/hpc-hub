@@ -65,7 +65,8 @@ pub struct Verified {
 fn plain_path(rel: &str) -> Result<PathBuf, String> {
     let parts: Vec<&str> = rel.split('/').collect();
     let path: PathBuf = parts.iter().collect();
-    let plain = parts.iter().all(|p| !p.is_empty() && !p.contains('\\'))
+    // an empty part ("a//b", "a/", "") drops out of `path`, so the count below refuses it too
+    let plain = parts.iter().all(|p| !p.contains('\\'))
         && path.components().count() == parts.len()
         && path.components().all(|c| matches!(c, Component::Normal(_)));
     if plain { Ok(path) } else { Err(format!("{rel:?} is not a path inside the openconnect folder")) }
@@ -549,13 +550,15 @@ mod tests {
         let (t, from, _to) = bundle("odd");
         let (bin, lib) = (sha256::hex(b"bin"), sha256::hex(b"lib"));
         fs::write(t.0.join("from/outside"), "bin").unwrap(); // what each path below would reach: right hash
+        #[cfg(unix)]
+        fs::write(from.join("lib\\libx.dylib"), "lib").unwrap(); // a name on Unix; on Windows, lib/libx.dylib
         let outside = t.0.join("from/outside").to_string_lossy().into_owned();
         assert!(read_verified(&from, &[]).is_err(), "a helper built without the list installs nothing");
         let prog = format!("lib/../{PROG}");
         let here = format!("./{PROG}");
         for (path, h) in [
             ("missing", &bin), ("../outside", &bin), (prog.as_str(), &bin), (outside.as_str(), &bin),
-            (here.as_str(), &bin), ("lib//libx.dylib", &lib), ("lib/", &lib), ("", &bin),
+            (here.as_str(), &bin), ("lib//libx.dylib", &lib), ("lib/", &lib), ("", &bin), ("lib\\libx.dylib", &lib),
         ] {
             let with_program = [(PROG, bin.as_str(), true), (path, h.as_str(), false)];
             assert!(read_verified(&from, &with_program).is_err(), "{path}");
