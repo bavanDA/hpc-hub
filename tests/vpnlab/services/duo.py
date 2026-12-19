@@ -3,7 +3,10 @@
 - RADIUS (UDP 1812), as a Duo authentication proxy speaks it: the VPN gateway (ocserv, gw-a) and the login node's
   sshd (pam_radius_auth) send the username and password here. The password is checked, then either a push goes out
   at once ("auto", Duo's automatic push) or an Access-Challenge carries Duo's menu ("challenge"), whose answer
-  (1 push, 2 phone call, 3 texts, or a passcode) comes back in the next Access-Request.
+  (1 push, 2 phone call, 3 texts, or a passcode) comes back in the next Access-Request. pyrad (Debian's
+  python3-pyrad) reads and writes the packets, with radius.dictionary's few attributes: it shows the hidden
+  User-Password and signs each reply (Response Authenticator, and a Message-Authenticator for clients fixed for
+  BlastRADIUS); this file has no RADIUS crypto of its own.
 - The web sign-in's Duo page (idp.py) asks over HTTP: POST /web/push, GET /web/status.
 - Tests steer it and read it over HTTP (port 8080): /mode, /style, /maintenance, /pushes, /reset. The login
   node's PAM reads /said: why Duo last refused, which pam_duo shows and pam_radius_auth doesn't.
@@ -12,24 +15,22 @@ Modes per user, or per user and origin (vpn, ssh, web): approve, deny, after:N (
 answer, refused after N s), disabled, locked, passcode:CODE (only that passcode is taken; pushes are approved).
 Made-up user and texts only."""
 
-import hashlib
-import hmac
 import os
 import secrets
 import socket
-import struct
 import threading
 import time
 
 from common import Handler, env, log, serve
+from pyrad.dictionary import Dictionary
+from pyrad.packet import AccessAccept, AccessChallenge, AccessReject, AccessRequest, AuthPacket, PacketError
 
 NAME = "duo"
 USER = env("LAB_USER", "jdoe")
 PASSWORD = env("LAB_PASSWORD", "lab-password")
 SECRET = env("LAB_RADIUS_SECRET", "lab-radius-secret").encode()
 
-ACCESS_REQUEST, ACCESS_ACCEPT, ACCESS_REJECT, ACCESS_CHALLENGE = 1, 2, 3, 11
-USER_NAME, USER_PASSWORD, REPLY_MESSAGE, STATE, NAS_IDENTIFIER, MESSAGE_AUTHENTICATOR = 1, 2, 18, 24, 32, 80
+DICTIONARY = Dictionary(os.path.join(os.path.dirname(os.path.abspath(__file__)), "radius.dictionary"))
 
 MENU = ("Duo two-factor login for {user}\n\nEnter a passcode or select one of the following options:\n\n"
         " 1. Duo Push to XXX-XXX-1234\n 2. Phone call to XXX-XXX-1234\n 3. SMS passcodes to XXX-XXX-1234\n\n"
@@ -108,45 +109,21 @@ BRAIN = Brain()
 
 # -- RADIUS ----------------------------------------------------------------------------------------------------
 
-def attributes(data: bytes) -> list[tuple[int, bytes]]:
-    out, i = [], 0
-    while i + 2 <= len(data):
-        kind, size = data[i], data[i + 1]
-        if size < 2:
-            break
-        out.append((kind, data[i + 2:i + size]))
-        i += size
-    return out
+def raw(request: AuthPacket, name: str) -> bytes:
+    """The first value of attribute name as sent, or b"" (by its number: pyrad decodes nothing)."""
+    return request.get(DICTIONARY.attributes[name].code, [b""])[0]
 
 
-def hidden_password(value: bytes, authenticator: bytes) -> str:
-    """User-Password (RFC 2865 5.2): 16-byte blocks XORed with MD5(secret + the previous block)."""
-    out, last = b"", authenticator
-    for i in range(0, len(value), 16):
-        block = value[i:i + 16]
-        # RFC 2865 fixes MD5 here, so the fake RADIUS server has to use it too (a test-only fake, no real secret)
-        pad = hashlib.md5(SECRET + last).digest()
-        out += bytes(a ^ b for a, b in zip(block, pad))
-        last = block
-    return out.rstrip(b"\0").decode(errors="replace")
-
-
-def packet(code: int, ident: int, request_auth: bytes, attrs: list[tuple[int, bytes]]) -> bytes:
-    """A reply with a Message-Authenticator (RFC 3579; clients fixed for BlastRADIUS may insist) and its Response
-    Authenticator."""
-    body = b"".join(struct.pack("BB", k, len(v) + 2) + v for k, v in attrs)
-    body += struct.pack("BB", MESSAGE_AUTHENTICATOR, 18) + b"\0" * 16
-    head = struct.pack("!BBH", code, ident, 20 + len(body))
-    mac = hmac.new(SECRET, head + request_auth + body, hashlib.md5).digest()
-    body = body[:-16] + mac
-    # RFC 2865 3's Response Authenticator is MD5 by definition: a test-only fake server, no real secret
-    response_auth = hashlib.md5(head + request_auth + body + SECRET).digest()
-    return head + response_auth + body
-
-
-def messages(text: str) -> list[tuple[int, bytes]]:
+def messages(text: str) -> list[bytes]:
+    """Reply-Message values: text in pieces of at most 253 bytes, an attribute's most."""
     data = text.encode()
-    return [(REPLY_MESSAGE, data[i:i + 253]) for i in range(0, len(data), 253)] if data else []
+    return [data[i:i + 253] for i in range(0, len(data), 253)]
+
+
+def challenge_token() -> bytes:
+    """A new State for a challenge, as hex text: pyrad decodes an octets value that starts with "0x" as hex, and
+    random bytes could."""
+    return secrets.token_hex(16).encode()
 
 
 def origin_of(nas: str) -> str:
@@ -154,55 +131,66 @@ def origin_of(nas: str) -> str:
 
 
 def answer(data: bytes) -> bytes | None:
-    if len(data) < 20 or data[0] != ACCESS_REQUEST:
+    try:
+        request = AuthPacket(secret=SECRET, dict=DICTIONARY, packet=data)
+    except PacketError:
+        return None  # not a RADIUS packet: dropped, as RFC 2865 says
+    if request.code != AccessRequest:
         return None
-    ident, request_auth = data[1], data[4:20]
-    attrs = dict(attributes(data[20:]))
-    user = attrs.get(USER_NAME, b"").decode(errors="replace")
-    password = hidden_password(attrs.get(USER_PASSWORD, b""), request_auth)
-    origin = origin_of(attrs.get(NAS_IDENTIFIER, b"").decode(errors="replace"))
-    state = attrs.get(STATE)
+    user = raw(request, "User-Name").decode(errors="replace")
+    password = request.PwDecrypt(raw(request, "User-Password"))
+    origin = origin_of(raw(request, "NAS-Identifier").decode(errors="replace"))
+    state = raw(request, "State") or None
 
-    def reply(code: int, text: str = "", extra: list[tuple[int, bytes]] | None = None, duo: bool = True) -> bytes:
-        log(NAME, f"RADIUS {origin} {user}: {({2: 'accept', 3: 'reject', 11: 'challenge'})[code]} {text[:40]!r}")
-        if code == ACCESS_REJECT and duo and text:
+    def reply(code: int, text: str = "", token: bytes = b"", duo: bool = True) -> bytes:
+        log(NAME, f"RADIUS {origin} {user}: "
+                  f"{({AccessAccept: 'accept', AccessReject: 'reject', AccessChallenge: 'challenge'})[code]} "
+                  f"{text[:40]!r}")
+        if code == AccessReject and duo and text:
             with BRAIN.lock:  # for the login node's PAM to show, as pam_duo does (image/login.sh)
                 BRAIN.said[f"{user}@{origin}"] = text
-        return packet(code, ident, request_auth, [*(extra or []), *messages(text)])
+        out = request.CreateReply()
+        out.code = code
+        if token:
+            out.AddAttribute("State", token)
+        for piece in messages(text):
+            out.AddAttribute("Reply-Message", piece)
+        out.add_message_authenticator()  # last, as before; ReplyPacket fills it in, then the Response Authenticator
+        return out.ReplyPacket()
 
     if state is None:
         ok, why = BRAIN.first_factor(user, password, origin)
         if not ok:
-            return reply(ACCESS_REJECT, why, duo=False)  # the password's no: nothing of Duo's to show
+            return reply(AccessReject, why, duo=False)  # the password's no: nothing of Duo's to show
         if off := BRAIN.account_off(user, origin):
-            return reply(ACCESS_REJECT, off)
+            return reply(AccessReject, off)
         with BRAIN.lock:
             style = BRAIN.styles.get(origin, "challenge")
         if style == "auto":
             ok, said = BRAIN.push(user, origin)
-            return reply(ACCESS_ACCEPT if ok else ACCESS_REJECT, said)
-        token = secrets.token_bytes(16)
+            return reply(AccessAccept if ok else AccessReject, said)
+        token = challenge_token()
         with BRAIN.lock:
             BRAIN.challenges[token] = user
-        return reply(ACCESS_CHALLENGE, MENU.format(user=user), [(STATE, token)])
+        return reply(AccessChallenge, MENU.format(user=user), token)
 
     with BRAIN.lock:
         owner = BRAIN.challenges.pop(state, None)
     if owner != user:
-        return reply(ACCESS_REJECT, "Unknown sign-in")
+        return reply(AccessReject, "Unknown sign-in")
     choice = password.strip()
     if choice in ("1", "push", "2", "phone"):
         ok, said = BRAIN.push(user, origin, "push" if choice in ("1", "push") else "phone")
-        return reply(ACCESS_ACCEPT if ok else ACCESS_REJECT, said)
+        return reply(AccessAccept if ok else AccessReject, said)
     if choice in ("3", "sms"):
-        token = secrets.token_bytes(16)
+        token = challenge_token()
         with BRAIN.lock:
             BRAIN.challenges[token] = user
             BRAIN.pushes.append({"user": user, "origin": origin, "kind": "sms", "at": time.time(), "result": "sent"})
-        return reply(ACCESS_CHALLENGE, "New SMS passcodes sent.\n" + MENU.format(user=user), [(STATE, token)])
+        return reply(AccessChallenge, "New SMS passcodes sent.\n" + MENU.format(user=user), token)
     if BRAIN.passcode(user, origin, choice):
-        return reply(ACCESS_ACCEPT)
-    return reply(ACCESS_REJECT, "Incorrect passcode. Please try again.")
+        return reply(AccessAccept)
+    return reply(AccessReject, "Incorrect passcode. Please try again.")
 
 
 def radius(port: int = 1812, addresses: str = "127.0.0.1") -> None:
