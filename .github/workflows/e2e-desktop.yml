@@ -137,11 +137,18 @@ jobs:
         run: ./app/e2e/edgedriver.ps1 "$env:RUNNER_TEMP\edgedriver"
       - run: npm ci --ignore-scripts
         working-directory: app
-      - name: The app (debug build)
+      # The window's own WebView2 arguments (wry's, kept here) displace the ones msedgedriver passes in
+      # WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, so its debugging port never opened ("DevToolsActivePort file doesn't
+      # exist", 2026-12-19). This build alone adds the port to them; the user data folder still comes from the driver.
+      - name: The app (debug build, with WebView2's debugging port for the driver)
         working-directory: app
         run: |
           mkdir -p src-tauri/vpn  # tauri.windows.conf.json ships it
-          npx tauri build --debug --no-bundle
+          node -e "const c = require('./src-tauri/tauri.conf.json'), w = { ...c.app.windows[0], additionalBrowserArgs:
+            '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=0' };
+            require('fs').writeFileSync('e2e.tauri.json', JSON.stringify({ app: { windows: [w] } }))"
+          cat e2e.tauri.json
+          npx tauri build --debug --no-bundle --config e2e.tauri.json
       - name: The real app's checks
         timeout-minutes: 10
         run: |
