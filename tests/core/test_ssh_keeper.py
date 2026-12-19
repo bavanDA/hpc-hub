@@ -237,6 +237,35 @@ def test_a_lasting_copy_that_changed_or_isnt_only_yours_is_made_again(tmp_path, 
     assert copied.read_bytes() == b"fake-backend-v1"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="owners and modes: macOS and Linux")
+@pytest.mark.xfail(strict=True, reason="L49: on reuse only ssh/, the tag's folder and the file are checked; a "
+                   "folder above them (hpc-hub, ~/.local/share) that others may write to lets them swap ssh/")
+def test_a_lasting_copy_under_a_folder_others_may_change_is_not_used(tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    exe = app / "hpc-hub-backend"
+    exe.write_bytes(b"fake-backend-v1")
+    data = tmp_path / "data"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(ssh_keeper, "WINDOWS", False)
+    monkeypatch.setattr(ssh_keeper, "MAC", False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+    copied = ssh_keeper.lasting_exe(exe)
+    assert copied != exe
+    mode = lambda p: p.stat().st_mode & 0o7777  # noqa: E731
+
+    (data / "hpc-hub").chmod(0o777)  # HPC Hub's own folder: the copy is made again, in a folder only yours
+    assert ssh_keeper.lasting_exe(exe) == copied and mode(data / "hpc-hub") == 0o700
+
+    data.chmod(0o777)  # a folder of yours above it that anyone may change: no copy there is used, the app's own is
+    try:
+        assert ssh_keeper.lasting_exe(exe) == exe
+        data.chmod(0o1777)  # sticky (as /tmp): others can't rename what is yours in it
+        assert ssh_keeper.lasting_exe(exe) == copied
+    finally:
+        data.chmod(0o700)
+
+
 def test_keeper_state_file_and_env_never_leak_keeper_token(keeper):
     """ssh-keeper.json holds zero tokens; keeper_token never enters os.environ; bridge_token cannot call keeper RPC."""
     server, state_path = keeper
@@ -551,3 +580,25 @@ def test_a_restarted_backend_finds_the_keeper_with_a_stale_cached_token(keeper, 
     ssh_keeper._remember_token(state_path, 1, "stale" * 8)
     live = ssh_keeper._live_state(state_path)
     assert live is not None and live["token"] == server.token
+
+
+@pytest.mark.parametrize("bad", [b"[1]\n", b'"answer"\n', b"7\n", b"null\n"])
+@pytest.mark.xfail(strict=True, reason="VA-p02: a line that is JSON but not an object ends read_client with "
+                   "AttributeError and nobody answers the question, which then waits 600 s")
+def test_a_line_that_isnt_an_object_ends_the_sign_in_at_once(sshd, keeper, bad):
+    _server, state_path = keeper
+    state = ssh_keeper._live_state(state_path)
+    req = {"token": state["token"], "op": "connect", "cluster": "t", "host": "127.0.0.1", "port": sshd.port,
+           "username": "u", "timeout": 60}
+    with socket.create_connection(("127.0.0.1", state["port"]), timeout=20) as sock:
+        sock.sendall((json.dumps(req) + "\n").encode())
+        lines = sock.makefile("rb")
+        asked = 0
+        while True:
+            msg = json.loads(lines.readline())
+            if "ask" in msg:
+                asked += 1
+                sock.sendall(bad)
+            elif "error" in msg or msg.get("ok"):
+                break
+    assert asked == 1 and "error" in msg, msg
