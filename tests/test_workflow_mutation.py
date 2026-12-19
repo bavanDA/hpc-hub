@@ -47,7 +47,7 @@ def test_each_tool_reports_without_failing_the_pull_request(name):
     assert "    needs: targets\n" in j and "    continue-on-error: true\n" in j
     assert re.search(r"\n    timeout-minutes: \d+\n", j)
     assert f"if: needs.targets.outputs.{'ts' if name == 'typescript' else name} != ''" in j
-    summary = [s for s in j.split("\n      - ") if "mutation.py summary" in s]
+    summary = [s for s in j.split("\n      - ") if re.search(r'mutation\.py"? summary', s)]
     assert len(summary) == 1 and summary[0].startswith("if: always()") and '>> "$GITHUB_STEP_SUMMARY"' in summary[0]
 
 

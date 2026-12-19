@@ -61,11 +61,15 @@ jobs:
       # python .github/ci/mutation.py lock)
       - run: |
           pip install --require-hashes --only-binary :all: -r .github/ci/mutation/locks/mutmut-linux.txt
+      # A mutant can send git anywhere: GIT_CEILING_DIRECTORIES keeps git in mutants/ from finding the checkout
+      # (one rebased it once), and the summary runs a copy of mutation.py made before any mutant did
       - name: Mutants of the changed modules
         env:
           FILES: ${{ needs.targets.outputs.python }}
           TESTS: ${{ needs.targets.outputs.python_tests }}
+          GIT_CEILING_DIRECTORIES: ${{ github.workspace }}
         run: |
+          cp .github/ci/mutation.py "$RUNNER_TEMP/mutation.py"
           python .github/ci/mutation.py mutmut-config > setup.cfg
           cat setup.cfg
           code=0
@@ -76,7 +80,7 @@ jobs:
       - if: always()
         env:
           FILES: ${{ needs.targets.outputs.python }}
-        run: python .github/ci/mutation.py summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" mutants >> "$GITHUB_STEP_SUMMARY"
+        run: python "$RUNNER_TEMP/mutation.py" summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" mutants >> "$GITHUB_STEP_SUMMARY"
 
   typescript:
     name: mutation-typescript
