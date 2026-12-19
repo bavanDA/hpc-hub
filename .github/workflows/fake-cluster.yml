@@ -42,7 +42,7 @@ jobs:
       # whose limit for GitHub's shared addresses failed a job before (toomanyrequests, 2026-12-16)
       - name: The cluster's image from an earlier run
         id: image
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ~/fake-cluster-image
           key: fake-cluster-image-${{ hashFiles('tests/cluster/image/**') }}
@@ -54,6 +54,12 @@ jobs:
           docker compose -f tests/cluster/compose.yml build
           mkdir -p ~/fake-cluster-image
           docker save hpchub-fake-cluster:local -o ~/fake-cluster-image/image.tar
+      # saved now, not at the job's end: a failing test must not cost the next run the build
+      - if: steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/fake-cluster-image
+          key: fake-cluster-image-${{ hashFiles('tests/cluster/image/**') }}
       - name: The tests (they start the cluster and stop it)
         run: python -m pytest tests/cluster -v -rsx --durations=20 -p no:cacheprovider
         env:

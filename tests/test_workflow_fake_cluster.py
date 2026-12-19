@@ -29,13 +29,15 @@ def test_no_secret_no_write_and_nothing_published():
 def test_actions_are_the_versions_the_other_workflows_use():
     others = {m for f in WORKFLOWS.glob("*.yml") if f.name != "fake-cluster.yml"
               for m in re.findall(r"uses: ([\w./-]+@[\w.-]+)", f.read_text(encoding="utf-8"))}
-    mine = set(re.findall(r"uses: ([\w./-]+@[\w.-]+)", FC))
+    # the cache's own restore and save steps are the same action as actions/cache, at its version
+    mine = {re.sub(r"^actions/cache/(restore|save)@", "actions/cache@", m)
+            for m in re.findall(r"uses: ([\w./-]+@[\w.-]+)", FC)}
     assert mine and mine <= others, mine - others
 
 
 def test_the_cluster_tests_are_turned_on_and_the_image_is_cached_by_its_files():
     assert 'HPCHUB_FAKE_CLUSTER: "1"' in FC and "python -m pytest tests/cluster" in FC
-    assert "key: fake-cluster-image-${{ hashFiles('tests/cluster/image/**') }}" in FC
+    assert FC.count("key: fake-cluster-image-${{ hashFiles('tests/cluster/image/**') }}") == 2  # restore, save
 
 
 def test_the_base_image_is_pinned_by_digest():

@@ -97,3 +97,16 @@ class Sessions:
                 s.disconnect(done.set)
                 done.wait(60)
         self.askpass.stop()
+
+
+def limits_read(s: ClusterSession, rec: Recorder, seconds: float = 60) -> None:
+    """The cluster's limits are read on a thread of their own after sign-in: wait for them."""
+    wait(s, rec, lambda x: x.limits is not None and bool(x.limits.partitions), seconds)
+
+
+def node(s: ClusterSession, rec: Recorder, profile: ComputeProfile | None = None, fresh: bool = False,
+         seconds: float = 120):
+    """Ask for a node as the card's Get one does, and wait until Slurm granted it or the card says why not."""
+    s.request_node(profile, fresh=fresh)
+    wait(s, rec, lambda x: x.state != State.ALLOCATING and not (x._thread and x._thread.is_alive()), seconds)
+    return s.allocation

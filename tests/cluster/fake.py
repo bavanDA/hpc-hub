@@ -61,6 +61,11 @@ class Cluster:
         """squeue's state of the job; "" once squeue no longer has it."""
         return self.sh(f"squeue -h -j {int(job)} -o %T 2>/dev/null; true").stdout.strip()
 
+    def job(self, job: str) -> dict[str, str]:
+        """scontrol show job, as fields (empty once Slurm has let it go)."""
+        from hpc_hub.compute.jobs import parse_details
+        return parse_details(self.sh(f"scontrol show job {int(job)} 2>/dev/null; true").stdout)
+
     def sacct_state(self, job: str) -> str:
         return self.sh(f"sacct -n -X -P -j {int(job)} -o State 2>/dev/null | head -n 1").stdout.strip()
 

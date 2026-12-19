@@ -29,7 +29,8 @@ dbd)
     if [ ! -d /var/lib/mysql/mysql ]; then
         mysql_install_db --user=mysql --datadir=/var/lib/mysql >/dev/null
     fi
-    /usr/libexec/mysqld --user=mysql --datadir=/var/lib/mysql --bind-address=127.0.0.1 &
+    /usr/libexec/mysqld --user=mysql --datadir=/var/lib/mysql --bind-address=127.0.0.1 \
+        --innodb-buffer-pool-size=256M --innodb-lock-wait-timeout=900 &
     for _ in $(seq 1 60); do mysqladmin ping >/dev/null 2>&1 && break; sleep 1; done
     mysql -e "CREATE DATABASE IF NOT EXISTS slurm_acct_db;
               CREATE USER IF NOT EXISTS 'slurm'@'localhost' IDENTIFIED BY 'fake-cluster-only';
@@ -38,13 +39,18 @@ dbd)
     ;;
 ctld)
     wait_port slurmdbd 6819
-    if [ ! -f /var/lib/slurm/.accounts ]; then
-        /usr/local/sbin/fake-accounts
-        touch /var/lib/slurm/.accounts
-    fi
+    /opt/slurm/bin/sacctmgr -i add cluster fake >/dev/null || true  # there already after a restart
     gosu slurm /usr/sbin/slurmctld -D -i &
     ctld=$!
     wait_port localhost 6817
+    if [ ! -f /var/lib/slurm/.accounts ]; then
+        for _ in $(seq 1 30); do
+            /opt/slurm/bin/sacctmgr -nP show tres type=gres | grep -q gpu:a100 && break
+            sleep 1
+        done
+        /usr/local/sbin/fake-accounts
+        touch /var/lib/slurm/.accounts
+    fi
     # the node states a cluster has on any day: one drained by the admins, one down
     for _ in $(seq 1 120); do
         if /opt/slurm/bin/sinfo -h -n c3 -o %t | grep -qv -e '\*' -e unk; then break; fi

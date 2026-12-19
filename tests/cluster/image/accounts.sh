@@ -7,11 +7,11 @@
 #   cdoe    only an ended course group
 #   mdoe    only "noalloc" (can't run jobs)
 #   ndoe    no Slurm association at all
+# Run once slurmctld is up: the QoS name GPU types, which slurmdbd knows only after slurmctld told it.
 set -euo pipefail
 S=/opt/slurm/bin/sacctmgr
 add() { "$S" -i "$@" >/dev/null; }
 
-add add cluster fake
 add add qos low UsageFactor=0 MaxWall=3-00:00:00 Priority=10
 add add qos standard UsageFactor=1 MaxWall=3-00:00:00 Priority=30 MaxTRESPU=gres/gpu:a100=1
 add add qos debug UsageFactor=0 MaxWall=00:30:00 MaxTRES=cpu=2,mem=2G MaxTRESPU=cpu=2,mem=2G MaxJobsPU=1
