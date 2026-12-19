@@ -57,7 +57,7 @@ def test_stop_ends_a_copy_that_is_sending_and_both_sides_stop(tmp_path, monkeypa
 @on_linux_cluster
 def test_stop_ends_a_copy_whose_source_is_silent(tmp_path, monkeypatch):
     """The same promise while the source says nothing for a while, as copy_here keeps it for rsync listing a big
-    folder (test_copy_here_stops_while_rsync_is_silent). H02: a thread watches Stop and ends both sides."""
+    folder (test_copy_here_stops_while_rsync_is_silent). A thread watches Stop and ends both sides."""
     took, error, started = _run(tmp_path, monkeypatch, "sleep 30")
     try:
         assert took is not None and took < 2 and error == "Cancelled", (took, error)

@@ -288,7 +288,7 @@ def _same_second(monkeypatch, module):
 
 
 def test_two_new_terminals_in_the_same_second_are_two_sessions(monkeypatch):
-    """VA-ts1: two new terminals started in one second (two clicks, the laptop and the phone, which share the
+    """two new terminals started in one second (two clicks, the laptop and the phone, which share the
     cluster's tmux) are two sessions, each named as a plain terminal."""
     import types
     ssh = types.SimpleNamespace(argv=lambda line, tty=False: [line])
@@ -301,7 +301,7 @@ def test_two_new_terminals_in_the_same_second_are_two_sessions(monkeypatch):
 
 
 def test_a_plain_terminal_runs_in_no_job():
-    """Sibling of VA-ts1: only an agent's or Ask all's tab names its job (as the app's nodeJob.ts AGENT_TAB)."""
+    """only an agent's or Ask all's tab names its job (as the app's nodeJob.ts AGENT_TAB)."""
     from hpc_hub.terminals import tmux
     assert tmux.Session("hpchub-term-1219-141500").job == ""
     assert tmux.Session("hpchub-term-1219-141500ab12").job == ""

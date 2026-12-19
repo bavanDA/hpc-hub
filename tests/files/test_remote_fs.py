@@ -283,8 +283,7 @@ def test_keep_bad_copy_says_when_it_cant(tmp_path):
 
 @pytest.mark.parametrize("name", ["ends in a newline\n", "\n\n", "two\n\n"])
 def test_writing_a_file_whose_name_ends_in_a_newline_replaces_that_file(tmp_path, name):
-    """Sibling of H01 and H07 (found by letting a newline into test_files_with_shell_characters_..._open_and_save):
-    write_bytes (and so Code's save) replaces the file it was given, whatever its name ends with."""
+    """write_bytes (and so Code's save) replaces the file it was given, whatever its name ends with."""
     f = tmp_path / name
     f.write_bytes(b"one\n")
     remote_fs.write_bytes(LocalShell(), str(f), b"two\n")
@@ -304,7 +303,7 @@ def test_moving_a_file_whose_name_ends_in_a_newline_keeps_its_name(tmp_path, nam
 
 @pytest.mark.parametrize("rest", ["bob/x", "bob", "jdoe2/notes", "nosuchuser-hpchub/x", "$(touch ran)/x", "a b/c"])
 def test_expand_turns_only_your_own_tilde_into_your_home(tmp_path, monkeypatch, rest):
-    """PB-08 (POSIX tilde-prefix): '~' and '~/x' are your home; '~name/x' is name's home (the cluster's to say), or
+    """'~' and '~/x' are your home; '~name/x' is name's home (the cluster's to say), or
     the path as it was when there is no such user, never your home with 'name' glued on; nothing in it runs."""
     monkeypatch.setenv("HOME", str(tmp_path / "jdoe"))
     monkeypatch.chdir(tmp_path)
@@ -317,6 +316,6 @@ def test_expand_turns_only_your_own_tilde_into_your_home(tmp_path, monkeypatch, 
 
 
 def test_expand_finds_another_users_home():
-    """PB-08: root's home is the cluster's answer for ~root."""
+    """root's home is the cluster's answer for ~root."""
     import pwd
     assert remote_fs.expand(LocalShell(), "~root/x") in ("~root/x", pwd.getpwnam("root").pw_dir.rstrip("/") + "/x")

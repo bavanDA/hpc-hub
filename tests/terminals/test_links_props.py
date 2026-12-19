@@ -149,13 +149,13 @@ def test_an_odd_web_address_gives_the_screens_other_links_and_no_error(text):
 
 @pytest.mark.parametrize("around", ["{}!", "{}?", "see [{}]", "{{x: {}}}", "{}?!"])
 def test_a_link_ends_where_the_app_says_it_ends(around):
-    """VA-p21: the same sentence punctuation is left off a link's end here as in the app window
+    """the same sentence punctuation is left off a link's end here as in the app window
     (app/src/components/terminals/wrappedLinks.ts TRAILING)."""
     [link] = links.find_links(around.format(URL))
     assert (link.kind, link.url) == (links.REMOTE, URL)
 
 
 def test_a_tunnel_name_from_an_odd_link_is_empty_not_an_error():
-    """Sibling of H23: vscode.info reads the tunnel's name from the last vscode.dev link in the job's log."""
+    """vscode.info reads the tunnel's name from the last vscode.dev link in the job's log."""
     assert links.tunnel_name("https://vscode.dev[1]/tunnel/x") == ""
     assert links.tunnel_name("https://vscode.dev/tunnel/wulver-jdoe/home") == "wulver-jdoe"

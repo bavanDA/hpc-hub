@@ -22,7 +22,7 @@ def test_task_line():
 
 @pytest.mark.parametrize("n", [999_950, 999_999, 999_960_000, 999_999_999_999, 999_950_000_000])
 def test_each_number_stays_under_1000_of_its_unit(n):
-    """VA-fmt2 (the backend's twin of H29): a copy's progress and a Globus task line move to the next unit rather
+    """a copy's progress and a Globus task line move to the next unit rather
     than say 1000 of one; the number is still the size, to within rounding."""
     number, unit = size_text(n).split()
     assert float(number) < 1000, size_text(n)

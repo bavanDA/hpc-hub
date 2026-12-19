@@ -74,6 +74,6 @@ def test_a_clipboard_program_that_fails_is_logged(monkeypatch):
 
 @pytest.mark.parametrize("odd", ["file://[draft]/notes.txt", "file://a]b/x", "file://[::1/x"])
 def test_one_odd_file_line_leaves_the_other_copied_files(odd):
-    """VA-us1 (variant of H23): an odd copied line is left out; the other copied files still paste."""
+    """an odd copied line is left out; the other copied files still paste."""
     text = f"file:///home/jdoe/a.txt\n{odd}\nfile:///home/jdoe/b.txt\n"
     assert local_clipboard.from_uris(text) == ["/home/jdoe/a.txt", "/home/jdoe/b.txt"]

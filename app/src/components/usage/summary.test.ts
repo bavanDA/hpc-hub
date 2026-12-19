@@ -33,7 +33,7 @@ describe('storageSize', () => {
   it('goes to TB when big', () => expect(storageSize(row({ used: 1463, quota: 2048 }))).toBe('1.4 of 2 TB'))
   it('says used without a quota', () => expect(storageSize(row({ used: 1536 }))).toBe('1.5 TB used'))
   it('says used in GB without a quota', () => expect(storageSize(row({ used: 12 }))).toBe('12 GB used'))
-  // sibling of H29 / VA-fmt1: the unit was picked on the raw number, so 999.6 GB said "1,000 GB used"
+  // the unit was picked on the raw number, so 999.6 GB said "1,000 GB used"
   it('never says 1,000 GB', () => {
     expect(storageSize(row({ used: 999.6 }))).toBe('1 TB used')
     expect(storageSize(row({ used: 500, quota: 999.7 }))).toBe('0.5 of 1 TB')

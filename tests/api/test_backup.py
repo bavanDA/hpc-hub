@@ -206,7 +206,7 @@ def test_choices_are_saved_to_a_new_file_that_takes_the_old_ones_place(env):
 
 @pytest.mark.parametrize("text", ["[]", "null", '"done"', "{not json", '{"purge": [30]}', '{"purge": "30 days"}'])
 def test_a_summary_of_another_shape_says_so_in_words(monkeypatch, text):
-    """VA-p03: summary.json comes from the cluster (a job that was cut off, an older or newer HPC Hub, a hand edit);
+    """summary.json comes from the cluster (a job that was cut off, an older or newer HPC Hub, a hand edit);
     one the app can't read is said in words, never a Python error."""
     monkeypatch.setattr(backup, "_fetch", lambda cluster, scan_id, name: text)
     monkeypatch.setattr(backup, "scans", lambda cluster, limit=10: [{"id": "s1", "policy": {"purge": {"days": 30}}}])

@@ -74,7 +74,7 @@ esac
 
 @on_linux_cluster
 def test_personal_never_shares_the_dotfiles_of_home(tmp_path):
-    """TM-C06: home and the storage folders are shared read-write, but never home's dot files and folders (.ssh,
+    """home and the storage folders are shared read-write, but never home's dot files and folders (.ssh,
     .bashrc, .profile, .config...): by the path you know and by its real path."""
     env, log, now = _fake_gcp(tmp_path, "rw~/")
     got = subprocess.run(["bash", "-c", personal.start_command(["/project/a"])], env=env, capture_output=True,

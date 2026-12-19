@@ -137,7 +137,7 @@ RUNS = ["run.bat", "x.cmd", "a.lnk", "page.hta", "s.vbs", "s.js", "s.ps1", "setu
 @pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
 @pytest.mark.parametrize("name", RUNS)
 def test_open_here_never_starts_a_file_that_can_run_a_program(tmp_path, monkeypatch, platform, name):
-    """TM-L02: a file that can start a program is shown in its folder, never opened: you decide there."""
+    """a file that can start a program is shown in its folder, never opened: you decide there."""
     monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
     monkeypatch.setattr(downloads.sys, "platform", platform)
     started = []
@@ -154,7 +154,7 @@ def test_open_here_never_starts_a_file_that_can_run_a_program(tmp_path, monkeypa
 @pytest.mark.parametrize("name", ["thesis.pdf", "plot.PNG", "notes.md", "data.csv", "a.html", "slides.pptx",
                                   "run.ipynb", "log.txt"])
 def test_open_here_opens_documents_without_their_exec_bit(tmp_path, monkeypatch, name):
-    """TM-L02: documents still open with this computer's app for them; a saved copy never keeps an exec bit."""
+    """documents still open with this computer's app for them; a saved copy never keeps an exec bit."""
     monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
     monkeypatch.setattr(downloads.sys, "platform", "linux")
     started = []

@@ -145,7 +145,7 @@ def test_remote_off_turns_off_resumed_chats_too(tmp_path, monkeypatch):
 
 
 def test_trash_keeps_files_private(tmp_path):
-    """TM-C10: every .trash is 0700, made so and made so again when an older trash made it 0755."""
+    """every .trash is 0700, made so and made so again when an older trash made it 0755."""
     home, private = tmp_path / "home", tmp_path / "work" / "secret"
     home.mkdir()
     private.mkdir(parents=True)

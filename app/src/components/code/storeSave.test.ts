@@ -1,5 +1,5 @@
-// Saving keeps a file's line ends (types/code.ts: "eol from code.open keeps the line endings"). Sibling of H08 and
-// VA-eol1: the Code page's Save and an agent change's Undo sent no eol, so code.save took its default, LF, and a
+// Saving keeps a file's line ends (types/code.ts: "eol from code.open keeps the line endings"). The
+// Code page's Save and an agent change's Undo used to send no eol, so code.save took its default, LF, and a
 // CRLF file opened and saved from the app was rewritten with LF line ends.
 import { describe, expect, it, vi } from 'vitest'
 

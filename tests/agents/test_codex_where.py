@@ -177,7 +177,7 @@ def test_continuing_resumes_that_chat_without_the_background_server():
 
 
 def test_a_tab_named_by_its_start_and_a_random_tail_is_still_ours():
-    """Since VA-ts1 a ChatGPT tab that started a new chat is hpchub-codex-<job>-<HHMMSS><4 hex>: its chat is still
+    """Now a ChatGPT tab that started a new chat is hpchub-codex-<job>-<HHMMSS><4 hex>: its chat is still
     found by its start, and it can still be restarted."""
     from hpc_hub.api.methods import tools
     assert codex_where.parse_tab("hpchub-codex-1659999-143015ab12") == ("1659999", "143015")

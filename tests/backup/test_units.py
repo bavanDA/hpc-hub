@@ -89,7 +89,7 @@ def test_summary_reads_odd_names_and_never_opens_files(tmp_path):
 
 @pytest.mark.parametrize("target", ["/elsewhere\x1f40\x1fb/c", "\x1f", "t\x1f\x1f"])
 def test_a_link_whose_target_holds_the_separator_keeps_its_record(tmp_path, target):
-    """VA-p13: a group member can make a link in shared scratch whose target holds \\x1f; the scan's records (find's
+    """a link whose target holds \\x1f; the scan's records (find's
     real output, as the job runs it) still name each file as it is, the link as a link."""
     import shutil
     import subprocess

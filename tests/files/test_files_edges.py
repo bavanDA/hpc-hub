@@ -53,7 +53,7 @@ def test_odd_names_round_trip_through_write_list_read_and_rename(tmp_path):
 @gnu
 @no_gnu
 def test_a_name_with_a_newline_is_never_listed_as_another_file(tmp_path):
-    """A12: "File names with newline" (H01). The listing never shows a name that isn't in the folder: the file is
+    """File names with a newline: the listing never shows a name that isn't in the folder: the file is
     listed under its own name (entries end in NUL, and come back as base64 so a CR stays a CR)."""
     for name in ("a\nb", "c\rd", "e\r\nf", "g\n"):
         (tmp_path / name).write_text("x")

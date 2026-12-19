@@ -72,8 +72,8 @@ def _said_when_done(proc, program: str) -> None:
 
 # What "Open on this computer" opens with this computer's app for it: documents, pictures, media and data, whose apps
 # don't run what is in them on their own. Anything else (.bat, .lnk, .hta, .exe, .command, .app, .sh, .py, .js,
-# macro documents, a file with no extension...) can start a program, and anyone who can write to a shared folder on
-# the cluster could have put it there (threat model L02): it is shown in its folder instead, where you decide.
+# macro documents, a file with no extension...) can start a program when opened, so it is shown in its folder
+# instead, where you decide.
 DOCUMENTS = frozenset("""
 .pdf .txt .text .md .markdown .rst .tex .bib .log .out .err .csv .tsv .json .yaml .yml .toml .ini .cfg .conf .xml
 .html .htm .svg .ipynb .png .jpg .jpeg .gif .webp .bmp .tif .tiff .heic .ico .eps .mp4 .mov .m4v .webm .mkv .avi

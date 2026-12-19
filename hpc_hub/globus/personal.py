@@ -3,8 +3,8 @@
 import shlex
 
 # Globus Connect Personal (unpacked in ~) on a login node, sharing home and the given folders read-write, but never
-# home's dot files and folders (.ssh/authorized_keys, .bashrc, .profile, .config...), by ~ and by home's real path:
-# a stolen Globus session could otherwise write a key or a line that runs at your next login (threat model C06).
+# home's dot files and folders (.ssh, .bashrc, .profile, .config...), by ~ and by home's real path: those are
+# settings, not data to transfer.
 # Its -restrict-paths rules: the longest matching path wins, so N~/.* beats rw~/ for ~/.ssh and all in it. A name
 # is given exactly: a comma is %2C and a % is %25, and * ? [ ] (globs to it) are escaped with a backslash.
 # Running already with other rules (you joined a group since, or an older HPC Hub shared all of home), or RESTART=1:

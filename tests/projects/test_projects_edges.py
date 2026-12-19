@@ -227,14 +227,14 @@ def test_a_path_in_markdown_or_before_punctuation_is_moved_too(around):
 @pytest.mark.parametrize("removed,projects", [(["/scratch/mygroup/jdoe/p0"], []), ("p0", []), (3, None),
                                                ({}, 3), ({"/x": 1}, True)])
 def test_merge_reads_a_shared_list_with_odd_shaped_fields(removed, projects):
-    """H34: a shared list whose 'removed' or 'projects' has another shape merges as if that field were empty."""
+    """a shared list whose 'removed' or 'projects' has another shape merges as if that field were empty."""
     mine = [Project("thesis", "wulver", "/scratch/mygroup/jdoe/p2", updated=5)]
     merged, gone = sync.merge("wulver", mine, {}, {"version": 1, "projects": projects, "removed": removed})
     assert [p.path for p in merged] == ["/scratch/mygroup/jdoe/p2"] and set(gone) <= {"/x"}
 
 
 def test_a_name_with_a_lone_surrogate_keeps_the_list_writable(tmp_path):
-    """Sibling of H05: a shared list is JSON, and JSON can hold a lone surrogate (\\ud800); the list file is still
+    """a shared list is JSON, and JSON can hold a lone surrogate (\\ud800); the list file is still
     written and reads back, the odd character as U+FFFD."""
     path = tmp_path / "p.toml"
     store.save([Project("old\ud800draft", "wulver", "/home/jdoe/x")], path)
@@ -243,7 +243,7 @@ def test_a_name_with_a_lone_surrogate_keeps_the_list_writable(tmp_path):
 
 @pytest.mark.parametrize("around", ["`{}`", "({})", "{}, then", "{}: the folder", "[{}]", "{}."])
 def test_a_windows_path_in_markdown_or_before_punctuation_is_moved_too(around):
-    """VA-mv1 (variant of H06): a chat copied from a Windows laptop has the laptop's folder changed to the
+    """a chat copied from a Windows laptop has the laptop's folder changed to the
     cluster's wherever it is a whole path; a longer folder that only starts the same is left alone."""
     from hpc_hub.projects import from_laptop
     old, new = "C:\\Users\\jdoe\\proj", "/scratch/jdoe/proj"

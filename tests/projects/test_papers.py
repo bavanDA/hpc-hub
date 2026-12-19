@@ -84,7 +84,7 @@ def test_search_without_worktrees_is_as_before(tmp_path):
     assert _search(tmp_path) == {"a/b/c/d/e"}
 
 
-# VA-p12 (variant of H01): names are read a line at a time, so a name with a newline is split into two
+# names are read a line at a time, so a name with a newline is split into two
 def test_search_lists_a_paper_whose_name_has_a_newline_as_it_is(tmp_path):
     _paper(tmp_path / "main.tex")
     _paper(tmp_path / "odd" / "x\nmain.tex")
@@ -94,7 +94,7 @@ def test_search_lists_a_paper_whose_name_has_a_newline_as_it_is(tmp_path):
 
 @pytest.mark.parametrize("name", ["my paper.tex", "it's.tex", "two\nlines.tex"])
 def test_find_main_tex_finds_names_with_spaces_quotes_and_newlines(tmp_path, name):
-    """Sibling of VA-p12: the main file of a paper is found whatever its name."""
+    """the main file of a paper is found whatever its name."""
     (tmp_path / name).write_text("\\documentclass{article}\n")
     assert papers.find_main_tex(LocalSsh(), str(tmp_path)) == [name]
 

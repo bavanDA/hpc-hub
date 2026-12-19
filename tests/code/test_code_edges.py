@@ -102,7 +102,7 @@ def test_files_with_shell_characters_in_their_names_open_and_save(tmp_path):
     """Remote commands quote every path (CONTRIBUTING.md); a name like '-n', '$(x)' or 'a b;c' is just a name."""
     rng = random.Random(1502)
     sh = LocalShell()
-    chars = "".join(c for c in SHELL_CHARS if c != "/")  # a backslash or newline too (H07)
+    chars = "".join(c for c in SHELL_CHARS if c != "/")  # a backslash or newline too
     for case in range(25):
         name = random_text(rng, 12, chars=chars)
         if name in (".", "..") or name.startswith("~"):
@@ -129,7 +129,7 @@ def test_stat_reports_odd_names_as_they_are(tmp_path, name):
 
 @pytest.mark.parametrize("name", ["a\tb.py", "a\nb.py", "c\\d.py", "tab\tand\nnewline"])
 def test_stat_reports_names_with_a_tab_or_newline(tmp_path, name):
-    """H31: code.stat answers for every open file, whatever its name holds, so the watch never takes a file with a
+    """code.stat answers for every open file, whatever its name holds, so the watch never takes a file with a
     tab in its name for one that was deleted."""
     f = tmp_path / name
     f.write_bytes(b"x\n")
@@ -140,7 +140,7 @@ def test_stat_reports_names_with_a_tab_or_newline(tmp_path, name):
 
 @pytest.mark.parametrize("data", [b"#!/bin/bash\necho one\r\necho two\n", b"a\r\nb\n", b"a\nb\r\n"])
 def test_a_file_with_mixed_line_ends_saves_back_unchanged(data):
-    """VA-eol1 (variant of H08): a script with one CRLF line pasted into an LF file saves back byte for byte."""
+    """a script with one CRLF line pasted into an LF file saves back byte for byte."""
     text, eol, lossy, reason = edit.decode(data, len(data), 1 << 20, True)
     assert not lossy and reason == ""
     assert edit.encode(text, eol) == data
@@ -148,7 +148,7 @@ def test_a_file_with_mixed_line_ends_saves_back_unchanged(data):
 
 def test_saving_unchanged_texts_with_any_line_ends_keeps_their_bytes():
     """The round-trip property over random lines with any mix of LF, CRLF, lone CR and CR before CRLF (the
-    property above makes files all CRLF or all LF, which is how H08 and VA-eol1 got past it)."""
+    property above makes files all CRLF or all LF, which is how mixed line ends got past it)."""
     rng = random.Random(1503)
     for case in range(CASES):
         parts = []

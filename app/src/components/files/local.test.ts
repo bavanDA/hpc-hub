@@ -1,4 +1,4 @@
-// TM-L02: "Open on this computer" opens documents only; a file that can start a program is shown in its folder, and
+// "Open on this computer" opens documents only; a file that can start a program is shown in its folder, and
 // the page says why instead of seeming to do nothing.
 import { describe, expect, it, vi } from 'vitest'
 

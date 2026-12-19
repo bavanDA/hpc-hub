@@ -1,4 +1,4 @@
-// PB-11: the LaTeX reader strips comments as LaTeX does. A % starts a comment unless it is escaped, i.e. after an odd
+// the LaTeX reader strips comments as LaTeX does. A % starts a comment unless it is escaped, i.e. after an odd
 // number of backslashes: \% is a percent sign, \\% is a line break (\\) and then a comment. scan.ts took any \ before
 // % as an escape, so the comment after a \\ line break stayed in the text the reader shows.
 import * as fc from 'fast-check'

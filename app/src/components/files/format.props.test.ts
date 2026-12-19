@@ -77,7 +77,7 @@ describe('sizes', () => {
     }), { seed: 6105, numRuns: 1000 })
   })
 
-  // H29: from 999,500 bytes up to 999,999 (and the same just under each 1000 of the next units), the number was
+  // from 999,500 bytes up to 999,999 (and the same just under each 1000 of the next units), the number was
   // rounded after the unit was picked, so the page said "1000 kB" where "1 MB" is meant. Each unit's number stays
   // under 1000 (powers of 1000).
   it('keep each number under 1000 by moving to the next unit', async () => {

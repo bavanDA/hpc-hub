@@ -21,7 +21,7 @@ def _bash(script: str, home, timeout: float = 10) -> subprocess.CompletedProcess
 
 
 def _names(seed: int, count: int, folder: bool = False) -> list[str]:
-    """folder: a working folder (one with a space at either end is gone into as it is too, H33)."""
+    """folder: a working folder (one with a space at either end is gone into as it is too)."""
     rng = random.Random(seed)
     names = ["-", "~", "~jdoe", "..x", " lead", "trail ", "a\nb", "$HOME", "$(touch ran)", "`touch ran`", "*", "?"]
     names += [random_text(rng, 16, NAME_CHARS) for _ in range(count)]
@@ -121,7 +121,7 @@ def test_what_a_look_answers_is_read_whatever_else_the_shell_printed():
                                           ("~/both ", "both"), ("{tmp}/abs ", "abs "),
                                           (" {tmp}/spaced", "spaced")])
 def test_cd_part_goes_into_a_folder_whose_name_ends_in_a_space(tmp_path, typed, there):
-    """H33: a folder named with a space at its end is gone into as it is; a space typed by mistake around a folder
+    """a folder named with a space at its end is gone into as it is; a space typed by mistake around a folder
     that has none still lands in that folder."""
     home = tmp_path / "home"
     (home / there).mkdir(parents=True)

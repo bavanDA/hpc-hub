@@ -86,7 +86,7 @@ def test_error_bodies_that_arent_globus_json_still_say_the_http_code(monkeypatch
 @pytest.mark.parametrize("body", [b"[]", b"null", b'"Bad gateway"', b"42", b'{"message": {"text": "x"}}',
                                   b'{"authorization_parameters": [1]}'])
 def test_an_error_body_that_is_json_of_another_shape_says_globus_error(monkeypatch, body):
-    """VA-gh1 (variant of the JSON-shape bugs): a proxy's or gateway's error body that is JSON but not Globus's
+    """a proxy's or gateway's error body that is JSON but not Globus's
     object is a GlobusError, never AttributeError; its message is always words."""
     _http_error(monkeypatch, 502, body)
     with pytest.raises(globus.GlobusError) as e:
