@@ -78,8 +78,8 @@ def test_the_test_lock_is_current_and_has_the_backends_versions(system):
 def test_the_test_jobs_install_by_hash():
     """No pip install from a range in CI: every one takes a lock, checked by hash (Scorecard's Pinned
     dependencies). Fedora's job is the exception: its Python is Fedora's, newer than the locks' 3.12."""
-    for wf in ("test.yml", "build.yml"):
-        text = (ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        wf, text = path.name, path.read_text(encoding="utf-8")
         for line in text.splitlines():
             if "pip install" not in line or "runuser -u tester" in line:
                 continue
