@@ -174,14 +174,14 @@ def test_changed_lists_added_and_modified_files_not_deleted_ones(tmp_path, monke
 def test_the_summary_lists_what_survived():
     results = "    hpc_hub.core.stall.x_run__mutmut_1: killed\n    hpc_hub.core.stall.x_run__mutmut_2: survived\n" \
               "    hpc_hub.core.stall.x_ok__mutmut_1: no tests\n    hpc_hub.core.stall.x_ok__mutmut_2: timeout\n"
-    found, total = mutation.mutmut_outcomes(results)
+    found, total, *_ = mutation.mutmut_outcomes(results)
     assert total == 4 and found == ["`hpc_hub.core.stall.x_run__mutmut_2` (survived)",
                                     "`hpc_hub.core.stall.x_ok__mutmut_1` (no tests)"]
     report = {"files": {"src/rpc.ts": {"mutants": [
         {"status": "Killed", "mutatorName": "EqualityOperator", "location": {"start": {"line": 3}}},
         {"status": "Survived", "mutatorName": "BooleanLiteral", "location": {"start": {"line": 9}}},
         {"status": "NoCoverage", "mutatorName": "StringLiteral"}]}}}
-    assert mutation.stryker_outcomes(report) == (
+    assert mutation.stryker_outcomes(report)[:2] == (
         ["`src/rpc.ts:9` BooleanLiteral (Survived)", "`src/rpc.ts:?` StringLiteral (NoCoverage)"], 3)
 
 
@@ -235,4 +235,98 @@ def test_the_cli_writes_output_lines_and_refuses_unknown_commands(monkeypatch, c
     assert mutation.main(["mutmut-config"]) == 0
     assert "only_mutate=\n    hpc_hub/core/stall.py\n" in capsys.readouterr().out
     assert mutation.main(["nope"]) == 2
-    assert mutation.stryker_outcomes({"files": {}}) == ([], 0)  # nothing tested, not "all caught"
+    assert mutation.stryker_outcomes({"files": {}})[:2] == ([], 0)  # nothing tested, not "all caught"
+
+
+def tracked() -> list[str]:
+    return subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+
+
+def test_mutmut_copies_everything_beside_the_code_that_a_test_may_read():
+    # PR #49's run: mutmut's copy had mobile/src/ but not mobile/src-tauri/src/websignin.rs, which tests/api reads,
+    # so the tests failed before any mutant and nothing was tested
+    m = configparser.ConfigParser()
+    m.read_string(mutation.mutmut_config(["hpc_hub/core/stall.py"], ["tests/core/"]))
+    also = m["mutmut"]["also_copy"].split()
+    assert "hpc_hub/" not in also and "tests/" not in also  # mutmut copies those; a copy over them undoes mutants
+    for path in tracked():
+        if path and not path.startswith(("hpc_hub/", "tests/")):
+            assert any(path == a or (a.endswith("/") and path.startswith(a)) for a in also), path
+
+
+def run_summary(capsys, *args) -> tuple[int, str]:
+    code = mutation.main(["summary", *map(str, args)])
+    return code, capsys.readouterr().out
+
+
+def test_a_mutmut_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
+    results, ended = tmp_path / "results.txt", tmp_path / "exit"
+    results.write_text("")
+    ended.write_text("1\n")  # the baseline test run failed: mutmut stops before any mutant
+    code, text = run_summary(capsys, "mutmut", results, ended)
+    assert code != 0 and "exit 1" in text and "0 mutants" in text
+    ended.write_text("0\n")
+    code, text = run_summary(capsys, "mutmut", results, ended)  # finished, yet nothing was mutated
+    assert code != 0 and "0 mutants" in text
+    results.write_text("    m.x_f__mutmut_1: not checked\n    m.x_f__mutmut_2: not checked\n")
+    code, text = run_summary(capsys, "mutmut", results, ended)  # mutants made, none run: not "all caught"
+    assert code != 0 and "All" not in text and "0 mutants" in text and "2 not tested" in text
+    code, text = run_summary(capsys, "mutmut", results, tmp_path / "no-exit-file")
+    assert code != 0 and "did not finish" in text
+    results.write_text("    m.x_f__mutmut_1: killed\n    m.x_f__mutmut_2: survived\n    m.x_f__mutmut_3: not checked\n")
+    code, text = run_summary(capsys, "mutmut", results, ended)  # stopped part way
+    assert code != 0 and "2 mutants" in text and "1 not tested" in text
+    results.write_text("    m.x_f__mutmut_1: killed\n    m.x_f__mutmut_2: survived\n")
+    code, text = run_summary(capsys, "mutmut", results, ended)
+    assert code == 0 and "1 of 2 mutants were not caught" in text
+
+
+def test_a_stryker_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
+    report, ended = tmp_path / "mutation.json", tmp_path / "exit"
+    ended.write_text("0\n")
+    report.write_text(json.dumps({"files": {}}))
+    code, text = run_summary(capsys, "stryker", report, ended)
+    assert code != 0 and "0 mutants" in text
+    report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": [{"status": "Ignored"}, {"status": "Pending"},
+                                                                     {"status": "CompileError"}]}}}))
+    code, text = run_summary(capsys, "stryker", report, ended)
+    assert code != 0 and "0 mutants" in text and "3 not tested" in text
+    ok = {"files": {"src/a.ts": {"mutants": [{"status": "Killed"}, {"status": "Timeout"}]}}}
+    report.write_text(json.dumps(ok))
+    ended.write_text("1\n")  # e.g. the tests failed before any mutant
+    code, text = run_summary(capsys, "stryker", report, ended)
+    assert code != 0 and "exit 1" in text
+    ended.write_text("0\n")
+    code, text = run_summary(capsys, "stryker", report, ended)
+    assert code == 0 and "All 2 mutants were caught" in text
+    code, text = run_summary(capsys, "stryker", tmp_path / "missing.json", ended)
+    assert code != 0 and "did not finish" in text
+
+
+def test_a_cargo_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
+    cargo = tmp_path / "mutants"
+    (cargo / "vpn-helper").mkdir(parents=True)
+    (cargo / "vpn-helper" / "exit").write_text("4\n")  # the tests fail before any mutant
+    code, text = run_summary(capsys, "cargo", cargo)
+    assert code != 0 and "did not finish" in text
+    tauri = cargo / "src-tauri"
+    (tauri / "mutants.out").mkdir(parents=True)
+    (tauri / "exit").write_text("2\n")
+    (tauri / "mutants.out" / "missed.txt").write_text("src/links.rs:9:1: replace g -> u8 with 0\n")
+    code, text = run_summary(capsys, "cargo", cargo)  # one crate tested, the other never started: not a pass
+    assert code != 0 and "1 of 1 mutants were not caught" in text and "vpn-helper: did not finish" in text
+    (cargo / "vpn-helper" / "exit").write_text("0\n")
+    code, text = run_summary(capsys, "cargo", cargo)
+    assert code == 0 and "1 of 1 mutants were not caught" in text
+    (tauri / "mutants.out" / "missed.txt").write_text("")
+    (tauri / "mutants.out" / "unviable.txt").write_text("src/links.rs:9:1: replace g -> u8 with Default\n")
+    code, text = run_summary(capsys, "cargo", cargo)  # an unviable mutant never ran a test
+    assert code != 0 and "0 mutants" in text and "1 not tested" in text
+
+
+@pytest.mark.parametrize("name,tool", [("python", "mutmut"), ("typescript", "stryker")])
+def test_each_run_keeps_its_exit_code_for_the_summary(name, tool):
+    j = code(job(name))
+    assert f'echo "$code" > "$RUNNER_TEMP/{tool}-exit"' in j and "|| code=$?" in j
+    assert f'"$RUNNER_TEMP/{tool}-exit" >> "$GITHUB_STEP_SUMMARY"' in j
+    assert "ended with" not in j  # a failed run is not swallowed by an echo
