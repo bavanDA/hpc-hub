@@ -74,6 +74,11 @@ fn plain_path(rel: &str) -> Result<PathBuf, String> {
 /// Read every file of `list` from `from` (the app's openconnect folder) and check its SHA-256, before anything is
 /// changed. Refuses an empty list, a list without openconnect itself, and any file that differs.
 pub fn read_verified(from: &Path, list: &[(&str, &str, bool)]) -> Result<Vec<Verified>, String> {
+    read_at_most(from, list, MAX_FILE)
+}
+
+/// `read_verified` with files of at most `max` bytes.
+fn read_at_most(from: &Path, list: &[(&str, &str, bool)], max: u64) -> Result<Vec<Verified>, String> {
     if list.is_empty() {
         return Err("this helper was built without the list of files it may install (HPCHUB_VPN_BUNDLE)".into());
     }
@@ -86,9 +91,9 @@ pub fn read_verified(from: &Path, list: &[(&str, &str, bool)]) -> Result<Vec<Ver
         let src = from.join(&path);
         let mut bytes = Vec::new();
         File::open(&src)
-            .and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes))
+            .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
             .map_err(|e| format!("Can't read {}: {e}", src.display()))?;
-        if bytes.len() as u64 > MAX_FILE || !sha256::hex(&bytes).eq_ignore_ascii_case(sha) {
+        if bytes.len() as u64 > max || !sha256::hex(&bytes).eq_ignore_ascii_case(sha) {
             return Err(format!(
                 "{} is not the file this VPN helper was built with, so nothing was installed. Install HPC Hub again.",
                 src.display()
@@ -541,14 +546,65 @@ mod tests {
 
     #[test]
     fn a_missing_file_a_path_out_of_the_folder_or_no_list_is_refused() {
-        let (_t, from, _to) = bundle("odd");
-        let h = sha256::hex(b"bin");
+        let (t, from, _to) = bundle("odd");
+        let (bin, lib) = (sha256::hex(b"bin"), sha256::hex(b"lib"));
+        fs::write(t.0.join("from/outside"), "bin").unwrap(); // what each path below would reach: right hash
+        let outside = t.0.join("from/outside").to_string_lossy().into_owned();
         assert!(read_verified(&from, &[]).is_err(), "a helper built without the list installs nothing");
-        for path in ["missing", "../openconnect", "lib/../openconnect", "/etc/passwd", "./openconnect", "lib//libx.dylib", ""] {
-            assert!(read_verified(&from, &[(path, h.as_str(), false)]).is_err(), "{path}");
+        let prog = format!("lib/../{PROG}");
+        let here = format!("./{PROG}");
+        for (path, h) in [
+            ("missing", &bin), ("../outside", &bin), (prog.as_str(), &bin), (outside.as_str(), &bin),
+            (here.as_str(), &bin), ("lib//libx.dylib", &lib), ("lib/", &lib), ("", &bin),
+        ] {
+            let with_program = [(PROG, bin.as_str(), true), (path, h.as_str(), false)];
+            assert!(read_verified(&from, &with_program).is_err(), "{path}");
         }
         let l = list();
         let no_program = [as_refs(&l)[1]];
         assert!(read_verified(&from, &no_program).is_err(), "the list must have openconnect itself");
+        assert!(read_verified(&from, &as_refs(&l)).is_ok(), "the same files with plain paths");
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_refused_even_with_its_hash() {
+        let (_t, from, _to) = bundle("big");
+        let l = list();
+        assert!(read_at_most(&from, &as_refs(&l), 3).is_ok(), "3 bytes each");
+        assert!(read_at_most(&from, &as_refs(&l), 2).is_err());
+    }
+
+    #[test]
+    fn fill_writes_openconnect_the_helper_and_the_config() {
+        let (t, from, _to) = bundle("fill");
+        let l = list();
+        let files = read_verified(&from, &as_refs(&l)).unwrap();
+        let dir = t.0.join("install");
+        let config = Config { version: 1, users: vec!["4242".into()], gateways: vec!["vpn.example.edu".into()], ..Config::default() };
+        fill(&dir, &files, b"helper", &config).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("openconnect").join(PROG)).unwrap(), "bin");
+        assert_eq!(fs::read(dir.join(HELPER)).unwrap(), b"helper");
+        assert_eq!(fs::read_to_string(dir.join(CONFIG)).unwrap(), config.to_json());
+    }
+
+    /// Tests build the helper without HPCHUB_VPN_BUNDLE: its list is empty, so it verifies and installs nothing.
+    #[test]
+    fn a_helper_built_without_the_list_verifies_and_installs_nothing() {
+        if !bundle::FILES.is_empty() {
+            return; // built with a list (HPCHUB_VPN_BUNDLE set): build.yml checks that one with `verify`
+        }
+        let (t, _from, _to) = bundle("nolist");
+        let from = t.0.join("from");
+        let err = verify(&s(&["--from", &from.to_string_lossy()])).unwrap_err();
+        assert!(err.contains("built without the list"), "{err}");
+        assert!(openconnect_files(&from).is_err());
+        assert!(verify(&[]).is_err(), "--from is needed");
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
+    fn install_is_only_for_windows_and_macos() {
+        let a = parse(&s(&["--user", "4242", "--gateway", "vpn.example.edu", "--from", "/r"])).unwrap();
+        assert!(install(a).unwrap_err().contains("Windows and macOS"));
     }
 }

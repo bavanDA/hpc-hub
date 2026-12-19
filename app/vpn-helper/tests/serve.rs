@@ -249,6 +249,21 @@ fn only_a_recorded_pin_reaches_openconnect() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// TM-L05: `verify` checks a folder against the files the helper was built with; a test build has none, so it says
+/// so (build.yml runs it on the release's own folder).
+#[test]
+fn verify_without_a_list_refuses() {
+    if option_env!("HPCHUB_VPN_BUNDLE").is_some_and(|b| !b.is_empty()) {
+        return;
+    }
+    let dir = temp_dir("verify");
+    let out = Command::new(env!("CARGO_BIN_EXE_hpc-hub-vpn-helper")).arg("verify").arg("--from").arg(&dir).output().unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("built without the list"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn kills_after_five_seconds() {
     let dir = temp_dir("stubborn");
