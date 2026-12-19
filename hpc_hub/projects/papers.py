@@ -1,5 +1,6 @@
 """LaTeX papers on a cluster: a folder's main .tex, and the search for papers anywhere in your storage."""
 
+import base64
 import json
 import os
 import posixpath
@@ -24,11 +25,11 @@ set -f  # $SKIP's patterns go to find as they are
 W=$(timeout 30 find $R -maxdepth 4 \( \( -name '.*' ! -name .claude ! -name .codex \) -o $SKIP \) -prune \
   -o -type d \( -name .claude -o -name .codex \) -print -prune 2>/dev/null |
   while IFS= read -r d; do [ -d "$d/worktrees" ] && printf '%s ' "$d/worktrees"; done)
-timeout 60 find $R $W -maxdepth 6 \( -name '.*' -o $SKIP \) -prune -o -name '*.tex' -type f -print 2>/dev/null |
-  head -5000 |
-while IFS= read -r f; do
-  grep -qs '^[^%]*\\documentclass' "$f" && printf '%s|%s\n' "$(stat -c %Y "$f")" "$f"
-done"""
+timeout 60 find $R $W -maxdepth 6 \( -name '.*' -o $SKIP \) -prune -o -name '*.tex' -type f -print0 2>/dev/null |
+  head -z -n 5000 |
+while IFS= read -r -d '' f; do
+  grep -qs '^[^%]*\\documentclass' "$f" && printf '%s|%s\0' "$(stat -c %Y "$f")" "$f"
+done | base64 -w0"""  # NUL after each: a name can hold a newline; base64: and a CR
 
 
 @dataclass
@@ -41,16 +42,28 @@ class Paper:
 
 def find_main_tex(ssh: SshMaster, folder: str) -> list[str]:
     """.tex files with \\documentclass, nearest first (relative paths)."""
-    cmd = (f"cd {shlex.quote(folder)} && find . -maxdepth 3 -name '*.tex' -type f 2>/dev/null "
-           f"| xargs -r grep -l '^[^%]*\\\\documentclass' 2>/dev/null | sed 's|^./||' | head -50")
-    found = ssh.read(cmd, timeout=60).stdout.split("\n")
+    # NUL-separated all the way (xargs alone splits names on blanks and quotes), and back as base64
+    cmd = (f"cd {shlex.quote(folder)} && find . -maxdepth 3 -name '*.tex' -type f -print0 2>/dev/null "
+           f"| xargs -0 -r grep -lZ '^[^%]*\\\\documentclass' 2>/dev/null | head -z -n 50 | base64 -w0")
+    found = [f.removeprefix("./") for f in _unpack(ssh.read(cmd, timeout=60).stdout)]
     return sorted((f for f in found if f), key=lambda f: (f.count("/"), f != "main.tex", f))
 
 
+def _unpack(out: str) -> list[str]:
+    """NUL-separated names sent as base64; [] for anything else (a cluster that printed something of its own)."""
+    try:
+        raw = base64.b64decode(out.strip(), validate=True)
+    except ValueError:  # quiet: binascii.Error, not base64: nothing found
+        return []
+    return [x for x in raw.decode("utf-8", "replace").split("\0") if x]
+
+
 def parse_papers(text: str) -> list[Paper]:
-    """One paper per folder: main.tex if there is one, else its newest file."""
+    """One paper per folder: main.tex if there is one, else its newest file. text: PAPERS' output (base64 of
+    NUL-ended records), or records a line each."""
     by_folder: dict[str, list[tuple[int, str]]] = {}
-    for line in text.splitlines():
+    records = _unpack(text) if text.strip() and "|" not in text else text.splitlines()
+    for line in records:
         t, _, path = line.partition("|")
         if t.isdigit() and path.endswith(".tex"):
             by_folder.setdefault(posixpath.dirname(path), []).append((int(t), posixpath.basename(path)))

@@ -221,8 +221,6 @@ if sys.platform == "win32":
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="VA-nl1: latex.tree prints 'd path' / 'f path' a line each, so a file named "
-                   "'x\\nf ghost.tex' lists ghost.tex, which isn't there")
 def test_the_papers_tree_never_lists_a_file_that_isnt_there(tmp_path, monkeypatch):
     """VA-nl1 (variant of H01): the Papers file tree lists each file under its own name, a newline or CR in it too."""
     import types
