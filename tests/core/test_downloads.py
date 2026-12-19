@@ -128,3 +128,42 @@ def test_open_here_uses_chosen_chrome_profile_for_html_pages(tmp_path, monkeypat
     downloads.open_here(str(pdf), profile="Work")
     downloads.open_here(str(page), profile="")
     assert [c[-1] for c in sys_calls] == [str(pdf), str(page)]
+
+
+RUNS = ["run.bat", "x.cmd", "a.lnk", "page.hta", "s.vbs", "s.js", "s.ps1", "setup.exe", "i.msi", "tool.command",
+        "t.tool", "script.sh", "train.py", "Invoice.pdf.scr", "report.docm", "no-extension", "README"]
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize("name", RUNS)
+@pytest.mark.xfail(strict=True, reason="TM-L02: open_here hands any saved file to os.startfile, open or xdg-open, so a "
+                   ".bat, .lnk, .hta or .command someone planted in a shared folder runs when you open it")
+def test_open_here_never_starts_a_file_that_can_run_a_program(tmp_path, monkeypatch, platform, name):
+    """TM-L02: a file that can start a program is shown in its folder, never opened: you decide there."""
+    monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
+    monkeypatch.setattr(downloads.sys, "platform", platform)
+    started = []
+    monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: started.append(argv) or Done())
+    monkeypatch.setattr(downloads.os, "startfile", lambda p, *a: started.append(["startfile", p]), raising=False)
+    f = downloads.cluster_folder("wulver") / name
+    f.write_text("echo hi")
+    got = downloads.open_here(str(f))
+    assert got == "shown" and all(str(f) not in argv or argv[:2] in (["open", "-R"], ["explorer", "/select,"])
+                                  for argv in started), started
+    assert started, "shown in its folder"
+
+
+@pytest.mark.parametrize("name", ["thesis.pdf", "plot.PNG", "notes.md", "data.csv", "a.html", "slides.pptx",
+                                  "run.ipynb", "log.txt"])
+@pytest.mark.xfail(strict=True, reason="TM-L02: open_here answers nothing and leaves a saved file's exec bit")
+def test_open_here_opens_documents_without_their_exec_bit(tmp_path, monkeypatch, name):
+    """TM-L02: documents still open with this computer's app for them; a saved copy never keeps an exec bit."""
+    monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
+    monkeypatch.setattr(downloads.sys, "platform", "linux")
+    started = []
+    monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: started.append(argv) or Done())
+    f = downloads.cluster_folder("wulver") / name
+    f.write_text("x")
+    f.chmod(0o755)
+    assert downloads.open_here(str(f)) == "opened" and started == [["xdg-open", str(f)]]
+    assert f.stat().st_mode & 0o111 == 0
