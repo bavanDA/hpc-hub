@@ -1,8 +1,8 @@
 """tmux sessions, and the ssh argv that attaches one in a PTY (app/src-tauri/src/pty.rs).
 
-Where no local ssh rides the login (Windows, asyncssh) the argv is [CHANNEL, cluster, command] and the
-backend runs the terminal: terminals.open_channel opens a PTY channel, its output comes as "term-data"
-events {id, data in base64}, its end as "term-exit" {id, code}."""
+Where no local ssh rides the login (the closed asyncssh login, on every system) the argv is
+[CHANNEL, cluster, command] and the backend runs the terminal: terminals.open_channel opens a PTY channel, its
+output comes as "term-data" events {id, data in base64}, its end as "term-exit" {id, code}."""
 
 import base64
 import io
@@ -251,7 +251,7 @@ def page(cluster: str, path: str, local_dir: str = "", session: str = "", node: 
     return str(pages.fetch(run, path, local_dir or str(downloads.cluster_folder(cluster) / "pages"), session=session))
 
 
-# terminals the backend runs itself (Windows)
+# terminals the backend runs itself (the closed login)
 _channels: dict[int, object | None] = {}  # id -> its Channel; None while it opens
 _lock = threading.Lock()
 _ids = itertools.count(1)

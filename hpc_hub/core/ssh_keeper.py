@@ -1,11 +1,13 @@
-"""Persistent SSH connection keeper for Windows (analogous to OpenSSH's ControlMaster on Linux/macOS).
+"""Persistent SSH connection keeper for the desktop (Windows, macOS, Linux): the closed login outlives the app.
 
-Windows' built-in OpenSSH lacks ControlMaster, so HPC Hub uses asyncssh. Previously each asyncssh connection lived
-inside hpc-hub-backend.exe, which meant every update, quick fix, or app restart closed every SSH login and forced a
-fresh sign-in and Duo push.
+Every desktop signs in with asyncssh (ssh_async.py), never with a socket other programs can ride (OpenSSH's
+ControlMaster: Linux and macOS used it until 2026-12-19, and Windows' OpenSSH has none). Previously each asyncssh
+connection lived inside the backend, which meant every update, quick fix, or app restart closed every SSH login and
+forced a fresh sign-in and Duo push.
 
-This module runs a single detached background keeper process (copied outside $INSTDIR on frozen Windows builds so the
-NSIS update installer never kills it) that owns the AsyncSshMaster connections on its event loop.
+This module runs a single detached background keeper process (copied outside the app's folder on frozen builds, so
+an update, the NSIS installer on Windows or an AppImage that unmounts on Linux, never takes it away) that owns the
+AsyncSshMaster connections on its event loop.
 
 Security & lifecycle:
 - runtime_dir()/ssh-keeper.json stores only non-secret metadata (pid, port, version, tag, since) — never any token.
@@ -65,6 +67,7 @@ _HALF = re.compile(r"\.[0-9a-f]{16}\.\d+")
 
 CREATE_NEW_PROCESS_GROUP = 0x0000_0200
 CREATE_NO_WINDOW = 0x0800_0000
+MAC = sys.platform == "darwin"
 
 ALLOWED_CMDS = frozenset({
     "run", "on_login", "read", "run_on_node", "run_on_host", "once_on_host", "find_slurm", "close_shells",
@@ -80,13 +83,14 @@ _exe_hashes: dict[tuple, str] = {}
 
 
 def enabled() -> bool:
-    """Use the detached SSH keeper on Windows desktop (never on Android, disabled with HPC_HUB_SSH_PERSIST=0 or
-    when tests inject in-process asyncssh.OPTIONS)."""
+    """Use the detached SSH keeper on every desktop: Windows, macOS and Linux (never on Android, disabled with
+    HPC_HUB_SSH_PERSIST=0 or when tests inject in-process asyncssh.OPTIONS). On macOS and Linux it keeps a login
+    through app restarts and updates, as the OpenSSH ControlMaster it replaced did, without its open socket."""
     if sys.platform == "android" or os.environ.get("HPC_HUB_SSH_PERSIST") == "0":
         return False
     if os.environ.get("HPC_HUB_SSH_PERSIST") == "1":
         return True
-    return WINDOWS and not ssh_async.OPTIONS
+    return not ssh_async.OPTIONS
 
 
 def state_file() -> Path:
@@ -98,8 +102,9 @@ def _log_file() -> Path:
 
 
 def _copies() -> Path:
-    """Lasting copies of the frozen backend executable, outside $INSTDIR (%LOCALAPPDATA%\\HPC Hub) so Windows NSIS
-    updates leave the running SSH keeper untouched."""
+    """Lasting copies of the frozen backend executable, outside the app's folder, so updates leave the running SSH
+    keeper untouched: %LOCALAPPDATA%\\HPC Hub on Windows (NSIS replaces the files in use), ~/.local/share/hpc-hub on
+    Linux (an AppImage's folder goes away when the app quits)."""
     if WINDOWS:
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / WINDOW_ID / "ssh"
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub" / "ssh"
@@ -137,9 +142,11 @@ def code_tag() -> str:
 
 
 def lasting_exe(exe: Path | None = None) -> Path:
-    """Frozen Windows executable copied outside $INSTDIR; returns exe unchanged when not frozen or on copy error."""
+    """Frozen executable copied outside the app's folder; returns exe unchanged when not frozen, on macOS, or on copy
+    error. macOS: an update puts a new app in the old one's place and the running keeper keeps the file it started
+    from, and the Keychain knows the keeper's token by the program that saved it, so the keeper is the app's own."""
     src = Path(exe or sys.executable)
-    if not getattr(sys, "frozen", False):
+    if not getattr(sys, "frozen", False) or MAC:
         return src
     try:
         st = src.stat()
@@ -658,7 +665,7 @@ class _KeeperChannel:
 
 class PersistentSshMaster(ssh_async.AsyncSshMaster):
     """AsyncSshMaster whose live SSH connection lives in the detached keeper process, so it outlives updates,
-    quick fixes, and app restarts on Windows."""
+    quick fixes, and app restarts on every desktop."""
 
     def __init__(self, cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None],
                  ask: Callable[[str], str | None] | None = None, keeper_state: Path | None = None):

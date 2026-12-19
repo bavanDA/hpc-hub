@@ -1,4 +1,5 @@
-"""The asyncssh login (Windows' SSH) against an SSH server in this process (tests/fake_sshd.py)."""
+"""The asyncssh login (the closed login every system signs in with) against an SSH server in this process
+(tests/fake_sshd.py)."""
 
 import asyncio
 import socket
@@ -46,16 +47,13 @@ def master(sshd):
     m.stop()
 
 
-def test_picks_asyncssh_on_windows(monkeypatch):
+def test_picks_the_closed_login_on_every_system_and_openssh_only_when_asked(monkeypatch):
     monkeypatch.delenv("HPC_HUB_SSH", raising=False)
     cfg = ClusterConfig(id="t", name="Test", host="h")
-    monkeypatch.setattr(ssh, "WINDOWS", False)
+    # Linux and macOS as Windows: no ControlMaster socket other programs could use
+    assert isinstance(ssh.new_master(cfg, "u", {}, print), ssh_async.AsyncSshMaster)
+    monkeypatch.setenv("HPC_HUB_SSH", "openssh")
     assert type(ssh.new_master(cfg, "u", {}, print)) is ssh.SshMaster
-    monkeypatch.setattr(ssh, "WINDOWS", True)
-    assert isinstance(ssh.new_master(cfg, "u", {}, print), ssh_async.AsyncSshMaster)
-    monkeypatch.setattr(ssh, "WINDOWS", False)
-    monkeypatch.setenv("HPC_HUB_SSH", "asyncssh")
-    assert isinstance(ssh.new_master(cfg, "u", {}, print), ssh_async.AsyncSshMaster)
 
 
 def test_password_then_duo_push(sshd):

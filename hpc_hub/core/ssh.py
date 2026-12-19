@@ -1,4 +1,11 @@
-"""One SSH ControlMaster per cluster, so Duo is asked once. Windows' OpenSSH has none: there it is ssh_async.py."""
+"""SshMaster: the SSH login for one cluster, signed in once so Duo is asked once.
+
+Every desktop (Windows, macOS, Linux) and the phone use the closed login, ssh_async.py's AsyncSshMaster (in the SSH
+keeper, ssh_keeper.py, on a desktop): no other program can ride it. This module's own SshMaster is the OpenSSH
+ControlMaster that Linux and macOS used until 2026-12-19: its socket (cm-<cluster> in runtime_dir()) let any program
+running as you run commands on the cluster with your login, no password or Duo asked. It is used now only when
+HPC_HUB_SSH=openssh asks for it (tests/connect/fake_bin/ssh stands in for OpenSSH in the tests).
+"""
 
 import os
 import re
@@ -13,7 +20,7 @@ from collections.abc import Callable
 from . import ssh_bridge, tunnels
 from .config import ClusterConfig
 from .fastshell import NODE_SLOTS, FastShell, FastShellError
-from .paths import WINDOWS, no_window, runtime_dir
+from .paths import no_window, runtime_dir
 from .text import t
 
 COMMON = [
@@ -496,8 +503,9 @@ class SshMaster:
 
 
 def backend() -> str:
-    """openssh (a ControlMaster per cluster) on Linux and macOS, asyncssh on Windows. HPC_HUB_SSH picks one."""
-    return os.environ.get("HPC_HUB_SSH") or ("asyncssh" if WINDOWS else "openssh")
+    """asyncssh, the closed login, on every system. HPC_HUB_SSH=openssh brings back the OpenSSH ControlMaster, whose
+    socket any program running as you can use: for the tests' OpenSSH stand-in, never the app's own choice."""
+    return os.environ.get("HPC_HUB_SSH") or "asyncssh"
 
 
 def new_master(cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None],

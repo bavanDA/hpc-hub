@@ -22,6 +22,12 @@ for _name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_H
 # deleted the real vpn-wulver.json, so the running HPC Hub lost its VPN: it couldn't pick it up or stop it, and
 # signed in to a second one (2026-12-06). A short name: Unix sockets go in it.
 os.environ["XDG_RUNTIME_DIR"] = str(_HOME / "run")
+# The app signs in with the closed login (core/ssh_async.py) on every system, tested against tests/fake_sshd.py
+# (the sshd fixture, which asks for it itself). The posix tests' stand-in cluster is OpenSSH's instead: the fake ssh
+# in tests/connect/fake_bin, which rides the OpenSSH ControlMaster login (core/ssh.py SshMaster), so on Linux and
+# macOS a test gets that one unless it asks for another. Windows has no OpenSSH stand-in: its tests keep the default.
+if sys.platform != "win32":
+    os.environ.setdefault("HPC_HUB_SSH", "openssh")
 
 # Run from inside tmux (a terminal or an agent of HPC Hub's own), tmux follows $TMUX to that server and never looks
 # at TMUX_TMPDIR: the tmux tests' sessions, and their "tmux kill-server", went to the person's real one (2026-12-06:

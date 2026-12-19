@@ -1,4 +1,7 @@
-"""SSH without OpenSSH's ControlMaster (Windows): one asyncssh connection per cluster, logged in once.
+"""The closed login, on every system: one asyncssh connection per cluster, logged in once, that no other program
+can ride. OpenSSH's ControlMaster (core/ssh.py SshMaster, which Linux and macOS used until 2026-12-19) left a socket
+any program running as you could use to run commands with your login; this connection lives in HPC Hub's own
+process (the SSH keeper's on a desktop, core/ssh_keeper.py), and its bridge takes only HPC Hub's own token.
 
 The same interface as SshMaster. Login questions (password, Duo, code) go to ask, the session's prompt handler.
 Quick commands run in shells kept open on the connection (the fastshell protocol), others on channels of their
@@ -30,7 +33,7 @@ from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .ssh import CHANNEL, SshError, SshMaster
 from .text import t
 
-KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"  # where Windows' own OpenSSH keeps them too
+KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"  # OpenSSH's own file, on every system
 OPTIONS: dict = {}  # more asyncssh connect options (tests leave your keys and agent out)
 # the bridge's token: handed only to the bridge processes argv() starts (ssh_bridge.env_for), never put in
 # os.environ, where every program HPC Hub starts would inherit it

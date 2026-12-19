@@ -1,5 +1,5 @@
-"""Persistent Windows SSH keeper (hpc_hub/core/ssh_keeper.py): keeps asyncssh sessions alive across backend restarts,
-quick fixes, and full updates so Windows stays connected like Linux's OpenSSH ControlMaster."""
+"""The SSH keeper (hpc_hub/core/ssh_keeper.py) of every desktop: keeps asyncssh sessions alive across backend restarts,
+quick fixes, and full updates, as Linux's and macOS's OpenSSH ControlMaster did before the closed login."""
 
 import asyncio
 import json
@@ -175,12 +175,32 @@ def test_lasting_exe_copies_outside_windows_install_dir(tmp_path, monkeypatch):
     exe.write_bytes(b"fake-backend-v1")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(ssh_keeper, "WINDOWS", True)
+    monkeypatch.setattr(ssh_keeper, "MAC", False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     ssh_keeper._made.clear()
     copied = ssh_keeper.lasting_exe(exe)
     assert inst not in copied.parents
     assert copied.read_bytes() == b"fake-backend-v1"
     assert copied.parent.parent == tmp_path / "local.hpchub.HpcHub" / "ssh"
+
+
+def test_lasting_exe_copies_outside_the_app_on_linux_and_not_on_macos(tmp_path, monkeypatch):
+    """The keeper runs on Linux and macOS too (the closed login). On Linux its copy lives outside the app, whose
+    AppImage unmounts when it quits; on macOS it runs from the app, whose Keychain entries are its own."""
+    app = tmp_path / "HPC Hub.app" / "Contents" / "MacOS"
+    app.mkdir(parents=True)
+    exe = app / "hpc-hub-backend"
+    exe.write_bytes(b"fake-backend-v1")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(ssh_keeper, "WINDOWS", False)
+    monkeypatch.setattr(ssh_keeper, "MAC", False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    ssh_keeper._made.clear()
+    copied = ssh_keeper.lasting_exe(exe)
+    assert app not in copied.parents and copied.read_bytes() == b"fake-backend-v1"
+    assert copied.parent.parent == tmp_path / "data" / "hpc-hub" / "ssh"
+    monkeypatch.setattr(ssh_keeper, "MAC", True)
+    assert ssh_keeper.lasting_exe(exe) == exe
 
 
 def test_keeper_state_file_and_env_never_leak_keeper_token(keeper):
