@@ -149,6 +149,6 @@ read a bridge process's environment while one runs, or attach a debugger to HPC 
 HPC Hub; before, one `ssh -S` did it. Forwarded ports on 127.0.0.1 are open to local programs, as before.
 
 Differences from OpenSSH that remain: asyncssh reads `~/.ssh/config` but ignores the options it doesn't know
-(`ControlMaster`, `ControlPath`, `UseKeychain`, ...); it checks `~/.ssh/known_hosts` only (not
-`/etc/ssh/ssh_known_hosts`; a new host is added, `accept-new`); and a key with a passphrase that isn't in your
-SSH agent is skipped instead of asked for.
+(`ControlMaster`, `ControlPath`, `UseKeychain`, ...); it checks `~/.ssh/known_hosts` and the computer's
+`/etc/ssh/ssh_known_hosts` (not the `known_hosts2` files; a new host is added to yours, `accept-new`); and a key
+with a passphrase that isn't in your SSH agent is skipped instead of asked for.

@@ -34,6 +34,10 @@ from .ssh import CHANNEL, SshError, SshMaster
 from .text import t
 
 KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"  # OpenSSH's own file, on every system
+# the computer's own list, which an administrator keeps (OpenSSH's GlobalKnownHostsFile): a cluster key pinned there
+# still makes a changed key fail, as with OpenSSH. Read only: a new host is added to KNOWN_HOSTS, never here.
+SYSTEM_KNOWN_HOSTS = (Path(os.environ.get("PROGRAMDATA") or r"C:\ProgramData") / "ssh" / "ssh_known_hosts"
+                      if os.name == "nt" else Path("/etc/ssh/ssh_known_hosts"))
 OPTIONS: dict = {}  # more asyncssh connect options (tests leave your keys and agent out)
 # the bridge's token: handed only to the bridge processes argv() starts (ssh_bridge.env_for), never put in
 # os.environ, where every program HPC Hub starts would inherit it
@@ -392,7 +396,7 @@ class AsyncSshMaster(SshMaster):
             raise self._error(t("backend.ssh.permissionDenied", who=f"{self.username}@{self.cfg.host}",
                                 how=self._auth))
         except asyncssh.HostKeyNotVerifiable:
-            raise self._error(t("backend.ssh.hostKeyChanged", host=self.cfg.host, file=str(KNOWN_HOSTS)))
+            raise self._error(t("backend.ssh.hostKeyChanged", host=self.cfg.host, file=str(self._pinned_in())))
         except asyncssh.Error as e:
             raise self._error(e.reason or str(e) or t("backend.ssh.loginFailed"))
         except TimeoutError:
@@ -430,7 +434,7 @@ class AsyncSshMaster(SshMaster):
         async def connect(**more):
             return await asyncssh.create_connection(
                 lambda: _Client(self), self.cfg.host, self.cfg.port, username=self.username,
-                known_hosts=str(KNOWN_HOSTS), preferred_auth=self._auth,
+                known_hosts=self._known_hosts(), preferred_auth=self._auth,
                 keepalive_interval=_pace[0], keepalive_count_max=_pace[1],
                 connect_timeout=timeout, login_timeout=timeout, **{**options, **more})
         try:
@@ -481,10 +485,34 @@ class AsyncSshMaster(SshMaster):
             if line.strip():
                 self.log(f"ssh: {line.rstrip()}")
 
+    def _known_files(self) -> list[Path]:
+        """Your known_hosts, then the computer's (SYSTEM_KNOWN_HOSTS) when there is one you can read."""
+        files = [KNOWN_HOSTS]
+        if SYSTEM_KNOWN_HOSTS.is_file() and os.access(SYSTEM_KNOWN_HOSTS, os.R_OK):
+            files.append(SYSTEM_KNOWN_HOSTS)
+        return files
+
+    def _known_hosts(self) -> "asyncssh.SSHKnownHosts":
+        """The host keys the login trusts: both files, as OpenSSH reads both."""
+        return asyncssh.read_known_hosts([str(f) for f in self._known_files()])
+
+    def _pinned_in(self) -> Path:
+        """The file that holds this cluster's other key, for the message when its key changed."""
+        port = None if self.cfg.port == 22 else self.cfg.port
+        for f in self._known_files():
+            try:
+                known = asyncssh.read_known_hosts(str(f)).match(self.cfg.host, "", port)
+            except (OSError, ValueError, asyncssh.Error):  # quiet: said when the login read it; try the next file
+                continue
+            if known[0] or known[1]:
+                return f
+        return KNOWN_HOSTS
+
     def _accept_new(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
-        """OpenSSH's StrictHostKeyChecking=accept-new: a new host is remembered, a changed key refused."""
+        """OpenSSH's StrictHostKeyChecking=accept-new: a new host is remembered (in your known_hosts only), a changed
+        key refused, whether your file or the computer's knew the host."""
         try:
-            known = asyncssh.read_known_hosts(str(KNOWN_HOSTS)).match(host, addr, None if port == 22 else port)
+            known = self._known_hosts().match(host, addr, None if port == 22 else port)
         except (OSError, ValueError, asyncssh.Error) as e:
             self.log(f"ssh: {KNOWN_HOSTS} couldn't be read ({e}), so {host} counts as a new host")
             known = ((), ())

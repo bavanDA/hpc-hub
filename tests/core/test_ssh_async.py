@@ -123,6 +123,31 @@ def test_changed_host_key_is_refused(sshd):
         login(sshd, answers([]))
 
 
+def test_a_key_the_computer_pins_still_refuses_a_changed_one(sshd):
+    """/etc/ssh/ssh_known_hosts, as OpenSSH reads it: a cluster key an administrator pinned there makes a different
+    key fail, though your own known_hosts doesn't know the cluster, and nothing is added to yours."""
+    other = asyncssh.generate_private_key("ssh-ed25519").export_public_key().decode().split()
+    ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {other[0]} {other[1]}\n")
+    with pytest.raises(ssh.SshError, match="Host key verification failed") as e:
+        login(sshd, answers([]))
+    assert str(ssh_async.SYSTEM_KNOWN_HOSTS) in str(e.value)
+    assert ssh_async.KNOWN_HOSTS.read_text() == ""
+
+
+def test_a_key_the_computer_pins_is_trusted_and_never_copied_to_yours(sshd):
+    real = sshd.key.export_public_key().decode().split()
+    ssh_async.SYSTEM_KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.SYSTEM_KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {real[0]} {real[1]}\n")
+    m = login(sshd, answers([]))
+    try:
+        assert m.alive()
+        assert ssh_async.KNOWN_HOSTS.read_text() == ""  # accept-new writes only a new host, and only to yours
+        assert ssh_async.SYSTEM_KNOWN_HOSTS.read_text().count("\n") == 1
+    finally:
+        m.stop()
+
+
 class Forward:
     """What the phone's VPN gives SSH: a local port that leads to the cluster (here: to the fake sshd)."""
 

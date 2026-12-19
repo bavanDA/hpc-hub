@@ -218,6 +218,7 @@ def sshd(tmp_path, monkeypatch):
 
     monkeypatch.setenv("HPC_HUB_SSH", "asyncssh")  # a session here must never start OpenSSH against it
     monkeypatch.setattr(ssh_async, "KNOWN_HOSTS", tmp_path / "ssh" / "known_hosts")
+    monkeypatch.setattr(ssh_async, "SYSTEM_KNOWN_HOSTS", tmp_path / "etc" / "ssh_known_hosts")  # never the real one
     monkeypatch.setattr(ssh_async, "OPTIONS", {"client_keys": None, "agent_path": None, "config": []})
     server = fake_sshd.FakeSshd(tmp_path / "remote")
     server.start()
