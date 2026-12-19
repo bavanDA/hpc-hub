@@ -177,7 +177,6 @@ def test_lasting_exe_copies_outside_windows_install_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(ssh_keeper, "WINDOWS", True)
     monkeypatch.setattr(ssh_keeper, "MAC", False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    ssh_keeper._made.clear()
     copied = ssh_keeper.lasting_exe(exe)
     assert inst not in copied.parents
     assert copied.read_bytes() == b"fake-backend-v1"
@@ -195,12 +194,46 @@ def test_lasting_exe_copies_outside_the_app_on_linux_and_not_on_macos(tmp_path, 
     monkeypatch.setattr(ssh_keeper, "WINDOWS", False)
     monkeypatch.setattr(ssh_keeper, "MAC", False)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    ssh_keeper._made.clear()
     copied = ssh_keeper.lasting_exe(exe)
     assert app not in copied.parents and copied.read_bytes() == b"fake-backend-v1"
     assert copied.parent.parent == tmp_path / "data" / "hpc-hub" / "ssh"
     monkeypatch.setattr(ssh_keeper, "MAC", True)
     assert ssh_keeper.lasting_exe(exe) == exe
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="owners and modes: macOS and Linux")
+def test_a_lasting_copy_that_changed_or_isnt_only_yours_is_made_again(tmp_path, monkeypatch):
+    """The keeper runs whatever is in its copy, and holds your logins: a copy changed since it was made, swapped for a
+    link, or that others may write to is made again from the app before a keeper starts from it."""
+    app = tmp_path / "app"
+    app.mkdir()
+    exe = app / "hpc-hub-backend"
+    exe.write_bytes(b"fake-backend-v1")
+    exe.chmod(0o775)  # the app's own mode isn't the copy's
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(ssh_keeper, "WINDOWS", False)
+    monkeypatch.setattr(ssh_keeper, "MAC", False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    copied = ssh_keeper.lasting_exe(exe)
+    mode = lambda p: p.stat().st_mode & 0o777  # noqa: E731
+    for folder in (tmp_path / "data" / "hpc-hub", copied.parent.parent, copied.parent):
+        assert mode(folder) == 0o700, folder
+    assert mode(copied) == 0o700
+
+    copied.write_bytes(b"something else")  # changed since: same tag, other bytes
+    assert ssh_keeper.lasting_exe(exe) == copied and copied.read_bytes() == b"fake-backend-v1"
+
+    copied.chmod(0o722)  # others may write to it
+    assert ssh_keeper.lasting_exe(exe) == copied and mode(copied) == 0o700
+    copied.parent.chmod(0o777)
+    assert ssh_keeper.lasting_exe(exe) == copied and mode(copied.parent) == 0o700
+
+    elsewhere = tmp_path / "evil"
+    elsewhere.write_bytes(b"fake-backend-v1")  # the right bytes, through a link anyone could point elsewhere
+    copied.unlink()
+    copied.symlink_to(elsewhere)
+    assert ssh_keeper.lasting_exe(exe) == copied and not copied.is_symlink()
+    assert copied.read_bytes() == b"fake-backend-v1"
 
 
 def test_keeper_state_file_and_env_never_leak_keeper_token(keeper):

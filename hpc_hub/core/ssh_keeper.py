@@ -33,6 +33,7 @@ import secrets
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -78,7 +79,6 @@ _tokens_lock = threading.Lock()
 # the keeper token this backend handed over, by state file: not by pid, since in the one-file Windows build the
 # process started (a launcher) isn't the one that runs the keeper and writes its pid
 _tokens: dict[Path, str] = {}
-_made: dict[tuple, Path] = {}
 _exe_hashes: dict[tuple, str] = {}
 
 
@@ -110,6 +110,52 @@ def _copies() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub" / "ssh"
 
 
+def _sha_tag(path: Path) -> str:
+    """The first 16 hex digits of path's sha256: a frozen executable's tag (_exe_tag)."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()[:16]
+
+
+def _private_dirs(*dirs: Path) -> None:
+    """Make dirs (parents first) only yours: 0700 on macOS and Linux. Windows' %LOCALAPPDATA% is private already."""
+    for d in dirs:
+        d.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not WINDOWS and d.lstat().st_uid == os.getuid():
+            os.chmod(d, 0o700)
+
+
+def _only_yours(path: Path) -> bool:
+    """path is yours and no one else may change it: not a link, owned by you, not group- or world-writable.
+    Windows: always (its %LOCALAPPDATA% is private to you)."""
+    if WINDOWS:
+        return True
+    st = path.lstat()
+    return not stat.S_ISLNK(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
+
+
+def _copy_ok(home: Path, name: str, tag: str) -> bool:
+    """A finished copy that is still the executable it was made from: its folders and file are only yours, and its
+    sha256 matches the tag it is filed under. Anything else (changed, or swapped by another program) is made again
+    before a keeper starts from it."""
+    exe = home / name
+    try:
+        if not (home / DONE).is_file() or not stat.S_ISREG(exe.lstat().st_mode):
+            return False
+        if not all(_only_yours(p) for p in (home.parent, home, exe)):
+            applog.note(f"ssh-keeper: the keeper's copy in {home} isn't only yours: making it again")
+            return False
+        if _sha_tag(exe) != tag:
+            applog.note(f"ssh-keeper: the keeper's copy in {home} changed since it was made: making it again")
+            return False
+        return True
+    except OSError as e:  # unreadable or gone: made again
+        applog.note(f"ssh-keeper: the keeper's copy in {home} couldn't be checked ({e}): making it again")
+        return False
+
+
 def _exe_tag(exe: Path | None = None) -> str:
     """Short sha256 tag of the frozen executable ("" when running from source)."""
     src = Path(exe or sys.executable)
@@ -119,11 +165,7 @@ def _exe_tag(exe: Path | None = None) -> str:
         st = src.stat()
         key = (str(src), st.st_size, st.st_mtime_ns)
         if key not in _exe_hashes:
-            digest = hashlib.sha256()
-            with open(src, "rb") as fh:
-                while chunk := fh.read(1024 * 1024):
-                    digest.update(chunk)
-            _exe_hashes[key] = digest.hexdigest()[:16]
+            _exe_hashes[key] = _sha_tag(src)
         return _exe_hashes[key]
     except OSError:  # quiet: fall back to app version + quick fix number
         return ""
@@ -149,28 +191,27 @@ def lasting_exe(exe: Path | None = None) -> Path:
     if not getattr(sys, "frozen", False) or MAC:
         return src
     try:
-        st = src.stat()
-        key = (str(src), st.st_size, st.st_mtime_ns)
-        if key not in _made or not (_made[key] / DONE).is_file():
-            tag = _exe_tag(src)
-            if not tag:
-                return src
-            home = _copies() / tag
-            if not (home / DONE).is_file():
-                part = _copies() / f".{tag}.{os.getpid()}"
+        tag = _exe_tag(src)
+        if not tag:
+            return src
+        home = _copies() / tag
+        # checked every time a keeper starts from it, not only when it was made: a copy changed since would run as
+        # the keeper, which holds your logins
+        if not _copy_ok(home, src.name, tag):
+            _private_dirs(_copies().parent, _copies())
+            part = _copies() / f".{tag}.{os.getpid()}"
+            shutil.rmtree(part, ignore_errors=True)
+            part.mkdir(mode=0o700)
+            shutil.copy2(src, part / src.name)
+            os.chmod(part / src.name, 0o700)  # not the app's own mode: only you may change what the keeper runs
+            (part / DONE).touch()
+            shutil.rmtree(home, ignore_errors=True)
+            try:
+                os.replace(part, home)
+            except OSError:  # quiet: another HPC Hub made the copy meanwhile; checked below either way
                 shutil.rmtree(part, ignore_errors=True)
-                part.mkdir(mode=0o700, parents=True, exist_ok=True)
-                shutil.copy2(src, part / src.name)
-                (part / DONE).touch()
-                shutil.rmtree(home, ignore_errors=True)
-                try:
-                    os.replace(part, home)
-                except OSError:  # quiet: another HPC Hub made the copy meanwhile
-                    shutil.rmtree(part, ignore_errors=True)
-                    if not (home / DONE).is_file():
-                        raise
-            _made[key] = home
-        home = _made[key]
+            if not _copy_ok(home, src.name, tag):
+                raise OSError(f"the copy in {home} isn't the app's executable")
         (home / DONE).touch()
         _tidy(home)
         return home / src.name
