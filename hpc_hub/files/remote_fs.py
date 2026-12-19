@@ -213,8 +213,10 @@ def read_bytes(ssh: SshMaster, path: str, limit: int = MAX_READ) -> bytes:
 # file's mode and group (a script stays runnable). A new file gets the usual umask mode. Hard links aren't kept.
 REPLACE_SH = r"""
 replace_file() {
-  target=$(readlink -f -- "$1" 2>/dev/null); [ -n "$target" ] || target=$1
-  tmp=$(mktemp -- "$(dirname -- "$target")/.$(basename -- "$target").hpchub-XXXXXX") || return 1
+  # x after readlink's own newline: $(...) drops trailing newlines, and a name can end in one
+  target=$(readlink -f -- "$1" 2>/dev/null && printf x) && [ "$target" != x ] && target=${target%?x} || target=$1
+  case $target in */*) dir=${target%/*}; base=${target##*/};; *) dir=.; base=$target;; esac
+  tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
   if ! cat > "$tmp"; then rm -f -- "$tmp"; return 1; fi
   if [ -e "$target" ]; then
     chmod "$(stat -c %a -- "$target")" -- "$tmp" && { chgrp "$(stat -c %g -- "$target")" -- "$tmp" 2>/dev/null; :; }
@@ -306,15 +308,22 @@ def rename(ssh: SshMaster, src: str, dst: str) -> None:
 # Shell: move each argument after the first into the folder $1; one whose name is taken there stays put and is
 # printed as "taken <name>", one that is the folder itself or holds it as "inside <name>"
 MOVE_SH = r"""
+# names by parameter expansion, and an x after pwd's output: $(...) drops trailing newlines, and a name can end in one
+phys() { p=$(cd -- "$1" && pwd -P && printf x) && p=${p%?x}; }
+say() { n=$2; printf '%s %s
+' "$1" "${n//$'
+'/ }"; }
 dst=$1; shift
 [ -d "$dst" ] || { echo "$dst is not a folder" >&2; exit 1; }
-real=$(cd -- "$dst" && pwd -P)
+phys "$dst" || exit 1; real=$p
 for src in "$@"; do
-  name=$(basename -- "$src")
-  s=$(cd -- "$(dirname -- "$src")" && pwd -P)/$name
-  case "$real/" in "$s"/*) echo "inside $name"; continue;; esac
-  [ "$(dirname -- "$s")" = "$real" ] && continue
-  if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then echo "taken $name"; continue; fi
+  while case $src in ?*/) true;; *) false;; esac; do src=${src%/}; done
+  name=${src##*/}
+  case $src in */*) dir=${src%/*}; dir=${dir:-/};; *) dir=.;; esac
+  phys "$dir" || p=; s=$p/$name
+  case "$real/" in "$s"/*) say inside "$name"; continue;; esac
+  [ "$p" = "$real" ] && continue
+  if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then say taken "$name"; continue; fi
   mv -- "$src" "$dst/$name" || exit 1
 done
 """

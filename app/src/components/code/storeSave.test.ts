@@ -20,7 +20,7 @@ vi.mock('../../rpc', () => ({
 }))
 
 describe('saving a CRLF file from the app', () => {
-  it.fails('sends the line ends it was opened with, from Save and from Undo', async () => {
+  it('sends the line ends it was opened with, from Save and from Undo', async () => {
     const { openFile, saveFile, setText, getFile } = await import('./store')
     const { undoAgentChange } = await import('./watch')
     await openFile('wulver', '/home/jdoe/run.bat')

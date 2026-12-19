@@ -148,7 +148,10 @@ def test_find_files_skips_noise(sh, tmp_path):
 def test_decode_rules():
     assert edit.decode(b"a\r\nb", 4, 10, True) == ("a\nb", "crlf", False, "")
     assert edit.decode(b"a\nb", 3, 10, False) == ("a\nb", "lf", False, "No write permission")
-    assert edit.encode("a\nb\n", "crlf") == b"a\r\nb\r\n" and edit.encode("a\r\nb", "lf") == b"a\nb"
+    assert edit.encode("a\nb\n", "crlf") == b"a\r\nb\r\n"
+    # a file with mixed line ends opens as lf with its CRs in the text, and saves back as it was (VA-eol1)
+    assert edit.decode(b"a\r\nb\n", 5, 10, True) == ("a\r\nb\n", "lf", False, "")
+    assert edit.encode("a\r\nb", "lf") == b"a\r\nb"
 
 
 @pytest.mark.parametrize("root", ["-delete", "-fprint"])

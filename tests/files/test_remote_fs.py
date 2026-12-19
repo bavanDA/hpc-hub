@@ -282,9 +282,6 @@ def test_keep_bad_copy_says_when_it_cant(tmp_path):
 
 
 @pytest.mark.parametrize("name", ["ends in a newline\n", "\n\n", "two\n\n"])
-@pytest.mark.xfail(strict=True, reason="replace_file finds the folder and name with $(readlink -f), $(dirname) and "
-                   "$(basename), which drop a name's trailing newlines: the new bytes land in another file, named "
-                   "without them, and the file you saved is left as it was")
 def test_writing_a_file_whose_name_ends_in_a_newline_replaces_that_file(tmp_path, name):
     """Sibling of H01 and H07 (found by letting a newline into test_files_with_shell_characters_..._open_and_save):
     write_bytes (and so Code's save) replaces the file it was given, whatever its name ends with."""
@@ -294,9 +291,8 @@ def test_writing_a_file_whose_name_ends_in_a_newline_replaces_that_file(tmp_path
     assert f.read_bytes() == b"two\n" and sorted(p.name for p in tmp_path.iterdir()) == [name]
 
 
+
 @pytest.mark.parametrize("name", ["ends in a newline\n", "\n", "dir\n/"])
-@pytest.mark.xfail(strict=True, reason="MOVE_SH takes the name with $(basename), which drops its trailing newlines, "
-                   "so the file is moved under another name")
 def test_moving_a_file_whose_name_ends_in_a_newline_keeps_its_name(tmp_path, name):
     """Sibling of the write_bytes test above: files.move keeps every name as it is."""
     (tmp_path / "into").mkdir()
