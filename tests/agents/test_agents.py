@@ -3,6 +3,7 @@ import subprocess
 import pytest
 
 from hpc_hub.agents import catalog as agents
+from hpc_hub.core import hub_dir
 from hpc_hub.core.config import AgentSettings
 from tests.helpers import on_linux_cluster
 
@@ -46,7 +47,7 @@ def test_agy():
 def test_agy_logs_to_its_tabs_file():
     """The Chat view finds the chat an Antigravity tab shows in this log (agents/chat_agy.py)."""
     line = agents.command(agents.AGY, AgentSettings(command="agy"), task_file=TASK, tag="5e6f7a8b")
-    assert line.startswith('mkdir -p "$HOME"/.hpc-hub/agy && chmod 700 "$HOME"/.hpc-hub/agy && ')
+    assert line.startswith(hub_dir.PRIVATE + ' && mkdir -p "$HOME"/.hpc-hub/agy && chmod 700 "$HOME"/.hpc-hub/agy && ')
     assert "-mtime +30 -delete" in line  # a month-old log goes
     assert line.endswith('agy --log-file "$HOME"/.hpc-hub/agy/5e6f7a8b.log -i ' + agents.task_pointer(TASK))
     assert agents.command(agents.AGY, AgentSettings(command="agy"), tag="142233; rm") == "agy"  # only a hex tag

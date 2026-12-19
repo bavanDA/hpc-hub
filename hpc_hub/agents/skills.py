@@ -5,7 +5,7 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core import applog
+from ..core import applog, hub_dir
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..files import remote_fs
@@ -86,7 +86,7 @@ def browse(ssh: SshMaster, url: str) -> list[Skill]:
     if not re.match(r"^(https://|git@)[\w.@:/~-]+$", url.strip()):
         raise ValueError(t("backend.skills.badAddress"))
     d = repo_folder(url)
-    get = (f"if [ -d {d}/.git ]; then git -C {d} pull -q --ff-only; "
+    get = (f"{hub_dir.PRIVATE} && if [ -d {d}/.git ]; then git -C {d} pull -q --ff-only; "
            f"else mkdir -p \"$HOME\"/{REPOS} && git clone -q --depth 1 {shlex.quote(url.strip())} {d}; fi")
     res = ssh.run(f"timeout 120 bash -c {shlex.quote(get)}", timeout=150, fast=True)
     if res.returncode != 0:

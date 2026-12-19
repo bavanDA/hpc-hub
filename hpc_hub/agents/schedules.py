@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 
 from ..compute import limits, slurm_args
 from ..compute.job_text import joined
-from ..core import applog, ssh_bridge
+from ..core import applog, hub_dir, ssh_bridge
 from ..core.config import AgentSettings, ComputeProfile
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
@@ -122,7 +122,7 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         '  sbatch --quiet --begin="$(next_run)" "$DIR/run.sbatch"',
         "fi",
         'OUT="$DIR/logs"',
-        'mkdir -p "$OUT"',
+        f'{hub_dir.PRIVATE} && mkdir -p "$OUT"',  # ~/.hpc-hub only yours, even if something made it open before
         f"cd {shell_path(s.folder)} || exit 1",
         'LOG="$OUT/$(date +%F-%H%M).md"',
         OWN_FOLDER,
@@ -168,7 +168,7 @@ def save_command(s: Schedule, settings: AgentSettings, profile: ComputeProfile) 
     profile = profile_for(s, profile)
     d = folder_of(s.name)
     steps = [
-        f"umask 077 && mkdir -p {d}/logs && chmod 700 {d}",
+        f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {d}/logs && chmod 700 {d}",
         "{ IFS= read -r meta && IFS= read -r task; }",
         f'printf %s "$meta" | base64 -d > {d}/schedule.json',
         f'printf %s "$task" | base64 -d > {d}/task.md',

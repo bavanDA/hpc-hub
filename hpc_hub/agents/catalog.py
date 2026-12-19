@@ -4,6 +4,7 @@ import re
 import shlex
 from dataclasses import dataclass
 
+from ..core import hub_dir
 from ..core.config import AgentSettings
 from ..core.text import t
 from .notes import NOTE
@@ -240,7 +241,7 @@ def command(agent: Agent, s: AgentSettings, chat_id: str = "", task_file: str = 
     keep = ""
     if agent is AGY and re.fullmatch(r"[0-9a-f]{8}", tag):
         args += ["--log-file", f"{AGY_LOGS}/{tag}.log"]
-        keep = (f"mkdir -p {AGY_LOGS} && chmod 700 {AGY_LOGS} && "
+        keep = (f"{hub_dir.PRIVATE} && mkdir -p {AGY_LOGS} && chmod 700 {AGY_LOGS} && "
                 f"{{ find {AGY_LOGS} -name '*.log' -mtime +30 -delete 2>/dev/null; true; }} && ")
     line = keep + " ".join([base, *args, *_task(agent, task_file)])
     return claude_start(base) + CLAUDE_NOTE_SET + line if agent is CLAUDE else line
