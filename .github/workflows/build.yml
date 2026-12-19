@@ -391,12 +391,13 @@ jobs:
         if: inputs.beta
         env:
           GH_TOKEN: ${{ github.token }}
-        # updated in place, never deleted first: a refusal halfway used to leave no beta at all
+        # updated in place, never deleted first: a refusal halfway used to leave no beta at all. It is never made
+        # here either: with immutable releases on, a new beta release would be immutable, and every later beta and
+        # quick fix upload to it would fail (docs/releasing.md, Immutable releases)
         run: |
           if ! gh release view beta >/dev/null 2>&1; then
-            gh release create beta out/* --prerelease --title "HPC Hub $V (beta)" --notes-file notes.txt \
-              --target "$GITHUB_SHA"
-            exit 0
+            echo "::error::The rolling beta release is missing, and this workflow does not make it: with immutable releases on, a new beta release would be immutable and no later beta or quick fix could update it. An admin turns immutability off (Settings, General, Releases, or gh api -X DELETE repos/${{ github.repository }}/immutable-releases), makes it once (gh release create beta --prerelease --title beta --notes beta --target main), runs this beta again, then turns immutability back on (gh api -X PUT repos/${{ github.repository }}/immutable-releases; docs/releasing.md, Immutable releases)"
+            exit 1
           fi
           gh release upload beta out/* --clobber
           for old in $(gh release view beta --json assets -q '.assets[].name'); do
@@ -412,9 +413,22 @@ jobs:
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
+        # a draft first, with every file, then published: an immutable release's files and tag can't change after
+        # it is published (docs/releasing.md, Immutable releases)
         run: |
-          if gh release view "v$V" >/dev/null 2>&1; then
-            echo "::error::v$V is released already. Raise the version in app/src-tauri/tauri.conf.json first"
+          if draft=$(gh release view "v$V" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$draft" = true ]; then
+              echo "::error::A draft v$V is left from an earlier run: delete it (gh release delete v$V --yes) and run again"
+            else
+              echo "::error::v$V is released already. Raise the version in app/src-tauri/tauri.conf.json first"
+            fi
             exit 1
           fi
-          gh release create "v$V" out/* --title "HPC Hub $V" --notes-file notes.txt --target "$GITHUB_SHA" --latest
+          gh release create "v$V" out/* --draft --title "HPC Hub $V" --notes-file notes.txt --target "$GITHUB_SHA"
+          want=$(find out -maxdepth 1 -type f | wc -l)
+          got=$(gh release view "v$V" --json assets -q '.assets | length')
+          if [ "$got" != "$want" ]; then
+            echo "::error::The draft v$V has $got files, not the $want in out/: it stays a draft, nothing is published"
+            exit 1
+          fi
+          gh release edit "v$V" --draft=false --latest
