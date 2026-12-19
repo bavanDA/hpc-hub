@@ -40,8 +40,8 @@ def test_a_multirun_job_named_with_a_newline_after_it_is_refused():
     assert plan._valid_jobs([{"name": "train\n", "mem": "4G", "cpus": 1}], checks) == [] and not checks[0]["ok"]
 
 
-L12 = pytest.mark.xfail(strict=True, reason="L12: checks the earlier fullmatch sweep missed still take a value with a "
-                        "newline after it (re.match with a pattern ending in $)")
+# L12: checks the earlier fullmatch sweep missed took a value with a newline after it (re.match with a pattern
+# ending in $, which matches before a last newline)
 
 
 class _Read:
@@ -53,7 +53,6 @@ class _Read:
         return type("Res", (), {"stdout": ""})()
 
 
-@L12
 def test_a_terminal_tab_job_id_with_a_newline_after_it_runs_no_command():
     """workspace._JOB: the tabs file on the cluster (any device writes it) names the job sacct is asked about."""
     from hpc_hub.terminals import workspace
@@ -64,7 +63,6 @@ def test_a_terminal_tab_job_id_with_a_newline_after_it_runs_no_command():
     assert data["tabs"][0]["job"] != "123\n" and "456\n" not in data["jobs"]
 
 
-@L12
 @pytest.mark.parametrize("module", ["chat_codex", "chat_view", "chat_cursor"])
 def test_a_chat_answer_key_with_a_newline_after_it_is_refused(module):
     import importlib
@@ -74,7 +72,6 @@ def test_a_chat_answer_key_with_a_newline_after_it_is_refused(module):
         mod.key_command("hpchub-claude-1-abcdef12", "move:+1\n")
 
 
-@L12
 def test_a_restart_of_a_tab_whose_name_has_a_newline_after_it_is_refused(monkeypatch):
     """tools.AGENT_TAB: the tab's tmux name goes into the restart's tmux lines."""
     from hpc_hub.api.methods import tools
@@ -88,7 +85,6 @@ def test_a_restart_of_a_tab_whose_name_has_a_newline_after_it_is_refused(monkeyp
         tools.agent_restart("wulver", "hpchub-claude-1-abcdef12\n")
 
 
-@L12
 def test_a_chat_id_with_a_newline_after_it_is_not_kept():
     """code/asks/result.chat_id_from_log: the id goes into the resume option of the next ask."""
     from hpc_hub.code.asks import result
@@ -96,11 +92,15 @@ def test_a_chat_id_with_a_newline_after_it_is_not_kept():
     assert result.chat_id_from_log('{"session_id": "ab-12\\n", "result": "ok"}')[0] == ""
 
 
-@L12
 def test_the_cluster_side_agy_reader_checks_the_whole_tag():
     """chat_agy.SCRIPT runs on the cluster: its tag goes into a path it globs and opens."""
+    import re
     from hpc_hub.agents import chat_agy
-    assert 're.match(r"^[0-9a-f]{8}$", tag)' not in chat_agy.SCRIPT
+    line = next(ln for ln in chat_agy.SCRIPT.splitlines() if ln.startswith("tag = tag if "))
+    for tag, kept in (("abcdef12", True), ("abcdef12\n", False), ("abcdef1", False)):
+        got = {"tag": tag, "re": re}
+        exec(line, got)  # the script's own check: \Z, as it may run on a Python 2 without fullmatch
+        assert (got["tag"] == tag) is kept, repr(tag)
 
 
 def test_a_schedule_time_with_a_newline_after_it_reads_as_the_time_without_it():

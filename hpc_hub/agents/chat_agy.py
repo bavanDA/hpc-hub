@@ -56,7 +56,7 @@ home = os.path.expanduser("~")
 conv = os.path.realpath(os.path.join(home, ".gemini", "antigravity-cli", "conversations"))
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 tag = a.get("tag") or ""
-tag = tag if re.match(r"^[0-9a-f]{8}$", tag) else ""
+tag = tag if re.match(r"[0-9a-f]{8}\Z", tag) else ""
 def shrink(v):
     if isinstance(v, str):
         return v if len(v) <= STRING_MAX else v[:STRING_MAX] + "\n[%d more characters]" % (len(v) - STRING_MAX)

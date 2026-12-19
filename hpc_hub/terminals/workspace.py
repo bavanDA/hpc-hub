@@ -78,7 +78,7 @@ def _clean_tab(raw: dict) -> dict | None:
     tab = {k: str(raw.get(k) or "")[:500] for k in FIELDS}
     tab["session"] = session
     tab["kind"] = "screen" if tab["kind"] == "screen" else "tmux"
-    tab["job"] = tab["job"] if _JOB.match(tab["job"]) else job_in_name(session)
+    tab["job"] = tab["job"] if _JOB.fullmatch(tab["job"]) else job_in_name(session)
     state = raw.get("state")
     tab["state"] = state if state in (LIVE, ENDED, GONE) else LIVE
     try:
@@ -105,7 +105,7 @@ def normal(data: object) -> dict:
     out["tabs"] = out["tabs"][:MAX_TABS]
     jobs = data.get("jobs")
     if isinstance(jobs, dict):
-        out["jobs"] = {str(k): v for k, v in jobs.items() if _JOB.match(str(k)) and isinstance(v, dict)}
+        out["jobs"] = {str(k): v for k, v in jobs.items() if _JOB.fullmatch(str(k)) and isinstance(v, dict)}
     return out
 
 
@@ -249,13 +249,13 @@ def parse_sacct(line: str) -> dict:
     limit = p[4].strip()
     return {"state": p[1].split()[0] if p[1].strip() else "", "end": int(p[2]) if p[2].isdigit() else 0,
             "cpus": int(p[3]) if p[3].isdigit() else 0, "mem_gb": _mem_gb(tres.get("mem", "")),
-            "time": limit if re.match(r"^[\d:-]+$", limit) else "", "partition": p[5].strip(), "node": p[6].strip(),
+            "time": limit if re.fullmatch(r"[\d:-]+", limit) else "", "partition": p[5].strip(), "node": p[6].strip(),
             "gpus": gpus, "gpu_type": gpu_type}
 
 
 def job_info(ssh, job: str) -> dict:
     """How the job ended and its size; {} when sacct doesn't know it."""
-    if not _JOB.match(job):
+    if not _JOB.fullmatch(job):
         return {}
     res = ssh.read(SACCT.format(job=job), timeout=30)
     line = (res.stdout or "").strip()
