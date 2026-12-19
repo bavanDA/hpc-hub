@@ -282,8 +282,8 @@ def test_a_request_knows_when_hpchub_wrote_it_on_this_computers_clock(home):
 
 
 def test_every_request_file_reads_back_as_itself_whatever_text_it_holds(home):
-    """Port of the property test MB1 (test_pbt_mailbox_vpn.py) as seeded examples: hpchub writes requests with
-    json.dumps, any text in their args."""
+    """Seeded examples: hpchub writes requests with json.dumps, any text in their
+    args."""
     import random
     import string
     rng = random.Random(1010)

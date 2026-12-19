@@ -259,7 +259,7 @@ def test_a_yes_after_hpchub_gave_up_runs_nothing(world, monkeypatch, op, args):
 
 def test_submit_finds_the_run_in_the_project_and_says_its_size(world):
     got = _ask(world, "submit", {"run": "r3fa91c"})
-    # read again after your yes: what is sent is what the question showed (TM-C07)
+    # read again after your yes: what is sent is what the question showed
     assert got["ok"] and world.did("runs") == [("runs", "wulver", "/home/jdoe/proj")] * 2
     (_, title, text, yes), = world.asked
     assert yes == "Submit" and "2 jobs on Wulver, Yale (4 copies in all)" in text
@@ -610,7 +610,7 @@ def test_copy_blocks_ssh_keys_agent_credentials_home_and_bashrc_overwrite(cluste
     assert clusters.copied == [] and clusters.asked == []
 
 
-# -- yes/no values an agent sends (VA-p05) ----------------------------------------------------------------------
+# -- yes/no values an agent sends ----------------------------------------------------------------------------
 
 def test_an_agents_false_as_text_reads_as_no(world, clusters):
     _ask(world, "setup", {**SETUP, "copy_chats": "false"})
@@ -629,7 +629,7 @@ def test_a_yes_or_no_that_is_neither_is_refused_before_asking(world):
         run_files.normalized({**RUN, "apply_fixes_to_waiting": [1]})
 
 
-# -- what an agent's hpchub may see and send on other clusters (TM-C07) ---------------------------------------
+# -- what an agent's hpchub may see and send on other clusters -------------------------------------------------
 
 def test_the_submit_question_shows_each_jobs_command(world):
     world.runs[0] = {**RUN, "jobs": [{**RUN["jobs"][0], "script": "run.slurm", "args": "--n 7 'a b'"},

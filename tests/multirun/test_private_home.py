@@ -1,5 +1,5 @@
 """~/.hpc-hub holds job logs, a desktop's password and VS Code's device code: whichever of multirun's writers makes it
-first makes it yours only (TM-C09). Each runs in a home without one."""
+first makes it yours only. Each runs in a home without one."""
 
 import importlib.machinery
 import importlib.util
@@ -13,8 +13,6 @@ import pytest
 from hpc_hub.multirun import install, mailbox, run_files
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the local bash stands in for the cluster")
-# TM-C09: multirun's writers made ~/.hpc-hub with a plain mkdir -p (the umask's 755), readable by others, and
-# hpchub's os.makedirs gave only the mailbox 700, not its parent
 
 
 def _mode(home):

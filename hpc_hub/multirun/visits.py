@@ -24,8 +24,7 @@ _lock = threading.Lock()
 def load(path: Path | None = None) -> dict[str, dict]:
     """Run id -> {"clusters": [ids still to visit], "created"}. Read run by run: one that can't be read (an older or
     newer HPC Hub, a hand edit) is left out, the others are kept; one without a time counts from now. A file not all
-    of which could be read is kept as a copy first (<name>.bad), as the next save writes over it. 2026-12 (VA-rmw1):
-    one run without "created" made the whole file read as {}, and the next add wrote only the new run."""
+    of which could be read is kept as a copy first (<name>.bad), as the next save writes over it."""
     p = path or FILE
     try:
         got = json.loads(p.read_text(encoding="utf-8"))

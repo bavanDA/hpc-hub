@@ -96,7 +96,7 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         # a folder inside another repo (a home kept in git) gets a repo of its own
         '[ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || git init -q || fail git-init',
         "new=no; git rev-parse -q --verify HEAD >/dev/null || new=yes",
-        # a line of its own: a .gitignore without a final newline would get '*.logresults/' (VA-a1)
+        # each rule on a line of its own, also after a file without a final newline
         "endline() { if [ -s \"$1\" ] && [ -n \"$(tail -c 1 \"$1\")\" ]; then echo >> \"$1\"; fi; }",
         f"for l in {ignore}; do grep -qxF \"$l\" .gitignore 2>/dev/null || "
         "{ endline .gitignore; echo \"$l\" >> .gitignore; echo \"ignored=$l\"; }; done",
@@ -105,7 +105,7 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         "  mkdir -p .git/info",
         f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | while IFS= read -r b; do",
         # the name as a pattern that matches only itself: [ ] * ? \\ are glob characters there, and a trailing space
-        # is dropped unless escaped (VA-f1: data[1].h5 was committed)
+        # is dropped unless escaped
         "    e=$(printf '%s' \"$b\" | sed 's/[][*?\\\\]/\\\\&/g; s/ $/\\\\ /')",
         '    endline .git/info/exclude; echo "/$e" >> .git/info/exclude; echo "big=$b"; done',
         '  git add -A && git $who commit -q -m "Project files" || fail commit "$(git status --short | head -n 5)"',
@@ -130,7 +130,7 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         '[ "$(gh repo view "$url" --json isPrivate --jq .isPrivate 2>/dev/null)" = true ] && private=yes || private=no',
         'echo "private=$private"',
         # the run's own branch, in this cluster's sync clone
-        PRIVATE_HOME + " || fail sync",  # the sync clone may be the first thing in ~/.hpc-hub: yours only (TM-C09)
+        PRIVATE_HOME + " || fail sync",  # the sync clone may be the first thing in ~/.hpc-hub: yours only
         f"S={sync}",
         'if [ ! -d "$S/.git" ]; then',
         f"  if git ls-remote -q --exit-code --heads origin {run_files.BRANCH} >/dev/null 2>&1; then",

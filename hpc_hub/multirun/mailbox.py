@@ -19,8 +19,8 @@ from ..core import applog
 from ..core.text import message, t
 
 FOLDER = ".hpc-hub/mailbox"
-# ~/.hpc-hub holds job logs, a desktop's password and VS Code's device code: whoever makes it first makes it yours only
-# (TM-C09: a plain mkdir -p left it as the umask said, 755, readable by others until something else locked it)
+# ~/.hpc-hub holds job logs, a desktop's password and VS Code's device code: whichever writer makes it first makes it
+# yours only, and closes it again if it was made open before
 PRIVATE_HOME = 'mkdir -p -m 700 "$HOME/.hpc-hub" && chmod 700 "$HOME/.hpc-hub"'
 MARK = "@@hpchub-req "
 ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -47,8 +47,7 @@ def list_command() -> str:
     mailbox and the folder it is in are made yours only (as workspace.py does), a mailbox that is a link or someone
     else's is not read, and neither is a request that isn't a plain file of yours, so nobody else on the cluster can
     put one there (their umask of 002 and a shared group, a link in an open folder). Each request's text comes in
-    base64, which has no '@': a request that mentions MARK (an agent's prompt, a folder) is never split at it
-    (PB-10: it was answered "could not read this request" every time)."""
+    base64, which has no '@': a request that mentions MARK (an agent's prompt, a folder) is never split at it."""
     top = FOLDER.split("/")[0]
     return (f'date +%s; h="$HOME"/{top}; d="$HOME"/{FOLDER}; [ -d "$d" ] || exit 0; '
             '[ -O "$h" ] && [ ! -L "$d" ] && [ -O "$d" ] && chmod 700 "$h" "$d" && cd "$d" || exit 0; '

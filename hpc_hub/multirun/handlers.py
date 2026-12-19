@@ -197,7 +197,7 @@ def new_run(args: dict, cid: str, req: Request, clusters: list[dict]) -> dict:
             "clusters": [{**c, "folder": str(c.get("folder") or folder_on(c["id"], cid, folder, req.home))}
                          for c in clusters],
             "jobs": _jobs(args), **{k: args[k] for k in ("fix_tries",) if k in args},
-            # a yes or no read now, before the question: "false" is no (VA-p05)
+            # a yes or no read now, before the question: "false" is no
             **({"apply_fixes_to_waiting": picks.flag(args["apply_fixes_to_waiting"], True, "apply_fixes_to_waiting")}
                if "apply_fixes_to_waiting" in args else {})}
 
@@ -344,7 +344,7 @@ def submit(req: Request, cid: str, ctx: Context) -> dict:
     text = _no_jobs(text, run)
     if hours:
         text = t("backend.multirun.mailbox.withHours", text=text, hours=f"{hours:,.0f}")
-    # the exact command of each job, and the run read again after your yes: what is sent is what you saw (TM-C07)
+    # the exact command of each job, and the run read again after your yes: what is sent is what you saw
     commands = "; ".join(f"{j.get('name', '')}: {_a('run_files').job_command(j)}" for j in run.get("jobs", []))
     text = t("backend.multirun.mailbox.submitCommands", text=text, commands=commands)
     seen = _digest(run)

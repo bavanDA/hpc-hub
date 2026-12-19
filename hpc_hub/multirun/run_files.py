@@ -73,7 +73,7 @@ CLAUDE_TOOLS = ("Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),B
                 "Bash(git commit:*),Bash(scontrol show:*),Bash(squeue:*),"
                 "Bash(sacct:*),Bash(cat:*),Bash(tail:*),Bash(head:*),Bash(ls:*),Bash(grep:*)")
 # what it may never change, even where it may edit: git's own files (hooks run on the next commit) and the project's
-# agent settings and instructions, which the next agent in that folder would load (TM-C01)
+# agent settings and instructions, which the next agent in that folder would load
 CLAUDE_DENIED = ",".join(f"{tool}(./{path})" for path in (".git/**", ".claude/**", ".mcp.json", "CLAUDE.md",
                                                           "AGENTS.md") for tool in ("Edit", "Write"))
 
@@ -277,8 +277,7 @@ def _watch_args(run_id: str, profile: ComputeProfile, time_text: str, home: str)
     p = replace(profile, cpus=1, mem_gb=WATCH_MEM_GB, time=time_text, gpus=0, gpu_type="", extra_args="")
     b = f"{home.rstrip('/')}/{HOME_RUNS}/{run_id}"
     args = [f"--job-name={watcher_name(run_id)}", f"--output={b}/logs/watch-%j.out", *slurm_args.resource_args(p)]
-    # each is one line of scrontab or of the job's #SBATCH head: a newline would start a line of its own (in scrontab
-    # a cron line, which runs a command) (VA-p01)
+    # each is one line of scrontab or of the job's #SBATCH head, so it may not hold a line break
     for a in args:
         if re.search(r"[\x00-\x1f\x7f]", a):
             raise ValueError(t("backend.multirun.error.optionOneLine", option=a.split("=", 1)[0]))
@@ -327,7 +326,7 @@ def cluster_files(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
 def write_command(where: str, files: dict[str, str]) -> str:
     """One shell command that writes files (relative name -> content) under where (a shell word), each through
     base64 so any content survives the shell, and makes the .sh ones executable. ~/.hpc-hub is made yours only first:
-    these may be the first files there (TM-C09)."""
+    these may be the first files there."""
     steps = [PRIVATE_HOME, f"mkdir -p {where}"]
     for name, content in files.items():
         path = f"{where}/{shlex.quote(name)}"

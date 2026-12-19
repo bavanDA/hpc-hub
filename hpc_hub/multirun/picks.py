@@ -62,7 +62,7 @@ YES, NO = ("true", "yes", "1", "on"), ("false", "no", "0", "off")
 
 def flag(value, default: bool, field: str) -> bool:
     """A yes or no an agent sent (copy_chats, wait, apply_fixes_to_waiting): true or false, or the words for them
-    ("false", "no", "0"). Anything else is ValueError, never read as yes: bool("false") is True (VA-p05)."""
+    ("false", "no", "0"). Anything else is ValueError, never read as yes (bool("false") is True)."""
     if value is None:
         return default
     if isinstance(value, bool):

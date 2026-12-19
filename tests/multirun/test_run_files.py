@@ -237,7 +237,7 @@ def test_the_watcher_jobs_options_stay_whole_with_a_space_in_home():
 @pytest.mark.parametrize("where", ["scrontab", "job"])
 def test_a_newline_in_an_option_never_makes_a_line_of_its_own(where):
     from dataclasses import replace
-    bad = replace(PROFILE, partition="general\n* * * * * touch /tmp/pwned")
+    bad = replace(PROFILE, partition="general\n* * * * * date")
     with pytest.raises(ValueError):
         if where == "scrontab":
             run_files.scrontab_entry(RUN, "wulver", bad, "/home/jdoe")
