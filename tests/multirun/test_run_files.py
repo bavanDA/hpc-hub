@@ -161,7 +161,7 @@ def test_claudes_agent_edits_and_runs_only_listed_commands_with_no_one_there():
     text = run_files.agent_script("claude", AgentSettings(command="claude", mode="manual", model="opus"))
     checked(text)
     assert "claude --allowedTools" in text and "--permission-mode acceptEdits" in text and "--model opus" in text
-    assert " -p " in text and '"$(cat "$1")"' in text and '--add-dir "$OUT"' in text
+    assert " -p " in text and '< "$1"' in text and '--add-dir "$OUT"' in text and "$(cat \"$1\")" not in text
     assert "dangerously" not in text and "Bash(sbatch" not in text and "Bash(scancel" not in text
     assert 'export PATH="$HOME/.local/bin:$PATH"' in text
 
@@ -169,7 +169,7 @@ def test_claudes_agent_edits_and_runs_only_listed_commands_with_no_one_there():
 def test_codex_agent_runs_exec_in_the_folder_sandbox():
     text = run_files.agent_script("codex", AgentSettings(command="codex"))
     checked(text)
-    assert "codex --no-daemon exec" in text and "-s workspace-write" in text and '"$(cat "$1")"' in text
+    assert "codex --no-daemon exec" in text and "-s workspace-write" in text and ' - < "$1"' in text
 
 
 def test_conf_says_where_the_project_is_and_who_watches(tmp_path):

@@ -136,9 +136,9 @@ def test_claude_resumes_the_chat_and_is_told_to_continue(tmp_path, with_note):
     home, env = _home(tmp_path)
     if with_note:
         _sh(notes.launch_command(), env)
-    _sh(catalog.command(catalog.CLAUDE, AgentSettings(command="claude"), CHAT, "continue"), env)
+    _sh(catalog.command(catalog.CLAUDE, AgentSettings(command="claude"), CHAT, TASK), env)
     args = _args(home)
-    assert args[args.index("--resume") + 1] == CHAT and args[-1] == "continue" and "--session-id" not in args
+    assert args[args.index("--resume") + 1] == CHAT and args[-1] == told(home) and "--session-id" not in args
     assert ("--append-system-prompt" in args) == with_note
 
 
@@ -149,17 +149,33 @@ def test_chatgpt_resumes_the_chat_and_is_told_to_continue(tmp_path, with_note):
     if with_note:
         _sh(notes.launch_command(), env)
     _sh(catalog.command(catalog.CODEX, AgentSettings(command="codex"), "019a2b3c-4d5e-7f00-8111-222233334444",
-                        "continue"), env)
+                        TASK), env)
     args = _args(home)
-    assert args[:3] == ["resume", "--no-daemon", "019a2b3c-4d5e-7f00-8111-222233334444"] and args[-1] == "continue"
+    assert args[:3] == ["resume", "--no-daemon", "019a2b3c-4d5e-7f00-8111-222233334444"] and args[-1] == told(home)
 
 
 @on_linux_cluster
-def test_a_message_is_one_quoted_argument(tmp_path):
+def test_a_message_waits_in_its_file_and_is_never_run(tmp_path):
+    """The message (bring_back's) is in a private file (tools.TASK_WRITE): the agent's one argument names
+    it, and nothing of the message is on a command line or run by the shell."""
+    import subprocess
+
+    from hpc_hub.api.methods import tools
     home, env = _home(tmp_path)
     _sh(notes.launch_command(), env)
-    _sh(catalog.command(catalog.CLAUDE, AgentSettings(command="claude"), CHAT, "don't stop; rm -rf ~"), env)
-    assert _args(home)[-1] == "don't stop; rm -rf ~"  # one argument, run by nothing
+    said = "don't stop; touch ~/pwned"
+    wrote = subprocess.run(["bash", "-c", tools.TASK_WRITE, "_", "t1.md"], input=said, env=env, text=True)
+    assert wrote.returncode == 0
+    _sh(catalog.command(catalog.CLAUDE, AgentSettings(command="claude"), CHAT, TASK), env)
+    assert _args(home)[-1] == told(home) and not (home / "pwned").exists()
+    assert (home / ".hpc-hub/agent-tasks/t1.md").read_text() == said
+
+
+TASK = '"$HOME"/.hpc-hub/agent-tasks/t1.md'
+
+
+def told(home) -> str:
+    return f"Your task is in the file {home}/.hpc-hub/agent-tasks/t1.md. Read that file and do what it asks."
 
 
 # saved tabs that can't be read are kept as a copy before the next change writes over them (2026-12-07: a torn file

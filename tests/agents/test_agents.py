@@ -3,6 +3,7 @@ import subprocess
 import pytest
 
 from hpc_hub.agents import catalog as agents
+from hpc_hub.core import hub_dir
 from hpc_hub.core.config import AgentSettings
 from tests.helpers import on_linux_cluster
 
@@ -45,10 +46,10 @@ def test_agy():
 
 def test_agy_logs_to_its_tabs_file():
     """The Chat view finds the chat an Antigravity tab shows in this log (agents/chat_agy.py)."""
-    line = agents.command(agents.AGY, AgentSettings(command="agy"), task="go on", tag="5e6f7a8b")
-    assert line.startswith('mkdir -p "$HOME"/.hpc-hub/agy && chmod 700 "$HOME"/.hpc-hub/agy && ')
+    line = agents.command(agents.AGY, AgentSettings(command="agy"), task_file=TASK, tag="5e6f7a8b")
+    assert line.startswith(hub_dir.PRIVATE + ' && mkdir -p "$HOME"/.hpc-hub/agy && chmod 700 "$HOME"/.hpc-hub/agy && ')
     assert "-mtime +30 -delete" in line  # a month-old log goes
-    assert line.endswith('agy --log-file "$HOME"/.hpc-hub/agy/5e6f7a8b.log -i \'go on\'')
+    assert line.endswith('agy --log-file "$HOME"/.hpc-hub/agy/5e6f7a8b.log -i ' + agents.task_pointer(TASK))
     assert agents.command(agents.AGY, AgentSettings(command="agy"), tag="142233; rm") == "agy"  # only a hex tag
     assert agents.command(agents.CLAUDE, AgentSettings(command="claude"), tag="5e6f7a8b").count("log-file") == 0
 
@@ -84,10 +85,11 @@ def test_a_new_cursor_chat_uses_the_flag_its_program_takes(tmp_path, grok, flag)
     --resume an id it hasn't seen opens its session picker, and the chat gets an id of its own the Chat view can't
     find. The Cursor CLI still takes --resume."""
     line = agents.command(agents.CURSOR, AgentSettings(command="cursor-agent", model="auto"),
-                          session_id="0ebb16f4-0000-4000-8000-000000000001", task="hi there")
+                          session_id="0ebb16f4-0000-4000-8000-000000000001", task_file="/h/t.md")
     out = subprocess.run(["bash", "-c", f"cd /tmp && {line}"], env=_fake_cursor(tmp_path, grok),
                          capture_output=True, text=True)
-    assert out.stdout.split() == ["--model", "auto", flag, "0ebb16f4-0000-4000-8000-000000000001", "hi", "there"]
+    assert out.stdout.split() == ["--model", "auto", flag, "0ebb16f4-0000-4000-8000-000000000001",
+                                  *TOLD.format("/h/t.md").split()]
 
 
 @on_linux_cluster
@@ -136,13 +138,21 @@ def test_option_choices_are_known_values():
             assert hasattr(AgentSettings(), o.key)
 
 
+TASK = '"$HOME"/.hpc-hub/agent-tasks/t1.md'
+TOLD = "Your task is in the file {}. Read that file and do what it asks."
+
+
 def test_task_is_the_first_prompt():
+    """The first prompt names the private file the task waits in."""
     s = AgentSettings(command="")
-    assert agents.command(agents.CLAUDE, s, task="fix it's tests") == \
-        C + "claude --permission-mode auto" + N + " 'fix it'\"'\"'s tests'"
-    assert agents.command(agents.CODEX, s, "abc", task="go") == X("codex resume --no-daemon abc", "go")
-    assert agents.command(agents.AGY, s, task="go on") == "agy -i 'go on'"
-    assert agents.command(agents.AGY, s, task="  ") == "agy"
+    told = agents.task_pointer(TASK)
+    assert agents.command(agents.CLAUDE, s, task_file=TASK) == C + "claude --permission-mode auto" + N + " " + told
+    assert agents.command(agents.CODEX, s, "abc", task_file=TASK) == X("codex resume --no-daemon abc", told)
+    assert agents.command(agents.AGY, s, task_file=TASK) == "agy -i " + told
+    assert agents.command(agents.AGY, s, task_file="  ") == "agy"
+    said = subprocess.run(["bash", "-c", f"printf %s {told}"], env={"HOME": "/home/jdoe"}, capture_output=True,
+                          text=True).stdout
+    assert said == TOLD.format("/home/jdoe/.hpc-hub/agent-tasks/t1.md")
 
 
 def test_claude_runs_with_its_classic_screen():
@@ -191,9 +201,9 @@ def _codex_home(tmp_path, body: str):
     return {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "LOG": str(tmp_path / "log")}
 
 
-def _run_codex(env, chat_id="", task=""):
+def _run_codex(env, chat_id="", task_file=""):
     import subprocess
-    line = agents.command(agents.CODEX, AgentSettings(command="codex", effort="low"), chat_id, task)
+    line = agents.command(agents.CODEX, AgentSettings(command="codex", effort="low"), chat_id, task_file)
     out = subprocess.run(["bash", "-c", line], env=env, capture_output=True, text=True, timeout=20)
     return out.stdout, open(env["LOG"]).read().splitlines()
 
@@ -204,9 +214,10 @@ def test_codex_start_again_after_it_updates_itself(tmp_path):
     env = _codex_home(tmp_path, 'echo "VERSION $*" >> "$LOG"\n'
                       '[ VERSION = 1 ] && ln -sfn "$HOME/releases/2/codex" "$HOME/.local/bin/codex" && '
                       'echo "Update ran successfully! Please restart Codex."\nexit 0\n')
-    out, log = _run_codex(env, task="go on")
-    assert log == ["1 --no-daemon -c model_reasoning_effort=low go on",
-                   "2 --no-daemon -c model_reasoning_effort=low go on"]  # the same way: no background server
+    out, log = _run_codex(env, task_file="/h/t.md")
+    told = TOLD.format("/h/t.md")
+    assert log == [f"1 --no-daemon -c model_reasoning_effort=low {told}",
+                   f"2 --no-daemon -c model_reasoning_effort=low {told}"]  # the same way: no background server
     assert agents.CODEX_UPDATED in out and out.startswith("Starting Codex...")
 
 
