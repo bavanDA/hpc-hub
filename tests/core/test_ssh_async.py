@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -555,3 +556,45 @@ def test_a_kept_shells_reader_that_breaks_frees_the_commands_waiting(monkeypatch
     shell, waiting = ssh_async.call(go(), 10)
     assert shell.closed and isinstance(waiting.exception(), ssh_async.FastShellError)
     assert any("a kept shell's reader broke: RuntimeError: unforeseen" in line for line in lines)
+
+
+HOST_PINS = pytest.mark.xfail(strict=True, reason=(
+    "TM-C11: a supported cluster's host key was trusted on first use (accept-new): the first login, from a network "
+    "someone else runs, took whatever key it was shown"))
+
+
+@HOST_PINS
+def test_each_supported_clusters_host_keys_come_with_hpc_hub():
+    from hpc_hub import clusters
+    from hpc_hub.clusters import host_keys
+    known = asyncssh.import_known_hosts(host_keys.KNOWN)
+    for m in clusters.ALL:
+        host = m.cluster().host
+        if host in host_keys.OWNER_TO_ADD:  # not reachable from where they were collected: see host_keys
+            continue
+        assert known.match(host, "", None)[0], host
+
+
+@HOST_PINS
+def test_a_supported_clusters_host_showing_another_key_is_refused(sshd, monkeypatch):
+    from hpc_hub.clusters import host_keys
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(other)}\n")
+    with pytest.raises(ssh.SshError):
+        login(sshd, answers([]))
+    m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port), "u", {},
+                                 lambda line: None)
+    assert m._accept_new("127.0.0.1", "127.0.0.1", sshd.port, sshd.key.convert_to_public()) is False
+    assert not ssh_async.KNOWN_HOSTS.exists() or "127.0.0.1" not in ssh_async.KNOWN_HOSTS.read_text()
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n")
+    login(sshd, answers([])).stop()  # its own key: in, and nothing to add to your file
+
+
+@HOST_PINS
+def test_openssh_checks_the_same_host_keys(monkeypatch, tmp_path):
+    from hpc_hub.clusters import host_keys
+    monkeypatch.setattr(ssh, "runtime_dir", lambda: tmp_path)
+    argv = ssh.SshMaster(ClusterConfig(id="t", name="Test", host="wulver.njit.edu"), "u", {}, print).argv("true")
+    opt = next(a for a in argv if a.startswith("GlobalKnownHostsFile="))
+    shipped = Path(opt.split('"')[1])
+    assert shipped.read_text() == host_keys.KNOWN and str(ssh_async.SYSTEM_KNOWN_HOSTS) in opt

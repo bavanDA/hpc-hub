@@ -1,7 +1,10 @@
 """The phone's SSH key: made on the desktop, saved on the phone, added once to the cluster."""
 
+import shutil
 import stat
 import subprocess
+
+import pytest
 
 from hpc_hub.core import ssh_keys
 
@@ -33,3 +36,21 @@ def test_authorize_replaces_the_last_phone_key(tmp_path):
     run("ssh-ed25519 AAAAnew hpc-hub-phone")
     assert keys.read_text().count("hpc-hub-phone") == 1
     assert not (tmp_path / ".ssh" / "authorized_keys.hpchub").exists()
+
+
+@pytest.mark.xfail(strict=True, reason="TM-C11: the phone's key went into authorized_keys with no options: agent and "
+                   "X11 forwarding, ~/.ssh/rc and every later capability were open to it")
+def test_the_phone_key_gets_only_what_the_phone_uses(tmp_path):
+    keys = tmp_path / ".ssh" / "authorized_keys"
+    keys.parent.mkdir()
+    keys.write_text("ssh-ed25519 AAAAmine jdoe@laptop\nrestrict,pty ssh-ed25519 AAAAold hpc-hub-phone\n")
+    line = ssh_keys.public_line(ssh_keys.new())
+    subprocess.run(["sh", "-c", ssh_keys.authorize_command(line)], env={"HOME": str(tmp_path)}, check=True)
+    lines = keys.read_text().splitlines()
+    assert lines == ["ssh-ed25519 AAAAmine jdoe@laptop", f"{ssh_keys.OPTIONS} {line}"]
+    assert ssh_keys.OPTIONS == "restrict,pty,port-forwarding"  # terminals, commands, VS Code's and links' forwards
+    if shutil.which("ssh-keygen"):  # OpenSSH reads the line, options and all
+        only = tmp_path / "phone"
+        only.write_text(lines[1] + "\n")
+        out = subprocess.run(["ssh-keygen", "-lf", str(only)], capture_output=True, text=True)
+        assert out.returncode == 0 and out.stdout.rstrip().endswith("hpc-hub-phone (ED25519)"), out
