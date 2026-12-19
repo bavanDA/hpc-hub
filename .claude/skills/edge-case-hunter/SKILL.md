@@ -15,7 +15,8 @@ Scope: $ARGUMENTS (one area from `checklists.md`, or one module). If none was gi
 - **Edit test files only**: `tests/**`, `app/src/**/*.test.ts(x)`, `#[cfg(test)]` modules and `tests/` folders of the
   Rust crates. Never product code, never `.github/`, never this skill or `edge-case-verifier`. A check is broken if
   the change can modify the check that judges it. Before handing off, run `python
-  .claude/skills/edge-case-hunter/scope.py`: it lists every changed file that is not a test and must print nothing.
+  .claude/skills/edge-case-hunter/scope.py <base branch>` (e.g. `origin/main`): it lists every file this branch
+  changes that is not a test, and every Rust change outside a `#[cfg(test)] mod { }` block, and must print nothing.
 - **Cite the promise.** Every test says where its expected behavior comes from: `FEATURES.md`, `wiki/docs/*.md`,
   `hpc_hub/locales/en.json` text, a man page or protocol (Slurm, tmux, OpenSSH, JSON-RPC 2.0, git), a past bug named
   in `checklists.md`, or "same as X" where X is tested behavior. Never derive the expected value from what the code

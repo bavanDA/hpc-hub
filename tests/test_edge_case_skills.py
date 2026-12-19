@@ -132,3 +132,39 @@ def test_the_scope_check_lists_every_change_that_is_not_a_test(tmp_path, monkeyp
     (tmp_path / "app/src-tauri/src/l.rs").write_text(rust)
     (tmp_path / "hpc_hub/a.py").unlink()
     assert scope.main() == ["app/src/new.ts", "hpc_hub/a.py"]  # a deleted product file is out of scope too
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a scratch git repository with POSIX paths")
+def test_the_scope_check_counts_from_the_branch_point_and_only_inside_test_blocks(tmp_path, monkeypatch):
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=jdoe", "-c", "user.email=jdoe@example.edu", *args],
+                              cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+    # braces in a char, a string, a raw string and comments must not end the test block early
+    rust = ('pub fn f() -> u8 {\n    1\n}\n\n/// Checks f.\n#[cfg(test)]\nmod tests {\n    #[test]\n'
+            '    fn one() {\n        let _ = (\'}\', "}", r#"a"}"#); // }\n        /* } */\n    }\n}\n')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/l.rs").write_text(rust)
+    (tmp_path / "a.py").write_text("x = 1\n")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("checkout", "-qb", "side")  # the base branch moves on after this branch starts
+    (tmp_path / "a.py").write_text("x = 2\n")
+    git("commit", "-qam", "on the base branch")
+    git("checkout", "-q", "-")
+    monkeypatch.chdir(tmp_path)
+    scope = load_scope()
+    assert scope.main("side") == []  # the base branch's own commits are not this branch's changes
+
+    props = "\n/// Property: f is 1.\n#[cfg(test)]\nmod props {\n    #[test]\n    fn is_one() {}\n}\n"
+    inner = rust.replace("/* } */", "/* } */\n        assert_eq!(super::f(), 1);")
+    (tmp_path / "src/l.rs").write_text(inner.replace("    }\n}\n", "    }\n\n    #[test]\n    fn two() {}\n}\n")
+                                       + props)
+    assert scope.main("side") == []  # inside the old test block, and a new block with its doc comment
+
+    (tmp_path / "src/l.rs").write_text(rust + "\npub fn g() -> u8 {\n    2\n}\n")
+    assert scope.main("side") == ["src/l.rs"]  # after the test block is product code, not test code
+    (tmp_path / "src/l.rs").write_text(rust.replace("/// Checks f.\n", "/// Checks f.\n#[cfg(test)]\nfn h() {}\n"))
+    assert scope.main("side") == ["src/l.rs"]  # #[cfg(test)] on a function is not a test block
+    (tmp_path / "src/l.rs").write_text(rust.replace("pub fn f() -> u8 {\n    1", "pub fn f() -> u8 {\n    3"))
+    assert scope.main("side") == ["src/l.rs"]
