@@ -1,10 +1,60 @@
-//! Which windows may call HPC Hub's commands (threat model L01).
+//! Which windows may call HPC Hub's commands (threat model L01). The main window may call all of them; the tab
+//! and file windows it opens (tab-3, tab-file-7) the backend, terminals, links and the clipboard. The sign-in and
+//! key page windows (sso-*, key-page-*) show someone else's page and may call none. Two locks that say the same:
+//! build.rs lists the commands (AppManifest), so Tauri refuses any that capabilities/ doesn't grant the window,
+//! and no capability is for a remote page; and each command checks its caller here first, so it doesn't rest on
+//! Tauri's ACL alone. The tests below read the sources and capabilities and keep the two in step.
+
+use tauri::{Runtime, Webview};
+
+/// The main window, the only one that may call every command.
+pub const MAIN: &str = "main";
+
+/// A tab or file window the main window opened: tab-<n> (terminals/window/tabWindow.ts), tab-file-<n>
+/// (ui/fileWindow.ts). The capabilities name them "tab-*".
+fn is_tab(label: &str) -> bool {
+    label
+        .strip_prefix("tab-")
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
+/// May this window call the commands every app window uses?
+pub fn is_app_window(label: &str) -> bool {
+    label == MAIN || is_tab(label)
+}
+
+fn refuse(label: &str, who: &str) -> String {
+    crate::applog::note(&format!("a command from the window {label:?} was refused: only {who} may call it"));
+    format!("Only {who} may do this")
+}
+
+/// For the commands every app window uses: the backend, the terminals, links and the clipboard.
+pub fn app_window<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+    if is_app_window(webview.label()) { Ok(()) } else { Err(refuse(webview.label(), "HPC Hub's own windows")) }
+}
+
+/// For the commands only the main window uses: sign-in windows, updates, the menu, restarts.
+pub fn main_window<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+    if webview.label() == MAIN { Ok(()) } else { Err(refuse(webview.label(), "the main window")) }
+}
 
 /// Reads HPC Hub's own sources and capabilities: every command checks its caller, and the ACL says the same.
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    use super::is_app_window;
+
+    #[test]
+    fn only_the_apps_own_windows_are_app_windows() {
+        for label in ["main", "tab-1", "tab-27", "tab-file-3"] {
+            assert!(is_app_window(label), "{label}");
+        }
+        for label in ["sso-abc123", "key-page-1", "tab-", "tab-1/x", "mainx", "Main", "", "tab 1", "xtab-1"] {
+            assert!(!is_app_window(label), "{label}");
+        }
+    }
 
     fn read(path: &str) -> String {
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()

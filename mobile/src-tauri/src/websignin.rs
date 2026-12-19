@@ -208,8 +208,9 @@ fn handle<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::plugin::PluginHandle<
 /// Blocks (on a worker thread) until you are signed in or close the page. close_is_done: a page you fill in
 /// yourself (a key upload), where closing it is done, not cancelled.
 #[tauri::command]
-pub async fn web_sign_in<R: Runtime>(app: AppHandle<R>, url: String, title: String, cookies: Vec<String>,
+pub async fn web_sign_in<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, url: String, title: String, cookies: Vec<String>,
     close_is_done: Option<bool>) -> Result<HashMap<String, String>, String> {
+    crate::ipc::main_window(&webview)?;
     let handle = handle(&app)?;
     let args = Args { url, title, cookies, close_is_done: close_is_done.unwrap_or(false), ..Args::default() };
     tauri::async_runtime::spawn_blocking(move || open(handle, args))
@@ -254,7 +255,8 @@ fn ask(fill: &Fill, prompt: &str) -> Option<String> {
 
 /// The VPN's web sign-in: {token} once the final URL is reached, or {error}. Blocks on a worker thread.
 #[tauri::command]
-pub async fn vpn_sign_in<R: Runtime>(app: AppHandle<R>, req: SignIn) -> Result<Done, String> {
+pub async fn vpn_sign_in<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, req: SignIn) -> Result<Done, String> {
+    crate::ipc::main_window(&webview)?;
     let handle = handle(&app)?;
     let start = Url::parse(&req.login_url).map_err(|e| e.to_string())?;
     if start.scheme() != "https" {
@@ -300,7 +302,8 @@ pub async fn vpn_sign_in<R: Runtime>(app: AppHandle<R>, req: SignIn) -> Result<D
 
 /// Closes the sign-in page if one is open (its question was answered or cancelled elsewhere).
 #[tauri::command]
-pub async fn close_sign_in<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+pub async fn close_sign_in<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>) -> Result<(), String> {
+    crate::ipc::main_window(&webview)?;
     let handle = handle(&app)?;
     tauri::async_runtime::spawn_blocking(move || close(handle)).await.map_err(|e| e.to_string())?
 }

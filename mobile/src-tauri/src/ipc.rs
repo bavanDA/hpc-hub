@@ -1,4 +1,17 @@
-//! Which webviews may call the phone app's commands (threat model L01, as app/src-tauri/src/ipc.rs).
+//! Which webviews may call the phone app's commands (threat model L01, as app/src-tauri/src/ipc.rs): the app's one
+//! window, "main". Web sign-ins open in Android's own WebView (WebSignInPlugin.kt), which has no Tauri IPC; should a
+//! Tauri window ever show someone else's page, it gets no command. Two locks that say the same: build.rs lists the
+//! commands (AppManifest) and capabilities/default.json grants them to main only, and each command checks its caller
+//! here first. The tests below keep the two in step.
+
+use tauri::{Runtime, Webview};
+
+/// The app's one window, the only one that may call its commands.
+pub const MAIN: &str = "main";
+
+pub fn main_window<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+    if webview.label() == MAIN { Ok(()) } else { Err("Only the app's own window may do this".into()) }
+}
 
 /// Reads the app's own sources and capabilities: every command checks its caller, and the ACL says the same.
 #[cfg(test)]

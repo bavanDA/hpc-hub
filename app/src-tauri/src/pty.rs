@@ -251,7 +251,10 @@ fn ssh_only(argv: &[String]) -> bool {
 }
 
 #[tauri::command]
-pub fn pty_open(argv: Vec<String>, cols: u16, rows: u16, app: AppHandle, ptys: State<Ptys>) -> Result<u32, String> {
+pub fn pty_open(webview: tauri::Webview, argv: Vec<String>, cols: u16, rows: u16, app: AppHandle, ptys: State<Ptys>)
+    -> Result<u32, String>
+{
+    crate::ipc::app_window(&webview)?;
     if !ptys.may_start(&argv) {
         return Err("Terminals only run the ssh command HPC Hub made for them".into());
     }
@@ -282,17 +285,20 @@ pub fn pty_open(argv: Vec<String>, cols: u16, rows: u16, app: AppHandle, ptys: S
 }
 
 #[tauri::command]
-pub fn pty_write(id: u32, data: String, ptys: State<Ptys>) -> Result<(), String> {
+pub fn pty_write(webview: tauri::Webview, id: u32, data: String, ptys: State<Ptys>) -> Result<(), String> {
+    crate::ipc::app_window(&webview)?;
     ptys.write(id, data.as_bytes())
 }
 
 #[tauri::command]
-pub fn pty_resize(id: u32, cols: u16, rows: u16, ptys: State<Ptys>) -> Result<(), String> {
+pub fn pty_resize(webview: tauri::Webview, id: u32, cols: u16, rows: u16, ptys: State<Ptys>) -> Result<(), String> {
+    crate::ipc::app_window(&webview)?;
     ptys.resize(id, cols, rows)
 }
 
 #[tauri::command]
-pub fn pty_close(id: u32, ptys: State<Ptys>) -> Result<(), String> {
+pub fn pty_close(webview: tauri::Webview, id: u32, ptys: State<Ptys>) -> Result<(), String> {
+    crate::ipc::app_window(&webview)?;
     ptys.close(id)
 }
 

@@ -5,7 +5,8 @@
 
 /// The copied files' full paths; empty when what's copied isn't files (text, a picture) or nothing is.
 #[tauri::command]
-pub async fn clipboard_files() -> Result<Vec<String>, String> {
+pub async fn clipboard_files(webview: tauri::Webview) -> Result<Vec<String>, String> {
+    crate::ipc::app_window(&webview)?;
     tauri::async_runtime::spawn_blocking(read)
         .await
         .map_err(|e| e.to_string())?

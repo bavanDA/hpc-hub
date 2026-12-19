@@ -68,7 +68,9 @@ pub struct PickArgs {
 
 /// Android's file picker; the chosen files come back copied into the app's cache: {files: [{name, path, size, mime}]}.
 #[tauri::command]
-pub async fn pick_files<R: Runtime>(app: AppHandle<R>, multiple: Option<bool>, mime: Option<Vec<String>>) -> Result<Value, String> {
+pub async fn pick_files<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, multiple: Option<bool>,
+    mime: Option<Vec<String>>) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     let args = PickArgs { multiple: multiple.unwrap_or(false), mime: mime.unwrap_or_default() };
     call(files(&app)?, "pick", args).await
 }
@@ -81,7 +83,9 @@ struct SaveArgs {
 
 /// Moves a cached file into Downloads/HPC Hub: {uri, place}.
 #[tauri::command]
-pub async fn save_to_downloads<R: Runtime>(app: AppHandle<R>, path: String, name: String) -> Result<Value, String> {
+pub async fn save_to_downloads<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, path: String,
+    name: String) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     call(files(&app)?, "save", SaveArgs { path, name }).await
 }
 
@@ -92,7 +96,9 @@ struct OpenArgs {
 }
 
 #[tauri::command]
-pub async fn open_with<R: Runtime>(app: AppHandle<R>, path: String, mime: Option<String>) -> Result<Value, String> {
+pub async fn open_with<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, path: String,
+    mime: Option<String>) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     call(files(&app)?, "open", OpenArgs { path, mime }).await
 }
 
@@ -105,11 +111,13 @@ struct ShareArgs {
 
 #[tauri::command]
 pub async fn share_file<R: Runtime>(
+    webview: tauri::Webview<R>,
     app: AppHandle<R>,
     path: Option<String>,
     text: Option<String>,
     title: Option<String>,
 ) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     call(files(&app)?, "share", ShareArgs { path, text, title }).await
 }
 
@@ -120,7 +128,9 @@ struct KeepAliveArgs {
 }
 
 #[tauri::command]
-pub async fn keep_alive<R: Runtime>(app: AppHandle<R>, on: bool, text: Option<String>) -> Result<Value, String> {
+pub async fn keep_alive<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, on: bool,
+    text: Option<String>) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     let handle = app.try_state::<KeepAlive<R>>().ok_or(NOT_HERE)?.0.clone();
     call(handle, "set", KeepAliveArgs { on, text }).await
 }
@@ -138,7 +148,9 @@ struct KeepAliveListenArgs {
 /// screen is off, and {kind: "disconnect"} from the notification. Handled directly in Rust -> Python stdin so they
 /// still work when Android pauses or throttles the WebView in the background.
 #[tauri::command]
-pub async fn keep_alive_listen<R: Runtime>(app: AppHandle<R>, channel: Channel<Value>) -> Result<Value, String> {
+pub async fn keep_alive_listen<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>,
+    channel: Channel<Value>) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     let handle = app.try_state::<KeepAlive<R>>().ok_or(NOT_HERE)?.0.clone();
     let app_for_events = app.clone();
     let native = Channel::new(move |body| {
@@ -172,13 +184,15 @@ pub async fn keep_alive_listen<R: Runtime>(app: AppHandle<R>, channel: Channel<V
 }
 
 #[tauri::command]
-pub async fn battery_status<R: Runtime>(app: AppHandle<R>) -> Result<Value, String> {
+pub async fn battery_status<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     let handle = app.try_state::<KeepAlive<R>>().ok_or(NOT_HERE)?.0.clone();
     call(handle, "batteryStatus", NoArgs {}).await
 }
 
 #[tauri::command]
-pub async fn battery_ask<R: Runtime>(app: AppHandle<R>) -> Result<Value, String> {
+pub async fn battery_ask<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     let handle = app.try_state::<KeepAlive<R>>().ok_or(NOT_HERE)?.0.clone();
     call(handle, "batteryAsk", NoArgs {}).await
 }
@@ -208,13 +222,16 @@ struct ListenArgs {
 
 /// Where the progress events go: {kind: start | range | done | stop | error, id, start?, end?}.
 #[tauri::command]
-pub async fn speech_listen<R: Runtime>(app: AppHandle<R>, channel: Channel<Value>) -> Result<Value, String> {
+pub async fn speech_listen<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>,
+    channel: Channel<Value>) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     call(speech(&app)?, "listen", ListenArgs { channel }).await
 }
 
 /// {voices: [{name, lang, offline}], default}
 #[tauri::command]
-pub async fn speech_voices<R: Runtime>(app: AppHandle<R>) -> Result<Value, String> {
+pub async fn speech_voices<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     call(speech(&app)?, "voices", ()).await
 }
 
@@ -230,6 +247,7 @@ struct SpeakArgs {
 /// Queues a text to be spoken (flush: instead of what is queued); its events carry the id.
 #[tauri::command]
 pub async fn speech_speak<R: Runtime>(
+    webview: tauri::Webview<R>,
     app: AppHandle<R>,
     id: String,
     text: String,
@@ -237,11 +255,13 @@ pub async fn speech_speak<R: Runtime>(
     rate: Option<f32>,
     flush: Option<bool>,
 ) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     let args = SpeakArgs { id, text, voice, rate: rate.unwrap_or(1.0), flush: flush.unwrap_or(false) };
     call(speech(&app)?, "speak", args).await
 }
 
 #[tauri::command]
-pub async fn speech_stop<R: Runtime>(app: AppHandle<R>) -> Result<Value, String> {
+pub async fn speech_stop<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>) -> Result<Value, String> {
+    crate::ipc::main_window(&webview)?;
     call(speech(&app)?, "stop", ()).await
 }

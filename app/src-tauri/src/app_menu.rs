@@ -145,7 +145,8 @@ pub fn build<R: Runtime, M: Manager<R>>(app: &M, items: &[Item]) -> tauri::Resul
 
 /// The page's menu, put in the Mac's menu bar. Nothing on Windows and Linux (the page draws its own there).
 #[tauri::command]
-pub fn set_app_menu(app: AppHandle, menu: Vec<Item>) -> Result<(), String> {
+pub fn set_app_menu(webview: tauri::Webview, app: AppHandle, menu: Vec<Item>) -> Result<(), String> {
+    crate::ipc::main_window(&webview)?;
     if !cfg!(target_os = "macos") {
         return Ok(());
     }

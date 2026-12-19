@@ -17,7 +17,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 }
 
 #[tauri::command]
-pub async fn open_duo<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+pub async fn open_duo<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>) -> Result<(), String> {
+    crate::ipc::main_window(&webview)?;
     let handle = app.try_state::<Handle<R>>().ok_or("Opening Duo needs the Android app")?.0.clone();
     tauri::async_runtime::spawn_blocking(move || open(handle)).await.map_err(|e| e.to_string())?
 }

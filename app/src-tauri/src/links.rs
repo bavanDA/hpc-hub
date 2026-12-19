@@ -12,7 +12,8 @@ pub fn is_web(url: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+pub async fn open_url(webview: tauri::Webview, app: tauri::AppHandle, url: String) -> Result<(), String> {
+    crate::ipc::app_window(&webview)?;
     if !is_web(&url) {
         return Err("only web links open this way".into());
     }

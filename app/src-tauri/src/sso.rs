@@ -5,7 +5,8 @@
 //!
 //! The password never passes through the UI: the backend hands the UI a one-time askpass token, and this module
 //! asks the backend's askpass socket for the login with it (on Windows a port of 127.0.0.1, "tcp:127.0.0.1:<port>",
-//! since there is no Unix socket). The page gets no IPC (no capability names it).
+//! since there is no Unix socket). The page gets no IPC: no capability names its window, and every command checks
+//! its caller (ipc.rs).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -435,10 +436,7 @@ fn navigating(app: &AppHandle, run: &Shared, url: &Url) -> bool {
     true
 }
 
-fn from_main(webview: &tauri::Webview, id: &str) -> Result<(), String> {
-    if webview.label() != "main" {
-        return Err("Only the main window may do this".into());
-    }
+fn good_id(id: &str) -> Result<(), String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("Bad sign-in id".into());
     }
@@ -448,7 +446,8 @@ fn from_main(webview: &tauri::Webview, id: &str) -> Result<(), String> {
 /// Open the sign-in window for one "web-login" question (a second call for the same one just shows it).
 #[tauri::command]
 pub async fn sso_open(app: AppHandle, webview: tauri::Webview, req: SignIn) -> Result<(), String> {
-    from_main(&webview, &req.id)?;
+    crate::ipc::main_window(&webview)?;
+    good_id(&req.id)?;
     if let Some(w) = app.get_webview_window(&label(&req.id)) {
         if let Err(e) = w.set_focus() {
             crate::applog::note(&format!("sign-in: its window couldn't come to the front: {e}"));
@@ -507,7 +506,8 @@ pub async fn sso_open(app: AppHandle, webview: tauri::Webview, req: SignIn) -> R
 
 #[tauri::command]
 pub fn sso_show(app: AppHandle, webview: tauri::Webview, id: String) -> Result<(), String> {
-    from_main(&webview, &id)?;
+    crate::ipc::main_window(&webview)?;
+    good_id(&id)?;
     if let Some(w) = app.get_webview_window(&label(&id))
         && let Err(e) = w.unminimize().and_then(|_| w.set_focus())
     {
@@ -519,7 +519,8 @@ pub fn sso_show(app: AppHandle, webview: tauri::Webview, id: String) -> Result<(
 /// Close the window (the question was cancelled or answered elsewhere).
 #[tauri::command]
 pub fn sso_close(app: AppHandle, webview: tauri::Webview, id: String) -> Result<(), String> {
-    from_main(&webview, &id)?;
+    crate::ipc::main_window(&webview)?;
+    good_id(&id)?;
     if let Some(w) = app.get_webview_window(&label(&id))
         && let Err(e) = w.destroy()
     {
@@ -566,9 +567,7 @@ fn next_key_page_label() -> String {
 pub async fn open_key_page(app: AppHandle, webview: tauri::Webview, url: String, proxy_url: String, title: String)
     -> Result<(), String>
 {
-    if webview.label() != "main" {
-        return Err("Only the main window may do this".into());
-    }
+    crate::ipc::main_window(&webview)?;
     let page = Url::parse(&url).map_err(|e| e.to_string())?;
     if page.scheme() != "https" {
         return Err("The key page is not https".into());
