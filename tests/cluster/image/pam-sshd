@@ -1,0 +1,6 @@
+# sshd on the login node: the password, then the Duo stand-in (pam_fakeduo.c)
+auth       requisite    pam_unix.so
+auth       required     pam_fakeduo.so
+account    required     pam_unix.so
+password   required     pam_deny.so
+session    required     pam_unix.so

@@ -1,0 +1,73 @@
+# The fake cluster (tests/cluster/README.md): slurmdbd with its database, slurmctld, four compute nodes (c1, c2 of
+# another size, c3 drained, g1 with two counted GPUs; c4 is in slurm.conf but never starts, so it is down) and a login
+# node whose sshd is on 127.0.0.1:${HPCHUB_FC_PORT}. tests/cluster/conftest.py starts and stops it.
+name: hpchub-fake-cluster
+
+x-node: &node
+  image: hpchub-fake-cluster:local
+  init: true
+  privileged: true  # slurmd and slurmstepd as on a real node
+  volumes:
+    - home:/home
+  networks: [cluster]
+
+services:
+  slurmdbd:
+    <<: *node
+    build: image
+    hostname: slurmdbd
+    command: [dbd]
+    privileged: false
+    volumes: []
+
+  slurmctld:
+    <<: *node
+    hostname: slurmctld
+    command: [ctld]
+    privileged: false
+    depends_on: [slurmdbd]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/var/lib/slurm/.ready"]
+      interval: 2s
+      retries: 150
+
+  c1:
+    <<: *node
+    hostname: c1
+    command: [node]
+    depends_on: [slurmctld]
+
+  c2:
+    <<: *node
+    hostname: c2
+    command: [node]
+    depends_on: [slurmctld]
+
+  c3:
+    <<: *node
+    hostname: c3
+    command: [node]
+    depends_on: [slurmctld]
+
+  g1:
+    <<: *node
+    hostname: g1
+    command: [node]
+    depends_on: [slurmctld]
+
+  login:
+    <<: *node
+    hostname: login1
+    command: [login]
+    privileged: false
+    environment:
+      FAKE_HOST_KEY: ${HPCHUB_FC_HOST_KEY:-}
+    ports:
+      - "127.0.0.1:${HPCHUB_FC_PORT:-2222}:22"
+    depends_on: [slurmctld]
+
+volumes:
+  home:
+
+networks:
+  cluster:
