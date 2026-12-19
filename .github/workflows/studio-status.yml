@@ -12,10 +12,9 @@ on:
 
 permissions: {}
 
-concurrency:
-  # one at a time, in merge order; never cancel a run that may be half way through its updates
-  group: studio-status
-  cancel-in-progress: false
+# No concurrency group: with one, a third quick merge would cancel the second one's pending run and its bugs would
+# never be marked. Runs side by side are fine: each touches its own pull request's bugs, and the Studio's rate limit
+# answers 429, which the script waits out.
 
 jobs:
   mark-done:

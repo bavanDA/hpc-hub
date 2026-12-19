@@ -338,7 +338,7 @@ def test_runs_on_push_to_main_only_in_the_studio_environment_with_read_permissio
     assert "    environment: studio\n" in body
     assert "    permissions:\n      contents: read\n      pull-requests: read\n    steps:" in body
     assert ": write" not in body and "id-token" not in body
-    assert "cancel-in-progress: false" in body
+    assert "concurrency:" not in body  # a group would cancel pending runs, and with them their bugs' updates
 
 
 def test_no_third_party_action_no_cache_and_only_mains_script():
