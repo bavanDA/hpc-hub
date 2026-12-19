@@ -924,3 +924,55 @@ def test_the_vpn_outlives_the_apps_folder_and_the_next_window_takes_it_up(server
         assert server.seen == ["tunnel"]  # one sign-in, no second
     finally:
         nxt.down()  # by its note, as Disconnect in the next window does
+
+
+# -- TM-L06: a copy is checked again before it runs (the keeper's copy always was: ssh_keeper._copy_ok) ----------------
+
+@pytest.mark.xfail(strict=True, reason="TM-L06: lasting() trusts a finished copy (and its in-memory cache) without "
+                   "hashing it again, so a replaced openconnect would get the VPN's password and cookie")
+def test_a_copy_changed_after_it_was_made_is_made_again(tmp_path, monkeypatch):
+    res, oc, tunnel = _app(tmp_path, monkeypatch)
+    oc2, tunnel2 = vpn_local.lasting(oc, tunnel)
+    oc2.write_bytes(b"something else")
+    assert vpn_local.lasting(oc, tunnel) == (oc2, tunnel2) and oc2.read_bytes() == b"openconnect v1"
+    vpn_local._made.clear()  # HPC Hub started again
+    (oc2.parent / "lib" / "libgnutls.dylib").write_bytes(b"another library")
+    assert vpn_local.lasting(oc, tunnel) == (oc2, tunnel2)
+    assert (oc2.parent / "lib" / "libgnutls.dylib").read_bytes() == b"lib v1"
+
+
+@pytest.mark.xfail(strict=True, reason="TM-L06: the last whole copy runs, when the app's own programs are gone, "
+                   "without a check that it is still what it was")
+def test_a_changed_copy_is_not_the_last_copy_that_runs(tmp_path, monkeypatch):
+    res, oc, tunnel = _windows_app(tmp_path, monkeypatch)
+    copy = vpn_local.lasting(oc, tunnel)
+    shutil.rmtree(oc.parent)
+    vpn_local._made.clear()
+    copy[0].write_bytes(b"something else")
+    assert vpn_local.programs() is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a script stands in for openconnect")
+@pytest.mark.xfail(strict=True, reason="TM-L06: nothing checks the copy between the window's start and the sign-in "
+                   "or the tunnel's start")
+def test_the_copy_is_checked_again_right_before_openconnect_runs(tmp_path, monkeypatch):
+    from hpc_hub.connect import vpn as vpn_mod
+    res, oc, tunnel = _app(tmp_path, monkeypatch)
+    cfg = ClusterConfig(id="t", name="Test", host="fake")
+    cfg.vpn.gateway = "vpn.example.edu"
+    v = vpn_local.LocalVpn(cfg, lambda line: None)
+    assert res not in Path(v.openconnect).parents
+    Path(v.openconnect).write_bytes(b"something else")  # after the window started
+    ran = []
+    monkeypatch.setattr(vpn_mod, "run_interactive", lambda argv, *a, **k: (ran.append(Path(argv[0]).read_bytes()),
+                                                                           (1, [], []))[1])
+    with pytest.raises(vpn_mod.VpnError):
+        v.authenticate("jdoe", "pw", ask=lambda p: None, on_duo=lambda: None)
+    assert ran == [b"openconnect v1"]
+    Path(v.ocproxy).write_bytes(b"another forwarder")
+    spawned = []
+    monkeypatch.setattr(vpn_local.LocalVpn, "_spawn", lambda self, argv: spawned.append(argv) or (_ for _ in ()).throw(
+        vpn_mod.VpnError("stop here")))
+    with pytest.raises(vpn_mod.VpnError):
+        v.up({"COOKIE": "c", "HOST": "vpn.example.edu", "FINGERPRINT": "pin-sha256:x"})
+    assert Path(v.ocproxy).read_bytes() == b"tunnel v1"
