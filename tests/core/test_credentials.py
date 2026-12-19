@@ -71,3 +71,53 @@ def test_cluster_username_drops_the_campus_email_domain():
     # a name.surname email is no ID (Yale's email is first.last@yale.edu, its NetID ab123): kept whole, so the card
     # can say the name is an email, never cut to "jane.doe", which only got Permission denied (2026-12-16)
     assert cluster_username("bouchet.ycrc.yale.edu", "Jane.Doe@yale.edu") == "Jane.Doe@yale.edu"
+
+
+D03 = pytest.mark.xfail(strict=True, reason=(
+    "D03: a Linux desktop with no Secret Service: credentials.load raised SecretServiceNotAvailableException, and "
+    "the hub's start (_adopt_all) logged its traceback for every cluster"))
+
+
+def _no_secret_service(monkeypatch):
+    import secretstorage
+    from secretstorage.exceptions import SecretServiceNotAvailableException
+
+    def dbus_init():
+        raise SecretServiceNotAvailableException("Could not connect to D-Bus: org.freedesktop.secrets was not provided")
+    monkeypatch.setattr(credentials, "Secret", None)
+    monkeypatch.setattr(credentials.sys, "platform", "linux")
+    monkeypatch.setattr(secretstorage, "dbus_init", dbus_init)
+    monkeypatch.setattr(credentials, "_said_no_service", False, raising=False)
+    credentials._forget({})
+
+
+@D03
+def test_no_secret_service_is_no_saved_login_and_said_once(monkeypatch, capsys):
+    _no_secret_service(monkeypatch)
+    assert credentials.load("c1", credentials.SSH) is None
+    assert credentials.load("c2", credentials.VPN) is None
+    err = capsys.readouterr().err
+    assert err.count("Secret Service") == 1 and "Traceback" not in err, err
+
+
+@D03
+def test_saving_with_no_secret_service_still_says_why(monkeypatch):
+    _no_secret_service(monkeypatch)
+    with pytest.raises(Exception, match="org.freedesktop.secrets"):
+        credentials.save("c1", credentials.SSH, credentials.Login("jdoe", "pw"))
+    assert credentials.load("c1", credentials.SSH) is None  # and loading doesn't raise after that either
+
+
+@D03
+def test_the_hubs_start_logs_no_traceback_without_a_secret_service(monkeypatch, capsys):
+    from hpc_hub.api import hub as hub_mod
+    _no_secret_service(monkeypatch)
+    picked = []
+    fake = types.SimpleNamespace(cfg=types.SimpleNamespace(id="c1", is_server=False, host="login.example.edu"),
+                                 adopt=picked.append)
+    h = types.SimpleNamespace(sessions={"c1": fake})
+    monkeypatch.setattr(hub_mod.ssh, "close_old_masters", lambda note: None)
+    monkeypatch.setattr("hpc_hub.core.ssh_keeper.enabled", lambda: False)
+    hub_mod.Hub._adopt_all(h)
+    assert picked == [""]
+    assert "Traceback" not in capsys.readouterr().err
