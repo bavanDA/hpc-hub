@@ -127,8 +127,10 @@ jobs:
             lib=""
             if [ "$name" = src-tauri ]; then lib=--cargo-test-arg=--lib; fi  # as test.yml runs it
             # --in-place: the checkout is thrown away anyway, and the cached build is reused
+            code=0
             (cd "$crate" && cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --in-place --cargo-arg=--locked $lib \
-              --output "$RUNNER_TEMP/mutants/$name") || echo "cargo mutants ($name) ended with $?"
+              --output "$RUNNER_TEMP/mutants/$name") || code=$?
+            echo "$code" > "$RUNNER_TEMP/mutants/$name/exit"  # the summary tells a finished run from one that wasn't
           done
       - if: always()
         run: python3 .github/ci/mutation.py summary cargo "$RUNNER_TEMP/mutants" >> "$GITHUB_STEP_SUMMARY"

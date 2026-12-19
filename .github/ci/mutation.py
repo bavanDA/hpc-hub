@@ -101,21 +101,31 @@ def stryker_outcomes(report: dict) -> tuple[list[str], int]:
     return found, total
 
 
-def cargo_outcomes(folder: Path) -> tuple[list[str], int] | None:
-    """Each crate's mutants.out under FOLDER: missed.txt holds the mutants no test caught, one a line; caught.txt,
-    timeout.txt and unviable.txt the rest. None when no crate's run got as far as writing them."""
-    outs = sorted(folder.glob("*/mutants.out"))
-    if not outs:
-        return None
-    found, total = [], 0
-    for out in outs:
-        for kind in ("missed", "caught", "timeout", "unviable"):
-            f = out / f"{kind}.txt"
+# cargo-mutants' exit codes (mutants.rs/exit-codes.html): 0, 2 and 3 are finished runs, the others tested nothing
+CARGO_ENDED = {0: "", 2: "", 3: "", 1: "bad arguments", 4: "the tests fail before any mutant",
+               5: "the diff doesn't match the tree", 6: "the diff can't be read", 70: "an internal error"}
+
+
+def cargo_outcomes(folder: Path) -> tuple[list[str], int, list[str]] | None:
+    """One folder per crate under FOLDER, holding cargo-mutants' exit code in `exit` and its mutants.out: missed.txt
+    lists the mutants no test caught, one a line; caught.txt, timeout.txt and unviable.txt the rest. Also the crates
+    whose run did not finish. None when no crate's run finished."""
+    found, total, unfinished = [], 0, []
+    for crate in sorted(p for p in folder.iterdir() if p.is_dir()):
+        code = (crate / "exit").read_text(encoding="utf-8").strip() if (crate / "exit").is_file() else ""
+        if not code.isdigit() or CARGO_ENDED.get(int(code), "?"):
+            why = CARGO_ENDED.get(int(code), f"exit {code}") if code.isdigit() else "no exit code"
+            unfinished.append(f"{crate.name}: did not finish ({why})")
+            continue
+        for kind in ("missed", "caught", "timeout", "unviable"):  # none at all: no mutant in the changed lines
+            f = crate / "mutants.out" / f"{kind}.txt"
             lines = [x.strip() for x in f.read_text(encoding="utf-8").splitlines() if x.strip()] if f.is_file() else []
             total += len(lines)
             if kind == "missed":
-                found += [f"`{x}`" for x in lines]
-    return found, total
+                found += [f"`{crate.name}/{x}`" for x in lines]
+    if len(unfinished) == len([p for p in folder.iterdir() if p.is_dir()]):
+        return None
+    return found, total, unfinished
 
 
 TITLES = {"mutmut": "Python (mutmut)", "stryker": "TypeScript (StrykerJS)", "cargo": "Rust (cargo-mutants)"}
@@ -137,15 +147,16 @@ def summary(tool: str, path: Path) -> str:
         outcome = mutmut_outcomes(path.read_text(encoding="utf-8", errors="replace"))
     if outcome is None:
         return unfinished
-    found, total = outcome
+    found, total, *rest = outcome
+    notes = "".join(f"\n{n}.\n" for n in (rest[0] if rest else []))
     if not total:
-        return f"{title}No mutants were tested: the changed lines hold nothing to mutate, or the run stopped early.\n"
+        return f"{title}No mutants were tested: the changed lines hold nothing to mutate.\n{notes}"
     if not found:
-        return f"{title}All {total} mutants were caught by a test.\n"
+        return f"{title}All {total} mutants were caught by a test.\n{notes}"
     shown = "".join(f"- {s}\n" for s in found[:SHOWN])
     more = f"\nAnd {len(found) - SHOWN} more.\n" if len(found) > SHOWN else ""
     return (f"{title}{len(found)} of {total} mutants were not caught by any test (this does not fail the pull "
-            f"request):\n\n{shown}{more}")
+            f"request):\n\n{shown}{more}{notes}")
 
 
 def main(argv: list[str]) -> int:

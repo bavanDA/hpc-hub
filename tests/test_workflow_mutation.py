@@ -152,16 +152,33 @@ def test_the_summary_never_says_all_caught_when_nothing_ran(tmp_path):
     assert "No mutants were tested" in mutation.summary("mutmut", tmp_path / "empty.txt")
     (tmp_path / "bad.json").write_text("{not json")
     assert "did not finish" in mutation.summary("stryker", tmp_path / "bad.json")
-    (tmp_path / "cargo").mkdir()
-    assert "did not finish" in mutation.summary("cargo", tmp_path / "cargo")  # no crate wrote its outcomes
-    out = tmp_path / "cargo" / "src-tauri" / "mutants.out"
-    out.mkdir(parents=True)
-    (out / "caught.txt").write_text("src/links.rs:4:5: replace f -> bool with true\n")
-    (out / "missed.txt").write_text("")
-    assert "All 1 mutants were caught" in mutation.summary("cargo", tmp_path / "cargo")
-    (out / "missed.txt").write_text("src/links.rs:9:1: replace g -> u8 with 0\n")
-    text = mutation.summary("cargo", tmp_path / "cargo")
-    assert "1 of 2 mutants were not caught" in text and "`src/links.rs:9:1: replace g -> u8 with 0`" in text
+    cargo = tmp_path / "cargo"
+    cargo.mkdir()
+    assert "did not finish" in mutation.summary("cargo", cargo)  # no crate ran
+    (cargo / "vpn-helper").mkdir()
+    assert "did not finish" in mutation.summary("cargo", cargo)  # it never wrote its exit code
+    (cargo / "vpn-helper" / "exit").write_text("4\n")
+    assert "did not finish" in mutation.summary("cargo", cargo)  # its tests failed before any mutant
+    tauri = cargo / "src-tauri"
+    tauri.mkdir()
+    (tauri / "exit").write_text("0\n")  # finished, and wrote no outcomes: nothing in the changed lines to mutate
+    text = mutation.summary("cargo", cargo)
+    assert "No mutants were tested" in text and "vpn-helper: did not finish (the tests fail before any mutant)" in text
+    (tauri / "mutants.out").mkdir()
+    (tauri / "mutants.out" / "caught.txt").write_text("src/links.rs:4:5: replace f -> bool with true\n")
+    (tauri / "mutants.out" / "missed.txt").write_text("")
+    assert "All 1 mutants were caught" in mutation.summary("cargo", cargo)
+    (tauri / "mutants.out" / "missed.txt").write_text("src/links.rs:9:1: replace g -> u8 with 0\n")
+    (tauri / "exit").write_text("2\n")
+    text = mutation.summary("cargo", cargo)
+    assert "1 of 2 mutants were not caught" in text and "`src-tauri/src/links.rs:9:1: replace g -> u8 with 0`" in text
+
+
+def test_the_rust_step_keeps_each_crates_exit_code():
+    rust = job("rust")
+    assert "|| code=$?" in rust and 'echo "$code" > "$RUNNER_TEMP/mutants/$name/exit"' in rust
+    assert set(mutation.CARGO_ENDED) == {0, 1, 2, 3, 4, 5, 6, 70}  # mutants.rs/exit-codes.html
+    assert [c for c, why in mutation.CARGO_ENDED.items() if not why] == [0, 2, 3]
 
 
 def test_a_long_list_is_cut_and_counted(tmp_path):
