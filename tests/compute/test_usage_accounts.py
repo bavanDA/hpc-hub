@@ -1,4 +1,3 @@
-import pytest
 
 from hpc_hub.compute.usage import accounts
 
@@ -53,9 +52,9 @@ def _junk(rng, depth=0):
             for _ in range(rng.randint(0, 3))}
 
 
-@pytest.mark.xfail(strict=True, reason="VA-p04: getusage JSON null, rows null or su_hours 'n/a' or a list raise "
-                   "AttributeError/TypeError/ValueError outside the try, and the whole Usage list fails")
 def test_getusage_one_odd_account_never_loses_the_others():
+    """VA-p04: getusage JSON null, rows null or su_hours 'n/a' or a list raised AttributeError/TypeError/ValueError
+    outside the try, and the whole Usage list failed."""
     import json
     import random
     rng = random.Random(4004)
