@@ -84,13 +84,13 @@ def script(a: Ask, agent_cmd: str) -> str:
     ])
 
 
-def start_command(a: Ask, run_sh: str, tmux_line: str) -> str:
-    """One shell line for the login node: make the folder, write meta.json, prompt is in run.sh, then tmux_line
-    (which starts `bash run.sh` in tmux on the node)."""
+def start_command(a: Ask, tmux_line: str) -> str:
+    """One shell line for the login node: make the folder (only yours), write meta.json, run.sh from stdin (it holds
+    the prompt, which on a command line ps would show to every user of the node: TM-C08), then tmux_line (which
+    starts `bash run.sh` in tmux on the node)."""
     out = f'"$HOME"/{ROOT}/{a.id}'
-    return (f"mkdir -p {out} && printf %s {_b64(json.dumps(a.meta()))} | base64 -d > {out}/meta.json && "
-            f"printf %s {_b64(run_sh)} | base64 -d > {out}/run.sh && printf starting > {out}/state && "
-            f"{tmux_line}")
+    return (f"umask 077 && mkdir -p {out} && printf %s {_b64(json.dumps(a.meta()))} | base64 -d > {out}/meta.json && "
+            f"cat > {out}/run.sh && printf starting > {out}/state && {tmux_line}")
 
 
 def run_line(a: Ask) -> str:

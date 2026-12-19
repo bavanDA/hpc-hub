@@ -22,14 +22,15 @@ def test_headless_flags():
     claude_note = " ".join(catalog.CLAUDE_NOTE)
     assert ask_all.headless(CLAUDE, AgentSettings(command="claude", model="opus"), p) == \
         ("{ " + catalog.CLAUDE_NOTE_SET + 'claude -p --add-dir "$OUT" --model opus --permission-mode acceptEdits '
-         f'{claude_note} "$(cat "$OUT/.p")"; }}')
+         f'{claude_note} < "$OUT/.p"; }}')
     assert ask_all.headless(CODEX, AgentSettings(command="codex", effort="high"), p) == \
         ("{ " + catalog.CODEX_NOTE_SET + 'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" '
-         f'-s workspace-write -c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} "$(cat "$OUT/.p")"; }}')
+         f'-s workspace-write -c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; }}')
+    # the prompt on stdin, or a line naming its file: never on the command line (TM-C08)
     assert ask_all.headless(AGY, AgentSettings(command="agy"), p) == \
-        'agy --add-dir "$OUT" --mode accept-edits -p "$(cat "$OUT/.p")"'
+        'agy --add-dir "$OUT" --mode accept-edits -p ' + ask_all.pointer(p)
     assert ask_all.headless(CURSOR, AgentSettings(command="cursor-agent"), p) == \
-        'cursor-agent -p --trust --add-dir "$OUT" "$(cat "$OUT/.p")"'
+        'cursor-agent -p --trust --add-dir "$OUT" ' + ask_all.pointer(p)
 
 
 def test_shell_path():
@@ -62,6 +63,8 @@ def test_script_runs_with_fake_agents(tmp_path):
     ask = ask_all.Ask(str(tmp_path), str(tmp_path / "out"), "hi", [
         (CLAUDE, AgentSettings(command="claude")), (CODEX, AgentSettings(command="codex"))], discuss=True)
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    wrote = subprocess.run(["bash", "-c", ask_all.write_command(ask)], input=ask_all.script(ask), env=env, text=True)
+    assert wrote.returncode == 0
     res = subprocess.run(["bash", "-c", ask_all.command(ask)], env=env, capture_output=True, text=True, timeout=30)
     assert res.returncode == 0, res.stderr
     out = tmp_path / "out"

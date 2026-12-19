@@ -79,6 +79,9 @@ def env(monkeypatch):
     s = FakeSession(ssh, Allocation("123", "n0042"))
     h = FakeHub(s)
     monkeypatch.setattr(tools, "hub", lambda: h)
+    h.piped = []  # what would go to the cluster on stdin (a tab's task, Ask all's run.sh)
+    monkeypatch.setattr(tools.remote_fs, "pipe", lambda ssh, script, args, data, timeout=300: h.piped.append(
+        (script, args, data)) or "")
     return h
 
 
@@ -130,6 +133,10 @@ def test_agent_on_the_same_node_saves_choices(env):
     assert any(".local/bin/hpchub-size" in c and "CLAUDE.md" in c for c in env.s.ssh.ran)
     assert env.s.asked == [("main", None)]
     assert any(e[0] == "tools-progress" for e in env.events)
+    # the task waits in a private file the agent is told to read: not on its command line (TM-C08)
+    [(script, [name], data)] = env.piped
+    assert data == b"Fix the plots" and script == tools.TASK_WRITE and "Fix the plots" not in line
+    assert f".hpc-hub/agent-tasks/{name}" in line
 
 
 def test_a_new_cursor_chat_gets_its_id_in_the_tab_name(env):
@@ -208,9 +215,10 @@ def test_ask_all_asks_for_a_node_with_your_choice(env):
     env.s.allocation = None
     got = tools.ask_start("wulver", "~/thesis", "~/thesis/.hpc-hub/ask/1", "Which plot is best?\nmore",
                           ["claude", "cursor"], discuss=True, profile={"cpus": 4}, remember=True)
-    assert got["node"] == "n0100" and got["title"] == "Ask all · Which plot is best?" and got["out"].endswith("/1")
+    assert got["node"] == "n0100" and got["title"] == "Ask all · thesis" and got["out"].endswith("/1")
     assert env.s.cfg.profile.cpus == 4 and env.s.asked[0][1].cpus == 4
-    assert "base64 -d" in got["argv"][-1] and got["color"] == "#9141ac"
+    assert "/run.sh" in got["argv"][-1] and "Which plot" not in got["argv"][-1] and got["color"] == "#9141ac"
+    assert "base64 -d" in env.piped[0][2].decode()  # run.sh, sent on stdin
     with pytest.raises(ValueError):
         tools.ask_start("wulver", "~", "~/a", "  ", ["claude"])
     with pytest.raises(ValueError):

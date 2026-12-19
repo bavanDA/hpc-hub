@@ -61,8 +61,8 @@ def repo(tmp_path):
 def run(home, agent_cmd: str, **kw) -> asks.Result:
     a = make_ask(**kw)
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
-    subprocess.run(["bash", "-c", asks.start_command(a, asks.script(a, agent_cmd), asks.run_line(a))],
-                   env=env)  # run.sh exits non-zero when the agent or the folder fails; state says so
+    subprocess.run(["bash", "-c", asks.start_command(a, asks.run_line(a))], input=asks.script(a, agent_cmd),
+                   text=True, env=env)  # run.sh exits non-zero when the agent or the folder fails; state says so
     out = home / asks.ROOT / a.id
     assert json.loads((out / "meta.json").read_text())["kind"] == a.kind
     b64 = subprocess.run(["bash", "-c", asks.fetch_command(a.id)], env=env, capture_output=True, text=True).stdout
@@ -115,7 +115,10 @@ def test_cancel_stops_the_agent_and_puts_files_back(repo):
     a = make_ask(id="20261101-120002-cafe")
     env = {"HOME": str(repo), "PATH": "/usr/bin:/bin"}
     agent = 'printf "lr = 9\\n" > src/train.py; sleep 30'
-    proc = subprocess.Popen(["bash", "-c", asks.start_command(a, asks.script(a, agent), asks.run_line(a))], env=env)
+    proc = subprocess.Popen(["bash", "-c", asks.start_command(a, asks.run_line(a))], stdin=subprocess.PIPE, text=True,
+                            env=env)
+    proc.stdin.write(asks.script(a, agent))
+    proc.stdin.close()
     out = repo / asks.ROOT / a.id
     for _ in range(200):
         if (out / "pid").exists() and (repo / "proj/src/train.py").read_text() == "lr = 9\n":

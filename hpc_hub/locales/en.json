@@ -7652,7 +7652,8 @@
         "ready": "{name} is ready. You can start it from HPC Hub now.",
         "signInUnfinished": "Sign-in did not finish. You can sign in again by starting {name} from HPC Hub.",
         "startAgain": "{name} is installed. Start it again from HPC Hub: the first start asks you to sign in to {name}."
-      }
+      },
+      "taskNotSent": "Your task couldn't be sent to the cluster: {error}"
     },
     "research": {
       "stays": {

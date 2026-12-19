@@ -28,33 +28,41 @@ def shell_path(path: str) -> str:
     return shlex.quote(path)
 
 
+def pointer(prompt_file: str) -> str:
+    """A shell word: the line an agent that can't read its prompt on stdin gets instead, naming the file."""
+    return (shlex.quote("Your request is in the file ") + prompt_file
+            + shlex.quote(". Read that file and do what it asks."))
+
+
 def headless(agent: Agent, s: AgentSettings, prompt_file: str) -> str:
     """Command that runs one prompt non-interactively and prints the answer. prompt_file is a shell word.
     Claude and Codex get HPC Hub's note as in a tab (catalog.command, agents/notes.py): its job-size tip used to
     reach them from their own instructions files. Their line is then one brace group, so callers can still put it
-    after `cd x &&`, redirect it, or run it with bash -c."""
+    after `cd x &&`, redirect it, or run it with bash -c.
+    The prompt never goes on the agent's command line, which ps shows to every user of the node (TM-C08): Claude
+    (-p) and Codex (exec -) read it on stdin; Antigravity and Cursor get a line that names the file."""
     base = s.command.strip() or agent.id
-    prompt = f'"$(cat {prompt_file})"'
+    stdin = f"< {prompt_file}"
     if agent is CODEX:
         args = ["--no-daemon", "exec", "--skip-git-repo-check", "--add-dir", '"$OUT"']
         args += ["-s", "workspace-write"]
         if s.effort:
             args += ["-c", shlex.quote(f"model_reasoning_effort={s.effort}")]
-        return "{ " + CODEX_NOTE_SET + " ".join([base, *args, *CODEX_NOTE, prompt]) + "; }"
+        return "{ " + CODEX_NOTE_SET + " ".join([base, *args, *CODEX_NOTE, "-", stdin]) + "; }"
     # nobody is there to answer prompts: let it edit files (commands follow the cluster's allow list)
     mode = {CLAUDE: "acceptEdits", AGY: "accept-edits"}
     s = replace(s, mode=s.mode or mode.get(agent, ""))
     opts = [a for o in agent.options for a in o.args(getattr(s, o.key))]
     if agent is AGY:  # agy's -p takes the prompt as its value, so it goes last
-        return " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", prompt])
+        return " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(prompt_file)])
     if agent is CLAUDE:
-        line = " ".join([base, "-p", "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, prompt])
+        line = " ".join([base, "-p", "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, stdin])
         return "{ " + CLAUDE_NOTE_SET + line + "; }"
     if agent is CURSOR:
         args = ["-p", "--trust", "--add-dir", '"$OUT"']
     else:
         args = ["-p"]
-    return " ".join([base, *args, *opts, prompt])
+    return " ".join([base, *args, *opts, pointer(prompt_file)])
 
 
 def round1_prompt(ask: Ask, agent: Agent) -> str:
@@ -82,7 +90,8 @@ def _b64(text: str) -> str:
 
 def script(ask: Ask) -> str:
     """The bash script that runs both rounds and keeps answers in ask.out."""
-    lines = ["set -u", f"OUT={shell_path(ask.out)}", 'mkdir -p "$OUT"', f"cd {shell_path(ask.folder)} || exit 1",
+    lines = ["set -u", "umask 077", f"OUT={shell_path(ask.out)}", 'mkdir -p "$OUT"',
+             f"cd {shell_path(ask.folder)} || exit 1",
              f"printf %s {_b64(ask.prompt)} | base64 -d > \"$OUT/prompt.md\"",
              "run() {  # run <name> <command>: output goes to <name>.log, and to <name>.md if the agent wrote none",
              '  echo "$(date +%H:%M:%S)  $1 started"',
@@ -104,6 +113,12 @@ def script(ask: Ask) -> str:
     return "\n".join(lines) + "\n"
 
 
+def write_command(ask: Ask) -> str:
+    """Puts run.sh, which holds the prompt, in ask.out from stdin: on a command line ps would show it to every user
+    of the node (TM-C08). Only you may read it (the answers' folder may be a shared project's)."""
+    return f"umask 077 && mkdir -p {shell_path(ask.out)} && cat > {shell_path(ask.out)}/run.sh"
+
+
 def command(ask: Ask) -> str:
-    return (f"mkdir -p {shell_path(ask.out)} && printf %s {_b64(script(ask))} | base64 -d > "
-            f"{shell_path(ask.out)}/run.sh && bash {shell_path(ask.out)}/run.sh")
+    """The tab's line: run.sh that write_command put there."""
+    return f"bash {shell_path(ask.out)}/run.sh"

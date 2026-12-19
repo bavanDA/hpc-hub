@@ -4,9 +4,10 @@ import time as clock  # set_reminders has a time parameter
 
 from ...agents import schedules
 from ...backup import remind
+from ...core.text import t
 from ..hub import hub
 from ..server import method
-from .backup import _run, _scratch_policy, latest_summaries
+from .backup import _scratch_policy, latest_summaries
 
 HORIZON_DAYS = 14
 
@@ -34,7 +35,11 @@ def set_reminders(cluster: str, enabled: bool, days: list[int] | None = None, ti
     pol, purge = _scratch_policy(cluster)
     sc = remind.schedule(pol["scratch"], purge, s.cfg.id, enabled=bool(enabled), days=days, time=time,
                          horizon=int(horizon_days))
-    _run(s.ssh, schedules.save_command(sc, s.cfg.claude, s.cfg.profile))
+    try:  # the reminder's options (its task) go on stdin, as every schedule's (TM-C08)
+        schedules.save(s.ssh, sc, s.cfg.claude, s.cfg.profile, t("backend.backup.clusterSaidNo"))
+    except ValueError as e:
+        said = str(e).strip().splitlines()
+        raise RuntimeError(said[-1] if said else t("backend.backup.clusterSaidNo")) from e
     return reminders(cluster)
 
 

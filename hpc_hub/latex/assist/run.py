@@ -4,6 +4,7 @@ import base64
 import re
 import shlex
 
+from ...agents.ask_all import pointer
 from ...agents.catalog import AGY, CLAUDE, CODEX, CURSOR, Agent
 from ...core.text import t
 from .choice import Choice, option
@@ -26,16 +27,19 @@ def run_dir(job_id: str) -> str:
 
 def agent_line(agent: Agent, command: str, c: Choice, plain: bool = False) -> str:
     """The agent once on "$D/prompt.md", printing its answer. No tools: everything it needs is in the prompt.
-    plain: only the flags every version knows (a cluster with an older agent)."""
+    plain: only the flags every version knows (a cluster with an older agent). The prompt (your paper) never goes on
+    the agent's command line, which ps shows to every user of the node (TM-C08): Claude and Codex read it on stdin,
+    Cursor and Antigravity get a line that names the file (it is in their folder)."""
     base = command.strip() or agent.id
     opts = [a for key in ("model", "effort") if (o := option(agent, key)) for a in o.args(getattr(c, key))]
-    prompt = '"$(cat "$D/prompt.md")"'
+    prompt = pointer('"$D/prompt.md"')
     if agent is CLAUDE:
         if plain:
             return " ".join([base, "-p", *option(agent, "model").args(c.model), '< "$D/prompt.md"'])
         return " ".join([base, "-p", "--tools", "''", "--no-session-persistence", *opts, '< "$D/prompt.md"'])
     if agent is CODEX:
-        return " ".join([base, "--no-daemon", "exec", "--skip-git-repo-check", "-s", "read-only", *opts, prompt])
+        return " ".join([base, "--no-daemon", "exec", "--skip-git-repo-check", "-s", "read-only", *opts, "-",
+                         '< "$D/prompt.md"'])
     if agent is CURSOR:
         return " ".join([base, "-p", "--trust", "--mode", "ask", *opts, prompt])
     if agent is AGY:  # -p takes the prompt as its value, so it goes last

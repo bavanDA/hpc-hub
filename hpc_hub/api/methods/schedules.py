@@ -44,8 +44,7 @@ def _queue(s: ClusterSession, sc: Schedule) -> None:
     notes.prepare(s.ssh)  # a scheduled agent may submit jobs too
     if sc.agent == "claude":  # it runs with nobody watching: an older HPC Hub's broad list narrowed (TM-C02)
         permissions.migrate_quietly(s.ssh)
-    _run(s, schedules.save_command(sc, getattr(s.cfg, sc.agent), s.cfg.profile),
-         t("backend.schedules.notSaved", name=sc.name))
+    schedules.save(s.ssh, sc, getattr(s.cfg, sc.agent), s.cfg.profile, t("backend.schedules.notSaved", name=sc.name))
 
 
 def clean(raw: dict) -> Schedule:

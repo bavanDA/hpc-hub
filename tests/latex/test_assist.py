@@ -8,6 +8,7 @@ import subprocess
 
 import pytest
 
+from hpc_hub.agents.ask_all import pointer
 from hpc_hub.agents.catalog import AGY, CLAUDE, CODEX, CURSOR
 from hpc_hub.latex import assist
 from tests.helpers import GNU_PATH, on_linux_cluster
@@ -174,7 +175,9 @@ def test_agent_lines_have_no_tools_and_the_choice():
     codex = assist.agent_line(CODEX, "codex", assist.Choice("codex", "", "medium"))
     assert "exec --skip-git-repo-check -s read-only -c model_reasoning_effort=medium" in codex
     assert "--mode ask --model auto" in assist.agent_line(CURSOR, "cursor-agent", assist.Choice("cursor", "auto"))
-    assert assist.agent_line(AGY, "agy", assist.Choice("agy", "", "low")).endswith('-p "$(cat "$D/prompt.md")"')
+    assert codex.endswith(' - < "$D/prompt.md"')  # the paper on stdin, never on the command line (TM-C08)
+    assert assist.agent_line(AGY, "agy", assist.Choice("agy", "", "low")).endswith(
+        "-p " + pointer('"$D/prompt.md"'))
 
 
 def _fake(tmp_path, body: str):
