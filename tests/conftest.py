@@ -132,6 +132,11 @@ GNU_TOOLS = {
         "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # sha1sum, stat -c
         "test_an_empty_notes_file_takes_a_new_note",
         "test_changes_name_non_ascii_files_as_they_are")),  # head -z
+    *(f"latex/test_git_names.py::{t}" for t in (  # new files: git ls-files -z | head -z, as on the cluster
+        "test_the_working_tree_view_names_odd_files_as_they_are",
+        "test_a_files_text_never_changes_which_files_the_working_tree_lists",
+        "test_the_state_lists_odd_names_as_they_are",
+        "test_branch_and_folder_names_never_move_the_splits")),
     *(f"terminals/test_terminal_state_edges.py::{t}" for t in (  # the monitor's script: timeout 5 df
         "test_a_host_without_proc_net_dev_still_shows_cpu_and_memory",
         "test_a_host_with_no_disks_listed_shows_none_and_goes_on")),
