@@ -199,6 +199,8 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
         progress(cluster, f"Requesting a compute node for {a.name}…")
     node = _node(s, picked, f"hpc-hub-{a.id}" if new_node else "")
     notes.prepare(s.ssh)
+    if a is catalog.CLAUDE:
+        permissions.migrate_quietly(s.ssh)  # an older HPC Hub's broad suggestion, narrowed once (TM-C02)
     if a.remote_setting:  # remote control comes from the agent's settings, not a flag: set it first
         try:
             permissions.set_remote(s.ssh, a.remote_setting, c.remote)
@@ -367,6 +369,8 @@ def ask_start(cluster: str, folder: str, out: str, prompt: str, agents: list[str
     if not s.allocation and _slurm(s):
         progress(cluster, f"Requesting a compute node for Ask all ({(picked or s.cfg.profile).summary()})…")
     node = _node(s, picked)
+    if catalog.CLAUDE in picked_agents:  # nobody watches these runs: an older HPC Hub's broad list narrowed (TM-C02)
+        permissions.migrate_quietly(s.ssh)
     ask = ask_all.Ask(folder, out, prompt, [(a, getattr(s.cfg, a.id)) for a in picked_agents], bool(discuss))
     title = f"Ask all · {prompt.strip().splitlines()[0][:40]}"
     tab = _tab(s, node, f"hpchub-ask-{node.job_id}-{time.strftime('%H%M%S')}", ask_all.command(ask), folder, title,

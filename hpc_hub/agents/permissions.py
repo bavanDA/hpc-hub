@@ -65,14 +65,38 @@ class Permissions:
     ask: set[str] = field(default_factory=lambda: set(ASKS))
     accept_edits: bool = True  # Claude edits files without asking
     settings: dict = field(default_factory=dict)  # the whole settings.json, kept as is apart from our keys
+    migrated: bool = False  # the old suggestion, saved as it came, read as the new one (saving writes it)
 
     @property
     def custom(self) -> list[str]:
         return sorted(self.allowed - KNOWN)
 
 
+# What the page suggests, ticked on a cluster never set up (TM-C02, 2026-12-19). Headless runs (schedules, Ask all,
+# code asks) use the list with nobody watching, so it holds only programs that look at things or make a folder:
+# nothing that runs other code (shells, interpreters, compilers, make, xargs, timeout, find -exec, sed's e, awk's
+# system(), rg --pre, sort --compress-program, tar's --to-command, module files, sbatch/srun scripts, git hooks and
+# aliases), nothing that reaches another machine (curl, wget, ssh, scp, rsync, git push, gh), and nothing that
+# overwrites files outside the folder (cp, mv, ln, tee, chmod). Each group still lists them all: tick what you want.
+# The app's own commands are in: hpchub-size, Slurm's read-only commands, and trash (with the trash switch).
+SUGGESTED = set("""grep head tail cat ls cd pwd echo printf cut uniq wc nl tr diff cmp comm paste column tac which
+    type file stat du df realpath readlink basename dirname date seq sleep true test hostname nproc lscpu free ps
+    pgrep md5sum sha256sum strings od xxd jq tree zcat mkdir touch squeue sacct sinfo sacctmgr sreport sstat seff
+    sshare sprio scontrol quota hpchub-size""".split())
+# What HPC Hub suggested before (every group, all ticked). A list saved with all of it was the old suggestion taken
+# as it came, so it is narrowed to SUGGESTED once (parse, migrate), the person's own extra commands kept.
+OLD_DEFAULT = set("""grep rg head tail cat less ls cd pwd echo printf sed awk cut sort uniq wc nl tr diff cmp comm
+    paste column tac find which type file stat du df realpath readlink basename dirname date seq sleep true test env
+    printenv export source hostname nproc lscpu free ps pgrep ulimit md5sum sha256sum strings ldd od xxd jq tree
+    zcat mkdir cp mv ln touch tee chmod rmdir zip unzip tar gzip gunzip xargs timeout python3 python bash sh make
+    cmake gcc g++ nvcc gdb perf pdflatex latexmk bibtex biber pdftotext pdfinfo pdftoppm squeue sacct sinfo sacctmgr
+    sreport sstat seff sshare sprio scontrol sbatch srun module ml quota hpchub-size git gh ssh scp rsync curl wget
+    kill pkill codex claude""".split())
+DEFAULTS = 2  # guard.json's "defaults": the suggestion a list was saved under (none: an older HPC Hub's)
+
+
 def defaults() -> set[str]:
-    return set(KNOWN)
+    return set(SUGGESTED)
 
 
 def _rules(perm: dict, key: str) -> list[str]:
@@ -113,9 +137,12 @@ def parse(settings_text: str, guard_text: str) -> Permissions:
     has_hook = GUARD.split("/")[-1] in json.dumps(settings.get("hooks", {}))
     if not has_hook:  # never set up by HPC Hub: start from the suggested list
         return Permissions(allowed=allowed or defaults(), accept_edits=True, settings=settings)
+    migrated = False
+    if not (guard and guard.get("defaults") == DEFAULTS) and OLD_DEFAULT <= allowed:
+        allowed, migrated = (allowed - OLD_DEFAULT) | defaults(), True
     return Permissions(allowed=allowed, trash=guard.get("trash", True) is not False if guard else True,
                        ask=_asks(guard.get("ask", [])) if guard else set(ASKS),
-                       accept_edits=perm.get("defaultMode") == "acceptEdits", settings=settings)
+                       accept_edits=perm.get("defaultMode") == "acceptEdits", settings=settings, migrated=migrated)
 
 
 def apply(p: Permissions) -> dict:
@@ -199,7 +226,7 @@ def _write(path: str, text: str, mode: str = "") -> str:
 def save_command(p: Permissions) -> str:
     """Writes the hook files; settings.json itself comes on stdin (it can hold API keys, and a command line
     shows in ps on the shared login node)."""
-    guard = {"trash": p.trash, "ask": sorted(p.ask)}
+    guard = {"trash": p.trash, "ask": sorted(p.ask), "defaults": DEFAULTS}
     steps = [
         "umask 077",  # settings.json can hold API keys: only you may read what we write
         "mkdir -p ~/.claude/hooks ~/.local/bin",
@@ -221,3 +248,24 @@ def save(ssh: SshMaster, p: Permissions) -> None:
                          timeout=60, env=ssh_bridge.env_for(argv), **no_window())
     if res.returncode != 0:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsNotSaved"))
+
+
+def migrate(ssh: SshMaster) -> bool:
+    """A list an older HPC Hub saved with its whole old suggestion (shells, interpreters, network tools) is saved again
+    with the narrow one, once; nothing else in the files changes. True when it was. Run before agents start."""
+    p = read(ssh)
+    if not p.migrated:
+        return False
+    save(ssh, p)
+    applog.note("Permissions: the old suggested allow list on the cluster was narrowed (no shells, interpreters or "
+                "network tools without asking); commands you added are kept")
+    return True
+
+
+def migrate_quietly(ssh: SshMaster) -> None:
+    """migrate before Claude starts; a cluster it fails on starts Claude as it is, and the log says why."""
+    try:
+        migrate(ssh)
+    except Exception as e:  # noqa: BLE001 - starting the agent goes on; the log says why
+        getattr(ssh, "log", applog.note)(f"Permissions: the old suggested allow list couldn't be narrowed: "
+                                         f"{type(e).__name__}: {e}")

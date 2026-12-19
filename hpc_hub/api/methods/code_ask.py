@@ -6,7 +6,7 @@ import shlex
 import threading
 from dataclasses import asdict, dataclass
 
-from ...agents import ask_all, catalog
+from ...agents import ask_all, catalog, permissions
 from ...code import asks
 from ...core import applog, remote
 from ...core.text import message, t
@@ -74,6 +74,8 @@ def _launch(p: _Pending, node: str) -> None:
             p.state = "cancelled"
             return
         a.node = node
+        if agent is catalog.CLAUDE:  # headless: an older HPC Hub's broad allow list narrowed first (TM-C02)
+            permissions.migrate_quietly(s.ssh)
         res = s.ssh.run(asks.start_command(a, asks.script(a, agent_command(agent, settings)), tmux_line(a)),
                         timeout=60)
         if res.returncode != 0:

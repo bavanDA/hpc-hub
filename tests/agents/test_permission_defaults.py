@@ -62,15 +62,16 @@ def test_ticking_everything_after_the_change_stays_ticked():
     assert not p.migrated and perms.OLD_DEFAULT <= p.allowed
 
 
-def test_saving_writes_which_suggestion_it_was_saved_under():
-    assert f'"defaults": {perms.DEFAULTS}' in perms.save_command(perms.parse("", ""))
-
-
 @pytest.fixture
 def cluster_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".claude" / "hooks").mkdir(parents=True)
     return tmp_path
+
+
+def test_saving_writes_which_suggestion_it_was_saved_under(cluster_home):
+    perms.save(LocalShell(), perms.parse("", ""))
+    assert json.loads((cluster_home / perms.GUARD_CONF).read_text())["defaults"] == perms.DEFAULTS
 
 
 def test_migrate_narrows_the_old_suggestion_on_the_cluster_once(cluster_home):
