@@ -50,8 +50,9 @@ def test_macos_holds_homebrew_to_the_lock():
     body = code(MACOS)
     assert "::warning::Homebrew's openconnect is" not in body  # a different version only warned
     assert 'LOCK=$ROOT/packaging/vpn/openconnect-macos.lock' in body
-    assert "openconnect_pins.py check-brew" in body and "brew info --json=v2" in body
-    assert body.index("check-brew") < body.index("dylibbundler -of")  # checked before anything is copied
+    assert "PINS=$ROOT/packaging/openconnect_pins.py" in body and "brew info --json=v2" in body
+    check = body.index('python3 -I "$PINS" check-brew "$LOCK" "$TAG" ||')
+    assert check < body.index("dylibbundler -of")  # checked before anything is copied
     assert "HOMEBREW_NO_AUTO_UPDATE" not in body  # the runner image's old formula list would never match the lock
     # each library bundled comes from a locked formula at its locked version
     loop = body[body.index('for lib in "$OUT"/lib/*.dylib; do'):]
@@ -191,8 +192,8 @@ def test_the_msys2_installer_installs_only_files_with_the_locked_sha256(tmp_path
     lock = tmp_path / "windows.lock"
     script = str(PACKAGING / "fetch_openconnect_msys2_pins.sh")
 
-    def run(lock_text, installed, packages=files):
-        lock.write_text("# made by a test\n" + "\n".join(lock_text) + "\n")
+    def run(lock_text, installed, packages=files, end="\n"):
+        lock.write_bytes(("# made by a test" + end + end.join(lock_text) + end).encode())
         (tmp_path / "installed").unlink(missing_ok=True)
         for d in ("repo", "bin", "dl"):
             shutil.rmtree(tmp_path / d, ignore_errors=True)
@@ -205,6 +206,8 @@ def test_the_msys2_installer_installs_only_files_with_the_locked_sha256(tmp_path
     res, done = run(lines, ok)
     assert res.returncode == 0, res.stderr
     assert done.startswith("-U --needed") and all(f in done for f in files)
+    res, done = run(lines, ok, end="\r\n")  # a Windows checkout's line ends, should .gitattributes not apply
+    assert res.returncode == 0 and all(f in done for f in files), res.stderr
     res, done = run(lines, ok, {**files, f"{x}gnutls-3.8.14-1-any.pkg.tar.zst": b"gnutls, changed"})
     assert res.returncode != 0 and "locked SHA-256" in res.stderr and not done  # nothing installed
     res, _ = run(lines, {**ok, f"{x}gnutls": "3.8.15-1"})
