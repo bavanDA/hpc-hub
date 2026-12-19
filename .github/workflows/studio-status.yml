@@ -1,25 +1,25 @@
 name: Studio status
 
-# When a pull request merges into main, mark the ledger bugs it fixed (its `Ledger: H01, VA-a1` line) as done in the
-# owner's Studio, with a note naming the pull request (.github/ci/studio_status.py, docs/studio-status.md).
+# When a pull request merges into main, tell the owner's Studio its number and merge commit (public facts) through
+# the Studio's token API (.github/ci/studio_status.py, docs/studio-status.md). The Studio keeps privately which bugs
+# each pull request fixes and marks them; no bug id, title or detail is read, sent or logged here.
 # push, not pull_request_target: it runs after the merge, from main's own copy of this file and the script, and
-# never checks out or runs a pull request's code. The pull request body is read through the API as data.
-# The Studio token is a secret of the `studio` environment, which only main can enter. Without it (a fork, or before
-# the owner sets it up) the job ends successfully with a notice.
+# never checks out or runs a pull request's code. The token is a secret of the `studio` environment, which only main
+# can enter. Without it (a fork, or before the owner sets it up) the job ends successfully with a notice.
 on:
   push:
     branches: [main]
 
 permissions: {}
 
-# No concurrency group: with one, a third quick merge would cancel the second one's pending run and its bugs would
-# never be marked. Runs side by side are fine: each touches its own pull request's bugs, and the Studio's rate limit
-# answers 429, which the script waits out.
+# No concurrency group: with one, a third quick merge would cancel the second one's pending run, and that merge would
+# never reach the Studio. Runs side by side are fine: each sends its own pull request, and the Studio's rate limit
+# answers 429, which the script waits out; the Studio records a merge once.
 
 jobs:
-  mark-done:
+  send:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     environment: studio
     permissions:
       contents: read
@@ -29,13 +29,12 @@ jobs:
         with:
           sparse-checkout: .github/ci
           persist-credentials: false
-      - name: Mark the merged pull request's ledger bugs done
+      - name: Tell the Studio which pull request merged
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
           STUDIO_URL: ${{ vars.STUDIO_URL }}
-          STUDIO_PROJECT: ${{ vars.STUDIO_PROJECT }}
           STUDIO_TOKEN: ${{ secrets.STUDIO_TOKEN }}
         run: python3 .github/ci/studio_status.py
