@@ -1,0 +1,183 @@
+"""The kept shell on the login node when the connection or the command misbehaves: killed or frozen mid-command,
+output that isn't text, output that looks like the shell's own framing, a command that reads stdin. A caller gets
+an answer or an error in time, never a hang, and a command that may have run is never run twice."""
+
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+from hpc_hub.core import config, ssh
+from hpc_hub.core.fastshell import FastShell, FastShellError
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="FastShell runs a local ssh; Windows uses asyncssh")
+
+
+@pytest.fixture
+def shell():
+    sh = FastShell(["bash", "-c"])
+    yield sh
+    sh.close()
+
+
+def test_output_that_is_not_text_comes_back_and_the_shell_goes_on(shell):
+    got = shell.run("printf 'caf\\351 \\377\\376\\0end'; printf '\\200' >&2", 5)
+    assert got.stdout == "caf\ufffd \ufffd\ufffd\x00end" and got.stderr == "\ufffd"
+    assert shell.run("echo ok", 5).stdout == "ok\n"
+
+
+def test_output_that_looks_like_the_shells_framing_stays_with_its_command(shell):
+    fake = "HPCHUB_0123456789abcdef 0 3 0"
+    cmds = [f"printf '{fake}\\n%s\\n' {i}; printf '{fake}\\n' >&2" for i in range(8)]
+    results = [None] * 8
+
+    def one(i):
+        results[i] = shell.run(cmds[i], 10)
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(15)
+    assert [(r.stdout, r.stderr) for r in results] == [(f"{fake}\n{i}\n", f"{fake}\n") for i in range(8)]
+
+
+def test_a_command_that_reads_stdin_cannot_swallow_the_next_ones(shell):
+    assert shell.run("cat; read -r x; echo done", 5).stdout == "done\n"
+    assert shell.run("echo next", 5).stdout == "next\n"
+
+
+def test_a_command_that_leaves_a_program_running_answers_at_once(shell):
+    start = time.monotonic()
+    assert shell.run("sleep 30 >/dev/null 2>&1 & echo started", 10).stdout == "started\n"
+    assert time.monotonic() - start < 5
+
+
+# bash in a process group of its own, as the far end of a connection: killing the group ends every writer of the
+# pipe at once, as a dropped connection does (killing bash alone leaves its background job holding the pipe)
+OWN_GROUP = [sys.executable, "-c", "import os, sys; os.setsid(); os.execvp('bash', ['bash', '-c', sys.argv[1]])"]
+
+
+def test_a_connection_that_drops_mid_command_says_so_at_once_and_that_it_may_have_run():
+    sh = FastShell(OWN_GROUP)
+    try:
+        killer = threading.Timer(0.3, os.killpg, args=(sh.proc.pid, signal.SIGKILL))
+        killer.start()
+        start = time.monotonic()
+        with pytest.raises(FastShellError) as e:
+            sh.run("sleep 20", 60)
+        assert e.value.sent and time.monotonic() - start < 5 and not sh.alive
+        with pytest.raises(FastShellError) as e:
+            sh.run("echo after", 5)
+        assert not e.value.sent
+    finally:
+        sh.close()
+
+
+def test_a_frozen_connection_gives_a_timeout_not_a_hang_and_the_shell_comes_back(shell):
+    os.kill(shell.proc.pid, signal.SIGSTOP)
+    try:
+        start = time.monotonic()
+        with pytest.raises(subprocess.TimeoutExpired):
+            shell.run("echo frozen", 1)
+        assert time.monotonic() - start < 3
+    finally:
+        os.kill(shell.proc.pid, signal.SIGCONT)
+    assert shell.run("echo back", 5).stdout == "back\n"
+
+
+@pytest.mark.xfail(strict=True, reason="FastShell sends the command into its bash as it is: an open quote or here-"
+                                       "document takes in every later command, so each one times out while the "
+                                       "shell still counts as alive and is never replaced")
+@pytest.mark.parametrize("broken", ["echo 'open", "cat <<END\nx"])
+def test_a_command_that_does_not_parse_stops_only_that_command(shell, broken):
+    with pytest.raises((subprocess.TimeoutExpired, FastShellError)):
+        shell.run(broken, 1)
+    assert shell.run("echo next", 2).stdout == "next\n"
+
+
+class Kept:
+    """A kept shell stand-in that fails with error."""
+
+    def __init__(self, error=None):
+        self.error, self.alive, self.ran, self.slots = error, True, [], 1
+
+    def run(self, command, timeout=60):
+        self.ran.append(command)
+        if self.error:
+            self.alive = False
+            raise self.error
+        return subprocess.CompletedProcess(command, 0, "kept\n", "")
+
+    def close(self):
+        self.alive = False
+
+
+def _master(monkeypatch, kept=None, plain=None, start_fails=False):
+    lines, plain_runs, made = [], [], []
+    m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lines.append)
+
+    def new_shell(**_):
+        if start_fails:
+            made.append(None)
+            raise FastShellError("fast shell did not start (no answer in 20 s)")
+        made.append(kept)
+        return kept
+
+    def run(argv, **_):
+        plain_runs.append(argv[-1])
+        if isinstance(plain, BaseException):
+            raise plain
+        return plain or subprocess.CompletedProcess(argv, 0, "plain\n", "")
+    monkeypatch.setattr(m, "_new_shell", new_shell)
+    monkeypatch.setattr(ssh.subprocess, "run", run)
+    monkeypatch.setattr(ssh.time, "sleep", lambda _: None)
+    return m, lines, plain_runs, made
+
+
+def test_a_kept_shell_that_broke_after_the_command_went_is_not_run_again(monkeypatch):
+    m, _, plain_runs, _ = _master(monkeypatch, Kept(FastShellError("shell closed", sent=True)))
+    got = m.on_login("sbatch job.sh")
+    assert got.returncode == 255 and "broke" in got.stderr and plain_runs == []
+
+
+def test_a_kept_shell_that_broke_before_the_command_went_runs_it_once_on_plain_ssh(monkeypatch):
+    m, lines, plain_runs, _ = _master(monkeypatch, Kept(FastShellError("shell closed", sent=False)))
+    assert m.on_login("squeue").stdout == "plain\n" and plain_runs == ["squeue"]
+    assert any("before the command was sent" in line for line in lines)
+
+
+def test_a_kept_shell_that_wont_start_is_not_tried_again_for_a_while(monkeypatch):
+    m, lines, plain_runs, made = _master(monkeypatch, start_fails=True)
+    for _ in range(5):
+        assert m.on_login("squeue").stdout == "plain\n"
+    assert len(made) == 1 and len(plain_runs) == 5
+    assert sum("didn't start" in line for line in lines) == 1
+
+
+def test_a_node_shell_that_broke_after_the_command_went_is_not_run_again_on_the_login_node(monkeypatch):
+    m, _, plain_runs, _ = _master(monkeypatch)
+    m.work_node = "n0101"
+    monkeypatch.setattr(m, "_shell_on", lambda node: Kept(FastShellError("gone", sent=True)))
+    got = m.run("sbatch job.sh")
+    assert got.returncode == 255 and "node" in got.stderr and plain_runs == []
+    monkeypatch.setattr(m, "_shell_on", lambda node: Kept(FastShellError("gone", sent=False)))
+    monkeypatch.setattr(m, "_take_shell", lambda: None)
+    assert m.run("squeue").stdout == "plain\n" and plain_runs == ["squeue"]
+
+
+def test_plain_ssh_that_never_answers_raises_instead_of_answering_empty(monkeypatch):
+    m, _, _, _ = _master(monkeypatch, plain=subprocess.TimeoutExpired("ssh", 90))
+    with pytest.raises(subprocess.TimeoutExpired):
+        m.on_login("squeue", timeout=90)
+
+
+def test_a_server_that_always_refuses_a_session_is_given_up_on(monkeypatch):
+    refused = subprocess.CompletedProcess([], 255, "", f"channel 3: open failed: {ssh.REFUSED}\n")
+    m, lines, plain_runs, _ = _master(monkeypatch, plain=refused)
+    got = m.on_login("squeue", timeout=90)
+    assert got.returncode == 255 and len(plain_runs) == len(ssh.REFUSED_WAITS) + 1
+    assert len([line for line in lines if "exit code 255" in line]) == 1
