@@ -48,8 +48,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: packaging/requirements-backend.txt
-      - run: pip install pytest mutmut==3.10.0 -r packaging/requirements-backend.txt
+          cache-dependency-path: .github/ci/mutation/requirements.txt
+      # the backend's libraries, pytest and mutmut: exact versions, checked by hash, wheels only (made by
+      # python .github/ci/mutation.py lock)
+      - run: pip install --require-hashes --only-binary :all: -r .github/ci/mutation/requirements.txt
       - name: Mutants of the changed modules
         env:
           FILES: ${{ needs.targets.outputs.python }}
@@ -76,12 +78,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: |
+            app/package-lock.json
+            .github/ci/mutation/package-lock.json
       - run: npm ci
         working-directory: app
-      # pinned, and only in this job: Stryker is not one of the app's dependencies
-      - run: npm install --no-save --ignore-scripts @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0
-        working-directory: app
+      # Stryker from its own lock, checked by hash, running no install scripts: it is not one of the app's
+      # dependencies. Inside app/, so the Vitest runner finds the app's vitest (.npmrc: no second copy).
+      - run: cp -R .github/ci/mutation app/.stryker-ci
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: app/.stryker-ci
       # --inPlace: a copy of app/ in .stryker-tmp loses ../hpc_hub/locales/en.json, which i18n.tsx imports; the
       # checkout is thrown away anyway
       - name: Mutants of the changed files
@@ -89,7 +95,8 @@ jobs:
           FILES: ${{ needs.targets.outputs.ts }}
         working-directory: app
         run: >-
-          npx stryker run --testRunner vitest --inPlace --mutate "$FILES" --reporters clear-text,json --concurrency 2
+          .stryker-ci/node_modules/.bin/stryker run --testRunner vitest --inPlace --mutate "$FILES"
+          --reporters clear-text,json --concurrency 2
           || echo "stryker ended with $?"
       - if: always()
         run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json >> "$GITHUB_STEP_SUMMARY"

@@ -3,6 +3,7 @@ only, never fails the pull request, and its summary never says "all caught" when
 tests/test_workflow_attestations.py: CI's test runs have no YAML library."""
 
 import configparser
+import json
 import re
 import subprocess
 import sys
@@ -50,12 +51,41 @@ def test_each_tool_reports_without_failing_the_pull_request(name):
     assert len(summary) == 1 and summary[0].startswith("if: always()") and '>> "$GITHUB_STEP_SUMMARY"' in summary[0]
 
 
-def test_the_tools_are_pinned_versions():
-    assert "pip install pytest mutmut==3.10.0 " in job("python")
-    ts = job("typescript")
-    assert "@stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0" in ts
-    assert "npm install --no-save --ignore-scripts" in ts  # not one of the app's dependencies, runs no scripts
+def test_the_tools_are_pinned_and_checked_by_hash():
+    install = "pip install --require-hashes --only-binary :all: -r .github/ci/mutation/requirements.txt"
+    python = code(job("python"))
+    assert install in python and "pip install" not in python.replace(install, "")  # nothing installed unchecked
+    ts = code(job("typescript"))
+    assert "npm install" not in ts and "npx " not in ts  # npx fetches whatever version is newest
+    assert "cp -R .github/ci/mutation app/.stryker-ci" in ts
+    assert "npm ci --ignore-scripts --no-audit --no-fund\n        working-directory: app/.stryker-ci" in ts
+    assert ".stryker-ci/node_modules/.bin/stryker run" in ts
     assert "cargo install --locked cargo-mutants@27.1.0" in job("rust")
+
+
+def test_the_python_lock_pins_every_library_with_its_hashes_and_follows_its_input():
+    lock = (mutation.TOOLS / "requirements.txt").read_text(encoding="utf-8")
+    assert f"sha256 {mutation.input_hash()}" in lock.split("\n", 2)[1], "run python .github/ci/mutation.py lock"
+    pinned = re.findall(r"^([a-z0-9][\w.-]*)==(\S+) \\\n(?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+", lock, re.M)
+    assert len(pinned) == len(re.findall(r"^\S", lock, re.M)) - 2  # every line but the header's two is a pin
+    assert {("mutmut", "3.10.0")} <= set(pinned) and {"pytest", "asyncssh", "keyring"} <= {n for n, _ in pinned}
+    assert "-r ../../../packaging/requirements-backend.txt" in (mutation.TOOLS / "requirements.in").read_text()
+
+
+def test_the_stryker_lock_holds_stryker_only_from_the_registry_with_no_install_scripts():
+    wanted = {"@stryker-mutator/core": "10.2.0", "@stryker-mutator/vitest-runner": "10.2.0"}
+    assert json.loads((mutation.TOOLS / "package.json").read_text())["devDependencies"] == wanted
+    packages = json.loads((mutation.TOOLS / "package-lock.json").read_text())["packages"]
+    assert packages[""]["devDependencies"] == wanted  # the lock was made from this package.json
+    for name, version in wanted.items():
+        assert packages[f"node_modules/{name}"]["version"] == version
+    for name, entry in packages.items():
+        if name:
+            assert entry["resolved"].startswith("https://registry.npmjs.org/"), name
+            assert entry["integrity"].startswith("sha512-") and not entry.get("hasInstallScript"), name
+    # vitest is the runner's peer: the app's own copy, never a second one in the lock
+    assert "legacy-peer-deps=true" in (mutation.TOOLS / ".npmrc").read_text()
+    assert not [n for n in packages if n.endswith("node_modules/vitest")]
 
 
 def test_each_tool_gets_only_the_changed_code():

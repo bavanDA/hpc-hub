@@ -17,6 +17,7 @@ app/src-tauri/vpn/
 # mutation runs (.github/workflows/mutation.yml, the edge-case hunter skill)
 /mutants/
 /app/.stryker-tmp/
+/app/.stryker-ci/
 /app/reports/
 mutants.out/
 mutants.out.old/
