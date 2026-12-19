@@ -25,7 +25,6 @@ Security & lifecycle:
 import asyncio
 import base64
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -1023,13 +1022,8 @@ class KeeperServer:
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         op = None
         try:
-            raw = await asyncio.wait_for(reader.readline(), 10.0)
-            if not raw:
-                return
-            req = json.loads(raw.decode("utf-8"))
-            # as bytes: compare_digest raises TypeError for a str that isn't ASCII, and such a token is just wrong
-            if not isinstance(req, dict) or not hmac.compare_digest(str(req.get("token", "")).encode(),
-                                                                    self.token.encode()):
+            req = await asyncio.wait_for(ssh_async.read_request(reader, self.token), 10.0)
+            if req is None:  # no token, a wrong one, or nothing: nothing more is read from it
                 return
             op = req.get("op")
             self._touch()

@@ -15,6 +15,7 @@ import errno
 import hmac
 import json
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -43,6 +44,9 @@ OPTIONS: dict = {}  # more asyncssh connect options (tests leave your keys and a
 # os.environ, where every program HPC Hub starts would inherit it
 TOKEN = secrets.token_hex(16)
 LINE_LIMIT = 16 * 1024 * 1024  # a request line: a command can be longer than asyncio's 64 KiB default
+# what a request may send before its token is checked: a program without HPC Hub's token gets no 16 MiB line read
+AUTH_LIMIT = 4096
+_TOKEN_HEAD = re.compile(rb'\s*\{\s*"token"\s*:\s*"([^"\\]*)"')  # how json.dumps starts every request of ours
 AUTH = "publickey,keyboard-interactive,password"
 SHELL = "exec bash --norc --noprofile"
 TRIES = 3
@@ -117,6 +121,25 @@ def call(awaitable: Awaitable, timeout: float | None = None):
     except TimeoutError:
         future.cancel()
         raise
+
+
+async def read_request(reader: asyncio.StreamReader, token: str) -> dict | None:
+    """One request line, {"token": ..., then the rest}, for the bridge and the SSH keeper. Its token is read and
+    checked first, from at most AUTH_LIMIT bytes, and only then the rest of the line (up to LINE_LIMIT: a long
+    command). The tokens are compared as bytes, so one that isn't ASCII is refused like any wrong one (as str,
+    hmac.compare_digest raised TypeError). None: refused, or nothing came."""
+    head, quotes = b"", 0
+    while len(head) < AUTH_LIMIT and quotes < 4:  # {"token": "..." ends at its 4th quote; ours never escape one
+        byte = await reader.read(1)
+        if not byte or byte == b"\n":
+            return None
+        head += byte
+        quotes += byte == b'"'
+    m = _TOKEN_HEAD.fullmatch(head)
+    if not m or not hmac.compare_digest(m.group(1), token.encode()):
+        return None
+    req = json.loads(head + await reader.readline())
+    return req if isinstance(req, dict) else None
 
 
 def soon(fn: Callable, *args) -> None:
@@ -634,11 +657,8 @@ class AsyncSshMaster(SshMaster):
 
     async def _serve_bridge(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            header = json.loads(await asyncio.wait_for(reader.readline(), 10))
-            if not isinstance(header, dict):
-                raise ValueError("the request isn't a JSON object")
-            # as bytes: compare_digest raises TypeError for a str that isn't ASCII, and such a token is just wrong
-            if not hmac.compare_digest(str(header.get("token", "")).encode(), TOKEN.encode()):
+            header = await asyncio.wait_for(read_request(reader, TOKEN), 10)
+            if header is None:
                 self.log("ssh: a local program without HPC Hub's token asked to use the connection: refused")
                 return
             op, args, conn = header.get("op"), [str(a) for a in header.get("args") or []], self._conn

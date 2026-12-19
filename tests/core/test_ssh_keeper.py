@@ -279,6 +279,24 @@ def test_a_keeper_token_that_isnt_ascii_is_refused_and_the_keeper_goes_on(keeper
     assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=5.0)["ok"]
 
 
+def test_the_keeper_checks_the_token_before_reading_a_long_request(keeper):
+    server, state_path = keeper
+    port = json.loads(state_path.read_text(encoding="utf-8"))["port"]
+    started = time.monotonic()
+    for line in (b"{" + b" " * (ssh_async.AUTH_LIMIT + 10),
+                 json.dumps({"token": "0" * 64, "op": "cmd", "command": "x" * (1 << 20)}).encode() + b"\n",
+                 json.dumps({"op": "ping", "token": server.token}).encode() + b"\n"):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+            raw.settimeout(5)
+            try:
+                raw.sendall(line)
+                assert raw.recv(100) == b""
+            except (ConnectionResetError, BrokenPipeError):  # quiet: hung up on with bytes unread, which is the point
+                pass
+    assert time.monotonic() - started < 5
+    assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=5.0)["ok"]
+
+
 def test_single_keeper_lock_prevents_duplicate_keepers(keeper):
     """While a keeper holds ssh-keeper.lock, a second keeper exits immediately without overwriting ssh-keeper.json."""
     first, state_path = keeper
