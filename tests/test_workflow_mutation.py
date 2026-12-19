@@ -245,8 +245,7 @@ def tracked() -> list[str]:
 
 
 def test_mutmut_copies_everything_beside_the_code_that_a_test_may_read():
-    # PR #49's run: mutmut's copy had mobile/src/ but not mobile/src-tauri/src/websignin.rs, which tests/api reads,
-    # so the tests failed before any mutant and nothing was tested
+    # tests/api reads mobile/src-tauri/src/websignin.rs, so mutmut's copy needs it as well as mobile/src/
     m = configparser.ConfigParser()
     m.read_string(mutation.mutmut_config(["hpc_hub/core/stall.py"], ["tests/core/"]))
     also = m["mutmut"]["also_copy"].split()
@@ -430,8 +429,7 @@ def test_nothing_to_mutate_is_neutral_not_a_failure(tmp_path, capsys, monkeypatc
 
 
 def test_mutants_cannot_reach_the_checkout_and_the_summary_is_not_theirs():
-    # #74's run: a mutant of hpc_hub/latex/sync ran git in mutants/, git found the checkout above it, and its
-    # rebase left conflict markers in .github/ci/mutation.py, so the summary step died on a SyntaxError
+    # git started in mutants/ finds no repository, and the summary runs a copy of mutation.py made before mutmut
     job = WORKFLOW[WORKFLOW.index("\n  python:\n"):WORKFLOW.index("\n  typescript:\n")]
     run = job[job.index("- name: Mutants of the changed modules"):]
     env = run[:run.index("run: |")]

@@ -1,5 +1,5 @@
-"""The openconnect the Windows and macOS apps ship is built from pinned inputs only (threat model T12, and the review
-of #65): every MSYS2 package (the compiler, the build tools and each library a shipped DLL comes from) is a locked
+"""The openconnect the Windows and macOS apps ship is built from pinned inputs only (the locks in packaging/vpn/):
+every MSYS2 package (the compiler, the build tools and each library a shipped DLL comes from) is a locked
 file checked by SHA-256; every Homebrew bottle is fetched by its locked digest and unpacked, with no brew command
 run; the CA list is a pinned Mozilla bundle. packaging/openconnect_pins.py makes the locks and checks they can still
 be fetched; packaging/fetch_openconnect_msys2_pins.sh and fetch_openconnect_bottles.sh install them."""
@@ -131,7 +131,7 @@ def test_the_cli_lists_bottles_packages_and_the_ca(tmp_path):
     assert all(r[3] == r[0].replace("@", "/").replace("+", "x") for r in rows)  # ghcr's name for the formula
     pkg = cli("package", str(pins.MACOS_LOCK), "gnutls").stdout
     assert pkg.startswith(f"gnutls {lock['formulae']['gnutls']['version']}\nLicense: ")
-    assert cli("package", str(pins.MACOS_LOCK), "evil").returncode != 0
+    assert cli("package", str(pins.MACOS_LOCK), "absent").returncode != 0
     assert cli("ca", str(pins.MACOS_LOCK)).stdout.split() == [lock["ca_bundle"]["url"], lock["ca_bundle"]["sha256"]]
     broken = tmp_path / "broken.json"
     broken.write_text(json.dumps({"tag": "x", "formulae": {"a": {"version": "1", "sha256": "../x"}}}))
@@ -271,9 +271,9 @@ def test_the_msys2_installer_installs_only_files_with_the_locked_sha256(tmp_path
     # the first mirror lacks a file, or has other bytes: the second one's, if they have the locked SHA-256
     res, done, _ = run(lines, first={}, second=files)
     assert res.returncode == 0 and all(f in done for f in files), res.stderr
-    res, done, _ = run(lines, first={**files, "make-4.4.1-3-any.pkg.tar.zst": b"evil"}, second=files)
+    res, done, _ = run(lines, first={**files, "make-4.4.1-3-any.pkg.tar.zst": b"other"}, second=files)
     assert res.returncode == 0 and "locked SHA-256" in res.stderr
-    res, done, _ = run(lines, first={**files, "make-4.4.1-3-any.pkg.tar.zst": b"evil"})
+    res, done, _ = run(lines, first={**files, "make-4.4.1-3-any.pkg.tar.zst": b"other"})
     assert res.returncode != 0 and "from no mirror" in res.stderr and not done  # nothing installed
     res, _, _ = run(lines, {**ok, "make": "4.4.2-1"})
     assert res.returncode != 0 and "not the locked 4.4.1-3" in res.stderr
@@ -324,13 +324,13 @@ def test_the_bottle_fetcher_unpacks_only_bottles_with_the_locked_digest(tmp_path
     assert res.returncode == 0, res.stderr
     assert (cellar / "gmp/6.3.0/lib/libgmp.10.dylib").read_bytes() == b"gmp"
     assert (cellar / "openconnect/9.21/bin/openconnect").exists()
-    res, cellar = run({**good, "gmp": bottle("gmp", "6.3.0", {"gmp/6.3.0/lib/libgmp.10.dylib": b"evil"})}, locked)
+    res, cellar = run({**good, "gmp": bottle("gmp", "6.3.0", {"gmp/6.3.0/lib/libgmp.10.dylib": b"other"})}, locked)
     assert res.returncode != 0 and not (cellar / "gmp").exists()  # the locked digest is not on the server
     wrong = bottle("gmp", "6.2.0", {"gmp/6.2.0/lib/libgmp.10.dylib": b"old"})
     res, cellar = run({**good, "gmp": wrong},
                       {**locked, "gmp": {**locked["gmp"], "sha256": hashlib.sha256(wrong).hexdigest()}})
     assert res.returncode != 0 and "holds no gmp/6.3.0" in res.stderr
-    sneaky = bottle("gmp", "6.3.0", {"gmp/6.3.0/lib/libgmp.10.dylib": b"gmp", "openconnect/9.21/bin/openconnect": b"x"})
-    res, _ = run({**good, "gmp": sneaky},
-                 {**locked, "gmp": {**locked["gmp"], "sha256": hashlib.sha256(sneaky).hexdigest()}})
+    extra = bottle("gmp", "6.3.0", {"gmp/6.3.0/lib/libgmp.10.dylib": b"gmp", "openconnect/9.21/bin/openconnect": b"x"})
+    res, _ = run({**good, "gmp": extra},
+                 {**locked, "gmp": {**locked["gmp"], "sha256": hashlib.sha256(extra).hexdigest()}})
     assert res.returncode != 0 and "outside gmp/6.3.0" in res.stderr

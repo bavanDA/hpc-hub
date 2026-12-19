@@ -275,27 +275,27 @@ def test_changes_to_the_same_file_can_still_come_along(repo, sh):
 
 # Git allows ; $ ( ) { } ` | & < > ' " in branch and remote names (not spaces): a name someone else picked is data,
 # never shell. ${IFS} stands in for the space git refuses.
-HOSTILE_BRANCH = "x;touch${IFS}pwned"
-HOSTILE_REMOTE = "r;touch${IFS}pwned${IFS}"  # what follows it (/branch) becomes a second file
+ODD_BRANCH = "x;touch${IFS}marker"
+ODD_REMOTE = "r;touch${IFS}marker${IFS}"  # git allows these characters in a name
 
 
-def test_keep_on_a_branch_named_like_shell_runs_no_shell(repo, sh, tmp_path, monkeypatch):
+def test_keep_works_on_a_branch_whose_name_has_shell_characters(repo, sh, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     _two_branches(repo)
-    git(repo, "checkout", "-q", "-b", HOSTILE_BRANCH)
+    git(repo, "checkout", "-q", "-b", ODD_BRANCH)
     (repo / "sections/appendix.tex").write_text(APPENDIX.replace("once more", "three times"))
     r = branches.switch(sh, str(repo), "reviewer-2", "keep", lambda s: None)
-    assert not (tmp_path / "pwned").exists(), "the branch name ran as shell"
-    assert r["kept"] == 1 and r["from"] == HOSTILE_BRANCH
-    assert git(repo, "rev-parse", "-q", "--verify", f"refs/hpc-hub/aside/{HOSTILE_BRANCH}", check=False).strip()
+    assert not (tmp_path / "marker").exists(), "the branch name was split"
+    assert r["kept"] == 1 and r["from"] == ODD_BRANCH
+    assert git(repo, "rev-parse", "-q", "--verify", f"refs/hpc-hub/aside/{ODD_BRANCH}", check=False).strip()
 
 
-def test_a_remote_named_like_shell_runs_no_shell(repo, sh, tmp_path, monkeypatch):
+def test_a_remote_whose_name_has_shell_characters_is_one_word(repo, sh, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    git(repo, "remote", "add", HOSTILE_REMOTE, str(tmp_path / "nowhere.git"))
+    git(repo, "remote", "add", ODD_REMOTE, str(tmp_path / "nowhere.git"))
     with pytest.raises(GitError):
         branches.check(sh, str(repo), "no-such-branch")
-    assert not (tmp_path / "pwned").exists(), "the remote name ran as shell"
+    assert not (tmp_path / "marker").exists(), "the remote name was split"
 
 
 def test_new_branch(repo, sh):
@@ -404,7 +404,7 @@ def test_an_old_version_builds_in_a_worktree_and_latexdiff_missing_is_explained(
 
 
 def test_untracked_file_names_are_not_options_to_find(repo, sh):
-    # an untracked file named -fprint followed by one named 0out made find write "." over 0out (review of #65, N2)
+    # untracked names that start with - are file names to find, never its options
     (repo / "-fprint").write_text("x\n")
     (repo / "0out").write_text("keep me\n")
     (repo / "-delete").write_text("x\n")
@@ -417,21 +417,21 @@ def test_untracked_file_names_are_not_options_to_find(repo, sh):
     assert "-size" not in names and "0out" in names
 
 
-def test_a_tampered_sync_record_runs_no_shell(repo, sh, tmp_path, monkeypatch):
-    # sync.json lives in .git/hpc-hub: its commit ids go to git as data, quoted, never as shell (review of #65, N5)
+def test_commit_ids_from_the_sync_record_are_passed_as_one_word(repo, sh, tmp_path, monkeypatch):
+    # the commit ids sync.json keeps reach git quoted, whatever characters they hold
     monkeypatch.chdir(tmp_path)
     gitdir = repo / ".git"
     (gitdir / "hpc-hub").mkdir(exist_ok=True)
     head = git(repo, "rev-parse", "HEAD").strip()
     for stage in ("pull", "back"):
-        st = {"root": str(repo), "git_dir": str(gitdir), "orig": f"{head};touch PWNED_orig", "stage": stage,
-              "aside": f"{head}$(touch PWNED_aside)", "files": []}
+        st = {"root": str(repo), "git_dir": str(gitdir), "orig": f"{head};touch MARK_orig", "stage": stage,
+              "aside": f"{head}$(touch MARK_aside)", "files": []}
         (gitdir / "hpc-hub" / "sync.json").write_text(json.dumps(st))
         try:
             sync.stop(sh, str(repo))
         except GitError:
             pass  # git refuses the ids: fine, as long as no shell ran
-        assert not list(tmp_path.glob("PWNED*")), stage
+        assert not list(tmp_path.glob("MARK*")), stage
 
 
 def test_rev_checked_names_and_git_ids_are_quoted_too():

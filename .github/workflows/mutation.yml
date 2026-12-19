@@ -61,8 +61,8 @@ jobs:
       # python .github/ci/mutation.py lock)
       - run: |
           pip install --require-hashes --only-binary :all: -r .github/ci/mutation/locks/mutmut-linux.txt
-      # A mutant can send git anywhere: GIT_CEILING_DIRECTORIES keeps git in mutants/ from finding the checkout
-      # (one rebased it once), and the summary runs a copy of mutation.py made before any mutant did
+      # A mutant can send git anywhere: GIT_CEILING_DIRECTORIES keeps git in mutants/ from finding the checkout,
+      # and the summary runs a copy of mutation.py made before any mutant ran
       - name: Mutants of the changed modules
         env:
           FILES: ${{ needs.targets.outputs.python }}

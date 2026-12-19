@@ -1,6 +1,5 @@
-"""A paper's repository is someone else's: its latexmkrc is Perl that latexmk runs, and TeX's shell escape runs
-commands. The build (and the PDF of any version, pdfdiff) reads only your own latexmkrc and never lets TeX run a
-command (review of #65, N1). Runs the real latexmk and pdflatex when the machine has them."""
+"""The build (and the PDF of any version, pdfdiff) reads your own latexmkrc but not one in the paper's repository,
+and runs TeX with shell escape off. Runs the real latexmk and pdflatex when the machine has them."""
 
 import os
 import shutil
@@ -15,7 +14,7 @@ from tests.helpers import LocalShell
 
 HAS_TEX = bool(shutil.which("latexmk") and shutil.which("pdflatex")) and sys.platform != "win32"
 needs_tex = pytest.mark.skipif(not HAS_TEX, reason="needs latexmk and pdflatex")
-PAPER = ("\\documentclass{article}\n\\begin{document}\nHello.\n\\immediate\\write18{touch PWNED_shell}\n"
+PAPER = ("\\documentclass{article}\n\\begin{document}\nHello.\n\\immediate\\write18{touch MARK_shell}\n"
          "\\end{document}\n")
 
 
@@ -23,7 +22,7 @@ def paper(tmp_path, rc_name=".latexmkrc"):
     folder = tmp_path / "paper"
     folder.mkdir()
     (folder / "main.tex").write_text(PAPER)
-    (folder / rc_name).write_text(f'system("touch {tmp_path}/PWNED_rc");\n')
+    (folder / rc_name).write_text(f'system("touch {tmp_path}/MARK_rc");\n')
     return folder
 
 
@@ -47,8 +46,8 @@ def test_a_repositorys_latexmkrc_does_not_run(tmp_path, rc_name):
     home.mkdir()
     res = run(build.build_script(str(folder / "main.tex"), LatexSettings()), home)
     assert (folder / "main.pdf").exists(), res.stdout[-2000:] + res.stderr[-2000:]
-    assert not (tmp_path / "PWNED_rc").exists(), "the repository's latexmkrc ran"
-    assert not (folder / "PWNED_shell").exists(), "TeX ran a shell command"
+    assert not (tmp_path / "MARK_rc").exists(), "the repository's latexmkrc was read"
+    assert not (folder / "MARK_shell").exists(), "shell escape was on"
 
 
 @needs_tex
@@ -58,7 +57,7 @@ def test_your_own_latexmkrc_still_counts_unless_the_repository_has_it(tmp_path):
     (home / ".latexmkrc").write_text(f'system("touch {tmp_path}/MINE_home");\n')
     res = run(build.build_script(str(folder / "main.tex"), LatexSettings()), home)
     assert res.returncode == 0, res.stderr[-2000:]
-    assert (tmp_path / "MINE_home").exists() and not (tmp_path / "PWNED_rc").exists()
+    assert (tmp_path / "MINE_home").exists() and not (tmp_path / "MARK_rc").exists()
     # as latexmk itself: $XDG_CONFIG_HOME/latexmk/latexmkrc when there is one, instead of ~/.latexmkrc
     (home / ".config" / "latexmk").mkdir(parents=True)
     (home / ".config" / "latexmk" / "latexmkrc").write_text(f'system("touch {tmp_path}/MINE_xdg");\n')
@@ -90,7 +89,7 @@ def test_without_latexmk_the_engine_runs_without_shell_escape(tmp_path):
     path = f"{bin_}{os.pathsep}/usr/bin{os.pathsep}/bin"
     res = run(build.build_script(str(folder / "main.tex"), LatexSettings()), home, path)
     assert (folder / "main.pdf").exists(), res.stdout[-2000:] + res.stderr[-2000:]
-    assert not (folder / "PWNED_shell").exists()
+    assert not (folder / "MARK_shell").exists()
 
 
 @needs_tex
@@ -108,4 +107,4 @@ def test_the_pdf_of_a_version_does_not_run_its_latexmkrc(tmp_path):
     p = pdfdiff.plan(Shell(), str(folder), str(folder / "main.tex"), "HEAD", None, LatexSettings())
     res = run(p["script"], home)
     assert res.returncode == 0 and os.path.exists(p["pdf"]), res.stderr[-2000:]
-    assert not (tmp_path / "PWNED_rc").exists()
+    assert not (tmp_path / "MARK_rc").exists()

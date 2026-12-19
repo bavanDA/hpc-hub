@@ -111,8 +111,8 @@ def tracked(root: Path = ROOT) -> list[str]:
 
 def copied(paths: list[str]) -> list[str]:
     """What mutmut copies into mutants/ beside hpc_hub/ and tests/: every top-level file and folder the repository
-    tracks. Tests read files all over the tree (the workflows, en.json's users, the mobile app's Rust); a hand-kept
-    list missed mobile/src-tauri/src/websignin.rs, the tests failed before any mutant and nothing was tested."""
+    tracks. Tests read files all over the tree (the workflows, en.json's users, the mobile app's Rust), so a hand-kept
+    list would fall behind."""
     tops = {p.split("/", 1)[0] + ("/" if "/" in p else "") for p in paths}
     return sorted(t for t in tops if t not in OWN and t != "mutants/")
 
