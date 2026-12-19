@@ -45,6 +45,15 @@ def test_job_nodes():
     assert got.sessions[0].job == "1429952" and got.nodes == {"1429952": "n0093", "1429907": "n0052"}
     assert tmux.parse("login02\nTMUX_OK\nSCREEN_LIST\nJOB_LIST\n").nodes == {}
     assert tmux.parse("login02\nTMUX_OK\nSCREEN_LIST\n").nodes is None
+    assert tmux.parse(f"login02\nTMUX_OK\nSCREEN_LIST\nJOB_LIST\n{tmux.JOBS_FAILED}\nNODE_LIST\n").nodes is None
+
+
+def test_a_busy_slurm_is_no_answer_about_your_jobs(tmp_path):
+    (tmp_path / "squeue").write_text("#!/bin/sh\necho 'Socket timed out on send/recv operation' >&2\nexit 1\n")
+    (tmp_path / "squeue").chmod(0o755)
+    out = subprocess.run(["bash", "-c", tmux.LIST], capture_output=True, text=True,
+                         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}).stdout
+    assert tmux.parse(out).nodes is None  # so the tabs on nodes are left as they were, not gone
     assert tmux.Session("hpchub-term-170139").job == ""
 
 
