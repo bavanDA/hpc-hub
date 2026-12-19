@@ -43,8 +43,7 @@ CLOUDFLARE = {"173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4
 
 
 def test_the_real_address_comes_only_from_cloudflare_and_the_config_is_kept_here():
-    """TM-T14: the lockout and the per-visitor limits key on $remote_addr, which is the visitor only when nginx
-    takes CF-Connecting-IP from Cloudflare's own addresses. That file lived only on the server."""
+    """nginx takes CF-Connecting-IP only from Cloudflare's own addresses, and the config is kept in the repository."""
     conf = REALIP.read_text()
     trusted = set(re.findall(r"^set_real_ip_from\s+(\S+);", conf, re.M))
     assert trusted == CLOUDFLARE
@@ -53,9 +52,8 @@ def test_the_real_address_comes_only_from_cloudflare_and_the_config_is_kept_here
 
 
 def test_plain_http_is_sent_to_https_but_cloudflares_own_requests_and_certificates_still_work():
-    """TM-T14 "HTTPS only": a visitor on http:// is sent to https://. Cloudflare's own fetch from the server over
-    port 80 (its Flexible mode) says X-Forwarded-Proto: https and is served, and Let's Encrypt's challenge stays on
-    port 80, so no SSL mode loops."""
+    """A visitor on http:// is sent to https://. Cloudflare's own fetch over port 80 says X-Forwarded-Proto: https and
+    is served, and Let's Encrypt's challenge stays on port 80, so no SSL mode loops."""
     m = re.search(r'map "\$scheme:\$http_x_forwarded_proto:\$request_uri" \$hpchub_to_https \{(.*?)\n\}', CONF, re.S)
     assert m, "no map for the redirect"
     rules = re.findall(r'"~([^"]+)"\s+(\d);', m.group(1))

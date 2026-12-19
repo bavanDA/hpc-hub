@@ -169,8 +169,7 @@ def test_a_signature_that_is_not_minisign_goes_along_unchanged_as_sig(tmp_path):
 
 
 def test_the_release_says_which_commit_it_was_built_from(tmp_path):
-    """TM-T11: tags can be moved (and the beta tag stays behind when GitHub refuses to move it), so the release
-    carries its own commit in source.json, which the Quick fix workflow compares with."""
+    """The release carries the commit it was built from in source.json, which the Quick fix workflow compares with."""
     out = tmp_path / "out"
     release.collect(built(tmp_path / "in", EVERY_SYSTEM), out, "0.2.1", "", "2026-12-19T00:00:00Z",
                     commit="1210d574db4b4dbf4f3f2b3518d8f092192333c6")

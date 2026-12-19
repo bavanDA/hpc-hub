@@ -176,7 +176,7 @@ describe('what is written', () => {
       'Could not save | at save (main.js:1) | at click (main.js:2)')
   })
 
-  it('leaves no part of a secret that the cut before hiding goes through (VA-p14)', () => {
+  it('leaves no part of a secret that the cut before hiding goes through', () => {
     const jwt = `eyJ${'a'.repeat(40)}.${'b'.repeat(40)}.${'c'.repeat(40)}`
     const token = `ghp_${'Z'.repeat(36)}`
     for (let at = LINE_MAX * 4 - 130; at < LINE_MAX * 4 + 5; at++) {
@@ -190,13 +190,13 @@ describe('what is written', () => {
     }
   })
 
-  it('hides passcode and one-time code flags as the backend does (H37)', () => {
+  it('hides passcode and one-time code flags as the backend does', () => {
     for (const line of ['passcode=482913', 'duo --otp=482913', 'vpn --pass=482913', 'tool --pwd=482913', 'pin=482913']) {
       expect(clean(line)).not.toContain('482913')
     }
   })
 
-  it('keeps a quoted secret in its quotes, so what follows stays (H12)', () => {
+  it('keeps a quoted secret in its quotes, so what follows stays', () => {
     expect(clean("Login(username='jdoe', password='s3cret-pw') ok")).toBe("Login(username='jdoe', password='<hidden>') ok")
   })
 

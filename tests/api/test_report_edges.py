@@ -151,7 +151,7 @@ def test_text_with_a_lone_surrogate_gets_an_answer(inbox, field):
 @pytest.mark.parametrize("path", ["/v1/reports", "/v1/bugs", "/v1/label"])
 @pytest.mark.parametrize("length", ["ten", "-1", "1e3", ""])
 def test_a_content_length_that_is_not_a_number_gets_an_answer(inbox, path, length):
-    """VA-in1: int(Content-Length) ran before any try, so "ten" closed the connection with no answer."""
+    """A Content-Length that is not a number gets an answer."""
     import http.client
     base, _ = inbox
     c = http.client.HTTPConnection("127.0.0.1", int(base.rsplit(":", 1)[1]), timeout=10)
@@ -170,7 +170,7 @@ def test_a_content_length_that_is_not_a_number_gets_an_answer(inbox, path, lengt
 
 @pytest.mark.parametrize("path", ["/v1/bugs", "/v1/label"])
 def test_the_owners_changes_nested_too_deep_get_an_answer(inbox, path):
-    """H13's sibling in owner_post: the board's changes are parsed the same way."""
+    """The owner's changes to the board are read the same way as a report."""
     base, _ = inbox
     req = urllib.request.Request(base + path, data=b"[" * 50_000 + b"]" * 50_000,
                                  headers={"Authorization": "Bearer test-owner-key"})

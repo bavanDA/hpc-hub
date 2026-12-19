@@ -6,8 +6,7 @@ a quote or a backslash always; bytes over 0x7f unless core.quotePath is false), 
 space with a TAB (git-diff(1), the GNU diff convention). The readers split several outputs, and the fields of one
 commit, on markers: no text in the repository may move those splits.
 
-Seeded random cases (tests/helpers.random_text), so a failure names its seed and repeats. Ledger rows: PB-01 to
-PB-06 (experiments/property-testing.md BUG-1 to BUG-6), VA-gq1, VA-gq2, VA-p11, VA-p20 and H11."""
+Seeded random cases (tests/helpers.random_text), so a failure names its seed and repeats."""
 
 import os
 import random
@@ -88,8 +87,7 @@ def test_unquote_reads_every_form_git_prints():
 @pytest.mark.parametrize("quotepath", [True, False])
 @pytest.mark.parametrize("binary", [False, True])
 def test_a_new_file_in_a_commit_is_listed_by_its_own_name(tmp_path, quotepath, binary):
-    """PB-01 (a space: git's trailing TAB), PB-02 (binary files keep the header's quoting), PB-03 (quotePath false
-    with non-Latin-1 letters)."""
+    """Names with a space, binary files, and quotePath false with non-Latin-1 letters."""
     rng = random.Random(4101 + 2 * quotepath + binary)
     for case, name in enumerate(NAMED + [a_name(rng) for _ in range(CASES)]):
         r = repo(tmp_path / f"{case}", quotepath)
@@ -105,8 +103,7 @@ def test_a_new_file_in_a_commit_is_listed_by_its_own_name(tmp_path, quotepath, b
 @on_linux_cluster
 @pytest.mark.parametrize("quotepath", [True, False])
 def test_a_renamed_file_keeps_both_its_names(tmp_path, quotepath):
-    """PB-03: a rename to a name git must quote, with letters beyond Latin-1, crashed _unquote with quotePath
-    false; a Latin-1 one came back as U+FFFD."""
+    """A rename to a name git quotes, with Latin-1 letters and beyond, with quotePath true and false."""
     rng = random.Random(4202 + quotepath)
     pairs = [("old.tex", "\t\u4e2d"), ("old.tex", "\t\u00e9"), ("my paper.tex", 'r\u00e9sum\u00e9 "final".tex')]
     pairs += [(a_name(rng), a_name(rng)) for _ in range(CASES)]
@@ -128,7 +125,7 @@ def test_a_renamed_file_keeps_both_its_names(tmp_path, quotepath):
 
 @on_linux_cluster
 def test_the_working_tree_view_names_odd_files_as_they_are(tmp_path):
-    """PB-01 in the files-now view: a changed tracked file and a new one, both with a space and a quote."""
+    """The files-now view: a changed tracked file and a new one, both with a space and a quote."""
     r = repo(tmp_path)
     for name in ("my paper.tex", 'r\u00e9sum\u00e9 "final".tex'):
         (r / name).write_text("one\n")
@@ -146,8 +143,7 @@ TEXT_LINES = ["a", "b", "@@hpchub@@", "x@@hpchub@@", ""]
 
 @on_linux_cluster
 def test_a_files_text_never_changes_which_files_the_working_tree_lists(tmp_path):
-    """PB-04: a line '@@hpchub@@' in a tracked file split changes()'s three outputs: wrong counts, the next file
-    shown as new, a new file gone."""
+    """File text that looks like a marker is only text: the counts and the new files stay as they are."""
     rng = random.Random(4303)
     cases = [([], ["@@hpchub@@", "a"])] + [([rng.choice(TEXT_LINES) for _ in range(rng.randint(0, 4))],
                                             [rng.choice(TEXT_LINES) for _ in range(rng.randint(0, 4))])
@@ -180,16 +176,15 @@ def a_message(rng) -> str:
             return m
 
 
-SPOOF = ("Fix typo\x1d\x1e" + "f" * 40 + "\x1ffffffff\x1fAdvisor Name\x1fadvisor@example.edu\x1f0\x1f\x1f\x1f"
+FIELDS_IN_MESSAGE = ("Fix typo\x1d\x1e" + "f" * 40 + "\x1ffffffff\x1fJane Doe\x1fjdoe@example.edu\x1f0\x1f\x1f\x1f"
          "Approved\x1f")
 
 
 @on_linux_cluster
 def test_every_commit_reads_back_once_with_its_own_subject(tmp_path):
-    """PB-05: a commit message holding \\x1e, \\x1d or \\x1f split commits.parse_log's records: the real commit was
-    dropped and a made-up one (any hash, author, subject) could be shown."""
+    """Commit messages with control characters read back as they are, one commit each."""
     rng = random.Random(4404)
-    cases = [["\x1e"], [SPOOF]] + [[a_message(rng) for _ in range(rng.randint(1, 3))] for _ in range(CASES)]
+    cases = [["\x1e"], [FIELDS_IN_MESSAGE]] + [[a_message(rng) for _ in range(rng.randint(1, 3))] for _ in range(CASES)]
     for case, msgs in enumerate(cases):
         r = repo(tmp_path / f"{case}")
         for k, m in enumerate(msgs):
@@ -213,7 +208,7 @@ def test_every_commit_reads_back_once_with_its_own_subject(tmp_path):
 
 @on_linux_cluster
 def test_info_history_has_every_commit_whatever_its_message(tmp_path):
-    """PB-06: a commit subject '@@hpchub@@' split latex.git.info's five outputs: the history cut short."""
+    """A commit subject that looks like a marker is only a subject: the history has every commit."""
     rng = random.Random(4505)
     for case, msg in enumerate(["@@hpchub@@", "@@hpchub@@\n\nbody"] + [a_message(rng) for _ in range(CASES)]):
         r = repo(tmp_path / f"{case}")
@@ -239,7 +234,7 @@ def paper(tmp_path):
 
 @on_linux_cluster
 def test_the_switch_check_names_a_non_ascii_file_as_it_is(paper):
-    """VA-gq1: branches.check listed '"caf\\303\\251.tex"' (quotes included) and found no clash line for it."""
+    """The switch check names a non-ASCII file as it is and finds its clash line."""
     git(paper, "checkout", "-q", "-b", "other")
     (paper / "caf\u00e9.tex").write_text("other\n")
     (paper / "na\u00efve.tex").write_text("theirs\n")
@@ -255,7 +250,7 @@ def test_the_switch_check_names_a_non_ascii_file_as_it_is(paper):
 
 @on_linux_cluster
 def test_the_repo_info_names_a_changed_non_ascii_file_as_it_is(paper):
-    """VA-gq2: latex.git.info's changes list kept git status's quoted form."""
+    """The repository info names a changed non-ASCII file as it is."""
     (paper / "caf\u00e9.tex").write_text("two\n")
     git(paper, "mv", "my paper.tex", "new \u4e2d.tex")
     (paper / "\tnew.tex").write_text("new\n")
@@ -276,7 +271,7 @@ def test_the_state_lists_odd_names_as_they_are(paper):
 
 @on_linux_cluster
 def test_a_saved_versions_files_are_named_as_they_are(paper):
-    """VA-p11: the saved version's "files:" message listed git's quoted names, and split names on spaces."""
+    """A saved version's files are listed one per line, by their own names."""
     (paper / "caf\u00e9.tex").write_text("two\n")
     (paper / "my paper.tex").write_text("two\n")
     assert saved.save(LocalShell(), str(paper), force=True)["saved"]
@@ -290,8 +285,7 @@ def test_a_saved_version_made_before_still_lists_its_files():
 
 
 def test_two_github_sign_ins_in_one_second_are_two_terminals(monkeypatch):
-    """VA-p20: the sign-in terminal was named from the clock to the second (hpchub-gh-%H%M%S), so a second one in
-    the same second (two clicks, the laptop and the phone) attached to the first's shell."""
+    """Two sign-in terminals started in the same second get names of their own."""
     from hpc_hub.api.methods.latex import github as gh_methods
     ssh = types.SimpleNamespace(argv=lambda line, tty=False: [line])
     monkeypatch.setattr(gh_methods, "hub", lambda: types.SimpleNamespace(
@@ -315,9 +309,7 @@ class Seen(LocalShell):
 @on_linux_cluster
 @pytest.mark.parametrize("marker", ["@@hpchub@@", "seen"])
 def test_branch_and_folder_names_never_move_the_splits(tmp_path, marker):
-    """N3 (PR #65 review): a branch or folder name ending in '@@hpchub@@' shifted the fields of state(), push's
-    start and notes: a false "middle of a merge", the wrong root folder, a crash. "seen": a marker read off the
-    process list of a shared login node (ps shows the scripts) is never the next call's: each call has its own."""
+    """Branch, folder and file names that look like a marker are only names, and each call uses a marker of its own."""
     if marker == "seen":
         sh = Seen()
         state(sh, str(repo(tmp_path / "first")))

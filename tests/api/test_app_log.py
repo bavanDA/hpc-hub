@@ -88,8 +88,7 @@ def test_the_line_lands_in_the_log_file(tmp_path):
 
 
 def test_no_part_of_a_secret_the_first_cut_goes_through_is_logged(capsys):
-    """VA-p14's sibling here: the line was cut to 4 x WINDOW_LINE_MAX before it was scrubbed, so a token through the
-    cut kept a part too short to look like a token; blank lines then fall away and it is inside what is logged."""
+    """A long line is cut at the end of a word before it is scrubbed, so every token in what is logged is whole."""
     jwt = "eyJ" + "a" * 40 + "." + "b" * 40 + "." + "c" * 40
     cut = app.WINDOW_LINE_MAX * 4
     for at in range(cut - 130, cut + 5):

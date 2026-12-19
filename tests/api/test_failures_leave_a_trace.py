@@ -145,8 +145,7 @@ def _nan_keys():
 
 
 def test_a_line_nested_too_deep_is_a_parse_error_and_the_next_line_still_runs(capsys):
-    """L14: json.loads raised RecursionError out of handle() (only ValueError was caught), which ended serve(): the
-    backend stopped reading the window."""
+    """A line nested deeper than json can read is answered as a parse error, and the next line is read as usual."""
     out = io.StringIO()
     deep = "[" * 1_900_000 + "]" * 1_900_000  # deeper than any Python's limit (3.14 counts the C stack)
     Server(out=out).serve(iter([deep + "\n", '{"jsonrpc":"2.0","id":8,"method":"test.nan_keys"}\n']))
@@ -156,7 +155,7 @@ def test_a_line_nested_too_deep_is_a_parse_error_and_the_next_line_still_runs(ca
 
 
 def test_an_answer_with_nan_keys_is_sent_as_json_stringify_would(capsys):
-    """L14: a float key NaN or Infinity made the second json.dumps raise too (_finite cleaned only values)."""
+    """Float keys NaN and Infinity are sent as JSON.stringify names them."""
     out = io.StringIO()
     Server(out=out).serve(iter(['{"jsonrpc":"2.0","id":9,"method":"test.nan_keys"}\n']))
     (got,) = [json.loads(x) for x in out.getvalue().splitlines()]

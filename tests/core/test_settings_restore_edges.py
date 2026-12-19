@@ -1,7 +1,7 @@
-"""Settings files from outside the app, at their edges: a settings backup someone hands you (crafted or damaged), and
+"""Settings files from outside the app, at their edges: a settings backup from elsewhere (odd or damaged), and
 clusters.toml or app.toml edited by hand. What the settings dialog refuses (api/methods/cluster_settings.py: control
 characters in any text, wrong types) is refused on the way in from a backup too, before anything is set aside, and a
-file that loads still loads after HPC Hub saves it. Ledger rows VA-bk2, VA-dj1, VA-tv1, VA-tv2; made-up names only."""
+file that loads still loads after HPC Hub saves it. Made-up names only."""
 
 import json
 import tomllib
@@ -32,7 +32,7 @@ def _untouched(folder) -> bool:
 
 @pytest.mark.parametrize("files", [["app.toml"], "app.toml", 7, [["app.toml", "x"]]])
 def test_a_backup_whose_files_are_not_a_table_is_refused_before_anything_is_set_aside(home, files):
-    """VA-bk2: files as a list raised a raw TypeError after the settings there were set aside."""
+    """A backup whose files are a list is refused with a BackupError before anything is set aside."""
     folder, _ = home
     with pytest.raises(backup.BackupError):
         backup.restore({"files": files, "logins": []})
@@ -51,8 +51,8 @@ def test_a_backup_whose_files_are_not_a_table_is_refused_before_anything_is_set_
     {"app.toml": BEFORE, "clusters.toml": '[clusters.wulver]\nhost = "login\\r.example.edu"\n'},
 ])
 def test_settings_the_dialog_would_refuse_are_refused_on_import_and_nothing_changes(home, files):
-    """The settings API's rules (no control characters, the right shapes) on the way in from a backup: a crafted
-    backup can't put a second command line into a batch script (#SBATCH), nor a file HPC Hub can't read again."""
+    """The settings API's rules (no control characters, the right shapes) apply on the way in from a backup too,
+    and a file HPC Hub can't read again is refused."""
     folder, vault = home
     with pytest.raises(backup.BackupError):
         backup.restore({"files": files, "logins": [{"cluster": "wulver", "kind": "ssh", "username": "jdoe",
@@ -83,13 +83,13 @@ def test_good_settings_still_come_back(home):
                                   b'{"format": "hpc-hub-backup", "v": 1, "kdf": ' + b"[" * 200_000 + b"]" * 200_000
                                   + b"}"])
 def test_a_deeply_nested_file_is_not_a_backup(blob):
-    """VA-dj1: json.loads raised RecursionError before the password check, not BackupError."""
+    """A deeply nested file is a BackupError."""
     with pytest.raises(backup.BackupError):
         backup.unseal(blob, "correct horse battery")
 
 
 def test_a_clusters_file_that_loads_still_loads_after_it_is_saved(tmp_path):
-    """VA-tv1: a "\\u007f" escape loads; saving wrote a raw DEL, which TOML refuses, so the whole file was lost."""
+    """A "\\u007f" escape loads, and the saved file holds an escape too, so it still loads."""
     f = tmp_path / "clusters.toml"
     f.write_text('[clusters.srv-lab]\nkind = "server"\nname = "Lab\\u007f"\nhost = "192.0.2.1"\n'
                  '[clusters.wulver]\nhost = "login.example.edu\\u007f"\n')
@@ -101,7 +101,7 @@ def test_a_clusters_file_that_loads_still_loads_after_it_is_saved(tmp_path):
 
 
 def test_an_app_file_that_loads_still_loads_after_it_is_saved(tmp_path):
-    """VA-tv2: the same for app.toml."""
+    """The same for app.toml."""
     f = tmp_path / "app.toml"
     f.write_text('[app]\nmono_font = "x\\u007f"\nappearance = "dark"\n')
     config.save_app(config.load_app(f), f)
@@ -122,7 +122,7 @@ def test_any_text_is_written_as_toml_reads_it_back():
 
 
 def test_a_number_switch_keeps_its_default_when_written_as_on_or_off():
-    """H18's sibling: an int setting written as true is no number."""
+    """An int setting written as true keeps its default."""
     app = config.AppSettings()
     merge(app, {"terminal_font_size": True, "code_font_size": 15})
     assert app.terminal_font_size == 14 and app.code_font_size == 15

@@ -84,8 +84,7 @@ def test_git_output_is_read_as_utf8_on_every_system():
 
 
 def test_files_changed_since_the_beta_are_read_by_their_own_names(tmp_path, monkeypatch):
-    """A git-quoting sibling of PB-02 (git diff --name-only quotes a name with letters beyond ASCII, a quote or a
-    TAB, and .split() cut names at spaces): a Rust change named so went past needs_build as '"app/src-tauri/...'."""
+    """Changed files are read with -z, by their own names (non-ASCII letters, quotes, spaces)."""
     import os
     import subprocess
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
@@ -113,9 +112,8 @@ def test_files_changed_since_the_beta_are_read_by_their_own_names(tmp_path, monk
 
 
 def test_the_quick_fix_compares_with_the_commit_the_release_was_built_from():
-    """TM-T11: the beta tag stays behind when GitHub refuses to move it (beta.122 was built from 1210d574, the tag
-    is on cddb08ca), and any writer can move a v* tag. The build writes source.json (version and commit) into the
-    release, attested with the rest; the quick fix takes its baseline from there, for the version it fixes."""
+    """The quick fix takes its baseline from the release's source.json (version and commit), for the version it
+    fixes, and falls back to the tag for an older release."""
     flow = (ROOT / ".github" / "workflows" / "quick-fix.yml").read_text()
     step = flow[flow.index("- name: The version it fixes"):flow.index("- uses: actions/setup-node")]
     assert 'gh release download "$T" --pattern source.json' in step

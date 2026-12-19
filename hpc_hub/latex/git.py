@@ -12,8 +12,7 @@ LOG_FORMAT = "%h{FS}%ad{FS}%an{FS}%s"
 @dataclass(frozen=True)
 class Marks:
     """The markers that split one trip's outputs (sep) and a commit's fields (fs, rs, es), with a token made new for
-    each trip (marks()): file text, commit messages, branch, folder and file names are a collaborator's to choose,
-    and the scripts are in plain sight of anyone on a shared login node (ps), so no marker is ever used twice."""
+    each trip (marks()), so that no file text, commit message, branch, folder or file name can hold one."""
     token: str
 
     @property
