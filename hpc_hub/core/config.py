@@ -24,7 +24,7 @@ from .cluster_settings import (
     VsCodeSettings,
     short_time,
 )
-from .toml_file import merge, table, toml_value, write_atomic
+from .toml_file import CONTROL, merge, table, toml_value, write_atomic
 
 __all__ = [
     "APPEARANCES", "APP_FILE", "CHROME_WINDOW", "CONFIG_DIR", "CONFIG_FILE", "EXPERIMENTS", "FONT_SIZE_RANGE",
@@ -58,8 +58,8 @@ def load(path: Path = CONFIG_FILE) -> list[ClusterConfig]:
     known = {c.id for c in clusters}
     for cid, data in saved.items():
         if (isinstance(data, dict) and data.get("kind") == SERVER and SERVER_ID.fullmatch(cid)
-                and cid not in known and isinstance(data.get("name"), str) and data["name"].strip()):
-            server = new_server(cid, data["name"])
+                and cid not in known and isinstance(data.get("name"), str) and CONTROL.sub("", data["name"]).strip()):
+            server = new_server(cid, CONTROL.sub("", data["name"]))  # as merge() keeps text: one line
             merge(server, data)
             _tidy_server(server)
             clusters.append(server)

@@ -6902,6 +6902,7 @@
       "backupNotOurs": "This isn't an HPC Hub backup file",
       "backupWrongPassword": "That password doesn't open this backup",
       "backupDamaged": "This backup is damaged",
+      "backupBadSetting": "This backup's {file} has a setting HPC Hub doesn't take ({where}), so nothing was imported",
       "notFolder": "{path} isn't a folder",
       "backupTooBig": "This file is too big to be an HPC Hub backup",
       "cantRead": "Can't read {path}: {error}",

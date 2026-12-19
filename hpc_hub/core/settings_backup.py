@@ -19,6 +19,7 @@ from pathlib import Path
 from . import applog, credentials
 from .config import CONFIG_DIR
 from .text import t, tn
+from .toml_file import CONTROL
 
 FORMAT = "hpc-hub-backup"
 SUFFIX = ".hpchub"
@@ -67,19 +68,27 @@ def unseal(blob: bytes, password: str) -> dict:
         if header["format"] != FORMAT or header["v"] != 1 or header["kdf"].get("name") != "scrypt":
             raise ValueError
         kdf = {k: int(header["kdf"][k]) for k in ("n", "r", "p")}
-        if not (2 ** 10 <= kdf["n"] <= 2 ** 20 and 1 <= kdf["r"] <= 32 and 1 <= kdf["p"] <= 16
+        if not (2 ** 10 <= kdf["n"] <= 2 ** 20 and kdf["n"] & (kdf["n"] - 1) == 0  # scrypt's n: a power of 2
+                and 1 <= kdf["r"] <= 32 and 1 <= kdf["p"] <= 16
                 and 128 * kdf["r"] * kdf["n"] <= MAX_MEMORY):  # no file makes us churn
             raise ValueError
         salt, nonce = base64.b64decode(header["salt"]), base64.b64decode(header["nonce"])
+        if not salt or len(nonce) != 12:  # seal() writes 16 and 12 bytes; AESGCM refuses other nonces raw
+            raise ValueError
         data = base64.b64decode(whole["data"])
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):  # nested past Python's limit too
         raise BackupError(t("backend.core.backupNotOurs")) from None
     aad = json.dumps(header, sort_keys=True).encode()
     try:
         plain = AESGCM(_key(password, salt, kdf)).decrypt(nonce, data, aad)
     except InvalidTag:
         raise WrongPassword(t("backend.core.backupWrongPassword")) from None
-    contents = json.loads(plain)
+    except ValueError:  # what scrypt or AES-GCM still refuse in a header: not ours either
+        raise BackupError(t("backend.core.backupNotOurs")) from None
+    try:
+        contents = json.loads(plain)
+    except (ValueError, RecursionError):
+        contents = None
     if not isinstance(contents, dict):
         raise BackupError(t("backend.core.backupDamaged"))
     return contents
@@ -120,21 +129,36 @@ def gather(cluster_ids: list[str], version: str) -> dict:
             "logins": _logins(cluster_ids)}
 
 
+def _one_line(v) -> bool:
+    return isinstance(v, str) and bool(v) and not CONTROL.search(v)
+
+
+def logins_of(contents: dict) -> list[dict]:
+    """The backup's logins HPC Hub can take: a cluster and a kind, each one line of text, and text for the username
+    and password. Any other entry is left out, of the import and of what it says it holds."""
+    found = contents.get("logins")
+    return [x for x in (found if isinstance(found, list) else [])
+            if isinstance(x, dict) and _one_line(x.get("cluster")) and _one_line(x.get("kind"))
+            and isinstance(x.get("username", ""), str) and isinstance(x.get("password", ""), str)]
+
+
 def summary(contents: dict) -> dict:
     """What a backup holds, as the import asks about it (no passwords)."""
-    files = contents.get("files") or {}
+    files = contents.get("files")
+    files = files if isinstance(files, dict) else {}
     clusters = []
     try:
         import tomllib
         table = tomllib.loads(files.get("clusters.toml", "")).get("clusters", {})
         clusters = [(v.get("name") or k) for k, v in table.items() if isinstance(v, dict)]
-    except (ValueError, ImportError, AttributeError) as e:  # the summary then names no clusters
+    except (ValueError, ImportError, AttributeError, TypeError) as e:  # the summary then names no clusters
         applog.note(f"settings backup: the backup's clusters.toml can't be read: {type(e).__name__}: {e}")
-    logins = contents.get("logins") or []
-    return {"made": contents.get("made"), "version": contents.get("version", ""), "files": sorted(files),
-            "clusters": [c for c in clusters if c],
-            "logins": sorted({f"{x['cluster']} ({x['kind'].upper()})" for x in logins if x.get("cluster") != "globus"}),
-            "globus": any(x.get("cluster") == "globus" for x in logins)}
+    logins = logins_of(contents)
+    return {"made": contents.get("made"), "version": contents.get("version", ""),
+            "files": sorted(n for n in files if isinstance(n, str)),
+            "clusters": [c for c in clusters if isinstance(c, str) and c],
+            "logins": sorted({f"{x['cluster']} ({x['kind'].upper()})" for x in logins if x["cluster"] != "globus"}),
+            "globus": any(x["cluster"] == "globus" for x in logins)}
 
 
 def write(folder: str, contents: dict, password: str) -> Path:
@@ -165,27 +189,81 @@ def read(path: str, password: str) -> dict:
     return unseal(blob, password)
 
 
+def _settings_of(files) -> dict[str, str]:
+    """The backup's settings files, checked as the settings dialog checks a change: each one must read as what it
+    is (TOML, JSON), clusters.toml and app.toml in their shape, and no text in them may hold a control character
+    (cluster_settings.CONTROL: a newline in a Slurm option would be a line of its own in a batch script). Any file
+    that isn't one refuses the whole import, before anything is set aside. Names that aren't a settings file's are
+    left out (as before)."""
+    import tomllib
+    if not isinstance(files, dict):
+        raise BackupError(t("backend.core.backupDamaged"))
+    out = {}
+    for name, text in files.items():
+        if not (isinstance(name, str) and name == Path(name).name and Path(name).suffix in FILE_TYPES
+                and not name.startswith(".")):
+            continue
+        if not isinstance(text, str):
+            raise BackupError(t("backend.core.backupBadSetting", file=name, where="not text"))
+        try:
+            data = tomllib.loads(text) if name.endswith(".toml") else json.loads(text)
+        except (ValueError, RecursionError) as e:
+            raise BackupError(t("backend.core.backupBadSetting", file=name, where=str(e)[:100])) from None
+        if name in ("clusters.toml", "app.toml"):
+            top = "clusters" if name == "clusters.toml" else "app"
+            if not isinstance(data.get(top, {}), dict):
+                raise BackupError(t("backend.core.backupBadSetting", file=name, where=f"[{top}]"))
+            bad = _control(data)
+            if bad:
+                raise BackupError(t("backend.core.backupBadSetting", file=name, where=bad))
+        out[name] = text
+    return out
+
+
+def _control(data, where: str = "") -> str:
+    """Where in a TOML table text holds a control character ("" for nowhere)."""
+    if isinstance(data, dict):
+        for k, v in data.items():
+            found = _control(v, f"{where}.{k}" if where else str(k)) or (
+                where or k if CONTROL.search(str(k)) else "")
+            if found:
+                return found
+    elif isinstance(data, list):
+        for i, v in enumerate(data):
+            found = _control(v, f"{where}[{i}]")
+            if found:
+                return found
+    elif isinstance(data, str) and CONTROL.search(data):
+        return where
+    return ""
+
+
+def _aside_folder() -> Path:
+    """A folder for the settings there now that no import has used: two imports in one second get two."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    aside, n = CONFIG_DIR / f"before-import-{stamp}", 2
+    while aside.exists():
+        aside, n = CONFIG_DIR / f"before-import-{stamp}-{n}", n + 1
+    return aside
+
+
 def restore(contents: dict) -> dict:
     """Put the backup's settings and logins in place. The settings there now are moved aside first, to
-    ~/.config/hpc-hub/before-import-<time>/, so nothing is lost. Returns how many of each came back."""
-    files = contents.get("files") or {}
-    names = [n for n in files if isinstance(n, str) and n == Path(n).name and Path(n).suffix in FILE_TYPES
-             and not n.startswith(".")]
+    ~/.config/hpc-hub/before-import-<time>/, so nothing is lost. Returns how many of each came back. A backup with a
+    settings file HPC Hub would not take from the settings dialog changes nothing (BackupError)."""
+    files = _settings_of(contents.get("files") or {})
+    logins = logins_of(contents)
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    aside = CONFIG_DIR / f"before-import-{time.strftime('%Y%m%d-%H%M%S')}"
-    for name in names:
+    aside = _aside_folder()
+    for name in files:
         if (CONFIG_DIR / name).exists():
             aside.mkdir(exist_ok=True)
             shutil.copy2(CONFIG_DIR / name, aside / name)
-    for name in names:
+    for name, text in files.items():
         tmp = CONFIG_DIR / f".{name}.import"
-        tmp.write_text(str(files[name]), encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, CONFIG_DIR / name)
-    saved = 0
-    for x in contents.get("logins") or []:
-        if not (isinstance(x, dict) and x.get("cluster") and x.get("kind")):
-            continue
-        credentials.save(str(x["cluster"]), str(x["kind"]),
-                         credentials.Login(str(x.get("username", "")), str(x.get("password", ""))))
-        saved += 1
-    return {"files": len(names), "logins": saved, "aside": str(aside) if aside.exists() else ""}
+    for x in logins:
+        credentials.save(x["cluster"], x["kind"],
+                         credentials.Login(x.get("username", ""), x.get("password", "")))
+    return {"files": len(files), "logins": len(logins), "aside": str(aside) if aside.exists() else ""}
