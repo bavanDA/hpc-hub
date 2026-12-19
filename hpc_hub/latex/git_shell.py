@@ -15,7 +15,7 @@ SEP = "@@hpchub@@"
 
 def rev(name: str) -> str:
     """A branch, tag or commit as the app may pass it on to git."""
-    if not REV_RE.match(name or "") or ".." in name:
+    if not REV_RE.fullmatch(name or "") or ".." in name:
         raise GitError(t("backend.latex.noVersion", name=repr(name)))
     return name
 

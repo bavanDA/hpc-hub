@@ -50,8 +50,6 @@ def test_any_unsafe_character_in_a_name_is_refused():
             slurm_args.checked(p)
 
 
-@pytest.mark.xfail(strict=True, reason="SAFE and TIME end in $, which also matches before a final newline, so "
-                                       "'general\\n' or '4:00:00\\n' pass the checks and reach salloc and sbatch")
 @pytest.mark.parametrize("field", [*FIELDS, "time"])
 def test_a_name_or_time_ending_in_a_newline_is_refused(field):
     p = ComputeProfile(partition="general", account="jdoe_lab", qos="standard", gpu_type="a100", time="4:00:00")
@@ -141,10 +139,42 @@ def test_each_sbatch_line_holds_one_option_when_none_has_a_space():
         assert [_sbatch_words(x) for x in options] == [[a] for a in slurm_args.resource_args(p)], p
 
 
-@pytest.mark.xfail(strict=True, reason="batch_script writes '#SBATCH ' + the option unquoted, so an extra option "
-                                       "with a space (--constraint='a b', which salloc gets right) makes sbatch "
-                                       "refuse the job: 'Invalid directive found in batch script'")
 def test_an_extra_option_with_a_space_is_still_one_sbatch_option():
     p = ComputeProfile(extra_args="--comment='my run'")
     last = sbatch.batch_script(p, "hpc-hub-x", "true").splitlines()[-3]
     assert _sbatch_words(last) == ["--comment=my run"]
+
+
+def _as_sbatch_reads(line: str) -> list[str]:
+    """Slurm's get_argument (src/sbatch/opt.c), which shlex doesn't match: a backslash escapes inside '...' too."""
+    words, i, rest = [], 0, line[len("#SBATCH "):]
+    while i < len(rest):
+        while i < len(rest) and rest[i].isspace():
+            i += 1
+        word, quote, started = "", "", False
+        while i < len(rest) and (quote or not rest[i].isspace()):
+            c, started = rest[i], True
+            if c == "\\":
+                word, i = word + rest[i + 1], i + 2
+                continue
+            if quote and c == quote:
+                quote = ""
+            elif not quote and c in "'\"":
+                quote = c
+            elif not quote and c == "#":
+                return words + [word] if word else words
+            else:
+                word += c
+            i += 1
+        assert not quote, line
+        if started:
+            words.append(word)
+    return words
+
+
+@pytest.mark.parametrize("option", ["--comment=my run", "--comment=it's", '--comment=say "hi"', "--comment=a\\b",
+                                    "--comment=#7", "--constraint=a&b|c", "--comment=\\'x\\'"])
+def test_sbatch_reads_each_extra_option_as_it_was_given(option):
+    p = ComputeProfile(extra_args=shlex.quote(option))
+    last = sbatch.batch_script(p, "hpc-hub-x", "true").splitlines()[-3]
+    assert _as_sbatch_reads(last) == [option] and _sbatch_words(last) == [option]

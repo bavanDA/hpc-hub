@@ -203,3 +203,20 @@ def test_a_reconnected_read_is_safe_to_repeat(real, ssh):
         history.window(ssh, name, "", 0, 20)
         marks.resolve(ssh, name, "", [])
     assert _show(name, "#{history_size} #{pane_in_mode}") == before
+
+
+def test_lines_before_the_panes_facts_are_not_its_history():
+    """A ~/.bashrc that echoes (or a warning) on the plain ssh path came first, and History said 'invalid literal'."""
+    said = f"Welcome to the cluster\n{history.META_MARK} 100 2000 40 120 0 0\nrow one\nrow two\n"
+    got = history.parse_window(said, None, 50)
+    assert (got["total"], got["width"], got["rows"]) == (140, 120, ["row one", "row two"])
+    said = f"module: warning\n{history.META_MARK} 5 2000 3 80 0 0\nBUCKETS 1 4 3 9\nPROMPTS 2\n"
+    outline = history.parse_outline(said)
+    assert outline["map"] == [[1, 4], [3, 9]] and outline["prompts"] == [2] and outline["total"] == 8
+    assert history.parse_window(f"Welcome\n{history.GONE}\n", None, 50) == {"gone": True}
+
+
+def test_marks_of_a_gone_session_after_a_bashrc_line_say_it_ended(ssh, monkeypatch):
+    monkeypatch.setattr(ssh, "on_login", lambda command, timeout=60, fast=None: subprocess.CompletedProcess(
+        command, 0, f"Welcome\n{history.GONE}\n", ""))
+    assert marks.resolve(ssh, "hpchub-term-1", "", [{"text": "hello row", "line": 3}])["ended"]

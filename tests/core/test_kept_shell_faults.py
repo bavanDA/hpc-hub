@@ -89,14 +89,19 @@ def test_a_frozen_connection_gives_a_timeout_not_a_hang_and_the_shell_comes_back
     assert shell.run("echo back", 5).stdout == "back\n"
 
 
-@pytest.mark.xfail(strict=True, reason="FastShell sends the command into its bash as it is: an open quote or here-"
-                                       "document takes in every later command, so each one times out while the "
-                                       "shell still counts as alive and is never replaced")
-@pytest.mark.parametrize("broken", ["echo 'open", "cat <<END\nx"])
+@pytest.mark.parametrize("broken", ["echo 'open", "cat <<END\nx", "echo )", 'echo "a\\'])
 def test_a_command_that_does_not_parse_stops_only_that_command(shell, broken):
-    with pytest.raises((subprocess.TimeoutExpired, FastShellError)):
-        shell.run(broken, 1)
-    assert shell.run("echo next", 2).stdout == "next\n"
+    try:
+        shell.run(broken, 1)  # bash's answer, as bash -c gives it: an error, or a here-document cut at its end
+    except (subprocess.TimeoutExpired, FastShellError):  # also fine: only that command is lost
+        pass
+    assert shell.run("echo next", 2).stdout == "next\n" and shell.alive
+
+
+def test_an_open_quote_is_a_failed_command(shell):
+    """An error, not an answer nor a wait: bash 5 says "unexpected EOF"; macOS's bash 3.2 only exits 1."""
+    res = shell.run("echo 'open", 2)
+    assert res.returncode != 0 and res.stdout == ""
 
 
 class Kept:
