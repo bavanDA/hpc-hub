@@ -92,7 +92,7 @@ def sign(path: Path) -> str:
     """The base64 minisign signature `tauri signer sign` writes next to the file."""
     npx = "npx.cmd" if sys.platform == "win32" else "npx"
     path = path.resolve()  # tauri runs in app/
-    subprocess.run([npx, "tauri", "signer", "sign", str(path)], cwd=ROOT / "app", check=True,
+    subprocess.run([npx, "--no", "--", "tauri", "signer", "sign", str(path)], cwd=ROOT / "app", check=True,
                    stdout=subprocess.DEVNULL)
     sig = path.with_name(path.name + ".sig")
     text = sig.read_text().strip()

@@ -82,7 +82,7 @@ jobs:
           cache-dependency-path: |
             app/package-lock.json
             .github/ci/mutation/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
         working-directory: app
       # Stryker from its own lock, checked by hash, running no install scripts: it is not one of the app's
       # dependencies. Inside app/, so the Vitest runner finds the app's vitest (.npmrc: no second copy).
