@@ -41,7 +41,7 @@ def as_minisign(signature: str) -> str | None:
     """The minisign signature file inside Tauri's base64 .sig (what minisign -V reads), or None if it isn't one."""
     try:
         text = base64.b64decode(signature, validate=True).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError):
+    except (binascii.Error, UnicodeDecodeError, ValueError):
         return None
     lines = text.splitlines()
     if len(lines) != 4 or not lines[0].startswith("untrusted comment:") or not lines[2].startswith("trusted comment:"):
