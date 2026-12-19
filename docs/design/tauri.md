@@ -136,17 +136,22 @@ ControlMaster did. Nothing on disk leads to it:
   keeps in the system's keyring (Keychain, Secret Service, Credential Manager), never in a file, an argument or the
   environment. `ssh-keeper.json` holds only its pid and port.
 - Commands HPC Hub starts as local programs (`ssh.argv()`, `copy_argv()`: saves, uploads, downloads, transfers,
-  salloc, the CPU monitor) go through `core/ssh_bridge.py` with a separate bridge token, put only in that bridge
-  process's environment (`ssh_bridge.env_for`). Every other program HPC Hub starts gets `clean_env()`.
+  salloc, the CPU monitor) go through `core/ssh_bridge.py`. Each bridge process gets a token of its own in its
+  environment (`ssh_bridge.env_for`, `one_time`): made with the bridge's token, good for one connection within two
+  minutes, so one read from a running bridge's environment can't be used again. Every other program HPC Hub starts
+  gets `clean_env()`.
 - Terminals are PTY channels the backend streams (`terminals.open_channel`), not a local ssh. Port forwards
-  (VS Code and desktop links) are asyncssh's, on 127.0.0.1, as OpenSSH's `-O forward` was.
+  (VS Code and desktop links) are asyncssh's, on 127.0.0.1, as OpenSSH's `-O forward` was. On Linux they, the key
+  page's proxy, the Desktop's viewer bridge, the keeper and the bridge refuse other users' programs
+  (`core/loopback.py` looks up the connection's owner).
 - At start the backend ends the ControlMasters an older HPC Hub left running and removes their sockets
   (`ssh.close_old_masters`): you sign in once more after the update.
 
 What it doesn't stop: a program running as you that sets out to steal the login can still read the keeper's token
 from an unlocked Secret Service or Credential Manager (macOS's Keychain asks you before another program reads it),
-read a bridge process's environment while one runs, or attach a debugger to HPC Hub. That takes an attack aimed at
-HPC Hub; before, one `ssh -S` did it. Forwarded ports on 127.0.0.1 are open to local programs, as before.
+or attach a debugger to HPC Hub. That takes an attack aimed at HPC Hub; before, one `ssh -S` did it. Forwarded ports
+on 127.0.0.1 are open to your own programs; on macOS and Windows, where the owner of a loopback connection isn't
+looked up, to other users' programs too.
 
 Differences from OpenSSH that remain: asyncssh reads `~/.ssh/config` but ignores the options it doesn't know
 (`ControlMaster`, `ControlPath`, `UseKeychain`, ...); it checks `~/.ssh/known_hosts` and the computer's

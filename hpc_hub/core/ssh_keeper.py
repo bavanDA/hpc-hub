@@ -852,7 +852,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
         """The keeper's bridge for this cluster: its token goes with its port, to the bridge processes only."""
         bt = str(ans.get("bridge_token") or state.get("bridge_token") or "")
         if bt and bt != state.get("token"):
-            ssh_bridge.register(self._port, bt)
+            ssh_bridge.register(self._port, bt, bool(ans.get("bridge_one_time")))
 
     def stop(self) -> None:
         state = self._get_state()
@@ -1114,7 +1114,7 @@ class KeeperServer:
                   and m.username == req.get("username"))
         if ok:
             await self._send_json(writer, {
-                "alive": True, "bridge_port": m._port, "bridge_token": self.bridge_token,
+                "alive": True, "bridge_port": m._port, "bridge_token": self.bridge_token, "bridge_one_time": True,
                 "slurm_path": m.slurm_path, "has_slurm": m.has_slurm,
             })
         else:
@@ -1201,7 +1201,8 @@ class KeeperServer:
         if isinstance(ka, list) and len(ka) == 2:
             m.pace((int(ka[0]), int(ka[1])))
         self.masters[cid] = m
-        await self._send_json(writer, {"ok": True, "bridge_port": m._port, "bridge_token": self.bridge_token})
+        await self._send_json(writer, {"ok": True, "bridge_port": m._port, "bridge_token": self.bridge_token,
+                                       "bridge_one_time": True})
 
     async def _op_cmd(self, req: dict, writer: asyncio.StreamWriter) -> None:
         cid, fn = str(req.get("cluster", "")), str(req.get("fn", ""))

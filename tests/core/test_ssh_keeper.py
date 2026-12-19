@@ -561,7 +561,8 @@ def test_the_bridge_token_reaches_the_bridge_only(sshd, keeper):
                               capture_output=True, text=True, timeout=30)
         assert seen.stdout.strip() == ""
         argv = m.argv("echo hi")
-        assert ssh_bridge.env_for(argv)[ssh_bridge.TOKEN_ENV] == server.bridge_token
+        given = ssh_bridge.env_for(argv)[ssh_bridge.TOKEN_ENV]  # one of its own, made with the bridge's (L41)
+        assert given and server.bridge_token not in given and ssh_bridge.OneTime(server.bridge_token)(given.encode())
         assert ssh_bridge.TOKEN_ENV not in ssh_bridge.env_for([sys.executable, "-c", "pass"])
         res = subprocess.run(argv, capture_output=True, timeout=30, env=ssh_bridge.env_for(argv))
         assert res.stdout.strip() == b"hi"

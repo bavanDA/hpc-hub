@@ -123,7 +123,7 @@ def call(awaitable: Awaitable, timeout: float | None = None):
         raise
 
 
-async def read_request(reader: asyncio.StreamReader, token: str) -> dict | None:
+async def read_request(reader: asyncio.StreamReader, token: str | Callable[[bytes], bool]) -> dict | None:
     """One request line, {"token": ..., then the rest}, for the bridge and the SSH keeper. Its token is read and
     checked first, from at most AUTH_LIMIT bytes, and only then the rest of the line (up to LINE_LIMIT: a long
     command). The tokens are compared as bytes, so one that isn't ASCII is refused like any wrong one (as str,
@@ -136,7 +136,8 @@ async def read_request(reader: asyncio.StreamReader, token: str) -> dict | None:
         head += byte
         quotes += byte == b'"'
     m = _TOKEN_HEAD.fullmatch(head)
-    if not m or not hmac.compare_digest(m.group(1), token.encode()):
+    ok = (token(m.group(1)) if callable(token) else hmac.compare_digest(m.group(1), token.encode())) if m else False
+    if not ok:
         return None
     req = json.loads(head + await reader.readline())
     return req if isinstance(req, dict) else None
@@ -470,6 +471,7 @@ class AsyncSshMaster(SshMaster):
             self.log(f"ssh: Your SSH settings (.ssh/config) name {e.filename or 'a file'}, which isn't there. "
                      "Signing in without them.")
             conn, _ = await connect(config=[])
+        self._one_time = ssh_bridge.OneTime(TOKEN)  # each bridge process's own token, made with TOKEN (L41)
         try:
             self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0, limit=LINE_LIMIT)
         except OSError:
@@ -708,7 +710,7 @@ class AsyncSshMaster(SshMaster):
             sock = writer.get_extra_info("socket")
             if sock is None or not loopback.sock_from_you(sock, "ssh bridge"):  # its token, too, below
                 return
-            header = await asyncio.wait_for(read_request(reader, TOKEN), 10)
+            header = await asyncio.wait_for(read_request(reader, self._one_time), 10)
             if header is None:
                 self.log("ssh: a local program without HPC Hub's token asked to use the connection: refused")
                 return

@@ -3,15 +3,20 @@ command on that connection through a loopback socket. Stdlib only, since it runs
 
 Wire: a JSON line {"token", "op", "args"}, then frames of a kind byte, a 4-byte big-endian length and the data:
 i (stdin), c (stdin ended) one way; o (stdout), e (stderr), x (exit code) the other. The token comes through the
-environment, never the command line.
+environment, never the command line, and is one of its own (one_time): it works for one connection within
+ONE_TIME_S, so one read from a running bridge's environment (/proc/<pid>/environ) is no use (L41).
 """
 
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import socket
 import struct
 import sys
 import threading
+import time
 from pathlib import Path
 
 TOKEN_ENV = "HPC_HUB_SSH_BRIDGE"
@@ -23,6 +28,41 @@ CHUNK = 65536
 
 
 _tokens: dict[int, str] = {}  # bridge port -> its token; never in os.environ, so no other child inherits one
+_one_time: set[int] = set()  # ports whose bridge takes one-time tokens (an older keeper's takes only its own)
+ONE_TIME_S = 120  # a bridge process connects as it starts; its token is no good after this
+
+
+def one_time(token: str, now: float | None = None) -> str:
+    """A token for one bridge process: "<nonce>.<until>.<mac>", the mac keyed with the bridge's own token."""
+    nonce, until = secrets.token_hex(16), int((time.time() if now is None else now) + ONE_TIME_S)
+    mac = hmac.new(token.encode(), f"{nonce}.{until}".encode(), hashlib.sha256).hexdigest()
+    return f"{nonce}.{until}.{mac}"
+
+
+class OneTime:
+    """The bridge's check of the tokens bridge processes bring: made with its token, not used before, in time."""
+
+    def __init__(self, token: str):
+        self.token = token
+        self._used: dict[str, int] = {}  # nonce -> until, kept until then
+        self._lock = threading.Lock()
+
+    def __call__(self, got: bytes) -> bool:
+        try:
+            nonce, until_s, mac = got.decode("ascii").split(".")
+            until = int(until_s)
+        except ValueError:  # quiet: not one of ours (UnicodeDecodeError is one): refused
+            return False
+        want = hmac.new(self.token.encode(), f"{nonce}.{until}".encode(), hashlib.sha256).hexdigest()
+        now = time.time()
+        if not hmac.compare_digest(mac.encode(), want.encode()) or not now <= until <= now + ONE_TIME_S + 5:
+            return False
+        with self._lock:
+            self._used = {n: u for n, u in self._used.items() if u >= now}
+            if nonce in self._used:
+                return False
+            self._used[nonce] = until
+        return True
 
 
 def clean_env(base: dict[str, str] | None = None) -> dict[str, str]:
@@ -32,14 +72,17 @@ def clean_env(base: dict[str, str] | None = None) -> dict[str, str]:
     return {k: v for k, v in src.items() if k not in _SECRET_ENVS}
 
 
-def register(port: int, token: str) -> None:
-    """The token of the bridge listening on port (ssh_async in this process, or the SSH keeper's)."""
+def register(port: int, token: str, takes_one_time: bool = True) -> None:
+    """The token of the bridge listening on port (ssh_async in this process, or the SSH keeper's). takes_one_time:
+    that bridge takes one_time tokens (an SSH keeper from before them says so by not saying it)."""
     if port and token:
         _tokens[int(port)] = token
+        (_one_time.add if takes_one_time else _one_time.discard)(int(port))
 
 
 def forget(port: int) -> None:
     _tokens.pop(int(port or 0), None)
+    _one_time.discard(int(port or 0))
 
 
 def bridge_port(argv: list[str]) -> int | None:
@@ -60,7 +103,7 @@ def env_for(argv: list[str], base: dict[str, str] | None = None) -> dict[str, st
     env = clean_env(base)
     port = bridge_port(argv)
     if port is not None and (token := _tokens.get(port)):
-        env[TOKEN_ENV] = token
+        env[TOKEN_ENV] = one_time(token) if port in _one_time else token
     return env
 
 

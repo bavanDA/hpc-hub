@@ -429,8 +429,6 @@ def test_a_forward_refuses_another_users_program(master, monkeypatch):
             assert got == b"", got
 
 
-@pytest.mark.xfail(strict=True, reason="L41: the bridge's own token sits in every bridge process's environment "
-                   "(/proc/<pid>/environ) as long as it runs, and works for any number of connections")
 def test_a_bridge_process_gets_a_token_that_works_once(master):
     argv = master.argv("echo hi")
     env = ssh_bridge.env_for(argv)
