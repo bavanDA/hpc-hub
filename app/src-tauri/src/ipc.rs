@@ -56,6 +56,31 @@ mod tests {
         }
     }
 
+    /// The checks themselves, on windows of a mock app (tauri's test runtime): a sign-in or key page window gets
+    /// neither, a tab window only app_window.
+    #[test]
+    fn the_checks_refuse_every_other_window() {
+        use tauri::Manager;
+        let app = tauri::test::mock_app();
+        for (label, app_ok, main_ok) in [
+            ("main", true, true),
+            ("tab-3", true, false),
+            ("tab-file-7", true, false),
+            ("sso-abc123", false, false),
+            ("key-page-1", false, false),
+        ] {
+            let window = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
+            let webview: &tauri::Webview<_> = window.as_ref();
+            assert_eq!(super::app_window(webview).is_ok(), app_ok, "{label}");
+            assert_eq!(super::main_window(webview).is_ok(), main_ok, "{label}");
+        }
+        let sign_in = app.get_webview_window("sso-abc123").unwrap();
+        let webview: &tauri::Webview<_> = sign_in.as_ref();
+        assert_eq!(super::main_window(webview), Err("Only the main window may do this".to_string()));
+        assert_eq!(super::app_window(webview), Err("Only HPC Hub's own windows may do this".to_string()));
+        assert!(crate::applog::read().contains(r#"a command from the window "sso-abc123" was refused"#));
+    }
+
     fn read(path: &str) -> String {
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
     }

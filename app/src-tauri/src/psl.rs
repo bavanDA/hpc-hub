@@ -134,6 +134,27 @@ mod tests {
 
     #[test]
     fn punycode_as_rfc_3492_and_python() {
+        // RFC 3492 7.1's samples (lowercase) and others, as Python's "punycode" codec encodes them (psl.py)
+        for (label, want) in [
+            ("ليهمابتكلموشعربي؟", "egbpdaj6bu4bxfgehfvwxn"),
+            ("他们为什么不说中文", "ihqwcrb4cv8a8dqg056pqjye"),
+            ("他們爲什麽不說中文", "ihqwctvzc91f659drss3x8bo0yb"),
+            ("počemuzhe", "poemuzhe-lbb"),
+            ("почемужеонинеговорятпорусски", "b1abfaaepdrnnbgefbadotcwatmq2g4l"),
+            ("porquénopuedensimplementehablarenespañol", "porqunopuedensimplementehablarenespaol-fmd56a"),
+            ("tạisaohọkhôngthểchỉnóitiếngviệt", "tisaohkhngthchnitingvit-kjcr8268qyxafd2f1b9g"),
+            ("3年b組金八先生", "3b-ww4c5e180e575a65lsy2b"),
+            ("安室奈美恵-with-super-monkeys", "-with-super-monkeys-pc58ag80a8qai00g7n9n"),
+            ("なぜみんな日本語を話してくれないのか", "n8jok5ay5dzabd5bym9f0cm5685rrjetr6pdxa"),
+            ("pročprostěnemluvíčesky", "proprostnemluvesky-uyb24dma41a"),
+            ("ü", "tda"),
+            ("münchen", "mnchen-3ya"),
+            ("ελληνικά", "hxargifdar"),
+            ("한국어", "3e0bk47br7k"),
+            ("ไทย", "o3cw4h"),
+        ] {
+            assert_eq!(punycode(label), want, "{label}");
+        }
         assert_eq!(punycode("公司"), "55qx5d");
         assert_eq!(punycode("рф"), "p1ai");
         assert_eq!(punycode("bücher"), "bcher-kva");
