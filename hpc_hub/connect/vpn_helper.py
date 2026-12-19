@@ -399,7 +399,7 @@ class HelperVpn(Vpn):
         self._set_up_again(t("backend.vpn.askAgainCert", name=self.cfg.short or self.cfg.name, host=host,
                              system=_system()),
                            t("backend.vpn.helperNeedsCert", host=host),
-                           f"Setting the VPN helper up again to trust {host}'s certificate",
+                           "Setting the VPN helper up again to trust the gateway's certificate",
                            hosts=(host,), pins=((host, pin),))
 
     def _status(self) -> dict:
