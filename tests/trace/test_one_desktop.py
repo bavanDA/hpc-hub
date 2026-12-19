@@ -8,13 +8,12 @@ import pytest
 
 from hpc_hub.api import hub as hub_mod
 from hpc_hub.api.methods import desktop
+from hpc_hub.compute.slurm import SlurmError
 from hpc_hub.core.config import ComputeProfile
 from tests.helpers import on_linux_cluster
 from tests.trace.slurm import BUSY, FakeSlurm
 
 pytestmark = on_linux_cluster
-BUG = ("find_job reads squeue's output without its exit code (hpc_hub/compute/slurm.py:38-43): a squeue that "
-       "fails (Slurm busy, 'Socket timed out') reads as no desktop")
 
 
 class Hub:
@@ -41,7 +40,7 @@ def start_again(slurm):
     with slurm.intent_of("desktop"):  # the same one desktop: pressed again, or the page's retry
         try:
             desktop.start("t")
-        except RuntimeError as e:
+        except (RuntimeError, SlurmError) as e:  # refused, or Slurm didn't answer: no second job either way
             return str(e)
     return ""
 
@@ -60,7 +59,6 @@ def test_the_page_finds_the_running_desktop(cluster, trace):
     assert found["id"] == job
 
 
-@pytest.mark.xfail(strict=True, reason=f"{BUG}, so a second desktop job is submitted")
 def test_slurm_busy_never_starts_a_second_desktop(cluster, trace):
     slurm, job = cluster
     slurm.next_polls(BUSY)
@@ -68,7 +66,6 @@ def test_slurm_busy_never_starts_a_second_desktop(cluster, trace):
     trace.verify()
 
 
-@pytest.mark.xfail(strict=True, reason=f"{BUG}, so the Desktop page says there is none")
 def test_slurm_busy_keeps_the_desktop_on_the_page(cluster, trace):
     slurm, job = cluster
     shown = trace.watch_list()

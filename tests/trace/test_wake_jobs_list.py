@@ -58,11 +58,6 @@ def test_no_answer_is_an_error_not_an_empty_list(page, outcome):
     assert ask() == [JOB]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Slurm busy after a wake (squeue: Socket timed out) reads as no jobs: jobs_command joins its parts with ';' "
-    "(hpc_hub/compute/jobs.py:82-84), so the command's exit code is the last `date`'s, and list_jobs raises only "
-    "on a nonzero code with no output (hpc_hub/compute/jobs.py:145). The page says No jobs, the terminal bar says "
-    "the job ended."))
 def test_slurm_busy_keeps_the_job(page, trace):
     slurm, ask = page
     slurm.next_polls(BUSY)
