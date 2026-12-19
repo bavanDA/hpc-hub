@@ -158,6 +158,13 @@ def test_the_loader_imports_from_the_checked_bytes_only(tmp_path):
     fix = installed(tmp_path / "quick-fix", data, sig)
     (fix / "py" / "toyfix" / "sub" / "mod.py").write_text("VALUE = 'changed'\n")
     (fix / "py" / "toyfix" / "sub" / "planted.py").write_text("")
+    # a crafted cache beside it: code no signature covers (it was test_terminal_argv's no-__pycache__ check)
+    cache = fix / "py" / "toyfix" / "sub" / "__pycache__"
+    cache.mkdir()
+    import importlib.util as iu
+
+    (cache / f"mod.{sys.implementation.cache_tag}.pyc").write_bytes(
+        iu.MAGIC_NUMBER + b"\0" * 12 + __import__("marshal").dumps(compile("VALUE = 'cached'", "mod.py", "exec")))
     files = fixload.read_checked(fix, V, 4, pub)
     loaded = fixload.Fix(files, built_in=tmp_path / "no-build")
     loaded.install()
@@ -178,6 +185,8 @@ def test_the_loader_imports_from_the_checked_bytes_only(tmp_path):
         assert json.loads((home / "toyfix" / "words.json").read_text()) == {"hi": "signed"}
         assert (home / "toyfix" / "scripts" / "tool.py").read_bytes() == b"print('a script run by path')\n"
         assert not (home / "toyfix" / "sub" / "mod.py").exists(), "modules come from memory, not a file"
+        assert not list(home.rglob("__pycache__")), "no bytecode is written beside the fix's files"
+        assert [p.name for p in fix.rglob("__pycache__")] == ["__pycache__"]  # only the crafted one
         if os.name == "posix":
             assert stat.S_IMODE(home.stat().st_mode) == 0o700
     finally:
