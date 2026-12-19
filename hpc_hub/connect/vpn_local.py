@@ -191,7 +191,9 @@ def _digest(files: list[tuple[Path, str]]) -> str:
 
 def _only_yours(st: os.stat_result) -> bool:
     """Owned by you and not writable by others. Windows: always (%LOCALAPPDATA% is private to you)."""
-    return WINDOWS or (st.st_uid == os.getuid() and not st.st_mode & 0o022)
+    if WINDOWS or not hasattr(os, "getuid"):  # (a test playing Linux on Windows: no user ids there)
+        return True
+    return st.st_uid == os.getuid() and not st.st_mode & 0o022
 
 
 def _stamp(home: Path) -> tuple:
@@ -229,7 +231,7 @@ def _copy(files: list[tuple[Path, str]], tag: str) -> Path:
     if intact(home):
         return home
     _copies().mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not WINDOWS and _copies().lstat().st_uid == os.getuid():
+    if not WINDOWS and hasattr(os, "getuid") and _copies().lstat().st_uid == os.getuid():
         os.chmod(_copies(), 0o700)  # only you may rename what is in it
     part = _copies() / f".{tag}.{os.getpid()}"
     shutil.rmtree(part, ignore_errors=True)

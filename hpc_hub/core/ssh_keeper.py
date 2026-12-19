@@ -139,7 +139,7 @@ def _safe_above(folder: Path) -> bool:
     """No one else can rename or replace what is in folder or any folder above it: each is yours or root's, and one
     that others may write to is sticky (as /tmp), so they can't move what is yours in it. Windows: always (its
     %LOCALAPPDATA% is private to you)."""
-    if WINDOWS:
+    if WINDOWS or not hasattr(os, "getuid"):  # (a test playing Linux on Windows: no user ids there)
         return True
     for d in (folder, *folder.parents):
         st = d.stat()  # a link above is followed: what counts is the folder the path reaches
