@@ -76,13 +76,7 @@ READERS = {
 }
 
 
-BROKEN = {name: pytest.mark.xfail(strict=True, reason="the first line is read as tmux's numbers with int(): any other "
-                                                     "first line (a ~/.bashrc that echoes, a warning) raises "
-                                                     "ValueError and History shows Python's 'invalid literal'")
-          for name in ("history.parse_window", "history.parse_outline")}
-
-
-@pytest.mark.parametrize("name", [pytest.param(n, marks=BROKEN.get(n, ())) for n in sorted(READERS)])
+@pytest.mark.parametrize("name", sorted(READERS))
 def test_a_reader_given_junk_gives_what_it_could_and_no_traceback(name):
     read, modules = READERS[name]
     marks = _marks(*modules)

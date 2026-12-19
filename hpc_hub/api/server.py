@@ -10,6 +10,7 @@ stdout carries only protocol messages; anything printed goes to stderr.
 import functools
 import itertools
 import json
+import math
 import os
 import sys
 import threading
@@ -63,6 +64,25 @@ def server_input():
     return open(own, "r", encoding=enc, errors=errors, newline=None)
 
 
+def _finite(o):
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_finite(v) for v in o]
+    return o
+
+
+def _dumps(message: dict) -> str:
+    """JSON that JSON.parse in the window takes: it refuses NaN and Infinity, so they go as null, as JSON.stringify
+    writes them (Python's json writes them as they are, and the call never got its answer)."""
+    try:
+        return json.dumps(message, separators=(",", ":"), default=str, allow_nan=False)
+    except ValueError:  # quiet: NaN or Infinity in it (or a loop, which _finite can't end either: _call says so)
+        return json.dumps(_finite(message), separators=(",", ":"), default=str, allow_nan=False)
+
+
 class Server:
     def __init__(self, out=None, workers: int = 16, slow_workers: int = 16):
         self.out = out or sys.stdout
@@ -76,7 +96,7 @@ class Server:
         """One message as one line. A long one (a PDF, a file, a terminal's history) goes as parts, the lock let go
         between them: what other threads send meanwhile (a terminal's output, small answers) goes out in between,
         instead of waiting for all of it (one pipe carries everything to the window)."""
-        line = json.dumps(text.wire(message), separators=(",", ":"), default=str)  # a Text: key and values
+        line = _dumps(text.wire(message))  # a Text: key and values
         if len(line) <= PART:
             with self.lock:
                 self.out.write(line + "\n")

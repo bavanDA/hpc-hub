@@ -101,6 +101,23 @@ def _billing(tres: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+# every state squeue and sacct name (squeue's JOB STATE CODES): where one is tells where a job's name ends
+SLURM_STATES = {"BOOT_FAIL", "CANCELLED", "COMPLETED", "CONFIGURING", "COMPLETING", "DEADLINE", "FAILED", "NODE_FAIL",
+                "OUT_OF_MEMORY", "PENDING", "PREEMPTED", "RUNNING", "RESV_DEL_HOLD", "REQUEUE_FED", "REQUEUE_HOLD",
+                "REQUEUED", "RESIZING", "REVOKED", "SIGNALING", "SPECIAL_EXIT", "STAGE_OUT", "STOPPED", "SUSPENDED",
+                "TIMEOUT"}
+
+
+def _whole_name(parts: list[str]) -> list[str]:
+    """A job named a|b (sbatch -J takes it) splits into more pieces. Its name is what comes before the user and
+    partition, whose state is the third field after it: squeue's lines have 11 fields after the name, sacct's 10."""
+    for after in (11, 10):
+        k = len(parts) - 1 - after  # pieces of the name
+        if k > 1 and (parts[k + 3].split() or [""])[0] in SLURM_STATES:
+            return [parts[0], "|".join(parts[1:k + 1]), *parts[k + 1:]]
+    return parts
+
+
 def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
     """per_su: Slurm's billing number for 1 SU an hour on this cluster."""
     jobs, tres, ids, factors, part, tz = [], {}, {}, {}, "", ""
@@ -113,7 +130,7 @@ def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
             if line and not tz:
                 tz = line
             continue
-        parts = line.split("|")
+        parts = line.split("|") if part else _whole_name(line.split("|"))
         if part == BILLING and len(parts) >= 2:
             tres[parts[0].strip()] = parts[1].strip()
         elif part == QOS_LIST and len(parts) >= 2:
