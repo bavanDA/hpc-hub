@@ -131,6 +131,14 @@ GNU_TOOLS = {
         "test_big_outputs_at_once_stay_whole", "test_a_shell_can_be_given_more_room",
         "test_a_slow_command_does_not_hold_up_the_others", "test_a_timeout_stops_only_that_command",
         "test_the_lock_is_free_after_a_timeout")),
+    *(f"core/test_kept_shell_faults.py::{t}" for t in (  # the kept shell's results, sized with stat -c%s
+        "test_output_that_is_not_text_comes_back_and_the_shell_goes_on",
+        "test_output_that_looks_like_the_shells_framing_stays_with_its_command",
+        "test_a_command_that_reads_stdin_cannot_swallow_the_next_ones",
+        "test_a_command_that_leaves_a_program_running_answers_at_once",
+        "test_a_connection_that_drops_mid_command_says_so_at_once_and_that_it_may_have_run",
+        "test_a_frozen_connection_gives_a_timeout_not_a_hang_and_the_shell_comes_back",
+        "test_a_command_that_does_not_parse_stops_only_that_command")),
     *(f"core/test_ssh_async.py::{t}" for t in (
         "test_a_tunnel_port_keeps_the_cluster_name_for_the_host_key", "test_commands_run_at_the_same_time",
         "test_big_outputs_at_once_stay_whole", "test_a_timeout_stops_only_that_command")),
