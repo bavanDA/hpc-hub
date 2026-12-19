@@ -63,6 +63,19 @@ def test_the_loop_keeps_its_limits():
     assert areas == [f"A{i}" for i in range(1, 24)]  # every area of the test plan
 
 
+def test_every_file_a_skill_names_exists():
+    # a skill that names a missing script makes the agent skip the check or invent one
+    named = set()
+    for skill in ("edge-case-hunter", "edge-case-verifier"):
+        text = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+        named |= {p for p in re.findall(r"[\w./-]+\.(?:py|sh|js|mjs|ts|tsx|rs|md|json|toml)\b", text)
+                  if "/" in p and "*" not in p}
+    assert ".claude/skills/edge-case-hunter/scope.py" in named
+    # ../ paths are the Stryker step's, which runs in app/
+    missing = sorted(p for p in named if not (ROOT / ("app/" if p.startswith("../") else "") / p).is_file())
+    assert missing == []
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="git check-ignore with forward-slash paths")
 def test_only_the_edge_case_skills_are_shared_from_dot_claude():
     def ignored(path: str) -> bool:
