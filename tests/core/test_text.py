@@ -1,5 +1,6 @@
 """The backend's words come from the app's words file, by key (core/text.py), and reach the app as keys."""
 
+import ast
 import json
 import pickle
 import re
@@ -93,13 +94,29 @@ def test_an_error_raised_with_a_text_reaches_the_app_as_one(words):
                                 "v": {"reason": "timed out"}}
 
 
+def keys_used(source: str) -> set[str]:
+    """The t()/tn() keys a module's source uses. mutmut's copy of a module (mutants/) also holds its mutants, each a
+    function named ..._mutmut_<n> with one change, some of them a key in other case: those aren't the module's."""
+    tree = ast.parse(source)
+    planted = [(f.lineno, f.end_lineno) for f in ast.walk(tree)
+               if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef) and re.search(r"__mutmut_\d+$", f.name)]
+    starts = [0]
+    for line in source.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    used = set()
+    for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", source):
+        line = next(i for i, at in enumerate(starts) if at > m.start())
+        if not any(first <= line <= last for first, last in planted):
+            used.add(m.group(1))
+    return used
+
+
 def test_every_key_the_backend_uses_is_in_the_words_file():
     """Like the app's typed keys: a t()/tn() key that isn't in hpc_hub/locales/en.json fails here, not in front of
     someone whose connection just failed."""
     used = set()
     for path in (p for p in (ROOT / "hpc_hub").rglob("*.py") if p.name != "text.py"):  # its notes show made-up keys
-        for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", path.read_text(encoding="utf-8")):
-            used.add((m.group(1), path.name))
+        used |= {(key, path.name) for key in keys_used(path.read_text(encoding="utf-8"))}
     missing = [(key, name) for key, name in sorted(used) if text.lookup(key) is None]
     assert not missing, missing
 
