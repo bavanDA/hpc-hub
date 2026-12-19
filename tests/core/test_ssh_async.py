@@ -2,8 +2,10 @@
 (tests/fake_sshd.py)."""
 
 import asyncio
+import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -405,6 +407,27 @@ def test_forward(master):
         with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
             c.sendall(b"ping")
             assert c.recv(100) == b"PING"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the owner of a loopback connection: /proc/net/tcp")
+@pytest.mark.xfail(strict=True, reason="TM-L07: a port forward on 127.0.0.1 takes any local user's program")
+def test_a_forward_refuses_another_users_program(master, monkeypatch):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def echo():
+            conn, _ = server.accept()
+            with conn:
+                conn.sendall(conn.recv(100).upper())
+        threading.Thread(target=echo, daemon=True).start()
+        port = master.forward("127.0.0.1", server.getsockname()[1])
+        real = os.getuid()
+        monkeypatch.setattr(os, "getuid", lambda: real + 4242)  # the test's own connection: "another user's"
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
+            c.sendall(b"ping")
+            try:
+                got = c.recv(100)
+            except ConnectionResetError:
+                got = b""
+            assert got == b"", got
 
 
 def test_terminal_channel(master):
