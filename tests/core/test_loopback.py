@@ -8,9 +8,6 @@ import pytest
 
 from hpc_hub.core import loopback
 
-EVERYWHERE = pytest.mark.xfail(strict=True, reason=(
-    "TM-L07 on macOS and Windows: loopback.from_you said True for every connection there, another user's too"))
-
 
 @pytest.fixture(params=["127.0.0.1", "::1"])
 def pair(request):
@@ -28,19 +25,16 @@ def pair(request):
         s.close()
 
 
-@EVERYWHERE
 def test_a_connection_from_this_program_is_yours(pair):
     assert loopback.owner(pair.getpeername()[:2], pair.getsockname()[:2]) == loopback.me()
     assert loopback.sock_from_you(pair, "test")
 
 
-@EVERYWHERE
 def test_a_connection_from_another_user_is_refused(pair, monkeypatch):
     monkeypatch.setattr(loopback, "me", lambda: "someone else")
     assert not loopback.sock_from_you(pair, "test")
 
 
-@EVERYWHERE
 def test_a_connection_whose_owner_cant_be_found_is_refused(pair, monkeypatch):
     monkeypatch.setattr(loopback, "owner", lambda peer, local: None)
     assert not loopback.sock_from_you(pair, "test")

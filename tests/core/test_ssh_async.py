@@ -2,10 +2,8 @@
 (tests/fake_sshd.py)."""
 
 import asyncio
-import os
 import socket
 import subprocess
-import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +14,7 @@ import pytest
 asyncssh = pytest.importorskip("asyncssh")
 
 from hpc_hub.connect import prompts  # noqa: E402
-from hpc_hub.core import ssh, ssh_async, ssh_bridge  # noqa: E402
+from hpc_hub.core import loopback, ssh, ssh_async, ssh_bridge  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
 
@@ -410,7 +408,6 @@ def test_forward(master):
             assert c.recv(100) == b"PING"
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the owner of a loopback connection: /proc/net/tcp")
 def test_a_forward_refuses_another_users_program(master, monkeypatch):
     with socket.create_server(("127.0.0.1", 0)) as server:
         def echo():
@@ -419,8 +416,7 @@ def test_a_forward_refuses_another_users_program(master, monkeypatch):
                 conn.sendall(conn.recv(100).upper())
         threading.Thread(target=echo, daemon=True).start()
         port = master.forward("127.0.0.1", server.getsockname()[1])
-        real = os.getuid()
-        monkeypatch.setattr(os, "getuid", lambda: real + 4242)  # the test's own connection: "another user's"
+        monkeypatch.setattr(loopback, "me", lambda: "someone else")  # the test's own connection: "another user's"
         with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
             c.sendall(b"ping")
             try:

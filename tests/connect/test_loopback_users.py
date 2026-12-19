@@ -3,12 +3,10 @@ forwards) is for your programs only. Anything on this computer can reach 127.0.0
 shared machine too. On Linux the connection's owner is looked up (/proc/net/tcp) and another user's is refused;
 the viewer bridge's token lets in one viewer and is compared in constant time.
 
-Another user is played by making os.getuid() say someone else: the test's own connection then comes from "another
-user"."""
+Another user is played by making loopback.me() say someone else: the test's own connection then comes from "another
+user". Linux, macOS and Windows each look the owner up their own way (core/loopback.py, tests/core/test_loopback.py)."""
 
-import os
 import socket
-import sys
 import threading
 from urllib.parse import urlsplit
 
@@ -16,17 +14,13 @@ import pytest
 
 from hpc_hub.compute import vnc_bridge
 from hpc_hub.connect import key_page_proxy
-from hpc_hub.core import tunnels
+from hpc_hub.core import loopback, tunnels
 from tests.compute.test_vnc_bridge import echo_server, upgrade
-
-linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the owner of a loopback connection is "
-                                "looked up in /proc/net/tcp")
 
 
 @pytest.fixture
 def someone_else(monkeypatch):
-    real = os.getuid()
-    monkeypatch.setattr(os, "getuid", lambda: real + 4242)
+    monkeypatch.setattr(loopback, "me", lambda: "someone else")
 
 
 def tunnel_stand_in():
@@ -73,12 +67,10 @@ def key_page_tunnel():
     srv.close()
 
 
-@linux_only
 def test_the_key_page_proxy_serves_you(key_page_tunnel):
     assert b"200 Connection Established" in through_proxy()
 
 
-@linux_only
 def test_the_key_page_proxy_refuses_another_users_program(key_page_tunnel, someone_else):
     got = through_proxy()
     assert b"200" not in got.split(b"\r\n", 1)[0] and b"TUNNEL" not in got, got
@@ -111,7 +103,6 @@ def test_the_viewer_token_is_compared_in_constant_time(monkeypatch):
     assert seen
 
 
-@linux_only
 def test_the_viewer_bridge_refuses_another_users_program(someone_else):
     port, _ = echo_server()
     bridge = vnc_bridge.Bridge("127.0.0.1", port)

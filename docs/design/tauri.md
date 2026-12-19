@@ -150,8 +150,8 @@ ControlMaster did. Nothing on disk leads to it:
 What it doesn't stop: a program running as you that sets out to steal the login can still read the keeper's token
 from an unlocked Secret Service or Credential Manager (macOS's Keychain asks you before another program reads it),
 or attach a debugger to HPC Hub. That takes an attack aimed at HPC Hub; before, one `ssh -S` did it. Forwarded ports
-on 127.0.0.1 are open to your own programs; on macOS and Windows, where the owner of a loopback connection isn't
-looked up, to other users' programs too.
+on 127.0.0.1 are open to your own programs only: Linux reads the connection's owner in /proc/net/tcp, macOS asks
+lsof, Windows GetExtendedTcpTable and the process's token (`core/loopback.py`).
 
 Differences from OpenSSH that remain: asyncssh reads `~/.ssh/config` but ignores the options it doesn't know
 (`ControlMaster`, `ControlPath`, `UseKeychain`, ...); it checks `~/.ssh/known_hosts` and the computer's
