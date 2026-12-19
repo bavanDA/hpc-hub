@@ -14,6 +14,12 @@ app/src-tauri/vpn/
 # Tools
 .pytest_cache/
 .ruff_cache/
+# mutation runs (.github/workflows/mutation.yml, the edge-case hunter skill)
+/mutants/
+/app/.stryker-tmp/
+/app/reports/
+mutants.out/
+mutants.out.old/
 
 # Local, never shared, except the project's edge-case skills (.claude/skills/edge-case-*)
 /.claude/*

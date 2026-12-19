@@ -54,7 +54,8 @@ Scope: $ARGUMENTS (one area from `checklists.md`, or one module). If none was gi
    - Python: write a throwaway `setup.cfg` with `[mutmut]`, `source_paths=hpc_hub/`, `only_mutate=<files>` and
      `pytest_add_cli_args_test_selection=<test files>`, then `mutmut run` and `mutmut results`. Delete the
      `setup.cfg` and `mutants/` after (the repository has no `setup.cfg`).
-   - TypeScript (in `app/`): `npx stryker run --mutate <file> --testRunner vitest --reporters clear-text`.
+   - TypeScript (in `app/`): `npx stryker run --inPlace --mutate <file> --testRunner vitest --reporters clear-text`
+     (in place: a copy of `app/` can't import `../hpc_hub/locales/en.json`; Stryker puts the files back after).
    - Rust: `cargo mutants --in-diff <diff file>` or `cargo mutants -f <file>`, in the crate's folder.
    For each survivor decide: equivalent (no test can see it; note why), unreachable, or a missing test. Write the
    missing tests (back to step 3) and hand them to the verifier again.

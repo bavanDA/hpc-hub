@@ -61,7 +61,7 @@ def test_the_tools_are_pinned_versions():
 def test_each_tool_gets_only_the_changed_code():
     assert 'mutation.py targets "$BASE"' in job("targets") and "fetch-depth: 0" in job("targets")
     assert "mutmut-config > setup.cfg" in job("python")
-    assert '--mutate "$FILES"' in job("typescript")
+    assert '--mutate "$FILES"' in job("typescript") and "--inPlace" in job("typescript")
     rust = job("rust")
     assert 'diff --relative "$BASE...HEAD" -- src' in rust and '--in-diff "$RUNNER_TEMP/$name.diff"' in rust
     assert "--cargo-arg=--locked" in rust

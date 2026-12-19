@@ -82,12 +82,14 @@ jobs:
       # pinned, and only in this job: Stryker is not one of the app's dependencies
       - run: npm install --no-save --ignore-scripts @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0
         working-directory: app
+      # --inPlace: a copy of app/ in .stryker-tmp loses ../hpc_hub/locales/en.json, which i18n.tsx imports; the
+      # checkout is thrown away anyway
       - name: Mutants of the changed files
         env:
           FILES: ${{ needs.targets.outputs.ts }}
         working-directory: app
         run: >-
-          npx stryker run --testRunner vitest --mutate "$FILES" --reporters clear-text,json --concurrency 2
+          npx stryker run --testRunner vitest --inPlace --mutate "$FILES" --reporters clear-text,json --concurrency 2
           || echo "stryker ended with $?"
       - if: always()
         run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json >> "$GITHUB_STEP_SUMMARY"
