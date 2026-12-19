@@ -43,7 +43,7 @@ def awake_time() -> float:
 def _set_ssh_sleeping(sleeping: bool) -> None:
     try:
         from ..core import ssh_async
-    except ImportError:  # quiet: no asyncssh (OpenSSH computers)
+    except ImportError:  # quiet: no asyncssh in this Python (the OpenSSH login)
         return
     ssh_async.set_sleeping(sleeping)
 

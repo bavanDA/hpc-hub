@@ -53,7 +53,7 @@ a = Analysis(
     datas=datas,
     # methods.load_all() finds these at run time, so the analysis can't see them, and multirun's handlers import
     # its plan and ops by name (2026-12-14: the built backend had no hpc_hub.multirun.ops, and the Runs section
-    # couldn't read a run); ssh_async is imported only where it is the login (Windows), and asyncssh picks some of
+    # couldn't read a run); ssh_async is imported only when a login starts, and asyncssh picks some of
     # its parts at run time
     hiddenimports=[*collect_submodules("hpc_hub.api.methods"), *collect_submodules("hpc_hub.multirun"),
                    "hpc_hub.core.ssh_async", "hpc_hub.core.ssh_bridge", "hpc_hub.core.ssh_keeper",

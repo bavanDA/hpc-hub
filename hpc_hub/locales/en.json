@@ -7377,6 +7377,7 @@
         "nodesNotAvailable": "Waiting: its nodes are down or reserved",
         "reservation": "Waiting for its reservation",
         "tooLong": "Won't start: longer than this queue allows",
+        "tooLongForPriority": "Won't start: longer than its priority allows",
         "tooManyNodes": "Won't start: more nodes than this queue allows",
         "queueDown": "Waiting: this queue is down",
         "queueClosed": "Waiting: this queue is closed",
