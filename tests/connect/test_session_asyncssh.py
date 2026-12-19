@@ -57,17 +57,19 @@ def cluster(sshd, tmp_path, monkeypatch):
     askpass.stop()
 
 
-def test_duo_login_node_and_disconnect(cluster, sshd):
+def test_duo_login_node_and_disconnect(cluster, sshd, trace):
     cfg, askpass, tmp = cluster
+    sshd.trace = trace
     rec = Recorder()
     s = ClusterSession(cfg, askpass, rec)
-    s.connect(Login("u", "pw"), None)
-    assert rec.done.wait(30)
+    with trace.user_action():  # you pressed Connect: its one push is yours
+        s.connect(Login("u", "pw"), None)
+        assert rec.done.wait(30)
     assert s.state == State.CONNECTED, "\n".join(rec.lines)
     assert isinstance(s.ssh, ssh_async.AsyncSshMaster)
     assert State.DUO in rec.states and sshd.duo == [["1"]] and not rec.asked
     assert (s.allocation.job_id, s.allocation.node) == ("42", "n0001")
-    assert s.healthy()
+    assert s.healthy()  # a check after connecting sends no push of its own (the trace says so at teardown)
 
     rec.done.clear()
     s.disconnect()
@@ -217,20 +219,22 @@ def test_wrong_password_has_no_details_link(cluster, sshd):
 
 
 # 2026-12-11: "add option to resend the duo": on the real SSH login, the first push is left alone, a new one approved
-def test_a_new_push_signs_in_again_with_the_same_password(cluster, sshd, monkeypatch):
+def test_a_new_push_signs_in_again_with_the_same_password(cluster, sshd, monkeypatch, trace):
     from hpc_hub.connect import duo_resend
     monkeypatch.setattr(duo_resend, "STEP", 0.2)
     cfg, askpass, _ = cluster
     sshd.unanswered = 1
+    sshd.trace = trace
     rec = Recorder()
     s = ClusterSession(cfg, askpass, rec)
-    s.connect(Login("u", "pw"), None)
-    deadline = threading.Event()
-    for _ in range(100):
-        if s.resend_duo()["sent"]:
-            break
-        deadline.wait(0.1)
-    assert rec.done.wait(30)
+    with trace.user_action():  # Connect, then Send a new push: both yours
+        s.connect(Login("u", "pw"), None)
+        deadline = threading.Event()
+        for _ in range(100):
+            if s.resend_duo()["sent"]:
+                break
+            deadline.wait(0.1)
+        assert rec.done.wait(30)
     assert s.state == State.CONNECTED, "\n".join(rec.lines)
     assert sshd.duo == [["1"], ["1"]] and not s.wrong_password and not rec.asked
     assert State.ERROR not in rec.states and State.DISCONNECTED not in rec.states

@@ -24,13 +24,14 @@ READ_MARK = "@@READ"  # after a node's sessions: the node answered (none listed 
 # -u: without a UTF-8 locale in its environment (the shells kept on the cluster have none when ssh sends no LANG,
 # as from Windows) tmux 3.2a prints "_" for the separator and 3.4 the text \037, and nothing reads as a session
 _LS = f"tmux -u list-sessions -F {shlex.quote(SEP.join('#{' + f + '}' for f in FIELDS))} 2>/dev/null"
+JOBS_FAILED = "JOB_LIST_FAILED"  # squeue didn't answer (Slurm busy): not "no jobs", or every node's tab is gone
 # First line: the host, then home as $HOME has it and as the disk does (tmux gives a pane's folder the disk's way,
 # /mmfs1/home/... where $HOME says /home/...), so a session's folder can read ~/...
 LIST = ("printf '%s\\037%s\\037%s\\n' \"$(hostname)\" \"$HOME\" \"$(cd && pwd -P)\"; "
         "command -v tmux >/dev/null && echo TMUX_OK; "
         f"{_LS}; "
         "echo SCREEN_LIST; screen -ls 2>/dev/null; "
-        'echo JOB_LIST; squeue -h -u "$USER" -t RUNNING -o "%i %N" 2>/dev/null; '
+        f'echo JOB_LIST; squeue -h -u "$USER" -t RUNNING -o "%i %N" 2>/dev/null || echo {JOBS_FAILED}; '
         'echo NODE_LIST; squeue -h -u "$USER" -t RUNNING -o "%j %N" 2>/dev/null | '
         "awk '$1 ~ /^hpc-hub/ {print $NF}' | xargs -r -n1 scontrol show hostnames 2>/dev/null | sort -u")
 SCREEN_RE = re.compile(r"^\s+(\d+)\.(\S+)\s+\((?:\d.*?\)\s+\()?(Attached|Detached)\)", re.M)
@@ -113,6 +114,7 @@ def parse(text: str) -> Listing:
         elif node and SEP in line:
             out.append(_session(line, node))
     text, found, job_part = text.partition("JOB_LIST\n")
+    found = found and JOBS_FAILED not in job_part.splitlines()
     nodes = dict(line.split()[:2] for line in job_part.splitlines() if len(line.split()) >= 2) if found else None
     screen_part = text.split("SCREEN_LIST", 1)[1] if "SCREEN_LIST" in text else ""
     for m in SCREEN_RE.finditer(screen_part):
