@@ -42,7 +42,7 @@ def test_claude_review_runs_mains_file_and_never_checks_out_the_pull_request():
     assert "ref:" not in body and "head.sha }}" not in body.replace("SHA: ${{ github.event.pull_request.head.sha }}",
                                                                     "")
     assert "repository: ${{" not in body and "gh pr checkout" not in body and "git fetch" not in body
-    assert REVIEW.count("uses: actions/checkout@v7") == 3
+    assert REVIEW.count("uses: actions/checkout@") == 3
     assert REVIEW.count("persist-credentials: false") == 3
     assert "\npermissions: {}\n" in REVIEW
 
@@ -80,7 +80,7 @@ def test_review_only_for_same_repository_branches_by_writers_never_drafts_or_dep
 
 def test_claude_uses_opus_and_can_only_read():
     review = job(REVIEW, "review")
-    assert "uses: anthropics/claude-code-action@v1" in review
+    assert re.search(r"uses: anthropics/claude-code-action@[0-9a-f]{40} # v1\.", review)
     args = review.split("claude_args: >-\n")[1].split("\n          prompt:")[0]
     assert "--model claude-opus-5-5" in args and "--max-turns 40" in args
     assert "--permission-mode default" in args  # auto mode would let other calls through its review
@@ -203,7 +203,8 @@ def test_the_workflow_names_match_the_ones_it_follows():
         assert any((WORKFLOWS / f).read_text(encoding="utf-8").startswith(f"name: {name}\n")
                    for f in ("test.yml", "codeql.yml", "dependency-review.yml"))
     deps = (WORKFLOWS / "dependency-review.yml").read_text(encoding="utf-8")
-    assert "uses: actions/dependency-review-action@v5" in deps and "fail-on-severity: high" in deps
+    assert re.search(r"uses: actions/dependency-review-action@[0-9a-f]{40} # v5\.", deps)
+    assert "fail-on-severity: high" in deps
     assert "\n  pull_request:" in deps and "pull_request_target" not in deps
 
 
@@ -308,7 +309,7 @@ def test_scorecard_publishes_with_the_permissions_its_docs_ask_for():
                     "github/codeql-action/upload-sarif"]
     assert "run:" not in analysis and "secrets." not in SCORECARD
     assert "publish_results: true" in analysis and "results_format: sarif" in analysis
-    assert "ossf/scorecard-action@v2." in analysis
+    assert re.search(r"ossf/scorecard-action@[0-9a-f]{40} # v2\.", analysis)
 
 
 def test_the_readme_shows_the_scorecard_badge():

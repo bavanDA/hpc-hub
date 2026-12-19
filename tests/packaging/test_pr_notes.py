@@ -60,6 +60,9 @@ def test_the_workflow_runs_the_script_on_every_edit():
     assert "types: [opened, edited, reopened, synchronize]" in wf
     assert "TITLE: ${{ github.event.pull_request.title }}" in wf and "BODY: ${{ github.event.pull_request.body }}" in wf
     assert "run: bash .github/pr-notes.sh" in wf
+    # only Dependabot's pull requests skip it, by the author's login
+    ifs = [ln.strip() for ln in wf.splitlines() if ln.strip().startswith("if:")]
+    assert ifs == ["if: github.event.pull_request.user.login != 'dependabot[bot]'"]
     # the title and body reach the script only through env, never pasted into the run line
     run_lines = [ln for ln in wf.splitlines() if ln.strip().startswith("run:")]
     assert run_lines and all("${{" not in ln for ln in run_lines)

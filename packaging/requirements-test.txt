@@ -1,0 +1,5 @@
+# The test jobs install these by hash: the backend's libraries at the versions in packaging/locks/, and the test tools.
+# packaging/lock_deps.py makes packaging/test-locks/ from it.
+-r requirements-backend.txt
+pytest
+ruff
