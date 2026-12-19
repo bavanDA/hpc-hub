@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use crate::protocol::Up;
 
 #[cfg(windows)]
-const PROGRAM: &str = "openconnect.exe";
+pub const PROGRAM: &str = "openconnect.exe";
 #[cfg(not(windows))]
-const PROGRAM: &str = "openconnect";
+pub const PROGRAM: &str = "openconnect";
 #[cfg(windows)]
 const SCRIPT: &str = "hpchub-script.js";
 #[cfg(not(windows))]
@@ -26,6 +26,12 @@ pub fn wrapper(dir: &Path) -> PathBuf {
     folder(dir).join(SCRIPT)
 }
 
+/// The certificate authorities openconnect checks a server against when it has no pin (macOS ships them, as
+/// Homebrew's GnuTLS knows no system certificates: packaging/fetch_openconnect_macos.sh; Windows uses its own store).
+pub fn cafile(dir: &Path) -> PathBuf {
+    folder(dir).join("cert.pem")
+}
+
 /// The `--script` value for `script`. openconnect runs it with `/bin/sh -c <value>` on Unix, so the path goes in
 /// single quotes there; on Windows it runs `cscript.exe /e:JScript "<value>"` itself, so the path goes as is.
 pub fn script_arg(script: &str, windows: bool) -> Result<String, String> {
@@ -39,20 +45,24 @@ pub fn script_arg(script: &str, windows: bool) -> Result<String, String> {
     }
 }
 
-/// The arguments after the program name (the cookie goes on stdin).
-pub fn args(up: &Up, script: &str) -> Vec<String> {
-    let mut a: Vec<String> = vec![
-        "--protocol".into(),
-        up.protocol.clone(),
-        "--useragent".into(),
-        up.useragent.clone(),
-        "--servercert".into(),
-        up.servercert.clone(),
+/// The arguments after the program name (the cookie goes on stdin). `--servercert` only with a pin (one an
+/// administrator recorded: protocol::admit), else openconnect checks the certificate, against `cafile` if given.
+pub fn args(up: &Up, script: &str, cafile: Option<&str>) -> Vec<String> {
+    let mut a: Vec<String> = vec!["--protocol".into(), up.protocol.clone(), "--useragent".into(), up.useragent.clone()];
+    if !up.servercert.is_empty() {
+        a.push("--servercert".into());
+        a.push(up.servercert.clone());
+    }
+    if let Some(ca) = cafile {
+        a.push("--cafile".into());
+        a.push(ca.into());
+    }
+    a.extend([
         "--cookie-on-stdin".into(),
         "--non-inter".into(),
         "--script".into(),
         script.into(),
-    ];
+    ]);
     if !up.resolve.is_empty() {
         a.push("--resolve".into());
         a.push(up.resolve.clone());

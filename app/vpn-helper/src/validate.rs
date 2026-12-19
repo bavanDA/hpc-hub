@@ -72,9 +72,48 @@ pub fn is_cidr(s: &str) -> bool {
     }
 }
 
-/// A DNS domain for split DNS: `[A-Za-z0-9.-]+`.
+/// A DNS domain for split DNS: two or more labels joined by dots, each 1 to 63 of `[A-Za-z0-9-]` not starting or
+/// ending with `-`, at most 253 bytes in all. So no empty label (".", "..", "a..b", ".a", "a.") and no single label:
+/// the wrapper writes /etc/resolver/<domain> (macOS) or an NRPT rule (Windows) for it, and "edu" would send every
+/// .edu name on the computer to the VPN's DNS servers.
 pub fn is_domain(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    s.len() <= 253
+        && s.split('.').count() >= 2
+        && s.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+/// Is `domain` one of `suffixes`, or a name under one (any case)? `suffixes` are the ones recorded at install time
+/// (config.json "domains").
+pub fn domain_allowed(domain: &str, suffixes: &[String]) -> bool {
+    let d = domain.to_ascii_lowercase();
+    suffixes.iter().any(|s| {
+        let s = s.to_ascii_lowercase();
+        d == s || d.strip_suffix(&s).is_some_and(|head| head.ends_with('.'))
+    })
+}
+
+/// A certificate pin as openconnect prints it: `pin-sha256:` and the base64 of 32 bytes (43 characters and `=`).
+pub fn is_pin(s: &str) -> bool {
+    s.strip_prefix("pin-sha256:").is_some_and(|b64| {
+        b64.len() == 44
+            && b64.ends_with('=')
+            && b64.bytes().take(43).all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+    })
+}
+
+/// An address a gateway can have: not this computer (loopback, 0.0.0.0, ::), not link-local, broadcast or multicast.
+fn is_gateway_address(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(a) => {
+            !(a.is_unspecified() || a.is_loopback() || a.is_link_local() || a.is_broadcast() || a.is_multicast())
+        }
+        IpAddr::V6(a) => !(a.is_unspecified() || a.is_loopback() || a.is_unicast_link_local() || a.is_multicast()),
+    }
 }
 
 /// A tunnel's name (the app uses the cluster's id): 1 to 32 of `a-z 0-9 -`, starting with a letter or digit. It
@@ -89,15 +128,26 @@ pub fn is_protocol(s: &str) -> bool {
     PROTOCOLS.contains(&s)
 }
 
-/// `--resolve`: empty, or `host:ip` for the gateway's own host.
+/// `--resolve`: empty, or `host:ip` for the gateway's own host, with an address a gateway can have (never this
+/// computer's). Which server it is doesn't rest on this: openconnect checks its certificate (TM-L04).
 pub fn check_resolve(s: &str, host: &str) -> Result<(), String> {
     if s.is_empty() {
         return Ok(());
     }
     match s.split_once(':') {
-        Some((h, ip)) if h.eq_ignore_ascii_case(host) && ip.parse::<IpAddr>().is_ok() => Ok(()),
+        Some((h, ip)) if h.eq_ignore_ascii_case(host) => match ip.parse::<IpAddr>() {
+            Ok(ip) if is_gateway_address(ip) => Ok(()),
+            Ok(_) => Err(format!("{ip} can't be the gateway's address")),
+            Err(_) => Err("resolve must be <gateway host>:<ip>".into()),
+        },
         _ => Err("resolve must be <gateway host>:<ip>".into()),
     }
+}
+
+/// A route for all of IPv4 or IPv6 (prefix length 0). Split routes are parts of the internet; a full tunnel is asked
+/// for by sending no routes, which leaves the gateway's own.
+pub fn is_whole_internet(cidr: &str) -> bool {
+    cidr.rsplit_once('/').is_some_and(|(_, len)| len.parse::<u8>() == Ok(0))
 }
 
 /// A macOS (or Linux) uid, as a string.

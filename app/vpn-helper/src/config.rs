@@ -1,22 +1,42 @@
-//! config.json in the install folder: who may ask, and for which gateways.
+//! config.json in the install folder: who may ask, for which gateways, which DNS suffixes split DNS may name, and
+//! which certificate pins an administrator accepted. All of it is written at install time, as admin (TM-L04).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::validate::{is_host, is_user_id};
+use crate::validate::{domain_allowed, is_domain, is_host, is_pin, is_user_id};
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Default)]
 pub struct Config {
     pub version: u32,
     pub users: Vec<String>,
     pub gateways: Vec<String>,
+    /// DNS suffixes split DNS may name (each one and the names under it), lower case. A config.json without them
+    /// (an older helper's) allows no split DNS.
+    #[serde(default)]
+    pub domains: Vec<String>,
+    /// gateway -> the certificate pins an administrator accepted for it (`install --pin host=pin`). The pin a caller
+    /// sends goes to openconnect only when it is one of these; otherwise openconnect checks the certificate itself.
+    #[serde(default)]
+    pub pins: BTreeMap<String, Vec<String>>,
 }
 
 impl Config {
-    pub fn new(users: Vec<String>, gateways: Vec<String>) -> Result<Self, String> {
+    pub fn new(
+        users: Vec<String>,
+        gateways: Vec<String>,
+        domains: Vec<String>,
+        pins: Vec<(String, String)>,
+    ) -> Result<Self, String> {
         let gateways = gateways.into_iter().map(|g| g.to_ascii_lowercase()).collect();
-        let c = Config { version: 1, users, gateways };
+        let domains = domains.into_iter().map(|d| d.to_ascii_lowercase()).collect();
+        let mut by_host: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (host, pin) in pins {
+            by_host.entry(host.to_ascii_lowercase()).or_default().push(pin);
+        }
+        let c = Config { version: 1, users, gateways, domains, pins: by_host };
         c.check()?;
         Ok(c)
     }
@@ -44,7 +64,29 @@ impl Config {
         if let Some(g) = self.gateways.iter().find(|g| !is_host(g)) {
             return Err(format!("Not a gateway host: {g}"));
         }
+        if let Some(d) = self.domains.iter().find(|d| !is_domain(d)) {
+            return Err(format!("Not a DNS domain: {d}"));
+        }
+        for (host, pins) in &self.pins {
+            if !self.gateways.iter().any(|g| g.eq_ignore_ascii_case(host)) {
+                return Err(format!("A pin for {host}, which is not one of the gateways"));
+            }
+            if let Some(p) = pins.iter().find(|p| !is_pin(p)) {
+                return Err(format!("Not a pin-sha256 certificate pin: {p}"));
+            }
+        }
         Ok(())
+    }
+
+    /// May split DNS name `domain` (one of `domains` or under one)?
+    pub fn allows_domain(&self, domain: &str) -> bool {
+        domain_allowed(domain, &self.domains)
+    }
+
+    /// Did an administrator accept `pin` for gateway `host`?
+    pub fn trusts_pin(&self, host: &str, pin: &str) -> bool {
+        !pin.is_empty()
+            && self.pins.iter().any(|(h, pins)| h.eq_ignore_ascii_case(host) && pins.iter().any(|p| p == pin))
     }
 
     /// Is `who` (a uid or a SID) one of the users?

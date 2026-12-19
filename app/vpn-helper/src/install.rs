@@ -1,26 +1,50 @@
 //! `install` and `uninstall`: copy the helper and openconnect into the admin-owned folder, write config.json,
 //! register the service (Windows) or launchd daemon (macOS) and start it.
+//!
+//! The files come from the app's own folder, which its user can change (a per-user install on Windows), while install
+//! runs as admin (TM-L05). So only the files this helper was built with are copied: their SHA-256 is built into it
+//! (build.rs, from HPCHUB_VPN_BUNDLE), each one is checked as it is read, and the bytes checked are the bytes written.
 
 use std::fs::{self, File};
-use std::io;
-use std::path::{Path, PathBuf};
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
 
 use crate::config::Config;
-use crate::options;
 use crate::paths::{CONFIG, HELPER};
+use crate::{openconnect, options, sha256};
+
+/// The files of `<resources>/vpn/openconnect` this helper may install: (path under that folder with `/`, SHA-256
+/// in hex, executable), made by build.rs. Empty when it was built without HPCHUB_VPN_BUNDLE: then it installs nothing.
+pub mod bundle {
+    include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
+}
+
+/// Largest file install copies (openconnect's biggest library is a few MB).
+const MAX_FILE: u64 = 256 * 1024 * 1024;
 
 pub struct Install {
     pub users: Vec<String>,
     pub gateways: Vec<String>,
+    /// DNS suffixes split DNS may name (TM-L04)
+    pub domains: Vec<String>,
+    /// (gateway, pin-sha256) an administrator accepts for that gateway (TM-L04)
+    pub pins: Vec<(String, String)>,
     pub from: PathBuf,
 }
 
 pub fn parse(args: &[String]) -> Result<Install, String> {
-    let mut a = Install { users: vec![], gateways: vec![], from: PathBuf::new() };
-    for (name, value) in options(args, &["user", "gateway", "from"])? {
+    let mut a = Install { users: vec![], gateways: vec![], domains: vec![], pins: vec![], from: PathBuf::new() };
+    for (name, value) in options(args, &["user", "gateway", "domain", "pin", "from"])? {
         match name.as_str() {
             "user" => a.users.push(value),
             "gateway" => a.gateways.push(value),
+            "domain" => a.domains.push(value),
+            "pin" => match value.split_once('=') {
+                Some((host, pin)) if !host.is_empty() && pin.starts_with("pin-") => {
+                    a.pins.push((host.to_string(), pin.to_string()))
+                }
+                _ => return Err(format!("--pin needs <gateway host>=pin-sha256:..., not {value}")),
+            },
             _ => a.from = PathBuf::from(value),
         }
     }
@@ -30,41 +54,81 @@ pub fn parse(args: &[String]) -> Result<Install, String> {
     Ok(a)
 }
 
-/// Copy the contents of `from` into `to`, following symlinks (we copy what they point at), skipping the helper
-/// itself at the top (the running one is written separately).
-pub fn copy_tree(from: &Path, to: &Path, depth: u32) -> io::Result<()> {
-    if depth > 16 {
-        return Err(io::Error::other(format!("{} is nested too deep", from.display())));
+/// A file read and checked: where it goes under the openconnect folder, its bytes, and whether it runs.
+pub struct Verified {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    exec: bool,
+}
+
+/// `rel` ("lib/libx.dylib") as a relative path of plain names only: no "..", ".", root or empty part.
+fn plain_path(rel: &str) -> Result<PathBuf, String> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let path: PathBuf = parts.iter().collect();
+    let plain = parts.iter().all(|p| !p.is_empty() && !p.contains('\\'))
+        && path.components().count() == parts.len()
+        && path.components().all(|c| matches!(c, Component::Normal(_)));
+    if plain { Ok(path) } else { Err(format!("{rel:?} is not a path inside the openconnect folder")) }
+}
+
+/// Read every file of `list` from `from` (the app's openconnect folder) and check its SHA-256, before anything is
+/// changed. Refuses an empty list, a list without openconnect itself, and any file that differs.
+pub fn read_verified(from: &Path, list: &[(&str, &str, bool)]) -> Result<Vec<Verified>, String> {
+    if list.is_empty() {
+        return Err("this helper was built without the list of files it may install (HPCHUB_VPN_BUNDLE)".into());
     }
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if depth == 0 && (name == HELPER || name == CONFIG) {
-            continue;
+    if !list.iter().any(|(p, ..)| *p == openconnect::PROGRAM) {
+        return Err(format!("the list of files this helper may install has no {}", openconnect::PROGRAM));
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for (rel, sha, exec) in list {
+        let path = plain_path(rel)?;
+        let src = from.join(&path);
+        let mut bytes = Vec::new();
+        File::open(&src)
+            .and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes))
+            .map_err(|e| format!("Can't read {}: {e}", src.display()))?;
+        if bytes.len() as u64 > MAX_FILE || !sha256::hex(&bytes).eq_ignore_ascii_case(sha) {
+            return Err(format!(
+                "{} is not the file this VPN helper was built with, so nothing was installed. Install HPC Hub again.",
+                src.display()
+            ));
         }
-        let (src, dst) = (entry.path(), to.join(&name));
-        let meta = fs::metadata(&src)?;
-        if meta.is_dir() {
-            copy_tree(&src, &dst, depth + 1)?;
-        } else if meta.is_file() {
-            copy_file(&src, &dst, &meta)?;
+        out.push(Verified { path, bytes, exec: *exec });
+    }
+    Ok(out)
+}
+
+/// Write the checked files under `to` (folders as needed). On Unix, mode 0755 for programs, 0644 for the rest.
+pub fn write_verified(to: &Path, files: &[Verified]) -> Result<(), String> {
+    for f in files {
+        let dst = to.join(&f.path);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Can't create {}: {e}", parent.display()))?;
         }
+        fs::write(&dst, &f.bytes).map_err(|e| format!("Can't write {}: {e}", dst.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if f.exec { 0o755 } else { 0o644 };
+            fs::set_permissions(&dst, fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(unix))]
+        let _ = f.exec;
     }
     Ok(())
 }
 
-/// Content only: no ACLs, xattrs (quarantine) or alternate streams. Keeps the exec bit on Unix.
-fn copy_file(src: &Path, dst: &Path, meta: &fs::Metadata) -> io::Result<()> {
-    io::copy(&mut File::open(src)?, &mut File::create(dst)?)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if meta.permissions().mode() & 0o111 != 0 { 0o755 } else { 0o644 };
-        fs::set_permissions(dst, fs::Permissions::from_mode(mode))?;
+/// `verify --from <resources/vpn>`: check the shipped openconnect folder against the list built in, changing
+/// nothing (the release build runs it on the bundle it made).
+pub fn verify(args: &[String]) -> Result<(), String> {
+    let mut from = None;
+    for (_, value) in options(args, &["from"])? {
+        from = Some(PathBuf::from(value));
     }
-    #[cfg(not(unix))]
-    let _ = meta;
+    let from = from.ok_or("verify needs --from")?;
+    let files = read_verified(&openconnect::folder(&from), bundle::FILES)?;
+    println!("{} files match the ones this helper was built with", files.len());
     Ok(())
 }
 
@@ -74,12 +138,9 @@ fn this_program() -> Result<Vec<u8>, String> {
     fs::read(&me).map_err(|e| format!("Can't read {}: {e}", me.display()))
 }
 
-fn need_openconnect(from: &Path) -> Result<(), String> {
-    let oc = crate::openconnect::program(from);
-    if !oc.is_file() {
-        return Err(format!("{} is missing", oc.display()));
-    }
-    Ok(())
+/// The checked openconnect folder from `--from`, read before anything is changed.
+fn openconnect_files(from: &Path) -> Result<Vec<Verified>, String> {
+    read_verified(&openconnect::folder(from), bundle::FILES)
 }
 
 /// Remove `dir` (or a symlink in its place) if it is there.
@@ -92,9 +153,9 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Copy everything into `dir` (fresh) and write config.json.
-fn fill(dir: &Path, from: &Path, me: &[u8], config: &Config) -> Result<(), String> {
-    copy_tree(from, dir, 0).map_err(|e| format!("Can't copy {}: {e}", from.display()))?;
+/// Write the checked openconnect files, the helper and config.json into `dir` (fresh).
+fn fill(dir: &Path, files: &[Verified], me: &[u8], config: &Config) -> Result<(), String> {
+    write_verified(&openconnect::folder(dir), files)?;
     let helper = dir.join(HELPER);
     fs::write(&helper, me).map_err(|e| format!("Can't write {}: {e}", helper.display()))?;
     #[cfg(unix)]
@@ -113,7 +174,7 @@ mod platform {
     use std::path::Path;
     use std::process::Command;
 
-    use super::{Install, fill, need_openconnect, remove_dir, this_program};
+    use super::{Install, fill, openconnect_files, remove_dir, this_program};
     use crate::config::Config;
     use crate::paths::{CONFIG, DIR, ENDPOINT, HELPER};
 
@@ -175,8 +236,8 @@ mod platform {
 
     pub fn install(a: Install) -> Result<(), String> {
         need_root()?;
-        let config = Config::new(a.users, a.gateways)?;
-        need_openconnect(&a.from)?;
+        let config = Config::new(a.users, a.gateways, a.domains, a.pins)?;
+        let files = openconnect_files(&a.from)?; // checked before anything changes
         let me = this_program()?;
         let _ = launchctl(&["bootout", &format!("system/{LABEL}")]); // the old one, if loaded
 
@@ -184,7 +245,7 @@ mod platform {
         remove_dir(dir).map_err(|e| format!("Can't remove the old {DIR}: {e}"))?;
         fs::create_dir_all(dir).map_err(|e| format!("Can't create {DIR}: {e}"))?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-        fill(dir, &a.from, &me, &config)?;
+        fill(dir, &files, &me, &config)?;
         lock_down(dir).map_err(|e| format!("Can't set the owner of {DIR}: {e}"))?;
 
         let tmp = format!("{PLIST}.tmp");
@@ -237,7 +298,7 @@ mod platform {
     use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
     use windows_sys::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_MARKED_FOR_DELETE};
 
-    use super::{Install, fill, need_openconnect, remove_dir, this_program};
+    use super::{Install, fill, openconnect_files, remove_dir, this_program};
     use crate::config::Config;
     use crate::paths::{DIR, HELPER};
     use crate::windows::{SERVICE, is_elevated};
@@ -347,8 +408,8 @@ mod platform {
 
     pub fn install(a: Install) -> Result<(), String> {
         need_admin()?;
-        let config = Config::new(a.users, a.gateways)?;
-        need_openconnect(&a.from)?;
+        let config = Config::new(a.users, a.gateways, a.domains, a.pins)?;
+        let files = openconnect_files(&a.from)?; // checked before anything changes
         let me = this_program()?;
         let access = ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE;
         let manager = ServiceManager::local_computer(None::<&str>, access)
@@ -359,7 +420,7 @@ mod platform {
         retry(&format!("Can't remove the old {DIR}"), || remove_dir(dir))?;
         fs::create_dir_all(dir).map_err(|e| format!("Can't create {DIR}: {e}"))?;
         lock_down(dir)?; // before the copy, so every file inherits it
-        fill(dir, &a.from, &me, &config)?;
+        fill(dir, &files, &me, &config)?;
         create_service(&manager, dir)
     }
 
@@ -377,8 +438,8 @@ mod platform {
     use super::Install;
 
     pub fn install(a: Install) -> Result<(), String> {
-        let _ = (super::fill, super::need_openconnect, super::remove_dir, super::this_program);
-        crate::config::Config::new(a.users, a.gateways)?;
+        let _ = (super::fill, super::openconnect_files, super::remove_dir, super::this_program);
+        crate::config::Config::new(a.users, a.gateways, a.domains, a.pins)?;
         Err("install is for Windows and macOS".into())
     }
 
@@ -444,7 +505,7 @@ mod tests {
         vec![(PROG, sha256::hex(b"bin"), true), ("lib/libx.dylib", sha256::hex(b"lib"), false)]
     }
 
-    fn as_refs(l: &[(&'static str, String, bool)]) -> Vec<(&'static str, &str, bool)> {
+    fn as_refs<'a>(l: &'a [(&'static str, String, bool)]) -> Vec<(&'static str, &'a str, bool)> {
         l.iter().map(|(p, h, x)| (*p, h.as_str(), *x)).collect()
     }
 

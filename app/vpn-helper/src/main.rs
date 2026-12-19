@@ -7,6 +7,7 @@ mod install;
 mod openconnect;
 mod protocol;
 mod server;
+mod sha256;
 mod tunnel;
 #[cfg(unix)]
 mod unix;
@@ -38,7 +39,9 @@ pub mod paths {
     pub const CONFIG: &str = "config.json";
 }
 
-const USAGE: &str = "usage: hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>...] --from <dir>
+const USAGE: &str = "usage: hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>...]
+           [--domain <dns suffix>...] [--pin <host>=pin-sha256:<base64>...] --from <dir>
+       hpc-hub-vpn-helper verify --from <dir>
        hpc-hub-vpn-helper uninstall
        hpc-hub-vpn-helper serve [--socket <path>] [--config <path>] [--dir <install dir>]
        hpc-hub-vpn-helper --version";
@@ -57,6 +60,7 @@ fn main() -> ExitCode {
         }
         Some("serve") => serve(rest),
         Some("install") => install::parse(rest).and_then(install::install),
+        Some("verify") => install::verify(rest),
         Some("uninstall") if rest.is_empty() => install::uninstall(),
         _ => Err(format!("unknown command\n{USAGE}")),
     };

@@ -3,11 +3,16 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::validate::{check_resolve, check_str, check_url, is_cidr, is_domain, is_protocol, is_tunnel_name};
+use crate::config::Config;
+use crate::validate::{
+    check_resolve, check_str, check_url, is_cidr, is_domain, is_protocol, is_tunnel_name, is_whole_internet,
+};
 
 /// The protocol version `{"op": "version"}` answers; the app installs the helper again when it differs.
 /// 2: several tunnels side by side, each with a name (up, status and down carry it).
-pub const VERSION: &str = "2";
+/// 3: DNS suffixes and certificate pins come from config.json, written at install time (TM-L04); a helper set up
+///    by an older app has neither, so the app sets it up again.
+pub const VERSION: &str = "3";
 
 /// Longest request line the helper reads, in bytes.
 pub const MAX_LINE: u64 = 256 * 1024;
@@ -53,8 +58,9 @@ pub fn parse(line: &str) -> Result<Request, String> {
     serde_json::from_str(line.trim_end()).map_err(|_| "Bad request".to_string())
 }
 
-/// Everything `up` carries checked against the spec. Returns the gateway host.
-pub fn check_up(up: &Up, gateways: &[String]) -> Result<String, String> {
+/// Everything `up` carries checked against the spec and against what the helper was set up for. Returns the gateway
+/// host.
+pub fn check_up(up: &Up, config: &Config) -> Result<String, String> {
     check_name(&up.name)?;
     for (name, s) in [
         ("cookie", &up.cookie),
@@ -65,7 +71,7 @@ pub fn check_up(up: &Up, gateways: &[String]) -> Result<String, String> {
     ] {
         check_str(name, s)?;
     }
-    let host = check_url(&up.url, gateways)?;
+    let host = check_url(&up.url, &config.gateways)?;
     if up.cookie.is_empty() {
         return Err("No cookie".into());
     }
@@ -78,14 +84,31 @@ pub fn check_up(up: &Up, gateways: &[String]) -> Result<String, String> {
         if !is_cidr(r) {
             return Err(format!("Not a network: {r}"));
         }
+        if is_whole_internet(r) {
+            return Err(format!("{r} is the whole internet, not a split route (send no routes for a full tunnel)"));
+        }
     }
     for d in &up.domains {
         check_str("domain", d)?;
         if !is_domain(d) {
             return Err(format!("Not a domain: {d}"));
         }
+        if !config.allows_domain(d) {
+            return Err(format!("{d} is not a DNS domain this helper was set up for"));
+        }
     }
     Ok(host)
+}
+
+/// `up` as the helper runs it: checked (`check_up`), and with the caller's certificate pin kept only when an
+/// administrator recorded it for this gateway. Without one openconnect checks the server's certificate itself, so a
+/// caller can't send the helper's openconnect (root or SYSTEM) to a server of its own with that server's pin.
+pub fn admit(mut up: Up, config: &Config) -> Result<(Up, String), String> {
+    let host = check_up(&up, config)?;
+    if !config.trusts_pin(&host, &up.servercert) {
+        up.servercert.clear();
+    }
+    Ok((up, host))
 }
 
 pub fn ok() -> Value {

@@ -77,7 +77,8 @@ var HPCHUB = (function () {
             vars.push(["CISCO_SPLIT_INC", String(n4)], ["CISCO_IPV6_SPLIT_INC", String(n6)]);
         }
         for (i = 0; i < domains.length; i++) {
-            if (!/^[A-Za-z0-9.-]+$/.test(domains[i])) throw new Error("not a DNS domain: " + domains[i]);
+            // two labels or more, none empty: "edu" would send a whole top-level domain to the VPN's DNS servers
+            if (!/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(domains[i])) throw new Error("not a DNS domain: " + domains[i]);
         }
         if (domains.length) vars.push(["CISCO_SPLIT_DNS", domains.join(",")]);
         return vars;
@@ -91,7 +92,7 @@ var HPCHUB = (function () {
         if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(tag)) throw new Error("not a tunnel name: " + tag);
         if (reason !== "connect") return "";
         for (i = 0; i < domains.length; i++) {
-            if (!/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$/.test(domains[i])) throw new Error("not a DNS domain: " + domains[i]);
+            if (!/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(domains[i])) throw new Error("not a DNS domain: " + domains[i]);
             names.push("'." + domains[i] + "'", "'" + domains[i] + "'");
         }
         for (i = 0; i < servers.length; i++) {

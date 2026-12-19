@@ -90,8 +90,10 @@ impl Tunnel {
         self.stop();
         let folder = openconnect::folder(&self.dir);
         let script = openconnect::script_arg(&openconnect::wrapper(&self.dir).to_string_lossy(), cfg!(windows))?;
+        let cafile = openconnect::cafile(&self.dir);
+        let cafile = cafile.is_file().then(|| cafile.to_string_lossy().into_owned());
         let mut cmd = Command::new(openconnect::program(&self.dir));
-        cmd.args(openconnect::args(up, &script))
+        cmd.args(openconnect::args(up, &script, cafile.as_deref()))
             .envs(openconnect::env(up))
             .current_dir(&folder)
             .stdin(Stdio::piped())
