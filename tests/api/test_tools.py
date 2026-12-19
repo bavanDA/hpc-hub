@@ -275,3 +275,17 @@ def test_a_chat_saved_under_its_tabs_title_isnt_named_claude_twice(env, label):
     """2026-12-09 report: a tab said "Claude · Claude · …" after its chat was resumed from the list of chats."""
     got = tools.agent_start("wulver", "claude", "~/survey", chat_id="3f2a9c1e-0000-4000-8000-000000000001", label=label)
     assert got["title"] == "Claude · survey"
+
+
+@pytest.mark.xfail(strict=True, reason="sibling of VA-ts1: a Codex tab with no chat id, an install tab and an Ask all "
+                   "tab are named by the second they started, so two in one second share one tmux session")
+def test_tabs_started_in_the_same_second_are_two_sessions(env, monkeypatch):
+    monkeypatch.setattr(tools.time, "strftime", lambda fmt, *a: "141500")
+    a = tools.agent_start("wulver", "codex", "~/survey")
+    b = tools.agent_start("wulver", "codex", "~/survey")
+    assert a["name"] != b["name"] and a["name"].startswith("hpchub-codex-123-")
+    i, j = (tools.install_tab(env.s, "claude", "Install Claude", "true") for _ in range(2))
+    assert i["name"] != j["name"]
+    x, y = (tools.ask_start("wulver", "~/survey", "~/survey/.hpc-hub/ask/1", "Why is the loss flat?", ["claude"])
+            for _ in range(2))
+    assert x["name"] != y["name"] and x["name"].startswith("hpchub-ask-")

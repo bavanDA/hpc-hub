@@ -280,3 +280,35 @@ def test_code_opens_a_page_by_its_full_path_with_its_files(home, monkeypatch):
 def test_code_page_that_is_gone_says_so(home):
     with pytest.raises(pages.PageError, match="gone.html"):
         terminals.page("wulver", str(home / "gone.html"), local_dir=str(home / "here"))
+
+
+def _same_second(monkeypatch, module):
+    monkeypatch.setattr(module.time, "strftime", lambda fmt, *a: {"%m%d": "1219", "%m%d-%H%M%S": "1219-141500"}.get(
+        fmt, "141500"))
+
+
+@pytest.mark.xfail(strict=True, reason="VA-ts1: a new terminal is named by the second it started "
+                   "(hpchub-term-%m%d-%H%M%S) and tmux's create-or-attach then attaches the second click to the "
+                   "first one's shell")
+def test_two_new_terminals_in_the_same_second_are_two_sessions(monkeypatch):
+    """VA-ts1: two new terminals started in one second (two clicks, the laptop and the phone, which share the
+    cluster's tmux) are two sessions, each named as a plain terminal."""
+    import types
+    ssh = types.SimpleNamespace(argv=lambda line, tty=False: [line])
+    s = types.SimpleNamespace(ssh=ssh, allocation=None)
+    monkeypatch.setattr(terminals, "hub", lambda: types.SimpleNamespace(connected=lambda c: s))
+    _same_second(monkeypatch, terminals)
+    a = terminals.command("wulver", new={"name": "build"})
+    b = terminals.command("wulver", new={"name": "logs"})
+    assert a["name"] != b["name"] and all(x["name"].startswith("hpchub-term-1219-") for x in (a, b))
+
+
+@pytest.mark.xfail(strict=True, reason="Session.job reads any hpchub-<word>-<digits>- name as an agent's job, so a "
+                   "plain terminal hpchub-term-1219-141500 'runs in job 1219' and the list says its node was released")
+def test_a_plain_terminal_runs_in_no_job():
+    """Sibling of VA-ts1: only an agent's or Ask all's tab names its job (as the app's nodeJob.ts AGENT_TAB)."""
+    from hpc_hub.terminals import tmux
+    assert tmux.Session("hpchub-term-1219-141500").job == ""
+    assert tmux.Session("hpchub-term-1219-141500ab12").job == ""
+    assert tmux.Session("hpchub-claude-123456-0a1b2c3d").job == "123456"
+    assert tmux.Session("hpchub-ask-123456-141500").job == "123456"
