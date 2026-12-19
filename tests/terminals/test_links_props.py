@@ -154,3 +154,21 @@ def test_a_link_or_page_is_never_made_up():
 def test_an_odd_web_address_gives_the_screens_other_links_and_no_error(text):
     found = links.find_links(text + "\nRemote control: " + URL)
     assert URL in [link.url for link in found]
+
+
+@pytest.mark.parametrize("around", ["{}!", "{}?", "see [{}]", "{{x: {}}}", "{}?!"])
+@pytest.mark.xfail(strict=True, reason="VA-p21: classify trims only '.,;:' off a link's end, where the app's "
+                   "wrappedLinks.ts TRAILING trims .,;:!?'\")]}> too, so a link before ! or ] keeps it")
+def test_a_link_ends_where_the_app_says_it_ends(around):
+    """VA-p21: the same sentence punctuation is left off a link's end here as in the app window
+    (app/src/components/terminals/wrappedLinks.ts TRAILING)."""
+    [link] = links.find_links(around.format(URL))
+    assert (link.kind, link.url) == (links.REMOTE, URL)
+
+
+@pytest.mark.xfail(strict=True, reason="tunnel_name calls urlsplit, which raises ValueError on a '[' after the host; "
+                   "the job's tunnel link comes from grep 'https://vscode.dev/tunnel/[^ ]*' over the job's log")
+def test_a_tunnel_name_from_an_odd_link_is_empty_not_an_error():
+    """Sibling of H23: vscode.info reads the tunnel's name from the last vscode.dev link in the job's log."""
+    assert links.tunnel_name("https://vscode.dev[1]/tunnel/x") == ""
+    assert links.tunnel_name("https://vscode.dev/tunnel/wulver-jdoe/home") == "wulver-jdoe"
