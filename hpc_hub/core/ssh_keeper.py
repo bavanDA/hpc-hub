@@ -1027,7 +1027,9 @@ class KeeperServer:
             if not raw:
                 return
             req = json.loads(raw.decode("utf-8"))
-            if not isinstance(req, dict) or not hmac.compare_digest(str(req.get("token", "")), self.token):
+            # as bytes: compare_digest raises TypeError for a str that isn't ASCII, and such a token is just wrong
+            if not isinstance(req, dict) or not hmac.compare_digest(str(req.get("token", "")).encode(),
+                                                                    self.token.encode()):
                 return
             op = req.get("op")
             self._touch()

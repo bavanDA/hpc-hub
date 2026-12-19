@@ -637,7 +637,8 @@ class AsyncSshMaster(SshMaster):
             header = json.loads(await asyncio.wait_for(reader.readline(), 10))
             if not isinstance(header, dict):
                 raise ValueError("the request isn't a JSON object")
-            if not hmac.compare_digest(str(header.get("token", "")), TOKEN):
+            # as bytes: compare_digest raises TypeError for a str that isn't ASCII, and such a token is just wrong
+            if not hmac.compare_digest(str(header.get("token", "")).encode(), TOKEN.encode()):
                 self.log("ssh: a local program without HPC Hub's token asked to use the connection: refused")
                 return
             op, args, conn = header.get("op"), [str(a) for a in header.get("args") or []], self._conn

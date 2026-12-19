@@ -265,6 +265,20 @@ def test_keeper_state_file_and_env_never_leak_keeper_token(keeper):
     assert cleaned == {"PATH": "/usr/bin"}
 
 
+def test_a_keeper_token_that_isnt_ascii_is_refused_and_the_keeper_goes_on(keeper):
+    server, state_path = keeper
+    port = json.loads(state_path.read_text(encoding="utf-8"))["port"]
+    for bad in ("é" * 64, "😀"):
+        with pytest.raises(OSError):
+            ssh_keeper._rpc({"port": port, "token": bad}, {"op": "ping"}, timeout=2.0)
+        line = json.dumps({"token": bad, "op": "ping"}, ensure_ascii=False).encode() + b"\n"
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+            raw.sendall(line)
+            raw.settimeout(5)
+            assert raw.recv(100) == b""
+    assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=5.0)["ok"]
+
+
 def test_single_keeper_lock_prevents_duplicate_keepers(keeper):
     """While a keeper holds ssh-keeper.lock, a second keeper exits immediately without overwriting ssh-keeper.json."""
     first, state_path = keeper

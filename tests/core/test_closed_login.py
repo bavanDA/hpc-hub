@@ -131,6 +131,28 @@ def test_a_second_local_process_cannot_use_the_login(login, short_runtime):
     assert ssh_bridge.TOKEN_ENV not in ssh_bridge.clean_env()  # what other programs HPC Hub starts get
 
 
+def _asked(port: int, line: bytes, wait: float = 5) -> bytes:
+    """What the bridge or keeper on port answers line with, until it hangs up."""
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as raw:
+        raw.sendall(line)
+        raw.settimeout(wait)
+        got = b""
+        while chunk := raw.recv(65536):
+            got += chunk
+        return got
+
+
+@pytest.mark.parametrize("token", ["é" * 32, "\u0000" + "a" * 31, "😀"])
+def test_a_token_that_isnt_ascii_is_refused_like_any_wrong_one(login, token):
+    """As str, hmac.compare_digest raised TypeError for one, outside what the bridge catches."""
+    port = ssh_bridge.bridge_port(login.argv("echo rode-it"))
+    for ensure_ascii in (True, False):
+        line = json.dumps({"token": token, "op": "exec", "args": ["echo rode-it"]}, ensure_ascii=ensure_ascii)
+        assert _asked(port, line.encode() + b"\n") == b""
+    assert sum("without HPC Hub's token" in line for line in login.lines) == 2
+    assert login.run("echo still-fine").stdout == "still-fine\n"
+
+
 def test_what_hpc_hub_starts_itself_still_rides_the_login(login, sshd, tmp_path):
     """The consumers that start ssh's argv themselves (saves with data on stdin, salloc, uploads and downloads,
     terminals, VS Code and desktop links) work on the closed login."""
