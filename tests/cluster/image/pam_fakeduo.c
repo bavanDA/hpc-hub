@@ -59,7 +59,7 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     char mode[64];
     setting("mode", mode, sizeof mode);
     if (strcmp(mode, "disabled") == 0) {
-        pam_error(pamh, "%s", DISABLED);
+        pam_info(pamh, "%s", DISABLED);  /* as pam_duo says it: its status callback is pam_info */
         note(user, "-", "disabled");
         return PAM_AUTH_ERR;
     }

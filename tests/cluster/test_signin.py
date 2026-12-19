@@ -1,6 +1,8 @@
 """Signing in to a real sshd: the password and Duo over keyboard-interactive (PAM), SSH keys, refusals that must not
 read as a wrong password, and Slurm found only on a login shell's PATH."""
 
+import os
+import subprocess
 import time
 
 import pytest
@@ -90,12 +92,27 @@ def test_a_denied_push_fails_without_blaming_the_password(cluster, sessions):
     assert not s.wrong_password and rec.refused == [], rec.text()
 
 
-def test_duo_account_disabled_keeps_the_password(cluster, sessions):
+def test_duo_account_disabled_keeps_the_password(cluster, sessions, tmp_path):
     cluster.duo("disabled")
     s, rec = sessions.connect()
     assert s.state == State.ERROR
-    assert "disabled" in s.detail and "didn't accept the password" not in s.detail, f"{s.detail}\n{rec.text()}"
+    said = f"{s.detail}\n{rec.text()}\nOpenSSH by hand:\n{by_hand(cluster, tmp_path)}"
+    assert "disabled" in s.detail and "didn't accept the password" not in s.detail, said
     assert not s.wrong_password and rec.refused == []
+
+
+def by_hand(cluster, tmp_path) -> str:
+    """What OpenSSH itself prints for one keyboard-interactive try, with the password from an askpass script."""
+    ask = tmp_path / "askpass"
+    ask.write_text("#!/bin/sh\necho pw\n")
+    ask.chmod(0o700)
+    opts = ["StrictHostKeyChecking=no", f"UserKnownHostsFile={tmp_path / 'kh'}",
+            "PreferredAuthentications=keyboard-interactive", "NumberOfPasswordPrompts=1"]
+    res = subprocess.run(["ssh", "-v", "-p", str(cluster.port), *(w for o in opts for w in ("-o", o)),
+                          f"jdoe@{cluster.host}", "true"],
+                         capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+                         env={**os.environ, "SSH_ASKPASS": str(ask), "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": ":0"})
+    return "\n".join(line for line in res.stderr.splitlines() if "debug1: Reading" not in line)[-3000:]
 
 
 def test_maintenance_banner_is_not_a_wrong_password(cluster, sessions):

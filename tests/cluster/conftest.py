@@ -40,7 +40,8 @@ def fake_cluster():
         raise
     yield cluster
     if cluster.timings:
-        print("\nfake cluster timings:", ", ".join(f"{k}={v:.1f}s" for k, v in sorted(cluster.timings.items())))
+        print("\nfake cluster timings:", ", ".join(f"{k}={v:.1f}s" if isinstance(v, float) else f"{k}={v}"
+                                                for k, v in sorted(cluster.timings.items())))
     if not running and os.environ.get("HPCHUB_FC_KEEP") != "1":
         fake.stop()
 

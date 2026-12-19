@@ -10,13 +10,14 @@ from hpc_hub.compute import job_text, jobs, maintenance
 STD = ("-q", "standard", "--mem=500M", "--time=00:10:00")
 
 
-def reason(cluster, job: str, seconds: float = 30) -> str:
-    """squeue's %r once Slurm has looked at the job (None and the first pass's Priority wait a moment)."""
+def reason(cluster, job: str, seconds: float = 30, before: tuple[str, ...] = ()) -> str:
+    """squeue's %r once Slurm has looked at the job (None and the first pass's Priority wait a moment, and so do the
+    reasons in before: Dependency, until the job it waits for has ended)."""
     end = time.monotonic() + seconds
     said = ""
     while time.monotonic() < end:
         said = cluster.sh(f"squeue -h -j {job} -o %r").stdout.strip()
-        if said and said not in ("None", "Priority"):
+        if said and said not in ("None", "Priority", *before):
             return said
         time.sleep(1)
     return said
@@ -45,7 +46,7 @@ def test_a_dependency_that_can_never_be_met(cluster, sessions):
     first = cluster.sbatch("jdoe", *STD, wrap="exit 1")
     job = cluster.sbatch("jdoe", f"--dependency=afterok:{first}", "--kill-on-invalid-dep=no", *STD)
     s, _ = sessions.connect()
-    assert reason(cluster, job, 60) == "DependencyNeverSatisfied"
+    assert reason(cluster, job, 60, before=("Dependency",)) == "DependencyNeverSatisfied"
     assert shown(s, job) == "Won't start: the job it waits for failed"
 
 
