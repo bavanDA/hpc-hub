@@ -149,9 +149,10 @@ def test_text_with_a_lone_surrogate_gets_an_answer(inbox, field):
 
 
 @pytest.mark.parametrize("path", ["/v1/reports", "/v1/bugs", "/v1/label"])
-@pytest.mark.parametrize("length", ["ten", "-1", "1e3", ""])
+@pytest.mark.parametrize("length", ["ten", "-1", "1e3", "", "\u00b2", "1\u00b9"])
 def test_a_content_length_that_is_not_a_number_gets_an_answer(inbox, path, length):
-    """VA-in1: int(Content-Length) ran before any try, so "ten" closed the connection with no answer."""
+    """VA-in1: int(Content-Length) ran before any try, so "ten" closed the connection with no answer. A Unicode
+    digit (superscript two, sent as latin-1) passed str.isdigit() and then int() refused it, with no answer again."""
     import http.client
     base, _ = inbox
     c = http.client.HTTPConnection("127.0.0.1", int(base.rsplit(":", 1)[1]), timeout=10)

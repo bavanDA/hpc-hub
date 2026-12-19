@@ -52,6 +52,7 @@ LOCK_AFTER = 2  # wrong keys from one address before it is never let in again
 LOCKOUT = "lockout.db"  # in STATE: the addresses' wrong tries, kept as keyed hashes only, and the hash's secret
 ACCOUNT_HEADER = "X-HPC-Hub-Account"
 SITE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{20,80}$")  # the community site's tokens (the bot's web.TOKEN)
+DIGITS = re.compile(r"[0-9]+")  # a Content-Length: ASCII digits only
 REPORT_ID = re.compile(r"[0-9]{8}-[0-9a-f]{6}")  # what do_POST makes: the day, then 3 random bytes in hex
 PAGES = {"/v1/bugs": ("board.html", "text/html; charset=utf-8"), "/v1/board.js": ("board.js", "text/javascript"),
          "/v1/board.css": ("board.css", "text/css")}  # the board's own files, the only files served by name
@@ -371,7 +372,7 @@ class Inbox(BaseHTTPRequestHandler):
         here, so none can end the handler without an answer: a Content-Length that is no number (411), too big
         (413), JSON nested deeper than Python's recursion limit, or no object (400)."""
         length = (self.headers.get("Content-Length") or "").strip()
-        if not length.isdigit():
+        if not DIGITS.fullmatch(length):  # not str.isdigit(): "\u00b2" is a digit to it, and int() refuses it
             self.answer(411 if not length else 400, {"error": "Say the body's length in Content-Length"})
             return None
         n = int(length)
