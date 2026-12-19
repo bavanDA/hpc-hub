@@ -123,14 +123,9 @@ def _row(home, name="from the phone", **kw):
     return {"name": name, "path": str(home / "phone-proj"), "updated": int(time.time()) + 5, **kw}
 
 
-OTHER_SHAPE = pytest.mark.xfail(strict=True, reason="_read_shared reads any JSON that isn't an object as {} and "
-                                "never looks at 'version', so sync writes this computer's list over it with no "
-                                ".bad copy: the other device's projects are gone")
-
-
 @on_linux_cluster
 @pytest.mark.parametrize("contents", [
-    pytest.param("list", marks=OTHER_SHAPE), pytest.param("newer version", marks=OTHER_SHAPE), "removed as a list"])
+    "list", "newer version", "removed as a list"])
 def test_a_shared_list_in_another_shape_is_never_written_over_without_a_copy(cluster, contents):
     """A14: "projects.json damaged, empty, null, a list, from a newer version: never read as empty and written
     over" (past bugs damaged-list-overwritten, more-lists-overwritten). A list this HPC Hub can't read the way it
@@ -153,9 +148,6 @@ def test_a_shared_list_in_another_shape_is_never_written_over_without_a_copy(clu
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="toml_value writes names with json.dumps, which leaves U+007F (DEL) as it is; "
-                   "TOML 1.0 forbids it unescaped in a basic string, so tomllib refuses the whole projects.toml and "
-                   "every projects call fails until the file is fixed by hand")
 def test_a_name_from_another_device_with_a_control_character_keeps_the_list_readable(cluster):
     """A name another device put in the shared list (any JSON string) lands in this computer's projects.toml;
     the list must read back afterwards (TOML 1.0: control characters must be escaped, toml.io/en/v1.0.0#string)."""
@@ -224,9 +216,6 @@ def test_a_copied_chat_points_at_the_new_folder_wherever_the_old_one_is_a_whole_
 
 
 @pytest.mark.parametrize("around", ["`{}`", "({})", "{}, then", "{}: the folder"])
-@pytest.mark.xfail(strict=True, reason="moved changes the old folder only when it is followed by /, a quote, a "
-                   "backslash, a space or the end; in Markdown code (`/old`), in brackets or before , and : the old "
-                   "path stays, so the copied chat sends the agent to a folder that isn't on the new cluster")
 def test_a_path_in_markdown_or_before_punctuation_is_moved_too(around):
     """Claude writes paths as `/scratch/.../proj` in its answers; the copy's promise (chat_copy.py): "Paths under the
     chat's old folder are changed to the new one"."""
@@ -237,8 +226,6 @@ def test_a_path_in_markdown_or_before_punctuation_is_moved_too(around):
 
 @pytest.mark.parametrize("removed,projects", [(["/scratch/mygroup/jdoe/p0"], []), ("p0", []), (3, None),
                                                ({}, 3), ({"/x": 1}, True)])
-@pytest.mark.xfail(strict=True, reason="H34: merge calls .items() on 'removed' and iterates 'projects' as they come, "
-                   "so a 'removed' that is a list (or a 'projects' that is a number) raises and the sync only logs it")
 def test_merge_reads_a_shared_list_with_odd_shaped_fields(removed, projects):
     """H34: a shared list whose 'removed' or 'projects' has another shape merges as if that field were empty."""
     mine = [Project("thesis", "wulver", "/scratch/mygroup/jdoe/p2", updated=5)]
@@ -246,8 +233,6 @@ def test_merge_reads_a_shared_list_with_odd_shaped_fields(removed, projects):
     assert [p.path for p in merged] == ["/scratch/mygroup/jdoe/p2"] and set(gone) <= {"/x"}
 
 
-@pytest.mark.xfail(strict=True, reason="toml_value writes a lone surrogate (a JSON '\\ud800' from another device) "
-                   "as it is; writing projects.toml as UTF-8 then raises, so no project can be saved")
 def test_a_name_with_a_lone_surrogate_keeps_the_list_writable(tmp_path):
     """Sibling of H05: a shared list is JSON, and JSON can hold a lone surrogate (\\ud800); the list file is still
     written and reads back, the odd character as U+FFFD."""
@@ -257,8 +242,6 @@ def test_a_name_with_a_lone_surrogate_keeps_the_list_writable(tmp_path):
 
 
 @pytest.mark.parametrize("around", ["`{}`", "({})", "{}, then", "{}: the folder", "[{}]", "{}."])
-@pytest.mark.xfail(strict=True, reason="VA-mv1: moved_from's Windows branch ends a whole path only at a quote, a "
-                   "backslash, a space or the end, so C:\\Users\\jdoe\\proj in Markdown code or before , ) : stays")
 def test_a_windows_path_in_markdown_or_before_punctuation_is_moved_too(around):
     """VA-mv1 (variant of H06): a chat copied from a Windows laptop has the laptop's folder changed to the
     cluster's wherever it is a whole path; a longer folder that only starts the same is left alone."""

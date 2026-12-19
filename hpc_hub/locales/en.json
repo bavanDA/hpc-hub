@@ -7070,6 +7070,7 @@
       "alreadyExistsOn": "{path} already exists on {cluster}. Pick another folder",
       "sharedListKept": "Couldn't read your shared project list on {cluster}; kept a copy at {path}.",
       "sharedListNoCopy": "Couldn't read your shared project list on {cluster} ({path}) or keep a copy of it, so it is left as it is: {error}",
+      "sharedListNewer": "Your shared project list on {cluster} ({path}) was saved by a newer HPC Hub, so it is left as it is and projects there aren't shared from this computer until you update HPC Hub.",
       "removedListKept": "Couldn't read your list of removed projects; kept a copy at {path}.",
       "removedListNoCopy": "Couldn't read your list of removed projects ({path}) or keep a copy of it, so it is left as it is: {error}"
     },

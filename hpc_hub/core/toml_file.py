@@ -1,6 +1,7 @@
 """Read settings dataclasses from TOML tables and write them back."""
 
 import json
+import re
 from dataclasses import fields
 from pathlib import Path
 
@@ -33,7 +34,10 @@ def toml_value(v) -> str:
         return str(v)
     if isinstance(v, list):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
-    return json.dumps(str(v), ensure_ascii=False)
+    # json.dumps escapes the controls below U+0020 as TOML wants, but not DEL, which TOML 1.0 forbids raw in a
+    # string (the whole file is then refused); a lone surrogate (a JSON \ud800) can't be written as UTF-8 at all
+    s = re.sub("[\ud800-\udfff]", "\ufffd", str(v))
+    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def table(out: list[str], name: str, data: dict) -> None:
