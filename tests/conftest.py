@@ -65,6 +65,9 @@ POSIX_TESTS = {
     "core/test_ssh_keys.py::test_authorize_replaces_the_last_phone_key",  # sh: it runs on the cluster
     "core/test_vault_file.py::test_saved_encrypted_and_private",  # 0600 mode: the vault is Android only
     "backup/test_units.py::test_summary_reads_odd_names_and_never_opens_files",  # Linux file name bytes
+    *(f"compute/test_slurm_args_props.py::{t}" for t in (  # salloc's arguments as bash reads them
+        "test_salloc_gets_exactly_the_profiles_arguments_and_runs_nothing_else",
+        "test_extra_options_typed_with_shell_words_stay_words")),
 }
 
 GNU_TOOLS = {
