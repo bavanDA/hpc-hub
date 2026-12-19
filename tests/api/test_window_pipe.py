@@ -3,6 +3,7 @@ chat copy started ssh without its own stdin; ssh shared the window's pipe and ma
 reading the pipe then found it empty, which Python takes as its end, so serve() returned and the backend exited 0.
 Now the window's pipe is on a handle of the backend's own, and fd 0 is the null device."""
 
+import re
 import subprocess
 import sys
 import time
@@ -69,7 +70,11 @@ print(subprocess.run(["readlink", "/proc/self/fd/0"], capture_output=True, text=
 
 
 def _check_run_ssh(src: str) -> None:
-    helper = src.split("def _run_ssh(")[1].split("\ndef ")[0]
+    # the mutation job's copy keeps each function's original as x_<name>__mutmut_orig, next to its mutants
+    # (x_<name>__mutmut_<n>) and a stand-in under the old name: the check reads the original only
+    src = re.sub(r"(?ms)^def x_\w+__mutmut_\d+\(.*?(?=^\S)", "", src)
+    name = "def x__run_ssh__mutmut_orig(" if "def x__run_ssh__mutmut_orig(" in src else "def _run_ssh("
+    helper = src.split(name)[1].split("\ndef ")[0]
     assert ('kwargs["input" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL'
             in helper)
     assert src.count("subprocess.run(") == 1 and "subprocess.run(argv, **kwargs)" in helper
@@ -95,7 +100,5 @@ x__run_ssh__mutmut_mutants = {"x__run_ssh__mutmut_1": x__run_ssh__mutmut_1}
 '''
 
 
-@pytest.mark.xfail(strict=True, reason="the check counts subprocess.run in the file text, and the mutation job copy "
-                   "holds each function's mutants next to its original")
 def test_the_stdin_check_reads_the_mutation_jobs_copy_too():
     _check_run_ssh(MUTMUT_COPY)
