@@ -528,7 +528,8 @@ pub(crate) fn now() -> Instant {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: ts is a valid timespec; clock_gettime fills it with monotonic time that pauses during sleep.
     if unsafe { libc::clock_gettime(CLOCK, &mut ts) } == 0 {
-        Instant::from_micros(ts.tv_sec as i64 * 1_000_000 + ts.tv_nsec as i64 / 1_000)
+        // time_t and c_long are i64 on 64-bit systems: from_secs takes either width, tv_nsec is below 10^9
+        Instant::from_secs(ts.tv_sec) + SDuration::from_micros(ts.tv_nsec as u64 / 1_000)
     } else {
         Instant::now()
     }
