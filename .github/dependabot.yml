@@ -1,0 +1,67 @@
+# Dependabot: one weekly pull request per ecosystem and folder with the minor and patch updates together; major
+# updates come one per pull request, since they can need code changes. A release must be a week old first
+# (cooldown), so a hijacked version that is pulled within days never reaches a pull request.
+#
+# Not here, on purpose:
+# - packaging/locks/ and packaging/test-locks/: made by packaging/lock_deps.py from the requirements files below.
+#   Refresh them with `python packaging/lock_deps.py --upgrade`, which keeps the two in step.
+# - mobile/src-tauri/gen/android (Gradle): Tauri generates it, and no workflow builds Android, so an update there
+#   could not be checked. Its wrapper is checked by .github/workflows/gradle-wrapper.yml.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: Fix
+    groups:
+      actions:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directories: [/app, /mobile]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: Fix
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: cargo
+    directories: [/app/src-tauri, /app/vpn-helper, /mobile/src-tauri]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: Fix
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: pip
+    directories: [/packaging, /mobile/python, /wiki]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: Fix
+    groups:
+      pip-minor-and-patch:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 3

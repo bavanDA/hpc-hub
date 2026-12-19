@@ -11,6 +11,9 @@ permissions:
 
 jobs:
   notes:
+    # Dependabot's version bumps (.github/dependabot.yml) change nothing a user would notice, and their
+    # descriptions can't be written to have New:/Fix: lines; a skipped job counts as passed
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
