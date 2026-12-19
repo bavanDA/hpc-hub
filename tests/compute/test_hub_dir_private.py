@@ -20,8 +20,8 @@ from hpc_hub.terminals import marks
 
 asks_script = importlib.import_module("hpc_hub.code.asks.script")  # the package exports a function of that name
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash and its file modes")
-OPEN = pytest.mark.xfail(strict=True, reason="TM-C09: this writer makes ~/.hpc-hub with a plain mkdir -p, so with the "
-                         "usual umask 022 other users can read the job logs and files in it until something closes it")
+# TM-C09: these writers made ~/.hpc-hub with a plain mkdir -p, so with the usual umask 022 other users could read the
+# job logs and files in it until something closed it
 
 
 class Shell:
@@ -64,14 +64,12 @@ WRITERS = {
 }
 
 
-@OPEN
 @pytest.mark.parametrize("writer", WRITERS)
 def test_the_first_writer_makes_the_folder_private(shell, writer):
     WRITERS[writer](shell)
     assert private(shell)
 
 
-@OPEN
 def test_a_folder_made_open_before_is_closed_by_the_next_job(shell):
     (shell.home / ".hpc-hub").mkdir(mode=0o755)
     sbatch.submit(shell, ComputeProfile(), "hpc-hub-vscode", "true")

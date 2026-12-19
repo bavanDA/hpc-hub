@@ -10,7 +10,7 @@ import shlex
 import threading
 import time
 
-from ..core import applog
+from ..core import applog, hub_dir
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import history
@@ -57,7 +57,8 @@ def load(ssh: SshMaster, session: str) -> list[dict]:
 
 def save(ssh: SshMaster, session: str, marks: list[dict]) -> None:
     data = base64.b64encode(json.dumps({"version": 1, "marks": marks}).encode()).decode()
-    line = (f"f={_file(session)}; mkdir -p \"$(dirname \"$f\")\" && printf %s {data} | base64 -d > \"$f.$$\" && "
+    line = (f"{hub_dir.PRIVATE} && f={_file(session)} && mkdir -p \"$(dirname \"$f\")\" && "
+            f"printf %s {data} | base64 -d > \"$f.$$\" && "
             f"mv -f \"$f.$$\" \"$f\"")
     res = ssh.on_login(line, timeout=20)
     if res.returncode != 0:
