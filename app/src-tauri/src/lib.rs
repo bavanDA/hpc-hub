@@ -7,6 +7,7 @@ mod app_menu;
 mod applog;
 mod hostenv;
 mod backend;
+mod ipc;
 pub mod fonts;
 mod psl;
 mod pty;
