@@ -34,10 +34,21 @@ describe('a job the backend still lists after a wake', () => {
     expect(nodeJob(TAB, 'n0042', null)!.state).toBe('unknown')
   })
 
-  // Slurm's CONFIGURING: the job has its nodes and they are still starting. squeue lists it, jobs.list passes it
-  // on, and the app's own watch.ts LIVE counts it live, but nodeJob's of() knows only PENDING, RUNNING, COMPLETING
-  // and SUSPENDED, so the bar says the job ended. Kept as a test that fails until nodeJob counts it.
-  it.fails('a job whose nodes are still starting is not ended', () => {
-    expect(nodeJob(TAB, 'n0042', [job({ state: 'CONFIGURING', where: 'n0042' })])!.state).not.toBe('ended')
+  // Slurm's CONFIGURING: the job has its nodes and they are still starting; squeue lists it and jobs.list passes
+  // it on. Each of Slurm's states for a job still in the queue is waiting or running in the bar, never ended.
+  it('a job whose nodes are still starting is not ended', () => {
+    expect(nodeJob(TAB, 'n0042', [job({ state: 'CONFIGURING', where: 'n0042' })])!.state).toBe('running')
+  })
+
+  it.each(['REQUEUED', 'REQUEUE_HOLD', 'REQUEUE_FED', 'RESV_DEL_HOLD', 'SPECIAL_EXIT'])('%s is waiting', (state) => {
+    expect(nodeJob(TAB, 'n0042', [job({ state, where: '(JobHeldUser)' })])!.state).toBe('waiting')
+  })
+
+  it.each(['RESIZING', 'SIGNALING', 'STAGE_OUT', 'STOPPED', 'SUSPENDED', 'COMPLETING'])('%s still runs', (state) => {
+    expect(nodeJob(TAB, 'n0042', [job({ state })])!.state).toBe('running')
+  })
+
+  it.each(['COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT', 'OUT_OF_MEMORY'])('%s has ended', (state) => {
+    expect(nodeJob(TAB, 'n0042', [job({ state })])!.state).toBe('ended')
   })
 })
