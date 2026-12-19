@@ -57,6 +57,23 @@ def su_cap(value) -> int | None:
     raise ValueError(value)
 
 
+YES, NO = ("true", "yes", "1", "on"), ("false", "no", "0", "off")
+
+
+def flag(value, default: bool, field: str) -> bool:
+    """A yes or no an agent sent (copy_chats, wait, apply_fixes_to_waiting): true or false, or the words for them
+    ("false", "no", "0"). Anything else is ValueError, never read as yes: bool("false") is True (VA-p05)."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value.strip().lower() in YES + NO:
+        return value.strip().lower() in YES
+    raise ValueError(t("backend.multirun.picks.notYesNo", field=field))
+
+
 def cleaned(picks: object) -> list[dict]:
     """The picks in their order, ranks 1, 2, 3...: each {"id", "rank", "folder", "partition", "account", "qos",
     "agent", "su_cap"}, and "jobs": False where Jobs here is off (only false turns it off). One of them has the agent:

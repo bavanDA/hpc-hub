@@ -4,6 +4,7 @@ leaves them. With HPC Hub closed the jobs there do it themselves as they end. Ke
 the run's id and its clusters'."""
 
 import json
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -21,16 +22,43 @@ _lock = threading.Lock()
 
 
 def load(path: Path | None = None) -> dict[str, dict]:
-    """Run id -> {"clusters": [ids still to visit], "created"}."""
+    """Run id -> {"clusters": [ids still to visit], "created"}. Read run by run: one that can't be read (an older or
+    newer HPC Hub, a hand edit) is left out, the others are kept; one without a time counts from now. A file not all
+    of which could be read is kept as a copy first (<name>.bad), as the next save writes over it. 2026-12 (VA-rmw1):
+    one run without "created" made the whole file read as {}, and the next add wrote only the new run."""
     p = path or FILE
     try:
         got = json.loads(p.read_text(encoding="utf-8"))
-        return {k: {"clusters": list(v["clusters"]), "created": int(v["created"])} for k, v in got.items()}
     except FileNotFoundError:  # quiet: none yet
         return {}
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
-        applog.note(f"Turbo: {p} couldn't be read: {type(e).__name__}: {e}")
+    except (OSError, ValueError) as e:
+        _keep_aside(p, f"{type(e).__name__}: {e}")
         return {}
+    if not isinstance(got, dict):
+        _keep_aside(p, "not a list of runs")
+        return {}
+    out, bad = {}, []
+    for k, v in got.items():
+        clusters = v.get("clusters") if isinstance(v, dict) else None
+        created = v.get("created", time.time()) if isinstance(v, dict) else None
+        if not isinstance(clusters, list) or not all(isinstance(c, str) for c in clusters) \
+                or isinstance(created, bool) or not isinstance(created, (int, float)) or not math.isfinite(created):
+            bad.append(k)
+            continue
+        out[k] = {"clusters": list(clusters), "created": int(created)}
+    if bad:
+        _keep_aside(p, f"runs {', '.join(bad)} can't be read")
+    return out
+
+
+def _keep_aside(p: Path, why: str) -> None:
+    from ..projects.store import keep_bad_copy
+    try:
+        kept = keep_bad_copy(p)
+    except OSError as e:
+        applog.note(f"Turbo: {p} couldn't be read ({why}), and no copy could be kept: {type(e).__name__}: {e}")
+        return
+    applog.note(f"Turbo: {p} couldn't be read in full ({why}): kept as {kept.name}")
 
 
 def _save(runs: dict[str, dict], path: Path | None = None) -> None:

@@ -42,7 +42,8 @@ from ..agents.catalog import BY_ID, CLAUDE, CODEX
 from ..compute import limits, slurm_args
 from ..core.config import AgentSettings, ComputeProfile
 from ..core.text import t
-from .picks import su_cap
+from .mailbox import PRIVATE_HOME
+from .picks import flag, su_cap
 from .plan import make_plan, memory_gb
 
 BIN = Path(__file__).parent / "bin"
@@ -65,11 +66,16 @@ WATCH_EVERY = 5  # minutes between looks
 WATCH_MEM_GB = 4  # the agent's command line tool needs a little room
 WATCH_TIME = "1-00:00:00"  # the watcher job's time when the cluster's longest isn't known; it sends itself again
 SCRON_TIME = "01:30:00"  # one look from scrontab: an agent's fix may take up to an hour (watch.sh)
-# what the watcher's Claude may do without asking (nobody is there to answer): read and change files, git in the
-# project, and look at jobs. Never sbatch or scancel: the watcher does that.
+# what the watcher's Claude may do without asking (nobody is there to answer): read and change files in its own copy
+# of the project (a git worktree on a fix branch: watch.sh proposes the change to you), commit there, and look at
+# jobs. Never sbatch or scancel: the watcher does that. No git pull or push: what it commits stays on its branch.
 CLAUDE_TOOLS = ("Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),"
-                "Bash(git commit:*),Bash(git pull:*),Bash(scontrol show:*),Bash(squeue:*),"
+                "Bash(git commit:*),Bash(scontrol show:*),Bash(squeue:*),"
                 "Bash(sacct:*),Bash(cat:*),Bash(tail:*),Bash(head:*),Bash(ls:*),Bash(grep:*)")
+# what it may never change, even where it may edit: git's own files (hooks run on the next commit) and the project's
+# agent settings and instructions, which the next agent in that folder would load (TM-C01)
+CLAUDE_DENIED = ",".join(f"{tool}(./{path})" for path in (".git/**", ".claude/**", ".mcp.json", "CLAUDE.md",
+                                                          "AGENTS.md") for tool in ("Edit", "Write"))
 
 
 def new_run_id() -> str:
@@ -120,7 +126,7 @@ def normalized(run: dict) -> dict:
             "jobs": [{k: j.get(k, "") for k in ("name", "script", "args", "mem", "cores", "time")}
                      for j in run["jobs"]],
             "fix_tries": int(run.get("fix_tries", FIX_TRIES)),
-            "apply_fixes_to_waiting": bool(run.get("apply_fixes_to_waiting", True))}
+            "apply_fixes_to_waiting": flag(run.get("apply_fixes_to_waiting"), True, "apply_fixes_to_waiting")}
 
 
 def plan_of(run: dict) -> dict:
@@ -166,6 +172,12 @@ def _rank(c: dict) -> int:
     return int(c.get("rank") or 0)
 
 
+def job_command(job: dict) -> str:
+    """What a job runs, as job.sh has it: bash, its script and its arguments, each a shell word."""
+    words = ["bash", shlex.quote(str(job.get("script") or ""))]
+    return " ".join(words + [shlex.quote(a) for a in shlex.split(str(job.get("args") or ""))])
+
+
 def job_script(run: dict, cluster_id: str) -> str:
     """job.sh <job>: what sbatch runs. Your script runs with bash in the project folder; its own #SBATCH lines
     are not read (the job's size comes from run.json, on sbatch's command line)."""
@@ -174,8 +186,7 @@ def job_script(run: dict, cluster_id: str) -> str:
     lines = ["#!/bin/sh", f"# HPC Hub: a job of run {rid} on {cluster_id}. Claims the job, then runs it.", "set -u",
              'JOB=${1:-}', f"cd {shell_path(c.get('folder') or '~')} || exit 1", 'case "$JOB" in']
     for j in run["jobs"]:
-        words = ["bash", shlex.quote(j["script"])] + [shlex.quote(a) for a in shlex.split(j.get("args") or "")]
-        lines.append(f"  {j['name']}) set -- {' '.join(words)} ;;")
+        lines.append(f"  {j['name']}) set -- {job_command(j)} ;;")
     lines += ['  *) echo "no job $JOB in this run" >&2; exit 2 ;;', "esac",
               f'exec sh {sync_bin(rid)}/job-wrap.sh {rid} "$JOB" {shlex.quote(cluster_id)} {_rank(c)} "$@"', ""]
     return "\n".join(lines)
@@ -242,7 +253,8 @@ def agent_script(agent_id: str, settings: AgentSettings) -> str:
         agent = CLAUDE
     s = replace(settings, mode="acceptEdits") if agent is CLAUDE else settings
     if agent is CLAUDE:
-        s = replace(s, command=f"{(s.command or 'claude').strip()} --allowedTools {shlex.quote(CLAUDE_TOOLS)}")
+        s = replace(s, command=f"{(s.command or 'claude').strip()} --allowedTools {shlex.quote(CLAUDE_TOOLS)} "
+                               f"--disallowedTools {shlex.quote(CLAUDE_DENIED)}")
     return "\n".join(["#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
                       'export PATH="$HOME/.local/bin:$PATH"', headless(agent, s, '"$1"'), ""])
 
@@ -264,7 +276,13 @@ def watch_command(run_id: str, cluster_id: str, home: str) -> str:
 def _watch_args(run_id: str, profile: ComputeProfile, time_text: str, home: str) -> list[str]:
     p = replace(profile, cpus=1, mem_gb=WATCH_MEM_GB, time=time_text, gpus=0, gpu_type="", extra_args="")
     b = f"{home.rstrip('/')}/{HOME_RUNS}/{run_id}"
-    return [f"--job-name={watcher_name(run_id)}", f"--output={b}/logs/watch-%j.out", *slurm_args.resource_args(p)]
+    args = [f"--job-name={watcher_name(run_id)}", f"--output={b}/logs/watch-%j.out", *slurm_args.resource_args(p)]
+    # each is one line of scrontab or of the job's #SBATCH head: a newline would start a line of its own (in scrontab
+    # a cron line, which runs a command) (VA-p01)
+    for a in args:
+        if re.search(r"[\x00-\x1f\x7f]", a):
+            raise ValueError(t("backend.multirun.error.optionOneLine", option=a.split("=", 1)[0]))
+    return args
 
 
 def scrontab_entry(run_id: str, cluster_id: str, profile: ComputeProfile, home: str) -> str:
@@ -282,7 +300,8 @@ def watch_job_script(run_id: str, cluster_id: str, profile: ComputeProfile, minu
     time_text = slurm_time(minutes) if minutes else WATCH_TIME
     seconds = minutes * 60 if minutes else 24 * 3600
     b = f"{home.rstrip('/')}/{HOME_RUNS}/{run_id}"
-    lines = ["#!/bin/sh"] + [f"#SBATCH {a}" for a in _watch_args(run_id, profile, time_text, home)]
+    args = _watch_args(run_id, profile, time_text, home)
+    lines = ["#!/bin/sh"] + [f"#SBATCH {slurm_args.directive(a)}" for a in args]  # quoted as sbatch reads them
     lines += [f"# HPC Hub: the watcher of run {run_id} on {cluster_id}, a look every {WATCH_EVERY} minutes.",
               "set -u", f"BASE={shlex.quote(b)}",
               f"end=$(( $(date +%s) + {max(seconds - 900, 300)} ))",
@@ -307,8 +326,9 @@ def cluster_files(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
 
 def write_command(where: str, files: dict[str, str]) -> str:
     """One shell command that writes files (relative name -> content) under where (a shell word), each through
-    base64 so any content survives the shell, and makes the .sh ones executable."""
-    steps = [f"mkdir -p {where}"]
+    base64 so any content survives the shell, and makes the .sh ones executable. ~/.hpc-hub is made yours only first:
+    these may be the first files there (TM-C09)."""
+    steps = [PRIVATE_HOME, f"mkdir -p {where}"]
     for name, content in files.items():
         path = f"{where}/{shlex.quote(name)}"
         parent = name.rpartition("/")[0]

@@ -281,8 +281,6 @@ def test_a_request_knows_when_hpchub_wrote_it_on_this_computers_clock(home):
     assert abs(seen[0] - (time.monotonic() - 100)) < 5
 
 
-@pytest.mark.xfail(strict=True, reason="PB-10: the listing put each request's text after MARK, so a request whose "
-                   "text held '@@hpchub-req ' was split there and answered 'could not read this request' every time")
 def test_every_request_file_reads_back_as_itself_whatever_text_it_holds(home):
     """Port of the property test MB1 (test_pbt_mailbox_vpn.py) as seeded examples: hpchub writes requests with
     json.dumps, any text in their args."""

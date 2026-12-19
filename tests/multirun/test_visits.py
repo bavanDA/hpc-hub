@@ -123,8 +123,6 @@ def test_the_rounds_end_by_themselves_and_start_again(tidy):
     assert v._thread is None
 
 
-@pytest.mark.xfail(strict=True, reason="VA-rmw1: one entry without 'created' made the whole file read as {} and "
-                   "add() then wrote only the new run over it, with no .bad copy: the other runs were never visited")
 def test_one_odd_entry_never_loses_the_other_runs(tmp_path, monkeypatch):
     f = tmp_path / "turbo-runs.json"
     f.write_text(json.dumps({"r-old": {"clusters": ["wulver"], "created": 1_900_000_000},
@@ -138,7 +136,6 @@ def test_one_odd_entry_never_loses_the_other_runs(tmp_path, monkeypatch):
     assert (tmp_path / "turbo-runs.json.bad").read_text() == before  # what couldn't be read is kept aside
 
 
-@pytest.mark.xfail(strict=True, reason="VA-rmw1: a file that isn't JSON was written over by the next add, no copy")
 def test_a_file_that_cant_be_read_is_kept_aside_before_it_is_written_over(tmp_path, monkeypatch):
     f = tmp_path / "turbo-runs.json"
     f.write_text('{"r-old": {"clusters": ["wulver"], "created": 19')

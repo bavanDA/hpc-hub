@@ -259,7 +259,8 @@ def test_a_yes_after_hpchub_gave_up_runs_nothing(world, monkeypatch, op, args):
 
 def test_submit_finds_the_run_in_the_project_and_says_its_size(world):
     got = _ask(world, "submit", {"run": "r3fa91c"})
-    assert got["ok"] and world.did("runs") == [("runs", "wulver", "/home/jdoe/proj")]
+    # read again after your yes: what is sent is what the question showed (TM-C07)
+    assert got["ok"] and world.did("runs") == [("runs", "wulver", "/home/jdoe/proj")] * 2
     (_, title, text, yes), = world.asked
     assert yes == "Submit" and "2 jobs on Wulver, Yale (4 copies in all)" in text
     assert "At most 576 core hours" in text  # 32 x 12 h + 8 x 24 h: each job runs to its end on one cluster only
@@ -611,8 +612,6 @@ def test_copy_blocks_ssh_keys_agent_credentials_home_and_bashrc_overwrite(cluste
 
 # -- yes/no values an agent sends (VA-p05) ----------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="VA-p05: bool('false') is True: an agent's \"copy_chats\": \"false\" copied the "
-                   "chats (and said so in the question), \"wait\": \"false\" waited")
 def test_an_agents_false_as_text_reads_as_no(world, clusters):
     _ask(world, "setup", {**SETUP, "copy_chats": "false"})
     (_, _, _, _, _, chats), = world.did("setup")
@@ -623,7 +622,6 @@ def test_an_agents_false_as_text_reads_as_no(world, clusters):
     assert run_files.normalized({**RUN, "apply_fixes_to_waiting": "1"})["apply_fixes_to_waiting"] is True
 
 
-@pytest.mark.xfail(strict=True, reason="VA-p05: any text at all read as yes")
 def test_a_yes_or_no_that_is_neither_is_refused_before_asking(world):
     got = _ask(world, "setup", {**SETUP, "copy_chats": "maybe"})
     assert not got["ok"] and "copy_chats" in got["error"] and world.asked == [] and world.did("setup") == []
@@ -633,7 +631,6 @@ def test_a_yes_or_no_that_is_neither_is_refused_before_asking(world):
 
 # -- what an agent's hpchub may see and send on other clusters (TM-C07) ---------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="TM-C07: the submit question said how many jobs, not what each one runs")
 def test_the_submit_question_shows_each_jobs_command(world):
     world.runs[0] = {**RUN, "jobs": [{**RUN["jobs"][0], "script": "run.slurm", "args": "--n 7 'a b'"},
                                      {**RUN["jobs"][1], "script": "train.sh"}]}
@@ -642,8 +639,6 @@ def test_the_submit_question_shows_each_jobs_command(world):
     assert "g07: bash run.slurm --n 7 'a b'" in text and "g08: bash train.sh" in text
 
 
-@pytest.mark.xfail(strict=True, reason="TM-C07: the run file could change between the question and the submit, and "
-                   "what was sent was not what you said yes to")
 def test_a_run_changed_after_the_question_is_not_submitted(world):
     world.runs[0] = {**RUN, "jobs": [{**RUN["jobs"][0], "script": "run.slurm"}]}
     asked = world.ask
@@ -656,7 +651,6 @@ def test_a_run_changed_after_the_question_is_not_submitted(world):
     assert not got["ok"] and "changed" in got["error"] and world.did("submit") == []
 
 
-@pytest.mark.xfail(strict=True, reason="TM-C07: an agent could list any folder on any other cluster without a yes")
 def test_listing_another_cluster_outside_the_project_asks_first(clusters, monkeypatch):
     from hpc_hub.files import remote_fs
 

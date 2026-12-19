@@ -35,8 +35,6 @@ def _setup(tmp_path, gitignore: str | None, big: list[str]):
     return proj, out
 
 
-@pytest.mark.xfail(strict=True, reason="VA-a1: the rule was appended with echo >> onto a .gitignore without a final "
-                   "newline, so '*.log' became '*.logresults/' and both rules were lost")
 def test_the_results_rule_is_a_line_of_its_own(tmp_path):
     proj, out = _setup(tmp_path, "*.log", [])
     lines = (proj / ".gitignore").read_text().splitlines()
@@ -47,8 +45,6 @@ def _tracked(proj) -> list[str]:
     return subprocess.run(["git", "ls-files", "-z"], cwd=proj, capture_output=True, text=True).stdout.split("\0")
 
 
-@pytest.mark.xfail(strict=True, reason="VA-f1: '/data[1].h5' went into .git/info/exclude unescaped: [1] is a glob "
-                   "that matches only data1.h5, so the big file was committed (and would be pushed)")
 @pytest.mark.parametrize("name", ["data[1].h5", "back\\slash.h5"])
 def test_a_big_file_with_glob_characters_in_its_name_stays_out_of_git(tmp_path, name):
     proj, out = _setup(tmp_path, None, [name])
@@ -56,7 +52,6 @@ def test_a_big_file_with_glob_characters_in_its_name_stays_out_of_git(tmp_path, 
     assert "main.py" in _tracked(proj) and name not in _tracked(proj), (_tracked(proj), out.stdout)
 
 
-@pytest.mark.xfail(strict=True, reason="VA-f1: '/run*.h5' in .git/info/exclude also kept out every small run<x>.h5")
 def test_a_big_files_name_keeps_out_only_that_file(tmp_path):
     (tmp_path / "home" / "proj").mkdir(parents=True)
     (tmp_path / "home" / "proj" / "runA.h5").write_text("small\n")

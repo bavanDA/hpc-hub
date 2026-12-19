@@ -7871,6 +7871,7 @@
         "noRun": "{cluster}: run {run} isn't on GitHub yet. Set it up first",
         "otherRepo": "{cluster}: {folder} holds another git project ({url}). Pick another folder",
         "writeFailed": "{cluster}: could not write the run's files: {error}",
+        "optionOneLine": "The Slurm option {option} must be one line",
         "watcherFailed": "{cluster}: the watcher didn't start: {error}"
       },
       "mailbox": {
@@ -7912,6 +7913,11 @@
         "copyTitle": "Copy files to another cluster?",
         "copyText": "An agent asks to copy {src_cluster}:{src_path} ({size}) into {dst_cluster}:{dst_dir}. {route} Files and folders there with the same names are replaced.",
         "copyBtn": "Copy",
+        "submitCommands": "{text} What each job runs: {commands}.",
+        "runChanged": "Run {run} changed after the question, so nothing was submitted. Ask again to see what it runs now.",
+        "lsTitle": "Let the agent list a folder on another cluster?",
+        "lsText": "An agent asks to see the names in {path} on {cluster}, outside this project's folder there ({folder}). Only the names and sizes are shown to it.",
+        "lsBtn": "Show the names",
         "needTarget": "Name the destination cluster: {example}",
         "needPath": "Name the file or folder to copy: {example}",
         "badHow": "\"how\" is auto, globus or laptop, not {how}.",
@@ -7963,6 +7969,7 @@
         "bad": "The picked clusters must be a list, each with its id",
         "twice": "A cluster is picked twice",
         "notText": "{field} must be text, like \"abc123\"",
+        "notYesNo": "{field} must be true or false",
         "default": "default",
         "item": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}{cap}{jobs}).",
         "itemAgent": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}; agent {agent}{cap}{jobs}).",
