@@ -92,12 +92,27 @@ def test_a_denied_push_fails_without_blaming_the_password(cluster, sessions):
     assert not s.wrong_password and rec.refused == [], rec.text()
 
 
+OFF_UNSEEN = ("bug: OpenSSH 9.6's client (Ubuntu 24.04) logs a keyboard-interactive instruction that has no prompt "
+              "only at debug level ('debug1: input_userauth_info_req: kbd int inst: Your account is disabled ...'), "
+              "so SshMaster never sees Duo's words: the password asked again reads as a wrong one, and the card says "
+              "the password was refused (asyncssh, the Windows way, sees them: the test after this one)")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=OFF_UNSEEN)
 def test_duo_account_disabled_keeps_the_password(cluster, sessions, tmp_path):
     cluster.duo("disabled")
     s, rec = sessions.connect()
     assert s.state == State.ERROR
     said = f"{s.detail}\n{rec.text()}\nOpenSSH by hand:\n{by_hand(cluster, tmp_path)}"
     assert "disabled" in s.detail and "didn't accept the password" not in s.detail, said
+    assert not s.wrong_password and rec.refused == []
+
+
+def test_duo_account_disabled_keeps_the_password_with_asyncssh(cluster, sessions, asyncssh_backend):
+    cluster.duo("disabled")
+    s, rec = sessions.connect()
+    assert s.state == State.ERROR
+    assert "disabled" in s.detail and "didn't accept the password" not in s.detail, f"{s.detail}\n{rec.text()}"
     assert not s.wrong_password and rec.refused == []
 
 
