@@ -9,6 +9,9 @@ def test_times_and_reasons_read_like_words():
     assert t.reason_text("(Resources)") == "Waiting: not enough free nodes yet"
     assert t.reason_text("(AssocGrpBillingMinutes)") == "Waiting: your group is out of SUs"
     assert t.reason_text("(DependencyNeverSatisfied)") == "Won't start: the job it waits for failed"
+    # too long for its queue or for its priority: Slurm gives either for the same job (tests/cluster/test_waiting.py)
+    assert t.reason_text("(PartitionTimeLimit)") == "Won't start: longer than this queue allows"
+    assert t.reason_text("(QOSMaxWallDurationPerJobLimit)") == "Won't start: longer than its priority allows"
     assert t.reason_text("(SomethingNew)") == "Waiting: SomethingNew"
     assert t.reason_text("(None)") == "Waiting to start"
     assert t.reason_text("n0042") == ""

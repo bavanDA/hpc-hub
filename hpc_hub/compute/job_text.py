@@ -21,6 +21,9 @@ REASONS = [
     ("ReqNodeNotAvail", "nodesNotAvailable"),
     ("Reservation", "reservation"),
     ("PartitionTimeLimit", "tooLong"),
+    # the same job asked for more time than its priority (QoS) allows: Slurm names whichever limit it checked first,
+    # so a job too long for both may say either (https://slurm.schedmd.com/job_reason_codes.html lists both)
+    ("QOSMaxWallDurationPerJobLimit", "tooLongForPriority"),
     ("PartitionNodeLimit", "tooManyNodes"),
     ("PartitionDown", "queueDown"),
     ("PartitionInactive", "queueClosed"),
