@@ -5,6 +5,8 @@ import random
 import shlex
 import subprocess
 
+import pytest
+
 from hpc_hub.core import config, remote
 from hpc_hub.core.ssh import SshMaster, scp_path
 from tests.helpers import SHELL_CHARS, LocalShell, random_text
@@ -114,3 +116,23 @@ def test_what_a_look_answers_is_read_whatever_else_the_shell_printed():
         for answer in ("@t=file", "@l=#!/usr/bin/env node", "@node="):
             lines.insert(rng.randrange(len(lines) + 1), answer)
         assert remote.parse_look("\n".join(lines)) == remote.Command("file", "node"), lines
+
+
+H33 = pytest.mark.xfail(strict=True, reason="H33: cd_part strips the spaces at either end of the folder, so a folder "
+                        "whose name ends in a space can't be the working folder (cd goes to 'trail' or fails)")
+
+
+@pytest.mark.parametrize("typed, there", [pytest.param("~/trail ", "trail ", marks=H33), ("~/ lead", " lead"),
+                                          ("~/both ", "both"), pytest.param("{tmp}/abs ", "abs ", marks=H33),
+                                          (" {tmp}/spaced", "spaced")])
+def test_cd_part_goes_into_a_folder_whose_name_ends_in_a_space(tmp_path, typed, there):
+    """H33: a folder named with a space at its end is gone into as it is; a space typed by mistake around a folder
+    that has none still lands in that folder."""
+    home = tmp_path / "home"
+    (home / there).mkdir(parents=True)
+    (tmp_path / there).mkdir()
+    (home / "trail").mkdir()
+    typed = typed.replace("{tmp}", str(tmp_path))
+    want = (tmp_path if "{tmp}" in typed or str(tmp_path) in typed else home) / there
+    res = _bash(f"{remote.cd_part(typed)} && pwd -P", home)
+    assert res.returncode == 0 and res.stdout[:-1] == str(want.resolve()), (typed, res.stdout, res.stderr)
