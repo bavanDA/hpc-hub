@@ -50,9 +50,6 @@ def test_a_cancelled_task_says_cancelled_not_failed():
 
 
 @pytest.mark.parametrize("code", ["PERMISSION_DENIED", "ENDPOINT_ERROR", "EXPIRED"])
-@pytest.mark.xfail(strict=True, reason="task_info reads the problem only from nice_status, which the Transfer API "
-                   "leaves empty or null for completed tasks; a FAILED task's reason is in fatal_error.code, so the "
-                   "row says only 'Failed' and the user can't tell a permission problem from an expired task")
 def test_a_failed_task_says_why(code):
     """Feature-test-plan A13 "Task states ... FAILED with faults (PERMISSION_DENIED ...)" and past bug
     globus-raw-errors: a failed copy says why, from the task document's fatal_error."""
@@ -88,8 +85,6 @@ def test_error_bodies_that_arent_globus_json_still_say_the_http_code(monkeypatch
 
 @pytest.mark.parametrize("body", [b"[]", b"null", b'"Bad gateway"', b"42", b'{"message": {"text": "x"}}',
                                   b'{"authorization_parameters": [1]}'])
-@pytest.mark.xfail(strict=True, reason="VA-gh1: _http calls err.get on whatever JSON the error body holds, so a "
-                   "list, null or string body raises AttributeError, not GlobusError")
 def test_an_error_body_that_is_json_of_another_shape_says_globus_error(monkeypatch, body):
     """VA-gh1 (variant of the JSON-shape bugs): a proxy's or gateway's error body that is JSON but not Globus's
     object is a GlobusError, never AttributeError; its message is always words."""
@@ -100,8 +95,6 @@ def test_an_error_body_that_is_json_of_another_shape_says_globus_error(monkeypat
 
 
 @pytest.mark.parametrize("body", [b"[]", b"null", b'"ok"'])
-@pytest.mark.xfail(strict=True, reason="VA-gh1 sibling: a 200 answer that is JSON but not an object is returned as "
-                   "it is, and the caller's .get raises AttributeError")
 def test_an_answer_that_is_json_of_another_shape_says_globus_error(monkeypatch, body):
     class Page(io.BytesIO):
         def __enter__(self):
