@@ -7,16 +7,23 @@
 #   cdoe    only an ended course group
 #   mdoe    only "noalloc" (can't run jobs)
 #   ndoe    no Slurm association at all
-# Run once slurmctld is up: the QoS name GPU types, which slurmdbd knows only after slurmctld told it.
+# "qos" before slurmctld starts (its queues name the QoS), "people" once it is up (a GPU type's TRES is known to
+# slurmdbd only after slurmctld told it).
 set -euo pipefail
 S=/opt/slurm/bin/sacctmgr
 add() { "$S" -i "$@" >/dev/null; }
 
-add add qos low UsageFactor=0 MaxWall=3-00:00:00 Priority=10
-add add qos standard UsageFactor=1 MaxWall=3-00:00:00 Priority=30 MaxTRESPU=gres/gpu:a100=1
-add add qos debug UsageFactor=0 MaxWall=00:30:00 MaxTRES=cpu=2,mem=2G MaxTRESPU=cpu=2,mem=2G MaxJobsPU=1
-add add qos course UsageFactor=1 MaxWall=3-00:00:00 MaxTRES=cpu=2,gres/gpu=1
-add add qos high_biglab UsageFactor=0 MaxWall=5-00:00:00 Priority=50
+if [ "${1:-}" = qos ]; then
+    add add qos low UsageFactor=0 MaxWall=3-00:00:00 Priority=10
+    add add qos standard UsageFactor=1 MaxWall=3-00:00:00 Priority=30
+    add add qos debug UsageFactor=0 MaxWall=00:30:00 MaxTRES=cpu=2,mem=2G MaxTRESPU=cpu=2,mem=2G MaxJobsPU=1
+    add add qos course UsageFactor=1 MaxWall=3-00:00:00 MaxTRES=cpu=2
+    add add qos high_biglab UsageFactor=0 MaxWall=5-00:00:00 Priority=50
+    exit 0
+fi
+
+add modify qos standard set MaxTRESPU=gres/gpu:a100=1
+add modify qos course set MaxTRES=cpu=2,gres/gpu=1
 
 add add account lab Description=lab Organization=fake
 add add account biglab Description=biglab Organization=fake

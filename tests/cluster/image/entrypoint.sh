@@ -5,7 +5,7 @@ set -euo pipefail
 role=${1:?role: dbd, ctld, node or login}
 
 wait_port() {  # host port
-    for _ in $(seq 1 120); do
+    for _ in $(seq 1 300); do
         if (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; then return 0; fi
         sleep 1
     done
@@ -39,7 +39,10 @@ dbd)
     ;;
 ctld)
     wait_port slurmdbd 6819
-    /opt/slurm/bin/sacctmgr -i add cluster fake >/dev/null || true  # there already after a restart
+    if [ ! -f /var/lib/slurm/.accounts ]; then
+        /opt/slurm/bin/sacctmgr -i add cluster fake >/dev/null
+        /usr/local/sbin/fake-accounts qos
+    fi
     gosu slurm /usr/sbin/slurmctld -D -i &
     ctld=$!
     wait_port localhost 6817
@@ -48,7 +51,7 @@ ctld)
             /opt/slurm/bin/sacctmgr -nP show tres type=gres | grep -q gpu:a100 && break
             sleep 1
         done
-        /usr/local/sbin/fake-accounts
+        /usr/local/sbin/fake-accounts people
         touch /var/lib/slurm/.accounts
     fi
     # the node states a cluster has on any day: one drained by the admins, one down
