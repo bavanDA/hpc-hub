@@ -141,15 +141,31 @@ OCSERV_FINISH = ('<?xml version="1.0" encoding="UTF-8"?>\n<config-auth client="v
                  'aggregate-auth-version="2"><auth id="success"><title>Success</title></auth></config-auth>')
 
 
+def openconnect_sends(cookie: str) -> str | None:
+    """What openconnect (cstp.c, http.c internal_split_cookies) puts after "Cookie: webvpn=" for a cookie given
+    with --cookie-on-stdin: split on ';', then each part on its first '=' (none: the whole part is webvpn's)."""
+    found = {}
+    for part in cookie.split(";"):
+        part = part.strip()
+        name, eq, value = part.partition("=")
+        if eq:
+            found.setdefault(name, value)
+        else:
+            found.setdefault("webvpn", part)
+    return found.get("webvpn")
+
+
+@pytest.mark.xfail(strict=True, reason="V04: ocserv's webvpn cookie is base64 and may end in '='; handed to "
+                   "openconnect bare, its first '=' splits it and the gateway gets no cookie ('no cookie found')")
 def test_the_app_page_takes_ocservs_webvpn_cookie():
-    cookies = ["webvpn=; Secure; HttpOnly", "webvpn=AbC123%2Fsession; Secure; HttpOnly",
+    cookies = ["webvpn=; Secure; HttpOnly", "webvpn=AbC+123/session==; Secure; HttpOnly",
                "webvpncontext=x; Secure"]
-    assert vpn_sso.parse_session(OCSERV_FINISH, cookies) == "AbC123%2Fsession"
+    assert openconnect_sends(vpn_sso.parse_session(OCSERV_FINISH, cookies)) == "AbC+123/session=="
 
 
 def test_the_session_token_still_comes_first():
     xml = OCSERV_FINISH.replace("</auth>", "</auth><session-token>tok-1</session-token>")
-    assert vpn_sso.parse_session(xml) == "tok-1"
+    assert openconnect_sends(vpn_sso.parse_session(xml)) == "tok-1"
 
 
 def test_no_token_and_no_cookie_is_still_refused():
