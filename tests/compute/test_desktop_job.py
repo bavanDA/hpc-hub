@@ -62,7 +62,7 @@ def test_no_vnc_server_says_so(tmp_path):
 @pytest.mark.parametrize("out,phase,port", [
     ("@@state PENDING|(Priority)|Priority\n@@done \n@@display \n@@error \n@@end\n", "queued", 0),
     ("@@state RUNNING|n0042|None\n@@done \n@@display \n@@error \n@@end\n", "starting", 0),
-    ("@@state RUNNING|n0042|None\n@@done \n@@display 3\n@@error \n@@end\n", "ready", 5903),
+    ("@@state RUNNING|n0042|None\n@@done \n@@display 3\n@@gate 41234\n@@error \n@@end\n", "ready", 41234),
     ("@@state \n@@done TIMEOUT\n@@display 3\n@@error \n@@end\n", "ended", 0),
 ])
 def test_states(out, phase, port):
@@ -94,11 +94,10 @@ def test_the_screen_size_stays_sane():
     assert "-geometry 7680x4320" in desktop_job.body(99999, 99999)
 
 
-GATED = pytest.mark.xfail(strict=True, reason="TM-C04: TurboVNC runs without -localhost, so its port on the node is "
-                          "open to every cluster user, behind an 8-character VNC password; no gate with a long key")
+# TM-C04: TurboVNC ran without -localhost, so its port on the node was open to every cluster user, behind an
+# 8-character VNC password, with no gate and no long key in front of it
 
 
-@GATED
 @on_linux_cluster
 def test_vnc_listens_on_the_node_itself_only_and_a_gate_with_a_long_key_stands_in_front(node, tmp_path):
     home, bin_ = node
@@ -112,7 +111,6 @@ def test_vnc_listens_on_the_node_itself_only_and_a_gate_with_a_long_key_stands_i
     assert stat.S_IMODE(os.stat(d / "key").st_mode) == 0o600 and (d / "gate.py").exists()
 
 
-@GATED
 def test_ready_means_the_gates_port_is_known():
     ready = desktop_job.status("777", "@@state RUNNING|n0042|None\n@@done \n@@display 3\n@@gate 41234\n@@error \n"
                                       "@@end\n")

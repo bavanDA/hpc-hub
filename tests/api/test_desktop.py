@@ -6,7 +6,8 @@ from hpc_hub.compute.slurm import Allocation, StopFailed
 from .test_tools import FakeHub, FakeSession, FakeSsh
 from .test_vscode import BusySlurm
 
-READY = "@@state RUNNING|n0042|None\n@@done \n@@display 3\n@@error \n@@end\n"
+READY = "@@state RUNNING|n0042|None\n@@done \n@@display 3\n@@gate 41234\n@@error \n@@end\n"
+OLDER = "@@state RUNNING|n0042|None\n@@done \n@@display 3\n@@gate \n@@error \n@@end\n"  # no gate: an older HPC Hub's
 
 
 @pytest.fixture
@@ -35,25 +36,24 @@ def test_one_desktop_per_cluster(env):
 
 
 def test_open_forwards_the_port_and_gives_the_viewer_its_way_in(env):
-    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n"})
+    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
     got = desktop.open_("wulver", "777")
-    assert env.s.ssh.forwarded == ("n0042", 5903)  # display 3
+    assert env.s.ssh.forwarded == ("n0042", 41234)  # the gate's port
     assert got["password"] == "Ab3dEf9h" and got["url"].startswith("ws://127.0.0.1:") and got["node"] == "n0042"
     assert desktop.open_("wulver", "777")["url"] == got["url"], "opening again reuses the bridge"
 
 
-@pytest.mark.xfail(strict=True, reason="TM-C04: open forwarded the VNC port itself, which every cluster user can reach")
 def test_open_forwards_the_gate_and_the_bridge_gives_it_the_key(env):
-    gated = READY.replace("@@error", "@@gate 41234\n@@error")
-    env.s.ssh.answers.update({"@@display": gated, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
+    """TM-C04: open forwarded the VNC port itself, which every cluster user could reach."""
+    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
     got = desktop.open_("wulver", "778")
     assert env.s.ssh.forwarded == ("n0042", 41234)
     assert desktop._bridges["wulver/778"].preface == b"k" * 40 and got["password"] == "Ab3dEf9h"
 
 
-@pytest.mark.xfail(strict=True, reason="TM-C04: an older desktop without a gate was opened straight to its VNC port")
 def test_a_desktop_of_an_older_hpc_hub_is_not_opened(env):
-    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n"})
+    """TM-C04: an older desktop without a gate was opened straight to its VNC port."""
+    env.s.ssh.answers.update({"@@display": OLDER, "/password": "Ab3dEf9h\n"})
     with pytest.raises(RuntimeError, match="older HPC Hub"):
         desktop.open_("wulver", "779")
     assert getattr(env.s.ssh, "forwarded", None) is None
@@ -67,7 +67,7 @@ def test_open_before_it_is_ready_says_so(env):
 
 
 def test_stop_ends_the_job_its_folder_and_the_bridge(env):
-    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n"})
+    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
     desktop.open_("wulver", "777")
     bridge = desktop._bridges["wulver/777"]
     desktop.stop("wulver", "777")
@@ -77,7 +77,7 @@ def test_stop_ends_the_job_its_folder_and_the_bridge(env):
 
 def test_stop_that_fails_keeps_the_desktop_and_says_so(env):
     """2026-12-07: Stop looked done while the job ran on: its folder and bridge stay, so it can be stopped again."""
-    env.s.ssh = BusySlurm({"@@display": READY, "/password": "Ab3dEf9h\n"})
+    env.s.ssh = BusySlurm({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
     desktop.open_("wulver", "12345")
     with pytest.raises(StopFailed, match="^Couldn't stop job 12345. It may still be running.$"):
         desktop.stop("wulver", "12345")

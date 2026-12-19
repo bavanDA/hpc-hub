@@ -149,9 +149,9 @@ class Gate:
         self.proc.wait()
 
 
-@pytest.mark.xfail(strict=True, reason="TM-C04: the desktop's VNC server listens on the node for anyone on the "
-                   "cluster, behind an 8-character VNC password; nothing stands in front of it")
 def test_the_gate_lets_only_the_key_through(tmp_path):
+    """TM-C04: the desktop's VNC server listened on the node for anyone on the cluster, behind an 8-character VNC
+    password, with nothing in front of it."""
     gate = Gate(tmp_path)
     try:
         assert gate.port != 0

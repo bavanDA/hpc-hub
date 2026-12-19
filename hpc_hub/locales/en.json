@@ -7471,6 +7471,7 @@
       "alreadyRunning": "You already have a desktop on {cluster} (job {job}). Open that one, or stop it first",
       "notReady": "The desktop isn't ready yet",
       "noPassword": "Could not read the desktop's password on the cluster",
+      "noGate": "This desktop was started by an older HPC Hub, which left it open to the cluster's other users. Stop it and start a new one.",
       "title": "Desktop on {cluster} · {node}"
     },
     "terminals": {
