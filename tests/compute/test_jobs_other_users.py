@@ -64,20 +64,32 @@ def shell(tmp_path):
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="L07: HPCHUB_FAILED is searched in the whole output, which in the group scope "
-                   "holds other members' job names: a job named with a line HPCHUB_FAILED fails the list")
 @pytest.mark.parametrize("scope", [jobs.GROUP, jobs.ALL])
 def test_another_members_job_name_never_reads_as_squeue_failing(shell, scope):
+    """L07: HPCHUB_FAILED was searched in the whole output, which in the group scope holds other members' job names:
+    a job named with a line HPCHUB_FAILED failed the list."""
     listed = jobs.list_jobs(shell, scope, account="lab" if scope == jobs.GROUP else "")
     assert {j.job_id for j in listed} >= {"812", "810"}
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="VA-p15: a job name with a newline starts what reads as a row of its own, "
-                   "so another member can put a fake job in your list")
 @pytest.mark.parametrize("scope", [jobs.GROUP, jobs.ALL])
 def test_another_members_job_name_never_makes_a_row_of_its_own(shell, scope, monkeypatch):
+    """VA-p15: a job name with a newline started what read as a row of its own, so another member could put a fake
+    job in your list."""
     monkeypatch.setattr(jobs, "FAILED", "HPCHUB_FAILED_NOT_IN_THE_NAME")  # only the fake row here
     listed = jobs.list_jobs(shell, scope, account="lab" if scope == jobs.GROUP else "")
     assert sorted(j.job_id for j in listed) == ["810", "811", "812"]
     assert next(j for j in listed if j.job_id == "811").user == "mallory"
+
+
+@on_linux_cluster
+def test_your_history_still_lists_and_still_says_when_sacct_failed(shell, tmp_path):
+    """The history's rows (sacct, yours only) carry no tag; its marker does."""
+    (tmp_path / "sacct").write_text("#!/bin/sh\necho '5|old|jdoe|general|COMPLETED|01:00|02:00:00|2|8G|n1|standard|"
+                                    "billing=2,cpu=2'\n")
+    (tmp_path / "sacct").chmod(0o755)
+    assert [j.job_id for j in jobs.list_jobs(shell, jobs.HISTORY)] == ["5"]
+    (tmp_path / "sacct").write_text("#!/bin/sh\necho 'sacct: error: Socket timed out' >&2\nexit 1\n")
+    with pytest.raises(jobs.SlurmError):
+        jobs.list_jobs(shell, jobs.HISTORY)
