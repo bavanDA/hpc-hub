@@ -91,6 +91,24 @@ A test build (no publish) ticks only the systems it needs: Linux alone is the de
 builds work on any branch (only builds of `main` are signed), never wait for each other, and reuse the frozen backend
 when no Python changed.
 
+### Immutable releases
+
+The repository is meant to have GitHub's **immutable releases** setting on (Settings, General, Releases). It applies
+only to releases published after it is turned on: such a release's files and tag can't be changed, and its tag can
+never be used again, even after the release is deleted. So a mistake in a release means the next version, never a
+second try at the same one. The **Build** workflow fits this:
+
+- **A release** is made as a draft with every file in `out/`, checked to have as many files as `out/`, and only then
+  published (and made the latest). If the count is wrong it stays a draft and nothing is published; delete the draft
+  (`gh release delete v<version> --yes`, which is allowed because it was never published) and run it again.
+- **The rolling `beta` release** was published before the setting, so it stays mutable and each beta (and quick fix)
+  updates its files in place. The workflow never makes it: if `beta` is missing, a new one would be immutable and no
+  later beta or quick fix could update it, so the beta run stops with an error instead. Then an admin turns
+  immutability off (Settings, General, Releases, or `gh api -X DELETE repos/bavanDA/hpc-hub/immutable-releases`),
+  makes the beta release once (`gh release create beta --prerelease --title beta --notes beta --target main`), runs
+  the beta again, and turns immutability back on (`gh api -X PUT repos/bavanDA/hpc-hub/immutable-releases`). Never
+  delete the `beta` release.
+
 ## Betas
 
 A fix can reach people who turned on **Beta updates** (Settings, HPC Hub) within minutes, without a release: merge it
