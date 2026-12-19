@@ -1,13 +1,17 @@
 # The mutation job's Python libraries, Python 3.12 on Linux, made by python .github/ci/mutation.py lock
-# from requirements.in, sha256 b9405532b48cffe4b8f68399f7937e535f04725fc090c0eb584e899327ce15a6. Don't edit: change that file and run it.
+# from requirements.in, sha256 6597542c1f8b2a8c73253b13f947c0251564e19f61bc973c223de8e9f89d090e. Don't edit: change that file and run it.
 altgraph==0.17.5 \
     --hash=sha256:c87b395dd12fabde9c99573a9749d67da8d29ef9de0125c7f536699b4a9bc9e7 \
     --hash=sha256:f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597
-    # via pyinstaller
-asyncssh==2.25.0 \
-    --hash=sha256:2626c70f7af6f1fece861d5cd00126cf438746f3df5260faf60c4a2dbc2b3cb4 \
-    --hash=sha256:361d3021960ad426a9fca3d2f07d3afbced6f4aa7d29f3c8148ac829a4fdb789
-    # via -r .github/ci/mutation/../../../packaging/requirements-backend.txt
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   pyinstaller
+asyncssh==2.24.2 \
+    --hash=sha256:2e580c8a03a39f1d0e02b29b9cfd0a26ef8f0fd1c262dc5305ecd0e9a80d7db8 \
+    --hash=sha256:d55e313d66717a697d940f55adf5eeef7d740b4b7d177fe004212ee98e337bef
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   -r .github/ci/mutation/../../../packaging/requirements-backend.txt
 cffi==2.1.1 \
     --hash=sha256:046bfc24911b37851ee1b51aab8bffe713d89c68c6a057b09484ce9fd5f69b4e \
     --hash=sha256:06c72bb76605a4b0cd0aad6930b69d4baf7dd5d806cfc409b824191099700e66 \
@@ -109,7 +113,9 @@ cffi==2.1.1 \
     --hash=sha256:f8ec5e643a9a937f64e1999eb9f75d072263751912dc5cd06d3c85f8f44be7c3 \
     --hash=sha256:fb92203a88b3d3053034db775110081c49d28be6551923805e039924093761e4 \
     --hash=sha256:fcd22650c908d7b7da162bbfaab594a1227a15d1643a98c68b122ac642fa2264
-    # via cryptography
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   cryptography
 click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 \
     --hash=sha256:9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4
@@ -299,36 +305,48 @@ cryptography==51.0.1 \
     --hash=sha256:f9c18c710877eb0207015c39cc5bb13d923072e3410fa21c0f8dbccd78ca4ef7 \
     --hash=sha256:fe98363c62de07fa9ac1644432df4981eeefede15d14284b75dd365493b0a4dd
     # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
     #   -r .github/ci/mutation/../../../packaging/requirements-backend.txt
     #   asyncssh
     #   secretstorage
 iniconfig==2.3.1 \
     --hash=sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960 \
     --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
-    # via pytest
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   pytest
 jaraco-classes==3.4.0 \
     --hash=sha256:47a024b51d0239c0dd8c8540c6c7f484be3b8fcf0b2d85c13825780d3b3f3acd \
     --hash=sha256:f662826b6bed8cace05e7ff873ce0f9283b5c924470fe664fff1c2f00f581790
-    # via keyring
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   keyring
 jaraco-context==6.1.2 \
     --hash=sha256:bf8150b79a2d5d91ae48629d8b427a8f7ba0e1097dd6202a9059f29a36379535 \
     --hash=sha256:f1a6c9d391e661cc5b8d39861ff077a7dc24dc23833ccee564b234b81c82dfe3
-    # via keyring
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   keyring
 jaraco-functools==4.6.0 \
     --hash=sha256:880c577ec9720b3a052d5bc611fb9f2269b3d87902ef42440df443b88e443280 \
     --hash=sha256:99e3dc0060c5cbe8fcd1cdb36258e2a65ca40f1566b2033b12abb1bb44dd3c30
-    # via keyring
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   keyring
 jeepney==0.9.0 \
     --hash=sha256:97e5714520c16fc0a45695e5365a2e11b81ea79bba796e26f9f1d178cb182683 \
     --hash=sha256:cf0e9e845622b81e4a28df94c40345400256ec608d0e55bb8a3feaa9163f5732
     # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
     #   -r .github/ci/mutation/../../../packaging/requirements-backend.txt
     #   keyring
     #   secretstorage
 keyring==25.7.0 \
     --hash=sha256:be4a0b195f149690c166e850609a477c532ddbfbaed96a404d4e43f8d5e2689f \
     --hash=sha256:fe01bd85eb3f8fb3dd0405defdeac9a5b4f6f0439edbb3149577f244a2e8245b
-    # via -r .github/ci/mutation/../../../packaging/requirements-backend.txt
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   -r .github/ci/mutation/../../../packaging/requirements-backend.txt
 libcst==1.10.0 \
     --hash=sha256:00dedc4c202f6558f5be0cc552b2a9e3da52e15703b0ca9a2ee545e732c6df8e \
     --hash=sha256:082bccad07576b4a01d9fadad139cc7478fe0ad46657e50aa6bb056479bd60e3 \
@@ -418,6 +436,7 @@ more-itertools==11.2.1 \
     --hash=sha256:35a7377edd1dd6608dcb2cdf534ded55ea32d49448875ad042cd3f879fb1ded0 \
     --hash=sha256:cbf08fd0af284dc69718b9b76a8e6203df624d70209ea511e4219d350c856f63
     # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
     #   jaraco-classes
     #   jaraco-functools
 mutmut==3.10.0 \
@@ -428,6 +447,7 @@ packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
     --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
     # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
     #   pyinstaller
     #   pyinstaller-hooks-contrib
     #   pytest
@@ -438,15 +458,20 @@ platformdirs==4.16.0 \
 pluggy==1.7.0 \
     --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec \
     --hash=sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8
-    # via pytest
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   pytest
 pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
-    # via cffi
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   cffi
 pygments==2.21.0 \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
     --hash=sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c
     # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
     #   pytest
     #   rich
     #   textual
@@ -463,16 +488,21 @@ pyinstaller==6.22.3 \
     --hash=sha256:a2b6fc26601e8c2596c3d54981566934a3382e85d05d0fe91b55b6a8dcc6b282 \
     --hash=sha256:ea240b5dfa831ff673c97505eee0ec24670bccf71396c83109440348944c83d0 \
     --hash=sha256:f82d0fb89f21c3ed6f482ee16f341bc59e8a31dbabb9bae9ef04e53ade4dc0d9
-    # via -r .github/ci/mutation/../../../packaging/requirements-backend.txt
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   -r .github/ci/mutation/../../../packaging/requirements-backend.txt
 pyinstaller-hooks-contrib==2026.11 \
     --hash=sha256:20709535dc4e30d19b1767097ce622f40e12c3112b88d084a1289d01f1183f1b \
     --hash=sha256:f7e95f6fccc8a7120464fb3cd2bcaad8e89009665290cedb1e72231fc0314de8
-    # via pyinstaller
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   pyinstaller
 pytest==9.2.0 \
     --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588 \
     --hash=sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b
     # via
-    #   -r .github/ci/mutation/requirements.in
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   -r .github/ci/mutation/../../../packaging/requirements-test.txt
     #   mutmut
 pyyaml==6.0.5 \
     --hash=sha256:00c1e74dbc5ce2b78be70ec547d311b31b7598f8eb5b0375a5925431f7e6e71b \
@@ -555,10 +585,34 @@ rich==15.0.0 \
     --hash=sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb \
     --hash=sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36
     # via textual
+ruff==0.17.8 \
+    --hash=sha256:2d0b10cb54b8b27767f1d1e4380be7073e35782706b8558b647f06d81769182b \
+    --hash=sha256:32e7799f9786c9247209890d60192fb13a79dba6fbf3563b4fa36e045e46ec4e \
+    --hash=sha256:4df43606bfb61b83e832f78b561b77b9906e4204699ed55e56b0c5ad1fa7fb4b \
+    --hash=sha256:50575bffb2dca4d030675804713f9530aa96d5051af66311d42e5d791c80fdbe \
+    --hash=sha256:587f1062e2ad0edcee1531ec91658b4fc2380c3773c7ea94db4a4d9348002efe \
+    --hash=sha256:5f911a0f292b81f9c22c5f1631e8aae7eca27a504297a49215af2eb42282bfbd \
+    --hash=sha256:6dc7334818f4479f68919e4e18ecc4c17915738c738b7d3124724b64356213f0 \
+    --hash=sha256:7e7c2dfccb55165da4030be2bef959aaf5e5d80aa8b4e47c6d37089ef3fcf909 \
+    --hash=sha256:8113402adfdac5d658656755bc8c56f457d28a9396aa6668c97d14df7f6a46d2 \
+    --hash=sha256:8e95a0096bebf3ac5d6eb70e10ec8c72be80d33591d6edd1c5c6bc999650f248 \
+    --hash=sha256:905fbc444636ab1625d9344b7a73053224a1012d18341d589cdce69b8f924c04 \
+    --hash=sha256:94fd372d8e90cb23893354cc2225efcc36620659b7ecbb3c993d16c1ef1c0dae \
+    --hash=sha256:9c84f91cdd882f8ac036c1fb18f9db3dd22f4dd7c8bb3cb293269a2c11aca71c \
+    --hash=sha256:a075991ca59c12f20d78c89e4e461449ef91e5eb723d62aa8a471caaa753c35c \
+    --hash=sha256:c7bd5ecaa7d7546b337e0219be60a935b1bb9ef390fa337c7879b691bc022824 \
+    --hash=sha256:c868910abb6414d441e2fd2107c26ab535f54989c9801db3779b15a4a35f92df \
+    --hash=sha256:e38042321446dd24bd5204cab6aac498f01565ee4710d84c0ffaa1bc092a8a24 \
+    --hash=sha256:fa99ad7d33d49ef792889959f9916ca37cf4ad87f5b796a36ab0dbd3c31c1e40
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   -r .github/ci/mutation/../../../packaging/requirements-test.txt
 secretstorage==3.5.0 \
     --hash=sha256:0ce65888c0725fcb2c5bc0fdb8e5438eece02c523557ea40ce0703c266248137 \
     --hash=sha256:f04b8e4689cbce351744d5537bf6b1329c6fc68f91fa666f60a380edddcd11be
-    # via keyring
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   keyring
 setproctitle==1.3.8 \
     --hash=sha256:09cb645c6ae440286391e256203fc03522b3b0f55fda8219f698abb5c447cce7 \
     --hash=sha256:0a582308ba43afa7233d28243d9d1212e11c81d3c187a43929ec0cb70c4781c5 \
@@ -664,7 +718,9 @@ setproctitle==1.3.8 \
 setuptools==84.2.1 \
     --hash=sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc \
     --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
-    # via pyinstaller
+    # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
+    #   pyinstaller
 textual==8.2.8 \
     --hash=sha256:267375fd402dc8d981457212efa71f0e3365fd17bba144ba9bb3ed7563cb374a \
     --hash=sha256:3f106a9fbc73e39dd266c9712432087de78a6d644084c7c241d6a25c3169115b
@@ -673,5 +729,6 @@ typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
     # via
+    #   -c .github/ci/mutation/../../../packaging/test-locks/test-linux.txt
     #   asyncssh
     #   textual

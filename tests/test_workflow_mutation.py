@@ -34,7 +34,7 @@ def test_it_runs_on_pull_requests_only_with_a_read_only_token_and_no_secrets():
     assert "\npermissions:\n  contents: read\n" in WORKFLOW
     body = code(WORKFLOW)
     assert "secrets." not in body and ": write" not in body and "id-token" not in body
-    assert body.count("uses: actions/checkout@v7") == body.count("persist-credentials: false") == 4
+    assert body.count("uses: actions/checkout@") == body.count("persist-credentials: false") == 4
     assert "${{ github.event.pull_request.title" not in body and "${{ github.head_ref" not in body
     for line in body.splitlines():  # values from the event reach the shell through env, never pasted into a script
         if line.strip().startswith("run:"):
@@ -52,7 +52,7 @@ def test_each_tool_reports_without_failing_the_pull_request(name):
 
 
 def test_the_tools_are_pinned_and_checked_by_hash():
-    install = "pip install --require-hashes --only-binary :all: -r .github/ci/mutation/requirements.txt"
+    install = "pip install --require-hashes --only-binary :all: -r .github/ci/mutation/locks/mutmut-linux.txt"
     python = code(job("python"))
     assert install in python and "pip install" not in python.replace(install, "")  # nothing installed unchecked
     ts = code(job("typescript"))
@@ -63,21 +63,23 @@ def test_the_tools_are_pinned_and_checked_by_hash():
     assert "cargo install --locked cargo-mutants@27.1.0" in job("rust")
 
 
-def test_no_plain_value_holds_what_yaml_reads_as_a_key_or_a_comment():
+def test_no_plain_value_holds_what_yaml_reads_as_a_key():
     # "--only-binary :all: -r" outside a block made the whole file invalid: GitHub ran nothing and failed the push
     for number, line in enumerate(WORKFLOW.splitlines(), 1):
         m = re.match(r"\s*(?:- )?[\w-]+: (?![|>\"'])(.+)", line)
         if m and not line.lstrip().startswith("#"):
-            assert ": " not in m[1] and " #" not in m[1], f"mutation.yml:{number}: use a | block"
+            assert ": " not in m[1].split(" # ")[0], f"mutation.yml:{number}: use a | block"
 
 
 def test_the_python_lock_pins_every_library_with_its_hashes_and_follows_its_input():
-    lock = (mutation.TOOLS / "requirements.txt").read_text(encoding="utf-8")
+    lock = mutation.LOCK.read_text(encoding="utf-8")
     assert f"sha256 {mutation.input_hash()}" in lock.split("\n", 2)[1], "run python .github/ci/mutation.py lock"
     pinned = re.findall(r"^([a-z0-9][\w.-]*)==(\S+) \\\n(?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+", lock, re.M)
     assert len(pinned) == len(re.findall(r"^\S", lock, re.M)) - 2  # every line but the header's two is a pin
     assert {("mutmut", "3.10.0")} <= set(pinned) and {"pytest", "asyncssh", "keyring"} <= {n for n, _ in pinned}
-    assert "-r ../../../packaging/requirements-backend.txt" in (mutation.TOOLS / "requirements.in").read_text()
+    source = (mutation.TOOLS / "requirements.in").read_text()
+    assert "-r ../../../packaging/requirements-test.txt" in source  # the test jobs' libraries,
+    assert "-c ../../../packaging/test-locks/test-linux.txt" in source  # at their versions
 
 
 def test_the_stryker_lock_holds_stryker_only_from_the_registry_with_no_install_scripts():

@@ -1,6 +1,6 @@
-# The Python libraries of the mutation job (.github/workflows/mutation.yml): the backend's, pytest and mutmut.
-# Edited by hand; python .github/ci/mutation.py lock turns it into requirements.txt, which the job installs with
-# pip install --require-hashes.
--r ../../../packaging/requirements-backend.txt
-pytest
+# The Python libraries of the mutation job (.github/workflows/mutation.yml): the test jobs' (the backend's, pytest,
+# ruff) at the versions of their lock, and mutmut. Edited by hand; python .github/ci/mutation.py lock turns it into
+# locks/mutmut-linux.txt, which the job installs with pip install --require-hashes.
+-r ../../../packaging/requirements-test.txt
+-c ../../../packaging/test-locks/test-linux.txt
 mutmut==3.10.0

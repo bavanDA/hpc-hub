@@ -6,10 +6,10 @@ TypeScript, cargo-mutants --in-diff for Rust, on changed code only, reporting an
     python .github/ci/mutation.py mutmut-config     setup.cfg for mutmut, from $FILES and $TESTS
     python .github/ci/mutation.py summary TOOL PATH  Markdown for $GITHUB_STEP_SUMMARY: mutmut's results, Stryker's
                                                     JSON report, or the folder of cargo-mutants' outputs
-    python .github/ci/mutation.py lock              .github/ci/mutation/requirements.txt from requirements.in:
+    python .github/ci/mutation.py lock              .github/ci/mutation/locks/mutmut-linux.txt from requirements.in:
                                                     exact versions with their hashes (needs uv)
 
-The tools are pinned with hashes: mutmut and pytest in .github/ci/mutation/requirements.txt, Stryker in
+The tools are pinned with hashes: mutmut and pytest in .github/ci/mutation/locks/mutmut-linux.txt, Stryker in
 .github/ci/mutation/package-lock.json (npm install --package-lock-only in that folder after a change).
 """
 
@@ -30,6 +30,7 @@ CRATES = ("app/src-tauri", "app/vpn-helper")
 COPIED = ["bin/", "packaging/", ".github/", "app/", "server/", "mobile/src/", "wiki/", "README.md", "FEATURES.md"]
 NOT_CODE = re.compile(r"(\.test\.tsx?|\.d\.ts)$|/(demo|fixtures|testdata)/")
 TOOLS = ROOT / ".github" / "ci" / "mutation"
+LOCK = TOOLS / "locks" / "mutmut-linux.txt"
 PYTHON = "3.12"  # the python job's python-version
 PLATFORM = "x86_64-manylinux_2_35"  # ubuntu-24.04 has glibc 2.39; 2.35 as packaging/lock_deps.py
 
@@ -43,7 +44,7 @@ def lock() -> None:
     uv = shutil.which("uv")
     if not uv:
         raise SystemExit("uv is needed: https://docs.astral.sh/uv/getting-started/installation/")
-    out = TOOLS / "requirements.txt"
+    out = LOCK
     subprocess.run([uv, "pip", "compile", "--quiet", "--generate-hashes", "--only-binary", ":all:",
                     "--python-platform", PLATFORM, "--python-version", PYTHON, "--no-header",
                     str((TOOLS / "requirements.in").relative_to(ROOT)), "-o", str(out.relative_to(ROOT))],
