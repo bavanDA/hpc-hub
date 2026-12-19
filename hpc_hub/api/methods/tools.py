@@ -208,8 +208,9 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
             progress(cluster, f"Could not set remote control: {e}")
     # a new Claude or Cursor chat gets its id now: the tmux name ends in its start, so the Chat view finds its file
     session_id = str(uuid.uuid4()) if a in (catalog.CLAUDE, catalog.CURSOR) and not chat_id else ""
-    # agy picks its chat's id itself: its tab gets a tag of its own, which names its log (agents/chat_agy.py)
-    new = secrets.token_hex(4) if a is catalog.AGY else time.strftime("%H%M%S")
+    # agy picks its chat's id itself: its tab gets a tag of its own, which names its log (agents/chat_agy.py); a new
+    # Codex chat too: random, not the clock, so two started in one second are two tmux sessions (VA-p18)
+    new = secrets.token_hex(4)
     tag = (chat_id or session_id)[:8] or new  # one tmux session per chat
     while label.strip().startswith(f"{a.name} · "):  # a chat saved under its tab's title: "Claude · Claude · survey"
         label = label.strip().removeprefix(f"{a.name} · ")
@@ -330,9 +331,15 @@ def installer_script(name: str, how: str, cmd: str, done: str, path: bool = True
     ])
 
 
+def stamp() -> str:
+    """A tab name's end: the time, for people, and 4 random hex digits, so two tabs started in one second (two clicks,
+    or the laptop and the phone, which share the cluster's tmux) are two sessions (VA-p19)."""
+    return time.strftime("%H%M%S") + secrets.token_hex(2)
+
+
 def install_tab(s, key: str, title: str, script: str, color: str = "") -> dict:
     """A terminal tab on the login node that runs script, so you watch it."""
-    name = f"hpchub-install-{key}-{time.strftime('%H%M%S')}"
+    name = f"hpchub-install-{key}-{stamp()}"
     line = tmux.open_line(name, f"bash -c {shlex.quote(script)}", title, color)
     return {"argv": s.ssh.argv(line, tty=True), "name": name, "node": "", "title": title, "color": color}
 
@@ -373,6 +380,6 @@ def ask_start(cluster: str, folder: str, out: str, prompt: str, agents: list[str
         permissions.migrate_quietly(s.ssh)
     ask = ask_all.Ask(folder, out, prompt, [(a, getattr(s.cfg, a.id)) for a in picked_agents], bool(discuss))
     title = f"Ask all · {prompt.strip().splitlines()[0][:40]}"
-    tab = _tab(s, node, f"hpchub-ask-{node.job_id}-{time.strftime('%H%M%S')}", ask_all.command(ask), folder, title,
+    tab = _tab(s, node, f"hpchub-ask-{node.job_id}-{stamp()}", ask_all.command(ask), folder, title,
                tmux.AGENT_COLORS["ask"])
     return {**tab, "out": out}
