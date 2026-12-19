@@ -43,6 +43,17 @@ def test_a_release_and_a_beta_attest_every_file_before_publishing():
     assert all("out/*" in s[i] for i in published)  # what is published is what was attested
 
 
+
+def test_the_release_carries_its_signed_build_record():
+    s = steps(job("build.yml", "release"))
+    attest = only(s, ATTEST)
+    assert "\n        id: records\n" in s[attest]
+    record = only(s, ".intoto.jsonl")
+    assert "BUNDLE: ${{ steps.records.outputs.bundle-path }}" in s[record]
+    assert s[record].rstrip().endswith('run: cp "$BUNDLE" "out/HPC-Hub_${V}.intoto.jsonl"')
+    published = [i for i, st in enumerate(s) if "gh release " in st]
+    assert attest < record < min(published)  # in out/, so both publish steps upload it
+
 def test_only_the_jobs_that_publish_can_make_attestations():
     for workflow, name in (("build.yml", "installers"), ("build.yml", "tests"), ("quick-fix.yml", "build")):
         assert "id-token" not in job(workflow, name) and "attestations:" not in job(workflow, name)

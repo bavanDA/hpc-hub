@@ -376,9 +376,17 @@ jobs:
       # A build record for every file the release gets (installers, update files, latest.json, the install scripts,
       # SHA256SUMS.txt), made before anything is published: no record, no release
       - name: Build records of the release files
+        id: records
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: out/*
+      - name: The build record as a release file
+        # the signed build record itself goes out with the release too (a Sigstore bundle of the SLSA provenance,
+        # one JSON line): gh attestation verify <file> --repo bavanDA/hpc-hub --bundle HPC-Hub_<version>.intoto.jsonl
+        # checks a download offline, and OpenSSF Scorecard's Signed releases check looks for it
+        env:
+          BUNDLE: ${{ steps.records.outputs.bundle-path }}
+        run: cp "$BUNDLE" "out/HPC-Hub_${V}.intoto.jsonl"
       - name: Publish the beta
         if: inputs.beta
         env:

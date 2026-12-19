@@ -83,6 +83,9 @@ Check the file's build record with the [GitHub CLI](https://cli.github.com):
 gh attestation verify <file> --repo bavanDA/hpc-hub
 ```
 
+Releases from now on also carry the build record as `HPC-Hub_<version>.intoto.jsonl`. Download it too and add
+`--bundle HPC-Hub_<version>.intoto.jsonl` to check without asking GitHub for the record.
+
 Then check its SHA-256 against `SHA256SUMS.txt` from the same release:
 
 - Linux: `sha256sum -c --ignore-missing SHA256SUMS.txt`
