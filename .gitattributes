@@ -1,2 +1,4 @@
 # Shell scripts keep LF on Windows checkouts too (CI runs them in MSYS2 bash)
 *.sh text eol=lf
+# The openconnect locks too: fetch_openconnect_msys2_pins.sh reads them in MSYS2 bash
+packaging/vpn/*.lock text eol=lf
