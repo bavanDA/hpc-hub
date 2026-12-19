@@ -312,7 +312,8 @@ def main(argv: list[str]) -> int:
     lab = Lab(run)
     if cmd == "up":
         lab.start()
-        print(f"lab up; jdoe's password: {lab.secrets.password}")
+        # its password isn't printed or written anywhere new: the duo container has it (LAB_PASSWORD)
+        print(f"lab up; user jdoe, password: docker compose -p {PROJECT} exec duo printenv LAB_PASSWORD")
         return 0
     if cmd == "down":
         lab.stop()
