@@ -2,10 +2,12 @@
 salloc, which group is billed, which priority is named, what stops before Slurm, and what Slurm refuses."""
 
 import threading
+import time
 from dataclasses import replace
 
 import pytest
 
+from hpc_hub.compute import limits
 from hpc_hub.connect.session import State
 
 from .signin import SMALL, limits_read, node, wait
@@ -24,12 +26,52 @@ def test_a_node_is_granted_with_what_was_asked(cluster, sessions):
     assert "mem=1G" in job.get("ReqTRES", job.get("TRES", ""))
 
 
-def test_the_first_connect_that_asks_a_node_gets_one(cluster, sessions):
-    """Nothing kept from before: the limits are read on a thread while the node is asked for at once."""
+RACE = ("bug: with no limits kept from before (a first sign-in on this computer), they are read on a thread of their "
+        "own, and a node asked for before that read ends (a node on connect, an agent's extra node) is fitted without "
+        "them: no QoS is named, and on a cluster whose groups have no default QoS (Wulver) Slurm refuses it with "
+        "'Invalid qos specification'")
+
+
+@pytest.fixture
+def slow_limits(monkeypatch):
+    """sinfo and sacctmgr slow to answer (a busy login node): the limits come 8 s after sign-in."""
+    fetch = limits.fetch
+
+    def slow(*args, **kwargs):
+        time.sleep(8)
+        return fetch(*args, **kwargs)
+    monkeypatch.setattr(limits, "fetch", slow)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=RACE)
+def test_the_first_connect_that_asks_a_node_gets_one(cluster, sessions, slow_limits):
     s, rec = sessions.connect(request_node_on_connect=True)
     wait(s, rec, lambda x: x.state == State.CONNECTED and not (x._thread and x._thread.is_alive()))
     assert s.allocation, f"{s.detail}\n{rec.text()}"
     assert cluster.job(s.allocation.job_id)["QOS"] == "standard"
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason=RACE)
+def test_an_extra_node_asked_for_right_after_sign_in_gets_one(cluster, sessions, slow_limits):
+    s, rec = sessions.connect()
+    got, done = [], threading.Event()
+    s.extra_node("hpc-hub-claude", lambda a, why: (got.append((a, why)), done.set()))
+    assert done.wait(120)
+    assert got[0][0], got[0][1]
+
+
+def test_a_node_on_connect_once_the_limits_are_kept_gets_one(cluster, sessions):
+    """The usual sign-in: the limits kept from the last one are there at once, and the QoS is named from them."""
+    s, rec = sessions.connect()
+    limits_read(s, rec)
+    gone = threading.Event()
+    s.disconnect(gone.set)
+    assert gone.wait(60)
+    again, rec = sessions.connect(cid=s.cfg.id, request_node_on_connect=True)
+    assert again.limits and again.limits.partitions  # from limits.cached, before any read
+    wait(again, rec, lambda x: x.state == State.CONNECTED and not (x._thread and x._thread.is_alive()))
+    assert again.allocation, f"{again.detail}\n{rec.text()}"
+    assert cluster.job(again.allocation.job_id)["QOS"] == "standard"
 
 
 def test_the_default_group_is_billed_when_none_is_named(cluster, sessions):
@@ -235,6 +277,7 @@ def test_a_node_whose_job_was_ended_elsewhere_is_noticed(cluster, sessions):
 
 def test_an_extra_node_is_a_job_of_its_own_kept_apart(cluster, sessions):
     s, rec = sessions.connect()
+    limits_read(s, rec)
     got = []
     done = threading.Event()
     s.extra_node("hpc-hub-claude", lambda a, why: (got.append((a, why)), done.set()))
