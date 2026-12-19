@@ -10,7 +10,8 @@ from .job_text import joined
 from .slurm import SlurmError
 
 SAFE = re.compile(r"^[A-Za-z0-9_.,:=+-]*$")
-CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")  # a newline would end the #SBATCH line it is on (L10); a tab is a space
+# a newline would end the #SBATCH line it is on (L10); a tab is a space
+CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 PLAIN = re.compile(r"[^\s'\"\\#]*")
 TIME = re.compile(r"^(\d+-)?\d{1,2}(:\d{2}){0,2}$")
 

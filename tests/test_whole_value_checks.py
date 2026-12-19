@@ -95,6 +95,7 @@ def test_a_chat_id_with_a_newline_after_it_is_not_kept():
 def test_the_cluster_side_agy_reader_checks_the_whole_tag():
     """chat_agy.SCRIPT runs on the cluster: its tag goes into a path it globs and opens."""
     import re
+
     from hpc_hub.agents import chat_agy
     line = next(ln for ln in chat_agy.SCRIPT.splitlines() if ln.startswith("tag = tag if "))
     for tag, kept in (("abcdef12", True), ("abcdef12\n", False), ("abcdef1", False)):
