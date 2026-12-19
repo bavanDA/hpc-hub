@@ -1,8 +1,6 @@
 //! Quick fixes (hpc_hub/core/quickfix.py downloads them): the window's files and the backend's Python for exactly
 //! this version, kept in the app's data folder. The window's files come from the fix first, then from the build;
-//! the backend gets the fix's Python through HPC_HUB_QUICKFIX_PY (packaging/backend.py), and each of its processes
-//! checks the kept zip beside that folder again and imports from the bytes it checked (hpc_hub/core/fixload.py),
-//! never from the loose py/, which is yours to change after this start's check.
+//! the backend gets the fix's Python through HPC_HUB_QUICKFIX_PY (packaging/backend.py).
 //!
 //! Nothing installed is trusted as it lies on disk: the data folder is yours to write, so anything there could have
 //! been changed since it was installed. Every start checks the kept zip (fix.zip) against the update key again,
