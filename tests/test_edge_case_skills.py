@@ -67,10 +67,15 @@ def test_the_loop_keeps_its_limits():
 def test_only_the_edge_case_skills_are_shared_from_dot_claude():
     def ignored(path: str) -> bool:
         return subprocess.run(["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT).returncode == 0
-    assert not ignored(".claude/skills/edge-case-hunter/SKILL.md")
-    assert not ignored(".claude/skills/edge-case-verifier/SKILL.md")
+    for shared in (".claude/skills/edge-case-hunter/SKILL.md", ".claude/skills/edge-case-hunter/scope.py",
+                   ".claude/skills/edge-case-hunter/checklists.md", ".claude/skills/edge-case-verifier/SKILL.md"):
+        assert not ignored(shared), shared
+    # main ignored .claude/ at any depth; the re-include for the two skills must not undo that below the root
     for local in (".claude/settings.local.json", ".claude/settings.json", ".claude/skills/tdd/SKILL.md",
-                  ".claude/agents/x.md"):
+                  ".claude/skills/tdd/x", ".claude/agents/x.md", "app/.claude/settings.local.json",
+                  "mobile/.claude/settings.json", "hpc_hub/.claude/x", "a/b/.claude/x",
+                  ".claude/skills/edge-case-hunter/settings.local.json",
+                  ".claude/skills/edge-case-verifier/.claude/settings.json"):
         assert ignored(local), local
 
 

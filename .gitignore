@@ -27,6 +27,9 @@ mutants.out.old/
 /.claude/skills/*
 !/.claude/skills/edge-case-hunter/
 !/.claude/skills/edge-case-verifier/
+# and every .claude/ folder below the root, and Claude Code's local settings anywhere
+/*/**/.claude/
+settings.local.json
 .env
 *.log
 .idea/
