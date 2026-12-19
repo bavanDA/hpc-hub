@@ -3,6 +3,7 @@ with any label or folder, a node that didn't answer while its job runs, and the 
 /proc/net/dev or with no disks. Seeded random cases, the same on every run."""
 
 import json
+import os
 import random
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import pytest
 
 from hpc_hub.terminals import marks, monitor, tmux
 from hpc_hub.terminals import workspace as ws
-from tests.helpers import CASES, random_text
+from tests.helpers import CASES, GNU_PATH, random_text
 
 
 def json_value(rng: random.Random, depth: int = 0):
@@ -208,7 +209,7 @@ def fake_host(tmp_path: Path, net: bool, df: str) -> tuple[str, dict]:
     script = (monitor.SCRIPT.replace("/proc/", f"{proc}/").replace("/sys/class/net", f"{tmp_path}/sys/class/net")
               .replace(f"sleep {monitor.INTERVAL}", "sleep 0").replace(f"-lt {monitor.MAX_SAMPLES}", "-lt 3"))
     assert script.count(str(proc)) == 4 and "-lt 3" in script and "sleep 0" in script  # every read is the fake's
-    return script, {"PATH": f"{bin_}:/usr/bin:/bin"}
+    return script, {"PATH": os.pathsep.join([str(bin_), *GNU_PATH, "/usr/bin", "/bin"])}  # macOS: GNU timeout
 
 
 def samples(script: str, env: dict) -> list[dict]:
