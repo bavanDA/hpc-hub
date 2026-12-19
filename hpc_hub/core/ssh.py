@@ -4,13 +4,15 @@ Every desktop (Windows, macOS, Linux) and the phone use the closed login, ssh_as
 keeper, ssh_keeper.py, on a desktop): no other program can ride it. This module's own SshMaster is the OpenSSH
 ControlMaster that Linux and macOS used until 2026-12-19: its socket (cm-<cluster> in runtime_dir()) let any program
 running as you run commands on the cluster with your login, no password or Duo asked. It is used now only when
-HPC_HUB_SSH=openssh asks for it (tests/connect/fake_bin/ssh stands in for OpenSSH in the tests).
+HPC_HUB_SSH=openssh asks for it (tests/connect/fake_bin/ssh stands in for OpenSSH in the tests), and
+close_old_masters() ends one an older HPC Hub left running.
 """
 
 import os
 import re
 import shlex
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -20,7 +22,7 @@ from collections.abc import Callable
 from . import ssh_bridge, tunnels
 from .config import ClusterConfig
 from .fastshell import NODE_SLOTS, FastShell, FastShellError
-from .paths import no_window, runtime_dir
+from .paths import WINDOWS, no_window, runtime_dir
 from .text import t
 
 COMMON = [
@@ -506,6 +508,43 @@ def backend() -> str:
     """asyncssh, the closed login, on every system. HPC_HUB_SSH=openssh brings back the OpenSSH ControlMaster, whose
     socket any program running as you can use: for the tests' OpenSSH stand-in, never the app's own choice."""
     return os.environ.get("HPC_HUB_SSH") or "asyncssh"
+
+
+OLD_SOCKETS = "cm-*"  # SshMaster.control_path
+
+
+def close_old_masters(log: Callable[[str], None]) -> int:
+    """End the OpenSSH ControlMasters an older HPC Hub left running on Linux or macOS (until 2026-12-19 every login was
+    one), and remove their sockets: through one any program running as you could run commands on the cluster with
+    your login, without a password or Duo. You sign in once more instead. Nothing when the OpenSSH login is the one
+    in use (HPC_HUB_SSH=openssh). Gives how many sockets were closed."""
+    if WINDOWS or backend() == "openssh":
+        return 0
+    try:
+        found = sorted(runtime_dir().glob(OLD_SOCKETS))
+    except (OSError, RuntimeError) as e:  # no runtime folder of yours: then no socket of HPC Hub's is in it either
+        log(f"ssh: couldn't look for logins left open by an older HPC Hub: {type(e).__name__}: {e}")
+        return 0
+    closed = 0
+    for path in found:
+        try:
+            if not stat.S_ISSOCK(path.lstat().st_mode):
+                continue
+        except OSError:  # quiet: gone meanwhile, which is the aim
+            continue
+        try:  # the host is a placeholder: with -O, ssh only talks to the master on the socket
+            subprocess.run(["ssh", "-o", "ControlMaster=no", "-S", str(path), "-O", "exit", "--", "old-login"],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=CONTROL_WAIT, **no_window())
+        except (OSError, subprocess.TimeoutExpired) as e:  # removing the socket below still locks it
+            log(f"ssh: asking an older HPC Hub's SSH login ({path.name}) to end failed: {type(e).__name__}: {e}")
+        try:
+            path.unlink(missing_ok=True)  # once gone, no program can reach a master still running
+        except OSError as e:
+            log(f"ssh: couldn't remove an older HPC Hub's SSH socket {path}: {type(e).__name__}: {e}")
+            continue
+        closed += 1
+        log(f"ssh: closed an SSH login an older HPC Hub left open ({path.name}): other programs could use it")
+    return closed
 
 
 def new_master(cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None],

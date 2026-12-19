@@ -5,6 +5,7 @@ login is asyncssh's (core/ssh_async.py, in the SSH keeper on a desktop): nothing
 a loopback port runs only what comes with HPC Hub's own token. The cluster is tests/fake_sshd.py."""
 
 import json
+import os
 import shutil
 import socket
 import stat
@@ -12,11 +13,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 asyncssh = pytest.importorskip("asyncssh")
 
+from hpc_hub.api.hub import Hub  # noqa: E402
 from hpc_hub.connect import prompts  # noqa: E402
 from hpc_hub.core import paths, ssh, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
@@ -134,3 +137,48 @@ def test_what_hpc_hub_starts_itself_still_rides_the_login(login, sshd, tmp_path)
                 c.sendall(b"ping")
                 conn.sendall(conn.recv(10).upper())
                 assert c.recv(10) == b"PING"
+
+
+@pytest.fixture
+def fake_ssh(tmp_path, monkeypatch):
+    """An ssh on PATH that writes down what it was asked."""
+    log = tmp_path / "ssh.log"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "ssh").write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    (bin_dir / "ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return log
+
+
+@pytest.mark.skipif(WINDOWS, reason="no OpenSSH ControlMaster on Windows, ever")
+def test_an_older_hpc_hubs_open_login_is_closed(short_runtime, fake_ssh, monkeypatch):
+    """After the update the ControlMaster an older HPC Hub left running is ended and its socket removed, so it
+    stops being a way in: you sign in once more instead."""
+    monkeypatch.delenv("HPC_HUB_SSH", raising=False)
+    old = short_runtime / "cm-wulver"
+    listening = socket.socket(socket.AF_UNIX)
+    listening.bind(str(old))
+    listening.listen()
+    note = short_runtime / "cm-notes"  # not a socket: not HPC Hub's login, left alone
+    note.write_text("x")
+    lines: list[str] = []
+    try:
+        monkeypatch.setenv("HPC_HUB_SSH", "openssh")  # the OpenSSH login asked for: its sockets are in use
+        assert ssh.close_old_masters(lines.append) == 0 and old.exists()
+        monkeypatch.delenv("HPC_HUB_SSH")
+        assert ssh.close_old_masters(lines.append) == 1
+    finally:
+        listening.close()
+    assert not old.exists() and note.exists()
+    assert fake_ssh.read_text().split() == ["-o", "ControlMaster=no", "-S", str(old), "-O", "exit", "--", "old-login"]
+    assert any("an older HPC Hub left open (cm-wulver)" in line for line in lines)
+
+
+@pytest.mark.skipif(WINDOWS, reason="no OpenSSH ControlMaster on Windows, ever")
+def test_the_app_closes_them_when_it_starts(monkeypatch):
+    monkeypatch.setenv("HPC_HUB_SSH_PERSIST", "0")
+    called = []
+    monkeypatch.setattr(ssh, "close_old_masters", lambda log: called.append(log) or 0)
+    Hub._adopt_all(SimpleNamespace(sessions={}))
+    assert len(called) == 1
