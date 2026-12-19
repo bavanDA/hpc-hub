@@ -44,7 +44,7 @@ def _valid_jobs(jobs: list[dict], checks: list[dict]) -> list[dict]:
     out, seen = [], set()
     for job in jobs:
         name = str(job.get("name", ""))
-        if not NAME.match(name) or name in RESERVED:
+        if not NAME.fullmatch(name) or name in RESERVED:
             checks.append({"ok": False, "text": t("backend.multirun.plan.badName", job=name)})
         elif name in seen:
             checks.append({"ok": False, "text": t("backend.multirun.plan.sameName", job=name)})

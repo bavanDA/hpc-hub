@@ -32,7 +32,7 @@ def new_id(now: float | None = None) -> str:
 
 
 def check_id(scan_id: str) -> str:
-    if not ID.match(scan_id or ""):
+    if not ID.fullmatch(scan_id or ""):
         raise ValueError(f"Not a backup id: {scan_id!r}")
     return scan_id
 

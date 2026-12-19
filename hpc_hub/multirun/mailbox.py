@@ -63,7 +63,7 @@ def parse(text: str) -> tuple[float, list[Request]]:
     for part in rest.split(MARK)[1:]:
         name, _, body = part.partition("\n")
         rid = name.strip().removeprefix("req-").removesuffix(".json")
-        if not ID.match(rid):
+        if not ID.fullmatch(rid):
             continue  # not hpchub's: an answer could not be named after it
         try:
             got = json.loads(body)
@@ -85,7 +85,7 @@ def answer_command(rid: str, answer: dict) -> str:
     """Writes the answer under another name first, then puts it in place and takes the request away. That name is
     this shell's own: two answers to one request at once (HPC Hub open on two computers) each put a whole one in
     place; with one name for both, an answer cut short could (hpchub failed, 2026-12-13 test run)."""
-    if not ID.match(rid):
+    if not ID.fullmatch(rid):
         raise ValueError(f"Not a request id: {rid!r}")
     data = base64.b64encode(json.dumps({"id": rid, **answer}, default=str).encode()).decode()
     return (f'd="$HOME"/{FOLDER}; mkdir -p "$d" && cd "$d" && echo {data} | base64 -d > .res-{rid}.$$.tmp && '
@@ -94,7 +94,7 @@ def answer_command(rid: str, answer: dict) -> str:
 
 def waiting_command(rid: str) -> str:
     """Exit code 0 while hpchub still waits for this answer (it takes its request back when it gives up)."""
-    if not ID.match(rid):
+    if not ID.fullmatch(rid):
         raise ValueError(f"Not a request id: {rid!r}")
     return f'test -f "$HOME"/{FOLDER}/req-{rid}.json'
 
