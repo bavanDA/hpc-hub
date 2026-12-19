@@ -74,8 +74,11 @@ const h1 = (s) => s.run('return Array.from(document.querySelectorAll("h1"), (h) 
 
 async function smoke(s) {
   await step('the window opens and loads the page', async () => {
-    await until('the page to load', async () => (await s.run('return document.readyState')) === 'complete')
-    assert.equal(await s.title(), 'HPC Hub')
+    // WebView2 is on about:blank first, ready and untitled, until the window opens the app's page
+    await until('the page to load', async () =>
+      (await s.run('return location.protocol !== "about:" && document.readyState')) === 'complete')
+    console.log(`page: ${await s.run('return location.href')}`)
+    await until('the title', async () => (await s.title()) === 'HPC Hub', 10_000)
     assert.equal(await s.run('return "__TAURI_INTERNALS__" in window'), true, 'the page is not in the Tauri window')
     await until('React to draw', () => s.run('return document.getElementById("root").childElementCount > 0'))
     await s.run(WATCH)
