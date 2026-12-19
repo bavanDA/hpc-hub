@@ -1,6 +1,7 @@
 """The History tab's git, run for real against small repositories in a temporary folder (LocalShell stands in for
 the cluster). jdoe and asmith are made up."""
 
+import json
 import os
 import subprocess
 import time
@@ -414,3 +415,31 @@ def test_untracked_file_names_are_not_options_to_find(repo, sh):
     (repo / "-size").write_text("y" * (11 << 20))  # over BIG: left out of the version, found by its own name
     names = git(repo, "ls-tree", "-r", "--name-only", saved.snapshot(sh, str(repo), "Test")["commit"]).split()
     assert "-size" not in names and "0out" in names
+
+
+def test_a_tampered_sync_record_runs_no_shell(repo, sh, tmp_path, monkeypatch):
+    # sync.json lives in .git/hpc-hub: its commit ids go to git as data, quoted, never as shell (review of #65, N5)
+    monkeypatch.chdir(tmp_path)
+    gitdir = repo / ".git"
+    (gitdir / "hpc-hub").mkdir(exist_ok=True)
+    head = git(repo, "rev-parse", "HEAD").strip()
+    for stage in ("pull", "back"):
+        st = {"root": str(repo), "git_dir": str(gitdir), "orig": f"{head};touch PWNED_orig", "stage": stage,
+              "aside": f"{head}$(touch PWNED_aside)", "files": []}
+        (gitdir / "hpc-hub" / "sync.json").write_text(json.dumps(st))
+        try:
+            sync.stop(sh, str(repo))
+        except GitError:
+            pass  # git refuses the ids: fine, as long as no shell ran
+        assert not list(tmp_path.glob("PWNED*")), stage
+
+
+def test_rev_checked_names_and_git_ids_are_quoted_too():
+    import importlib
+    import inspect
+    for name in ("saved", "branches", "pdfdiff", "git", "sync.stop", "sync.push", "sync.status", "sync.record"):
+        module = importlib.import_module(f"hpc_hub.latex.{name}")
+        src = inspect.getsource(module)
+        for bare in ("{st['orig']}", "{st['aside']}", "{v['hash']}", "{snap['commit']}", "{_ref(b)}", "{ref} ",
+                     "{new_commit}", "{old_commit}", "{head} ", "{aside} ", "{aside}^", "{before} "):
+            assert bare not in src, f"{module.__name__}: {bare} goes to the shell unquoted"
