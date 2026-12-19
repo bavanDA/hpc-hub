@@ -42,6 +42,14 @@ SKIP = ("exec", "wait", "write_stdin", "request_user_input", "request_user_input
 # Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {file, offset, since}. Prints one JSON object.
 SCRIPT = r'''
 import base64, glob, json, os, sys, time
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
 READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
 TURN_TAIL, TURN_STALE = int(sys.argv[5]), int(sys.argv[6])
@@ -103,10 +111,9 @@ if not path or not ours(path):
 offset = int(a.get("offset", -1))
 if a.get("since"):  # after /new Codex writes a new file, in the same folder
     here = cwd_of(path)
-    newer = [p for p in glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl"))
-             if p != path and ours(p) and os.path.getmtime(p) >= a["since"] and cwd_of(p) == here]
+    newer = [p for m, p in aged(glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl")))
+             if p != path and ours(p) and m >= a["since"] and cwd_of(p) == here]
     if newer:
-        newer.sort(key=os.path.getmtime)
         path, offset = newer[-1], 0
 try:
     size = os.path.getsize(path)

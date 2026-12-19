@@ -56,6 +56,8 @@ def test_claude_where_finds_the_chat_with_a_dangling_link_beside_it(tmp_path):
 def test_the_claude_usage_card_stays_with_a_dangling_chat_link(tmp_path):
     """VA-ls2: agent_usage.read_claude sorted by getmtime: the Claude card was dropped."""
     d = claude_chat(tmp_path)
+    with open(d / f"{TAG}-0000-good.jsonl", "a") as f:  # what Claude logs of its limits: the card shows them
+        f.write(json.dumps({"type": "system", "rate_limits": {"five_hour": {"utilization": 0.25}}}) + "\n")
     line = f"python3 -c {shlex.quote(agent_usage.SCRIPT)}"
     assert "claude" in [a["id"] for a in answer(tmp_path, line)["agents"]]
     dangling(d, "old.jsonl")
@@ -117,7 +119,11 @@ def agy_chats(home):
     conv = home / ".gemini" / "antigravity-cli" / "conversations"
     conv.mkdir(parents=True)
     import sqlite3
-    sqlite3.connect(conv / f"{UUID}.db").close()
+    con = sqlite3.connect(conv / f"{UUID}.db")  # as agy writes it (tests/agents/test_chat_agy.py store)
+    con.execute("create table steps (idx integer primary key, step_type integer, status integer, step_payload blob)")
+    con.execute("create table trajectory_metadata_blob (id text primary key, data blob)")
+    con.commit()
+    con.close()
     os.symlink(conv / "gone.db", conv / f"{UUID[:-1]}b.db")
     return conv
 

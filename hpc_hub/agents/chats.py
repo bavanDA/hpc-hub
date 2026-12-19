@@ -13,6 +13,14 @@ LIMIT = 60
 # Runs on the cluster (python3 3.6+). Reads only the head and tail of each chat file.
 SCRIPT = r'''
 import glob, json, os, sys
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 CHUNK = 262144
 def chunk(f, size, end):
     if end:
@@ -33,10 +41,13 @@ def text(c):
     return c.strip() if isinstance(c, str) else ""
 def claude(limit):
     files = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))
-    files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    files = [p for _, p in reversed(aged(files))]
     out = []
     for path in files[:limit]:
-        st = os.stat(path)
+        try:
+            st = os.stat(path)
+        except OSError:  # quiet: the chat went away while listed
+            continue
         cid = os.path.basename(path)[:-6]
         # size: the conversation, its subagents and saved tool output, and its edit history
         size = st.st_size
@@ -93,10 +104,13 @@ def codex(limit):
     except OSError:  # quiet: no Claude history file: no titles from it
         pass
     files = glob.glob(os.path.expanduser("~/.codex/sessions/*/*/*/rollout-*.jsonl"))
-    files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    files = [p for _, p in reversed(aged(files))]
     out = []
     for path in files[:limit]:
-        st = os.stat(path)
+        try:
+            st = os.stat(path)
+        except OSError:  # quiet: the chat went away while listed
+            continue
         cid = os.path.basename(path)[-42:-6]
         chat = {"id": cid, "mtime": int(st.st_mtime), "size": st.st_size, "cwd": "", "first": "",
                 "title": names.get(cid, ""), "last": ""}
