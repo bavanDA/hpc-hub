@@ -30,9 +30,12 @@ _HEADER = re.compile(r"(?im)^([ \t]*(?:proxy-)?(?:authorization|cookie|set-cooki
 _BEARER = re.compile(r"(?i)\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}")
 _URL_LOGIN = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@")
 # key=value, key: value and "key": "value" where the key names a secret (acSamlv2Token=..., "password": "...")
+# (--pass=, --otp=: a flag's dashes; passcode=, pin=: Duo's and a card's codes). A quoted value stays in its quotes,
+# so what follows it is never taken as part of the value when the text is scrubbed again.
 _KEY_VALUE = re.compile(
-    r"""(?i)(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|cookie"""
-    r"""|session[_-]?id)[\w.-]*|pass|pwd|pw|otp|totp)["']?[ \t]*[:=][ \t]*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;&"'}\]]+)""")
+    r"""(?i)(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie"""
+    r"""|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)"""
+    r"""(?:(")[^"\n]*"|(')[^'\n]*'|[^\s,;&"'}\]]+)""")
 _TOKENS = re.compile(
     r"\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*"  # a JWT
     r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}"
@@ -57,6 +60,11 @@ def _ip(m: re.Match) -> str:
     return "<ip>"
 
 
+def _key_value(m: re.Match) -> str:
+    quote = m.group(2) or m.group(3) or ""
+    return f"{m.group(1)}{quote}{HIDDEN}{quote}"
+
+
 def _names(text: str, known: Known) -> str:
     """Each name as a whole word (jdoe in /home/jdoe or jdoe_old, not in jdoex), any case, the longest first in one
     pass, so a computer called jdoe-laptop becomes <host>, not <user>-laptop."""
@@ -71,6 +79,21 @@ def _names(text: str, known: Known) -> str:
     return pattern.sub(lambda m: places[m.group(0).lower()], text)
 
 
+WORD_MAX = 8192  # longer than any token: a word a cut goes through is kept whole up to this
+
+
+def cut_words(text: str, n: int) -> str:
+    """text cut to about n characters before scrub(): the cut moves to the end of the word it goes through, so the
+    patterns see a token whole, never a part too short to look like one. A word longer than WORD_MAX is no token
+    and is cut where it is (app/src/components/report/diskLog.ts cutWords does the same)."""
+    if len(text) <= n:
+        return text
+    head = text[:n]
+    rest = re.match(r"\S*", text[n:n + WORD_MAX + 1]).group(0)
+    word = len(re.search(r"\S*\Z", head[-WORD_MAX - 1:]).group(0)) + len(rest)
+    return head + rest if word <= WORD_MAX else head
+
+
 def scrub(text: str, known: Known | None = None) -> str:
     """The text with secrets hidden and personal names replaced by placeholders."""
     known = known or Known()
@@ -81,7 +104,7 @@ def scrub(text: str, known: Known | None = None) -> str:
     text = _HEADER.sub(lambda m: m.group(1) + HIDDEN, text)
     text = _BEARER.sub(lambda m: f"{m.group(1)} {HIDDEN}", text)
     text = _URL_LOGIN.sub(lambda m: f"{m.group(1)}<user>:{HIDDEN}@", text)
-    text = _KEY_VALUE.sub(lambda m: m.group(1) + HIDDEN, text)
+    text = _KEY_VALUE.sub(_key_value, text)
     text = _TOKENS.sub(HIDDEN, text)
     text = _EMAIL.sub("<email>", text)
     for home in sorted((h.rstrip("/\\") for h in known.homes if len(h) > 1), key=len, reverse=True):

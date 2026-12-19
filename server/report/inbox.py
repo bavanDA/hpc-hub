@@ -61,7 +61,7 @@ def account_of(header: str | None) -> str:
     """What is kept for the site token a report came with: its SHA-256 with the bot's prefix, or "" for none (a
     header that isn't a site token is left out, and the report still comes in)."""
     token = (header or "").strip()
-    if not SITE_TOKEN.match(token):
+    if not SITE_TOKEN.fullmatch(token):
         return ""
     return hashlib.sha256(("hpc-hub-app:" + token).encode()).hexdigest()
 
@@ -92,7 +92,7 @@ BUG_LIMITS = {"title": 200, "fixed_in": 40, "test": 200, "note": 2000}
 def save_bug(con: sqlite3.Connection, body: dict) -> dict:
     """Make or change a bug: its label (id), title, status, the version that fixed it, the test that keeps it fixed."""
     bug_id = body.get("id", "")
-    if not isinstance(bug_id, str) or not LABEL.match(bug_id):
+    if not isinstance(bug_id, str) or not LABEL.fullmatch(bug_id):  # fullmatch: "$" takes a final newline too
         raise ValueError("id: a label like windows-ssh-key (a-z, 0-9 and -)")
     old = con.execute("SELECT title, status, fixed_in, test, note FROM bugs WHERE id=?", (bug_id,)).fetchone()
     bug = dict(zip(["title", "status", "fixed_in", "test", "note"], old or ["", "open", "", "", ""]))
@@ -100,7 +100,7 @@ def save_bug(con: sqlite3.Connection, body: dict) -> dict:
         if k in body:
             if not isinstance(body[k], str):
                 raise ValueError(f"{k} must be text")
-            bug[k] = body[k].strip()[:n]
+            bug[k] = text(body[k].strip()[:n])
     if "status" in body:
         if body["status"] not in STATUSES:
             raise ValueError(f"status is one of {', '.join(STATUSES)}")
@@ -267,6 +267,12 @@ def shot_file(rid: str) -> Path | None:
     return Path(f)
 
 
+def text(v: str) -> str:
+    """v as text sqlite can store: JSON may carry a lone UTF-16 surrogate (\\ud83d, half of a cut emoji, as
+    JSON.stringify writes it), which no UTF-8 can hold; it becomes U+FFFD."""
+    return v.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def clean(body: dict) -> dict:
     """The fields we keep, as text within their limits; ValueError for a report that isn't one."""
     out = {}
@@ -274,7 +280,7 @@ def clean(body: dict) -> dict:
         v = body.get(k, "")
         if not isinstance(v, str):
             raise ValueError(f"{k} must be text")
-        out[k] = v[:n]
+        out[k] = text(v[:n])
     if out["kind"] not in ("error", "user"):
         raise ValueError("kind must be error or user")
     if not (out["text"].strip() or out["error"].strip()):
@@ -360,20 +366,40 @@ class Inbox(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def body(self, most: int, too_big: str) -> dict | None:
+        """The request's JSON object, or None after answering why not. Every step on what the client sent is in
+        here, so none can end the handler without an answer: a Content-Length that is no number (411), too big
+        (413), JSON nested deeper than Python's recursion limit, or no object (400)."""
+        length = (self.headers.get("Content-Length") or "").strip()
+        if not length.isdigit():
+            self.answer(411 if not length else 400, {"error": "Say the body's length in Content-Length"})
+            return None
+        n = int(length)
+        if n <= 0 or n > most:
+            self.answer(413, {"error": too_big})
+            return None
+        try:
+            body = json.loads(self.rfile.read(n))
+        except (ValueError, RecursionError) as e:  # UnicodeDecodeError is a ValueError
+            self.answer(400, {"error": "Send a JSON object" if isinstance(e, RecursionError) else
+                              f"Not JSON: {str(e)[:200]}"})
+            return None
+        if not isinstance(body, dict):
+            self.answer(400, {"error": "Send a JSON object"})
+            return None
+        return body
+
     def owner_post(self) -> None:
         """The board's changes: a bug (/v1/bugs) or a report's label (/v1/label)."""
         if not self.owner():
             return self.answer(401, {"error": "Not here"})
-        n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0 or n > 100_000:
-            return self.answer(413, {"error": "Too big"})
+        body = self.body(100_000, "Too big")
+        if body is None:
+            return None
         try:
-            body = json.loads(self.rfile.read(n))
-            if not isinstance(body, dict):
-                raise ValueError("Send a JSON object")
             with _db_lock:
                 done = save_bug(self.con, body) if self.path == "/v1/bugs" else label(self.con, body)
-        except (ValueError, UnicodeDecodeError) as e:
+        except ValueError as e:  # sqlite's UnicodeEncodeError too
             return self.answer(400, {"error": str(e)})
         self.answer(200, done)
 
@@ -382,15 +408,12 @@ class Inbox(BaseHTTPRequestHandler):
             return self.owner_post()
         if self.path != "/v1/reports":
             return self.answer(404, {"error": "Not here"})
-        n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0 or n > MAX_BODY:
-            return self.answer(413, {"error": "The report is too big"})
+        body = self.body(MAX_BODY, "The report is too big")
+        if body is None:
+            return None
         try:
-            body = json.loads(self.rfile.read(n))
-            if not isinstance(body, dict):
-                raise ValueError("Send a JSON object")
             fields, shot = clean(body), screenshot(body)
-        except (ValueError, UnicodeDecodeError) as e:
+        except ValueError as e:
             return self.answer(400, {"error": str(e)})
         who, now = self.who(), int(time.time())
         with _db_lock:
@@ -400,14 +423,18 @@ class Inbox(BaseHTTPRequestHandler):
             if used() > FULL:
                 return self.answer(507, {"error": "The inbox is full. Try again later"})
             rid = time.strftime("%Y%m%d-") + secrets.token_hex(3)
-            if shot:
-                (STATE / "shots").mkdir(exist_ok=True)
-                (STATE / "shots" / f"{rid}.png").write_bytes(shot)
-            self.con.execute("INSERT INTO reports (id, received, who, kind, text, error, log, page, app, platform, os, "
-                             "contact, shot, account) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                             (rid, now, who, *[fields[k] for k in LIMITS], int(bool(shot)),
-                              account_of(self.headers.get(ACCOUNT_HEADER))))
-            self.con.commit()
+            try:  # a full disk or a taken id: still an answer, and the app says to try again
+                if shot:
+                    (STATE / "shots").mkdir(exist_ok=True)
+                    (STATE / "shots" / f"{rid}.png").write_bytes(shot)
+                self.con.execute("INSERT INTO reports (id, received, who, kind, text, error, log, page, app, platform, "
+                                 "os, contact, shot, account) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                 (rid, now, who, *[fields[k] for k in LIMITS], int(bool(shot)),
+                                  account_of(self.headers.get(ACCOUNT_HEADER))))
+                self.con.commit()
+            except (sqlite3.Error, OSError):
+                self.con.rollback()
+                return self.answer(503, {"error": "The report could not be kept. Try again later"})
         self.answer(201, {"id": rid})
 
     def do_GET(self):

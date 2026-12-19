@@ -112,11 +112,6 @@ def test_scrubbing_twice_changes_nothing_on_generated_logs():
         assert scrub(once, known) == once, (case, text, once)
 
 
-@pytest.mark.xfail(strict=True, reason="scrub() leaves a quoted secret as `password=<hidden>` but the closing "
-                   "quote goes with it, so the `)` or `.` right after becomes part of an unquoted value the second "
-                   "time and is eaten: `Login(username='jdoe', password='x')` scrubs to `...password=<hidden>)` "
-                   "and then to `...password=<hidden>`. report.send scrubs the shown report again, so what is sent "
-                   "is not what was shown")
 @pytest.mark.parametrize("line", ["Login(username='jdoe', password='hunter2')",
                                   'requests.post(url, token="abc123def").json()'])
 def test_a_python_repr_with_a_secret_scrubs_the_same_twice(line):

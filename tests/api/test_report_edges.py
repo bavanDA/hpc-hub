@@ -79,9 +79,6 @@ def test_a_200_that_is_not_the_inbox_answer_is_never_taken_as_sent(made_up, monk
     assert e.value.args[0].key == "backend.report.unreadable"
 
 
-@pytest.mark.xfail(strict=True, reason="report.send scrubs the shown report again, and scrub() is not idempotent on "
-                   "a quoted secret followed by `)`: the log line `Login(username='jdoe', password='x')` is shown as "
-                   "`...password=<hidden>)` and sent as `...password=<hidden>` (see test_scrub_props.py)")
 def test_the_report_sent_is_the_report_the_window_showed(made_up, monkeypatch):
     """report.py: "report.send posts what was shown"; scrub.py: "what the person reads is what leaves"."""
     shown = report.preview(kind="user", lines=["kept Login(username='jdoe', password='s3cret-pw') for later"])
@@ -135,9 +132,6 @@ DEEP = 1_900_000
 
 @pytest.mark.parametrize("body", [b"[" * DEEP + b"]" * DEEP,
                                   b'{"kind": "user", "text": "x", "extra": ' + b"[" * DEEP + b"]" * DEEP + b"}"])
-@pytest.mark.xfail(strict=True, reason="inbox.py do_POST catches only ValueError/UnicodeDecodeError around "
-                   "json.loads; a body nested deeper than Python's recursion limit raises RecursionError, the "
-                   "handler thread dies and the connection closes with no answer (nginx then says 502 to the app)")
 def test_a_body_nested_too_deep_is_turned_down_with_an_answer(inbox, body):
     """inbox.py clean(): a report that isn't one is a 400 with the reason; anyone on the internet can post one."""
     base, _ = inbox
@@ -145,9 +139,6 @@ def test_a_body_nested_too_deep_is_turned_down_with_an_answer(inbox, body):
     assert code == 400 and "error" in out
 
 
-@pytest.mark.xfail(strict=True, reason="a lone surrogate escape (\\ud800) is valid JSON and json.loads keeps it, "
-                   "clean() lets it through, and sqlite's INSERT raises UnicodeEncodeError outside the try: the "
-                   "report gets no answer at all. JSON.stringify in the window writes a cut emoji this way")
 @pytest.mark.parametrize("field", ["text", "os", "contact"])
 def test_text_with_a_lone_surrogate_gets_an_answer(inbox, field):
     """Every report gets an answer the app can say (report._refused): 201 with an id, or 4xx with the reason."""

@@ -68,6 +68,25 @@ The `release` job then makes a normal GitHub release `v<version>` with the insta
 (`HPC-Hub_<version>_backend_<system>.cdx.json`, made by `packaging/sbom.py` from `packaging/locks/`). It must not be a pre-release: `releases/latest` skips those, so the
 apps would never see it. Everyone running an earlier version gets the Update button within half a day.
 
+### Who reads what a release publishes
+
+A release, or a change to one, reaches all of these; check each one when the files or their names change.
+
+| Reader | What it reads |
+|---|---|
+| Installed desktop apps (stable) | `releases/latest/download/latest.json`, at start and twice a day |
+| Installed desktop apps (beta) | `releases/download/beta/latest.json` |
+| Quick fixes | `beta/quick-fix.json`, `beta/quick-fix-release.json` and `quick-fix-<n>.zip`, every minute |
+| `install.sh`, `install.ps1` | the installer and `SHA256SUMS.txt` of the same release |
+| People downloading by hand | the installers, checked with `gh attestation verify` |
+| The site hpchub.staylazy.app | its install and phone guides link into the releases; it also takes the app's bug reports (`/report`) and the community sign-in (`/community`) |
+
+The site runs outside this repository's checks, on its own server behind Cloudflare. Its configuration is kept
+here: `server/report/nginx-hpchub.conf` (the site: HTTPS only, the report and community locations and their
+limits), `server/report/cloudflare-realip.conf` (visitors' real addresses, which the inbox's lockout and the limits
+count by), `server/report/nginx-community-limit.conf`, and `server/report/hpchub-report.service` with
+`server/report/inbox.py` (the report inbox). A change to the site is made here first, then copied to the server.
+
 ### How users check a download
 
 Every file the updater installs (the AppImage, `.deb`, `.rpm`, the Windows installers, the Mac `.app.tar.gz`) goes
