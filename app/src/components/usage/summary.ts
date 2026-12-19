@@ -13,11 +13,12 @@ export const busiest = <T extends Account>(list: T[]): T | null =>
 /** 1463 of 2048 GB -> '1.4 of 2 TB'; small ones stay in GB. */
 export function storageSize(r: StorageRow): string {
   const tb = (gb: number) => Number((gb / 1024).toFixed(1)).toString()
+  const big = (gb: number) => Math.round(gb) >= 1000  // as n() shows it: 999.6 GB is 1 TB, never "1,000 GB"
   if (!r.quota) {
-    return r.used >= 1000 ? t('clusters.usage.summary.tbUsed', { used: tb(r.used) })
+    return big(r.used) ? t('clusters.usage.summary.tbUsed', { used: tb(r.used) })
       : t('clusters.usage.summary.gbUsed', { used: n(r.used) })
   }
-  return r.quota >= 1000 ? t('clusters.usage.summary.tbOf', { used: tb(r.used), quota: tb(r.quota) })
+  return big(r.quota) ? t('clusters.usage.summary.tbOf', { used: tb(r.used), quota: tb(r.quota) })
     : t('clusters.usage.summary.gbOf', { used: n(r.used), quota: n(r.quota) })
 }
 
