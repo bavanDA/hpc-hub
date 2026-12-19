@@ -70,3 +70,12 @@ def test_a_clipboard_program_that_fails_is_logged(monkeypatch):
     monkeypatch.setattr(local_clipboard.subprocess, "run", stuck)
     assert local_clipboard._run(["wl-paste", "--list-types"]) == ""
     assert len(lines) == 1 and lines[0].startswith("clipboard: wl-paste failed: TimeoutExpired")
+
+
+@pytest.mark.parametrize("odd", ["file://[draft]/notes.txt", "file://a]b/x", "file://[::1/x"])
+@pytest.mark.xfail(strict=True, reason="VA-us1: from_uris calls urlsplit on every file:// line outside a try, so "
+                   "one odd line raises ValueError ('Invalid IPv6 URL') and no copied file pastes")
+def test_one_odd_file_line_leaves_the_other_copied_files(odd):
+    """VA-us1 (variant of H23): an odd copied line is left out; the other copied files still paste."""
+    text = f"file:///home/jdoe/a.txt\n{odd}\nfile:///home/jdoe/b.txt\n"
+    assert local_clipboard.from_uris(text) == ["/home/jdoe/a.txt", "/home/jdoe/b.txt"]
