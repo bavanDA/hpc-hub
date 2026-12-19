@@ -69,7 +69,6 @@ def test_your_own_latexmkrc_still_counts_unless_the_repository_has_it(tmp_path):
     # a paper whose repository is your home folder: its tracked ~/.latexmkrc is the repository's, not yours
     subprocess.run(["git", "init", "-q", str(home)], check=True)
     subprocess.run(["git", "-C", str(home), "add", ".latexmkrc"], check=True)
-    (tmp_path / "MINE_home").unlink()
     run(build.build_script(str(folder / "main.tex"), LatexSettings()), home)
     assert (tmp_path / "MINE_home").exists()  # paper/ is not in that repository: still yours
     inner = home / "paper"
