@@ -17,17 +17,14 @@ from hpc_hub.agents import skills
 from tests.helpers import CASES
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash runs the skills' lines")
-SAVE_FAILS = pytest.mark.xfail(strict=True, reason="permissions.apply uses what settings.json holds without "
-                               "checking its type (.get on a list, re.match on a number, .append on an object, "
-                               "iterating null), so Save fails with Python's words for settings the page itself read")
 
 
 @pytest.mark.parametrize("settings", [
-    pytest.param('{"permissions": ["Bash(ls:*)"]}', marks=SAVE_FAILS, id="permissions-a-list"),
-    pytest.param('{"permissions": {"allow": [1, "Bash(ls:*)"]}}', marks=SAVE_FAILS, id="allow-a-number"),
-    pytest.param('{"hooks": []}', marks=SAVE_FAILS, id="hooks-a-list"),
-    pytest.param('{"hooks": {"PreToolUse": {}}}', marks=SAVE_FAILS, id="pretooluse-an-object"),
-    pytest.param('{"permissions": {"deny": null}}', marks=SAVE_FAILS, id="deny-null"),
+    pytest.param('{"permissions": ["Bash(ls:*)"]}', id="permissions-a-list"),
+    pytest.param('{"permissions": {"allow": [1, "Bash(ls:*)"]}}', id="allow-a-number"),
+    pytest.param('{"hooks": []}', id="hooks-a-list"),
+    pytest.param('{"hooks": {"PreToolUse": {}}}', id="pretooluse-an-object"),
+    pytest.param('{"permissions": {"deny": null}}', id="deny-null"),
     pytest.param('{"permissions": {"allow": "Bash(ls:*)"}}', id="allow-a-string"),
     pytest.param('{"env": {"ANTHROPIC_API_KEY": "sk-test"}, "permissions": {}}', id="other-keys"),
 ])

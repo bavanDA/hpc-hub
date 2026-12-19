@@ -75,6 +75,22 @@ def defaults() -> set[str]:
     return set(KNOWN)
 
 
+def _rules(perm: dict, key: str) -> list[str]:
+    """A rule list as Claude reads it: one rule written as a string is that rule; anything else that isn't a list of
+    strings holds no rules (a hand edit or another tool: the page still opens, and saving keeps the strings)."""
+    value = perm.get(key)
+    if isinstance(value, str):
+        value = [value]
+    return [r for r in value if isinstance(r, str)] if isinstance(value, list) else []
+
+
+def _asks(value) -> set[str]:
+    """guard.json's ask list: one ask written as a string is that ask (not its letters); only the asks we know."""
+    if isinstance(value, str):
+        value = [value]
+    return {a for a in value if isinstance(a, str) and a in ASKS} if isinstance(value, list) else set()
+
+
 def parse(settings_text: str, guard_text: str) -> Permissions:
     try:
         settings = json.loads(settings_text) if settings_text.strip() else {}
@@ -85,7 +101,7 @@ def parse(settings_text: str, guard_text: str) -> Permissions:
         applog.note(f"Permissions: ~/{SETTINGS} on the cluster isn't a JSON object: it is read as empty")
         settings = {}
     perm = settings.get("permissions") if isinstance(settings.get("permissions"), dict) else {}
-    allowed = {m.group(1) for r in perm.get("allow", []) if isinstance(r, str) and (m := RULE.match(r))}
+    allowed = {m.group(1) for r in _rules(perm, "allow") if (m := RULE.fullmatch(r))}
     try:
         guard = json.loads(guard_text) if guard_text.strip() else None
     except ValueError as e:
@@ -97,22 +113,24 @@ def parse(settings_text: str, guard_text: str) -> Permissions:
     has_hook = GUARD.split("/")[-1] in json.dumps(settings.get("hooks", {}))
     if not has_hook:  # never set up by HPC Hub: start from the suggested list
         return Permissions(allowed=allowed or defaults(), accept_edits=True, settings=settings)
-    return Permissions(allowed=allowed, trash=bool(guard.get("trash", True)) if guard else True,
-                       ask=set(guard.get("ask", [])) if guard else set(ASKS),
+    return Permissions(allowed=allowed, trash=guard.get("trash", True) is not False if guard else True,
+                       ask=_asks(guard.get("ask", [])) if guard else set(ASKS),
                        accept_edits=perm.get("defaultMode") == "acceptEdits", settings=settings)
 
 
 def apply(p: Permissions) -> dict:
     """settings.json with our choices; rules and keys we don't manage are kept."""
     s = json.loads(json.dumps(p.settings))
-    perm = s.setdefault("permissions", {})
-    ours = lambda r: bool(RULE.match(r))  # noqa: E731
+    if not isinstance(s.get("permissions"), dict):  # a shape Claude doesn't write: ours replaces it (.bak keeps it)
+        s["permissions"] = {}
+    perm = s["permissions"]
+    ours = lambda r: bool(RULE.fullmatch(r))  # noqa: E731
     allowed = set(p.allowed) | ({"trash"} if p.trash else set())
-    perm["allow"] = [r for r in perm.get("allow", []) if not ours(r)] + [f"Bash({c}:*)" for c in sorted(allowed)]
-    deny = [r for r in perm.get("deny", []) if r != "Bash(rm:*)"]
+    perm["allow"] = [r for r in _rules(perm, "allow") if not ours(r)] + [f"Bash({c}:*)" for c in sorted(allowed)]
+    deny = [r for r in _rules(perm, "deny") if r != "Bash(rm:*)"]
     perm["deny"] = deny + (["Bash(rm:*)"] if p.trash else [])
     managed_ask = {"Bash(scancel:*)", "Bash(git push --force:*)", "Bash(git push -f:*)"}
-    ask = [r for r in perm.get("ask", []) if r not in managed_ask]
+    ask = [r for r in _rules(perm, "ask") if r not in managed_ask]
     if "scancel" in p.ask:
         ask.append("Bash(scancel:*)")
     if "force_push" in p.ask:
@@ -122,7 +140,11 @@ def apply(p: Permissions) -> dict:
         perm["defaultMode"] = "acceptEdits"
     elif perm.get("defaultMode") == "acceptEdits":
         del perm["defaultMode"]
-    pre = s.setdefault("hooks", {}).setdefault("PreToolUse", [])
+    if not isinstance(s.get("hooks"), dict):
+        s["hooks"] = {}
+    if not isinstance(s["hooks"].get("PreToolUse"), list):
+        s["hooks"]["PreToolUse"] = []
+    pre = s["hooks"]["PreToolUse"]
     pre[:] = [h for h in pre if "guard.py" not in json.dumps(h)]
     pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 ~/{GUARD}"}]})
     return s
