@@ -1,5 +1,6 @@
 """The backend's words come from the app's words file, by key (core/text.py), and reach the app as keys."""
 
+import ast
 import json
 import pickle
 import re
@@ -93,12 +94,26 @@ def test_an_error_raised_with_a_text_reaches_the_app_as_one(words):
                                 "v": {"reason": "timed out"}}
 
 
+def _without_mutants(path: Path) -> str:
+    """The file's text without the planted bugs mutmut keeps beside each function in its copy of the tree
+    (x_name__mutmut_3: a changed string, such as a key in lower case), which are not the program's code: the
+    mutation job runs this test there (2026-12-19: every key of quickfix.py "missing")."""
+    source = path.read_text(encoding="utf-8")
+    if "__mutmut_" not in source:
+        return source
+    lines = source.splitlines()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and re.search(r"__mutmut_\d+$", node.name):
+            lines[node.lineno - 1:node.end_lineno] = [""] * (node.end_lineno - node.lineno + 1)
+    return "\n".join(lines)
+
+
 def test_every_key_the_backend_uses_is_in_the_words_file():
     """Like the app's typed keys: a t()/tn() key that isn't in hpc_hub/locales/en.json fails here, not in front of
     someone whose connection just failed."""
     used = set()
     for path in (p for p in (ROOT / "hpc_hub").rglob("*.py") if p.name != "text.py"):  # its notes show made-up keys
-        for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", path.read_text(encoding="utf-8")):
+        for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", _without_mutants(path)):
             used.add((m.group(1), path.name))
     missing = [(key, name) for key, name in sorted(used) if text.lookup(key) is None]
     assert not missing, missing
@@ -125,3 +140,11 @@ def test_an_answer_that_holds_itself_does_not_go_round_for_ever():
     worker.start()
     worker.join(5)
     assert got == [False, True]
+
+
+def test_the_key_check_reads_past_mutmuts_planted_bugs(tmp_path):
+    f = tmp_path / "m.py"
+    f.write_text('def x_go__mutmut_1():\n    return t("backend.core.fixbadfile")\n\n\n'
+                 'def go():\n    return t("backend.core.fixBadFile")\n', encoding="utf-8")
+    kept = _without_mutants(f)
+    assert "fixbadfile" not in kept and 't("backend.core.fixBadFile")' in kept
