@@ -16,4 +16,5 @@ def test_the_setting_names_every_site_that_gets_the_word():
     for url in (dictionary.FREE_DICT, dictionary.WIKTIONARY):
         host = urllib.parse.urlsplit(url).hostname
         assert host.removeprefix("api.") in note, host
-    assert readaloud.SPEECH_HOST[0].endswith("bing.com") and "Microsoft" in note
+    speech_domain = readaloud.SPEECH_HOST[0].split(".")[-2:]  # whole labels, so "notbing.com" would not count
+    assert speech_domain == ["bing", "com"] and "Microsoft" in note
