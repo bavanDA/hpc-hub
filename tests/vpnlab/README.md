@@ -52,16 +52,16 @@ socket; and for the app's sign-in page on Windows and macOS (the session's `web_
 | `idp family/fault` | two-step, one-box; locked, error500, remember | |
 | `maintenance` | The login node's banner says it is out of service, and every password is refused | maintenance-said-wrong-password |
 
-## Bugs the lab found (strict xfail tests, product code untouched)
+## Bugs the lab found (fixed; their tests now pass)
 
-| Test | Bug | What happens |
+| Test | Bug | Fix |
 |---|---|---|
-| `test_a_wrong_vpn_password_says_the_vpn_refused_it` | vpn-wrong-password-said-cancelled (new) | The gateway asks the password again; `run_interactive` stops with "VPN login cancelled" (vpn.py:130) before `authenticate`'s rejectedPassword branch (vpn.py:361) is reached |
-| `test_the_vpns_duo_menu_is_answered_as_duo_not_as_a_second_password` | vpn-duo-menu-as-password2 (new) | ocserv asks a RADIUS challenge (Duo's menu) as a field labelled "Password2:"; `prompts.classify` sees only the label, so the sign-in stops as a second password |
-| `test_a_sign_in_window_that_cant_start_ends_the_sign_in_within_a_minute` | vpn-browser-spawn-fail-waits (new) | openconnect 9.12 says "Failed to spawn external browser" and waits on (hpke.c); HPC Hub reads that line only once openconnect ends, so the sign-in waits out 300 s |
-| `test_the_apps_own_sign_in_page_signs_in_where_openconnect_cant`, `test_a_gateway_that_answers_302_hands_the_sign_in_to_another_host` | vpn-sso-ignores-webvpn-cookie (new) | ocserv gives the session only as `Set-Cookie: webvpn=` (an ASA also sends `<session-token>`); `vpn_sso.parse_session` reads only `<session-token>`, so the app's own sign-in page can't finish on ocserv though ocserv took it |
-| `test_duo_saying_the_account_is_disabled_is_not_a_wrong_password` | duo-disabled-said-wrong-password (open on Ubuntu 24.04) | Duo's "account is disabled" comes as keyboard-interactive text with no question; Ubuntu 24.04's OpenSSH (9.6p1-3ubuntu13) shows that only with -v, so the session's check of ssh's messages never sees it and the card says wrong password |
-| `test_a_denied_push_is_not_called_a_wrong_password` | duo-denied-said-wrong-password (new; the other side of duo-blamed-before-asked) | You deny the push, sshd asks the password again, and the session says the cluster didn't accept the password (and forgets it), though Duo's menu came after the right password |
+| `test_a_wrong_vpn_password_says_the_vpn_refused_it` | vpn-wrong-password-said-cancelled (V01) | `Vpn.authenticate` ends the sign-in with rejectedPassword itself (`run_interactive` lets `answer` raise) |
+| `test_the_vpns_duo_menu_is_answered_as_duo_not_as_a_second_password` | vpn-duo-menu-as-password2 (V02) | "Password2:" is Duo (`prompts.classify`), answered with the form's message (the menu) in view |
+| `test_a_sign_in_window_that_cant_start_ends_the_sign_in_within_a_minute` | vpn-browser-spawn-fail-waits (V03) | "Failed to spawn ... browser" ends openconnect at once and the app's own page takes over |
+| `test_the_apps_own_sign_in_page_signs_in_where_openconnect_cant`, `test_a_gateway_that_answers_302_hands_the_sign_in_to_another_host` | vpn-sso-ignores-webvpn-cookie (V04) | `vpn_sso.parse_session` also takes `Set-Cookie: webvpn=` |
+| `test_duo_saying_the_account_is_disabled_is_not_a_wrong_password` | duo-disabled-said-wrong-password (F03) | The SSH master runs `ssh -v` and keeps the server's keyboard-interactive words (`core/ssh.py said_by_server`) |
+| `test_a_denied_push_is_not_called_a_wrong_password` | duo-denied-said-wrong-password (F02) | The password asked again after Duo's question is Duo's no (duoDenied); the password is kept |
 
 ## Run it
 

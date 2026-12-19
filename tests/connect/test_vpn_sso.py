@@ -207,5 +207,5 @@ def test_redirect_stays_within_the_gateways_domain():
 def test_finish_reports_the_host_it_was_redirected_to(monkeypatch):
     s = vpn_sso.SsoStart("https://access.example.edu/", "", "", "acSamlv2Token", "acSamlv2Error", "")
     ok = '<config-auth type="complete"><session-token>ABC@123</session-token></config-auth>'
-    monkeypatch.setattr(vpn_sso, "_post", lambda url, body, ua: ("https://vpn3.example.edu/node", ok))
+    monkeypatch.setattr(vpn_sso, "_post", lambda url, body, ua: ("https://vpn3.example.edu/node", ok, []))
     assert vpn_sso.finish(s, "tok", "ua") == ("ABC@123", "vpn3.example.edu")

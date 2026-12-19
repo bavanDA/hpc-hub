@@ -13,7 +13,8 @@ PASSPHRASE = "passphrase"
 CHANGE = "change"  # an expired password to change (PAM: "Current password:", "New password:"), after the right one
 UNKNOWN = "unknown"
 
-_DUO = re.compile(r"duo|passcode|second password|secondary password|push", re.I)
+# "Password2:": ocserv's field for a RADIUS challenge (Duo's menu as the form's message), a second factor too
+_DUO = re.compile(r"duo|passcode|second password|secondary password|push|password ?[2-9]\b", re.I)
 # PAM's questions when the password has expired: "(current) UNIX password:", "Current password:", "New password:",
 # "Retype new password:", "Old Password:". They come after the right password, so they never mean a wrong one.
 _CHANGE = re.compile(r"\b(current|old|new|retype|re-enter|reenter|confirm)\b[^:]*password", re.I)

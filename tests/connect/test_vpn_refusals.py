@@ -81,8 +81,6 @@ def key(e: BaseException) -> str:
     return getattr(e.args[0], "key", "") if e.args else ""
 
 
-@pytest.mark.xfail(strict=True, reason="V01: answer() says None to the password asked again, and run_interactive "
-                   "stops at once with loginCancelled, so the rejectedPassword branch is never reached")
 def test_a_wrong_vpn_password_says_the_vpn_refused_it(gateway):
     v, _ = gateway
     with pytest.raises(vpn.VpnError) as e:
@@ -91,8 +89,6 @@ def test_a_wrong_vpn_password_says_the_vpn_refused_it(gateway):
     assert v.password_refused
 
 
-@pytest.mark.xfail(strict=True, reason="V01 sibling: a denied automatic push shows the form again; it reads as "
-                   "'VPN login cancelled', though the password was right")
 def test_a_denied_vpn_push_says_duo_said_no(monkeypatch, gateway):
     monkeypatch.setenv("FAKE_OC_MODE", "deny")
     v, _ = gateway
@@ -102,8 +98,6 @@ def test_a_denied_vpn_push_says_duo_said_no(monkeypatch, gateway):
     assert not v.password_refused
 
 
-@pytest.mark.xfail(strict=True, reason="V01 sibling: an expired VPN password's 'New Password:' was the password "
-                   "asked again, which stopped as 'VPN login cancelled'")
 def test_an_expired_vpn_password_says_so(monkeypatch, gateway):
     monkeypatch.setenv("FAKE_OC_MODE", "expired")
     v, _ = gateway
@@ -112,8 +106,6 @@ def test_an_expired_vpn_password_says_so(monkeypatch, gateway):
     assert key(e.value) == "backend.vpn.passwordExpired", e.value
 
 
-@pytest.mark.xfail(strict=True, reason="V01 sibling: no username saved and the VPN asks for one: the card said "
-                   "'VPN login cancelled' instead of needsUsername")
 def test_a_vpn_that_wants_a_username_says_so(gateway):
     v, _ = gateway
     with open(v.openconnect, "w") as fh:
@@ -123,8 +115,6 @@ def test_a_vpn_that_wants_a_username_says_so(gateway):
     assert key(e.value) == "backend.vpn.needsUsername", e.value
 
 
-@pytest.mark.xfail(strict=True, reason="V02: ocserv asks Duo's RADIUS challenge as 'Password2:'; classify sees a "
-                   "second password and no push is sent")
 def test_the_vpns_duo_menu_asked_as_password2_is_answered_as_duo(monkeypatch, gateway):
     monkeypatch.setenv("FAKE_OC_MODE", "challenge")
     v, log = gateway
@@ -133,13 +123,10 @@ def test_the_vpns_duo_menu_asked_as_password2_is_answered_as_duo(monkeypatch, ga
 
 
 @pytest.mark.parametrize("label", ["Password2:", "Password 2:", "password2:"])
-@pytest.mark.xfail(strict=True, reason="V02: a second password field is the second factor, not the password")
 def test_a_numbered_second_password_field_is_duo(label):
     assert prompts.classify(label) == prompts.DUO
 
 
-@pytest.mark.xfail(strict=True, reason="V03: 'Failed to spawn external browser' is read only after openconnect "
-                   "ends, so the sign-in waits out its 300 s")
 @pytest.mark.parametrize("mode", ["spawn", "spawn-windows"])
 def test_a_browser_that_cant_start_ends_the_sign_in_at_once(monkeypatch, gateway, mode):
     monkeypatch.setenv("FAKE_OC_MODE", mode)
@@ -154,8 +141,6 @@ OCSERV_FINISH = ('<?xml version="1.0" encoding="UTF-8"?>\n<config-auth client="v
                  'aggregate-auth-version="2"><auth id="success"><title>Success</title></auth></config-auth>')
 
 
-@pytest.mark.xfail(strict=True, reason="V04: vpn_sso reads only <session-token>; ocserv sends the session as "
-                   "Set-Cookie: webvpn=")
 def test_the_app_page_takes_ocservs_webvpn_cookie():
     cookies = ["webvpn=; Secure; HttpOnly", "webvpn=AbC123%2Fsession; Secure; HttpOnly",
                "webvpncontext=x; Secure"]
