@@ -64,7 +64,7 @@ def registrable(host: str) -> str:
     try:
         ipaddress.ip_address(host.strip("[]"))
         return host
-    except ValueError:  # a name: below
+    except ValueError:  # quiet: a name, not an address: matched against the list below
         pass
     labels = [ascii_label(part) for part in host.split(".")]
     if not all(labels):
