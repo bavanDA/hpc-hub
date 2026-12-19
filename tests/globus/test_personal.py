@@ -1,8 +1,6 @@
 import os
 import subprocess
 
-import pytest
-
 from hpc_hub.globus import personal
 from tests.helpers import on_linux_cluster
 
@@ -22,7 +20,8 @@ def test_personal_start_again_with_new_folders(tmp_path):
     gcp = tmp_path / "globusconnectpersonal-3.2.0"
     gcp.mkdir()
     log, running = tmp_path / "log", tmp_path / "running"
-    running.write_text("rw~/,rw/a,rw/a")
+    home_rules = f"rw~/,N~/.*,N{os.path.realpath(tmp_path)}/.*"
+    running.write_text(f"{home_rules},rw/a")
     (gcp / "globusconnectpersonal").write_text(f"""#!/bin/bash
 echo "$@" >> {log}
 case "$1" in
@@ -42,7 +41,7 @@ esac
     assert same.returncode == 0 and "-stop" not in log.read_text()
     new = subprocess.run(["bash", "-c", personal.start_command(["/a", "/b"])], env=env, capture_output=True, text=True)
     assert new.returncode == 0, new.stderr
-    assert "-stop" in log.read_text() and running.read_text().strip() == "rw~/,rw/a,rw/a,rw/b,rw/b"
+    assert "-stop" in log.read_text() and running.read_text().strip() == f"{home_rules},rw/a,rw/b"
     log.write_text("")
     again = subprocess.run(["bash", "-c", personal.start_command(["/a", "/b"], restart=True)], env=env, text=True,
                            capture_output=True, timeout=30)
@@ -74,8 +73,6 @@ esac
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="TM-C06: Globus Connect Personal shares rw~/ whole, so a stolen Globus "
-                   "session can write ~/.ssh/authorized_keys or ~/.bashrc")
 def test_personal_never_shares_the_dotfiles_of_home(tmp_path):
     """TM-C06: home and the storage folders are shared read-write, but never home's dot files and folders (.ssh,
     .bashrc, .profile, .config...): by the path you know and by its real path."""
@@ -90,9 +87,6 @@ def test_personal_never_shares_the_dotfiles_of_home(tmp_path):
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="sibling of TM-C06: a folder with a space is read back cut at the space, so "
-                   "Globus Connect Personal is stopped and started again (cutting off transfers) at every start; a "
-                   "comma, %, * or [ in a folder's name changes what is shared")
 def test_personal_shares_folders_by_their_exact_names(tmp_path):
     env, log, now = _fake_gcp(tmp_path, "")
     folders = ["/project/my group/jdoe", "/scratch/a,b", "/project/100%", "/project/run*[1]?"]
