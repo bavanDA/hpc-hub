@@ -208,6 +208,62 @@ mod tests {
         assert!(!is_domain("$(x)"));
     }
 
+    /// H36: "." and ".." (and any empty label) are not DNS domains, and neither is a single label: the helper writes
+    /// /etc/resolver/<domain> (macOS) or an NRPT rule (Windows) for each one, so "edu" would send every .edu name
+    /// on the computer to the VPN's DNS servers.
+    #[test]
+    fn domains_have_two_labels_or_more_and_none_empty() {
+        for bad in [
+            ".", "..", "...", "a..b", ".njit.edu", "njit.edu.", "edu", "localhost", "-a.edu", "a-.edu", "a.-b",
+            &format!("{}.edu", "a".repeat(64)), &format!("{}edu", "a.".repeat(126)),
+        ] {
+            assert!(!is_domain(bad), "{bad}");
+        }
+        for good in ["njit.edu", "cs.example-uni.org", "A1.b2", "x.y", &format!("{}.edu", "a".repeat(63))] {
+            assert!(is_domain(good), "{good}");
+        }
+    }
+
+    /// TM-L04: the gateway's address (`--resolve`) is a server out there, never this computer, a broadcast or a
+    /// multicast address.
+    #[test]
+    fn resolve_is_never_this_computer_or_a_group_address() {
+        for ip in [
+            "127.0.0.1", "127.1.2.3", "0.0.0.0", "255.255.255.255", "224.0.0.1", "169.254.1.1", "::1", "::",
+            "ff02::1", "fe80::1", "::ffff:127.0.0.1",
+        ] {
+            assert!(check_resolve(&format!("vpn.example.edu:{ip}"), "vpn.example.edu").is_err(), "{ip}");
+        }
+        for ip in ["192.0.2.7", "10.1.2.3", "2001:db8::7", "128.235.1.1"] {
+            assert!(check_resolve(&format!("vpn.example.edu:{ip}"), "vpn.example.edu").is_ok(), "{ip}");
+        }
+    }
+
+    #[test]
+    fn pins() {
+        let b64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        assert!(is_pin(&format!("pin-sha256:{b64}")));
+        assert!(is_pin("pin-sha256:q+/9Zt0vY1x2abcDEFghijklMNOpqrsTUVwxyz01234="));
+        for bad in [
+            "", "pin-sha256:", "pin-sha256:abc=", "sha256:AAAA", &format!("PIN-SHA256:{b64}"), &format!("pin-sha256:{b64}x"),
+            "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-=",
+        ] {
+            assert!(!is_pin(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn domain_suffixes() {
+        let suffixes = vec!["example.edu".to_string(), "Other.ORG".to_string()];
+        for ok in ["example.edu", "EXAMPLE.edu", "cs.example.edu", "a.b.example.edu", "other.org", "x.other.org"] {
+            assert!(domain_allowed(ok, &suffixes), "{ok}");
+        }
+        for bad in ["edu", "notexample.edu", "example.edu.evil.com", "example.org", "org", ""] {
+            assert!(!domain_allowed(bad, &suffixes), "{bad}");
+        }
+        assert!(!domain_allowed("example.edu", &[]));
+    }
+
     #[test]
     fn protocols() {
         for p in PROTOCOLS {
@@ -370,7 +426,12 @@ mod props {
         ) {
             prop_assert!(check_resolve("", "vpn.example.edu").is_ok());
             let good = format!("{host}:{ip}");
-            prop_assert!(check_resolve(&good, "vpn.example.edu").is_ok(), "{}", good);
+            let addr: IpAddr = ip.parse().unwrap();
+            let canon = addr.to_canonical();
+            let out_there = !(canon.is_unspecified() || canon.is_loopback() || canon.is_multicast()
+                || matches!(canon, IpAddr::V4(a) if a.is_broadcast() || a.is_link_local())
+                || matches!(canon, IpAddr::V6(a) if a.is_unicast_link_local()));
+            prop_assert_eq!(check_resolve(&good, "vpn.example.edu").is_ok(), out_there, "{}", good);
             for bad in [format!("{host}:{ip}x"), format!("{host}:")] {
                 prop_assert!(check_resolve(&bad, "vpn.example.edu").is_err(), "{}", bad);
             }

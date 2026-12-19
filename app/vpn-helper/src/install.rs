@@ -392,34 +392,102 @@ pub use platform::{install, uninstall};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sha256;
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }
 
+    const PIN: &str = "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
     #[test]
     fn parses_install() {
-        let a = parse(&s(&["--user", "4242", "--gateway", "vpn.example.edu", "--gateway", "b.example.org", "--from", "/r/vpn"]))
-            .unwrap();
+        let a = parse(&s(&[
+            "--user", "4242", "--gateway", "vpn.example.edu", "--gateway", "b.example.org", "--from", "/r/vpn",
+            "--domain", "example.edu", "--domain", "example.org", "--pin", &format!("vpn.example.edu={PIN}"),
+        ]))
+        .unwrap();
         assert_eq!(a.users, ["4242"]);
         assert_eq!(a.gateways, ["vpn.example.edu", "b.example.org"]);
         assert_eq!(a.from, PathBuf::from("/r/vpn"));
+        assert_eq!(a.domains, ["example.edu", "example.org"]);
+        assert_eq!(a.pins, [("vpn.example.edu".to_string(), PIN.to_string())]);
         assert!(parse(&s(&["--user", "4242", "--from", "/r"])).is_err());
         assert!(parse(&s(&["--gateway", "g", "--from", "/r"])).is_err());
         assert!(parse(&s(&["--user", "4242", "--gateway", "g"])).is_err());
+        assert!(parse(&s(&["--user", "4242", "--gateway", "g", "--from", "/r", "--pin", PIN])).is_err(), "host=pin");
+    }
+
+    struct Temp(PathBuf);
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const PROG: &str = crate::openconnect::PROGRAM;
+
+    /// <tmp>/from/openconnect/{openconnect[.exe], lib/libx.dylib, extra.dll}
+    fn bundle(tag: &str) -> (Temp, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("hpchub-copy-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (from, to) = (base.join("from/openconnect"), base.join("to/openconnect"));
+        fs::create_dir_all(from.join("lib")).unwrap();
+        fs::write(from.join(PROG), "bin").unwrap();
+        fs::write(from.join("lib/libx.dylib"), "lib").unwrap();
+        fs::write(from.join("extra.dll"), "not listed").unwrap();
+        (Temp(base), from, to)
+    }
+
+    fn list() -> Vec<(&'static str, String, bool)> {
+        vec![(PROG, sha256::hex(b"bin"), true), ("lib/libx.dylib", sha256::hex(b"lib"), false)]
+    }
+
+    fn as_refs(l: &[(&'static str, String, bool)]) -> Vec<(&'static str, &str, bool)> {
+        l.iter().map(|(p, h, x)| (*p, h.as_str(), *x)).collect()
+    }
+
+    /// TM-L05: install copies from the app's folder, which its user can change, into the admin-only one: only the
+    /// files the helper was built with (their SHA-256 is built into it, build.rs), checked as read, and the bytes
+    /// checked are the bytes written.
+    #[test]
+    fn copies_only_the_listed_files_when_their_hashes_match() {
+        let (_t, from, to) = bundle("ok");
+        let l = list();
+        let files = read_verified(&from, &as_refs(&l)).unwrap();
+        write_verified(&to, &files).unwrap();
+        assert_eq!(fs::read_to_string(to.join(PROG)).unwrap(), "bin");
+        assert_eq!(fs::read_to_string(to.join("lib/libx.dylib")).unwrap(), "lib");
+        assert!(!to.join("extra.dll").exists(), "a file the build didn't list is never copied");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(to.join(PROG)).unwrap().permissions().mode() & 0o777, 0o755);
+            assert_eq!(fs::metadata(to.join("lib/libx.dylib")).unwrap().permissions().mode() & 0o777, 0o644);
+        }
     }
 
     #[test]
-    fn copies_a_tree() {
-        let base = std::env::temp_dir().join(format!("hpchub-copy-{}", std::process::id()));
-        let (from, to) = (base.join("from"), base.join("to"));
-        fs::create_dir_all(from.join("openconnect/lib")).unwrap();
-        fs::write(from.join("openconnect/openconnect"), "bin").unwrap();
-        fs::write(from.join("openconnect/lib/libx.dylib"), "lib").unwrap();
-        fs::write(from.join(HELPER), "old helper").unwrap();
-        copy_tree(&from, &to, 0).unwrap();
-        assert_eq!(fs::read_to_string(to.join("openconnect/lib/libx.dylib")).unwrap(), "lib");
-        assert!(!to.join(HELPER).exists(), "the helper is written from the running program instead");
-        fs::remove_dir_all(&base).unwrap();
+    fn a_swapped_file_is_refused_before_anything_is_copied() {
+        let (_t, from, to) = bundle("swap");
+        fs::write(from.join("lib/libx.dylib"), "evil").unwrap();
+        let l = list();
+        let err = read_verified(&from, &as_refs(&l)).err().expect("refused");
+        assert!(err.contains("libx.dylib"), "{err}");
+        assert!(!to.exists());
+    }
+
+    #[test]
+    fn a_missing_file_a_path_out_of_the_folder_or_no_list_is_refused() {
+        let (_t, from, _to) = bundle("odd");
+        let h = sha256::hex(b"bin");
+        assert!(read_verified(&from, &[]).is_err(), "a helper built without the list installs nothing");
+        for path in ["missing", "../openconnect", "lib/../openconnect", "/etc/passwd", "./openconnect", "lib//libx.dylib", ""] {
+            assert!(read_verified(&from, &[(path, h.as_str(), false)]).is_err(), "{path}");
+        }
+        let l = list();
+        let no_program = [as_refs(&l)[1]];
+        assert!(read_verified(&from, &no_program).is_err(), "the list must have openconnect itself");
     }
 }

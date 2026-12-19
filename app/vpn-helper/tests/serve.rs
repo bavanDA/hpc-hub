@@ -52,7 +52,10 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn start(dir: &Path, users: &[String]) -> Helper {
     let config = dir.join("config.json");
-    let cfg = json!({"version": 1, "users": users, "gateways": ["vpn.example.edu", "access.example.org", "bad.example.org", "stubborn.example.org"]});
+    // the pin is recorded for access.example.org only (TM-L04): vpn.example.edu's openconnect checks the certificate
+    let cfg = json!({"version": 1, "users": users,
+                     "gateways": ["vpn.example.edu", "access.example.org", "bad.example.org", "stubborn.example.org"],
+                     "domains": ["example.edu"], "pins": {"access.example.org": [PIN]}});
     fs::write(&config, cfg.to_string()).unwrap();
     let socket = dir.join("helper.sock");
     let child = Command::new(env!("CARGO_BIN_EXE_hpc-hub-vpn-helper"))
@@ -82,8 +85,10 @@ fn ask(h: &Helper, msg: &Value) -> Value {
     serde_json::from_str(&line).unwrap()
 }
 
+const PIN: &str = "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
 fn up_msg(name: &str, url: &str) -> Value {
-    json!({"op": "up", "name": name, "url": url, "cookie": "webvpn=s3cret-cookie", "servercert": "pin-sha256:abc=",
+    json!({"op": "up", "name": name, "url": url, "cookie": "webvpn=s3cret-cookie", "servercert": PIN,
            "useragent": "AnyConnect Linux_64 4.10", "protocol": "anyconnect", "resolve": "",
            "routes": ["10.0.0.0/8", "192.0.2.0/24"], "domains": ["example.edu"]})
 }
@@ -119,7 +124,7 @@ fn version_status_up_down() {
     let dir = temp_dir("main");
     let h = start(&dir, &[my_uid().to_string()]);
 
-    assert_eq!(ask(&h, &json!({"op": "version"})), json!({"ok": true, "version": "2"}));
+    assert_eq!(ask(&h, &json!({"op": "version"})), json!({"ok": true, "version": "3"}));
     let s = status(&h, "wulver");
     assert_eq!(s["state"], "down");
     assert_eq!(s["log"], json!([]));
@@ -137,7 +142,7 @@ fn version_status_up_down() {
     assert_eq!(
         args,
         &format!(
-            "args: --protocol anyconnect --useragent AnyConnect Linux_64 4.10 --servercert pin-sha256:abc= \
+            "args: --protocol anyconnect --useragent AnyConnect Linux_64 4.10 \
              --cookie-on-stdin --non-inter --script '{}' https://VPN.example.edu/group",
             script.display()
         )
@@ -191,6 +196,20 @@ fn failure_and_refusals() {
     let mut bad = up_msg("wulver", "https://vpn.example.edu");
     bad["domains"] = json!(["example.edu; reboot"]);
     assert_eq!(ask(&h, &bad)["ok"], false);
+    // TM-L04: only the DNS suffixes and routes the helper was set up for
+    for domains in [json!(["edu"]), json!(["."]), json!([".."]), json!(["example.org"]), json!(["com", "example.edu"])] {
+        let mut bad = up_msg("wulver", "https://vpn.example.edu");
+        bad["domains"] = domains.clone();
+        assert_eq!(ask(&h, &bad)["ok"], false, "{domains}");
+    }
+    for routes in [json!(["0.0.0.0/0"]), json!(["10.0.0.0/8", "::/0"])] {
+        let mut bad = up_msg("wulver", "https://vpn.example.edu");
+        bad["routes"] = routes.clone();
+        assert_eq!(ask(&h, &bad)["ok"], false, "{routes}");
+    }
+    let mut bad = up_msg("wulver", "https://vpn.example.edu");
+    bad["resolve"] = json!("vpn.example.edu:127.0.0.1");
+    assert_eq!(ask(&h, &bad)["ok"], false);
     let mut bad = up_msg("wulver", "https://vpn.example.edu");
     bad["cookie"] = json!("a\nb");
     assert_eq!(ask(&h, &bad)["ok"], false);
@@ -199,6 +218,33 @@ fn failure_and_refusals() {
     assert_eq!(ask(&h, &bad)["ok"], false);
     // nothing was started by the refusals
     assert_eq!(status(&h, "wulver")["state"], "down");
+    drop(h);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// TM-L04: the caller's pin goes to openconnect only for a gateway an administrator recorded it for; else
+/// openconnect checks the certificate itself, with the install folder's CA list when there is one.
+#[test]
+fn only_a_recorded_pin_reaches_openconnect() {
+    let dir = temp_dir("pin");
+    fs::write(dir.join("openconnect/cert.pem"), "certificate authorities").unwrap();
+    let h = start(&dir, &[my_uid().to_string()]);
+    let args = |name: &str, url: &str, pin: &str| {
+        let mut msg = up_msg(name, url);
+        msg["servercert"] = json!(pin);
+        assert_eq!(ask(&h, &msg), json!({"ok": true}));
+        let s = wait_state(&h, name, "up");
+        let log: Vec<String> = serde_json::from_value(s["log"].clone()).unwrap();
+        log.into_iter().find(|l| l.starts_with("args: ")).unwrap()
+    };
+    let cafile = format!("--cafile {}", dir.join("openconnect/cert.pem").display());
+    let recorded = args("yale", "https://access.example.org", PIN);
+    assert!(recorded.contains(&format!("--servercert {PIN}")) && recorded.contains(&cafile), "{recorded}");
+    let other = "pin-sha256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=";
+    for (name, url, pin) in [("yale", "https://access.example.org", other), ("wulver", "https://vpn.example.edu", PIN)] {
+        let a = args(name, url, pin);
+        assert!(!a.contains("--servercert") && a.contains(&cafile), "{a}");
+    }
     drop(h);
     let _ = fs::remove_dir_all(&dir);
 }

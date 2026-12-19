@@ -71,7 +71,12 @@ mod sddl_tests {
 
     #[test]
     fn pipe_sddl() {
-        let c = Config { version: 1, users: vec!["S-1-5-21-1-2-3-1001".into()], gateways: vec!["g.example".into()] };
+        let c = Config {
+            version: 1,
+            users: vec!["S-1-5-21-1-2-3-1001".into()],
+            gateways: vec!["g.example".into()],
+            ..Config::default()
+        };
         assert_eq!(c.pipe_sddl(), "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;S-1-5-21-1-2-3-1001)");
     }
 }
@@ -80,10 +85,28 @@ mod sddl_tests {
 mod tests {
     use super::*;
 
+    const PIN: &str = "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+    fn new(users: &[&str], gateways: &[&str]) -> Result<Config, String> {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect();
+        Config::new(v(users), v(gateways), vec![], vec![])
+    }
+
     #[test]
     fn round_trip() {
-        let c = Config::new(vec!["4242".into()], vec!["VPN.Example.edu".into()]).unwrap();
+        let c = Config::new(
+            vec!["4242".into()],
+            vec!["VPN.Example.edu".into()],
+            vec!["Example.EDU".into()],
+            vec![("VPN.example.edu".into(), PIN.into())],
+        )
+        .unwrap();
         assert_eq!(c.gateways, ["vpn.example.edu"]);
+        assert_eq!(c.domains, ["example.edu"]);
+        assert_eq!(c.pins["vpn.example.edu"], [PIN]);
+        assert!(c.trusts_pin("vpn.example.edu", PIN));
+        assert!(!c.trusts_pin("vpn.example.edu", ""));
+        assert!(!c.trusts_pin("other.example.edu", PIN));
         let back: Config = serde_json::from_str(&c.to_json()).unwrap();
         assert_eq!(back, c);
         assert!(c.allows("4242"));
@@ -93,11 +116,36 @@ mod tests {
 
     #[test]
     fn refuses_bad() {
-        assert!(Config::new(vec![], vec!["vpn.example.edu".into()]).is_err());
-        assert!(Config::new(vec!["jdoe".into()], vec!["vpn.example.edu".into()]).is_err());
-        assert!(Config::new(vec!["4242".into()], vec![]).is_err());
-        assert!(Config::new(vec!["4242".into()], vec!["https://vpn.example.edu".into()]).is_err());
+        assert!(new(&[], &["vpn.example.edu"]).is_err());
+        assert!(new(&["jdoe"], &["vpn.example.edu"]).is_err());
+        assert!(new(&["4242"], &[]).is_err());
+        assert!(new(&["4242"], &["https://vpn.example.edu"]).is_err());
         let v2 = r#"{"version": 2, "users": ["4242"], "gateways": ["vpn.example.edu"]}"#;
         assert!(serde_json::from_str::<Config>(v2).unwrap().check().is_err());
+    }
+
+    /// TM-L04: what install records is checked like a request: DNS suffixes are real domains (no "edu", no "."),
+    /// and a pin is a pin-sha256 for one of the gateways.
+    #[test]
+    fn refuses_bad_domains_and_pins() {
+        let users = || vec!["4242".to_string()];
+        let gws = || vec!["vpn.example.edu".to_string()];
+        for d in ["edu", ".", "..", "a..b", "example.edu;x", ""] {
+            assert!(Config::new(users(), gws(), vec![d.into()], vec![]).is_err(), "{d}");
+        }
+        for (host, pin) in [("other.example.edu", PIN), ("vpn.example.edu", "pin-sha256:abc="), ("vpn.example.edu", "")] {
+            assert!(Config::new(users(), gws(), vec![], vec![(host.into(), pin.into())]).is_err(), "{host} {pin}");
+        }
+    }
+
+    /// A config.json written by an older helper has no domains and no pins: nothing more is allowed (no split DNS,
+    /// no pins), never everything. (The app installs the helper again anyway: the protocol version changed.)
+    #[test]
+    fn an_older_config_allows_no_domains_and_no_pins() {
+        let old = r#"{"version": 1, "users": ["4242"], "gateways": ["vpn.example.edu"]}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        c.check().unwrap();
+        assert!(c.domains.is_empty() && c.pins.is_empty());
+        assert!(!c.trusts_pin("vpn.example.edu", PIN));
     }
 }

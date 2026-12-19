@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn argv() {
-        let a = args(&up(), "'/x/hpchub-script.sh'");
+        let a = args(&up(), "'/x/hpchub-script.sh'", None);
         assert_eq!(
             a,
             [
@@ -103,9 +103,25 @@ mod tests {
     fn argv_without_resolve() {
         let mut u = up();
         u.resolve.clear();
-        let a = args(&u, "s");
+        let a = args(&u, "s", None);
         assert!(!a.contains(&"--resolve".to_string()));
         assert_eq!(a.last().unwrap(), "https://vpn.example.edu/group");
+    }
+
+    /// TM-L04: no pin (the caller's wasn't one an administrator recorded): no --servercert, so openconnect checks
+    /// the certificate against the certificate authorities, with the CA list in the install folder when there is
+    /// one (macOS: the shipped openconnect knows no system certificates).
+    #[test]
+    fn argv_without_a_pin_checks_the_certificate() {
+        let mut u = up();
+        u.servercert.clear();
+        let a = args(&u, "s", Some("/x/openconnect/cert.pem"));
+        assert!(!a.iter().any(|s| s == "--servercert" || s.starts_with("pin-sha256")), "{a:?}");
+        let at = a.iter().position(|s| s == "--cafile").expect("--cafile");
+        assert_eq!(a[at + 1], "/x/openconnect/cert.pem");
+        assert_eq!(a.last().unwrap(), "https://vpn.example.edu/group");
+        assert!(!args(&u, "s", None).contains(&"--cafile".to_string()));
+        assert!(cafile(Path::new("/opt/x")).starts_with("/opt/x/openconnect"));
     }
 
     #[test]

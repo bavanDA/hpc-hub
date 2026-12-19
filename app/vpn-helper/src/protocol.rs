@@ -99,13 +99,24 @@ pub fn refuse(error: impl Into<String>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
-    fn gws() -> Vec<String> {
-        vec!["vpn.example.edu".into()]
+    const PIN: &str = "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    const OTHER_PIN: &str = "pin-sha256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=";
+
+    /// What an administrator set the helper up for: one gateway and the DNS suffix example.edu, no pins.
+    fn gws() -> Config {
+        Config {
+            version: 1,
+            users: vec!["4242".into()],
+            gateways: vec!["vpn.example.edu".into()],
+            domains: vec!["example.edu".into()],
+            ..Config::default()
+        }
     }
 
     fn up_line() -> &'static str {
-        r#"{"op": "up", "name": "wulver", "url": "https://vpn.example.edu", "cookie": "webvpn=abc", "servercert": "pin-sha256:xyz=",
+        r#"{"op": "up", "name": "wulver", "url": "https://vpn.example.edu", "cookie": "webvpn=abc", "servercert": "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
             "useragent": "AnyConnect Linux_64 4.10", "protocol": "anyconnect", "resolve": "vpn.example.edu:192.0.2.7",
             "routes": ["10.0.0.0/8"], "domains": ["example.edu"]}"#
     }
@@ -144,6 +155,65 @@ mod tests {
         let line = r#"{"op":"up","name":"x","url":"https://vpn.example.edu","cookie":"c","servercert":"","useragent":"","protocol":"gp"}"#;
         let Ok(Request::Up(u)) = parse(line) else { panic!("not up") };
         assert!(u.resolve.is_empty() && u.routes.is_empty() && u.domains.is_empty());
+        assert!(check_up(&u, &gws()).is_ok());
+    }
+
+    /// TM-L04: the caller's certificate pin is used only when an administrator recorded it for that gateway at
+    /// install time (config.json "pins"). Otherwise openconnect checks the server's certificate itself, so a caller
+    /// can't point the helper's openconnect (root or SYSTEM) at a server of its own with a pin of its own.
+    #[test]
+    fn only_pins_an_administrator_recorded_are_used() {
+        let (u, host) = admit(up(), &gws()).unwrap();
+        assert_eq!(host, "vpn.example.edu");
+        assert_eq!(u.servercert, "", "no pins recorded: openconnect checks the certificate itself");
+        assert_eq!(u.cookie, "webvpn=abc", "the rest is as sent");
+
+        let mut cfg = gws();
+        cfg.pins.insert("vpn.example.edu".into(), vec![OTHER_PIN.into(), PIN.into()]);
+        assert_eq!(admit(up(), &cfg).unwrap().0.servercert, PIN);
+
+        let mut cfg = gws();
+        cfg.pins.insert("vpn.example.edu".into(), vec![OTHER_PIN.into()]);
+        assert_eq!(admit(up(), &cfg).unwrap().0.servercert, "", "another pin for the gateway");
+
+        let mut cfg = gws();
+        cfg.gateways.push("access.example.org".into());
+        cfg.pins.insert("access.example.org".into(), vec![PIN.into()]);
+        assert_eq!(admit(up(), &cfg).unwrap().0.servercert, "", "that pin is another gateway's");
+    }
+
+    /// TM-L04: split DNS only for the DNS suffixes recorded at install time (and the names under them).
+    #[test]
+    fn domains_must_be_ones_the_helper_was_set_up_for() {
+        for ok in [vec![], vec!["example.edu"], vec!["cs.example.edu", "EXAMPLE.edu"]] {
+            let mut u = up();
+            u.domains = ok.iter().map(|d| d.to_string()).collect();
+            assert!(check_up(&u, &gws()).is_ok(), "{ok:?}");
+        }
+        for bad in ["example.org", "edu", "notexample.edu", "example.edu.evil.com", ".", "..", "com"] {
+            let mut u = up();
+            u.domains = vec!["example.edu".into(), bad.into()];
+            assert!(check_up(&u, &gws()).is_err(), "{bad}");
+        }
+        let mut u = up();
+        u.domains = vec!["example.org".into()];
+        assert_eq!(check_up(&u, &gws()).unwrap_err(), "example.org is not a DNS domain this helper was set up for");
+        let mut cfg = gws();
+        cfg.domains.clear();
+        assert!(check_up(&up(), &cfg).is_err(), "a config without domains allows no split DNS");
+    }
+
+    /// TM-L04: split routes are parts of the internet; a route for all of it is a full tunnel, which is asked for by
+    /// sending no routes (then the gateway's own routes apply).
+    #[test]
+    fn a_route_for_the_whole_internet_is_refused() {
+        for bad in ["0.0.0.0/0", "::/0", "10.0.0.0/0", "0.0.0.0/00"] {
+            let mut u = up();
+            u.routes = vec!["10.0.0.0/8".into(), bad.into()];
+            assert!(check_up(&u, &gws()).is_err(), "{bad}");
+        }
+        let mut u = up();
+        u.routes = vec!["0.0.0.0/1".into(), "128.0.0.0/1".into(), "2001:db8::/32".into()];
         assert!(check_up(&u, &gws()).is_ok());
     }
 
