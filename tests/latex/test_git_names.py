@@ -10,6 +10,7 @@ Seeded random cases (tests/helpers.random_text), so a failure names its seed and
 PB-06 (experiments/property-testing.md BUG-1 to BUG-6), VA-gq1, VA-gq2, VA-p11, VA-p20 and H11."""
 
 import os
+import re
 import random
 import subprocess
 import time
@@ -298,3 +299,40 @@ def test_two_github_sign_ins_in_one_second_are_two_terminals(monkeypatch):
     monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")
     a, b = gh_methods.gh_sign_in("wulver"), gh_methods.gh_sign_in("wulver")
     assert a["name"] != b["name"] and a["name"].startswith("hpchub-gh-")
+
+
+class Seen(LocalShell):
+    """The stand-in cluster, keeping every command it ran: what another user on a shared login node sees in ps."""
+
+    def __init__(self):
+        self.commands = []
+
+    def run(self, command, timeout=60, fast=None):
+        self.commands.append(command)
+        return super().run(command, timeout, fast)
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("marker", ["@@hpchub@@", "seen"])
+def test_branch_and_folder_names_never_move_the_splits(tmp_path, marker):
+    """N3 (PR #65 review): a branch or folder name ending in '@@hpchub@@' shifted the fields of state(), push's
+    start and notes: a false "middle of a merge", the wrong root folder, a crash. "seen": a marker read off the
+    process list of a shared login node (ps shows the scripts) is never the next call's: each call has its own."""
+    if marker == "seen":
+        sh = Seen()
+        state(sh, str(repo(tmp_path / "first")))
+        found = re.findall(r"@@hpchub[^ ;'\"]*@@", " ".join(sh.commands))
+        assert found, sh.commands
+        marker = found[0]
+    r = repo(tmp_path, name="paper" + marker)
+    git(r, "checkout", "-q", "-b", "x" + marker)
+    (r / "main.tex").write_text(f"x\n{marker}\n")
+    (r / f"new{marker}.tex").write_text(f"{marker}\n")
+    git(r, "commit", "-qam", marker)
+    (r / "main.tex").write_text(f"y\n{marker}\n")
+    got = state(LocalShell(), str(r))
+    assert got["root"] == str(r) and got["branch"] == "x" + marker and got["head"] == head(r), got
+    assert {c["path"] for c in got["changes"]} == {"main.tex", f"new{marker}.tex"}, got["changes"]
+    assert [c.subject for c in latex_git.info(LocalShell(), str(r)).history] == [marker, "first"]
+    assert [c["subject"] for c in commits.log(LocalShell(), str(r))] == [marker, "first"]
+    assert {f["path"] for f in diff.changes(LocalShell(), str(r))["files"]} == {"main.tex", f"new{marker}.tex"}
