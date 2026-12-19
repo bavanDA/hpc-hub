@@ -126,8 +126,9 @@ pub fn site(host: &str) -> String {
 }
 
 /// Type the password only over https, on the sign-in start page's own host or site or a known sign-in host, so a
-/// link or redirect to another site never gets it (nor a neighbour on a shared suffix, threat model L08). Okta only
-/// as the university's own tenant.
+/// link or redirect to another site never gets it (nor a neighbour on a shared suffix, threat model L08). A host
+/// under the site counts only when its own site is that site: a public suffix under it (student pages) is someone
+/// else's. Okta only as the university's own tenant.
 pub fn may_fill(uri: &str, start: &str) -> bool {
     let Ok(page) = Url::parse(uri) else { return false };
     let host = page.host_str().unwrap_or("").to_lowercase();
@@ -140,7 +141,7 @@ pub fn may_fill(uri: &str, start: &str) -> bool {
     SIGN_IN_HOSTS.contains(&host.as_str())
         || okta.as_deref() == Some(host.as_str())
         || (!start_host.is_empty() && host == start_host)
-        || (!home.is_empty() && (host == home || host.ends_with(&format!(".{home}"))))
+        || (!home.is_empty() && site(&host) == home)
 }
 
 fn decode(s: &str) -> String {
@@ -728,6 +729,10 @@ mod tests {
             ("https://sso.uni.herokuapp.com/", "https://evil.herokuapp.com/", "https://idp.uni.herokuapp.com/"),
             ("https://uni.okta.com/app/vpn", "https://attacker.okta.com/", "https://uni.okta.com/login"),
             ("https://github.io/", "https://evil.github.io/", "https://github.io/login"),
+            // a public suffix under the university's own domain (student pages): someone else's site
+            ("https://vpn.rit.edu/", "https://evil.git-pages.rit.edu/login", "https://idp.rit.edu/"),
+            ("https://vpn.rit.edu/", "https://git-pages.rit.edu/", "https://rit.edu/"),
+            ("https://vpn.amazonaws.com/", "https://evil.us-east-1.elb.amazonaws.com/", "https://sso.amazonaws.com/"),
         ] {
             assert!(!may_fill(neighbour, start), "{neighbour} from {start}");
             assert!(may_fill(own, start), "{own} from {start}");

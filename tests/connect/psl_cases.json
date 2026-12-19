@@ -80,6 +80,12 @@
     ["xn--fiqs8s", ""]
   ],
   "ours": [
+    ["vpn.rit.edu", "rit.edu"],
+    ["git-pages.rit.edu", ""],
+    ["evil.git-pages.rit.edu", "evil.git-pages.rit.edu"],
+    ["elb.amazonaws.com", "amazonaws.com"],
+    ["us-east-1.elb.amazonaws.com", ""],
+    ["evil.us-east-1.elb.amazonaws.com", "evil.us-east-1.elb.amazonaws.com"],
     ["vpn.njit.edu", "njit.edu"],
     ["access.yale.edu", "yale.edu"],
     ["vpn3-6.its.yale.edu", "yale.edu"],

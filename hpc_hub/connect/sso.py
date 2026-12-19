@@ -147,7 +147,9 @@ def site(host: str) -> str:
 
 def may_fill(uri: str, start: str) -> bool:
     """Type the password only over https, on the sign-in start page's own host or site or a known sign-in host,
-    so a link or redirect to another site never gets it (nor a neighbour on a shared suffix, threat model L08)."""
+    so a link or redirect to another site never gets it (nor a neighbour on a shared suffix, threat model L08). A
+    host under the site counts only when its own site is that site: a public suffix under it (student pages) is
+    someone else's."""
     page = urlparse(uri)
     host, start_host = (page.hostname or "").lower(), (urlparse(start).hostname or "").lower().rstrip(".")
     home = site(start_host)
@@ -155,7 +157,7 @@ def may_fill(uri: str, start: str) -> bool:
         return False
     okta = f"{home.split('.')[0]}.okta.com" if home else ""
     return (host in (*SIGN_IN_HOSTS, okta) or bool(start_host) and host == start_host
-            or bool(home) and (host == home or host.endswith("." + home)))
+            or bool(home) and site(host) == home)
 
 
 DUO_SITE = "duosecurity.com"

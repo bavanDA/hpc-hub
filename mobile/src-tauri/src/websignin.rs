@@ -120,10 +120,11 @@ fn site(host: &str) -> String {
     crate::psl::registrable(host)
 }
 
-/// Where WebSignInPlugin.kt may fill in the login: the start page's site (fill_site, its hosts too), and these hosts
-/// (fill_hosts): the start page's own, the known sign-in hosts and the university's own Okta tenant (anyone can make
-/// one). A start page on a public suffix itself has no site: its own host only.
-fn fill_targets(start: &Url) -> (String, Vec<String>) {
+/// Where WebSignInPlugin.kt may fill in the login: the start page's site (fill_site, its hosts too, but none equal to
+/// or under fill_not_under: public suffixes under the site, someone else's), and these hosts (fill_hosts): the start
+/// page's own, the known sign-in hosts and the university's own Okta tenant (anyone can make one). A start page on a
+/// public suffix itself has no site: its own host only.
+fn fill_targets(start: &Url) -> (String, Vec<String>, Vec<String>) {
     let start_host = start.host_str().unwrap_or("").to_lowercase();
     let home = site(&start_host);
     let mut hosts: Vec<String> = SIGN_IN_HOSTS.iter().map(|h| h.to_string()).collect();
@@ -133,7 +134,8 @@ fn fill_targets(start: &Url) -> (String, Vec<String>) {
     if !start_host.is_empty() {
         hosts.push(start_host);
     }
-    (home, hosts)
+    let not_under = crate::psl::suffixes_under(&home);
+    (home, hosts, not_under)
 }
 
 fn decode(s: &str) -> String {
@@ -181,6 +183,7 @@ struct Args {
     clicks: String,
     fill_site: String,
     fill_hosts: Vec<String>,
+    fill_not_under: Vec<String>,
 }
 
 #[cfg_attr(not(mobile), allow(dead_code))] // only Android answers
@@ -262,7 +265,7 @@ pub async fn vpn_sign_in<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<
     if start.scheme() != "https" {
         return Err("The sign-in page is not https".into());
     }
-    let (home, hosts) = fill_targets(&start);
+    let (home, hosts, not_under) = fill_targets(&start);
     tauri::async_runtime::spawn_blocking(move || {
         let (username, password) = match &req.fill {
             Some(fill) => (ask(fill, SSO_USER).unwrap_or_default(), ask(fill, SSO_PASS).unwrap_or_default()),
@@ -282,6 +285,7 @@ pub async fn vpn_sign_in<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<
             clicks: CLICKS_JS.trim().into(),
             fill_site: home,
             fill_hosts: hosts,
+            fill_not_under: not_under,
             ..Args::default()
         };
         let jar = match open(handle, args) {
@@ -356,15 +360,28 @@ mod tests {
     #[test]
     fn the_login_goes_only_to_the_start_pages_own_site() {
         let targets = |url: &str| fill_targets(&Url::parse(url).unwrap());
-        let (site, hosts) = targets("https://vpn.uni.k12.tx.us/+CSCOE+/saml/sp/login");
+        let (site, hosts, _) = targets("https://vpn.uni.k12.tx.us/+CSCOE+/saml/sp/login");
         assert_eq!(site, "uni.k12.tx.us");
         assert!(hosts.contains(&"uni.okta.com".to_string()) && hosts.contains(&"vpn.uni.k12.tx.us".to_string()));
-        let (site, hosts) = targets("https://github.io/");
+        let (site, hosts, _) = targets("https://github.io/");
         assert_eq!(site, "", "a public suffix is no one's site");
         assert!(hosts.contains(&"github.io".to_string()) && !hosts.iter().any(|h| h.ends_with(".github.io")));
-        let (site, hosts) = targets("https://uni.okta.com/app/vpn");
+        let (site, hosts, _) = targets("https://uni.okta.com/app/vpn");
         assert_eq!(site, "uni.okta.com");
         assert!(!hosts.iter().any(|h| h == "attacker.okta.com"));
+    }
+
+    /// A public suffix under the start page's own site (student pages, a cloud's hosts) is someone else's:
+    /// WebSignInPlugin.kt refuses a host equal to or under each of these (threat model L08).
+    #[test]
+    fn the_login_never_goes_to_a_public_suffix_under_the_site() {
+        let (site, _, not_under) = fill_targets(&Url::parse("https://vpn.rit.edu/").unwrap());
+        assert_eq!(site, "rit.edu");
+        assert!(not_under.contains(&"git-pages.rit.edu".to_string()), "{not_under:?}");
+        let (_, _, not_under) = fill_targets(&Url::parse("https://vpn.amazonaws.com/").unwrap());
+        assert!(not_under.contains(&"elb.amazonaws.com".to_string()), "a wildcard rule's own part: {not_under:?}");
+        let (_, _, not_under) = fill_targets(&Url::parse("https://vpn.uni.k12.tx.us/").unwrap());
+        assert!(not_under.is_empty(), "{not_under:?}");
     }
 
     #[test]

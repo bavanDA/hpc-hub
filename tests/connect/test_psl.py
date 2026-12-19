@@ -87,3 +87,8 @@ def test_sso_py_never_fills_in_a_neighbours_page(sso):
     assert not sso.may_fill("https://attacker.okta.com/", "https://uni.okta.com/app")
     assert sso.may_fill("https://login.microsoftonline.com/abc/saml2", start)
     assert not sso.may_fill("http://idp.uni.k12.tx.us/login", start)
+    # a public suffix under the start page's own site (student pages, a cloud's hosts) is someone else's
+    assert sso.may_fill("https://idp.rit.edu/", "https://vpn.rit.edu/")
+    assert not sso.may_fill("https://evil.git-pages.rit.edu/login", "https://vpn.rit.edu/")
+    assert not sso.may_fill("https://git-pages.rit.edu/", "https://vpn.rit.edu/")
+    assert not sso.may_fill("https://evil.us-east-1.elb.amazonaws.com/", "https://vpn.amazonaws.com/")

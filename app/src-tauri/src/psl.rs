@@ -128,6 +128,23 @@ pub fn registrable(host: &str) -> String {
     if labels.len() < keep { String::new() } else { labels[labels.len() - keep..].join(".") }
 }
 
+/// The list's rules under a site, where hosts belong to other owners: git-pages.rit.edu under rit.edu, and a
+/// wildcard's own part (elb.amazonaws.com for *.elb.amazonaws.com). For a check that can't read the list itself:
+/// the phone's WebSignInPlugin.kt refuses a host equal to or under each one.
+#[allow(dead_code)] // the phone app's websignin.rs uses it, the desktop doesn't
+pub fn suffixes_under(site: &str) -> Vec<String> {
+    let tail = format!(".{site}");
+    let mut found: Vec<String> = rules()
+        .iter()
+        .filter(|rule| !site.is_empty() && !rule.starts_with('!'))
+        .map(|rule| rule.trim_start_matches("*.").to_string())
+        .filter(|rule| rule.ends_with(&tail))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +178,13 @@ mod tests {
         assert_eq!(punycode("食狮"), "85x722f");
         assert_eq!(ascii_label("中国"), "xn--fiqs8s");
         assert_eq!(ascii_label("njit"), "njit");
+    }
+
+    #[test]
+    fn suffixes_under_a_site() {
+        assert_eq!(suffixes_under("rit.edu"), ["git-pages.rit.edu"]);
+        assert!(suffixes_under("amazonaws.com").contains(&"elb.amazonaws.com".to_string()));
+        assert!(suffixes_under("uni.edu").is_empty() && suffixes_under("").is_empty());
     }
 
     #[test]

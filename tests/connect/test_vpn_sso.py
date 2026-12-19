@@ -220,6 +220,9 @@ NEIGHBOURS = [  # start page, a neighbour on the same public suffix, a page of t
     ("https://sso.uni.herokuapp.com/", "https://evil.herokuapp.com/", "https://idp.uni.herokuapp.com/"),
     ("https://uni.okta.com/app/vpn", "https://attacker.okta.com/", "https://uni.okta.com/login"),
     ("https://github.io/", "https://evil.github.io/", "https://github.io/login"),
+    # a public suffix under the university's own domain (student pages): someone else's site, not the university's
+    ("https://vpn.rit.edu/", "https://evil.git-pages.rit.edu/login", "https://idp.rit.edu/"),
+    ("https://vpn.amazonaws.com/", "https://evil.us-east-1.elb.amazonaws.com/", "https://sso.amazonaws.com/"),
 ]
 
 
