@@ -279,3 +279,16 @@ def test_keep_bad_copy_says_when_it_cant(tmp_path):
     with pytest.raises(remote_fs.FsError):
         remote_fs.keep_bad_copy(LocalShell(), str(tmp_path / "gone.json"))
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["ends in a newline\n", "\n\n", "two\n\n"])
+@pytest.mark.xfail(strict=True, reason="replace_file finds the folder and name with $(readlink -f), $(dirname) and "
+                   "$(basename), which drop a name's trailing newlines: the new bytes land in another file, named "
+                   "without them, and the file you saved is left as it was")
+def test_writing_a_file_whose_name_ends_in_a_newline_replaces_that_file(tmp_path, name):
+    """Sibling of H01 and H07 (found by letting a newline into test_files_with_shell_characters_..._open_and_save):
+    write_bytes (and so Code's save) replaces the file it was given, whatever its name ends with."""
+    f = tmp_path / name
+    f.write_bytes(b"one\n")
+    remote_fs.write_bytes(LocalShell(), str(f), b"two\n")
+    assert f.read_bytes() == b"two\n" and sorted(p.name for p in tmp_path.iterdir()) == [name]
