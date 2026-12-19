@@ -154,7 +154,7 @@ def test_a_token_that_isnt_ascii_is_refused_like_any_wrong_one(login, token):
         line = json.dumps({"token": token, "op": "exec", "args": ["echo rode-it"]}, ensure_ascii=ensure_ascii)
         assert _asked(port, line.encode() + b"\n") == b""
     assert sum("without HPC Hub's token" in line for line in login.lines) == 2
-    assert login.run("echo still-fine").stdout == "still-fine\n"
+    assert login.on_login("echo still-fine", fast=False).stdout == "still-fine\n"  # no kept shell: macOS lacks stat -c
 
 
 def test_the_token_is_checked_before_a_long_request_is_read(login):
