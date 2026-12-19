@@ -103,6 +103,7 @@ jobs:
           cache-dependency-path: |
             packaging/requirements-backend.txt
             packaging/locks/*.txt
+            packaging/test-locks/*.txt
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -221,7 +222,8 @@ jobs:
         shell: bash
         run: |
           cargo build --release --manifest-path app/vpn-helper/Cargo.toml --example far_side
-          pip install -q pytest -r packaging/requirements-backend.txt
+          os=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+          pip install -q --require-hashes --only-binary :all: -r "packaging/test-locks/test-$os.txt"
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           HPC_HUB_TEST_OPENCONNECT="$PWD/app/src-tauri/vpn/openconnect/openconnect$exe" \
             python -m pytest -q -p no:cacheprovider tests/connect/test_vpn_local.py -rs
@@ -238,7 +240,7 @@ jobs:
           cp app/vpn-helper/target/release/hpc-hub-vpn-tunnel app/src-tauri/vpn/
           app/src-tauri/vpn/hpc-hub-vpn-tunnel --version
           sudo apt-get install -y -q openconnect >/dev/null
-          pip install -q pytest -r packaging/requirements-backend.txt
+          pip install -q --require-hashes --only-binary :all: -r packaging/test-locks/test-linux.txt
           HPC_HUB_TEST_OPENCONNECT="$(command -v openconnect)" \
             python -m pytest -q -p no:cacheprovider tests/connect/test_vpn_local.py -rs
 

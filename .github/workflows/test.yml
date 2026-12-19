@@ -40,8 +40,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: packaging/requirements-backend.txt
-      - run: pip install pytest ruff -r packaging/requirements-backend.txt
+          cache-dependency-path: packaging/test-locks/test-linux.txt
+      # by hash: the backend's libraries at the versions the build ships, pytest and ruff (packaging/lock_deps.py)
+      - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
       - run: ruff check hpc_hub tests packaging
       - run: python -m pytest -q
 
@@ -55,8 +56,8 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: packaging/requirements-backend.txt
-      - run: pip install pytest -r packaging/requirements-backend.txt
+          cache-dependency-path: packaging/test-locks/test-windows.txt
+      - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-windows.txt
       - run: python -m pytest -q -rsx
 
   app:
@@ -112,8 +113,8 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: packaging/requirements-backend.txt
-      - run: pip install pytest -r packaging/requirements-backend.txt
+          cache-dependency-path: packaging/test-locks/test-macos.txt
+      - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-macos.txt
       - run: python -m pytest -q -rsx
 
   python-fedora:
@@ -134,6 +135,7 @@ jobs:
       - run: |
           useradd -m tester
           chown -R tester "$GITHUB_WORKSPACE"
+      # Fedora's own Python, newer than the locks' 3.12, so the ranges, not a lock
       - run: |
           runuser -u tester -- python3 -m venv /tmp/venv
           runuser -u tester -- /tmp/venv/bin/pip install -q pytest -r packaging/requirements-backend.txt
