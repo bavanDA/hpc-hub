@@ -224,3 +224,35 @@ def test_the_built_backend_ships_the_scripts():
     spec = (run_files.BIN.parents[2] / "packaging" / "backend.spec").read_text()
     assert '*files(PKG / "multirun" / "bin")' in spec
     assert all((run_files.BIN / name).is_file() for name in run_files.SCRIPTS)
+
+
+@pytest.mark.xfail(strict=True, reason="VA-p01: the watcher job's #SBATCH lines were written without "
+                   "slurm_args.directive, so a home folder with a space split its --output option")
+def test_the_watcher_jobs_options_stay_whole_with_a_space_in_home():
+    import shlex
+    text = run_files.watch_job_script(RUN, "wulver", PROFILE, 60, "/home/j doe")
+    opts = [w for line in text.splitlines() if line.startswith("#SBATCH")
+            for w in shlex.split(line[len("#SBATCH"):], comments=True)]
+    assert f"--output=/home/j doe/.hpc-hub/runs/{RUN}/logs/watch-%j.out" in opts, opts
+
+
+@pytest.mark.xfail(strict=True, reason="VA-p01: a newline in an option made a line of its own in scrontab (a cron "
+                   "line runs a command) and in the watcher job")
+@pytest.mark.parametrize("where", ["scrontab", "job"])
+def test_a_newline_in_an_option_never_makes_a_line_of_its_own(where):
+    from dataclasses import replace
+    bad = replace(PROFILE, partition="general\n* * * * * touch /tmp/pwned")
+    with pytest.raises(ValueError):
+        if where == "scrontab":
+            run_files.scrontab_entry(RUN, "wulver", bad, "/home/jdoe")
+        else:
+            run_files.watch_job_script(RUN, "wulver", bad, 60, "/home/jdoe")
+
+
+@pytest.mark.xfail(strict=True, reason="TM-C01: the watcher's Claude could git pull and edit .git and .claude (hooks, "
+                   "settings) in the folder it fixes")
+def test_the_watchers_claude_cannot_pull_or_change_git_or_its_own_settings():
+    text = run_files.agent_script("claude", AgentSettings(command="claude"))
+    assert "git pull" not in run_files.CLAUDE_TOOLS and "--disallowedTools" in text
+    for rule in ("Edit(./.git/**)", "Write(./.git/**)", "Edit(./.claude/**)", "Write(./.claude/**)"):
+        assert rule in text

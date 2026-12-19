@@ -57,6 +57,9 @@ case "${1:-} ${2:-}" in
   "repo view") if [ -f "$FAKE/gh-public" ]; then echo false; else echo true; fi ;;
   "repo create") d="$GITHUB/$3.git"; mkdir -p "$(dirname "$d")" && git init -q --bare "$d" &&
                  git remote add origin "$d" && git push -q -u origin HEAD && echo "https://github.com/$3" ;;
+  "pr create") [ -f "$FAKE/gh-pr-fails" ] && { echo "pull request create failed" >&2; exit 1; }
+               echo "https://github.com/jdoe/genes/pull/7" ;;
+  "pr view") cat "$FAKE/pr-state" 2>/dev/null || echo OPEN ;;
   *) echo "gh: unknown command $*" >&2; exit 1 ;;
 esac""",
     # keeps each prompt, its arguments and folder; writes the note and a fix the test asked for

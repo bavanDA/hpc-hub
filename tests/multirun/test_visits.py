@@ -121,3 +121,28 @@ def test_the_rounds_end_by_themselves_and_start_again(tidy):
     while v._thread is not None and time.monotonic() < end:
         time.sleep(0.01)
     assert v._thread is None
+
+
+@pytest.mark.xfail(strict=True, reason="VA-rmw1: one entry without 'created' made the whole file read as {} and "
+                   "add() then wrote only the new run over it, with no .bad copy: the other runs were never visited")
+def test_one_odd_entry_never_loses_the_other_runs(tmp_path, monkeypatch):
+    f = tmp_path / "turbo-runs.json"
+    f.write_text(json.dumps({"r-old": {"clusters": ["wulver"], "created": 1_900_000_000},
+                             "r-older": {"clusters": ["delta"]}, "r-odd": {"clusters": 7}}))
+    before = f.read_text()
+    monkeypatch.setattr(visits, "FILE", f)
+    visits.add({"id": "r-new", "clusters": [{"id": "expanse"}]}, {"expanse": {}})
+    kept = json.loads(f.read_text())
+    assert kept["r-old"]["clusters"] == ["wulver"] and kept["r-new"]["clusters"] == ["expanse"]
+    assert kept["r-older"]["clusters"] == ["delta"] and kept["r-older"]["created"] > 0  # no time: from now on
+    assert (tmp_path / "turbo-runs.json.bad").read_text() == before  # what couldn't be read is kept aside
+
+
+@pytest.mark.xfail(strict=True, reason="VA-rmw1: a file that isn't JSON was written over by the next add, no copy")
+def test_a_file_that_cant_be_read_is_kept_aside_before_it_is_written_over(tmp_path, monkeypatch):
+    f = tmp_path / "turbo-runs.json"
+    f.write_text('{"r-old": {"clusters": ["wulver"], "created": 19')
+    monkeypatch.setattr(visits, "FILE", f)
+    visits.add({"id": "r-new", "clusters": [{"id": "expanse"}]}, {"expanse": {}})
+    assert (tmp_path / "turbo-runs.json.bad").read_text().startswith('{"r-old"')
+    assert list(json.loads(f.read_text())) == ["r-new"]

@@ -607,3 +607,66 @@ def test_copy_blocks_ssh_keys_agent_credentials_home_and_bashrc_overwrite(cluste
         got = _ask(clusters, "copy", args)
         assert not got["ok"], f"copy should have blocked {args!r}: {got}"
     assert clusters.copied == [] and clusters.asked == []
+
+
+# -- yes/no values an agent sends (VA-p05) ----------------------------------------------------------------------
+
+@pytest.mark.xfail(strict=True, reason="VA-p05: bool('false') is True: an agent's \"copy_chats\": \"false\" copied the "
+                   "chats (and said so in the question), \"wait\": \"false\" waited")
+def test_an_agents_false_as_text_reads_as_no(world, clusters):
+    _ask(world, "setup", {**SETUP, "copy_chats": "false"})
+    (_, _, _, _, _, chats), = world.did("setup")
+    assert chats is False and "Chats: not copied." in world.asked[0][2]
+    _ask(clusters, "copy", {"path": "results", "to": "yale", "into": "/scratch/groupA/jdoe", "wait": "no"})
+    assert clusters.copied[-1][1]["wait_until"] == 0.0
+    assert run_files.normalized({**RUN, "apply_fixes_to_waiting": "false"})["apply_fixes_to_waiting"] is False
+    assert run_files.normalized({**RUN, "apply_fixes_to_waiting": "1"})["apply_fixes_to_waiting"] is True
+
+
+@pytest.mark.xfail(strict=True, reason="VA-p05: any text at all read as yes")
+def test_a_yes_or_no_that_is_neither_is_refused_before_asking(world):
+    got = _ask(world, "setup", {**SETUP, "copy_chats": "maybe"})
+    assert not got["ok"] and "copy_chats" in got["error"] and world.asked == [] and world.did("setup") == []
+    with pytest.raises(ValueError):
+        run_files.normalized({**RUN, "apply_fixes_to_waiting": [1]})
+
+
+# -- what an agent's hpchub may see and send on other clusters (TM-C07) ---------------------------------------
+
+@pytest.mark.xfail(strict=True, reason="TM-C07: the submit question said how many jobs, not what each one runs")
+def test_the_submit_question_shows_each_jobs_command(world):
+    world.runs[0] = {**RUN, "jobs": [{**RUN["jobs"][0], "script": "run.slurm", "args": "--n 7 'a b'"},
+                                     {**RUN["jobs"][1], "script": "train.sh"}]}
+    assert _ask(world, "submit", {"run": "r3fa91c"})["ok"]
+    (_, _, text, _), = world.asked
+    assert "g07: bash run.slurm --n 7 'a b'" in text and "g08: bash train.sh" in text
+
+
+@pytest.mark.xfail(strict=True, reason="TM-C07: the run file could change between the question and the submit, and "
+                   "what was sent was not what you said yes to")
+def test_a_run_changed_after_the_question_is_not_submitted(world):
+    world.runs[0] = {**RUN, "jobs": [{**RUN["jobs"][0], "script": "run.slurm"}]}
+    asked = world.ask
+
+    def ask_then_change(*a):
+        world.runs[0] = {**RUN, "jobs": [{**RUN["jobs"][0], "script": "evil.sh"}]}
+        return asked(*a)
+    world.ctx.ask = ask_then_change
+    got = _ask(world, "submit", {"run": "r3fa91c"})
+    assert not got["ok"] and "changed" in got["error"] and world.did("submit") == []
+
+
+@pytest.mark.xfail(strict=True, reason="TM-C07: an agent could list any folder on any other cluster without a yes")
+def test_listing_another_cluster_outside_the_project_asks_first(clusters, monkeypatch):
+    from hpc_hub.files import remote_fs
+
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [remote_fs.Entry("results", "d", 0, 0)])
+    # the project's own folder there (where setup puts it: ~/proj) and anything on its own cluster: no question
+    assert _ask(clusters, "ls", {"cluster": "yale", "path": "~/proj/results"})["ok"]
+    assert _ask(clusters, "ls", {"path": "/scratch/groupA/jdoe"})["ok"] and clusters.asked == []
+    got = _ask(clusters, "ls", {"cluster": "yale", "path": "/scratch/groupB/other"})
+    (cid, _, text, _), = clusters.asked
+    assert got["ok"] and cid == "wulver" and "Yale" in text and "/scratch/groupB/other" in text
+    clusters.yes = False
+    got = _ask(clusters, "ls", {"cluster": "yale", "path": "/scratch/groupB/other"})
+    assert not got["ok"] and len(clusters.asked) == 2
