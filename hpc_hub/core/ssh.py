@@ -98,6 +98,19 @@ def scp_path(path: str, sftp: bool | None = None) -> str:
     return shlex.quote(path)
 
 
+# OpenSSH's debug lines that carry what the server said in keyboard-interactive (its name and instruction)
+SERVER_SAID = re.compile(r"^debug\d: (?:\w+: )?kbd int (?:name|inst): (.*)$")
+
+
+def said_by_server(line: str) -> str:
+    """A line of ssh -v's messages as HPC Hub logs it: the server's keyboard-interactive words kept, without
+    OpenSSH's debug prefix; any other debug line dropped ("")."""
+    if not line.startswith("debug"):
+        return line
+    m = SERVER_SAID.match(line)
+    return m.group(1).strip().strip('"') if m else ""
+
+
 class SshMaster:
     def __init__(self, cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None]):
         self.cfg = cfg
@@ -193,7 +206,10 @@ class SshMaster:
             return
         self.control_path.unlink(missing_ok=True)
         key = ["-i", self.cfg.ssh_key] if self.cfg.ssh_key else []  # the key you picked, besides ssh's own
-        argv = ["ssh", "-M", "-N", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON, *key,
+        # -v: OpenSSH 9.6 (Ubuntu 24.04's) shows the cluster's keyboard-interactive text that asks nothing (Duo's
+        # "Your account is disabled", "Login request denied.") only at debug1, and the card then blamed the password.
+        # _read_errors keeps those lines and drops the rest of the debug output.
+        argv = ["ssh", "-M", "-N", "-v", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON, *key,
                 *(KEY_ONLY if getattr(self.cfg, "is_server", False) else []), *self._target()]
         # errors="replace": a banner byte that isn't UTF-8 ended the thread reading ssh's messages (2026-12-06),
         # and then nothing more the login said was ever logged
@@ -223,7 +239,7 @@ class SshMaster:
     def _read_errors(self, proc: subprocess.Popen) -> None:
         try:
             for line in proc.stderr:
-                line = line.rstrip()
+                line = said_by_server(line.rstrip())
                 if line:
                     self._errors.append(line)
                     self.log(f"ssh: {line}")

@@ -10,9 +10,13 @@ DUO = "duo"
 CODE = "code"  # a one-time code from an authenticator app (TOTP), e.g. SDSC Expanse
 GROUP = "group"
 PASSPHRASE = "passphrase"
+CHANGE = "change"  # an expired password to change (PAM: "Current password:", "New password:"), after the right one
 UNKNOWN = "unknown"
 
 _DUO = re.compile(r"duo|passcode|second password|secondary password|push", re.I)
+# PAM's questions when the password has expired: "(current) UNIX password:", "Current password:", "New password:",
+# "Retype new password:", "Old Password:". They come after the right password, so they never mean a wrong one.
+_CHANGE = re.compile(r"\b(current|old|new|retype|re-enter|reenter|confirm)\b[^:]*password", re.I)
 _CODE = re.compile(r"totp|verification code|one[- ]time|\botp\b|authenticator|token code", re.I)
 
 
@@ -24,6 +28,8 @@ def classify(prompt: str) -> str:
         return CODE
     if _DUO.search(p):
         return DUO
+    if _CHANGE.search(re.sub(r"\S*@\S*", "", p)):  # not the user's name in "(new@host) Password:"
+        return CHANGE
     if "password" in p:
         return PASSWORD
     if re.search(r"user ?name|login:", p):

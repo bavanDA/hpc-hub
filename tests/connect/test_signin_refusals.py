@@ -108,8 +108,6 @@ def stand_in(monkeypatch, play):
 # -- F02: a denied Duo push -----------------------------------------------------------------------------------------
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="F02: sshd asks the password again after a denied push, and the session "
-                   "counts that as a wrong password (wrong_password, the saved one forgotten)")
 def test_a_denied_push_is_not_a_wrong_password(fake_ssh, askpass, monkeypatch):
     monkeypatch.setenv("FAKE_DUO_AFTER", "deny")
     s, rec = connect(askpass, fake_ssh)
@@ -118,8 +116,6 @@ def test_a_denied_push_is_not_a_wrong_password(fake_ssh, askpass, monkeypatch):
     assert getattr(s.detail, "key", "") == "backend.connect.duoDenied", s.detail
 
 
-@pytest.mark.xfail(strict=True, reason="F02 sibling: a wrong authenticator code, then the password asked again, "
-                   "is taken for a wrong password though the code is only asked after a right one")
 def test_a_wrong_code_then_the_password_again_is_not_a_wrong_password(askpass, monkeypatch):
     def play(ask, log):
         assert ask("(u@fake) Password: ") == "pw"
@@ -136,8 +132,6 @@ def test_a_wrong_code_then_the_password_again_is_not_a_wrong_password(askpass, m
 # -- F03: Duo's "account disabled" at OpenSSH's debug level ---------------------------------------------------------
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="F03: OpenSSH 9.6 (Ubuntu 24.04) shows Duo's keyboard-interactive text only "
-                   "at debug1 ('kbd int inst'), so the session never sees 'account disabled' and says wrong password")
 def test_duo_account_disabled_said_only_at_debug_level_is_seen(fake_ssh, askpass, monkeypatch):
     monkeypatch.setenv("FAKE_DUO_AFTER", "off")
     s, rec = connect(askpass, fake_ssh)
@@ -157,8 +151,6 @@ def test_ssh_debug_lines_stay_out_of_the_log(fake_ssh, askpass):
 
 @pytest.mark.parametrize("prompt", ["Current password: ", "(current) UNIX password: ", "New password: ",
                                     "Retype new password: ", "Enter new password: ", "Old Password: "])
-@pytest.mark.xfail(strict=True, reason="VA-pw1: prompts.classify reads any question with 'password' in it as the "
-                   "login's password")
 def test_password_change_questions_are_their_own_kind(prompt):
     assert prompts.classify(prompt) == prompts.CHANGE
 
@@ -168,8 +160,6 @@ def test_the_login_password_is_still_a_password():
         assert prompts.classify(prompt) == prompts.PASSWORD, prompt
 
 
-@pytest.mark.xfail(strict=True, reason="VA-pw1: an expired password's change questions after the right password "
-                   "read as the password asked again: the card says the password was wrong")
 def test_an_expired_password_is_not_a_wrong_password(askpass, monkeypatch):
     def play(ask, log):
         assert ask("(u@fake) Password: ") == "pw"
@@ -185,8 +175,6 @@ def test_an_expired_password_is_not_a_wrong_password(askpass, monkeypatch):
     assert getattr(s.detail, "key", "") == "backend.connect.passwordExpired", s.detail
 
 
-@pytest.mark.xfail(strict=True, reason="VA-pw1 in the first-start check: the change question counts as the "
-                   "password asked again, so a right password is called refused")
 def test_the_first_start_check_does_not_call_an_expired_password_wrong(askpass, monkeypatch):
     def play(ask, log):
         assert ask("Password: ") == "right-password"
@@ -201,8 +189,6 @@ def test_the_first_start_check_does_not_call_an_expired_password_wrong(askpass, 
 
 @pytest.mark.parametrize("said, key", [(MAINTENANCE, "backend.connect.maintenanceHours"),
                                        (DUO_OFF, "backend.connect.duoAccountOff")])
-@pytest.mark.xfail(strict=True, reason="VA-lc1: login_check passes `lambda line: None` as ssh's log, so the banner "
-                   "and Duo's words are never seen and the password asked again reads as refused")
 def test_the_first_start_check_hears_why_the_password_was_asked_again(askpass, monkeypatch, said, key):
     def play(ask, log):
         assert ask("Password: ") == "right-password"

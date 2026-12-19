@@ -24,9 +24,13 @@ from .messages import (
     banner_link,
     duo_account_off,
     duo_account_off_message,
+    duo_denied_message,
+    duo_said_no,
     login_refused,
     maintenance_message,
     maintenance_notice,
+    password_expired,
+    password_expired_message,
     plain,
 )
 from .network import cancel_with, last_failure, link_works, network_name, reachable, route_device, ssh_greets
@@ -442,12 +446,22 @@ class ClusterSession(NodesMixin):
         duo_off: list[str] = []
         down: list[str] = []  # the banner said the cluster is down for maintenance: it refuses every password
         links: list[str] = []  # web addresses in the sign-in's lines: the maintenance page
+        # a question after the password (Duo, a code) means it was right: the password asked again after one is
+        # Duo's no (a denied push) or a wrong code, never a wrong password (pam_unix comes first and is requisite)
+        past: list[str] = []
+        after_past: list[str] = []  # the password asked again after such a question
+        expired: list[str] = []  # the password was right but has expired: PAM asks for a new one
+        duo_no: list[str] = []  # Duo said no in words ("Login request denied."), e.g. after an automatic push
 
         def ssh_log(line: str) -> None:
             if url := banner_link(line):
                 links.append(url)
             if not duo_off and duo_account_off(line):
                 duo_off.append(line)
+            if not expired and password_expired(line):
+                expired.append(line)
+            if why := duo_said_no(line):  # Duo's no, said (OpenSSH shows it now that its debug1 is read: ssh.py)
+                duo_no.append(why)
             if not down and (said := maintenance_notice(line)):
                 down.append(said)
             self._log(line)
@@ -478,18 +492,30 @@ class ClusterSession(NodesMixin):
                 self._set(State.DUO, t("backend.connect.signInVpnThenDuo"), "vpn")
                 return vpn_login.password if vpn_login else None
             kind = prompts.classify(prompt)
+            if kind == prompts.CHANGE and handler_state[prompts.PASSWORD]:
+                expired.append(prompt)
+                self._log("The cluster took the password but wants it changed (it has expired); HPC Hub stops here")
+                return None
             code_login = self.cfg.second_factor == "code"  # then any other question is the code
             if kind == prompts.CODE or (code_login and kind in (prompts.DUO, prompts.UNKNOWN)):
+                if handler_state[prompts.PASSWORD]:
+                    past.append(prompts.CODE)
                 self._set(State.SIGNING_IN, t("backend.connect.typeAuthenticatorCode"))
                 return asking(self.listener.code(self, prompt))
             if kind == prompts.DUO:
+                if handler_state[prompts.PASSWORD]:
+                    past.append(prompts.DUO)
                 handler_state[kind] += 1
                 return self._duo(prompt, handler_state[kind], asking, step="ssh")
             if kind in handler_state:
                 handler_state[kind] += 1
                 if handler_state[kind] > 1:
                     self._log(f"{kind} asked again; stopping to avoid lockout")
-                    if kind == prompts.PASSWORD and ssh_login.password and not duo_off and not down:
+                    if kind == prompts.PASSWORD and past:
+                        after_past.append(past[-1])
+                        self._log(f"The password was right ({past[-1]} came after it), so it is kept")
+                    elif (kind == prompts.PASSWORD and ssh_login.password and not duo_off and not down
+                          and not expired):
                         self.wrong_password = True
                     return None
                 password = self._password(ssh_login, "ssh")
@@ -579,6 +605,8 @@ class ClusterSession(NodesMixin):
                             raise
                         self.wrong_password = False  # ended by you, whatever it asked last
                         handler_state.update({prompts.PASSWORD: 0, prompts.DUO: 0})
+                        past.clear()
+                        after_past.clear()
                 self._duo_over()  # approved: the card still says Duo while the limits are read
                 self._log("SSH session ready")
                 duo_pushes.answered(self.cfg.id)
@@ -598,6 +626,24 @@ class ClusterSession(NodesMixin):
                     page = next((u for u in links if "maint" in u.lower()), links[0] if links else "")
                     self._fail(maintenance_message(self.cfg, down[0]), link=page)
                     return
+            if expired and not self.needs_password:
+                self.wrong_password = False
+                if not self._cancel.is_set():
+                    self._fail(password_expired_message(self.cfg))
+                    return
+            said_no = duo_no or [why for line in errors if (why := duo_said_no(line))]
+            again = handler_state[prompts.PASSWORD] > 1
+            if (after_past or (said_no and again)) and not self.needs_password and not self._cancel.is_set():
+                self.wrong_password = False  # Duo (or the code) said no, after the right password: it is kept
+                if after_past and after_past[-1] == prompts.CODE:
+                    self._fail(t("backend.connect.codeRefused", name=self.cfg.name))
+                elif said_no and said_no[-1] == "timeout":
+                    self._log("Duo's request timed out after the right password")
+                    self._fail(t("backend.connect.duoTooSlow"))
+                else:
+                    self._log("Duo said no after the right password (a denied or unanswered push)")
+                    self._fail(duo_denied_message(self.cfg))
+                return
             if self.wrong_password:
                 self._refused("ssh")
             if self.needs_password and not self._cancel.is_set():

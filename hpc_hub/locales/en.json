@@ -6655,6 +6655,8 @@
   "backend": {
     "vpn": {
       "rejectedPassword": "VPN rejected the password",
+      "duoDenied": "The VPN took your password, but the Duo request was denied. Click Try again and approve it on your phone.",
+      "passwordExpired": "The VPN took your password, but it has expired and must be changed first. Change it on your university's password page, then connect again with the new one.",
       "loginFailed": "VPN login failed: {reason}",
       "loginFailedPlain": "VPN login failed",
       "cantReachServer": "Can't reach VPN server {server} or {host}. Check your network.",
@@ -6753,6 +6755,8 @@
       "maintenance": "{name} is down for maintenance.",
       "maintenanceHours": "{name} is down for maintenance {hours}.",
       "duoAccountOff": "{name} took your password, but Duo says your account is disabled, so you can't sign in right now. Typing the password again won't help. Ask your university's IT help desk to turn Duo back on, then connect again.",
+      "duoDenied": "{name} took your password, but the Duo request was denied. Click Try again and approve it on your phone.",
+      "passwordExpired": "{name} took your password, but it has expired and must be changed first. Change it on your university's password page, then connect again with the new one.",
       "duoTooSlow": "Duo wasn't approved in time. Click Try again and approve the push on your phone.",
       "signInTooSlow": "The sign-in took too long. Click Try again.",
       "vpnTooSlow": "The VPN sign-in took too long. Click Try again.",

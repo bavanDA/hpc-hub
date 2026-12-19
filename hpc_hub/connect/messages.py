@@ -71,6 +71,37 @@ def duo_account_off_message(cfg: ClusterConfig) -> str:
     return t("backend.connect.duoAccountOff", name=cfg.name)
 
 
+# Duo's own words when it says no to a sign-in whose password was right (Duo's authentication proxy, pam_duo)
+DUO_NO = {"login request denied": "denied", "request was denied": "denied", "login request timed out": "timeout",
+          "request timed out": "timeout"}
+
+
+def duo_said_no(line: str) -> str:
+    """"denied" or "timeout" when a line of the sign-in is Duo saying no to the push or call, else ""."""
+    low = line.lower()
+    return next((why for words, why in DUO_NO.items() if words in low), "")
+
+
+def duo_denied_message(cfg: ClusterConfig) -> str:
+    """The password was right (Duo only asks after it), and then Duo said no: the push was denied or not approved."""
+    return t("backend.connect.duoDenied", name=cfg.name)
+
+
+# PAM's words when the password has expired (before "Current password:" / "New password:")
+EXPIRED = ("password has expired", "required to change your password", "password change required",
+           "must change your password")
+
+
+def password_expired(line: str) -> bool:
+    low = line.lower()
+    return any(words in low for words in EXPIRED)
+
+
+def password_expired_message(cfg: ClusterConfig) -> str:
+    """The password was right, but the cluster wants it changed first, which HPC Hub doesn't do for you."""
+    return t("backend.connect.passwordExpired", name=cfg.name)
+
+
 def email_not_id(cfg: ClusterConfig, username: str) -> str:
     """The user name is an email where the cluster wants its own ID (Yale's NetID): what to do, else "". A campus
     email for the cluster's own domain was made the ID before it got here (credentials.cluster_username)."""
