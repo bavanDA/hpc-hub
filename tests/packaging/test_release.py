@@ -1,5 +1,6 @@
 """packaging/release.py: the built files renamed for the release, and latest.json, which the app's updater reads."""
 
+import base64
 import importlib.util
 import json
 from pathlib import Path
@@ -15,11 +16,27 @@ _spec.loader.exec_module(release)
 BASE = "https://github.com/bavanDA/hpc-hub/releases/download/v0.2.1"
 
 
+# v0.2.10's macOS update signature, from its latest.json: what Tauri writes to <bundle>.sig, a minisign signature
+# file in base64
+REAL_SIG = (
+    "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRMGdmRERxM3VPbkZkUGdzajlkQjJhSDRtbUlWSSt1"
+    "OS8yb28rbEhsZDQ1bXczOS9qUHNYVWk1OGtwdmJsNTVDbC9WYmZNQ0t1L1lINUkzeDUrZVI5S2tvN3JqTTUvbXdJPQp0cnVzdGVkIGNvbW1lbnQ6"
+    "IHRpbWVzdGFtcDoxNzk2NzQyNjM4CWZpbGU6SFBDIEh1Yi5hcHAudGFyLmd6CXZlcnNpb246MC4yLjEwCktFdDdtMVdlWE1iK1puSk9oL0I2aTNL"
+    "cGRHRTA1ajE3RmpuOHhiaXBhNzUrNnZWR0hXMUFNNEp4YUN1ZU0xS3ZoSVJZeXNTV2JoRGNaNjdSVU1DUkRBPT0K")
+
+
+def tauri_sig(name):
+    """A Tauri-style .sig for <name>: a minisign signature file (the shape, not a real signature), in base64."""
+    text = (f"untrusted comment: signature from tauri secret key\nRUQ{name}\n"
+            f"trusted comment: timestamp:1\tfile:{name}\nZZZ\n")
+    return base64.b64encode(text.encode()).decode()
+
+
 def built(tmp_path, names):
     for name in names:
         f = tmp_path / name
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(f"sig of {f.name}" if name.endswith(".sig") else "x")
+        f.write_text(tauri_sig(f.name) if name.endswith(".sig") else "x")
     return tmp_path
 
 
@@ -35,10 +52,17 @@ def test_names_and_latest_json(tmp_path):
     names = sorted(p.name for p in out.iterdir())
     assert "HPC-Hub_0.2.1_linux_x86_64.AppImage" in names and "HPC-Hub_0.2.1_windows_x64-setup.exe" in names
     assert "HPC-Hub_0.2.1_macos_apple-silicon.app.tar.gz" in names and "latest.json" in names
-    assert "SHA256SUMS.txt" in names and not any(n.endswith(".sig") for n in names)  # signatures live in latest.json
+    assert "SHA256SUMS.txt" in names and not any(n.endswith(".sig") for n in names)  # all were minisign ones
+    # each signed file's signature goes along as <file>.minisig; the unsigned (.deb, .rpm, .dmg here) get none
+    assert [n for n in names if n.endswith(".minisig")] == [
+        "HPC-Hub_0.2.1_linux_x86_64.AppImage.minisig", "HPC-Hub_0.2.1_macos_apple-silicon.app.tar.gz.minisig",
+        "HPC-Hub_0.2.1_windows_x64-setup.exe.minisig", "HPC-Hub_0.2.1_windows_x64.msi.minisig"]
+    assert (out / "HPC-Hub_0.2.1_linux_x86_64.AppImage.minisig").read_text() == base64.b64decode(
+        tauri_sig("HPC Hub_0.2.1_amd64.AppImage.sig")).decode()
+    assert ".minisig" not in (out / "SHA256SUMS.txt").read_text()  # the list is for the installers
     p = latest["platforms"]
     assert p["linux-x86_64"] == {"url": f"{BASE}/HPC-Hub_0.2.1_linux_x86_64.AppImage",
-                                 "signature": "sig of HPC Hub_0.2.1_amd64.AppImage.sig"}
+                                 "signature": tauri_sig("HPC Hub_0.2.1_amd64.AppImage.sig")}  # as it was
     assert p["windows-x86_64"]["url"].endswith("_windows_x64-setup.exe")  # NSIS by default
     assert p["windows-x86_64-msi"]["url"].endswith("_windows_x64.msi")
     assert p["darwin-aarch64"]["url"].endswith("_macos_apple-silicon.app.tar.gz")
@@ -111,3 +135,34 @@ def test_the_installers_find_the_beta_by_its_files_and_compare_beta_versions():
     assert "(Compare-HpcHubVersion $installed $version) -ge 0" in ps1 and "[version]$installed" not in ps1
     assert 'releases/tags/beta"' in sh and "file_end=macos_apple-silicon.app.tar.gz" in sh  # a beta has no .dmg
     assert 'tar -xzf "$tmp/$name" -C "$tmp/mnt"' in sh
+
+
+def test_a_real_update_signature_goes_along_as_a_minisign_file_for_the_apps_key(tmp_path):
+    """Tauri's .sig decodes to a standard minisign signature (algorithm ED, prehashed), so minisign -Vm <file> -P <key>
+    checks a download with the key the app itself trusts. The .minisig is that text exactly."""
+    src = tmp_path / "in"
+    (src / "macos").mkdir(parents=True)
+    (src / "macos" / "HPC Hub.app.tar.gz").write_bytes(b"x")
+    (src / "macos" / "HPC Hub.app.tar.gz.sig").write_text(REAL_SIG)
+    latest = release.collect(src, tmp_path / "out", "0.2.10", "", "2026-12-19T00:00:00Z", beta=True)
+    assert latest["platforms"]["darwin-aarch64"]["signature"] == REAL_SIG  # latest.json unchanged
+    minisig = (tmp_path / "out" / "HPC-Hub_0.2.10_macos_apple-silicon.app.tar.gz.minisig").read_text()
+    assert minisig == base64.b64decode(REAL_SIG).decode()
+    untrusted, sig, trusted, global_sig = minisig.splitlines()
+    assert untrusted.startswith("untrusted comment:") and trusted.startswith("trusted comment:")
+    raw = base64.b64decode(sig)
+    assert len(raw) == 74 and raw[:2] == b"ED" and len(base64.b64decode(global_sig)) == 64
+    # signed by the key in tauri.conf.json, which is the one docs/releasing.md gives for minisign -P
+    conf = json.loads((SCRIPT.parents[1] / "app" / "src-tauri" / "tauri.conf.json").read_text())
+    pubkey = base64.b64decode(conf["plugins"]["updater"]["pubkey"]).decode().splitlines()[1]
+    assert base64.b64decode(pubkey)[2:10] == raw[2:10]
+    assert f"minisign -Vm <file> -P {pubkey}" in (SCRIPT.parents[1] / "docs" / "releasing.md").read_text()
+
+
+def test_a_signature_that_is_not_minisign_goes_along_unchanged_as_sig(tmp_path):
+    src = built(tmp_path / "in", ["appimage/HPC Hub_0.2.6-beta.1_amd64.AppImage"])
+    (src / "appimage" / "HPC Hub_0.2.6-beta.1_amd64.AppImage.sig").write_text("not base64 minisign\n")
+    release.collect(src, tmp_path / "out", "0.2.6-beta.1", "", "2026-12-19T00:00:00Z", beta=True)
+    names = sorted(p.name for p in (tmp_path / "out").iterdir())
+    assert "HPC-Hub_0.2.6-beta.1_linux_x86_64.AppImage.sig" in names and not any(n.endswith(".minisig") for n in names)
+    assert (tmp_path / "out" / "HPC-Hub_0.2.6-beta.1_linux_x86_64.AppImage.sig").read_text() == "not base64 minisign\n"

@@ -68,6 +68,25 @@ The `release` job then makes a normal GitHub release `v<version>` with the insta
 (`HPC-Hub_<version>_backend_<system>.cdx.json`, made by `packaging/sbom.py` from `packaging/locks/`). It must not be a pre-release: `releases/latest` skips those, so the
 apps would never see it. Everyone running an earlier version gets the Update button within half a day.
 
+### How users check a download
+
+Every file the updater installs (the AppImage, `.deb`, `.rpm`, the Windows installers, the Mac `.app.tar.gz`) goes
+out with its update signature next to it as `<file>.minisig`. Tauri's `.sig` is a
+[minisign](https://jedisct1.github.io/minisign/) signature file in base64; `packaging/release.py` writes it out
+decoded (the same signature that is in `latest.json`), so with the public half of the update key
+(`plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`, decoded):
+
+    minisign -Vm <file> -P RWQ0gfDDq3uOnL6wpIcliztnTQff3aeoqm7XoPia++GPejPqYP9eDlBw
+
+says `Signature and comment signature verified` for a file this key signed (the trusted comment names the file's
+name before the release renamed it). The `.dmg` and the install scripts have no update signature; they, and every
+other release file, have a build record:
+
+    gh attestation verify <file> --repo bavanDA/hpc-hub
+
+(add `--bundle HPC-Hub_<version>.intoto.jsonl`, also a release file, to check without asking GitHub). These release
+files are what OpenSSF Scorecard's Signed releases check looks for. A new update key means a new public key here.
+
 A test build (no publish) ticks only the systems it needs: Linux alone is the default and takes about 4 minutes. Test
 builds work on any branch (only builds of `main` are signed), never wait for each other, and reuse the frozen backend
 when no Python changed.
