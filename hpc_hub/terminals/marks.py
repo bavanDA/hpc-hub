@@ -48,6 +48,10 @@ def load(ssh: SshMaster, session: str) -> list[dict]:
                                                    f"over: {e}")
         return []
     found = (data.get("marks") if isinstance(data, dict) else []) or []
+    if not isinstance(found, list):  # a number, true, an object (H24): not marks, so as a torn file
+        (getattr(ssh, "log", None) or applog.note)(f"terminals: the marks of {session} are a "
+                                                   f"{type(found).__name__}, not a list, so they start over")
+        return []
     return [m for m in found if isinstance(m, dict) and m.get("id")]
 
 

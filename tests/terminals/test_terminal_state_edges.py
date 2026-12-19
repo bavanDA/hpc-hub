@@ -65,10 +65,10 @@ class Marks:
     pytest.param(ws.parse, '{"version": 1, "tabs": true}', id="tabs-true"),
     pytest.param(lambda text: marks.load(Marks(text), "hpchub-term-1"), '{"version": 1, "marks": 3}', id="marks"),
 ])
-@pytest.mark.xfail(strict=True, reason="a tabs or marks list that is a number or true raises TypeError ('int object "
-                   "is not iterable'): workspace.parse promises ValueError, so the copy-and-start-over path in "
-                   "api/methods/workspace._load never runs and Terminals shows Python's words on every read and change")
 def test_a_state_file_whose_list_is_a_number_reads_or_says_it_cant(read, text):
+    """H24: a tabs or marks list that is a number or true raised TypeError ('int object is not iterable'):
+    workspace.parse promises ValueError, so the copy-and-start-over path in api/methods/workspace._load never ran
+    and Terminals showed Python's words on every read and change."""
     try:
         read(text)
     except ValueError:

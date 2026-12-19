@@ -96,7 +96,8 @@ def normal(data: object) -> dict:
     out["updated"] = data.get("updated") if isinstance(data.get("updated"), int) else 0
     out["by"] = str(data.get("by") or "")[:40]
     seen: set[str] = set()
-    for raw in data.get("tabs") or []:
+    tabs = data.get("tabs")
+    for raw in tabs if isinstance(tabs, list) else []:
         tab = _clean_tab(raw)
         if tab and tab["session"] not in seen:
             seen.add(tab["session"])
@@ -114,7 +115,11 @@ def parse(text: str) -> dict:
     the new tab."""
     if not text.strip():  # no workspace saved yet
         return empty()
-    return normal(json.loads(text))
+    data = json.loads(text)
+    tabs = data.get("tabs") if isinstance(data, dict) else None
+    if tabs is not None and not isinstance(tabs, list):  # a number, true, an object: unreadable, kept (H24)
+        raise ValueError(f"its tabs are a {type(tabs).__name__}, not a list")
+    return normal(data)
 
 
 READ_LINE = f"cat {FILE} 2>/dev/null || true"
