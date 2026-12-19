@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -41,7 +42,7 @@ def test_off_campus_the_login_node_is_out_of_reach_and_its_name_answers_nothing(
             s.recv(10)
 
 
-@pytest.mark.parametrize("how", ["verbose", "quiet", "hpc-hub-master"])
+@pytest.mark.parametrize("how", ["verbose", "quiet", "loglevel-verbose", "loglevel-debug1", "hpc-hub-master"])
 @pytest.mark.parametrize("mode, said", [("deny", "Login request denied."), ("disabled", "Your account is disabled")])
 def test_the_login_node_shows_why_duo_refused_to_plain_openssh(lab, hub, tmp_path, mode, said, how):
     """What the login node sends when Duo refuses (pam_duo shows it, image/login.sh does the same), as plain OpenSSH
@@ -57,7 +58,8 @@ def test_the_login_node_shows_why_duo_refused_to_plain_openssh(lab, hub, tmp_pat
     answers.chmod(0o700)
     env = {**os.environ, "SSH_ASKPASS": str(answers), "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": ":0",
            "LAB_SSH_PASSWORD": lab.secrets.password}
-    flags = {"verbose": ["-v"], "quiet": [],
+    flags = {"verbose": ["-v"], "quiet": [], "loglevel-verbose": ["-o", "LogLevel=VERBOSE"],
+             "loglevel-debug1": ["-o", "LogLevel=DEBUG1"],
              "hpc-hub-master": ["-M", "-N", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *ssh.COMMON,
                                 "-S", str(tmp_path / "cm")]}[how]
     res = subprocess.run(
@@ -66,4 +68,8 @@ def test_the_login_node_shows_why_duo_refused_to_plain_openssh(lab, hub, tmp_pat
          "-o", "HostName=127.0.0.1", "-p", str(port), "-l", "jdoe", "login.example.edu",
          *([] if how == "hpc-hub-master" else ["true"])],
         env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    if os.environ.get("HPC_HUB_VPNLAB_LOGS"):  # kept with the lab's logs: how Duo's words came
+        folder = Path(os.environ["HPC_HUB_VPNLAB_LOGS"])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"plain-ssh-{mode}-{how}.txt").write_text(res.stderr)
     assert res.returncode != 0 and said in res.stderr, res.stderr[-3000:]
