@@ -42,6 +42,10 @@ SHAPES = [
     pytest.param('{"version": 2, "pins": [{"id": "a1b2c3d4", "text": "Say where"}]}', id="newer-version-key",
                  marks=pytest.mark.xfail(strict=True, reason='an object without "notes" reads as no notes and no '
                                                              ".bad copy is kept, so the next note writes over it")),
+    pytest.param('{"version": 1, "notes": [{"id": "a1b2c3d4", "text": "Say where"}]}\r\n', id="crlf",
+                 marks=pytest.mark.xfail(strict=True, reason="sibling of H10: _read hashes the text ssh gave back, "
+                                         "with CRLF turned into LF, so the hash never matches the file's and no note "
+                                         "can be added to a notes file saved on Windows")),
 ]
 
 
