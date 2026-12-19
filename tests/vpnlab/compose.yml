@@ -46,7 +46,9 @@ networks:
 services:
   duo:
     <<: *box
-    environment: *env
+    environment:
+      <<: *env
+      LAB_DUO_ADDRS: "172.30.0.21,10.20.0.21"  # RADIUS on its own two addresses only
     command: ["python3", "/lab/src/services/duo.py"]
     networks:
       outside: {ipv4_address: 172.30.0.21}

@@ -203,12 +203,23 @@ def answer(data: bytes) -> bytes | None:
     return reply(ACCESS_REJECT, "Incorrect passcode. Please try again.")
 
 
-def radius(port: int = 1812) -> None:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(("0.0.0.0", port))
+def radius(port: int = 1812, addresses: str = "127.0.0.1") -> None:
+    """RADIUS on udp port of each of addresses (comma-separated): the container's own address on each lab network
+    (compose.yml LAB_DUO_ADDRS), not every interface. Each socket answers on its own thread."""
+    socks = []
+    for address in [a.strip() for a in addresses.split(",") if a.strip()]:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind((address, port))
+        socks.append(sock)
+        log(NAME, f"RADIUS on udp {address}:{port}")
+    for sock in socks[1:]:
+        threading.Thread(target=answer_on, args=(sock,), daemon=True).start()
+    answer_on(socks[0])
+
+
+def answer_on(sock: socket.socket) -> None:
     seen: dict[tuple, bytes | None] = {}  # (client, id, authenticator) -> the reply, None while it is worked out
     lock = threading.Lock()
-    log(NAME, f"RADIUS on udp {port}")
 
     def work(data: bytes, peer, key) -> None:
         try:
@@ -290,7 +301,7 @@ class Control(Handler):
 
 def main() -> None:
     serve(Control, int(os.environ.get("LAB_DUO_HTTP", "8080")))
-    radius(int(os.environ.get("LAB_DUO_RADIUS", "1812")))
+    radius(int(os.environ.get("LAB_DUO_RADIUS", "1812")), os.environ.get("LAB_DUO_ADDRS", "127.0.0.1"))
 
 
 if __name__ == "__main__":
