@@ -340,6 +340,9 @@ class Vpn:
             if CERT_QUESTION.search(prompt):
                 return self._certificate(said, unchecked)
             kind = prompts.classify(prompt)
+            if kind == prompts.PASSWORD and asked[prompts.PASSWORD] and any(
+                    prompts.classify(line) == prompts.DUO for line in message.splitlines()):
+                kind = prompts.DUO  # ocserv labels a RADIUS challenge's field "Password:": Duo's menu says what it is
             if kind == prompts.CHANGE and asked[prompts.PASSWORD]:  # the password was right, but it has expired
                 raise VpnError(t("backend.vpn.passwordExpired"))
             if kind == prompts.USERNAME:

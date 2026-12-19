@@ -122,8 +122,6 @@ def test_the_vpns_duo_menu_asked_as_password2_is_answered_as_duo(monkeypatch, ga
     assert log.read_text() == "1\n"  # the menu's push line, as Settings' Duo method says
 
 
-@pytest.mark.xfail(strict=True, reason="V02: ocserv 1.x labels the RADIUS challenge's field \"Password:\" (seen in "
-                   "the VPN lab), so Duo's menu, the form's message, went unseen and the push was a wrong password")
 def test_the_vpns_duo_menu_asked_as_a_plain_password_is_answered_as_duo(monkeypatch, gateway):
     monkeypatch.setenv("FAKE_OC_MODE", "challenge-plain")
     v, log = gateway
