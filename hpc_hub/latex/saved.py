@@ -29,9 +29,11 @@ def tree_script(folder: str, new_files: bool = True) -> str:
     return (f"cd {shlex.quote(folder)} && export {ENV} && gd=$(git rev-parse --absolute-git-dir) && "
             'export GIT_INDEX_FILE="$gd/hpc-hub-index.$$" && rm -f "$GIT_INDEX_FILE" && big="$gd/hpc-hub-big.$$" && '
             'head=$(git rev-parse -q --verify HEAD); { [ -z "$head" ] || git read-tree HEAD; } && '
-            # ./ before each name: a file named -fprint or -delete is a file, never an option to find
-            f"git ls-files -z -o --exclude-standard -- . {SKIP} | sed -z 's|^|./|' | "
-            f"xargs -0 -r sh -c 'find \"$@\" -maxdepth 0 -type f -size +{BIG} -print0' sh > \"$big\"; "
+            # ./ before each name (in sh: BSD sed has no -z): a file named -fprint or -delete is a file, never an
+            # option to find
+            f"git ls-files -z -o --exclude-standard -- . {SKIP} | xargs -0 -r sh -c "
+            f"'for f; do set -- \"$@\" \"./$f\"; shift; done; find \"$@\" -maxdepth 0 -type f -size +{BIG} -print0' sh"
+            f" > \"$big\"; "
             f"git add {'-A' if new_files else '-u'} -- . {SKIP} && "
             f"xargs -0 -r git rm -q --cached --ignore-unmatch -- < \"$big\"; "
             'tree=$(git write-tree); rm -f "$GIT_INDEX_FILE" "$big"; unset GIT_INDEX_FILE; [ -n "$tree" ]')
