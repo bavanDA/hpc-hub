@@ -73,7 +73,7 @@ def _number(v) -> float:
         return 0.0
     try:
         n = float(v) if isinstance(v, (int, float, str)) else 0.0
-    except ValueError:
+    except ValueError:  # quiet: a word getusage put where a number goes reads as 0, as None does
         return 0.0
     return n if math.isfinite(n) else 0.0
 
