@@ -5,6 +5,7 @@
 // No cluster, VPN or login is needed. Run from the repository's root:
 //   node app/e2e/smoke.mjs --app <built app> --driver <tauri-driver> [--native-driver <msedgedriver>] [--out <dir>]
 import { strict as assert } from 'node:assert'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -114,11 +115,31 @@ function checkLog() {
   assert.deepEqual(bad, [], 'the window or the backend logged errors')
 }
 
+/** What a failure needs to be understood: the logs of the window and the backend, and on Windows which of the app's
+ * and WebView2's processes run, with their command lines (the driver passes WebView2 its debugging port there). */
+function diagnose() {
+  for (const name of ['window.log', 'hpc-hub.log']) {
+    const path = join(dirname(LOG), name)
+    const end = existsSync(path) ? readFileSync(path, 'utf8').split(/\r?\n/).slice(-60).join('\n') : '(none)'
+    console.log(`--- ${path} (end)\n${end}`)
+  }
+  if (process.platform !== 'win32') return
+  try {
+    console.log(execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | Where-Object ' +
+      "{ $_.Name -match 'hpc-hub|msedgewebview2|msedgedriver|python' } | Format-List ProcessId,ParentProcessId," +
+      'Name,CommandLine'], { encoding: 'utf8', timeout: 30_000 }))
+  } catch (e) {
+    console.log(`no process list: ${e.message}`)
+  }
+}
+
 async function main() {
   const driver = await step('tauri-driver starts', () => startDriver(opt.driver, opt['native-driver']))
   let s
   try {
-    s = await step('a session starts the app', () => openApp(resolve(opt.app)))
+    // a session that doesn't start says little on its own: what runs, while the driver still waits for it
+    const probe = setTimeout(diagnose, 25_000)
+    s = await step('a session starts the app', () => openApp(resolve(opt.app))).finally(() => clearTimeout(probe))
     console.log(`webview: ${s.capabilities.browserName} ${s.capabilities.browserVersion ?? ''}`)
     try {
       await smoke(s)
@@ -137,5 +158,6 @@ async function main() {
 
 main().then(() => console.log('all checks passed'), (e) => {
   console.error(e)
+  diagnose()
   process.exitCode = 1
 })
