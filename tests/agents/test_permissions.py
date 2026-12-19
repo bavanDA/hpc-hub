@@ -3,8 +3,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
-
 from hpc_hub.agents import permissions
 from hpc_hub.agents.permissions import FILES, Permissions
 
@@ -146,8 +144,6 @@ def test_remote_off_turns_off_resumed_chats_too(tmp_path, monkeypatch):
     assert s["remoteControlAtStartup"] is True and s["disableRemoteControl"] is False
 
 
-@pytest.mark.xfail(strict=True, reason="TM-C10: trash makes .trash with the default umask (0755), so a file from a "
-                   "private folder (0700) becomes readable by everyone on the cluster once it is in the trash")
 def test_trash_keeps_files_private(tmp_path):
     """TM-C10: every .trash is 0700, made so and made so again when an older trash made it 0755."""
     home, private = tmp_path / "home", tmp_path / "work" / "secret"
