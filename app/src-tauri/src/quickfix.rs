@@ -509,3 +509,60 @@ mod tests {
         assert!(!get[..get.find("fn iter").unwrap()].contains("fs::read"), "never read from disk");
     }
 }
+
+/// Property tests (proptest, fixed seed): a quick fix's zip only puts files under the app's own folder, never beside
+/// or above it (zip slip), on every system: what safe() lets through is plain folder and file names.
+#[cfg(test)]
+mod props {
+    use std::path::{Component, Path};
+
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use super::safe;
+
+    fn settings(seed: u64) -> ProptestConfig {
+        ProptestConfig {
+            cases: 512,
+            rng_seed: RngSeed::Fixed(seed),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn part() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just(".".to_string()), Just("..".to_string()), Just(String::new()), Just("C:".to_string()),
+            Just("~".to_string()), Just("a\\..\\b".to_string()), Just("\\\\host\\share".to_string()),
+            "[a-z0-9_.-]{1,6}",
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(settings(2301))]
+
+        #[test]
+        fn a_name_safe_lets_through_stays_inside_the_folder(
+            parts in proptest::collection::vec(part(), 1..6),
+            lead in prop_oneof![Just(""), Just("/"), Just("./"), Just("../"), Just("//"), Just("C:/")]
+        ) {
+            let rel = format!("{lead}{}", parts.join("/"));
+            if safe(&rel) {
+                for c in Path::new(&rel).components() {
+                    prop_assert!(matches!(c, Component::Normal(_)), "{}: {:?}", rel, c);
+                }
+                prop_assert!(!rel.split(['/', '\\']).any(|p| p == ".."), "{}", rel);
+                let root = Path::new("python");
+                prop_assert!(root.join(&rel).starts_with(root), "{}", rel);
+            }
+        }
+
+        #[test]
+        fn plain_folder_and_file_names_are_safe(
+            parts in proptest::collection::vec("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,8}", 1..6)
+        ) {
+            let rel = parts.join("/");
+            prop_assert!(safe(&rel), "{}", rel);
+        }
+    }
+}

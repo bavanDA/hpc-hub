@@ -110,3 +110,42 @@ mod tests {
         assert!(body.find("fonts::avoid_colrv1()").unwrap() < body.find("hpc_hub_lib::run()").unwrap());
     }
 }
+
+/// Property test (proptest, fixed seed): the base config's path goes into fonts.conf as one escaped text, whatever
+/// it holds (FONTCONFIG_FILE is the person's own setting), and reads back as that path.
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use super::config;
+
+    fn settings(seed: u64) -> ProptestConfig {
+        ProptestConfig {
+            cases: 512,
+            rng_seed: RngSeed::Fixed(seed),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(settings(2501))]
+
+        #[test]
+        fn any_base_path_is_one_text_that_reads_back(base in "([ -~é中]|&lt;|&amp;){0,60}") {
+            let conf = config(&base);
+            let open = "<include ignore_missing=\"no\">";
+            let start = conf.find(open).unwrap() + open.len();
+            let end = start + conf[start..].find("</include>").unwrap();
+            let text = &conf[start..end];
+            prop_assert!(!text.contains('<') && !text.contains('>'), "{}", text);
+            let entity = |p: &&str| ["amp;", "lt;", "gt;", "quot;"].iter().any(|e| p.starts_with(e));
+            prop_assert!(text.split('&').skip(1).all(|p| entity(&p)), "{}", text); // each & starts an entity
+            let back = text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+            prop_assert_eq!(back, base);
+            prop_assert_eq!(conf.matches("<include").count(), 1);
+            prop_assert_eq!(conf.matches("<rejectfont>").count(), 1);
+        }
+    }
+}
