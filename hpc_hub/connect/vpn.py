@@ -330,7 +330,7 @@ class Vpn:
             since.append(line.removeprefix("vpn: "))
             self.log(line)
             # openconnect 9.12 says so and then waits for the browser anyway (hpke.c), until the sign-in's 300 s run
-            # out: the app's own sign-in page takes over now (V03)
+            # out: the app's own sign-in page takes over now
             if NO_BROWSER.search(line):
                 raise NeedsWebLogin("VPN wants web sign-in")
 

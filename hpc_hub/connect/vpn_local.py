@@ -163,7 +163,7 @@ def lasting(oc: Path, tunnel: Path, log: Callable[[str], None] | None = None) ->
     try:
         key = tuple((str(f), f.stat().st_size, f.stat().st_mtime_ns) for f, _ in files)
         home, seen = _made.get(key, (None, ()))
-        # the copy as it was last checked (its files' sizes and times): anything else is hashed again (TM-L06), and
+        # the copy as it was last checked (its files' sizes and times): anything else is hashed again, and
         # each start hashes it anyway (LocalVpn._checked)
         if home is None or _stamp(home) != seen or not intact(home):
             home = _copy(files, _digest(files))
@@ -206,7 +206,7 @@ def _stamp(home: Path) -> tuple:
 
 
 def intact(home: Path) -> bool:
-    """A whole copy that is still what it was made from (TM-L06): its files hash to the name it is filed under, none
+    """A whole copy that is still what it was made from: its files hash to the name it is filed under, none
     is a link, and none (nor its folders) can be changed by others. The keeper's copy is checked the same way
     (ssh_keeper._copy_ok)."""
     try:
@@ -530,8 +530,8 @@ class LocalVpn(vpn_android.AndroidVpn):
 
     def _checked(self) -> None:
         """Right before openconnect or the forwarder runs (the sign-in hands it the password, the tunnel the
-        cookie): the copy they run from is hashed again, and made again from the app's own if it changed since
-        (TM-L06). One that can't be made right stops the VPN."""
+        cookie): the copy they run from is hashed again, and made again from the app's own if it changed since.
+        One that can't be made right stops the VPN."""
         home = Path(self.ocproxy).parent
         if not (_OURS.fullmatch(home.name) and (home / DONE).exists()) or intact(home):
             return  # not a copy (the app's own programs, or the computer's), or still what it was made from

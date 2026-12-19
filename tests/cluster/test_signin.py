@@ -78,7 +78,7 @@ def test_a_wrong_password_is_tried_once_and_said(cluster, sessions):
     assert len(cluster.pushes()) == before  # Duo comes after a right password only (pam_unix is requisite)
 
 
-# F02 (fixed): a denied push is followed by sshd asking the password again (a new keyboard-interactive round, as with
+# a denied push is followed by sshd asking the password again (a new keyboard-interactive round, as with
 # pam_duo); Duo only asks after a right password, so the session says Duo said no and keeps the password
 def test_a_denied_push_fails_without_blaming_the_password(cluster, sessions):
     cluster.duo("deny")
@@ -88,7 +88,7 @@ def test_a_denied_push_fails_without_blaming_the_password(cluster, sessions):
     assert not s.wrong_password and rec.refused == [], rec.text()
 
 
-# F03 (fixed): OpenSSH 9.6's client (Ubuntu 24.04) logs a keyboard-interactive instruction that has no prompt only at
+# OpenSSH 9.6's client (Ubuntu 24.04) logs a keyboard-interactive instruction that has no prompt only at
 # debug level ('debug1: input_userauth_info_req: kbd int inst: Your account is disabled ...'); SshMaster runs ssh -v
 # and keeps those lines (core/ssh.py said_by_server), so Duo's words are seen
 def test_duo_account_disabled_keeps_the_password(cluster, sessions, tmp_path):

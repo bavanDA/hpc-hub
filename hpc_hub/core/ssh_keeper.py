@@ -157,7 +157,7 @@ def _copy_ok(home: Path, name: str, tag: str) -> bool:
     try:
         if not (home / DONE).is_file() or not stat.S_ISREG(exe.lstat().st_mode):
             return False
-        # every folder of HPC Hub's down to the file (2026-12 review, L49: ssh/'s own parent wasn't checked)
+        # every folder of HPC Hub's down to the file (ssh/'s own parent too)
         if not all(_only_yours(p) for p in (home.parent.parent, home.parent, home, exe)):
             applog.note(f"ssh-keeper: the keeper's copy in {home} isn't only yours: making it again")
             return False
@@ -1170,7 +1170,7 @@ class KeeperServer:
 
         async def read_client() -> None:
             """The client's answers. Anything but {"answer": text} or {"cancel": true} ends the sign-in, so a
-            question never waits its 600 s for an answer that can't come (VA-p02: a line that was JSON but not an
+            question never waits its 600 s for an answer that can't come (a line that was JSON but not an
             object ended this reader with AttributeError, and nobody answered)."""
             try:
                 while raw := await reader.readline():

@@ -1,6 +1,5 @@
 """core/loopback.py: who is on the other end of a connection to one of HPC Hub's 127.0.0.1 listeners. Linux reads
-/proc/net/tcp, macOS asks lsof, Windows GetExtendedTcpTable and the process's token (TM-L07: before, macOS and
-Windows let every connection in, other users' programs on the same computer too)."""
+/proc/net/tcp, macOS asks lsof, Windows GetExtendedTcpTable and the process's token."""
 
 import socket
 

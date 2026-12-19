@@ -111,7 +111,7 @@ _NO_SERVICE = ("org.freedesktop.secrets", "secret service", "serviceunknown", "a
 
 def no_service(e: BaseException) -> bool:
     """Linux with no Secret Service to ask (no keyring daemon, no D-Bus session): secretstorage's
-    SecretServiceNotAvailableException, or libsecret's GLib.Error saying the same (D03)."""
+    SecretServiceNotAvailableException, or libsecret's GLib.Error saying the same."""
     if type(e).__name__ == "SecretServiceNotAvailableException":
         return True
     return sys.platform.startswith("linux") and any(w in str(e).lower() for w in _NO_SERVICE)
@@ -148,7 +148,7 @@ def clear(cluster_id: str, kind: str) -> None:
     try:
         _clear(attrs)
     except Exception as e:
-        if not no_service(e):  # with no Secret Service nothing was saved: cleared already (D03)
+        if not no_service(e):  # with no Secret Service nothing was saved: cleared already
             raise
     finally:
         _forget(attrs)  # even when the clear failed: the keyring is asked again

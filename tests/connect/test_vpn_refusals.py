@@ -1,6 +1,6 @@
-"""openconnect's sign-in, with a script in its place: a wrong VPN password says so (V01), ocserv's Duo menu asked as
-"Password2:" is answered as Duo (V02), a browser that can't be started ends the sign-in at once (V03), and the app's
-own sign-in page takes ocserv's session cookie (V04). The VPN lab (tests/vpnlab) checks the same against real
+"""openconnect's sign-in, with a script in its place: a wrong VPN password says so, ocserv's Duo menu asked as
+"Password2:" is answered as Duo, a browser that can't be started ends the sign-in at once, and the app's
+own sign-in page takes ocserv's session cookie. The VPN lab (tests/vpnlab) checks the same against real
 ocserv in CI."""
 
 import sys

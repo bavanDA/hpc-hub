@@ -1,5 +1,5 @@
-"""The host keys of the clusters HPC Hub comes with, so their first login doesn't take whatever key it is shown
-(TM-C11; before, every host was trusted on first use, StrictHostKeyChecking=accept-new). Read after your
+"""The host keys of the clusters HPC Hub comes with, checked from their first login on
+(other hosts are trusted on first use, StrictHostKeyChecking=accept-new). Read after your
 known_hosts and the computer's (ssh_async._known_hosts, OpenSSH's GlobalKnownHostsFile): a key of these hosts
 that isn't one of these is refused, as a changed key is, and none of them is ever written to your file.
 

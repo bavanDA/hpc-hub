@@ -1,6 +1,6 @@
-"""The password asked again is not always a wrong password: Duo denied the push (F02), Duo turned the account off and
-OpenSSH 9.6 said so only at debug level (F03), the cluster wants an expired password changed (VA-pw1), a wrong
-authenticator code, and the first-start check of a typed password (VA-lc1). Each must keep the saved password and
+"""The password asked again is not always a wrong password: Duo denied the push, Duo turned the account off and
+OpenSSH 9.6 said so only at debug level, the cluster wants an expired password changed, a wrong
+authenticator code, and the first-start check of a typed password. Each must keep the saved password and
 say what really happened, not "didn't accept the password". Driven with the repo's fake ssh (fake_bin/ssh) or a
 stand-in SshMaster that plays the order of events the fake cluster records (tests/cluster/test_signin.py)."""
 
@@ -105,7 +105,7 @@ def stand_in(monkeypatch, play):
     monkeypatch.setattr(login_check, "reachable", lambda host, port: True)
 
 
-# -- F02: a denied Duo push -----------------------------------------------------------------------------------------
+# -- a denied Duo push -----------------------------------------------------------------------------------------
 
 @on_linux_cluster
 def test_a_denied_push_is_not_a_wrong_password(fake_ssh, askpass, monkeypatch):
@@ -129,7 +129,7 @@ def test_a_wrong_code_then_the_password_again_is_not_a_wrong_password(askpass, m
     assert getattr(s.detail, "key", "") == "backend.connect.codeRefused", s.detail
 
 
-# -- F03: Duo's "account disabled" at OpenSSH's debug level ---------------------------------------------------------
+# -- Duo's "account disabled" at OpenSSH's debug level ---------------------------------------------------------
 
 @on_linux_cluster
 def test_duo_account_disabled_said_only_at_debug_level_is_seen(fake_ssh, askpass, monkeypatch):
@@ -147,7 +147,7 @@ def test_ssh_debug_lines_stay_out_of_the_log(fake_ssh, askpass):
     assert not any("debug1" in line for line in rec.lines), rec.lines
 
 
-# -- VA-pw1: an expired password ------------------------------------------------------------------------------------
+# -- an expired password ------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("prompt", ["Current password: ", "(current) UNIX password: ", "New password: ",
                                     "Retype new password: ", "Enter new password: ", "Old Password: "])
@@ -185,7 +185,7 @@ def test_the_first_start_check_does_not_call_an_expired_password_wrong(askpass, 
     assert got["ok"] is not False and getattr(got["text"], "key", "") == "backend.connect.passwordExpired", got
 
 
-# -- VA-lc1: the first-start check sees what the cluster said -------------------------------------------------------
+# -- the first-start check sees what the cluster said -------------------------------------------------------
 
 @pytest.mark.parametrize("said, key", [(MAINTENANCE, "backend.connect.maintenanceHours"),
                                        (DUO_OFF, "backend.connect.duoAccountOff")])

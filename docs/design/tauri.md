@@ -138,7 +138,7 @@ ControlMaster did. Nothing on disk leads to it:
 - Commands HPC Hub starts as local programs (`ssh.argv()`, `copy_argv()`: saves, uploads, downloads, transfers,
   salloc, the CPU monitor) go through `core/ssh_bridge.py`. Each bridge process gets a token of its own in its
   environment (`ssh_bridge.env_for`, `one_time`): made with the bridge's token, good for one connection within two
-  minutes, so one read from a running bridge's environment can't be used again. Every other program HPC Hub starts
+  minutes. Every other program HPC Hub starts
   gets `clean_env()`.
 - Terminals are PTY channels the backend streams (`terminals.open_channel`), not a local ssh. Port forwards
   (VS Code and desktop links) are asyncssh's, on 127.0.0.1, as OpenSSH's `-O forward` was. On Linux they, the key

@@ -7,7 +7,7 @@ letting identity providers (Microsoft, Yale CAS, Duo) go directly over the inter
 Anything on this computer can reach 127.0.0.1, so it is no open proxy (review of PR #17: a CONNECT to 127.0.0.1's
 other ports went through): the key page's own host and port go to the tunnel, any other host only on 443 and only
 to a public address, the one that was checked (not the name again, so DNS can't change it in between). Only your
-own programs may use it (core/loopback.py; TM-L07: another user's went through your VPN). It closes when that
+own programs may use it (core/loopback.py). It closes when that
 cluster's VPN goes down (vpn_local.LocalVpn.down and is_active)."""
 
 import ipaddress

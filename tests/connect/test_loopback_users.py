@@ -1,7 +1,6 @@
-"""TM-L07: what listens on 127.0.0.1 for HPC Hub (the key page's CONNECT proxy, the Desktop's viewer bridge, SSH port
-forwards) is for your programs only. Anything on this computer can reach 127.0.0.1, other people's programs on a
-shared machine too. On Linux the connection's owner is looked up (/proc/net/tcp) and another user's is refused;
-the viewer bridge's token lets in one viewer and is compared in constant time.
+"""What listens on 127.0.0.1 for HPC Hub (the key page's CONNECT proxy, the Desktop's viewer bridge, SSH port
+forwards) is for your programs only. The connection's owner is looked up (core/loopback.py) and another user's is
+refused; the viewer bridge's token lets in one viewer and is compared in constant time.
 
 Another user is played by making loopback.me() say someone else: the test's own connection then comes from "another
 user". Linux, macOS and Windows each look the owner up their own way (core/loopback.py, tests/core/test_loopback.py)."""

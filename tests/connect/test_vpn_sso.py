@@ -117,7 +117,7 @@ def test_finish_body_and_session():
     body = vpn_sso.finish_body('<opaque is-for="sg">o</opaque>', "tok&<")
     assert "<sso-token>tok&amp;&lt;</sso-token>" in body and '<opaque is-for="sg">o</opaque>' in body
     ok = '<config-auth type="complete"><auth id="success"></auth><session-token>ABC@123</session-token></config-auth>'
-    assert vpn_sso.parse_session(ok) == "webvpn=ABC@123"  # named, as openconnect keeps it (V04)
+    assert vpn_sso.parse_session(ok) == "webvpn=ABC@123"  # named, as openconnect keeps it
     with pytest.raises(vpn_sso.SsoError, match="Login failed"):
         vpn_sso.parse_session("<config-auth><auth id='main'><error>Login failed</error></auth></config-auth>")
 

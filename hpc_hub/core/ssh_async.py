@@ -472,7 +472,7 @@ class AsyncSshMaster(SshMaster):
             self.log(f"ssh: Your SSH settings (.ssh/config) name {e.filename or 'a file'}, which isn't there. "
                      "Signing in without them.")
             conn, _ = await connect(config=[])
-        self._one_time = ssh_bridge.OneTime(TOKEN)  # each bridge process's own token, made with TOKEN (L41)
+        self._one_time = ssh_bridge.OneTime(TOKEN)  # each bridge process's own token, made with TOKEN
         try:
             self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0, limit=LINE_LIMIT)
         except OSError:
@@ -558,7 +558,7 @@ class AsyncSshMaster(SshMaster):
         known = asyncssh.SSHKnownHosts()
         for f in self._known_files():
             known.load(self._read_known(f, strict, say))
-        known.load(host_keys.KNOWN)  # the supported clusters' own keys: never trusted on first use (TM-C11)
+        known.load(host_keys.KNOWN)  # the supported clusters' own keys: never trusted on first use
         return known
 
     def _pinned_in(self) -> Path:
@@ -668,7 +668,7 @@ class AsyncSshMaster(SshMaster):
         try:
             port = [0]  # the listener's, once it has one: the end another program connects to
 
-            def yours(orig_host: str, orig_port: int) -> bool:  # TM-L07: not another user's program (Linux)
+            def yours(orig_host: str, orig_port: int) -> bool:  # not another user's program (Linux)
                 return loopback.from_you((orig_host, orig_port), ("127.0.0.1", port[0]), "SSH port forward")
 
             listener = call(conn.forward_local_port("127.0.0.1", 0, remote_host, int(remote_port),

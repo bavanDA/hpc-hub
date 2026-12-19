@@ -4,7 +4,7 @@ command on that connection through a loopback socket. Stdlib only, since it runs
 Wire: a JSON line {"token", "op", "args"}, then frames of a kind byte, a 4-byte big-endian length and the data:
 i (stdin), c (stdin ended) one way; o (stdout), e (stderr), x (exit code) the other. The token comes through the
 environment, never the command line, and is one of its own (one_time): it works for one connection within
-ONE_TIME_S, so one read from a running bridge's environment (/proc/<pid>/environ) is no use (L41).
+ONE_TIME_S.
 """
 
 import hashlib

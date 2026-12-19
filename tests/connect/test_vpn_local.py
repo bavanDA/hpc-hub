@@ -926,7 +926,7 @@ def test_the_vpn_outlives_the_apps_folder_and_the_next_window_takes_it_up(server
         nxt.down()  # by its note, as Disconnect in the next window does
 
 
-# -- TM-L06: a copy is checked again before it runs (the keeper's copy always was: ssh_keeper._copy_ok) ----------------
+# -- a copy is checked again before it runs (the keeper's copy always was: ssh_keeper._copy_ok) ----------------
 
 def test_a_copy_changed_after_it_was_made_is_made_again(tmp_path, monkeypatch):
     res, oc, tunnel = _app(tmp_path, monkeypatch)

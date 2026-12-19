@@ -152,7 +152,7 @@ def webvpn_cookie(set_cookies: list[str]) -> str:
 
 
 def parse_session(xml: str, set_cookies: list[str] = ()) -> str:
-    """The VPN session: an ASA's <session-token>, or ocserv's, which comes only as Set-Cookie: webvpn= (V04)."""
+    """The VPN session: an ASA's <session-token>, or ocserv's, which comes only as Set-Cookie: webvpn=."""
     token = _tag(xml, "session-token") or webvpn_cookie(list(set_cookies))
     if token:
         # named: openconnect splits the cookie it's given on its first '=', and ocserv's is base64, often ending in

@@ -2,7 +2,7 @@
 computer only, turns one into the other: the VNC port is already forwarded here over SSH, and the viewer connects to
 ws://127.0.0.1:<port>/<token>. The token is a one-time secret in the path, so a web page open in a browser on this
 computer can't reach the desktop through it: each URL lets in one viewer, and opening the Desktop again gets a new
-one. On Linux another user's program is refused even with a token (core/loopback.py, TM-L07). Standard library
+one. On Linux another user's program is refused even with a token (core/loopback.py). Standard library
 only (RFC 6455, binary frames)."""
 
 import base64

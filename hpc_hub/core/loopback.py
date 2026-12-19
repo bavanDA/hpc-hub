@@ -1,6 +1,6 @@
 """Who is on the other end of a connection to one of HPC Hub's 127.0.0.1 listeners (the key page's proxy, the
 Desktop's viewer bridge, SSH port forwards, the SSH keeper and bridge). Anything on this computer can reach
-127.0.0.1, other people's programs on a shared machine too (threat model TM-L07).
+127.0.0.1, other people's programs on a shared machine too.
 
 Linux: the connecting socket's owner, from /proc/net/tcp and /proc/net/tcp6 (the kernel lists every TCP socket of
 this network namespace with its owner's user id). macOS: lsof, which shows a user who isn't root only that user's
