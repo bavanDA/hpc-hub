@@ -1,9 +1,13 @@
 {
   "name": "hpc-hub-mutation-stryker",
   "private": true,
-  "description": "StrykerJS for .github/workflows/mutation.yml only, not one of the app's dependencies. The job copies this folder into app/ so the Vitest runner finds the app's own vitest. Lock: npm install --package-lock-only.",
+  "description": "StrykerJS for .github/workflows/mutation.yml only, not one of the app's dependencies. The job copies this folder into app/ so the Vitest runner finds the app's own vitest. Lock: npm install --package-lock-only. overrides: minimatch and qs at versions with the security fixes, since Stryker 10.2.0 pins minimatch ~10.2.4 and its typed-rest-client pins qs 6.15.1; drop each once the parent allows a fixed version.",
   "devDependencies": {
     "@stryker-mutator/core": "10.2.0",
     "@stryker-mutator/vitest-runner": "10.2.0"
+  },
+  "overrides": {
+    "minimatch": "^11.0.8",
+    "qs": "^6.16.1"
   }
 }

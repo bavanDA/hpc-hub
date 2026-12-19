@@ -86,6 +86,10 @@ gh attestation verify <file> --repo bavanDA/hpc-hub
 Releases from now on also carry the build record as `HPC-Hub_<version>.intoto.jsonl`. Download it too and add
 `--bundle HPC-Hub_<version>.intoto.jsonl` to check without asking GitHub for the record.
 
+The installers and update files also carry their update signature as `<file>.minisig`; with
+[minisign](https://jedisct1.github.io/minisign/):
+`minisign -Vm <file> -P RWQ0gfDDq3uOnL6wpIcliztnTQff3aeoqm7XoPia++GPejPqYP9eDlBw`.
+
 Then check its SHA-256 against `SHA256SUMS.txt` from the same release:
 
 - Linux: `sha256sum -c --ignore-missing SHA256SUMS.txt`

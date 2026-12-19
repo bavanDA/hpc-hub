@@ -8,9 +8,14 @@ systems only, so the others simply see no beta.
 
 Each installer gets a plain name (HPC-Hub_<version>_<system>_<arch>.<ext>). An installer with a .sig next to it
 (the update signature, made with the TAURI_SIGNING_PRIVATE_KEY secret) is offered as an update for its platform; its
-signature goes into latest.json, not into the release. SHA256SUMS.txt lists them all. The one-line installers
-go along: install.ps1 for Windows, install.sh for macOS and Linux."""
+signature goes into latest.json as it is, and next to the file as <file>.minisig, so anyone can check a download:
+    minisign -Vm <file> -P <the public key in docs/releasing.md>
+(Tauri's .sig is a minisign signature file in base64; the .minisig is that file. A .sig that isn't one goes along
+unchanged as <file>.sig.) SHA256SUMS.txt lists the installers. The one-line installers go along: install.ps1 for
+Windows, install.sh for macOS and Linux."""
 
+import base64
+import binascii
 import hashlib
 import json
 import shutil
@@ -32,6 +37,18 @@ KINDS = [
 ]
 
 
+def as_minisign(signature: str) -> str | None:
+    """The minisign signature file inside Tauri's base64 .sig (what minisign -V reads), or None if it isn't one."""
+    try:
+        text = base64.b64decode(signature, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    lines = text.splitlines()
+    if len(lines) != 4 or not lines[0].startswith("untrusted comment:") or not lines[2].startswith("trusted comment:"):
+        return None
+    return "\n".join(lines) + "\n"
+
+
 def collect(src: Path, out: Path, version: str, notes: str, date: str, beta: bool = False) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     base = f"https://github.com/{REPO}/releases/download/{'beta' if beta else f'v{version}'}"
@@ -45,8 +62,16 @@ def collect(src: Path, out: Path, version: str, notes: str, date: str, beta: boo
         sums.append(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {name}")
         sig = f.with_name(f.name + ".sig")
         if sig.exists():
+            signature = sig.read_text().strip()
             for key in kind[2]:
-                platforms[key] = {"url": f"{base}/{name}", "signature": sig.read_text().strip()}
+                platforms[key] = {"url": f"{base}/{name}", "signature": signature}
+            # the same signature as a release file of its own (OpenSSF Scorecard's Signed releases check looks
+            # for one), never one made up: only a file the build signed gets it
+            minisig = as_minisign(signature)
+            if minisig:
+                (out / f"{name}.minisig").write_text(minisig, newline="\n")
+            else:
+                (out / f"{name}.sig").write_text(signature + "\n", newline="\n")
     if not platforms:
         raise SystemExit("There are no update signatures: is the TAURI_SIGNING_PRIVATE_KEY secret set?")
     missing = [p for p in NEEDED if p not in platforms]

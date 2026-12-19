@@ -1,0 +1,18 @@
+# The login node's sshd: keyboard-interactive through PAM only (password, then Duo's menu), as at a university.
+Port 22
+ListenAddress 0.0.0.0
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKey /etc/ssh/ssh_host_rsa_key
+UsePAM yes
+KbdInteractiveAuthentication yes
+PasswordAuthentication no
+PubkeyAuthentication no
+AuthenticationMethods keyboard-interactive
+PermitRootLogin no
+Banner /run/lab/banner
+PrintMotd no
+LogLevel VERBOSE
+MaxStartups 50:30:100
+MaxSessions 50
+Subsystem sftp internal-sftp
