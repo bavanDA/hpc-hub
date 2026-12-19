@@ -303,8 +303,6 @@ def test_moving_a_file_whose_name_ends_in_a_newline_keeps_its_name(tmp_path, nam
 
 
 @pytest.mark.parametrize("rest", ["bob/x", "bob", "jdoe2/notes", "nosuchuser-hpchub/x", "$(touch ran)/x", "a b/c"])
-@pytest.mark.xfail(strict=True, reason="PB-08: expand glues anything after ~ onto your home, so '~bob/x' becomes "
-                   "/home/<you>bob/x, which is another person's home when a user <you>bob exists")
 def test_expand_turns_only_your_own_tilde_into_your_home(tmp_path, monkeypatch, rest):
     """PB-08 (POSIX tilde-prefix): '~' and '~/x' are your home; '~name/x' is name's home (the cluster's to say), or
     the path as it was when there is no such user, never your home with 'name' glued on; nothing in it runs."""
@@ -318,7 +316,6 @@ def test_expand_turns_only_your_own_tilde_into_your_home(tmp_path, monkeypatch, 
     assert got == "~" + rest or got.startswith("/"), got
 
 
-@pytest.mark.xfail(strict=True, reason="PB-08: '~root/x' becomes <your home>root/x")
 def test_expand_finds_another_users_home():
     """PB-08: root's home is the cluster's answer for ~root."""
     import pwd

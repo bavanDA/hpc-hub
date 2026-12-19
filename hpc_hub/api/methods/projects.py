@@ -119,7 +119,7 @@ def sync(cluster: str) -> bool:
         items = _load()
         for p in items:  # one name for a folder on both sides
             if p.cluster == cluster and p.path.startswith("~"):
-                p.path = home + p.path[1:]
+                p.path = remote_fs.with_home(home, p.path)
         mine = [p for p in items if p.cluster == cluster]
         removed = store.load_removed()
         ours_gone = {k[len(prefix):]: v for k, v in removed.items() if k.startswith(prefix)}

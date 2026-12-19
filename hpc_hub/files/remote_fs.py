@@ -3,6 +3,7 @@
 import base64
 import os
 import posixpath
+import re
 import shlex
 import subprocess
 import threading
@@ -108,9 +109,25 @@ def home(ssh: SshMaster) -> str:
     return found or "/"
 
 
+def with_home(home_dir: str, path: str) -> str:
+    """~ and ~/x with your home put in; any other path (~name/x too) as it is."""
+    return home_dir + path[1:] if path == "~" or path.startswith("~/") else path
+
+
+USER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+
+
 def expand(ssh: SshMaster, path: str) -> str:
-    """~/x -> /home/you/x (asks the cluster only when needed)."""
-    return home(ssh) + path[1:] if path.startswith("~") else path
+    """~/x -> /home/you/x (asks the cluster only when needed). ~name/x is name's home, as the cluster's shell says
+    (POSIX tilde-prefix), or the path as it is when there is no such user: never your home with name glued on."""
+    if path == "~" or path.startswith("~/"):
+        return with_home(home(ssh), path)
+    name, slash, rest = path[1:].partition("/")
+    if path.startswith("~") and USER_NAME.fullmatch(name):  # only a user name's characters reach the shell
+        found = _run(ssh, f"printf %s ~{name}").strip()
+        if found.startswith("/"):
+            return found.rstrip("/") + slash + rest if found != "/" else "/" + rest
+    return path
 
 
 def list_dir(ssh: SshMaster, path: str) -> list[Entry]:
