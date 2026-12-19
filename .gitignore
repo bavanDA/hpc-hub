@@ -22,3 +22,6 @@ app/src-tauri/vpn/
 .idea/
 .vscode/
 *.swp
+
+# the VPN lab run by hand (python -m tests.vpnlab.lab up): per-run keys and secrets
+tests/vpnlab/.run/
