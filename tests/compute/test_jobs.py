@@ -64,6 +64,23 @@ def test_wait_gone(monkeypatch):
     assert not jobs.wait_gone(Stuck(), "42", seconds=12)
 
 
+def test_wait_gone_a_busy_slurm_is_not_gone(monkeypatch):
+    said = iter([(1, "squeue: error: Socket timed out on send/recv operation"),
+                 (1, "slurm_load_jobs error: Invalid job id specified")])
+
+    class Ssh:
+        def __init__(self):
+            self.asked = 0
+
+        def run(self, cmd, timeout=60):
+            self.asked += 1
+            code, err = next(said)
+            return subprocess.CompletedProcess(cmd, code, "", err)
+    monkeypatch.setattr(jobs.time, "sleep", lambda _s: None)
+    ssh = Ssh()
+    assert jobs.wait_gone(ssh, "42") and ssh.asked == 2
+
+
 def test_parse_details():
     text = ("JobId=1430555 JobName=hpc-hub-vscode\n   UserId=jdoe(12345) GroupId=jdoe(12345) MCS_label=N/A\n"
             "   JobState=RUNNING Reason=None Dependency=(null)\n   RunTime=00:07:39 TimeLimit=02:00:00 TimeMin=N/A\n"

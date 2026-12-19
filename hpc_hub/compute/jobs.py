@@ -186,8 +186,12 @@ def wait_gone(ssh: SshMaster, job_id: str, seconds: float = 15) -> bool:
     """After scancel: True once the job no longer runs or waits."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        state = ssh.run(f"squeue -h -j {shlex.quote(job_id)} -o %T 2>/dev/null").stdout.strip()
-        if state in ("", "CANCELLED", "COMPLETED"):
+        res = ssh.run(f"squeue -h -j {shlex.quote(job_id)} -o %T")
+        state = res.stdout.strip()
+        if res.returncode != 0:  # gone, or Slurm busy (Socket timed out): that one isn't gone yet
+            if "invalid job id" in res.stderr.lower():
+                return True
+        elif state in ("", "CANCELLED", "COMPLETED"):
             return True
         time.sleep(1.5)
     return False
