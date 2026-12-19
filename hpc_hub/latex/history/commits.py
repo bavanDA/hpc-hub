@@ -5,14 +5,21 @@ import shlex
 
 from ...core.ssh import SshMaster
 from ...core.text import t
-from ..git import GitError
+from ..git import ES, FS, RS, GitError, fmt, quoted_end, unquote
 from ..git_shell import SEP, g, parts, rev, run
 
-FMT = "%x1e" + "%x1f".join(["%H", "%h", "%an", "%ae", "%at", "%P", "%D", "%s", "%b"]) + "%x1d"
+FMT = fmt("{RS}" + "{FS}".join(["%H", "%h", "%an", "%ae", "%at", "%P", "%D", "%s", "%b"]) + "{ES}")
 
 
 def new_path(p: str) -> str:
-    """numstat's rename forms (a => b, dir/{a => b}/c) -> the new path."""
+    """numstat's rename forms (a => b, dir/{a => b}/c, and "a" => "b" when git quotes a name) -> the new path."""
+    if p.startswith('"'):
+        end = quoted_end(p)
+        if end > 0 and p[end:end + 4] == " => ":
+            return unquote(p[end + 4:])
+        return unquote(p)
+    if p.endswith('"') and ' => "' in p:
+        return unquote(p[p.index(' => "') + 4:])
     p = re.sub(r"\{[^{}]* => ([^{}]*)\}", r"\1", p)
     return re.sub(r"//+", "/", p.split(" => ")[-1])
 
@@ -20,8 +27,8 @@ def new_path(p: str) -> str:
 def numstat(text: str) -> list[dict]:
     """git's --numstat lines as {path, added, removed, binary}."""
     out = []
-    for line in text.splitlines():
-        cols = line.split("\t")
+    for line in text.split("\n"):
+        cols = line.split("\t", 2)
         if len(cols) == 3:
             a, d, p = cols
             out.append({"path": new_path(p), "added": int(a) if a.isdigit() else 0,
@@ -31,10 +38,10 @@ def numstat(text: str) -> list[dict]:
 
 def parse_log(text: str) -> list[dict]:
     out = []
-    for rec in text.split("\x1e")[1:]:
-        head, _, stats = rec.partition("\x1d")
-        f = head.split("\x1f")
-        if len(f) < 9:
+    for rec in text.split(RS)[1:]:
+        head, _, stats = rec.partition(ES)
+        f = head.split(FS)
+        if len(f) != 9:
             continue
         files = numstat(stats)
         refs = [r.strip() for r in f[6].split(",") if r.strip()]
@@ -69,9 +76,9 @@ def commit(ssh: SshMaster, folder: str, ref: str) -> dict:
 def lanes(ssh: SshMaster, folder: str, a: str, b: str) -> dict:
     G, qa, qb = g(folder), shlex.quote(rev(a)), shlex.quote(rev(b))
     base = run(ssh, f"{G} merge-base {qa} {qb} || true").strip()
-    fmt = shlex.quote(FMT)
-    p = parts(run(ssh, f"{G} log -n 200 --no-color --format={fmt} {qb}..{qa} --; echo {SEP}; "
-                       f"{G} log -n 200 --no-color --format={fmt} {qa}..{qb} --"), 2)
+    f = shlex.quote(FMT)
+    p = parts(run(ssh, f"{G} log -n 200 --no-color --format={f} {qb}..{qa} --; echo {SEP}; "
+                       f"{G} log -n 200 --no-color --format={f} {qa}..{qb} --"), 2)
     return {"base": base, "a": a, "b": b, "only_a": parse_log(p[0]), "only_b": parse_log(p[1])}
 
 

@@ -20,7 +20,8 @@ import pytest
 from hpc_hub.latex import branches, saved
 from hpc_hub.latex import git as latex_git
 from hpc_hub.latex.git import BUILD_FILES
-from hpc_hub.latex.history import commits, diff, refs
+from hpc_hub.latex.history import commits, diff
+from hpc_hub.latex.history.refs import refs as read_refs
 from hpc_hub.latex.history.state import state
 from tests.helpers import LocalShell, on_linux_cluster, random_text
 
@@ -92,6 +93,7 @@ def test_a_new_file_in_a_commit_is_listed_by_its_own_name(tmp_path, quotepath, b
     for case, name in enumerate(NAMED + [a_name(rng) for _ in range(CASES)]):
         r = repo(tmp_path / f"{case}", quotepath)
         a = head(r)
+        (r / name).parent.mkdir(exist_ok=True)  # " b/x": a folder " b"
         (r / name).write_bytes(b"\x00\x01bin\n" if binary else b"line\n")
         git(r, "add", "-A")
         git(r, "commit", "-qm", "add")
@@ -177,7 +179,8 @@ def a_message(rng) -> str:
             return m
 
 
-SPOOF = "Fix typo\x1d\x1e" + "f" * 40 + "\x1ffffffff\x1fAdvisor Name\x1fadvisor@example.edu\x1f0\x1f\x1f\x1fApproved\x1f"
+SPOOF = ("Fix typo\x1d\x1e" + "f" * 40 + "\x1ffffffff\x1fAdvisor Name\x1fadvisor@example.edu\x1f0\x1f\x1f\x1f"
+         "Approved\x1f")
 
 
 @on_linux_cluster
@@ -201,8 +204,10 @@ def test_every_commit_reads_back_once_with_its_own_subject(tmp_path):
                                    "binary": False}] for k, c in enumerate(got)), (case, msgs, got)
         lanes = commits.lanes(LocalShell(), str(r), "HEAD", "HEAD~1")
         assert [c["hash"] for c in lanes["only_a"]] == [want[0][0]] and lanes["only_b"] == [], (case, msgs, lanes)
-        mine = refs.refs(LocalShell(), str(r))
-        assert mine["branches"][0]["subject"] == want[0][2] and mine["mine"]["hash"] == want[0][0], (case, msgs)
+        mine = read_refs(LocalShell(), str(r))
+        # for-each-ref's %(subject) keeps the spaces at the end that log's %s drops
+        assert mine["branches"][0]["subject"].rstrip() == want[0][2].rstrip(), (case, msgs, mine)
+        assert mine["mine"]["hash"] == want[0][0], (case, msgs, mine)
 
 
 @on_linux_cluster

@@ -8,8 +8,9 @@ from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t, tn
 from . import github, saved
-from .git import ENV, GitError
+from .git import ENV, GitError, names
 from .git_shell import SEP, g, parts, rev, run
+from .history.commits import numstat
 
 ASIDE = "refs/hpc-hub/aside/"
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)", re.M)
@@ -46,10 +47,10 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
     p = parts(run(ssh, f"{G} branch --show-current; echo {SEP}; {G} diff HEAD --numstat --no-color -- . {saved.SKIP}; "
                        f"echo {SEP}; cd {shlex.quote(folder)} && {ENV} git ls-files --full-name -o --exclude-standard "
                        f"-- . {saved.SKIP} | head -n 300; echo {SEP}; {G} diff --name-only HEAD {ref} -- :/"), 4)
-    changes = [{"path": c[2], "added": int(c[0]) if c[0].isdigit() else 0, "removed": int(c[1]) if c[1].isdigit()
-                else 0, "new": False} for c in (x.split("\t") for x in p[1].splitlines()) if len(c) == 3]
-    new = [x for x in p[2].splitlines() if x]
-    differs = set(x for x in p[3].splitlines() if x)
+    # names as git prints them: quoted when they hold letters beyond ASCII, a quote, a TAB or a newline
+    changes = [{"path": c["path"], "added": c["added"], "removed": c["removed"], "new": False} for c in numstat(p[1])]
+    new = names(p[2])
+    differs = set(names(p[3]))
     clash = [c["path"] for c in changes if c["path"] in differs]
     if clash and changes:
         # maybe git can carry them over anyway: merge them, in objects only, onto the target
@@ -58,12 +59,13 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
         if res.returncode == 0:
             clash = []
         elif res.returncode == 1:
-            names = res.stdout.split("\n\n")[0].splitlines()[1:]
-            clash = [n for n in names if n in differs] or clash
+            found = names(res.stdout.split("\n\n")[0])[1:]
+            clash = [n for n in found if n in differs] or clash
     clash += [n for n in new if n in differs]  # a new file of yours that the target has too
     spots = []
     for path in clash:
-        d = ssh.run(f"{G} diff -U0 --no-color HEAD {ref} -- :/{shlex.quote(path)} | head -c 20000", timeout=30).stdout
+        d = ssh.run(f"{G} diff -U0 --no-color HEAD {ref} -- {shlex.quote(':(top,literal)' + path)} | head -c 20000",
+                    timeout=30).stdout
         m = HUNK_RE.search(d)
         spots.append({"path": path, "line": int(m.group(1)) if m else 0})
     return {"from": p[0].strip(), "target": tg["name"], "remote_only": tg["remote_only"], "files": len(differs),

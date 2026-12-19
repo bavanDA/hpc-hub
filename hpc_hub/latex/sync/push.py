@@ -8,7 +8,7 @@ from ...core.ssh import SshMaster
 from ...core.text import t, tn
 from ...files import remote_fs
 from .. import github, saved
-from ..git import ENV, GitError
+from ..git import ENV, FS, GitError, fmt, names
 from ..git_shell import SEP, g, parts, run
 from .record import ASIDE, ORIG, clear, load, save, where
 from .spots import resolve
@@ -39,7 +39,7 @@ def start(ssh: SshMaster, folder: str, push: bool, step: Step) -> dict:
     remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else "")
     if not remote:
         raise GitError(t("backend.latex.sync.noRemote"))
-    changed = [x for x in p[5].splitlines() if x.strip()]
+    changed = [x for x in p[5].split("\n") if x.strip()]
     st = {"push": push, "root": root, "git_dir": gitdir, "branch": branch, "remote": remote,
           "upstream": upstream or f"{remote}/{branch}", "tracking": bool(upstream), "orig": head, "aside": "",
           "stage": "aside", "changes": len(changed), "pulled": 0, "pulled_by": "", "pulled_at": 0, "pushed": 0,
@@ -79,9 +79,9 @@ def _pull(ssh: SshMaster, st: dict, step: Step) -> dict:
     if ssh.run(f"{G} rev-parse -q --verify {up}", timeout=30).returncode != 0:  # a new branch: nothing to pull
         return _push(ssh, st, step)
     p = parts(run(ssh, f"{G} rev-list --count HEAD..{up}; echo {SEP}; {G} rev-list --count {up}..HEAD; echo {SEP}; "
-                       f"{G} log -1 --format='%an%x1f%ct' {up}"), 3)
+                       f"{G} log -1 --format={shlex.quote(fmt('%an{FS}%ct'))} {up}"), 3)
     incoming, ahead = int(p[0].strip() or 0), int(p[1].strip() or 0)
-    who = p[2].strip().split("\x1f")
+    who = p[2].strip("\n").split(FS)
     st.update(pulled=incoming, pulled_by=who[0] if len(who) == 2 else "", pulled_at=int(who[1]) if len(who) == 2 else 0)
     if incoming and not ahead:
         run(ssh, f"cd {shlex.quote(st['root'])} && {ENV} GIT_REFLOG_ACTION='pull (HPC Hub)' "
@@ -129,7 +129,7 @@ def _back(ssh: SshMaster, st: dict, step: Step) -> dict:
     G, root = g(st["root"]), shlex.quote(st["root"])
     if st["aside"]:
         step(t("backend.latex.sync.bringBack"))
-        files = [f for f in run(ssh, f"{G} diff --name-only {st['orig']} {st['aside']}").splitlines() if f]
+        files = names(run(ssh, f"{G} diff --name-only {st['orig']} {st['aside']}"))
         patch = f"{G} diff --binary --no-color {st['orig']} {st['aside']}"
         res = ssh.run(f"cd {root} && {patch} | {ENV} git apply --binary -", timeout=120)
         if res.returncode != 0:

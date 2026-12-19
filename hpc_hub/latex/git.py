@@ -1,3 +1,4 @@
+import secrets
 import shlex
 from dataclasses import dataclass, field
 
@@ -5,7 +6,77 @@ from ..core.ssh import SshMaster
 from ..core.text import t
 
 ENV = "GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes'"
-LOG_FORMAT = "%h%x09%ad%x09%an%x09%s"
+# The markers that split one trip's outputs (SEP) and a commit's fields (FS, RS, ES), with a token made new each
+# time HPC Hub starts: file text, commit messages and names are a collaborator's to choose, and none can hold
+# a marker it can't know. FS/RS/ES as git prints them, and as a --format writes them (fmt()).
+TOKEN = secrets.token_hex(8)
+SEP = f"@@hpchub-{TOKEN}@@"
+FS, RS, ES = "\x1f" + TOKEN, "\x1e" + TOKEN, "\x1d" + TOKEN
+LOG_FORMAT = "%h{FS}%ad{FS}%an{FS}%s"
+
+
+def fmt(text: str) -> str:
+    """A --format with {FS}, {RS} and {ES} in it, as git takes it (for-each-ref's own %xx hex, the same bytes)."""
+    return text.format(FS="%x1f" + TOKEN, RS="%x1e" + TOKEN, ES="%x1d" + TOKEN)
+
+
+def ref_fmt(text: str) -> str:
+    """fmt() for for-each-ref, whose hex escape is %1f, not %x1f."""
+    return text.format(FS="%1f" + TOKEN, RS="%1e" + TOKEN, ES="%1d" + TOKEN)
+
+
+_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def unquote(name: str) -> str:
+    """A path as git prints it -> the path. git puts a name in double quotes with C escapes when it must (a TAB,
+    a newline, a quote or a backslash always; each byte over 0x7f as \\ooo unless core.quotePath is false, which
+    leaves the letters as they are); any other name is printed as it is (git-config(1) core.quotePath)."""
+    if len(name) < 2 or name[0] != '"' or name[-1] != '"':
+        return name
+    out, s, i = bytearray(), name[1:-1], 0
+    while i < len(s):
+        c = s[i]
+        if c == "\\" and i + 1 < len(s):
+            d = s[i + 1]
+            if d in _ESCAPES:
+                out.append(_ESCAPES[d])
+                i += 2
+                continue
+            if len(s) >= i + 4 and all(x in "01234567" for x in s[i + 1:i + 4]):
+                out.append(int(s[i + 1:i + 4], 8) & 0xFF)
+                i += 4
+                continue
+        out += _utf8(c)
+        i += 1
+    return out.decode("utf-8", "replace")
+
+
+def _utf8(c: str) -> bytes:
+    try:
+        return c.encode("utf-8", "surrogateescape")  # a byte the output's decoding could not read goes back as is
+    except UnicodeEncodeError:
+        return "\ufffd".encode()
+
+
+def quoted_end(s: str) -> int:
+    """Where the quoted name at the start of s ends (the index after its closing quote), or -1."""
+    i = 1
+    while i < len(s):
+        if s[i] == "\\":
+            i += 2
+        elif s[i] == '"':
+            return i + 1
+        else:
+            i += 1
+    return -1
+
+
+def names(text: str) -> list[str]:
+    """Output with one path a line (--name-only, ls-files, merge-tree --name-only) -> the paths. A name with a
+    newline in it comes quoted, so lines are names (split on \\n only: str.splitlines also splits on \\x1c-\\x1e and
+    U+2028, which git leaves in a name)."""
+    return [unquote(x) for x in text.split("\n") if x]
 
 
 class GitError(Exception):
@@ -47,16 +118,34 @@ def parse_remotes(text: str) -> dict[str, str]:
 
 
 def parse_log(text: str) -> list[Commit]:
-    return [Commit(*line.split("\t", 3)) for line in text.splitlines() if line.count("\t") >= 3]
+    return [Commit(*line.split(FS, 3)) for line in text.split("\n") if line.count(FS) == 3]
+
+
+def porcelain(text: str) -> list[str]:
+    """git status --porcelain -z -> its lines as `git status --porcelain` shows them, with the names as they are:
+    "XY path", or "XY old -> new" for a rename or copy (-z gives the new name first, then the old)."""
+    out, items, i = [], text.split("\0"), 0
+    while i < len(items):
+        item = items[i]
+        i += 1
+        if len(item) < 4:
+            continue
+        if item[0] in "RC" or item[1] in "RC":
+            old = items[i] if i < len(items) else ""
+            i += 1
+            out.append(f"{item[:3]}{old} -> {item[3:]}")
+        else:
+            out.append(item)
+    return out
 
 
 def info(ssh: SshMaster, folder: str) -> RepoInfo:
-    sep = "@@hpchub@@"
-    script = (f"{ENV} git -C {shlex.quote(folder)} rev-parse --show-toplevel || exit 3; echo {sep}; "
-              f"git -C {shlex.quote(folder)} branch --show-current; echo {sep}; "
-              f"git -C {shlex.quote(folder)} remote -v; echo {sep}; "
-              f"git -C {shlex.quote(folder)} status --porcelain; echo {sep}; "
-              f"git -C {shlex.quote(folder)} log --date=short --pretty=format:{shlex.quote(LOG_FORMAT)} -n 200"
+    sep, G = SEP, f"{ENV} git -C {shlex.quote(folder)}"
+    script = (f"{G} rev-parse --show-toplevel || exit 3; echo {sep}; "
+              f"{G} branch --show-current; echo {sep}; "
+              f"{G} remote -v; echo {sep}; "
+              f"{G} status --porcelain -z; echo {sep}; "
+              f"{G} log --date=short --pretty=format:{shlex.quote(fmt(LOG_FORMAT))} -n 200"
               " 2>/dev/null; true")  # a new repository has no commits yet: no history, not an error
     res = ssh.run(script, timeout=60)
     if res.returncode == 3:
@@ -65,7 +154,7 @@ def info(ssh: SshMaster, folder: str) -> RepoInfo:
         raise GitError(res.stderr.strip() or t("backend.latex.gitFailed"))
     parts = (res.stdout.split(sep + "\n") + [""] * 5)[:5]
     return RepoInfo(root=parts[0].strip(), branch=parts[1].strip(), remotes=parse_remotes(parts[2]),
-                    changes=[c for c in parts[3].splitlines() if c.strip()], history=parse_log(parts[4]))
+                    changes=porcelain(parts[3].rstrip("\n")), history=parse_log(parts[4]))
 
 
 BUILD_FILES = ("aux", "log", "out", "toc", "fls", "fdb_latexmk", "synctex.gz", "bbl", "blg", "lof", "lot", "nav", "snm")

@@ -26,7 +26,7 @@ def state(ssh: SshMaster, folder: str) -> dict:
         f"{G} config user.name; {G} config user.email; id -un",
         f"{G} diff HEAD --numstat --no-color -- . {SKIP} 2>/dev/null",
         f"cd {q} && {ENV} git ls-files -z -o --exclude-standard -- . {SKIP} | head -z -n 300 | "
-        "while IFS= read -r -d '' f; do printf '%s\\t%s\\n' \"$(wc -l < \"$f\" 2>/dev/null || echo 0)\" \"$f\"; done",
+        "while IFS= read -r -d '' f; do printf '%s\\t%s\\0' \"$(wc -l < \"$f\" 2>/dev/null || echo 0)\" \"$f\"; done",
         f"{G} config hpc-hub.saved",
         f"b=$({G} branch --show-current); {G} log -1 --format=%ct \"refs/hpc-hub/saved/${{b:-detached}}\" 2>/dev/null",
         f"test -f \"$({G} rev-parse --absolute-git-dir)/hpc-hub/sync.json\" && echo yes",
@@ -43,7 +43,7 @@ def state(ssh: SshMaster, folder: str) -> dict:
     who = p[8].splitlines() + ["", "", ""]
     changes = [{"path": f["path"], "added": f["added"], "removed": f["removed"], "new": False}
                for f in numstat(p[9])]
-    for line in p[10].splitlines():
+    for line in p[10].split("\0"):  # NUL after each: a name may hold a newline
         n, _, path = line.partition("\t")
         if path:
             changes.append({"path": prefix + path, "added": int(n) if n.strip().isdigit() else 0, "removed": 0,
