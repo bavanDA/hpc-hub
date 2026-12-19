@@ -429,6 +429,21 @@ def test_a_forward_refuses_another_users_program(master, monkeypatch):
             assert got == b"", got
 
 
+@pytest.mark.xfail(strict=True, reason="L41: the bridge's own token sits in every bridge process's environment "
+                   "(/proc/<pid>/environ) as long as it runs, and works for any number of connections")
+def test_a_bridge_process_gets_a_token_that_works_once(master):
+    argv = master.argv("echo hi")
+    env = ssh_bridge.env_for(argv)
+    assert env[ssh_bridge.TOKEN_ENV] and ssh_async.TOKEN not in env[ssh_bridge.TOKEN_ENV]
+    first = subprocess.run(argv, env=env, capture_output=True, timeout=30)
+    assert (first.returncode, first.stdout.strip()) == (0, b"hi"), first.stderr
+    again = subprocess.run(argv, env=env, capture_output=True, timeout=30)  # read from a running one's environment
+    assert again.returncode != 0 and b"hi" not in again.stdout
+    other = ssh_bridge.env_for(argv)  # each start gets its own
+    assert other[ssh_bridge.TOKEN_ENV] != env[ssh_bridge.TOKEN_ENV]
+    assert subprocess.run(argv, env=other, capture_output=True, timeout=30).stdout.strip() == b"hi"
+
+
 def test_terminal_channel(master):
     assert master.argv("tmux attach -t x", tty=True) == [ssh_async.CHANNEL, "t", "tmux attach -t x"]
     out, ended = bytearray(), threading.Event()
