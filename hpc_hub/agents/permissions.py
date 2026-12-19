@@ -72,7 +72,7 @@ class Permissions:
         return sorted(self.allowed - KNOWN)
 
 
-# What the page suggests, ticked on a cluster never set up (TM-C02, 2026-12-19). Headless runs (schedules, Ask all,
+# What the page suggests, ticked on a cluster never set up. Headless runs (schedules, Ask all,
 # code asks) use the list with nobody watching, so it holds only programs that look at things or make a folder:
 # nothing that runs other code (shells, interpreters, compilers, make, xargs, timeout, find -exec, sed's e, awk's
 # system(), rg --pre, sort --compress-program, tar's --to-command, module files, sbatch/srun scripts, git hooks and

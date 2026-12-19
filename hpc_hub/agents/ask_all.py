@@ -18,9 +18,9 @@ class Ask:
     discuss: bool = False
 
 
-# TM-C03: an agent run with nobody watching (Ask all, a schedule, a code ask) follows the agent files of its folder and
-# of every folder above it (.claude/settings.json hooks, .mcp.json, CLAUDE.md, AGENTS.md, .cursor, .gemini, ...). In
-# a shared project folder a group member could plant one, so the run stops before the agent starts when any of them
+# An agent run with nobody watching (Ask all, a schedule, a code ask) reads the agent files of its folder and of
+# every folder above it (.claude/settings.json hooks, .mcp.json, CLAUDE.md, AGENTS.md, .cursor, .gemini, ...). The
+# run starts the agent only when those are yours alone, and stops with a message in its log when any of them
 # can be changed by someone else: owned by another user (root's are fine), writable by others, or writable by a group
 # that isn't yours alone (with one group per user, as on Wulver, your own group is you). Bulky data folders the
 # agents keep (projects, sessions, ...) aren't looked through; a link to nothing is skipped.
@@ -71,7 +71,7 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str) -> str:
     Claude and Codex get HPC Hub's note as in a tab (catalog.command, agents/notes.py): its job-size tip used to
     reach them from their own instructions files. Their line is then one brace group, so callers can still put it
     after `cd x &&`, redirect it, or run it with bash -c.
-    The prompt never goes on the agent's command line, which ps shows to every user of the node (TM-C08): Claude
+    The prompt is not passed as a command-line argument: Claude
     (-p) and Codex (exec -) read it on stdin; Antigravity and Cursor get a line that names the file."""
     base = s.command.strip() or agent.id
     stdin = f"< {prompt_file}"
@@ -146,8 +146,8 @@ def script(ask: Ask) -> str:
 
 
 def write_command(ask: Ask) -> str:
-    """Puts run.sh, which holds the prompt, in ask.out from stdin: on a command line ps would show it to every user
-    of the node (TM-C08). Only you may read it (the answers' folder may be a shared project's)."""
+    """Puts run.sh, which holds the prompt, in ask.out from stdin, not as a command-line argument.
+    Only you may read it (the answers' folder may be a shared project's)."""
     return f"umask 077 && mkdir -p {shell_path(ask.out)} && cat > {shell_path(ask.out)}/run.sh"
 
 

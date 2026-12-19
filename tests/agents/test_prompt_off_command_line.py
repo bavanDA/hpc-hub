@@ -1,5 +1,5 @@
-"""TM-C08: what you ask an agent never goes on a command line on the cluster, where ps shows it to every user of the
-login node or the compute node. Headless agents read it on stdin (Claude, Codex) or from a file a short line names
+"""What you ask an agent is passed to it on stdin or in a private file, not as a command-line argument on the
+cluster. Headless agents read it on stdin (Claude, Codex) or from a file a short line names
 (Antigravity, Cursor); a tab's first task waits in a private file; Ask all's and a code ask's run.sh, and a
 schedule's task, go to the cluster on stdin. The agents are stand-ins that keep their arguments and stdin."""
 
@@ -62,7 +62,7 @@ def test_a_headless_agent_gets_its_prompt_off_the_command_line(agents, agent, co
 
 
 def test_latex_assist_agents_get_the_prompt_off_the_command_line():
-    """Sibling: the paper assistant ran Codex, Cursor and Antigravity with "$(cat prompt.md)" as an argument."""
+    """The paper assistant gives Codex its prompt on stdin, and Cursor and Antigravity a line naming the file."""
     for agent in catalog.AGENTS:
         for plain in (False, True):
             line = latex_run.agent_line(agent, "", Choice(agent.id), plain=plain)

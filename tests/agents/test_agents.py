@@ -143,8 +143,7 @@ TOLD = "Your task is in the file {}. Read that file and do what it asks."
 
 
 def test_task_is_the_first_prompt():
-    """The first prompt names the private file the task waits in (TM-C08: the text on the agent's command line was
-    shown by ps to every user of the node)."""
+    """The first prompt names the private file the task waits in."""
     s = AgentSettings(command="")
     told = agents.task_pointer(TASK)
     assert agents.command(agents.CLAUDE, s, task_file=TASK) == C + "claude --permission-mode auto" + N + " " + told

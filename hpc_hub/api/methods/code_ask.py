@@ -75,9 +75,9 @@ def _launch(p: _Pending, node: str) -> None:
             p.state = "cancelled"
             return
         a.node = node
-        if agent is catalog.CLAUDE:  # headless: an older HPC Hub's broad allow list narrowed first (TM-C02)
+        if agent is catalog.CLAUDE:  # headless: an older HPC Hub's broad allow list narrowed first
             permissions.migrate_quietly(s.ssh)
-        try:  # run.sh holds the prompt: on stdin (TM-C08)
+        try:  # run.sh holds the prompt: on stdin
             remote_fs.pipe(s.ssh, asks.start_command(a, tmux_line(a)), [],
                            asks.script(a, agent_command(agent, settings)).encode(), timeout=60)
         except remote_fs.FsError as e:

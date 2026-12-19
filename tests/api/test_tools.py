@@ -133,7 +133,7 @@ def test_agent_on_the_same_node_saves_choices(env):
     assert any(".local/bin/hpchub-size" in c and "CLAUDE.md" in c for c in env.s.ssh.ran)
     assert env.s.asked == [("main", None)]
     assert any(e[0] == "tools-progress" for e in env.events)
-    # the task waits in a private file the agent is told to read: not on its command line (TM-C08)
+    # the task waits in a private file the agent is told to read: not on its command line
     [(script, [name], data)] = env.piped
     assert data == b"Fix the plots" and script == tools.TASK_WRITE and "Fix the plots" not in line
     assert f".hpc-hub/agent-tasks/{name}" in line
@@ -293,14 +293,14 @@ def one_second(monkeypatch):
 
 
 def test_two_codex_tabs_started_in_one_second_are_two_sessions(env, one_second):
-    """VA-p18: a new Codex chat's tag was the clock to the second: the second tab attached to the first's tmux."""
+    """Each new Codex chat gets its own tag and tmux session."""
     a, b = tools.agent_start("wulver", "codex"), tools.agent_start("wulver", "codex")
     assert a["name"] != b["name"]
     assert all(tools.AGENT_TAB.match(x["name"]) for x in (a, b))  # Restart and the Chat view still know them
 
 
 def test_two_installs_or_asks_started_in_one_second_are_two_sessions(env, one_second):
-    """VA-p19: install and Ask all tabs were named by the clock to the second."""
+    """Install and Ask all tabs started in the same second get different names."""
     a, b = tools.agent_install("wulver", "codex"), tools.agent_install("wulver", "codex")
     assert a["name"] != b["name"]
     x = tools.ask_start("wulver", "~", "~/a", "hi", ["claude"])

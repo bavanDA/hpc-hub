@@ -156,7 +156,7 @@ def test_chatgpt_resumes_the_chat_and_is_told_to_continue(tmp_path, with_note):
 
 @on_linux_cluster
 def test_a_message_waits_in_its_file_and_is_never_run(tmp_path):
-    """The message (bring_back's) is in a private file (tools.TASK_WRITE, TM-C08): the agent's one argument names
+    """The message (bring_back's) is in a private file (tools.TASK_WRITE): the agent's one argument names
     it, and nothing of the message is on a command line or run by the shell."""
     import subprocess
 

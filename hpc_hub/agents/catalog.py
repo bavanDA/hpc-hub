@@ -202,8 +202,7 @@ TASKS = ".hpc-hub/agent-tasks"  # under $HOME: a tab's first task, 0600 (tools.a
 def command(agent: Agent, s: AgentSettings, chat_id: str = "", task_file: str = "", session_id: str = "",
             tag: str = "") -> str:
     """Shell line that starts (or resumes) the agent; task_file (a shell word) holds a first prompt it starts working
-    on: the agent is told to read it, so the text is never on its command line, which ps shows to every user of the
-    node (TM-C08). session_id: a
+    on: the agent is told to read it, so the text is not passed as a command-line argument. session_id: a
     new Claude or Cursor chat's id, chosen here so the Chat view finds its file (agents/chat_view.py, chat_cursor.py).
     tag: the end of an Antigravity tab's tmux name; agy logs to ~/.hpc-hub/agy/<tag>.log, where the Chat view reads
     which chat it shows (agents/chat_agy.py). Logs a month old go.

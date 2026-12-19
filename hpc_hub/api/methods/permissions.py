@@ -31,7 +31,7 @@ def _json(name: str, p: permissions.Permissions, lock_status: dict) -> dict:
 def get(cluster: str) -> dict:
     s = hub().connected(cluster)
     p = permissions.read(s.ssh)
-    if p.migrated:  # an older HPC Hub's broad suggestion, as it came: saved narrowed, once (TM-C02)
+    if p.migrated:  # an older HPC Hub's broad suggestion, as it came: saved narrowed, once
         permissions.save(s.ssh, p)
     return _json(s.cfg.name, p, lock.status(s.ssh))
 

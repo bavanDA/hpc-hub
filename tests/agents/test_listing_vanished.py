@@ -1,6 +1,6 @@
 """A chat file that is gone between glob and stat (deleted meanwhile, or a link to nothing, which glob lists) never
 fails a whole listing or read on the cluster: the cluster-side scripts skip it and go on with the others.
-VA-ls1..3 and VA-p06..p10 (variant analysis of H25, tests/agents/test_transcript_faults.py); the scripts run in a
+The scripts run in a
 local python3 with a made-up home."""
 
 import json
@@ -44,7 +44,7 @@ def claude_chat(home):
 
 
 def test_claude_where_finds_the_chat_with_a_dangling_link_beside_it(tmp_path):
-    """VA-ls1: chat_view.WHERE sorted by getmtime: FileNotFoundError, no answer."""
+    """chat_view.WHERE."""
     d = claude_chat(tmp_path)
     line = f"python3 -c {shlex.quote(chat_view.WHERE)} {TAG}"
     before = answer(tmp_path, line)
@@ -54,7 +54,7 @@ def test_claude_where_finds_the_chat_with_a_dangling_link_beside_it(tmp_path):
 
 
 def test_the_claude_usage_card_stays_with_a_dangling_chat_link(tmp_path):
-    """VA-ls2: agent_usage.read_claude sorted by getmtime: the Claude card was dropped."""
+    """agent_usage.read_claude."""
     d = claude_chat(tmp_path)
     with open(d / f"{TAG}-0000-good.jsonl", "a") as f:  # what Claude logs of its limits: the card shows them
         f.write(json.dumps({"type": "system", "rate_limits": {"five_hour": {"utilization": 0.25}}}) + "\n")
@@ -74,7 +74,7 @@ def cursor_chat(home):
 
 
 def test_cursor_where_finds_the_chat_with_a_dangling_link_beside_it(tmp_path):
-    """VA-ls3: chat_cursor.WHERE, the same flaw for Cursor."""
+    """chat_cursor.WHERE."""
     d = cursor_chat(tmp_path)
     line = f"python3 -c {shlex.quote(chat_cursor.WHERE)} {TAG}"
     before = run(tmp_path, line)
@@ -85,7 +85,7 @@ def test_cursor_where_finds_the_chat_with_a_dangling_link_beside_it(tmp_path):
 
 
 def test_a_claude_chat_read_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
-    """VA-p06: chat_view.SCRIPT's tag lookup and its newer-file check (after /clear) stat each file unguarded."""
+    """chat_view.SCRIPT's tag lookup and its newer-file check (after /clear)."""
     d = claude_chat(tmp_path)
     dangling(d, f"{TAG}-0001-old.jsonl")
     got = answer(tmp_path, chat_view.read_command(TAG))
@@ -96,7 +96,7 @@ def test_a_claude_chat_read_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
 
 
 def test_a_codex_chat_read_after_new_with_a_dangling_link_beside_it(tmp_path):
-    """VA-p07: chat_codex.SCRIPT's newer-file check (after /new) runs getmtime on each file unguarded."""
+    """chat_codex.SCRIPT's newer-file check (after /new)."""
     day = tmp_path / ".codex" / "sessions" / "2026" / "12" / "19"
     day.mkdir(parents=True)
     name = f"rollout-2026-12-19T10-00-00-{UUID}.jsonl"
@@ -108,7 +108,7 @@ def test_a_codex_chat_read_after_new_with_a_dangling_link_beside_it(tmp_path):
 
 
 def test_a_cursor_chat_read_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
-    """VA-p08: chat_cursor.SCRIPT's tag lookup sorts by getmtime unguarded."""
+    """chat_cursor.SCRIPT's tag lookup."""
     d = cursor_chat(tmp_path)
     dangling(d / f"{TAG}-old", f"{TAG}-old.jsonl")
     got = answer(tmp_path, chat_cursor.read_command(TAG))
@@ -129,7 +129,7 @@ def agy_chats(home):
 
 
 def test_an_agy_chat_found_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
-    """VA-p09: chat_agy.SCRIPT and chat_agy.WHERE sort conversations/<tag>*.db by getmtime unguarded."""
+    """chat_agy.SCRIPT and chat_agy.WHERE (conversations/<tag>*.db)."""
     agy_chats(tmp_path)
     res = run(tmp_path, chat_agy.read_command(TAG))
     assert res.returncode == 0, res.stderr[-600:]
@@ -138,7 +138,7 @@ def test_an_agy_chat_found_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
 
 
 def test_the_agy_usage_card_stays_with_a_dangling_file_in_its_folder(tmp_path):
-    """VA-p10: agent_usage.read_agy sorts its cache files by getmtime unguarded: the card was dropped."""
+    """agent_usage.read_agy's cache files."""
     agy = tmp_path / ".gemini" / "antigravity-cli"
     (agy / "cache").mkdir(parents=True)
     (agy / "cache" / "quota.json").write_text(json.dumps({"buckets": [

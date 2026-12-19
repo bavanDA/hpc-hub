@@ -175,7 +175,7 @@ def test_agent_lines_have_no_tools_and_the_choice():
     codex = assist.agent_line(CODEX, "codex", assist.Choice("codex", "", "medium"))
     assert "exec --skip-git-repo-check -s read-only -c model_reasoning_effort=medium" in codex
     assert "--mode ask --model auto" in assist.agent_line(CURSOR, "cursor-agent", assist.Choice("cursor", "auto"))
-    assert codex.endswith(' - < "$D/prompt.md"')  # the paper on stdin, never on the command line (TM-C08)
+    assert codex.endswith(' - < "$D/prompt.md"')  # the paper on stdin, never on the command line
     assert assist.agent_line(AGY, "agy", assist.Choice("agy", "", "low")).endswith(
         "-p " + pointer('"$D/prompt.md"'))
 

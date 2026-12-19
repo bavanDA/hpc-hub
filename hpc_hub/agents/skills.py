@@ -18,10 +18,10 @@ REPOS = ".hpc-hub/skill-repos"
 DEFAULT_REPO = "https://github.com/mattpocock/skills.git"
 
 # prints name<US>description<US>path (US: the unit separator, \x1f) for every SKILL.md under the given folders. The
-# path comes last and whole, so a folder named with | or \ lists as itself (H27: awk -v read backslash escapes, and a
-# split on the first | named the neighbour, which Remove then deleted); a separator in a name or description is
+# path comes last and whole, so a folder named with | or \ lists as itself (awk reads it from the
+# environment, where backslashes stay as they are); a separator in a name or description is
 # dropped. A folder whose name holds a line break can't be named on one line: it isn't listed. Windows line ends
-# (CRLF) are read as line ends (H28).
+# (CRLF) are read as line ends.
 SEP = "\x1f"
 SCAN = r"""for base in "$@"; do
   [ -d "$base" ] || continue

@@ -1,4 +1,4 @@
-"""TM-C02: the allow list HPC Hub suggests for Claude on a cluster. Headless runs (schedules, Ask all, code asks)
+"""The allow list HPC Hub suggests for Claude on a cluster. Headless runs (schedules, Ask all, code asks)
 use it with nobody watching, so the suggestion must not let an agent run a shell, an interpreter, a network tool or
 a program that starts other programs without a prompt (headless: without being refused). Lists saved by an older
 HPC Hub with its whole old suggestion are narrowed once; a list someone chose is kept."""

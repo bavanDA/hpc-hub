@@ -58,7 +58,7 @@ def env(monkeypatch):
             self.target(*self.args)
     monkeypatch.setattr(code_ask.threading, "Thread", Now)
     monkeypatch.setattr(code_ask, "_pending", {})
-    ssh.piped = []  # run.sh goes to the cluster on stdin (TM-C08)
+    ssh.piped = []  # run.sh goes to the cluster on stdin
     monkeypatch.setattr(code_ask.remote_fs, "pipe", lambda ssh_, script, args, data, timeout=300: ssh.piped.append(
         (script, data.decode())) or ssh.ran.append(script) or "")
     return ssh, s

@@ -35,7 +35,7 @@ def set_reminders(cluster: str, enabled: bool, days: list[int] | None = None, ti
     pol, purge = _scratch_policy(cluster)
     sc = remind.schedule(pol["scratch"], purge, s.cfg.id, enabled=bool(enabled), days=days, time=time,
                          horizon=int(horizon_days))
-    try:  # the reminder's options (its task) go on stdin, as every schedule's (TM-C08)
+    try:  # the reminder's options (its task) go on stdin, as every schedule's
         schedules.save(s.ssh, sc, s.cfg.claude, s.cfg.profile, t("backend.backup.clusterSaidNo"))
     except ValueError as e:
         said = str(e).strip().splitlines()

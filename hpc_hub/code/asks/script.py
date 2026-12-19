@@ -42,7 +42,7 @@ def script(a: Ask, agent_cmd: str) -> str:
         'export OUT ROOT REL',
         'printf %s "$ROOT" > "$OUT/root"',
         'cd "$ROOT" || { state failed; exit 1; }',
-        OWN_FOLDER,  # its agent files are yours alone (TM-C03): the log says why not
+        OWN_FOLDER,  # its agent files are yours alone: the log says why not
         'hpchub_own_folder > "$OUT/log" 2>&1 || { state failed; exit 1; }',
         # the file as it was: the base for the proposal, and what the safety net puts back
         '[ -f "$ABS" ] && mkdir -p "$OUT/snapshot/$(dirname -- "$REL")" && cp -p -- "$ABS" "$OUT/snapshot/$REL"',
@@ -89,7 +89,7 @@ def script(a: Ask, agent_cmd: str) -> str:
 
 def start_command(a: Ask, tmux_line: str) -> str:
     """One shell line for the login node: make the folder (only yours), write meta.json, run.sh from stdin (it holds
-    the prompt, which on a command line ps would show to every user of the node: TM-C08), then tmux_line (which
+    the prompt, kept off the command line), then tmux_line (which
     starts `bash run.sh` in tmux on the node)."""
     out = f'"$HOME"/{ROOT}/{a.id}'
     return (f"umask 077 && mkdir -p {out} && printf %s {_b64(json.dumps(a.meta()))} | base64 -d > {out}/meta.json && "

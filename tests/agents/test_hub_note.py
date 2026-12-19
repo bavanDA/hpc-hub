@@ -169,7 +169,7 @@ def test_headless_claude_and_codex_get_the_note_as_each_caller_runs_them(tmp_pat
         (home / "stdin").unlink(missing_ok=True)
         _sh(wrap.format(q=shlex.quote(line), line=line), env)
         args = _args(home)
-        assert (home / "stdin").read_text() == "Say hi." and "Say hi." not in args  # stdin, not ps (TM-C08)
+        assert (home / "stdin").read_text() == "Say hi." and "Say hi." not in args  # stdin, not an argument
         if agent is catalog.CLAUDE:
             assert args[0] == "-p"
             assert args[args.index("--append-system-prompt") + 1] == notes.hub_note().rstrip("\n")

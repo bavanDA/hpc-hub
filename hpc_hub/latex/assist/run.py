@@ -27,8 +27,8 @@ def run_dir(job_id: str) -> str:
 
 def agent_line(agent: Agent, command: str, c: Choice, plain: bool = False) -> str:
     """The agent once on "$D/prompt.md", printing its answer. No tools: everything it needs is in the prompt.
-    plain: only the flags every version knows (a cluster with an older agent). The prompt (your paper) never goes on
-    the agent's command line, which ps shows to every user of the node (TM-C08): Claude and Codex read it on stdin,
+    plain: only the flags every version knows (a cluster with an older agent). The prompt (your paper) is not passed
+    as a command-line argument: Claude and Codex read it on stdin,
     Cursor and Antigravity get a line that names the file (it is in their folder)."""
     base = command.strip() or agent.id
     opts = [a for key in ("model", "effort") if (o := option(agent, key)) for a in o.args(getattr(c, key))]

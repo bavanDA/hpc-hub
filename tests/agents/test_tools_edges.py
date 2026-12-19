@@ -153,8 +153,7 @@ def test_a_skill_file_with_windows_line_ends_lists_as_added(tmp_path):
 
 @posix
 def test_a_skill_whose_name_or_description_holds_a_bar_lists_as_written(tmp_path):
-    """Sibling of H27: parse split path|name|description on the first two bars, so a name with a bar cut the
-    description and shifted it into the name."""
+    """A name or description holding | lists as written."""
     skill(tmp_path, "pipes", "---\nname: a|b\ndescription: grep x | wc -l\n---\nbody\n")
     [found] = scan(tmp_path)
     assert (found.folder, found.name, found.description) == ("pipes", "a|b", "grep x | wc -l")
@@ -162,8 +161,7 @@ def test_a_skill_whose_name_or_description_holds_a_bar_lists_as_written(tmp_path
 
 @posix
 def test_a_skill_folder_with_a_line_break_never_lists_as_another(tmp_path):
-    """Sibling of H27: a folder name holding a line break split into two lines; it can't be named safely, so it
-    is left out, and its neighbour lists as itself."""
+    """A folder name holding a line break is left out, and its neighbour lists as itself."""
     skill(tmp_path, "notes")
     skill(tmp_path, "notes\n/etc|x|y")
     assert [s.path for s in scan(tmp_path)] == [str(tmp_path / ".claude" / "skills" / "notes")]

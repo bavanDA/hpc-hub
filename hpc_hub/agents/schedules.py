@@ -126,7 +126,7 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         f"cd {shell_path(s.folder)} || exit 1",
         'LOG="$OUT/$(date +%F-%H%M).md"',
         OWN_FOLDER,
-        'hpchub_own_folder > "$LOG" 2>&1 || exit 1  # its agent files are yours alone (TM-C03): the log says why not',
+        'hpchub_own_folder > "$LOG" 2>&1 || exit 1  # its agent files are yours alone: the log says why not',
         f'{headless(agent, settings, chr(34) + "$DIR/task.md" + chr(34))} > "$LOG" 2>&1',
     ])
     lines = ["#!/bin/bash -l", f"#SBATCH --job-name={s.job_name}", '#SBATCH --output=logs/slurm-%j.out']
@@ -156,8 +156,8 @@ def profile_for(s: Schedule, base: ComputeProfile) -> ComputeProfile:
 
 
 def save_input(s: Schedule) -> str:
-    """What save_command reads on stdin: schedule.json and task.md, one base64 line each. They hold the task, which on
-    a command line ps would show to every user of the login node (TM-C08)."""
+    """What save_command reads on stdin: schedule.json and task.md, one base64 line each. They hold the task, which
+    stays off the command line."""
     return "\n".join(base64.b64encode(x.encode()).decode() for x in (json.dumps(asdict(s)), s.task)) + "\n"
 
 

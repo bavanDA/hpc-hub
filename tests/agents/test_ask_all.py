@@ -26,7 +26,7 @@ def test_headless_flags():
     assert ask_all.headless(CODEX, AgentSettings(command="codex", effort="high"), p) == \
         ("{ " + catalog.CODEX_NOTE_SET + 'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" '
          f'-s workspace-write -c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; }}')
-    # the prompt on stdin, or a line naming its file: never on the command line (TM-C08)
+    # the prompt on stdin, or a line naming its file: never on the command line
     assert ask_all.headless(AGY, AgentSettings(command="agy"), p) == \
         'agy --add-dir "$OUT" --mode accept-edits -p ' + ask_all.pointer(p)
     assert ask_all.headless(CURSOR, AgentSettings(command="cursor-agent"), p) == \
