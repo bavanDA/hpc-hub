@@ -183,6 +183,7 @@ def test_lasting_exe_copies_outside_windows_install_dir(tmp_path, monkeypatch):
     assert copied.parent.parent == tmp_path / "local.hpchub.HpcHub" / "ssh"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="owners and modes: macOS and Linux")
 def test_lasting_exe_copies_outside_the_app_on_linux_and_not_on_macos(tmp_path, monkeypatch):
     """The keeper runs on Linux and macOS too (the closed login). On Linux its copy lives outside the app, whose
     AppImage unmounts when it quits; on macOS it runs from the app, whose Keychain entries are its own."""

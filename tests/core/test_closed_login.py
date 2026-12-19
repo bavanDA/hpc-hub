@@ -171,9 +171,11 @@ def test_the_token_is_checked_before_a_long_request_is_read(login):
     assert _asked(port, json.dumps(late).encode() + b"\n") == b""
 
     # HPC Hub's own long command still goes through whole: the token first, then the rest of the line
-    argv = login.argv("echo " + "y" * 100_000 + " | wc -c")  # past 64 KiB; one argument holds up to 128 KiB
+    # (past AUTH_LIMIT; Windows' whole command line holds 32 767 characters, so 64 KiB lines are tested in
+    # test_ssh_keeper.py, without a command line)
+    argv = login.argv("echo " + "y" * 20_000 + " | wc -c")
     res = subprocess.run(argv, capture_output=True, text=True, env=ssh_bridge.env_for(argv), timeout=30)
-    assert (res.returncode, res.stdout.strip()) == (0, "100001")
+    assert (res.returncode, res.stdout.strip()) == (0, "20001")
 
 
 def test_what_hpc_hub_starts_itself_still_rides_the_login(login, sshd, tmp_path):
