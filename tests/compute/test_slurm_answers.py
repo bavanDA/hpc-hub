@@ -155,8 +155,21 @@ def test_a_job_list_full_of_junk_has_no_jobs():
     assert jobs.list_jobs(Cluster(said(0, junk)), jobs.ALL) == []
 
 
-@pytest.mark.xfail(strict=True, reason="parse_jobs splits squeue's line on '|', so a job named 'a|b' (Slurm takes "
-                                       "it: sbatch -J 'a|b') has 14 fields and is left out of the list")
 def test_a_job_whose_name_has_a_bar_is_still_listed():
     line = "812345|a|b|jdoe|general|RUNNING|1:00|2:00:00|4|16G|n0101|standard|812345|N/A"
-    assert [j.name for j in jobs.parse_jobs(line)] == ["a|b"]
+    job, = jobs.parse_jobs(line)
+    assert (job.name, job.user, job.state, job.job_id) == ("a|b", "jdoe", "RUNNING", "812345")
+
+
+@pytest.mark.parametrize("name", ["a|b", "x||y", "|lead", "trail|", "a|b|c|d"])
+def test_a_finished_job_whose_name_has_bars_is_in_the_history(name):
+    """sacct's line: AllocTRES last, no %A or start. A partition in capitals is not taken for a state."""
+    line = f"812345|{name}|jdoe|GPU|COMPLETED|1:00|2:00:00|4|16G|n0101|standard|cpu=4,billing=4"
+    job, = jobs.parse_jobs(line)
+    assert (job.name, job.partition, job.state, job.tres) == (name, "GPU", "COMPLETED", "cpu=4,billing=4")
+
+
+def test_a_queued_job_whose_name_has_bars_keeps_its_start():
+    line = "812346|p|q|jdoe|general|PENDING|0:00|2:00:00|4|16G|(Priority)|standard|812346|2026-12-20T09:00:00"
+    job, = jobs.parse_jobs(line + f"\n{jobs.TZ_MARK}\n-0500\n")
+    assert (job.name, job.where, job.start_time) == ("p|q", "(Priority)", "2026-12-20T09:00:00-05:00")
