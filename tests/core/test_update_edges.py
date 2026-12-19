@@ -8,6 +8,7 @@ import json
 import os
 import random
 import string
+import sys
 import time
 import zipfile
 
@@ -132,7 +133,7 @@ def test_installing_the_same_fix_twice_leaves_one_whole_copy(app):
     second = quickfix.install(feed, lambda url, limit: data)
     assert first == second == {"base": "1.0.0-beta.1", "number": 5, "notes": "fix 5"}
     assert sorted(p.name for p in root.iterdir()) == ["5", "current.json"]
-    got = sorted(str(p.relative_to(root / "5")) for p in (root / "5").rglob("*") if p.is_file())
+    got = sorted(p.relative_to(root / "5").as_posix() for p in (root / "5").rglob("*") if p.is_file())
     assert got == ["fix.json", "fix.zip", "fix.zip.sig", "py/hpc_hub/__init__.py", "ui/index.html"]
 
 
@@ -270,7 +271,9 @@ def test_an_imported_file_name_never_leaves_the_settings_folder(home, tmp_path):
     config, _ = home
     rng = random.Random("import-names")
     before = {p for p in tmp_path.rglob("*")}
-    names = {random_text(rng, 12, string.ascii_letters + "./\\~:-_ ", least=1) + rng.choice([".toml", ".json", ""])
+    # no ":" on Windows: it can't be in a file name there, and HPC Hub's settings files never hold one
+    odd = "./\\~-_ " + ("" if sys.platform == "win32" else ":")
+    names = {random_text(rng, 12, string.ascii_letters + odd, least=1) + rng.choice([".toml", ".json", ""])
              for _ in range(CASES)}
     backup.restore({"files": {n: "x = 1\n" for n in names}, "logins": []})
     for p in set(tmp_path.rglob("*")) - before:

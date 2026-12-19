@@ -239,6 +239,7 @@ def test_a_cluster_file_name_is_always_one_name_in_the_folder_on_windows():
         assert got.split(".")[0].upper() not in files_local.WINDOWS_DEVICES, (i, name, got)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="names Linux and macOS allow (a tab, a colon), Windows not")
 def test_a_cluster_file_name_stays_as_it_is_elsewhere_and_never_leaves_the_folder(tmp_path):
     """own_name off Windows: a name from the cluster stays as it is (run_12:30.log), but never "." or ".."; and the
     free name found for it is new and in the folder (a download never overwrites)."""

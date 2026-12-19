@@ -53,7 +53,7 @@ def test_a_switch_written_as_text_keeps_its_default(app_file, written):
     """toml_file.merge: "Copy known keys from data onto a dataclass, keeping defaults for the rest"; load_app keeps the
     usual values for what an app.toml edited by hand got wrong (test_preferences: sizes out of range). Beta updates
     are off unless turned on (app_settings.beta_updates: "less tested")."""
-    app_file.write_text(f"[app]\nbeta_updates = {written}\nmenu_bar = {written}\n")
+    app_file.write_text(f"[app]\nbeta_updates = {written}\nmenu_bar = {written}\n", encoding="utf-8")
     got = preferences.get()
     assert got["beta_updates"] is False and got["menu_bar"] is False
 
@@ -64,7 +64,7 @@ def test_hand_edited_values_of_the_wrong_type_never_break_the_settings_page(app_
     keys = list(preferences.get())
     for case in range(CASES // 3):
         lines = [f"{k} = {rng.choice(values)}" for k in rng.sample(keys, rng.randint(1, 6))]
-        app_file.write_text("[app]\n" + "\n".join(lines) + "\n")
+        app_file.write_text("[app]\n" + "\n".join(lines) + "\n", encoding="utf-8")
         got = preferences.get()
         assert got["appearance"] in config.APPEARANCES and got["text_size"] in config.TEXT_SIZES, (case, lines)
         low, high = config.FONT_SIZE_RANGE

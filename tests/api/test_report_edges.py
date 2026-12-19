@@ -129,8 +129,12 @@ def test_a_good_report_still_gets_its_id(inbox):
     assert code == 201 and out["id"]
 
 
-@pytest.mark.parametrize("body", [b"[" * 50_000 + b"]" * 50_000,
-                                  b'{"kind": "user", "text": "x", "extra": ' + b"[" * 50_000 + b"]" * 50_000 + b"}"])
+# deeper than any Python's limit (3.14 and later count the C stack, and read 50,000 levels), within MAX_BODY
+DEEP = 1_900_000
+
+
+@pytest.mark.parametrize("body", [b"[" * DEEP + b"]" * DEEP,
+                                  b'{"kind": "user", "text": "x", "extra": ' + b"[" * DEEP + b"]" * DEEP + b"}"])
 @pytest.mark.xfail(strict=True, reason="inbox.py do_POST catches only ValueError/UnicodeDecodeError around "
                    "json.loads; a body nested deeper than Python's recursion limit raises RecursionError, the "
                    "handler thread dies and the connection closes with no answer (nginx then says 502 to the app)")

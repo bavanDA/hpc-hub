@@ -1,6 +1,7 @@
 """Stop on a copy between clusters through the laptop (tar | ssh | tar, transfer.copy): feature-test-plan A12 "Stop a
 transfer: it must really stop the remote side" (past bug transfer-stop-noop)."""
 
+import subprocess
 import threading
 import time
 
@@ -38,12 +39,21 @@ def _run(tmp_path, monkeypatch, source: str):
     return took, out.get("error"), started
 
 
+def _ends(p, within: float = 5.0) -> bool:
+    """The program has ended, or ends within a few seconds: the receiving side ends once its input closes."""
+    try:
+        p.wait(within)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+
+
 @on_linux_cluster
 def test_stop_ends_a_copy_that_is_sending_and_both_sides_stop(tmp_path, monkeypatch):
     """A copy still sending ends at once with "Cancelled", and neither side's program is left running."""
     took, error, started = _run(tmp_path, monkeypatch, "while :; do head -c 4096 /dev/zero; sleep 0.05; done")
     assert took is not None and took < 5 and error == "Cancelled"
-    assert len(started) == 2 and all(p.poll() is not None for p in started)
+    assert len(started) == 2 and all(_ends(p) for p in started)
 
 
 @on_linux_cluster
