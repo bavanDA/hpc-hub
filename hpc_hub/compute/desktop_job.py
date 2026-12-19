@@ -11,6 +11,7 @@ import re
 
 from ..core.text import t
 from .sbatch import BATCH_DIR
+from .slurm import STILL_ON
 
 JOB_NAME = "hpc-hub-desktop"
 DIR = f"{BATCH_DIR}/desktop"  # under $HOME: one folder per job
@@ -88,6 +89,8 @@ def status(job_id: str, out: str) -> dict:
     if not re.search(r"^@@end$", out, re.M):
         raise RuntimeError(t("backend.desktop.stateUnread"))
     state, node, reason = (_field(out, "state").split("|") + ["", "", ""])[:3]
+    if not state and _field(out, "done").split(" ")[0] in STILL_ON:  # squeue failed (Slurm busy): not ended
+        raise RuntimeError(t("backend.desktop.stateUnread"))
     display, error = _field(out, "display"), _field(out, "error")
     got = {"job": job_id, "node": node if node and not node.startswith("(") else "",
            "reason": "" if reason in ("", "None") else reason, "port": 0, "problem": error}

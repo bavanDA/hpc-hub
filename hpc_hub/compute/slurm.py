@@ -11,6 +11,10 @@ from ..core.ssh import SshError, SshMaster
 from ..core.text import t
 
 MAIN_JOB = "hpc-hub"  # the node the app asks for on connect
+# A job still in the queue (squeue's JOB STATE CODES), as app/src/components/jobs/states.ts has it. sacct saying
+# one of these while squeue says nothing means squeue failed, not that the job ended.
+STILL_ON = ("PENDING", "REQUEUED", "REQUEUE_FED", "REQUEUE_HOLD", "RESV_DEL_HOLD", "SPECIAL_EXIT", "RUNNING",
+            "CONFIGURING", "COMPLETING", "SUSPENDED", "STOPPED", "RESIZING", "SIGNALING", "STAGE_OUT")
 
 
 class SlurmError(Exception):
