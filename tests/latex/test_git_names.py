@@ -10,8 +10,8 @@ Seeded random cases (tests/helpers.random_text), so a failure names its seed and
 PB-06 (experiments/property-testing.md BUG-1 to BUG-6), VA-gq1, VA-gq2, VA-p11, VA-p20 and H11."""
 
 import os
-import re
 import random
+import re
 import subprocess
 import time
 import types

@@ -5,10 +5,10 @@ import shlex
 
 from ...core.ssh import SshMaster
 from ...core.text import t
-from ..git import ES, FS, RS, GitError, fmt, quoted_end, unquote
-from ..git_shell import SEP, g, parts, rev, run
+from ..git import GitError, Marks, quoted_end, unquote
+from ..git_shell import g, marks, rev, run
 
-FMT = fmt("{RS}" + "{FS}".join(["%H", "%h", "%an", "%ae", "%at", "%P", "%D", "%s", "%b"]) + "{ES}")
+FMT = "{RS}" + "{FS}".join(["%H", "%h", "%an", "%ae", "%at", "%P", "%D", "%s", "%b"]) + "{ES}"  # Marks.fmt()
 
 
 def new_path(p: str) -> str:
@@ -36,11 +36,12 @@ def numstat(text: str) -> list[dict]:
     return out
 
 
-def parse_log(text: str) -> list[dict]:
+def parse_log(text: str, m: Marks) -> list[dict]:
+    """git log --format=m.fmt(FMT) output as commits."""
     out = []
-    for rec in text.split(RS)[1:]:
-        head, _, stats = rec.partition(ES)
-        f = head.split(FS)
+    for rec in text.split(m.rs)[1:]:
+        head, _, stats = rec.partition(m.es)
+        f = head.split(m.fs)
         if len(f) != 9:
             continue
         files = numstat(stats)
@@ -55,19 +56,20 @@ def parse_log(text: str) -> list[dict]:
 
 def log(ssh: SshMaster, folder: str, ref: str = "HEAD", limit: int = 300, stats: bool = True) -> list[dict]:
     """Commits newest first, each with its files and lines added and removed. [] before the first commit."""
-    numstat = "--numstat" if stats else ""
+    numstat, m = "--numstat" if stats else "", marks()
     res = ssh.run(f"{g(folder)} log {shlex.quote(rev(ref))} -n {int(limit)} {numstat} --no-color "
-                  f"--format={shlex.quote(FMT)} --", timeout=120)
+                  f"--format={shlex.quote(m.fmt(FMT))} --", timeout=120)
     if res.returncode != 0:
         if "does not have any commits" in res.stderr or "unknown revision" in res.stderr:
             return []
         raise GitError(res.stderr.strip() or t("backend.latex.gitCommandFailed", command="log"))
-    return parse_log(res.stdout)
+    return parse_log(res.stdout, m)
 
 
 def commit(ssh: SshMaster, folder: str, ref: str) -> dict:
-    found = parse_log(run(ssh, f"{g(folder)} log -1 --numstat --no-color --format={shlex.quote(FMT)} "
-                               f"{shlex.quote(rev(ref))} --"))
+    m = marks()
+    found = parse_log(run(ssh, f"{g(folder)} log -1 --numstat --no-color --format={shlex.quote(m.fmt(FMT))} "
+                               f"{shlex.quote(rev(ref))} --"), m)
     if not found:
         raise GitError(t("backend.latex.noCommit", ref=ref))
     return found[0]
@@ -76,10 +78,11 @@ def commit(ssh: SshMaster, folder: str, ref: str) -> dict:
 def lanes(ssh: SshMaster, folder: str, a: str, b: str) -> dict:
     G, qa, qb = g(folder), shlex.quote(rev(a)), shlex.quote(rev(b))
     base = run(ssh, f"{G} merge-base {qa} {qb} || true").strip()
-    f = shlex.quote(FMT)
-    p = parts(run(ssh, f"{G} log -n 200 --no-color --format={f} {qb}..{qa} --; echo {SEP}; "
-                       f"{G} log -n 200 --no-color --format={f} {qa}..{qb} --"), 2)
-    return {"base": base, "a": a, "b": b, "only_a": parse_log(p[0]), "only_b": parse_log(p[1])}
+    m = marks()
+    f = shlex.quote(m.fmt(FMT))
+    p = m.parts(run(ssh, f"{G} log -n 200 --no-color --format={f} {qb}..{qa} --; echo {m.sep}; "
+                         f"{G} log -n 200 --no-color --format={f} {qa}..{qb} --"), 2)
+    return {"base": base, "a": a, "b": b, "only_a": parse_log(p[0], m), "only_b": parse_log(p[1], m)}
 
 
 def file_at(ssh: SshMaster, folder: str, at: str, path: str) -> str:

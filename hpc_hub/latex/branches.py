@@ -9,7 +9,7 @@ from ..core.ssh import SshMaster
 from ..core.text import t, tn
 from . import github, saved
 from .git import ENV, GitError, names
-from .git_shell import SEP, g, parts, rev, run
+from .git_shell import g, marks, rev, run
 from .history.commits import numstat
 
 ASIDE = "refs/hpc-hub/aside/"
@@ -43,10 +43,11 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
     """The dry run before a switch: your changes, how many files differ on the target, and the spots that would
     clash ([{path, line}]); bring is True when your changes can come along."""
     tg = _target(ssh, folder, target)
-    G, ref = g(folder), shlex.quote(tg["ref"])
-    p = parts(run(ssh, f"{G} branch --show-current; echo {SEP}; {G} diff HEAD --numstat --no-color -- . {saved.SKIP}; "
-                       f"echo {SEP}; cd {shlex.quote(folder)} && {ENV} git ls-files --full-name -o --exclude-standard "
-                       f"-- . {saved.SKIP} | head -n 300; echo {SEP}; {G} diff --name-only HEAD {ref} -- :/"), 4)
+    G, ref, mk = g(folder), shlex.quote(tg["ref"]), marks()
+    p = mk.parts(run(ssh, f"{G} branch --show-current; echo {mk.sep}; "
+                          f"{G} diff HEAD --numstat --no-color -- . {saved.SKIP}; echo {mk.sep}; "
+                          f"cd {shlex.quote(folder)} && {ENV} git ls-files --full-name -o --exclude-standard "
+                          f"-- . {saved.SKIP} | head -n 300; echo {mk.sep}; {G} diff --name-only HEAD {ref} -- :/"), 4)
     # names as git prints them: quoted when they hold letters beyond ASCII, a quote, a TAB or a newline
     changes = [{"path": c["path"], "added": c["added"], "removed": c["removed"], "new": False} for c in numstat(p[1])]
     new = names(p[2])

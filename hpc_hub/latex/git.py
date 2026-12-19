@@ -6,23 +6,47 @@ from ..core.ssh import SshMaster
 from ..core.text import t
 
 ENV = "GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes'"
-# The markers that split one trip's outputs (SEP) and a commit's fields (FS, RS, ES), with a token made new each
-# time HPC Hub starts: file text, commit messages and names are a collaborator's to choose, and none can hold
-# a marker it can't know. FS/RS/ES as git prints them, and as a --format writes them (fmt()).
-TOKEN = secrets.token_hex(8)
-SEP = f"@@hpchub-{TOKEN}@@"
-FS, RS, ES = "\x1f" + TOKEN, "\x1e" + TOKEN, "\x1d" + TOKEN
 LOG_FORMAT = "%h{FS}%ad{FS}%an{FS}%s"
 
 
-def fmt(text: str) -> str:
-    """A --format with {FS}, {RS} and {ES} in it, as git takes it (for-each-ref's own %xx hex, the same bytes)."""
-    return text.format(FS="%x1f" + TOKEN, RS="%x1e" + TOKEN, ES="%x1d" + TOKEN)
+@dataclass(frozen=True)
+class Marks:
+    """The markers that split one trip's outputs (sep) and a commit's fields (fs, rs, es), with a token made new for
+    each trip (marks()): file text, commit messages, branch, folder and file names are a collaborator's to choose,
+    and the scripts are in plain sight of anyone on a shared login node (ps), so no marker is ever used twice."""
+    token: str
+
+    @property
+    def sep(self) -> str:
+        return f"@@hpchub-{self.token}@@"
+
+    @property
+    def fs(self) -> str:
+        return "\x1f" + self.token
+
+    @property
+    def rs(self) -> str:
+        return "\x1e" + self.token
+
+    @property
+    def es(self) -> str:
+        return "\x1d" + self.token
+
+    def fmt(self, text: str) -> str:
+        """A --format with {FS}, {RS} and {ES} in it, as git's log takes it."""
+        return text.format(FS="%x1f" + self.token, RS="%x1e" + self.token, ES="%x1d" + self.token)
+
+    def ref_fmt(self, text: str) -> str:
+        """fmt() for for-each-ref, whose hex escape is %1f, not %x1f."""
+        return text.format(FS="%1f" + self.token, RS="%1e" + self.token, ES="%1d" + self.token)
+
+    def parts(self, text: str, n: int) -> list[str]:
+        """The outputs of a script whose commands are joined by `echo {sep}`."""
+        return (text.split(self.sep + "\n") + [""] * n)[:n]
 
 
-def ref_fmt(text: str) -> str:
-    """fmt() for for-each-ref, whose hex escape is %1f, not %x1f."""
-    return text.format(FS="%1f" + TOKEN, RS="%1e" + TOKEN, ES="%1d" + TOKEN)
+def marks() -> Marks:
+    return Marks(secrets.token_hex(8))
 
 
 _ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
@@ -117,8 +141,8 @@ def parse_remotes(text: str) -> dict[str, str]:
     return out
 
 
-def parse_log(text: str) -> list[Commit]:
-    return [Commit(*line.split(FS, 3)) for line in text.split("\n") if line.count(FS) == 3]
+def parse_log(text: str, m: Marks) -> list[Commit]:
+    return [Commit(*line.split(m.fs, 3)) for line in text.split("\n") if line.count(m.fs) == 3]
 
 
 def porcelain(text: str) -> list[str]:
@@ -140,21 +164,22 @@ def porcelain(text: str) -> list[str]:
 
 
 def info(ssh: SshMaster, folder: str) -> RepoInfo:
-    sep, G = SEP, f"{ENV} git -C {shlex.quote(folder)}"
+    m = marks()
+    sep, G = m.sep, f"{ENV} git -C {shlex.quote(folder)}"
     script = (f"{G} rev-parse --show-toplevel || exit 3; echo {sep}; "
               f"{G} branch --show-current; echo {sep}; "
               f"{G} remote -v; echo {sep}; "
               f"{G} status --porcelain -z; echo {sep}; "
-              f"{G} log --date=short --pretty=format:{shlex.quote(fmt(LOG_FORMAT))} -n 200"
+              f"{G} log --date=short --pretty=format:{shlex.quote(m.fmt(LOG_FORMAT))} -n 200"
               " 2>/dev/null; true")  # a new repository has no commits yet: no history, not an error
     res = ssh.run(script, timeout=60)
     if res.returncode == 3:
         return RepoInfo()
     if res.returncode != 0:
         raise GitError(res.stderr.strip() or t("backend.latex.gitFailed"))
-    parts = (res.stdout.split(sep + "\n") + [""] * 5)[:5]
+    parts = m.parts(res.stdout, 5)
     return RepoInfo(root=parts[0].strip(), branch=parts[1].strip(), remotes=parse_remotes(parts[2]),
-                    changes=porcelain(parts[3].rstrip("\n")), history=parse_log(parts[4]))
+                    changes=porcelain(parts[3].rstrip("\n")), history=parse_log(parts[4], m))
 
 
 BUILD_FILES = ("aux", "log", "out", "toc", "fls", "fdb_latexmk", "synctex.gz", "bbl", "blg", "lof", "lot", "nav", "snm")

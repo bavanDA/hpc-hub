@@ -11,8 +11,8 @@ from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import github
-from .git import BUILD_FILES, ENV, FS, RS, GitError, fmt, names
-from .git_shell import g, rev, run
+from .git import BUILD_FILES, ENV, GitError, names
+from .git_shell import g, marks, rev, run
 
 GAP = 300  # seconds between two automatic versions
 KEEP_DAYS = 30
@@ -82,7 +82,7 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
     return {"saved": "", "why": out[0] if out else "", "last": out[1] if len(out) > 1 else ""}
 
 
-VERSION_FMT = fmt("{RS}%H{FS}%ct{FS}%P{FS}%s{FS}%b")
+VERSION_FMT = "{RS}%H{FS}%ct{FS}%P{FS}%s{FS}%b"  # Marks.fmt()
 
 
 def files_of(body: str) -> list[str]:
@@ -103,12 +103,14 @@ def versions(ssh: SshMaster, folder: str, branch: str = "") -> list[dict]:
     you were on), previous}."""
     G = g(folder)
     b = branch or run(ssh, f"{G} branch --show-current").strip()
-    res = ssh.run(f"{G} log --first-parent -n 400 --format={shlex.quote(VERSION_FMT)} {_ref(b)} --", timeout=60)
+    m = marks()
+    res = ssh.run(f"{G} log --first-parent -n 400 --format={shlex.quote(m.fmt(VERSION_FMT))} {_ref(b)} --",
+                  timeout=60)
     if res.returncode != 0:
         return []
     out = []
-    for rec in res.stdout.split(RS)[1:]:
-        f = rec.split(FS)
+    for rec in res.stdout.split(m.rs)[1:]:
+        f = rec.split(m.fs)
         if len(f) != 5:
             continue
         ps = f[2].split()

@@ -5,7 +5,7 @@ import shlex
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ..git import ENV, GitError
-from ..git_shell import SEP, SKIP, g, parts
+from ..git_shell import SKIP, g, marks
 from .commits import numstat
 
 
@@ -13,8 +13,8 @@ def state(ssh: SshMaster, folder: str) -> dict:
     """Where the paper stands, in one trip: branch, last commit, its upstream and how far apart, when origin was
     last fetched, who you are to git, the changes not committed yet (with line counts), and the saved-versions
     setting. root "" when it is not a repository."""
-    q, G = shlex.quote(folder), g(folder)
-    script = f"; echo {SEP}; ".join([
+    q, G, m = shlex.quote(folder), g(folder), marks()
+    script = f"; echo {m.sep}; ".join([
         f"{G} rev-parse --show-toplevel || exit 3",
         f"{G} rev-parse --absolute-git-dir",
         f"{G} rev-parse --show-prefix",
@@ -37,7 +37,7 @@ def state(ssh: SshMaster, folder: str) -> dict:
         return {"root": ""}
     if res.returncode != 0:
         raise GitError(res.stderr.strip() or t("backend.latex.gitFailed"))
-    p = parts(res.stdout, 15)
+    p = m.parts(res.stdout, 15)
     root, prefix = p[0].strip(), p[2].strip()
     ahead_behind = p[6].split()
     who = p[8].splitlines() + ["", "", ""]
