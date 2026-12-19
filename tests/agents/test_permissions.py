@@ -1,5 +1,9 @@
 import json
+import shutil
 import subprocess
+from pathlib import Path
+
+import pytest
 
 from hpc_hub.agents import permissions
 from hpc_hub.agents.permissions import FILES, Permissions
@@ -140,3 +144,33 @@ def test_remote_off_turns_off_resumed_chats_too(tmp_path, monkeypatch):
     permissions.set_remote(Shell(), "remoteControlAtStartup", True)
     s = json.loads((tmp_path / permissions.SETTINGS).read_text())
     assert s["remoteControlAtStartup"] is True and s["disableRemoteControl"] is False
+
+
+@pytest.mark.xfail(strict=True, reason="TM-C10: trash makes .trash with the default umask (0755), so a file from a "
+                   "private folder (0700) becomes readable by everyone on the cluster once it is in the trash")
+def test_trash_keeps_files_private(tmp_path):
+    """TM-C10: every .trash is 0700, made so and made so again when an older trash made it 0755."""
+    home, private = tmp_path / "home", tmp_path / "work" / "secret"
+    home.mkdir()
+    private.mkdir(parents=True)
+    private.chmod(0o700)
+    (private / "key.txt").write_text("hi")
+    (private / "notes.txt").write_text("hi")
+    env = {"HOME": str(home), "USER": "jdoe", "PATH": "/usr/bin:/bin"}
+
+    def run(*args):
+        return subprocess.run(["bash", "-c", 'umask 022; exec bash "$@"', "_", str(FILES / "trash"), *args], env=env,
+                              capture_output=True, text=True)
+    bins = []
+    try:
+        assert run(str(private / "key.txt")).returncode == 0
+        bins = (home / ".trash" / ".bins").read_text().split()
+        for b in {str(home / ".trash"), *bins}:
+            assert (Path(b).stat().st_mode & 0o777) == 0o700, b
+        Path(bins[0]).chmod(0o755)  # as an older trash left it
+        assert run(str(private / "notes.txt")).returncode == 0
+        assert (Path(bins[0]).stat().st_mode & 0o777) == 0o700
+    finally:
+        for b in bins:
+            if b != str(home / ".trash"):
+                shutil.rmtree(b, ignore_errors=True)
