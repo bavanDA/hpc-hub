@@ -558,12 +558,6 @@ def test_a_kept_shells_reader_that_breaks_frees_the_commands_waiting(monkeypatch
     assert any("a kept shell's reader broke: RuntimeError: unforeseen" in line for line in lines)
 
 
-HOST_PINS = pytest.mark.xfail(strict=True, reason=(
-    "TM-C11: a supported cluster's host key was trusted on first use (accept-new): the first login, from a network "
-    "someone else runs, took whatever key it was shown"))
-
-
-@HOST_PINS
 def test_each_supported_clusters_host_keys_come_with_hpc_hub():
     from hpc_hub import clusters
     from hpc_hub.clusters import host_keys
@@ -575,7 +569,6 @@ def test_each_supported_clusters_host_keys_come_with_hpc_hub():
         assert known.match(host, "", None)[0], host
 
 
-@HOST_PINS
 def test_a_supported_clusters_host_showing_another_key_is_refused(sshd, monkeypatch):
     from hpc_hub.clusters import host_keys
     other = asyncssh.generate_private_key("ssh-ed25519")
@@ -590,7 +583,6 @@ def test_a_supported_clusters_host_showing_another_key_is_refused(sshd, monkeypa
     login(sshd, answers([])).stop()  # its own key: in, and nothing to add to your file
 
 
-@HOST_PINS
 def test_openssh_checks_the_same_host_keys(monkeypatch, tmp_path):
     from hpc_hub.clusters import host_keys
     monkeypatch.setattr(ssh, "runtime_dir", lambda: tmp_path)

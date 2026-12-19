@@ -4,8 +4,6 @@ import shutil
 import stat
 import subprocess
 
-import pytest
-
 from hpc_hub.core import ssh_keys
 
 
@@ -32,14 +30,13 @@ def test_authorize_replaces_the_last_phone_key(tmp_path):
         subprocess.run(["sh", "-c", ssh_keys.authorize_command(line)], env={"HOME": str(tmp_path)}, check=True)
 
     run("ssh-ed25519 AAAAnew hpc-hub-phone")
-    assert keys.read_text() == "ssh-ed25519 AAAAmine jdoe@laptop\nssh-ed25519 AAAAnew hpc-hub-phone\n"
+    assert keys.read_text() == ("ssh-ed25519 AAAAmine jdoe@laptop\n"
+                                f"{ssh_keys.OPTIONS} ssh-ed25519 AAAAnew hpc-hub-phone\n")
     run("ssh-ed25519 AAAAnew hpc-hub-phone")
     assert keys.read_text().count("hpc-hub-phone") == 1
     assert not (tmp_path / ".ssh" / "authorized_keys.hpchub").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="TM-C11: the phone's key went into authorized_keys with no options: agent and "
-                   "X11 forwarding, ~/.ssh/rc and every later capability were open to it")
 def test_the_phone_key_gets_only_what_the_phone_uses(tmp_path):
     keys = tmp_path / ".ssh" / "authorized_keys"
     keys.parent.mkdir()

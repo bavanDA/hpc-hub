@@ -155,5 +155,8 @@ looked up, to other users' programs too.
 
 Differences from OpenSSH that remain: asyncssh reads `~/.ssh/config` but ignores the options it doesn't know
 (`ControlMaster`, `ControlPath`, `UseKeychain`, ...); it checks `~/.ssh/known_hosts` and the computer's
-`/etc/ssh/ssh_known_hosts` (not the `known_hosts2` files; a new host is added to yours, `accept-new`); and a key
-with a passphrase that isn't in your SSH agent is skipped instead of asked for.
+`/etc/ssh/ssh_known_hosts` (not the `known_hosts2` files; a new host is added to yours, `accept-new`), then the
+supported clusters' own keys HPC Hub comes with (`clusters/host_keys.py`: one of those hosts showing another key is
+refused, never trusted on first use; Yale's Bouchet still is, until its keys are added); and a key with a passphrase
+that isn't in your SSH agent is skipped instead of asked for. The phone's key goes into `authorized_keys` with
+`restrict,pty,port-forwarding` (`core/ssh_keys.py`).

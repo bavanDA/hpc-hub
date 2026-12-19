@@ -28,6 +28,7 @@ from pathlib import Path
 
 import asyncssh
 
+from ..clusters import host_keys
 from . import applog, loopback, ssh_bridge, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
@@ -557,6 +558,7 @@ class AsyncSshMaster(SshMaster):
         known = asyncssh.SSHKnownHosts()
         for f in self._known_files():
             known.load(self._read_known(f, strict, say))
+        known.load(host_keys.KNOWN)  # the supported clusters' own keys: never trusted on first use (TM-C11)
         return known
 
     def _pinned_in(self) -> Path:
@@ -566,6 +568,8 @@ class AsyncSshMaster(SshMaster):
             known = asyncssh.import_known_hosts(self._read_known(f, say=False)).match(self.cfg.host, "", port)
             if known[0] or known[1]:
                 return f
+        if asyncssh.import_known_hosts(host_keys.KNOWN).match(self.cfg.host, "", port)[0]:
+            return Path(host_keys.__file__)  # the key HPC Hub came with: the cluster's isn't that one
         return KNOWN_HOSTS
 
     def _accept_new(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:

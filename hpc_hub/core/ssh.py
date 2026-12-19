@@ -34,6 +34,23 @@ COMMON = [
 ]
 
 
+def known_hosts_option() -> list[str]:
+    """OpenSSH's GlobalKnownHostsFile: the host keys HPC Hub comes with (clusters/host_keys.py, written to a file of
+    yours) and the computer's, so a supported cluster showing another key is refused, not trusted on first use."""
+    from ..clusters import host_keys
+    from .ssh_async import SYSTEM_KNOWN_HOSTS
+    shipped = runtime_dir() / "known_hosts.hpc-hub"
+    try:
+        if not shipped.is_file() or shipped.read_text() != host_keys.KNOWN:
+            tmp = shipped.with_name(shipped.name + ".tmp")
+            tmp.write_text(host_keys.KNOWN)
+            os.replace(tmp, shipped)
+    except OSError as e:
+        applog.note(f"ssh: HPC Hub's known hosts couldn't be written ({e}); the computer's are still read")
+        return ["-o", f'GlobalKnownHostsFile="{SYSTEM_KNOWN_HOSTS}"']
+    return ["-o", f'GlobalKnownHostsFile="{shipped}" "{SYSTEM_KNOWN_HOSTS}"']
+
+
 FAST_SHELLS = 3  # quick commands share these; more at once (or long ones) use plain ssh
 NODE_SHELLS = 2  # shells kept open on compute nodes: each holds a session under the server's MaxSessions
 NODE_SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR"
@@ -190,7 +207,7 @@ class SshMaster:
 
     def argv(self, command: str | None = None, tty: bool = False) -> list[str]:
         """ssh argv that rides the existing master (never prompts)."""
-        argv = ["ssh", "-o", "ControlMaster=no", "-o", "BatchMode=yes", *COMMON]
+        argv = ["ssh", "-o", "ControlMaster=no", "-o", "BatchMode=yes", *COMMON, *known_hosts_option()]
         if tty:
             argv.append("-tt")
         argv += self._target()
@@ -209,7 +226,8 @@ class SshMaster:
         # -v: OpenSSH 9.6 (Ubuntu 24.04's) shows the cluster's keyboard-interactive text that asks nothing (Duo's
         # "Your account is disabled", "Login request denied.") only at debug1, and the card then blamed the password.
         # _read_errors keeps those lines and drops the rest of the debug output.
-        argv = ["ssh", "-M", "-N", "-v", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON, *key,
+        argv = ["ssh", "-M", "-N", "-v", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON,
+                *known_hosts_option(), *key,
                 *(KEY_ONLY if getattr(self.cfg, "is_server", False) else []), *self._target()]
         # errors="replace": a banner byte that isn't UTF-8 ended the thread reading ssh's messages (2026-12-06),
         # and then nothing more the login said was ever logged

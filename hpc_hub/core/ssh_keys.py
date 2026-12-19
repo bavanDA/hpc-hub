@@ -7,6 +7,10 @@ import shlex
 from pathlib import Path
 
 COMMENT = "hpc-hub-phone"
+# what the phone's key may do on the cluster: terminals, commands and the forwards VS Code and links use; no agent or
+# X11 forwarding, no ~/.ssh/rc, and nothing a later OpenSSH adds (restrict, OpenSSH 7.2) (TM-C11). No from=: the
+# phone's address changes with every network it's on.
+OPTIONS = "restrict,pty,port-forwarding"
 SEED = 32  # bytes of an Ed25519 private key
 
 
@@ -41,8 +45,9 @@ def save(seed: bytes) -> None:
 
 
 def authorize_command(line: str) -> str:
-    """Shell for the cluster: drop the last phone key from authorized_keys, add this one. Written back in place,
-    so the file keeps its permissions."""
+    """Shell for the cluster: drop the last phone key from authorized_keys, add this one with OPTIONS. Written back
+    in place, so the file keeps its permissions."""
+    line = f"{OPTIONS} {line}"
     return (f"umask 077; mkdir -p ~/.ssh; f=~/.ssh/authorized_keys; t=$f.hpchub; touch \"$f\"; "
             f"grep -v ' {COMMENT}$' \"$f\" > \"$t\"; "
             f"[ -s \"$t\" ] && [ -n \"$(tail -c1 \"$t\")\" ] && echo >> \"$t\"; "
