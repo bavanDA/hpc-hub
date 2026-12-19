@@ -5,6 +5,7 @@ import base64
 import json
 import shlex
 
+from ...agents.ask_all import OWN_FOLDER
 from .model import ROOT, Ask, check_id
 from .prompt import prompt
 
@@ -41,6 +42,8 @@ def script(a: Ask, agent_cmd: str) -> str:
         'export OUT ROOT REL',
         'printf %s "$ROOT" > "$OUT/root"',
         'cd "$ROOT" || { state failed; exit 1; }',
+        OWN_FOLDER,  # its agent files are yours alone (TM-C03): the log says why not
+        'hpchub_own_folder > "$OUT/log" 2>&1 || { state failed; exit 1; }',
         # the file as it was: the base for the proposal, and what the safety net puts back
         '[ -f "$ABS" ] && mkdir -p "$OUT/snapshot/$(dirname -- "$REL")" && cp -p -- "$ABS" "$OUT/snapshot/$REL"',
         'GIT=0; git rev-parse --is-inside-work-tree >/dev/null 2>&1 && GIT=1',

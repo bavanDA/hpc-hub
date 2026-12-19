@@ -85,5 +85,5 @@ def test_every_unattended_runner_checks_its_folder():
     for script, agent in ((text, "claude -p"), (ask_all.script(ask), "run claude "), (asks.script(a, "claude -p"),
                                                                                          "claude -p")):
         assert "hpchub_own_folder()" in script
-        check_at = script.index("hpchub_own_folder ||")
+        check_at = script.index("\nhpchub_own_folder ")  # the call, on its own line
         assert script.index("hpchub_own_folder()") < check_at < script.index(agent)  # after cd, before the agent

@@ -17,7 +17,7 @@ from ..core.config import AgentSettings, ComputeProfile
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
-from .ask_all import headless, shell_path
+from .ask_all import OWN_FOLDER, headless, shell_path
 from .catalog import BY_ID, Agent
 
 ROOT = ".hpc-hub/schedules"  # under $HOME
@@ -124,7 +124,10 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         'OUT="$DIR/logs"',
         'mkdir -p "$OUT"',
         f"cd {shell_path(s.folder)} || exit 1",
-        f'{headless(agent, settings, chr(34) + "$DIR/task.md" + chr(34))} > "$OUT/$(date +%F-%H%M).md" 2>&1',
+        'LOG="$OUT/$(date +%F-%H%M).md"',
+        OWN_FOLDER,
+        'hpchub_own_folder > "$LOG" 2>&1 || exit 1  # its agent files are yours alone (TM-C03): the log says why not',
+        f'{headless(agent, settings, chr(34) + "$DIR/task.md" + chr(34))} > "$LOG" 2>&1',
     ])
     lines = ["#!/bin/bash -l", f"#SBATCH --job-name={s.job_name}", '#SBATCH --output=logs/slurm-%j.out']
     lines += slurm_args.sbatch_lines(replace(profile, time=limits.slurm_time(s.minutes)))
