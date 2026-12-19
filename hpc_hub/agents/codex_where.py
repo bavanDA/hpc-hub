@@ -20,7 +20,9 @@ from ..core.ssh import SshMaster
 from ..core.text import t
 from . import chat_view
 
-TAB = re.compile(r"^hpchub-codex-(?:(\d+)-|host-)?([0-9a-f]{8}|\d{6})$")  # host: a server without Slurm
+# host: a server without Slurm; a new chat's tab ends in its start and 4 random hex digits (tmux.stamp), an older
+# one's in its start alone, a resumed chat's in the chat id's start
+TAB = re.compile(r"^hpchub-codex-(?:(\d+)-|host-)?([0-9a-f]{8}|\d{6})(?:[0-9a-f]{4})?$")
 SKEW = 120  # seconds this computer's clock and the cluster's may differ
 STARTUP = 300  # Codex starts its chat within this long of the tab (a cold start, an update and a restart)
 NONE = "backend.chat.codexSavedNone"

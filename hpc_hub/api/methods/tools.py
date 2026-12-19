@@ -238,7 +238,7 @@ def _runnable(s, a: catalog.Agent, c):
 # an agent tab HPC Hub started: hpchub-<agent>-<job>-<tag> (host-<tag> on a server without Slurm), as the Chat view
 # readers take them (chat_view.TAG, codex_where.TAB)
 AGENT_TAB = re.compile(r"^hpchub-(claude|agy|cursor)-(?:host-|\d*-?)[0-9a-f]{8}$"
-                       r"|^hpchub-(codex)-(?:\d+-|host-)?(?:[0-9a-f]{8}|\d{6})$")
+                       r"|^hpchub-(codex)-(?:\d+-|host-)?(?:[0-9a-f]{8}|\d{6})(?:[0-9a-f]{4})?$")
 
 
 def restart_line(a: catalog.Agent, run_as, session: str, node: str, chat_id: str, folder: str) -> str:

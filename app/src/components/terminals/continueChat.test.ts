@@ -56,7 +56,7 @@ describe('Continue on an ended tab', () => {
 
 // VA-ts1: a new ChatGPT tab's name ends in when it started and 4 random hex digits, so two in one second are two tabs
 describe('a ChatGPT tab named by its start and a random tail', () => {
-  it.fails('can still be continued', () => {
+  it('can still be continued', () => {
     expect(chatAgent('hpchub-codex-1621596-143015ab12')).toBe('codex')
     expect(chatAgent('hpchub-codex-host-1430150f9e')).toBe('codex')
   })

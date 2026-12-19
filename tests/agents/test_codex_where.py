@@ -176,8 +176,6 @@ def test_continuing_resumes_that_chat_without_the_background_server():
     assert f"codex resume --no-daemon {C}" in line
 
 
-@pytest.mark.xfail(strict=True, reason="a new ChatGPT tab's name now ends in its start and 4 random hex digits "
-                   "(VA-ts1), which TAB and tools.AGENT_TAB don't read: no Continue and no Restart for it")
 def test_a_tab_named_by_its_start_and_a_random_tail_is_still_ours():
     """Since VA-ts1 a ChatGPT tab that started a new chat is hpchub-codex-<job>-<HHMMSS><4 hex>: its chat is still
     found by its start, and it can still be restarted."""
