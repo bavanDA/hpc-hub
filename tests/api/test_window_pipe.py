@@ -68,10 +68,34 @@ print(subprocess.run(["readlink", "/proc/self/fd/0"], capture_output=True, text=
     assert out.strip() == "/dev/null"
 
 
-def test_the_chat_copy_gives_ssh_its_own_stdin():
-    # every ssh of the copy goes through _run_ssh: a read gets DEVNULL, a write its data, never the window's pipe
-    src = (ROOT / "hpc_hub" / "agents" / "chat_copy.py").read_text()
+def _check_run_ssh(src: str) -> None:
     helper = src.split("def _run_ssh(")[1].split("\ndef ")[0]
     assert ('kwargs["input" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL'
             in helper)
     assert src.count("subprocess.run(") == 1 and "subprocess.run(argv, **kwargs)" in helper
+
+
+def test_the_chat_copy_gives_ssh_its_own_stdin():
+    # every ssh of the copy goes through _run_ssh: a read gets DEVNULL, a write its data, never the window's pipe
+    _check_run_ssh((ROOT / "hpc_hub" / "agents" / "chat_copy.py").read_text())
+
+
+MUTMUT_COPY = '''import subprocess
+def _run_ssh(*args, **kwargs):
+    return _mutmut_trampoline(x__run_ssh__mutmut_orig, x__run_ssh__mutmut_mutants, args, kwargs)
+def x__run_ssh__mutmut_orig(argv, data=None, **kwargs):
+    kwargs["input" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL
+    return subprocess.run(argv, **kwargs)
+def x__run_ssh__mutmut_1(argv, data=None, **kwargs):
+    kwargs["XXinputXX" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL
+    return subprocess.run(argv, **kwargs)
+def x__run_ssh__mutmut_2(argv, data=None, **kwargs):
+    return subprocess.run(None, **kwargs)
+x__run_ssh__mutmut_mutants = {"x__run_ssh__mutmut_1": x__run_ssh__mutmut_1}
+'''
+
+
+@pytest.mark.xfail(strict=True, reason="the check counts subprocess.run in the file text, and the mutation job copy "
+                   "holds each function's mutants next to its original")
+def test_the_stdin_check_reads_the_mutation_jobs_copy_too():
+    _check_run_ssh(MUTMUT_COPY)
