@@ -347,13 +347,18 @@ def test_the_bottle_fetcher_unpacks_only_bottles_with_the_locked_digest(tmp_path
     assert res.returncode != 0 and "outside gmp/6.3.0" in res.stderr
     lib = "gmp/6.3.0/lib/libgmp.10.dylib"
     inside = {lib: b"gmp", "gmp/6.3.0/lib/libgmp.dylib": ("symlink", "libgmp.10.dylib"),
-              "gmp/6.3.0/lib/again.dylib": ("hardlink", lib)}
+              "gmp/6.3.0/lib/again.dylib": ("hardlink", lib), "gmp/6.3.0/include/gmp.dylib": ("symlink", "../lib/./x")}
     for members, said in ((inside, ""),
                           ({lib: b"gmp", "gmp/6.3.0/lib/x": ("symlink", "/etc/passwd")}, "points outside gmp/6.3.0"),
                           ({lib: b"gmp", "gmp/6.3.0/lib/x": ("symlink", "../../../../x")}, "points outside gmp/6.3.0"),
                           ({lib: b"gmp", "gmp/6.3.0/x": ("symlink", "../6.2.0/lib")}, "points outside gmp/6.3.0"),
                           ({lib: b"gmp", "gmp/6.3.0/x": ("hardlink", "openconnect/9.21/bin/x")},
                            "points outside gmp/6.3.0"),
+                          # a link to its own folder, then .. after it: the names alone look inside
+                          ({lib: b"gmp", "gmp/6.3.0/here": ("symlink", "."),
+                            "gmp/6.3.0/x": ("symlink", "here/here/../../y")}, "points outside gmp/6.3.0"),
+                          ({lib: b"gmp", "gmp/6.3.0/up": ("symlink", "lib"), "gmp/6.3.0/up/x": b"x"},
+                           "inside a symbolic link"),
                           ({lib: b"gmp", "gmp/6.3.0/x": ("fifo", "")}, "not a file, folder or link"),
                           ({lib: b"gmp", "gmp/6.3.0/bin/x": ("setuid", "")}, "setuid")):
         data = bottle("gmp", "6.3.0", members)

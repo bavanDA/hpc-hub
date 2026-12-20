@@ -287,6 +287,16 @@ def ca(lock: dict) -> tuple[str, str]:
     return c["url"], c["sha256"]
 
 
+def _leading_ups(target: str) -> int:
+    """How many of a link target's first parts are .. (or .)."""
+    n = 0
+    for part in target.split("/"):
+        if part not in ("..", "."):
+            break
+        n += 1
+    return n
+
+
 def check_bottle(path: Path, name: str, version: str) -> list[str]:
     """What is wrong (nothing: []) with a bottle's .tar.gz before it is unpacked: everything in it is a file, folder
     or link under <name>/<version>/, every link (symbolic or hard) points inside it, and nothing is setuid or setgid."""
@@ -299,11 +309,18 @@ def check_bottle(path: Path, name: str, version: str) -> list[str]:
     wrong = []
     if not any(m.name.startswith(keg + "/") for m in members):
         return [f"{name}'s bottle holds no {keg}"]
+    links = {posixpath.normpath(m.name) for m in members if m.issym()}
     for m in members:
         where = posixpath.normpath(m.name)
+        parts = where.split("/")
         if m.name.startswith("/") or ".." in m.name.split("/") or not (where == keg or where.startswith(keg + "/")
                                                                        or (where == name and m.isdir())):
             wrong.append(f"{name}'s bottle has files outside {keg}: {m.name}")
+        elif any("/".join(parts[:i]) in links for i in range(1, len(parts))):
+            wrong.append(f"{name}'s bottle has {m.name} inside a symbolic link")
+        elif m.issym() and ".." in m.linkname.split("/")[_leading_ups(m.linkname):]:
+            # .. after a name: what it means hangs on whether that name is a link, so the check below can't tell
+            wrong.append(f"{name}'s bottle has {m.name} -> {m.linkname}, which points outside {keg}")
         elif not (m.isfile() or m.isdir() or m.issym() or m.islnk()):
             wrong.append(f"{name}'s bottle has {m.name}, which is not a file, folder or link")
         elif m.mode & 0o6000:
