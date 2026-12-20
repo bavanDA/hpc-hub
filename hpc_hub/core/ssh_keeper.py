@@ -1041,7 +1041,8 @@ class KeeperServer:
         op = None
         try:
             sock = writer.get_extra_info("socket")
-            if sock is None or not loopback.sock_from_you(sock, "ssh-keeper"):  # its token, too, below
+            # its token, too, below; the owner beside the loop (lsof can take seconds)
+            if sock is None or not await asyncio.to_thread(loopback.sock_from_you, sock, "ssh-keeper"):
                 return
             req = await asyncio.wait_for(ssh_async.read_request(reader, self.token), 10.0)
             if req is None:  # no token, a wrong one, or nothing: nothing more is read from it

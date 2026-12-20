@@ -56,6 +56,7 @@ def peer_uid(peer: tuple, local: tuple) -> int | None:
 
 
 LSOF = "/usr/sbin/lsof"
+LSOF_TIMEOUT = 2.0  # seconds: a connection whose owner lsof doesn't say by then is refused
 
 
 def _mac_uid(peer: tuple, local: tuple) -> int | None:
@@ -65,7 +66,7 @@ def _mac_uid(peer: tuple, local: tuple) -> int | None:
     want = f"{ep(peer[0], int(peer[1]))}->{ep(local[0], int(local[1]))}"
     try:
         out = subprocess.run([LSOF, "-nP", "-a", f"-iTCP@{ep(peer[0], int(peer[1]))}", "-sTCP:ESTABLISHED", "-Fun"],
-                             capture_output=True, text=True, timeout=5, **no_window()).stdout
+                             capture_output=True, text=True, timeout=LSOF_TIMEOUT, **no_window()).stdout
     except (OSError, subprocess.SubprocessError):  # quiet: not found is refused, and from_you says so in the log
         return None
     uid = None
