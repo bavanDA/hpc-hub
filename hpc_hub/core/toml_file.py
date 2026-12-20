@@ -99,13 +99,13 @@ def _try_lock(fd: int) -> bool:
         os.lseek(fd, 0, os.SEEK_SET)
         try:
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        except OSError:
+        except OSError:  # quiet: another process has the turn; the caller waits and says so when it gives up
             return False
         return True
     import fcntl
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    except BlockingIOError:  # quiet: another process has the turn; the caller waits and says so when it gives up
         return False
     return True
 
@@ -152,7 +152,7 @@ def _clear_stopped(path: Path) -> None:
         try:
             if tmp.stat().st_mtime < old:
                 tmp.unlink()
-        except FileNotFoundError:
+        except FileNotFoundError:  # quiet: another save cleared it first
             pass
 
 
