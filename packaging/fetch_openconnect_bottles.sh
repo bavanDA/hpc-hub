@@ -36,7 +36,9 @@ while read -r name version sha repo; do
 	[ "$(sha256 "$file")" = "$sha" ] || die "$name $version: the bottle does not have the locked SHA-256 ($sha)"
 	list=$(tar -tzf "$file") || die "$name $version: the bottle is not a .tar.gz"
 	# (here-strings: a pipe into grep -q fails under pipefail when grep stops reading early)
-	f=$(sed 's/[.+]/\\&/g' <<<"$name") v=$(sed 's/[.+]/\\&/g' <<<"$version")
+	# . and + as themselves in the regexes below
+	f=${name//./\\.} v=${version//./\\.}
+	f=${f//+/\\+} v=${v//+/\\+}
 	grep -Eq "^$f/$v/" <<<"$list" || die "$name's bottle holds no $name/$version"
 	outside=$(grep -Ev "^$f/($v(/|\$)|\$)" <<<"$list" || true)
 	[ -z "$outside" ] || die "$name's bottle has files outside $name/$version: $(echo "$outside" | head -n 3)"
