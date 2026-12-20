@@ -5,7 +5,7 @@ import shlex
 
 from ..agents import schedules
 from ..compute import slurm_args
-from ..core import applog
+from ..core import applog, hub_dir
 from ..core.config import ComputeProfile
 from ..core.text import Text, t, tn
 from . import scan
@@ -44,7 +44,7 @@ def scheduled_script(s: schedules.Schedule, profile: ComputeProfile) -> str:
             "agent": "", "scheduled": True}
     lines = [
         "#!/bin/bash -l",
-        f"#SBATCH --job-name={s.job_name}",
+        f"#SBATCH {slurm_args.directive('--job-name=' + s.job_name)}",
         "#SBATCH --output=logs/slurm-%j.out",
         *slurm_args.sbatch_lines(profile),
         "",
@@ -57,7 +57,7 @@ def scheduled_script(s: schedules.Schedule, profile: ComputeProfile) -> str:
         "fi",
         'ID="$(date +%Y%m%d-%H%M%S)-$(od -An -N2 -tx1 /dev/urandom | tr -d " \\n")"',
         f'DIR="$HOME"/{scan.ROOT}/"$ID"',
-        'mkdir -p "$DIR" || exit 1',
+        f'{hub_dir.PRIVATE} && mkdir -p "$DIR" || exit 1',
         f"printf %s {shlex.quote(scan._b64(json.dumps(meta)))} | base64 -d | "
         'python3 -I -c \'import json,sys; m=json.load(sys.stdin); m["id"]=sys.argv[1]; print(json.dumps(m))\' "$ID" '
         '> "$DIR/meta.json"',

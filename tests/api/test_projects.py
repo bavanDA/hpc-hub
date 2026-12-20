@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -436,3 +437,16 @@ def test_a_sign_in_globus_wants_is_said_before_choosing(hub, tmp_path, monkeypat
     by_id = {x["id"]: x for x in copies.copy_targets("proj")["targets"]}
     assert all(x["globus_cant"] == sign_in for c, x in by_id.items() if c != "wulver")
     assert list(globus_methods._wants) == ["wulver"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the cluster's shell and file modes (BSD chmod takes no --)")
+def test_the_shared_list_folder_is_made_private(hub, tmp_path):
+    """Sync runs at every sign-in, so it is often the first to write ~/.hpc-hub: it makes it private (700)."""
+    import os
+    import stat
+    old = os.umask(0o022)  # the usual umask on a cluster
+    try:
+        api.sync("wulver")
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(os.stat(tmp_path / "home" / ".hpc-hub").st_mode) == 0o700
