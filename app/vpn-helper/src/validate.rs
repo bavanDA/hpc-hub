@@ -249,6 +249,96 @@ mod tests {
         assert!(check_url("https://[::1]/", &gws()).is_err());
     }
 
+    /// openconnect takes the host up to the first `/` (and a port of digits after it), so the helper reads the url the
+    /// same way: `?`, `#` or `@` right after the host make it another host, not this gateway.
+    #[test]
+    fn url_host_ends_where_openconnects_does() {
+        for bad in [
+            "https://vpn.example.edu?x.other.example.com",
+            "https://vpn.example.edu#x",
+            "https://vpn.example.edu?x=1",
+            "https://vpn.example.edu:443?x",
+            "https://vpn.example.edu:443#x",
+            "https://vpn.example.edu@other.example.com/",
+        ] {
+            assert!(check_url(bad, &gws()).is_err(), "{bad}");
+        }
+        assert_eq!(
+            check_url("https://vpn.example.edu/?x=1#y", &gws()).unwrap(),
+            "vpn.example.edu"
+        );
+    }
+
+    /// What openconnect is given is the url rebuilt from the checked parts: the host in lower case, the port as a
+    /// number, then the path as sent.
+    #[test]
+    fn the_url_openconnect_gets_is_rebuilt_from_its_checked_parts() {
+        for (url, want) in [
+            ("https://vpn.example.edu", "https://vpn.example.edu"),
+            ("HTTPS://VPN.Example.EDU/group", "https://vpn.example.edu/group"),
+            (
+                "https://vpn.example.edu:0443/x?y=1",
+                "https://vpn.example.edu:443/x?y=1",
+            ),
+            ("https://vpn.example.edu:8443", "https://vpn.example.edu:8443"),
+            (
+                "https://vpn.example.edu/@other.example.com",
+                "https://vpn.example.edu/@other.example.com",
+            ),
+        ] {
+            assert_eq!(
+                gateway_url(url, &gws()),
+                Ok(("vpn.example.edu".to_string(), want.to_string())),
+                "{url}"
+            );
+        }
+        assert!(gateway_url("https://vpn.example.edu?x", &gws()).is_err());
+    }
+
+    /// A split route is a network out there: never this computer's own (127.0.0.0/8, ::1, 0.0.0.0/8, ::), a
+    /// multicast group (224.0.0.0/4, ff00::/8) or the broadcast address, in any spelling. A route that only holds
+    /// such a range among others (0.0.0.0/1) is a part of the internet like any other.
+    #[test]
+    fn routes_to_this_computer_or_to_groups_are_refused() {
+        for bad in [
+            "127.0.0.0/8",
+            "127.0.0.1/32",
+            "127.1.0.0/16",
+            "224.0.0.0/4",
+            "239.1.2.0/24",
+            "224.0.0.0/8",
+            "0.0.0.0/8",
+            "0.1.2.0/24",
+            "255.255.255.255/32",
+            "::1/128",
+            "::/128",
+            "ff00::/8",
+            "ff02::/16",
+            "::ffff:127.0.0.0/104",
+            "::ffff:224.0.0.0/100",
+            "::127.0.0.1/128",
+            "64:ff9b::7f00:0/104",
+        ] {
+            assert!(is_cidr(bad), "{bad}");
+            assert!(!is_split_route(bad), "{bad}");
+        }
+        for good in [
+            "10.0.0.0/8",
+            "128.235.0.0/16",
+            "0.0.0.0/1",
+            "128.0.0.0/1",
+            "192.0.2.7/32",
+            "2001:db8::/32",
+            "::/1",
+            "8000::/1",
+            "224.0.0.0/3",
+            "::ffff:10.0.0.0/104",
+            "64:ff9b::/96",
+        ] {
+            assert!(is_split_route(good), "{good}");
+        }
+    }
+
     #[test]
     fn cidrs() {
         for ok in [
@@ -343,13 +433,25 @@ mod tests {
             "ff02::1",
             "fe80::1",
             "::ffff:127.0.0.1",
+            "::127.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "0.1.2.3",
+            "0.0.0.1",
         ] {
             assert!(
                 check_resolve(&format!("vpn.example.edu:{ip}"), "vpn.example.edu").is_err(),
                 "{ip}"
             );
         }
-        for ip in ["192.0.2.7", "10.1.2.3", "2001:db8::7", "128.235.1.1"] {
+        for ip in [
+            "192.0.2.7",
+            "10.1.2.3",
+            "2001:db8::7",
+            "128.235.1.1",
+            "64:ff9b::c000:207",
+            "::ffff:192.0.2.7",
+        ] {
             assert!(
                 check_resolve(&format!("vpn.example.edu:{ip}"), "vpn.example.edu").is_ok(),
                 "{ip}"
@@ -498,7 +600,7 @@ mod props {
             host in prop_oneof![any_case("vpn.example.edu"), any_case("access.example.org")],
             upper in any::<bool>(),
             port in proptest::option::of(1u16..=u16::MAX),
-            path in "(/[A-Za-z0-9._~%!$&'()*+,;=:@-]{0,12}){0,4}(\\?[A-Za-z0-9=&%-]{0,16})?"
+            path in "((/[A-Za-z0-9._~%!$&'()*+,;=:@-]{0,12}){1,4}(\\?[A-Za-z0-9=&%-]{0,16})?)?"
         ) {
             let scheme = if upper { "HTTPS://" } else { "https://" };
             let port = port.map(|p| format!(":{p}")).unwrap_or_default();
@@ -525,7 +627,7 @@ mod props {
                 let rest = url[8..].to_ascii_lowercase();
                 prop_assert!(rest.starts_with(&host), "{}", url);
                 let after = rest[host.len()..].chars().next();
-                prop_assert!(matches!(after, None | Some(':' | '/' | '?' | '#')), "{}", url);
+                prop_assert!(matches!(after, None | Some(':' | '/')), "{}", url);
                 prop_assert!(!url.contains([' ', '\t', '\\', '\n', '\r', '\0']), "{}", url);
             }
         }
@@ -569,9 +671,23 @@ mod props {
             let good = format!("{host}:{ip}");
             let addr: IpAddr = ip.parse().unwrap();
             let canon = addr.to_canonical();
-            let out_there = !(canon.is_unspecified() || canon.is_loopback() || canon.is_multicast()
-                || matches!(canon, IpAddr::V4(a) if a.is_broadcast() || a.is_link_local())
-                || matches!(canon, IpAddr::V6(a) if a.is_unicast_link_local()));
+            // an IPv4 address also in its IPv4-compatible (::a.b.c.d) and NAT64 (64:ff9b::a.b.c.d) spellings
+            let v4 = match canon {
+                IpAddr::V4(a) => Some(a),
+                IpAddr::V6(a) => {
+                    let s = a.segments();
+                    let tail = Ipv4Addr::from(((s[6] as u32) << 16) | s[7] as u32);
+                    let compat = s[..6] == [0; 6] && s[6] != 0;
+                    let nat64 = s[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+                    (compat || nat64).then_some(tail)
+                }
+            };
+            let out_there = match v4 {
+                Some(a) => !(a.is_unspecified() || a.is_loopback() || a.is_multicast() || a.is_broadcast()
+                    || a.is_link_local() || a.octets()[0] == 0),
+                None => !(canon.is_unspecified() || canon.is_loopback() || canon.is_multicast()
+                    || matches!(canon, IpAddr::V6(a) if a.is_unicast_link_local())),
+            };
             prop_assert_eq!(check_resolve(&good, "vpn.example.edu").is_ok(), out_there, "{}", good);
             for bad in [format!("{host}:{ip}x"), format!("{host}:")] {
                 prop_assert!(check_resolve(&bad, "vpn.example.edu").is_err(), "{}", bad);

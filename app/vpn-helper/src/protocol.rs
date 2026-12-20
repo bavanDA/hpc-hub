@@ -276,6 +276,31 @@ mod tests {
         assert!(check_up(&u, &gws()).is_ok());
     }
 
+    /// A split route never points this computer's own addresses or multicast groups into the tunnel.
+    #[test]
+    fn a_route_to_this_computer_or_a_group_is_refused() {
+        for bad in ["127.0.0.0/8", "224.0.0.0/4", "0.0.0.0/8", "::1/128", "ff00::/8"] {
+            let mut u = up();
+            u.routes = vec!["10.0.0.0/8".into(), bad.into()];
+            assert!(check_up(&u, &gws()).is_err(), "{bad}");
+        }
+    }
+
+    /// openconnect runs the url rebuilt from what was checked, not the text as sent.
+    #[test]
+    fn the_url_is_run_as_checked() {
+        let mut u = up();
+        u.url = "HTTPS://VPN.Example.EDU:0443/group".into();
+        let (u, host) = admit(u, &gws()).unwrap();
+        assert_eq!(
+            (u.url.as_str(), host.as_str()),
+            ("https://vpn.example.edu:443/group", "vpn.example.edu")
+        );
+        let mut u = up();
+        u.url = "https://vpn.example.edu?x.other.example.com".into();
+        assert!(admit(u, &gws()).is_err());
+    }
+
     #[test]
     fn rejects_bad_json() {
         for bad in [
