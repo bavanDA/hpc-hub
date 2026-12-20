@@ -99,6 +99,11 @@ def test_a_checked_copy_cant_be_changed_or_swapped_while_the_keeper_starts(tmp_p
 
 def test_the_keeper_is_started_through_the_checked_copy():
     src = Path(ssh_keeper.__file__).read_text(encoding="utf-8")
-    spawn = src[src.index("def ensure_keeper("):]
-    spawn = spawn[:spawn.index("\ndef ", 1)]
-    assert "_pin(" in spawn and "pin.popen_kwargs()" in spawn and "pin.runs(" in spawn
+
+    def body(name: str) -> str:
+        part = src[src.index(f"def {name}("):]
+        return part[:part.index("\ndef ", 1)]
+
+    assert "_pin(" in body("ensure_keeper") and "_start(" in body("ensure_keeper")
+    assert "pin.popen_kwargs()" in body("_start") and "return _ours(" in body("_start")
+    assert "pin.runs(" in body("_ours")

@@ -6858,6 +6858,7 @@
       "notConnected": "Not connected to the cluster",
       "noSsh": "SSH could not be started on this computer: {error}. Install OpenSSH and try again.",
       "keeperSlow": "HPC Hub's SSH helper took too long to start. Connect again.",
+      "keeperChanged": "The SSH keeper's program changed while it started, so it was stopped",
       "keeperUnreachable": "HPC Hub could not reach its SSH helper: {error}",
       "keeperStopped": "HPC Hub's SSH helper stopped while you were signing in: {error}"
     },

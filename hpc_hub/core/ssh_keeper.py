@@ -155,6 +155,85 @@ def _copy_ok(home: Path, name: str, tag: str) -> bool:
         return False
 
 
+class _Pinned:
+    """The keeper's copy, open and checked (_pin): the keeper starts from this very file."""
+
+    def __init__(self, path: Path, fd: int, tag: str):
+        self.path, self.fd, self.tag = path, fd, tag
+        self.st = os.fstat(fd)
+
+    def digest(self) -> str:
+        """The first 16 hex digits of the sha256 of the open file (_sha_tag), read through it."""
+        digest = hashlib.sha256()
+        os.lseek(self.fd, 0, os.SEEK_SET)
+        while chunk := os.read(self.fd, 1024 * 1024):
+            digest.update(chunk)
+        return digest.hexdigest()[:16]
+
+    def popen_kwargs(self) -> dict:
+        """Linux: start the file that was opened and checked, not whatever its path names by then."""
+        if WINDOWS or not os.path.isdir("/proc/self/fd"):
+            return {}
+        return {"executable": f"/proc/self/fd/{self.fd}", "pass_fds": (self.fd,)}
+
+    def runs(self, pid: int) -> bool:
+        """The keeper process pid runs this very file, still the one checked. Linux: its program (the onefile
+        bootloader starts the Python part again by path) is this file, which can't be written while it runs.
+        Windows: the handle kept anyone from changing or swapping it while it started."""
+        if not WINDOWS:
+            try:
+                st = os.stat(f"/proc/{pid}/exe")
+            except OSError:
+                return False
+            if (st.st_dev, st.st_ino) != (self.st.st_dev, self.st.st_ino):
+                return False
+        return self.digest() == self.tag
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+
+def _open_sharing_only_reads(path: Path) -> int:
+    """Windows: path open for reading with a handle that shares only reading, so while it is open no one can write,
+    rename or remove the file (and one already open for writing makes this fail); as a C file descriptor."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel32.CreateFileW
+    create.restype = wintypes.HANDLE
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                       wintypes.DWORD, wintypes.HANDLE]
+    generic_read, share_read, open_existing, normal = 0x80000000, 0x1, 3, 0x80
+    handle = create(str(path), generic_read, share_read, None, open_existing, normal, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return msvcrt.open_osfhandle(handle, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+
+
+def _pin(path: Path, tag: str) -> _Pinned:
+    """path opened so that what the keeper starts from is what is checked here, then checked through it: a regular
+    file only you may change, whose sha256 is tag. Linux: the keeper is started through this open file
+    (/proc/self/fd), whatever the path names by then; Windows: no one may change, rename or remove it while the
+    handle is open, which is until the keeper is up. OSError when it isn't the program."""
+    if WINDOWS:
+        fd = _open_sharing_only_reads(path)
+    else:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or not WINDOWS and (st.st_uid != os.getuid() or st.st_mode & 0o022):
+            raise OSError(f"{path} isn't a file only you may change")
+        pin = _Pinned(path, fd, tag)
+        if pin.digest() != tag:
+            raise OSError(f"{path} isn't the program it was copied from")
+        return pin
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def _exe_tag(exe: Path | None = None) -> str:
     """Short sha256 tag of the frozen executable ("" when running from source)."""
     src = Path(exe or sys.executable)
@@ -585,53 +664,87 @@ def ensure_keeper(path: Path | None = None, wait: float = START_WAIT) -> dict:
             token = secrets.token_hex(32)
             bridge_token = secrets.token_hex(32)
             env = ssh_bridge.clean_env()
+            pin = None
             if getattr(sys, "frozen", False):
-                argv = [str(lasting_exe()), FLAG, str(path)]
+                exe = lasting_exe()
+                if exe != Path(sys.executable):  # a copy of it, which isn't the app's to keep as it was made
+                    try:
+                        pin = _pin(exe, _exe_tag())
+                    except OSError as e:
+                        applog.note(f"ssh-keeper: the keeper's copy can't be used ({e}); running from the app's folder")
+                        exe = Path(sys.executable)
+                argv = [str(exe), FLAG, str(path)]
             else:
                 argv = [sys.executable, "-m", CHILD, str(path)]
-            fd = os.open(_log_file(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             try:
-                if WINDOWS:
-                    # Never combine DETACHED_PROCESS with CREATE_NO_WINDOW: Win32 ignores CREATE_NO_WINDOW when both
-                    # are set, which pops open a visible Windows Terminal window for hpc-hub-backend.exe.
-                    proc = subprocess.Popen(
-                        argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
-                        close_fds=True, creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
-                    )
-                else:
-                    proc = subprocess.Popen(
-                        argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
-                        close_fds=True, start_new_session=True,
-                    )
+                return _start(path, argv, env, token, bridge_token, pin, wait)
             finally:
-                os.close(fd)
-            _remember_token(path, proc.pid, token)
-            bootstrap = (json.dumps({"token": token, "bridge_token": bridge_token},
-                                    separators=(",", ":")) + "\n").encode("utf-8")
-            try:
-                assert proc.stdin is not None
-                proc.stdin.write(bootstrap)
-                proc.stdin.flush()
-            except OSError:  # quiet: child exited early (e.g. lost lock race); loop below checks state
-                pass
-            finally:
-                try:
-                    if proc.stdin is not None:
-                        proc.stdin.close()
-                except OSError:  # quiet: pipe already closed
-                    pass
-            deadline = time.monotonic() + wait
-            while time.monotonic() < deadline:
-                if live := _live_state(path):
-                    return live
-                if proc.poll() is not None:
-                    if live := _live_state(path):
-                        return live
-                    break
-                time.sleep(0.1)
+                if pin is not None:
+                    pin.close()
         finally:
             spawn_lock.release()
     raise SshError(t("backend.ssh.keeperSlow"))
+
+
+def _start(path: Path, argv: list[str], env: dict, token: str, bridge_token: str, pin: _Pinned | None,
+           wait: float) -> dict:
+    """Start the keeper (from pin, the checked copy, when there is one) and wait for it to be up."""
+    fd = os.open(_log_file(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        if WINDOWS:
+            # Never combine DETACHED_PROCESS with CREATE_NO_WINDOW: Win32 ignores CREATE_NO_WINDOW when both
+            # are set, which pops open a visible Windows Terminal window for hpc-hub-backend.exe.
+            proc = subprocess.Popen(
+                argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
+                close_fds=True, creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                **(pin.popen_kwargs() if pin else {}),
+            )
+        else:
+            proc = subprocess.Popen(
+                argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fd,
+                close_fds=True, start_new_session=True, **(pin.popen_kwargs() if pin else {}),
+            )
+    finally:
+        os.close(fd)
+    _remember_token(path, proc.pid, token)
+    bootstrap = (json.dumps({"token": token, "bridge_token": bridge_token},
+                            separators=(",", ":")) + "\n").encode("utf-8")
+    try:
+        assert proc.stdin is not None
+        proc.stdin.write(bootstrap)
+        proc.stdin.flush()
+    except OSError:  # quiet: child exited early (e.g. lost lock race); loop below checks state
+        pass
+    finally:
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+        except OSError:  # quiet: pipe already closed
+            pass
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if live := _live_state(path):
+            return _ours(path, live, pin, proc.pid)
+        if proc.poll() is not None:
+            if live := _live_state(path):  # another start's, which won the keeper's own lock
+                return live
+            break
+        time.sleep(0.1)
+    raise SshError(t("backend.ssh.keeperSlow"))
+
+
+def _ours(path: Path, live: dict, pin: _Pinned | None, started: int) -> dict:
+    """live, when the keeper is the one just started (started, or the Python part the onefile program started
+    again) and runs the checked copy, or another's; one just started from something else is stopped (it would hold
+    your logins)."""
+    from .reset import parent_of  # here: reset imports what imports this module
+
+    pid = int(live.get("pid") or 0)
+    if pin is None or not WINDOWS and started not in (pid, parent_of(pid)) or pin.runs(pid):
+        return live
+    applog.note(f"ssh-keeper: the keeper started isn't the checked copy {pin.path}: stopping it")
+    _stop_existing_keeper(path, live)
+    raise SshError(t("backend.ssh.keeperChanged"))
 
 
 # -- client side (inside hpc-hub-backend) ------------------------------------------------------------------
