@@ -30,21 +30,60 @@ PRIVATE = "a bug title only the Studio knows"
 # --- STUDIO_URL ----------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("url", ["https://studio.example.edu", "https://studio.example.edu:8443/",
-                                 "https://example.edu/studio/"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://studio.example.edu",
+        "https://studio.example.edu:8443/",
+        "https://example.edu/studio/",
+        "HTTPS://example.edu",
+        "https://example.edu:65535",
+    ],
+)
 def test_https_urls_are_taken(url):
     assert ss.studio_url(url) == url.rstrip("/")
 
 
-@pytest.mark.parametrize("url", ["http://studio.example.edu", "studio.example.edu", "ftp://example.edu", "",
-                                 "https://jdoe:pw@example.edu", "https://example.edu/?x=1", "https://example.edu/#a",
-                                 "https://example.edu\n", "https:///path", "HTTP://example.edu"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://studio.example.edu",
+        "studio.example.edu",
+        "ftp://example.edu",
+        "",
+        "https://jdoe:pw@example.edu",
+        "https://example.edu/?x=1",
+        "https://example.edu/#a",
+        "https://example.edu\n",
+        "https:///path",
+        "HTTP://example.edu",
+        # an empty query or fragment would send the token to the host's / instead
+        "https://example.edu?",
+        "https://example.edu/#",
+        "https://@example.edu",
+        "https://example.edu:abc",
+        "https://example.edu:99999",
+        "https://example.edu:0",
+        "https://example.edu:",
+        "https://evil\\.example.edu",
+        # control, zero-width and bidi characters, non-breaking space
+        "https://example.edu\x7f",
+        "https://example.edu\x00",
+        "https://exa\u200bmple.edu",
+        "https://example.edu\u202e",
+        "https://example.edu/\u2066a",
+        "https://example.edu\ufeff",
+        "https://example.edu\u00a0",
+        "https://example.edu\u2028",
+    ],
+)
 def test_anything_but_plain_https_is_refused(url):
     with pytest.raises(ValueError):
         ss.studio_url(url)
 
 
 # --- a stand-in Studio -----------------------------------------------------------------------------------------------
+
 
 class FakeStudio:
     def __init__(self):
@@ -172,6 +211,7 @@ def test_no_answer_backs_off_then_gives_up():
 
 # --- the whole run, with a stand-in for GitHub -----------------------------------------------------------------------
 
+
 class FakeGitHub:
     repo = REPO
 
@@ -184,13 +224,26 @@ class FakeGitHub:
 
 
 def pull(number=42, sha=SHA, base="main", merged=True, merged_at="2026-12-19T16:00:00Z"):
-    return {"number": number, "body": f"Fix: {PRIVATE}", "title": "Fix: x", "merge_commit_sha": sha,
-            "base": {"ref": base}, "merged_at": merged_at if merged else None}
+    return {
+        "number": number,
+        "body": f"Fix: {PRIVATE}",
+        "title": "Fix: x",
+        "merge_commit_sha": sha,
+        "base": {"ref": base},
+        "merged_at": merged_at if merged else None,
+    }
 
 
 def env(tmp_path, **over):
-    e = {"STUDIO_TOKEN": TOKEN, "STUDIO_URL": "https://studio.example.edu", "SHA": SHA, "BRANCH": "main",
-         "REPO": REPO, "GH_TOKEN": "x", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
+    e = {
+        "STUDIO_TOKEN": TOKEN,
+        "STUDIO_URL": "https://studio.example.edu",
+        "SHA": SHA,
+        "BRANCH": "main",
+        "REPO": REPO,
+        "GH_TOKEN": "x",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+    }
     e.update(over)
     return {k: v for k, v in e.items() if v is not None}
 
@@ -214,10 +267,12 @@ def test_running_again_sends_the_same_facts(studio, tmp_path):
     assert fake.merges == {(REPO, 42, SHA)} and len(fake.requests) == 2
 
 
-def test_an_odd_merge_time_is_replaced_by_now(studio, tmp_path):
+def test_an_odd_merge_time_is_not_sent_and_fails_the_run(studio, tmp_path, capsys):
     fake, client, _ = studio
-    assert ss.main(env(tmp_path), gh=FakeGitHub([pull(merged_at="soon; drop table")]), studio=client) == 0
-    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", fake.requests[0][3]["merged_at"])
+    gh = FakeGitHub([pull(merged_at="soon; drop table")])
+    assert ss.main(env(tmp_path), gh=gh, studio=client) == 1
+    assert fake.requests == [] and "drop" not in capsys.readouterr().out
+    assert "not sent (unexpected merge time)" in (tmp_path / "summary.md").read_text()
 
 
 @pytest.mark.parametrize("unset", ["STUDIO_TOKEN", "STUDIO_URL"])
@@ -228,9 +283,16 @@ def test_without_the_secret_or_url_it_skips_successfully(tmp_path, capsys, unset
     assert "Skipped" in (tmp_path / "summary.md").read_text()
 
 
-@pytest.mark.parametrize("over", [{"STUDIO_URL": "http://studio.example.edu"}, {"STUDIO_TOKEN": "hhs_short"},
-                                  {"STUDIO_TOKEN": TOKEN + "\nX-Evil: 1"}, {"SHA": "main"},
-                                  {"REPO": "jdoe/hpc-hub/../x"}])
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"STUDIO_URL": "http://studio.example.edu"},
+        {"STUDIO_TOKEN": "hhs_short"},
+        {"STUDIO_TOKEN": TOKEN + "\nX-Evil: 1"},
+        {"SHA": "main"},
+        {"REPO": "jdoe/hpc-hub/../x"},
+    ],
+)
 def test_a_bad_setting_fails_before_any_request(tmp_path, capsys, over):
     gh = FakeGitHub([pull()])
     assert ss.main(env(tmp_path, **over), gh=gh) == 1
@@ -250,6 +312,7 @@ def test_a_studio_refusal_fails_the_job(studio, tmp_path):
 
 
 # --- the workflow --------------------------------------------------------------------------------------------------
+
 
 def code(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
@@ -271,18 +334,96 @@ def test_no_third_party_action_no_cache_and_only_mains_script():
     assert "sparse-checkout: .github/ci" in body and "persist-credentials: false" in body
     assert "ref:" not in body and "repository:" not in body and "cache" not in body.lower()
     assert [line.strip() for line in body.splitlines() if "run:" in line] == [
-        "run: python3 .github/ci/studio_status.py"]
+        "run: python3 .github/ci/studio_status.py"
+    ]
 
 
 def test_the_token_is_only_in_the_scripts_env_and_nothing_untrusted_is_interpolated():
     body = code(WORKFLOW)
-    assert body.count("secrets.") == 1 and "          STUDIO_TOKEN: ${{ secrets.STUDIO_TOKEN }}\n" in body
+    assert body.count("secrets.") == 2 and "          STUDIO_TOKEN: ${{ secrets.STUDIO_TOKEN }}\n" in body
     assert "github.event" not in body
     for expr in re.findall(r"\$\{\{(.*?)\}\}", body):
-        assert expr.strip() in {"github.token", "github.repository", "github.sha", "github.ref_name",
-                                "vars.STUDIO_URL", "secrets.STUDIO_TOKEN"}, expr
+        assert expr.strip() in {
+            "github.token",
+            "github.repository",
+            "github.sha",
+            "github.ref_name",
+            "secrets.STUDIO_URL",
+            "secrets.STUDIO_TOKEN",
+        }, expr
+    # a variable's value is printed in the step's env block of the public log; a secret's is masked
+    assert "vars." not in body and "          STUDIO_URL: ${{ secrets.STUDIO_URL }}\n" in body
 
 
 def test_the_script_reads_no_pull_request_text():
     script = (ROOT / ".github" / "ci" / "studio_status.py").read_text(encoding="utf-8")
     assert '"body"' not in script and '"title"' not in script and "print(r.read" not in script
+
+
+# --- nothing private in the public log ------------------------------------------------------------------------------
+
+HOST = "studio-private-host.example.edu"
+
+
+class RaisingStudio:
+    def __init__(self, exc):
+        self.exc = exc
+
+    def post(self, path, body):
+        raise self.exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        __import__("http.client").client.BadStatusLine(f"HTTP/1.1 abc {PRIVATE} {HOST}"),
+        ValueError(f"{PRIVATE} {HOST}"),
+        ss.StudioError(409, ss.REASONS[409]),
+    ],
+)
+def test_a_failure_prints_a_fixed_message_no_answer_text_no_url_no_traceback(tmp_path, capsys, exc):
+    e = env(tmp_path, STUDIO_URL=f"https://{HOST}/studio")
+    assert ss.main(e, gh=FakeGitHub([pull()]), studio=RaisingStudio(exc)) == 1
+    out = capsys.readouterr()
+    text = out.out + out.err + (tmp_path / "summary.md").read_text()
+    assert "::error::" in out.out and "Traceback" not in text
+    assert PRIVATE not in text and HOST not in text and TOKEN not in text
+
+
+def test_a_non_http_answer_is_retried_then_reported_without_its_text():
+    import socket
+
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(5)
+
+    def answer():
+        for _ in range(3):
+            conn, _ = srv.accept()
+            conn.recv(65536)
+            conn.sendall(f"HTTP/1.1 abc {PRIVATE}\r\n\r\n".encode())
+            conn.close()
+
+    threading.Thread(target=answer, daemon=True).start()
+    slept: list[float] = []
+    client = ss.Studio(f"http://127.0.0.1:{srv.getsockname()[1]}", TOKEN, tries=3, sleep=slept.append)
+    with pytest.raises(ss.StudioError) as e:
+        client.post(ss.ENDPOINT, BODY)
+    srv.close()
+    assert slept == [2, 4] and PRIVATE not in str(e.value)
+
+
+@pytest.mark.parametrize("unset", [None, "STUDIO_TOKEN"])
+def test_the_url_never_appears_in_output(studio, tmp_path, capsys, unset):
+    fake, client, _ = studio
+    e = env(tmp_path, STUDIO_URL=f"https://{HOST}/studio", **({unset: None} if unset else {}))
+    ss.main(e, gh=FakeGitHub([pull()]), studio=client)
+    fake.known_repos = set()
+    ss.main(e, gh=FakeGitHub([pull()]), studio=client)
+    out = capsys.readouterr()
+    assert HOST not in out.out + out.err + (tmp_path / "summary.md").read_text()
+
+
+def test_a_bad_url_error_does_not_echo_it(tmp_path, capsys):
+    assert ss.main(env(tmp_path, STUDIO_URL=f"http://{HOST}")) == 1
+    assert HOST not in capsys.readouterr().out

@@ -5,7 +5,8 @@ name: Studio status
 # each pull request fixes and marks them; no bug id, title or detail is read, sent or logged here.
 # push, not pull_request_target: it runs after the merge, from main's own copy of this file and the script, and
 # never checks out or runs a pull request's code. The token is a secret of the `studio` environment, which only main
-# can enter. Without it (a fork, or before the owner sets it up) the job ends successfully with a notice.
+# can enter; so is the Studio's address (a variable would be printed in the public log). Without them (a fork, or
+# before the owner sets them up) the job ends successfully with a notice.
 on:
   push:
     branches: [main]
@@ -35,6 +36,6 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
-          STUDIO_URL: ${{ vars.STUDIO_URL }}
+          STUDIO_URL: ${{ secrets.STUDIO_URL }}
           STUDIO_TOKEN: ${{ secrets.STUDIO_TOKEN }}
         run: python3 .github/ci/studio_status.py

@@ -17,7 +17,14 @@ What it does, from `main`'s own copy after the merge (it never runs a pull reque
   token. The Studio records a merge once, so a re-run changes nothing;
 - waits out `429` (`Retry-After`) and retries `5xx` and no answer with backoff; never follows a redirect;
 - without the token or the URL, ends successfully with a notice (forks, and before the setup below); a wrong setting
-  or a refusal (401 expired token, 403 missing scope, 404 an older Studio) fails the run.
+  or a refusal (401 expired token, 403 missing scope, 404 an older Studio, 409 the Studio has this pull request with
+  another merge commit) fails the run with a fixed message, never the Studio's answer or a traceback.
+
+**A merge is lost if the Studio can't be reached** for the whole run (five tries over about half a minute of waiting,
+or longer when it answers 429): the run fails and nothing retries it later. Once the Studio is back, open the failed
+**Studio status** run in the Actions tab and choose **Re-run jobs** (or `gh run rerun <run id> -R bavanDA/hpc-hub`,
+with `gh run list -R bavanDA/hpc-hub --workflow studio-status.yml --status failure` to find it). A re-run sends the
+same facts, so it is safe to repeat.
 
 ## Once, for the owner
 
@@ -36,10 +43,13 @@ The token lives only in a GitHub environment secret, never on a laptop, a cluste
 3. **The secret.** `gh secret set STUDIO_TOKEN --env studio -R bavanDA/hpc-hub`, then paste the token at the prompt
    (not on the command line, so it stays out of shell history). Never as a repository secret: those are readable from
    a workflow on any branch.
-4. **The URL.** `gh variable set STUDIO_URL --env studio -R bavanDA/hpc-hub --body https://studio.example.edu`.
-   `https://` only: an `http://` URL fails the run before the token is sent. GitHub's hosted runners must reach it,
-   so it needs a public HTTPS address with a valid certificate; a Studio only on a laptop, a VPN or a cluster can't
-   be reached, and the run fails with "no answer from the Studio".
+4. **The URL**, also a secret of `studio` (a variable's value is printed in each run's public log; a secret's is
+   masked): `gh secret set STUDIO_URL --env studio -R bavanDA/hpc-hub`, then paste `https://<the Studio's host>` at
+   the prompt. Delete any `STUDIO_URL` variable (`gh variable delete STUDIO_URL --env studio -R bavanDA/hpc-hub`).
+   `https://host[:port][/path]` only: `http://`, a user, a query, a fragment, a bad port or invisible characters fail
+   the run before the token is sent, and the error never repeats the URL. GitHub's hosted runners must reach it, so
+   it needs a public HTTPS address with a valid certificate; a Studio only on a laptop, a VPN or a cluster can't be
+   reached, and the run fails with "no answer from the Studio".
 5. **Renew** the token before it expires: make a new one, `gh secret set` it again, revoke the old one. An expired or
    revoked token fails the run with HTTP 401.
 
