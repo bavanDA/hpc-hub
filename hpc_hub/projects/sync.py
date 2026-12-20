@@ -4,6 +4,7 @@ wins, a removal stays, and opened keeps the latest."""
 import time
 from dataclasses import asdict
 
+from ..core.toml_file import is_text
 from .store import Project
 
 FOLDER = ".hpc-hub"
@@ -28,6 +29,8 @@ def _project(cluster: str, row) -> Project | None:
     if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not isinstance(row.get("path"), str):
         return None
     if not row["name"] or not row["path"]:
+        return None
+    if not all(is_text(v) for v in row.values() if isinstance(v, str)):  # the list file can't save it as it is
         return None
     kw = {k: row[k] for k in FIELDS if k in row and isinstance(row[k], type(getattr(Project("", "", ""), k)))}
     return Project(**{**kw, "cluster": cluster})

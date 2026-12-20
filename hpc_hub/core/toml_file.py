@@ -5,6 +5,8 @@ import re
 from dataclasses import fields
 from pathlib import Path
 
+from .text import t
+
 
 def merge(obj, data: dict) -> None:
     """Copy known keys from data onto a dataclass, keeping defaults for the rest."""
@@ -35,9 +37,20 @@ def toml_value(v) -> str:
     if isinstance(v, list):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
     # json.dumps escapes the controls below U+0020 as TOML wants, but not DEL, which TOML 1.0 forbids raw in a
-    # string (the whole file is then refused); a lone surrogate (a JSON \ud800) can't be written as UTF-8 at all
-    s = re.sub("[\ud800-\udfff]", "\ufffd", str(v))
+    # string (the whole file is then refused). A lone surrogate (a JSON \ud800, an odd byte in a file name) is no
+    # character, so TOML has no way to hold it: refused, never saved as another character.
+    s = str(v)
+    if LONE_SURROGATE.search(s):
+        raise ValueError(t("backend.core.notText", text=s.encode("utf-8", "backslashreplace").decode()))
     return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def is_text(v: str) -> bool:
+    """v holds only characters TOML can save (no lone surrogate)."""
+    return not LONE_SURROGATE.search(v)
 
 
 def table(out: list[str], name: str, data: dict) -> None:

@@ -38,7 +38,6 @@ def test_toml_value():
 
 
 @pytest.mark.parametrize("text", ["old\ud800draft", "\udcff", "a\udfffb"])
-@pytest.mark.xfail(strict=True, reason="a lone surrogate is written as U+FFFD, so the saved text isn't what was given")
 def test_text_toml_cant_hold_is_refused_not_changed(text):
     """TOML holds only real characters, so a lone surrogate (a JSON \\ud800, or an odd byte in a file name) is refused,
     never written as some other character."""

@@ -233,7 +233,6 @@ def test_merge_reads_a_shared_list_with_odd_shaped_fields(removed, projects):
     assert [p.path for p in merged] == ["/scratch/mygroup/jdoe/p2"] and set(gone) <= {"/x"}
 
 
-@pytest.mark.xfail(strict=True, reason="the odd character is saved as U+FFFD")
 def test_a_name_with_a_lone_surrogate_keeps_the_list_writable(tmp_path):
     """a shared list is JSON, and JSON can hold a lone surrogate (\\ud800), which the list file (TOML) can't: that
     project is left out of the merge, the others are merged and saved; one given here is refused, the file kept."""
