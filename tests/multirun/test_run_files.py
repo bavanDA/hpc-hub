@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -260,3 +261,66 @@ def test_the_watchers_claude_runs_no_command_that_writes_a_file_by_its_options()
 def test_the_watchers_claude_cannot_edit_the_git_file_of_its_copy():
     denied = run_files.CLAUDE_DENIED.split(",")
     assert "Edit(./.git)" in denied and "Write(./.git)" in denied
+
+
+# what the watcher's agent is given, read from the command agent.sh really runs ------------------------------------
+
+# commands it may run without asking: none of them takes a path to read or write
+WATCHER_COMMANDS = {"git status", "git add", "git commit", "scontrol show", "squeue", "sacct"}
+
+
+def _watcher_claude(tmp_path):
+    """Run agent.sh as watch.sh does (in the agent's copy, OUT its own folder) with a stand-in claude that keeps its
+    arguments: (the arguments, the folder it ran in, the run's folder)."""
+    base = tmp_path / "home" / ".hpc-hub" / "runs" / RUN
+    copy, out, project = base / "fix" / "g00", base / "agent-out", tmp_path / "home" / "genes"
+    for d in (copy, out / "opts", project, base / "sync" / "bin", tmp_path / "bin"):
+        d.mkdir(parents=True)
+    (base / "conf").write_text("PROJECT=~/genes\n")
+    (project / "job.sh").write_text("echo hi\n")
+    (base / "sync" / "bin" / "watch.sh").write_text("echo look\n")
+    (base / "agent.sh").write_text(run_files.agent_script("claude", AgentSettings(command="claude")))
+    (base / "prompt.md").write_text("Job g00 failed.\n")
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\0" "$a"; done > "$ARGS_FILE"; pwd > "$CWD_FILE"\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "HOME": str(tmp_path / "home"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+           "OUT": str(out), "ARGS_FILE": str(tmp_path / "args"), "CWD_FILE": str(tmp_path / "cwd")}
+    res = subprocess.run(["sh", str(base / "agent.sh"), str(base / "prompt.md")], cwd=copy, env=env,
+                         capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    args = (tmp_path / "args").read_text().split("\0")[:-1]
+    return args, Path((tmp_path / "cwd").read_text().strip()), base, project
+
+
+def _after(args, flag):
+    return [args[i + 1] for i, a in enumerate(args) if a == flag]
+
+
+@pytest.mark.xfail(strict=True, reason="Read, Edit and Write are allowed on any path")
+def test_the_watchers_agent_reaches_only_its_copy_and_its_own_folder(tmp_path):
+    args, cwd, base, project = _watcher_claude(tmp_path)
+    # where Claude lets it read and edit on its own: the folder it runs in and each --add-dir
+    roots = [cwd, *[Path(d) for d in _after(args, "--add-dir")]]
+    assert roots == [base / "fix" / "g00", base / "agent-out"]
+    for kept in (base / "conf", base / "agent.sh", project / "job.sh", base / "sync" / "bin" / "watch.sh"):
+        assert not any(kept.is_relative_to(r) for r in roots)
+    # and nothing it may use without asking reaches past them: only commands that take no path
+    [tools] = _after(args, "--allowedTools")
+    for tool in tools.split(","):
+        assert tool.startswith("Bash(") and tool.endswith(":*)") and tool[5:-3] in WATCHER_COMMANDS, tool
+
+
+@pytest.mark.xfail(strict=True, reason="your own Claude settings and MCP servers apply to the watcher's agent too")
+def test_the_watchers_agent_takes_no_settings_but_hpc_hubs(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    assert _after(args, "--setting-sources") == [""] and "--strict-mcp-config" in args
+
+
+@pytest.mark.xfail(strict=True, reason="Write rules are listed, which Claude does not check for files")
+def test_the_watchers_denied_list_has_only_rules_claude_checks(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    [denied] = _after(args, "--disallowedTools")
+    rules = denied.split(",")
+    assert all(r.startswith("Edit(./") for r in rules), rules  # an Edit rule keeps Write out too
+    assert {"Edit(./.git)", "Edit(./.git/**)", "Edit(./.claude/**)"} <= set(rules)

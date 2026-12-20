@@ -436,3 +436,13 @@ def test_a_sign_in_globus_wants_is_said_before_choosing(hub, tmp_path, monkeypat
     by_id = {x["id"]: x for x in copies.copy_targets("proj")["targets"]}
     assert all(x["globus_cant"] == sign_in for c, x in by_id.items() if c != "wulver")
     assert list(globus_methods._wants) == ["wulver"]
+
+
+@pytest.mark.xfail(strict=True, reason="the first home found for a cluster id was kept for good")
+def test_a_clusters_home_is_found_again_when_it_signs_in_as_someone_else(hub, tmp_path, monkeypatch):
+    assert api._home("wulver") == str(tmp_path / "home")
+    other = tmp_path / "other-home"
+    other.mkdir()
+    monkeypatch.setenv("HOME", str(other))
+    hub.sessions["wulver"].ssh = LocalShell()  # its settings changed: a new sign-in, maybe another account
+    assert api._home("wulver") == str(other)
