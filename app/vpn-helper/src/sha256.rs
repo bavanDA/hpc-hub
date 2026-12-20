@@ -16,10 +16,10 @@ const H0: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 
-fn compress(h: &mut [u32; 8], block: &[u8]) {
+fn compress(h: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
-    for (i, word) in block.chunks_exact(4).enumerate() {
-        w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+    for (i, x) in w.iter_mut().take(16).enumerate() {
+        *x = u32::from_be_bytes([block[4 * i], block[4 * i + 1], block[4 * i + 2], block[4 * i + 3]]);
     }
     for i in 16..64 {
         let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -55,25 +55,30 @@ fn compress(h: &mut [u32; 8], block: &[u8]) {
 /// The SHA-256 of `data`.
 pub fn digest(data: &[u8]) -> [u8; 32] {
     let mut h = H0;
-    let mut blocks = data.chunks_exact(64);
-    for block in blocks.by_ref() {
-        compress(&mut h, block);
+    let whole = data.len() - data.len() % 64;
+    for start in (0..whole).step_by(64) {
+        compress(&mut h, block(data, start));
     }
     // the rest, 0x80, zeros, and the length in bits: one or two more blocks
-    let rest = blocks.remainder();
+    let rest = &data[whole..];
     let mut tail = [0u8; 128];
     tail[..rest.len()].copy_from_slice(rest);
     tail[rest.len()] = 0x80;
     let len = if rest.len() < 56 { 64 } else { 128 };
     tail[len - 8..len].copy_from_slice(&((data.len() as u64).wrapping_mul(8)).to_be_bytes());
-    for block in tail[..len].chunks_exact(64) {
-        compress(&mut h, block);
+    for start in (0..len).step_by(64) {
+        compress(&mut h, block(&tail, start));
     }
     let mut out = [0u8; 32];
-    for (chunk, word) in out.chunks_exact_mut(4).zip(h) {
-        chunk.copy_from_slice(&word.to_be_bytes());
+    for (i, word) in h.iter().enumerate() {
+        out[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
     }
     out
+}
+
+/// The 64 bytes of `data` from `start` on (there are as many: the callers step through whole blocks).
+fn block(data: &[u8], start: usize) -> &[u8; 64] {
+    data[start..start + 64].try_into().expect("a whole block")
 }
 
 /// The SHA-256 of `data` in lower-case hex, as `sha256sum` prints it.
