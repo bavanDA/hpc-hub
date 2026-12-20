@@ -76,13 +76,15 @@ class Permissions:
 # code asks) use the list with nobody watching, so it holds only programs that look at things or make a folder:
 # nothing that runs other code (shells, interpreters, compilers, make, xargs, timeout, find -exec, sed's e, awk's
 # system(), rg --pre, sort --compress-program, tar's --to-command, module files, sbatch/srun scripts, git hooks and
-# aliases), nothing that reaches another machine (curl, wget, ssh, scp, rsync, git push, gh), and nothing that
-# overwrites files outside the folder (cp, mv, ln, tee, chmod). Each group still lists them all: tick what you want.
-# The app's own commands are in: hpchub-size, Slurm's read-only commands, and trash (with the trash switch).
-SUGGESTED = set("""grep head tail cat ls cd pwd echo printf cut uniq wc nl tr diff cmp comm paste column tac which
-    type file stat du df realpath readlink basename dirname date seq sleep true test hostname nproc lscpu free ps
-    pgrep md5sum sha256sum strings od xxd jq tree zcat mkdir touch squeue sacct sinfo sacctmgr sreport sstat seff
-    sshare sprio scontrol quota hpchub-size""".split())
+# aliases), nothing that reaches another machine (curl, wget, ssh, scp, rsync, git push, gh), nothing that writes
+# a file it is told to (cp, mv, ln, tee, chmod, xxd -r, tree -o, uniq's output file, file -C, sacctmgr dump), and
+# nothing that changes jobs (scontrol update/hold/requeue). tests/agents/test_suggested_commands.py holds what each
+# one can write. Each group still lists them all: tick what you want. The app's own commands are in: hpchub-size,
+# Slurm's commands that only show things, and trash (with the trash switch).
+SUGGESTED = set("""grep head tail cat ls cd pwd echo printf cut wc nl tr diff cmp comm paste column tac which
+    type stat du df realpath readlink basename dirname date seq sleep true test hostname nproc lscpu free ps
+    pgrep md5sum sha256sum strings od jq zcat mkdir touch squeue sacct sinfo sreport sstat seff sshare sprio quota
+    hpchub-size""".split())
 # What HPC Hub suggested before (every group, all ticked). A list saved with all of it was the old suggestion taken
 # as it came, so it is narrowed to SUGGESTED once (parse, migrate), the person's own extra commands kept.
 OLD_DEFAULT = set("""grep rg head tail cat less ls cd pwd echo printf sed awk cut sort uniq wc nl tr diff cmp comm
