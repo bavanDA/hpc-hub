@@ -88,10 +88,16 @@ def test_every_file_a_skill_names_exists():
     assert missing == []
 
 
+def ignored(path: str, where: Path = ROOT) -> bool:
+    """Whether the repository's .gitignore keeps `path` (from the repository's top) out. Asked at the top, not at
+    `where`: in mutmut's copy (mutants/, itself ignored) every path below would be."""
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=where, capture_output=True, text=True,
+                         check=True).stdout.strip()
+    return subprocess.run(["git", "check-ignore", "-q", "--no-index", path], cwd=top).returncode == 0
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="git check-ignore with forward-slash paths")
 def test_only_the_edge_case_skills_are_shared_from_dot_claude():
-    def ignored(path: str) -> bool:
-        return subprocess.run(["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT).returncode == 0
     for shared in (".claude/skills/edge-case-hunter/SKILL.md", ".claude/skills/edge-case-hunter/scope.py",
                    ".claude/skills/edge-case-hunter/checklists.md", ".claude/skills/edge-case-verifier/SKILL.md"):
         assert not ignored(shared), shared
