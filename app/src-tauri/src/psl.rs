@@ -5,9 +5,14 @@
 //! The list is hpc_hub/connect/public_suffix_list.dat, https://publicsuffix.org/list/public_suffix_list.dat unchanged
 //! (MPL-2.0, its header says so), built in. A copy of hpc_hub/connect/psl.py; the phone app (mobile/src-tauri) uses
 //! this very file. tests/connect/psl_cases.json holds the cases all of them must answer alike.
+//!
+//! A host name is read first as the address bar reads it: the url crate's host parser (UTS-46), so full-width and
+//! ideographic dots are dots, case and compatibility forms fold, ignored code points go, and a name it refuses is no
+//! host name (no site). psl.py does the same by hand.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
+use tauri::Url;
 
 const LIST: &str = include_str!("../../../hpc_hub/connect/public_suffix_list.dat");
 
@@ -125,23 +130,54 @@ fn suffix_len(labels: &[String], known: &HashSet<String>) -> usize {
     best
 }
 
-/// The host's registrable domain, lowercase and in ASCII. "" when the host is itself a public suffix (com, co.uk,
-/// github.io) or not a host name. An IP address stands for itself.
-pub fn registrable(host: &str) -> String {
-    let host = host.trim().to_lowercase();
-    let host = host.trim_end_matches('.');
-    if host.is_empty() {
+/// A host name as the address bar sends it (UTS-46, the url crate's host parser): vpn。njit。edu and
+/// ｖｐｎ．ｎｊｉｔ．ｅｄｕ -> vpn.njit.edu, BÜCHER.de -> xn--bcher-kva.de. "" when it refuses it, or when it is no
+/// name alone (a path, user, port or percent sign in it, or whitespace, which the parser would drop). A final dot
+/// stays; an address comes back as the parser writes it (127.1 -> 127.0.0.1).
+fn ascii_host(host: &str) -> String {
+    let host = host.trim();
+    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || "/?#@:\\%".contains(c)) {
         return String::new();
     }
-    if host
+    Url::parse(&format!("https://{host}/"))
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// The last label is one the URL parser reads as part of an IPv4 address (digits, or 0x and hex digits).
+fn ends_in_number(name: &str) -> bool {
+    let last = name.rsplit('.').next().unwrap_or("");
+    !last.is_empty()
+        && (last.bytes().all(|b| b.is_ascii_digit())
+            || last
+                .strip_prefix("0x")
+                .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit())))
+}
+
+/// The host's registrable domain, lowercase and in ASCII (read as ascii_host reads it). "" when the host is itself a
+/// public suffix (com, co.uk, github.io) or not a host name. An IP address stands for itself; one written in another
+/// way (127.1, full-width digits) is neither.
+pub fn registrable(host: &str) -> String {
+    let literal = host.trim().to_lowercase();
+    let literal = literal.trim_end_matches('.');
+    if literal.is_empty() {
+        return String::new();
+    }
+    if literal
         .trim_start_matches('[')
         .trim_end_matches(']')
         .parse::<std::net::IpAddr>()
         .is_ok()
     {
-        return host.to_string();
+        return literal.to_string();
     }
-    let labels: Vec<String> = host.split('.').map(ascii_label).collect();
+    let name = ascii_host(host);
+    let name = name.trim_end_matches('.');
+    if name.is_empty() || ends_in_number(name) {
+        return String::new();
+    }
+    let labels: Vec<String> = name.split('.').map(ascii_label).collect();
     if labels.iter().any(String::is_empty) {
         return String::new();
     }
