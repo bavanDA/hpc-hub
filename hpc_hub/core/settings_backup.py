@@ -151,8 +151,8 @@ def summary(contents: dict) -> dict:
         import tomllib
         table = tomllib.loads(files.get("clusters.toml", "")).get("clusters", {})
         clusters = [(v.get("name") or k) for k, v in table.items() if isinstance(v, dict)]
-    except (ValueError, ImportError, AttributeError, TypeError) as e:  # the summary then names no clusters
-        applog.note(f"settings backup: the backup's clusters.toml can't be read: {type(e).__name__}: {e}")
+    except (ValueError, ImportError, AttributeError, TypeError, RecursionError) as e:  # then it names no clusters
+        applog.note(f"settings backup: the backup's clusters.toml can't be read ({type(e).__name__})")
     logins = logins_of(contents)
     return {"made": contents.get("made"), "version": contents.get("version", ""),
             "files": sorted(n for n in files if isinstance(n, str)),

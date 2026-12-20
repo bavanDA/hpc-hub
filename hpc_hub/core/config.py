@@ -114,10 +114,24 @@ def _tidy(c: ClusterConfig, default: ClusterConfig) -> None:
         c.vpn.browser = ""
 
 
+def one_line(v):
+    """v with no control character in any of its text: what HPC Hub saves in clusters.toml and app.toml comes partly
+    from elsewhere (a Globus collection's name, what a server says it runs), and the settings dialog and an import
+    refuse those characters (a newline in a Slurm option is a line of its own in a batch script), so a backup of
+    what the app saved always imports again."""
+    if isinstance(v, str):
+        return CONTROL.sub("", v)
+    if isinstance(v, list):
+        return [one_line(x) for x in v]
+    if isinstance(v, dict):
+        return {k: one_line(x) for k, x in v.items()}
+    return v
+
+
 def dumps(clusters: list[ClusterConfig]) -> str:
     out = ["# HPC Hub settings. Passwords live in GNOME Keyring, not here.", ""]
     for c in clusters:
-        data = asdict(c)
+        data = one_line(asdict(c))
         data.pop("id")
         table(out, f"clusters.{c.id}", data)
         out.append("")
@@ -183,5 +197,5 @@ def load_app(path: Path = APP_FILE) -> AppSettings:
 
 
 def save_app(app: AppSettings, path: Path = APP_FILE) -> None:
-    lines = ["[app]"] + [f"{k} = {toml_value(v)}" for k, v in asdict(app).items()]
+    lines = ["[app]"] + [f"{k} = {toml_value(v)}" for k, v in one_line(asdict(app)).items()]
     write_atomic(path, "\n".join(lines) + "\n")
