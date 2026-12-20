@@ -586,3 +586,32 @@ def test_openssh_checks_the_same_host_keys(monkeypatch, tmp_path):
     opt = next(a for a in argv if a.startswith("GlobalKnownHostsFile="))
     shipped = Path(opt.split('"')[1])
     assert shipped.read_text() == host_keys.KNOWN and str(ssh_async.SYSTEM_KNOWN_HOSTS) in opt
+
+
+def _on_a_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def test_a_forward_and_the_bridge_look_their_caller_up_off_the_event_loop(master, monkeypatch):
+    """Looking a connection's owner up can take seconds (lsof on macOS): it runs beside the SSH connection's event
+    loop, so every other channel on it goes on meanwhile."""
+    seen = []
+    monkeypatch.setattr(loopback, "owner", lambda peer, local: seen.append(_on_a_loop()) or loopback.me())
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def echo():
+            conn, _ = server.accept()
+            with conn:
+                conn.sendall(conn.recv(100).upper())
+        threading.Thread(target=echo, daemon=True).start()
+        port = master.forward("127.0.0.1", server.getsockname()[1])
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
+            c.sendall(b"ping")
+            assert c.recv(100) == b"PING"
+    argv = master.argv("echo hi")
+    done = subprocess.run(argv, env=ssh_bridge.env_for(argv), capture_output=True, timeout=30)
+    assert done.stdout.strip() == b"hi", done.stderr
+    assert seen and not any(seen), seen

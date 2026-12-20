@@ -20,7 +20,7 @@ asyncssh = pytest.importorskip("asyncssh")
 from hpc_hub.connect import prompts  # noqa: E402
 from hpc_hub.connect import session as session_mod  # noqa: E402
 from hpc_hub.connect.session import ClusterSession, State  # noqa: E402
-from hpc_hub.core import credentials, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
+from hpc_hub.core import credentials, loopback, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
 
@@ -599,3 +599,22 @@ def test_a_line_that_isnt_an_object_ends_the_sign_in_at_once(sshd, keeper, bad):
             elif "error" in msg or msg.get("ok"):
                 break
     assert asked == 1 and "error" in msg, msg
+
+
+def _on_a_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def test_the_keeper_looks_its_caller_up_off_its_event_loop(keeper, monkeypatch):
+    """Looking a connection's owner up can take seconds (lsof on macOS): it runs beside the keeper's event loop, so
+    the other connections it serves go on meanwhile."""
+    server, state_path = keeper
+    port = json.loads(state_path.read_text(encoding="utf-8"))["port"]
+    seen = []
+    monkeypatch.setattr(loopback, "owner", lambda peer, local: seen.append(_on_a_loop()) or loopback.me())
+    assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=5.0)["ok"]
+    assert seen == [False]
