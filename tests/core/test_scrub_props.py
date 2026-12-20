@@ -164,10 +164,19 @@ def test_a_long_word_full_of_secret_names_is_scrubbed_in_about_the_time_it_takes
     from hpc_hub.core.scrub import WORD_MAX
     words = ["password" * (WORD_MAX // 8), ("secret_" * WORD_MAX)[:WORD_MAX], ("token." * WORD_MAX)[:WORD_MAX],
              ("api-key" * WORD_MAX)[:WORD_MAX]]
-    start = time.perf_counter()
-    for w in words:
-        assert scrub(w) == w
-    assert time.perf_counter() - start < 0.25
+    plain = ["a quick brown fox " * (WORD_MAX // 18)] * len(words)  # as long, in short words
+
+    def fastest(texts):  # of five: a busy computer's pauses aren't the scrubber's
+        rounds = []
+        for _ in range(5):
+            start = time.perf_counter()
+            for w in texts:
+                scrub(w)
+            rounds.append(time.perf_counter() - start)
+        return min(rounds)
+    assert all(scrub(w) == w for w in words)
+    took, usual = fastest(words), fastest(plain)
+    assert took < 0.05 or took < 10 * usual, (took, usual)  # read once: the old pattern took 1000 times as long
     assert scrub(words[0][:200] + " db_password=hunter2") == words[0][:200] + " db_password=<hidden>"
     assert scrub("my.app.session_id.backup: abc123") == "my.app.session_id.backup: <hidden>"
 

@@ -224,9 +224,19 @@ describe('what is written', () => {
     vi.useRealTimers()  // performance.now() as it is: the fake timers stop it
     const words = ['password'.repeat(WORD_MAX / 8), 'secret_'.repeat(WORD_MAX).slice(0, WORD_MAX),
       'token.'.repeat(WORD_MAX).slice(0, WORD_MAX), 'api-key'.repeat(WORD_MAX).slice(0, WORD_MAX)]
-    const start = performance.now()
     for (const w of words) expect(clean(w)).toMatch(new RegExp(`^${w.slice(0, 100)}`))  // no secret: kept
-    expect(performance.now() - start).toBeLessThan(250)
+    const plain = Array(words.length).fill('a quick brown fox '.repeat(WORD_MAX / 18))  // as long, in short words
+    const fastest = (texts: string[]) => {  // of five: a busy computer's pauses aren't the cleaner's
+      const rounds: number[] = []
+      for (let i = 0; i < 5; i++) {
+        const start = performance.now()
+        for (const w of texts) clean(w)
+        rounds.push(performance.now() - start)
+      }
+      return Math.min(...rounds)
+    }
+    const took = fastest(words)
+    expect(took < 50 || took < 10 * fastest(plain)).toBe(true)  // read once: the old patterns took 1000 times as long
     expect(clean(`${words[0].slice(0, 200)} db_password=hunter2`)).toBe(`${words[0].slice(0, 200)} db_password=<hidden>`)
     expect(clean('my.app.session_id.backup: abc123')).toBe('my.app.session_id.backup: <hidden>')
   })
