@@ -38,7 +38,8 @@ pub mod paths {
     pub const CONFIG: &str = "config.json";
 }
 
-const USAGE: &str = "usage: hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>...] --from <dir>
+const USAGE: &str =
+    "usage: hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>...] --from <dir>
        hpc-hub-vpn-helper uninstall
        hpc-hub-vpn-helper serve [--socket <path>] [--config <path>] [--dir <install dir>]
        hpc-hub-vpn-helper --version";
@@ -48,7 +49,11 @@ fn main() -> ExitCode {
     let rest = args.get(1..).unwrap_or_default();
     let result = match args.first().map(String::as_str) {
         Some("--version" | "-V" | "version") => {
-            println!("hpc-hub-vpn-helper {} (protocol {})", env!("CARGO_PKG_VERSION"), protocol::VERSION);
+            println!(
+                "hpc-hub-vpn-helper {} (protocol {})",
+                env!("CARGO_PKG_VERSION"),
+                protocol::VERSION
+            );
             Ok(())
         }
         Some("--help" | "-h" | "help") => {
@@ -74,7 +79,10 @@ pub fn options(args: &[String], names: &[&str]) -> Result<Vec<(String, String)>,
     let mut out = Vec::new();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        let name = flag.strip_prefix("--").filter(|n| names.contains(n)).ok_or(format!("unknown option {flag}"))?;
+        let name = flag
+            .strip_prefix("--")
+            .filter(|n| names.contains(n))
+            .ok_or(format!("unknown option {flag}"))?;
         let value = it.next().ok_or(format!("{flag} needs a value"))?;
         out.push((name.to_string(), value.clone()));
     }
@@ -94,7 +102,10 @@ fn serve(args: &[String]) -> Result<(), String> {
     let config = Config::load(&config.unwrap_or_else(|| dir.join(paths::CONFIG)))?;
     let endpoint = socket.unwrap_or_else(|| paths::ENDPOINT.to_string());
     dns::forget(None); // left by a helper that didn't stop cleanly: no tunnel is running yet
-    let server = Server { config, tunnels: Tunnels::new(dir) };
+    let server = Server {
+        config,
+        tunnels: Tunnels::new(dir),
+    };
     #[cfg(unix)]
     return unix::serve(std::sync::Arc::new(server), std::path::Path::new(&endpoint));
     #[cfg(windows)]
@@ -112,7 +123,13 @@ mod tests {
     #[test]
     fn parses_options() {
         let o = options(&s(&["--socket", "/tmp/s", "--dir", "/x"]), &["socket", "dir"]).unwrap();
-        assert_eq!(o, [("socket".to_string(), "/tmp/s".to_string()), ("dir".to_string(), "/x".to_string())]);
+        assert_eq!(
+            o,
+            [
+                ("socket".to_string(), "/tmp/s".to_string()),
+                ("dir".to_string(), "/x".to_string())
+            ]
+        );
         assert!(options(&s(&["--socket"]), &["socket"]).is_err());
         assert!(options(&s(&["--evil", "x"]), &["socket"]).is_err());
         assert!(options(&s(&["socket", "x"]), &["socket"]).is_err());

@@ -23,7 +23,11 @@ fn parse_forward(spec: &str) -> Result<Forward, String> {
     if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) {
         return Err(bad());
     }
-    Ok(Forward { local: local.parse().map_err(|_| bad())?, host: host.to_string(), port: port.parse().map_err(|_| bad())? })
+    Ok(Forward {
+        local: local.parse().map_err(|_| bad())?,
+        host: host.to_string(),
+        port: port.parse().map_err(|_| bad())?,
+    })
 }
 
 struct Args {
@@ -33,10 +37,18 @@ struct Args {
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
-    let mut out = Args { forwards: vec![], keepalive: None, pid_file: None };
+    let mut out = Args {
+        forwards: vec![],
+        keepalive: None,
+        pid_file: None,
+    };
     let mut i = 0;
     while i < args.len() {
-        let value = || args.get(i + 1).cloned().ok_or_else(|| format!("{} needs a value", args[i]));
+        let value = || {
+            args.get(i + 1)
+                .cloned()
+                .ok_or_else(|| format!("{} needs a value", args[i]))
+        };
         match args[i].as_str() {
             "-L" => out.forwards.push(parse_forward(&value()?)?),
             "-k" => out.keepalive = Some(value()?.parse().map_err(|_| "-k wants seconds".to_string())?),
@@ -53,19 +65,38 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 
 /// The tunnel's settings, from the environment openconnect gives its script.
 fn settings(env: impl Fn(&str) -> Option<String>, keepalive: Option<u64>) -> Result<Settings, String> {
-    let address: Ipv4Addr = env("INTERNAL_IP4_ADDRESS").and_then(|a| a.trim().parse().ok())
+    let address: Ipv4Addr = env("INTERNAL_IP4_ADDRESS")
+        .and_then(|a| a.trim().parse().ok())
         .ok_or("INTERNAL_IP4_ADDRESS is missing: start this from openconnect --script-tun")?;
-    let mtu = env("INTERNAL_IP4_MTU").and_then(|m| m.trim().parse().ok()).filter(|m| (576..=9000).contains(m))
+    let mtu = env("INTERNAL_IP4_MTU")
+        .and_then(|m| m.trim().parse().ok())
+        .filter(|m| (576..=9000).contains(m))
         .unwrap_or(1300);
-    let dns = env("INTERNAL_IP4_DNS").unwrap_or_default().split_whitespace().filter_map(|d| d.parse().ok()).collect();
-    let domains = env("CISCO_DEF_DOMAIN").unwrap_or_default().split([' ', ',', ';']).filter(|d| !d.is_empty())
-        .map(str::to_string).collect();
-    Ok(Settings { address, mtu, dns, domains, keepalive })
+    let dns = env("INTERNAL_IP4_DNS")
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|d| d.parse().ok())
+        .collect();
+    let domains = env("CISCO_DEF_DOMAIN")
+        .unwrap_or_default()
+        .split([' ', ',', ';'])
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .collect();
+    Ok(Settings {
+        address,
+        mtu,
+        dns,
+        domains,
+        keepalive,
+    })
 }
 
 #[cfg(unix)]
 fn open_link() -> Result<Arc<dyn link::Link>, String> {
-    let fd: i32 = std::env::var("VPNFD").ok().and_then(|f| f.parse().ok())
+    let fd: i32 = std::env::var("VPNFD")
+        .ok()
+        .and_then(|f| f.parse().ok())
         .ok_or("VPNFD is missing: start this from openconnect --script-tun")?;
     Ok(Arc::new(link::Datagram::from_fd(fd).map_err(|e| e.to_string())?))
 }
@@ -73,7 +104,9 @@ fn open_link() -> Result<Arc<dyn link::Link>, String> {
 #[cfg(windows)]
 fn open_link() -> Result<Arc<dyn link::Link>, String> {
     let name = std::env::var("VPNPIPE").map_err(|_| "VPNPIPE is missing: start this from openconnect --script-tun")?;
-    Ok(Arc::new(link::Pipe::open(&name).map_err(|e| format!("could not open the tunnel: {e}"))?))
+    Ok(Arc::new(
+        link::Pipe::open(&name).map_err(|e| format!("could not open the tunnel: {e}"))?,
+    ))
 }
 
 fn main() -> ExitCode {
@@ -102,7 +135,10 @@ fn start(args: &[String]) -> Result<(), String> {
     if let Some(path) = &args.pid_file {
         std::fs::write(path, std::process::id().to_string()).map_err(|e| format!("{path}: {e}"))?;
     }
-    eprintln!("hpc-hub-vpn-tunnel: up as {} (MTU {}, DNS {:?})", settings.address, settings.mtu, settings.dns);
+    eprintln!(
+        "hpc-hub-vpn-tunnel: up as {} (MTU {}, DNS {:?})",
+        settings.address, settings.mtu, settings.dns
+    );
     let result = stack::run(link, settings, args.forwards, listeners).map_err(|e| e.to_string());
     if let Some(path) = &args.pid_file {
         let _ = std::fs::remove_file(path);
