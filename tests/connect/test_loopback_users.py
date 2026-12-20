@@ -120,7 +120,7 @@ def test_a_viewer_token_not_used_in_two_minutes_lets_no_one_in(monkeypatch):
     try:
         token = urlsplit(bridge.url).path.lstrip("/")
         later = time.monotonic() + vnc_bridge.TOKEN_S + 1
-        monkeypatch.setattr(vnc_bridge.time, "monotonic", lambda: later)
+        monkeypatch.setattr(vnc_bridge, "_now", lambda: later)
         s, head = upgrade(bridge.port, token)
         s.close()
         assert head.startswith(b"HTTP/1.1 403"), head

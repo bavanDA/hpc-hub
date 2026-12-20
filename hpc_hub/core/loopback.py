@@ -166,7 +166,7 @@ def owner(peer: tuple, local: tuple) -> int | str | None:
         if sys.platform == "darwin":
             return _mac_uid(peer, local)
         return peer_uid(peer, local)
-    except (OSError, ValueError, AttributeError) as e:  # a lookup that failed finds no one: refused
+    except (OSError, ValueError, AttributeError, struct.error) as e:  # a lookup that failed finds no one: refused
         applog.note(f"loopback: who opened a connection couldn't be looked up ({type(e).__name__}: {e})")
         return None
 

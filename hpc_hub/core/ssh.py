@@ -117,6 +117,7 @@ def scp_path(path: str, sftp: bool | None = None) -> str:
 
 # OpenSSH's debug lines that carry what the server said in keyboard-interactive (its name and instruction)
 SERVER_SAID = re.compile(r"^debug\d: (?:\w+: )?kbd int (?:name|inst): (.*)$")
+PHONE_TAIL = re.compile(r"(x{3}-x{3}-)\d{4}", re.I)  # Duo's menu names the phone by its last 4 digits
 
 
 def said_by_server(line: str) -> str:
@@ -125,7 +126,7 @@ def said_by_server(line: str) -> str:
     if not line.startswith("debug"):
         return line
     m = SERVER_SAID.match(line)
-    return m.group(1).strip().strip('"') if m else ""
+    return PHONE_TAIL.sub(r"\1****", m.group(1).strip().strip('"')) if m else ""
 
 
 class SshMaster:

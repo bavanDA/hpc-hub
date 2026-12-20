@@ -12,12 +12,15 @@ import secrets
 import socket
 import struct
 import threading
+import time
 
 from ..core import applog, loopback
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 MAX_HEADER = 16384
 CHUNK = 65536
+_now = time.monotonic
+TOKEN_S = 120  # a viewer's token not used by then lets no one in (opening the Desktop again gets a new one)
 
 
 class Bridge:
@@ -26,7 +29,7 @@ class Bridge:
     def __init__(self, target_host: str, target_port: int):
         self.target = (target_host, target_port)
         self._lock = threading.Lock()
-        self._tokens: set[str] = set()  # handed out and not used yet: each lets in one viewer
+        self._tokens: dict[str, float] = {}  # handed out and not used yet: each lets in one viewer, until then
         self.token = self._new_token()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("127.0.0.1", 0))
@@ -38,7 +41,9 @@ class Bridge:
     def _new_token(self) -> str:
         token = secrets.token_urlsafe(24)
         with self._lock:
-            self._tokens.add(token)
+            now = _now()
+            self._tokens = {t: until for t, until in self._tokens.items() if until > now}
+            self._tokens[token] = now + TOKEN_S
         return token
 
     @property
@@ -50,9 +55,10 @@ class Bridge:
     def _take(self, head: bytes) -> bytes | None:
         """The 101 answer for a request with a token not used yet, which it uses up; None for anything else."""
         with self._lock:
-            for token in list(self._tokens):
-                if (reply := handshake(head, token)) is not None:
-                    self._tokens.discard(token)
+            now = _now()
+            for token, until in list(self._tokens.items()):
+                if until > now and (reply := handshake(head, token)) is not None:
+                    del self._tokens[token]
                     return reply
         return None
 

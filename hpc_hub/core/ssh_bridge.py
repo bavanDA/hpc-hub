@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import socket
 import struct
@@ -39,6 +40,9 @@ def one_time(token: str, now: float | None = None) -> str:
     return f"{nonce}.{until}.{mac}"
 
 
+_HEX32, _HEX64 = re.compile(r"[0-9a-f]{32}"), re.compile(r"[0-9a-f]{64}")
+
+
 class OneTime:
     """The bridge's check of the tokens bridge processes bring: made with its token, not used before, in time."""
 
@@ -50,9 +54,11 @@ class OneTime:
     def __call__(self, got: bytes) -> bool:
         try:
             nonce, until_s, mac = got.decode("ascii").split(".")
-            until = int(until_s)
         except ValueError:  # quiet: not one of ours (UnicodeDecodeError is one): refused
             return False
+        if not (_HEX32.fullmatch(nonce) and until_s.isdigit() and until_s.isascii() and _HEX64.fullmatch(mac)):
+            return False  # only the form one_time() makes: no spaces, signs or underscores int() would take
+        until = int(until_s)
         want = hmac.new(self.token.encode(), f"{nonce}.{until}".encode(), hashlib.sha256).hexdigest()
         now = time.time()
         if not hmac.compare_digest(mac.encode(), want.encode()) or not now <= until <= now + ONE_TIME_S + 5:
