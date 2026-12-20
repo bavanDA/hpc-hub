@@ -221,6 +221,7 @@ def test_the_lookup_names_the_file_as_the_reader_takes_it(home):
 def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
     looks = []
     monkeypatch.setattr(codex_where, "find", lambda ssh, session, title="": looks.append(session))
+    monkeypatch.setattr(chat_codex, "_looked", {})  # no look from an earlier test (or an earlier run of this one)
     clock = [1000.0]
     monkeypatch.setattr(chat_codex.time, "monotonic", lambda: clock[0])
     session = "hpchub-codex-1700001-143001"
@@ -231,8 +232,6 @@ def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
     assert chat_codex.read(None, "hpchub-codex-oops") == {"waiting": True, "unknown": True}
 
 
-@pytest.mark.xfail(strict=True, reason="read remembers each tab's last look in the module, so the test run a second "
-                   "time in one process (as the mutation job's runs do) finds its tab looked at already")
 def test_the_waiting_test_runs_again_in_the_same_process():
     for _ in range(2):
         with pytest.MonkeyPatch.context() as mp:
