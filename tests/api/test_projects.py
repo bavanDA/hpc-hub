@@ -439,7 +439,7 @@ def test_a_sign_in_globus_wants_is_said_before_choosing(hub, tmp_path, monkeypat
     assert list(globus_methods._wants) == ["wulver"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's file modes")
+@pytest.mark.skipif(sys.platform != "linux", reason="the cluster's shell and file modes (BSD chmod takes no --)")
 def test_the_shared_list_folder_is_made_private(hub, tmp_path):
     """Sync runs at every sign-in, so it is often the first to write ~/.hpc-hub: it makes it private (700)."""
     import os
