@@ -131,12 +131,13 @@ impl Conn {
     }
 }
 
-/// Runs until the tunnel goes away. listeners[i] serves forwards[i].
+/// Runs until the tunnel goes away. listeners[i] serves forwards[i]; a connection allow turns down is closed.
 pub fn run(
     link: Arc<dyn Link>,
     settings: Settings,
     forwards: Vec<Forward>,
     listeners: Vec<TcpListener>,
+    allow: fn(&TcpStream) -> bool,
 ) -> io::Result<()> {
     let (events, inbox) = mpsc::channel::<Event>();
     {
@@ -165,6 +166,9 @@ pub fn run(
         thread::spawn(move || {
             for stream in listener.incoming() {
                 match stream {
+                    // one owner lookup per connection, here and not in the stack's loop; a refused one is dropped:
+                    // closed before anything is forwarded
+                    Ok(s) if !allow(&s) => drop(s),
                     Ok(s) => {
                         if events.send(Event::Accepted(s, i)).is_err() {
                             return;
