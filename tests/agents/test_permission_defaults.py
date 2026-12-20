@@ -16,7 +16,7 @@ RUNS_ANYTHING = {"python3", "python", "bash", "sh", "make", "cmake", "gcc", "g++
                  "timeout", "find", "sed", "awk", "rg", "sort", "tar", "zip", "unzip", "less", "ldd", "kill", "pkill",
                  "codex", "claude", "sbatch", "srun", "module", "ml", "tee", "cp", "mv", "ln", "chmod",
                  "pdflatex", "latexmk"}
-APP_NEEDS = {"hpchub-size", "squeue", "sacct", "sinfo", "scontrol", "ls", "cat", "grep", "head", "tail", "pwd"}
+APP_NEEDS = {"hpchub-size", "squeue", "sacct", "sinfo", "ls", "cat", "grep", "head", "tail", "pwd"}
 
 HOOKED = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
                                                                   "command": f"python3 ~/{perms.GUARD}"}]}]}}
