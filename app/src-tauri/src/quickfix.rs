@@ -17,7 +17,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -30,7 +30,10 @@ const FAILED: &str = "failed";
 const KEPT: &str = "fix.zip";
 /// The update key's public half: plugins.updater.pubkey in tauri.conf.json (a test keeps them the same)
 pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlDOEU3QkFCQzNGMDgxMzQKUldRMGdmRERxM3VPbkw2d3BJY2xpenRuVFFmZjNhZW9xbTdYb1BpYSsrR1BlalBxWVA5ZURsQncK";
+// the backend's limits too (hpc_hub/core/fixload.py): a zip as quickfix.py downloads it, a file in it unpacked, its files
+const MAX_ZIP: usize = 60 * 1024 * 1024;
 const MAX_FILE: u64 = 64 * 1024 * 1024;
+const MAX_FILES: usize = 5000;
 
 /// A fix's files as its signed zip has them: ui/ and py/, by their path inside each.
 #[derive(Default, Debug)]
@@ -54,40 +57,79 @@ pub fn verify(data: &[u8], signature: &str, pubkey: &str) -> Result<(), String> 
         .map_err(|_| "the signature doesn't match".to_string())
 }
 
+/// A plain path inside the folder on every system: no empty, . or .. part (Path::components would pass a//b and a/./b,
+/// which the backend's loader refuses), no \\ or :.
 fn safe(rel: &str) -> bool {
     !rel.is_empty()
         && !rel.contains('\\')
         && !rel.contains(':')
-        && Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)))
+        && rel.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
-/// The zip's files, when it is signed with the key and its fix.json names this version and number.
-pub fn check(data: &[u8], signature: &str, pubkey: &str, version: &str, number: u64) -> Result<Checked, String> {
-    verify(data, signature, pubkey)?;
+/// The zip's ui/ and py/ files and its fix.json, read by the rules every reader of a fix keeps, so that what the
+/// window takes the backend takes too (hpc_hub/core/fixload.py entries has the same, and install's unpack): each name
+/// plain ASCII and read as written, named once, fix.json or a plain path inside ui/ or py/; each file stored or
+/// deflated, not encrypted, at most MAX_FILE, and its own header saying what the zip's list says. The signature is
+/// check's to look at, first.
+fn entries(data: &[u8]) -> Result<(Checked, Option<Vec<u8>>), String> {
+    if data.len() > MAX_ZIP {
+        return Err("the zip is too big".to_string());
+    }
     let mut zip = zip::ZipArchive::new(Cursor::new(data)).map_err(|e| format!("not a zip: {e}"))?;
+    if zip.len() > MAX_FILES {
+        return Err(format!("more than {MAX_FILES} files"));
+    }
+    if zip.has_duplicate_names() {
+        return Err("a file named twice".to_string());
+    }
     let mut out = Checked::default();
     let mut meta = None;
     for i in 0..zip.len() {
-        let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
-        if f.is_dir() {
-            continue;
-        }
+        let strict = zip::ZipReadOptions::new().enforce_header_consistency(true);
+        let f = zip.by_index_with_options(i, strict).map_err(|e| e.to_string())?;
         let name = f.name().map_err(|e| e.to_string())?.into_owned();
+        if f.name_raw() != name.as_bytes() || !name.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+            return Err(format!("a file it shouldn't have: {name:?}"));
+        }
+        if !matches!(
+            f.compression(),
+            zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
+        ) || f.encrypted()
+        {
+            return Err(format!("{name} is packed in a way it doesn't read"));
+        }
         if f.size() > MAX_FILE {
             return Err(format!("{name} is too big"));
         }
-        let mut bytes = Vec::with_capacity(f.size() as usize);
-        f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        if name == "fix.json" {
-            meta = Some(bytes);
-        } else if let Some(rel) = name.strip_prefix("ui/").filter(|r| safe(r)) {
-            out.ui.insert(rel.to_string(), bytes);
-        } else if let Some(rel) = name.strip_prefix("py/").filter(|r| safe(r)) {
-            out.py.insert(rel.to_string(), bytes);
-        } else {
-            return Err(format!("a file it shouldn't have: {name}"));
+        let folder = name.ends_with('/'); // as the backend tells a folder: by the / alone
+        let path = name.strip_suffix('/').unwrap_or(&name);
+        let place = match path.split_once('/') {
+            Some((kind @ ("ui" | "py"), rel)) if safe(rel) => Some((kind, rel)),
+            None if folder && matches!(path, "ui" | "py") => None,
+            _ if name == "fix.json" => None,
+            _ => return Err(format!("a file it shouldn't have: {name}")),
+        };
+        if folder {
+            continue;
         }
+        let mut bytes = Vec::with_capacity(f.size() as usize);
+        f.take(MAX_FILE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(format!("{name} is too big"));
+        }
+        match place {
+            Some(("ui", rel)) => out.ui.insert(rel.to_string(), bytes),
+            Some((_, rel)) => out.py.insert(rel.to_string(), bytes),
+            None => meta.replace(bytes),
+        };
     }
+    Ok((out, meta))
+}
+
+/// fix.json names this version and number: a string and a whole number (4.0 or true is none).
+fn says(meta: Option<Vec<u8>>, version: &str, number: u64) -> Result<(), String> {
     let meta: serde_json::Value = serde_json::from_slice(&meta.ok_or("no fix.json")?).map_err(|e| e.to_string())?;
     let (base, n) = (
         meta.get("base").and_then(|v| v.as_str()),
@@ -100,6 +142,14 @@ pub fn check(data: &[u8], signature: &str, pubkey: &str, version: &str, number: 
             n.unwrap_or(0)
         ));
     }
+    Ok(())
+}
+
+/// The zip's files, when it is signed with the key and its fix.json names this version and number.
+pub fn check(data: &[u8], signature: &str, pubkey: &str, version: &str, number: u64) -> Result<Checked, String> {
+    verify(data, signature, pubkey)?;
+    let (out, meta) = entries(data)?;
+    says(meta, version, number)?;
     Ok(out)
 }
 
@@ -141,7 +191,10 @@ pub fn restore(py: &Path, files: &HashMap<String, Vec<u8>>) -> std::io::Result<(
 
 /// The fix in dir checked, and its py/ restored; Err says why it can't be used.
 fn checked(dir: &Path, version: &str, number: u64, pubkey: &str) -> Result<Checked, String> {
-    let data = std::fs::read(dir.join(KEPT)).map_err(|_| "its zip isn't kept (installed by an older version)")?;
+    let mut data = Vec::new();
+    std::fs::File::open(dir.join(KEPT))
+        .and_then(|f| f.take(MAX_ZIP as u64 + 1).read_to_end(&mut data))
+        .map_err(|_| "its zip isn't kept (installed by an older version)")?;
     let sig = std::fs::read_to_string(dir.join(format!("{KEPT}.sig"))).map_err(|_| "no signature kept")?;
     let fix = check(&data, &sig, pubkey, version, number)?;
     restore(&dir.join("py"), &fix.py).map_err(|e| format!("its files can't be put back: {e}"))?;
@@ -431,7 +484,7 @@ mod tests {
             out.extend_from_slice(body);
             list.extend_from_slice(b"PK\x01\x02\x14\x00\x14\x00");
             list.extend_from_slice(&fields);
-            list.extend_from_slice(&[0; 12]); // comment, disk, attributes
+            list.extend_from_slice(&[0; 10]); // comment, disk, attributes
             list.extend_from_slice(&at.to_le_bytes());
             list.extend_from_slice(name);
         }
