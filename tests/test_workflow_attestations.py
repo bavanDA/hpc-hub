@@ -56,7 +56,7 @@ def test_the_release_carries_its_signed_build_record():
 
 def test_only_the_jobs_that_publish_can_make_attestations():
     for workflow, name in (("build.yml", "installers"), ("build.yml", "tests"), ("quick-fix.yml", "build")):
-        assert "id-token" not in job(workflow, name) and "attestations:" not in job(workflow, name)
+        assert "id-token" not in job(workflow, name) and "attestations: write" not in job(workflow, name)
 
 
 def test_a_quick_fix_attests_its_signed_zip_and_feed_before_publishing():

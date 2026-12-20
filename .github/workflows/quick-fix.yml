@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      attestations: read  # gh attestation verify of source.json
     outputs:
       feed: ${{ steps.version.outputs.feed }}
       version: ${{ steps.version.outputs.version }}
@@ -57,6 +58,29 @@ jobs:
             FEED=quick-fix.json
           fi
           C=$(git rev-list -n 1 "$T")
+          # the commit it was built from, as the build wrote it into the release (source.json) and recorded it
+          # (attestation): a tag can be moved, and the beta tag stays behind when GitHub refuses to move it. A
+          # source.json the build didn't make stops here; the tag is used only for a release without one (made
+          # before it, or the beta, whose release takes no new files) or when the file can't be fetched, each said
+          if ! NAMES=$(gh release view "$T" --json assets -q '.assets[].name'); then
+            echo "::warning::$T's files couldn't be listed: comparing with the $T tag's commit $C"
+          elif ! grep -qx source.json <<< "$NAMES"; then
+            echo "::warning::$T has no source.json (the beta, or released before 2026-12-19): comparing with the $T tag's commit $C"
+          elif ! gh release download "$T" --pattern source.json --output source.json; then
+            echo "::warning::$T's source.json couldn't be downloaded: comparing with the $T tag's commit $C"
+          else
+            if ! gh attestation verify source.json --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml"; then
+              echo "::error::$T's source.json has no build record from build.yml of $GITHUB_REPOSITORY"
+              exit 1
+            fi
+            S=$(node -p "require('./source.json').commit")
+            if [ "$(node -p "require('./source.json').version")" != "$V" ] || ! [[ "$S" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::$T's source.json is not for $V"
+              exit 1
+            fi
+            [ "$S" = "$C" ] || echo "::warning::The $T tag is on $C, but $V was built from $S: comparing with $S"
+            C="$S"
+          fi
           echo "$V from $C"
           echo "feed=$FEED" >> "$GITHUB_OUTPUT"
           echo "version=$V" >> "$GITHUB_OUTPUT"

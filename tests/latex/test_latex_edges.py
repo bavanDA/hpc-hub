@@ -107,9 +107,6 @@ def test_changes_name_non_ascii_files_as_they_are(paper):
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason='commits.numstat keeps git\'s quoting: the log lists "caf\\303\\251.tex" '
-                                       "(with the quotes) for caf\u00e9.tex; git log runs without "
-                                       "-c core.quotePath=false and numstat doesn't unquote like diff_parse does")
 def test_the_log_names_non_ascii_files_as_they_are(paper):
     """The log's file list (History, each commit's files) names caf\u00e9.tex as caf\u00e9.tex, as changes() does."""
     (entry,) = commits.log(LocalShell(), str(paper))

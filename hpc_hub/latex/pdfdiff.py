@@ -9,16 +9,17 @@ from ..core.text import Text, t
 from . import build as latex
 from . import saved
 from .git import ENV
-from .git_shell import SEP, g, parts, rev, run
+from .git_shell import g, marks, rev, run
 
 NO_LATEXDIFF = 7  # the script's exit code when latexdiff is missing
 
 
 def where(ssh: SshMaster, folder: str, main: str) -> dict:
     """The repository's top, its git dir, and main as a path from the top."""
-    p = parts(run(ssh, f"{g(folder)} rev-parse --show-toplevel; echo {SEP}; {g(folder)} rev-parse --absolute-git-dir; "
-                       f"echo {SEP}; cd {shlex.quote(posixpath.dirname(main))} && {ENV} git rev-parse --show-prefix"),
-              3)
+    m = marks()
+    p = m.parts(run(ssh, f"{g(folder)} rev-parse --show-toplevel; echo {m.sep}; "
+                         f"{g(folder)} rev-parse --absolute-git-dir; echo {m.sep}; "
+                         f"cd {shlex.quote(posixpath.dirname(main))} && {ENV} git rev-parse --show-prefix"), 3)
     return {"root": p[0].strip(), "git_dir": p[1].strip(), "main": p[2].strip() + posixpath.basename(main)}
 
 
