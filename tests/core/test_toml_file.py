@@ -151,6 +151,7 @@ def test_a_save_that_waits_too_long_for_another_process_says_so(tmp_path):
 
 
 def test_saves_go_on_when_the_runtime_folder_cant_be_used(tmp_path, monkeypatch):
+    import os
     import stat
 
     from hpc_hub.core import toml_file
@@ -161,4 +162,6 @@ def test_saves_go_on_when_the_runtime_folder_cant_be_used(tmp_path, monkeypatch)
     write_atomic(tmp_path / "app.toml", "n = 1\n")
     assert (tmp_path / "app.toml").read_text() == "n = 1\n"
     lock = tmp_path / toml_file.LOCK_BESIDE
-    assert lock.exists() and stat.S_IMODE(lock.stat().st_mode) == 0o600
+    assert lock.exists()
+    if os.name != "nt":  # Windows keeps no such modes: the folder is yours (AppData)
+        assert stat.S_IMODE(lock.stat().st_mode) == 0o600
