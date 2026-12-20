@@ -28,6 +28,10 @@ use tauri::{Assets, Runtime};
 const STARTING: &str = "starting";
 const FAILED: &str = "failed";
 const KEPT: &str = "fix.zip";
+/// {version: the highest fix number used with it}, beside current.json and apart from it (hpc_hub/core/fixload.py
+/// FLOOR, the same file): only ever raised, here at a start with a fix and by the backend's install, and no older
+/// fix for that version runs, so naming a genuinely signed older one in current.json doesn't bring it back.
+const FLOOR: &str = "floor.json";
 /// The update key's public half: plugins.updater.pubkey in tauri.conf.json (a test keeps them the same)
 pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlDOEU3QkFCQzNGMDgxMzQKUldRMGdmRERxM3VPbkw2d3BJY2xpenRuVFFmZjNhZW9xbTdYb1BpYSsrR1BlalBxWVA5ZURsQncK";
 // the backend's limits too (hpc_hub/core/fixload.py): a zip as quickfix.py downloads it, a file in it unpacked, its files
@@ -242,6 +246,10 @@ impl QuickFix {
         let starting = self.root.join(STARTING);
         if let Some((n, _)) = &self.using {
             crate::applog::note(&format!("quick fix {n} in use"));
+            logged(
+                raise_floor(&self.root, &self.version, *n),
+                "keeping it as the oldest fix to run",
+            );
             logged(std::fs::write(&starting, n.to_string()), "marking it as starting");
             return;
         }
@@ -310,6 +318,35 @@ fn current(root: &Path, version: &str) -> Option<u64> {
     cur.get("number")?.as_u64()
 }
 
+/// The highest fix number used with version (0: none yet); None when floor.json can't be read, which lets no fix run
+/// until the next install writes it again.
+fn floor(root: &Path, version: &str) -> Option<u64> {
+    let text = match std::fs::read_to_string(root.join(FLOOR)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(0),
+        Err(_) => return None,
+    };
+    let floors: serde_json::Value = serde_json::from_str(&text).ok()?;
+    match floors.as_object()?.get(version) {
+        None => Some(0),
+        Some(n) => n.as_u64(),
+    }
+}
+
+/// No fix older than n runs with version from now on; the other versions' floors are kept.
+fn raise_floor(root: &Path, version: &str, n: u64) -> std::io::Result<()> {
+    let mut floors = std::fs::read_to_string(root.join(FLOOR))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let old = floors.get(version).and_then(|v| v.as_u64()).unwrap_or(0);
+    floors.insert(version.to_string(), serde_json::Value::from(n.max(old)));
+    let part = root.join(format!("{FLOOR}.window"));
+    std::fs::write(&part, serde_json::Value::Object(floors).to_string())?;
+    std::fs::rename(&part, root.join(FLOOR))
+}
+
 /// The last start with fix n named it and never got its window up.
 fn was_starting(root: &Path, n: u64) -> bool {
     std::fs::read_to_string(root.join(STARTING))
@@ -325,6 +362,21 @@ fn pick(root: &Path, version: &str, pubkey: &str) -> Option<(u64, PathBuf, Check
     let dir = root.join(n.to_string());
     if !dir.is_dir() {
         return None;
+    }
+    match floor(root, version) {
+        None => {
+            crate::applog::note(&format!("quick fix {n} not used: {FLOOR} can't be read"));
+            return None;
+        }
+        Some(low) if n < low => {
+            crate::applog::note(&format!(
+                "quick fix {n} not used: fix {low} has been used with this version"
+            ));
+            removed(std::fs::remove_file(root.join("current.json")), "removing current.json");
+            removed(std::fs::remove_dir_all(&dir), "removing an older fix");
+            return None;
+        }
+        Some(_) => {}
     }
     let fix = match checked(&dir, version, n, pubkey) {
         Ok(fix) => fix,
