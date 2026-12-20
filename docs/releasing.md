@@ -160,10 +160,10 @@ packaging/backend.py, hpc_hub/core/fixload.py). Every system takes the same fix,
 replaces it.
 
 The workflow refuses a change since the beta that needs a build (Rust, packaging, the backend's libraries, the fix
-loader hpc_hub/core/fixload.py): make a beta for those. "Since the release" is from the commit a release was built from, as its build wrote it into the
-release (`source.json`) and recorded it (its attestation, which the workflow checks with `gh attestation verify`
-against build.yml; a `source.json` without that record stops the quick fix), not from its tag: any writer can move a
-tag. Since immutable releases came on, the `beta` release takes no new files, so it has no `source.json`: a quick fix
+loader hpc_hub/core/fixload.py): make a beta for those. "Since the release" is from the commit a release was built
+from, as its build wrote it into the release (`source.json`) and recorded it (its attestation, which the workflow
+checks with `gh attestation verify` against build.yml; a `source.json` without that record stops the quick fix), not
+from its tag: any writer can move a tag. Since immutable releases came on, the `beta` release takes no new files, so it has no `source.json`: a quick fix
 for the beta compares with the `beta` tag's commit, which stays where it was when GitHub refuses to move it, with a
 warning on the run. So does a release made before `source.json`, or one whose file can't be fetched. A tag ruleset
 (Settings, Rules: no update or deletion of `v*` and `beta`, for everyone but the release workflow) keeps the tags
