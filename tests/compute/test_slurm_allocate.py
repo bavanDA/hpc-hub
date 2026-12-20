@@ -3,6 +3,7 @@ import subprocess
 import pytest
 
 from hpc_hub.compute import salloc, sbatch, slurm
+from hpc_hub.core import hub_dir
 from hpc_hub.core.config import ComputeProfile
 
 
@@ -106,7 +107,7 @@ def test_no_node_after_ten_tries(monkeypatch):
 def test_submit_reads_the_job_id_or_the_error():
     ssh = Ssh([], answers={"sbatch --parsable": "4242;cluster\n"})
     assert sbatch.submit(ssh, ComputeProfile(), "hpc-hub-vscode", "code tunnel") == "4242"
-    assert ssh.ran[0].startswith('mkdir -p "$HOME/.hpc-hub" && cd "$HOME/.hpc-hub" && printf %s ')
+    assert ssh.ran[0].startswith(f'{hub_dir.PRIVATE} && cd "$HOME/.hpc-hub" && umask 077 && printf %s ')
     with pytest.raises(slurm.SlurmError, match="sbatch failed"):
         sbatch.submit(Ssh([]), ComputeProfile(), "x", "true")
 

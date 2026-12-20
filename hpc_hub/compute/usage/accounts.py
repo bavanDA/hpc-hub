@@ -1,4 +1,5 @@
 import json
+import math
 from dataclasses import dataclass
 
 from ...core import applog
@@ -54,12 +55,27 @@ def parse_getusage(text: str) -> list[AccountUsage]:
         except ValueError as e:  # getusage said something else (an error): that group isn't shown
             applog.note(f"Usage: getusage's answer for {account} isn't JSON ({e})")
             continue
-        rows = [r for r in d.get("rows", []) if isinstance(r, dict)]
-        used = sum(float(r.get("su_hours") or 0) for r in rows)
-        mine = sum(float(r.get("su_hours") or 0) for r in rows if r.get("username") == user)
+        if not isinstance(d, dict):  # null or a list: that group is left out, the others shown
+            applog.note(f"Usage: getusage's answer for {account} isn't an object")
+            continue
+        rows = d.get("rows")
+        rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        used = sum(_number(r.get("su_hours")) for r in rows)
+        mine = sum(_number(r.get("su_hours")) for r in rows if r.get("username") == user)
         out.append(AccountUsage(account, 0, round(used), round(mine), str(d.get("fy") or ""),
-                                float(d.get("bill_rate") or 0)))
+                                _number(d.get("bill_rate"))))
     return out
+
+
+def _number(v) -> float:
+    """A number getusage gave, or 0 for anything else ('n/a', a list, null, nan): one odd value never loses the list."""
+    if isinstance(v, bool):
+        return 0.0
+    try:
+        n = float(v) if isinstance(v, (int, float, str)) else 0.0
+    except ValueError:  # quiet: a word getusage put where a number goes reads as 0, as None does
+        return 0.0
+    return n if math.isfinite(n) else 0.0
 
 
 def parse_usage(text: str) -> list[AccountUsage]:
