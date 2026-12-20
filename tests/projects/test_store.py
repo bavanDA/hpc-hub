@@ -95,3 +95,43 @@ def test_is_latex():
 ])
 def test_group_of(path, user, group):
     assert store.group_of(path, user) == group
+
+
+def _at_once(n, save):
+    """save(i) from n threads started together: what any of them raised."""
+    import threading
+    start, errors = threading.Barrier(n), []
+
+    def one(i):
+        start.wait()
+        try:
+            for _ in range(100):
+                save(i)
+        except Exception as e:  # noqa: BLE001 - the test lists them
+            errors.append(e)
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return errors
+
+
+def test_saves_from_several_threads_at_once_each_finish_and_leave_one_whole_list(tmp_path):
+    path = tmp_path / "projects.toml"
+    errors = _at_once(8, lambda i: store.save([Project(f"p{i}", "wulver", f"/home/jdoe/p{i}")], path, stamp=False))
+    assert errors == []
+    assert len(store.load(path)) == 1 and not list(tmp_path.glob("*.tmp"))
+
+
+def test_the_removed_list_saved_from_several_threads_at_once_is_whole(tmp_path):
+    path = tmp_path / "removed.json"
+    assert _at_once(8, lambda i: store.save_removed({f"wulver:/p{i}": i}, path)) == []
+    assert len(store.load_removed(path)) == 1 and not list(tmp_path.glob("*.tmp"))
+
+
+def test_a_settings_file_written_from_several_threads_at_once_is_whole(tmp_path):
+    from hpc_hub.core.toml_file import write_atomic
+    path = tmp_path / "app.toml"
+    assert _at_once(8, lambda i: write_atomic(path, f"[app]\nn = {i}\n")) == []
+    assert path.read_text().startswith("[app]\nn = ") and not list(tmp_path.glob("*.tmp"))

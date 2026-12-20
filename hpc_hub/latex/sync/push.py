@@ -8,8 +8,8 @@ from ...core.ssh import SshMaster
 from ...core.text import t, tn
 from ...files import remote_fs
 from .. import github, saved
-from ..git import ENV, GitError
-from ..git_shell import SEP, g, parts, run
+from ..git import ENV, GitError, names
+from ..git_shell import g, marks, run
 from .record import ASIDE, ORIG, clear, load, save, where
 from .spots import resolve
 from .status import status
@@ -24,12 +24,12 @@ def start(ssh: SshMaster, folder: str, push: bool, step: Step) -> dict:
     if load(ssh, folder):
         return status(ssh, folder) or {}
     root, gitdir = where(ssh, folder)
-    G = g(root)
+    G, m = g(root), marks()
     up = f"r=$({G} symbolic-ref -q HEAD) && {G} for-each-ref --format='%(upstream:short)' \"$r\""
-    p = parts(run(ssh, f"{G} branch --show-current; echo {SEP}; {up}; "
-                       f"echo {SEP}; {G} remote; echo {SEP}; {G} rev-parse -q --verify HEAD; echo {SEP}; "
+    p = m.parts(run(ssh, f"{G} branch --show-current; echo {m.sep}; {up}; "
+                       f"echo {m.sep}; {G} remote; echo {m.sep}; {G} rev-parse -q --verify HEAD; echo {m.sep}; "
                        f"ls -d {shlex.quote(gitdir)}/rebase-merge {shlex.quote(gitdir)}/rebase-apply "
-                       f"{shlex.quote(gitdir)}/MERGE_HEAD 2>/dev/null; echo {SEP}; "
+                       f"{shlex.quote(gitdir)}/MERGE_HEAD 2>/dev/null; echo {m.sep}; "
                        f"{G} status --porcelain --untracked-files=no -- . {saved.SKIP}; true"), 6)
     branch, upstream, remotes, head = p[0].strip(), p[1].strip(), p[2].split(), p[3].strip()
     if not branch:
@@ -39,7 +39,7 @@ def start(ssh: SshMaster, folder: str, push: bool, step: Step) -> dict:
     remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else "")
     if not remote:
         raise GitError(t("backend.latex.sync.noRemote"))
-    changed = [x for x in p[5].splitlines() if x.strip()]
+    changed = [x for x in p[5].split("\n") if x.strip()]
     st = {"push": push, "root": root, "git_dir": gitdir, "branch": branch, "remote": remote,
           "upstream": upstream or f"{remote}/{branch}", "tracking": bool(upstream), "orig": head, "aside": "",
           "stage": "aside", "changes": len(changed), "pulled": 0, "pulled_by": "", "pulled_at": 0, "pushed": 0,
@@ -78,10 +78,11 @@ def _pull(ssh: SshMaster, st: dict, step: Step) -> dict:
         raise github.explain(ssh, st["root"], st["remote"], res.stderr, reach) or GitError(reach(why))
     if ssh.run(f"{G} rev-parse -q --verify {up}", timeout=30).returncode != 0:  # a new branch: nothing to pull
         return _push(ssh, st, step)
-    p = parts(run(ssh, f"{G} rev-list --count HEAD..{up}; echo {SEP}; {G} rev-list --count {up}..HEAD; echo {SEP}; "
-                       f"{G} log -1 --format='%an%x1f%ct' {up}"), 3)
+    m = marks()
+    p = m.parts(run(ssh, f"{G} rev-list --count HEAD..{up}; echo {m.sep}; {G} rev-list --count {up}..HEAD; "
+                         f"echo {m.sep}; {G} log -1 --format={shlex.quote(m.fmt('%an{FS}%ct'))} {up}"), 3)
     incoming, ahead = int(p[0].strip() or 0), int(p[1].strip() or 0)
-    who = p[2].strip().split("\x1f")
+    who = p[2].strip("\n").split(m.fs)
     st.update(pulled=incoming, pulled_by=who[0] if len(who) == 2 else "", pulled_at=int(who[1]) if len(who) == 2 else 0)
     if incoming and not ahead:
         run(ssh, f"cd {shlex.quote(st['root'])} && {ENV} GIT_REFLOG_ACTION='pull (HPC Hub)' "
@@ -130,8 +131,8 @@ def _back(ssh: SshMaster, st: dict, step: Step) -> dict:
     if st["aside"]:
         step(t("backend.latex.sync.bringBack"))
         ids = f"{shlex.quote(st['orig'])} {shlex.quote(st['aside'])}"
-        files = [f for f in run(ssh, f"{G} diff --name-only {ids}").splitlines() if f]
-        patch = f"{G} diff --binary --no-color {ids}"
+        files = names(run(ssh, f"{G} diff --name-only {ids}"))
+        patch = f"{G} diff --binary --no-color --no-ext-diff {ids}"
         res = ssh.run(f"cd {root} && {patch} | {ENV} git apply --binary -", timeout=120)
         if res.returncode != 0:
             # what came in touched the same lines: a three-way apply leaves the spots marked in the files

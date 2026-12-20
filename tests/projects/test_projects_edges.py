@@ -153,9 +153,6 @@ def test_a_shared_list_in_another_shape_is_never_written_over_without_a_copy(clu
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="toml_value writes names with json.dumps, which leaves U+007F (DEL) as it is; "
-                   "TOML 1.0 forbids it unescaped in a basic string, so tomllib refuses the whole projects.toml and "
-                   "every projects call fails until the file is fixed by hand")
 def test_a_name_from_another_device_with_a_control_character_keeps_the_list_readable(cluster):
     """A name another device put in the shared list (any JSON string) lands in this computer's projects.toml;
     the list must read back afterwards (TOML 1.0: control characters must be escaped, toml.io/en/v1.0.0#string)."""

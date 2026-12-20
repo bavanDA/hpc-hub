@@ -5,7 +5,8 @@ import shlex
 
 from ...core.ssh import SshMaster
 from ...files import remote_fs
-from ..git_shell import g, run
+from ..git import names
+from ..git_shell import g, marks, run
 from .record import load
 from .spots import blocks
 
@@ -17,10 +18,12 @@ def status(ssh: SshMaster, folder: str) -> dict | None:
         return None
     root, G = st["root"], g(st["root"])
     if st["stage"] == "pull":
-        files = [f for f in run(ssh, f"{G} diff --name-only --diff-filter=U").splitlines() if f]
+        files = names(run(ssh, f"{G} diff --name-only --diff-filter=U"))
     else:
         files = st.get("files", [])
-    mine = run(ssh, f"{G} log -1 --format='%h%x1f%s%x1f%an' REBASE_HEAD 2>/dev/null || true").strip().split("\x1f") \
+    m = marks()
+    who_fmt = shlex.quote(m.fmt("%h{FS}%s{FS}%an"))
+    mine = run(ssh, f"{G} log -1 --format={who_fmt} REBASE_HEAD 2>/dev/null || true").strip("\n").split(m.fs) \
         if st["stage"] == "pull" else []
     spots = []
     for f in files:
@@ -28,8 +31,8 @@ def status(ssh: SshMaster, folder: str) -> dict | None:
         found = blocks(text)
         if not found:
             continue
-        who = run(ssh, f"{G} log -1 --format='%h%x1f%s%x1f%an' {shlex.quote(st['orig'] + '..' + st['upstream'])} -- "
-                       f"{shlex.quote(f)} 2>/dev/null || true").strip().split("\x1f")
+        who = run(ssh, f"{G} log -1 --format={who_fmt} {shlex.quote(st['orig'] + '..' + st['upstream'])} -- "
+                       f"{shlex.quote(':(top,literal)' + f)} 2>/dev/null || true").strip("\n").split(m.fs)
         for k, b in enumerate(found):
             spots.append({"path": f, "index": k, **b,
                           "theirs_commit": dict(zip(("hash", "subject", "author"), who, strict=False))

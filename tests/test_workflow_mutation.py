@@ -438,3 +438,11 @@ def test_mutants_cannot_reach_the_checkout_and_the_summary_is_not_theirs():
     assert script.index('cp .github/ci/mutation.py "$RUNNER_TEMP/mutation.py"') < script.index("mutmut run")
     summary = job[job.index("summary mutmut") - 200:job.index("summary mutmut")]
     assert summary.rstrip().endswith('run: python "$RUNNER_TEMP/mutation.py"')
+
+
+def test_strykers_backup_of_app_is_outside_app():
+    """--inPlace backs the whole of app/ up into tempDirName first, test files too. Left at app/.stryker-tmp, Vitest
+    found those copies, whose ../../hpc_hub/locales/en.json is not there: the first test run failed and no mutant was
+    tested (PR #70). The backup goes to the runner's temp folder, which no test run looks in."""
+    run = code(job("typescript"))
+    assert '--tempDirName "$RUNNER_TEMP/stryker-tmp"' in run

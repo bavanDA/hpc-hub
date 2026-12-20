@@ -88,7 +88,7 @@ export function GitDialog({ where, before, onClose, onPulled }:
                   <div key={c.path} className="flex items-center gap-3 px-4 py-2 text-sm">
                     <span className={`w-6 font-mono font-semibold ${c.status === '??' ? 'text-ok' : c.status.includes('D')
                       ? 'text-bad' : 'text-warn'}`}>{c.status === '??' ? t('latex.git.gitDialog.new') : c.status}</span>
-                    <span className="truncate font-mono">{c.path}</span>
+                    <span className="truncate font-mono">{c.old_path ? `${c.old_path} → ${c.path}` : c.path}</span>
                   </div>
                 ))}
                 <div className="flex gap-2 p-2">

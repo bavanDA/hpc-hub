@@ -11,8 +11,8 @@ from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import github
-from .git import BUILD_FILES, ENV, GitError
-from .git_shell import g, rev, run
+from .git import BUILD_FILES, ENV, GitError, names
+from .git_shell import g, marks, rev, run
 
 GAP = 300  # seconds between two automatic versions
 KEEP_DAYS = 30
@@ -69,10 +69,11 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
               f'then if [ -n "$head" ] && [ "$(git rev-parse "$head^{{tree}}")" = "$tree" ] && [ {int(force)} = 0 ]; '
               'then echo clean; exit 0; fi; fi; '
               f"{IDENTITY}; "
-              'files=$(git diff --name-only "${last:-${head:-' + "4b825dc642cb6eb9a060e54bf8d69288fbee4904" +
-              '}}" "$tree" | head -n 20 | tr "\\n" " "); '
+              # one name a line, as git prints them (quoted when they hold a newline, a quote or a backslash)
+              'files=$(printf "files:\\n"; git -c core.quotePath=false diff --name-only "${last:-${head:-' +
+              "4b825dc642cb6eb9a060e54bf8d69288fbee4904" + '}}" "$tree" | head -n 20); '
               'c=$(git commit-tree "$tree" ${last:+-p "$last"} ${head:+-p "$head"} -m ' + shlex.quote(kind) +
-              ' -m "files: $files") && git update-ref -m ' + shlex.quote(kind) + ' "$ref" "$c" && echo "saved $c" && '
+              ' -m "$files") && git update-ref -m ' + shlex.quote(kind) + ' "$ref" "$c" && echo "saved $c" && '
               'if [ "$setting" = backup ] && git remote | grep -qx origin; then '
               f'{github.SETUP}(timeout 60 git "$@" push -q -f origin '
               '"$ref:refs/heads/saved/$(id -un)/${b:-detached}" >/dev/null 2>&1 &); '
@@ -83,7 +84,20 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
     return {"saved": "", "why": out[0] if out else "", "last": out[1] if len(out) > 1 else ""}
 
 
-VERSION_FMT = "%x1e%H%x1f%ct%x1f%P%x1f%s%x1f%b"
+VERSION_FMT = "{RS}%H{FS}%ct{FS}%P{FS}%s{FS}%b"  # Marks.fmt()
+
+
+def files_of(body: str) -> list[str]:
+    """A saved version's files from its message: a "files:" line, then one name a line as git prints them; or,
+    from an HPC Hub before 2026-12, "files: a.tex b.tex" on one line."""
+    lines = body.split("\n")
+    for k, line in enumerate(lines):
+        if line.startswith("files: "):
+            return line[7:].split()
+        if line == "files:":
+            rest = lines[k + 1:]
+            return names("\n".join(rest[:rest.index("")] if "" in rest else rest))
+    return []
 
 
 def versions(ssh: SshMaster, folder: str, branch: str = "") -> list[dict]:
@@ -91,17 +105,19 @@ def versions(ssh: SshMaster, folder: str, branch: str = "") -> list[dict]:
     you were on), previous}."""
     G = g(folder)
     b = branch or run(ssh, f"{G} branch --show-current").strip()
-    res = ssh.run(f"{G} log --first-parent -n 400 --format={shlex.quote(VERSION_FMT)} {shlex.quote(_ref(b))} --",
+    m = marks()
+    res = ssh.run(f"{G} log --first-parent -n 400 --format={shlex.quote(m.fmt(VERSION_FMT))} "
+                  f"{shlex.quote(_ref(b))} --",
                   timeout=60)
     if res.returncode != 0:
         return []
     out = []
-    for rec in res.stdout.split("\x1e")[1:]:
-        f = rec.split("\x1f")
-        if len(f) < 5:
+    for rec in res.stdout.split(m.rs)[1:]:
+        f = rec.split(m.fs)
+        if len(f) != 5:
             continue
         ps = f[2].split()
-        files = next((x[7:].split() for x in f[4].splitlines() if x.startswith("files: ")), [])
+        files = files_of(f[4])
         out.append({"hash": f[0], "time": int(f[1] or 0), "kind": f[3], "files": files,
                     "previous": ps[0] if len(ps) == 2 else "", "base": ps[-1] if ps else ""})
         if len(ps) < 2:  # the first one: its only parent is the commit it was made on
@@ -154,8 +170,8 @@ def restore(ssh: SshMaster, folder: str, version: str) -> dict:
     G = g(folder)
     q = shlex.quote(rev(version))
     run(ssh, f"cd {shlex.quote(folder)} && top=$(git rev-parse --show-toplevel) && "
-             f"{G} diff --binary --no-color {shlex.quote(before)} {q} -- . {SKIP} | "
-             f"(cd \"$top\" && {ENV} git apply --binary -)")
+             f"{G} diff --binary --no-color --no-ext-diff {shlex.quote(before)} {q} -- . {SKIP} "
+             f"| (cd \"$top\" && {ENV} git apply --binary -)")
     return {"before": before}
 
 

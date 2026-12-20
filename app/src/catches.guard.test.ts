@@ -13,10 +13,15 @@ const EMPTY_ARROW = new RegExp(String.raw`\.catch\(\s*\(\s*\w*\s*\)\s*=>\s*(?:\{
 // catch { return <a stand-in> } and catch { ... } with no name for the error: it can't be kept
 const UNNAMED = /catch\s*\{/g
 
+// The mutation job's Stryker rewrites a changed file in place, each mutant beside the original (an empty catch among
+// them): the file it has instrumented is not the source
+const STRYKER = 'stryMutAct_9fa48'
+
 /** Each silent catch with no `quiet:` on its line, as "file:line  text". */
 export function silent(files: Record<string, string>): string[] {
   const found: string[] = []
   for (const [file, text] of Object.entries(files)) {
+    if (text.includes(STRYKER)) continue
     for (const re of [EMPTY_BLOCK, EMPTY_ARROW, UNNAMED]) {
       for (const m of text.matchAll(re)) {
         const end = text.indexOf('\n', m.index + m[0].length)
@@ -53,5 +58,12 @@ describe('no failure is let go without a word', () => {
       ].join('\n'),
     }
     expect(silent(good)).toEqual([])
+  })
+  it("leaves out a file Stryker has instrumented, and only that one", () => {
+    const files = {
+      'd.ts': `function ${STRYKER}(id) {}\ntry { x() } catch (e) { ${STRYKER}("1") ? {} : toast(String(e)) }\ntry { y() } catch {}`,
+      'e.ts': 'try { x() } catch {}',
+    }
+    expect(silent(files).map((f) => f.split('  ')[0])).toEqual(['e.ts:1'])
   })
 })

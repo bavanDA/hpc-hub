@@ -1,40 +1,41 @@
 """Commits: the log, one commit, what two branches do not share, and a file as it was."""
 
-import re
 import shlex
 
 from ...core.ssh import SshMaster
 from ...core.text import t
-from ..git import GitError
-from ..git_shell import SEP, g, parts, rev, run
+from ..git import GitError, Marks
+from ..git_shell import g, marks, rev, run
 
-FMT = "%x1e" + "%x1f".join(["%H", "%h", "%an", "%ae", "%at", "%P", "%D", "%s", "%b"]) + "%x1d"
-
-
-def new_path(p: str) -> str:
-    """numstat's rename forms (a => b, dir/{a => b}/c) -> the new path."""
-    p = re.sub(r"\{[^{}]* => ([^{}]*)\}", r"\1", p)
-    return re.sub(r"//+", "/", p.split(" => ")[-1])
+FMT = "{RS}" + "{FS}".join(["%H", "%h", "%an", "%ae", "%at", "%P", "%D", "%s", "%b"]) + "{ES}"  # Marks.fmt()
 
 
 def numstat(text: str) -> list[dict]:
-    """git's --numstat lines as {path, added, removed, binary}."""
-    out = []
-    for line in text.splitlines():
-        cols = line.split("\t")
-        if len(cols) == 3:
-            a, d, p = cols
-            out.append({"path": new_path(p), "added": int(a) if a.isdigit() else 0,
-                        "removed": int(d) if d.isdigit() else 0, "binary": a == "-"})
+    """git's --numstat -z as {path, added, removed, binary}: each file is "added<TAB>removed<TAB>name" ending in NUL,
+    and a rename has no name there but its old name and its new one after, each ending in NUL. The names are as they
+    are: no quoting, and no " => " that could be part of a name."""
+    out, items, i = [], text.split("\0"), 0
+    while i < len(items):
+        cols = items[i].lstrip("\n").split("\t", 2)
+        i += 1
+        if len(cols) != 3:
+            continue
+        a, d, p = cols
+        if not p:  # a rename: the old name, then the new one
+            p = items[i + 1] if i + 1 < len(items) else ""
+            i += 2
+        out.append({"path": p, "added": int(a) if a.isdigit() else 0,
+                    "removed": int(d) if d.isdigit() else 0, "binary": a == "-"})
     return out
 
 
-def parse_log(text: str) -> list[dict]:
+def parse_log(text: str, m: Marks) -> list[dict]:
+    """git log --format=m.fmt(FMT) output as commits."""
     out = []
-    for rec in text.split("\x1e")[1:]:
-        head, _, stats = rec.partition("\x1d")
-        f = head.split("\x1f")
-        if len(f) < 9:
+    for rec in text.split(m.rs)[1:]:
+        head, _, stats = rec.partition(m.es)
+        f = head.split(m.fs)
+        if len(f) != 9:
             continue
         files = numstat(stats)
         refs = [r.strip() for r in f[6].split(",") if r.strip()]
@@ -48,19 +49,20 @@ def parse_log(text: str) -> list[dict]:
 
 def log(ssh: SshMaster, folder: str, ref: str = "HEAD", limit: int = 300, stats: bool = True) -> list[dict]:
     """Commits newest first, each with its files and lines added and removed. [] before the first commit."""
-    numstat = "--numstat" if stats else ""
+    numstat, m = "--numstat -z" if stats else "", marks()
     res = ssh.run(f"{g(folder)} log {shlex.quote(rev(ref))} -n {int(limit)} {numstat} --no-color "
-                  f"--format={shlex.quote(FMT)} --", timeout=120)
+                  f"--format={shlex.quote(m.fmt(FMT))} --", timeout=120)
     if res.returncode != 0:
         if "does not have any commits" in res.stderr or "unknown revision" in res.stderr:
             return []
         raise GitError(res.stderr.strip() or t("backend.latex.gitCommandFailed", command="log"))
-    return parse_log(res.stdout)
+    return parse_log(res.stdout, m)
 
 
 def commit(ssh: SshMaster, folder: str, ref: str) -> dict:
-    found = parse_log(run(ssh, f"{g(folder)} log -1 --numstat --no-color --format={shlex.quote(FMT)} "
-                               f"{shlex.quote(rev(ref))} --"))
+    m = marks()
+    found = parse_log(run(ssh, f"{g(folder)} log -1 --numstat -z --no-color --format={shlex.quote(m.fmt(FMT))} "
+                               f"{shlex.quote(rev(ref))} --"), m)
     if not found:
         raise GitError(t("backend.latex.noCommit", ref=ref))
     return found[0]
@@ -69,10 +71,11 @@ def commit(ssh: SshMaster, folder: str, ref: str) -> dict:
 def lanes(ssh: SshMaster, folder: str, a: str, b: str) -> dict:
     G, qa, qb = g(folder), shlex.quote(rev(a)), shlex.quote(rev(b))
     base = run(ssh, f"{G} merge-base {qa} {qb} || true").strip()
-    fmt = shlex.quote(FMT)
-    p = parts(run(ssh, f"{G} log -n 200 --no-color --format={fmt} {qb}..{qa} --; echo {SEP}; "
-                       f"{G} log -n 200 --no-color --format={fmt} {qa}..{qb} --"), 2)
-    return {"base": base, "a": a, "b": b, "only_a": parse_log(p[0]), "only_b": parse_log(p[1])}
+    m = marks()
+    f = shlex.quote(m.fmt(FMT))
+    p = m.parts(run(ssh, f"{G} log -n 200 --no-color --format={f} {qb}..{qa} --; echo {m.sep}; "
+                         f"{G} log -n 200 --no-color --format={f} {qa}..{qb} --"), 2)
+    return {"base": base, "a": a, "b": b, "only_a": parse_log(p[0], m), "only_b": parse_log(p[1], m)}
 
 
 def file_at(ssh: SshMaster, folder: str, at: str, path: str) -> str:
