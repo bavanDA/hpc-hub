@@ -219,6 +219,7 @@ def test_the_lookup_names_the_file_as_the_reader_takes_it(home):
 
 
 def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
+    monkeypatch.setattr(chat_codex, "_looked", {})  # a fresh tab, whatever ran before in this process
     looks = []
     monkeypatch.setattr(codex_where, "find", lambda ssh, session, title="": looks.append(session))
     clock = [1000.0]
