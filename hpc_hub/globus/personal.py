@@ -13,8 +13,8 @@ import shlex
 HOME_RULE = "rw"
 RUNS_CODE = ("globusconnectpersonal-*", "bin", "vscode_cli", "micromamba", "miniconda*", "anaconda*", "miniforge*",
              "mambaforge*")
-# A storage folder is shared read-write only when it is a folder of yours itself (not a link: one in a group folder
-# could have been put there by anyone in the group) and not inside home (home's own rules cover that).
+# A storage folder is shared read-write only when it is a folder of yours itself (not a link, which may lead
+# anywhere) and not inside home (home's own rules cover that).
 # A name is given exactly: a comma is %2C and a % is %25, and * ? [ ] (globs to it) are escaped with a backslash.
 # Running already with other rules (you joined a group since, or an older HPC Hub shared more), or RESTART=1: start
 # it again with these. The rules it runs with are read from its gc.py's command line in /proc (NUL-separated, so a

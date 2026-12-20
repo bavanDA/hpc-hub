@@ -124,7 +124,7 @@ def _start(home, folders, restart=False):
 @on_linux_cluster
 def test_personal_shares_only_storage_folders_of_your_own(tmp_path):
     """A storage folder is shared only when it is a folder of yours (not a link to one) and not inside home: a
-    link put in a group folder that everyone in the group can write to never brings a home folder back."""
+    link in a group folder never brings a home folder back."""
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     (home / "work" / "jdoe").mkdir(parents=True)
