@@ -73,6 +73,9 @@ class FakeHub:
         self.events.append((name, data))
 
 
+RUN_DIR = "/home/jdoe/.hpc-hub/ask-runs/Ab12Cd34Ef"
+
+
 @pytest.fixture
 def env(monkeypatch):
     ssh = FakeSsh({"type -t": "@t=file\n@node=/usr/bin/node\n", 'printf %s "$HOME"': "/home/jdoe"})
@@ -81,7 +84,7 @@ def env(monkeypatch):
     monkeypatch.setattr(tools, "hub", lambda: h)
     h.piped = []  # what would go to the cluster on stdin (a tab's task, Ask all's run.sh)
     monkeypatch.setattr(tools.remote_fs, "pipe", lambda ssh, script, args, data, timeout=300: h.piped.append(
-        (script, args, data)) or "")
+        (script, args, data)) or (RUN_DIR + "\n" if "ask-runs" in script else ""))
     return h
 
 
@@ -217,12 +220,19 @@ def test_ask_all_asks_for_a_node_with_your_choice(env):
                           ["claude", "cursor"], discuss=True, profile={"cpus": 4}, remember=True)
     assert got["node"] == "n0100" and got["title"] == "Ask all · thesis" and got["out"].endswith("/1")
     assert env.s.cfg.profile.cpus == 4 and env.s.asked[0][1].cpus == 4
-    assert "/run.sh" in got["argv"][-1] and "Which plot" not in got["argv"][-1] and got["color"] == "#9141ac"
+    assert f"{RUN_DIR}/run.sh" in got["argv"][-1] and "Which plot" not in got["argv"][-1] and got["color"] == "#9141ac"
+    assert "~/thesis/.hpc-hub/ask/1" not in env.piped[0][0]  # run.sh waits in a private folder of its own
     assert "base64 -d" in env.piped[0][2].decode()  # run.sh, sent on stdin
     with pytest.raises(ValueError):
         tools.ask_start("wulver", "~", "~/a", "  ", ["claude"])
     with pytest.raises(ValueError):
         tools.ask_start("wulver", "~", "~/a", "hi", [])
+
+
+def test_ask_all_refuses_a_run_folder_it_did_not_make(env, monkeypatch):
+    monkeypatch.setattr(tools.remote_fs, "pipe", lambda *a, **k: "/tmp/x; touch y\n")
+    with pytest.raises(RuntimeError):
+        tools.ask_start("wulver", "~", "~/a", "hi", ["claude"])
 
 
 def test_install_opens_the_official_installer_on_the_login_node(env):

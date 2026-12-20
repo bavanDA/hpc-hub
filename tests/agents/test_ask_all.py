@@ -1,4 +1,5 @@
 import base64
+import os
 import re
 import subprocess
 
@@ -63,12 +64,58 @@ def test_script_runs_with_fake_agents(tmp_path):
     ask = ask_all.Ask(str(tmp_path), str(tmp_path / "out"), "hi", [
         (CLAUDE, AgentSettings(command="claude")), (CODEX, AgentSettings(command="codex"))], discuss=True)
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
-    wrote = subprocess.run(["bash", "-c", ask_all.write_command(ask)], input=ask_all.script(ask), env=env, text=True)
-    assert wrote.returncode == 0
-    res = subprocess.run(["bash", "-c", ask_all.command(ask)], env=env, capture_output=True, text=True, timeout=30)
+    wrote = subprocess.run(["bash", "-c", ask_all.write_command()], input=ask_all.script(ask), env=env, text=True,
+                           capture_output=True)
+    assert wrote.returncode == 0, wrote.stderr
+    res = subprocess.run(["bash", "-c", ask_all.command(wrote.stdout.strip())], env=env, capture_output=True,
+                         text=True, timeout=30)
     assert res.returncode == 0, res.stderr
     out = tmp_path / "out"
     assert (out / "claude.md").read_text() == "file answer\n"
     assert (out / "codex.md").read_text() == "printed answer\n"
     assert (out / "codex.round2.md").exists() and (out / "prompt.md").read_text() == "hi"
     assert "All done" in res.stdout
+
+
+def write_run(home, text="echo ran\n"):
+    res = subprocess.run(["bash", "-c", ask_all.write_command()], input=text, env={"HOME": str(home),
+                         "PATH": "/usr/bin:/bin"}, text=True, capture_output=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    return res.stdout.strip()
+
+
+def test_run_sh_waits_in_a_new_private_folder_of_its_own(tmp_path):
+    """Not in the answers' folder (it may be a shared project's): a new folder under ~/.hpc-hub each time."""
+    first, second = write_run(tmp_path), write_run(tmp_path)
+    assert first != second
+    for d in (first, second):
+        assert os.path.dirname(d) == str(tmp_path / ".hpc-hub" / "ask-runs")
+        assert re.fullmatch(ask_all.RUN_DIR, d), d
+        assert os.stat(d).st_mode & 0o777 == 0o700 and os.stat(f"{d}/run.sh").st_mode & 0o777 == 0o600
+    assert os.stat(tmp_path / ".hpc-hub").st_mode & 0o777 == 0o700
+    res = subprocess.run(["bash", "-c", ask_all.command(first)], env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+                         capture_output=True, text=True, timeout=30)
+    assert res.stdout == "ran\n"
+
+
+def test_a_run_sh_replaced_by_a_link_is_not_run(tmp_path):
+    d = write_run(tmp_path)
+    other = tmp_path / "other.sh"
+    other.write_text("touch ran-other\n")
+    os.replace(f"{d}/run.sh", tmp_path / "kept.sh")
+    os.symlink(other, f"{d}/run.sh")
+    res = subprocess.run(["bash", "-c", ask_all.command(d)], cwd=tmp_path, env={"HOME": str(tmp_path),
+                         "PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
+    assert res.returncode != 0 and not (tmp_path / "ran-other").exists()
+
+
+def test_the_run_stops_when_the_answers_folder_is_not_yours_alone(tmp_path):
+    work, out = tmp_path / "work", tmp_path / "answers"
+    work.mkdir()
+    out.mkdir(mode=0o777)
+    os.chmod(out, 0o777)
+    ask = ask_all.Ask(str(work), str(out), "hi", [(CLAUDE, AgentSettings(command="true"))])
+    d = write_run(tmp_path, ask_all.script(ask))
+    res = subprocess.run(["bash", "-c", ask_all.command(d)], env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 1 and "answers" in res.stderr and not (out / "prompt.md").exists()

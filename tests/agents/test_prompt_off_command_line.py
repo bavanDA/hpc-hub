@@ -78,7 +78,7 @@ def test_a_tabs_first_task_waits_in_a_file_not_on_the_command_line():
 def test_ask_all_runs_a_script_sent_on_stdin():
     ask = ask_all.Ask("~/proj", "~/proj/.hpc-hub/ask/1", SECRET, [(CLAUDE, AgentSettings()),
                                                                   (CURSOR, AgentSettings())], True)
-    assert not shows(ask_all.command(ask)) and not shows(ask_all.write_command(ask))
+    assert not shows(ask_all.command("/home/jdoe/.hpc-hub/ask-runs/Ab12Cd34Ef")) and not shows(ask_all.write_command())
     assert SECRET in base64.b64decode(ask_all.script(ask).split("printf %s ")[1].split()[0]).decode()
 
 
