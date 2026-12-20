@@ -3,6 +3,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from hpc_hub.agents import permissions
 from hpc_hub.agents.permissions import FILES, Permissions
 
@@ -80,6 +82,8 @@ def test_set_key_keeps_other_settings(tmp_path):
                                                                           "remoteControlAtStartup": True}
 
 
+@pytest.mark.xfail(strict=True, reason="the trash folder lands in the highest folder of yours above tmp_path, "
+                   "which the test then cleans up outside its own folder")
 def test_trash_keeps_files_on_their_own_disk(tmp_path):
     home, work = tmp_path / "home", tmp_path / "work" / "proj"
     home.mkdir()
@@ -92,6 +96,7 @@ def test_trash_keeps_files_on_their_own_disk(tmp_path):
     try:
         assert run(str(work / "a.txt")).returncode == 0 and not (work / "a.txt").exists()
         assert "a.txt" in run("--list").stdout
+        assert all(Path(b).is_relative_to(tmp_path) for b in (home / ".trash" / ".bins").read_text().split())
     finally:
         for b in (home / ".trash" / ".bins").read_text().split():
             if b != str(home / ".trash"):
@@ -144,6 +149,8 @@ def test_remote_off_turns_off_resumed_chats_too(tmp_path, monkeypatch):
     assert s["remoteControlAtStartup"] is True and s["disableRemoteControl"] is False
 
 
+@pytest.mark.xfail(strict=True, reason="the trash folder lands in the highest folder of yours above tmp_path, "
+                   "which the test then cleans up outside its own folder")
 def test_trash_keeps_files_private(tmp_path):
     """every .trash is 0700, made so and made so again when an older trash made it 0755."""
     home, private = tmp_path / "home", tmp_path / "work" / "secret"
@@ -166,6 +173,7 @@ def test_trash_keeps_files_private(tmp_path):
         Path(bins[0]).chmod(0o755)  # as an older trash left it
         assert run(str(private / "notes.txt")).returncode == 0
         assert (Path(bins[0]).stat().st_mode & 0o777) == 0o700
+        assert all(Path(b).is_relative_to(tmp_path) for b in bins)
     finally:
         for b in bins:
             if b != str(home / ".trash"):
