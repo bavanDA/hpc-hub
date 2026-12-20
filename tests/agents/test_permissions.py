@@ -85,12 +85,14 @@ def test_set_key_keeps_other_settings(tmp_path):
 
 
 def unowned_top(tmp_path) -> Path:
-    """A folder to write to that isn't yours, nor are its parents: near tmp_path, else /tmp."""
+    """A folder to write to that isn't yours, nor are its parents: near tmp_path, else /tmp. Where there is none (a
+    node whose /tmp is yours), the trash would pick a folder above the test's own, so the test is skipped there."""
     def yours(p):
         return p.stat().st_uid == os.getuid()
     tops = [p for p in reversed(tmp_path.resolve().parents) if os.access(p, os.W_OK)]
     base = next((p for p in [*tops, Path("/tmp").resolve()] if not yours(p) and not any(map(yours, p.parents))), None)
-    assert base, "no folder to write to whose parents aren't yours"
+    if base is None:
+        pytest.skip("no folder to write to here whose parents aren't yours (this /tmp is yours)")
     return base
 
 
@@ -103,7 +105,6 @@ def own_top(tmp_path):
     shutil.rmtree(top, ignore_errors=True)
 
 
-@pytest.mark.xfail(strict=True, reason="the trash tests' setup errors out where every folder to write to is yours")
 def test_the_trash_tests_skip_where_every_folder_to_write_to_is_yours(tmp_path, monkeypatch):
     """On a node whose /tmp is your own (as on some compute nodes) there is no folder whose parents aren't yours, so
     the trash tests are skipped there, not failed."""
