@@ -828,7 +828,7 @@ def clear_command(session: str, draft: str, node: str = "") -> str:
 def key_command(session: str, key: str, node: str = "") -> str:
     """The keys for an answer: a number, Escape, Enter, Shift+Tab, move:+N (down N choices, then Enter) or go:+N
     (down N choices only)."""
-    move = MOVE.match(key)
+    move = MOVE.fullmatch(key)
     if move:
         n = int(move.group(2))
         keys = " ".join(["Down" if n > 0 else "Up"] * abs(n) + (["Enter"] if move.group(1) == "move" else []))

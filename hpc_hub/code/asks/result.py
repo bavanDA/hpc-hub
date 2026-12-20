@@ -56,7 +56,7 @@ def chat_id_from_log(log: str) -> tuple[str, str]:
             continue
         if isinstance(data, dict):
             sid = str(data.get("session_id", ""))
-            return (sid if re.match(r"^[A-Za-z0-9_-]{1,80}$", sid) else ""), str(data.get("result", ""))
+            return (sid if re.fullmatch(r"[A-Za-z0-9_-]{1,80}", sid) else ""), str(data.get("result", ""))
     return "", ""
 
 

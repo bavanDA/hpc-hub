@@ -1,9 +1,12 @@
 """The Desktop: a Linux desktop (Xfce) on a compute node, as a Slurm job, shown on this computer by the app's viewer.
 
 The job starts TurboVNC (as Open OnDemand's desktop does; TigerVNC's vncserver works too) in the foreground, so the
-desktop ends with the job. It listens on the node with a password made for this desktop only, kept in
-~/.hpc-hub/desktop/<job>/ where only you can read it (never in the job's log). It writes the display it got there
-too; HPC Hub forwards that port over SSH and the viewer connects through vnc_bridge.
+desktop ends with the job. VNC listens on a socket file in the desktop's private folder only (no TCP port), with a
+password made for this desktop.
+In front of it a small gate (GATE, python3) listens on the node for HPC Hub: a connection gets through only after it
+sent the gate's key, 40 random letters and digits (a VNC password has 8 characters at most). The password, the key
+and the display and port they got are kept in ~/.hpc-hub/desktop/<job>/, where only you can read them (never in the
+job's log); HPC Hub forwards the gate's port over SSH and the viewer connects through vnc_bridge, which sends the key.
 
 body(...) is the job's script; status_command(job) / status(job, out) read how far it got."""
 
@@ -28,6 +31,96 @@ exec sleep infinity
 """
 
 
+GATE_SECONDS = 10  # the whole key must come within this
+GATE_WAITING = 16  # connections still sending their key; more are closed at once
+
+# The gate, run by the job with the node's python3 (3.6 and newer) or the system's own: argv[1] is the desktop's
+# folder. It starts only with a whole key (40 letters and digits), writes the port it got to gate, then lets through
+# to VNC's socket file only connections that send the key first, within GATE_SECONDS.
+GATE = r"""import hmac, os, re, socket, sys, threading, time
+d = sys.argv[1]
+key = open(os.path.join(d, "key"), "rb").read()
+if not re.match(br"[A-Za-z0-9]{40}\Z", key):
+    sys.stderr.write("the desktop's key is not whole\n")
+    sys.exit(1)
+SECONDS, WAITING = %d, %d
+waiting = threading.BoundedSemaphore(WAITING)
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.bind(("", 0))
+srv.listen(64)
+with open(os.path.join(d, "gate.new"), "w") as f:
+    f.write(str(srv.getsockname()[1]))
+os.rename(os.path.join(d, "gate.new"), os.path.join(d, "gate"))
+
+
+def pipe(a, b):
+    try:
+        while True:
+            data = a.recv(65536)
+            if not data:
+                break
+            b.sendall(data)
+    except OSError:
+        pass
+    for s in (a, b):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+def read_key(c):
+    end = time.monotonic() + SECONDS
+    got = b""
+    while len(got) < len(key):
+        left = end - time.monotonic()
+        if left <= 0:
+            return b""
+        c.settimeout(left)
+        part = c.recv(len(key) - len(got))
+        if not part:
+            return b""
+        got += part
+    return got
+
+
+def serve(c):
+    try:
+        try:
+            ok = hmac.compare_digest(read_key(c), key)
+        finally:
+            waiting.release()
+        if not ok:
+            c.close()
+            return
+        v = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        v.settimeout(10)
+        v.connect(os.path.join(d, "vnc.sock"))
+        c.settimeout(None)
+        v.settimeout(None)
+        threading.Thread(target=pipe, args=(v, c), daemon=True).start()
+        pipe(c, v)
+    except (OSError, ValueError):
+        c.close()
+
+
+while True:
+    try:
+        conn, _ = srv.accept()
+    except OSError:  # out of files for a moment: those connections close, and the gate goes on
+        time.sleep(0.2)
+        continue
+    if not waiting.acquire(False):
+        conn.close()
+        continue
+    try:
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+    except RuntimeError:  # no thread to be had: drop this one
+        waiting.release()
+        conn.close()
+""" % (GATE_SECONDS, GATE_WAITING)
+
+
 def body(width: int = 1600, height: int = 900) -> str:
     """The job: a one-time password, the desktop's start script, then TurboVNC in the foreground."""
     width, height = max(640, min(int(width), 7680)), max(480, min(int(height), 4320))
@@ -43,15 +136,49 @@ if [ -z "$vnc" ]; then
   echo "@@error This cluster's compute nodes have no VNC server (TurboVNC or TigerVNC)."
   exit 1
 fi
-pw=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 8)
+py=""
+for c in python3 /usr/libexec/platform-python; do
+  command -v "$c" >/dev/null 2>&1 && {{ py=$(command -v "$c"); break; }}
+done
+if [ -z "$py" ]; then
+  echo "@@error This cluster's compute nodes have no python3, which the desktop's gate needs."
+  exit 1
+fi
+pw=$(tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 8)
 printf '%s\\n' "$pw" > "$d/password"
 printf '%s\\n' "$pw" | "$(dirname "$vnc")/vncpasswd" -f > "$d/passwd"
+tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 40 > "$d/key"
+if [ "$(wc -c < "$d/key" | tr -d ' ')" != 40 ]; then
+  echo "@@error The desktop's key could not be written in full (is your home folder full?)."
+  exit 1
+fi
+xvnc="$(dirname "$vnc")/Xvnc"
+if ! "$xvnc" -help 2>&1 | grep -q -- -rfbunixpath; then
+  echo "@@error This cluster's VNC server is too old: it can't listen on a socket file, which the desktop needs."
+  exit 1
+fi
+cat > "$d/gate.py" <<'GATE'
+{GATE}GATE
+"$py" "$d/gate.py" "$d" >/dev/null &
+gate=$!
+trap 'kill "$gate" 2>/dev/null' EXIT
+i=0
+until [ -s "$d/gate" ]; do
+  i=$((i + 1))
+  if [ "$i" -gt 300 ] || ! kill -0 "$gate" 2>/dev/null; then
+    echo "@@error The desktop's gate did not start."
+    exit 1
+  fi
+  sleep 0.1
+done
 cat > "$d/xstartup" <<'XSTARTUP'
 {XSTARTUP}XSTARTUP
 chmod 700 "$d/xstartup"
 echo "@@starting $vnc"
-# its own display; the viewer speaks the plain VNC password, so only that; -fg: it ends with the job
-"$vnc" -fg -geometry {width}x{height} -depth 24 -rfbauth "$d/passwd" -xstartup "$d/xstartup" \\
+# its own display, on a socket file in this private folder only (no TCP port): the gate is the way in; the viewer
+# speaks the plain VNC password, so only that; -fg: it ends with the job
+"$vnc" -fg -localhost -rfbunixpath "$d/vnc.sock" -rfbunixmode 0600 -geometry {width}x{height} -depth 24 \\
+  -rfbauth "$d/passwd" -xstartup "$d/xstartup" \\
   -securitytypes VNC 2>&1 | while IFS= read -r line; do
     echo "$line"
     case $line in
@@ -67,12 +194,18 @@ def status_command(job_id: str) -> str:
     return (f"q=$(squeue -h -j {j} -o '%T|%N|%r' 2>/dev/null | head -1); echo \"@@state $q\"; "
             f"d=; [ -z \"$q\" ] && d=$(sacct -n -X -P -j {j} -o State 2>/dev/null | head -1); echo \"@@done $d\"; "
             f"echo \"@@display $(cat \"$HOME/{DIR}/{j}/display\" 2>/dev/null)\"; "
+            f"echo \"@@gate $(cat \"$HOME/{DIR}/{j}/gate\" 2>/dev/null)\"; "
             f"echo \"@@error $(grep -h '^@@error' \"$HOME/{BATCH_DIR}/{JOB_NAME}-{j}.out\" 2>/dev/null | tail -1 | "
             "cut -c9-)\"; echo @@end")
 
 
 def password_command(job_id: str) -> str:
     return f"cat \"$HOME/{DIR}/{int(job_id)}/password\""
+
+
+def key_command(job_id: str) -> str:
+    """The gate's key, which vnc_bridge sends first."""
+    return f"cat \"$HOME/{DIR}/{int(job_id)}/key\""
 
 
 def cleanup_command(job_id: str) -> str:
@@ -85,7 +218,9 @@ def _field(out: str, tag: str) -> str:
 
 
 def status(job_id: str, out: str) -> dict:
-    """{job, phase: queued|starting|ready|ended, node, port, reason, problem}. RuntimeError on a cut-off answer."""
+    """{job, phase: queued|starting|ready|ended, node, port, reason, problem}. port: the gate's, to forward; 0 for a
+    desktop of an older HPC Hub, which has none (its VNC port was open to the cluster). RuntimeError on a cut-off
+    answer."""
     if not re.search(r"^@@end$", out, re.M):
         raise RuntimeError(t("backend.desktop.stateUnread"))
     state, node, reason = (_field(out, "state").split("|") + ["", "", ""])[:3]
@@ -101,7 +236,8 @@ def status(job_id: str, out: str) -> dict:
     elif state in ("PENDING", "REQUEUED", "SUSPENDED", "CONFIGURING"):
         got["phase"] = "queued"
     elif display.isdigit():
-        got["phase"], got["port"] = "ready", FIRST_PORT + int(display)
+        gate = _field(out, "gate")
+        got["phase"], got["port"] = "ready", int(gate) if gate.isdigit() else 0
     else:
         got["phase"] = "starting"
     return got

@@ -37,6 +37,12 @@ REASONS = [
     ("AssocGrp", "groupAtLimit"),
     ("QOSGrp", "queueAtLimit"),
     ("Nodes required for job are DOWN", "nodesDown"),
+    # the queue refuses the job's priority or group: it never starts there. Slurm 26 says it in words, "Job's QOS
+    # not permitted to use this partition (general denies debug,course including debug)", as Wulver does today
+    ("Job's QOS not permitted", "priorityRefused"),
+    ("Job's account not permitted", "accountRefused"),
+    ("InvalidQOS", "priorityRefused"),
+    ("InvalidAccount", "accountRefused"),
 ]
 
 # Slurm's state -> its text, backend.jobs.state.*

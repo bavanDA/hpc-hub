@@ -15,6 +15,7 @@ from tests.helpers import CASES, SHELL_CHARS, LocalShell, random_text
 
 SAFE_CHARS = string.ascii_letters + string.digits + "_.,:=+-"
 FIELDS = ("partition", "account", "qos", "gpu_type")
+ONE_LINE = SHELL_CHARS.replace("\n", "")
 
 
 def _profile(rng, extra: str = "") -> ComputeProfile:
@@ -26,7 +27,8 @@ def _profile(rng, extra: str = "") -> ComputeProfile:
 
 
 def _tokens(rng) -> list[str]:
-    return [f"--{rng.choice(['comment', 'constraint', 'mail-type', 'x'])}={random_text(rng, 12)}"
+    """Options with any character but a line break, which no #SBATCH line can hold (refused)."""
+    return [f"--{rng.choice(['comment', 'constraint', 'mail-type', 'x'])}={random_text(rng, 12, ONE_LINE)}"
             for _ in range(rng.randint(0, 3))]
 
 
