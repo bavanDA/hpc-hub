@@ -46,6 +46,11 @@ MAX_FILE = 64 * 1024 * 1024
 MAX_FILES = 5000
 PACKED = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)  # all the window reads
 PY_ENV, NUMBER_ENV, VERSION_ENV = "HPC_HUB_QUICKFIX_PY", "HPC_HUB_QUICKFIX_NUMBER", "HPC_HUB_APP_VERSION"
+DIR_ENV = "HPC_HUB_QUICKFIX_DIR"
+# {version: the highest fix number used with it}, beside current.json and apart from it: install and the window only
+# ever raise it (core/quickfix.py raise_floor, quickfix.rs raise_floor), and no older fix for that version runs, so
+# naming a genuine older one in current.json doesn't bring it back
+FLOOR = "floor.json"
 
 
 class Unsigned(Exception):
@@ -361,6 +366,29 @@ class _Loader(importlib.abc.InspectLoader):
         return self.fix.files[rel]
 
 
+def floor_of(root: Path, version: str) -> int | None:
+    """The highest fix number used with version (0: none yet); None when floor.json can't be read, which lets no
+    fix run until the next install writes it again."""
+    try:
+        floors = json.loads((root / FLOOR).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        return None
+    n = floors.get(version, 0) if isinstance(floors, dict) else None
+    return n if type(n) is int and n >= 0 else None
+
+
+def below_floor(environ, number: int) -> bool:
+    """Fix number is older than one already used with this version (or the floor can't be read). The quick-fix
+    folder is the one the window names, or the one py/ is in (the bridge and the keeper are told only py/)."""
+    from .. import __version__
+
+    root = environ.get(DIR_ENV) or str(Path(environ.get(PY_ENV, "")).parent.parent)
+    floor = floor_of(Path(root), environ.get(VERSION_ENV) or __version__)
+    return floor is None or number < floor
+
+
 def _purge() -> None:
     for name in [m for m in sys.modules if m == "hpc_hub" or m.startswith("hpc_hub.")]:
         del sys.modules[name]
@@ -381,6 +409,8 @@ def start(environ=None) -> Fix | None:
         if not number.isdigit():
             raise NotUsable("the window named no fix number")
         files = read_checked(Path(py).parent, environ.get(VERSION_ENV) or __version__, int(number), PUBKEY)
+        if below_floor(environ, int(number)):
+            raise NotUsable("a newer fix has been used with this version")
     except NotUsable as e:
         print(f"hpc-hub: quick fix {number or '?'} not used: {e}; running the built-in version", file=sys.stderr)
         # nor by what this process starts (the keeper, the bridge): it would find the same

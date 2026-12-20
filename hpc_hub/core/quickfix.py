@@ -78,8 +78,29 @@ def built_as() -> str:
         return ""
 
 
+def floor(root: Path, version: str) -> int | None:
+    """The highest fix number used with version, 0 for none; None when it can't be read (fixload.FLOOR)."""
+    return fixload.floor_of(root, version)
+
+
+def raise_floor(root: Path, version: str, number: int) -> None:
+    """No fix older than number runs with version from now on (quickfix.rs keeps the same file)."""
+    try:
+        floors = json.loads((root / fixload.FLOOR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # quiet: none yet, or unreadable: written anew
+        floors = {}
+    if not isinstance(floors, dict):
+        floors = {}
+    old = floors.get(version)
+    floors[version] = max(number, old) if type(old) is int else number
+    tmp = root / (fixload.FLOOR + ".part")
+    tmp.write_text(json.dumps(floors), encoding="utf-8")
+    os.replace(tmp, root / fixload.FLOOR)
+
+
 def current(root: Path) -> dict | None:
-    """The fix in use: {"base", "number", "notes"}, when it is for this version and its files are there."""
+    """The fix in use: {"base", "number", "notes"}, when it is for this version, no older than one already used
+    with it, and its files are there."""
     try:
         cur = json.loads((root / CURRENT).read_text(encoding="utf-8"))
         number = int(cur["number"])
@@ -88,7 +109,8 @@ def current(root: Path) -> dict | None:
     except (OSError, ValueError, KeyError, TypeError) as e:
         applog.note(f"quick fix: {root / CURRENT} can't be read, so no fix counts as in use: {type(e).__name__}: {e}")
         return None
-    if cur.get("base") != app_version() or not (root / str(number)).is_dir():
+    low = floor(root, app_version())
+    if cur.get("base") != app_version() or low is None or number < low or not (root / str(number)).is_dir():
         return None
     return {"base": cur["base"], "number": number, "notes": str(cur.get("notes", ""))}
 
@@ -158,8 +180,8 @@ def offered(feed: dict, root: Path) -> dict | None:
         return None
     if feed.get("base") != app_version() or not from_releases(feed.get("url")) or not feed.get("signature"):
         return None
-    cur = current(root)
-    if cur and cur["number"] >= number or number in failed(root):
+    cur, low = current(root), floor(root, app_version())
+    if cur and cur["number"] >= number or number in failed(root) or low is not None and number < low:
         return None
     return {"number": number, "notes": str(feed.get("notes", "")), "url": feed["url"],
             "signature": feed["signature"], "base": feed["base"]}
@@ -225,6 +247,9 @@ def install(fix: dict, fetch=_get, version: str = "") -> dict:
     base, number = signed_for(data)
     if base != (version or app_version()) or number != int(fix["number"]) or base != fix.get("base"):
         raise BadFix(t("backend.core.fixOtherVersion", version=base, number=number))
+    low = floor(root, base)
+    if low is not None and number < low:
+        raise BadFix(t("backend.core.fixOlder", number=number, floor=low))
     root.mkdir(parents=True, exist_ok=True)
     into = root / str(number)
     shutil.rmtree(into, ignore_errors=True)
@@ -235,6 +260,7 @@ def install(fix: dict, fetch=_get, version: str = "") -> dict:
     tmp.write_text(json.dumps({"base": base, "number": number, "notes": fix.get("notes", "")}),
                    encoding="utf-8")
     os.replace(tmp, root / CURRENT)
+    raise_floor(root, base, number)
     if version:  # for the version about to start: it tidies when it installs a fix of its own
         return {"base": base, "number": number, "notes": str(fix.get("notes", ""))}
     tidy(root)

@@ -6889,6 +6889,7 @@
       "fixNotTaken": "This build of HPC Hub can't take quick fixes",
       "fixNotOurs": "The quick fix isn't from HPC Hub's releases",
       "fixOtherVersion": "The quick fix is for {version} fix {number}, not this version",
+      "fixOlder": "Quick fix {number} is older than fix {floor}, already used with this version",
       "notSaved": "Not a file HPC Hub saved: {path}",
       "noOpener": "Nothing on this computer could open it: {program} isn't installed",
       "notAppImage": "This HPC Hub wasn't installed as an AppImage, so remove it the way you installed it (for example with your package manager).",
