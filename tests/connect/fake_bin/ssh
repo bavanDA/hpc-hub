@@ -35,8 +35,10 @@ if "-M" in args:
                   "application. Please contact your IT help desk.", file=sys.stderr)
         ask("(u@fake) Password: ")
         print("u@fake: Permission denied (keyboard-interactive).", file=sys.stderr); sys.exit(255)
-    if after == "deny":  # you said no on the phone: pam_duo fails and sshd asks the password again
+    if after == "deny":  # you said no on the phone: pam_duo says so and fails, and sshd asks the password again
         ask("Passcode or option (1-2): ")
+        if "-v" in args:  # its status line has no question, so OpenSSH shows it only at debug1
+            print("debug1: input_userauth_info_req: kbd int inst: Login request denied.", file=sys.stderr)
         ask("(u@fake) Password: ")
         print("u@fake: Permission denied (keyboard-interactive).", file=sys.stderr); sys.exit(255)
     menu = os.environ.get("FAKE_DUO_MENU")  # Duo's real menu: 1 push, 2 phone call, 3 texts, or a passcode

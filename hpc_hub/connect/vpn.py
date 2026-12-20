@@ -340,8 +340,7 @@ class Vpn:
             if CERT_QUESTION.search(prompt):
                 return self._certificate(said, unchecked)
             kind = prompts.classify(prompt)
-            if kind == prompts.PASSWORD and asked[prompts.PASSWORD] and any(
-                    prompts.classify(line) == prompts.DUO for line in message.splitlines()):
+            if kind == prompts.PASSWORD and asked[prompts.PASSWORD] and prompts.duo_menu(message):
                 kind = prompts.DUO  # ocserv labels a RADIUS challenge's field "Password:": Duo's menu says what it is
             if kind == prompts.CHANGE and asked[prompts.PASSWORD]:  # the password was right, but it has expired
                 raise VpnError(t("backend.vpn.passwordExpired"))
@@ -371,7 +370,9 @@ class Vpn:
                     if self.sms_sent:  # a VPN without a menu fails on "sms": the session signs in again with a code
                         return None
                     no = [why for line in message.splitlines() if (why := duo_said_no(line))]
-                    if asked[prompts.DUO] or no:  # Duo said no, after the right password: it is kept
+                    # Duo said no in its own words, after the right password: it is kept. Without them the password
+                    # asked again may be the password refused (a server that asks Duo even after a wrong one)
+                    if no:
                         raise VpnError(t("backend.connect.duoTooSlow") if no and no[-1] == "timeout"
                                        else t("backend.vpn.duoDenied"))
                     self.password_refused = True

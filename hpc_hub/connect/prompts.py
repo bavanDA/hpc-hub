@@ -40,6 +40,16 @@ def classify(prompt: str) -> str:
     return UNKNOWN
 
 
+# Duo's own menu, as pam_duo and a RADIUS challenge show it: " 1. Duo Push to ...", "Passcode or option (1-3):".
+# Only this makes a password field after it Duo's question: a notice that names Duo or a passcode doesn't.
+_DUO_MENU = re.compile(r"^\s*\d+\.\s*(duo push|phone call|sms passcodes?)\b|passcode or option\b", re.I | re.M)
+
+
+def duo_menu(text: str) -> bool:
+    """Is text (a form's message, a question) Duo's menu of ways to answer?"""
+    return bool(_DUO_MENU.search(text))
+
+
 def group_choice(prompt: str, wanted: str) -> str:
     """Answer an openconnect 'GROUP: [a|b]:' prompt."""
     m = re.search(r"\[([^\]]*)\]", prompt)

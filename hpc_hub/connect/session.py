@@ -513,7 +513,7 @@ class ClusterSession(NodesMixin):
                     self._log(f"{kind} asked again; stopping to avoid lockout")
                     if kind == prompts.PASSWORD and past:
                         after_past.append(past[-1])
-                        self._log(f"The password was right ({past[-1]} came after it), so it is kept")
+                        self._log(f"The password was asked again after {past[-1]}")
                     elif (kind == prompts.PASSWORD and ssh_login.password and not duo_off and not down
                           and not expired):
                         self.wrong_password = True
@@ -633,9 +633,16 @@ class ClusterSession(NodesMixin):
                     return
             said_no = duo_no or [why for line in errors if (why := duo_said_no(line))]
             again = handler_state[prompts.PASSWORD] > 1
+            if after_past and after_past[-1] == prompts.DUO and not said_no:
+                # Duo's no is told by its own words: without them the password asked again may be the password
+                # refused (a cluster that asks Duo even after a wrong one), so it is said as wrong, not tried again
+                after_past.clear()
+                if ssh_login.password and not (duo_off or down or expired):
+                    self.wrong_password = True
             if (after_past or (said_no and again)) and not self.needs_password and not self._cancel.is_set():
                 self.wrong_password = False  # Duo (or the code) said no, after the right password: it is kept
                 if after_past and after_past[-1] == prompts.CODE:
+                    self._log("The password was right (the code came after it), so it is kept")
                     self._fail(t("backend.connect.codeRefused", name=self.cfg.name))
                 elif said_no and said_no[-1] == "timeout":
                     self._log("Duo's request timed out after the right password")
