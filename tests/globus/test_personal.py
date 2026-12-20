@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -202,3 +203,25 @@ def test_program_folders_that_are_links_are_kept_out_by_their_real_paths_too(tmp
     finally:
         _stop(gcp)
     assert f"N{gcp}" in shared and f"N{tmp_path / 'opt' / 'bin'}" in shared, shared
+
+
+@on_linux_cluster
+@pytest.mark.xfail(strict=True, reason="home is shared read-write")
+def test_home_can_be_copied_from_but_not_written_to(tmp_path):
+    """Home is shared read-only: copied from, never written to. Its dot files stay out of reach and the storage
+    folders stay read-write. The help says the same."""
+    home = tmp_path / "home"
+    folder = tmp_path / "project" / "a"
+    folder.mkdir(parents=True)
+    gcp, log, rules = _gcp_chain(home)
+    try:
+        assert _start(home, [str(folder)]).returncode == 0
+        shared = rules.read_text().split(",")
+    finally:
+        _stop(gcp)
+    assert shared[:2] == ["r~/", "N~/.*"] and f"rw{folder}" in shared
+    assert not [r for r in shared if r.startswith(("rw~", f"rw{os.path.realpath(home)}"))]
+    words = json.loads((Path(personal.__file__).parents[1] / "locales" / "en.json").read_text())
+    here, phone = words["clusters"]["globus"], words["phone"]["globus"]
+    for text in (here["pane"]["notRunningText"], here["settings"]["connectNote"], phone["pane"]["offlineText"]):
+        assert "copied from but not written to" in text and "read-write" in text, text
