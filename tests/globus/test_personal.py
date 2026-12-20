@@ -83,20 +83,22 @@ def test_personal_shares_folders_by_their_exact_names(tmp_path):
     assert f"rw{t}/run\\*\\[1\\]\\?" in shared
 
 
-def _gcp_chain(home):
+def _gcp_chain(home, version="3.3.1"):
     """A stand-in Globus Connect Personal in home with the real one's chain of programs: globusconnectpersonal
     -start execs _gcp_invokepython ./gc-ctrl.py, which execs python3 ./gc.py CONFIG RULES SHARED forward; that one
-    stays running. Answers (gcp folder, log of the launcher's calls, file gc.py writes its rules to)."""
-    gcp = home / "globusconnectpersonal-3.3.1"
+    stays running. Without -restrict-paths its rules are NONE, as the real one passes them. Answers (gcp folder,
+    log of the launcher's calls, file gc.py writes its rules to)."""
+    gcp = home / f"globusconnectpersonal-{version}"
     gcp.mkdir(parents=True)
-    log, rules = home.parent / "gcp.log", home.parent / "gcp.rules"
+    log, rules = home.parent / f"gcp-{version}.log", home.parent / "gcp.rules"
     (gcp / "globusconnectpersonal").write_text(f"""#!/bin/bash
 echo "$@" >> {log}
 cd "$(dirname "$0")" || exit 1
 case "$1" in
   -status) [ -s gc.pid ] && kill -0 "$(cat gc.pid)" 2>/dev/null ;;
   -stop) [ -s gc.pid ] && kill "$(cat gc.pid)" 2>/dev/null; : > gc.pid ;;
-  -start) exec ./_gcp_invokepython ./gc-ctrl.py -start "$3" "" "$HOME/.globusonline" forward ;;
+  -start) rp=NONE; [ "$2" = -restrict-paths ] && rp=$3
+    exec ./_gcp_invokepython ./gc-ctrl.py -start "$rp" NONE "$HOME/.globusonline" forward ;;
 esac
 """)
     (gcp / "_gcp_invokepython").write_text('#!/bin/bash\nexec python3 "$@"\n')
@@ -224,3 +226,58 @@ def test_home_can_be_copied_from_but_not_written_to(tmp_path):
     here, phone = words["clusters"]["globus"], words["phone"]["globus"]
     for text in (here["pane"]["notRunningText"], here["settings"]["connectNote"], phone["pane"]["offlineText"]):
         assert "copied from but not written to" in text and "read-write" in text, text
+
+
+def _start_it_yourself(gcp, home, *args):
+    """Globus Connect Personal started by hand (or by an older HPC Hub), not by HPC Hub's Start."""
+    subprocess.run(["bash", "-c", 'cd "$1" && shift && (setsid ./globusconnectpersonal -start "$@" >/dev/null 2>&1 '
+                    '</dev/null &) && sleep 2', "_", str(gcp), *args], env={**os.environ, "HOME": str(home)},
+                   timeout=30)
+
+
+@on_linux_cluster
+@with_proc
+def test_an_endpoint_you_started_yourself_is_started_again_with_these_rules(tmp_path):
+    """Started by hand with no -restrict-paths (its rules are then NONE): HPC Hub's Start starts it again with
+    HPC Hub's rules."""
+    home = tmp_path / "home"
+    gcp, log, rules = _gcp_chain(home)
+    try:
+        _start_it_yourself(gcp, home)
+        assert rules.read_text() == "NONE"
+        assert _start(home, []).returncode == 0
+        assert "-stop" in log.read_text() and rules.read_text().startswith(f"{personal.HOME_RULE}~/,N~/.*")
+    finally:
+        _stop(gcp)
+
+
+@pytest.mark.xfail(strict=True, reason="the help doesn't say that Start restarts an endpoint you started yourself")
+def test_the_help_says_start_restarts_one_you_started_yourself():
+    root = Path(personal.__file__).parents[2]
+    words = json.loads((root / "hpc_hub" / "locales" / "en.json").read_text())
+    assert "started it yourself" in words["clusters"]["globus"]["settings"]["connectNote"]
+    assert "started it yourself" in (root / "wiki" / "docs" / "files.md").read_text()
+
+
+@on_linux_cluster
+@with_proc
+@pytest.mark.xfail(strict=True, reason="only the newest install's gc.py is looked for, so an older one keeps running "
+                   "with its rules")
+def test_an_older_install_that_is_running_is_stopped_and_the_newest_started(tmp_path):
+    """An older Globus Connect Personal in home (globusconnectpersonal-3.2.0) runs with other rules: it is stopped,
+    and the newest one is started with these."""
+    home = tmp_path / "home"
+    old, old_log, rules = _gcp_chain(home, "3.2.0")
+    new, new_log, _ = _gcp_chain(home, "3.3.1")
+    try:
+        _start_it_yourself(old, home, "-restrict-paths", "rw~/")
+        old_pid = (old / "gc.pid").read_text().strip()
+        assert rules.read_text() == "rw~/"
+        assert _start(home, []).returncode == 0
+        assert "-stop" in old_log.read_text() and "-start" in new_log.read_text()
+        assert rules.read_text().startswith(f"{personal.HOME_RULE}~/,N~/.*")
+        assert subprocess.run(["kill", "-0", old_pid], capture_output=True).returncode != 0
+    finally:
+        _stop(old)
+        _stop(new)
+
