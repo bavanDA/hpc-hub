@@ -1,5 +1,6 @@
-"""The weekly check of test.yml's Fedora digest and lint toolchain (.github/ci/pins_outdated.py,
-.github/workflows/pins.yml), with made-up answers in place of hub.docker.com and static.rust-lang.org."""
+"""The weekly check of test.yml's Fedora digest and lint toolchain and of the built-in Public Suffix List
+(.github/ci/pins_outdated.py, .github/workflows/pins.yml), with made-up answers in place of hub.docker.com,
+static.rust-lang.org and publicsuffix.org."""
 
 import http.client
 import http.server
@@ -152,7 +153,7 @@ NETWORK_FAILURES = [
 
 
 @pytest.mark.parametrize("problem", NETWORK_FAILURES)
-@pytest.mark.parametrize("fetch", ["hub_latest", "rust_stable"])
+@pytest.mark.parametrize("fetch", ["hub_latest", "rust_stable", "psl_upstream"])
 def test_network_errors_and_broken_answers_are_fetch_errors(monkeypatch, problem, fetch):
     monkeypatch.setattr(pins_outdated, "OPENER", Opener(problem))
     with pytest.raises(pins_outdated.FetchError):
@@ -241,5 +242,116 @@ def test_the_workflow_runs_weekly_read_only_with_no_secrets():
 def test_each_pin_is_its_own_step_and_a_pull_request_only_notes_it():
     assert "run: python3 .github/ci/pins_outdated.py fedora\n" in PINS
     assert "run: python3 .github/ci/pins_outdated.py rust\n" in PINS
-    assert PINS.count("continue-on-error: ${{ github.event_name == 'pull_request' }}") == 2
-    assert "if: ${{ !cancelled() }}" in PINS  # the Rust step runs after a red Fedora step
+    assert "run: python3 .github/ci/pins_outdated.py psl\n" in PINS
+    assert PINS.count("continue-on-error: ${{ github.event_name == 'pull_request' }}") == 3
+    assert PINS.count("if: ${{ !cancelled() }}") == 2  # each step runs after a red one before it
+
+
+# the Public Suffix List (hpc_hub/connect/public_suffix_list.dat)
+
+def psl_text(version, rules="com\nco.uk\n"):
+    return ("// This Source Code Form is subject to the terms of the Mozilla Public\n"
+            + (f"// VERSION: {version}_UTC\n" if version else "")
+            + "// COMMIT: 0123456789abcdef0123456789abcdef01234567\n\n"
+            + "// ===BEGIN ICANN DOMAINS===\n" + rules + "// ===END ICANN DOMAINS===\n"
+            + "// ===BEGIN PRIVATE DOMAINS===\ngithub.io\n// ===END PRIVATE DOMAINS===\n")
+
+
+# NOW is 2027-01-15 08:00:00 UTC
+COPY = psl_text("2026-12-05_08-00-00")  # 41 days before NOW
+UPSTREAM = psl_text("2027-01-14_10-20-30", rules="com\nco.uk\nexample.com\n")
+
+
+def test_the_built_in_list_has_a_version_where_the_check_reads_it():
+    version, when = pins_outdated.psl_version(pins_outdated.PSL.read_text(encoding="utf-8"))
+    assert version.endswith("_UTC") and 1.7e9 < when < 2.5e9
+
+
+def test_the_version_line_is_read_as_utc():
+    assert pins_outdated.psl_version(COPY) == ("2026-12-05_08-00-00_UTC", NOW - 41 * DAY)
+
+
+@pytest.mark.parametrize("text", [psl_text(None), psl_text("2026-13-05_08-00-00"), psl_text("soon"), ""])
+def test_a_list_without_a_readable_version_has_none(text):
+    with pytest.raises(ValueError):
+        pins_outdated.psl_version(text)
+
+
+def test_a_copy_without_a_readable_version_is_behind_without_asking_upstream():
+    code, line = pins_outdated.check_psl(psl_text(None).encode(), fails("not asked"), NOW)
+    assert code == 1 and line.startswith("::error::Public Suffix List: hpc_hub/connect/public_suffix_list.dat")
+    assert "VERSION" in line and pins_outdated.PSL_URL in line
+    code, line = pins_outdated.check_psl(b"\xff\xfe", fails("not asked"), NOW)
+    assert code == 1 and "VERSION" in line
+
+
+def test_a_copy_the_same_as_upstream_is_current_however_old():
+    assert pins_outdated.check_psl(COPY.encode(), gives(COPY), NOW) == (
+        0, "Public Suffix List: hpc_hub/connect/public_suffix_list.dat (2026-12-05_08-00-00_UTC) "
+           "is publicsuffix.org's")
+
+
+def test_upstream_moved_on_from_a_copy_newer_than_30_days_is_current():
+    copy = psl_text("2026-12-17_08-00-00")  # 29 days
+    assert pins_outdated.check_psl(copy.encode(), gives(UPSTREAM), NOW) == (
+        0, "Public Suffix List: publicsuffix.org has 2027-01-14_10-20-30_UTC, "
+           "hpc_hub/connect/public_suffix_list.dat is 2026-12-17_08-00-00_UTC (29.0 days old); "
+           "called behind after 30 days")
+
+
+def test_upstream_moved_on_from_a_copy_older_than_30_days_is_behind_with_what_to_do():
+    code, line = pins_outdated.check_psl(COPY.encode(), gives(UPSTREAM), NOW)
+    assert code == 1
+    assert line == (
+        "::error::Public Suffix List: hpc_hub/connect/public_suffix_list.dat is 2026-12-05_08-00-00_UTC, 41 days "
+        "old, and publicsuffix.org has 2027-01-14_10-20-30_UTC. Replace the file with "
+        "https://publicsuffix.org/list/public_suffix_list.dat as it is served (unchanged), then run "
+        "pytest tests/connect and cargo test in app/src-tauri and mobile/src-tauri")
+
+
+def test_publicsuffix_org_not_answering_is_its_own_failure():
+    assert pins_outdated.check_psl(COPY.encode(), fails("timed out"), NOW) == (
+        2, "::error::Public Suffix List: couldn't check the list, publicsuffix.org didn't answer: timed out")
+
+
+def test_publicsuffix_org_is_asked_for_the_list(monkeypatch):
+    opener = Opener(Answer(UPSTREAM.encode()))
+    monkeypatch.setattr(pins_outdated, "OPENER", opener)
+    assert pins_outdated.psl_upstream() == UPSTREAM
+    url, timeout = opener.asked[0]
+    assert url == "https://publicsuffix.org/list/public_suffix_list.dat" and 0 < timeout <= 60
+
+
+@pytest.mark.parametrize("body", [
+    b"<html>503</html>", b"", b"\xff\xfe", psl_text(None).encode(),
+    UPSTREAM.split("// ===BEGIN PRIVATE")[0].encode(),  # cut short
+    UPSTREAM.replace("// ===BEGIN ICANN DOMAINS===\n", "").encode(),
+])
+def test_an_upstream_answer_that_is_not_the_list_is_a_fetch_error(monkeypatch, body):
+    monkeypatch.setattr(pins_outdated, "OPENER", Opener(Answer(body)))
+    with pytest.raises(pins_outdated.FetchError):
+        pins_outdated.psl_upstream()
+
+
+def test_a_redirect_from_publicsuffix_org_is_a_could_not_check(monkeypatch, redirecting_server):
+    monkeypatch.setattr(pins_outdated, "PSL_URL", redirecting_server)
+    code, line = pins_outdated.check_psl(COPY.encode(), pins_outdated.psl_upstream, NOW)
+    assert code == 2 and line.startswith("::error::Public Suffix List: couldn't check") and line.endswith(
+        "answered 302 to http://example.com/elsewhere; redirects are not followed")
+
+
+def test_main_checks_the_built_in_list(monkeypatch, capsys, tmp_path):
+    copy = tmp_path / "public_suffix_list.dat"
+    copy.write_text(COPY, encoding="utf-8")
+    monkeypatch.setattr(pins_outdated, "PSL", copy)
+    monkeypatch.setattr(pins_outdated, "psl_upstream", gives(COPY))
+    assert pins_outdated.main(["psl"]) == 0
+    monkeypatch.setattr(pins_outdated, "psl_upstream", fails("timed out"))
+    assert pins_outdated.main(["psl"]) == 2
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("Public Suffix List: ") and out[1].startswith("::error::Public Suffix List: couldn't")
+
+
+def test_the_workflow_checks_out_the_list_and_runs_when_it_changes():
+    assert "sparse-checkout: |\n            .github\n            hpc_hub/connect\n" in PINS
+    assert '      - "hpc_hub/connect/public_suffix_list.dat"\n' in PINS
