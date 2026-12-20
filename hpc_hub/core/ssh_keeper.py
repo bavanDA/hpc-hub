@@ -42,7 +42,7 @@ from pathlib import Path
 
 from . import applog, credentials, loopback, quickfix, ssh_async, ssh_bridge, tunnels
 from .config import ClusterConfig
-from .paths import WINDOW_ID, WINDOWS, runtime_dir
+from .paths import WINDOW_ID, WINDOWS, runtime_dir, safe_above
 from .ssh import NODE_SSH, SshError
 from .text import t
 
@@ -136,17 +136,13 @@ def _only_yours(path: Path) -> bool:
 
 
 def _safe_above(folder: Path) -> bool:
-    """No one else can rename or replace what is in folder or any folder above it: each is yours or root's, and one
-    that others may write to is sticky (as /tmp), so they can't move what is yours in it. Windows: always (its
-    %LOCALAPPDATA% is private to you)."""
-    if WINDOWS or not hasattr(os, "getuid"):  # (a test playing Linux on Windows: no user ids there)
+    """No one else can rename or replace what is in folder or any folder above it (paths.safe_above)."""
+    if WINDOWS:
         return True
-    for d in (folder, *folder.parents):
-        st = d.stat()  # a link above is followed: what counts is the folder the path reaches
-        if st.st_uid not in (os.getuid(), 0) or (st.st_mode & 0o022 and not st.st_mode & stat.S_ISVTX):
-            applog.note(f"ssh-keeper: {d} can be changed by others, so no keeper copy is kept under it")
-            return False
-    return True
+    why = safe_above(folder)
+    if why:
+        applog.note(f"ssh-keeper: {why}: no keeper copy is kept under it, the app's own runs")
+    return not why
 
 
 def _copy_ok(home: Path, name: str, tag: str) -> bool:

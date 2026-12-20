@@ -33,7 +33,7 @@ from pathlib import Path
 
 from ..core import applog, ssh_bridge
 from ..core.config import ClusterConfig
-from ..core.paths import SSO_BIN, WINDOW_ID, WINDOWS, resources_dir, runtime_dir
+from ..core.paths import SSO_BIN, WINDOW_ID, WINDOWS, resources_dir, runtime_dir, safe_above
 from ..core.text import t
 from . import key_page_proxy, vpn_android, vpn_helper
 from .vpn import VpnError
@@ -173,6 +173,9 @@ def lasting(oc: Path, tunnel: Path, log: Callable[[str], None] | None = None) ->
     copied (a full disk), the programs where they are."""
     files = _files(oc, tunnel)
     try:
+        above = _copies().parent.parent  # ~/.local/share, %LOCALAPPDATA%: not HPC Hub's to change (the keeper's too)
+        if not WINDOWS and above.exists() and (why := safe_above(above)):
+            raise OSError(why)
         key = tuple((str(f), f.stat().st_size, f.stat().st_mtime_ns) for f, _ in files)
         home, seen = _made.get(key, (None, ()))
         # the copy as it was last checked (its files' sizes and times): anything else is hashed again, and
