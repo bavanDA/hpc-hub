@@ -255,8 +255,19 @@ def test_the_repo_info_names_a_changed_non_ascii_file_as_it_is(paper):
     git(paper, "mv", "my paper.tex", "new \u4e2d.tex")
     (paper / "\tnew.tex").write_text("new\n")
     info = latex_git.info(LocalShell(), str(paper))
-    assert sorted(info.changes) == sorted([" M caf\u00e9.tex", "R  my paper.tex -> new \u4e2d.tex", "?? \tnew.tex"]), \
-        info.changes
+    got = sorted((c.status, c.old_path, c.path) for c in info.changes)
+    assert got == sorted([(" M", "", "caf\u00e9.tex"), ("R ", "my paper.tex", "new \u4e2d.tex"),
+                          ("??", "", "\tnew.tex")]), info.changes
+
+
+@on_linux_cluster
+def test_the_repo_info_keeps_a_name_with_an_arrow_in_one_piece(paper):
+    """A name holding " -> " is one name, renamed or not: the changes are fields, not a joined line."""
+    (paper / "a -> b.tex").write_text("new\n")
+    git(paper, "mv", "my paper.tex", "x -> y.tex")
+    info = latex_git.info(LocalShell(), str(paper))
+    got = sorted((c.status, c.old_path, c.path) for c in info.changes)
+    assert ("??", "", "a -> b.tex") in got and ("R ", "my paper.tex", "x -> y.tex") in got, info.changes
 
 
 @on_linux_cluster
@@ -328,3 +339,46 @@ def test_branch_and_folder_names_never_move_the_splits(tmp_path, marker):
     assert [c.subject for c in latex_git.info(LocalShell(), str(r)).history] == [marker, "first"]
     assert [c["subject"] for c in commits.log(LocalShell(), str(r))] == [marker, "first"]
     assert {f["path"] for f in diff.changes(LocalShell(), str(r))["files"]} == {"main.tex", f"new{marker}.tex"}
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("name", ["foo => bar.tex", "{a => b}.tex", "dir/{x => y}/z.tex"])
+def test_a_name_that_looks_like_a_rename_is_listed_as_it_is(tmp_path, name):
+    """A file whose name has " => " in it, with or without braces, is listed by its own name, in a commit's files
+    and in the files not committed yet."""
+    r = repo(tmp_path)
+    (r / name).parent.mkdir(parents=True, exist_ok=True)
+    (r / name).write_text("one\n")
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "odd")
+    assert [f["path"] for f in commits.commit(LocalShell(), str(r), "HEAD")["files"]] == [name]
+    (r / name).write_text("one\ntwo\n")
+    assert [c["path"] for c in state(LocalShell(), str(r))["changes"]] == [name]
+    git(r, "mv", name, "plain.tex")
+    git(r, "commit", "-qm", "renamed")
+    assert [f["path"] for f in commits.commit(LocalShell(), str(r), "HEAD")["files"]] == ["plain.tex"]
+
+
+@on_linux_cluster
+def test_a_users_git_settings_do_not_change_what_the_readers_see(tmp_path):
+    """Settings in the user's git config that change git's output (no a/ and b/ prefixes, other prefixes, signatures
+    shown in the log, colors) leave what the Papers read the same."""
+    r = repo(tmp_path)
+    git(r, "mv", "main.tex", "two words.tex")
+    git(r, "commit", "-qm", "renamed")
+    (r / "two words.tex").write_text("x\ny\n")
+    (r / "new one.tex").write_text("n\n")
+    for key, value in [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("diff.srcPrefix", "s/"),
+                       ("diff.dstPrefix", "d/"), ("log.showSignature", "true"), ("color.ui", "always"),
+                       ("color.diff", "always"), ("diff.renames", "false"), ("status.showUntrackedFiles", "no")]:
+        git(r, "config", key, value)
+    files = {f["path"]: f for f in diff.changes(LocalShell(), str(r))["files"]}
+    assert set(files) == {"two words.tex", "new one.tex"}, files
+    assert files["two words.tex"]["status"] == "M" and files["new one.tex"]["status"] == "A"
+    done = commits.commit(LocalShell(), str(r), "HEAD")
+    assert done["subject"] == "renamed" and [f["path"] for f in done["files"]] == ["two words.tex"]
+    shown = diff.changes(LocalShell(), str(r), frm="HEAD~1", to="HEAD")["files"]
+    assert [(f["old_path"], f["path"]) for f in shown] == [("main.tex", "two words.tex")], shown
+    info = latex_git.info(LocalShell(), str(r))
+    assert sorted((c.status, c.path) for c in info.changes) == [(" M", "two words.tex"), ("??", "new one.tex")]
+    assert [c.subject for c in info.history] == ["renamed", "first"]

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { clean, forgetDisk, LINE_MAX, PER_MINUTE, QUEUE_MAX, setDiskSink, TRIES, RETRY_MS, waiting } from './diskLog'
+import { clean, cutWords, forgetDisk, LINE_MAX, PER_MINUTE, QUEUE_MAX, setDiskSink, TRIES, RETRY_MS, waiting, WORD_MAX } from './diskLog'
 import { caughtLines, forgetAll, noteCaught, noted } from './recent'
 
 let sent: string[]
@@ -198,6 +198,25 @@ describe('what is written', () => {
 
   it('keeps a quoted secret in its quotes, so what follows stays', () => {
     expect(clean("Login(username='jdoe', password='s3cret-pw') ok")).toBe("Login(username='jdoe', password='<hidden>') ok")
+  })
+
+  it('hides a quoted value whole when it is cut before its closing quote or holds an escaped quote', () => {
+    expect(clean('password="correct horse battery')).toBe('password="<hidden>')
+    expect(clean("api_key='one two\nnext line")).toBe("api_key='<hidden> | next line")
+    expect(clean('api_key: "abc\\"def" tail')).toBe('api_key: "<hidden>" tail')
+    const out = clean(`${'x'.repeat(LINE_MAX * 4 - 20)} password="correct horse battery staple" tail`)
+    expect(out).not.toContain('correct')
+    expect(out).not.toContain('horse')
+  })
+
+  it('cuts a long line in about the time it takes to read it', () => {
+    const line = `${'x'.repeat(WORD_MAX)} ${'y'.repeat(100)}`
+    const start = performance.now()
+    for (let i = 0; i < 50; i++) {
+      expect(cutWords(line, WORD_MAX + 50)).toBe(line)
+      expect(cutWords('x'.repeat(3 * WORD_MAX), 2 * WORD_MAX)).toBe('x'.repeat(2 * WORD_MAX))
+    }
+    expect(performance.now() - start).toBeLessThan(1000)
   })
 
   it('hides a private key whole', () => {

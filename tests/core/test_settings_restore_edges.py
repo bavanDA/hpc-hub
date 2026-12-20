@@ -148,3 +148,31 @@ def test_files_that_round_trip_through_json_come_back_as_json(home):
     folder, _ = home
     backup.restore({"files": {"projects.json": json.dumps({"x": [1, "é"]})}, "logins": []})
     assert json.loads((folder / "projects.json").read_text()) == {"x": [1, "é"]}
+
+
+@pytest.mark.parametrize("name", ["clusters.toml", "app.toml"])
+def test_what_a_backup_holds_is_said_when_a_file_is_nested_too_deep(name):
+    """What a backup holds (inspect, export) is said even when a settings file in it is nested past what the TOML
+    reader can follow: the clusters are then not named."""
+    deep = "x = " + "[" * 3000 + "1" + "]" * 3000 + "\n"
+    got = backup.summary({"files": {name: deep}, "logins": []})
+    assert got["files"] == [name] and got["clusters"] == []
+
+
+def test_text_the_app_saves_from_elsewhere_is_one_line_so_a_backup_of_it_imports(home):
+    """A value the app takes from elsewhere (a Globus collection's name) and saves holds no control character, so the
+    settings it saves always import again."""
+    folder, _ = home
+    c = config.default_clusters()[0]
+    c.globus.collection_name = "NJIT\nWulver\x1b[0m\x7f"
+    config.save([c], folder / "clusters.toml")
+    app = config.AppSettings()
+    app.browser_profile = "Uni\tLab\r"
+    config.save_app(app, folder / "app.toml")
+    files = {n: (folder / n).read_text() for n in ("clusters.toml", "app.toml")}
+    for text in files.values():
+        assert "\\u00" not in text and "\\u007f" not in text, text
+    backup.restore({"files": files, "logins": []})
+    loaded = {x.id: x for x in config.load(folder / "clusters.toml")}[c.id]
+    assert loaded.globus.collection_name == "NJITWulver[0m"
+    assert config.load_app(folder / "app.toml").browser_profile == "UniLab"

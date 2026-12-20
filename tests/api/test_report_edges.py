@@ -182,3 +182,72 @@ def test_the_owners_changes_nested_too_deep_get_an_answer(inbox, path):
     except (urllib.error.URLError, ConnectionError) as e:
         raise AssertionError(f"no answer: {e!r}") from None
     assert 400 <= code < 500
+
+
+@pytest.mark.parametrize("path", ["/v1/reports", "/v1/bugs", "/v1/label"])
+@pytest.mark.parametrize("length", ["9" * 5000, "0" * 5000 + "10", "1" * 10])
+def test_a_content_length_with_too_many_digits_is_too_big(inbox, path, length):
+    """A Content-Length longer than nine digits is too big, whatever its value, and gets that answer."""
+    import http.client
+    base, _ = inbox
+    c = http.client.HTTPConnection("127.0.0.1", int(base.rsplit(":", 1)[1]), timeout=10)
+    c.putrequest("POST", path)
+    c.putheader("Content-Length", length)
+    c.putheader("Authorization", "Bearer test-owner-key")
+    c.endheaders()
+    try:
+        status = c.getresponse().status
+    except (http.client.RemoteDisconnected, ConnectionError) as e:
+        raise AssertionError(f"no answer: {e!r}") from None
+    finally:
+        c.close()
+    assert status == 413
+
+
+class _NoWrites:
+    """The inbox's database when the disk refuses writes: reads work, every change raises sqlite3's error."""
+
+    def __init__(self, con):
+        self._con = con
+
+    def execute(self, sql, *args):
+        import sqlite3
+        if sql.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")):
+            raise sqlite3.OperationalError("disk I/O error")
+        return self._con.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._con, name)
+
+
+def _owner_post(base: str, path: str, body: dict) -> int:
+    req = urllib.request.Request(base + path, data=json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer test-owner-key"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def test_a_report_that_cannot_be_kept_is_a_503_and_leaves_no_screenshot(inbox, tmp_path, monkeypatch):
+    import base64
+    base, mod = inbox
+    monkeypatch.setattr(mod.Inbox, "con", _NoWrites(mod.Inbox.con))
+    shot = mod.PNG + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 32).decode()
+    code, out = _post(base, json.dumps({"kind": "user", "text": "Files page is empty", "screenshot": shot}).encode())
+    assert code == 503, out
+    shots = tmp_path / "state" / "shots"
+    assert not (shots.is_dir() and list(shots.iterdir()))
+
+
+@pytest.mark.parametrize("path, body", [("/v1/bugs", {"id": "files-empty", "title": "Files page is empty"}),
+                                        ("/v1/label", {"report": "20261219-abcdef", "bug": ""})])
+def test_a_board_change_that_cannot_be_kept_is_a_503(inbox, monkeypatch, path, body):
+    base, mod = inbox
+    with mod._db_lock:
+        mod.Inbox.con.execute("INSERT INTO reports (id, received, who, kind, text) VALUES "
+                              "('20261219-abcdef', 1, 'x', 'user', 'y')")
+        mod.Inbox.con.commit()
+    monkeypatch.setattr(mod.Inbox, "con", _NoWrites(mod.Inbox.con))
+    assert _owner_post(base, path, body) == 503

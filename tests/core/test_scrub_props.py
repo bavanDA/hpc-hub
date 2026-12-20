@@ -140,3 +140,35 @@ def test_quoted_secrets_keep_their_quotes_so_what_follows_stays():
                 + rng.choice(AFTER) + random_text(rng, 8, chars=ALNUM + " ).,"))
         once = scrub(line)
         assert f"password={quote}<hidden>{quote}" in once and scrub(once) == once, (case, line, once)
+
+
+def test_cutting_a_long_line_takes_no_longer_than_reading_it():
+    """The cut looks back at most one word: a line of 8192 characters with no space, then a space, cut just past it,
+    takes about as long as a short one."""
+    import time
+
+    from hpc_hub.core.scrub import WORD_MAX, cut_words
+    line = "x" * WORD_MAX + " " + "y" * 100
+    start = time.perf_counter()
+    for _ in range(50):
+        assert cut_words(line, WORD_MAX + 50) == line
+        assert cut_words("x" * (3 * WORD_MAX), 2 * WORD_MAX) == "x" * (2 * WORD_MAX)
+    assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("line, kept", [
+    ('password="correct horse battery', 'password="<hidden>'),  # cut before its closing quote
+    ("api_key='one two", "api_key='<hidden>"),
+    ('api_key: "abc\\"def" tail', 'api_key: "<hidden>" tail'),  # an escaped quote inside
+    ('token="a\\\\" next', 'token="<hidden>" next'),
+])
+def test_a_quoted_value_is_hidden_whole_even_cut_or_with_escaped_quotes(line, kept):
+    assert scrub(line) == kept
+    assert scrub(scrub(line)) == kept
+
+
+def test_a_quoted_secret_the_cut_goes_through_is_hidden():
+    from hpc_hub.core.scrub import cut_words
+    text = "x" * 9990 + ' password="correct horse battery staple" tail'
+    out = scrub(cut_words(text, 10000))
+    assert "correct" not in out and "horse" not in out
