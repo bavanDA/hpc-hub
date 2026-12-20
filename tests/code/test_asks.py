@@ -131,3 +131,15 @@ def test_cancel_stops_the_agent_and_puts_files_back(repo):
     (st,) = asks.parse_list(subprocess.run(["bash", "-c", asks.list_command(ask_id=a.id)], env=env,
                                            capture_output=True, text=True).stdout)
     assert st.state == "cancelled" and st.detail == "Stopped"
+
+
+def test_git_in_the_run_never_starts_a_file_system_monitor(repo):
+    """The repository's own config can name a program for core.fsmonitor; the run's git commands, and the agent's,
+    never start it."""
+    marker = repo / "monitor-ran"
+    monitor = repo / "proj" / ".git" / "monitor.sh"
+    monitor.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    monitor.chmod(0o700)
+    subprocess.run(["git", "-C", str(repo / "proj"), "config", "core.fsmonitor", str(monitor)], check=True)
+    r = run(repo, 'git status > /dev/null; printf "Fine.\\n" > "$OUT/answer.md"')
+    assert r.state == "done" and not marker.exists()

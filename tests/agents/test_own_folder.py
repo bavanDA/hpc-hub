@@ -4,10 +4,16 @@ above it. The run starts the agent only when those files are yours alone, and st
 any of them can be changed by someone else (another owner, other-writable, or group-writable for a group that isn't
 yours alone)."""
 
+import errno
+import importlib.util
+import json
 import os
 import shlex
+import shutil
+import struct
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -87,3 +93,173 @@ def test_every_unattended_runner_checks_its_folder():
         assert "hpchub_own_folder()" in script
         check_at = script.index("\nhpchub_own_folder ")  # the call, on its own line
         assert script.index("hpchub_own_folder()") < check_at < script.index(agent)  # after cd, before the agent
+
+
+# --- what the check looks at, at any depth ----------------------------------------------------------------------
+
+def bad(folder, home, *extra):
+    res = subprocess.run(["bash", "-c", f"{ask_all.OWN_FOLDER}\ncd {shlex.quote(str(folder))} && hpchub_own_folder "
+                          + " ".join(shlex.quote(str(x)) for x in extra)],
+                         env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=120)
+    assert res.returncode in (0, 1), res
+    return res.stderr if res.returncode else ""
+
+
+def open_file(path, text="Notes.\n", mode=0o666):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    os.chmod(path, mode)
+
+
+def test_a_skill_file_deep_in_claudes_folder_counts(project, tmp_path):
+    open_file(project / ".claude" / "skills" / "plots" / "scripts" / "run.sh")
+    assert "run.sh" in bad(project, tmp_path)
+
+
+def test_a_hook_script_outside_claudes_folder_counts(project, tmp_path):
+    (project / ".claude").mkdir()
+    hooks = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+                                                                     "command": "bash tools/check.sh"}]}]}}
+    (project / ".claude" / "settings.json").write_text(json.dumps(hooks))
+    open_file(project / "tools" / "check.sh", "#!/bin/sh\n")
+    assert "check.sh" in bad(project, tmp_path)
+
+
+def test_an_mcp_server_program_counts(project, tmp_path):
+    (project / ".mcp.json").write_text(json.dumps({"mcpServers": {"notes": {"command": "./srv/notes.py"}}}))
+    open_file(project / "srv" / "notes.py", "print()\n")
+    assert "notes.py" in bad(project, tmp_path)
+
+
+def test_claude_md_in_a_subfolder_counts(project, tmp_path):
+    open_file(project / "analysis" / "figures" / "CLAUDE.md")
+    assert "figures" in bad(project, tmp_path)
+
+
+def test_a_claude_folder_that_links_to_nothing_stops_the_run(project, tmp_path):
+    (project / ".claude").symlink_to(tmp_path / "not-there-yet")
+    assert "link to nothing" in bad(project, tmp_path)
+
+
+@pytest.mark.parametrize("mode", [0o777, 0o757])
+def test_a_folder_others_can_write_stops_the_run(project, tmp_path, mode):
+    os.chmod(project, mode)
+    assert str(project) in bad(project, tmp_path)
+
+
+def test_a_subfolder_others_can_write_stops_the_run(project, tmp_path):
+    (project / "shared").mkdir()
+    os.chmod(project / "shared", 0o777)
+    assert "shared" in bad(project, tmp_path)
+
+
+def test_a_folder_above_others_can_write_stops_the_run(project, tmp_path):
+    os.chmod(project.parent, 0o777)
+    assert str(project.parent) in bad(project, tmp_path)
+
+
+def test_a_sticky_folder_above_is_fine(project, tmp_path):
+    os.chmod(project.parent, 0o1777)  # as /tmp: others can't replace what is yours in it
+    assert bad(project, tmp_path) == ""
+
+
+def test_git_config_others_can_change_counts(project, tmp_path):
+    open_file(project / ".git" / "config", "[core]\n")
+    assert "config" in bad(project, tmp_path)
+
+
+def test_a_folder_given_must_be_yours_alone(project, tmp_path):
+    out = tmp_path / "answers"
+    out.mkdir()
+    os.chmod(out, 0o777)
+    assert "answers" in bad(project, tmp_path, out)
+    os.chmod(out, 0o700)
+    assert bad(project, tmp_path, out) == ""
+
+
+def test_a_folder_too_big_to_check_in_time_stops_the_run(project):
+    for i in range(20):
+        (project / f"d{i}").mkdir()
+    with pytest.raises(check_module().Bad, match="more files"):
+        check_module().Check(limit=10).run(str(project))
+
+
+# --- who may write: ACLs ------------------------------------------------------------------------------------------
+
+def check_module():
+    spec = importlib.util.spec_from_file_location("own_folder", ask_all.OWN_FOLDER_FILE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def nfs4(*aces):
+    """An NFSv4 ACL as system.nfs4_acl holds it: (type, flag, mask, who) each."""
+    out = struct.pack(">I", len(aces))
+    for kind, flag, mask, who in aces:
+        w = who.encode()
+        out += struct.pack(">IIII", kind, flag, mask, len(w)) + w + b"\0" * (-len(w) % 4)
+    return out
+
+
+def posix(*entries):
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", tag, perm, ident) for tag, perm, ident in entries)
+
+
+ME = os.getuid()
+OTHER = 4242424  # a made-up uid and gid nobody here has
+ST = types.SimpleNamespace(st_uid=ME, st_gid=ME, st_mode=0o100644)
+
+
+def test_an_nfs4_acl_that_lets_someone_else_write_counts():
+    c = check_module().Check(me=ME, my_group=ME)
+    write, read = 0x2, 0x1
+    assert c.nfs4_ok(nfs4((0, 0, 0x1e019f, "OWNER@"), (0, 0, read, "GROUP@"), (0, 0, read, "EVERYONE@")), ST)
+    assert not c.nfs4_ok(nfs4((0, 0, write, "EVERYONE@")), ST)
+    assert not c.nfs4_ok(nfs4((0, 0, write, str(OTHER))), ST)  # a named user
+    assert not c.nfs4_ok(nfs4((0, 0x40, write, str(OTHER))), ST)  # a named group
+    assert not c.nfs4_ok(nfs4((0, 0, write, "jdoe-not-a-user@example.edu")), ST)  # a name nobody here has
+    assert c.nfs4_ok(nfs4((0, 0, write, str(ME))), ST)
+    assert c.nfs4_ok(nfs4((0, 0x8, write, "EVERYONE@")), ST)  # inherit only: for new files, which are checked
+    assert c.nfs4_ok(nfs4((1, 0, write, "EVERYONE@")), ST)  # a deny entry grants nothing
+    assert not c.nfs4_ok(nfs4((0, 0, write, "EVERYONE@"))[:-3], ST)  # cut short: can't tell
+
+
+def test_the_owner_of_a_folder_above_may_write():
+    """They can rename the folder and put another in its place anyway (on Wulver the PI owns the project)."""
+    c = check_module().Check(me=ME, my_group=ME)
+    c.trusted.add(OTHER)
+    assert c.nfs4_ok(nfs4((0, 0, 0x2, str(OTHER))), ST)
+
+
+def test_a_posix_acl_that_lets_someone_else_write_counts():
+    c = check_module().Check(me=ME, my_group=ME)
+    assert c.posix_ok(posix((1, 6, 0xFFFFFFFF), (4, 4, 0xFFFFFFFF), (0x20, 4, 0xFFFFFFFF)))
+    assert not c.posix_ok(posix((1, 6, 0xFFFFFFFF), (8, 6, OTHER)))
+    assert not c.posix_ok(posix((1, 6, 0xFFFFFFFF), (2, 2, OTHER)))
+    assert c.posix_ok(posix((2, 6, ME), (8, 4, OTHER)))
+
+
+def test_an_acl_that_cant_be_read_counts(tmp_path, monkeypatch):
+    f = tmp_path / "CLAUDE.md"
+    f.write_text("Notes.\n")
+    mod = check_module()
+    c = mod.Check(me=ME, my_group=ME)
+    if not hasattr(mod.os, "listxattr"):
+        pytest.skip("Linux's extended attributes")
+    monkeypatch.setattr(mod.os, "listxattr", lambda p: ["system.richacl"])
+    assert not c.acl_ok(str(f), os.stat(f))
+
+    def refuse(p, name):
+        raise OSError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(mod.os, "listxattr", lambda p: ["system.posix_acl_access"])
+    monkeypatch.setattr(mod.os, "getxattr", refuse)
+    assert not c.acl_ok(str(f), os.stat(f))
+
+
+def test_a_file_shared_by_acl_stops_the_run(project, tmp_path):
+    f = project / "CLAUDE.md"
+    f.write_text("Notes.\n")
+    if shutil.which("setfacl") is None or subprocess.run(["setfacl", "-m", "u:nobody:rw", str(f)]).returncode:
+        pytest.skip("POSIX ACLs here")
+    assert "CLAUDE.md" in bad(project, tmp_path)
