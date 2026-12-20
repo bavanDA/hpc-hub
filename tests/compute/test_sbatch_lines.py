@@ -55,8 +55,9 @@ def test_a_hand_written_extra_option_with_a_newline_is_refused_before_sbatch(tmp
     f = tmp_path / "clusters.toml"
     f.write_text(f'[clusters.{cid}.profile]\nextra_args = "--comment=\'a\\nhostname\'"\n')
     p = next(c for c in config.load(f) if c.id == cid).profile
-    with pytest.raises(SlurmError, match="one line"):
-        slurm_args.checked(p)
+    assert "\n" not in p.extra_args  # config.load leaves such a value out
+    with pytest.raises(SlurmError, match="one line"):  # and a profile that holds one anyway is refused
+        slurm_args.checked(ComputeProfile(extra_args="--comment='a\nhostname'"))
     for bad in ("a\rb", "a\x00b", "a\x1bb"):  # no other control character either
         with pytest.raises(SlurmError, match="one line"):
             slurm_args.directive(f"--comment={bad}")
