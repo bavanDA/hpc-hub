@@ -362,3 +362,31 @@ def test_the_helper_scripts_run_the_script_they_are_told_of():
 def test_the_read_aloud_workers_are_run_from_checked_copies(module):
     src = (ROOT / module).read_text(encoding="utf-8")
     assert "str(WORKER)" not in src and "bundled.pinned(WORKER)" in src
+
+
+@linux
+def test_openconnect_is_given_the_sign_in_window_and_its_script_as_checked_copies(repo_as_program, monkeypatch):
+    from hpc_hub.connect import vpn
+    from hpc_hub.core.config import ClusterConfig, VpnSettings
+    from hpc_hub.core.paths import SSO_BIN
+
+    cfg = ClusterConfig(id="example", name="Example", host="login.example.edu",
+                        vpn=VpnSettings(enabled=True, gateway="vpn.example.edu"))
+    v = vpn.Vpn(cfg, lambda _: None)
+    v.external_browser = str(SSO_BIN)
+    seen = []
+
+    def fake_run(argv, answer, log, **k):
+        seen.append((argv, k))
+        return 1, [], []
+
+    monkeypatch.setattr(vpn, "run_interactive", fake_run)
+    monkeypatch.setattr(vpn, "end_stale_sign_ins", lambda: None)
+    with pytest.raises(vpn.VpnError):
+        v.authenticate("jdoe", "pw", lambda _: None, lambda: None, env={"HOME": "/home/jdoe"})
+    argv, k = seen[0]
+    program = argv[argv.index("--external-browser") + 1]
+    assert program.startswith(f"/proc/{os.getpid()}/fd/") and k["with_window"]
+    script = k["env"][bundled.SSO_PY_ENV]
+    assert Path(script).read_bytes() == (ROOT / "hpc_hub" / "connect" / "sso.py").read_bytes()
+    assert k["env"]["HOME"] == "/home/jdoe"
