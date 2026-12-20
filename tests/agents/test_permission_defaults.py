@@ -3,7 +3,11 @@ use it with nobody watching, so the suggestion must not let an agent run a shell
 a program that starts other programs without a prompt (headless: without being refused). Lists saved by an older
 HPC Hub with its whole old suggestion are narrowed once; a list someone chose is kept."""
 
+import ast
 import json
+import re
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -93,3 +97,45 @@ def test_migrate_leaves_a_chosen_list_and_a_fresh_cluster_alone(cluster_home):
     before = (cluster_home / perms.SETTINGS).read_text()
     assert perms.migrate(LocalShell()) is False
     assert (cluster_home / perms.SETTINGS).read_text() == before
+
+
+# The list each release suggested, all ticked (GROUPS at each tag, `git show <tag>:hpc_hub/agents/permissions.py`).
+UP_TO_0_2_6 = set("""awk basename bash biber bibtex cat cd chmod claude cmake cmp codex column comm cp curl cut date
+    df diff dirname du echo env export file find free g++ gcc gdb gh git grep gunzip gzip head hostname jq kill
+    latexmk ldd less ln ls lscpu make md5sum mkdir ml module mv nl nproc nvcc od paste pdfinfo pdflatex pdftoppm
+    pdftotext perf pgrep pkill printenv printf ps pwd python python3 quota readlink realpath rg rmdir rsync sacct
+    sacctmgr sbatch scontrol scp sed seff seq sh sha256sum sinfo sleep sort source sprio squeue sreport srun ssh sshare
+    sstat stat strings tac tail tar tee test timeout touch tr tree true type ulimit uniq unzip wc wget which xargs xxd
+    zcat zip""".split())
+RELEASES = {"v0.1.0": UP_TO_0_2_6, "v0.2.0": UP_TO_0_2_6, "v0.2.2": UP_TO_0_2_6, "v0.2.3": UP_TO_0_2_6,
+            "v0.2.4": UP_TO_0_2_6, "v0.2.5": UP_TO_0_2_6, "v0.2.6": UP_TO_0_2_6,
+            "v0.2.7": UP_TO_0_2_6 | {"hpchub-size"}, "v0.2.8": UP_TO_0_2_6 | {"hpchub-size"},
+            "v0.2.9": UP_TO_0_2_6 | {"hpchub-size"}, "v0.2.10": UP_TO_0_2_6 | {"hpchub-size"}}
+
+
+@pytest.mark.parametrize("release", sorted(RELEASES))
+def test_the_list_each_release_suggested_is_narrowed(release):
+    p = perms.parse(saved(RELEASES[release] | {"trash", "conda"}), json.dumps({"trash": True, "ask": ["scancel"]}))
+    assert p.migrated, release
+    assert p.allowed == perms.defaults() | {"trash", "conda"}
+
+
+def _tagged_lists() -> dict:
+    root = Path(__file__).resolve().parents[2]
+    tags = subprocess.run(["git", "tag", "--list", "v*"], cwd=root, capture_output=True, text=True).stdout.split()
+    out = {}
+    for tag in tags:
+        res = subprocess.run(["git", "show", f"{tag}:hpc_hub/agents/permissions.py"], cwd=root, capture_output=True,
+                             text=True)
+        m = re.search(r"^GROUPS = \[\n(.*?)^\]", res.stdout, re.S | re.M)
+        if res.returncode == 0 and m and "return set(KNOWN)" in res.stdout:  # all ticked: that release's suggestion
+            out[tag] = {c for group in ast.literal_eval("[" + m.group(1) + "]") for c in group[-1].split()}
+    return out
+
+
+def test_the_release_table_matches_the_tagged_releases():
+    tagged = _tagged_lists()
+    if not tagged:
+        pytest.skip("no release tags in this checkout")
+    for tag, commands in tagged.items():
+        assert RELEASES.get(tag) == commands, tag
