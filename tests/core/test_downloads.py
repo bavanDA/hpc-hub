@@ -55,7 +55,7 @@ def test_cluster_folder_and_open_guard(tmp_path, monkeypatch):
     monkeypatch.setattr(downloads.sys, "platform", "linux")  # xdg-open; Windows opens with os.startfile
     opened = []
     monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: opened.append(argv) or Done())
-    page = folder / "a.html"
+    page = folder / "a.pdf"
     page.write_text("hi")
     downloads.open_here(str(page))
     assert opened and opened[0][-1] == str(page)
@@ -86,7 +86,7 @@ def test_show_in_folder(tmp_path, monkeypatch, platform, want):
 def _saved(tmp_path, monkeypatch):
     monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
     monkeypatch.setattr(downloads.sys, "platform", "linux")
-    page = downloads.cluster_folder("wulver") / "a.html"
+    page = downloads.cluster_folder("wulver") / "a.pdf"
     page.write_text("hi")
     return page
 
@@ -117,19 +117,20 @@ def test_an_opener_that_fails_is_logged(tmp_path, monkeypatch):
     assert lines == ["xdg-open couldn't open a saved file (exit code 4)"]
 
 
-def test_open_here_uses_chosen_chrome_profile_for_html_pages(tmp_path, monkeypatch):
-    page = _saved(tmp_path, monkeypatch)
-    pdf = page.parent / "notes.pdf"
-    pdf.write_bytes(b"%PDF-1.5")
+def test_a_fetched_page_opens_in_the_chosen_chrome_profile(tmp_path, monkeypatch):
+    pdf = _saved(tmp_path, monkeypatch)
+    page = pdf.parent / "pages" / "out-1a2b3c" / "index.html"
+    page.parent.mkdir(parents=True)
+    page.write_text("<p>hi</p>")
     chrome_calls, sys_calls = [], []
     monkeypatch.setattr(downloads.browser, "open_file",
                         lambda p, prof: chrome_calls.append((p, prof)) or p.suffix == ".html")
     monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: sys_calls.append(argv) or Done())
-    downloads.open_here(str(page), profile="Work")
+    downloads.open_page(str(page), profile="Work")
     assert chrome_calls == [(page, "Work")] and sys_calls == []
-    # non-HTML files still use the system app, and an empty profile skips Chrome
+    # other files still use the system app, and an empty profile skips Chrome
     downloads.open_here(str(pdf), profile="Work")
-    downloads.open_here(str(page), profile="")
+    downloads.open_page(str(page), profile="")
     assert [c[-1] for c in sys_calls] == [str(pdf), str(page)]
 
 
@@ -146,6 +147,7 @@ def test_open_here_never_starts_a_file_that_can_run_a_program(tmp_path, monkeypa
     started = []
     monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: started.append(argv) or Done())
     monkeypatch.setattr(downloads.os, "startfile", lambda p, *a: started.append(["startfile", p]), raising=False)
+    monkeypatch.setattr(downloads.subprocess, "run", lambda *a, **k: None)  # macOS's quarantine mark
     f = downloads.cluster_folder("wulver") / name
     f.write_text("echo hi")
     got = downloads.open_here(str(f))
@@ -154,7 +156,7 @@ def test_open_here_never_starts_a_file_that_can_run_a_program(tmp_path, monkeypa
     assert started, "shown in its folder"
 
 
-@pytest.mark.parametrize("name", ["thesis.pdf", "plot.PNG", "notes.md", "data.csv", "a.html", "slides.pptx",
+@pytest.mark.parametrize("name", ["thesis.pdf", "plot.PNG", "notes.md", "data.csv", "slides.pptx",
                                   "run.ipynb", "log.txt"])
 def test_open_here_opens_documents_without_their_exec_bit(tmp_path, monkeypatch, name):
     """documents still open with this computer's app for them; a saved copy never keeps an exec bit."""
@@ -197,15 +199,12 @@ def _saved_file(tmp_path, monkeypatch, platform, name, mode=0o644):
 
 @pytest.mark.parametrize("name", ["fig.eps", "a.odt", "b.ods", "c.odp", "d.odg", "e.xml", "page.html", "p.htm",
                                   "plot.svg"])
-@pytest.mark.xfail(strict=True, reason="these types are in the open list, though their apps run what is in them "
-                   "(PostScript, macros, script in a page)")
 def test_open_here_shows_files_whose_apps_run_what_is_in_them(tmp_path, monkeypatch, name):
     f, started, _ = _saved_file(tmp_path, monkeypatch, "linux", name)
     assert downloads.open_here(str(f)) == "shown" and started == [["xdg-open", str(f.parent)]]
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
-@pytest.mark.xfail(strict=True, reason="a file that is shown, not opened, keeps its exec bit and gets no mark")
 def test_a_file_shown_in_its_folder_is_marked_as_downloaded_too(tmp_path, monkeypatch, platform):
     f, _, ran = _saved_file(tmp_path, monkeypatch, platform, "run.command", 0o755)
     assert downloads.open_here(str(f)) == "shown"
@@ -217,7 +216,6 @@ def test_a_file_shown_in_its_folder_is_marked_as_downloaded_too(tmp_path, monkey
         assert re.fullmatch(r"0081;[0-9a-f]+;HPC Hub;", ran[0][3])
 
 
-@pytest.mark.xfail(strict=True, reason="the Mark of the Web is written in text mode, so Windows writes \\r\\r\\n")
 def test_the_mark_of_the_web_is_written_byte_for_byte(tmp_path, monkeypatch):
     f, started, _ = _saved_file(tmp_path, monkeypatch, "win32", "notes.pdf")
     monkeypatch.setattr(downloads, "open", lambda *a, **k: _text_mode_on_windows(*a, **k), raising=False)
@@ -232,7 +230,6 @@ def _text_mode_on_windows(file, mode="r", *a, newline=None, **k):
     return open(file, mode, *a, newline="\r\n", **k)
 
 
-@pytest.mark.xfail(strict=True, reason="there is no way to open a page the terminal fetched once pages are shown")
 def test_a_page_the_terminal_fetched_opens_in_the_browser(tmp_path, monkeypatch):
     """A page a terminal named (terminals.page puts it in Downloads/HPC Hub/<cluster>/pages) opens in the browser;
     open_page takes nothing else."""

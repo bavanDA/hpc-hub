@@ -111,6 +111,14 @@ def open_here(path: str) -> str:
     return downloads.open_here(path, profile=profile)
 
 
+@method("files.open_page")
+def open_page(path: str) -> None:
+    """Open a page a terminal named (terminals.page fetched it under Downloads/HPC Hub/<cluster>/pages) in the
+    browser: the default Chrome profile when one is set."""
+    app = config.load_app(config.APP_FILE)
+    downloads.open_page(path, profile=app.browser_profile if profiles_on(app) else "")
+
+
 @method("files.show_here")
 def show_here(path: str) -> None:
     """Show a file saved under Downloads/HPC Hub in this computer's file manager."""

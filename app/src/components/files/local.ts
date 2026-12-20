@@ -34,9 +34,12 @@ export async function openFolder(cluster: string): Promise<string> {
   return call<string>('files.here_folder', { cluster })  // the backend: Tauri finds none when Downloads is home
 }
 
-/** Open a file saved under Downloads/HPC Hub with this computer's app for it (a page: the browser): 'opened'. A file
- *  that can start a program (.bat, .lnk, .command, a script...) is shown in its folder instead: 'shown'. */
+/** Open a document saved under Downloads/HPC Hub with this computer's app for it: 'opened'. A file whose app could
+ *  run what is in it (.bat, .lnk, .command, a script, a page...) is shown in its folder instead: 'shown'. */
 export const openHere = (path: string) => call<'opened' | 'shown' | null>('files.open_here', { path })
+
+/** Open a page a terminal named, which terminals.page fetched, in this computer's browser. */
+export const openPage = (path: string) => call('files.open_page', { path })
 
 /** What to say after openHere answered how: nothing when it opened (an older backend answers null). */
 export const openedWords = (how: unknown, path: string) =>

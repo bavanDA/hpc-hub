@@ -72,13 +72,17 @@ def _said_when_done(proc, program: str) -> None:
 
 # What "Open on this computer" opens with this computer's app for it: documents, pictures, media and data, whose apps
 # don't run what is in them on their own. Anything else (.bat, .lnk, .hta, .exe, .command, .app, .sh, .py, .js,
-# macro documents, a file with no extension...) can start a program when opened, so it is shown in its folder
-# instead, where you decide.
+# macro documents, a file with no extension...) can start a program when opened, and pages, pictures and documents
+# whose apps run what is in them (.html .svg: script in the browser; .eps: PostScript; .xml and the OpenDocument
+# types: macros) are left to you too: shown in its folder instead, where you decide. A page a terminal named opens
+# in the browser through open_page.
 DOCUMENTS = frozenset("""
-.pdf .txt .text .md .markdown .rst .tex .bib .log .out .err .csv .tsv .json .yaml .yml .toml .ini .cfg .conf .xml
-.html .htm .svg .ipynb .png .jpg .jpeg .gif .webp .bmp .tif .tiff .heic .ico .eps .mp4 .mov .m4v .webm .mkv .avi
-.mp3 .wav .flac .ogg .m4a .docx .xlsx .pptx .odt .ods .odp .odg .rtf .epub
+.pdf .txt .text .md .markdown .rst .tex .bib .log .out .err .csv .tsv .json .yaml .yml .toml .ini .cfg .conf
+.ipynb .png .jpg .jpeg .gif .webp .bmp .tif .tiff .heic .ico .mp4 .mov .m4v .webm .mkv .avi
+.mp3 .wav .flac .ogg .m4a .docx .xlsx .pptx .rtf .epub
 """.split())
+PAGES = "pages"  # Downloads/HPC Hub/<cluster>/pages: what terminals.page fetched
+MARK_OF_THE_WEB = b"[ZoneTransfer]\r\nZoneId=3\r\n"  # Zone.Identifier, as a browser writes it: from the internet
 
 
 def is_document(p: Path) -> bool:
@@ -95,11 +99,14 @@ def _as_downloaded(p: Path) -> None:
     """Mark a saved file as one from elsewhere, as a browser marks a download: no exec bit, and on Windows the
     Mark of the Web (Office opens it in Protected View, SmartScreen looks at it), on macOS the quarantine flag."""
     try:
+        p = p.resolve()
+        if not inside_app_folder(p):  # a link out of Downloads/HPC Hub: never touch what it leads to
+            return
         if p.is_file() and p.stat().st_mode & 0o111:
             p.chmod(p.stat().st_mode & ~0o111)
         if sys.platform == "win32" and p.is_file():
-            with open(f"{p}:Zone.Identifier", "w", encoding="ascii") as fh:
-                fh.write("[ZoneTransfer]\r\nZoneId=3\r\n")
+            with open(f"{p}:Zone.Identifier", "wb") as fh:
+                fh.write(MARK_OF_THE_WEB)
         elif sys.platform == "darwin":
             flag = f"0081;{int(time.time()):x};HPC Hub;"
             subprocess.run(["xattr", "-w", "com.apple.quarantine", flag, str(p)], capture_output=True, timeout=10,
@@ -116,19 +123,38 @@ def open_here(path: str, profile: str = "") -> str:
     p = Path(path)
     if not inside_app_folder(p) or not p.exists():
         raise ValueError(t("backend.core.notSaved", path=path))
+    _as_downloaded(p)  # shown or opened: as a browser marks what it saved
     if not is_document(p):
-        applog.note(f"Open on this computer: {p.name} can start a program, so it is shown in its folder instead")
+        applog.note(f"Open on this computer: {p.name} isn't a document HPC Hub opens, so it is shown in its folder")
         show_here(path)
         return "shown"
+    _open(p, profile)
+    return "opened"
+
+
+def open_page(path: str, profile: str = "") -> None:
+    """Open a page a terminal named, which terminals.page fetched into Downloads/HPC Hub/<cluster>/pages, in the
+    browser (your default Chrome profile when one is set). Nothing else: other files go through open_here."""
+    p = Path(path)
+    try:
+        rel = p.resolve().relative_to((downloads() / APP_FOLDER).resolve())
+    except (OSError, ValueError):  # quiet: not one HPC Hub saved; said below
+        rel = None
+    if rel is None or len(rel.parts) < 3 or rel.parts[1] != PAGES or not p.is_file() \
+            or p.suffix.lower() not in browser.HTML_EXTS or p.resolve().suffix.lower() not in browser.HTML_EXTS:
+        raise ValueError(t("backend.core.notSaved", path=path))
     _as_downloaded(p)
+    _open(p, profile)
+
+
+def _open(p: Path, profile: str) -> None:
     if profile and browser.open_file(p, profile):
-        return "opened"
+        return
     if sys.platform == "win32":
-        os.startfile(str(p))  # noqa: S606 - a document's own app, as a double click would (DOCUMENTS only)
-        return "opened"
+        os.startfile(str(p))  # noqa: S606 - a document's own app, as a double click would (DOCUMENTS or a page)
+        return
     opener = "open" if sys.platform == "darwin" else "xdg-open"
     _start([opener, str(p)], start_new_session=True)
-    return "opened"
 
 
 def show_here(path: str) -> None:

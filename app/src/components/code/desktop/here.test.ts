@@ -55,6 +55,6 @@ describe('to this computer', () => {
   })
   it('Open in browser brings the page and its files, then opens it with the default browser', () => {
     expect(hook).toContain("call<string>('terminals.page', { cluster, path })")
-    expect(hook).toContain('if (inTauri) await openHere(here)')
+    expect(hook).toContain('if (inTauri) await openPage(here)')
   })
 })
