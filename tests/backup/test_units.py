@@ -313,7 +313,6 @@ def test_the_demo_shows_the_fixtures():
                                                              for n in ("summary", "plan", "result")}
 
 
-@pytest.mark.xfail(strict=True, reason="an empty item is dropped before pairing, so the next record is read as a path")
 def test_a_record_with_an_empty_path_keeps_the_next_ones_in_step():
     """find prints the start folder itself with an empty %P (a link given as the place to scan): that record still
     takes its own path item, so the records after it pair as they are."""

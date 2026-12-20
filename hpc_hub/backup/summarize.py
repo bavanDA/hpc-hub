@@ -35,7 +35,8 @@ def number(text):
 
 
 def records(stream):
-    """NUL-ended records from a binary stream, decoded as file names are (surrogates for odd bytes)."""
+    """NUL-ended records from a binary stream, decoded as file names are (surrogates for odd bytes). An empty one
+    is kept (the start folder's own %P), so the path items stay paired with their records."""
     buf = b""
     while True:
         chunk = stream.read(1 << 20)
@@ -44,8 +45,7 @@ def records(stream):
         buf += chunk
         *done, buf = buf.split(b"\0")
         for rec in done:
-            if rec:
-                yield os.fsdecode(rec)
+            yield os.fsdecode(rec)
     if buf:
         yield os.fsdecode(buf)
 
@@ -108,6 +108,8 @@ def summarize(stream, args, out):
     listing = open(os.path.join(out, "files.list0"), "wb")
     n = 0
     for f, path in entries(stream):
+        if not path:  # the place scanned itself, not a file in it
+            continue
         atime, mtime, ctime, btime = (number(x) for x in f[:4])
         size, blocks, nlink = (int(number(x)) for x in f[4:7])
         kind, target = f[7], f[8]
