@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import pytest
 
 from hpc_hub.core import applog, downloads
@@ -177,3 +180,75 @@ def test_a_link_named_as_a_document_to_a_program_is_shown_not_opened(tmp_path, m
     (folder / "notes.pdf").symlink_to(folder / "run.command")
     assert downloads.open_here(str(folder / "notes.pdf")) == "shown"
     assert started == [["open", "-R", str(folder / "notes.pdf")]]
+
+
+def _saved_file(tmp_path, monkeypatch, platform, name, mode=0o644):
+    monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
+    monkeypatch.setattr(downloads.sys, "platform", platform)
+    started, ran = [], []
+    monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: started.append(argv) or Done())
+    monkeypatch.setattr(downloads.subprocess, "run", lambda argv, **_: ran.append(argv))
+    monkeypatch.setattr(downloads.os, "startfile", lambda p, *a: started.append(["startfile", p]), raising=False)
+    f = downloads.cluster_folder("wulver") / name
+    f.write_text("x")
+    f.chmod(mode)
+    return f, started, ran
+
+
+@pytest.mark.parametrize("name", ["fig.eps", "a.odt", "b.ods", "c.odp", "d.odg", "e.xml", "page.html", "p.htm",
+                                  "plot.svg"])
+@pytest.mark.xfail(strict=True, reason="these types are in the open list, though their apps run what is in them "
+                   "(PostScript, macros, script in a page)")
+def test_open_here_shows_files_whose_apps_run_what_is_in_them(tmp_path, monkeypatch, name):
+    f, started, _ = _saved_file(tmp_path, monkeypatch, "linux", name)
+    assert downloads.open_here(str(f)) == "shown" and started == [["xdg-open", str(f.parent)]]
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+@pytest.mark.xfail(strict=True, reason="a file that is shown, not opened, keeps its exec bit and gets no mark")
+def test_a_file_shown_in_its_folder_is_marked_as_downloaded_too(tmp_path, monkeypatch, platform):
+    f, _, ran = _saved_file(tmp_path, monkeypatch, platform, "run.command", 0o755)
+    assert downloads.open_here(str(f)) == "shown"
+    assert f.stat().st_mode & 0o111 == 0
+    if platform == "win32":
+        assert Path(f"{f}:Zone.Identifier").read_bytes() == b"[ZoneTransfer]\r\nZoneId=3\r\n"
+    if platform == "darwin":
+        assert len(ran) == 1 and ran[0][:3] == ["xattr", "-w", "com.apple.quarantine"] and ran[0][4] == str(f)
+        assert re.fullmatch(r"0081;[0-9a-f]+;HPC Hub;", ran[0][3])
+
+
+@pytest.mark.xfail(strict=True, reason="the Mark of the Web is written in text mode, so Windows writes \\r\\r\\n")
+def test_the_mark_of_the_web_is_written_byte_for_byte(tmp_path, monkeypatch):
+    f, started, _ = _saved_file(tmp_path, monkeypatch, "win32", "notes.pdf")
+    monkeypatch.setattr(downloads, "open", lambda *a, **k: _text_mode_on_windows(*a, **k), raising=False)
+    assert downloads.open_here(str(f)) == "opened" and started == [["startfile", str(f)]]
+    assert Path(f"{f}:Zone.Identifier").read_bytes() == b"[ZoneTransfer]\r\nZoneId=3\r\n"
+
+
+def _text_mode_on_windows(file, mode="r", *a, newline=None, **k):
+    """open() as on Windows: text mode writes each \\n as \\r\\n unless newline is given."""
+    if "b" in mode or newline is not None:
+        return open(file, mode, *a, newline=newline, **k)
+    return open(file, mode, *a, newline="\r\n", **k)
+
+
+@pytest.mark.xfail(strict=True, reason="there is no way to open a page the terminal fetched once pages are shown")
+def test_a_page_the_terminal_fetched_opens_in_the_browser(tmp_path, monkeypatch):
+    """A page a terminal named (terminals.page puts it in Downloads/HPC Hub/<cluster>/pages) opens in the browser;
+    open_page takes nothing else."""
+    monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
+    monkeypatch.setattr(downloads.sys, "platform", "linux")
+    started = []
+    monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: started.append(argv) or Done())
+    page = downloads.cluster_folder("wulver") / "pages" / "out-1a2b3c" / "index.html"
+    page.parent.mkdir(parents=True)
+    page.write_text("<p>hi</p>")
+    downloads.open_page(str(page))
+    assert started == [["xdg-open", str(page)]]
+    other = downloads.cluster_folder("wulver") / "index.html"
+    other.write_text("<p>hi</p>")
+    script = page.parent / "run.command"
+    script.write_text("echo hi")
+    for bad in (other, script, tmp_path / "index.html"):
+        with pytest.raises(ValueError):
+            downloads.open_page(str(bad))

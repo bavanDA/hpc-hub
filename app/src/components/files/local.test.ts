@@ -14,3 +14,14 @@ describe('opening a saved file here', () => {
     expect(openedWords(null, '/x/notes.pdf')).toBe('')  // an older backend answers nothing
   })
 })
+
+describe('opening a page a terminal named', () => {
+  it.fails('asks for the page to open in the browser, not as any saved file', async () => {
+    const rpc = await import('../../rpc')
+    const local = await import('./local') as Record<string, unknown>
+    const openPage = local.openPage as (path: string) => Promise<unknown>
+    await openPage('/home/jdoe/Downloads/HPC Hub/wulver/pages/out-1a2b3c/index.html')
+    expect(rpc.call).toHaveBeenLastCalledWith('files.open_page',
+      { path: '/home/jdoe/Downloads/HPC Hub/wulver/pages/out-1a2b3c/index.html' })
+  })
+})
