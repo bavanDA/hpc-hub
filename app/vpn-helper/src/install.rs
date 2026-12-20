@@ -16,7 +16,11 @@ pub struct Install {
 }
 
 pub fn parse(args: &[String]) -> Result<Install, String> {
-    let mut a = Install { users: vec![], gateways: vec![], from: PathBuf::new() };
+    let mut a = Install {
+        users: vec![],
+        gateways: vec![],
+        from: PathBuf::new(),
+    };
     for (name, value) in options(args, &["user", "gateway", "from"])? {
         match name.as_str() {
             "user" => a.users.push(value),
@@ -60,7 +64,11 @@ fn copy_file(src: &Path, dst: &Path, meta: &fs::Metadata) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = if meta.permissions().mode() & 0o111 != 0 { 0o755 } else { 0o644 };
+        let mode = if meta.permissions().mode() & 0o111 != 0 {
+            0o755
+        } else {
+            0o644
+        };
         fs::set_permissions(dst, fs::Permissions::from_mode(mode))?;
     }
     #[cfg(not(unix))]
@@ -128,12 +136,19 @@ mod platform {
     }
 
     fn launchctl(args: &[&str]) -> Result<(), String> {
-        let out = Command::new("/bin/launchctl").args(args).output().map_err(|e| format!("launchctl: {e}"))?;
+        let out = Command::new("/bin/launchctl")
+            .args(args)
+            .output()
+            .map_err(|e| format!("launchctl: {e}"))?;
         if out.status.success() {
             return Ok(());
         }
         let err = String::from_utf8_lossy(&out.stderr);
-        Err(format!("launchctl {} failed: {}", args[0], err.lines().next().unwrap_or("").trim()))
+        Err(format!(
+            "launchctl {} failed: {}",
+            args[0],
+            err.lines().next().unwrap_or("").trim()
+        ))
     }
 
     fn xml(s: &str) -> String {
@@ -298,13 +313,21 @@ mod platform {
         let icacls = PathBuf::from(root).join("System32").join("icacls.exe");
         let out = Command::new(icacls)
             .arg(dir)
-            .args(["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])
+            .args([
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+                "*S-1-5-32-544:(OI)(CI)F",
+            ])
             .args(["*S-1-5-32-545:(OI)(CI)RX", "/Q"])
             .output()
             .map_err(|e| format!("icacls: {e}"))?;
         if !out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
-            return Err(format!("icacls failed: {}", text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")));
+            return Err(format!(
+                "icacls failed: {}",
+                text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")
+            ));
         }
         Ok(())
     }
@@ -334,15 +357,21 @@ mod platform {
                 Err(e) => return Err(format!("Can't create the service: {e}")),
             }
         };
-        let _ = service.set_description("Runs the VPN tunnel for HPC Hub (openconnect), for the gateways it was set up for.");
-        let restart = ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(5) };
+        let _ = service
+            .set_description("Runs the VPN tunnel for HPC Hub (openconnect), for the gateways it was set up for.");
+        let restart = ServiceAction {
+            action_type: ServiceActionType::Restart,
+            delay: Duration::from_secs(5),
+        };
         let _ = service.update_failure_actions(ServiceFailureActions {
             reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(86400)),
             reboot_msg: None,
             command: None,
             actions: Some(vec![restart.clone(), restart.clone(), restart]),
         });
-        service.start(&[] as &[&OsStr]).map_err(|e| format!("Can't start the service: {e}"))
+        service
+            .start(&[] as &[&OsStr])
+            .map_err(|e| format!("Can't start the service: {e}"))
     }
 
     pub fn install(a: Install) -> Result<(), String> {
@@ -377,7 +406,12 @@ mod platform {
     use super::Install;
 
     pub fn install(a: Install) -> Result<(), String> {
-        let _ = (super::fill, super::need_openconnect, super::remove_dir, super::this_program);
+        let _ = (
+            super::fill,
+            super::need_openconnect,
+            super::remove_dir,
+            super::this_program,
+        );
         crate::config::Config::new(a.users, a.gateways)?;
         Err("install is for Windows and macOS".into())
     }
@@ -399,8 +433,17 @@ mod tests {
 
     #[test]
     fn parses_install() {
-        let a = parse(&s(&["--user", "4242", "--gateway", "vpn.example.edu", "--gateway", "b.example.org", "--from", "/r/vpn"]))
-            .unwrap();
+        let a = parse(&s(&[
+            "--user",
+            "4242",
+            "--gateway",
+            "vpn.example.edu",
+            "--gateway",
+            "b.example.org",
+            "--from",
+            "/r/vpn",
+        ]))
+        .unwrap();
         assert_eq!(a.users, ["4242"]);
         assert_eq!(a.gateways, ["vpn.example.edu", "b.example.org"]);
         assert_eq!(a.from, PathBuf::from("/r/vpn"));
@@ -418,8 +461,14 @@ mod tests {
         fs::write(from.join("openconnect/lib/libx.dylib"), "lib").unwrap();
         fs::write(from.join(HELPER), "old helper").unwrap();
         copy_tree(&from, &to, 0).unwrap();
-        assert_eq!(fs::read_to_string(to.join("openconnect/lib/libx.dylib")).unwrap(), "lib");
-        assert!(!to.join(HELPER).exists(), "the helper is written from the running program instead");
+        assert_eq!(
+            fs::read_to_string(to.join("openconnect/lib/libx.dylib")).unwrap(),
+            "lib"
+        );
+        assert!(
+            !to.join(HELPER).exists(),
+            "the helper is written from the running program instead"
+        );
         fs::remove_dir_all(&base).unwrap();
     }
 }

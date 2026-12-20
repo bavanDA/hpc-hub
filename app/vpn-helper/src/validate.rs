@@ -60,7 +60,9 @@ pub fn check_url(url: &str, gateways: &[String]) -> Result<String, String> {
 
 /// A network in CIDR form, IPv4 or IPv6 ("10.0.0.0/8", "2001:db8::/32").
 pub fn is_cidr(s: &str) -> bool {
-    let Some((addr, len)) = s.split_once('/') else { return false };
+    let Some((addr, len)) = s.split_once('/') else {
+        return false;
+    };
     if len.is_empty() || len.len() > 3 || !len.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
@@ -82,7 +84,8 @@ pub fn is_domain(s: &str) -> bool {
 pub fn is_tunnel_name(s: &str) -> bool {
     (1..=32).contains(&s.len())
         && !s.starts_with('-')
-        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 pub fn is_protocol(s: &str) -> bool {
@@ -110,7 +113,9 @@ pub fn is_sid(s: &str) -> bool {
     s.len() <= 200
         && s.strip_prefix("S-1-").is_some_and(|rest| {
             !rest.is_empty()
-                && rest.split('-').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                && rest
+                    .split('-')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
         })
 }
 
@@ -151,9 +156,18 @@ mod tests {
     #[test]
     fn url_allowlist() {
         assert_eq!(check_url("https://vpn.example.edu", &gws()).unwrap(), "vpn.example.edu");
-        assert_eq!(check_url("https://VPN.Example.EDU/group", &gws()).unwrap(), "vpn.example.edu");
-        assert_eq!(check_url("HTTPS://access.example.org/", &gws()).unwrap(), "access.example.org");
-        assert_eq!(check_url("https://vpn.example.edu:443/x?y=1", &gws()).unwrap(), "vpn.example.edu");
+        assert_eq!(
+            check_url("https://VPN.Example.EDU/group", &gws()).unwrap(),
+            "vpn.example.edu"
+        );
+        assert_eq!(
+            check_url("HTTPS://access.example.org/", &gws()).unwrap(),
+            "access.example.org"
+        );
+        assert_eq!(
+            check_url("https://vpn.example.edu:443/x?y=1", &gws()).unwrap(),
+            "vpn.example.edu"
+        );
         assert!(check_url("https://evil.example.com", &gws()).is_err());
         assert!(check_url("https://vpn.example.edu.evil.com", &gws()).is_err());
         assert!(check_url("https://evil.com@vpn.example.edu", &gws()).is_err());
@@ -184,12 +198,31 @@ mod tests {
 
     #[test]
     fn cidrs() {
-        for ok in ["10.0.0.0/8", "128.235.0.0/16", "0.0.0.0/0", "1.2.3.4/32", "2001:db8::/32", "::/0", "::1/128"] {
+        for ok in [
+            "10.0.0.0/8",
+            "128.235.0.0/16",
+            "0.0.0.0/0",
+            "1.2.3.4/32",
+            "2001:db8::/32",
+            "::/0",
+            "::1/128",
+        ] {
             assert!(is_cidr(ok), "{ok}");
         }
         for bad in [
-            "10.0.0.0", "10.0.0.0/33", "10.0.0/8", "10.0.0.0/", "/8", "10.0.0.0/+8", "10.0.0.0/-1",
-            "2001:db8::/129", "host/8", "10.0.0.0/8 ", " 10.0.0.0/8", "10.0.0.0/0008", "",
+            "10.0.0.0",
+            "10.0.0.0/33",
+            "10.0.0/8",
+            "10.0.0.0/",
+            "/8",
+            "10.0.0.0/+8",
+            "10.0.0.0/-1",
+            "2001:db8::/129",
+            "host/8",
+            "10.0.0.0/8 ",
+            " 10.0.0.0/8",
+            "10.0.0.0/0008",
+            "",
         ] {
             assert!(!is_cidr(bad), "{bad}");
         }
@@ -281,7 +314,10 @@ mod props {
     /// host with each letter upper or lower case.
     fn any_case(host: &'static str) -> impl Strategy<Value = String> {
         proptest::collection::vec(any::<bool>(), host.len()).prop_map(move |up| {
-            host.chars().zip(up).map(|(c, u)| if u { c.to_ascii_uppercase() } else { c }).collect()
+            host.chars()
+                .zip(up)
+                .map(|(c, u)| if u { c.to_ascii_uppercase() } else { c })
+                .collect()
         })
     }
 
