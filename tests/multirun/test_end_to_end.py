@@ -261,7 +261,9 @@ def test_a_run_from_the_agents_first_question_to_stop(lab):
     assert visits.visit(api._up()) == 0 and visits.load() == {}  # nothing left to visit
     # the Jobs page finds the run in the project
     listed = api.runs()
-    assert [r["id"] for r in listed["runs"]] == [rid], listed  # what each listed run is, when one is too many
+    assert [r["id"] for r in listed["runs"]] == [rid], "\n".join(  # what each listed run is, when one is too many
+        f"{r['id']} folder={r['folder']} created={r['created']} jobs={r['jobs']} clusters={r['clusters']}"
+        for r in listed["runs"])
 
 
 def test_a_no_in_the_app_runs_nothing(lab):
