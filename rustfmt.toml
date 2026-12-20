@@ -1,0 +1,3 @@
+# cargo fmt for the three crates (app/src-tauri, app/vpn-helper, mobile/src-tauri; test.yml checks it): lines up to
+# 120 like the Python (ruff.toml) and the TypeScript, the rest is rustfmt's default style
+max_width = 120

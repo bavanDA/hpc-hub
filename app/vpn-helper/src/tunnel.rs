@@ -47,7 +47,7 @@ pub struct Status {
 struct Run {
     id: u64,
     child: Child,
-    exited: bool,  // reaped: its pid may be reused, so no more signals
+    exited: bool,   // reaped: its pid may be reused, so no more signals
     stopping: bool, // we asked it to stop: not an error
 }
 
@@ -76,12 +76,22 @@ fn lock(m: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 impl Tunnel {
     /// `dir` is the install folder; openconnect runs from `<dir>/openconnect`. `name` is checked by the caller.
     pub fn new(dir: PathBuf, name: String) -> Self {
-        Tunnel { dir, name, inner: Arc::default(), ops: Mutex::new(()) }
+        Tunnel {
+            dir,
+            name,
+            inner: Arc::default(),
+            ops: Mutex::new(()),
+        }
     }
 
     pub fn status(&self) -> Status {
         let i = lock(&self.inner);
-        Status { state: i.state, gateway: i.gateway.clone(), error: i.error.clone(), log: i.log.iter().cloned().collect() }
+        Status {
+            state: i.state,
+            gateway: i.gateway.clone(),
+            error: i.error.clone(),
+            log: i.log.iter().cloned().collect(),
+        }
     }
 
     /// Start openconnect for a checked request (stopping the one running first). Ok once it has started.
@@ -116,7 +126,12 @@ impl Tunnel {
             }
         };
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        i.run = Some(Run { id, child, exited: false, stopping: false });
+        i.run = Some(Run {
+            id,
+            child,
+            exited: false,
+            stopping: false,
+        });
         drop(i);
 
         // The cookie on stdin, then stdin closed. A thread, so a child that never reads can't block us.
@@ -127,8 +142,10 @@ impl Tunnel {
             }
         });
         let (done, readers) = mpsc::channel();
-        for (stream, is_err) in [(stdout.map(|s| Box::new(s) as Box<dyn Read + Send>), false),
-                                 (stderr.map(|s| Box::new(s) as Box<dyn Read + Send>), true)] {
+        for (stream, is_err) in [
+            (stdout.map(|s| Box::new(s) as Box<dyn Read + Send>), false),
+            (stderr.map(|s| Box::new(s) as Box<dyn Read + Send>), true),
+        ] {
             if let Some(stream) = stream {
                 let (inner, cookie, done) = (self.inner.clone(), up.cookie.clone(), done.clone());
                 thread::spawn(move || read_lines(&inner, id, stream, is_err, &cookie, done));
@@ -194,7 +211,14 @@ fn clean(raw: &[u8], cookie: &str) -> String {
     }
 }
 
-fn read_lines(inner: &Mutex<Inner>, id: u64, stream: Box<dyn Read + Send>, is_err: bool, cookie: &str, done: Sender<()>) {
+fn read_lines(
+    inner: &Mutex<Inner>,
+    id: u64,
+    stream: Box<dyn Read + Send>,
+    is_err: bool,
+    cookie: &str,
+    done: Sender<()>,
+) {
     let mut r = BufReader::new(stream);
     let mut buf = Vec::new();
     loop {
@@ -234,7 +258,9 @@ fn watch(inner: &Mutex<Inner>, id: u64, readers: mpsc::Receiver<()>, name: &str)
     let how = loop {
         thread::sleep(Duration::from_millis(100));
         let mut i = lock(inner);
-        let Some(run) = i.run.as_mut().filter(|r| r.id == id) else { return };
+        let Some(run) = i.run.as_mut().filter(|r| r.id == id) else {
+            return;
+        };
         match run.child.try_wait() {
             Ok(Some(status)) => {
                 run.exited = true;
@@ -249,17 +275,25 @@ fn watch(inner: &Mutex<Inner>, id: u64, readers: mpsc::Receiver<()>, name: &str)
     };
     // The readers end at EOF; wait a little for them so the last lines are in.
     let end = Instant::now() + Duration::from_secs(3);
-    while readers.recv_timeout(end.saturating_duration_since(Instant::now())).is_ok() {}
+    while readers
+        .recv_timeout(end.saturating_duration_since(Instant::now()))
+        .is_ok()
+    {}
     dns::forget(Some(name));
     let mut i = lock(inner);
-    let Some(run) = i.run.take_if(|r| r.id == id) else { return };
+    let Some(run) = i.run.take_if(|r| r.id == id) else {
+        return;
+    };
     i.state = State::Down;
     i.error = if run.stopping {
         String::new()
     } else if !i.last_err.is_empty() {
         i.last_err.clone()
     } else {
-        i.log.back().cloned().unwrap_or_else(|| format!("openconnect stopped ({how})"))
+        i.log
+            .back()
+            .cloned()
+            .unwrap_or_else(|| format!("openconnect stopped ({how})"))
     };
 }
 
@@ -272,7 +306,10 @@ pub struct Tunnels {
 
 impl Tunnels {
     pub fn new(dir: PathBuf) -> Self {
-        Tunnels { dir, all: Mutex::default() }
+        Tunnels {
+            dir,
+            all: Mutex::default(),
+        }
     }
 
     fn get(&self, name: &str) -> Option<Arc<Tunnel>> {
@@ -283,7 +320,12 @@ impl Tunnels {
     pub fn status(&self, name: &str) -> Status {
         match self.get(name) {
             Some(t) => t.status(),
-            None => Status { state: State::Down, gateway: String::new(), error: String::new(), log: Vec::new() },
+            None => Status {
+                state: State::Down,
+                gateway: String::new(),
+                error: String::new(),
+                log: Vec::new(),
+            },
         }
     }
 
@@ -298,7 +340,10 @@ impl Tunnels {
                 if all.len() >= MAX_TUNNELS {
                     return Err(format!("{MAX_TUNNELS} VPNs are already on: disconnect one first"));
                 }
-                all.insert(name.to_string(), Arc::new(Tunnel::new(self.dir.clone(), name.to_string())));
+                all.insert(
+                    name.to_string(),
+                    Arc::new(Tunnel::new(self.dir.clone(), name.to_string())),
+                );
             }
             all[name].clone()
         };
@@ -314,7 +359,13 @@ impl Tunnels {
 
     /// Stop them all, side by side (the helper is stopping).
     pub fn down_all(&self) {
-        let all: Vec<Arc<Tunnel>> = self.all.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        let all: Vec<Arc<Tunnel>> = self
+            .all
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect();
         thread::scope(|s| {
             for t in &all {
                 s.spawn(|| t.down());
@@ -343,7 +394,9 @@ mod platform {
 
     /// SIGINT: openconnect logs out and runs vpnc-script, which removes the routes and DNS.
     pub fn interrupt(child: &Child) -> bool {
-        let Ok(pid) = libc::pid_t::try_from(child.id()) else { return false };
+        let Ok(pid) = libc::pid_t::try_from(child.id()) else {
+            return false;
+        };
         unsafe { libc::kill(pid, libc::SIGINT) == 0 }
     }
 }

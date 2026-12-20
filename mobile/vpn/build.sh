@@ -163,9 +163,13 @@ OC=openconnect/openconnect
 echo "ocproxy ${OCPROXY_COMMIT:0:7}"
 unpack "ocproxy-$OCPROXY_COMMIT.tar.gz" ocproxy
 LWIP_C=$(sed -n '/^LWIP_SOURCES/,/^$/p' ocproxy/Makefile.am | grep -o '[^[:space:]]*\.c')
-(cd ocproxy && quiet ../ocproxy.log "$CC" $CFLAGS -std=gnu99 -Dunix -DIPv4 -Ilwip/src -Ilwip/src/include \
+# each flag and file a word of its own (the strings hold several, split on spaces and newlines)
+mapfile -t lwip_c <<< "$LWIP_C"
+read -ra cflags <<< "$CFLAGS"
+read -ra ldflags <<< "$LDFLAGS"
+(cd ocproxy && quiet ../ocproxy.log "$CC" "${cflags[@]}" -std=gnu99 -Dunix -DIPv4 -Ilwip/src -Ilwip/src/include \
 	-Ilwip/src/include/ipv4 -Ilwip/src/include/ipv6 -Icontrib/ports/unix/include -Isrc -I"$PREFIX/include" \
-	$LWIP_C src/ocproxy.c "$PREFIX/lib/libevent_core.a" $LDFLAGS -o ocproxy)
+	"${lwip_c[@]}" src/ocproxy.c "$PREFIX/lib/libevent_core.a" "${ldflags[@]}" -o ocproxy)
 
 if [ -n "$HOST" ]; then
 	install -m 755 "$OC" "$OUT/libhpchub_openconnect.so"
