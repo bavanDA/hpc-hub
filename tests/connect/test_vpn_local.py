@@ -970,3 +970,31 @@ def test_the_copy_is_checked_again_right_before_openconnect_runs(tmp_path, monke
     with pytest.raises(vpn_mod.VpnError):
         v.up({"COOKIE": "c", "HOST": "vpn.example.edu", "FINGERPRINT": "pin-sha256:x"})
     assert Path(v.ocproxy).read_bytes() == b"tunnel v1"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a script stands in for openconnect")
+def test_a_changed_copy_without_its_done_mark_is_still_made_again(tmp_path, monkeypatch):
+    """Whether a folder is one of HPC Hub's copies is said by where it is (in the copies folder), not by the mark
+    inside it: a copy changed and its mark taken away is made again too, before openconnect runs."""
+    from hpc_hub.connect import vpn as vpn_mod
+    res, oc, tunnel = _app(tmp_path, monkeypatch)
+    cfg = ClusterConfig(id="t", name="Test", host="fake")
+    cfg.vpn.gateway = "vpn.example.edu"
+    v = vpn_local.LocalVpn(cfg, lambda line: None)
+    home = Path(v.openconnect).parent.parent
+    assert home.parent == vpn_local._copies()
+    Path(v.openconnect).write_bytes(b"something else")
+    (home / vpn_local.DONE).unlink()
+    ran = []
+    monkeypatch.setattr(vpn_mod, "run_interactive", lambda argv, *a, **k: (ran.append(Path(argv[0]).read_bytes()),
+                                                                           (1, [], []))[1])
+    with pytest.raises(vpn_mod.VpnError):
+        v.authenticate("jdoe", "pw", ask=lambda p: None, on_duo=lambda: None)
+    assert ran == [b"openconnect v1"]
+    Path(v.ocproxy).write_bytes(b"another forwarder")
+    (Path(v.ocproxy).parent / vpn_local.DONE).unlink()
+    monkeypatch.setattr(vpn_local.LocalVpn, "_spawn", lambda self, argv: (_ for _ in ()).throw(
+        vpn_mod.VpnError("stop here")))
+    with pytest.raises(vpn_mod.VpnError):
+        v.up({"COOKIE": "c", "HOST": "vpn.example.edu", "FINGERPRINT": "pin-sha256:x"})
+    assert Path(v.ocproxy).read_bytes() == b"tunnel v1"
