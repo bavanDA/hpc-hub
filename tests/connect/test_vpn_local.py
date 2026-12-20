@@ -396,7 +396,7 @@ def test_not_now_at_the_helpers_prompt_means_no_vpn_only_this_time(windows, monk
     s._confirm = lambda title, text: asked.append(text) or False
     with pytest.raises(VpnError) as e:
         s._bring_up_vpn(Login("jdoe", "pw"), "token")
-    assert asked == [t("backend.vpn.askVpnOnly", system="macOS")]
+    assert asked == [t("backend.vpn.askVpnOnly", system="macOS") + " " + vpn_helper.prompt_note()]
     assert str(e.value) == t("backend.vpn.vpnOnlyNeedsHelper")
     assert "VPN only needs the VPN helper" in str(e.value)
     assert not config.APP_FILE.exists()
