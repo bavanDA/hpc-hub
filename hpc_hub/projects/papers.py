@@ -42,10 +42,11 @@ class Paper:
 
 def find_main_tex(ssh: SshMaster, folder: str) -> list[str]:
     """.tex files with \\documentclass, nearest first (relative paths)."""
-    # NUL-separated all the way (xargs alone splits names on blanks and quotes), and back as base64
+    # NUL-separated all the way (xargs alone splits names on blanks and quotes), and back as base64; with the
+    # options GNU and BSD tools share (grep --null, base64 joined by tr), as on a Mac standing in for the cluster
     cmd = (f"cd {shlex.quote(folder)} && find . -maxdepth 3 -name '*.tex' -type f -print0 2>/dev/null "
-           f"| xargs -0 -r grep -lZ '^[^%]*\\\\documentclass' 2>/dev/null | head -z -n 50 | base64 -w0")
-    found = [f.removeprefix("./") for f in _unpack(ssh.read(cmd, timeout=60).stdout)]
+           f"| xargs -0 -r grep -l --null '^[^%]*\\\\documentclass' 2>/dev/null | base64 | tr -d '\\n'")
+    found = [f.removeprefix("./") for f in _unpack(ssh.read(cmd, timeout=60).stdout)][:50]
     return sorted((f for f in found if f), key=lambda f: (f.count("/"), f != "main.tex", f))
 
 

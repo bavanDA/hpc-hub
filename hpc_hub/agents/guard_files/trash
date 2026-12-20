@@ -19,7 +19,7 @@ bin_for() {  # a .trash on the same disk as $1 (moving is instant), in the highe
 
 # A trash folder is yours alone (0700), as a file from a private folder must stay private once it is in it (made
 # so, and made so again where an older trash made it with the default umask)
-own_bin() { mkdir -p -m 700 -- "$1" && chmod 700 -- "$1"; }
+own_bin() { mkdir -p -m 700 -- "$1" && chmod 700 "$1"; }  # an absolute path: no -- (BSD chmod takes none)
 
 remember() { own_bin "$HOME/.trash"; grep -qxF -- "$1" "$BINS" 2>/dev/null || printf '%s\n' "$1" >> "$BINS"; }
 

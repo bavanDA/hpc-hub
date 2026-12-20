@@ -161,6 +161,11 @@ GNU_TOOLS = {
     "files/test_transfer.py::test_copy_here_into_another_folder_and_again",
     "connect/test_vpn_android.py::test_session_on_the_phone_connects_ssh_through_the_tunnel",
     "globus/test_personal.py::test_personal_start_again_with_new_folders",  # readlink -f, setsid
+    *(f"globus/test_personal.py::{t}" for t in (  # setsid
+        "test_personal_never_shares_the_dotfiles_of_home", "test_personal_shares_folders_by_their_exact_names")),
+    "files/test_remote_fs.py::test_writing_a_file_whose_name_ends_in_a_newline_replaces_that_file",  # stat -c
+    "latex/test_latex_edges.py::test_the_papers_tree_never_lists_a_file_that_isnt_there",  # find -printf
+    "projects/test_papers.py::test_search_lists_a_paper_whose_name_has_a_newline_as_it_is",  # stat -c, head -z
     *(f"latex/test_assist.py::{t}" for t in (  # timeout
         "test_run_script_answers_after_the_mark_and_cleans_up", "test_run_script_falls_back_for_an_older_agent",
         "test_run_script_failure_and_cancel")),
