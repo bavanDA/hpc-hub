@@ -614,6 +614,43 @@ mod tests {
     }
 
     #[test]
+    fn a_fix_in_use_raises_the_floor_and_an_older_one_named_again_isnt_used() {
+        let root = tmp("floor");
+        installed(&root, 4, "fix-4.zip");
+        assert_eq!(floor(&root, V), Some(0));
+        QuickFix::at(root.clone(), V, TEST_KEY).begin();
+        assert_eq!(floor(&root, V), Some(4));
+        std::fs::remove_file(root.join(STARTING)).unwrap(); // its window came up
+        let older = installed(&root, 3, "fix-3.zip"); // genuinely signed for fix 3; current.json names it
+        assert!(pick(&root, V, TEST_KEY).is_none());
+        assert!(!older.exists() && !root.join("current.json").exists());
+        std::fs::write(root.join("current.json"), format!("{{\"base\":\"{V}\",\"number\":4}}")).unwrap();
+        assert_eq!(
+            pick(&root, V, TEST_KEY).map(|p| p.0),
+            Some(4),
+            "the floor's own fix still runs"
+        );
+        let _ = std::fs::remove_dir_all(&root); // quiet: a test's temp folder
+    }
+
+    #[test]
+    fn the_floor_is_kept_for_each_version_and_one_that_cant_be_read_lets_no_fix_run() {
+        let root = tmp("floors");
+        installed(&root, 4, "fix-4.zip");
+        std::fs::write(root.join(FLOOR), "{\"1.0.0-beta.0\":9}").unwrap();
+        assert_eq!(pick(&root, V, TEST_KEY).map(|p| p.0), Some(4));
+        raise_floor(&root, V, 4).unwrap();
+        assert_eq!((floor(&root, V), floor(&root, "1.0.0-beta.0")), (Some(4), Some(9)));
+        raise_floor(&root, V, 2).unwrap();
+        assert_eq!(floor(&root, V), Some(4), "never lowered");
+        std::fs::write(root.join(FLOOR), "not json").unwrap();
+        assert_eq!(floor(&root, V), None);
+        assert!(pick(&root, V, TEST_KEY).is_none());
+        assert!(root.join("4").is_dir(), "kept: the next install writes the floor again");
+        let _ = std::fs::remove_dir_all(&root); // quiet: a test's temp folder
+    }
+
+    #[test]
     fn the_key_is_the_update_key() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(conf["plugins"]["updater"]["pubkey"].as_str(), Some(PUBKEY));

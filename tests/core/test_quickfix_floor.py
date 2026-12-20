@@ -3,6 +3,7 @@ highest number used is kept apart from current.json (floor.json), and install, e
 the window (quickfix.rs) refuse a fix below it."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -85,3 +86,9 @@ def test_a_floor_that_cant_be_read_lets_no_fix_run_until_one_is_installed(app):
     assert fixload.below_floor(env, 4) is True
     put_in(sk, 5)
     assert quickfix.floor(root, V) == 5 and quickfix.current(root)["number"] == 5
+
+
+def test_the_window_keeps_the_same_floor_file():
+    rust = Path(__file__).resolve().parents[2] / "app" / "src-tauri" / "src" / "quickfix.rs"
+    rust = rust.read_text(encoding="utf-8")
+    assert f'const FLOOR: &str = "{fixload.FLOOR}";' in rust
