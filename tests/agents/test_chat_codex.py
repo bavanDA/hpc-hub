@@ -218,6 +218,13 @@ def test_the_lookup_names_the_file_as_the_reader_takes_it(home):
         assert run(where, file=found.path)["file"] == SHOWN
 
 
+@pytest.fixture(autouse=True)
+def _fresh_tabs(monkeypatch):
+    """Each test starts with no tab looked for or read yet, even when the tests run again in the same process."""
+    monkeypatch.setattr(chat_codex, "_looked", {})
+    monkeypatch.setattr(chat_codex, "_turn", {})
+
+
 def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
     monkeypatch.setattr(chat_codex, "_looked", {})  # a fresh tab, whatever ran before in this process
     looks = []

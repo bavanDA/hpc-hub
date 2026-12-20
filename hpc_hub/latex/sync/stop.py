@@ -30,6 +30,7 @@ def stop(ssh: SshMaster, folder: str) -> dict:
     ssh.run(f"cd {root} && {ENV} git rebase --abort", timeout=120)
     run(ssh, f"{G} reset -q --hard {st['orig']}")
     if st["aside"]:
-        run(ssh, f"cd {root} && {G} diff --binary --no-color {st['orig']} {st['aside']} | {ENV} git apply --binary -")
+        run(ssh, f"cd {root} && {G} diff --binary --no-color --no-ext-diff {st['orig']} {st['aside']} "
+                 f"| {ENV} git apply --binary -")
     clear(ssh, st)
     return {"stopped": True, "kept": False}
