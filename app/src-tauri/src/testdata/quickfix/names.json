@@ -1,0 +1,37 @@
+{
+  "about": "Names in a quick fix's zip that every reader takes or refuses alike: quickfix.rs entries and hpc_hub/core/fixload.py entries (tests/core/test_fix_zip_rules.py). A name ending in / is a folder.",
+  "taken": [
+    "ui/other.html",
+    "ui/assets/a-1.js",
+    "py/hpc_hub/core/m.py",
+    "py/hpc_hub/core/",
+    "py/",
+    "ui/",
+    "py/hpc_hub/a b.py",
+    "py/hpc_hub/~a.py",
+    "py/hpc_hub/.hidden"
+  ],
+  "refused": [
+    "py/hpc_hub/a//b.py",
+    "py/hpc_hub/./b.py",
+    "py/hpc_hub/a/.",
+    "py/hpc_hub/./",
+    "ui//index2.html",
+    "ui/a//",
+    "py//",
+    "py//abs.py",
+    "py/../evil.py",
+    "py/a/../../evil.py",
+    "py/..",
+    "py/C:x.py",
+    "py/a\\b.py",
+    "py\\a.py",
+    "/py/a.py",
+    "bin/evil",
+    "ui",
+    "py",
+    "fix.json/",
+    "Fix.json",
+    "uix/a"
+  ]
+}

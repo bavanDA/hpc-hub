@@ -60,6 +60,28 @@ def unpack_takes(tmp_path: Path, data: bytes) -> bool:
     return True
 
 
+NAMES = json.loads((RUST.parent / "testdata" / "quickfix" / "names.json").read_text(encoding="utf-8"))
+
+
+def with_name(name: str) -> bytes:
+    """A fix with one more file (a folder, for a name ending in /), named exactly name: zipfile on Windows would
+    write a \\ in it as /, so it is put in after."""
+    plain = name.replace("\\", "|")
+    data = a_zip([*GOOD.items(), (plain, b"" if name.endswith("/") else b"x")], zipfile.ZIP_STORED)
+    return data if plain == name else renamed(data, plain, name.encode())
+
+
+@pytest.mark.parametrize("name", NAMES["taken"])
+def test_a_name_the_window_takes_is_taken(tmp_path, name):
+    assert loader_takes(tmp_path, with_name(name)) and unpack_takes(tmp_path, with_name(name))
+
+
+@pytest.mark.parametrize("name", NAMES["refused"])
+def test_a_name_the_window_refuses_is_refused(tmp_path, name):
+    assert not loader_takes(tmp_path, with_name(name))
+    assert not unpack_takes(tmp_path, with_name(name))
+
+
 def test_a_plain_fix_is_taken_by_both_python_readers(tmp_path):
     data = a_zip([*GOOD.items(), ("py/hpc_hub/core/", b""), ("py/hpc_hub/core/m.py", "y = 2\n")])
     assert loader_takes(tmp_path, data) and unpack_takes(tmp_path, data)
