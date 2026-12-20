@@ -103,3 +103,78 @@ def test_git_output_is_read_as_utf8_on_every_system():
         kw = {k.arg: k.value for k in call.keywords}
         if "text" in kw:
             assert getattr(kw.get("encoding"), "value", None) == "utf-8", ast.unparse(call)
+
+
+def test_files_changed_since_the_beta_are_read_by_their_own_names(tmp_path, monkeypatch):
+    """Changed files are read with -z, by their own names (non-ASCII letters, quotes, spaces)."""
+    import os
+    import subprocess
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    env = {**os.environ, "GIT_AUTHOR_NAME": "jdoe", "GIT_AUTHOR_EMAIL": "jdoe@example.edu",
+           "GIT_COMMITTER_NAME": "jdoe", "GIT_COMMITTER_EMAIL": "jdoe@example.edu"}
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    (tmp_path / "README.md").write_text("x\n")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    for name in ("app/src-tauri/src/r\u00e9seau.rs", "app/src-tauri/src/my mod.rs", "hpc_hub/a b.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x\n")
+    git("add", "-A")
+    git("commit", "-qm", "change")
+    changed = quick_fix.changed_since(base, tmp_path)
+    assert sorted(changed) == ["app/src-tauri/src/my mod.rs", "app/src-tauri/src/r\u00e9seau.rs", "hpc_hub/a b.py"]
+    assert quick_fix.needs_build(changed) == ["app/src-tauri/src/my mod.rs", "app/src-tauri/src/r\u00e9seau.rs"]
+
+
+def test_the_quick_fix_compares_with_the_commit_the_release_was_built_from():
+    """The quick fix takes its baseline from the release's source.json (version and commit), for the version it
+    fixes, and falls back to the tag for an older release."""
+    flow = (ROOT / ".github" / "workflows" / "quick-fix.yml").read_text()
+    step = flow[flow.index("- name: The version it fixes"):flow.index("- uses: actions/setup-node")]
+    assert 'gh release download "$T" --pattern source.json' in step
+    assert "source.json').version" in step and 'C="$S"' in step
+    assert step.index("source.json") > step.index('C=$(git rev-list -n 1 "$T")')
+
+
+def _baseline_step() -> str:
+    flow = (ROOT / ".github" / "workflows" / "quick-fix.yml").read_text()
+    return flow[flow.index("- name: The version it fixes"):flow.index("- uses: actions/setup-node")]
+
+
+def test_the_quick_fix_checks_source_json_was_made_by_the_build_and_stops_when_it_was_not():
+    """source.json counts only with the build's own record of it: gh attestation verify, signed by build.yml of this
+    repository. A file that fails the check stops the quick fix; it never falls back to the tag."""
+    step = _baseline_step()
+    verify = ('gh attestation verify source.json --repo "$GITHUB_REPOSITORY" '
+              '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml"')
+    assert verify in step
+    after = step[step.index(verify):]
+    assert after.index("exit 1") < after.index("\n          fi")  # its failure ends the step
+    assert step.index(verify) < step.index('C="$S"')
+    flow = (ROOT / ".github" / "workflows" / "quick-fix.yml").read_text()
+    build = flow[flow.index("  build:"):flow.index("    steps:", flow.index("  build:"))]
+    assert "attestations: read" in build
+
+
+def test_the_quick_fix_falls_back_to_the_tag_only_when_the_release_has_no_source_json_or_it_cannot_be_fetched():
+    """The tag is used only for a release without source.json (made before it, or the beta, whose release can't take
+    new files), or when the file can't be fetched: each says so in a warning on the run."""
+    step = _baseline_step()
+    assert "gh release view \"$T\" --json assets" in step
+    assert step.count("::warning::") >= 3
+    assert "2>/dev/null; then" not in step  # a download that fails is said, not hidden
+
+
+def test_the_docs_say_what_the_beta_quick_fix_compares_with():
+    """The beta release can't take new files, so it has no source.json: docs/releasing.md says the beta's quick fix
+    compares with the beta tag's commit, and that only a release made since has the file."""
+    text = " ".join((ROOT / "docs" / "releasing.md").read_text().split())
+    assert "the `beta` release takes no new files, so it has no `source.json`" in text
+    assert "a quick fix for the beta compares with the `beta` tag's commit" in text

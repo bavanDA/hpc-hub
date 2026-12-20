@@ -26,6 +26,14 @@ NEEDS_BUILD = ("app/src-tauri/", "app/vpn-helper/", "packaging/backend", "packag
                "packaging/requirements-backend.txt", "packaging/locks/", "packaging/tauri.", "pyproject.toml", "bin/")
 
 
+def changed_since(base_commit: str, root: Path = ROOT) -> list[str]:
+    """The files changed from base_commit to HEAD, by their own names: NUL-separated (-z), as git quotes a name with
+    letters beyond ASCII, a quote or a TAB otherwise, and a space would split it."""
+    out = subprocess.run(["git", "diff", "-z", "--name-only", base_commit, "HEAD"], cwd=root, check=True,
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    return [f for f in out.split("\0") if f]
+
+
 def needs_build(changed: list[str]) -> list[str]:
     return [f for f in changed if f.startswith(NEEDS_BUILD)]
 
@@ -52,8 +60,8 @@ def new_imports(base_commit: str, package: Path | None = None) -> list[str]:
     built-in version instead (2026-12-07: filecmp, and no quick fix loaded on beta 101 after that)."""
     package = package or ROOT / "hpc_hub"
     # --full-tree: hpc_hub/ at the repository's top even from a copy inside it (mutmut's mutants/)
-    listed = subprocess.run(["git", "ls-tree", "-r", "--full-tree", "--name-only", base_commit, "hpc_hub"], cwd=ROOT,
-                            check=True, capture_output=True, text=True, encoding="utf-8").stdout.split()
+    listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", "--name-only", base_commit, "hpc_hub"],
+                            cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout.split("\0")
     # utf-8 everywhere: Windows reads git's output as cp1252, and a source with é or → failed (CI, 2026-12-08)
     before = (subprocess.run(["git", "show", f"{base_commit}:{f}"], cwd=ROOT, check=True, capture_output=True,
                              text=True, encoding="utf-8").stdout for f in listed if f.endswith(".py"))
@@ -135,9 +143,7 @@ def main() -> int:
     notes = Path(args[3]).read_text(encoding="utf-8").strip() if len(args) == 4 else ""
 
     if base_commit:
-        changed = subprocess.run(["git", "diff", "--name-only", base_commit, "HEAD"], cwd=ROOT, check=True,
-                                 capture_output=True, text=True, encoding="utf-8").stdout.split()
-        if blocked := needs_build(changed):
+        if blocked := needs_build(changed_since(base_commit)):
             print("This change needs a new beta build, not a quick fix:\n  " + "\n  ".join(blocked), file=sys.stderr)
             return 1
         if added := new_imports(base_commit):
