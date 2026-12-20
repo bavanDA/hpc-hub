@@ -1,7 +1,8 @@
 name: Pins
 
-# Each week: test.yml's Fedora digest and the lints' Rust (RUST_LINT_TOOLCHAIN) against what quay.io and
-# static.rust-lang.org name now (.github/ci/pins_outdated.py). Red, saying what to change, until someone moves them;
+# Each week: test.yml's Fedora digest and the lints' Rust (RUST_LINT_TOOLCHAIN) against what
+# Docker Hub and static.rust-lang.org name now (.github/ci/pins_outdated.py; Fedora only once latest moved on from
+# the pin more than 14 days ago). Red, saying what to change, until someone moves them;
 # a server that didn't answer is its own message. No secrets, read-only; on a pull request that changes the check,
 # it runs too, as a note.
 on:
@@ -29,7 +30,11 @@ jobs:
         with:
           sparse-checkout: .github
           persist-credentials: false
-      # the runner's Python 3.12 (tomllib); only the standard library
-      - name: The Fedora digest and the lints' Rust are current
+      # the runner's Python 3.12 (tomllib); only the standard library. Each pin its own step, so each shows apart
+      - name: test.yml's Fedora digest is not long behind latest
         continue-on-error: ${{ github.event_name == 'pull_request' }}
-        run: python3 .github/ci/pins_outdated.py
+        run: python3 .github/ci/pins_outdated.py fedora
+      - name: The lints' Rust is the newest stable
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        run: python3 .github/ci/pins_outdated.py rust

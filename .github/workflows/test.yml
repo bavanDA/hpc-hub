@@ -169,12 +169,12 @@ jobs:
   python-fedora:
     runs-on: ubuntu-24.04
     container:
-      # Fedora's own registry: Docker Hub's pull limit for GitHub's shared IPs failed this job (toomanyrequests,
-      # 2026-12-16)
-      # the newest Fedora, pinned by digest so a moved tag can't change what runs. Dependabot doesn't read a
-      # workflow's container images: the weekly Pins workflow (.github/ci/pins_outdated.py) goes red with the new
-      # digest when latest moves on
-      image: quay.io/fedora/fedora:latest@sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3
+      # the newest Fedora, pinned by digest so a moved tag can't change what runs: Docker Hub's official image,
+      # which keeps old digests (quay.io deletes Fedora's within days, 2026-12-20), through Google's mirror of it
+      # (Docker Hub's pull limit for GitHub's shared IPs failed this job, toomanyrequests, 2026-12-16). Dependabot
+      # doesn't read a workflow's container images: the weekly Pins workflow (.github/ci/pins_outdated.py) goes red
+      # with the new digest once Docker Hub's latest moved on from this one more than 14 days ago
+      image: mirror.gcr.io/library/fedora:latest@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
       # an init that reaps: a stopped background job (a scan on the node) must not stay a zombie, as on a real system
       options: --init
     timeout-minutes: 20
