@@ -104,6 +104,17 @@ def test_only_the_edge_case_skills_are_shared_from_dot_claude():
         assert ignored(local), local
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a scratch git repository with POSIX paths")
+def test_ignored_answers_for_the_repository_from_a_copy_inside_it(tmp_path):
+    """The mutation job runs the tests in mutmut's copy (mutants/, which the repository ignores): the answer is still
+    the repository's own .gitignore's, for the same path at its top."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("/copy/\nsecret\n")
+    (tmp_path / "copy").mkdir()
+    assert not ignored("readme", tmp_path / "copy") and ignored("secret", tmp_path / "copy")
+    assert not ignored("readme", tmp_path) and ignored("secret", tmp_path)
+
+
 def load_scope():
     spec = importlib.util.spec_from_file_location("scope", SKILLS / "edge-case-hunter" / "scope.py")
     mod = importlib.util.module_from_spec(spec)
