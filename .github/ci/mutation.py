@@ -103,7 +103,9 @@ def targets(base: str) -> str:
 
 
 def tracked(root: Path = ROOT) -> list[str]:
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, check=True).stdout
+    # ":/" and --full-name: the whole repository from its top, even from a copy inside it (mutmut's mutants/)
+    out = subprocess.run(["git", "ls-files", "-z", "--full-name", "--", ":/"], cwd=root, capture_output=True, text=True,
+                         check=True).stdout
     return [p for p in out.split("\0") if p]
 
 

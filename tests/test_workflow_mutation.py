@@ -250,7 +250,8 @@ def test_the_cli_writes_output_lines_and_refuses_unknown_commands(monkeypatch, c
 
 
 def tracked() -> list[str]:
-    return subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+    return subprocess.run(["git", "ls-files", "--full-name", "--", ":/"], cwd=ROOT, capture_output=True, text=True,
+                          check=True).stdout.split("\n")
 
 
 def test_tracked_lists_the_repository_from_a_copy_inside_it(tmp_path):
