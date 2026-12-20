@@ -8,7 +8,11 @@ const KEEP: [&str; 5] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "HPC_HUB_RESOURCE
 
 /// vars without the AppImage's folders; None when the app isn't an AppImage (nothing to change).
 pub fn host(vars: &[(String, String)]) -> Option<Vec<(String, String)>> {
-    let appdir = vars.iter().find(|(k, _)| k == "APPDIR").map(|(_, v)| v.clone()).filter(|v| !v.is_empty())?;
+    let appdir = vars
+        .iter()
+        .find(|(k, _)| k == "APPDIR")
+        .map(|(_, v)| v.clone())
+        .filter(|v| !v.is_empty())?;
     let bundled = |p: &str| p.starts_with(&appdir) || p.starts_with("/tmp/.mount_") || p.starts_with("/tmp/_MEI");
     let mut env = Vec::new();
     for (key, value) in vars {
@@ -59,7 +63,10 @@ mod tests {
     fn the_appimage_libraries_go() {
         let got = host(&vars(&[
             ("APPDIR", "/tmp/.mount_HPC-Hub1"),
-            ("LD_LIBRARY_PATH", "/tmp/.mount_HPC-Hub1/usr/lib/:/tmp/.mount_HPC-Hub1/lib/"),
+            (
+                "LD_LIBRARY_PATH",
+                "/tmp/.mount_HPC-Hub1/usr/lib/:/tmp/.mount_HPC-Hub1/lib/",
+            ),
             ("PATH", "/tmp/.mount_HPC-Hub1/usr/bin/:/home/jdoe/.local/bin:/usr/bin"),
             ("GIO_MODULE_DIR", "/tmp/.mount_HPC-Hub1/usr/lib/gio"),
             ("XDG_DATA_DIRS", "/tmp/.mount_HPC-Hub1/usr/share/:/usr/share"),
@@ -71,7 +78,10 @@ mod tests {
         assert_eq!(get("LD_LIBRARY_PATH"), None);
         assert_eq!(get("GIO_MODULE_DIR"), None);
         assert_eq!(get("LD_LIBRARY_PATH_ORIG"), None);
-        assert_eq!(get("PATH"), Some("/home/jdoe/.local/bin:/usr/bin:/tmp/.mount_HPC-Hub1/usr/bin/"));
+        assert_eq!(
+            get("PATH"),
+            Some("/home/jdoe/.local/bin:/usr/bin:/tmp/.mount_HPC-Hub1/usr/bin/")
+        );
         assert_eq!(get("XDG_DATA_DIRS"), Some("/usr/share"));
         assert_eq!(get("HOME"), Some("/home/jdoe"));
         assert_eq!(get("APPDIR"), Some("/tmp/.mount_HPC-Hub1"));
@@ -87,11 +97,17 @@ mod tests {
         let m = "/tmp/.mount_HPC-HuAb12";
         let got = changes(&vars(&[
             ("APPDIR", m),
-            ("LD_LIBRARY_PATH", &format!("{m}/usr/lib/:{m}/usr/lib/x86_64-linux-gnu/:")),
+            (
+                "LD_LIBRARY_PATH",
+                &format!("{m}/usr/lib/:{m}/usr/lib/x86_64-linux-gnu/:"),
+            ),
             ("PATH", &format!("{m}/usr/bin/:/usr/local/bin:/usr/bin")),
             ("GTK_PATH", &format!("{m}//usr/lib/gtk-3.0")),
             ("PYTHONHOME", &format!("{m}/usr/")),
-            ("GSETTINGS_SCHEMA_DIR", &format!("{m}/usr/share/glib-2.0/schemas/:/tmp/.mount_HPC-HuOld9/usr/share")),
+            (
+                "GSETTINGS_SCHEMA_DIR",
+                &format!("{m}/usr/share/glib-2.0/schemas/:/tmp/.mount_HPC-HuOld9/usr/share"),
+            ),
             ("HOME", "/home/jdoe"),
         ]))
         .unwrap();

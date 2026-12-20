@@ -64,7 +64,11 @@ pub fn args(up: &Up, script: &str) -> Vec<String> {
 /// HPCHUB_ROUTES and HPCHUB_DOMAINS, space separated, maybe empty, and HPCHUB_TAG, the tunnel's name (the
 /// script marks the split DNS it adds with it). openconnect passes them on to the script.
 pub fn env(up: &Up) -> [(&'static str, String); 3] {
-    [("HPCHUB_ROUTES", up.routes.join(" ")), ("HPCHUB_DOMAINS", up.domains.join(" ")), ("HPCHUB_TAG", up.name.clone())]
+    [
+        ("HPCHUB_ROUTES", up.routes.join(" ")),
+        ("HPCHUB_DOMAINS", up.domains.join(" ")),
+        ("HPCHUB_TAG", up.name.clone()),
+    ]
 }
 
 #[cfg(test)]
@@ -91,9 +95,19 @@ mod tests {
         assert_eq!(
             a,
             [
-                "--protocol", "anyconnect", "--useragent", "AnyConnect Linux_64 4.10", "--servercert",
-                "pin-sha256:abc=", "--cookie-on-stdin", "--non-inter", "--script", "'/x/hpchub-script.sh'",
-                "--resolve", "vpn.example.edu:192.0.2.7", "https://vpn.example.edu/group",
+                "--protocol",
+                "anyconnect",
+                "--useragent",
+                "AnyConnect Linux_64 4.10",
+                "--servercert",
+                "pin-sha256:abc=",
+                "--cookie-on-stdin",
+                "--non-inter",
+                "--script",
+                "'/x/hpchub-script.sh'",
+                "--resolve",
+                "vpn.example.edu:192.0.2.7",
+                "https://vpn.example.edu/group",
             ]
         );
         assert!(!a.iter().any(|s| s.contains("secret")), "the cookie never goes in argv");
@@ -117,7 +131,10 @@ mod tests {
         let mut u = up();
         u.routes.clear();
         u.domains.clear();
-        assert_eq!(env(&u)[..2], [("HPCHUB_ROUTES", String::new()), ("HPCHUB_DOMAINS", String::new())]);
+        assert_eq!(
+            env(&u)[..2],
+            [("HPCHUB_ROUTES", String::new()), ("HPCHUB_DOMAINS", String::new())]
+        );
     }
 
     #[test]
