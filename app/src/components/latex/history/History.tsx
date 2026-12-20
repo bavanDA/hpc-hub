@@ -80,8 +80,10 @@ export function History({ where, clusterName, main, pdf, active, ask, guard, onB
   const commit = async (message: string, push: boolean) => {
     if (!(await onSave())) return false
     try {
-      await call('latex.git_commit', { ...where, message })
-      toast(t('latex.history.history.committed'))
+      const done = await call<{ left_out?: string[] }>('latex.git_commit', { ...where, message })
+      const left = done?.left_out ?? []
+      toast(left.length ? t('latex.history.history.committedLeftOut', { files: left.join(', '), n: left.length })
+        : t('latex.history.history.committed'))
       await refresh()
       if (!switcher.committed() && push) void sync.start(true)
       return true

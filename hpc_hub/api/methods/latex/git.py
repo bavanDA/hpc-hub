@@ -17,31 +17,35 @@ def git_info(cluster: str, folder: str) -> dict:
 
 
 @method("latex.git_commit")
-def git_commit(cluster: str, folder: str, message: str) -> str:
+def git_commit(cluster: str, folder: str, message: str) -> dict:
+    """{output: git's, left_out: the files the last build wrote, which stayed out (git.commit_all)}."""
     if not message.strip():
         raise ValueError(t("backend.latex.git.writeMessage"))
-    return git.commit_all(hub().connected(cluster).ssh, folder, message.strip())
+    out = git.commit_all(hub().connected(cluster).ssh, folder, message.strip())
+    return {"output": out, "left_out": git.left_out(out)}
 
 
 @method("latex.git_commit_split")
 def git_commit_split(cluster: str, folder: str, commits: list[dict]) -> dict:
-    """[{message, files}] in order; the last one takes everything left, so nothing stays behind."""
+    """[{message, files}] in order; the last one takes everything left, so nothing stays behind (but what the last
+    build wrote: left_out)."""
     if len(commits) < 2:
         raise ValueError(t("backend.latex.git.twoCommits"))
     ssh = hub().connected(cluster).ssh
+    left: list[str] = []
     for done, c in enumerate(commits):
         message = str(c.get("message", "")).strip()
         if not message:
             raise ValueError(t("backend.latex.git.needsMessage"))
         try:
             if done == len(commits) - 1:
-                git.commit_all(ssh, folder, message)
+                left = git.left_out(git.commit_all(ssh, folder, message))
             else:
                 git.commit_paths(ssh, folder, message, [str(p) for p in c.get("files") or []])
         except git.GitError as e:
             raise git.GitError(t("backend.latex.git.partlyCommitted", done=done, total=len(commits),
                                    error=text.message(e))) from e
-    return {"commits": len(commits)}
+    return {"commits": len(commits), "left_out": left}
 
 
 @method("latex.git_pull", slow=True)

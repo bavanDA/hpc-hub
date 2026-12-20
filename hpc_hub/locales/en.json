@@ -4349,6 +4349,10 @@
       },
       "history": {
         "committed": "Committed",
+        "committedLeftOut": {
+          "one": "Committed. The last build wrote {files}, so it stayed out: commit it by name if you want it",
+          "other": "Committed. The last build wrote {files}, so they stayed out: commit them by name if you want them"
+        },
         "couldNotCommit": "Could not commit: {error}",
         "madeCommits": {
           "one": "Made {n} commit",
