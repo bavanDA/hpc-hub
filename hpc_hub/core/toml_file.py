@@ -1,6 +1,8 @@
 """Read settings dataclasses from TOML tables and write them back."""
 
+import os
 import re
+import threading
 from dataclasses import fields
 from pathlib import Path
 
@@ -70,8 +72,15 @@ def table(out: list[str], name: str, data: dict) -> None:
             table(out, f"{name}.{k}", v)
 
 
+def tmp_beside(path: Path) -> Path:
+    """A file next to path to write it in first, one for each process and thread: two saves at once (the projects'
+    sharing in the background and a change from the window) each replace path whole, rather than one taking the
+    other's half-written file or finding it gone."""
+    return path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+
+
 def write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = tmp_beside(path)
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(path)

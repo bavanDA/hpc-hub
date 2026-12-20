@@ -10,7 +10,7 @@ from pathlib import Path
 from ..core import applog
 from ..core.config import CONFIG_DIR
 from ..core.text import t
-from ..core.toml_file import toml_value
+from ..core.toml_file import tmp_beside, toml_value
 
 PROJECTS_FILE = CONFIG_DIR / "projects.toml"
 REMOVED = "projects-removed.json"  # next to the projects: cluster:path -> when, so a sync doesn't bring it back
@@ -78,7 +78,7 @@ def save(projects: list[Project], path: Path = PROJECTS_FILE, stamp: bool = True
         lines.append("[[projects]]")
         lines += [f"{k} = {toml_value(v)}" for k, v in asdict(p).items()]
         lines.append("")
-    tmp = path.with_suffix(".tmp")
+    tmp = tmp_beside(path)
     tmp.write_text("\n".join(lines), encoding="utf-8")
     tmp.replace(path)
 
@@ -138,6 +138,6 @@ def load_removed(path: Path | None = None) -> dict[str, int]:
 def save_removed(removed: dict[str, int], path: Path | None = None) -> None:
     path = path or PROJECTS_FILE.parent / REMOVED
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = tmp_beside(path)
     tmp.write_text(json.dumps(removed, indent=1))
     tmp.replace(path)
