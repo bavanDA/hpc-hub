@@ -162,7 +162,10 @@ GNU_TOOLS = {
     "connect/test_vpn_android.py::test_session_on_the_phone_connects_ssh_through_the_tunnel",
     "globus/test_personal.py::test_personal_start_again_with_new_folders",  # readlink -f, setsid
     *(f"globus/test_personal.py::{t}" for t in (  # setsid
-        "test_personal_never_shares_the_dotfiles_of_home", "test_personal_shares_folders_by_their_exact_names")),
+        "test_personal_never_shares_the_dotfiles_of_home", "test_personal_shares_folders_by_their_exact_names",
+        "test_personal_shares_only_storage_folders_of_your_own",
+        "test_personal_never_shares_the_folders_programs_run_from",
+        "test_a_running_endpoint_is_started_again_only_when_its_rules_differ")),
     "files/test_remote_fs.py::test_writing_a_file_whose_name_ends_in_a_newline_replaces_that_file",  # stat -c
     "latex/test_latex_edges.py::test_the_papers_tree_never_lists_a_file_that_isnt_there",  # find -printf
     "projects/test_papers.py::test_search_lists_a_paper_whose_name_has_a_newline_as_it_is",  # stat -c, head -z

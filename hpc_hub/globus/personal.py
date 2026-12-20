@@ -2,29 +2,52 @@
 
 import shlex
 
-# Globus Connect Personal (unpacked in ~) on a login node, sharing home and the given folders read-write, but never
-# home's dot files and folders (.ssh, .bashrc, .profile, .config...), by ~ and by home's real path: those are
-# settings, not data to transfer.
-# Its -restrict-paths rules: the longest matching path wins, so N~/.* beats rw~/ for ~/.ssh and all in it. A name
-# is given exactly: a comma is %2C and a % is %25, and * ? [ ] (globs to it) are escaped with a backslash.
-# Running already with other rules (you joined a group since, or an older HPC Hub shared all of home), or RESTART=1:
-# start it again with these.
-START = r"""
+# Globus Connect Personal (unpacked in ~) on a login node, sharing home and the given storage folders. Its
+# -restrict-paths rules: R/W/N before each path, the longest matching path wins, and a rule covers all inside it.
+#
+# HOME_RULE: how home itself is shared ("rw" read-write, "r" read-only). Never shared, by ~ and by home's real
+# path: home's dot files and folders (.ssh, .bashrc, .profile, .config, .local...: settings, not data), and
+# RUNS_CODE, the folders in home that programs run from: Globus Connect Personal's own (HPC Hub runs it), ~/bin,
+# the VS Code command line HPC Hub installs (compute/vscode_job.py) and the conda installs a login shell starts.
+HOME_RULE = "rw"
+RUNS_CODE = ("globusconnectpersonal-*", "bin", "vscode_cli", "micromamba", "miniconda*", "anaconda*", "miniforge*",
+             "mambaforge*")
+# A storage folder is shared read-write only when it is a folder of yours itself (not a link: one in a group folder
+# could have been put there by anyone in the group) and not inside home (home's own rules cover that).
+# A name is given exactly: a comma is %2C and a % is %25, and * ? [ ] (globs to it) are escaped with a backslash.
+# Running already with other rules (you joined a group since, or an older HPC Hub shared more), or RESTART=1: start
+# it again with these. The rules it runs with are read from its gc.py's command line in /proc (NUL-separated, so a
+# space in a folder's name is kept); one started with your own setup's rules, or one that can't be seen, is left.
+_START = r"""
 gcp=$(ls -d "$HOME"/globusconnectpersonal-*/ 2>/dev/null | sort -V | tail -1)
 [ -n "$gcp" ] || { echo "Globus Connect Personal is not installed in your home folder there" >&2; exit 2; }
 exact() { local s=${1//\\/\\\\}; s=${s//%/%25}; s=${s//,/%2C}; s=${s//\*/\\*}; s=${s//\?/\\?}; s=${s//\[/\\[}
   s=${s//]/\\]}; printf %s "$s"; }
-allow="rw~/,N~/.*"
+real_home=$(cd && pwd -P)
+allow="@HOME_RULE@~/,N~/.*"
 add() { case ",$allow," in *",$1,"*) ;; *) allow="$allow,$1";; esac; }  # once
-for h in "$HOME" "$(cd && pwd -P)"; do [ -n "$h" ] && add "N$(exact "$h")/.*"; done
+for n in @RUNS@; do add "N~/$n"; done
+for h in "$HOME" "$real_home"; do
+  [ -n "$h" ] || continue
+  e=$(exact "${h%/}"); add "N$e/.*"
+  for n in @RUNS@; do add "N$e/$n"; done
+done
+in_home() { case "$1/" in "${HOME%/}"/*|"${real_home%/}"/*) return 0;; esac; return 1; }
 for p in "$@"; do
-  r=$(readlink -f -- "$p" 2>/dev/null) || r=  # its real path, when there is one
-  for q in "$p" "$r"; do [ -n "$q" ] && add "rw$(exact "$q")"; done
+  [ ! -L "$p" ] && [ -d "$p" ] && [ -O "$p" ] || continue
+  r=$(cd -- "$p" 2>/dev/null && pwd -P) || continue
+  in_home "$p" || in_home "$r" && continue
+  for q in "$p" "$r"; do add "rw$(exact "$q")"; done
 done
 if "$gcp/globusconnectpersonal" -status >/dev/null 2>&1; then
-  # what it runs with: the rest of its command line, as -restrict-paths comes last (a folder may have a space)
-  now=$(ps -u "$USER" -o args= | sed -n 's/.*globusconnectpersonal -start -restrict-paths \(.*\)$/\1/p' | head -1)
-  [ "${RESTART:-}" != 1 ] && { [ -z "$now" ] || [ "$now" = "$allow" ]; } && exit 0
+  found= now=
+  for d in /proc/[0-9]*; do
+    [ -O "$d" ] && [ "$d/cwd" -ef "$gcp" ] || continue
+    { IFS= read -r -d '' a0 && IFS= read -r -d '' a1 && IFS= read -r -d '' a2 && IFS= read -r -d '' a3; } \
+      < "$d/cmdline" 2>/dev/null || continue
+    case $a1 in ./gc.py|*/gc.py) found=1 now=$a3; break;; esac
+  done
+  [ "${RESTART:-}" != 1 ] && { [ -z "$found" ] || [ -z "$now" ] || [ "$now" = "$allow" ]; } && exit 0
   "$gcp/globusconnectpersonal" -stop >/dev/null 2>&1
   for _ in $(seq 10); do "$gcp/globusconnectpersonal" -status >/dev/null 2>&1 || break; sleep 1; done
 fi
@@ -32,6 +55,7 @@ fi
 for _ in $(seq 20); do sleep 2; "$gcp/globusconnectpersonal" -status >/dev/null 2>&1 && exit 0; done
 echo "Globus Connect Personal started but did not connect to Globus" >&2; exit 1
 """
+START = _START.replace("@HOME_RULE@", HOME_RULE).replace("@RUNS@", " ".join(map(shlex.quote, RUNS_CODE)))
 
 
 def start_command(paths: list[str], restart: bool = False) -> str:

@@ -1,10 +1,14 @@
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from hpc_hub.globus import personal
 from tests.helpers import on_linux_cluster
+
+# the rules a running endpoint has are read from /proc (Linux, as every cluster is)
+with_proc = pytest.mark.skipif(not Path("/proc/self/cmdline").exists(), reason="no /proc here")
 
 
 def test_personal_start_and_offline():
@@ -17,91 +21,65 @@ def test_personal_start_and_offline():
 
 
 @on_linux_cluster
+@with_proc
 def test_personal_start_again_with_new_folders(tmp_path):
     """Running with mygroup's folders only; asked for a new group's too: stopped, then started with all of them."""
-    gcp = tmp_path / "globusconnectpersonal-3.2.0"
-    gcp.mkdir()
-    log, running = tmp_path / "log", tmp_path / "running"
-    home_rules = f"rw~/,N~/.*,N{os.path.realpath(tmp_path)}/.*"
-    running.write_text(f"{home_rules},rw/a")
-    (gcp / "globusconnectpersonal").write_text(f"""#!/bin/bash
-echo "$@" >> {log}
-case "$1" in
-  -status) [ -s {running} ] ;;
-  -stop) : > {running} ;;
-  -start) echo "$3" > {running} ;;
-esac
-""")
-    (gcp / "globusconnectpersonal").chmod(0o755)
-    fake_ps = tmp_path / "bin"
-    fake_ps.mkdir()
-    line = f"./globusconnectpersonal -start -restrict-paths $(cat {running})"
-    (fake_ps / "ps").write_text(f"#!/bin/bash\necho \"{line}\"\n")
-    (fake_ps / "ps").chmod(0o755)
-    env = {**os.environ, "HOME": str(tmp_path), "PATH": f"{fake_ps}:{os.environ['PATH']}"}
-    same = subprocess.run(["bash", "-c", personal.start_command(["/a"])], env=env, capture_output=True, text=True)
-    assert same.returncode == 0 and "-stop" not in log.read_text()
-    new = subprocess.run(["bash", "-c", personal.start_command(["/a", "/b"])], env=env, capture_output=True, text=True)
-    assert new.returncode == 0, new.stderr
-    assert "-stop" in log.read_text() and running.read_text().strip() == f"{home_rules},rw/a,rw/b"
-    log.write_text("")
-    again = subprocess.run(["bash", "-c", personal.start_command(["/a", "/b"], restart=True)], env=env, text=True,
-                           capture_output=True, timeout=30)
-    assert again.returncode == 0 and "-stop" in log.read_text()  # the same folders, but asked to restart
-
-
-def _fake_gcp(tmp_path, running: str):
-    """A stand-in Globus Connect Personal in tmp_path (the home), running with these -restrict-paths."""
-    gcp = tmp_path / "globusconnectpersonal-3.3.1"
-    gcp.mkdir()
-    log, now = tmp_path / "log", tmp_path / "running"
-    now.write_text(running)
-    (gcp / "globusconnectpersonal").write_text(f"""#!/bin/bash
-echo "$@" >> {log}
-case "$1" in
-  -status) [ -s {now} ] ;;
-  -stop) : > {now} ;;
-  -start) printf '%s' "$3" > {now} ;;
-esac
-""")
-    (gcp / "globusconnectpersonal").chmod(0o755)
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    line = f'printf "./globusconnectpersonal -start -restrict-paths %s\\n" "$(cat {now})"'
-    (bin_dir / "ps").write_text(f"#!/bin/bash\n{line}\n")
-    (bin_dir / "ps").chmod(0o755)
-    env = {**os.environ, "HOME": str(tmp_path), "PATH": f"{bin_dir}:{os.environ['PATH']}"}
-    return env, log, now
+    home = tmp_path / "home"
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    gcp, log, rules = _gcp_chain(home)
+    try:
+        assert _start(home, [str(a)]).returncode == 0
+        log.write_text("")
+        same = _start(home, [str(a)])
+        assert same.returncode == 0 and "-stop" not in log.read_text()
+        new = _start(home, [str(a), str(b)])
+        assert new.returncode == 0, new.stderr
+        assert "-stop" in log.read_text() and rules.read_text().endswith(f",rw{a},rw{b}")
+        log.write_text("")
+        again = _start(home, [str(a), str(b)], restart=True)
+        assert again.returncode == 0 and "-stop" in log.read_text()  # the same folders, but asked to restart
+    finally:
+        _stop(gcp)
 
 
 @on_linux_cluster
 def test_personal_never_shares_the_dotfiles_of_home(tmp_path):
-    """home and the storage folders are shared read-write, but never home's dot files and folders (.ssh,
-    .bashrc, .profile, .config...): by the path you know and by its real path."""
-    env, log, now = _fake_gcp(tmp_path, "rw~/")
-    got = subprocess.run(["bash", "-c", personal.start_command(["/project/a"])], env=env, capture_output=True,
-                         text=True, timeout=60)
-    assert got.returncode == 0, got.stderr
-    rules = now.read_text().split(",")
-    assert "-stop" in log.read_text()  # one started by an older HPC Hub, sharing all of home: started again
-    assert rules[0] == "rw~/" and "N~/.*" in rules and f"N{os.path.realpath(tmp_path)}/.*" in rules
-    assert "rw/project/a" in rules
+    """home and the storage folders are shared, but never home's dot files and folders (.ssh, .bashrc, .profile,
+    .config...): by the path you know and by its real path."""
+    home = tmp_path / "home"
+    folder = tmp_path / "project" / "a"
+    folder.mkdir(parents=True)
+    gcp, log, rules = _gcp_chain(home)
+    try:
+        assert _start(home, [str(folder)]).returncode == 0
+        shared = rules.read_text().split(",")
+    finally:
+        _stop(gcp)
+    assert shared[0] == f"{personal.HOME_RULE}~/" and "N~/.*" in shared
+    assert f"N{os.path.realpath(home)}/.*" in shared and f"rw{folder}" in shared
 
 
 @on_linux_cluster
 def test_personal_shares_folders_by_their_exact_names(tmp_path):
-    env, log, now = _fake_gcp(tmp_path, "")
-    folders = ["/project/my group/jdoe", "/scratch/a,b", "/project/100%", "/project/run*[1]?"]
-    first = subprocess.run(["bash", "-c", personal.start_command(folders)], env=env, capture_output=True, text=True,
-                           timeout=60)
-    assert first.returncode == 0, first.stderr
-    rules = now.read_text().split(",")
-    assert "rw/project/my group/jdoe" in rules and "rw/scratch/a%2Cb" in rules and "rw/project/100%25" in rules
-    assert "rw/project/run\\*\\[1\\]\\?" in rules
-    log.write_text("")
-    again = subprocess.run(["bash", "-c", personal.start_command(folders)], env=env, capture_output=True, text=True,
-                           timeout=60)
-    assert again.returncode == 0 and "-stop" not in log.read_text()  # the same folders: left running
+    home = tmp_path / "home"
+    names = ["my group", "a,b", "100%", "run*[1]?"]
+    for n in names:
+        (tmp_path / n).mkdir()
+    gcp, log, rules = _gcp_chain(home)
+    folders = [str(tmp_path / n) for n in names]
+    try:
+        assert _start(home, folders).returncode == 0
+        shared = rules.read_text().split(",")
+        log.write_text("")
+        again = _start(home, folders)
+        assert again.returncode == 0 and "-stop" not in log.read_text()  # the same folders: left running
+    finally:
+        _stop(gcp)
+    t = str(tmp_path)
+    assert f"rw{t}/my group" in shared and f"rw{t}/a%2Cb" in shared and f"rw{t}/100%25" in shared
+    assert f"rw{t}/run\\*\\[1\\]\\?" in shared
 
 
 def _gcp_chain(home):
@@ -144,8 +122,6 @@ def _start(home, folders, restart=False):
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="a storage folder is shared by its real path even when it is a link, or a "
-                   "folder inside home, so the rule for it is longer than home's dot-file rule and wins")
 def test_personal_shares_only_storage_folders_of_your_own(tmp_path):
     """A storage folder is shared only when it is a folder of yours (not a link to one) and not inside home: a
     link put in a group folder that everyone in the group can write to never brings a home folder back."""
@@ -172,8 +148,6 @@ def test_personal_shares_only_storage_folders_of_your_own(tmp_path):
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="the rules leave home's program folders (Globus Connect Personal itself, "
-                   "~/bin, the VS Code command line, conda) read-write")
 def test_personal_never_shares_the_folders_programs_run_from(tmp_path):
     """Home's program folders are out of reach by both spellings of home: Globus Connect Personal's own folder,
     which HPC Hub runs, ~/bin, ~/vscode_cli and the conda folders the login shell starts. Home itself is shared
@@ -192,9 +166,7 @@ def test_personal_never_shares_the_folders_programs_run_from(tmp_path):
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="the running rules are read from ps text, which shows the starting shell's "
-                   "own script and never the running endpoint, so an endpoint with the same rules is restarted "
-                   "and one with older rules isn't read")
+@with_proc
 def test_a_running_endpoint_is_started_again_only_when_its_rules_differ(tmp_path):
     home = tmp_path / "home"
     mine = tmp_path / "proj" / "my group" / "jdoe"
