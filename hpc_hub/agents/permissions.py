@@ -94,6 +94,9 @@ OLD_DEFAULT = set("""grep rg head tail cat less ls cd pwd echo printf sed awk cu
     cmake gcc g++ nvcc gdb perf pdflatex latexmk bibtex biber pdftotext pdfinfo pdftoppm squeue sacct sinfo sacctmgr
     sreport sstat seff sshare sprio scontrol sbatch srun module ml quota hpchub-size git gh ssh scp rsync curl wget
     kill pkill codex claude""".split())
+# Every list an older HPC Hub suggested, newest first: v0.2.7 to v0.2.10 (OLD_DEFAULT), and v0.1.0 to v0.2.6
+# (the same without hpchub-size). tests/agents/test_permission_defaults.py checks them against the release tags.
+PAST_DEFAULTS = (OLD_DEFAULT, OLD_DEFAULT - {"hpchub-size"})
 DEFAULTS = 2  # guard.json's "defaults": the suggestion a list was saved under (none: an older HPC Hub's)
 
 
@@ -140,8 +143,9 @@ def parse(settings_text: str, guard_text: str) -> Permissions:
     if not has_hook:  # never set up by HPC Hub: start from the suggested list
         return Permissions(allowed=allowed or defaults(), accept_edits=True, settings=settings)
     migrated = False
-    if not (guard and guard.get("defaults") == DEFAULTS) and OLD_DEFAULT <= allowed:
-        allowed, migrated = (allowed - OLD_DEFAULT) | defaults(), True
+    old = next((d for d in PAST_DEFAULTS if d <= allowed), None)
+    if not (guard and guard.get("defaults") == DEFAULTS) and old is not None:
+        allowed, migrated = (allowed - old) | defaults(), True
     return Permissions(allowed=allowed, trash=guard.get("trash", True) is not False if guard else True,
                        ask=_asks(guard.get("ask", [])) if guard else set(ASKS),
                        accept_edits=perm.get("defaultMode") == "acceptEdits", settings=settings, migrated=migrated)
