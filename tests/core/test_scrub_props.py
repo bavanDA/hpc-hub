@@ -112,14 +112,63 @@ def test_scrubbing_twice_changes_nothing_on_generated_logs():
         assert scrub(once, known) == once, (case, text, once)
 
 
-@pytest.mark.xfail(strict=True, reason="scrub() leaves a quoted secret as `password=<hidden>` but the closing "
-                   "quote goes with it, so the `)` or `.` right after becomes part of an unquoted value the second "
-                   "time and is eaten: `Login(username='jdoe', password='x')` scrubs to `...password=<hidden>)` "
-                   "and then to `...password=<hidden>`. report.send scrubs the shown report again, so what is sent "
-                   "is not what was shown")
 @pytest.mark.parametrize("line", ["Login(username='jdoe', password='hunter2')",
                                   'requests.post(url, token="abc123def").json()'])
 def test_a_python_repr_with_a_secret_scrubs_the_same_twice(line):
     once = scrub(line)
     assert "hunter2" not in once and "abc123def" not in once
     assert scrub(once) == once
+
+
+@pytest.mark.parametrize("line", ["openconnect --pass=hunter2 vpn.example.edu", "tool --pwd=hunter2 x",
+                                  "duo --otp=482913 now", "passcode=482913", "PASSCODE: 482913", "pin=4829",
+                                  "mount -o user=jdoe,pass=hunter2 //files.example.edu/x"])
+def test_password_and_one_time_code_flags_are_hidden(line):
+    """--pass=, --pwd=, --otp= and passcode= values are hidden. The window's own copy
+    (app/src/components/report/diskLog.ts) hides the same keys."""
+    once = scrub(line)
+    assert "hunter2" not in once and "482913" not in once and "4829" not in once, once
+    assert scrub(once) == once
+
+
+def test_quoted_secrets_keep_their_quotes_so_what_follows_stays():
+    """A quoted value is hidden inside its quotes, so scrubbing twice gives the same text."""
+    rng = random.Random("quoted")
+    for case in range(CASES):
+        quote = rng.choice("'\"")
+        line = (random_text(rng, 8, chars=ALNUM + " (") + f"password={quote}{_token(rng, 10)}{quote}"
+                + rng.choice(AFTER) + random_text(rng, 8, chars=ALNUM + " ).,"))
+        once = scrub(line)
+        assert f"password={quote}<hidden>{quote}" in once and scrub(once) == once, (case, line, once)
+
+
+def test_cutting_a_long_line_takes_no_longer_than_reading_it():
+    """The cut looks back at most one word: a line of 8192 characters with no space, then a space, cut just past it,
+    takes about as long as a short one."""
+    import time
+
+    from hpc_hub.core.scrub import WORD_MAX, cut_words
+    line = "x" * WORD_MAX + " " + "y" * 100
+    start = time.perf_counter()
+    for _ in range(50):
+        assert cut_words(line, WORD_MAX + 50) == line
+        assert cut_words("x" * (3 * WORD_MAX), 2 * WORD_MAX) == "x" * (2 * WORD_MAX)
+    assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("line, kept", [
+    ('password="correct horse battery', 'password="<hidden>'),  # cut before its closing quote
+    ("api_key='one two", "api_key='<hidden>"),
+    ('api_key: "abc\\"def" tail', 'api_key: "<hidden>" tail'),  # an escaped quote inside
+    ('token="a\\\\" next', 'token="<hidden>" next'),
+])
+def test_a_quoted_value_is_hidden_whole_even_cut_or_with_escaped_quotes(line, kept):
+    assert scrub(line) == kept
+    assert scrub(scrub(line)) == kept
+
+
+def test_a_quoted_secret_the_cut_goes_through_is_hidden():
+    from hpc_hub.core.scrub import cut_words
+    text = "x" * 9990 + ' password="correct horse battery staple" tail'
+    out = scrub(cut_words(text, 10000))
+    assert "correct" not in out and "horse" not in out

@@ -5,7 +5,7 @@ import shlex
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ..git import ENV, GitError
-from ..git_shell import EMPTY_TREE, SEP, SKIP, g, parts, rev, run
+from ..git_shell import EMPTY_TREE, SKIP, g, marks, rev, run
 from .diff_moves import mark
 from .diff_parse import parse_diff
 
@@ -15,7 +15,7 @@ DIFF_LIMIT = 3_000_000
 def changes(ssh: SshMaster, folder: str, frm: str = "", to: str = "", context: int = 3) -> dict:
     """What changed from one version to another. to "" is the files now (new files too, build files left out);
     frm "" is to's parent (HEAD for the files now)."""
-    G = g(folder)
+    G, m = g(folder), marks()
     if to:
         to = rev(to)
         if not frm:
@@ -29,10 +29,11 @@ def changes(ssh: SshMaster, folder: str, frm: str = "", to: str = "", context: i
         q = shlex.quote(folder)
         # new files are not in git yet: each one as a diff against nothing, without touching the index
         new = (f"cd {q} && {ENV} git ls-files -z -o --exclude-standard -- . {SKIP} | head -z -n 100 | "
-               f"while IFS= read -r -d '' f; do {ENV} git diff --no-color --no-index -- /dev/null \"$f\"; done")
-        script = (f"{G} rev-parse --show-prefix; echo {SEP}; "
+               f"while IFS= read -r -d '' f; do "
+               f"{ENV} git diff --no-color --no-ext-diff --no-index -- /dev/null \"$f\"; done")
+        script = (f"{G} rev-parse --show-prefix; echo {m.sep}; "
                   f"{G} diff --no-color --no-ext-diff -M -U{int(context)} {shlex.quote(frm)} -- . {SKIP} "
-                  f"| head -c {DIFF_LIMIT}; echo {SEP}; {new} | head -c {DIFF_LIMIT}")
+                  f"| head -c {DIFF_LIMIT}; echo {m.sep}; {new} | head -c {DIFF_LIMIT}")
     res = ssh.run(script, timeout=180)
     if res.returncode != 0 and not res.stdout:
         raise GitError(res.stderr.strip() or t("backend.latex.gitCommandFailed", command="diff"))
@@ -40,7 +41,7 @@ def changes(ssh: SshMaster, folder: str, frm: str = "", to: str = "", context: i
         files = parse_diff(res.stdout)
         size = len(res.stdout)
     else:
-        prefix, tracked, untracked = parts(res.stdout, 3)
+        prefix, tracked, untracked = m.parts(res.stdout, 3)
         files = parse_diff(tracked)
         for f in parse_diff(untracked):  # named from the project folder: from the top, like the rest
             f.update(path=prefix.strip() + f["path"], old_path="", status="A")

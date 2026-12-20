@@ -1,6 +1,7 @@
 """Sign in to GitHub with gh, in a terminal on the login node, so you see its one-time code. When gh isn't on the
 cluster, its official release goes into ~/.local/bin first (no root)."""
 
+import secrets
 import shlex
 import time
 
@@ -68,6 +69,8 @@ def gh_sign_in(cluster: str) -> dict:
     """A terminal on the login node that signs in to GitHub with gh (installing it first when it isn't there), for
     the Papers' pull and push to github.com. The app's git then uses gh, and nothing else changes."""
     s = hub().connected(cluster)
-    name, title = f"hpchub-gh-{time.strftime('%H%M%S')}", "Sign in to GitHub"
+    # the time to the second, and a random part: two sign-ins in one second are two terminals (tmux attaches a
+    # name it already has)
+    name, title = f"hpchub-gh-{time.strftime('%H%M%S')}-{secrets.token_hex(2)}", "Sign in to GitHub"
     line = tmux.open_line(name, f"bash -c {shlex.quote(sign_in_script())}", title)
     return {"argv": s.ssh.argv(line, tty=True), "name": name, "node": "", "title": title, "color": ""}

@@ -1,0 +1,6 @@
+# TODO(2026-12-19): drop this ignore once actionlint supports `uses: $/...` (rhysd/actionlint#711). It covers
+# only that message, only for build.yml's call of test.yml.
+paths:
+  .github/workflows/build.yml:
+    ignore:
+      - 'reusable workflow call "\$/\.github/workflows/test\.yml" at "uses" is not following the format'

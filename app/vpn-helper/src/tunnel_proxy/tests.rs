@@ -8,7 +8,14 @@ fn args(line: &str) -> Vec<String> {
 #[test]
 fn forwards_like_ocproxy() {
     let a = parse_args(&args("-L 52011:login.example.edu:22 -k 30 --pid-file /tmp/x.pid")).unwrap();
-    assert_eq!(a.forwards, vec![Forward { local: 52011, host: "login.example.edu".into(), port: 22 }]);
+    assert_eq!(
+        a.forwards,
+        vec![Forward {
+            local: 52011,
+            host: "login.example.edu".into(),
+            port: 22
+        }]
+    );
     assert_eq!(a.keepalive, Some(30));
     assert_eq!(a.pid_file.as_deref(), Some("/tmp/x.pid"));
     assert_eq!(parse_forward("2222:10.0.0.5:22").unwrap().host, "10.0.0.5");
@@ -57,13 +64,16 @@ fn short_names_get_the_vpns_domain() {
 
 #[test]
 fn established_timeout_outlasts_ssh_keepalive_and_clock_is_monotonic() {
-    assert!(stack::ESTABLISHED_TIMEOUT >= 240);
+    const { assert!(stack::ESTABLISHED_TIMEOUT >= 240) };
     let a = stack::now();
     std::thread::sleep(std::time::Duration::from_millis(5));
     let b = stack::now();
     assert!(b >= a);
     let src = include_str!("stack.rs");
-    assert!(src.contains("QueryUnbiasedInterruptTime"), "Windows must pause tunnel timers during sleep");
+    assert!(
+        src.contains("QueryUnbiasedInterruptTime"),
+        "Windows must pause tunnel timers during sleep"
+    );
     assert!(src.contains("CLOCK_MONOTONIC") && src.contains("CLOCK_UPTIME_RAW"));
 }
 
@@ -73,7 +83,11 @@ mod far_side;
 
 #[cfg(unix)]
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 #[cfg(unix)]
@@ -91,10 +105,19 @@ fn forwards_a_port_through_the_tunnel_by_name() {
         std::thread::spawn(move || far_side::run(&far_side::Datagram::new(theirs), stop))
     };
     let port = free_port();
-    let forward = Forward { local: port, host: "login".into(), port: 22 };
+    let forward = Forward {
+        local: port,
+        host: "login".into(),
+        port: 22,
+    };
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
-    let s = Settings { address: Ipv4Addr::new(10, 9, 0, 10), mtu: 1300, dns: vec![Ipv4Addr::new(10, 9, 0, 53)],
-                       domains: vec!["example.edu".into()], keepalive: Some(30) };
+    let s = Settings {
+        address: Ipv4Addr::new(10, 9, 0, 10),
+        mtu: 1300,
+        dns: vec![Ipv4Addr::new(10, 9, 0, 53)],
+        domains: vec!["example.edu".into()],
+        keepalive: Some(30),
+    };
     let link: Arc<dyn link::Link> = Arc::new(link::Datagram::new(ours.try_clone().unwrap()));
     let (stopped, stack) = std::sync::mpsc::channel();
     std::thread::spawn(move || stopped.send(stack::run(link, s, vec![forward], vec![listener])));
@@ -127,7 +150,12 @@ fn forwards_a_port_through_the_tunnel_by_name() {
     if !cfg!(target_os = "macos") {
         ours.shutdown(std::net::Shutdown::Both).unwrap();
     }
-    assert!(stack.recv_timeout(Duration::from_secs(10)).expect("the stack went on without the tunnel").is_ok());
+    assert!(
+        stack
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the stack went on without the tunnel")
+            .is_ok()
+    );
 }
 
 /// macOS tells of openconnect's end closing only once, and a send can take that news before recv sees it: recv must
@@ -145,7 +173,11 @@ fn recv_ends_when_the_far_end_closes_even_after_a_send() {
     let _ = link::Link::send(&link, &[0x45; 40]);
     let (done, ended) = std::sync::mpsc::channel();
     std::thread::spawn(move || done.send(link::Link::recv(&link, &mut [0; 2048]).is_err()));
-    assert!(ended.recv_timeout(Duration::from_secs(5)).expect("recv went on without the tunnel"));
+    assert!(
+        ended
+            .recv_timeout(Duration::from_secs(5))
+            .expect("recv went on without the tunnel")
+    );
 }
 
 /// macOS gives a datagram socket 4 KB, about three packets: the tunnel asks for more, or a fast transfer through it
@@ -163,7 +195,15 @@ fn the_tunnel_socket_has_room_for_many_packets() {
         let mut room: libc::c_int = 0;
         let mut len = size_of::<libc::c_int>() as libc::socklen_t;
         // SAFETY: the socket _link owns, still open; room and len live for the call.
-        let got = unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, option, (&mut room as *mut libc::c_int).cast(), &mut len) };
+        let got = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                option,
+                (&mut room as *mut libc::c_int).cast(),
+                &mut len,
+            )
+        };
         assert_eq!(got, 0);
         assert!(room >= 200_000, "option {option}: {room} bytes");
     }
@@ -178,7 +218,11 @@ fn more_than_four_dns_servers_does_not_panic() {
 
     let (ours, theirs) = UnixDatagram::pair().unwrap();
     let port = free_port();
-    let forward = Forward { local: port, host: "10.9.0.1".into(), port: 22 };
+    let forward = Forward {
+        local: port,
+        host: "10.9.0.1".into(),
+        port: 22,
+    };
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     let s = Settings {
         address: Ipv4Addr::new(10, 9, 0, 10),
@@ -197,7 +241,12 @@ fn more_than_four_dns_servers_does_not_panic() {
     if !cfg!(target_os = "macos") {
         let _ = ours.shutdown(std::net::Shutdown::Both);
     }
-    assert!(stack.recv_timeout(Duration::from_secs(5)).expect("stack panicked or hung").is_ok());
+    assert!(
+        stack
+            .recv_timeout(Duration::from_secs(5))
+            .expect("stack panicked or hung")
+            .is_ok()
+    );
 }
 
 /// Closing local clients while DNS never answers must cancel their queries and allow clean shutdown.
@@ -209,7 +258,11 @@ fn closing_local_client_during_dns_resolution_cancels_cleanly() {
 
     let (ours, theirs) = UnixDatagram::pair().unwrap();
     let port = free_port();
-    let forward = Forward { local: port, host: "never-answers.example.edu".into(), port: 22 };
+    let forward = Forward {
+        local: port,
+        host: "never-answers.example.edu".into(),
+        port: 22,
+    };
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     let s = Settings {
         address: Ipv4Addr::new(10, 9, 0, 10),
@@ -232,7 +285,12 @@ fn closing_local_client_during_dns_resolution_cancels_cleanly() {
     if !cfg!(target_os = "macos") {
         let _ = ours.shutdown(std::net::Shutdown::Both);
     }
-    assert!(stack.recv_timeout(Duration::from_secs(5)).expect("stack hung after cancelled DNS").is_ok());
+    assert!(
+        stack
+            .recv_timeout(Duration::from_secs(5))
+            .expect("stack hung after cancelled DNS")
+            .is_ok()
+    );
 }
 
 /// Two forwarded ports (e.g. cluster SSH + Yale key page) must work simultaneously on one tunnel.
@@ -253,8 +311,16 @@ fn forwards_multiple_ports_through_one_tunnel() {
     let port1 = free_port();
     let port2 = free_port();
     let forwards = vec![
-        Forward { local: port1, host: "login".into(), port: 22 },
-        Forward { local: port2, host: "login.example.edu".into(), port: 22 },
+        Forward {
+            local: port1,
+            host: "login".into(),
+            port: 22,
+        },
+        Forward {
+            local: port2,
+            host: "login.example.edu".into(),
+            port: 22,
+        },
     ];
     let listeners = vec![
         TcpListener::bind(("127.0.0.1", port1)).unwrap(),
@@ -285,5 +351,10 @@ fn forwards_multiple_ports_through_one_tunnel() {
     if !cfg!(target_os = "macos") {
         ours.shutdown(std::net::Shutdown::Both).unwrap();
     }
-    assert!(stack.recv_timeout(Duration::from_secs(10)).expect("stack went on").is_ok());
+    assert!(
+        stack
+            .recv_timeout(Duration::from_secs(10))
+            .expect("stack went on")
+            .is_ok()
+    );
 }

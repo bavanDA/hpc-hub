@@ -40,7 +40,9 @@ pub struct Checked {
 }
 
 fn unb64(text: &str) -> Result<String, String> {
-    let bytes = STANDARD.decode(text.trim()).map_err(|_| "the signature can't be read")?;
+    let bytes = STANDARD
+        .decode(text.trim())
+        .map_err(|_| "the signature can't be read")?;
     String::from_utf8(bytes).map_err(|_| "the signature can't be read".to_string())
 }
 
@@ -48,11 +50,14 @@ fn unb64(text: &str) -> Result<String, String> {
 pub fn verify(data: &[u8], signature: &str, pubkey: &str) -> Result<(), String> {
     let key = minisign_verify::PublicKey::decode(&unb64(pubkey)?).map_err(|e| format!("the key: {e}"))?;
     let sig = minisign_verify::Signature::decode(&unb64(signature)?).map_err(|e| format!("the signature: {e}"))?;
-    key.verify(data, &sig, false).map_err(|_| "the signature doesn't match".to_string())
+    key.verify(data, &sig, false)
+        .map_err(|_| "the signature doesn't match".to_string())
 }
 
 fn safe(rel: &str) -> bool {
-    !rel.is_empty() && !rel.contains('\\') && !rel.contains(':')
+    !rel.is_empty()
+        && !rel.contains('\\')
+        && !rel.contains(':')
         && Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)))
 }
 
@@ -84,9 +89,16 @@ pub fn check(data: &[u8], signature: &str, pubkey: &str, version: &str, number: 
         }
     }
     let meta: serde_json::Value = serde_json::from_slice(&meta.ok_or("no fix.json")?).map_err(|e| e.to_string())?;
-    let (base, n) = (meta.get("base").and_then(|v| v.as_str()), meta.get("number").and_then(|v| v.as_u64()));
+    let (base, n) = (
+        meta.get("base").and_then(|v| v.as_str()),
+        meta.get("number").and_then(|v| v.as_u64()),
+    );
     if base != Some(version) || n != Some(number) {
-        return Err(format!("signed for {} fix {}, not {version} fix {number}", base.unwrap_or("?"), n.unwrap_or(0)));
+        return Err(format!(
+            "signed for {} fix {}, not {version} fix {number}",
+            base.unwrap_or("?"),
+            n.unwrap_or(0)
+        ));
     }
     Ok(out)
 }
@@ -151,7 +163,11 @@ impl QuickFix {
         if cfg!(debug_assertions) {
             return None;
         }
-        Some(Self::at(dirs::data_dir()?.join(identifier).join("quick-fix"), version, PUBKEY))
+        Some(Self::at(
+            dirs::data_dir()?.join(identifier).join("quick-fix"),
+            version,
+            PUBKEY,
+        ))
     }
 
     fn at(root: PathBuf, version: &str, pubkey: &str) -> QuickFix {
@@ -159,7 +175,12 @@ impl QuickFix {
             Some((n, dir, fix)) => (Some((n, dir)), fix.ui),
             None => (None, HashMap::new()),
         };
-        QuickFix { root, version: version.to_string(), using, ui }
+        QuickFix {
+            root,
+            version: version.to_string(),
+            using,
+            ui,
+        }
     }
 
     /// This copy is the one that runs (a second copy hands over to the first and quits before setup): the fix in
@@ -171,12 +192,22 @@ impl QuickFix {
             logged(std::fs::write(&starting, n.to_string()), "marking it as starting");
             return;
         }
-        let Some(n) = current(&self.root, &self.version) else { return };
+        let Some(n) = current(&self.root, &self.version) else {
+            return;
+        };
         if was_starting(&self.root, n) {
-            crate::applog::note(&format!("quick fix {n} not used: its last start never got its window up"));
+            crate::applog::note(&format!(
+                "quick fix {n} not used: its last start never got its window up"
+            ));
             let failed = std::fs::read_to_string(self.root.join(FAILED)).unwrap_or_default();
-            logged(std::fs::write(self.root.join(FAILED), format!("{failed}{n}\n")), "adding it to the failed list");
-            removed(std::fs::remove_file(self.root.join("current.json")), "removing current.json");
+            logged(
+                std::fs::write(self.root.join(FAILED), format!("{failed}{n}\n")),
+                "adding it to the failed list",
+            );
+            removed(
+                std::fs::remove_file(self.root.join("current.json")),
+                "removing current.json",
+            );
             removed(std::fs::remove_file(&starting), "removing the starting mark");
         }
     }
@@ -204,7 +235,16 @@ fn logged(done: std::io::Result<()>, what: &str) {
 /// A removal: one already gone is what was wanted, so only another failure is logged. Writes go through logged()
 /// with every error: Windows says "not found" for a write into a folder that isn't one (CI, 2026-12-06).
 fn removed(done: std::io::Result<()>, what: &str) {
-    logged(done.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }), what)
+    logged(
+        done.or_else(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        }),
+        what,
+    )
 }
 
 /// The fix current.json names for this version.
@@ -219,7 +259,11 @@ fn current(root: &Path, version: &str) -> Option<u64> {
 
 /// The last start with fix n named it and never got its window up.
 fn was_starting(root: &Path, n: u64) -> bool {
-    std::fs::read_to_string(root.join(STARTING)).ok().as_deref().map(str::trim) == Some(&n.to_string())
+    std::fs::read_to_string(root.join(STARTING))
+        .ok()
+        .as_deref()
+        .map(str::trim)
+        == Some(&n.to_string())
 }
 
 /// The fix to use, checked; nothing about starting is written here (see begin).
@@ -250,7 +294,10 @@ fn pick(root: &Path, version: &str, pubkey: &str) -> Option<(u64, PathBuf, Check
 pub fn quick_fix_started(fix: tauri::State<Option<QuickFix>>) {
     if let Some(fix) = fix.inner() {
         // left behind, the next start would drop a fix that works as failed
-        removed(std::fs::remove_file(fix.root.join(STARTING)), "removing the starting mark");
+        removed(
+            std::fs::remove_file(fix.root.join(STARTING)),
+            "removing the starting mark",
+        );
     }
 }
 
@@ -300,7 +347,10 @@ impl<R: Runtime> Assets<R> for NoAssets {
 
 /// The fix to use for this start, with the window's files from it when it has any.
 pub fn apply<R: Runtime>(context: &mut tauri::Context<R>) -> Option<QuickFix> {
-    let mut fix = QuickFix::choose(&context.config().identifier, &context.package_info().version.to_string())?;
+    let mut fix = QuickFix::choose(
+        &context.config().identifier,
+        &context.package_info().version.to_string(),
+    )?;
     if fix.using.is_some() && fix.ui.contains_key("index.html") {
         let ui = std::mem::take(&mut fix.ui);
         let inner = context.set_assets(Box::new(NoAssets));
@@ -318,7 +368,10 @@ mod tests {
 
     fn zip(name: &str) -> (Vec<u8>, String) {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/quickfix");
-        (std::fs::read(dir.join(name)).unwrap(), std::fs::read_to_string(dir.join(format!("{name}.sig"))).unwrap())
+        (
+            std::fs::read(dir.join(name)).unwrap(),
+            std::fs::read_to_string(dir.join(format!("{name}.sig"))).unwrap(),
+        )
     }
 
     /// A quick-fix folder as quickfix.py installs one: <n>/ with py/ unpacked, the zip and its .sig kept.
@@ -329,7 +382,11 @@ mod tests {
         restore(&dir.join("py"), &fix.py).unwrap();
         std::fs::write(dir.join(KEPT), &data).unwrap();
         std::fs::write(dir.join(format!("{KEPT}.sig")), &sig).unwrap();
-        std::fs::write(root.join("current.json"), format!("{{\"base\":\"{V}\",\"number\":{n}}}")).unwrap();
+        std::fs::write(
+            root.join("current.json"),
+            format!("{{\"base\":\"{V}\",\"number\":{n}}}"),
+        )
+        .unwrap();
         dir
     }
 
@@ -358,7 +415,10 @@ mod tests {
     #[test]
     fn a_changed_byte_or_another_key_is_refused() {
         let (mut data, sig) = zip("fix-4.zip");
-        assert!(check(&data, &sig, PUBKEY, V, 4).is_err(), "signed with the test key, not the update key");
+        assert!(
+            check(&data, &sig, PUBKEY, V, 4).is_err(),
+            "signed with the test key, not the update key"
+        );
         let last = data.len() - 30;
         data[last] ^= 1;
         assert!(check(&data, &sig, TEST_KEY, V, 4).is_err());
@@ -369,7 +429,11 @@ mod tests {
     fn an_old_signed_zip_cant_pass_for_a_newer_fix_or_another_version() {
         let (data, sig) = zip("fix-3.zip"); // genuinely signed, but for fix 3
         assert!(check(&data, &sig, TEST_KEY, V, 3).is_ok());
-        assert!(check(&data, &sig, TEST_KEY, V, 4).unwrap_err().contains("not 1.0.0-beta.1 fix 4"));
+        assert!(
+            check(&data, &sig, TEST_KEY, V, 4)
+                .unwrap_err()
+                .contains("not 1.0.0-beta.1 fix 4")
+        );
         assert!(check(&data, &sig, TEST_KEY, "1.0.0-beta.2", 3).is_err());
         let (data, sig) = zip("no-meta.zip"); // signed, says nothing of what it is for
         assert!(check(&data, &sig, TEST_KEY, V, 4).unwrap_err().contains("fix.json"));
@@ -410,8 +474,18 @@ mod tests {
         std::fs::remove_dir_all(dir.join("py/hpc_hub/core")).unwrap();
         std::os::unix::fs::symlink(&outside, dir.join("py/hpc_hub/core")).unwrap();
         assert!(pick(&root, V, TEST_KEY).is_some());
-        assert!(dir.join("py/hpc_hub/core").is_dir() && !std::fs::symlink_metadata(dir.join("py/hpc_hub/core")).unwrap().file_type().is_symlink());
-        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing written through the link");
+        assert!(
+            dir.join("py/hpc_hub/core").is_dir()
+                && !std::fs::symlink_metadata(dir.join("py/hpc_hub/core"))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            0,
+            "nothing written through the link"
+        );
         let _ = std::fs::remove_dir_all(&root); // quiet: a test's temp folder
     }
 
@@ -477,10 +551,16 @@ mod tests {
         let single = lib.find("tauri_plugin_single_instance::init").unwrap();
         let setup = lib.find(".setup(|app|").unwrap();
         let begin = lib.find("quickfix::QuickFix>>().inner() {").unwrap();
-        assert!(single < setup && setup < begin, "begin runs in setup, after a second copy has handed over");
+        assert!(
+            single < setup && setup < begin,
+            "begin runs in setup, after a second copy has handed over"
+        );
         let src = include_str!("quickfix.rs").replace("\r\n", "\n"); // a Windows checkout has CRLF
         let pick_src = &src[src.find("fn pick(").unwrap()..];
-        assert!(!pick_src[..pick_src.find("\n}\n").unwrap()].contains("fs::write"), "choosing writes nothing");
+        assert!(
+            !pick_src[..pick_src.find("\n}\n").unwrap()].contains("fs::write"),
+            "choosing writes nothing"
+        );
     }
 
     /// 2026-12-06: the starting mark and the failed list were written with every error ignored; a mark that stays
@@ -489,10 +569,19 @@ mod tests {
     fn a_mark_that_cant_be_written_is_logged_and_already_gone_is_not() {
         let root = tmp("logged");
         std::fs::write(root.join("a-file"), "x").unwrap();
-        logged(std::fs::write(root.join("a-file").join("starting"), "4"), "marking test fix 4 as starting");
-        removed(std::fs::remove_file(root.join("never-there")), "removing test fix 4's mark");
+        logged(
+            std::fs::write(root.join("a-file").join("starting"), "4"),
+            "marking test fix 4 as starting",
+        );
+        removed(
+            std::fs::remove_file(root.join("never-there")),
+            "removing test fix 4's mark",
+        );
         let log = crate::applog::read();
-        assert!(log.contains("quick fix: marking test fix 4 as starting failed:"), "{log}");
+        assert!(
+            log.contains("quick fix: marking test fix 4 as starting failed:"),
+            "{log}"
+        );
         assert!(!log.contains("removing test fix 4's mark"));
         let _ = std::fs::remove_dir_all(&root); // quiet: a test's temp folder
     }
@@ -501,12 +590,21 @@ mod tests {
     fn the_window_files_come_from_the_checked_zip_not_the_disk() {
         let mut ui = HashMap::new();
         ui.insert("index.html".to_string(), b"<html>fixed</html>".to_vec());
-        let assets: FixAssets<tauri::Wry> = FixAssets { inner: Box::new(NoAssets), ui };
-        assert_eq!(assets.get(&AssetKey::from("/index.html")).as_deref(), Some(&b"<html>fixed</html>"[..]));
+        let assets: FixAssets<tauri::Wry> = FixAssets {
+            inner: Box::new(NoAssets),
+            ui,
+        };
+        assert_eq!(
+            assets.get(&AssetKey::from("/index.html")).as_deref(),
+            Some(&b"<html>fixed</html>"[..])
+        );
         assert!(assets.get(&AssetKey::from("/../secret")).is_none());
         let src = include_str!("quickfix.rs");
         let get = &src[src.find("fn get(&self, key: &AssetKey)").unwrap()..];
-        assert!(!get[..get.find("fn iter").unwrap()].contains("fs::read"), "never read from disk");
+        assert!(
+            !get[..get.find("fn iter").unwrap()].contains("fs::read"),
+            "never read from disk"
+        );
     }
 }
 
@@ -532,8 +630,13 @@ mod props {
 
     fn part() -> impl Strategy<Value = String> {
         prop_oneof![
-            Just(".".to_string()), Just("..".to_string()), Just(String::new()), Just("C:".to_string()),
-            Just("~".to_string()), Just("a\\..\\b".to_string()), Just("\\\\host\\share".to_string()),
+            Just(".".to_string()),
+            Just("..".to_string()),
+            Just(String::new()),
+            Just("C:".to_string()),
+            Just("~".to_string()),
+            Just("a\\..\\b".to_string()),
+            Just("\\\\host\\share".to_string()),
             "[a-z0-9_.-]{1,6}",
         ]
     }
