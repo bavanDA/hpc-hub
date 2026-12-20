@@ -93,7 +93,10 @@ class FakeStudio:
         self.merges: set[tuple[str, int, str]] = set()
         self.fail: list[tuple[int, dict]] = []  # answers to give first: (status, headers)
         self.redirect = False
-        self.known_repos = {REPO}
+        self.known_repos = {REPO}  # the Studio's FIX_REPOS
+        self.queue = False  # answer 202: the Studio checks with GitHub before it records
+        self.github_disagrees = False  # answer 422
+        self.deleted_meanwhile = False  # answer 409
 
     def handle(self, h: BaseHTTPRequestHandler, method: str):
         n = int(h.headers.get("Content-Length") or 0)
@@ -110,8 +113,16 @@ class FakeStudio:
             return self.answer(h, 401, {"ok": False, "message": "Unauthorized."})
         if method != "POST" or h.path != "/api/v1/fix-merges":
             return self.answer(h, 404, {"ok": False, "message": "Not found."})
+        if not isinstance(body, dict) or set(body) != {"repo", "pr", "sha", "merged_at"}:
+            return self.answer(h, 400, {"ok": False, "message": "Bad body."})
         if body["repo"] not in self.known_repos:
-            return self.answer(h, 400, {"ok": False, "message": "Unknown repo."})
+            return self.answer(h, 403, {"ok": False, "message": "Not in FIX_REPOS."})
+        if self.github_disagrees:
+            return self.answer(h, 422, {"ok": False, "message": f"GitHub disagrees {PRIVATE}"})
+        if self.deleted_meanwhile:
+            return self.answer(h, 409, {"ok": False, "message": f"Deleted {PRIVATE}"})
+        if self.queue:
+            return self.answer(h, 202, {"ok": True, "queued": True, "bugs": [{"title": PRIVATE}]})
         key = (body["repo"], body["pr"], body["sha"])
         new = key not in self.merges
         self.merges.add(key)
@@ -311,11 +322,50 @@ def test_a_push_that_merged_no_pull_request_sends_nothing(tmp_path):
     assert ss.main(env(tmp_path), gh=FakeGitHub([]), studio=object()) == 0
 
 
-def test_a_studio_refusal_fails_the_job(studio, tmp_path):
+def test_queued_counts_as_sent_and_says_so(studio, tmp_path, capsys):
     fake, client, _ = studio
-    fake.known_repos = set()
+    fake.queue = True
+    assert ss.main(env(tmp_path), gh=FakeGitHub([pull()]), studio=client) == 0
+    out = capsys.readouterr().out
+    want = "Sent PR #42 (0123456) to the Studio; queued: the Studio will confirm with GitHub"
+    assert want in out and PRIVATE not in out
+    assert (
+        "- Sent PR #42 (0123456); queued: the Studio will confirm with GitHub." in (tmp_path / "summary.md").read_text()
+    )
+    assert len(fake.requests) == 1  # no retry
+
+
+@pytest.mark.parametrize(
+    "setup, status, reason",
+    [
+        (
+            "known_repos",
+            403,
+            "the token lacks the fixes:write scope, or this repository is not in the Studio's FIX_REPOS",
+        ),
+        ("deleted_meanwhile", 409, "the Studio's owner deleted this record while it was being checked"),
+        ("github_disagrees", 422, "GitHub does not show this pull request merged with this commit and time"),
+    ],
+)
+def test_a_studio_refusal_fails_the_job_with_its_fixed_reason(studio, tmp_path, capsys, setup, status, reason):
+    fake, client, slept = studio
+    if setup == "known_repos":
+        fake.known_repos = set()
+    else:
+        setattr(fake, setup, True)
     assert ss.main(env(tmp_path), gh=FakeGitHub([pull()]), studio=client) == 1
-    assert "PR #42: not sent (HTTP 400" in (tmp_path / "summary.md").read_text()
+    out = capsys.readouterr().out
+    assert f"::error::PR #42: HTTP {status}: {reason}" in out and PRIVATE not in out
+    assert f"PR #42: not sent (HTTP {status}: {reason})" in (tmp_path / "summary.md").read_text()
+    assert len(fake.requests) == 1 and slept == []  # refusals are not retried
+
+
+def test_a_malformed_request_gets_the_plain_400_reason(studio):
+    fake, client, _ = studio
+    with pytest.raises(ss.StudioError) as e:
+        client.post(ss.ENDPOINT, {"repo": REPO})
+    assert str(e.value) == "HTTP 400: the Studio could not read the request" and len(fake.requests) == 1
+    assert "repo" not in ss.REASONS[400] and "FIX_REPOS" not in ss.REASONS[400]
 
 
 # --- the workflow --------------------------------------------------------------------------------------------------

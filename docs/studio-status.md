@@ -14,11 +14,14 @@ What it does, from `main`'s own copy after the merge (it never runs a pull reque
 - asks GitHub which pull request the pushed commit merged (`commits/<sha>/pulls`, keeping only the one whose merge
   commit it is); a direct push to `main` sends nothing;
 - sends `POST <STUDIO_URL>/api/v1/fix-merges` with `{"repo", "pr", "sha", "merged_at"}` and the token as a bearer
-  token. The Studio records a merge once, so a re-run changes nothing;
+  token. The Studio records a merge once, so a re-run changes nothing. It may answer 202 (queued: it confirms the
+  merge with GitHub itself before it records it); that counts as sent;
 - waits out `429` (`Retry-After`) and retries `5xx` and no answer with backoff; never follows a redirect;
 - without the token or the URL, ends successfully with a notice (forks, and before the setup below); a wrong setting
-  or a refusal (401 expired token, 403 missing scope, 404 an older Studio, 409 the Studio has this pull request with
-  another merge commit) fails the run with a fixed message, never the Studio's answer or a traceback.
+  or a refusal fails the run with a fixed message, never the Studio's answer or a traceback: 401 the token is
+  unknown, expired or revoked; 403 the token lacks `fixes:write`, or this repository is not in the Studio's
+  `FIX_REPOS`; 404 an older Studio; 409 the Studio's owner deleted the record while it was being checked; 422
+  GitHub does not show this pull request merged with this commit and time.
 
 **A merge is lost if the Studio can't be reached** for the whole run (five tries over about half a minute of waiting,
 or longer when it answers 429): the run fails and nothing retries it later. Once the Studio is back, open the failed

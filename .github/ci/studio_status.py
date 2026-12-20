@@ -60,13 +60,15 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 REASONS = {
-    400: "the Studio refused the request (does it know this repository?)",
+    400: "the Studio could not read the request",
     401: "the token is unknown, expired or revoked: make a new one and set STUDIO_TOKEN again",
-    403: "the token lacks the fixes:write scope",
+    403: "the token lacks the fixes:write scope, or this repository is not in the Studio's FIX_REPOS",
     404: f"the Studio has no {ENDPOINT} (an older Studio?)",
-    409: "the Studio has this pull request with another merge commit or time",
+    409: "the Studio's owner deleted this record while it was being checked",
+    422: "GitHub does not show this pull request merged with this commit and time",
     429: "too many requests",
 }
+QUEUED = "queued: the Studio will confirm with GitHub"
 
 
 class Studio:
@@ -74,7 +76,7 @@ class Studio:
         self.base, self._token, self.tries, self.sleep = base, token, tries, sleep
         self._open = urllib.request.build_opener(_NoRedirect).open
 
-    def post(self, path: str, body: dict) -> None:
+    def post(self, path: str, body: dict) -> int:
         """POST JSON; 429 waits for Retry-After, 5xx and no answer back off (the Studio records a merge once, so a
         resend is safe). The answer is not printed: this repository's logs are public, and it may name bugs."""
         data = json.dumps(body).encode()
@@ -93,7 +95,7 @@ class Studio:
             try:
                 with self._open(req, timeout=20) as r:
                     r.read(1_000_000)
-                return
+                    return r.status  # 200 recorded, 202 queued (the Studio checks with GitHub first)
             except urllib.error.HTTPError as e:
                 status, after = e.code, e.headers.get("Retry-After", "")
                 e.read(100_000)
@@ -176,9 +178,10 @@ def _main(env, gh, studio) -> int:
             failed = True
             continue
         try:
-            studio.post(ENDPOINT, {"repo": repo, "pr": n, "sha": sha, "merged_at": merged_at})
-            print(f"Sent PR #{n} ({sha[:7]}) to the Studio")
-            lines.append(f"- Sent PR #{n} ({sha[:7]}).")
+            status = studio.post(ENDPOINT, {"repo": repo, "pr": n, "sha": sha, "merged_at": merged_at})
+            note = f"; {QUEUED}" if status == 202 else ""
+            print(f"Sent PR #{n} ({sha[:7]}) to the Studio{note}")
+            lines.append(f"- Sent PR #{n} ({sha[:7]}){note}.")
         except StudioError as e:
             print(f"::error::PR #{n}: {e}")
             lines.append(f"- PR #{n}: not sent ({e}).")
