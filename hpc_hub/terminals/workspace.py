@@ -78,7 +78,7 @@ def _clean_tab(raw: dict) -> dict | None:
     tab = {k: str(raw.get(k) or "")[:500] for k in FIELDS}
     tab["session"] = session
     tab["kind"] = "screen" if tab["kind"] == "screen" else "tmux"
-    tab["job"] = tab["job"] if _JOB.match(tab["job"]) else job_in_name(session)
+    tab["job"] = tab["job"] if _JOB.fullmatch(tab["job"]) else job_in_name(session)
     state = raw.get("state")
     tab["state"] = state if state in (LIVE, ENDED, GONE) else LIVE
     try:
@@ -96,7 +96,8 @@ def normal(data: object) -> dict:
     out["updated"] = data.get("updated") if isinstance(data.get("updated"), int) else 0
     out["by"] = str(data.get("by") or "")[:40]
     seen: set[str] = set()
-    for raw in data.get("tabs") or []:
+    tabs = data.get("tabs")
+    for raw in tabs if isinstance(tabs, list) else []:
         tab = _clean_tab(raw)
         if tab and tab["session"] not in seen:
             seen.add(tab["session"])
@@ -104,7 +105,7 @@ def normal(data: object) -> dict:
     out["tabs"] = out["tabs"][:MAX_TABS]
     jobs = data.get("jobs")
     if isinstance(jobs, dict):
-        out["jobs"] = {str(k): v for k, v in jobs.items() if _JOB.match(str(k)) and isinstance(v, dict)}
+        out["jobs"] = {str(k): v for k, v in jobs.items() if _JOB.fullmatch(str(k)) and isinstance(v, dict)}
     return out
 
 
@@ -114,7 +115,11 @@ def parse(text: str) -> dict:
     the new tab."""
     if not text.strip():  # no workspace saved yet
         return empty()
-    return normal(json.loads(text))
+    data = json.loads(text)
+    tabs = data.get("tabs") if isinstance(data, dict) else None
+    if tabs is not None and not isinstance(tabs, list):  # a number, true, an object: unreadable, kept
+        raise ValueError(f"its tabs are a {type(tabs).__name__}, not a list")
+    return normal(data)
 
 
 READ_LINE = f"cat {FILE} 2>/dev/null || true"
@@ -244,13 +249,13 @@ def parse_sacct(line: str) -> dict:
     limit = p[4].strip()
     return {"state": p[1].split()[0] if p[1].strip() else "", "end": int(p[2]) if p[2].isdigit() else 0,
             "cpus": int(p[3]) if p[3].isdigit() else 0, "mem_gb": _mem_gb(tres.get("mem", "")),
-            "time": limit if re.match(r"^[\d:-]+$", limit) else "", "partition": p[5].strip(), "node": p[6].strip(),
+            "time": limit if re.fullmatch(r"[\d:-]+", limit) else "", "partition": p[5].strip(), "node": p[6].strip(),
             "gpus": gpus, "gpu_type": gpu_type}
 
 
 def job_info(ssh, job: str) -> dict:
     """How the job ended and its size; {} when sacct doesn't know it."""
-    if not _JOB.match(job):
+    if not _JOB.fullmatch(job):
         return {}
     res = ssh.read(SACCT.format(job=job), timeout=30)
     line = (res.stdout or "").strip()

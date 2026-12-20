@@ -26,12 +26,6 @@ def test_a_node_is_granted_with_what_was_asked(cluster, sessions):
     assert "mem=1G" in job.get("ReqTRES", job.get("TRES", ""))
 
 
-RACE = ("bug: with no limits kept from before (a first sign-in on this computer), they are read on a thread of their "
-        "own, and a node asked for before that read ends (a node on connect, an agent's extra node) is fitted without "
-        "them: no QoS is named, and on a cluster whose groups have no default QoS (Wulver) Slurm refuses it with "
-        "'Invalid qos specification'")
-
-
 @pytest.fixture
 def slow_limits(monkeypatch):
     """sinfo and sacctmgr slow to answer (a busy login node): the limits come 8 s after sign-in."""
@@ -43,15 +37,16 @@ def slow_limits(monkeypatch):
     monkeypatch.setattr(limits, "fetch", slow)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=RACE)
 def test_the_first_connect_that_asks_a_node_gets_one(cluster, sessions, slow_limits):
+    """With no limits kept from before (a first sign-in on this computer) they are read on a thread of their own; a
+    node asked for meanwhile (a node on connect, an agent's extra node) waits for that read, so it names a QoS (Wulver's
+    groups have no default one)."""
     s, rec = sessions.connect(request_node_on_connect=True)
     wait(s, rec, lambda x: x.state == State.CONNECTED and not (x._thread and x._thread.is_alive()))
     assert s.allocation, f"{s.detail}\n{rec.text()}"
     assert cluster.job(s.allocation.job_id)["QOS"] == "standard"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=RACE)
 def test_an_extra_node_asked_for_right_after_sign_in_gets_one(cluster, sessions, slow_limits):
     s, rec = sessions.connect()
     got, done = [], threading.Event()
