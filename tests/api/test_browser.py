@@ -41,6 +41,7 @@ def test_the_account_signed_in_to_chrome_is_never_read(chrome):
     assert "user_name" not in src.split("def profiles(")[1].split("\ndef ")[0].replace("never the account", "")
 
 
+@pytest.mark.source_scan
 def test_nothing_reads_chromes_cookie_files():
     """HPC Hub's sign-in windows keep cookies of their own, in its own folder (paths.web_dir: sso.py's
     cookies.sqlite is the in-app window's); nothing points at a browser's cookie or login files."""
