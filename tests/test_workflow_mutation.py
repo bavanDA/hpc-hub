@@ -458,6 +458,9 @@ def test_the_python_job_lists_the_tests_left_out(tmp_path, capsys):
     assert "AssertionError: assert 1 == 2" in text
     python = job("python")
     assert 'export HPC_HUB_MUTMUT_LEFT_OUT="$RUNNER_TEMP/mutmut-left-out.txt"' in python
+    step = python[python.index("mutation.py summary mutmut"):]
+    assert '>> "$GITHUB_STEP_SUMMARY" || code=$?' in step and 'cat "$GITHUB_STEP_SUMMARY"' in step
+    assert 'exit "$code"' in step  # the log shows it, and a run that proved nothing still fails the step
     assert 'mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" "$RUNNER_TEMP/mutmut-left-out.txt"' in python
     conftest = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
     assert 'pluginmanager.register(mutmut_guard' in conftest

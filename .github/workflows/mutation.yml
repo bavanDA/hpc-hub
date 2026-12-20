@@ -69,8 +69,13 @@ jobs:
           mutmut run --max-children 4 || code=$?
           echo "$code" > "$RUNNER_TEMP/mutmut-exit"  # the summary tells a finished run from one that wasn't
           mutmut results --all true > mutmut-results.txt
+      # the summary in the log too, where gh run view --log reads it
       - if: always()
-        run: python .github/ci/mutation.py summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" "$RUNNER_TEMP/mutmut-left-out.txt" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          code=0
+          python .github/ci/mutation.py summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" "$RUNNER_TEMP/mutmut-left-out.txt" >> "$GITHUB_STEP_SUMMARY" || code=$?
+          cat "$GITHUB_STEP_SUMMARY"
+          exit "$code"
 
   typescript:
     needs: targets
