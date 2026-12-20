@@ -119,3 +119,12 @@ def test_the_run_stops_when_the_answers_folder_is_not_yours_alone(tmp_path):
     res = subprocess.run(["bash", "-c", ask_all.command(d)], env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
                          capture_output=True, text=True, timeout=60)
     assert res.returncode == 1 and "answers" in res.stderr and not (out / "prompt.md").exists()
+
+
+def test_headless_claude_reads_only_your_own_settings():
+    """Not the folder's .claude/settings.json or settings.local.json: a cloned project's file can't widen what a run
+    with nobody watching may do."""
+    line = ask_all.headless(CLAUDE, AgentSettings(command="claude"), '"$OUT/.p"')
+    assert " --setting-sources user " in line
+    for agent in (CODEX, AGY, CURSOR):
+        assert "--setting-sources" not in ask_all.headless(agent, AgentSettings(command=agent.id), '"$OUT/.p"')
