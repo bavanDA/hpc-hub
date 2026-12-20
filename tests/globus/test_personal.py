@@ -187,7 +187,6 @@ def test_a_running_endpoint_is_started_again_only_when_its_rules_differ(tmp_path
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="a program folder in home that is a link is denied only by its name in home")
 def test_program_folders_that_are_links_are_kept_out_by_their_real_paths_too(tmp_path):
     """Globus Connect Personal's folder and ~/bin may be links to elsewhere (a bigger disk): what they lead to is
     out of reach as well."""

@@ -8,7 +8,8 @@ import shlex
 # HOME_RULE: how home itself is shared ("rw" read-write, "r" read-only). Never shared, by ~ and by home's real
 # path: home's dot files and folders (.ssh, .bashrc, .profile, .config, .local...: settings, not data), and
 # RUNS_CODE, the folders in home that programs run from: Globus Connect Personal's own (HPC Hub runs it), ~/bin,
-# the VS Code command line HPC Hub installs (compute/vscode_job.py) and the conda installs a login shell starts.
+# the VS Code command line HPC Hub installs (compute/vscode_job.py) and the conda installs a login shell starts;
+# one that is a link is kept out by what it leads to too.
 HOME_RULE = "rw"
 RUNS_CODE = ("globusconnectpersonal-*", "bin", "vscode_cli", "micromamba", "miniconda*", "anaconda*", "miniforge*",
              "mambaforge*")
@@ -31,6 +32,9 @@ for h in "$HOME" "$real_home"; do
   [ -n "$h" ] || continue
   e=$(exact "${h%/}"); add "N$e/.*"
   for n in @RUNS@; do add "N$e/$n"; done
+done
+for n in @RUNS@; do  # one that is a link (to a bigger disk): what it leads to as well
+  for f in "$HOME"/$n; do [ -e "$f" ] && r=$(cd -- "$f" 2>/dev/null && pwd -P) && add "N$(exact "$r")"; done
 done
 in_home() { case "$1/" in "${HOME%/}"/*|"${real_home%/}"/*) return 0;; esac; return 1; }
 for p in "$@"; do
