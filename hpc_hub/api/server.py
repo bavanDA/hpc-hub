@@ -64,11 +64,18 @@ def server_input():
     return open(own, "r", encoding=enc, errors=errors, newline=None)
 
 
+def _key(k):
+    """A dict key as JSON.stringify writes it: NaN and Infinity as the words (json.dumps refuses them as keys too)."""
+    if isinstance(k, float) and not math.isfinite(k):
+        return "NaN" if k != k else ("Infinity" if k > 0 else "-Infinity")
+    return k
+
+
 def _finite(o):
     if isinstance(o, float):
         return o if math.isfinite(o) else None
     if isinstance(o, dict):
-        return {k: _finite(v) for k, v in o.items()}
+        return {_key(k): _finite(v) for k, v in o.items()}
     if isinstance(o, (list, tuple)):
         return [_finite(v) for v in o]
     return o
@@ -117,7 +124,8 @@ class Server:
     def handle(self, line: str) -> None:
         try:
             msg = json.loads(line)
-        except ValueError as e:  # never the line itself in the log: it may hold a password
+        except (ValueError, RecursionError) as e:  # never the line itself in the log: it may hold a password
+            # RecursionError: nested deeper than Python's limit; it ended serve(), and the window got no answers
             sys.stderr.write(f"rpc: a line from the window ({len(line)} characters) isn't JSON: {e}\n")
             self.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
             return
