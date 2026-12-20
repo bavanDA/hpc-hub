@@ -40,6 +40,7 @@ from pathlib import Path
 from ..agents.ask_all import headless, shell_path
 from ..agents.catalog import BY_ID, CLAUDE, CODEX
 from ..compute import limits, slurm_args
+from ..core import bundled
 from ..core.config import AgentSettings, ComputeProfile
 from ..core.text import t
 from .picks import su_cap
@@ -153,9 +154,14 @@ def repo_files(run: dict, plan: dict) -> dict[str, str]:
     for c in normalized(run)["clusters"]:  # changed later with ops.set_cap: a file of its own, not run.json
         if "su_cap" in c:
             files[f"{d}/caps/{c['id']}"] = f"{c['su_cap']}\n"
-    for name in SCRIPTS:
-        files[f"{d}/bin/{name}"] = (BIN / name).read_text(encoding="utf-8")
+    for name, text in scripts().items():
+        files[f"{d}/bin/{name}"] = text
     return files
+
+
+def scripts() -> dict[str, str]:
+    """The run's scripts, as the program has them (checked: core/bundled.py)."""
+    return {name: bundled.read_text(BIN / name) for name in SCRIPTS}
 
 
 def _cluster(run: dict, cluster_id: str) -> dict:

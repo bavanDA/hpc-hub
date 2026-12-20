@@ -18,7 +18,7 @@ import shlex
 from pathlib import Path
 
 from ..compute import job_size
-from ..core import applog
+from ..core import applog, bundled
 from ..core.ssh import SshMaster
 from ..multirun import install as hpchub
 
@@ -32,7 +32,7 @@ NOTE = ".hpc-hub/agents/hub-note"  # in the home folder: .md for Claude, .toml (
 
 
 def hub_note() -> str:
-    return HUB_NOTE.read_text(encoding="utf-8")
+    return bundled.read_text(HUB_NOTE)
 
 
 JOB_SIZE = """# Slurm job size

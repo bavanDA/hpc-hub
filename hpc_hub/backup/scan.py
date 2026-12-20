@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import clusters
 from ..compute import limits, slurm_args
-from ..core import applog
+from ..core import applog, bundled
 from ..core.config import ComputeProfile
 from ..core.text import t, tn
 from .model import Purge
@@ -43,7 +43,7 @@ def folder(scan_id: str) -> str:
 
 def remote_source(*names: str) -> str:
     """Modules pasted into one script for the cluster, the local-only imports between them dropped."""
-    return "\n".join(LOCAL_IMPORT.sub("", (HERE / f"{n}.py").read_text()) for n in names)
+    return "\n".join(LOCAL_IMPORT.sub("", bundled.read_text(HERE / f"{n}.py")) for n in names)
 
 
 def job_profile(base: ComputeProfile, cluster_id: str, minutes: int = SCAN_MINUTES) -> ComputeProfile:

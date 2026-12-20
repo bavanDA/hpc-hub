@@ -5,7 +5,7 @@ import json
 import subprocess
 import time
 
-from ...core import applog, ssh_bridge
+from ...core import applog, bundled, ssh_bridge
 from ...core.paths import no_window
 from ...core.ssh import SshMaster
 from ...core.text import t
@@ -28,7 +28,7 @@ def _run(ssh: SshMaster, command: str) -> None:
 
 
 def _install_bin(ssh: SshMaster) -> str:
-    return "mkdir -p ~/.local/bin && " + _write(BIN, (FILES / "remote_lock.py").read_text(), "+x")
+    return "mkdir -p ~/.local/bin && " + _write(BIN, bundled.read_text(FILES / "remote_lock.py"), "+x")
 
 
 def status(ssh: SshMaster) -> dict:

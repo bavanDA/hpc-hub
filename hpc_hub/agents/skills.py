@@ -1,11 +1,13 @@
 """Agent skills on a cluster. Folders the agents manage themselves (MANAGED) are listed but never removed."""
 
+import base64
+import os
 import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core import applog
+from ..core import applog, bundled
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..files import remote_fs
@@ -16,6 +18,7 @@ CATALOG = Path(__file__).parent / "skill_catalog"
 MANAGED = ("/synced/", "/.system/")
 REPOS = ".hpc-hub/skill-repos"
 DEFAULT_REPO = "https://github.com/mattpocock/skills.git"
+SEND_AT_ONCE = 90_000  # bytes of one command: a command line's one argument may be 128 KiB at most (Linux)
 
 # prints: path|name|description for every SKILL.md under the given folders
 SCAN = r"""for base in "$@"; do
@@ -114,8 +117,10 @@ def front_matter(text: str) -> dict[str, str]:
 
 def catalog(folder: Path = CATALOG) -> list[Skill]:
     out = []
-    for f in sorted(folder.glob("*/SKILL.md")):
-        meta = front_matter(f.read_text(encoding="utf-8", errors="replace"))
+    for f in bundled.files(folder):  # the program's own: not whatever the folder holds now
+        if f.name != "SKILL.md" or f.parent.parent != folder:
+            continue
+        meta = front_matter(bundled.read_text(f, errors="replace"))
         out.append(Skill(str(f.parent), meta.get("name") or f.parent.name, meta.get("description", "")))
     return out
 
@@ -128,11 +133,41 @@ def install_local(ssh: SshMaster, picked: list[Skill], targets: list[str]) -> No
             raise ValueError(t("backend.skills.couldNotPrepare", folder=f"~/{TARGETS[target][1]}"))
         dest = f"{home}/{TARGETS[target][1]}"
         names = " ".join(shlex.quote(f"{dest}/{Path(sk.path).name}") for sk in picked)
+        # the program's own: read and checked before anything on the cluster is removed (core/bundled.py)
+        own = {sk.path: _writes(Path(sk.path), f"{dest}/{Path(sk.path).name}") for sk in picked if bundled.own(sk.path)}
         res = ssh.run(f"mkdir -p {shlex.quote(dest)} && rm -rf {names}")
         if res.returncode != 0:
             raise ValueError(res.stderr.strip() or t("backend.skills.couldNotPrepare", folder=dest))
         for sk in picked:
-            remote_fs.upload(ssh, sk.path, dest)
+            if sk.path in own:
+                _send(ssh, own[sk.path], dest)
+            else:
+                remote_fs.upload(ssh, sk.path, dest)
+
+
+def _writes(folder: Path, dest: str) -> list[str]:
+    """Commands that write one of the program's own skills on the cluster from the bytes the program was built with
+    (checked: core/bundled.py), so it isn't copied by its path."""
+    steps: list[str] = []
+    for f in bundled.files(folder):
+        rel = f.relative_to(folder).as_posix()
+        target = shlex.quote(f"{dest}/{rel}")
+        data = base64.b64encode(bundled.read_bytes(f)).decode()
+        keep = f" && chmod +x {target}" if os.access(f, os.X_OK) and os.name != "nt" else ""
+        steps.append(f'mkdir -p "$(dirname {target})" && echo {data} | base64 -d > {target}{keep}')
+    return steps
+
+
+def _send(ssh: SshMaster, steps: list[str], dest: str) -> None:
+    """The commands of _writes, a few to a command line."""
+    steps = list(steps)
+    while steps:
+        batch = [steps.pop(0)]
+        while steps and sum(map(len, batch)) + len(steps[0]) < SEND_AT_ONCE:
+            batch.append(steps.pop(0))
+        res = ssh.run(" && ".join(batch), timeout=120)
+        if res.returncode != 0:
+            raise ValueError(res.stderr.strip() or t("backend.skills.couldNotPrepare", folder=dest))
 
 
 def remove_command(skill: Skill) -> str:

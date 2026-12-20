@@ -9,7 +9,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core import applog, ssh_bridge
+from ..core import applog, bundled, ssh_bridge
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -183,9 +183,9 @@ def save_command(p: Permissions) -> str:
         "mkdir -p ~/.claude/hooks ~/.local/bin",
         f"cp ~/{SETTINGS} ~/{SETTINGS}.bak 2>/dev/null; true",
         f"cat > ~/{SETTINGS}.new && mv ~/{SETTINGS}.new ~/{SETTINGS}",
-        _write(GUARD, (FILES / "guard.py").read_text(), "+x"),
+        _write(GUARD, bundled.read_text(FILES / "guard.py"), "+x"),
         _write(GUARD_CONF, json.dumps(guard) + "\n"),
-        _write(TRASH, (FILES / "trash").read_text(), "+x"),
+        _write(TRASH, bundled.read_text(FILES / "trash"), "+x"),
     ]
     if p.trash:  # tell Claude once, in every project
         note = shlex.quote(TRASH_NOTE)

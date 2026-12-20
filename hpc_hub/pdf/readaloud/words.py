@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ...core import applog
+from ...core import applog, bundled
 from ...core.paths import no_window
 from ...core.text import t
 from . import env
@@ -18,8 +18,8 @@ def extract(data: bytes, python: Path) -> list[Word]:
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete_on_close=False) as f:
             f.write(data)
             f.close()  # Windows lets the worker open it only once it is closed
-            res = subprocess.run([str(python), str(WORKER), f.name], capture_output=True, text=True, timeout=120,
-                                 env=env.clean(), **no_window())
+            res = subprocess.run([str(python), bundled.pinned(WORKER), f.name], capture_output=True, text=True,
+                                 timeout=120, env=env.clean(), **no_window())
         if res.returncode == 0:
             return [Word(i, w[0], w[1], tuple(w[2:6])) for i, w in enumerate(json.loads(res.stdout))]
         said = res.stderr.strip()  # PyMuPDF's own words, e.g. a damaged or encrypted PDF

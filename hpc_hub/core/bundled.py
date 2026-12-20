@@ -98,6 +98,13 @@ def read_text(path, encoding: str = "utf-8", errors: str = "strict") -> str:
     return read_bytes(path).decode(encoding, errors).replace("\r\n", "\n").replace("\r", "\n")
 
 
+def own(path) -> bool:
+    """Whether path is in the frozen program's unpacked folder or the quick fix's: files there are its own."""
+    fix = _fix()
+    return any(top is not None and (_inside(path, top) is not None or os.path.abspath(path) == os.path.abspath(top))
+               for top in (fix.home if fix is not None else None, home()))
+
+
 def files(folder) -> list[Path]:
     """The files in folder and below: for the program's own folders, the ones the build (or the fix) made, whatever
     the folder holds now; for any other, what it holds."""

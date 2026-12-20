@@ -5,6 +5,7 @@ import base64
 from pathlib import Path
 
 from ..agents.skills import TARGETS
+from ..core import bundled
 from ..core.text import t
 
 HERE = Path(__file__).parent
@@ -26,12 +27,12 @@ def _put(path: str, text: str, mode: str = "") -> str:
 
 def command_line() -> str:
     """Puts hpchub (or a newer copy) in ~/.local/bin."""
-    return " && ".join(['mkdir -p "$HOME/.local/bin"', _put(BIN, COMMAND.read_text(encoding="utf-8"), "+x")])
+    return " && ".join(['mkdir -p "$HOME/.local/bin"', _put(BIN, bundled.read_text(COMMAND), "+x")])
 
 
 def skill_text() -> str:
     """SKILL.md as the agents get it: the button named as the app names it (en.json), so the two never differ."""
-    return SKILL.read_text(encoding="utf-8").replace(BUTTON, str(t("terminals.chat.runClusters.button")))
+    return bundled.read_text(SKILL).replace(BUTTON, str(t("terminals.chat.runClusters.button")))
 
 
 def skill_line() -> str:

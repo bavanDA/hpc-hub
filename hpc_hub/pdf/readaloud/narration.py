@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import applog
+from ...core import applog, bundled
 from ...core.paths import no_window
 from ...core.text import t
 from . import env
@@ -195,7 +195,7 @@ def _record(py: Path, voice: str, texts: list[str], keys: list[str], store: Path
     """Speech for the given chunks into store/<key>.mp3 + .json, through the edge-tts worker."""
     out = Path(tempfile.mkdtemp(prefix="incoming-", dir=store))  # one per run: two at once don't clash
     try:
-        proc = subprocess.Popen([str(py), str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = subprocess.Popen([str(py), bundled.pinned(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=env.clean(), **no_window())
     except OSError as e:  # a FileNotFoundError stays one: readaloud's _trouble says "can't run here" for it
         applog.note(f"Read aloud: the voice's Python couldn't start: {type(e).__name__}: {e}")

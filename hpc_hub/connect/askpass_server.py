@@ -16,7 +16,7 @@ import threading
 import traceback
 from collections.abc import Callable
 
-from ..core import applog
+from ..core import applog, bundled
 from ..core.paths import ASKPASS_BIN, WINDOWS, runtime_dir
 
 # Handler gets the prompt text, returns the answer or None to refuse.
@@ -81,8 +81,13 @@ class AskpassServer:
         if WINDOWS:
             env["HPC_HUB_ASKPASS_TOKEN"] = token
             return env
+        # checked copies that stay as they are while this runs (core/bundled.py); the script, the one the program
+        # beside it would run (bin/hpc-hub-askpass)
+        program, script = bundled.helper(ASKPASS_BIN, bundled.ASKPASS_PY_ENV,
+                                         ASKPASS_BIN.parent.parent / "hpc_hub" / "connect" / "askpass.py")
+        env.update(script)
         env.update(
-            SSH_ASKPASS=str(ASKPASS_BIN),
+            SSH_ASKPASS=program,
             SSH_ASKPASS_REQUIRE="force",
             HPC_HUB_ASKPASS_SOCK=str(self.path),
             HPC_HUB_ASKPASS_TOKEN=token,

@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
-from ..core import applog, browser, ssh_bridge
+from ..core import applog, browser, bundled, ssh_bridge
 from ..core.config import ClusterConfig
 from ..core.paths import SSO_BIN, WINDOWS, runtime_dir
 from ..core.text import t
@@ -42,11 +42,13 @@ class NeedsWebLogin(VpnError):
 
 def end_stale_sign_ins() -> None:
     """A sign-in left waiting by an app that quit keeps openconnect's browser port, so the next one fails with
-    "Address already in use": end ours (the ones whose browser is hpc-hub-sso) before starting."""
+    "Address already in use": end ours (the ones whose browser is hpc-hub-sso, or the frozen program's checked copy
+    of it, /proc/<pid>/fd/<n>: core/bundled.py) before starting."""
     if not hasattr(os, "getuid"):  # Windows: no pkill, and no user id to give it; os.getuid raised there (CI)
         return
     try:  # exit code 1: none found, which is the usual case
-        res = subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "openconnect --authenticate .*hpc-hub-sso"],
+        ours = "openconnect --authenticate .*(hpc-hub-sso|--external-browser /proc/[0-9]+/fd/)"
+        res = subprocess.run(["pkill", "-u", str(os.getuid()), "-f", ours],
                              capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as e:  # a sign-in left waiting may then hold the port
         applog.note(f"vpn: sign-ins left waiting couldn't be ended (pkill: {type(e).__name__}: {e})")
@@ -293,6 +295,11 @@ class Vpn:
         if username:
             argv += ["--user", username]
         ext = self.external_browser or ("" if sys.platform.startswith("linux") else browser.vpn_external_browser())
+        window = self.external_browser == str(SSO_BIN)
+        if window:  # checked copies that stay as they are while this runs (core/bundled.py), as for ssh's askpass
+            ext, script = bundled.helper(SSO_BIN, bundled.SSO_PY_ENV, SSO_BIN.parent.parent / "hpc_hub" / "connect"
+                                         / "sso.py")
+            env = {**(os.environ if env is None else env), **script}
         if ext:
             end_stale_sign_ins()
             argv += ["--external-browser", ext]
@@ -348,7 +355,7 @@ class Vpn:
             return ask(prompt)
 
         code, out, err = run_interactive(argv, answer, log, timeout=300, cancelled=cancelled, env=env,
-                                         with_window=self.external_browser == str(SSO_BIN))
+                                         with_window=window)
         result = parse_auth_output(out)
         if code != 0 or "COOKIE" not in result:
             if unchecked:

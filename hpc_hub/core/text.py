@@ -17,12 +17,14 @@ import json
 from functools import cache
 from pathlib import Path
 
+from . import bundled
+
 FILE = Path(__file__).resolve().parents[1] / "locales" / "en.json"
 
 
 @cache
 def _english() -> dict:
-    return json.loads(FILE.read_text(encoding="utf-8"))
+    return json.loads(bundled.read_text(FILE))
 
 
 def lookup(key: str) -> str | dict | None:
