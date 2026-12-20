@@ -137,3 +137,26 @@ def test_terminal_output_goes_on_after_a_pass_that_breaks(monkeypatch, capsys):
     box.data(2, b"shown")
     assert got.wait(5) and sent == [2]
     assert "terminals: output couldn't be sent" in capsys.readouterr().err
+
+
+@method("test.nan_keys")
+def _nan_keys():
+    return {float("nan"): 1, float("inf"): [float("-inf")], 2.5: "ok"}
+
+
+def test_a_line_nested_too_deep_is_a_parse_error_and_the_next_line_still_runs(capsys):
+    """A line nested deeper than json can read is answered as a parse error, and the next line is read as usual."""
+    out = io.StringIO()
+    deep = "[" * 1_900_000 + "]" * 1_900_000  # deeper than any Python's limit (3.14 counts the C stack)
+    Server(out=out).serve(iter([deep + "\n", '{"jsonrpc":"2.0","id":8,"method":"test.nan_keys"}\n']))
+    got = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert got[0]["error"]["code"] in (-32700, -32600)
+    assert got[-1]["id"] == 8 and "result" in got[-1], got
+
+
+def test_an_answer_with_nan_keys_is_sent_as_json_stringify_would(capsys):
+    """Float keys NaN and Infinity are sent as JSON.stringify names them."""
+    out = io.StringIO()
+    Server(out=out).serve(iter(['{"jsonrpc":"2.0","id":9,"method":"test.nan_keys"}\n']))
+    (got,) = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert got["result"] == {"NaN": 1, "Infinity": [None], "2.5": "ok"}, got

@@ -43,7 +43,8 @@ def log(line: str) -> None:
     from ...core.text import t
     if not isinstance(line, str):
         raise TypeError(t("backend.app.logNotText"))
-    clean = scrub.scrub(line[:WINDOW_LINE_MAX * 4])  # cut first: a huge line must not keep the regexes busy
+    # cut first, a huge line must not keep the regexes busy; a word through the cut goes whole (a token's part)
+    clean = scrub.scrub(scrub.cut_words(line, WINDOW_LINE_MAX * 4))
     flat = " | ".join(part.strip() for part in clean.splitlines() if part.strip())
     if len(flat) > WINDOW_LINE_MAX:
         flat = flat[:WINDOW_LINE_MAX] + " (cut)"
