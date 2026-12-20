@@ -114,11 +114,12 @@ AUTH = {"COOKIE": COOKIE, "HOST": "vpn.example.edu", "FINGERPRINT": "pin-sha256:
         "RESOLVE": "vpn.example.edu:192.0.2.1"}
 
 
-def test_argv_has_the_pin_and_ocproxy_but_never_the_cookie():
+def test_argv_has_the_pin_and_ocproxy_but_never_the_cookie(tmp_path):
     cfg = cluster()
     script = " ".join(["/lib/libhpchub_ocproxy.so", *vpn_android.forward_args(cfg, 4242)])
-    argv = vpn_android.tunnel_argv(cfg, AUTH, "/lib/libhpchub_openconnect.so", script,
-                                   ["--cafile", "/data/cacerts.pem"])
+    cacerts = tmp_path / "cacerts.pem"
+    cacerts.write_text("certs")
+    argv = vpn_android.tunnel_argv(cfg, AUTH, "/lib/libhpchub_openconnect.so", script, ["--cafile", str(cacerts)])
     assert COOKIE not in " ".join(argv)
     assert argv[0] == "/lib/libhpchub_openconnect.so" and argv[-1] == "https://vpn.example.edu"
     assert "--cookie-on-stdin" in argv and "--script-tun" in argv
@@ -126,7 +127,7 @@ def test_argv_has_the_pin_and_ocproxy_but_never_the_cookie():
     assert argv[argv.index("--servercert") + 1] == "pin-sha256:abc="
     assert argv[argv.index("--resolve") + 1] == "vpn.example.edu:192.0.2.1"
     assert argv[argv.index("--useragent") + 1] == "AnyConnect Linux_64 4.10.07061"
-    assert argv[argv.index("--cafile") + 1] == "/data/cacerts.pem"
+    assert argv[argv.index("--cafile") + 1] == str(cacerts)
 
 
 @needs_proc

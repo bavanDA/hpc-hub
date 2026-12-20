@@ -387,7 +387,7 @@ def test_helper_vpn_up_cancels_immediately_and_calls_down(monkeypatch):
     v = vpn_helper.HelperVpn(_cfg("helpercancel"), lambda _: None)
 
     with pytest.raises(vpn.VpnError):
-        v.up({"COOKIE": "webvpn=abc"}, cancelled=lambda: polls >= 2)
+        v.up({"COOKIE": "webvpn=abc", "FINGERPRINT": "pin-sha256:xyz="}, cancelled=lambda: polls >= 2)
     assert "down" in ops
     assert polls == 2
 

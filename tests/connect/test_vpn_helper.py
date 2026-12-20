@@ -102,7 +102,7 @@ def test_a_failed_tunnel_says_why(tmp_path, wulver, monkeypatch):
     try:
         v, logged = make(wulver, helper.path)
         with pytest.raises(VpnError, match="tun device"):
-            v.up({"COOKIE": "c", "HOST": "vpn.njit.edu", "RESOLVE": "x:1"})
+            v.up({"COOKIE": "c", "HOST": "vpn.njit.edu", "FINGERPRINT": "pin-sha256:xyz=", "RESOLVE": "x:1"})
         assert "vpn: Failed to open tun device" in logged
     finally:
         helper.close()
@@ -150,7 +150,8 @@ def test_install_args_always_allow_the_known_gateways():
 
 def test_full_tunnel_sends_no_routes(wulver):
     wulver.vpn.split_tunnel = False
-    req = vpn_helper.up_request(wulver, {"COOKIE": "c", "HOST": "https://vpn.njit.edu/gw", "RESOLVE": "a:1"})
+    req = vpn_helper.up_request(wulver, {"COOKIE": "c", "HOST": "https://vpn.njit.edu/gw",
+                                          "FINGERPRINT": "pin-sha256:xyz=", "RESOLVE": "a:1"})
     assert req["url"] == "https://vpn.njit.edu/gw" and req["routes"] == [] and req["domains"] == []
 
 
@@ -176,7 +177,7 @@ def test_two_clusters_have_two_tunnels(tmp_path, monkeypatch):
     try:
         w, _ = make(wulver, helper.path)
         y, _ = make(yale, helper.path)
-        auth = {"COOKIE": "c", "HOST": "vpn.njit.edu", "RESOLVE": "x:1"}
+        auth = {"COOKIE": "c", "HOST": "vpn.njit.edu", "FINGERPRINT": "pin-sha256:xyz=", "RESOLVE": "x:1"}
         w.up(auth)
         y.up({**auth, "HOST": "access.yale.edu"})
         assert w.is_active() and y.is_active()

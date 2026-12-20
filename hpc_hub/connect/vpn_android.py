@@ -20,7 +20,7 @@ from ..core.config import ClusterConfig
 from ..core.paths import runtime_dir
 from ..core.text import message, t
 from . import network
-from .vpn import Vpn, VpnError, nm_secrets
+from .vpn import Vpn, VpnError, check_ca, nm_secrets
 
 OPENCONNECT = "libhpchub_openconnect.so"
 OCPROXY = "libhpchub_ocproxy.so"
@@ -142,10 +142,11 @@ def tunnel_argv(cfg: ClusterConfig, auth: dict[str, str], openconnect: str, scri
     v = cfg.vpn
     secrets = nm_secrets(auth, v.gateway)
     url = secrets["gateway"] if "://" in secrets["gateway"] else f"https://{secrets['gateway']}"
+    if not secrets["gwcert"].strip():  # the tunnel checks the server against the sign-in's pin, always
+        raise VpnError(t("backend.vpn.noServerPin"))
     argv = [openconnect, "--protocol", v.protocol, "--cookie-on-stdin", "--non-inter", "--script-tun",
-            "--script", script, *extra]
-    if secrets["gwcert"]:
-        argv += ["--servercert", secrets["gwcert"]]
+            "--script", script, *extra, "--servercert", secrets["gwcert"]]
+    check_ca(argv)
     if secrets["resolve"]:
         argv += ["--resolve", secrets["resolve"]]
     if v.useragent:

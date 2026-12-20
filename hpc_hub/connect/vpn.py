@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..core import applog, browser, ssh_bridge
@@ -30,6 +31,23 @@ CERT_SERVER = re.compile(r'Certificate from VPN server "([^"]+)" failed verifica
 CERT_PIN = re.compile(r"--servercert\s+(pin-sha256:\S+)")
 CERT_REASON = re.compile(r"\bReason:\s*(.+)")
 NM_ENV = {**os.environ, "LC_ALL": "C"}
+MAC = sys.platform == "darwin"
+
+
+def shipped_ca(openconnect: str, mac: bool | None = None) -> list[str]:
+    """openconnect's --cafile: the CA list beside it, which ships with the app. On macOS always, there or not
+    (check_ca stops a run whose list is gone): without it the shipped GnuTLS trusts /opt/homebrew/etc/gnutls/cert.pem,
+    a file whoever owns /opt/homebrew can change. Elsewhere only when there is one: Windows' GnuTLS uses the
+    system's store, Linux's openconnect is the computer's own."""
+    cafile = Path(openconnect).with_name("cert.pem")
+    return ["--cafile", str(cafile)] if (MAC if mac is None else mac) or cafile.is_file() else []
+
+
+def check_ca(argv: list[str]) -> None:
+    """VpnError when argv names a --cafile that isn't there: openconnect must not fall back to another list."""
+    for i, arg in enumerate(argv[:-1]):
+        if arg == "--cafile" and not Path(argv[i + 1]).is_file():
+            raise VpnError(t("backend.vpn.noCaList", path=argv[i + 1]))
 
 
 class VpnError(Exception):
@@ -302,6 +320,7 @@ class Vpn:
         if v.authgroup:
             argv += ["--authgroup", v.authgroup]
         argv.append(v.gateway)
+        check_ca(argv)
 
         asked = {prompts.PASSWORD: 0, prompts.DUO: 0}
         self.sms_sent = False

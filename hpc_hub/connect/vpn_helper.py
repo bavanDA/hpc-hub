@@ -19,7 +19,7 @@ from ..core import applog
 from ..core.config import ClusterConfig
 from ..core.paths import WINDOWS, resources_dir
 from ..core.text import message, t
-from .vpn import Vpn, VpnError, joined, nm_secrets, split_errors
+from .vpn import Vpn, VpnError, joined, nm_secrets, shipped_ca, split_errors
 
 VERSION = "2"  # the protocol this app speaks (2: a named tunnel per cluster); an older helper is installed again
 PIPE = r"\\.\pipe\hpc-hub-vpn"
@@ -259,6 +259,8 @@ def up_request(cfg: ClusterConfig, auth: dict[str, str]) -> dict:
     """What the helper gets for "up": the gateway, the sign-in's cookie and certificate pin, the split routes."""
     v = cfg.vpn
     secrets = nm_secrets(auth, v.gateway)
+    if not secrets["gwcert"].strip():  # the tunnel checks the server against the sign-in's pin, always
+        raise VpnError(t("backend.vpn.noServerPin"))
     url = secrets["gateway"] if "://" in secrets["gateway"] else f"https://{secrets['gateway']}"
     routes = [str(ipaddress.ip_network(n, strict=False)) for n in v.routes.split()] if v.split_tunnel else []
     domains = [d.lstrip("~") for d in v.domains.split()] if v.split_tunnel else []
@@ -283,9 +285,8 @@ class HelperVpn(Vpn):
         self.address = address  # tests: a socket of their own
         self.openconnect = str(openconnect_program())
         self.external_browser = ""  # SAML gateways use the in-app sign-in (vpn_sso), not an external browser
-        cafile = Path(self.openconnect).with_name("cert.pem")
-        if cafile.exists():  # macOS: the shipped openconnect knows no system certificates, so it gets a list
-            self.extra_args = ["--cafile", str(cafile)]
+        # macOS: the shipped openconnect knows no system certificates, so it gets the list beside it
+        self.extra_args = shipped_ca(self.openconnect)
 
     def ensure_profile(self) -> None:
         if not self.cfg.vpn.gateway:
