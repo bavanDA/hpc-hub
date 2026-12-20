@@ -47,14 +47,12 @@ def test_the_rust_toolchain_is_named_since_a_commit_pin_has_no_branch_name():
                 assert "\n          toolchain: stable" in step, wf.name
 
 
-def test_every_container_image_is_pinned_by_digest_and_dependabot_moves_it():
+def test_every_container_image_is_pinned_by_digest():
     images = [(wf.name, m.group(1)) for wf in WORKFLOWS
               for m in re.finditer(r"^\s+image: (\S+)$", wf.read_text(encoding="utf-8"), re.M)]
     assert images
     for wf, image in images:
         assert re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", image), f"{wf}: {image}"
-    dependabot = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
-    assert "  - package-ecosystem: docker\n    directory: /.github/workflows\n" in dependabot
 
 
 def test_the_rust_lints_use_a_fixed_toolchain_so_a_new_stable_cant_fail_a_release():

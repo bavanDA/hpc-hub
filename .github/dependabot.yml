@@ -25,19 +25,6 @@ updates:
         update-types: [minor, patch]
     open-pull-requests-limit: 5
 
-  # the container images in the workflows (test.yml's Fedora, pinned by digest): a new digest of the same tag, after
-  # the cooldown; Dependabot reads every image: key in the folder's YAML files
-  - package-ecosystem: docker
-    directory: /.github/workflows
-    schedule:
-      interval: weekly
-      day: monday
-    cooldown:
-      default-days: 7
-    commit-message:
-      prefix: Fix
-    open-pull-requests-limit: 2
-
   - package-ecosystem: npm
     directories: [/app, /mobile, /.github/ci/mutation]  # the last: Stryker, for the mutation job only
     schedule:

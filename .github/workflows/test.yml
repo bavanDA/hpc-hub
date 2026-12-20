@@ -15,7 +15,8 @@ permissions:
 
 env:
   # the Rust of the cargo fmt and clippy steps: a fixed version, so a new stable's new lints can't fail the tests a
-  # beta or a release waits for (the builds and tests still use stable). Move it by hand, with its new lints fixed.
+  # beta or a release waits for (the builds and tests still use stable). Move it by hand, with its new lints fixed;
+  # the weekly Pins workflow (.github/ci/pins_outdated.py) goes red when a newer stable is out.
   RUST_LINT_TOOLCHAIN: "1.100.1"
 
 concurrency:
@@ -170,8 +171,9 @@ jobs:
     container:
       # Fedora's own registry: Docker Hub's pull limit for GitHub's shared IPs failed this job (toomanyrequests,
       # 2026-12-16)
-      # the newest Fedora, pinned by digest so a moved tag can't change what runs; Dependabot proposes each new digest
-      # of latest as a pull request (.github/dependabot.yml, docker), which runs these tests on it
+      # the newest Fedora, pinned by digest so a moved tag can't change what runs. Dependabot doesn't read a
+      # workflow's container images: the weekly Pins workflow (.github/ci/pins_outdated.py) goes red with the new
+      # digest when latest moves on
       image: quay.io/fedora/fedora:latest@sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3
       # an init that reaps: a stopped background job (a scan on the node) must not stay a zombie, as on a real system
       options: --init
