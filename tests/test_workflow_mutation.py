@@ -141,6 +141,17 @@ def test_the_mutmut_config_names_the_files_and_tests():
     assert "packaging/" in m["also_copy"] and "bin/" in m["also_copy"]
 
 
+def test_mutmut_leaves_out_the_tests_that_read_the_backends_source():
+    """mutmut's copy of a module holds every mutant beside the original under other names: a test that reads the
+    module's source (keys, imports, flags) finds them there and fails before any mutant is tested."""
+    cfg = configparser.ConfigParser()
+    cfg.read_string(mutation.mutmut_config(["hpc_hub/core/stall.py"], ["tests/core/"]))
+    args = [a for a in cfg["mutmut"]["pytest_add_cli_args"].split("\n") if a]
+    assert args[args.index("-m") + 1] == "not source_scan"
+    conftest = (mutation.ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+    assert '"markers", "source_scan:' in conftest
+
+
 def test_targets_reads_the_pull_requests_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(mutation, "changed", lambda base: ["hpc_hub/core/stall.py", "app/src/rpc.ts",
                                                           "app/src/nav.ts", "app/vpn-helper/src/dns.rs"])
