@@ -998,3 +998,24 @@ def test_a_changed_copy_without_its_done_mark_is_still_made_again(tmp_path, monk
     with pytest.raises(vpn_mod.VpnError):
         v.up({"COOKIE": "c", "HOST": "vpn.example.edu", "FINGERPRINT": "pin-sha256:x"})
     assert Path(v.ocproxy).read_bytes() == b"tunnel v1"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="user ids and modes: %LOCALAPPDATA% is private to you")
+def test_copies_under_a_folder_others_may_change_are_not_used(tmp_path, monkeypatch):
+    """Whoever can change a folder above the copies can rename them and put others in their place, as with the
+    keeper's copy: the programs then run from the app's folder, and the log says which folder and why."""
+    res, oc, tunnel = _app(tmp_path, monkeypatch)
+    copied = vpn_local.lasting(oc, tunnel)
+    assert copied != (oc, tunnel)
+    data = tmp_path / "data"
+    said: list[str] = []
+    data.chmod(0o777)
+    try:
+        vpn_local._made.clear()
+        assert vpn_local.lasting(oc, tunnel, said.append) == (oc, tunnel)
+        assert any(str(data) in line and "others" in line for line in said), said
+        data.chmod(0o1777)  # sticky, as /tmp: no one else can rename what is yours in it
+        vpn_local._made.clear()
+        assert vpn_local.lasting(oc, tunnel) == copied
+    finally:
+        data.chmod(0o700)

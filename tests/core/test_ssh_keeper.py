@@ -618,3 +618,17 @@ def test_the_keeper_looks_its_caller_up_off_its_event_loop(keeper, monkeypatch):
     monkeypatch.setattr(loopback, "owner", lambda peer, local: seen.append(_on_a_loop()) or loopback.me())
     assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=5.0)["ok"]
     assert seen == [False]
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="user ids")
+def test_a_folder_above_owned_by_another_user_is_refused_and_the_log_says_why(tmp_path, monkeypatch):
+    """A folder's owner can rename what is in it whatever its mode, so a folder above the copies owned by another
+    user (not root) is refused even when no one else may write to it; the log names that user and says so."""
+    from hpc_hub.core import paths
+    folder = tmp_path / "mine"
+    folder.mkdir(mode=0o700)
+    me = os.getuid()
+    assert paths.safe_above(folder) == ""
+    monkeypatch.setattr(paths.os, "getuid", lambda: me + 1)  # as if another user owned it
+    why = paths.safe_above(folder)
+    assert str(folder) in why and "owner" in why and "rename" in why, why
