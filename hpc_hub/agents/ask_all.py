@@ -77,7 +77,8 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str) -> str:
     if agent is AGY:  # agy's -p takes the prompt as its value, so it goes last
         return " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(prompt_file)])
     if agent is CLAUDE:
-        line = " ".join([base, "-p", "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, stdin])
+        # only your own settings (~/.claude): never a folder's .claude/settings*.json, which a cloned project brings
+        line = " ".join([base, "-p", "--setting-sources", "user", "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, stdin])
         return "{ " + CLAUDE_NOTE_SET + line + "; }"
     if agent is CURSOR:
         args = ["-p", "--trust", "--add-dir", '"$OUT"']

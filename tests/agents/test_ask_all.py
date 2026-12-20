@@ -22,7 +22,7 @@ def test_headless_flags():
     # Claude and Codex: HPC Hub's note too, as in a tab (tests/agents/test_hub_note.py runs these lines)
     claude_note = " ".join(catalog.CLAUDE_NOTE)
     assert ask_all.headless(CLAUDE, AgentSettings(command="claude", model="opus"), p) == \
-        ("{ " + catalog.CLAUDE_NOTE_SET + 'claude -p --add-dir "$OUT" --model opus --permission-mode acceptEdits '
+        ("{ " + catalog.CLAUDE_NOTE_SET + 'claude -p --setting-sources user --add-dir "$OUT" --model opus --permission-mode acceptEdits '
          f'{claude_note} < "$OUT/.p"; }}')
     assert ask_all.headless(CODEX, AgentSettings(command="codex", effort="high"), p) == \
         ("{ " + catalog.CODEX_NOTE_SET + 'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" '
