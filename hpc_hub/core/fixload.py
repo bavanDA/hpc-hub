@@ -29,6 +29,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import zipfile
@@ -128,6 +129,8 @@ def entries(z: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
             raise NotUsable(f"a file packed in a way the window doesn't read: {name}", name)
         if info.file_size > MAX_FILE:
             raise NotUsable(f"a file too big: {name}", name)
+        if not _headers_agree(z, info):
+            raise NotUsable(f"a file whose own header says otherwise than the zip's list: {name}", name)
         if name == META:
             continue
         path = name[:-1] if info.is_dir() else name
@@ -135,6 +138,42 @@ def entries(z: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
         if kind not in ("ui", "py") or not (_safe(rel) or info.is_dir() and path == kind):
             raise NotUsable(f"a file it shouldn't have: {name}", name)
     return infos
+
+
+def _headers_agree(z: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    """info's own header, before its data, says what the zip's list of files says, as the window checks it (the zip
+    crate's header consistency): name, method, flags, time, and the CRC and sizes unless a data descriptor follows
+    (then they may be 0). Python reads only the list (and the name, for a file it reads)."""
+    z.fp.seek(info.header_offset)
+    head = z.fp.read(30)
+    if len(head) != 30:
+        return False
+    magic, _, flags, method, dostime, dosdate, crc, packed, size, name_len, extra_len = struct.unpack(
+        "<4sHHHHHIIIHH", head)
+    name, extra = z.fp.read(name_len), z.fp.read(extra_len)
+    y, mo, d, h, mi, sec = info.date_time
+    if (magic != b"PK\x03\x04" or name != info.orig_filename.encode("ascii") or method != info.compress_type
+            or (flags ^ info.flag_bits) & 0b1111 or dosdate != (y - 1980) << 9 | mo << 5 | d
+            or dostime != h << 11 | mi << 5 | sec // 2):
+        return False
+    fields: dict[int, bytes] = {}
+    at = 0
+    while at + 4 <= len(extra):
+        kind, length = struct.unpack("<HH", extra[at:at + 4])
+        if kind in fields:
+            return False
+        fields[kind], at = extra[at + 4:at + 4 + length], at + 4 + length
+    if 0x7075 in fields:  # a Unicode path only here: the list was checked to have none
+        return False
+    wide = fields.get(1, b"")  # ZIP64: the sizes that didn't fit
+    big = list(struct.unpack(f"<{len(wide) // 8}Q", wide[:len(wide) // 8 * 8]))
+    if size == 0xFFFFFFFF:
+        size = big.pop(0) if big else -1
+    if packed == 0xFFFFFFFF:
+        packed = big.pop(0) if big else -1
+    later = flags & 0x8
+    return all(mine == listed or later and mine == 0
+               for mine, listed in ((crc, info.CRC), (packed, info.compress_size), (size, info.file_size)))
 
 
 def signed_for(z: zipfile.ZipFile) -> tuple[str, int]:
