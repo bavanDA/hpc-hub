@@ -35,12 +35,13 @@ MAC = sys.platform == "darwin"
 
 
 def shipped_ca(openconnect: str, mac: bool | None = None) -> list[str]:
-    """openconnect's --cafile: the CA list beside it, which ships with the app. On macOS always, there or not
-    (check_ca stops a run whose list is gone): without it the shipped GnuTLS trusts /opt/homebrew/etc/gnutls/cert.pem,
-    a file whoever owns /opt/homebrew can change. Elsewhere only when there is one: Windows' GnuTLS uses the
-    system's store, Linux's openconnect is the computer's own."""
+    """openconnect's --cafile: the CA list beside it, which ships with the app. For the shipped openconnect (a full
+    path) on macOS always, there or not (check_ca stops a run whose list is gone): without it the shipped GnuTLS
+    reads /opt/homebrew/etc/gnutls/cert.pem, a file outside the app. Elsewhere only when there is one: Windows'
+    GnuTLS uses the system's store, and an openconnect from PATH (run from source, Linux) is the computer's own."""
     cafile = Path(openconnect).with_name("cert.pem")
-    return ["--cafile", str(cafile)] if (MAC if mac is None else mac) or cafile.is_file() else []
+    shipped_mac = (MAC if mac is None else mac) and Path(openconnect).is_absolute()
+    return ["--cafile", str(cafile)] if shipped_mac or cafile.is_file() else []
 
 
 def check_ca(argv: list[str]) -> None:

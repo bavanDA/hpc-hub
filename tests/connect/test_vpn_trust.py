@@ -42,6 +42,7 @@ def test_the_shipped_openconnect_on_macos_always_gets_its_ca_list(tmp_path):
     ca = tmp_path / "cert.pem"
     assert vpn.shipped_ca(str(exe), mac=True) == ["--cafile", str(ca)]  # even when the file is gone
     assert vpn.shipped_ca(str(exe), mac=False) == []  # the computer's store (Windows, Linux)
+    assert vpn.shipped_ca("openconnect", mac=True) == []  # from PATH (run from source): its own settings
     ca.write_text("certs")
     assert vpn.shipped_ca(str(exe), mac=False) == ["--cafile", str(ca)]
 
