@@ -37,9 +37,13 @@ mod unix {
                 // SAFETY: a socket this Datagram owns, and an int that lives for the call. If the system refuses,
                 // its own size stays (the tunnel works, only slower).
                 unsafe {
-                    libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, option,
-                                     (&ROOM as *const libc::c_int).cast(),
-                                     size_of::<libc::c_int>() as libc::socklen_t);
+                    libc::setsockopt(
+                        socket.as_raw_fd(),
+                        libc::SOL_SOCKET,
+                        option,
+                        (&ROOM as *const libc::c_int).cast(),
+                        size_of::<libc::c_int>() as libc::socklen_t,
+                    );
                 }
             }
             let _ = socket.set_read_timeout(Some(RECV_WAIT));
@@ -139,13 +143,23 @@ mod windows {
     impl Pipe {
         pub fn open(name: &str) -> io::Result<Pipe> {
             if !name.starts_with(r"\\.\pipe\") {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "VPNPIPE is not a pipe name"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "VPNPIPE is not a pipe name",
+                ));
             }
             let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
             // SAFETY: wide is a NUL-terminated name; the other arguments are plain values.
             let handle = unsafe {
-                CreateFileW(wide.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, ptr::null(), OPEN_EXISTING,
-                            FILE_FLAG_OVERLAPPED, ptr::null_mut())
+                CreateFileW(
+                    wide.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    0,
+                    ptr::null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED,
+                    ptr::null_mut(),
+                )
             };
             if handle == INVALID_HANDLE_VALUE {
                 return Err(io::Error::last_os_error());
@@ -179,7 +193,11 @@ mod windows {
                     WriteFile(self.0, buf, len, &mut done, &mut ov)
                 }
             };
-            let mut result = if ok != 0 { Ok(done as usize) } else { Err(unsafe { GetLastError() }) };
+            let mut result = if ok != 0 {
+                Ok(done as usize)
+            } else {
+                Err(unsafe { GetLastError() })
+            };
             if result == Err(ERROR_IO_PENDING) {
                 // SAFETY: waits for the operation started above, on the same OVERLAPPED.
                 result = if unsafe { GetOverlappedResult(self.0, &ov, &mut done, 1) } != 0 {

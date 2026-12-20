@@ -7,8 +7,13 @@ use tauri::{Manager, PhysicalPosition, PhysicalSize};
 /// Where the window goes and how big it is, when it doesn't fit the free area (the screen less its taskbar or Dock);
 /// None when it fits. Sizes and positions are physical pixels. It keeps a small gap around it, never shrinks below
 /// the window's smallest size (the area wins over that when even the smallest is too big), and is centered.
-pub fn fitted(window: (u32, u32), area_at: (i32, i32), area: (u32, u32), smallest: (u32, u32), gap: u32)
-    -> Option<((u32, u32), (i32, i32))> {
+pub fn fitted(
+    window: (u32, u32),
+    area_at: (i32, i32),
+    area: (u32, u32),
+    smallest: (u32, u32),
+    gap: u32,
+) -> Option<((u32, u32), (i32, i32))> {
     let (w, h) = window;
     let (aw, ah) = area;
     if aw == 0 || ah == 0 || (w <= aw && h <= ah) {
@@ -30,16 +35,26 @@ pub fn fitted(window: (u32, u32), area_at: (i32, i32), area: (u32, u32), smalles
 /// Shrinks the main window to the free area of the screen it is on, when it is bigger. Nothing on failure: the
 /// window then opens as before.
 pub fn fit_main(app: &tauri::AppHandle) {
-    let Some(win) = app.get_webview_window("main") else { return };
-    let (Ok(Some(screen)), Ok(size)) = (win.current_monitor(), win.outer_size()) else { return };
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let (Ok(Some(screen)), Ok(size)) = (win.current_monitor(), win.outer_size()) else {
+        return;
+    };
     let area = screen.work_area();
     let scale = screen.scale_factor();
     // tauri.conf.json's minWidth / minHeight (logical), and a 16-point gap
     let least = ((360.0 * scale) as u32, (400.0 * scale) as u32);
     let gap = (16.0 * scale) as u32;
-    if let Some(((w, h), (x, y))) = fitted((size.width, size.height), (area.position.x, area.position.y),
-                                           (area.size.width, area.size.height), least, gap)
-        && let Err(e) = win.set_size(PhysicalSize::new(w, h)).and_then(|_| win.set_position(PhysicalPosition::new(x, y)))
+    if let Some(((w, h), (x, y))) = fitted(
+        (size.width, size.height),
+        (area.position.x, area.position.y),
+        (area.size.width, area.size.height),
+        least,
+        gap,
+    ) && let Err(e) = win
+        .set_size(PhysicalSize::new(w, h))
+        .and_then(|_| win.set_position(PhysicalPosition::new(x, y)))
     {
         crate::applog::note(&format!("the window couldn't be fitted to the screen: {e}"));
     }

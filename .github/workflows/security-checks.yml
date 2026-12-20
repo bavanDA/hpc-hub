@@ -6,7 +6,7 @@ name: Security checks
 # workflow_run, so a fork's pull request gets the comment too: this job never checks out or runs the pull
 # request's code, only main's .github/ci, and reads everything else through the API.
 on:
-  workflow_run:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] the trigger this workflow is built on (above)
     workflows: [Test, CodeQL, Dependency review]
     types: [completed]
 
