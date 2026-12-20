@@ -73,7 +73,7 @@ class Check:
             if is_group:
                 return self.group_ok(int(who) if who.isdigit() else grp.getgrnam(who).gr_gid)
             return self.user_ok(int(who) if who.isdigit() else pwd.getpwnam(who).pw_uid)
-        except KeyError:  # a name this machine doesn't know: can't tell who that is
+        except KeyError:  # quiet: a name this machine doesn't know: can't tell who that is, so not safe
             return False
 
     def nfs4_ok(self, blob, st):
@@ -119,7 +119,7 @@ class Check:
             try:
                 mode = subprocess.run(["ls", "-ld", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                       universal_newlines=True, timeout=30).stdout.split(" ")[0]
-            except (OSError, subprocess.SubprocessError):
+            except (OSError, subprocess.SubprocessError):  # quiet: can't tell: not safe
                 return False
             return len(mode) == 10 or (len(mode) == 11 and mode[10] not in "+")
         try:
