@@ -220,6 +220,15 @@ describe('what is written', () => {
     expect(performance.now() - start).toBeLessThan(1000)
   })
 
+  it.each([  // keys that name a secret with a long name around it, as configuration files have them
+    ['fs.s3a.bucket.nyc-tlc-trip-records-production-archive-2024-us-east-1.secret.key', 'wJalrXUtnFEMI/K7MDENG/bPxRfi'],
+    ['spring.cloud.gcp.secretmanager.projects.my-company-analytics-platform-prod-123456.secrets.db', 'hunter2hunter2'],
+    ['--hpc-hub-very-long-option-name-for-the-cluster-login-node-sso-session-token', 'abc123def456'],
+    ['x-amz-security-token-for-the-temporary-session-credentials-issued-by-sts-assume-role-with-saml', 'FQoGZXIvYXdz'],
+  ])('hides a secret whose key has a long name around it: %s', (key, value) => {
+    expect(clean(`conf ${key}=${value} next`)).toBe(`conf ${key}=<hidden> next`)
+  })
+
   it('cleans a long word full of secret names in about the time it takes to read it', () => {
     vi.useRealTimers()  // performance.now() as it is: the fake timers stop it
     const words = ['password'.repeat(WORD_MAX / 8), 'secret_'.repeat(WORD_MAX).slice(0, WORD_MAX),
