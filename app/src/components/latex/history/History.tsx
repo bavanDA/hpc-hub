@@ -77,13 +77,17 @@ export function History({ where, clusterName, main, pdf, active, ask, guard, onB
   const { switching } = switcher
   const compare = useCompare({ where, state, refs, commits, sel, setSel })
 
+  // the files the last build wrote stay out of a commit of everything (git.commit_all): say which
+  const leftOut = (files: string[] | undefined) => {
+    if (files?.length) toast(tn('latex.history.history.leftOut', files.length, { files: files.join(', ') }))
+  }
+
   const commit = async (message: string, push: boolean) => {
     if (!(await onSave())) return false
     try {
       const done = await call<{ left_out?: string[] }>('latex.git_commit', { ...where, message })
-      const left = done?.left_out ?? []
-      toast(left.length ? t('latex.history.history.committedLeftOut', { files: left.join(', '), n: left.length })
-        : t('latex.history.history.committed'))
+      toast(t('latex.history.history.committed'))
+      leftOut(done?.left_out)
       await refresh()
       if (!switcher.committed() && push) void sync.start(true)
       return true
@@ -96,8 +100,9 @@ export function History({ where, clusterName, main, pdf, active, ask, guard, onB
   const commitSplit = async (parts: { message: string; files: string[] }[], push: boolean) => {
     if (!(await onSave())) return false
     try {
-      const r = await git<{ commits: number }>('commit_split', where, { commits: parts })
+      const r = await git<{ commits: number; left_out?: string[] }>('commit_split', where, { commits: parts })
       toast(tn('latex.history.history.madeCommits', r.commits))
+      leftOut(r.left_out)
       await refresh()
       if (push) void sync.start(true)
       return true
