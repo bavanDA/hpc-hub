@@ -10,7 +10,7 @@ import shlex
 import threading
 import time
 
-from ..core import applog
+from ..core import applog, hub_dir
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import history
@@ -48,12 +48,17 @@ def load(ssh: SshMaster, session: str) -> list[dict]:
                                                    f"over: {e}")
         return []
     found = (data.get("marks") if isinstance(data, dict) else []) or []
+    if not isinstance(found, list):  # a number, true, an object: not marks, so as a torn file
+        (getattr(ssh, "log", None) or applog.note)(f"terminals: the marks of {session} are a "
+                                                   f"{type(found).__name__}, not a list, so they start over")
+        return []
     return [m for m in found if isinstance(m, dict) and m.get("id")]
 
 
 def save(ssh: SshMaster, session: str, marks: list[dict]) -> None:
     data = base64.b64encode(json.dumps({"version": 1, "marks": marks}).encode()).decode()
-    line = (f"f={_file(session)}; mkdir -p \"$(dirname \"$f\")\" && printf %s {data} | base64 -d > \"$f.$$\" && "
+    line = (f"{hub_dir.PRIVATE} && f={_file(session)} && mkdir -p \"$(dirname \"$f\")\" && "
+            f"printf %s {data} | base64 -d > \"$f.$$\" && "
             f"mv -f \"$f.$$\" \"$f\"")
     res = ssh.on_login(line, timeout=20)
     if res.returncode != 0:
@@ -146,9 +151,9 @@ def resolve(ssh: SshMaster, session: str, node: str, marks: list[dict]) -> dict:
         return {"marks": [], "ended": False}
     res = history.read(ssh, node, find_line(session, marks), timeout=45)
     text = res.stdout
-    if res.returncode != 0 and history.GONE not in text:
-        raise RuntimeError(res.stderr.strip() or t("backend.terminals.marksUnchecked"))
     got = history.answer(text)
+    if res.returncode != 0 and got is not None:  # the session's own GONE line only, not the word in its pane text
+        raise RuntimeError(res.stderr.strip() or t("backend.terminals.marksUnchecked"))
     ended = got is None
     hits: dict[int, list[int]] = {}
     for line in got[1] if got else []:

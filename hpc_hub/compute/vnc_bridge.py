@@ -21,13 +21,19 @@ MAX_HEADER = 16384
 CHUNK = 65536
 _now = time.monotonic
 TOKEN_S = 120  # a viewer's token not used by then lets no one in (opening the Desktop again gets a new one)
+# The longest frame a viewer may send: noVNC's own messages are a few bytes, a clipboard paste the biggest (a few MB).
+# The length comes from the viewer, up to 2**64: never read more than this into memory
+MAX_FRAME = 16 * 1024 * 1024
 
 
 class Bridge:
     """Listens on 127.0.0.1; each viewer that knows the token gets its own connection to target."""
 
-    def __init__(self, target_host: str, target_port: int):
+    def __init__(self, target_host: str, target_port: int, preface: bytes = b""):
+        """preface: sent to target first, before the viewer's bytes: the desktop job's gate takes its key so
+        (desktop_job.GATE)."""
         self.target = (target_host, target_port)
+        self.preface = preface
         self._lock = threading.Lock()
         self._tokens: dict[str, float] = {}  # handed out and not used yet: each lets in one viewer, until then
         self.token = self._new_token()
@@ -101,6 +107,13 @@ class Bridge:
                 except OSError:  # quiet: that viewer has gone already
                     pass
                 return
+            try:
+                if self.preface:
+                    vnc.sendall(self.preface)
+            except OSError as e:  # the gate went away as it was reached
+                applog.note(f"Desktop: the desktop's gate didn't take its key: {type(e).__name__}: {e}")
+                vnc.close()
+                return
             conn.sendall(reply)
             conn.settimeout(None)
             vnc.settimeout(None)
@@ -163,13 +176,13 @@ def frame(payload: bytes, opcode: int = 2) -> bytes:
 
 
 def _exactly(conn: socket.socket, n: int) -> bytes:
-    buf = b""
+    buf = bytearray()
     while len(buf) < n:
-        got = conn.recv(n - len(buf))
+        got = conn.recv(min(n - len(buf), CHUNK))
         if not got:
             raise ConnectionError("closed")
         buf += got
-    return buf
+    return bytes(buf)
 
 
 def read_frame(conn: socket.socket) -> tuple[int, bytes]:
@@ -180,6 +193,8 @@ def read_frame(conn: socket.socket) -> tuple[int, bytes]:
         n = struct.unpack("!H", _exactly(conn, 2))[0]
     elif n == 127:
         n = struct.unpack("!Q", _exactly(conn, 8))[0]
+    if n > MAX_FRAME:
+        raise ConnectionError(f"a frame too long: {n} bytes")
     mask = _exactly(conn, 4) if b2 & 0x80 else b""
     data = _exactly(conn, n)
     if mask:

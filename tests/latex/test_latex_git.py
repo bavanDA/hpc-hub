@@ -15,9 +15,11 @@ l.12 \\foo
 def test_build_script():
     cmd = latex.build_script("/home/u/paper/main.tex", LatexSettings(setup="module load TeXLive"))
     assert cmd.startswith("bash -lc")  # module needs a login shell
-    assert "module load TeXLive && cd /home/u/paper && if command -v latexmk" in cmd and "latexmk -pdf " in cmd
+    assert "module load TeXLive && cd /home/u/paper && export openout_any=p shell_escape=f; if command -v latexmk" \
+        in cmd and 'latexmk "$@" -pdf ' in cmd
     plain = latex.build_script("/p/main.tex", LatexSettings())
-    assert plain.startswith("cd /p && if command -v latexmk") and "\\\\citation" in plain
+    assert plain.startswith("cd /p && export openout_any=p shell_escape=f; if command -v latexmk")
+    assert "\\\\citation" in plain
     assert latex.pdf_path("/p/main.tex") == "/p/main.pdf"
 
 
