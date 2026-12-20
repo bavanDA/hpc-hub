@@ -76,6 +76,7 @@ def test_https_urls_are_taken(url):
         "https://example.edu\ufeff",
         "https://example.edu\u00a0",
         "https://example.edu\u2028",
+        "https://ex\u00e4mple.edu",
     ],
 )
 def test_anything_but_plain_https_is_refused(url):
@@ -430,6 +431,35 @@ def test_the_url_never_appears_in_output(studio, tmp_path, capsys, unset):
     assert HOST not in out.out + out.err + (tmp_path / "summary.md").read_text()
 
 
-def test_a_bad_url_error_does_not_echo_it(tmp_path, capsys):
-    assert ss.main(env(tmp_path, STUDIO_URL=f"http://{HOST}")) == 1
-    assert HOST not in capsys.readouterr().out
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"http://{HOST}",
+        # urllib's own errors quote the host for these (NFKC look-alikes of / # @ :, a bad IPv6 literal)
+        "https://h\uff0fsecrethost.example",
+        "https://h\uff03secrethost.example",
+        "https://h\ufe6bsecrethost.example",
+        "https://h\uff1asecrethost.example",
+        "https://[secrethost]",
+        "https://secrethost.example:99999",
+        "https://secrethost.example:abc",
+        "https://[secrethost",
+    ],
+)
+def test_a_bad_url_error_does_not_echo_it(tmp_path, capsys, url):
+    with pytest.raises(ss.BadUrl) as e:
+        ss.studio_url(url)
+    assert "secrethost" not in str(e.value) and HOST not in str(e.value) and e.value.__cause__ is None
+    assert ss.main(env(tmp_path, STUDIO_URL=url)) == 1
+    out = capsys.readouterr()
+    assert "::error::STUDIO_URL" in out.out and "Traceback" not in out.out + out.err
+    assert "secrethost" not in out.out + out.err and HOST not in out.out + out.err
+
+
+def test_an_unexpected_error_in_the_url_check_is_not_echoed(tmp_path, capsys, monkeypatch):
+    def boom(raw):
+        raise ValueError(f"odd {raw}")
+
+    monkeypatch.setattr(ss, "studio_url", boom)
+    assert ss.main(env(tmp_path, STUDIO_URL=f"https://{HOST}")) == 1
+    assert capsys.readouterr().out == "::error::STUDIO_URL could not be checked\n"

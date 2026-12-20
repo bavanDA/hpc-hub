@@ -48,8 +48,9 @@ The token lives only in a GitHub environment secret, never on a laptop, a cluste
 4. **The URL**, also a secret of `studio` (a variable's value is printed in each run's public log; a secret's is
    masked): `gh secret set STUDIO_URL --env studio -R bavanDA/hpc-hub`, then paste `https://<the Studio's host>` at
    the prompt. Delete any `STUDIO_URL` variable (`gh variable delete STUDIO_URL --env studio -R bavanDA/hpc-hub`).
-   `https://host[:port][/path]` only: `http://`, a user, a query, a fragment, a bad port or invisible characters fail
-   the run before the token is sent, and the error never repeats the URL. GitHub's hosted runners must reach it, so
+   `https://host[:port][/path]` only, in ASCII (an international host name in its `xn--` form): `http://`, a user,
+   a query, a fragment, a bad port, spaces, invisible or non-ASCII characters fail the run before the token is sent,
+   with a fixed message that never repeats the URL or any part of it. GitHub's hosted runners must reach it, so
    it needs a public HTTPS address with a valid certificate; a Studio only on a laptop, a VPN or a cluster can't be
    reached, and the run fails with "no answer from the Studio".
 5. **Renew** the token before it expires: make a new one, `gh secret set` it again, revoke the old one. An expired or

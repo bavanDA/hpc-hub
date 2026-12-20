@@ -24,21 +24,27 @@ TOKEN_SHAPE = re.compile(r"hhs_[A-Za-z0-9_-]{43}")  # Studio's own check
 ENDPOINT = "/api/v1/fix-merges"
 
 
+class BadUrl(ValueError):
+    """STUDIO_URL is refused. Its text is always one of the fixed messages below, never the URL or any part of it."""
+
+
 def studio_url(raw: str) -> str:
-    """The Studio's base URL: https://host[:port][/path] and nothing else. Raises ValueError otherwise."""
-    if not raw or not all(c.isprintable() and not c.isspace() for c in raw):
-        raise ValueError("STUDIO_URL is empty or has spaces or invisible characters")
+    """The Studio's base URL: https://host[:port][/path] and nothing else, in ASCII (an international host name in
+    its xn-- form). Raises BadUrl with a fixed message otherwise: urllib's own errors quote the host, so none of them
+    may escape from here."""
+    if not raw or not all(" " < c < "\x7f" for c in raw):
+        raise BadUrl("STUDIO_URL is empty, or has spaces, invisible or non-ASCII characters")
     if any(c in raw for c in "?#@\\"):
-        raise ValueError("STUDIO_URL must be https://host[:port][/path], with no user, query or fragment")
-    u = urllib.parse.urlsplit(raw)
-    if u.scheme != "https":
-        raise ValueError("STUDIO_URL must start with https:// (the token is never sent over plain http)")
+        raise BadUrl("STUDIO_URL must be https://host[:port][/path], with no user, query or fragment")
     try:
-        port = u.port
-    except ValueError:
-        port = 0
-    if not u.hostname or port == 0 or u.netloc.endswith(":"):
-        raise ValueError("STUDIO_URL needs a host, and a port only as a number from 1 to 65535")
+        u = urllib.parse.urlsplit(raw)
+        scheme, netloc, host, port = u.scheme, u.netloc, u.hostname, u.port
+    except Exception:  # quiet: the message names the problem; urllib's would quote the host
+        raise BadUrl("STUDIO_URL is not a URL urllib can read (a port that is not a number from 1 to 65535?)") from None
+    if scheme != "https":
+        raise BadUrl("STUDIO_URL must start with https:// (the token is never sent over plain http)")
+    if not host or port == 0 or netloc.endswith(":"):
+        raise BadUrl("STUDIO_URL needs a host, and a port only as a number from 1 to 65535")
     return raw.rstrip("/")
 
 
@@ -139,8 +145,11 @@ def _main(env, gh, studio) -> int:
         return 0
     try:
         base = studio_url(raw_url)
-    except ValueError as e:
-        print(f"::error::{e}")
+    except BadUrl as e:
+        print(f"::error::{e}")  # one of studio_url's fixed messages
+        return 1
+    except Exception:  # quiet: never print an unexpected error's text, it could quote the URL
+        print("::error::STUDIO_URL could not be checked")
         return 1
     if not TOKEN_SHAPE.fullmatch(token):
         print("::error::STUDIO_TOKEN is not a Studio token (hhs_ and 43 characters)")
