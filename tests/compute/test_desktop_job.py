@@ -17,12 +17,25 @@ echo "Starting applications specified in $HOME/x"
 """
 
 
+FAKE_XVNC = """#!/bin/sh
+echo "-rfbport port          TCP port for RFB connections"
+echo "-rfbunixpath path      path to Unix domain socket for RFB connections"
+echo "-rfbunixmode mode      Unix domain socket permissions"
+"""
+OLD_XVNC = """#!/bin/sh
+echo "-rfbport port          TCP port for RFB connections"
+"""
+ON_SOCKET = pytest.mark.xfail(strict=True, reason="VNC listens on a loopback TCP port, the key's length is not "
+                              "checked, and VNC may start before the gate wrote its port")
+
+
 @pytest.fixture
 def node(tmp_path):
     home, bin_ = tmp_path / "home", tmp_path / "bin"
     home.mkdir()
     bin_.mkdir()
-    for name, text in (("vncserver", FAKE_VNCSERVER), ("vncpasswd", "#!/bin/sh\ncat > /dev/null\nprintf binary\n")):
+    for name, text in (("vncserver", FAKE_VNCSERVER), ("vncpasswd", "#!/bin/sh\ncat > /dev/null\nprintf binary\n"),
+                       ("Xvnc", FAKE_XVNC)):
         (bin_ / name).write_text(text)
         (bin_ / name).chmod(0o755)
     return home, bin_
@@ -117,3 +130,45 @@ def test_ready_means_the_gates_port_is_known():
     older = desktop_job.status("777", "@@state RUNNING|n0042|None\n@@done \n@@display 3\n@@gate \n@@error \n@@end\n")
     assert older["port"] == 0  # a desktop of an older HPC Hub: no gate, nothing to forward to
     assert "@@gate" in desktop_job.status_command("777") and "key" not in desktop_job.status_command("777")
+
+
+def run_job(home, bin_, tmp_path, job, path_extra=""):
+    return subprocess.run(["bash", "-c", body(tmp_path, 1920, 1080)], capture_output=True, text=True, timeout=60,
+                          env={"HOME": str(home), "PATH": f"{bin_}:{path_extra}/usr/bin:/bin", "SLURM_JOB_ID": job})
+
+
+@on_linux_cluster
+@ON_SOCKET
+def test_vnc_listens_on_a_socket_file_in_the_private_folder_only(node, tmp_path):
+    home, bin_ = node
+    run = run_job(home, bin_, tmp_path, "779")
+    d = home / ".hpc-hub/desktop/779"
+    assert "@@ready" in run.stdout, run.stdout + run.stderr
+    args = (home / "vnc-args").read_text().split()
+    assert args[args.index("-rfbunixpath") + 1] == f"{d}/vnc.sock" and args[args.index("-rfbunixmode") + 1] == "0600"
+    assert (d / "gate").read_text().isdigit()  # written before VNC started
+
+
+@on_linux_cluster
+@ON_SOCKET
+def test_a_vnc_server_without_socket_files_is_refused(node, tmp_path):
+    home, bin_ = node
+    (bin_ / "Xvnc").write_text(OLD_XVNC)
+    run = run_job(home, bin_, tmp_path, "780")
+    assert run.returncode == 1 and "@@error" in run.stdout and "socket" in run.stdout, run.stdout
+    assert not (home / "vnc-args").exists()
+
+
+@on_linux_cluster
+@ON_SOCKET
+def test_a_key_that_came_out_short_stops_the_job(node, tmp_path):
+    """A full or partly written home: the key file is short, and the job stops before anything listens."""
+    home, bin_ = node
+    fake = tmp_path / "short"
+    fake.mkdir()
+    (fake / "head").write_text('#!/bin/sh\ncase "$*" in *40*) exec /usr/bin/head -c 7;; esac\n'
+                               'exec /usr/bin/head "$@"\n')
+    (fake / "head").chmod(0o755)
+    run = run_job(home, bin_, tmp_path, "781", path_extra=f"{fake}:")
+    assert run.returncode == 1 and "@@error" in run.stdout, run.stdout + run.stderr
+    assert not (home / "vnc-args").exists()
