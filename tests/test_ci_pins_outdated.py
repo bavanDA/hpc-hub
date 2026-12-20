@@ -51,7 +51,8 @@ def test_both_current_passes():
 def test_a_moved_digest_fails_with_the_image_line_to_write():
     code, lines = pins_outdated.check(YML, gives(NEW), gives("1.100.1"))
     assert code == 1
-    assert lines[0].startswith("::error::Fedora:") and f"quay.io/fedora/fedora:latest@{NEW}" in lines[0]
+    assert lines[0] == (f"::error::Fedora: quay.io/fedora/fedora:latest is now {NEW}, test.yml pins {OLD}. "
+                        f"Change python-fedora's image to quay.io/fedora/fedora:latest@{NEW}")
 
 
 def test_a_newer_stable_fails_with_the_version_to_set():
@@ -71,9 +72,11 @@ def test_versions_compare_as_numbers():
 
 def test_a_server_that_does_not_answer_is_its_own_failure():
     code, lines = pins_outdated.check(YML, fails("timed out"), gives("1.100.1"))
-    assert code == 2 and "couldn't check" in lines[0] and "quay.io" in lines[0] and "timed out" in lines[0]
+    assert code == 2
+    assert lines[0] == "::error::Fedora: couldn't check the latest digest, quay.io didn't answer: timed out"
     code, lines = pins_outdated.check(YML, gives(OLD), fails("HTTP 503"))
-    assert code == 2 and "couldn't check" in lines[1] and "static.rust-lang.org" in lines[1]
+    assert code == 2
+    assert lines[1] == "::error::Rust: couldn't check the newest stable, static.rust-lang.org didn't answer: HTTP 503"
 
 
 def test_behind_wins_over_could_not_check():
