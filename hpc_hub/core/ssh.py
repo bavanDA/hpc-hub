@@ -8,6 +8,7 @@ HPC_HUB_SSH=openssh asks for it (tests/connect/fake_bin/ssh stands in for OpenSS
 close_old_masters() ends one an older HPC Hub left running.
 """
 
+import functools
 import os
 import re
 import shlex
@@ -34,11 +35,33 @@ COMMON = [
 ]
 
 
-def known_hosts_option() -> list[str]:
-    """OpenSSH's GlobalKnownHostsFile: the host keys HPC Hub comes with (clusters/host_keys.py, written to a file of
-    yours) and the computer's, so a supported cluster showing another key is refused, not trusted on first use."""
-    from ..clusters import host_keys
+@functools.lru_cache(maxsize=32)
+def _global_known_files(host: str, port: int) -> list[str]:
+    """The computer's known_hosts files OpenSSH reads for host: your ssh_config's GlobalKnownHostsFile, or OpenSSH's
+    default (ssh_known_hosts and ssh_known_hosts2), as ssh -G says them."""
     from .ssh_async import SYSTEM_KNOWN_HOSTS
+    try:
+        res = subprocess.run(["ssh", "-G", "-p", str(port), "--", host], capture_output=True, text=True, timeout=10,
+                             stdin=subprocess.DEVNULL, **no_window())
+        for line in res.stdout.splitlines() if res.returncode == 0 else []:
+            name, _, value = line.partition(" ")
+            if name.lower() == "globalknownhostsfile" and value.split():
+                return value.split()
+    except (OSError, subprocess.SubprocessError) as e:
+        applog.note(f"ssh: ssh -G couldn't say the computer's known_hosts files ({type(e).__name__}); "
+                    "OpenSSH's defaults are used")
+    return [str(SYSTEM_KNOWN_HOSTS), str(SYSTEM_KNOWN_HOSTS) + "2"]
+
+
+def known_hosts_option(host: str, port: int = 22) -> list[str]:
+    """OpenSSH's GlobalKnownHostsFile for a cluster HPC Hub has keys for: those keys (clusters/host_keys.py, written to
+    a file of yours) and the computer's files, so it showing another key is refused, not trusted on first use. The
+    setting replaces the whole list, so the files OpenSSH would read are named too; any other host keeps it as is."""
+    from ..clusters import host_keys
+    from .ssh_async import pinned_keys
+    if not pinned_keys(host, port):
+        return []
+    computer = " ".join(f'"{f}"' for f in _global_known_files(host, port))
     shipped = runtime_dir() / "known_hosts.hpc-hub"
     try:
         if not shipped.is_file() or shipped.read_text() != host_keys.KNOWN:
@@ -47,8 +70,8 @@ def known_hosts_option() -> list[str]:
             os.replace(tmp, shipped)
     except OSError as e:
         applog.note(f"ssh: HPC Hub's known hosts couldn't be written ({e}); the computer's are still read")
-        return ["-o", f'GlobalKnownHostsFile="{SYSTEM_KNOWN_HOSTS}"']
-    return ["-o", f'GlobalKnownHostsFile="{shipped}" "{SYSTEM_KNOWN_HOSTS}"']
+        return []
+    return ["-o", f'GlobalKnownHostsFile="{shipped}" {computer}']
 
 
 FAST_SHELLS = 3  # quick commands share these; more at once (or long ones) use plain ssh
@@ -208,7 +231,8 @@ class SshMaster:
 
     def argv(self, command: str | None = None, tty: bool = False) -> list[str]:
         """ssh argv that rides the existing master (never prompts)."""
-        argv = ["ssh", "-o", "ControlMaster=no", "-o", "BatchMode=yes", *COMMON, *known_hosts_option()]
+        argv = ["ssh", "-o", "ControlMaster=no", "-o", "BatchMode=yes", *COMMON,
+                *known_hosts_option(self.cfg.host, self.cfg.port)]
         if tty:
             argv.append("-tt")
         argv += self._target()
@@ -228,7 +252,7 @@ class SshMaster:
         # "Your account is disabled", "Login request denied.") only at debug1, and the card then blamed the password.
         # _read_errors keeps those lines and drops the rest of the debug output.
         argv = ["ssh", "-M", "-N", "-v", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON,
-                *known_hosts_option(), *key,
+                *known_hosts_option(self.cfg.host, self.cfg.port), *key,
                 *(KEY_ONLY if getattr(self.cfg, "is_server", False) else []), *self._target()]
         # errors="replace": a banner byte that isn't UTF-8 ended the thread reading ssh's messages (2026-12-06),
         # and then nothing more the login said was ever logged
@@ -247,6 +271,8 @@ class SshMaster:
             if self.proc.poll() is not None:
                 raise SshError(self._last_error() or t("backend.ssh.loginFailed"))
             if self.alive():
+                from .ssh_async import warn_unpinned
+                warn_unpinned(self.cfg.host, self.cfg.port, self.log)
                 return
             if cancelled():
                 self.stop()

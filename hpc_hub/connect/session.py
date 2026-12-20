@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from ..compute import limits
 from ..compute.slurm import Allocation, StopFailed
-from ..core import applog, people, tunnels
+from ..core import applog, people, ssh_keys, tunnels
 from ..core.config import ClusterConfig
 from ..core.credentials import Login
 from ..core.paths import log_dir
@@ -734,6 +734,8 @@ class ClusterSession(NodesMixin):
         """Logged in: use a node that is already running before asking Slurm for a new one."""
         if self.ssh:
             self.ssh.find_slurm()  # Slurm only on a login shell's PATH: use that one
+            if self.cfg.key_login:
+                self._limit_phone_key()
         if self.is_server:
             self._server_slurm()
             self._read_admin()
@@ -765,6 +767,17 @@ class ClusterSession(NodesMixin):
         else:
             self.allocation = None
             self._set(State.CONNECTED)
+
+    def _limit_phone_key(self) -> None:
+        """A phone key an older HPC Hub added with no limits gets them (ssh_keys.OPTIONS) at the next sign-in."""
+        try:
+            res = self.ssh.run(ssh_keys.restrict_command(), timeout=20)
+        except (subprocess.SubprocessError, OSError) as e:
+            self._log(f"Couldn't check the phone's key on the cluster: {type(e).__name__}: {e}")
+            return
+        if res.returncode:
+            self._log(f"Couldn't check the phone's key on the cluster (exit code {res.returncode}): "
+                      f"{(res.stderr or '').strip()[:200]}")
 
     def _server_slurm(self) -> None:
         """A server: what this sign-in found about Slurm is kept, when it changed since Check (or the last one)."""

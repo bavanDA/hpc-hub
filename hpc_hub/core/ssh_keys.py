@@ -44,6 +44,15 @@ def save(seed: bytes) -> None:
     key.with_name(key.name + ".pub").write_text(public_line(seed) + "\n")
 
 
+def restrict_command() -> str:
+    """Shell for the cluster: a phone key added without OPTIONS (by an HPC Hub before them) gets them; no other line
+    changes, and a file without such a key isn't written. Written back in place, so the file keeps its permissions."""
+    bare = f"^ssh-ed25519 [A-Za-z0-9+/=]* {COMMENT}$"
+    return (f"f=~/.ssh/authorized_keys; t=$f.hpchub; [ -f \"$f\" ] || exit 0; grep -q '{bare}' \"$f\" || exit 0; "
+            f"umask 077; sed 's|{bare.replace('$', '')}$|{OPTIONS} &|' \"$f\" > \"$t\" && cat \"$t\" > \"$f\" && "
+            f"rm -f \"$t\"")
+
+
 def authorize_command(line: str) -> str:
     """Shell for the cluster: drop the last phone key from authorized_keys, add this one with OPTIONS. Written back
     in place, so the file keeps its permissions."""
