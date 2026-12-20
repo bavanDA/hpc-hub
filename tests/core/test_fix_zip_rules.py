@@ -191,3 +191,27 @@ def test_only_a_signature_of_the_files_hash_is_taken_as_the_window_takes_it():
     with pytest.raises(quickfix.BadFix):
         quickfix.verify(data, legacy(sk, data), pub)
     assert "key.verify(data, &sig, false)" in RUST.read_text(encoding="utf-8")  # the window: no legacy kind either
+
+
+def local_header(data: bytes, name: str) -> int:
+    at = data.find(b"PK\x03\x04")
+    while at >= 0:
+        size = struct.unpack("<H", data[at + 26:at + 28])[0]
+        if data[at + 30:at + 30 + size] == name.encode():
+            return at
+        at = data.find(b"PK\x03\x04", at + 4)
+    raise AssertionError(name)
+
+
+@pytest.mark.parametrize("field", ["name", "crc", "size"])
+def test_a_file_whose_two_headers_disagree_is_refused(tmp_path, field):
+    """The window reads each file's own header too and refuses one that says otherwise than the zip's directory;
+    so do the backend's readers, also for files they don't read (ui/ in the loader)."""
+    data = bytearray(a_zip([*GOOD.items(), ("ui/a.js", b"x = 1")], zipfile.ZIP_STORED))
+    at = local_header(bytes(data), "ui/a.js")
+    if field == "name":
+        data[at + 30 + len("ui/")] = ord("b")
+    else:
+        data[at + (14 if field == "crc" else 22)] ^= 1
+    assert not loader_takes(tmp_path, bytes(data))
+    assert not unpack_takes(tmp_path, bytes(data))
