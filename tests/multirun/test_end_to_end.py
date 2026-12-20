@@ -260,7 +260,8 @@ def test_a_run_from_the_agents_first_question_to_stop(lab):
     assert (lab.fake("wulver") / "squeue.txt").read_text() == ""
     assert visits.visit(api._up()) == 0 and visits.load() == {}  # nothing left to visit
     # the Jobs page finds the run in the project
-    assert [r["id"] for r in api.runs()["runs"]] == [rid]
+    listed = api.runs()
+    assert [r["id"] for r in listed["runs"]] == [rid], listed  # what each listed run is, when one is too many
 
 
 def test_a_no_in_the_app_runs_nothing(lab):
