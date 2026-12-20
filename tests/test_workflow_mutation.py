@@ -253,6 +253,23 @@ def tracked() -> list[str]:
     return subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
 
 
+def test_tracked_lists_the_repository_from_a_copy_inside_it(tmp_path):
+    """The mutation job runs the tests in mutmut's copy (mutants/, untracked, inside the checkout): what the
+    repository tracks is still listed whole, from its top."""
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=jdoe", "-c", "user.email=jdoe@example.edu", *args], cwd=tmp_path,
+                       check=True, capture_output=True)
+    (tmp_path / "packaging").mkdir()
+    (tmp_path / "packaging" / "a.sh").write_text("true\n")
+    (tmp_path / "README.md").write_text("hi\n")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "one")
+    (tmp_path / "mutants").mkdir()
+    assert sorted(mutation.tracked(tmp_path / "mutants")) == ["README.md", "packaging/a.sh"]
+    assert sorted(mutation.tracked(tmp_path)) == ["README.md", "packaging/a.sh"]
+
+
 def test_mutmut_copies_everything_beside_the_code_that_a_test_may_read():
     # PR #49's run: mutmut's copy had mobile/src/ but not mobile/src-tauri/src/websignin.rs, which tests/api reads,
     # so the tests failed before any mutant and nothing was tested
