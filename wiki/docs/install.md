@@ -28,6 +28,15 @@ Use the command for your system, or install from a file you download from the [r
     1. Select "More info".
     2. Select "Run anyway".
 
+    The command and the `-setup.exe` install HPC Hub just for you, in your own folder. They need no administrator, so they work on every account.
+
+    If you are an administrator of this computer, you can install HPC Hub for everyone instead. This is the safer choice:
+
+    1. On the [releases page](https://github.com/bavanDA/hpc-hub/releases), download the file whose name ends in `windows_x64.msi`.
+    2. Run that file, and approve the Windows prompt.
+
+    It puts HPC Hub in Program Files, where only an administrator can change its files. Updates keep the way you installed. Keep just one copy: uninstall the other one first. The beta has only the `-setup.exe`.
+
 === "macOS"
 
     The macOS build is for Macs with Apple silicon. The command downloads HPC Hub from GitHub, checks it against the release's checksums, puts it in the Applications folder, and opens it. Run the command again to update an existing install.
@@ -85,6 +94,14 @@ HPC Hub connects through its own VPN, which needs no administrator and nothing i
 
 1. Select **Set up**.
 2. Approve the system prompt.
+
+On Windows, the prompt asks about "Windows Command Processor" from the verified publisher Microsoft Windows. On macOS, it asks for your password for "osascript". If the prompt names another program, or says "Unknown publisher", select No.
+
+HPC Hub copies its helper into a folder only an administrator can change, checks that it is the helper this HPC Hub was built with, and only then runs it.
+
+!!! note "Which install is safer"
+
+    Installed for everyone (the `.msi` on Windows), HPC Hub's own files can only be changed by an administrator. Installed just for you, any program running as you can change them, and so could change HPC Hub itself before you approve a prompt. On macOS, the app in Applications can be changed from your account too.
 
 On Linux, install `openconnect` from your distribution. Yale's web sign-in also needs `python3-gi` and `gir1.2-webkit-6.0` on Ubuntu or Debian, or `python3-gobject` and `webkitgtk6.0` on Fedora.
 

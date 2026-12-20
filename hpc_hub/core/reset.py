@@ -17,7 +17,7 @@ from . import applog, credentials, ssh_bridge
 from .config import CONFIG_DIR
 from .paths import WINDOW_ID as IDENTIFIER
 from .paths import WINDOWS, log_dir, resources_dir, web_dir
-from .text import t
+from .text import message, t
 
 OURS = {"hpc-hub", "HPC Hub", IDENTIFIER}  # the only folder names this removes
 MAC = sys.platform == "darwin"
@@ -123,19 +123,16 @@ def remove_vpn_helper(log) -> None:
     """The VPN helper (Windows and macOS) runs as a system service: removing it asks for permission, like setting
     it up did. Refused or failed, the rest still goes ahead."""
     from ..connect import vpn_helper
+    from ..connect.vpn import VpnError
     if not vpn_helper.needs_helper() or vpn_helper.installed_version() is None:
         return
-    program = vpn_helper.helper_program()
-    try:
-        if WINDOWS:
-            code = vpn_helper._run_as_admin_windows(program, ["uninstall"])
-        else:
-            line = shlex.join([str(program), "uninstall"])
-            script = f'do shell script "{vpn_helper._applescript(line)}" with administrator privileges'
-            code = subprocess.run(["osascript", "-e", script], capture_output=True, timeout=300).returncode
-    except (OSError, subprocess.SubprocessError) as e:  # not a refusal: say what it was (2026-12-06)
-        log(f"Removing the VPN helper failed: {type(e).__name__}: {e}")
-        code = 1
+    try:  # the shipped helper's "uninstall", run as admin only from a checked copy (vpn_helper.run_elevated)
+        code, said = vpn_helper.run_elevated(["uninstall"])
+    except VpnError as e:  # not a refusal: say what it was (2026-12-06)
+        log(f"Removing the VPN helper failed: {message(e)}")
+        code, said = 1, ""
+    if code not in (0, vpn_helper.CANCELLED) and said:
+        log(f"Removing the VPN helper failed: {said}")
     log("VPN helper removed" if code == 0 else "The VPN helper was left in place (permission was not given)")
 
 

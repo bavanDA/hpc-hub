@@ -270,3 +270,28 @@ pub fn is_elevated() -> bool {
     };
     ok != 0 && elevation.TokenIsElevated != 0
 }
+
+/// Windows' own System32 folder, from Windows itself. Not `%SystemRoot%`: install runs as admin with the
+/// environment of the user who allowed it, who can set that variable to a folder of their own.
+pub fn system_dir() -> std::path::PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return std::path::PathBuf::from(r"C:\Windows\System32");
+    }
+    std::path::PathBuf::from(OsString::from_wide(&buf[..n]))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_system_folder_comes_from_windows_and_has_its_programs() {
+        let dir = super::system_dir();
+        assert!(dir.is_absolute(), "{}", dir.display());
+        assert!(dir.join("icacls.exe").is_file(), "{}", dir.display());
+        assert!(dir.join("cmd.exe").is_file(), "{}", dir.display());
+    }
+}

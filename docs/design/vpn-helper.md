@@ -67,8 +67,56 @@ and executable bit of each file there. Install reads each one once, checks its S
 bytes; any difference, a missing file or a helper built without the list (tests, local builds) and it installs
 nothing, before stopping the old service. Files not on the list (the tunnel program beside the helper) are not
 copied. `hpc-hub-vpn-helper verify --from <resources/vpn>` runs the same check and changes nothing; the release
-build runs it on the folder it built from and, on macOS, on the signed app's copy. The helper program itself comes
-from the same folder; only code-signing the Windows and macOS builds closes that part.
+build runs it on the folder it built from and, on macOS, on the signed app's copy.
+
+### Running the helper as admin
+
+The helper program itself is in the same folder, so the elevated step never runs it from there
+(`hpc_hub/connect/vpn_helper.py` `run_elevated`, for `install` and for Reset's `uninstall`):
+
+- **What is elevated is the system's own program, by absolute path.** Windows: `ShellExecuteEx "runas"` of
+  `<System32>\cmd.exe /d /v:off /s /c "..."`, System32 from `GetSystemDirectoryW` (not `%SystemRoot%`). The UAC
+  prompt shows "Windows Command Processor", verified publisher Microsoft Windows; the app says so before it asks,
+  and tells you to say No to anything else (a prompt saying "Unknown publisher" is not HPC Hub's). macOS:
+  `/usr/bin/osascript` `do shell script ... with administrator privileges`, running `/usr/bin/env -i /bin/sh -c`.
+- **As admin, it copies the helper into an admin-only folder, checks the copy, and runs only the copy.** Windows:
+  `copy /b` into `C:\Program Files\HPC Hub VPN setup` (only administrators may create folders in Program Files),
+  `certutil -hashfile ... SHA256` into a file there, `findstr /x` for the expected SHA-256, then that copy with the
+  arguments, then the folder is deleted. macOS: `mktemp -d` under `/Library/Application Support` (root's, 0700),
+  `cat` the helper into it, `shasum -a 256`, compare, `chmod 0700`, run, and a trap deletes the folder on exit.
+  The bytes checked are the bytes run: only an administrator can change the copy between the check and the start.
+  A different copy exits 90 and nothing runs; the app then says the helper isn't the one it was built with.
+- **The expected SHA-256 is part of the backend.** The release build writes the helper's SHA-256 into
+  `hpc_hub/connect/vpn_helper_sha256.py` (`packaging/pin_vpn_helper.py`) after building the helper and before
+  freezing the backend, and checks the helper in the finished app (`--check`). It is empty in the source, and the
+  app then sets up nothing (a helper built from source has no file list either). The app checks the shipped copy
+  first too, so a changed one fails before any prompt.
+- **Nothing the user's environment names is used.** cmd.exe runs with `/d` (no AutoRun), `/v:off`, no `%` (a path
+  with `%` or `"` is refused) and no pipe (a pipe starts `%COMSPEC%`); every program is a cmd built-in or a full
+  System32 path. On macOS, `env -i` empties the environment before anything runs as root. The helper itself takes
+  `icacls.exe` from `GetSystemDirectoryW` too.
+- **Uninstalling HPC Hub** (the NSIS hook) runs only Windows' programs as admin: `cmd.exe /d` with `sc.exe stop`,
+  `sc.exe delete HpcHubVpn` and `rd /s /q "C:\Program Files\HPC Hub VPN"`.
+- Once set up, the service and the daemon run only the copy in the admin-only install folder; nothing from the
+  app's folder runs as admin again until the next setup, which goes through the same check.
+
+What this does not cover:
+
+- **The trust root is the app's own files.** The expected SHA-256 is in the frozen backend, which is in the app's
+  folder. Installed per user (the Windows `-setup.exe`, the default; the Mac app in /Applications, which your own
+  account can change), any program running as you can replace the backend, or the whole app, before it starts,
+  and with it the SHA-256 it checks against; it can also show a permission prompt of its own. What the check
+  closes is a swap of the helper file alone, at any moment, including while the prompt is open. A per-user install
+  can't be fully protected from programs that run as the same user.
+- **Installed for everyone** (the Windows `.msi`, in Program Files), the backend and the helper are files only an
+  administrator can change, so the SHA-256 and the check are out of reach of programs running as you. That is the
+  safer install for anyone who has an administrator, and the wiki says so. The Windows setup stays per user:
+  Tauri's "both" mode would make every administrator approve a prompt for each install and update, even of a
+  per-user copy, and would run each downloaded update elevated. Accounts without an administrator keep working.
+- Updating an install for everyone runs the downloaded update (checked against the update key first) as admin from
+  your temporary folder, as any per-machine updater does.
+- No paid code-signing certificate: the setup and the `.msi` still show "Unknown publisher"; the helper's own
+  setup prompt names Microsoft's cmd.exe instead.
 
 ## config.json
 
@@ -96,8 +144,9 @@ hpc-hub-vpn-helper serve [--socket <path>] [--config <path>] [--dir <install dir
 hpc-hub-vpn-helper --version                                                       # prints the version, exits 0
 ```
 
-`install` must run as admin (the app starts it elevated). It copies itself and `--from` into the install folder,
-writes config.json, registers the service/daemon and starts it; run again, it replaces all of them (upgrade).
+`install` must run as admin (the app starts a checked copy elevated, above). It copies itself and `--from` into
+the install folder, writes config.json, registers the service/daemon and starts it; run again, it replaces all of
+them (upgrade).
 `serve` without options uses the platform paths above; tests run it on Linux with `--socket` and `--config`, and
 `--dir` pointing at a folder with a fake `openconnect/openconnect`.
 

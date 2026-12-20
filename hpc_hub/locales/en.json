@@ -6715,6 +6715,11 @@
       "redirectElsewhere": "The VPN server {gateway} sent the sign-in on to {host}, which is another site, so it was stopped.",
       "helperDeclined": "You declined permission, so the VPN helper was not installed",
       "helperFailed": "The VPN helper could not be installed: {why}",
+      "helperNoSha": "This HPC Hub was built without its VPN helper's checksum, so it can't set the helper up. Install HPC Hub from its releases page.",
+      "helperNotOurs": "The VPN helper in HPC Hub's folder is not the one this HPC Hub was built with, so it was not installed. Install HPC Hub again.",
+      "helperPathOdd": "HPC Hub can't set up the VPN helper from {path}: a % or a quote in it would change the command Windows runs. Install HPC Hub in another folder.",
+      "promptWindows": "Windows then asks whether to let “Windows Command Processor” make changes, from the verified publisher Microsoft Windows. That is HPC Hub's setup, which installs only the VPN helper this HPC Hub was built with. If the prompt names another program, or says “Unknown publisher”, choose No.",
+      "promptMac": "macOS then asks for your password for “osascript”, Apple's own script runner. That is HPC Hub's setup, which installs only the VPN helper this HPC Hub was built with.",
       "exitCode": "exit code {code}",
       "certUnchecked": "HPC Hub couldn't verify the security certificate of {server}, so it didn't connect to the {who} VPN."
     },

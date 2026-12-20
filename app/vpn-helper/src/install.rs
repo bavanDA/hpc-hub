@@ -316,7 +316,7 @@ mod platform {
 mod platform {
     use std::ffi::{OsStr, OsString};
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::process::Command;
     use std::thread::sleep;
     use std::time::{Duration, Instant};
@@ -331,7 +331,7 @@ mod platform {
     use super::{Install, fill, openconnect_files, remove_dir, this_program};
     use crate::config::Config;
     use crate::paths::{DIR, HELPER};
-    use crate::windows::{SERVICE, is_elevated};
+    use crate::windows::{SERVICE, is_elevated, system_dir};
 
     fn need_admin() -> Result<(), String> {
         if !is_elevated() {
@@ -385,8 +385,7 @@ mod platform {
 
     /// Admins and SYSTEM may change the folder, Users may only read and run it. Nothing inherited.
     fn lock_down(dir: &Path) -> Result<(), String> {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| OsString::from(r"C:\Windows"));
-        let icacls = PathBuf::from(root).join("System32").join("icacls.exe");
+        let icacls = system_dir().join("icacls.exe"); // Windows' own, whatever the environment says
         let out = Command::new(icacls)
             .arg(dir)
             .args([
