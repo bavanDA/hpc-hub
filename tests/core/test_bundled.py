@@ -390,3 +390,35 @@ def test_openconnect_is_given_the_sign_in_window_and_its_script_as_checked_copie
     script = k["env"][bundled.SSO_PY_ENV]
     assert Path(script).read_bytes() == (ROOT / "hpc_hub" / "connect" / "sso.py").read_bytes()
     assert k["env"]["HOME"] == "/home/jdoe"
+
+
+class Shell:
+    """A cluster that is this computer: commands run in bash, with HOME a folder of the test's."""
+
+    def __init__(self, home: Path):
+        self.home, self.ran = home, []
+
+    def run(self, command, timeout=60, fast=None):
+        self.ran.append(command)
+        return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, "HOME": str(self.home)})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's shell")
+def test_one_of_the_programs_skills_goes_to_the_cluster_as_it_was_built(repo_as_program, monkeypatch, tmp_path):
+    from hpc_hub.agents import skills
+    from hpc_hub.files import remote_fs
+
+    monkeypatch.setattr(remote_fs, "upload", lambda *a: pytest.fail("copied by its path"))
+    sk = next(s for s in skills.catalog() if Path(s.path).name == "improve-codebase-architecture")
+    shell = Shell(tmp_path)
+    skills.install_local(shell, [sk], ["claude"])
+    sent = tmp_path / ".claude" / "skills" / "improve-codebase-architecture"
+    want = {f.relative_to(sk.path).as_posix(): f.read_bytes() for f in Path(sk.path).rglob("*") if f.is_file()}
+    assert {f.relative_to(sent).as_posix(): f.read_bytes() for f in sent.rglob("*") if f.is_file()} == want
+    assert max(len(c) for c in shell.ran) < 100_000  # one argument of a command line: at most 128 KiB (Linux)
+
+    repo_as_program[next(rel for rel in repo_as_program if rel.startswith(
+        "hpc_hub/agents/skill_catalog/improve-codebase-architecture/"))] = "0" * 64
+    with pytest.raises(bundled.Changed):
+        skills.install_local(shell, [sk], ["claude"])
