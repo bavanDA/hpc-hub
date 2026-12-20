@@ -13,6 +13,16 @@ Papers is an editor for a LaTeX paper in a project on the cluster. The cluster b
 1. Turn on **Papers**.
 2. Open a project made as a **LaTeX paper**.
 
+How the build runs:
+
+- latexmk reads your own latexmkrc only: `~/.config/latexmk/latexmkrc`, else `~/.latexmkrc`. A `latexmkrc` or
+  `.latexmkrc` in the paper's folder or repository is not used, and the build output says so. Put the settings you
+  trust in your own file.
+- TeX runs without shell escape and writes files only inside the paper's folder. With the lualatex engine on an older
+  TeX Live, Lua code could still write elsewhere; the build output warns you when that is so.
+- **Commit** commits every change but build files. The files the last build wrote (for example one made by
+  `filecontents`) stay out too, and the message names them; commit one by name when you want it in the repository.
+
 ## Skills
 
 A skill is a set of instructions for an agent. You add skills so the agents on each cluster follow them.
