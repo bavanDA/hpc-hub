@@ -311,3 +311,14 @@ def test_the_demo_shows_the_fixtures():
     found = dict(re.findall(r"^export const (\w+): \w+ = (.*)$", text, re.M))
     assert {k: json.loads(v) for k, v in found.items()} == {n: fixture(f"{n}.json")
                                                              for n in ("summary", "plan", "result")}
+
+
+@pytest.mark.xfail(strict=True, reason="an empty item is dropped before pairing, so the next record is read as a path")
+def test_a_record_with_an_empty_path_keeps_the_next_ones_in_step():
+    """find prints the start folder itself with an empty %P (a link given as the place to scan): that record still
+    takes its own path item, so the records after it pair as they are."""
+    def head(kind="f", target=""):
+        return "\x1f".join(["1", "2", "3", "4", "10", "8", "1", kind, target])
+    stream = io.BytesIO("\0".join([head("l", "/elsewhere"), "", head(), "a/b.csv", head(), "c.txt", ""]).encode())
+    got = [(f[7], path) for f, path in summarize.entries(stream)]
+    assert got == [("l", ""), ("f", "a/b.csv"), ("f", "c.txt")]
