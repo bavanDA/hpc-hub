@@ -42,6 +42,30 @@ def test_same_site():
     assert psl.same_site("10.0.0.1", "10.0.0.1") and not psl.same_site("10.0.0.2", "10.0.0.1")
 
 
+def test_host_names_are_read_as_the_address_bar_reads_them():
+    """UTS-46, as the url crate (the apps' psl.rs) and the browsers do: full-width and ideographic dots, case,
+    compatibility forms, the code points it ignores; ß and ς kept; a name it refuses is no host name"""
+    assert psl.ascii_host("\uff56\uff50\uff4e\uff0e\uff4e\uff4a\uff49\uff54\uff0e\uff45\uff44\uff55") == "vpn.njit.edu"
+    assert psl.ascii_host("vpn\u3002njit\uff61edu\u3002") == "vpn.njit.edu."
+    assert psl.ascii_host("vpn.git-pages.r\u00adit.edu") == "vpn.git-pages.rit.edu"
+    assert psl.ascii_host("Stra\u00dfe.de") == "xn--strae-oqa.de" and psl.ascii_host("STRASSE.de") == "strasse.de"
+    assert psl.ascii_host("\u03a3\u0391\u03a3.gr") == "xn--mxa9ab.gr"  # σασ: no final sigma by position
+    assert psl.ascii_host("\u13e3.com") == psl.ascii_host("\uabb3.com") == "xn--2be.com"  # Cherokee folds upward
+    assert psl.ascii_host("a.\u05d0\u05d1") == "a.xn--4dbc"
+    for refused in ("vpn.njit.edu/x", "a\u200db.com", "\u05d0a.com", "\u0301a.com", "xn--zz.com", "a b.com",
+                    "a\u3000b.com", "a\ufffdb.com", "a\ufe12b.com", "a\u2488b.com"):
+        assert psl.ascii_host(refused) == "", refused
+
+
+def test_same_site_reads_host_names_as_the_address_bar_does():
+    assert psl.same_site("vpn\u3002njit\u3002edu", "access.njit.edu")
+    assert psl.same_site("\uff56\uff50\uff4e\uff0e\uff4e\uff4a\uff49\uff54\uff0e\uff45\uff44\uff55", "vpn.njit.edu")
+    assert psl.same_site("vpn.B\u00dcCHER.de", "sso.xn--bcher-kva.de")
+    assert psl.same_site("\uff27\uff29\uff34\uff28\uff35\uff22.\uff29\uff2f", "github.io")  # a suffix: itself
+    assert not psl.same_site("jdoe.\uff27\uff29\uff34\uff28\uff35\uff22.\uff29\uff2f", "other.github.io")
+    assert not psl.same_site("vpn.njit.edu/x", "vpn.njit.edu/x") and not psl.same_site("a b.edu", "a b.edu")
+
+
 def test_without_the_list_each_host_is_only_its_own_site(monkeypatch, tmp_path):
     """A quick fix on a build without the file: nothing is shared with a neighbour, the host itself still works."""
     monkeypatch.setattr(psl, "LIST", tmp_path / "missing.dat")
