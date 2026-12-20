@@ -21,7 +21,8 @@ pub fn serve(server: Arc<Server>, socket: &Path) -> Result<(), String> {
         Err(_) => {}
     }
     let listener = UnixListener::bind(socket).map_err(|e| format!("Can't listen on {}: {e}", socket.display()))?;
-    fs::set_permissions(socket, fs::Permissions::from_mode(0o666)).map_err(|e| format!("Can't chmod the socket: {e}"))?;
+    fs::set_permissions(socket, fs::Permissions::from_mode(0o666))
+        .map_err(|e| format!("Can't chmod the socket: {e}"))?;
     for conn in listener.incoming() {
         match conn {
             Ok(stream) => {

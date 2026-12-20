@@ -31,7 +31,11 @@ pub struct Named {
 
 /// The tunnel's name, checked.
 pub fn check_name(name: &str) -> Result<(), String> {
-    if is_tunnel_name(name) { Ok(()) } else { Err("Not a tunnel name".into()) }
+    if is_tunnel_name(name) {
+        Ok(())
+    } else {
+        Err("Not a tunnel name".into())
+    }
 }
 
 /// What `up` carries. No Debug: it holds the cookie.
@@ -125,8 +129,12 @@ mod tests {
     #[test]
     fn parses_simple_ops() {
         assert!(matches!(parse(r#"{"op": "version"}"#), Ok(Request::Version)));
-        assert!(matches!(parse("{\"op\": \"status\", \"name\": \"yale\"}\n"), Ok(Request::Status(n)) if n.name == "yale"));
-        assert!(matches!(parse(r#"{"op": "down", "name": "wulver", "extra": 1}"#), Ok(Request::Down(n)) if n.name == "wulver"));
+        assert!(
+            matches!(parse("{\"op\": \"status\", \"name\": \"yale\"}\n"), Ok(Request::Status(n)) if n.name == "yale")
+        );
+        assert!(
+            matches!(parse(r#"{"op": "down", "name": "wulver", "extra": 1}"#), Ok(Request::Down(n)) if n.name == "wulver")
+        );
         assert!(parse(r#"{"op": "status"}"#).is_err(), "a name is needed");
         assert!(parse(r#"{"op": "down"}"#).is_err(), "a name is needed");
         assert!(check_name("wulver").is_ok() && check_name("../x").is_err());
@@ -147,14 +155,24 @@ mod tests {
     #[test]
     fn up_defaults() {
         let line = r#"{"op":"up","name":"x","url":"https://vpn.example.edu","cookie":"c","servercert":"pin-sha256:xyz=","useragent":"","protocol":"gp"}"#;
-        let Ok(Request::Up(u)) = parse(line) else { panic!("not up") };
+        let Ok(Request::Up(u)) = parse(line) else {
+            panic!("not up")
+        };
         assert!(u.resolve.is_empty() && u.routes.is_empty() && u.domains.is_empty());
         assert!(check_up(&u, &gws()).is_ok());
     }
 
     #[test]
     fn rejects_bad_json() {
-        for bad in ["", "nope", "{}", r#"{"op": "reboot"}"#, r#"{"op": "up"}"#, r#"{"op": "up", "url": 1}"#, "[]"] {
+        for bad in [
+            "",
+            "nope",
+            "{}",
+            r#"{"op": "reboot"}"#,
+            r#"{"op": "up"}"#,
+            r#"{"op": "up", "url": 1}"#,
+            "[]",
+        ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }
@@ -186,8 +204,12 @@ mod tests {
             u.servercert = bad.into();
             assert!(check_up(&u, &gw).is_err(), "{bad:?}");
         }
-        for good in ["pin-sha256:xyz=", "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
-                     "sha256:0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100", "sha1:0123456789abcdef0123456789abcdef01234567"] {
+        for good in [
+            "pin-sha256:xyz=",
+            "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+            "sha256:0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100",
+            "sha1:0123456789abcdef0123456789abcdef01234567",
+        ] {
             let mut u = up();
             u.servercert = good.into();
             assert!(check_up(&u, &gw).is_ok(), "{good:?}");

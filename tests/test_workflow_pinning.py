@@ -22,7 +22,7 @@ def test_every_action_is_pinned_to_a_commit_with_its_version_named():
     found = uses()
     assert len(found) > 40
     for wf, ref, rest in found:
-        if ref.startswith("./"):  # this repository's own workflow, at the same commit
+        if ref.startswith(("./", "$/")):  # this repository's own workflow, at the same commit
             continue
         assert PINNED.fullmatch(ref), f"{wf}: {ref} is not pinned to a commit"
         assert VERSION.fullmatch(rest), f"{wf}: {ref} needs its version as a comment, e.g. # v1.2.3"
