@@ -17,6 +17,7 @@ The tools are pinned with hashes: mutmut and pytest in .github/ci/mutation/locks
 .github/ci/mutation/package-lock.json (npm install --package-lock-only in that folder after a change).
 """
 
+import ast
 import hashlib
 import json
 import os
@@ -70,15 +71,53 @@ def python_files(paths: list[str]) -> list[str]:
     return [p for p in paths if p.startswith("hpc_hub/") and p.endswith(".py") and not p.startswith("hpc_hub/vendor/")]
 
 
+DOTTED = re.compile(r"\bhpc_hub(?:\.\w+)+")
+
+
+def _imports(path: Path) -> set[str]:
+    """The dotted names a file of tests/ imports (each name it takes from a module, as module.name) or names in a
+    string ("hpc_hub.core.x.f", as monkeypatch.setattr takes them). Empty when it can't be read."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):  # quiet: a file that isn't Python imports nothing
+        return set()
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module)
+            names.update(f"{node.module}.{a.name}" for a in node.names)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names.update(DOTTED.findall(node.value))
+    return names
+
+
+def _module(path: str) -> str:
+    """hpc_hub/core/x.py as hpc_hub.core.x; a package's __init__.py as the package."""
+    return ".".join(Path(path).with_suffix("").parts).removesuffix(".__init__")
+
+
 def python_tests(files: list[str], root: Path = ROOT) -> list[str]:
-    """Each module's tests are in the folder of the same name under tests/ (CONTRIBUTING.md, Code layout); the RPC
-    methods' are in tests/api. A module outside a feature folder gets the whole of tests/."""
-    found = set()
+    """The test files that import each changed module, themselves or through a module of tests/ (a helper): only
+    they run against its mutants. Importing a module in a package runs the package's __init__, so its importers
+    count for that. A module no test imports gets the whole of tests/: which tests reach it isn't known."""
+    imports = {p: _imports(p) for p in sorted((root / "tests").rglob("*.py"))}
+
+    def importers(modules: set[str]) -> set[Path]:
+        return {p for p, names in imports.items() if any(n == m or n.startswith(m + ".") for m in modules
+                                                          for n in names)}
+    found: set[Path] = set()
     for f in files:
-        parts = Path(f).parts
-        folder = Path("tests", parts[1]) if len(parts) > 2 else Path("tests")
-        found.add(f"{folder.as_posix()}/" if (root / folder).is_dir() else "tests/")
-    return ["tests/"] if "tests/" in found else sorted(found)
+        reach = new = importers({_module(f)})
+        while new:  # and the files that import those of tests/
+            new = importers({_module(p.relative_to(root).as_posix()) for p in new}) - reach
+            reach |= new
+        tests = {p for p in reach if p.name.startswith("test_")}
+        if not tests:
+            return ["tests/"]
+        found |= tests
+    return sorted(p.relative_to(root).as_posix() for p in found)
 
 
 def ts_files(paths: list[str]) -> list[str]:
@@ -214,9 +253,24 @@ FAILS = ("\nThis fails the step (the job still never blocks the pull request): a
          "look like one where every mutant was caught.\n")
 
 
-def report(tool: str, path: Path, ended: Path | None = None) -> tuple[str, bool]:
+def left_out(path: Path | None) -> str:
+    """The tests mutmut's run left out (tests/mutmut_guard.py): they failed in its copy before any mutant, so they
+    test none. Markdown; empty when there are none."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines() if path and path.is_file() else []
+    rows = [line.split("\t", 2) + ["", ""] for line in lines if line.strip()]
+    if not rows:
+        return ""
+    many = "tests fail" if len(rows) > 1 else "test fails"
+    shown = "".join(f"- `{r[0]}` ({r[1]}): {r[2].strip()[:200]}\n" for r in rows[:SHOWN])
+    more = f"\nAnd {len(rows) - SHOWN} more.\n" if len(rows) > SHOWN else ""
+    return (f"\n{len(rows)} {many} only in mutmut's copy of the tree, so the run left them out and they tested no "
+            f"mutant (they pass in the test jobs; make them hold in a copy too):\n\n{shown}{more}")
+
+
+def report(tool: str, path: Path, ended: Path | None = None, skipped: Path | None = None) -> tuple[str, bool]:
     """The summary's Markdown, and whether the run counts: it tested at least one mutant, ran to the end, and the
-    tool exited 0 (EXIT, the file holding its exit code, when given; cargo keeps one per crate)."""
+    tool exited 0 (EXIT, the file holding its exit code, when given; cargo keeps one per crate). SKIPPED: mutmut's
+    tests left out (left_out), listed and not failing the step."""
     title = f"### {TITLES[tool]}\n\n"
     unfinished = f"{title}No results: the run did not finish. See the job's log.\n{FAILS}"
     code = 0
@@ -246,9 +300,11 @@ def report(tool: str, path: Path, ended: Path | None = None) -> tuple[str, bool]
     if stopped:
         notes.append(f"The run stopped part way: {stopped} mutants were made but never tested")
     untested = f", {stopped + left} not tested" if stopped + left else ""
-    counts = f"\nCounts: {total} mutants tested, {total - len(found)} caught, {len(found)} not caught{untested}.\n"
+    score = f" (score {100 * (total - len(found)) // total}%)" if total else ""
+    counts = (f"\nCounts: {total} mutants tested, {total - len(found)} caught{score}, {len(found)} not caught"
+              f"{untested}.\n")
     ok = bool(total) and not notes
-    text = "".join(f"\n{n}.\n" for n in notes) + counts + ("" if ok else FAILS)
+    text = "".join(f"\n{n}.\n" for n in notes) + counts + left_out(skipped) + ("" if ok else FAILS)
     if not total:
         return f"{title}No mutants were tested (0 mutants), so this run says nothing about the tests.\n{text}", ok
     if not found:
@@ -259,8 +315,8 @@ def report(tool: str, path: Path, ended: Path | None = None) -> tuple[str, bool]
             f"request):\n\n{shown}{more}{text}"), ok
 
 
-def summary(tool: str, path: Path, ended: Path | None = None) -> str:
-    return report(tool, path, ended)[0]
+def summary(tool: str, path: Path, ended: Path | None = None, skipped: Path | None = None) -> str:
+    return report(tool, path, ended, skipped)[0]
 
 
 def main(argv: list[str]) -> int:
@@ -270,8 +326,9 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(mutmut_config(os.environ.get("FILES", "").split(), os.environ.get("TESTS", "").split()))
     elif argv == ["lock"]:
         lock()
-    elif argv[:1] == ["summary"] and len(argv) in (3, 4):
-        text, ok = report(argv[1], Path(argv[2]), Path(argv[3]) if len(argv) == 4 else None)
+    elif argv[:1] == ["summary"] and len(argv) in (3, 4, 5):
+        text, ok = report(argv[1], Path(argv[2]), Path(argv[3]) if len(argv) >= 4 else None,
+                          Path(argv[4]) if len(argv) == 5 and argv[4] else None)
         sys.stdout.write(text)
         if not ok:
             sys.stderr.write(f"{argv[1]}: no mutant was tested, or the run did not finish (see the summary)\n")

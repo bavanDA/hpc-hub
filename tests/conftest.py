@@ -192,6 +192,9 @@ def _name(path: Path) -> str:
 
 
 def pytest_configure(config):
+    if os.environ.get("HPC_HUB_MUTMUT_LEFT_OUT") and not config.pluginmanager.has_plugin("tests.mutmut_guard"):
+        from tests import mutmut_guard  # the mutation job's mutmut run only (tests/mutmut_guard.py)
+        config.pluginmanager.register(mutmut_guard, "tests.mutmut_guard")
     if MACOS and not config.option.basetemp:  # Unix socket paths may not pass 104 characters
         config.option.basetemp = f"/tmp/hpc-hub-tests-{os.getuid()}"
     config.addinivalue_line("markers", "posix: needs a POSIX system (bash, coreutils, Unix sockets)")

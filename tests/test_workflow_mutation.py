@@ -390,18 +390,18 @@ def test_a_cargo_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
 def test_each_run_keeps_its_exit_code_for_the_summary(name, tool):
     j = code(job(name))
     assert f'echo "$code" > "$RUNNER_TEMP/{tool}-exit"' in j and "|| code=$?" in j
-    assert f'"$RUNNER_TEMP/{tool}-exit" >> "$GITHUB_STEP_SUMMARY"' in j
+    assert re.search(rf'"\$RUNNER_TEMP/{tool}-exit"( "[^"]+")? >> "\$GITHUB_STEP_SUMMARY"', j)
     assert "ended with" not in j  # a failed run is not swallowed by an echo
 
 
-GUARDED = {"tests/__init__.py": "", "tests/test_mixed.py": (
+GUARDED = {"t/test_mixed.py": (
     "def test_fails_only_here():\n    assert False, 'reads something the copy lacks'\n\n\n"
     "def test_fine():\n    assert True\n")}
 
 
 def _pytest(root: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", "-p",
-                           "tests.mutmut_guard", "tests/test_mixed.py"], cwd=root, capture_output=True, text=True,
+                           "tests.mutmut_guard", "t/test_mixed.py"], cwd=root, capture_output=True, text=True,
                           env={**os.environ, "PYTHONPATH": str(ROOT), **env}, timeout=120)
 
 
@@ -411,12 +411,14 @@ def test_a_test_that_fails_only_in_mutmuts_copy_is_listed_and_the_run_goes_on(tm
     stats = _pytest(root, {"MUTANT_UNDER_TEST": "stats", "HPC_HUB_MUTMUT_LEFT_OUT": str(left)})
     assert stats.returncode == 0 and "1 passed" in stats.stdout and "1 skipped" in stats.stdout, stats.stdout
     lines = left.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 1 and lines[0].startswith("tests/test_mixed.py::test_fails_only_here\tcall\t")
+    assert len(lines) == 1 and lines[0].startswith("t/test_mixed.py::test_fails_only_here\tcall\t")
     assert "reads something the copy lacks" in lines[0]
     mutant = _pytest(root, {"MUTANT_UNDER_TEST": "hpc_hub.core.stall.x_run__mutmut_1",
                             "HPC_HUB_MUTMUT_LEFT_OUT": str(left)})
     assert mutant.returncode == 0 and "1 passed" in mutant.stdout and "1 deselected" in mutant.stdout, mutant.stdout
     assert left.read_text(encoding="utf-8").splitlines() == lines  # said once
+    clean = _pytest(root, {"MUTANT_UNDER_TEST": "", "HPC_HUB_MUTMUT_LEFT_OUT": str(left)})  # mutmut's clean run
+    assert clean.returncode == 0 and "1 deselected" in clean.stdout, clean.stdout
 
 
 def test_outside_a_mutation_run_a_failing_test_still_fails(tmp_path):
@@ -438,7 +440,7 @@ def test_the_python_job_lists_the_tests_left_out(tmp_path, capsys):
     assert "1 test fails only in mutmut's copy" in text and "`tests/core/test_a.py::test_x`" in text
     assert "AssertionError: assert 1 == 2" in text
     python = job("python")
-    assert python.count("HPC_HUB_MUTMUT_LEFT_OUT: ${{ runner.temp }}/mutmut-left-out.txt") == 1
-    assert 'mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" "$HPC_HUB_MUTMUT_LEFT_OUT"' in python
+    assert 'export HPC_HUB_MUTMUT_LEFT_OUT="$RUNNER_TEMP/mutmut-left-out.txt"' in python
+    assert 'mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" "$RUNNER_TEMP/mutmut-left-out.txt"' in python
     conftest = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
     assert 'pluginmanager.register(mutmut_guard' in conftest
