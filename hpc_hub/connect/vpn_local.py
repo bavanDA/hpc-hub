@@ -96,13 +96,8 @@ def _last_copy(found: tuple[Path, Path]) -> tuple[Path, Path] | None:
     def whole(home: Path) -> bool:
         return ((home / TUNNEL).is_file() and (home / "openconnect" / OPENCONNECT).is_file()
                 and intact(home))  # no app's programs to compare with: its own name (their hash) says it
-    roots = [_copies()]
-    if WINDOWS:  # an earlier copy before _copies() moved out of the install folder (%LOCALAPPDATA%\HPC Hub)
-        legacy = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "HPC Hub" / "vpn"
-        if legacy != roots[0]:
-            roots.append(legacy)
     found_homes = []
-    for root in roots:
+    for root in _copy_roots():
         try:
             found_homes.extend(h for h in root.iterdir() if whole(h))
         except OSError:  # quiet: no copies there; missing() says which program isn't there
@@ -126,6 +121,23 @@ def _copies() -> Path:
     if WINDOWS:
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / WINDOW_ID / "vpn"
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "hpc-hub" / "vpn"
+
+
+def _copy_roots() -> list[Path]:
+    """The folders HPC Hub's copies are in: _copies(), and on Windows the one before it moved out of the install
+    folder (%LOCALAPPDATA%\\HPC Hub\\vpn)."""
+    roots = [_copies()]
+    if WINDOWS:
+        legacy = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "HPC Hub" / "vpn"
+        if legacy != roots[0]:
+            roots.append(legacy)
+    return roots
+
+
+def _is_copy(home: Path) -> bool:
+    """Is this folder one of HPC Hub's copies? Said by where it is, never by what is inside it (its done mark
+    can be taken away like any of its files)."""
+    return home.parent in _copy_roots()
 
 
 def _installed(tunnel: Path) -> bool:
@@ -533,7 +545,7 @@ class LocalVpn(vpn_android.AndroidVpn):
         cookie): the copy they run from is hashed again, and made again from the app's own if it changed since.
         One that can't be made right stops the VPN."""
         home = Path(self.ocproxy).parent
-        if not (_OURS.fullmatch(home.name) and (home / DONE).exists()) or intact(home):
+        if not _is_copy(home) or intact(home):
             return  # not a copy (the app's own programs, or the computer's), or still what it was made from
         self.log(f"vpn: HPC Hub's copy of its VPN programs in {home} changed since it was made: making it again")
         found = programs()
@@ -543,7 +555,7 @@ class LocalVpn(vpn_android.AndroidVpn):
             raise VpnError(t("backend.vpn.programsChanged"))
         self.openconnect, self.ocproxy = (str(found[0]), str(found[1]))
         made = Path(self.ocproxy).parent
-        if _OURS.fullmatch(made.name) and (made / DONE).exists() and not intact(made):
+        if _is_copy(made) and not intact(made):
             raise VpnError(t("backend.vpn.programsChanged"))
 
     def authenticate(self, *args, **kwargs) -> dict[str, str]:
