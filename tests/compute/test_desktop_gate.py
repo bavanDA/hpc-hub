@@ -122,21 +122,60 @@ def test_a_key_sent_slowly_runs_out_of_time(gate):
     assert closed_after is not None and closed_after < desktop_job.GATE_SECONDS + 3, closed_after
 
 
-def test_connections_waiting_for_their_key_are_capped(gate):
-    _, port = gate()
-    idle = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(desktop_job.GATE_WAITING + 8)]
+def connect_one_by_one(port: int, n: int) -> list:
+    """n connections that send nothing, each taken by the gate before the next comes."""
+    idle = []
+    for _ in range(n):
+        idle.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+        time.sleep(0.05)
+    return idle
+
+
+def closed_ones(idle: list, want: int, seconds: float) -> set:
     closed = set()
+    end = time.monotonic() + seconds  # a busy machine starts threads slowly
+    while len(closed) < want and time.monotonic() < end:
+        for c in select.select([c for c in idle if c not in closed], [], [], 0.2)[0]:
+            if c.recv(1) == b"":
+                closed.add(c)
+    return closed
+
+
+@pytest.mark.xfail(strict=True, reason="a full gate closes the newest connection, not the oldest")
+def test_connections_waiting_for_their_key_are_capped_closing_the_oldest(gate):
+    _, port = gate()
+    idle = connect_one_by_one(port, desktop_job.GATE_WAITING + 8)
     try:
-        end = time.monotonic() + 8  # a busy machine starts threads slowly
-        while len(closed) < 8 and time.monotonic() < end:
-            for c in select.select(idle, [], [], 0.5)[0]:
-                if c.recv(1) == b"":
-                    closed.add(c)
-        assert len(closed) == 8
+        assert closed_ones(idle, 8, 2) == set(idle[:8])
     finally:
         for c in idle:
             c.close()
     assert reaches_vnc(port)  # and the gate is still there
+
+
+@pytest.mark.xfail(strict=True, reason="a full gate refuses the owner until a waiting connection runs out of time")
+def test_connections_that_send_nothing_never_keep_the_owner_out(gate):
+    _, port = gate()
+    idle = connect_one_by_one(port, desktop_job.GATE_WAITING)
+    try:
+        start = time.monotonic()
+        assert through(port, KEY.encode()) == b"RFB 003.008\n"  # at once, on its first try
+        assert time.monotonic() - start < 2
+    finally:
+        for c in idle:
+            c.close()
+
+
+@pytest.mark.xfail(strict=True, reason="a connection without its key is kept 10 s")
+def test_a_connection_that_sends_nothing_is_let_go_within_3_seconds(gate):
+    """HPC Hub's bridge sends the key in its first packet, so the gate needs to wait only a moment for it."""
+    _, port = gate()
+    with socket.create_connection(("127.0.0.1", port), timeout=30) as c:
+        start = time.monotonic()
+        readable = select.select([c], [], [], 15)[0]
+        closed_after = time.monotonic() - start
+        assert readable and c.recv(1) == b""
+    assert closed_after < 3 + 1.5, closed_after
 
 
 def reaches_vnc(port: int, seconds: float = 15) -> bool:
