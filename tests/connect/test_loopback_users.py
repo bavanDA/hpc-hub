@@ -111,3 +111,22 @@ def test_the_viewer_bridge_refuses_another_users_program(someone_else):
         assert not head.startswith(b"HTTP/1.1 101"), head
     finally:
         bridge.close()
+
+
+def test_a_viewer_token_not_used_in_two_minutes_lets_no_one_in(monkeypatch):
+    import time
+    port, _ = echo_server()
+    bridge = vnc_bridge.Bridge("127.0.0.1", port)
+    try:
+        token = urlsplit(bridge.url).path.lstrip("/")
+        later = time.monotonic() + vnc_bridge.TOKEN_S + 1
+        monkeypatch.setattr(vnc_bridge.time, "monotonic", lambda: later)
+        s, head = upgrade(bridge.port, token)
+        s.close()
+        assert head.startswith(b"HTTP/1.1 403"), head
+        fresh = urlsplit(bridge.url).path.lstrip("/")  # opening the Desktop again gets one that works
+        s, head = upgrade(bridge.port, fresh)
+        s.close()
+        assert head.startswith(b"HTTP/1.1 101"), head
+    finally:
+        bridge.close()

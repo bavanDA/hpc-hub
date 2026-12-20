@@ -37,3 +37,16 @@ def test_a_connection_from_another_user_is_refused(pair, monkeypatch):
 def test_a_connection_whose_owner_cant_be_found_is_refused(pair, monkeypatch):
     monkeypatch.setattr(loopback, "owner", lambda peer, local: None)
     assert not loopback.sock_from_you(pair, "test")
+
+
+def test_a_lookup_that_breaks_in_any_way_finds_no_one(pair, monkeypatch):
+    """A short Windows table makes struct fail; whatever goes wrong, the connection is refused and the caller (the
+    key page's proxy, say) goes on taking connections."""
+    import struct
+
+    def broken(peer, local):
+        raise struct.error("unpack_from requires a buffer of at least 24 bytes")
+    for name in ("peer_uid", "_mac_uid", "_win_pid"):
+        monkeypatch.setattr(loopback, name, broken)
+    assert loopback.owner(pair.getpeername()[:2], pair.getsockname()[:2]) is None
+    assert not loopback.sock_from_you(pair, "test")

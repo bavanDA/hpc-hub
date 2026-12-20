@@ -236,3 +236,12 @@ def test_the_first_start_check_still_says_a_wrong_password(askpass, monkeypatch)
     stand_in(monkeypatch, play)
     got = login_check.check(default_clusters()[0], askpass, "jdoe", "typo")
     assert got["ok"] is False, got
+
+
+@pytest.mark.parametrize("line", ["debug1: input_userauth_info_req: kbd int inst:  1. Duo Push to XXX-XXX-1234",
+                                  "debug1: input_userauth_info_req: kbd int name: Phone call to xxx-xxx-9876 (iOS)"])
+def test_duos_menu_is_logged_without_the_phones_last_digits(line):
+    from hpc_hub.core.ssh import said_by_server
+    kept = said_by_server(line)
+    assert kept and ("Duo Push" in kept or "Phone call" in kept)
+    assert not any(d in kept for d in ("1234", "9876")), kept
