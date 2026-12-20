@@ -117,7 +117,11 @@ const CLICKS_JS: &str = r#"
 const CLICKED: &str = "!!(window.__hpcHubLinkClicked && window.__hpcHubLinkClicked())";
 
 /// Sign-in hosts outside the university's own site that may get the password (hpc_hub/connect/sso.py).
-const SIGN_IN_HOSTS: [&str; 3] = ["login.microsoftonline.com", "login.microsoft.com", "accounts.google.com"];
+const SIGN_IN_HOSTS: [&str; 3] = [
+    "login.microsoftonline.com",
+    "login.microsoft.com",
+    "accounts.google.com",
+];
 
 /// The part of a host name one owner holds, by the Public Suffix List (psl.rs): vpn.njit.edu -> njit.edu,
 /// vpn.ox.ac.uk -> ox.ac.uk, jdoe.github.io -> jdoe.github.io; "" for a public suffix itself (github.io).
@@ -132,12 +136,19 @@ pub fn site(host: &str) -> String {
 pub fn may_fill(uri: &str, start: &str) -> bool {
     let Ok(page) = Url::parse(uri) else { return false };
     let host = page.host_str().unwrap_or("").to_lowercase();
-    let start_host = Url::parse(start).ok().and_then(|u| u.host_str().map(str::to_lowercase)).unwrap_or_default();
+    let start_host = Url::parse(start)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_lowercase))
+        .unwrap_or_default();
     let home = site(&start_host);
     if page.scheme() != "https" || host.is_empty() {
         return false;
     }
-    let okta = home.split('.').next().filter(|s| !s.is_empty()).map(|s| format!("{s}.okta.com"));
+    let okta = home
+        .split('.')
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{s}.okta.com"));
     SIGN_IN_HOSTS.contains(&host.as_str())
         || okta.as_deref() == Some(host.as_str())
         || (!start_host.is_empty() && host == start_host)
@@ -150,12 +161,13 @@ fn decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         let hex = |c: u8| (c as char).to_digit(16);
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push((h * 16 + l) as u8);
-                i += 3;
-                continue;
-            }
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+            continue;
         }
         out.push(b[i]);
         i += 1;
@@ -221,7 +233,9 @@ fn label(id: &str) -> String {
 /// None when there is none; why goes in window.log (never the token or the answer): before 2026-12-06 a sign-in
 /// that filled in nothing left no trace of why.
 fn ask(fill: &Fill, prompt: &str) -> Option<String> {
-    asked(fill, prompt).inspect_err(|why| crate::applog::note(&format!("sign-in: no {prompt} to fill in: {why}"))).ok()
+    asked(fill, prompt)
+        .inspect_err(|why| crate::applog::note(&format!("sign-in: no {prompt} to fill in: {why}")))
+        .ok()
 }
 
 fn asked(fill: &Fill, prompt: &str) -> Result<String, String> {
@@ -235,13 +249,15 @@ fn asked(fill: &Fill, prompt: &str) -> Result<String, String> {
             return Err("the helper isn't on this computer".into()); // the token only ever goes to this computer
         }
         let sock = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(fail("connecting"))?;
-        sock.set_read_timeout(Some(Duration::from_secs(10))).map_err(fail("setting a time limit"))?;
+        sock.set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(fail("setting a time limit"))?;
         return talk(sock, &line);
     }
     #[cfg(unix)]
     {
         let sock = std::os::unix::net::UnixStream::connect(&fill.socket).map_err(fail("connecting"))?;
-        sock.set_read_timeout(Some(Duration::from_secs(10))).map_err(fail("setting a time limit"))?;
+        sock.set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(fail("setting a time limit"))?;
         talk(sock, &line)
     }
     #[cfg(not(unix))]
@@ -249,9 +265,12 @@ fn asked(fill: &Fill, prompt: &str) -> Result<String, String> {
 }
 
 fn talk(mut sock: impl Read + Write, line: &str) -> Result<String, String> {
-    sock.write_all(format!("{line}\n").as_bytes()).map_err(|e| format!("asking: {e}"))?;
+    sock.write_all(format!("{line}\n").as_bytes())
+        .map_err(|e| format!("asking: {e}"))?;
     let mut reply = String::new();
-    BufReader::new(sock).read_line(&mut reply).map_err(|e| format!("reading the answer: {e}"))?;
+    BufReader::new(sock)
+        .read_line(&mut reply)
+        .map_err(|e| format!("reading the answer: {e}"))?;
     let v: serde_json::Value = serde_json::from_str(&reply).map_err(|_| "the answer isn't JSON")?;
     match (v["ok"].as_bool(), v["answer"].as_str()) {
         (Some(true), Some(answer)) => Ok(answer.to_string()),
@@ -280,9 +299,17 @@ fn finish(app: &AppHandle, run: &Shared, token: String, error: &str) {
     }
     r.finished = true;
     r.password.clear();
-    let done = Done { id: r.id.clone(), token, error: error.into() };
+    let done = Done {
+        id: r.id.clone(),
+        token,
+        error: error.into(),
+    };
     drop(r);
-    let how = if done.token.is_empty() { format!("no token: {}", done.error) } else { "got the token".into() };
+    let how = if done.token.is_empty() {
+        format!("no token: {}", done.error)
+    } else {
+        "got the token".into()
+    };
     crate::applog::note(&format!("sign-in {}: {how}", done.id));
     // the VPN waits for this answer: when it can't be given, the log says so
     if let Err(e) = app.emit_to("main", "sso-result", done) {
@@ -318,10 +345,18 @@ fn step(w: &WebviewWindow, run: &Shared) {
             later(w, run, POLL); // not a page we trust with the password; it may redirect to one
             return;
         }
-        let host = Url::parse(&uri).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
+        let host = Url::parse(&uri)
+            .ok()
+            .and_then(|u| u.host_str().map(String::from))
+            .unwrap_or_default();
         let json = |s: &str| serde_json::to_string(s).unwrap_or_default();
         let mut fill = STEP_JS.trim().to_string();
-        for value in [json(&r.username), json(&r.password), r.done_user.to_string(), r.done_pass.to_string()] {
+        for value in [
+            json(&r.username),
+            json(&r.password),
+            r.done_user.to_string(),
+            r.done_pass.to_string(),
+        ] {
             fill = fill.replacen("%s", &value, 1);
         }
         // the page may have moved on since the check: fill in only if it is still on the host that was checked
@@ -379,12 +414,16 @@ fn loaded(w: &WebviewWindow, run: &Shared, url: &Url) {
         let (w, run) = (w.clone(), run.clone());
         // off the main thread: reading cookies waits for the webview (and deadlocks there on Windows)
         std::thread::spawn(move || {
-            let jar = Url::parse(&final_url).map_err(|e| e.to_string())
+            let jar = Url::parse(&final_url)
+                .map_err(|e| e.to_string())
                 .and_then(|u| w.cookies_for_url(u).map_err(|e| e.to_string()));
             let (token, error) = match jar {
                 Ok(jar) => {
                     let get = |name: &str| {
-                        jar.iter().find(|c| c.name() == name).map(|c| c.value().to_string()).unwrap_or_default()
+                        jar.iter()
+                            .find(|c| c.name() == name)
+                            .map(|c| c.value().to_string())
+                            .unwrap_or_default()
                     };
                     let token = get(&token_name);
                     let error = decode(&get(&error_name));
@@ -419,19 +458,20 @@ fn navigating(app: &AppHandle, run: &Shared, url: &Url) -> bool {
     }
     let (id, active) = {
         let r = lock(run);
-        (r.id.clone(), !r.password.is_empty() && !r.done_pass && !r.off && !r.finished)
+        (
+            r.id.clone(),
+            !r.password.is_empty() && !r.done_pass && !r.off && !r.finished,
+        )
     };
-    if active {
-        if let Some(w) = app.get_webview_window(&label(&id)) {
-            let run = run.clone();
-            let asked = w.eval_with_callback(CLICKED, move |out| {
-                if out.trim() == "true" {
-                    lock(&run).off = true;
-                }
-            });
-            if let Err(e) = asked {
-                crate::applog::note(&format!("sign-in: can't tell whether you clicked a link: {e}"));
+    if active && let Some(w) = app.get_webview_window(&label(&id)) {
+        let run = run.clone();
+        let asked = w.eval_with_callback(CLICKED, move |out| {
+            if out.trim() == "true" {
+                lock(&run).off = true;
             }
+        });
+        if let Err(e) = asked {
+            crate::applog::note(&format!("sign-in: can't tell whether you clicked a link: {e}"));
         }
     }
     true
@@ -460,7 +500,10 @@ pub async fn sso_open(app: AppHandle, webview: tauri::Webview, req: SignIn) -> R
         return Err("The sign-in page is not https".into());
     }
     let (username, password) = match &req.fill {
-        Some(fill) => (ask(fill, SSO_USER).unwrap_or_default(), ask(fill, SSO_PASS).unwrap_or_default()),
+        Some(fill) => (
+            ask(fill, SSO_USER).unwrap_or_default(),
+            ask(fill, SSO_PASS).unwrap_or_default(),
+        ),
         None => (String::new(), String::new()),
     };
     let run: Shared = Arc::new(Mutex::new(Run {
@@ -565,9 +608,13 @@ fn next_key_page_label() -> String {
 /// Open a cluster's SSH key upload page (e.g. Yale's sshkeys.ycrc.yale.edu) in an in-app window routed through
 /// HPC Hub's loopback HTTP CONNECT proxy so it works over the no-admin VPN without touching system proxy settings.
 #[tauri::command]
-pub async fn open_key_page(app: AppHandle, webview: tauri::Webview, url: String, proxy_url: String, title: String)
-    -> Result<(), String>
-{
+pub async fn open_key_page(
+    app: AppHandle,
+    webview: tauri::Webview,
+    url: String,
+    proxy_url: String,
+    title: String,
+) -> Result<(), String> {
     crate::ipc::main_window(&webview)?;
     let page = Url::parse(&url).map_err(|e| e.to_string())?;
     if page.scheme() != "https" {
@@ -578,7 +625,10 @@ pub async fn open_key_page(app: AppHandle, webview: tauri::Webview, url: String,
         return Err("The proxy must be on 127.0.0.1".into());
     }
     // Serialize opens (e.g. auto-open when VPN comes up + clicking Open key page) so WebView2 never races.
-    let _gate = KEY_PAGE_GATE.get_or_init(|| tauri::async_runtime::Mutex::new(())).lock().await;
+    let _gate = KEY_PAGE_GATE
+        .get_or_init(|| tauri::async_runtime::Mutex::new(()))
+        .lock()
+        .await;
     let current = crate::applog::lock(&KEY_PAGE, "the key page window").clone();
     match plan_key_page(current.as_ref(), &url, &proxy_url) {
         KeyPageAction::Reuse(existing) => {
@@ -629,8 +679,11 @@ pub async fn open_key_page(app: AppHandle, webview: tauri::Webview, url: String,
         crate::applog::note(&format!("key-page: window couldn't open: {e}"));
         e.to_string()
     })?;
-    *crate::applog::lock(&KEY_PAGE, "the key page window") =
-        Some(KeyPageWindow { label: label.clone(), url, proxy: proxy_url });
+    *crate::applog::lock(&KEY_PAGE, "the key page window") = Some(KeyPageWindow {
+        label: label.clone(),
+        url,
+        proxy: proxy_url,
+    });
     let clear_label = label;
     w.on_window_event(move |e| {
         if matches!(e, WindowEvent::Destroyed) {
@@ -668,12 +721,21 @@ mod tests {
     #[test]
     fn asks_over_loopback() {
         let socket = askpass_on_loopback("t0", "s3cret");
-        let fill = |token: &str| Fill { socket: socket.clone(), token: token.into() };
+        let fill = |token: &str| Fill {
+            socket: socket.clone(),
+            token: token.into(),
+        };
         assert_eq!(ask(&fill("t0"), SSO_PASS).as_deref(), Some("s3cret"));
         assert_eq!(ask(&fill("guess"), SSO_PASS), None);
-        let away = Fill { socket: "tcp:192.0.2.1:9".into(), token: "t0".into() };
+        let away = Fill {
+            socket: "tcp:192.0.2.1:9".into(),
+            token: "t0".into(),
+        };
         assert_eq!(ask(&away, SSO_PASS), None, "never sends the token off this computer");
-        let junk = Fill { socket: "tcp:not-an-address".into(), token: "t0".into() };
+        let junk = Fill {
+            socket: "tcp:not-an-address".into(),
+            token: "t0".into(),
+        };
         assert_eq!(ask(&junk, SSO_PASS), None);
     }
 
@@ -681,11 +743,26 @@ mod tests {
     #[test]
     fn why_nothing_was_filled_in_goes_in_the_log() {
         let socket = askpass_on_loopback("t1", "s3cret");
-        assert_eq!(ask(&Fill { socket, token: "wrong-t1".into() }, SSO_USER), None);
-        let away = Fill { socket: "tcp:192.0.2.1:9".into(), token: "t1-away".into() };
+        assert_eq!(
+            ask(
+                &Fill {
+                    socket,
+                    token: "wrong-t1".into()
+                },
+                SSO_USER
+            ),
+            None
+        );
+        let away = Fill {
+            socket: "tcp:192.0.2.1:9".into(),
+            token: "t1-away".into(),
+        };
         assert_eq!(ask(&away, SSO_USER), None);
         let log = crate::applog::read();
-        assert!(log.contains("sign-in: no hpc-hub:sso-username to fill in: the helper said no"), "{log}");
+        assert!(
+            log.contains("sign-in: no hpc-hub:sso-username to fill in: the helper said no"),
+            "{log}"
+        );
         assert!(log.contains("sign-in: no hpc-hub:sso-username to fill in: the helper isn't on this computer"));
         assert!(!log.contains("wrong-t1") && !log.contains("t1-away") && !log.contains("s3cret"));
     }
@@ -711,8 +788,14 @@ mod tests {
     /// labels. tests/connect/psl_cases.json: the list's own tests and HPC Hub's cases (psl.py answers them too).
     #[test]
     fn site_is_the_registrable_domain() {
-        let doc: serde_json::Value = serde_json::from_str(include_str!("../../../tests/connect/psl_cases.json")).unwrap();
-        for case in doc["official"].as_array().unwrap().iter().chain(doc["ours"].as_array().unwrap()) {
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/connect/psl_cases.json")).unwrap();
+        for case in doc["official"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(doc["ours"].as_array().unwrap())
+        {
             let (host, want) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
             assert_eq!(site(host), want, "{host}");
         }
@@ -723,16 +806,48 @@ mod tests {
     #[test]
     fn the_password_never_goes_to_a_neighbour_on_a_shared_suffix() {
         for (start, neighbour, own) in [
-            ("https://vpn.uni.k12.tx.us/", "https://other.k12.tx.us/login", "https://idp.uni.k12.tx.us/"),
-            ("https://vpn.uni.gob.mx/", "https://other.gob.mx/", "https://sso.uni.gob.mx/"),
-            ("https://jdoe.github.io/vpn", "https://other.github.io/", "https://jdoe.github.io/idp"),
-            ("https://sso.uni.herokuapp.com/", "https://other.herokuapp.com/", "https://idp.uni.herokuapp.com/"),
-            ("https://uni.okta.com/app/vpn", "https://other.okta.com/", "https://uni.okta.com/login"),
-            ("https://github.io/", "https://other.github.io/", "https://github.io/login"),
+            (
+                "https://vpn.uni.k12.tx.us/",
+                "https://other.k12.tx.us/login",
+                "https://idp.uni.k12.tx.us/",
+            ),
+            (
+                "https://vpn.uni.gob.mx/",
+                "https://other.gob.mx/",
+                "https://sso.uni.gob.mx/",
+            ),
+            (
+                "https://jdoe.github.io/vpn",
+                "https://other.github.io/",
+                "https://jdoe.github.io/idp",
+            ),
+            (
+                "https://sso.uni.herokuapp.com/",
+                "https://other.herokuapp.com/",
+                "https://idp.uni.herokuapp.com/",
+            ),
+            (
+                "https://uni.okta.com/app/vpn",
+                "https://other.okta.com/",
+                "https://uni.okta.com/login",
+            ),
+            (
+                "https://github.io/",
+                "https://other.github.io/",
+                "https://github.io/login",
+            ),
             // a public suffix under the university's own domain (student pages): someone else's site
-            ("https://vpn.rit.edu/", "https://other.git-pages.rit.edu/login", "https://idp.rit.edu/"),
+            (
+                "https://vpn.rit.edu/",
+                "https://other.git-pages.rit.edu/login",
+                "https://idp.rit.edu/",
+            ),
             ("https://vpn.rit.edu/", "https://git-pages.rit.edu/", "https://rit.edu/"),
-            ("https://vpn.amazonaws.com/", "https://other.us-east-1.elb.amazonaws.com/", "https://sso.amazonaws.com/"),
+            (
+                "https://vpn.amazonaws.com/",
+                "https://other.us-east-1.elb.amazonaws.com/",
+                "https://sso.amazonaws.com/",
+            ),
         ] {
             assert!(!may_fill(neighbour, start), "{neighbour} from {start}");
             assert!(may_fill(own, start), "{own} from {start}");
@@ -754,7 +869,10 @@ mod tests {
             proxy: "http://127.0.0.1:41000".into(),
         };
         assert_eq!(plan_key_page(None, &open.url, &open.proxy), KeyPageAction::Create);
-        assert_eq!(plan_key_page(Some(&open), &open.url, &open.proxy), KeyPageAction::Reuse("key-page-1".into()));
+        assert_eq!(
+            plan_key_page(Some(&open), &open.url, &open.proxy),
+            KeyPageAction::Reuse("key-page-1".into())
+        );
         // Reconnected VPN gave a new loopback proxy port -> must replace the old window
         assert_eq!(
             plan_key_page(Some(&open), &open.url, "http://127.0.0.1:41001"),

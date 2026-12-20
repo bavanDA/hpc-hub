@@ -33,21 +33,40 @@ export function setDiskSink(fn: Sink | null) {
 }
 
 // The same patterns as hpc_hub/core/scrub.py's secrets (not its names and places: the log stays on this computer)
-const SECRETS: [RegExp, string][] = [
+const SECRETS: [RegExp, string | ((...m: string[]) => string)][] = [
   [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, HIDDEN],
   [/\b((?:proxy-)?(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)["']?[ \t]*[:=][ \t]*).+/gi, `$1${HIDDEN}`],
   [/\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${HIDDEN}`],
   [/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/gi, `$1<user>:${HIDDEN}@`],
-  [/(["']?\b(?:[\w.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]*|pass|pwd|pw|otp|totp)["']?[ \t]*[:=][ \t]*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;&"'}\]]+)/gi, `$1${HIDDEN}`],
+  // a quoted value stays in its quotes, so what follows it is never taken as the value when the backend scrubs again;
+  // it ends at its closing quote (a backslash escapes one), or at the line's end when it has none (cut)
+  [/(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|$)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|$)|[^\s,;&"'}\]]+)/gi,
+    (_: string, key: string, dqOpen?: string, dqClose?: string, sqOpen?: string, sqClose?: string) =>
+      `${key}${dqOpen ?? sqOpen ?? ''}${HIDDEN}${dqClose ?? sqClose ?? ''}`],
   [/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*/g, HIDDEN],  // a JWT
   [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35})/g, HIDDEN],
   [/\b[0-9a-fA-F]{32,}\b/g, HIDDEN],  // long hex: session ids
 ]
 
+export const WORD_MAX = 8192  // longer than any token: a word the cut goes through is kept whole up to this
+
+/** text cut to about n characters before its secrets are hidden: the cut moves to the end of the word it goes
+ * through, so the patterns see a token whole, never a part too short to look like one (as hpc_hub/core/scrub.py
+ * cut_words). A word longer than WORD_MAX is no token and is cut where it is. */
+export function cutWords(text: string, n: number): string {
+  if (text.length <= n) return text
+  const head = text.slice(0, n)
+  const rest = /^\S*/.exec(text.slice(n, n + WORD_MAX + 1))?.[0] ?? ''
+  // the word's start, read backwards from the cut: at most WORD_MAX + 1 characters, once
+  let start = n
+  while (start > 0 && n - start <= WORD_MAX && !/\s/.test(head[start - 1])) start--
+  return n - start + rest.length <= WORD_MAX ? head + rest : head
+}
+
 /** The line with what looks like a secret hidden, on one line, cut to LINE_MAX. */
 export function clean(text: string): string {
-  let s = text.slice(0, LINE_MAX * 4)  // a huge line must not keep the patterns busy
-  for (const [re, to] of SECRETS) s = s.replace(re, to)
+  let s = cutWords(text, LINE_MAX * 4)  // a huge line must not keep the patterns busy
+  for (const [re, to] of SECRETS) s = typeof to === 'string' ? s.replace(re, to) : s.replace(re, to)
   s = s.split(/\r?\n|\r/).map((l) => l.trim()).filter(Boolean).join(' | ')
   return s.length > LINE_MAX ? `${s.slice(0, LINE_MAX)} (cut)` : s
 }

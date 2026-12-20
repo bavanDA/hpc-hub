@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Shared by claim.sh, job-wrap.sh, tidy.sh, watch.sh, send.sh and stop.sh of a run on several clusters (HPC Hub). Sourced, after the
 # caller set R: the run's folder (.hpchub/runs/<run>) in this cluster's own clone of the project's hpc-hub-runs
 # branch, the "sync clone" under ~/.hpc-hub/runs/<run>/sync, which only these scripts change (never your working

@@ -12,8 +12,8 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -57,7 +57,9 @@ pub fn batches(chunks: Receiver<Vec<u8>>, window: Duration, most: usize, mut sen
         if let Some(deadline) = last.map(|t| t + window).filter(|d| *d > Instant::now()) {
             // soon after the last batch: wait out the window for more
             while buf.len() < most {
-                let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    break;
+                };
                 match chunks.recv_timeout(left) {
                     Ok(more) => buf.extend_from_slice(&more),
                     Err(RecvTimeoutError::Timeout) => break,
@@ -93,11 +95,22 @@ pub fn made_argv(line: &str) -> Option<Vec<String>> {
     if params.get("name")?.as_str()? != "pty-argv" {
         return None;
     }
-    params.get("data")?.get("argv")?.as_array()?.iter().map(|a| a.as_str().map(String::from)).collect()
+    params
+        .get("data")?
+        .get("argv")?
+        .as_array()?
+        .iter()
+        .map(|a| a.as_str().map(String::from))
+        .collect()
 }
 
 fn size(cols: u16, rows: u16) -> PtySize {
-    PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 }
+    PtySize {
+        rows: rows.max(1),
+        cols: cols.max(1),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
 }
 
 impl Ptys {
@@ -111,7 +124,9 @@ impl Ptys {
         on_exit: impl FnOnce(u32, u32) + Send + 'static,
     ) -> Result<u32, String> {
         let (program, args) = argv.split_first().ok_or("Nothing to run")?;
-        let pair = native_pty_system().openpty(size(cols, rows)).map_err(|e| e.to_string())?;
+        let pair = native_pty_system()
+            .openpty(size(cols, rows))
+            .map_err(|e| e.to_string())?;
         let mut cmd = CommandBuilder::new(program);
         cmd.args(args);
         // this computer's libraries, not the AppImage's (ssh with the AppImage's OpenSSL refuses to start)
@@ -140,7 +155,14 @@ impl Ptys {
             }
         });
         let killer = child.clone_killer();
-        self.lock().insert(id, Pty { master: pair.master, input, killer });
+        self.lock().insert(
+            id,
+            Pty {
+                master: pair.master,
+                input,
+                killer,
+            },
+        );
 
         let (code_tx, code_rx) = mpsc::channel();
         let open = self.open.clone();
@@ -193,13 +215,18 @@ impl Ptys {
 
     /// Made by the backend, and ssh.
     pub fn may_start(&self, argv: &[String]) -> bool {
-        ssh_only(argv) && crate::applog::lock(&self.made, "the terminals' commands").iter().any(|a| a == argv)
+        ssh_only(argv)
+            && crate::applog::lock(&self.made, "the terminals' commands")
+                .iter()
+                .any(|a| a == argv)
     }
 
     pub fn write(&self, id: u32, data: &[u8]) -> Result<(), String> {
         let open = self.lock();
         let pty = open.get(&id).ok_or("This terminal has ended")?;
-        pty.input.send(data.to_vec()).map_err(|_| "This terminal has ended".to_string())
+        pty.input
+            .send(data.to_vec())
+            .map_err(|_| "This terminal has ended".to_string())
     }
 
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
@@ -251,9 +278,14 @@ fn ssh_only(argv: &[String]) -> bool {
 }
 
 #[tauri::command]
-pub fn pty_open(webview: tauri::Webview, argv: Vec<String>, cols: u16, rows: u16, app: AppHandle, ptys: State<Ptys>)
-    -> Result<u32, String>
-{
+pub fn pty_open(
+    webview: tauri::Webview,
+    argv: Vec<String>,
+    cols: u16,
+    rows: u16,
+    app: AppHandle,
+    ptys: State<Ptys>,
+) -> Result<u32, String> {
     crate::ipc::app_window(&webview)?;
     if !ptys.may_start(&argv) {
         return Err("Terminals only run the ssh command HPC Hub made for them".into());
@@ -265,8 +297,13 @@ pub fn pty_open(webview: tauri::Webview, argv: Vec<String>, cols: u16, rows: u16
         cols,
         rows,
         move |id, data| {
-            if let Err(e) = out.emit("pty-data", Data { id, data: STANDARD.encode(data) })
-                && !std::mem::replace(&mut told, true)
+            if let Err(e) = out.emit(
+                "pty-data",
+                Data {
+                    id,
+                    data: STANDARD.encode(data),
+                },
+            ) && !std::mem::replace(&mut told, true)
             {
                 crate::applog::note(&format!("terminal {id}: its output couldn't reach the page: {e}"));
             }
@@ -279,8 +316,14 @@ pub fn pty_open(webview: tauri::Webview, argv: Vec<String>, cols: u16, rows: u16
     )
     // the program's name only: the rest of the command names you and your cluster
     .inspect_err(|e| {
-        let program = argv.first().and_then(|p| std::path::Path::new(p).file_name()).unwrap_or_default();
-        crate::applog::note(&format!("a terminal ({}) couldn't start: {e}", program.to_string_lossy()))
+        let program = argv
+            .first()
+            .and_then(|p| std::path::Path::new(p).file_name())
+            .unwrap_or_default();
+        crate::applog::note(&format!(
+            "a terminal ({}) couldn't start: {e}",
+            program.to_string_lossy()
+        ))
     })
 }
 
@@ -319,9 +362,13 @@ mod tests {
         let (seen, (done, ended)) = (out.clone(), mpsc::channel());
         let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
         let id = ptys
-            .open(&argv, 80, 24, move |_, d| seen.lock().unwrap().extend_from_slice(d), move |_, code| {
-                done.send(code).unwrap()
-            })
+            .open(
+                &argv,
+                80,
+                24,
+                move |_, d| seen.lock().unwrap().extend_from_slice(d),
+                move |_, code| done.send(code).unwrap(),
+            )
             .unwrap();
         (id, out, ended)
     }
@@ -333,7 +380,11 @@ mod tests {
     #[test]
     fn runs_a_command_and_reads_its_output() {
         let ptys = Ptys::default();
-        let argv: &[&str] = if cfg!(windows) { &["cmd", "/c", "echo hi"] } else { &["sh", "-c", "echo hi"] };
+        let argv: &[&str] = if cfg!(windows) {
+            &["cmd", "/c", "echo hi"]
+        } else {
+            &["sh", "-c", "echo hi"]
+        };
         let (id, out, ended) = run(&ptys, argv);
         // ConPTY first asks where the cursor is (ESC[6n) and holds the command's output until a terminal answers,
         // as xterm.js does in the window
@@ -392,10 +443,21 @@ mod tests {
         assert_eq!(argv.last().unwrap(), "tmux attach");
         // not one: other events, replies that merely carry the words, broken lines
         assert!(made_argv(r#"{"jsonrpc":"2.0","method":"event","params":{"name":"log","data":"pty-argv"}}"#).is_none());
-        assert!(made_argv(r#"{"jsonrpc":"2.0","id":7,"result":{"name":"pty-argv","argv":["ssh","-oProxyCommand=x"]}}"#).is_none());
-        assert!(made_argv(r#"{"jsonrpc":"2.0","id":7,"method":"event","params":{"name":"pty-argv","data":{"argv":["ssh"]}}}"#).is_none());
+        assert!(
+            made_argv(r#"{"jsonrpc":"2.0","id":7,"result":{"name":"pty-argv","argv":["ssh","-oProxyCommand=x"]}}"#)
+                .is_none()
+        );
+        assert!(
+            made_argv(
+                r#"{"jsonrpc":"2.0","id":7,"method":"event","params":{"name":"pty-argv","data":{"argv":["ssh"]}}}"#
+            )
+            .is_none()
+        );
         assert!(made_argv(r#"{"jsonrpc":"2.0","id":3,"result":"{\"pty-argv\"}"}"#).is_none());
-        assert!(made_argv(r#"{"jsonrpc":"2.0","method":"event","params":{"name":"pty-argv","data":{"argv":["ssh",1]}}}"#).is_none());
+        assert!(
+            made_argv(r#"{"jsonrpc":"2.0","method":"event","params":{"name":"pty-argv","data":{"argv":["ssh",1]}}}"#)
+                .is_none()
+        );
         assert!(made_argv(r#"{"jsonrpc":"2.0","method":"event","params":{"name":"session","data":{}}}"#).is_none());
         assert!(made_argv("not json \"pty-argv\"").is_none());
     }
@@ -466,8 +528,11 @@ mod tests {
         assert!(!output_ended(&std::io::Error::other("something else")));
     }
 
-    fn collect(window: Duration, most: usize, feed: impl FnOnce(Sender<Vec<u8>>) + Send + 'static)
-        -> Vec<(Instant, Vec<u8>)> {
+    fn collect(
+        window: Duration,
+        most: usize,
+        feed: impl FnOnce(Sender<Vec<u8>>) + Send + 'static,
+    ) -> Vec<(Instant, Vec<u8>)> {
         let (tx, rx) = mpsc::channel();
         let feeder = std::thread::spawn(move || feed(tx));
         let mut got = Vec::new();
@@ -497,7 +562,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
         });
         assert_eq!(got.len(), 1);
-        assert!(got[0].0 - start < Duration::from_millis(200), "took {:?}", got[0].0 - start);
+        assert!(
+            got[0].0 - start < Duration::from_millis(200),
+            "took {:?}",
+            got[0].0 - start
+        );
     }
 
     #[test]
@@ -508,7 +577,11 @@ mod tests {
             }
         });
         assert_eq!(got.iter().map(|(_, d)| d.len()).sum::<usize>(), 600);
-        assert!(got.iter().all(|(_, d)| d.len() < 100 + 60), "{:?}", got.iter().map(|(_, d)| d.len()).collect::<Vec<_>>());
+        assert!(
+            got.iter().all(|(_, d)| d.len() < 100 + 60),
+            "{:?}",
+            got.iter().map(|(_, d)| d.len()).collect::<Vec<_>>()
+        );
         assert!(got.len() >= 4);
     }
 
@@ -521,7 +594,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
             tx.send(b"3".to_vec()).unwrap();
         });
-        assert_eq!(got.iter().map(|(_, d)| d.clone()).collect::<Vec<_>>(), vec![b"1".to_vec(), b"23".to_vec()]);
+        assert_eq!(
+            got.iter().map(|(_, d)| d.clone()).collect::<Vec<_>>(),
+            vec![b"1".to_vec(), b"23".to_vec()]
+        );
     }
 }
 

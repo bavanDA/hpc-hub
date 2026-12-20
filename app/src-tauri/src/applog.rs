@@ -25,7 +25,9 @@ fn dir_from(var: impl Fn(&str) -> Option<std::ffi::OsString>, windows: bool) -> 
     if windows {
         return var("APPDATA").map(|a| PathBuf::from(a).join("HPC Hub").join("logs"));
     }
-    let base = var("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| var("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    let base = var("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| var("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
     Some(base.join("hpc-hub"))
 }
 
@@ -48,7 +50,10 @@ pub fn open() -> Option<File> {
 }
 
 fn now() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     format!("unix time {secs}")
 }
 
@@ -82,7 +87,10 @@ pub fn lock<'a, T>(m: &'a Mutex<T>, what: &str) -> MutexGuard<'a, T> {
 pub fn catch_panics() {
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        note(&format!("HPC Hub's window panicked: {info}\n{}", std::backtrace::Backtrace::force_capture()));
+        note(&format!(
+            "HPC Hub's window panicked: {info}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        ));
         before(info);
     }));
 }
@@ -90,7 +98,9 @@ pub fn catch_panics() {
 /// What the tests' log holds so far.
 #[cfg(test)]
 pub fn read() -> String {
-    dir().and_then(|d| std::fs::read_to_string(d.join(NAME)).ok()).unwrap_or_default()
+    dir()
+        .and_then(|d| std::fs::read_to_string(d.join(NAME)).ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -106,7 +116,14 @@ mod tests {
             _ => None,
         };
         assert_eq!(dir_from(env, false), Some(PathBuf::from("/home/jdoe/.cache/hpc-hub")));
-        assert_eq!(dir_from(env, true), Some(PathBuf::from("C:\\Users\\jdoe\\AppData\\Roaming").join("HPC Hub").join("logs")));
+        assert_eq!(
+            dir_from(env, true),
+            Some(
+                PathBuf::from("C:\\Users\\jdoe\\AppData\\Roaming")
+                    .join("HPC Hub")
+                    .join("logs")
+            )
+        );
         let xdg = |k: &str| (k == "XDG_CACHE_HOME").then(|| OsString::from("/tmp/c"));
         assert_eq!(dir_from(xdg, false), Some(PathBuf::from("/tmp/c/hpc-hub")));
     }
@@ -129,14 +146,18 @@ mod tests {
     #[test]
     fn tests_never_write_the_real_log() {
         let d = dir().unwrap();
-        assert!(d.starts_with(std::env::temp_dir()) && d.to_string_lossy().contains("test"), "{d:?}");
+        assert!(
+            d.starts_with(std::env::temp_dir()) && d.to_string_lossy().contains("test"),
+            "{d:?}"
+        );
     }
 
     #[test]
     fn a_lock_a_panic_left_behind_still_works_and_says_so() {
         let m = std::sync::Arc::new(Mutex::new(1));
         let held = m.clone();
-        let _ = std::thread::spawn(move || { // quiet: it panics on purpose
+        let _ = std::thread::spawn(move || {
+            // quiet: it panics on purpose
             let _g = held.lock().unwrap();
             panic!("on purpose, in a test");
         })
@@ -145,6 +166,9 @@ mod tests {
         *lock(&m, "the poisoned test lock") += 1;
         assert_eq!(*lock(&m, "the poisoned test lock"), 2);
         assert!(!m.is_poisoned());
-        assert_eq!(read().matches("the poisoned test lock: a panic left it locked").count(), 1);
+        assert_eq!(
+            read().matches("the poisoned test lock: a panic left it locked").count(),
+            1
+        );
     }
 }

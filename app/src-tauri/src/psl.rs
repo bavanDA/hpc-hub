@@ -24,7 +24,13 @@ fn parse(text: &str) -> HashSet<String> {
     let mut found: HashSet<String> = TENANTS.iter().map(|t| t.to_string()).collect();
     for rule in text.lines().filter_map(|line| line.split_whitespace().next()) {
         if !rule.starts_with("//") {
-            found.insert(rule.to_lowercase().split('.').map(ascii_label).collect::<Vec<_>>().join("."));
+            found.insert(
+                rule.to_lowercase()
+                    .split('.')
+                    .map(ascii_label)
+                    .collect::<Vec<_>>()
+                    .join("."),
+            );
         }
     }
     found
@@ -32,7 +38,11 @@ fn parse(text: &str) -> HashSet<String> {
 
 /// A label as the address bar sends it: non-ASCII as punycode (xn--), the way the list's rules are matched.
 fn ascii_label(label: &str) -> String {
-    if label.is_ascii() { label.to_string() } else { format!("xn--{}", punycode(label)) }
+    if label.is_ascii() {
+        label.to_string()
+    } else {
+        format!("xn--{}", punycode(label))
+    }
 }
 
 /// RFC 3492's encoding, as Python's "punycode" codec does it (psl.py).
@@ -61,7 +71,9 @@ fn punycode(input: &str) -> String {
     }
     let (mut n, mut delta, mut bias, mut done) = (128u64, 0u64, 72u64, basic);
     while (done as usize) < points.len() {
-        let Some(&m) = points.iter().filter(|&&c| c >= n).min() else { break };
+        let Some(&m) = points.iter().filter(|&&c| c >= n).min() else {
+            break;
+        };
         delta += (m - n) * (done + 1);
         n = m;
         for &c in &points {
@@ -71,7 +83,13 @@ fn punycode(input: &str) -> String {
             if c == n {
                 let (mut q, mut k) = (delta, BASE);
                 loop {
-                    let t = if k <= bias { TMIN } else if k >= bias + TMAX { TMAX } else { k - bias };
+                    let t = if k <= bias {
+                        TMIN
+                    } else if k >= bias + TMAX {
+                        TMAX
+                    } else {
+                        k - bias
+                    };
                     if q < t {
                         break;
                     }
@@ -115,7 +133,12 @@ pub fn registrable(host: &str) -> String {
     if host.is_empty() {
         return String::new();
     }
-    if host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>().is_ok() {
+    if host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .is_ok()
+    {
         return host.to_string();
     }
     let labels: Vec<String> = host.split('.').map(ascii_label).collect();
@@ -123,7 +146,11 @@ pub fn registrable(host: &str) -> String {
         return String::new();
     }
     let keep = suffix_len(&labels, rules()) + 1;
-    if labels.len() < keep { String::new() } else { labels[labels.len() - keep..].join(".") }
+    if labels.len() < keep {
+        String::new()
+    } else {
+        labels[labels.len() - keep..].join(".")
+    }
 }
 
 /// The list's rules under a site, where hosts belong to other owners: git-pages.rit.edu under rit.edu, and a
@@ -156,11 +183,23 @@ mod tests {
             ("他們爲什麽不說中文", "ihqwctvzc91f659drss3x8bo0yb"),
             ("počemuzhe", "poemuzhe-lbb"),
             ("почемужеонинеговорятпорусски", "b1abfaaepdrnnbgefbadotcwatmq2g4l"),
-            ("porquénopuedensimplementehablarenespañol", "porqunopuedensimplementehablarenespaol-fmd56a"),
-            ("tạisaohọkhôngthểchỉnóitiếngviệt", "tisaohkhngthchnitingvit-kjcr8268qyxafd2f1b9g"),
+            (
+                "porquénopuedensimplementehablarenespañol",
+                "porqunopuedensimplementehablarenespaol-fmd56a",
+            ),
+            (
+                "tạisaohọkhôngthểchỉnóitiếngviệt",
+                "tisaohkhngthchnitingvit-kjcr8268qyxafd2f1b9g",
+            ),
             ("3年b組金八先生", "3b-ww4c5e180e575a65lsy2b"),
-            ("安室奈美恵-with-super-monkeys", "-with-super-monkeys-pc58ag80a8qai00g7n9n"),
-            ("なぜみんな日本語を話してくれないのか", "n8jok5ay5dzabd5bym9f0cm5685rrjetr6pdxa"),
+            (
+                "安室奈美恵-with-super-monkeys",
+                "-with-super-monkeys-pc58ag80a8qai00g7n9n",
+            ),
+            (
+                "なぜみんな日本語を話してくれないのか",
+                "n8jok5ay5dzabd5bym9f0cm5685rrjetr6pdxa",
+            ),
             ("pročprostěnemluvíčesky", "proprostnemluvesky-uyb24dma41a"),
             ("ü", "tda"),
             ("münchen", "mnchen-3ya"),
@@ -189,7 +228,16 @@ mod tests {
     fn the_list_is_built_in() {
         let known = rules();
         assert!(known.len() > 9000, "{}", known.len());
-        for rule in ["com", "co.uk", "github.io", "k12.tx.us", "*.ck", "!www.ck", "xn--55qx5d.cn", "okta.com"] {
+        for rule in [
+            "com",
+            "co.uk",
+            "github.io",
+            "k12.tx.us",
+            "*.ck",
+            "!www.ck",
+            "xn--55qx5d.cn",
+            "okta.com",
+        ] {
             assert!(known.contains(rule), "{rule}");
         }
     }

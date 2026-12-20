@@ -5,11 +5,8 @@
 //! items, named by macOS. Windows and Linux draw the menu in the page (the ☰ button), so there this does nothing.
 
 use serde::Deserialize;
-use tauri::menu::{
-    CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu,
-};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-
 
 /// One item of the menu, as the page sends it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -106,11 +103,23 @@ fn native<R: Runtime, M: Manager<R>>(app: &M, n: Native) -> tauri::Result<Predef
 /// One item. A key the menu can't read leaves the item without it rather than the whole menu missing.
 fn item<R: Runtime, M: Manager<R>>(app: &M, i: &Item) -> tauri::Result<MenuItemKind<R>> {
     Ok(match i {
-        Item::Command { id, text, accel, enabled, checked: Some(on) } => MenuItemKind::Check(
+        Item::Command {
+            id,
+            text,
+            accel,
+            enabled,
+            checked: Some(on),
+        } => MenuItemKind::Check(
             CheckMenuItem::with_id(app, id.as_str(), text, *enabled, *on, accel.as_deref())
                 .or_else(|_| CheckMenuItem::with_id(app, id.as_str(), text, *enabled, *on, None::<&str>))?,
         ),
-        Item::Command { id, text, accel, enabled, checked: None } => MenuItemKind::MenuItem(
+        Item::Command {
+            id,
+            text,
+            accel,
+            enabled,
+            checked: None,
+        } => MenuItemKind::MenuItem(
             MenuItem::with_id(app, id.as_str(), text, *enabled, accel.as_deref())
                 .or_else(|_| MenuItem::with_id(app, id.as_str(), text, *enabled, None::<&str>))?,
         ),
@@ -190,11 +199,21 @@ mod tests {
         assert_eq!(items.len(), 4);
         assert_eq!(
             command_ids(&items),
-            ["help.about", "app.quit", "view.monitorBar", "view.theme.dark", "go.file"]
+            [
+                "help.about",
+                "app.quit",
+                "view.monitorBar",
+                "view.theme.dark",
+                "go.file"
+            ]
         );
-        let Item::Submenu { role, .. } = &items[2] else { panic!("Window is a menu") };
+        let Item::Submenu { role, .. } = &items[2] else {
+            panic!("Window is a menu")
+        };
         assert_eq!(*role, Some(Role::Window));
-        let Item::Submenu { items: help, .. } = &items[3] else { panic!("Help is a menu") };
+        let Item::Submenu { items: help, .. } = &items[3] else {
+            panic!("Help is a menu")
+        };
         assert_eq!(
             help[0],
             Item::Command {
@@ -212,7 +231,13 @@ mod tests {
         let i: Item = serde_json::from_str(r#"{"kind":"command","id":"help.docs","text":"HPC Hub Help"}"#).unwrap();
         assert_eq!(
             i,
-            Item::Command { id: "help.docs".into(), text: "HPC Hub Help".into(), accel: None, enabled: true, checked: None }
+            Item::Command {
+                id: "help.docs".into(),
+                text: "HPC Hub Help".into(),
+                accel: None,
+                enabled: true,
+                checked: None
+            }
         );
     }
 

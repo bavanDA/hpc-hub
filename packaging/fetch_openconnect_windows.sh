@@ -2,7 +2,8 @@
 # openconnect for the Windows app, with the DLLs it needs, vpnc-script-win.js, wintun.dll, our wrapper
 # and the licenses, in app/src-tauri/vpn/openconnect/. See docs/design/vpn-helper.md.
 # MSYS2 has no openconnect package, so this builds the release (as openconnect-gui does) against
-# MSYS2's GnuTLS. Runs in an MSYS2 UCRT64 shell:
+# MSYS2's GnuTLS. The compiler and every library come from packaging/vpn/openconnect-windows.lock (exact files,
+# checked by SHA-256; python packaging/openconnect_pins.py lock windows makes it). Runs in an MSYS2 UCRT64 shell:
 #
 #     bash packaging/fetch_openconnect_windows.sh      (CI: msys2/setup-msys2, shell: msys2 {0})
 set -euo pipefail
@@ -18,6 +19,7 @@ WINTUN_SHA256=07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=$ROOT/app/src-tauri/vpn/openconnect
 WORK=$ROOT/build/openconnect-windows
+LOCK=$ROOT/packaging/vpn/openconnect-windows.lock
 
 die() {
 	echo "error: $*" >&2
@@ -38,12 +40,15 @@ esac
 	die "MINGW_PREFIX not set: use an MSYS2 login shell"
 P=$MINGW_PACKAGE_PREFIX
 
-# -y: the package lists of a fresh MSYS2 can be older than its mirrors
-pacman -Sy --needed --noconfirm --noprogressbar make diffutils patch curl unzip \
-	"$P-gcc" "$P-binutils" "$P-pkgconf" "$P-gnutls" "$P-libxml2" "$P-zlib" "$P-lz4"
+# The tools that only run here (make, patch, ...): MSYS2's own, signed, at its current versions. -y: the package
+# lists of a fresh MSYS2 can be older than its mirrors. Nothing of these ships.
+pacman -Sy --needed --noconfirm --noprogressbar make diffutils patch curl unzip
 
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK" "$OUT/licenses"
+
+# The compiler and every library a shipped DLL comes from: the locked files only, each checked by SHA-256
+bash "$ROOT/packaging/fetch_openconnect_msys2_pins.sh" "$LOCK" "$WORK/packages"
 
 # openconnect: the release tarball (has configure, so no autotools), only the program and its DLL
 fetch "https://www.infradead.org/openconnect/download/openconnect-$OC_VERSION.tar.gz" "$OC_SHA256" \
@@ -113,12 +118,13 @@ fetch "https://gitlab.com/openconnect/vpnc-scripts/-/raw/$VPNC_SCRIPTS_COMMIT/CO
 cp "$WORK/wintun/LICENSE.txt" "$OUT/licenses/wintun/"
 for dll in "$OUT"/*.dll; do
 	pkg=$(pacman -Qqo "$MINGW_PREFIX/bin/$(basename "$dll")" 2>/dev/null) || continue
+	grep -q "^$pkg " "$LOCK" || die "$(basename "$dll") comes from $pkg, which $LOCK does not pin"
 	name=${pkg#"$P"-}
 	[ -d "$OUT/licenses/$name" ] && continue
 	mkdir -p "$OUT/licenses/$name"
 	pacman -Qi "$pkg" | grep -E '^(Name|Version|Licenses|URL) ' >"$OUT/licenses/$name/PACKAGE.txt"
 	if [ -d "$MINGW_PREFIX/share/licenses/$name" ]; then
-		cp -r "$MINGW_PREFIX/share/licenses/$name/." "$OUT/licenses/$name/"
+		cp -R "$MINGW_PREFIX/share/licenses/$name/." "$OUT/licenses/$name/"
 	else
 		echo "::warning::no license files for $pkg ($(basename "$dll")) in $MINGW_PREFIX/share/licenses"
 	fi

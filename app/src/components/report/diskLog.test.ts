@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { clean, forgetDisk, LINE_MAX, PER_MINUTE, QUEUE_MAX, setDiskSink, TRIES, RETRY_MS, waiting } from './diskLog'
+import { clean, cutWords, forgetDisk, LINE_MAX, PER_MINUTE, QUEUE_MAX, setDiskSink, TRIES, RETRY_MS, waiting, WORD_MAX } from './diskLog'
 import { caughtLines, forgetAll, noteCaught, noted } from './recent'
 
 let sent: string[]
@@ -174,6 +174,49 @@ describe('what is written', () => {
   it('makes many lines one', () => {
     expect(clean('Could not save\n  at save (main.js:1)\r\n\n  at click (main.js:2)\n')).toBe(
       'Could not save | at save (main.js:1) | at click (main.js:2)')
+  })
+
+  it('leaves no part of a secret that the cut before hiding goes through', () => {
+    const jwt = `eyJ${'a'.repeat(40)}.${'b'.repeat(40)}.${'c'.repeat(40)}`
+    const token = `ghp_${'Z'.repeat(36)}`
+    for (let at = LINE_MAX * 4 - 130; at < LINE_MAX * 4 + 5; at++) {
+      for (const secret of [jwt, token, `Bearer ${'k'.repeat(30)}`]) {
+        // blank lines go when the lines are made one: the secret's surviving part ends up inside LINE_MAX
+        const out = clean(`Could not sign in\n${' '.repeat(at)}\n${secret} after`)
+        for (const piece of ['aaaaaaaa', 'bbbbbbbb', 'cccccccc', 'ZZZZZZZZ', 'kkkkkkkk', 'eyJaaa', 'ghp_Z']) {
+          expect(out).not.toContain(piece)
+        }
+      }
+    }
+  })
+
+  it('hides passcode and one-time code flags as the backend does', () => {
+    for (const line of ['passcode=482913', 'duo --otp=482913', 'vpn --pass=482913', 'tool --pwd=482913', 'pin=482913']) {
+      expect(clean(line)).not.toContain('482913')
+    }
+  })
+
+  it('keeps a quoted secret in its quotes, so what follows stays', () => {
+    expect(clean("Login(username='jdoe', password='s3cret-pw') ok")).toBe("Login(username='jdoe', password='<hidden>') ok")
+  })
+
+  it('hides a quoted value whole when it is cut before its closing quote or holds an escaped quote', () => {
+    expect(clean('password="correct horse battery')).toBe('password="<hidden>')
+    expect(clean("api_key='one two\nnext line")).toBe("api_key='<hidden> | next line")
+    expect(clean('api_key: "abc\\"def" tail')).toBe('api_key: "<hidden>" tail')
+    const out = clean(`${'x'.repeat(LINE_MAX * 4 - 20)} password="correct horse battery staple" tail`)
+    expect(out).not.toContain('correct')
+    expect(out).not.toContain('horse')
+  })
+
+  it('cuts a long line in about the time it takes to read it', () => {
+    const line = `${'x'.repeat(WORD_MAX)} ${'y'.repeat(100)}`
+    const start = performance.now()
+    for (let i = 0; i < 50; i++) {
+      expect(cutWords(line, WORD_MAX + 50)).toBe(line)
+      expect(cutWords('x'.repeat(3 * WORD_MAX), 2 * WORD_MAX)).toBe('x'.repeat(2 * WORD_MAX))
+    }
+    expect(performance.now() - start).toBeLessThan(1000)
   })
 
   it('hides a private key whole', () => {

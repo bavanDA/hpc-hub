@@ -10,7 +10,11 @@ use tauri::{Runtime, Webview};
 pub const MAIN: &str = "main";
 
 pub fn main_window<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
-    if webview.label() == MAIN { Ok(()) } else { Err("Only the app's own window may do this".into()) }
+    if webview.label() == MAIN {
+        Ok(())
+    } else {
+        Err("Only the app's own window may do this".into())
+    }
 }
 
 /// Reads the app's own sources and capabilities: every command checks its caller, and the ACL says the same.
@@ -31,7 +35,14 @@ mod tests {
 
     fn names(list: &str) -> BTreeSet<String> {
         list.split(',')
-            .map(|item| item.trim().trim_matches('"').rsplit("::").next().unwrap_or("").to_string())
+            .map(|item| {
+                item.trim()
+                    .trim_matches('"')
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
             .filter(|name| !name.is_empty())
             .collect()
     }
@@ -55,7 +66,10 @@ mod tests {
                 let rest = &text[at..];
                 let name = between(rest, "fn ", "(").trim().split('<').next().unwrap().to_string();
                 let body = rest[rest.find('{').unwrap() + 1..].trim_start();
-                assert!(body.starts_with("crate::ipc::main_window(&webview)?;"), "{path:?}: {name}");
+                assert!(
+                    body.starts_with("crate::ipc::main_window(&webview)?;"),
+                    "{path:?}: {name}"
+                );
                 checked.insert(name);
             }
         }
@@ -66,7 +80,11 @@ mod tests {
     #[test]
     fn the_acl_grants_the_commands_only_to_the_main_window() {
         let manifest = names(between(&read("build.rs"), ".commands(&[", "])"));
-        assert_eq!(manifest, registered(), "build.rs's AppManifest lists every command lib.rs registers");
+        assert_eq!(
+            manifest,
+            registered(),
+            "build.rs's AppManifest lists every command lib.rs registers"
+        );
         let cap: serde_json::Value = serde_json::from_str(&read("capabilities/default.json")).unwrap();
         assert_eq!(cap["windows"], serde_json::json!(["main"]));
         assert!(cap.get("remote").is_none(), "a web page out there gets no capability");

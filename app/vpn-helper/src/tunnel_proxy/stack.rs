@@ -7,9 +7,9 @@
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
-use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -82,8 +82,14 @@ impl TxToken for Tx<'_> {
 }
 
 impl Device for Tunnel<'_> {
-    type RxToken<'b> = Rx where Self: 'b;
-    type TxToken<'b> = Tx<'b> where Self: 'b;
+    type RxToken<'b>
+        = Rx
+    where
+        Self: 'b;
+    type TxToken<'b>
+        = Tx<'b>
+    where
+        Self: 'b;
 
     fn receive(&mut self, _: Instant) -> Option<(Rx, Tx<'_>)> {
         self.incoming.pop_front().map(|p| (Rx(p), Tx(self.link)))
@@ -126,8 +132,12 @@ impl Conn {
 }
 
 /// Runs until the tunnel goes away. listeners[i] serves forwards[i].
-pub fn run(link: Arc<dyn Link>, settings: Settings, forwards: Vec<Forward>, listeners: Vec<TcpListener>)
-    -> io::Result<()> {
+pub fn run(
+    link: Arc<dyn Link>,
+    settings: Settings,
+    forwards: Vec<Forward>,
+    listeners: Vec<TcpListener>,
+) -> io::Result<()> {
     let (events, inbox) = mpsc::channel::<Event>();
     {
         let link = link.clone();
@@ -166,7 +176,11 @@ pub fn run(link: Arc<dyn Link>, settings: Settings, forwards: Vec<Forward>, list
         });
     }
 
-    let mut device = Tunnel { link: link.as_ref(), incoming: VecDeque::new(), mtu: settings.mtu };
+    let mut device = Tunnel {
+        link: link.as_ref(),
+        incoming: VecDeque::new(),
+        mtu: settings.mtu,
+    };
     let mut config = Config::new(HardwareAddress::Ip);
     config.random_seed = seed();
     let mut iface = Interface::new(config, &mut device, now());
@@ -175,17 +189,28 @@ pub fn run(link: Arc<dyn Link>, settings: Settings, forwards: Vec<Forward>, list
         let _ = a.push(IpCidr::new(IpAddress::Ipv4(me), 32));
     });
     // Medium::Ip has no neighbors: every packet goes into the tunnel, whatever the gateway says
-    iface.routes_mut().add_default_ipv4_route(me).map_err(|_| io::Error::other("no route"))?;
+    iface
+        .routes_mut()
+        .add_default_ipv4_route(me)
+        .map_err(|_| io::Error::other("no route"))?;
     let mut sockets = SocketSet::new(vec![]);
     // smoltcp's dns-max-server-count-4 panics if given more than 4 servers
-    let servers: Vec<IpAddress> = settings.dns.iter().take(4).map(|d| IpAddress::Ipv4(Ipv4Address::from(d.octets()))).collect();
+    let servers: Vec<IpAddress> = settings
+        .dns
+        .iter()
+        .take(4)
+        .map(|d| IpAddress::Ipv4(Ipv4Address::from(d.octets())))
+        .collect();
     let resolver = sockets.add(dns::Socket::new(&servers, vec![]));
     let mut conns: Vec<Conn> = Vec::new();
     let mut next_port: u16 = 49152;
 
     loop {
-        let wait = iface.poll_delay(now(), &sockets).map(|d| Duration::from_micros(d.total_micros()))
-            .unwrap_or(Duration::from_secs(1)).min(Duration::from_secs(1));
+        let wait = iface
+            .poll_delay(now(), &sockets)
+            .map(|d| Duration::from_micros(d.total_micros()))
+            .unwrap_or(Duration::from_secs(1))
+            .min(Duration::from_secs(1));
         let mut first = match inbox.recv_timeout(wait) {
             Ok(e) => Some(e),
             Err(RecvTimeoutError::Timeout) => None,
@@ -200,8 +225,17 @@ pub fn run(link: Arc<dyn Link>, settings: Settings, forwards: Vec<Forward>, list
                 }
                 Event::Wake => {}
                 Event::Accepted(stream, i) => {
-                    match open(&mut iface, &mut sockets, resolver, &settings, &forwards[i], stream, i,
-                               &events, &mut next_port) {
+                    match open(
+                        &mut iface,
+                        &mut sockets,
+                        resolver,
+                        &settings,
+                        &forwards[i],
+                        stream,
+                        i,
+                        &events,
+                        &mut next_port,
+                    ) {
                         Ok(c) => conns.push(c),
                         Err(e) => eprintln!("hpc-hub-vpn-tunnel: {}:{}: {e}", forwards[i].host, forwards[i].port),
                     }
@@ -212,20 +246,41 @@ pub fn run(link: Arc<dyn Link>, settings: Settings, forwards: Vec<Forward>, list
             }
         }
         iface.poll(now(), &mut device, &mut sockets);
-        conns.retain_mut(|c| service(c, &mut iface, &mut sockets, resolver, &forwards, &settings, &mut next_port));
+        conns.retain_mut(|c| {
+            service(
+                c,
+                &mut iface,
+                &mut sockets,
+                resolver,
+                &forwards,
+                &settings,
+                &mut next_port,
+            )
+        });
         iface.poll(now(), &mut device, &mut sockets);
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn open(iface: &mut Interface, sockets: &mut SocketSet, resolver: SocketHandle, settings: &Settings,
-        forward: &Forward, local: TcpStream, target: usize, events: &Sender<Event>, next_port: &mut u16)
-    -> io::Result<Conn> {
+fn open(
+    iface: &mut Interface,
+    sockets: &mut SocketSet,
+    resolver: SocketHandle,
+    settings: &Settings,
+    forward: &Forward,
+    local: TcpStream,
+    target: usize,
+    events: &Sender<Event>,
+    next_port: &mut u16,
+) -> io::Result<Conn> {
     let _ = local.set_nodelay(true);
     // Clone local streams before allocating the TCP socket or starting DNS so a clone error leaks nothing.
     let read_stream = local.try_clone()?;
     let write_stream = local.try_clone()?;
-    let mut socket = tcp::Socket::new(tcp::SocketBuffer::new(vec![0; BUFFER]), tcp::SocketBuffer::new(vec![0; BUFFER]));
+    let mut socket = tcp::Socket::new(
+        tcp::SocketBuffer::new(vec![0; BUFFER]),
+        tcp::SocketBuffer::new(vec![0; BUFFER]),
+    );
     socket.set_nagle_enabled(false);
     socket.set_timeout(Some(SDuration::from_secs(CONNECT_TIMEOUT)));
     socket.set_keep_alive(settings.keepalive.map(SDuration::from_secs));
@@ -240,7 +295,10 @@ fn open(iface: &mut Interface, sockets: &mut SocketSet, resolver: SocketHandle, 
         }
         Err(_) => {
             let name = full_name(&forward.host, &settings.domains);
-            match sockets.get_mut::<dns::Socket>(resolver).start_query(iface.context(), &name, DnsQueryType::A) {
+            match sockets
+                .get_mut::<dns::Socket>(resolver)
+                .start_query(iface.context(), &name, DnsQueryType::A)
+            {
                 Ok(q) => Stage::Resolving(q),
                 Err(e) => {
                     sockets.remove(handle);
@@ -255,16 +313,34 @@ fn open(iface: &mut Interface, sockets: &mut SocketSet, resolver: SocketHandle, 
     reader(read_stream, chunks, events.clone());
     let queued = Arc::new(AtomicUsize::new(0));
     let to_local = writer(write_stream, queued.clone(), events.clone());
-    Ok(Conn { stage, established: false, socket: handle, target, from_local, pending: Vec::new(), local_done: false,
-              to_local: Some(to_local), queued, local })
+    Ok(Conn {
+        stage,
+        established: false,
+        socket: handle,
+        target,
+        from_local,
+        pending: Vec::new(),
+        local_done: false,
+        to_local: Some(to_local),
+        queued,
+        local,
+    })
 }
 
-fn connect(iface: &mut Interface, sockets: &mut SocketSet, handle: SocketHandle, ip: Ipv4Addr, port: u16,
-           next_port: &mut u16) -> io::Result<()> {
+fn connect(
+    iface: &mut Interface,
+    sockets: &mut SocketSet,
+    handle: SocketHandle,
+    ip: Ipv4Addr,
+    port: u16,
+    next_port: &mut u16,
+) -> io::Result<()> {
     let local_port = *next_port;
     *next_port = if *next_port >= 65000 { 49152 } else { *next_port + 1 };
     let remote = (IpAddress::Ipv4(Ipv4Address::from(ip.octets())), port);
-    sockets.get_mut::<tcp::Socket>(handle).connect(iface.context(), remote, local_port)
+    sockets
+        .get_mut::<tcp::Socket>(handle)
+        .connect(iface.context(), remote, local_port)
         .map_err(|e| io::Error::other(format!("connect: {e:?}")))
 }
 
@@ -301,8 +377,15 @@ fn writer(mut stream: TcpStream, queued: Arc<AtomicUsize>, events: Sender<Event>
 }
 
 /// Moves bytes both ways. false: the connection is over (its socket is removed).
-fn service(c: &mut Conn, iface: &mut Interface, sockets: &mut SocketSet, resolver: SocketHandle,
-           forwards: &[Forward], _settings: &Settings, next_port: &mut u16) -> bool {
+fn service(
+    c: &mut Conn,
+    iface: &mut Interface,
+    sockets: &mut SocketSet,
+    resolver: SocketHandle,
+    forwards: &[Forward],
+    _settings: &Settings,
+    next_port: &mut u16,
+) -> bool {
     if let Stage::Resolving(q) = c.stage {
         let forward = &forwards[c.target];
         match sockets.get_mut::<dns::Socket>(resolver).get_query_result(q) {
@@ -353,7 +436,9 @@ fn service(c: &mut Conn, iface: &mut Interface, sockets: &mut SocketSet, resolve
     }
     // tunnel -> local, while the local side keeps up
     while socket.can_recv() && c.queued.load(Ordering::SeqCst) < TO_LOCAL_LIMIT {
-        let Ok(chunk) = socket.recv(|buf| (buf.len(), buf.to_vec())) else { break };
+        let Ok(chunk) = socket.recv(|buf| (buf.len(), buf.to_vec())) else {
+            break;
+        };
         if chunk.is_empty() {
             break;
         }
@@ -443,7 +528,8 @@ pub(crate) fn now() -> Instant {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: ts is a valid timespec; clock_gettime fills it with monotonic time that pauses during sleep.
     if unsafe { libc::clock_gettime(CLOCK, &mut ts) } == 0 {
-        Instant::from_micros(ts.tv_sec as i64 * 1_000_000 + ts.tv_nsec as i64 / 1_000)
+        // time_t and c_long are i64 on 64-bit systems: from_secs takes either width, tv_nsec is below 10^9
+        Instant::from_secs(ts.tv_sec) + SDuration::from_micros(ts.tv_nsec as u64 / 1_000)
     } else {
         Instant::now()
     }
@@ -456,6 +542,9 @@ pub(crate) fn now() -> Instant {
 
 fn seed() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+    let t = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(1);
     t ^ (u64::from(std::process::id()) << 32)
 }

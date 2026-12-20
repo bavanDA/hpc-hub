@@ -2,7 +2,9 @@ name: Mutation
 
 # Plants small bugs (mutants) in the code a pull request changes and lists the ones no test noticed: mutmut for
 # Python, StrykerJS for TypeScript, cargo-mutants --in-diff for Rust (step 6 of the test plan). It only reports, in
-# each job's summary: it never fails the pull request (for now). .github/ci/mutation.py picks the files.
+# each job's summary: it never fails the pull request (for now). .github/ci/mutation.py picks the files. Each job's
+# summary step fails (the job shows red, the pull request is not blocked) when no mutant was tested, the run stopped
+# part way, or the tool exited non-zero: a run that proved nothing never looks clean.
 on:
   pull_request:
     paths: ["hpc_hub/**.py", "app/src/**.ts", "app/src/**.tsx", "app/src-tauri/src/**.rs", "app/vpn-helper/src/**.rs"]
@@ -60,10 +62,12 @@ jobs:
         run: |
           python .github/ci/mutation.py mutmut-config > setup.cfg
           cat setup.cfg
-          mutmut run --max-children 4 || echo "mutmut ended with $?"
-          mutmut results --all true > mutmut-results.txt || echo "mutmut results ended with $?"
+          code=0
+          mutmut run --max-children 4 || code=$?
+          echo "$code" > "$RUNNER_TEMP/mutmut-exit"  # the summary tells a finished run from one that wasn't
+          mutmut results --all true > mutmut-results.txt
       - if: always()
-        run: python .github/ci/mutation.py summary mutmut mutmut-results.txt >> "$GITHUB_STEP_SUMMARY"
+        run: python .github/ci/mutation.py summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" >> "$GITHUB_STEP_SUMMARY"
 
   typescript:
     needs: targets
@@ -90,17 +94,19 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: app/.stryker-ci
       # --inPlace: a copy of app/ in .stryker-tmp loses ../hpc_hub/locales/en.json, which i18n.tsx imports; the
-      # checkout is thrown away anyway
+      # checkout is thrown away anyway. In place, Stryker first backs the whole of app/ up, test files too: in the
+      # runner's temp folder, or Vitest runs those copies as well and they fail
       - name: Mutants of the changed files
         env:
           FILES: ${{ needs.targets.outputs.ts }}
         working-directory: app
-        run: >-
-          .stryker-ci/node_modules/.bin/stryker run --testRunner vitest --inPlace --mutate "$FILES"
-          --reporters clear-text,json --concurrency 2
-          || echo "stryker ended with $?"
+        run: |
+          code=0
+          .stryker-ci/node_modules/.bin/stryker run --testRunner vitest --inPlace --mutate "$FILES" \
+            --tempDirName "$RUNNER_TEMP/stryker-tmp" --reporters clear-text,json --concurrency 2 || code=$?
+          echo "$code" > "$RUNNER_TEMP/stryker-exit"  # the summary tells a finished run from one that wasn't
       - if: always()
-        run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json >> "$GITHUB_STEP_SUMMARY"
+        run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" >> "$GITHUB_STEP_SUMMARY"
 
   rust:
     needs: targets

@@ -15,10 +15,7 @@ pub async fn clipboard_files(webview: tauri::Webview) -> Result<Vec<String>, Str
 fn read() -> Result<Vec<String>, String> {
     let mut clip = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     match clip.get().file_list() {
-        Ok(paths) => Ok(paths
-            .into_iter()
-            .filter_map(|p| p.to_str().map(String::from))
-            .collect()),
+        Ok(paths) => Ok(paths.into_iter().filter_map(|p| p.to_str().map(String::from)).collect()),
         Err(arboard::Error::ContentNotAvailable) => Ok(Vec::new()),
         Err(e) => Err(e.to_string()),
     }

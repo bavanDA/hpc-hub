@@ -77,6 +77,8 @@ jobs:
           echo "::error::Tick Linux, Windows and macOS to publish: the update file names all three"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # A beta is the next version with this build's number: 0.2.5 released, so 0.2.6-beta.<run>. Newer than the
       # release, older than 0.2.6 itself. Set here only, so every system's build of this run has the same one.
       - name: A beta's version
@@ -148,14 +150,15 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          echo '{"jsonrpc":"2.0","id":1,"method":"app.version"}' |
-            app/src-tauri/binaries/hpc-hub-backend-* | grep '"version"'
+          backend=(app/src-tauri/binaries/hpc-hub-backend-*)
+          echo '{"jsonrpc":"2.0","id":1,"method":"app.version"}' | "${backend[0]}" | grep '"version"'
       - name: Frozen backend has the SSH bridge (the asyncssh login's local ssh commands)
         timeout-minutes: 2
         shell: bash
         run: |
           # no arguments: prints its usage and exits 2
-          { app/src-tauri/binaries/hpc-hub-backend-* --ssh-bridge 2>&1 || true; } | grep usage
+          backend=(app/src-tauri/binaries/hpc-hub-backend-*)
+          { "${backend[0]}" --ssh-bridge 2>&1 || true; } | grep usage
 
       # VPN on Windows and macOS (docs/design/vpn-helper.md): openconnect and the helper go into
       # app/src-tauri/vpn/, which tauri.windows.conf.json / tauri.macos.conf.json ship as <resources>/vpn/.
@@ -166,7 +169,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: app/src-tauri/vpn/openconnect
-          key: openconnect-${{ runner.os }}-${{ hashFiles('packaging/fetch_openconnect_*.sh', 'packaging/vpn/*') }}
+          key: openconnect-${{ runner.os }}-${{ hashFiles('packaging/fetch_openconnect_*.sh', 'packaging/vpn/*', 'packaging/openconnect_pins.py') }}
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         if: runner.os == 'Windows' && steps.openconnect.outputs.cache-hit != 'true'
         with:
@@ -179,7 +182,7 @@ jobs:
         run: bash packaging/fetch_openconnect_windows.sh
       - name: openconnect (macOS, Homebrew's)
         if: runner.os == 'macOS' && steps.openconnect.outputs.cache-hit != 'true'
-        timeout-minutes: 8  # dylibbundler waits for an answer if it can't find a library
+        timeout-minutes: 10  # dylibbundler waits for an answer if it can't find a library; brew updates first
         run: bash packaging/fetch_openconnect_macos.sh
       - name: Keep openconnect for the next build
         if: runner.os != 'Linux' && steps.openconnect.outputs.cache-hit != 'true'
@@ -285,7 +288,11 @@ jobs:
           security import "$RUNNER_TEMP/signing.p12" -k "$kc" -P "$MACOS_SIGN_P12_PASSWORD" -A -t agg -f pkcs12
           rm -f "$RUNNER_TEMP/signing.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kpw" "$kc" > /dev/null
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          # the keychains already in the list, one per line in quotes, each kept a word of its own
+          keychains=()
+          while IFS= read -r k; do keychains+=("$k"); done \
+            < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"(.*)"$/\1/')
+          security list-keychains -d user -s "$kc" "${keychains[@]}"
           id=$(security find-identity -p codesigning "$kc" | awk '/"HPC Hub Self Signed"/ {print $2; exit}')
           test -n "$id"
           echo "APPLE_SIGNING_IDENTITY=$id" >> "$GITHUB_ENV"
@@ -313,7 +320,7 @@ jobs:
           for bin in "$app/Contents/MacOS/"*; do
             req=$(codesign -dr - "$bin" 2>&1 | tail -1)
             echo "$(basename "$bin"): $req"
-            echo "$req" | grep -q 'certificate root = H"'
+            grep -q 'certificate root = H"' <<< "$req"
           done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -334,7 +341,8 @@ jobs:
   # every test on every system, alongside the installers: nothing is published unless they all pass
   tests:
     if: inputs.publish || inputs.beta
-    uses: ./.github/workflows/test.yml
+    # $/: this repository at this commit (GitHub's self-repository syntax, 2026-07-30)
+    uses: $/.github/workflows/test.yml
     permissions:
       contents: read
 
@@ -352,6 +360,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: built
@@ -404,11 +414,11 @@ jobs:
             [ -e "out/$old" ] || case "$old" in quick-fix*) ;; *) gh release delete-asset beta "$old" --yes ;; esac
           done
           gh release edit beta --prerelease --title "HPC Hub $V (beta)" --notes-file notes.txt
-          # the tag marks the beta's commit (the Quick fix workflow compares with it). GitHub refuses this token a
-          # tag on a commit whose workflow files differ from main's: then it stays where it was, which only makes
-          # quick fixes stricter
+          # the tag marks the beta's commit, which the Quick fix workflow compares with for the beta (the immutable
+          # beta release takes no source.json). GitHub refuses this token a tag on a commit whose workflow files
+          # differ from main's: then the tag stays where it was, and quick fixes compare with that older commit
           gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/beta" -f sha="$GITHUB_SHA" -F force=true \
-            >/dev/null || echo "::warning::The beta tag stays on its old commit"
+            >/dev/null || echo "::warning::The beta tag stays on its old commit, which quick fixes compare with"
       - name: Publish
         if: inputs.publish
         env:

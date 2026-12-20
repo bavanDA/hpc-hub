@@ -45,9 +45,6 @@ def test_preferences_on_a_damaged_app_toml_say_so_and_never_write_over_it(app_fi
     assert app_file.read_bytes() == damaged
 
 
-@pytest.mark.xfail(strict=True, reason="toml_file.merge sets a bool field to bool(value) for any type, so a switch "
-                   "written by hand as text (beta_updates = \"false\") turns ON; int and str fields of the wrong type "
-                   "keep their default instead")
 @pytest.mark.parametrize("written", ['"false"', '"no"', '"off"', '"0"'])
 def test_a_switch_written_as_text_keeps_its_default(app_file, written):
     """toml_file.merge: "Copy known keys from data onto a dataclass, keeping defaults for the rest"; load_app keeps the

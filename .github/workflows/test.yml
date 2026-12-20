@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # the Rust of the cargo fmt and clippy steps: a fixed version, so a new stable's new lints can't fail the tests a
+  # beta or a release waits for (the builds and tests still use stable). Move it by hand, with its new lints fixed;
+  # the weekly Pins workflow (.github/ci/pins_outdated.py) goes red when a newer stable is out.
+  RUST_LINT_TOOLCHAIN: "1.100.1"
+
 concurrency:
   # github.workflow is the caller's when Build calls it: a push never cancels the tests a release waits for
   group: test-${{ github.workflow }}-${{ github.ref }}
@@ -24,6 +30,8 @@ jobs:
     timeout-minutes: 45  # room for apt-install.sh to try other mirrors
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: week
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       # the packages of the last install that worked (apt-install.sh APT_SAVE): no mirror needed when they still fit;
@@ -45,6 +53,22 @@ jobs:
       - run: pip install --require-hashes --only-binary ':all:' -r packaging/test-locks/test-linux.txt
       - run: ruff check hpc_hub tests packaging
       - run: python -m pytest -q
+      # the shell scripts and the workflows: shellcheck (every *.sh, .shellcheckrc; actionlint runs it on each run:
+      # block too), actionlint and zizmor (workflow linting at its default settings). Pinned releases, each checked
+      # by its SHA-256 (.github/lint-tools.sh)
+      - run: bash .github/lint-tools.sh "$RUNNER_TEMP/lint-tools" && echo "$RUNNER_TEMP/lint-tools" >> "$GITHUB_PATH"
+      - name: shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+      - name: actionlint
+        run: actionlint
+      # zizmor's API checks (advisories, tags) on pushes and pull requests only: Build's call and a run by hand check
+      # offline, so a GitHub API hiccup can't stop a beta or a release
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = push ] || [ "$EVENT" = pull_request ]; then zizmor .; else zizmor --offline .; fi
 
   python-windows:
     # on every push too: the repository is public, so GitHub's Windows runners cost nothing
@@ -52,6 +76,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -65,6 +91,8 @@ jobs:
     timeout-minutes: 55  # room for apt-install.sh to try other mirrors
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -93,13 +121,30 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: app/src-tauri
+          workspaces: |
+            app/src-tauri
+            mobile/src-tauri
       # tauri.linux.conf.json ships app/src-tauri/vpn/ (Build puts the VPN tunnel there); the build script only
       # needs it there
       - run: mkdir -p app/src-tauri/vpn
       # the window shell's own tests: quick fixes checked at start, terminals start only the backend's ssh, ...
       - run: cargo test --locked --lib
         working-directory: app/src-tauri
+      # every crate in rustfmt's style (rustfmt.toml), and no clippy warning, with the lints' own Rust
+      # (RUST_LINT_TOOLCHAIN); the VPN helper's clippy runs in the rust job, on the systems it ships on
+      - name: Rust for the lints
+        run: rustup toolchain install "$RUST_LINT_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+      - name: cargo fmt
+        run: |
+          cargo +"$RUST_LINT_TOOLCHAIN" fmt --check --manifest-path app/src-tauri/Cargo.toml
+          cargo +"$RUST_LINT_TOOLCHAIN" fmt --check --manifest-path app/vpn-helper/Cargo.toml
+          cargo +"$RUST_LINT_TOOLCHAIN" fmt --check --manifest-path mobile/src-tauri/Cargo.toml
+      - run: cargo +"$RUST_LINT_TOOLCHAIN" clippy --all-targets --locked -- -D warnings
+        working-directory: app/src-tauri
+      # the phone app's crate, built for Linux: its build script only needs its screens' folder there
+      - run: mkdir -p mobile/dist
+      - run: cargo +"$RUST_LINT_TOOLCHAIN" clippy --all-targets --locked -- -D warnings
+        working-directory: mobile/src-tauri
 
   # 2026-11-24, owner: "I fix a bug in fedora, and then I see I got same error in mac". The same tests on macOS and on
   # Fedora (newer Python, OpenSSL and glib than Ubuntu's)
@@ -108,6 +153,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # GNU tools for the stand-in cluster, as every Linux cluster has them (tests/conftest.py puts them first in
       # PATH only for the tests that need them; the others see macOS's own)
       - run: brew install tmux coreutils findutils gnu-sed grep gnu-tar util-linux rsync
@@ -122,9 +169,12 @@ jobs:
   python-fedora:
     runs-on: ubuntu-24.04
     container:
-      # Fedora's own registry: Docker Hub's pull limit for GitHub's shared IPs failed this job (toomanyrequests,
-      # 2026-12-16)
-      image: quay.io/fedora/fedora:latest
+      # the newest Fedora, pinned by digest so a moved tag can't change what runs: Docker Hub's official image,
+      # which keeps old digests (quay.io deletes Fedora's within days, 2026-12-20), through Google's mirror of it
+      # (Docker Hub's pull limit for GitHub's shared IPs failed this job, toomanyrequests, 2026-12-16). Dependabot
+      # doesn't read a workflow's container images: the weekly Pins workflow (.github/ci/pins_outdated.py) goes red
+      # with the new digest once Docker Hub's latest moved on from this one more than 14 days ago
+      image: mirror.gcr.io/library/fedora:latest@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
       # an init that reaps: a stopped background job (a scan on the node) must not stay a zombie, as on a real system
       options: --init
     timeout-minutes: 20
@@ -132,6 +182,8 @@ jobs:
       # the container is a bare Fedora: rsync and hostname are on every cluster and desktop, so the stand-in needs them
       - run: dnf install -y -q git python3 python3-pip tmux bash openssh-clients procps-ng which findutils diffutils rsync hostname util-linux
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # as a user, not the container's root: the app never runs as root (the lock's setup refuses root, root writes
       # read-only files)
       - run: |
@@ -157,6 +209,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -180,6 +234,16 @@ jobs:
         working-directory: app/src-tauri
       - run: cargo test --locked
         working-directory: app/vpn-helper
+      # no clippy warning in this system's code, with the lints' own Rust (the app job checks Linux's and the style)
+      - name: Rust for the lints
+        shell: bash
+        run: rustup toolchain install "$RUST_LINT_TOOLCHAIN" --profile minimal --component clippy
+      - run: cargo +"$RUST_LINT_TOOLCHAIN" clippy --all-targets --locked -- -D warnings
+        shell: bash
+        working-directory: app/src-tauri
+      - run: cargo +"$RUST_LINT_TOOLCHAIN" clippy --all-targets --locked -- -D warnings
+        shell: bash
+        working-directory: app/vpn-helper
 
   # the phone app shares the desktop's screens (@shared): a change there must not break it unseen
   mobile:
@@ -187,6 +251,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22

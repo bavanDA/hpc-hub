@@ -1,0 +1,3 @@
+# shellcheck follows the files a script sources (multirun's bin/common.sh), named relative to the script
+external-sources=true
+source-path=SCRIPTDIR

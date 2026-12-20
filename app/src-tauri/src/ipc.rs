@@ -24,18 +24,28 @@ pub fn is_app_window(label: &str) -> bool {
 }
 
 fn refuse(label: &str, who: &str) -> String {
-    crate::applog::note(&format!("a command from the window {label:?} was refused: only {who} may call it"));
+    crate::applog::note(&format!(
+        "a command from the window {label:?} was refused: only {who} may call it"
+    ));
     format!("Only {who} may do this")
 }
 
 /// For the commands every app window uses: the backend, the terminals, links and the clipboard.
 pub fn app_window<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
-    if is_app_window(webview.label()) { Ok(()) } else { Err(refuse(webview.label(), "HPC Hub's own windows")) }
+    if is_app_window(webview.label()) {
+        Ok(())
+    } else {
+        Err(refuse(webview.label(), "HPC Hub's own windows"))
+    }
 }
 
 /// For the commands only the main window uses: sign-in windows, updates, the menu, restarts.
 pub fn main_window<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
-    if webview.label() == MAIN { Ok(()) } else { Err(refuse(webview.label(), "the main window")) }
+    if webview.label() == MAIN {
+        Ok(())
+    } else {
+        Err(refuse(webview.label(), "the main window"))
+    }
 }
 
 /// Reads HPC Hub's own sources and capabilities: every command checks its caller, and the ACL says the same.
@@ -51,7 +61,17 @@ mod tests {
         for label in ["main", "tab-1", "tab-27", "tab-file-3"] {
             assert!(is_app_window(label), "{label}");
         }
-        for label in ["sso-abc123", "key-page-1", "tab-", "tab-1/x", "mainx", "Main", "", "tab 1", "xtab-1"] {
+        for label in [
+            "sso-abc123",
+            "key-page-1",
+            "tab-",
+            "tab-1/x",
+            "mainx",
+            "Main",
+            "",
+            "tab 1",
+            "xtab-1",
+        ] {
             assert!(!is_app_window(label), "{label}");
         }
     }
@@ -69,15 +89,23 @@ mod tests {
             ("sso-abc123", false, false),
             ("key-page-1", false, false),
         ] {
-            let window = tauri::WebviewWindowBuilder::new(&app, label, Default::default()).build().unwrap();
+            let window = tauri::WebviewWindowBuilder::new(&app, label, Default::default())
+                .build()
+                .unwrap();
             let webview: &tauri::Webview<_> = window.as_ref();
             assert_eq!(super::app_window(webview).is_ok(), app_ok, "{label}");
             assert_eq!(super::main_window(webview).is_ok(), main_ok, "{label}");
         }
         let sign_in = app.get_webview_window("sso-abc123").unwrap();
         let webview: &tauri::Webview<_> = sign_in.as_ref();
-        assert_eq!(super::main_window(webview), Err("Only the main window may do this".to_string()));
-        assert_eq!(super::app_window(webview), Err("Only HPC Hub's own windows may do this".to_string()));
+        assert_eq!(
+            super::main_window(webview),
+            Err("Only the main window may do this".to_string())
+        );
+        assert_eq!(
+            super::app_window(webview),
+            Err("Only HPC Hub's own windows may do this".to_string())
+        );
         assert!(crate::applog::read().contains(r#"a command from the window "sso-abc123" was refused"#));
     }
 
@@ -93,7 +121,14 @@ mod tests {
 
     fn names(list: &str) -> BTreeSet<String> {
         list.split(',')
-            .map(|item| item.trim().trim_matches('"').rsplit("::").next().unwrap_or("").to_string())
+            .map(|item| {
+                item.trim()
+                    .trim_matches('"')
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
             .filter(|name| !name.is_empty())
             .collect()
     }
@@ -155,7 +190,10 @@ mod tests {
         let guards = guards();
         assert!(guards.len() >= registered().len(), "{guards:?}");
         for (file, name, guard) in &guards {
-            assert!(!guard.is_empty(), "{file}: {name} doesn't start with crate::ipc::app_window or main_window");
+            assert!(
+                !guard.is_empty(),
+                "{file}: {name} doesn't start with crate::ipc::app_window or main_window"
+            );
         }
         let checked: BTreeSet<String> = guards.iter().map(|(_, name, _)| name.clone()).collect();
         assert_eq!(checked, registered());
@@ -166,21 +204,34 @@ mod tests {
     #[test]
     fn the_acl_grants_the_commands_only_to_the_apps_own_windows() {
         let manifest = names(between(&read("build.rs"), ".commands(&[", "])"));
-        assert_eq!(manifest, registered(), "build.rs's AppManifest lists every command lib.rs registers");
+        assert_eq!(
+            manifest,
+            registered(),
+            "build.rs's AppManifest lists every command lib.rs registers"
+        );
         let main = capability("default.json");
         let tab = capability("tab.json");
         assert_eq!(main["windows"], serde_json::json!(["main"]));
         assert_eq!(tab["windows"], serde_json::json!(["tab-*"]));
         assert_eq!(granted(&main), registered());
-        let for_tabs: BTreeSet<String> =
-            guards().into_iter().filter(|(_, _, g)| *g == "app").map(|(_, name, _)| name).collect();
+        let for_tabs: BTreeSet<String> = guards()
+            .into_iter()
+            .filter(|(_, _, g)| *g == "app")
+            .map(|(_, name, _)| name)
+            .collect();
         assert_eq!(granted(&tab), for_tabs);
         for file in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities")).unwrap() {
             let file = file.unwrap().file_name().to_string_lossy().into_owned();
             let cap = capability(&file);
-            assert!(cap.get("remote").is_none(), "{file}: a web page out there gets no capability");
+            assert!(
+                cap.get("remote").is_none(),
+                "{file}: a web page out there gets no capability"
+            );
             for window in cap["windows"].as_array().unwrap() {
-                assert!(["main", "tab-*"].contains(&window.as_str().unwrap()), "{file}: {window}");
+                assert!(
+                    ["main", "tab-*"].contains(&window.as_str().unwrap()),
+                    "{file}: {window}"
+                );
             }
         }
     }

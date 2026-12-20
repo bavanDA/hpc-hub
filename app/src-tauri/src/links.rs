@@ -25,7 +25,10 @@ pub async fn open_url(webview: tauri::Webview, app: tauri::AppHandle, url: Strin
             let link = url.clone();
             // GTK only on its own thread; this command runs elsewhere (async), so waiting here is fine
             app.run_on_main_thread(move || {
-                let done = w.gtk_window().map_err(|e| e.to_string()).and_then(|win| in_front(&win, &link));
+                let done = w
+                    .gtk_window()
+                    .map_err(|e| e.to_string())
+                    .and_then(|win| in_front(&win, &link));
                 let _ = tx.send(done); // quiet: gone only if this command was dropped, then nobody waits
             })
             .map_err(|e| e.to_string())?;
@@ -52,7 +55,9 @@ pub async fn open_url(webview: tauri::Webview, app: tauri::AppHandle, url: Strin
 
 #[cfg(target_os = "linux")]
 fn env_vars() -> Vec<(String, String)> {
-    std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect()
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
 }
 
 /// xdg-open with this computer's environment, not the AppImage's (hostenv.rs).
@@ -60,7 +65,10 @@ fn env_vars() -> Vec<(String, String)> {
 fn xdg_open(url: &str) -> Result<(), String> {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new("xdg-open");
-    cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     for (key, value) in crate::hostenv::changes(&env_vars()).unwrap_or_default() {
         match value {
             Some(v) => cmd.env(key, v),
@@ -68,7 +76,7 @@ fn xdg_open(url: &str) -> Result<(), String> {
         };
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    std::thread::spawn(move || child.wait());  // it may wait for the browser: reaped when it ends
+    std::thread::spawn(move || child.wait()); // it may wait for the browser: reaped when it ends
     Ok(())
 }
 
@@ -112,7 +120,13 @@ mod tests {
     fn only_web_links() {
         assert!(is_web("https://github.com/login/device"));
         assert!(is_web("HTTP://127.0.0.1:8080/"));
-        for bad in ["file:///etc/passwd", "/home/jdoe/a.html", "javascript:alert(1)", "smb://x", ""] {
+        for bad in [
+            "file:///etc/passwd",
+            "/home/jdoe/a.html",
+            "javascript:alert(1)",
+            "smb://x",
+            "",
+        ] {
             assert!(!is_web(bad), "{bad}");
         }
     }

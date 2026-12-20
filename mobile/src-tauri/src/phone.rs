@@ -18,7 +18,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("phone")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
-            _app.manage(Files(_api.register_android_plugin("io.github.bavanda.hpchub", "FilesPlugin")?));
+            _app.manage(Files(
+                _api.register_android_plugin("io.github.bavanda.hpchub", "FilesPlugin")?,
+            ));
             Ok(())
         })
         .build()
@@ -28,7 +30,9 @@ pub fn keep_alive_init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("keepalive")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
-            _app.manage(KeepAlive(_api.register_android_plugin("io.github.bavanda.hpchub", "KeepAlivePlugin")?));
+            _app.manage(KeepAlive(
+                _api.register_android_plugin("io.github.bavanda.hpchub", "KeepAlivePlugin")?,
+            ));
             Ok(())
         })
         .build()
@@ -42,16 +46,28 @@ async fn call<R: Runtime, A: Serialize + Send + 'static>(
     command: &'static str,
     args: A,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || run(handle, command, args)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || run(handle, command, args))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(mobile)]
-fn run<R: Runtime, A: Serialize>(handle: tauri::plugin::PluginHandle<R>, command: &str, args: A) -> Result<Value, String> {
-    handle.run_mobile_plugin::<Value>(command, args).map_err(|e| e.to_string())
+fn run<R: Runtime, A: Serialize>(
+    handle: tauri::plugin::PluginHandle<R>,
+    command: &str,
+    args: A,
+) -> Result<Value, String> {
+    handle
+        .run_mobile_plugin::<Value>(command, args)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(not(mobile))]
-fn run<R: Runtime, A: Serialize>(_handle: tauri::plugin::PluginHandle<R>, _command: &str, _args: A) -> Result<Value, String> {
+fn run<R: Runtime, A: Serialize>(
+    _handle: tauri::plugin::PluginHandle<R>,
+    _command: &str,
+    _args: A,
+) -> Result<Value, String> {
     Err(NOT_HERE.into())
 }
 
@@ -68,10 +84,17 @@ pub struct PickArgs {
 
 /// Android's file picker; the chosen files come back copied into the app's cache: {files: [{name, path, size, mime}]}.
 #[tauri::command]
-pub async fn pick_files<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, multiple: Option<bool>,
-    mime: Option<Vec<String>>) -> Result<Value, String> {
+pub async fn pick_files<R: Runtime>(
+    webview: tauri::Webview<R>,
+    app: AppHandle<R>,
+    multiple: Option<bool>,
+    mime: Option<Vec<String>>,
+) -> Result<Value, String> {
     crate::ipc::main_window(&webview)?;
-    let args = PickArgs { multiple: multiple.unwrap_or(false), mime: mime.unwrap_or_default() };
+    let args = PickArgs {
+        multiple: multiple.unwrap_or(false),
+        mime: mime.unwrap_or_default(),
+    };
     call(files(&app)?, "pick", args).await
 }
 
@@ -83,8 +106,12 @@ struct SaveArgs {
 
 /// Moves a cached file into Downloads/HPC Hub: {uri, place}.
 #[tauri::command]
-pub async fn save_to_downloads<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, path: String,
-    name: String) -> Result<Value, String> {
+pub async fn save_to_downloads<R: Runtime>(
+    webview: tauri::Webview<R>,
+    app: AppHandle<R>,
+    path: String,
+    name: String,
+) -> Result<Value, String> {
     crate::ipc::main_window(&webview)?;
     call(files(&app)?, "save", SaveArgs { path, name }).await
 }
@@ -96,8 +123,12 @@ struct OpenArgs {
 }
 
 #[tauri::command]
-pub async fn open_with<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, path: String,
-    mime: Option<String>) -> Result<Value, String> {
+pub async fn open_with<R: Runtime>(
+    webview: tauri::Webview<R>,
+    app: AppHandle<R>,
+    path: String,
+    mime: Option<String>,
+) -> Result<Value, String> {
     crate::ipc::main_window(&webview)?;
     call(files(&app)?, "open", OpenArgs { path, mime }).await
 }
@@ -128,8 +159,12 @@ struct KeepAliveArgs {
 }
 
 #[tauri::command]
-pub async fn keep_alive<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>, on: bool,
-    text: Option<String>) -> Result<Value, String> {
+pub async fn keep_alive<R: Runtime>(
+    webview: tauri::Webview<R>,
+    app: AppHandle<R>,
+    on: bool,
+    text: Option<String>,
+) -> Result<Value, String> {
     crate::ipc::main_window(&webview)?;
     let handle = app.try_state::<KeepAlive<R>>().ok_or(NOT_HERE)?.0.clone();
     call(handle, "set", KeepAliveArgs { on, text }).await
@@ -148,8 +183,11 @@ struct KeepAliveListenArgs {
 /// screen is off, and {kind: "disconnect"} from the notification. Handled directly in Rust -> Python stdin so they
 /// still work when Android pauses or throttles the WebView in the background.
 #[tauri::command]
-pub async fn keep_alive_listen<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>,
-    channel: Channel<Value>) -> Result<Value, String> {
+pub async fn keep_alive_listen<R: Runtime>(
+    webview: tauri::Webview<R>,
+    app: AppHandle<R>,
+    channel: Channel<Value>,
+) -> Result<Value, String> {
     crate::ipc::main_window(&webview)?;
     let handle = app.try_state::<KeepAlive<R>>().ok_or(NOT_HERE)?.0.clone();
     let app_for_events = app.clone();
@@ -205,7 +243,9 @@ pub fn speech_init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("speech")
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
-            _app.manage(Speech(_api.register_android_plugin("io.github.bavanda.hpchub", "SpeechPlugin")?));
+            _app.manage(Speech(
+                _api.register_android_plugin("io.github.bavanda.hpchub", "SpeechPlugin")?,
+            ));
             Ok(())
         })
         .build()
@@ -222,8 +262,11 @@ struct ListenArgs {
 
 /// Where the progress events go: {kind: start | range | done | stop | error, id, start?, end?}.
 #[tauri::command]
-pub async fn speech_listen<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>,
-    channel: Channel<Value>) -> Result<Value, String> {
+pub async fn speech_listen<R: Runtime>(
+    webview: tauri::Webview<R>,
+    app: AppHandle<R>,
+    channel: Channel<Value>,
+) -> Result<Value, String> {
     crate::ipc::main_window(&webview)?;
     call(speech(&app)?, "listen", ListenArgs { channel }).await
 }
@@ -256,7 +299,13 @@ pub async fn speech_speak<R: Runtime>(
     flush: Option<bool>,
 ) -> Result<Value, String> {
     crate::ipc::main_window(&webview)?;
-    let args = SpeakArgs { id, text, voice, rate: rate.unwrap_or(1.0), flush: flush.unwrap_or(false) };
+    let args = SpeakArgs {
+        id,
+        text,
+        voice,
+        rate: rate.unwrap_or(1.0),
+        flush: flush.unwrap_or(false),
+    };
     call(speech(&app)?, "speak", args).await
 }
 
