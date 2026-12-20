@@ -161,7 +161,7 @@ def owner(peer: tuple, local: tuple) -> int | str | None:
     try:
         if os.name == "nt":
             pid = _win_pid(peer, local)
-            return None if pid is None else (me() if pid == os.getpid() else _win_sid(pid))
+            return None if pid is None else _win_sid(None if pid == os.getpid() else pid)
         if sys.platform == "darwin":
             return _mac_uid(peer, local)
         return peer_uid(peer, local)

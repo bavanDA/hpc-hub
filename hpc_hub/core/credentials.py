@@ -114,7 +114,7 @@ def no_service(e: BaseException) -> bool:
     SecretServiceNotAvailableException, or libsecret's GLib.Error saying the same."""
     if type(e).__name__ == "SecretServiceNotAvailableException":
         return True
-    return sys.platform.startswith("linux") and any(w in str(e).lower() for w in _NO_SERVICE)
+    return any(w in str(e).lower() for w in _NO_SERVICE)
 
 
 def load(cluster_id: str, kind: str) -> Login | None:

@@ -74,15 +74,18 @@ def test_cluster_username_drops_the_campus_email_domain():
 
 
 
-def _no_secret_service(monkeypatch):
-    import secretstorage
-    from secretstorage.exceptions import SecretServiceNotAvailableException
+class SecretServiceNotAvailableException(Exception):
+    """secretstorage's, by name: the module itself is on Linux only."""
 
+
+def _no_secret_service(monkeypatch):
     def dbus_init():
         raise SecretServiceNotAvailableException("Could not connect to D-Bus: org.freedesktop.secrets was not provided")
+    stand_in = types.ModuleType("secretstorage")
+    stand_in.dbus_init = dbus_init
+    monkeypatch.setitem(sys.modules, "secretstorage", stand_in)
     monkeypatch.setattr(credentials, "Secret", None)
     monkeypatch.setattr(credentials.sys, "platform", "linux")
-    monkeypatch.setattr(secretstorage, "dbus_init", dbus_init)
     monkeypatch.setattr(credentials, "_said_no_service", False, raising=False)
     credentials._forget({})
 
