@@ -1,6 +1,8 @@
-# The MSYS2 UCRT64 packages fetch_openconnect_windows.sh installs: name, version, file in
-# https://repo.msys2.org/mingw/ucrt64/, SHA-256. Made by python packaging/openconnect_pins.py lock windows from
-# gcc, binutils, pkgconf, gnutls, libxml2, zlib, lz4 and all they need. Don't edit: run it.
+# What fetch_openconnect_windows.sh builds with. Each MSYS2 package it installs: name, version, file,
+# SHA-256 (the file is in mingw/ucrt64/ or msys/x86_64/ of each mirror). Each they need that the base
+# install of MSYS2 2026-12-16 has: name, version, base. Made by python packaging/openconnect_pins.py
+# lock windows from gcc, binutils, pkgconf, gnutls, libxml2, zlib, lz4; make, diffutils, patch, unzip, curl; and all they need.
+# Don't edit: run it.
 mingw-w64-ucrt-x86_64-binutils 2.47-5 mingw-w64-ucrt-x86_64-binutils-2.47-5-any.pkg.tar.zst 5a7d1127df76c2a06e37659cee57b18a3e4a59b2714e71469aa90049831a667d
 mingw-w64-ucrt-x86_64-brotli 1.2.1-2 mingw-w64-ucrt-x86_64-brotli-1.2.1-2-any.pkg.tar.zst bbb3902c8d814bb32e8dee71859ec8742f74ed94ef3e8d2da23518caf329e168
 mingw-w64-ucrt-x86_64-cc-libs 16.2.0-7 mingw-w64-ucrt-x86_64-cc-libs-16.2.0-7-any.pkg.tar.zst bf7dea230d49527d4634cb959a9e500b0f15f44e8ccfc690b99cba2299f17797
@@ -31,3 +33,12 @@ mingw-w64-ucrt-x86_64-windows-default-manifest 20260815-1 mingw-w64-ucrt-x86_64-
 mingw-w64-ucrt-x86_64-winpthreads 14.0.0.r777.g38da246f8-2 mingw-w64-ucrt-x86_64-winpthreads-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst 69f8c86b48ef19de90537423be321ce315bb0342213532b448330a48d1408f79
 mingw-w64-ucrt-x86_64-zlib 1.4-3 mingw-w64-ucrt-x86_64-zlib-1.4-3-any.pkg.tar.zst 6fdf77245cf360cb487e5494178092fc6108fdc6271f8c058af84cf679be9356
 mingw-w64-ucrt-x86_64-zstd 1.6.0-1 mingw-w64-ucrt-x86_64-zstd-1.6.0-1-any.pkg.tar.zst d3595d9ea9f2f8dc40c497c7386a4a666479833d9b46cc3a4ea8b70cf524e0e5
+diffutils 3.12-1 diffutils-3.12-1-x86_64.pkg.tar.zst 7902c8ce3d4dd69a0f5e98dc9d5c83c17b23314ba486169db57ef6e2835ce3b6
+make 4.4.1-3 make-4.4.1-3-x86_64.pkg.tar.zst af0bdba17f06fe037f0194069adaa31a8fe45f1a11381501896aea1fae37bd5d
+patch 2.8.1-1 patch-2.8.1-1-x86_64.pkg.tar.zst f2cf4b5ad0c87efd42f5c458ec9c1aba573980af4879a485590e153edc4eacf6
+unzip 6.0-7 unzip-6.0-7-x86_64.pkg.tar.zst 24b1db2c9511a002f500666b8077262e9c0f3f7fccc2bf5ccefa02095ece16fd
+bash 5.3.20-3 base
+curl 8.24.0-2 base
+libbz2 1.0.8-5 base
+libiconv 1.19.1-1 base
+libintl 0.22.5-1 base
