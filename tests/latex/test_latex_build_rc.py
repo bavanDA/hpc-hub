@@ -111,6 +111,7 @@ def test_the_pdf_of_a_version_does_not_run_its_latexmkrc(tmp_path):
     assert not (tmp_path / "MARK_rc").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for latexmk")
 def test_the_build_says_a_repositorys_latexmkrc_is_not_used(tmp_path):
     folder, home = paper(tmp_path), tmp_path / "home"
     home.mkdir()

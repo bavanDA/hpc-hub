@@ -4356,7 +4356,7 @@
         },
         "leftOut": {
           "one": "The last build wrote {files}, so it stayed out: commit it by name if you want it",
-          "other": "The last build wrote {files}, so they stayed out: commit them by name if you want them"
+          "other": "The last build wrote {n} of these files, so they stayed out: {files}. Commit one by name if you want it"
         },
         "nowOn": "Now on {branch}",
         "backupOn": "Saved versions go to origin too, as {ref}"
