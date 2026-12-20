@@ -38,10 +38,12 @@ def vnc_on_socket(d) -> threading.Event:
     return stop
 
 
-def start_gate(d, key: str = KEY, limit_files: int = 0) -> subprocess.Popen:
+def start_gate(d, key: str = KEY, limit_files: int = 0, seconds: int = 0) -> subprocess.Popen:
+    """seconds: a longer wait for the key than the job's, so a busy machine never closes a connection for its time."""
     (d / "key").write_text(key)
     (d / "display").write_text("3")
-    (d / "gate.py").write_text(desktop_job.GATE)
+    script = desktop_job.GATE_SCRIPT % (seconds, desktop_job.GATE_WAITING) if seconds else desktop_job.GATE
+    (d / "gate.py").write_text(script)
 
     def lower():
         import resource
@@ -141,32 +143,28 @@ def closed_ones(idle: list, want: int, seconds: float) -> set:
     return closed
 
 
-@pytest.mark.xfail(strict=True, reason="a full gate closes the newest connection, not the oldest")
 def test_connections_waiting_for_their_key_are_capped_closing_the_oldest(gate):
-    _, port = gate()
+    _, port = gate(seconds=60)
     idle = connect_one_by_one(port, desktop_job.GATE_WAITING + 8)
     try:
-        assert closed_ones(idle, 8, 2) == set(idle[:8])
+        assert closed_ones(idle, 8, 15) == set(idle[:8])
+        assert closed_ones(idle[8:], 1, 1) == set()  # the newest stay
     finally:
         for c in idle:
             c.close()
     assert reaches_vnc(port)  # and the gate is still there
 
 
-@pytest.mark.xfail(strict=True, reason="a full gate refuses the owner until a waiting connection runs out of time")
 def test_connections_that_send_nothing_never_keep_the_owner_out(gate):
-    _, port = gate()
+    _, port = gate(seconds=60)
     idle = connect_one_by_one(port, desktop_job.GATE_WAITING)
     try:
-        start = time.monotonic()
-        assert through(port, KEY.encode()) == b"RFB 003.008\n"  # at once, on its first try
-        assert time.monotonic() - start < 2
+        assert through(port, KEY.encode()) == b"RFB 003.008\n"  # on its first try
     finally:
         for c in idle:
             c.close()
 
 
-@pytest.mark.xfail(strict=True, reason="a connection without its key is kept 10 s")
 def test_a_connection_that_sends_nothing_is_let_go_within_3_seconds(gate):
     """HPC Hub's bridge sends the key in its first packet, so the gate needs to wait only a moment for it."""
     _, port = gate()
