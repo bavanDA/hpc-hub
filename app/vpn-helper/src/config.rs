@@ -36,7 +36,13 @@ impl Config {
         for (host, pin) in pins {
             by_host.entry(host.to_ascii_lowercase()).or_default().push(pin);
         }
-        let c = Config { version: 1, users, gateways, domains, pins: by_host };
+        let c = Config {
+            version: 1,
+            users,
+            gateways,
+            domains,
+            pins: by_host,
+        };
         c.check()?;
         Ok(c)
     }
@@ -86,7 +92,10 @@ impl Config {
     /// Did an administrator accept `pin` for gateway `host`?
     pub fn trusts_pin(&self, host: &str, pin: &str) -> bool {
         !pin.is_empty()
-            && self.pins.iter().any(|(h, pins)| h.eq_ignore_ascii_case(host) && pins.iter().any(|p| p == pin))
+            && self
+                .pins
+                .iter()
+                .any(|(h, pins)| h.eq_ignore_ascii_case(host) && pins.iter().any(|p| p == pin))
     }
 
     /// Is `who` (a uid or a SID) one of the users?
@@ -119,7 +128,10 @@ mod sddl_tests {
             gateways: vec!["g.example".into()],
             ..Config::default()
         };
-        assert_eq!(c.pipe_sddl(), "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;S-1-5-21-1-2-3-1001)");
+        assert_eq!(
+            c.pipe_sddl(),
+            "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;S-1-5-21-1-2-3-1001)"
+        );
     }
 }
 
@@ -175,8 +187,15 @@ mod tests {
         for d in ["edu", ".", "..", "a..b", "example.edu;x", ""] {
             assert!(Config::new(users(), gws(), vec![d.into()], vec![]).is_err(), "{d}");
         }
-        for (host, pin) in [("other.example.edu", PIN), ("vpn.example.edu", "pin-sha256:abc="), ("vpn.example.edu", "")] {
-            assert!(Config::new(users(), gws(), vec![], vec![(host.into(), pin.into())]).is_err(), "{host} {pin}");
+        for (host, pin) in [
+            ("other.example.edu", PIN),
+            ("vpn.example.edu", "pin-sha256:abc="),
+            ("vpn.example.edu", ""),
+        ] {
+            assert!(
+                Config::new(users(), gws(), vec![], vec![(host.into(), pin.into())]).is_err(),
+                "{host} {pin}"
+            );
         }
     }
 

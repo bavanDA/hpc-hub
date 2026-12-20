@@ -48,7 +48,12 @@ pub fn script_arg(script: &str, windows: bool) -> Result<String, String> {
 /// The arguments after the program name (the cookie goes on stdin). `--servercert` only with a pin (one an
 /// administrator recorded: protocol::admit), else openconnect checks the certificate, against `cafile` if given.
 pub fn args(up: &Up, script: &str, cafile: Option<&str>) -> Vec<String> {
-    let mut a: Vec<String> = vec!["--protocol".into(), up.protocol.clone(), "--useragent".into(), up.useragent.clone()];
+    let mut a: Vec<String> = vec![
+        "--protocol".into(),
+        up.protocol.clone(),
+        "--useragent".into(),
+        up.useragent.clone(),
+    ];
     if !up.servercert.is_empty() {
         a.push("--servercert".into());
         a.push(up.servercert.clone());
@@ -74,7 +79,11 @@ pub fn args(up: &Up, script: &str, cafile: Option<&str>) -> Vec<String> {
 /// HPCHUB_ROUTES and HPCHUB_DOMAINS, space separated, maybe empty, and HPCHUB_TAG, the tunnel's name (the
 /// script marks the split DNS it adds with it). openconnect passes them on to the script.
 pub fn env(up: &Up) -> [(&'static str, String); 3] {
-    [("HPCHUB_ROUTES", up.routes.join(" ")), ("HPCHUB_DOMAINS", up.domains.join(" ")), ("HPCHUB_TAG", up.name.clone())]
+    [
+        ("HPCHUB_ROUTES", up.routes.join(" ")),
+        ("HPCHUB_DOMAINS", up.domains.join(" ")),
+        ("HPCHUB_TAG", up.name.clone()),
+    ]
 }
 
 #[cfg(test)]
@@ -101,9 +110,19 @@ mod tests {
         assert_eq!(
             a,
             [
-                "--protocol", "anyconnect", "--useragent", "AnyConnect Linux_64 4.10", "--servercert",
-                "pin-sha256:abc=", "--cookie-on-stdin", "--non-inter", "--script", "'/x/hpchub-script.sh'",
-                "--resolve", "vpn.example.edu:192.0.2.7", "https://vpn.example.edu/group",
+                "--protocol",
+                "anyconnect",
+                "--useragent",
+                "AnyConnect Linux_64 4.10",
+                "--servercert",
+                "pin-sha256:abc=",
+                "--cookie-on-stdin",
+                "--non-inter",
+                "--script",
+                "'/x/hpchub-script.sh'",
+                "--resolve",
+                "vpn.example.edu:192.0.2.7",
+                "https://vpn.example.edu/group",
             ]
         );
         assert!(!a.iter().any(|s| s.contains("secret")), "the cookie never goes in argv");
@@ -126,7 +145,10 @@ mod tests {
         let mut u = up();
         u.servercert.clear();
         let a = args(&u, "s", Some("/x/openconnect/cert.pem"));
-        assert!(!a.iter().any(|s| s == "--servercert" || s.starts_with("pin-sha256")), "{a:?}");
+        assert!(
+            !a.iter().any(|s| s == "--servercert" || s.starts_with("pin-sha256")),
+            "{a:?}"
+        );
         let at = a.iter().position(|s| s == "--cafile").expect("--cafile");
         assert_eq!(a[at + 1], "/x/openconnect/cert.pem");
         assert_eq!(a.last().unwrap(), "https://vpn.example.edu/group");
@@ -143,7 +165,10 @@ mod tests {
         let mut u = up();
         u.routes.clear();
         u.domains.clear();
-        assert_eq!(env(&u)[..2], [("HPCHUB_ROUTES", String::new()), ("HPCHUB_DOMAINS", String::new())]);
+        assert_eq!(
+            env(&u)[..2],
+            [("HPCHUB_ROUTES", String::new()), ("HPCHUB_DOMAINS", String::new())]
+        );
     }
 
     #[test]

@@ -34,7 +34,11 @@ pub struct Named {
 
 /// The tunnel's name, checked.
 pub fn check_name(name: &str) -> Result<(), String> {
-    if is_tunnel_name(name) { Ok(()) } else { Err("Not a tunnel name".into()) }
+    if is_tunnel_name(name) {
+        Ok(())
+    } else {
+        Err("Not a tunnel name".into())
+    }
 }
 
 /// What `up` carries. No Debug: it holds the cookie.
@@ -85,7 +89,9 @@ pub fn check_up(up: &Up, config: &Config) -> Result<String, String> {
             return Err(format!("Not a network: {r}"));
         }
         if is_whole_internet(r) {
-            return Err(format!("{r} is the whole internet, not a split route (send no routes for a full tunnel)"));
+            return Err(format!(
+                "{r} is the whole internet, not a split route (send no routes for a full tunnel)"
+            ));
         }
     }
     for d in &up.domains {
@@ -153,8 +159,12 @@ mod tests {
     #[test]
     fn parses_simple_ops() {
         assert!(matches!(parse(r#"{"op": "version"}"#), Ok(Request::Version)));
-        assert!(matches!(parse("{\"op\": \"status\", \"name\": \"yale\"}\n"), Ok(Request::Status(n)) if n.name == "yale"));
-        assert!(matches!(parse(r#"{"op": "down", "name": "wulver", "extra": 1}"#), Ok(Request::Down(n)) if n.name == "wulver"));
+        assert!(
+            matches!(parse("{\"op\": \"status\", \"name\": \"yale\"}\n"), Ok(Request::Status(n)) if n.name == "yale")
+        );
+        assert!(
+            matches!(parse(r#"{"op": "down", "name": "wulver", "extra": 1}"#), Ok(Request::Down(n)) if n.name == "wulver")
+        );
         assert!(parse(r#"{"op": "status"}"#).is_err(), "a name is needed");
         assert!(parse(r#"{"op": "down"}"#).is_err(), "a name is needed");
         assert!(check_name("wulver").is_ok() && check_name("../x").is_err());
@@ -175,7 +185,9 @@ mod tests {
     #[test]
     fn up_defaults() {
         let line = r#"{"op":"up","name":"x","url":"https://vpn.example.edu","cookie":"c","servercert":"","useragent":"","protocol":"gp"}"#;
-        let Ok(Request::Up(u)) = parse(line) else { panic!("not up") };
+        let Ok(Request::Up(u)) = parse(line) else {
+            panic!("not up")
+        };
         assert!(u.resolve.is_empty() && u.routes.is_empty() && u.domains.is_empty());
         assert!(check_up(&u, &gws()).is_ok());
     }
@@ -186,21 +198,33 @@ mod tests {
     fn only_pins_an_administrator_recorded_are_used() {
         let (u, host) = admit(up(), &gws()).unwrap();
         assert_eq!(host, "vpn.example.edu");
-        assert_eq!(u.servercert, "", "no pins recorded: openconnect checks the certificate itself");
+        assert_eq!(
+            u.servercert, "",
+            "no pins recorded: openconnect checks the certificate itself"
+        );
         assert_eq!(u.cookie, "webvpn=abc", "the rest is as sent");
 
         let mut cfg = gws();
-        cfg.pins.insert("vpn.example.edu".into(), vec![OTHER_PIN.into(), PIN.into()]);
+        cfg.pins
+            .insert("vpn.example.edu".into(), vec![OTHER_PIN.into(), PIN.into()]);
         assert_eq!(admit(up(), &cfg).unwrap().0.servercert, PIN);
 
         let mut cfg = gws();
         cfg.pins.insert("vpn.example.edu".into(), vec![OTHER_PIN.into()]);
-        assert_eq!(admit(up(), &cfg).unwrap().0.servercert, "", "another pin for the gateway");
+        assert_eq!(
+            admit(up(), &cfg).unwrap().0.servercert,
+            "",
+            "another pin for the gateway"
+        );
 
         let mut cfg = gws();
         cfg.gateways.push("access.example.org".into());
         cfg.pins.insert("access.example.org".into(), vec![PIN.into()]);
-        assert_eq!(admit(up(), &cfg).unwrap().0.servercert, "", "that pin is another gateway's");
+        assert_eq!(
+            admit(up(), &cfg).unwrap().0.servercert,
+            "",
+            "that pin is another gateway's"
+        );
     }
 
     /// Split DNS only for the DNS suffixes recorded at install time (and the names under them).
@@ -211,17 +235,31 @@ mod tests {
             u.domains = ok.iter().map(|d| d.to_string()).collect();
             assert!(check_up(&u, &gws()).is_ok(), "{ok:?}");
         }
-        for bad in ["example.org", "edu", "notexample.edu", "example.edu.example.com", ".", "..", "com"] {
+        for bad in [
+            "example.org",
+            "edu",
+            "notexample.edu",
+            "example.edu.example.com",
+            ".",
+            "..",
+            "com",
+        ] {
             let mut u = up();
             u.domains = vec!["example.edu".into(), bad.into()];
             assert!(check_up(&u, &gws()).is_err(), "{bad}");
         }
         let mut u = up();
         u.domains = vec!["example.org".into()];
-        assert_eq!(check_up(&u, &gws()).unwrap_err(), "example.org is not a DNS domain this helper was set up for");
+        assert_eq!(
+            check_up(&u, &gws()).unwrap_err(),
+            "example.org is not a DNS domain this helper was set up for"
+        );
         let mut cfg = gws();
         cfg.domains.clear();
-        assert!(check_up(&up(), &cfg).is_err(), "a config without domains allows no split DNS");
+        assert!(
+            check_up(&up(), &cfg).is_err(),
+            "a config without domains allows no split DNS"
+        );
     }
 
     /// Split routes are parts of the internet; a route for all of it is a full tunnel, which is asked for by
@@ -240,7 +278,15 @@ mod tests {
 
     #[test]
     fn rejects_bad_json() {
-        for bad in ["", "nope", "{}", r#"{"op": "reboot"}"#, r#"{"op": "up"}"#, r#"{"op": "up", "url": 1}"#, "[]"] {
+        for bad in [
+            "",
+            "nope",
+            "{}",
+            r#"{"op": "reboot"}"#,
+            r#"{"op": "up"}"#,
+            r#"{"op": "up", "url": 1}"#,
+            "[]",
+        ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }

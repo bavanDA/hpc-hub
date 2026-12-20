@@ -77,6 +77,8 @@ jobs:
           echo "::error::Tick Linux, Windows and macOS to publish: the update file names all three"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # A beta is the next version with this build's number: 0.2.5 released, so 0.2.6-beta.<run>. Newer than the
       # release, older than 0.2.6 itself. Set here only, so every system's build of this run has the same one.
       - name: A beta's version
@@ -148,14 +150,15 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          echo '{"jsonrpc":"2.0","id":1,"method":"app.version"}' |
-            app/src-tauri/binaries/hpc-hub-backend-* | grep '"version"'
+          backend=(app/src-tauri/binaries/hpc-hub-backend-*)
+          echo '{"jsonrpc":"2.0","id":1,"method":"app.version"}' | "${backend[0]}" | grep '"version"'
       - name: Frozen backend has the SSH bridge (the asyncssh login's local ssh commands)
         timeout-minutes: 2
         shell: bash
         run: |
           # no arguments: prints its usage and exits 2
-          { app/src-tauri/binaries/hpc-hub-backend-* --ssh-bridge 2>&1 || true; } | grep usage
+          backend=(app/src-tauri/binaries/hpc-hub-backend-*)
+          { "${backend[0]}" --ssh-bridge 2>&1 || true; } | grep usage
 
       # VPN on Windows and macOS (docs/design/vpn-helper.md): openconnect and the helper go into
       # app/src-tauri/vpn/, which tauri.windows.conf.json / tauri.macos.conf.json ship as <resources>/vpn/.
@@ -291,7 +294,11 @@ jobs:
           security import "$RUNNER_TEMP/signing.p12" -k "$kc" -P "$MACOS_SIGN_P12_PASSWORD" -A -t agg -f pkcs12
           rm -f "$RUNNER_TEMP/signing.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kpw" "$kc" > /dev/null
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          # the keychains already in the list, one per line in quotes, each kept a word of its own
+          keychains=()
+          while IFS= read -r k; do keychains+=("$k"); done \
+            < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"(.*)"$/\1/')
+          security list-keychains -d user -s "$kc" "${keychains[@]}"
           id=$(security find-identity -p codesigning "$kc" | awk '/"HPC Hub Self Signed"/ {print $2; exit}')
           test -n "$id"
           echo "APPLE_SIGNING_IDENTITY=$id" >> "$GITHUB_ENV"
@@ -319,7 +326,7 @@ jobs:
           for bin in "$app/Contents/MacOS/"*; do
             req=$(codesign -dr - "$bin" 2>&1 | tail -1)
             echo "$(basename "$bin"): $req"
-            echo "$req" | grep -q 'certificate root = H"'
+            grep -q 'certificate root = H"' <<< "$req"
           done
       - name: The VPN helper in the Mac app would install the openconnect beside it
         if: runner.os == 'macOS'
@@ -348,7 +355,8 @@ jobs:
   # every test on every system, alongside the installers: nothing is published unless they all pass
   tests:
     if: inputs.publish || inputs.beta
-    uses: ./.github/workflows/test.yml
+    # $/: this repository at this commit (GitHub's self-repository syntax, 2026-07-30)
+    uses: $/.github/workflows/test.yml
     permissions:
       contents: read
 
@@ -366,6 +374,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: built

@@ -60,7 +60,9 @@ pub fn check_url(url: &str, gateways: &[String]) -> Result<String, String> {
 
 /// A network in CIDR form, IPv4 or IPv6 ("10.0.0.0/8", "2001:db8::/32").
 pub fn is_cidr(s: &str) -> bool {
-    let Some((addr, len)) = s.split_once('/') else { return false };
+    let Some((addr, len)) = s.split_once('/') else {
+        return false;
+    };
     if len.is_empty() || len.len() > 3 || !len.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
@@ -102,7 +104,10 @@ pub fn is_pin(s: &str) -> bool {
     s.strip_prefix("pin-sha256:").is_some_and(|b64| {
         b64.len() == 44
             && b64.ends_with('=')
-            && b64.bytes().take(43).all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+            && b64
+                .bytes()
+                .take(43)
+                .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
     })
 }
 
@@ -121,7 +126,8 @@ fn is_gateway_address(ip: IpAddr) -> bool {
 pub fn is_tunnel_name(s: &str) -> bool {
     (1..=32).contains(&s.len())
         && !s.starts_with('-')
-        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 pub fn is_protocol(s: &str) -> bool {
@@ -160,7 +166,9 @@ pub fn is_sid(s: &str) -> bool {
     s.len() <= 200
         && s.strip_prefix("S-1-").is_some_and(|rest| {
             !rest.is_empty()
-                && rest.split('-').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                && rest
+                    .split('-')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
         })
 }
 
@@ -201,9 +209,18 @@ mod tests {
     #[test]
     fn url_allowlist() {
         assert_eq!(check_url("https://vpn.example.edu", &gws()).unwrap(), "vpn.example.edu");
-        assert_eq!(check_url("https://VPN.Example.EDU/group", &gws()).unwrap(), "vpn.example.edu");
-        assert_eq!(check_url("HTTPS://access.example.org/", &gws()).unwrap(), "access.example.org");
-        assert_eq!(check_url("https://vpn.example.edu:443/x?y=1", &gws()).unwrap(), "vpn.example.edu");
+        assert_eq!(
+            check_url("https://VPN.Example.EDU/group", &gws()).unwrap(),
+            "vpn.example.edu"
+        );
+        assert_eq!(
+            check_url("HTTPS://access.example.org/", &gws()).unwrap(),
+            "access.example.org"
+        );
+        assert_eq!(
+            check_url("https://vpn.example.edu:443/x?y=1", &gws()).unwrap(),
+            "vpn.example.edu"
+        );
         assert!(check_url("https://evil.example.com", &gws()).is_err());
         assert!(check_url("https://vpn.example.edu.evil.com", &gws()).is_err());
         assert!(check_url("https://evil.com@vpn.example.edu", &gws()).is_err());
@@ -234,12 +251,31 @@ mod tests {
 
     #[test]
     fn cidrs() {
-        for ok in ["10.0.0.0/8", "128.235.0.0/16", "0.0.0.0/0", "1.2.3.4/32", "2001:db8::/32", "::/0", "::1/128"] {
+        for ok in [
+            "10.0.0.0/8",
+            "128.235.0.0/16",
+            "0.0.0.0/0",
+            "1.2.3.4/32",
+            "2001:db8::/32",
+            "::/0",
+            "::1/128",
+        ] {
             assert!(is_cidr(ok), "{ok}");
         }
         for bad in [
-            "10.0.0.0", "10.0.0.0/33", "10.0.0/8", "10.0.0.0/", "/8", "10.0.0.0/+8", "10.0.0.0/-1",
-            "2001:db8::/129", "host/8", "10.0.0.0/8 ", " 10.0.0.0/8", "10.0.0.0/0008", "",
+            "10.0.0.0",
+            "10.0.0.0/33",
+            "10.0.0/8",
+            "10.0.0.0/",
+            "/8",
+            "10.0.0.0/+8",
+            "10.0.0.0/-1",
+            "2001:db8::/129",
+            "host/8",
+            "10.0.0.0/8 ",
+            " 10.0.0.0/8",
+            "10.0.0.0/0008",
+            "",
         ] {
             assert!(!is_cidr(bad), "{bad}");
         }
@@ -264,12 +300,29 @@ mod tests {
     #[test]
     fn domains_have_two_labels_or_more_and_none_empty() {
         for bad in [
-            ".", "..", "...", "a..b", ".njit.edu", "njit.edu.", "edu", "localhost", "-a.edu", "a-.edu", "a.-b",
-            &format!("{}.edu", "a".repeat(64)), &format!("{}edu", "a.".repeat(126)),
+            ".",
+            "..",
+            "...",
+            "a..b",
+            ".njit.edu",
+            "njit.edu.",
+            "edu",
+            "localhost",
+            "-a.edu",
+            "a-.edu",
+            "a.-b",
+            &format!("{}.edu", "a".repeat(64)),
+            &format!("{}edu", "a.".repeat(126)),
         ] {
             assert!(!is_domain(bad), "{bad}");
         }
-        for good in ["njit.edu", "cs.example-uni.org", "A1.b2", "x.y", &format!("{}.edu", "a".repeat(63))] {
+        for good in [
+            "njit.edu",
+            "cs.example-uni.org",
+            "A1.b2",
+            "x.y",
+            &format!("{}.edu", "a".repeat(63)),
+        ] {
             assert!(is_domain(good), "{good}");
         }
     }
@@ -279,13 +332,28 @@ mod tests {
     #[test]
     fn resolve_is_never_this_computer_or_a_group_address() {
         for ip in [
-            "127.0.0.1", "127.1.2.3", "0.0.0.0", "255.255.255.255", "224.0.0.1", "169.254.1.1", "::1", "::",
-            "ff02::1", "fe80::1", "::ffff:127.0.0.1",
+            "127.0.0.1",
+            "127.1.2.3",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.1",
+            "169.254.1.1",
+            "::1",
+            "::",
+            "ff02::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
         ] {
-            assert!(check_resolve(&format!("vpn.example.edu:{ip}"), "vpn.example.edu").is_err(), "{ip}");
+            assert!(
+                check_resolve(&format!("vpn.example.edu:{ip}"), "vpn.example.edu").is_err(),
+                "{ip}"
+            );
         }
         for ip in ["192.0.2.7", "10.1.2.3", "2001:db8::7", "128.235.1.1"] {
-            assert!(check_resolve(&format!("vpn.example.edu:{ip}"), "vpn.example.edu").is_ok(), "{ip}");
+            assert!(
+                check_resolve(&format!("vpn.example.edu:{ip}"), "vpn.example.edu").is_ok(),
+                "{ip}"
+            );
         }
     }
 
@@ -295,8 +363,14 @@ mod tests {
         assert!(is_pin(&format!("pin-sha256:{b64}")));
         assert!(is_pin("pin-sha256:q+/9Zt0vY1x2abcDEFghijklMNOpqrsTUVwxyz01234="));
         for bad in [
-            "", "pin-sha256:", "pin-sha256:abc=", "sha256:AAAA", &format!("PIN-SHA256:{b64}"), &format!("pin-sha256:{b64}x"),
-            "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-=",
+            "",
+            "pin-sha256:",
+            "pin-sha256:abc=",
+            "sha256:AAAA",
+            &format!("PIN-SHA256:{b64}"),
+            &format!("pin-sha256:{b64}x"),
+            "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-=",
         ] {
             assert!(!is_pin(bad), "{bad}");
         }
@@ -305,10 +379,24 @@ mod tests {
     #[test]
     fn domain_suffixes() {
         let suffixes = vec!["example.edu".to_string(), "Other.ORG".to_string()];
-        for ok in ["example.edu", "EXAMPLE.edu", "cs.example.edu", "a.b.example.edu", "other.org", "x.other.org"] {
+        for ok in [
+            "example.edu",
+            "EXAMPLE.edu",
+            "cs.example.edu",
+            "a.b.example.edu",
+            "other.org",
+            "x.other.org",
+        ] {
             assert!(domain_allowed(ok, &suffixes), "{ok}");
         }
-        for bad in ["edu", "notexample.edu", "example.edu.example.com", "example.org", "org", ""] {
+        for bad in [
+            "edu",
+            "notexample.edu",
+            "example.edu.example.com",
+            "example.org",
+            "org",
+            "",
+        ] {
             assert!(!domain_allowed(bad, &suffixes), "{bad}");
         }
         assert!(!domain_allowed("example.edu", &[]));
@@ -387,7 +475,10 @@ mod props {
     /// host with each letter upper or lower case.
     fn any_case(host: &'static str) -> impl Strategy<Value = String> {
         proptest::collection::vec(any::<bool>(), host.len()).prop_map(move |up| {
-            host.chars().zip(up).map(|(c, u)| if u { c.to_ascii_uppercase() } else { c }).collect()
+            host.chars()
+                .zip(up)
+                .map(|(c, u)| if u { c.to_ascii_uppercase() } else { c })
+                .collect()
         })
     }
 

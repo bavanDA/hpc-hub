@@ -33,7 +33,13 @@ pub struct Install {
 }
 
 pub fn parse(args: &[String]) -> Result<Install, String> {
-    let mut a = Install { users: vec![], gateways: vec![], domains: vec![], pins: vec![], from: PathBuf::new() };
+    let mut a = Install {
+        users: vec![],
+        gateways: vec![],
+        domains: vec![],
+        pins: vec![],
+        from: PathBuf::new(),
+    };
     for (name, value) in options(args, &["user", "gateway", "domain", "pin", "from"])? {
         match name.as_str() {
             "user" => a.users.push(value),
@@ -69,7 +75,11 @@ fn plain_path(rel: &str) -> Result<PathBuf, String> {
     let plain = parts.iter().all(|p| !p.contains('\\'))
         && path.components().count() == parts.len()
         && path.components().all(|c| matches!(c, Component::Normal(_)));
-    if plain { Ok(path) } else { Err(format!("{rel:?} is not a path inside the openconnect folder")) }
+    if plain {
+        Ok(path)
+    } else {
+        Err(format!("{rel:?} is not a path inside the openconnect folder"))
+    }
 }
 
 /// Read every file of `list` from `from` (the app's openconnect folder) and check its SHA-256, before anything is
@@ -84,7 +94,10 @@ fn read_at_most(from: &Path, list: &[(&str, &str, bool)], max: u64) -> Result<Ve
         return Err("this helper was built without the list of files it may install (HPCHUB_VPN_BUNDLE)".into());
     }
     if !list.iter().any(|(p, ..)| *p == openconnect::PROGRAM) {
-        return Err(format!("the list of files this helper may install has no {}", openconnect::PROGRAM));
+        return Err(format!(
+            "the list of files this helper may install has no {}",
+            openconnect::PROGRAM
+        ));
     }
     let mut out = Vec::with_capacity(list.len());
     for (rel, sha, exec) in list {
@@ -100,7 +113,11 @@ fn read_at_most(from: &Path, list: &[(&str, &str, bool)], max: u64) -> Result<Ve
                 src.display()
             ));
         }
-        out.push(Verified { path, bytes, exec: *exec });
+        out.push(Verified {
+            path,
+            bytes,
+            exec: *exec,
+        });
     }
     Ok(out)
 }
@@ -195,12 +212,19 @@ mod platform {
     }
 
     fn launchctl(args: &[&str]) -> Result<(), String> {
-        let out = Command::new("/bin/launchctl").args(args).output().map_err(|e| format!("launchctl: {e}"))?;
+        let out = Command::new("/bin/launchctl")
+            .args(args)
+            .output()
+            .map_err(|e| format!("launchctl: {e}"))?;
         if out.status.success() {
             return Ok(());
         }
         let err = String::from_utf8_lossy(&out.stderr);
-        Err(format!("launchctl {} failed: {}", args[0], err.lines().next().unwrap_or("").trim()))
+        Err(format!(
+            "launchctl {} failed: {}",
+            args[0],
+            err.lines().next().unwrap_or("").trim()
+        ))
     }
 
     fn xml(s: &str) -> String {
@@ -365,13 +389,21 @@ mod platform {
         let icacls = PathBuf::from(root).join("System32").join("icacls.exe");
         let out = Command::new(icacls)
             .arg(dir)
-            .args(["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])
+            .args([
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+                "*S-1-5-32-544:(OI)(CI)F",
+            ])
             .args(["*S-1-5-32-545:(OI)(CI)RX", "/Q"])
             .output()
             .map_err(|e| format!("icacls: {e}"))?;
         if !out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
-            return Err(format!("icacls failed: {}", text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")));
+            return Err(format!(
+                "icacls failed: {}",
+                text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")
+            ));
         }
         Ok(())
     }
@@ -401,15 +433,21 @@ mod platform {
                 Err(e) => return Err(format!("Can't create the service: {e}")),
             }
         };
-        let _ = service.set_description("Runs the VPN tunnel for HPC Hub (openconnect), for the gateways it was set up for.");
-        let restart = ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(5) };
+        let _ = service
+            .set_description("Runs the VPN tunnel for HPC Hub (openconnect), for the gateways it was set up for.");
+        let restart = ServiceAction {
+            action_type: ServiceActionType::Restart,
+            delay: Duration::from_secs(5),
+        };
         let _ = service.update_failure_actions(ServiceFailureActions {
             reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(86400)),
             reboot_msg: None,
             command: None,
             actions: Some(vec![restart.clone(), restart.clone(), restart]),
         });
-        service.start(&[] as &[&OsStr]).map_err(|e| format!("Can't start the service: {e}"))
+        service
+            .start(&[] as &[&OsStr])
+            .map_err(|e| format!("Can't start the service: {e}"))
     }
 
     pub fn install(a: Install) -> Result<(), String> {
@@ -444,7 +482,12 @@ mod platform {
     use super::Install;
 
     pub fn install(a: Install) -> Result<(), String> {
-        let _ = (super::fill, super::openconnect_files, super::remove_dir, super::this_program);
+        let _ = (
+            super::fill,
+            super::openconnect_files,
+            super::remove_dir,
+            super::this_program,
+        );
         crate::config::Config::new(a.users, a.gateways, a.domains, a.pins)?;
         Err("install is for Windows and macOS".into())
     }
@@ -470,8 +513,20 @@ mod tests {
     #[test]
     fn parses_install() {
         let a = parse(&s(&[
-            "--user", "4242", "--gateway", "vpn.example.edu", "--gateway", "b.example.org", "--from", "/r/vpn",
-            "--domain", "example.edu", "--domain", "example.org", "--pin", &format!("vpn.example.edu={PIN}"),
+            "--user",
+            "4242",
+            "--gateway",
+            "vpn.example.edu",
+            "--gateway",
+            "b.example.org",
+            "--from",
+            "/r/vpn",
+            "--domain",
+            "example.edu",
+            "--domain",
+            "example.org",
+            "--pin",
+            &format!("vpn.example.edu={PIN}"),
         ]))
         .unwrap();
         assert_eq!(a.users, ["4242"]);
@@ -482,7 +537,10 @@ mod tests {
         assert!(parse(&s(&["--user", "4242", "--from", "/r"])).is_err());
         assert!(parse(&s(&["--gateway", "g", "--from", "/r"])).is_err());
         assert!(parse(&s(&["--user", "4242", "--gateway", "g"])).is_err());
-        assert!(parse(&s(&["--user", "4242", "--gateway", "g", "--from", "/r", "--pin", PIN])).is_err(), "host=pin");
+        assert!(
+            parse(&s(&["--user", "4242", "--gateway", "g", "--from", "/r", "--pin", PIN])).is_err(),
+            "host=pin"
+        );
     }
 
     struct Temp(PathBuf);
@@ -508,7 +566,10 @@ mod tests {
     }
 
     fn list() -> Vec<(&'static str, String, bool)> {
-        vec![(PROG, sha256::hex(b"bin"), true), ("lib/libx.dylib", sha256::hex(b"lib"), false)]
+        vec![
+            (PROG, sha256::hex(b"bin"), true),
+            ("lib/libx.dylib", sha256::hex(b"lib"), false),
+        ]
     }
 
     fn as_refs<'a>(l: &'a [(&'static str, String, bool)]) -> Vec<(&'static str, &'a str, bool)> {
@@ -526,12 +587,18 @@ mod tests {
         write_verified(&to, &files).unwrap();
         assert_eq!(fs::read_to_string(to.join(PROG)).unwrap(), "bin");
         assert_eq!(fs::read_to_string(to.join("lib/libx.dylib")).unwrap(), "lib");
-        assert!(!to.join("extra.dll").exists(), "a file the build didn't list is never copied");
+        assert!(
+            !to.join("extra.dll").exists(),
+            "a file the build didn't list is never copied"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(to.join(PROG)).unwrap().permissions().mode() & 0o777, 0o755);
-            assert_eq!(fs::metadata(to.join("lib/libx.dylib")).unwrap().permissions().mode() & 0o777, 0o644);
+            assert_eq!(
+                fs::metadata(to.join("lib/libx.dylib")).unwrap().permissions().mode() & 0o777,
+                0o644
+            );
         }
     }
 
@@ -553,20 +620,36 @@ mod tests {
         #[cfg(unix)]
         fs::write(from.join("lib\\libx.dylib"), "lib").unwrap(); // a name on Unix; on Windows, lib/libx.dylib
         let outside = t.0.join("from/outside").to_string_lossy().into_owned();
-        assert!(read_verified(&from, &[]).is_err(), "a helper built without the list installs nothing");
+        assert!(
+            read_verified(&from, &[]).is_err(),
+            "a helper built without the list installs nothing"
+        );
         let prog = format!("lib/../{PROG}");
         let here = format!("./{PROG}");
         for (path, h) in [
-            ("missing", &bin), ("../outside", &bin), (prog.as_str(), &bin), (outside.as_str(), &bin),
-            (here.as_str(), &bin), ("lib//libx.dylib", &lib), ("lib/", &lib), ("", &bin), ("lib\\libx.dylib", &lib),
+            ("missing", &bin),
+            ("../outside", &bin),
+            (prog.as_str(), &bin),
+            (outside.as_str(), &bin),
+            (here.as_str(), &bin),
+            ("lib//libx.dylib", &lib),
+            ("lib/", &lib),
+            ("", &bin),
+            ("lib\\libx.dylib", &lib),
         ] {
             let with_program = [(PROG, bin.as_str(), true), (path, h.as_str(), false)];
             assert!(read_verified(&from, &with_program).is_err(), "{path}");
         }
         let l = list();
         let no_program = [as_refs(&l)[1]];
-        assert!(read_verified(&from, &no_program).is_err(), "the list must have openconnect itself");
-        assert!(read_verified(&from, &as_refs(&l)).is_ok(), "the same files with plain paths");
+        assert!(
+            read_verified(&from, &no_program).is_err(),
+            "the list must have openconnect itself"
+        );
+        assert!(
+            read_verified(&from, &as_refs(&l)).is_ok(),
+            "the same files with plain paths"
+        );
     }
 
     #[test]
@@ -583,7 +666,12 @@ mod tests {
         let l = list();
         let files = read_verified(&from, &as_refs(&l)).unwrap();
         let dir = t.0.join("install");
-        let config = Config { version: 1, users: vec!["4242".into()], gateways: vec!["vpn.example.edu".into()], ..Config::default() };
+        let config = Config {
+            version: 1,
+            users: vec!["4242".into()],
+            gateways: vec!["vpn.example.edu".into()],
+            ..Config::default()
+        };
         fill(&dir, &files, b"helper", &config).unwrap();
         assert_eq!(fs::read_to_string(dir.join("openconnect").join(PROG)).unwrap(), "bin");
         assert_eq!(fs::read(dir.join(HELPER)).unwrap(), b"helper");
@@ -593,7 +681,7 @@ mod tests {
     /// Tests build the helper without HPCHUB_VPN_BUNDLE: its list is empty, so it verifies and installs nothing.
     #[test]
     fn a_helper_built_without_the_list_verifies_and_installs_nothing() {
-        if !bundle::FILES.is_empty() {
+        if !std::hint::black_box(bundle::FILES).is_empty() {
             return; // built with a list (HPCHUB_VPN_BUNDLE set): build.yml checks that one with `verify`
         }
         let (t, _from, _to) = bundle("nolist");

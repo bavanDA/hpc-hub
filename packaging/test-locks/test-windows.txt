@@ -1,5 +1,5 @@
 # The test jobs' Python libraries on windows, Python 3.12. Made by python packaging/lock_deps.py from
-# packaging/requirements-test.txt and requirements-backend.txt, sha256 7cb8ce2f77e539fe00135acb6f9ef768a2c02dc7b2342c4acc09d7cc1b768f5f. Don't edit: change those and run it.
+# packaging/requirements-test.txt and requirements-backend.txt, sha256 b3574234f4b24e645cdc614a7486d061e219ebec1e3b391c716dd7f926f5084a. Don't edit: change those and run it.
 altgraph==0.17.5 \
     --hash=sha256:c87b395dd12fabde9c99573a9749d67da8d29ef9de0125c7f536699b4a9bc9e7 \
     --hash=sha256:f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597
