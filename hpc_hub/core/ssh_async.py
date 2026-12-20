@@ -760,7 +760,20 @@ class AsyncSshMaster(SshMaster):
             # its token, too, below; the owner beside the loop (lsof can take seconds)
             if sock is None or not await asyncio.to_thread(loopback.sock_from_you, sock, "ssh bridge"):
                 return
-            header = await asyncio.wait_for(read_request(reader, self._one_time), 10)
+            older = []
+
+            def check(got: bytes) -> bool:  # an HPC Hub from before one-time tokens brings this bridge's own token
+                if hmac.compare_digest(got, self._one_time.token.encode()):
+                    older.append(True)
+                    return False
+                return self._one_time(got)
+            header = await asyncio.wait_for(read_request(reader, check), 10)
+            if header is None and older:  # it has the token, so it is HPC Hub's: it is told, though still refused
+                said = t("backend.ssh.olderApp")
+                self.log(f"ssh: {said}")
+                writer.write(ssh_bridge.frame(b"e", f"{said}\n".encode()) + ssh_bridge.frame(b"x", b"255"))
+                await writer.drain()
+                return
             if header is None:
                 self.log("ssh: a local program without HPC Hub's token asked to use the connection: refused")
                 return
