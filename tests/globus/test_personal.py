@@ -206,7 +206,6 @@ def test_program_folders_that_are_links_are_kept_out_by_their_real_paths_too(tmp
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason="home is shared read-write")
 def test_home_can_be_copied_from_but_not_written_to(tmp_path):
     """Home is shared read-only: copied from, never written to. Its dot files stay out of reach and the storage
     folders stay read-write. The help says the same."""

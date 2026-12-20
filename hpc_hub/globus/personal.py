@@ -2,15 +2,17 @@
 
 import shlex
 
-# Globus Connect Personal (unpacked in ~) on a login node, sharing home and the given storage folders. Its
+# Globus Connect Personal (unpacked in ~) on a login node, sharing home read-only and the given storage folders
+# (project, scratch) read-write. Its
 # -restrict-paths rules: R/W/N before each path, the longest matching path wins, and a rule covers all inside it.
 #
-# HOME_RULE: how home itself is shared ("rw" read-write, "r" read-only). Never shared, by ~ and by home's real
+# HOME_RULE: how home itself is shared: "r", read-only (copied from, never written to; "rw" would be read-write).
+# Never shared, by ~ and by home's real
 # path: home's dot files and folders (.ssh, .bashrc, .profile, .config, .local...: settings, not data), and
 # RUNS_CODE, the folders in home that programs run from: Globus Connect Personal's own (HPC Hub runs it), ~/bin,
 # the VS Code command line HPC Hub installs (compute/vscode_job.py) and the conda installs a login shell starts;
 # one that is a link is kept out by what it leads to too.
-HOME_RULE = "rw"
+HOME_RULE = "r"
 RUNS_CODE = ("globusconnectpersonal-*", "bin", "vscode_cli", "micromamba", "miniconda*", "anaconda*", "miniforge*",
              "mambaforge*")
 # A storage folder is shared read-write only when it is a folder of yours itself (not a link, which may lead

@@ -1606,7 +1606,7 @@
         "allowUse": "Allow HPC Hub to use {collection}.",
         "allow": "Allow",
         "notRunning": "Globus Connect is not running on {cluster}",
-        "notRunningText": "Start {collection} on the login node? While running, it shares your home, project and scratch folders only with your Globus account.",
+        "notRunningText": "Start {collection} on the login node? While running, it shares your folders only with your Globus account: home can be copied from but not written to, and project and scratch folders are read-write.",
         "startIt": "Start it",
         "cantOpenYet": "Globus can't open this folder yet",
         "letItUse": "Let it use all your Project and Scratch folders on {cluster}, only with your own Globus account.",
@@ -1649,7 +1649,7 @@
         "collectionsNote": "Where Globus finds each cluster's files.",
         "notSet": "Not set",
         "connect": "Globus Connect",
-        "connectNote": "Shares your home, project and scratch folders with your own Globus account.",
+        "connectNote": "Shares your folders with your own Globus account: home can be copied from but not written to, and project and scratch folders are read-write.",
         "advancedSub": "Your own Globus app"
       },
       "setUp": {
@@ -5386,7 +5386,7 @@
         "allowText": "Allow HPC Hub to use {collection}.",
         "allow": "Allow",
         "offlineTitle": "Globus Connect is not running on {cluster}",
-        "offlineText": "Start {collection} on the login node? While running, it shares your home, project and scratch folders only with your Globus account.",
+        "offlineText": "Start {collection} on the login node? While running, it shares your folders only with your Globus account: home can be copied from but not written to, and project and scratch folders are read-write.",
         "startIt": "Start it",
         "hiddenTitle": "Globus can't open this folder yet",
         "hiddenText": "Let it use all your Project and Scratch folders on {cluster}, only with your own Globus account.",
