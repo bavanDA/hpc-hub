@@ -139,7 +139,6 @@ pub fn run(
     listeners: Vec<TcpListener>,
     allow: fn(&TcpStream) -> bool,
 ) -> io::Result<()> {
-    let _ = allow;
     let (events, inbox) = mpsc::channel::<Event>();
     {
         let link = link.clone();
@@ -167,6 +166,9 @@ pub fn run(
         thread::spawn(move || {
             for stream in listener.incoming() {
                 match stream {
+                    // one owner lookup per connection, here and not in the stack's loop; a refused one is dropped:
+                    // closed before anything is forwarded
+                    Ok(s) if !allow(&s) => drop(s),
                     Ok(s) => {
                         if events.send(Event::Accepted(s, i)).is_err() {
                             return;
