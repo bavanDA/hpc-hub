@@ -105,4 +105,14 @@ describe('detailGroups', () => {
     expect(got[1].rows.map((r) => r.value)).toEqual(['8', '8.0 / 32'])
     expect(isWorkFolder({ id: 'workFolder', label: 'Carpeta', value: '/home/jdoe' })).toBe(true)
   })
+  it('puts the wait reason in details for pending jobs', () => {
+    const pending = job({ state: 'PENDING', reason: 'waiting: higher-priority jobs go first' })
+    expect(detailGroups([], pending)).toEqual([{
+      title: '',
+      rows: [
+        { label: 'Job ID', value: '100' },
+        { id: 'reason', label: 'Reason', value: 'Higher-priority jobs go first' },
+      ],
+    }])
+  })
 })

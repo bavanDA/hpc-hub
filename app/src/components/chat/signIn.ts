@@ -12,3 +12,16 @@ export function goesToSignIn(tab: string, signingIn: boolean | null): boolean {
   switched.add(tab)
   return true
 }
+
+const LOGIN_EXPIRED_RE = /\bplease\s+run\s+\/login\b|\blogin\s+reached\s+its\s+time\s+limit\b|\boauth\s+token\s+has\s+expired\b/i
+
+/** Whether the agent's latest reply says its sign-in expired and asks for /login. Returns that item's id, or null. */
+export function needsLoginPrompt(items: readonly { kind: string; id: string; text?: string }[]): string | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'user') continue
+    if ((it.kind === 'text' || it.kind === 'note') && LOGIN_EXPIRED_RE.test(it.text ?? '')) return it.id
+    return null
+  }
+  return null
+}

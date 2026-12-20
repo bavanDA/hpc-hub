@@ -21,7 +21,8 @@ const idNumber = (j: Job) => parseInt(j.job_id, 10) || 0
 export type SortKey = 'id' | 'name' | 'user' | 'queue' | 'state' | 'time' | 'res' | 'su' | 'where'
 const SORT: Record<SortKey, (j: Job) => string | number> = {
   id: idNumber, name: (j) => j.name.toLowerCase(), user: (j) => j.user, queue, state: (j) => j.state,
-  time: (j) => j.seconds, res: (j) => parseInt(j.cpus, 10) || 0, su: (j) => j.su_spent, where: (j) => j.reason || j.where,
+  time: (j) => j.seconds, res: (j) => parseInt(j.cpus, 10) || 0, su: (j) => j.su_spent,
+  where: (j) => (j.state === 'PENDING' ? j.estimated_start || '' : j.where),
 }
 
 export function sortJobs(jobs: Job[], key: SortKey, desc: boolean): Job[] {

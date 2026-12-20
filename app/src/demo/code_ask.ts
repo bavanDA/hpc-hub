@@ -105,6 +105,10 @@ export const answers: Record<string, unknown> = {
     ({ id, state: 'done', chat_id: '7f3c2a10-demo', put_back: [], ...answer(asks[id]) }),
   'terminals.send': () => null,
   'jobs.submit': () => ({ job_id: String(4240000 + Math.floor(Math.random() * 9999)) }),
+  'jobs.submit_script': ({ folder, name }: { folder: string; name: string }) => ({
+    job_id: String(4240000 + Math.floor(Math.random() * 9999)),
+    path: `${(folder || '~').replace(/\/+$/, '')}/${name.trim() || 'job.sh'}`,
+  }),
   'pairing.make': ({ clusters: ids }: { code?: string; clusters?: string[] }) => {
     const matrix = qr()
     const n = matrix.length

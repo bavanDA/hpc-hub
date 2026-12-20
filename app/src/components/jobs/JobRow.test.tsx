@@ -33,17 +33,21 @@ describe('a job row', () => {
   it('names them on the phone too', () => {
     expect(phoneRow).toContain('{j.gpu && ')
   })
-  it('shows the estimated start time for a pending job when Slurm provides one', () => {
+  it('shows the estimated start time instead of wait reason in the where column for a pending job', () => {
+    expect(en.clusters.jobs.columns.where).toBe('Node or estimated start')
     const soon = new Date(Date.now() + 12 * 60_000).toISOString()
     const pendingWithEst = { ...job(''), state: 'PENDING', elapsed: '0:00', elapsed_text: '', where: '(Resources)',
       reason: 'Waiting: not enough free nodes yet', estimated_start: soon }
     const out = renderToStaticMarkup(<table><tbody><JobRow job={pendingWithEst} cols={COLUMNS}
       anyCancel={false} picked={false} onPick={noop} onOpen={noop} onCancel={noop} /></tbody></table>)
-    expect(out).toMatch(/Starts ~1[12] min/)
+    expect(out).toMatch(/In about 1[12] min/)
     expect(out).toContain('Estimated start:')
+    expect(out).not.toContain('Not enough free nodes yet')
+    expect(out).toContain('not started')
     const pendingWithoutEst = { ...pendingWithEst, estimated_start: '' }
     const fallback = renderToStaticMarkup(<table><tbody><JobRow job={pendingWithoutEst} cols={COLUMNS}
       anyCancel={false} picked={false} onPick={noop} onOpen={noop} onCancel={noop} /></tbody></table>)
-    expect(fallback).toContain('not started')
+    expect(fallback).toContain('Not estimated')
+    expect(fallback).not.toContain('Not enough free nodes yet')
   })
 })
