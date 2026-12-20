@@ -233,12 +233,20 @@ def test_merge_reads_a_shared_list_with_odd_shaped_fields(removed, projects):
     assert [p.path for p in merged] == ["/scratch/mygroup/jdoe/p2"] and set(gone) <= {"/x"}
 
 
+@pytest.mark.xfail(strict=True, reason="the odd character is saved as U+FFFD")
 def test_a_name_with_a_lone_surrogate_keeps_the_list_writable(tmp_path):
-    """a shared list is JSON, and JSON can hold a lone surrogate (\\ud800); the list file is still
-    written and reads back, the odd character as U+FFFD."""
+    """a shared list is JSON, and JSON can hold a lone surrogate (\\ud800), which the list file (TOML) can't: that
+    project is left out of the merge, the others are merged and saved; one given here is refused, the file kept."""
+    rows = [{"name": "old\ud800draft", "path": "/home/jdoe/x", "updated": 5},
+            {"name": "thesis", "path": "/home/jdoe/\udcffy", "updated": 5},
+            {"name": "notes", "path": "/home/jdoe/n", "updated": 5}]
+    merged, _ = sync.merge("wulver", [], {}, {"version": 1, "projects": rows, "removed": {}})
     path = tmp_path / "p.toml"
-    store.save([Project("old\ud800draft", "wulver", "/home/jdoe/x")], path)
-    assert [p.name for p in store.load(path)] == ["old\ufffddraft"]
+    store.save(merged, path)
+    assert [(p.name, p.path) for p in store.load(path)] == [("notes", "/home/jdoe/n")]
+    with pytest.raises(ValueError, match="can't be saved"):
+        store.save([*merged, Project("old\ud800draft", "wulver", "/home/jdoe/x")], path)
+    assert [p.name for p in store.load(path)] == ["notes"]
 
 
 @pytest.mark.parametrize("around", ["`{}`", "({})", "{}, then", "{}: the folder", "[{}]", "{}."])

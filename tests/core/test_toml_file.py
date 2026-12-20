@@ -1,6 +1,8 @@
 import tomllib
 from dataclasses import dataclass, field
 
+import pytest
+
 from hpc_hub.core.toml_file import merge, table, toml_value, write_atomic
 
 
@@ -33,6 +35,17 @@ def test_merge_turns_old_hours_into_minutes():
 
 def test_toml_value():
     assert [toml_value(v) for v in (True, False, 3, 'say "hi"', "é")] == ["true", "false", "3", '"say \\"hi\\""', '"é"']
+
+
+@pytest.mark.parametrize("text", ["old\ud800draft", "\udcff", "a\udfffb"])
+@pytest.mark.xfail(strict=True, reason="a lone surrogate is written as U+FFFD, so the saved text isn't what was given")
+def test_text_toml_cant_hold_is_refused_not_changed(text):
+    """TOML holds only real characters, so a lone surrogate (a JSON \\ud800, or an odd byte in a file name) is refused,
+    never written as some other character."""
+    with pytest.raises(ValueError, match="can't be saved"):
+        toml_value(text)
+    kept = "\U0001f600 \x7f"  # a character past U+FFFF and DEL: written as they are
+    assert tomllib.loads("a = " + toml_value(kept))["a"] == kept
 
 
 def test_table_nests_dicts_and_reads_back():
