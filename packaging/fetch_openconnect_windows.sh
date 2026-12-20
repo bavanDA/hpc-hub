@@ -124,7 +124,7 @@ for dll in "$OUT"/*.dll; do
 	mkdir -p "$OUT/licenses/$name"
 	pacman -Qi "$pkg" | grep -E '^(Name|Version|Licenses|URL) ' >"$OUT/licenses/$name/PACKAGE.txt"
 	if [ -d "$MINGW_PREFIX/share/licenses/$name" ]; then
-		cp -r "$MINGW_PREFIX/share/licenses/$name/." "$OUT/licenses/$name/"
+		cp -R "$MINGW_PREFIX/share/licenses/$name/." "$OUT/licenses/$name/"
 	else
 		echo "::warning::no license files for $pkg ($(basename "$dll")) in $MINGW_PREFIX/share/licenses"
 	fi
