@@ -28,13 +28,15 @@ _PUBLIC_KEY = re.compile(r"\b(ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-[\w-]+|sk-[\w.@
 _HEADER = re.compile(r"(?im)^([ \t]*(?:proxy-)?(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)"
                      r"[ \t]*:[ \t]*).+$")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}")
-_URL_LOGIN = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@")
+# (a scheme is a short word: one of at most 32 characters, so a long dotted word is read once, not once per dot)
+_URL_LOGIN = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,31}://)[^/\s:@]+:[^/\s@]+@")
 # key=value, key: value and "key": "value" where the key names a secret (acSamlv2Token=..., "password": "...")
 # (--pass=, --otp=: a flag's dashes; passcode=, pin=: Duo's and a card's codes). A quoted value stays in its quotes,
 # so what follows it is never taken as part of the value when the text is scrubbed again.
 _KEY_VALUE = re.compile(
-    r"""(?i)(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie"""
-    r"""|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)"""
+    # (at most 64 characters each side of the name: a long word full of names is read once, not once per name)
+    r"""(?i)(["']?(?<![\w.-])(?:[\w.-]{0,64}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key"""
+    r"""|cookie|session[_-]?id)[\w.-]{0,64}|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)"""
     # a quoted value up to its closing quote (a backslash escapes one), or to the line's end when it has none (cut)
     r"""(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|\Z)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|\Z)|[^\s,;&"'}\]]+)""")
 _TOKENS = re.compile(
