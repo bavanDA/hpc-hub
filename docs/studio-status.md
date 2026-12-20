@@ -31,7 +31,9 @@ same facts, so it is safe to repeat.
 The token lives only in a GitHub environment secret, never on a laptop, a cluster or any shared machine.
 
 1. **A token.** In the Studio, signed in as the owner: Account, API tokens for agents, New token. Name it
-   `GitHub Actions hpc-hub`, scope **`bugs:write` only**, expiry up to 90 days. It is shown once.
+   `GitHub Actions hpc-hub`, scope **`fixes:write` only**, expiry up to 90 days. It is shown once.
+   `fixes:write` allows nothing but reporting a merge; never give CI `bugs:write` or `bugs:read`, which change or
+   show bugs.
 2. **The environment.** Settings, Environments, New environment `studio`. Deployment branches and tags: **Selected
    branches and tags**, add `main` only. (A job that names an environment that does not exist yet creates it with
    no rules, so create it first.) Or with `gh`:

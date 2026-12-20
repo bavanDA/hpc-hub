@@ -56,7 +56,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 REASONS = {
     400: "the Studio refused the request (does it know this repository?)",
     401: "the token is unknown, expired or revoked: make a new one and set STUDIO_TOKEN again",
-    403: "the token lacks the bugs:write scope",
+    403: "the token lacks the fixes:write scope",
     404: f"the Studio has no {ENDPOINT} (an older Studio?)",
     409: "the Studio has this pull request with another merge commit or time",
     429: "too many requests",

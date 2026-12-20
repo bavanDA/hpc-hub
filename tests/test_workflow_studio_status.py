@@ -3,7 +3,7 @@ main, the owner's Studio is told its number and merge commit, and nothing else. 
 127.0.0.1 (http.server), never a real one; GitHub is a stand-in object. The workflow is read as text, like
 tests/test_workflow_pr_bots.py.
 
-The Studio's side, as assumed here: POST /api/v1/fix-merges with a bearer token of scope bugs:write and the JSON body
+The Studio's side, as assumed here: POST /api/v1/fix-merges with a bearer token of scope fixes:write and the JSON body
 {"repo": "<owner>/<name>", "pr": <number>, "sha": "<40 hex>", "merged_at": "<ISO 8601 UTC>"}; it answers
 {"ok": true, ...} and records a merge once, so a resend changes nothing; errors are {"ok": false, "message": "..."}."""
 
@@ -23,6 +23,7 @@ import studio_status as ss  # noqa: E402
 
 WORKFLOW = (ROOT / ".github" / "workflows" / "studio-status.yml").read_text(encoding="utf-8")
 TOKEN = "hhs_" + "A" * 43
+OTHER_SCOPE = "hhs_" + "C" * 43
 SHA = "0123456789abcdef0123456789abcdef01234567"
 REPO = "jdoe/hpc-hub"
 PRIVATE = "a bug title only the Studio knows"
@@ -102,6 +103,8 @@ class FakeStudio:
         if self.fail:
             status, headers = self.fail.pop(0)
             return self.answer(h, status, {"ok": False, "message": "busy"}, headers)
+        if h.headers.get("Authorization") == f"Bearer {OTHER_SCOPE}":  # a valid token without fixes:write
+            return self.answer(h, 403, {"ok": False, "message": "Forbidden."})
         if h.headers.get("Authorization") != f"Bearer {TOKEN}":
             return self.answer(h, 401, {"ok": False, "message": "Unauthorized."})
         if method != "POST" or h.path != "/api/v1/fix-merges":
@@ -176,7 +179,10 @@ def test_giving_up_after_too_many_busy_answers(studio):
     assert e.value.status == 429 and slept == [120] * 4 and len(fake.requests) == 5
 
 
-@pytest.mark.parametrize("token, status, words", [("hhs_" + "B" * 43, 401, "expired or revoked")])
+@pytest.mark.parametrize(
+    "token, status, words",
+    [("hhs_" + "B" * 43, 401, "expired or revoked"), (OTHER_SCOPE, 403, "lacks the fixes:write scope")],
+)
 def test_a_bad_token_stops_without_retrying(studio, token, status, words):
     fake, client, _ = studio
     other = ss.Studio(client.base, token, sleep=lambda s: None)
