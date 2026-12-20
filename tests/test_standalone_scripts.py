@@ -11,6 +11,7 @@ PKG = Path(__file__).resolve().parent.parent / "hpc_hub"
 ALONE = ["connect/sso.py", "connect/askpass.py", "pdf/readaloud/worker.py", "pdf/readaloud/words_worker.py"]
 
 
+@pytest.mark.source_scan
 @pytest.mark.parametrize("name", ALONE)
 def test_runs_without_the_app(name):
     tree = ast.parse((PKG / name).read_text())

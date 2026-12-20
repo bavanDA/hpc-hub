@@ -27,3 +27,10 @@ def vpn_gateways() -> tuple[str, ...]:
     the VPN helper trusts these."""
     return tuple(h for c in default_clusters() if c.vpn.enabled and c.vpn.gateway
                  for h in (c.vpn.gateway, *site(c.id).vpn_servers))
+
+
+def vpn_domains() -> tuple[str, ...]:
+    """The DNS suffixes the clusters built in send to their VPN's DNS servers (split DNS): the VPN helper is set up
+    with these (and the connecting cluster's own), never more."""
+    return tuple(dict.fromkeys(d.lstrip("~").lower() for c in default_clusters() if c.vpn.enabled and c.vpn.split_tunnel
+                               for d in c.vpn.domains.split()))

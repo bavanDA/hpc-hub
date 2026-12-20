@@ -130,6 +130,7 @@ def test_the_desktop_lock_and_tools_say_it_by_key():
     assert said(research.token_error("HTTP 401: Bad credentials"))["$t"] == "backend.research.tokenRefused"
 
 
+@pytest.mark.source_scan
 def test_every_key_made_from_parts_is_in_the_words_file():
     """The keys built at run time (a reason, a state, a row, a day) aren't seen by test_text's scan of t("...")."""
     keys = ([f"backend.jobs.reason.{k}" for _, k in job_text.REASONS]

@@ -42,7 +42,8 @@ EXAMPLE_VARS = {
 }
 BAD_ROUTES = ["10.0.0.0/33", "10.0.0/8", "256.1.1.1/8", "010.0.0.0/8", "10.0.0.0/", "10.0.0.0/08",
               "1.2.3.4/8/9", "1.2.3.4/x", "*", "fe80::/129", "fe80::zz/64", "10.0.0.0;reboot"]
-BAD_DOMAINS = ["a;b", "$(id)", "x/y", "*"]
+# no empty label and no single label (a whole top-level domain's names would go to the VPN's DNS servers)
+BAD_DOMAINS = ["a;b", "$(id)", "x/y", "*", ".", "..", "a..b", ".njit.edu", "njit.edu.", "edu", "localhost"]
 
 
 def all_lengths():
@@ -198,7 +199,7 @@ def test_sh_split_dns_refuses_bad_input(run_sh, extra):
 
 
 @posix_only
-@pytest.mark.parametrize("domain", ["..", ".njit.edu", "njit.edu.", "a..b"])
+@pytest.mark.parametrize("domain", ["..", ".njit.edu", "njit.edu.", "a..b", "edu", "."])
 def test_sh_split_dns_refuses_odd_domains(run_sh, domain):
     proc, seen = run_sh("", domain, INTERNAL_IP4_DNS="10.0.0.1")
     assert proc.returncode == 2 and seen is None
@@ -278,7 +279,8 @@ def test_js_split_dns_rule():
 def test_js_split_dns_refuses_bad_input():
     bad = [["njit.edu", "", "10.0.0.1"], ["njit.edu", "Wulver", "10.0.0.1"], ["njit.edu", "a'b", "10.0.0.1"],
            ["njit.edu", "x", "10.0.0.1';reboot"], ["njit'.edu", "x", "10.0.0.1"], ["..", "x", "10.0.0.1"],
-           ["njit.edu.", "x", "10.0.0.1"], ["njit.edu", "x", "$(id)"]]
+           ["njit.edu.", "x", "10.0.0.1"], ["njit.edu", "x", "$(id)"], ["edu", "x", "10.0.0.1"],
+           ["njit.edu com", "x", "10.0.0.1"], [".", "x", "10.0.0.1"]]
     for case, result in zip(bad, dns_command_js([[*c, "connect", "C:\\Windows"] for c in bad])):
         assert "error" in result, case
 
