@@ -14,7 +14,7 @@ from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..files import remote_fs
-from .git_shell import SEP, g, parts, run
+from .git_shell import g, marks, run
 
 MAX_TEXT = 4000
 MAX_NOTES = 2000
@@ -22,8 +22,9 @@ MAX_NOTES = 2000
 
 def _where(ssh: SshMaster, folder: str) -> tuple[str, str, str]:
     """(notes.json's path, git's user name, the repository's top)."""
-    p = parts(run(ssh, f"{g(folder)} rev-parse --absolute-git-dir; echo {SEP}; {g(folder)} config user.name; "
-                       f"id -un; echo {SEP}; {g(folder)} rev-parse --show-toplevel; true"), 3)
+    m = marks()
+    p = m.parts(run(ssh, f"{g(folder)} rev-parse --absolute-git-dir; echo {m.sep}; {g(folder)} config user.name; "
+                       f"id -un; echo {m.sep}; {g(folder)} rev-parse --show-toplevel; true"), 3)
     who = [x for x in p[1].splitlines() if x.strip()]
     return posixpath.join(p[0].strip(), "hpc-hub", "notes.json"), (who[0] if who else ""), p[2].strip()
 

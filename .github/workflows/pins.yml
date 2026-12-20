@@ -1,0 +1,40 @@
+name: Pins
+
+# Each week: test.yml's Fedora digest and the lints' Rust (RUST_LINT_TOOLCHAIN) against what
+# Docker Hub and static.rust-lang.org name now (.github/ci/pins_outdated.py; Fedora only once latest moved on from
+# the pin more than 14 days ago). Red, saying what to change, until someone moves them;
+# a server that didn't answer is its own message. No secrets, read-only; on a pull request that changes the check,
+# it runs too, as a note.
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/ci/pins_outdated.py"
+      - ".github/workflows/pins.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pins-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  outdated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      # the runner's Python 3.12 (tomllib); only the standard library. Each pin its own step, so each shows apart
+      - name: test.yml's Fedora digest is not long behind latest
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        run: python3 .github/ci/pins_outdated.py fedora
+      - name: The lints' Rust is the newest stable
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        run: python3 .github/ci/pins_outdated.py rust

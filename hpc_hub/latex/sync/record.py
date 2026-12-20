@@ -7,14 +7,15 @@ import shlex
 from ...core import applog
 from ...core.ssh import SshMaster
 from ...files import remote_fs
-from ..git_shell import SEP, g, parts, run
+from ..git_shell import g, marks, run
 
 ORIG, ASIDE = "refs/hpc-hub/sync/orig", "refs/hpc-hub/sync/aside"
 
 
 def where(ssh: SshMaster, folder: str) -> tuple[str, str]:
-    p = parts(run(ssh, f"{g(folder)} rev-parse --show-toplevel; echo {SEP}; {g(folder)} rev-parse --absolute-git-dir"),
-              2)
+    m = marks()
+    p = m.parts(run(ssh, f"{g(folder)} rev-parse --show-toplevel; echo {m.sep}; "
+                         f"{g(folder)} rev-parse --absolute-git-dir"), 2)
     return p[0].strip(), p[1].strip()
 
 

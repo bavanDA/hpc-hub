@@ -57,4 +57,4 @@ def test_write_atomic_makes_the_folder(tmp_path):
     path = tmp_path / "a" / "b.toml"
     write_atomic(path, "x = 1\n")
     assert path.read_text() == "x = 1\n"
-    assert not path.with_suffix(".tmp").exists()
+    assert not list(path.parent.glob("*.tmp"))

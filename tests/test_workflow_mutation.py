@@ -330,3 +330,11 @@ def test_each_run_keeps_its_exit_code_for_the_summary(name, tool):
     assert f'echo "$code" > "$RUNNER_TEMP/{tool}-exit"' in j and "|| code=$?" in j
     assert f'"$RUNNER_TEMP/{tool}-exit" >> "$GITHUB_STEP_SUMMARY"' in j
     assert "ended with" not in j  # a failed run is not swallowed by an echo
+
+
+def test_strykers_backup_of_app_is_outside_app():
+    """--inPlace backs the whole of app/ up into tempDirName first, test files too. Left at app/.stryker-tmp, Vitest
+    found those copies, whose ../../hpc_hub/locales/en.json is not there: the first test run failed and no mutant was
+    tested (PR #70). The backup goes to the runner's temp folder, which no test run looks in."""
+    run = code(job("typescript"))
+    assert '--tempDirName "$RUNNER_TEMP/stryker-tmp"' in run

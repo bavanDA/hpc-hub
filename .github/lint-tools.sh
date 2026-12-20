@@ -12,7 +12,7 @@ cd "$dir"
 
 fetch() {  # <url> <sha256>
   local file=${1##*/}
-  curl -fsSL --retry 3 -o "$file" "$1"
+  curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$file" "$1"
   echo "$2  $file" | sha256sum --check --quiet --strict -
 }
 

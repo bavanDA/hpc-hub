@@ -214,10 +214,6 @@ def test_any_damaged_backup_file_is_refused_with_a_backup_error(home, monkeypatc
         pytest.fail(f"case {case}: a damaged file opened")
 
 
-@pytest.mark.xfail(strict=True, reason="unseal() checks only the range of scrypt's n and not that it is a power of 2, "
-                   "nor the nonce's size: hashlib.scrypt and AESGCM then raise a bare ValueError ('n must be a power "
-                   "of 2.', 'Nonce must be between 8 and 128 bytes'), not BackupError, and the import dialog shows it; "
-                   "one changed byte in the header's n (2**15 -> 22768) is enough")
 @pytest.mark.parametrize("change", [{"kdf": {"name": "scrypt", "n": 22768, "r": 8, "p": 1}}, {"nonce": ""},
                                     {"nonce": "AAAA"}, {"nonce": base64.b64encode(b"x" * 200).decode()}])
 def test_a_backup_whose_header_sizes_are_damaged_is_not_ours(home, change):
@@ -240,9 +236,6 @@ def test_contents_and_passwords_of_any_characters_come_back_whole(home):
             backup.unseal(blob, password + "x")
 
 
-@pytest.mark.xfail(strict=True, reason="settings_backup.summary reads x['kind'] of every login without the check "
-                   "restore() makes (a dict with cluster and kind), so a backup whose logins list holds one without "
-                   "a kind, or a non-dict, raises KeyError/AttributeError in the import dialog")
 @pytest.mark.parametrize("odd", [{"cluster": "wulver"}, "wulver/ssh", None, {"kind": "ssh"}])
 def test_a_backup_with_an_odd_login_still_says_what_it_holds(home, odd):
     """Test plan A19: "Settings backup: ... damaged file, file from a newer version, import over existing settings".
@@ -253,13 +246,11 @@ def test_a_backup_with_an_odd_login_still_says_what_it_holds(home, odd):
     assert backup.restore(contents)["logins"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="restore() names its aside folder by the second (before-import-%Y%m%d-%H%M%S) "
-                   "and copies over what is in it, so a second import in the same second puts the first import's "
-                   "files aside in place of the settings from before: those are lost")
 def test_two_imports_in_one_second_keep_the_settings_from_before_both(home, monkeypatch):
     """settings_backup.restore: "The settings there now are moved aside first ... so nothing is lost"."""
     config, _ = home
-    monkeypatch.setattr(backup.time, "strftime", lambda fmt, *a: time.strftime(fmt, time.localtime(1_800_000_000)))
+    real = time.strftime  # backup.time is the time module: the stand-in must not call itself
+    monkeypatch.setattr(backup.time, "strftime", lambda fmt, *a: real(fmt, time.localtime(1_800_000_000)))
     backup.restore({"files": {"app.toml": '[app]\nappearance = "light"\n'}})
     backup.restore({"files": {"app.toml": '[app]\nappearance = "frost"\n'}})
     kept = sorted(p.read_text() for p in config.glob("before-import-*/app.toml"))
@@ -275,7 +266,8 @@ def test_an_imported_file_name_never_leaves_the_settings_folder(home, tmp_path):
     odd = "./\\~-_ " + ("" if sys.platform == "win32" else ":")
     names = {random_text(rng, 12, string.ascii_letters + odd, least=1) + rng.choice([".toml", ".json", ""])
              for _ in range(CASES)}
-    backup.restore({"files": {n: "x = 1\n" for n in names}, "logins": []})
+    # each file reads as what its name says (restore refuses one that doesn't)
+    backup.restore({"files": {n: '{"x": 1}' if n.endswith(".json") else "x = 1\n" for n in names}, "logins": []})
     for p in set(tmp_path.rglob("*")) - before:
         assert p.parent == config or config in p.parents, p
         if p.parent == config:

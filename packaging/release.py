@@ -18,6 +18,8 @@ import base64
 import binascii
 import hashlib
 import json
+import os
+import re
 import shutil
 import sys
 import time
@@ -49,7 +51,8 @@ def as_minisign(signature: str) -> str | None:
     return "\n".join(lines) + "\n"
 
 
-def collect(src: Path, out: Path, version: str, notes: str, date: str, beta: bool = False) -> dict:
+def collect(src: Path, out: Path, version: str, notes: str, date: str, beta: bool = False,
+            commit: str | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     base = f"https://github.com/{REPO}/releases/download/{'beta' if beta else f'v{version}'}"
     platforms, sums = {}, []
@@ -89,6 +92,12 @@ def collect(src: Path, out: Path, version: str, notes: str, date: str, beta: boo
             raise SystemExit(f"{script} has no line {plain!r} to turn into the beta's")
         (out / script).write_text(text.replace(plain, beta_line) if beta else text, encoding="utf-8", newline="")
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n")
+    if commit is not None:
+        # the commit it was built from, in the release itself (attested with the rest): a tag can be moved, and the
+        # beta tag stays behind when GitHub refuses to move it, so the Quick fix workflow compares with this
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise SystemExit(f"Not a commit: {commit!r}")
+        (out / "source.json").write_text(json.dumps({"version": version, "commit": commit}) + "\n")
     return latest
 
 
@@ -97,4 +106,5 @@ if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if a != "--beta"]
     src, out, version = Path(args[0]), Path(args[1]), args[2]
     notes = Path(args[3]).read_text().strip() if len(args) > 3 else ""
-    collect(src, out, version, notes, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), beta=beta)
+    collect(src, out, version, notes, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), beta=beta,
+            commit=os.environ.get("GITHUB_SHA"))  # set in every workflow run
