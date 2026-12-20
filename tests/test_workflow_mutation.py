@@ -4,6 +4,7 @@ tests/test_workflow_attestations.py: CI's test runs have no YAML library."""
 
 import configparser
 import json
+import os
 import re
 import subprocess
 import sys
@@ -118,16 +119,48 @@ def test_the_files_each_tool_mutates():
     assert mutation.rust_crates(["app/vpn-helper/src/dns.rs"]) == ["app/vpn-helper"]
 
 
-def test_a_module_is_tested_with_its_own_folder_of_tests(tmp_path):
-    for d in ("tests/core", "tests/api"):
-        (tmp_path / d).mkdir(parents=True)
-    assert mutation.python_tests(["hpc_hub/core/stall.py", "hpc_hub/api/methods/files.py"], tmp_path) == [
-        "tests/api/", "tests/core/"]
-    assert mutation.python_tests(["hpc_hub/globus/api.py"], tmp_path) == ["tests/"]  # no folder of its own
-    assert mutation.python_tests(["hpc_hub/core/x.py", "hpc_hub/__init__.py"], tmp_path) == ["tests/"]
-    # the real layout: every feature folder has its tests folder (CONTRIBUTING.md)
-    for area in ("core", "files", "compute", "agents"):
-        assert mutation.python_tests([f"hpc_hub/{area}/x.py"]) == [f"tests/{area}/"]
+def _tree(root: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    return root
+
+
+def test_a_module_is_tested_with_the_tests_that_import_it(tmp_path):
+    """Only the test files that import a changed module (themselves, or through a helper of tests/) run against its
+    mutants: the whole of tests/ took the run past its time and stopped at the first test that fails only in
+    mutmut's copy."""
+    _tree(tmp_path, {
+        "tests/core/test_a.py": "from hpc_hub.core import stall\n",
+        "tests/core/test_b.py": "import hpc_hub.core.stall as s\n",
+        "tests/files/helpers.py": "from hpc_hub.core.stall import run\n",
+        "tests/files/test_c.py": "from tests.files import helpers\n",
+        "tests/api/test_d.py": "def test(monkeypatch):\n    monkeypatch.setattr('hpc_hub.core.stall.run', None)\n",
+        "tests/api/test_e.py": "from hpc_hub.core import stallion\n",
+        "tests/test_f.py": "import os\n",
+        "tests/clusters/test_g.py": "from hpc_hub.clusters import wulver\n",
+        "tests/core/test_h.py": "from hpc_hub.core import (\n    paths,\n    stall,\n)\n",
+    })
+    assert mutation.python_tests(["hpc_hub/core/stall.py"], tmp_path) == [
+        "tests/api/test_d.py", "tests/core/test_a.py", "tests/core/test_b.py", "tests/core/test_h.py",
+        "tests/files/test_c.py"]
+    # a package's __init__ runs for every import of the package or of a module in it
+    assert mutation.python_tests(["hpc_hub/clusters/__init__.py"], tmp_path) == ["tests/clusters/test_g.py"]
+    assert mutation.python_tests(["hpc_hub/core/stall.py", "hpc_hub/clusters/__init__.py"], tmp_path) == [
+        "tests/api/test_d.py", "tests/clusters/test_g.py", "tests/core/test_a.py", "tests/core/test_b.py",
+        "tests/core/test_h.py", "tests/files/test_c.py"]
+
+
+def test_a_module_no_test_imports_is_tested_with_every_test(tmp_path):
+    _tree(tmp_path, {"tests/core/test_a.py": "from hpc_hub.core import stall\n", "tests/test_b.py": "x = (\n"})
+    assert mutation.python_tests(["hpc_hub/globus/api.py"], tmp_path) == ["tests/"]  # the mapping is unknown
+    assert mutation.python_tests(["hpc_hub/core/stall.py", "hpc_hub/globus/api.py"], tmp_path) == ["tests/"]
+
+
+def test_the_real_tests_of_a_module_are_files_that_exist():
+    got = mutation.python_tests(["hpc_hub/core/stall.py"])
+    assert "tests/core/test_stall.py" in got and "tests/" not in got
+    assert all((mutation.ROOT / t).is_file() and Path(t).name.startswith("test_") for t in got)
 
 
 def test_the_mutmut_config_names_the_files_and_tests():
@@ -156,8 +189,8 @@ def test_targets_reads_the_pull_requests_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(mutation, "changed", lambda base: ["hpc_hub/core/stall.py", "app/src/rpc.ts",
                                                           "app/src/nav.ts", "app/vpn-helper/src/dns.rs"])
     lines = dict(line.split("=", 1) for line in mutation.targets("origin/main").splitlines())
-    assert lines == {"python": "hpc_hub/core/stall.py", "python_tests": "tests/core/", "ts": "src/rpc.ts,src/nav.ts",
-                     "rust": "app/vpn-helper"}
+    assert lines["python"] == "hpc_hub/core/stall.py" and lines["ts"] == "src/rpc.ts,src/nav.ts"
+    assert "tests/core/test_stall.py" in lines["python_tests"].split() and lines["rust"] == "app/vpn-helper"
     monkeypatch.setattr(mutation, "changed", lambda base: [f"hpc_hub/core/m{i}.py" for i in range(20)])
     assert len(mutation.targets("origin/main").splitlines()[0].split("=")[1].split()) == mutation.MOST
 
@@ -359,3 +392,53 @@ def test_each_run_keeps_its_exit_code_for_the_summary(name, tool):
     assert f'echo "$code" > "$RUNNER_TEMP/{tool}-exit"' in j and "|| code=$?" in j
     assert f'"$RUNNER_TEMP/{tool}-exit" >> "$GITHUB_STEP_SUMMARY"' in j
     assert "ended with" not in j  # a failed run is not swallowed by an echo
+
+
+GUARDED = {"tests/__init__.py": "", "tests/test_mixed.py": (
+    "def test_fails_only_here():\n    assert False, 'reads something the copy lacks'\n\n\n"
+    "def test_fine():\n    assert True\n")}
+
+
+def _pytest(root: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", "-p",
+                           "tests.mutmut_guard", "tests/test_mixed.py"], cwd=root, capture_output=True, text=True,
+                          env={**os.environ, "PYTHONPATH": str(ROOT), **env}, timeout=120)
+
+
+def test_a_test_that_fails_only_in_mutmuts_copy_is_listed_and_the_run_goes_on(tmp_path):
+    root = _tree(tmp_path / "copy", GUARDED)
+    left = tmp_path / "left-out.txt"
+    stats = _pytest(root, {"MUTANT_UNDER_TEST": "stats", "HPC_HUB_MUTMUT_LEFT_OUT": str(left)})
+    assert stats.returncode == 0 and "1 passed" in stats.stdout and "1 skipped" in stats.stdout, stats.stdout
+    lines = left.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1 and lines[0].startswith("tests/test_mixed.py::test_fails_only_here\tcall\t")
+    assert "reads something the copy lacks" in lines[0]
+    mutant = _pytest(root, {"MUTANT_UNDER_TEST": "hpc_hub.core.stall.x_run__mutmut_1",
+                            "HPC_HUB_MUTMUT_LEFT_OUT": str(left)})
+    assert mutant.returncode == 0 and "1 passed" in mutant.stdout and "1 deselected" in mutant.stdout, mutant.stdout
+    assert left.read_text(encoding="utf-8").splitlines() == lines  # said once
+
+
+def test_outside_a_mutation_run_a_failing_test_still_fails(tmp_path):
+    root = _tree(tmp_path / "copy", GUARDED)
+    assert _pytest(root, {"MUTANT_UNDER_TEST": "", "HPC_HUB_MUTMUT_LEFT_OUT": ""}).returncode == 1
+    left = tmp_path / "left-out.txt"
+    assert _pytest(root, {"MUTANT_UNDER_TEST": "stats", "HPC_HUB_MUTMUT_LEFT_OUT": ""}).returncode == 1
+    assert _pytest(root, {"MUTANT_UNDER_TEST": "fail", "HPC_HUB_MUTMUT_LEFT_OUT": str(left)}).returncode == 1
+    assert not left.exists()
+
+
+def test_the_python_job_lists_the_tests_left_out(tmp_path, capsys):
+    results, ended, left = tmp_path / "results.txt", tmp_path / "exit", tmp_path / "left-out.txt"
+    results.write_text("    m.x_f__mutmut_1: killed\n    m.x_f__mutmut_2: survived\n")
+    ended.write_text("0\n")
+    left.write_text("tests/core/test_a.py::test_x\tcall\tAssertionError: assert 1 == 2\n")
+    code, text = run_summary(capsys, "mutmut", results, ended, left)
+    assert code == 0 and "1 of 2 mutants were not caught" in text
+    assert "1 test fails only in mutmut's copy" in text and "`tests/core/test_a.py::test_x`" in text
+    assert "AssertionError: assert 1 == 2" in text
+    python = job("python")
+    assert python.count("HPC_HUB_MUTMUT_LEFT_OUT: ${{ runner.temp }}/mutmut-left-out.txt") == 1
+    assert 'mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" "$HPC_HUB_MUTMUT_LEFT_OUT"' in python
+    conftest = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+    assert 'pluginmanager.register(mutmut_guard' in conftest
