@@ -31,6 +31,6 @@ def stop(ssh: SshMaster, folder: str) -> dict:
     run(ssh, f"{G} reset -q --hard {shlex.quote(st['orig'])}")
     if st["aside"]:
         ids = f"{shlex.quote(st['orig'])} {shlex.quote(st['aside'])}"
-        run(ssh, f"cd {root} && {G} diff --binary --no-color {ids} | {ENV} git apply --binary -")
+        run(ssh, f"cd {root} && {G} diff --binary --no-color --no-ext-diff {ids} | {ENV} git apply --binary -")
     clear(ssh, st)
     return {"stopped": True, "kept": False}

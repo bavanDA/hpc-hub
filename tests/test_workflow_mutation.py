@@ -474,3 +474,11 @@ def test_a_run_with_no_mutant_shows_how_it_knows():
     listing = 'cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --list > "$RUNNER_TEMP/mutants/$name/listed"'
     assert listing in rs and rs.index(listing) < rs.index("--output")
     assert 'echo "$listed" > "$RUNNER_TEMP/mutants/$name/listed-exit"' in rs
+
+
+def test_strykers_backup_of_app_is_outside_app():
+    """--inPlace backs the whole of app/ up into tempDirName first, test files too. Left at app/.stryker-tmp, Vitest
+    found those copies, whose ../../hpc_hub/locales/en.json is not there: the first test run failed and no mutant was
+    tested (PR #70). The backup goes to the runner's temp folder, which no test run looks in."""
+    run = code(job("typescript"))
+    assert '--tempDirName "$RUNNER_TEMP/stryker-tmp"' in run

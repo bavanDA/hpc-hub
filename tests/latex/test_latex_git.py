@@ -40,14 +40,14 @@ def test_git_on_local_repo(tmp_path):
     i = git.info(sh, str(repo))
     assert i.root == str(repo) and i.branch == "main"
     assert i.remotes == {"origin": "git@github.com:me/paper.git"}
-    assert i.changes == [" M main.tex"] and i.history[0].subject == "first"
+    assert i.changes == [git.Change(" M", "main.tex")] and i.history[0].subject == "first"
     assert "first" in git.show(sh, str(repo), i.history[0].hash)
     assert git.info(sh, str(tmp_path)).root == ""
     (repo / "main.aux").write_text("junk")
     sh.run(f"git -C {repo} config user.name T && git -C {repo} config user.email t@x")
     git.commit_all(sh, str(repo), "second")
     after = git.info(sh, str(repo))
-    assert after.history[0].subject == "second" and after.changes == ["?? main.aux"]
+    assert after.history[0].subject == "second" and after.changes == [git.Change("??", "main.aux")]
 
 
 def test_info_on_a_repository_without_commits(tmp_path):
@@ -57,7 +57,7 @@ def test_info_on_a_repository_without_commits(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "main.tex").write_text("x")
     i = git.info(LocalShell(), str(tmp_path))
-    assert i.root == str(tmp_path) and i.history == [] and any("main.tex" in c for c in i.changes)
+    assert i.root == str(tmp_path) and i.history == [] and any(c.path == "main.tex" for c in i.changes)
 
 
 def test_a_failed_version_pdf_is_explained():
