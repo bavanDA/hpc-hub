@@ -9,6 +9,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from .paths import runtime_dir
+from .text import t
 
 # what no setting holds: the settings dialog refuses these in any text (api/methods/cluster_settings.py), and one in
 # a value that ends up in a command (an #SBATCH line, an ssh option) would start another line
@@ -78,9 +79,12 @@ def table(out: list[str], name: str, data: dict) -> None:
 
 # held while a file is written and put in place: two saves at once (the projects' sharing in the background and a
 # change from the window) take turns, as Windows refuses to replace a file that another replace has open
-SAVING = threading.Lock()
+SAVING = threading.RLock()
 LOCK_FILE = "saving.lock"  # in the runtime folder (yours only): the same turns between HPC Hub's processes
+LOCK_BESIDE = ".hpc-hub-saving.lock"  # in the saved file's folder, when the runtime folder can't be used
 LOCK_WAIT = 60  # seconds a save waits for another process's before it fails
+STALE = 10 * 60  # seconds after which a temporary file is a stopped save's, not one still being written
+_held = threading.local()  # this thread's depth of saving(): a save inside a save already has the turn
 
 
 def tmp_beside(path: Path) -> Path:
@@ -89,22 +93,30 @@ def tmp_beside(path: Path) -> Path:
     return path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
 
 
-def _lock(fd: int) -> None:
+def _try_lock(fd: int) -> bool:
     if os.name == "nt":
         import msvcrt
-        import time
-        deadline = time.monotonic() + LOCK_WAIT
-        while True:
-            try:
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                return
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(0.05)
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
     import fcntl
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def _lock(fd: int, path: Path) -> None:
+    import time
+    deadline = time.monotonic() + LOCK_WAIT
+    while not _try_lock(fd):
+        if time.monotonic() > deadline:
+            raise TimeoutError(str(t("backend.core.saveWaited", path=str(path), seconds=LOCK_WAIT)))
+        time.sleep(0.05)
 
 
 def _unlock(fd: int) -> None:
@@ -117,21 +129,58 @@ def _unlock(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+def _lock_file(path: Path) -> int:
+    """The lock file's descriptor: the runtime folder's, or one beside path when that folder can't be used (another
+    user made /tmp/hpc-hub-<uid> first), so settings still save."""
+    try:
+        return os.open(runtime_dir() / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    except (RuntimeError, OSError):
+        beside = path.parent / LOCK_BESIDE
+        fd = os.open(beside, os.O_RDWR | os.O_CREAT, 0o600)
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        return fd
+
+
+def _clear_stopped(path: Path) -> None:
+    """Temporary files of path a stopped save left (a process ended halfway), and the single one older versions
+    wrote (projects.tmp). Only old ones: a recent one may be a save still going on that doesn't take these turns (an
+    older HPC Hub during an update, or another computer sharing the folder)."""
+    import time
+    old = time.time() - STALE
+    for tmp in (*path.parent.glob(f".{glob.escape(path.name)}.*.tmp"), path.with_suffix(".tmp")):
+        try:
+            if tmp.stat().st_mtime < old:
+                tmp.unlink()
+        except FileNotFoundError:
+            pass
+
+
 @contextmanager
 def saving(path: Path):
     """Held while path is written and put in place: this process's threads and HPC Hub's other processes take turns
-    (a lock on LOCK_FILE, which stays there empty). Every temporary file of path still there is then a stopped save's (a
-    process ended halfway), so it goes; so does the single one older versions wrote (projects.tmp)."""
+    (a lock on LOCK_FILE, which stays there empty), each waiting at most LOCK_WAIT. A save inside a save, in the same
+    thread, already has the turn."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with SAVING:
-        fd = os.open(runtime_dir() / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            _lock(fd)
+        depth = getattr(_held, "depth", 0)
+        if depth:
+            _held.depth = depth + 1
             try:
-                for old in (*path.parent.glob(f".{glob.escape(path.name)}.*.tmp"), path.with_suffix(".tmp")):
-                    old.unlink(missing_ok=True)
+                _clear_stopped(path)
                 yield
             finally:
+                _held.depth = depth
+            return
+        fd = _lock_file(path)
+        try:
+            _lock(fd, path)
+            _held.depth = 1
+            try:
+                _clear_stopped(path)
+                yield
+            finally:
+                _held.depth = 0
                 _unlock(fd)
         finally:
             os.close(fd)

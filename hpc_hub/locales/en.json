@@ -6910,7 +6910,8 @@
       "cantRead": "Can't read {path}: {error}",
       "noVault": "No safe place to keep passwords here (no vault key)",
       "notYourFolder": "{path} is not your own folder. Remove it and start HPC Hub again",
-      "anotherOpen": "Another HPC Hub is open. Close it, and this one carries on by itself."
+      "anotherOpen": "Another HPC Hub is open. Close it, and this one carries on by itself.",
+      "saveWaited": "{path} wasn't saved: another HPC Hub was still saving there after {seconds} s. Try again"
     },
     "settings": {
       "errors": "{first}. {rest}",
