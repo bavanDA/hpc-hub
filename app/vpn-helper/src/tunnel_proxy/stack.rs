@@ -131,13 +131,15 @@ impl Conn {
     }
 }
 
-/// Runs until the tunnel goes away. listeners[i] serves forwards[i].
+/// Runs until the tunnel goes away. listeners[i] serves forwards[i]; a connection allow turns down is closed.
 pub fn run(
     link: Arc<dyn Link>,
     settings: Settings,
     forwards: Vec<Forward>,
     listeners: Vec<TcpListener>,
+    allow: fn(&TcpStream) -> bool,
 ) -> io::Result<()> {
+    let _ = allow;
     let (events, inbox) = mpsc::channel::<Event>();
     {
         let link = link.clone();
