@@ -12,6 +12,7 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
+from ..agents import permissions
 from ..agents.ask_all import shell_path
 from ..compute import limits as slurm_limits
 from ..core import applog
@@ -384,6 +385,8 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
             _send(s, rid, cid, name, entry["order"], res_out, say)
         if not watched:
             return res_out
+        if (c.get("agent") or "claude") == "claude":  # it runs with nobody watching: an older broad list narrowed
+            permissions.migrate_quietly(s.ssh)
         if scron:
             w = _kv(_run(s, install_scrontab_command(rid, run_files.scrontab_entry(rid, cid, small, home))).stdout)
             res_out["watcher"] = _one(w, "watcher")

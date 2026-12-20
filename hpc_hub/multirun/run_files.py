@@ -37,7 +37,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from ..agents.ask_all import headless, shell_path
+from ..agents.ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path
 from ..agents.catalog import BY_ID, CLAUDE, CODEX
 from ..compute import limits, slurm_args
 from ..core.config import AgentSettings, ComputeProfile
@@ -244,7 +244,9 @@ def agent_script(agent_id: str, settings: AgentSettings) -> str:
     if agent is CLAUDE:
         s = replace(s, command=f"{(s.command or 'claude').strip()} --allowedTools {shlex.quote(CLAUDE_TOOLS)}")
     return "\n".join(["#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
-                      'export PATH="$HOME/.local/bin:$PATH"', headless(agent, s, '"$1"'), ""])
+                      'export PATH="$HOME/.local/bin:$PATH"', NO_FSMONITOR, OWN_FOLDER,
+                      "hpchub_own_folder || exit 1  # the agent files it would load: only yours",
+                      headless(agent, s, '"$1"'), ""])
 
 
 def conf(run: dict, cluster_id: str, watcher: str) -> str:
