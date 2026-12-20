@@ -1,6 +1,6 @@
 //! Checks on what a caller sends (and on config.json). Small pure functions, so they are easy to test.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Longest string a request may carry, in bytes.
 pub const MAX_STR: usize = 8 * 1024;
@@ -29,22 +29,33 @@ pub fn is_host(s: &str) -> bool {
 
 /// The gateway url: `https://host[:port][/path]` with host in `gateways` (any case). Returns the host, lowercase.
 pub fn check_url(url: &str, gateways: &[String]) -> Result<String, String> {
+    gateway_url(url, gateways).map(|(host, _)| host)
+}
+
+/// `check_url`, and the url rebuilt from its checked parts: `https://`, the host in lower case, `:port` as a number
+/// when there is one, then the path as sent. openconnect takes the host up to the first `/` (and a trailing `:port`
+/// of digits), so the host ends there here too: `?`, `#` or `@` before the path are not part of a host name, and the
+/// url is refused. openconnect is given the rebuilt url, so it connects to exactly the host checked here.
+pub fn gateway_url(url: &str, gateways: &[String]) -> Result<(String, String), String> {
     check_str("url", url)?;
     let rest = match url.get(..8) {
         Some(scheme) if scheme.eq_ignore_ascii_case("https://") => &url[8..],
         _ => return Err("The gateway url must start with https://".into()),
     };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let end = rest.find('/').unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
     let (host, port) = match authority.split_once(':') {
         Some((h, p)) => (h, Some(p)),
         None => (authority, None),
     };
-    if let Some(p) = port
-        && (p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) || !matches!(p.parse::<u16>(), Ok(1..)))
-    {
-        return Err("The gateway url has a bad port".into());
-    }
+    let port = match port {
+        None => None,
+        Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => match p.parse::<u16>() {
+            Ok(n @ 1..) => Some(n),
+            _ => return Err("The gateway url has a bad port".into()),
+        },
+        Some(_) => return Err("The gateway url has a bad port".into()),
+    };
     if !is_host(host) {
         return Err("The gateway url has no valid host".into());
     }
@@ -55,7 +66,9 @@ pub fn check_url(url: &str, gateways: &[String]) -> Result<String, String> {
     if !gateways.iter().any(|g| g.eq_ignore_ascii_case(&host)) {
         return Err(format!("{host} is not a gateway this helper was set up for"));
     }
-    Ok(host)
+    let port = port.map(|p| format!(":{p}")).unwrap_or_default();
+    let rebuilt = format!("https://{host}{port}{tail}");
+    Ok((host, rebuilt))
 }
 
 /// A network in CIDR form, IPv4 or IPv6 ("10.0.0.0/8", "2001:db8::/32").
@@ -111,13 +124,63 @@ pub fn is_pin(s: &str) -> bool {
     })
 }
 
-/// An address a gateway can have: not this computer (loopback, 0.0.0.0, ::), not link-local, broadcast or multicast.
+/// The IPv4 address an IPv6 one stands for: IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible (::a.b.c.d, not :: or
+/// ::1) and the NAT64 prefix (64:ff9b::a.b.c.d) all reach that IPv4 address.
+fn embedded_v4(a: Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = a.segments();
+    let tail = Ipv4Addr::from(((s[6] as u32) << 16) | s[7] as u32);
+    let mapped = s[..6] == [0, 0, 0, 0, 0, 0xffff];
+    let compat = s[..6] == [0; 6] && s[6] != 0;
+    let nat64 = s[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+    (mapped || compat || nat64).then_some(tail)
+}
+
+/// This computer (loopback, 0.0.0.0/8), link-local, broadcast or multicast: never a server out there.
+fn is_local_or_group_v4(a: Ipv4Addr) -> bool {
+    a.is_unspecified()
+        || a.is_loopback()
+        || a.is_link_local()
+        || a.is_broadcast()
+        || a.is_multicast()
+        || a.octets()[0] == 0
+}
+
+/// An address a gateway can have: not this computer (loopback, 0.0.0.0/8, ::), not link-local, broadcast or
+/// multicast, in any of its IPv6 spellings of an IPv4 address (embedded_v4).
 fn is_gateway_address(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(a) => {
-            !(a.is_unspecified() || a.is_loopback() || a.is_link_local() || a.is_broadcast() || a.is_multicast())
+    match ip {
+        IpAddr::V4(a) => !is_local_or_group_v4(a),
+        IpAddr::V6(a) => match embedded_v4(a) {
+            Some(v4) => !is_local_or_group_v4(v4),
+            None => !(a.is_unspecified() || a.is_loopback() || a.is_unicast_link_local() || a.is_multicast()),
+        },
+    }
+}
+
+/// A split route the tunnel may take (`is_cidr` first): a network out there. Not one that lies inside this
+/// computer's own addresses (127.0.0.0/8, 0.0.0.0/8, ::1, ::), the multicast groups (224.0.0.0/4, ff00::/8) or the
+/// broadcast address, in any IPv6 spelling of an IPv4 network (embedded_v4). A wider route that holds one of them
+/// among the rest (0.0.0.0/1) is a part of the internet like any other.
+pub fn is_split_route(cidr: &str) -> bool {
+    let Some((addr, len)) = cidr.split_once('/') else {
+        return false;
+    };
+    let (Ok(addr), Ok(len)) = (addr.parse::<IpAddr>(), len.parse::<u32>()) else {
+        return false;
+    };
+    let inside_v4 = |a: Ipv4Addr, len: u32| {
+        let first = a.octets()[0];
+        (len >= 8 && (first == 127 || first == 0)) || (len >= 4 && first >> 4 == 0xe) || (len == 32 && a.is_broadcast())
+    };
+    match addr {
+        IpAddr::V4(a) => !inside_v4(a, len),
+        IpAddr::V6(a) => {
+            if let Some(v4) = embedded_v4(a).filter(|_| len >= 96) {
+                return !inside_v4(v4, len - 96);
+            }
+            let first = a.segments()[0];
+            !((len == 128 && (a.is_loopback() || a.is_unspecified())) || (len >= 8 && first >> 8 == 0xff))
         }
-        IpAddr::V6(a) => !(a.is_unspecified() || a.is_loopback() || a.is_unicast_link_local() || a.is_multicast()),
     }
 }
 
@@ -554,8 +617,6 @@ mod tests {
 /// that lets a wrong value through is a way in.
 #[cfg(test)]
 mod props {
-    use std::net::{Ipv4Addr, Ipv6Addr};
-
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 

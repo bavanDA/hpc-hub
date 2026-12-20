@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 use crate::validate::{
-    check_resolve, check_str, check_url, is_cidr, is_domain, is_protocol, is_tunnel_name, is_whole_internet,
+    check_resolve, check_str, check_url, gateway_url, is_cidr, is_domain, is_protocol, is_split_route, is_tunnel_name,
+    is_whole_internet,
 };
 
 /// The protocol version `{"op": "version"}` answers; the app installs the helper again when it differs.
@@ -93,6 +94,11 @@ pub fn check_up(up: &Up, config: &Config) -> Result<String, String> {
                 "{r} is the whole internet, not a split route (send no routes for a full tunnel)"
             ));
         }
+        if !is_split_route(r) {
+            return Err(format!(
+                "{r} is this computer's own or a multicast network, not a route through the tunnel"
+            ));
+        }
     }
     for d in &up.domains {
         check_str("domain", d)?;
@@ -110,6 +116,8 @@ pub fn check_up(up: &Up, config: &Config) -> Result<String, String> {
 /// administrator recorded it for this gateway. Without one openconnect checks the server's certificate itself.
 pub fn admit(mut up: Up, config: &Config) -> Result<(Up, String), String> {
     let host = check_up(&up, config)?;
+    // openconnect gets the url rebuilt from what check_up checked (validate::gateway_url)
+    up.url = gateway_url(&up.url, &config.gateways)?.1;
     if !config.trusts_pin(&host, &up.servercert) {
         up.servercert.clear();
     }

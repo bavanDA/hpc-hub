@@ -148,11 +148,12 @@ fn version_status_up_down() {
     );
     let args = log.iter().find(|l| l.starts_with("args: ")).unwrap();
     let script = dir.join("openconnect/hpchub-script.sh");
+    // openconnect gets the url as checked: the host in lower case
     assert_eq!(
         args,
         &format!(
             "args: --protocol anyconnect --useragent AnyConnect Linux_64 4.10 \
-             --cookie-on-stdin --non-inter --script '{}' https://VPN.example.edu/group",
+             --cookie-on-stdin --non-inter --script '{}' https://vpn.example.edu/group",
             script.display()
         )
     );
