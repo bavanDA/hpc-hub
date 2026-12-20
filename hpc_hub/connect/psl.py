@@ -44,6 +44,8 @@ JOINERS = "\u200c\u200d"
 BIDI_RTL = {"R", "AL", "AN"}
 BIDI_R = {"R", "AL", "AN", "EN", "ES", "CS", "ET", "ON", "BN", "NSM"}  # RFC 5893's rules
 BIDI_L = {"L", "EN", "ES", "CS", "ET", "ON", "BN", "NSM"}
+# Unicode's White_Space, what Rust's trim() takes off: str.strip() would take U+001C-U+001F too, which a URL refuses
+WHITE_SPACE = "".join(c for c in map(chr, range(0x3001)) if c.isspace() and c not in "\x1c\x1d\x1e\x1f")
 NUMBER = re.compile(r"[0-9]+|0x[0-9a-f]*")  # a last label the URL parser reads as part of an IPv4 address
 
 
@@ -116,7 +118,7 @@ def ascii_host(host: str) -> str:
     """A host name as the address bar sends it (UTS-46): vpn。njit。edu and ｖｐｎ．ｎｊｉｔ．ｅｄｕ -> vpn.njit.edu,
     BÜCHER.de -> xn--bcher-kva.de, r\u00adit.edu -> rit.edu. "" when it refuses it (vpn.njit.edu/x, a b.edu). A final
     dot stays."""
-    host = (host or "").strip()
+    host = (host or "").strip(WHITE_SPACE)
     mapped = None if any(c.isspace() for c in host) else _mapped(host)
     if not mapped:
         return ""
@@ -140,7 +142,7 @@ def ascii_host(host: str) -> str:
 
 def _address(host: str) -> str:
     """The host as written, lowercase, when it is an IP address (::1, [::1], 10.0.0.1), else """""
-    host = (host or "").strip().lower().rstrip(".")
+    host = (host or "").strip(WHITE_SPACE).lower().rstrip(".")
     if not host or "%" in host:  # a zone (fe80::1%eth0) is no host of a URL
         return ""
     try:
