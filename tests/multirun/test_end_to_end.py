@@ -15,6 +15,7 @@ import pytest
 
 from hpc_hub.api import hub as hub_mod
 from hpc_hub.api.methods import multirun as api
+from hpc_hub.api.methods import projects as projects_api
 from hpc_hub.api.methods import projects_copy
 from hpc_hub.compute.limits import Limits
 from hpc_hub.core.config import ClusterConfig, ComputeProfile
@@ -112,6 +113,10 @@ class Lab:
         (self.project / ".gitignore").write_text("data/\n")
         (self.project / "data" / "input.txt").write_text("ACGT\n")
         monkeypatch.setattr(store, "PROJECTS_FILE", tmp / "projects.toml")
+        # each cluster's home as the Projects page found it, and when it last shared the list there: this lab's own.
+        # An earlier lab's home (one test run after another in the same process) brought that lab's project in
+        monkeypatch.setattr(projects_api, "_homes", {})
+        monkeypatch.setattr(projects_api, "_synced", {})
         store.save([Project("genes", "wulver", str(self.project))], store.PROJECTS_FILE)
         # hpchub and its skill on each cluster, as the app's Run on several clusters puts them
         for s in sessions.values():
