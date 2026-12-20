@@ -177,11 +177,14 @@ def test_a_folder_given_must_be_yours_alone(project, tmp_path):
     assert bad(project, tmp_path, out) == ""
 
 
-def test_a_folder_too_big_to_check_in_time_stops_the_run(project):
+def test_a_folder_too_big_to_check_in_time_stops_the_run(project, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
     for i in range(20):
         (project / f"d{i}").mkdir()
-    with pytest.raises(check_module().Bad, match="more files"):
-        check_module().Check(limit=10).run(str(project))
+    mod = check_module()
+    mod.Check(limit=1000).run(str(project))
+    with pytest.raises(mod.Bad, match="more files"):
+        mod.Check(limit=10).run(str(project))
 
 
 # --- who may write: ACLs ------------------------------------------------------------------------------------------

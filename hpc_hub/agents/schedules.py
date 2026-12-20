@@ -17,7 +17,7 @@ from ..core.config import AgentSettings, ComputeProfile
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
-from .ask_all import OWN_FOLDER, headless, shell_path
+from .ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path
 from .catalog import BY_ID, Agent
 
 ROOT = ".hpc-hub/schedules"  # under $HOME
@@ -124,6 +124,7 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         'OUT="$DIR/logs"',
         f'{hub_dir.PRIVATE} && mkdir -p "$OUT"',  # ~/.hpc-hub only yours, even if something made it open before
         f"cd {shell_path(s.folder)} || exit 1",
+        NO_FSMONITOR,
         'LOG="$OUT/$(date +%F-%H%M).md"',
         OWN_FOLDER,
         'hpchub_own_folder > "$LOG" 2>&1 || exit 1  # its agent files are yours alone: the log says why not',

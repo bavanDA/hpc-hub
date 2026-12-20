@@ -4,7 +4,9 @@ where each reads the others' answers. One bash script in one tmux session on the
 import base64
 import shlex
 from dataclasses import dataclass, replace
+from pathlib import Path
 
+from ..core import hub_dir
 from ..core.config import AgentSettings
 from .catalog import AGY, CLAUDE, CLAUDE_NOTE, CLAUDE_NOTE_SET, CODEX, CODEX_NOTE, CODEX_NOTE_SET, CURSOR, Agent
 
@@ -18,36 +20,23 @@ class Ask:
     discuss: bool = False
 
 
-# An agent run with nobody watching (Ask all, a schedule, a code ask) reads the agent files of its folder and of
-# every folder above it (.claude/settings.json hooks, .mcp.json, CLAUDE.md, AGENTS.md, .cursor, .gemini, ...). The
-# run starts the agent only when those are yours alone, and stops with a message in its log when any of them
-# can be changed by someone else: owned by another user (root's are fine), writable by others, or writable by a group
-# that isn't yours alone (with one group per user, as on Wulver, your own group is you). Bulky data folders the
-# agents keep (projects, sessions, ...) aren't looked through; a link to nothing is skipped.
-OWN_FOLDER = r"""hpchub_own_folder() {
-  local me mine d n bad
-  me=$(id -un); mine=""
-  [ "$(id -gn)" = "$me" ] && mine=$(id -g)
-  d=$(pwd -P)
-  while :; do
-    for n in .claude .mcp.json CLAUDE.md CLAUDE.local.md AGENTS.md AGENTS.override.md .codex .cursor .cursorrules \
-             .agents .agent GEMINI.md .gemini; do
-      [ -e "$d/$n" ] || continue
-      bad=$(find -L "$d/$n" -maxdepth 3 \( -type l -o -name projects -o -name sessions -o -name conversations \
-            -o -name file-history -o -name todos -o -name shell-snapshots -o -name logs -o -name cache \) -prune \
-            -o \( \( ! -user "$me" ! -user root \) -o -perm -0002 -o \( -perm -0020 ${mine:+! -gid "$mine"} \) \) \
-            -print -quit 2>/dev/null)
-      if [ -n "$bad" ]; then
-        echo "HPC Hub did not start the agent: $bad can be changed by someone other than you, and an agent" \
-             "running with nobody watching would follow it. Run it in a folder whose agent files only you can" \
-             "change (check its owner and permissions), or start the agent in a tab." >&2
-        return 1
-      fi
-    done
-    [ "$d" = / ] && break
-    d=$(dirname "$d")
-  done
-}"""
+# An agent run with nobody watching (Ask all, a schedule, a code ask, a run's watcher) reads the agent files of its
+# folder, of every folder above and below it, and of your home, and runs what their hooks and MCP servers name. The
+# run starts the agent only when all of those are yours alone (owner, mode and ACLs), and stops with a message in its
+# log otherwise: guard_files/own_folder.py says exactly what it checks. hpchub_own_folder [folder ...]: run in the
+# agent's folder; each folder given (where answers go) must be yours alone too.
+OWN_FOLDER_FILE = Path(__file__).parent / "guard_files" / "own_folder.py"
+OWN_FOLDER = ("hpchub_own_folder() {\n"
+              "  command -v python3 >/dev/null 2>&1 || { echo \"HPC Hub did not start the agent: python3, which checks"
+              " its folder first, isn't on this node.\" >&2; return 1; }\n"
+              f"  python3 -c \"$(echo {base64.b64encode(OWN_FOLDER_FILE.read_bytes()).decode()} | base64 -d)\""
+              " \"$@\"\n}")
+
+
+# git, in the run and in what the agent runs, never starts the program a repository's config names as its file system
+# monitor (core.fsmonitor): -c for the run's own git (any version), GIT_CONFIG_* for the agent's (git 2.31+)
+NO_FSMONITOR = ('git() { command git -c core.fsmonitor=false "$@"; }\n'
+                "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false")
 
 
 def shell_path(path: str) -> str:
@@ -122,8 +111,9 @@ def _b64(text: str) -> str:
 
 def script(ask: Ask) -> str:
     """The bash script that runs both rounds and keeps answers in ask.out."""
-    lines = ["set -u", "umask 077", f"OUT={shell_path(ask.out)}", 'mkdir -p "$OUT"',
-             f"cd {shell_path(ask.folder)} || exit 1", OWN_FOLDER, "hpchub_own_folder || exit 1",
+    lines = ["set -u", "umask 077", NO_FSMONITOR, f"OUT={shell_path(ask.out)}", 'mkdir -p "$OUT"',
+             f"cd {shell_path(ask.folder)} || exit 1", OWN_FOLDER,
+             'hpchub_own_folder "$OUT" || exit 1',  # the answers' folder too: only yours
              f"printf %s {_b64(ask.prompt)} | base64 -d > \"$OUT/prompt.md\"",
              "run() {  # run <name> <command>: output goes to <name>.log, and to <name>.md if the agent wrote none",
              '  echo "$(date +%H:%M:%S)  $1 started"',
@@ -145,12 +135,24 @@ def script(ask: Ask) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_command(ask: Ask) -> str:
-    """Puts run.sh, which holds the prompt, in ask.out from stdin, not as a command-line argument.
-    Only you may read it (the answers' folder may be a shared project's)."""
-    return f"umask 077 && mkdir -p {shell_path(ask.out)} && cat > {shell_path(ask.out)}/run.sh"
+RUNS = ".hpc-hub/ask-runs"  # under $HOME: one new folder per ask, for its run.sh
+RUN_DIR = r"/[^\s'\"\\$`]+/\.hpc-hub/ask-runs/[A-Za-z0-9]{10}"  # what write_command prints
 
 
-def command(ask: Ask) -> str:
-    """The tab's line: run.sh that write_command put there."""
-    return f"bash {shell_path(ask.out)}/run.sh"
+def write_command() -> str:
+    """Puts run.sh (it holds the prompt) from stdin in a new folder of its own with a name nobody can guess, under
+    ~/.hpc-hub (only yours), not in the answers' folder (which may be a shared project's); prints that folder.
+    A month-old run.sh goes."""
+    runs = f'"$HOME"/{RUNS}'
+    return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {runs} && chmod 700 {runs} && "
+            f"{{ find {runs} -mindepth 2 -maxdepth 2 -type f -mtime +30 -delete 2>/dev/null; "
+            f"find {runs} -mindepth 1 -maxdepth 1 -type d -empty -mmin +60 -delete 2>/dev/null; true; }} && "
+            f'D=$(mktemp -d {runs}/XXXXXXXXXX) && cat > "$D/run.sh" && printf "%s\\n" "$D"')
+
+
+def command(run_dir: str) -> str:
+    """The tab's line: the run.sh write_command put in run_dir, run only while it and its folder are still yours
+    and run.sh is a file, not a link."""
+    d = shlex.quote(run_dir)
+    return f"[ -O {d} ] && [ ! -L {d} ] && [ -f {d}/run.sh ] && [ ! -L {d}/run.sh ] && [ -O {d}/run.sh ] && " \
+           f"bash {d}/run.sh"

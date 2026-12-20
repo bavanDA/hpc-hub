@@ -107,7 +107,7 @@ def test_the_tools_send_what_they_write_on_stdin(monkeypatch):
     monkeypatch.setattr(tools, "hub", lambda: h)
     piped = []
     monkeypatch.setattr(tools.remote_fs, "pipe", lambda ssh, script, args, data, timeout=300: piped.append(
-        (script, args, data)) or "")
+        (script, args, data)) or ("/home/jdoe/.hpc-hub/ask-runs/Ab12Cd34Ef\n" if "ask-runs" in script else ""))
     for agent in ("claude", "codex", "agy", "cursor"):
         got = tools.agent_start("wulver", agent, "~/x", task=SECRET)
         assert not shows(" ".join(got["argv"])) and not any(shows(c) for c in ssh.ran), agent

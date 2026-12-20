@@ -5,7 +5,7 @@ import base64
 import json
 import shlex
 
-from ...agents.ask_all import OWN_FOLDER
+from ...agents.ask_all import NO_FSMONITOR, OWN_FOLDER
 from .model import ROOT, Ask, check_id
 from .prompt import prompt
 
@@ -30,6 +30,7 @@ def script(a: Ask, agent_cmd: str) -> str:
     out = f'"$HOME"/{ROOT}/{a.id}'
     return "\n".join([
         "set -u",
+        NO_FSMONITOR,
         f"OUT={out}",
         'mkdir -p "$OUT/proposed" "$OUT/snapshot"',
         'state() { printf %s "$1" > "$OUT/state.tmp" && mv -f "$OUT/state.tmp" "$OUT/state"; }',
