@@ -3,8 +3,8 @@
 //! examples/far_side.rs over stdin and stdout, behind a make-believe VPN server (tests/connect/test_vpn_local.py).
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use smoltcp::iface::{Config, Interface, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -64,8 +64,14 @@ impl TxToken for T<'_> {
     }
 }
 impl Device for Dev<'_> {
-    type RxToken<'b> = R where Self: 'b;
-    type TxToken<'b> = T<'b> where Self: 'b;
+    type RxToken<'b>
+        = R
+    where
+        Self: 'b;
+    type TxToken<'b>
+        = T<'b>
+    where
+        Self: 'b;
     fn receive(&mut self, _: Instant) -> Option<(R, T<'_>)> {
         self.1.pop_front().map(|p| (R(p), T(self.0)))
     }
@@ -91,7 +97,11 @@ fn answer(query: &[u8]) -> Option<Vec<u8>> {
     let question_end = i + 5;
     let mut out = query[..2].to_vec();
     let known = name.join(".") == "login.example.edu";
-    out.extend_from_slice(if known { &[0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0] } else { &[0x81, 0x83, 0, 1, 0, 0, 0, 0, 0, 0] });
+    out.extend_from_slice(if known {
+        &[0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]
+    } else {
+        &[0x81, 0x83, 0, 1, 0, 0, 0, 0, 0, 0]
+    });
     out.extend_from_slice(query.get(12..question_end)?);
     if known {
         out.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 10, 9, 0, 2]);
@@ -106,20 +116,26 @@ pub fn run(wire: &dyn Wire, stop: Arc<AtomicBool>) {
         a.push(IpCidr::new(IpAddress::v4(10, 9, 0, 2), 24)).unwrap();
         a.push(IpCidr::new(IpAddress::v4(10, 9, 0, 53), 24)).unwrap();
     });
-    iface.routes_mut().add_default_ipv4_route(Ipv4Address::new(10, 9, 0, 2)).unwrap();
+    iface
+        .routes_mut()
+        .add_default_ipv4_route(Ipv4Address::new(10, 9, 0, 2))
+        .unwrap();
     let mut sockets = SocketSet::new(vec![]);
     let mut servers = Vec::new();
     let mut greeted = Vec::new();
     for _ in 0..4 {
-        let mut s = tcp::Socket::new(tcp::SocketBuffer::new(vec![0; 256 * 1024]),
-                                     tcp::SocketBuffer::new(vec![0; 256 * 1024]));
+        let mut s = tcp::Socket::new(
+            tcp::SocketBuffer::new(vec![0; 256 * 1024]),
+            tcp::SocketBuffer::new(vec![0; 256 * 1024]),
+        );
         s.listen(22).unwrap();
         servers.push(sockets.add(s));
         greeted.push(false);
     }
     let mut dns = udp::Socket::new(
         udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 8], vec![0; 4096]),
-        udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 8], vec![0; 4096]));
+        udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 8], vec![0; 4096]),
+    );
     dns.bind((IpAddress::v4(10, 9, 0, 53), 53)).unwrap(); // answers come from the address asked
     let dns = sockets.add(dns);
     while !stop.load(Ordering::SeqCst) {
@@ -140,10 +156,12 @@ pub fn run(wire: &dyn Wire, stop: Arc<AtomicBool>) {
             }
             while s.can_recv() && s.can_send() {
                 let room = s.send_capacity() - s.send_queue(); // echo only what fits, the rest waits
-                let data = s.recv(|b| {
-                    let n = b.len().min(room);
-                    (n, b[..n].to_vec())
-                }).unwrap();
+                let data = s
+                    .recv(|b| {
+                        let n = b.len().min(room);
+                        (n, b[..n].to_vec())
+                    })
+                    .unwrap();
                 assert_eq!(s.send_slice(&data).unwrap(), data.len());
             }
             if !s.may_recv() && s.state() == tcp::State::CloseWait {
