@@ -260,7 +260,7 @@ def agent_restart(cluster: str, session: str, node: str = "", title: str = "", f
     (chat.where finds it; each agent's resume option takes it). For an agent that exited or hung as much as for one
     that runs. Only a tab HPC Hub started an agent in (its tmux name says so): no job and no other session is
     touched. While the agent replies, nothing happens unless force (you said the reply may stop): {busy: true}."""
-    m = AGENT_TAB.match(session)
+    m = AGENT_TAB.fullmatch(session)
     if not m:
         raise ValueError(t("backend.chat.restartNotOurs"))
     a = _agent(m.group(1) or m.group(2))

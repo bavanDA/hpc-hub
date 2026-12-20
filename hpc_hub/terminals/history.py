@@ -78,7 +78,7 @@ def answer(stdout: str) -> tuple[dict, list[str]] | None:
 
 def _read(ssh: SshMaster, node: str, line: str, timeout: float = TIMEOUT) -> str:
     res = read(ssh, node, line, timeout)
-    if res.returncode != 0 and GONE not in res.stdout:
+    if res.returncode != 0 and answer(res.stdout) is not None:  # GONE in the pane's text isn't gone
         raise RuntimeError(res.stderr.strip() or t("backend.terminals.historyUnread"))
     return res.stdout
 
