@@ -247,8 +247,9 @@ def submit_script(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
 
 def agent_script(agent_id: str, settings: AgentSettings) -> str:
     """agent.sh <prompt file>: the agent answers one prompt with no one there (as a schedule's agent does,
-    agents/schedules.py), in the folder it is started in, and may write in $OUT (the run's folder here). Claude
-    edits files on its own and runs only the commands listed; Codex writes in the folder only."""
+    agents/schedules.py), in the folder it is started in (watch.sh: its own copy of the project), and may write in
+    $OUT (watch.sh: the run's agent-out folder). Claude edits files on its own and runs only the commands listed;
+    Codex writes in the folder only."""
     agent = BY_ID.get(agent_id, CLAUDE)
     if agent not in (CLAUDE, CODEX):
         agent = CLAUDE
