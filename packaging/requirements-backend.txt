@@ -1,6 +1,6 @@
 # What the frozen backend needs. PyGObject is left out on purpose: credentials falls back to keyring.
 pyinstaller>=6.11,<7
 keyring>=25
-cryptography>=49  # 49 fixes PYSEC-2026-3553 and -3554; the locks pin the version builds use
-asyncssh>=2.17,<3  # the SSH login on Windows (hpc_hub/core/ssh_async.py)
+cryptography>=50  # 50 fixes PYSEC-2026-3552 (49: -3553 and -3554); the locks pin the version builds use
+asyncssh>=2.24,<3  # the SSH login on Windows (hpc_hub/core/ssh_async.py); 2.24 fixes PYSEC-2026-2384, -3808, -3809 and -4026
 jeepney>=0.8; sys_platform == "linux"  # logind says the laptop is about to sleep (hpc_hub/api/sleep_watch.py)
