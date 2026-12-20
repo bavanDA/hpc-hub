@@ -53,6 +53,7 @@ LOCKOUT = "lockout.db"  # in STATE: the addresses' wrong tries, kept as keyed ha
 ACCOUNT_HEADER = "X-HPC-Hub-Account"
 SITE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{20,80}$")  # the community site's tokens (the bot's web.TOKEN)
 DIGITS = re.compile(r"[0-9]+")  # a Content-Length: ASCII digits only
+MOST_DIGITS = 9  # longer is more than any body taken, and int() refuses past 4300 digits
 REPORT_ID = re.compile(r"[0-9]{8}-[0-9a-f]{6}")  # what do_POST makes: the day, then 3 random bytes in hex
 PAGES = {"/v1/bugs": ("board.html", "text/html; charset=utf-8"), "/v1/board.js": ("board.js", "text/javascript"),
          "/v1/board.css": ("board.css", "text/css")}  # the board's own files, the only files served by name
@@ -375,7 +376,10 @@ class Inbox(BaseHTTPRequestHandler):
         if not DIGITS.fullmatch(length):  # not str.isdigit(): "\u00b2" is a digit to it, and int() refuses it
             self.answer(411 if not length else 400, {"error": "Say the body's length in Content-Length"})
             return None
-        n = int(length)
+        try:
+            n = int(length) if len(length) <= MOST_DIGITS else most + 1
+        except ValueError:  # int() has limits of its own (sys.set_int_max_str_digits): too big all the same
+            n = most + 1
         if n <= 0 or n > most:
             self.answer(413, {"error": too_big})
             return None
@@ -398,7 +402,11 @@ class Inbox(BaseHTTPRequestHandler):
             return None
         try:
             with _db_lock:
-                done = save_bug(self.con, body) if self.path == "/v1/bugs" else label(self.con, body)
+                try:
+                    done = save_bug(self.con, body) if self.path == "/v1/bugs" else label(self.con, body)
+                except (sqlite3.Error, OSError):  # a full disk: still an answer, and the board says to try again
+                    self.con.rollback()
+                    return self.answer(503, {"error": "The change could not be kept. Try again later"})
         except ValueError as e:  # sqlite's UnicodeEncodeError too
             return self.answer(400, {"error": str(e)})
         self.answer(200, done)
@@ -423,10 +431,11 @@ class Inbox(BaseHTTPRequestHandler):
             if used() > FULL:
                 return self.answer(507, {"error": "The inbox is full. Try again later"})
             rid = time.strftime("%Y%m%d-") + secrets.token_hex(3)
+            shot_path = STATE / "shots" / f"{rid}.png"
             try:  # a full disk or a taken id: still an answer, and the app says to try again
                 if shot:
-                    (STATE / "shots").mkdir(exist_ok=True)
-                    (STATE / "shots" / f"{rid}.png").write_bytes(shot)
+                    shot_path.parent.mkdir(exist_ok=True)
+                    shot_path.write_bytes(shot)
                 self.con.execute("INSERT INTO reports (id, received, who, kind, text, error, log, page, app, platform, "
                                  "os, contact, shot, account) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                  (rid, now, who, *[fields[k] for k in LIMITS], int(bool(shot)),
@@ -434,6 +443,11 @@ class Inbox(BaseHTTPRequestHandler):
                 self.con.commit()
             except (sqlite3.Error, OSError):
                 self.con.rollback()
+                if shot:  # no report keeps it: the screenshot goes too
+                    try:
+                        shot_path.unlink(missing_ok=True)
+                    except OSError as e:  # the journal says which file stays
+                        print(f"inbox: {shot_path.name} stays, of a report not kept: {e.strerror}", file=sys.stderr)
                 return self.answer(503, {"error": "The report could not be kept. Try again later"})
         self.answer(201, {"id": rid})
 
