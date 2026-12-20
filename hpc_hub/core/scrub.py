@@ -35,7 +35,8 @@ _URL_LOGIN = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@")
 _KEY_VALUE = re.compile(
     r"""(?i)(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie"""
     r"""|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)"""
-    r"""(?:(")[^"\n]*"|(')[^'\n]*'|[^\s,;&"'}\]]+)""")
+    # a quoted value up to its closing quote (a backslash escapes one), or to the line's end when it has none (cut)
+    r"""(?:(")(?:[^"\\\n]|\\.?)*("|(?=\n)|\Z)|(')(?:[^'\\\n]|\\.?)*('|(?=\n)|\Z)|[^\s,;&"'}\]]+)""")
 _TOKENS = re.compile(
     r"\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*"  # a JWT
     r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}"
@@ -61,8 +62,8 @@ def _ip(m: re.Match) -> str:
 
 
 def _key_value(m: re.Match) -> str:
-    quote = m.group(2) or m.group(3) or ""
-    return f"{m.group(1)}{quote}{HIDDEN}{quote}"
+    opened, closed = m.group(2) or m.group(4) or "", m.group(3) or m.group(5) or ""
+    return f"{m.group(1)}{opened}{HIDDEN}{closed}"
 
 
 def _names(text: str, known: Known) -> str:
@@ -90,8 +91,9 @@ def cut_words(text: str, n: int) -> str:
         return text
     head = text[:n]
     rest = re.match(r"\S*", text[n:n + WORD_MAX + 1]).group(0)
-    word = len(re.search(r"\S*\Z", head[-WORD_MAX - 1:]).group(0)) + len(rest)
-    return head + rest if word <= WORD_MAX else head
+    # the word's start, read backwards from the cut: anchored, so one pass over at most WORD_MAX + 1 characters
+    start = re.match(r"\S*", head[: -WORD_MAX - 2: -1]).group(0)
+    return head + rest if len(start) + len(rest) <= WORD_MAX else head
 
 
 def scrub(text: str, known: Known | None = None) -> str:

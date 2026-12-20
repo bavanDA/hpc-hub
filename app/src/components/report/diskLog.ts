@@ -38,9 +38,11 @@ const SECRETS: [RegExp, string | ((...m: string[]) => string)][] = [
   [/\b((?:proxy-)?(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)["']?[ \t]*[:=][ \t]*).+/gi, `$1${HIDDEN}`],
   [/\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${HIDDEN}`],
   [/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/gi, `$1<user>:${HIDDEN}@`],
-  // a quoted value stays in its quotes, so what follows it is never taken as the value when the backend scrubs again
-  [/(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)(?:(")[^"\n]*"|(')[^'\n]*'|[^\s,;&"'}\]]+)/gi,
-    (_: string, key: string, dq?: string, sq?: string) => `${key}${dq ?? sq ?? ''}${HIDDEN}${dq ?? sq ?? ''}`],
+  // a quoted value stays in its quotes, so what follows it is never taken as the value when the backend scrubs again;
+  // it ends at its closing quote (a backslash escapes one), or at the line's end when it has none (cut)
+  [/(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)(?:(")(?:[^"\\\n]|\\.?)*("|(?=\n)|$)|(')(?:[^'\\\n]|\\.?)*('|(?=\n)|$)|[^\s,;&"'}\]]+)/gi,
+    (_: string, key: string, dqOpen?: string, dqClose?: string, sqOpen?: string, sqClose?: string) =>
+      `${key}${dqOpen ?? sqOpen ?? ''}${HIDDEN}${dqClose ?? sqClose ?? ''}`],
   [/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*/g, HIDDEN],  // a JWT
   [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35})/g, HIDDEN],
   [/\b[0-9a-fA-F]{32,}\b/g, HIDDEN],  // long hex: session ids
@@ -55,8 +57,10 @@ export function cutWords(text: string, n: number): string {
   if (text.length <= n) return text
   const head = text.slice(0, n)
   const rest = /^\S*/.exec(text.slice(n, n + WORD_MAX + 1))?.[0] ?? ''
-  const word = (/\S*$/.exec(head)?.[0] ?? '').length + rest.length
-  return word <= WORD_MAX ? head + rest : head
+  // the word's start, read backwards from the cut: at most WORD_MAX + 1 characters, once
+  let start = n
+  while (start > 0 && n - start <= WORD_MAX && !/\s/.test(head[start - 1])) start--
+  return n - start + rest.length <= WORD_MAX ? head + rest : head
 }
 
 /** The line with what looks like a secret hidden, on one line, cut to LINE_MAX. */
