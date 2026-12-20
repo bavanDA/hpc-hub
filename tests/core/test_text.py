@@ -1,5 +1,6 @@
 """The backend's words come from the app's words file, by key (core/text.py), and reach the app as keys."""
 
+import ast
 import json
 import pickle
 import re
@@ -93,13 +94,39 @@ def test_an_error_raised_with_a_text_reaches_the_app_as_one(words):
                                 "v": {"reason": "timed out"}}
 
 
+MUTANT = re.compile(r"__mutmut_\d+$")  # mutmut's copy (mutants/) holds each mutant as a function of this name
+
+
+def backend_keys(source: str) -> set[str]:
+    """The t()/tn() keys a module's text names, leaving out mutmut's mutants of its functions: the mutation job runs
+    this test on its copy, where a mutant's key in other letters ("backend.app.xxanswerNotSentxx") is planted."""
+    lines = source.split("\n")
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        tree = None
+    for node in ast.walk(tree) if tree else ():
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and MUTANT.search(node.name):
+            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            for i in range(first - 1, node.end_lineno or node.lineno):
+                lines[i] = ""
+    return {m.group(1) for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", "\n".join(lines))}
+
+
+def test_the_key_scan_leaves_out_mutmuts_mutants_and_keeps_the_original():
+    source = ('def f():\n    return t("backend.app.answerNotSent")\n\n'
+              'def x_f__mutmut_orig():\n    return t("backend.app.answerNotSent")\n\n'
+              'def x_f__mutmut_1():\n    return t("backend.app.answernotsent")\n\n'
+              'async def x_g__mutmut_12():\n    return tn("XXbackend.app.xXX", 2)\n')
+    assert backend_keys(source) == {"backend.app.answerNotSent"}
+
+
 def test_every_key_the_backend_uses_is_in_the_words_file():
     """Like the app's typed keys: a t()/tn() key that isn't in hpc_hub/locales/en.json fails here, not in front of
     someone whose connection just failed."""
     used = set()
     for path in (p for p in (ROOT / "hpc_hub").rglob("*.py") if p.name != "text.py"):  # its notes show made-up keys
-        for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", path.read_text(encoding="utf-8")):
-            used.add((m.group(1), path.name))
+        used |= {(key, path.name) for key in backend_keys(path.read_text(encoding="utf-8"))}
     missing = [(key, name) for key, name in sorted(used) if text.lookup(key) is None]
     assert not missing, missing
 

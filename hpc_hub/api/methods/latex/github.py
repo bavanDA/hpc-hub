@@ -67,6 +67,8 @@ def gh_sign_in(cluster: str) -> dict:
     """A terminal on the login node that signs in to GitHub with gh (installing it first when it isn't there), for
     the Papers' pull and push to github.com. The app's git then uses gh, and nothing else changes."""
     s = hub().connected(cluster)
+    # tmux.stamp(): the time to the second and a random part, so two sign-ins in one second are two terminals (tmux
+    # attaches a name it already has)
     name, title = f"hpchub-gh-{tmux.stamp()}", "Sign in to GitHub"
     line = tmux.open_line(name, f"bash -c {shlex.quote(sign_in_script())}", title)
     return {"argv": s.ssh.argv(line, tty=True), "name": name, "node": "", "title": title, "color": ""}
