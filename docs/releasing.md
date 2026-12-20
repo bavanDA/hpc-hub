@@ -158,9 +158,12 @@ first (hpc_hub/core/quickfix.py, app/src-tauri/src/quickfix.rs, packaging/backen
 fix, and the next beta or release replaces it.
 
 The workflow refuses a change since the beta that needs a build (Rust, packaging, the backend's libraries): make a
-beta for those. "Since the beta" is from the commit the beta (or release) was built from, as its build wrote it into
-the release (`source.json`, attested with the installers), not from its tag: any writer can move a tag, and the
-`beta` tag stays where it was when GitHub refuses to move it. A release made before `source.json` falls back to its
-tag, with a warning. A tag ruleset (Settings, Rules: no update or deletion of `v*` and `beta`, for everyone but
-the release workflow) keeps the tags themselves where they were made. If a fix's Python doesn't import, the backend runs its own; if the window never comes up with a fix,
+beta for those. "Since the release" is from the commit a release was built from, as its build wrote it into the
+release (`source.json`) and recorded it (its attestation, which the workflow checks with `gh attestation verify`
+against build.yml; a `source.json` without that record stops the quick fix), not from its tag: any writer can move a
+tag. Since immutable releases came on, the `beta` release takes no new files, so it has no `source.json`: a quick fix
+for the beta compares with the `beta` tag's commit, which stays where it was when GitHub refuses to move it, with a
+warning on the run. So does a release made before `source.json`, or one whose file can't be fetched. A tag ruleset
+(Settings, Rules: no update or deletion of `v*` and `beta`, for everyone but the release workflow) keeps the tags
+themselves where they were made. If a fix's Python doesn't import, the backend runs its own; if the window never comes up with a fix,
 the next start drops it and never offers it again.
