@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -143,3 +144,15 @@ def test_git_in_the_run_never_starts_a_file_system_monitor(repo):
     subprocess.run(["git", "-C", str(repo / "proj"), "config", "core.fsmonitor", str(monitor)], check=True)
     r = run(repo, 'git status > /dev/null; printf "Fine.\\n" > "$OUT/answer.md"')
     assert r.state == "done" and not marker.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash and file modes")
+def test_the_hub_folder_is_made_private_before_an_ask_writes_there(tmp_path):
+    (tmp_path / ".hpc-hub").mkdir(mode=0o755)
+    os.chmod(tmp_path / ".hpc-hub", 0o755)  # an older HPC Hub's, made open
+    a = make_ask(kind="fix")
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    subprocess.run(["bash", "-c", "umask 022; " + asks.start_command(a, "true")], input="echo\n", text=True, env=env,
+                   check=True)
+    assert (tmp_path / ".hpc-hub").stat().st_mode & 0o777 == 0o700
+    assert (tmp_path / asks.ROOT / a.id).stat().st_mode & 0o777 == 0o700
