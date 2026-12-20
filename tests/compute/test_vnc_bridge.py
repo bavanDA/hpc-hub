@@ -124,7 +124,7 @@ def test_a_viewers_biggest_frames_still_go_through():
 
 
 class Gate:
-    """The desktop job's gate (desktop_job.GATE) run here, in front of a stand-in VNC server on this computer."""
+    """The desktop job's gate (desktop_job.GATE) run here, in front of a stand-in VNC server on its socket file."""
 
     def __init__(self, tmp_path):
         import subprocess
@@ -132,10 +132,10 @@ class Gate:
         import time
 
         from hpc_hub.compute import desktop_job
-        vnc, _ = echo_server()
+        from tests.compute.test_desktop_gate import vnc_on_socket
+        self.stop = vnc_on_socket(tmp_path)
         self.d = tmp_path
-        (tmp_path / "key").write_text("k" * 40 + "\n")
-        (tmp_path / "display").write_text(str(vnc - desktop_job.FIRST_PORT))
+        (tmp_path / "key").write_text("k" * 40)
         (tmp_path / "gate.py").write_text(desktop_job.GATE)
         self.proc = subprocess.Popen([sys.executable, str(tmp_path / "gate.py"), str(tmp_path)])
         for _ in range(100):
@@ -145,6 +145,7 @@ class Gate:
         self.port = int((tmp_path / "gate").read_text())
 
     def close(self):
+        self.stop.set()
         self.proc.kill()
         self.proc.wait()
 

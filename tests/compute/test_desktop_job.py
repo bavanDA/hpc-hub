@@ -25,8 +25,6 @@ echo "-rfbunixmode mode      Unix domain socket permissions"
 OLD_XVNC = """#!/bin/sh
 echo "-rfbport port          TCP port for RFB connections"
 """
-ON_SOCKET = pytest.mark.xfail(strict=True, reason="VNC listens on a loopback TCP port, the key's length is not "
-                              "checked, and VNC may start before the gate wrote its port")
 
 
 @pytest.fixture
@@ -138,7 +136,6 @@ def run_job(home, bin_, tmp_path, job, path_extra=""):
 
 
 @on_linux_cluster
-@ON_SOCKET
 def test_vnc_listens_on_a_socket_file_in_the_private_folder_only(node, tmp_path):
     home, bin_ = node
     run = run_job(home, bin_, tmp_path, "779")
@@ -150,7 +147,6 @@ def test_vnc_listens_on_a_socket_file_in_the_private_folder_only(node, tmp_path)
 
 
 @on_linux_cluster
-@ON_SOCKET
 def test_a_vnc_server_without_socket_files_is_refused(node, tmp_path):
     home, bin_ = node
     (bin_ / "Xvnc").write_text(OLD_XVNC)
@@ -160,7 +156,6 @@ def test_a_vnc_server_without_socket_files_is_refused(node, tmp_path):
 
 
 @on_linux_cluster
-@ON_SOCKET
 def test_a_key_that_came_out_short_stops_the_job(node, tmp_path):
     """A full or partly written home: the key file is short, and the job stops before anything listens."""
     home, bin_ = node
