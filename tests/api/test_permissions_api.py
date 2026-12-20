@@ -76,3 +76,36 @@ def test_lock_setup_configure_and_off(home):
     m.lock_reset("wulver")
     m.lock_off("wulver")
     assert not m.get("wulver")["lock"]["set_up"]
+
+
+OLD = {"permissions": {"allow": [f"Bash({c}:*)" for c in sorted(m.permissions.OLD_DEFAULT)]},
+       "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+                                                               "command": "python3 ~/.claude/hooks/guard.py"}]}]}}
+
+
+def test_the_page_opens_when_narrowing_the_old_list_cant_be_saved(home, monkeypatch):
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps(OLD))
+
+    def full(ssh, p, expect=None):
+        raise OSError("Disk quota exceeded")
+    monkeypatch.setattr(m.permissions, "save", full)
+    got = m.get("wulver")
+    assert "bash" not in got["allowed"] and "grep" in got["allowed"]  # shown narrowed: Save writes it
+
+
+def test_narrowing_never_overwrites_a_change_made_meanwhile(home):
+    """Saved only when settings.json is still what was read, and one save at a time."""
+    (home / ".claude").mkdir()
+    path = home / ".claude" / "settings.json"
+    path.write_text(json.dumps(OLD))
+    ssh = Shell()
+    p = m.permissions.read(ssh)
+    assert p.migrated
+    path.write_text(json.dumps({**OLD, "theme": "dark"}))  # Claude, or another HPC Hub, wrote it meanwhile
+    with pytest.raises(OSError):
+        m.permissions.save(ssh, p, expect=p.read_as)
+    assert json.loads(path.read_text())["theme"] == "dark"
+    assert m.permissions.migrate(ssh) is True  # read again: narrowed, the change kept
+    s = json.loads(path.read_text())
+    assert s["theme"] == "dark" and "Bash(bash:*)" not in s["permissions"]["allow"]
