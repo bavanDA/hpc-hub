@@ -131,7 +131,7 @@ def _back(ssh: SshMaster, st: dict, step: Step) -> dict:
     if st["aside"]:
         step(t("backend.latex.sync.bringBack"))
         files = names(run(ssh, f"{G} diff --name-only {st['orig']} {st['aside']}"))
-        patch = f"{G} diff --binary --no-color {st['orig']} {st['aside']}"
+        patch = f"{G} diff --binary --no-color --no-ext-diff {st['orig']} {st['aside']}"
         res = ssh.run(f"cd {root} && {patch} | {ENV} git apply --binary -", timeout=120)
         if res.returncode != 0:
             # what came in touched the same lines: a three-way apply leaves the spots marked in the files

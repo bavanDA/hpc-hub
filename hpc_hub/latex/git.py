@@ -5,7 +5,14 @@ from dataclasses import dataclass, field
 from ..core.ssh import SshMaster
 from ..core.text import t
 
-ENV = "GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes'"
+# git's settings that change what it prints, pinned to its defaults for every command the Papers run, whatever the
+# user's ~/.gitconfig says (git -c in the environment; a git too old for a key leaves it): the readers parse that
+# output, and git apply takes the a/ and b/ of a patch
+PINNED = ("diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/", "diff.dstPrefix=b/",
+          "diff.relative=false", "diff.renames=true", "status.renames=true", "status.showUntrackedFiles=normal",
+          "log.showSignature=false", "color.ui=false", "i18n.logOutputEncoding=UTF-8")
+ENV = ("GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' "
+       "GIT_CONFIG_PARAMETERS=\"" + " ".join(f"'{p}'" for p in PINNED) + "\"")
 LOG_FORMAT = "%h{FS}%ad{FS}%an{FS}%s"
 
 
@@ -114,12 +121,21 @@ class Commit:
     subject: str
 
 
+@dataclass(frozen=True)
+class Change:
+    """A file not committed yet, as git status says it: XY (its two status letters), its name, and for a rename or a
+    copy the name it had."""
+    status: str
+    path: str
+    old_path: str = ""
+
+
 @dataclass
 class RepoInfo:
     root: str = ""
     branch: str = ""
     remotes: dict[str, str] = field(default_factory=dict)
-    changes: list[str] = field(default_factory=list)
+    changes: list[Change] = field(default_factory=list)
     history: list[Commit] = field(default_factory=list)
 
 
@@ -144,9 +160,9 @@ def parse_log(text: str, m: Marks) -> list[Commit]:
     return [Commit(*line.split(m.fs, 3)) for line in text.split("\n") if line.count(m.fs) == 3]
 
 
-def porcelain(text: str) -> list[str]:
-    """git status --porcelain -z -> its lines as `git status --porcelain` shows them, with the names as they are:
-    "XY path", or "XY old -> new" for a rename or copy (-z gives the new name first, then the old)."""
+def porcelain(text: str) -> list[Change]:
+    """git status --porcelain -z -> the changes, with the names as they are (-z gives a rename's or a copy's new
+    name first, then the old one)."""
     out, items, i = [], text.split("\0"), 0
     while i < len(items):
         item = items[i]
@@ -156,9 +172,9 @@ def porcelain(text: str) -> list[str]:
         if item[0] in "RC" or item[1] in "RC":
             old = items[i] if i < len(items) else ""
             i += 1
-            out.append(f"{item[:3]}{old} -> {item[3:]}")
+            out.append(Change(item[:2], item[3:], old))
         else:
-            out.append(item)
+            out.append(Change(item[:2], item[3:]))
     return out
 
 

@@ -165,7 +165,8 @@ def restore(ssh: SshMaster, folder: str, version: str) -> dict:
     G = g(folder)
     q = shlex.quote(rev(version))
     run(ssh, f"cd {shlex.quote(folder)} && top=$(git rev-parse --show-toplevel) && "
-             f"{G} diff --binary --no-color {before} {q} -- . {SKIP} | (cd \"$top\" && {ENV} git apply --binary -)")
+             f"{G} diff --binary --no-color --no-ext-diff {before} {q} -- . {SKIP} "
+             f"| (cd \"$top\" && {ENV} git apply --binary -)")
     return {"before": before}
 
 

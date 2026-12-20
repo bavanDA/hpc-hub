@@ -29,7 +29,8 @@ def changes(ssh: SshMaster, folder: str, frm: str = "", to: str = "", context: i
         q = shlex.quote(folder)
         # new files are not in git yet: each one as a diff against nothing, without touching the index
         new = (f"cd {q} && {ENV} git ls-files -z -o --exclude-standard -- . {SKIP} | head -z -n 100 | "
-               f"while IFS= read -r -d '' f; do {ENV} git diff --no-color --no-index -- /dev/null \"$f\"; done")
+               f"while IFS= read -r -d '' f; do "
+               f"{ENV} git diff --no-color --no-ext-diff --no-index -- /dev/null \"$f\"; done")
         script = (f"{G} rev-parse --show-prefix; echo {m.sep}; "
                   f"{G} diff --no-color --no-ext-diff -M -U{int(context)} {shlex.quote(frm)} -- . {SKIP} "
                   f"| head -c {DIFF_LIMIT}; echo {m.sep}; {new} | head -c {DIFF_LIMIT}")

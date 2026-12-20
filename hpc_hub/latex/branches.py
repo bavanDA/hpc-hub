@@ -47,7 +47,7 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
     tg = _target(ssh, folder, target)
     G, ref, mk = g(folder), shlex.quote(tg["ref"]), marks()
     p = mk.parts(run(ssh, f"{G} branch --show-current; echo {mk.sep}; "
-                          f"{G} diff HEAD --numstat --no-color -- . {saved.SKIP}; echo {mk.sep}; "
+                          f"{G} diff HEAD --numstat -z --no-color -- . {saved.SKIP}; echo {mk.sep}; "
                           f"cd {shlex.quote(folder)} && {ENV} git ls-files --full-name -o --exclude-standard "
                           f"-- . {saved.SKIP} | head -n 300; echo {mk.sep}; {G} diff --name-only HEAD {ref} -- :/"), 4)
     # names as git prints them: quoted when they hold letters beyond ASCII, a quote, a TAB or a newline
@@ -67,8 +67,8 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
     clash += [n for n in new if n in differs]  # a new file of yours that the target has too
     spots = []
     for path in clash:
-        d = ssh.run(f"{G} diff -U0 --no-color HEAD {ref} -- {shlex.quote(':(top,literal)' + path)} | head -c 20000",
-                    timeout=30).stdout
+        d = ssh.run(f"{G} diff -U0 --no-color --no-ext-diff HEAD {ref} -- "
+                    f"{shlex.quote(':(top,literal)' + path)} | head -c 20000", timeout=30).stdout
         m = HUNK_RE.search(d)
         spots.append({"path": path, "line": int(m.group(1)) if m else 0})
     return {"from": p[0].strip(), "target": tg["name"], "remote_only": tg["remote_only"], "files": len(differs),
@@ -134,7 +134,8 @@ def restore_aside(ssh: SshMaster, folder: str, branch: str) -> str:
     if not aside:
         return ""
     res = ssh.run(f"cd {shlex.quote(folder)} && top=$(git rev-parse --show-toplevel) && "
-                  f"{G} diff --binary --no-color {aside}^ {aside} | (cd \"$top\" && {ENV} git apply --binary -)",
+                  f"{G} diff --binary --no-color --no-ext-diff {aside}^ {aside} "
+                  f"| (cd \"$top\" && {ENV} git apply --binary -)",
                   timeout=120)
     if res.returncode != 0:
         return "kept"

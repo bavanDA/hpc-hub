@@ -1,38 +1,31 @@
 """Commits: the log, one commit, what two branches do not share, and a file as it was."""
 
-import re
 import shlex
 
 from ...core.ssh import SshMaster
 from ...core.text import t
-from ..git import GitError, Marks, quoted_end, unquote
+from ..git import GitError, Marks
 from ..git_shell import g, marks, rev, run
 
 FMT = "{RS}" + "{FS}".join(["%H", "%h", "%an", "%ae", "%at", "%P", "%D", "%s", "%b"]) + "{ES}"  # Marks.fmt()
 
 
-def new_path(p: str) -> str:
-    """numstat's rename forms (a => b, dir/{a => b}/c, and "a" => "b" when git quotes a name) -> the new path."""
-    if p.startswith('"'):
-        end = quoted_end(p)
-        if end > 0 and p[end:end + 4] == " => ":
-            return unquote(p[end + 4:])
-        return unquote(p)
-    if p.endswith('"') and ' => "' in p:
-        return unquote(p[p.index(' => "') + 4:])
-    p = re.sub(r"\{[^{}]* => ([^{}]*)\}", r"\1", p)
-    return re.sub(r"//+", "/", p.split(" => ")[-1])
-
-
 def numstat(text: str) -> list[dict]:
-    """git's --numstat lines as {path, added, removed, binary}."""
-    out = []
-    for line in text.split("\n"):
-        cols = line.split("\t", 2)
-        if len(cols) == 3:
-            a, d, p = cols
-            out.append({"path": new_path(p), "added": int(a) if a.isdigit() else 0,
-                        "removed": int(d) if d.isdigit() else 0, "binary": a == "-"})
+    """git's --numstat -z as {path, added, removed, binary}: each file is "added<TAB>removed<TAB>name" ending in NUL,
+    and a rename has no name there but its old name and its new one after, each ending in NUL. The names are as they
+    are: no quoting, and no " => " that could be part of a name."""
+    out, items, i = [], text.split("\0"), 0
+    while i < len(items):
+        cols = items[i].lstrip("\n").split("\t", 2)
+        i += 1
+        if len(cols) != 3:
+            continue
+        a, d, p = cols
+        if not p:  # a rename: the old name, then the new one
+            p = items[i + 1] if i + 1 < len(items) else ""
+            i += 2
+        out.append({"path": p, "added": int(a) if a.isdigit() else 0,
+                    "removed": int(d) if d.isdigit() else 0, "binary": a == "-"})
     return out
 
 
@@ -56,7 +49,7 @@ def parse_log(text: str, m: Marks) -> list[dict]:
 
 def log(ssh: SshMaster, folder: str, ref: str = "HEAD", limit: int = 300, stats: bool = True) -> list[dict]:
     """Commits newest first, each with its files and lines added and removed. [] before the first commit."""
-    numstat, m = "--numstat" if stats else "", marks()
+    numstat, m = "--numstat -z" if stats else "", marks()
     res = ssh.run(f"{g(folder)} log {shlex.quote(rev(ref))} -n {int(limit)} {numstat} --no-color "
                   f"--format={shlex.quote(m.fmt(FMT))} --", timeout=120)
     if res.returncode != 0:
@@ -68,7 +61,7 @@ def log(ssh: SshMaster, folder: str, ref: str = "HEAD", limit: int = 300, stats:
 
 def commit(ssh: SshMaster, folder: str, ref: str) -> dict:
     m = marks()
-    found = parse_log(run(ssh, f"{g(folder)} log -1 --numstat --no-color --format={shlex.quote(m.fmt(FMT))} "
+    found = parse_log(run(ssh, f"{g(folder)} log -1 --numstat -z --no-color --format={shlex.quote(m.fmt(FMT))} "
                                f"{shlex.quote(rev(ref))} --"), m)
     if not found:
         raise GitError(t("backend.latex.noCommit", ref=ref))

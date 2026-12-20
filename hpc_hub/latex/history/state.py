@@ -24,7 +24,7 @@ def state(ssh: SshMaster, folder: str) -> dict:
         f"{G} rev-list --left-right --count 'HEAD...@{{u}}' 2>/dev/null",
         f"stat -c %Y \"$({G} rev-parse --absolute-git-dir)/FETCH_HEAD\" 2>/dev/null",
         f"{G} config user.name; {G} config user.email; id -un",
-        f"{G} diff HEAD --numstat --no-color -- . {SKIP} 2>/dev/null",
+        f"{G} diff HEAD --numstat -z --no-color -- . {SKIP} 2>/dev/null",
         f"cd {q} && {ENV} git ls-files -z -o --exclude-standard -- . {SKIP} | head -z -n 300 | "
         "while IFS= read -r -d '' f; do printf '%s\\t%s\\0' \"$(wc -l < \"$f\" 2>/dev/null || echo 0)\" \"$f\"; done",
         f"{G} config hpc-hub.saved",
