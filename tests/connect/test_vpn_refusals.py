@@ -35,6 +35,12 @@ OCSERV = textwrap.dedent(f"""
         time.sleep(60)
         sys.exit(1)
     sys.stderr.write("Please enter your username and password.\\n")
+    if mode == "mentions-duo":  # a refused password, a notice that only names Duo, then the password field again
+        ask("Password:")
+        sys.stderr.write("Login failed. Approve the Duo push next time, or use a passcode.\\n")
+        got = ask("Password:")
+        open(os.environ["FAKE_VPN_LOG"], "a").write(got + "\\n")
+        sys.exit(1)
     pw = ask("Password:")
     while pw != "pw":  # ocserv shows the form again after a wrong password
         sys.stderr.write("Login failed.\\nPlease enter your username and password.\\n")
@@ -47,6 +53,12 @@ OCSERV = textwrap.dedent(f"""
             sys.stderr.write("Login failed.\\n"); sys.exit(1)
     if mode == "deny":  # an automatic push you said no to: the form again, with Duo's words
         sys.stderr.write("Login request denied.\\nPlease enter your username and password.\\n")
+        ask("Password:")
+        sys.exit(1)
+    if mode == "deny-quiet":  # Duo's menu answered, then the form again with no word from Duo
+        sys.stderr.write("{MENU}\\n")
+        ask("Password2:")
+        sys.stderr.write("Please enter your username and password.\\n")
         ask("Password:")
         sys.exit(1)
     if mode == "expired":
@@ -96,6 +108,40 @@ def test_a_denied_vpn_push_says_duo_said_no(monkeypatch, gateway):
         sign_in(v)
     assert key(e.value) == "backend.vpn.duoDenied", e.value
     assert not v.password_refused
+
+
+def test_the_password_asked_again_after_duo_with_no_word_from_duo_is_a_wrong_password(monkeypatch, gateway):
+    """Duo's no is told by Duo's own words: without them, the password asked again may be the password refused (a
+    server that asks Duo even after a wrong one), so it is said as a wrong password and not tried again."""
+    monkeypatch.setenv("FAKE_OC_MODE", "deny-quiet")
+    v, _ = gateway
+    with pytest.raises(vpn.VpnError) as e:
+        sign_in(v)
+    assert key(e.value) == "backend.vpn.rejectedPassword", e.value
+    assert v.password_refused
+
+
+def test_a_notice_that_only_names_duo_is_not_answered_as_duo(monkeypatch, gateway):
+    """Only Duo's menu makes the password field after it Duo's question; a line that only names Duo or a passcode
+    leaves it the password, which isn't sent a second time."""
+    monkeypatch.setenv("FAKE_OC_MODE", "mentions-duo")
+    v, log = gateway
+    with pytest.raises(vpn.VpnError) as e:
+        sign_in(v)
+    assert key(e.value) == "backend.vpn.rejectedPassword", e.value
+    assert not log.exists() or log.read_text() == "", log.read_text()
+
+
+@pytest.mark.parametrize(("text", "menu"), [
+    (MENU.replace("\\n", "\n"), True),
+    ("Passcode or option (1-3): ", True),
+    (" 1. Duo Push to XXX-XXX-1234", True),
+    ("Login failed. Approve the Duo push next time, or use a passcode.", False),
+    ("Your Duo passcode expired", False),
+    ("Please enter your username and password.", False),
+])
+def test_duos_menu_is_told_from_a_line_that_only_names_duo(text, menu):
+    assert prompts.duo_menu(text) is menu
 
 
 def test_an_expired_vpn_password_says_so(monkeypatch, gateway):

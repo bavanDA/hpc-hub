@@ -129,6 +129,34 @@ def test_a_wrong_code_then_the_password_again_is_not_a_wrong_password(askpass, m
     assert getattr(s.detail, "key", "") == "backend.connect.codeRefused", s.detail
 
 
+def test_the_password_asked_again_after_duo_with_no_word_from_duo_is_a_wrong_password(askpass, monkeypatch):
+    """Duo's no is told by Duo's own words ("Login request denied."): without them the password asked again may be
+    the password refused (a cluster that asks Duo even after a wrong one), so it is said as wrong and not kept."""
+    def play(ask, log):
+        assert ask("(u@fake) Password: ") == "pw"
+        ask("Passcode or option (1-2): ")
+        ask("(u@fake) Password: ")
+
+    stand_in(monkeypatch, play)
+    s, rec = connect(askpass, [])
+    assert s.state == State.ERROR
+    assert s.wrong_password and rec.refused, "\n".join([str(s.detail), *rec.lines])
+    assert getattr(s.detail, "key", "") != "backend.connect.duoDenied", s.detail
+
+
+def test_the_password_asked_again_after_duo_said_no_keeps_the_password(askpass, monkeypatch):
+    def play(ask, log):
+        assert ask("(u@fake) Password: ") == "pw"
+        ask("Passcode or option (1-2): ")
+        log("Login request denied.")
+        ask("(u@fake) Password: ")
+
+    stand_in(monkeypatch, play)
+    s, rec = connect(askpass, [])
+    assert not s.wrong_password and rec.refused == [], "\n".join([str(s.detail), *rec.lines])
+    assert getattr(s.detail, "key", "") == "backend.connect.duoDenied", s.detail
+
+
 # -- Duo's "account disabled" at OpenSSH's debug level ---------------------------------------------------------
 
 @on_linux_cluster
