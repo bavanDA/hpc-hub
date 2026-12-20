@@ -156,6 +156,22 @@ def test_cutting_a_long_line_takes_no_longer_than_reading_it():
     assert time.perf_counter() - start < 1.0
 
 
+def test_a_long_word_full_of_secret_names_is_scrubbed_in_about_the_time_it_takes_to_read_it():
+    """A word as long as a cut keeps whole (8192 characters, no separator) made of names that mark a secret takes
+    about as long to scrub as a short line, and a secret's key and value next to it are still hidden."""
+    import time
+
+    from hpc_hub.core.scrub import WORD_MAX
+    words = ["password" * (WORD_MAX // 8), ("secret_" * WORD_MAX)[:WORD_MAX], ("token." * WORD_MAX)[:WORD_MAX],
+             ("api-key" * WORD_MAX)[:WORD_MAX]]
+    start = time.perf_counter()
+    for w in words:
+        assert scrub(w) == w
+    assert time.perf_counter() - start < 0.25
+    assert scrub(words[0][:200] + " db_password=hunter2") == words[0][:200] + " db_password=<hidden>"
+    assert scrub("my.app.session_id.backup: abc123") == "my.app.session_id.backup: <hidden>"
+
+
 @pytest.mark.parametrize("line, kept", [
     ('password="correct horse battery', 'password="<hidden>'),  # cut before its closing quote
     ("api_key='one two", "api_key='<hidden>"),

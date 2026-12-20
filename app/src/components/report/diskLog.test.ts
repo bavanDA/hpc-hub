@@ -210,6 +210,7 @@ describe('what is written', () => {
   })
 
   it('cuts a long line in about the time it takes to read it', () => {
+    vi.useRealTimers()  // performance.now() as it is: the fake timers stop it
     const line = `${'x'.repeat(WORD_MAX)} ${'y'.repeat(100)}`
     const start = performance.now()
     for (let i = 0; i < 50; i++) {
@@ -217,6 +218,17 @@ describe('what is written', () => {
       expect(cutWords('x'.repeat(3 * WORD_MAX), 2 * WORD_MAX)).toBe('x'.repeat(2 * WORD_MAX))
     }
     expect(performance.now() - start).toBeLessThan(1000)
+  })
+
+  it('cleans a long word full of secret names in about the time it takes to read it', () => {
+    vi.useRealTimers()  // performance.now() as it is: the fake timers stop it
+    const words = ['password'.repeat(WORD_MAX / 8), 'secret_'.repeat(WORD_MAX).slice(0, WORD_MAX),
+      'token.'.repeat(WORD_MAX).slice(0, WORD_MAX), 'api-key'.repeat(WORD_MAX).slice(0, WORD_MAX)]
+    const start = performance.now()
+    for (const w of words) expect(clean(w)).toMatch(new RegExp(`^${w.slice(0, 100)}`))  // no secret: kept
+    expect(performance.now() - start).toBeLessThan(250)
+    expect(clean(`${words[0].slice(0, 200)} db_password=hunter2`)).toBe(`${words[0].slice(0, 200)} db_password=<hidden>`)
+    expect(clean('my.app.session_id.backup: abc123')).toBe('my.app.session_id.backup: <hidden>')
   })
 
   it('hides a private key whole', () => {
