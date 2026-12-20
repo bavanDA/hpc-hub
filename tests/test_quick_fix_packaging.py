@@ -17,6 +17,12 @@ def test_rust_and_packaging_changes_need_a_build():
         "packaging/locks/backend-linux.txt"]
 
 
+def test_the_quick_fix_loader_needs_a_build():
+    """The backend loads a fix with the build's own hpc_hub/core/fixload.py (packaging/backend.py), before anything of
+    the fix: a fix that changes the loader would never run its change, so it is refused like the packaging."""
+    assert quick_fix.needs_build(["hpc_hub/core/fixload.py", "hpc_hub/core/quickfix.py"]) == ["hpc_hub/core/fixload.py"]
+
+
 def test_pack_takes_the_window_and_the_package_at_the_betas_version(tmp_path):
     dist, pkg = tmp_path / "dist", tmp_path / "hpc_hub"
     (dist / "assets").mkdir(parents=True)
