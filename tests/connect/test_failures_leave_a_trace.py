@@ -136,7 +136,8 @@ def test_a_vpn_note_that_cant_be_read_says_why_once(capsys, monkeypatch):
     assert "JSONDecodeError" in err
 
 
-def test_a_vpn_note_without_pid_and_port_says_so(capsys):
+def test_a_vpn_note_without_pid_and_port_says_so(capsys, monkeypatch):
+    monkeypatch.setattr(vpn_android, "_said_note", set())  # nothing said yet, whatever ran before in this process
     note = runtime_dir() / "vpn-halfway.json"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(json.dumps(["not", "a", "note"]))
