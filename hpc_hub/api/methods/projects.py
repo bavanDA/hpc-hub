@@ -4,12 +4,13 @@
 import json
 import posixpath
 import re
+import shlex
 import subprocess
 import threading
 import time
 
 from ...connect.session import say
-from ...core import applog, config, hub_dir
+from ...core import applog, config
 from ...core.text import t
 from ...files import remote_fs
 from ...projects import papers, store, templates
@@ -121,7 +122,8 @@ def sync(cluster: str) -> bool:
                             **{prefix + k: v for k, v in gone.items()}})
         out = shared.shared_json(merged, gone)
     if out != theirs:
-        made = s.ssh.run(hub_dir.PRIVATE, timeout=60)  # often the first writer there (each sign-in)
+        folder = shlex.quote(f"{home}/{shared.FOLDER}")  # often the first writer there (each sign-in): private
+        made = s.ssh.run(f"mkdir -p -m 700 {folder} && chmod 700 {folder}", timeout=60)
         if made.returncode != 0:
             raise remote_fs.FsError(made.stderr.strip() or t("backend.files.failed", error="mkdir ~/.hpc-hub"))
         remote_fs.write_bytes(s.ssh, path, json.dumps(out, indent=1).encode())
