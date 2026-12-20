@@ -98,10 +98,7 @@ mod tests {
 
     #[test]
     fn marks() {
-        assert!(marked(
-            "# hpc-hub wulver\nnameserver 10.0.0.1\n",
-            Some("wulver")
-        ));
+        assert!(marked("# hpc-hub wulver\nnameserver 10.0.0.1\n", Some("wulver")));
         assert!(marked("# hpc-hub wulver\n", None));
         assert!(!marked("# hpc-hub wulver\n", Some("yale")));
         assert!(!marked("# hpc-hub wulverine\n", Some("wulver")));

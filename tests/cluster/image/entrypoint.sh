@@ -48,7 +48,7 @@ ctld)
     wait_port localhost 6817
     if [ ! -f /var/lib/slurm/.accounts ]; then
         for _ in $(seq 1 30); do
-            /opt/slurm/bin/sacctmgr -nP show tres type=gres | grep -q gpu:a100 && break
+            grep -q gpu:a100 < <(/opt/slurm/bin/sacctmgr -nP show tres type=gres) && break
             sleep 1
         done
         /usr/local/sbin/fake-accounts people
@@ -56,7 +56,7 @@ ctld)
     fi
     # the node states a cluster has on any day: one drained by the admins, one down
     for _ in $(seq 1 120); do
-        if /opt/slurm/bin/sinfo -h -n c3 -o %t | grep -qv -e '\*' -e unk; then break; fi
+        if grep -qv -e '\*' -e unk < <(/opt/slurm/bin/sinfo -h -n c3 -o %t); then break; fi
         sleep 1
     done
     /opt/slurm/bin/scontrol update nodename=c3 state=drain reason="disk replaced"
