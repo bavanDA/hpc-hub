@@ -6,6 +6,7 @@ import json
 import shlex
 
 from ...agents.ask_all import NO_FSMONITOR, OWN_FOLDER
+from ...core import hub_dir
 from .model import ROOT, Ask, check_id
 from .prompt import prompt
 
@@ -93,7 +94,8 @@ def start_command(a: Ask, tmux_line: str) -> str:
     the prompt, kept off the command line), then tmux_line (which
     starts `bash run.sh` in tmux on the node)."""
     out = f'"$HOME"/{ROOT}/{a.id}'
-    return (f"umask 077 && mkdir -p {out} && printf %s {_b64(json.dumps(a.meta()))} | base64 -d > {out}/meta.json && "
+    return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {out} && "
+            f"printf %s {_b64(json.dumps(a.meta()))} | base64 -d > {out}/meta.json && "
             f"cat > {out}/run.sh && printf starting > {out}/state && {tmux_line}")
 
 
