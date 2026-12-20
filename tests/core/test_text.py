@@ -93,6 +93,7 @@ def test_an_error_raised_with_a_text_reaches_the_app_as_one(words):
                                 "v": {"reason": "timed out"}}
 
 
+@pytest.mark.source_scan
 def test_every_key_the_backend_uses_is_in_the_words_file():
     """Like the app's typed keys: a t()/tn() key that isn't in hpc_hub/locales/en.json fails here, not in front of
     someone whose connection just failed."""

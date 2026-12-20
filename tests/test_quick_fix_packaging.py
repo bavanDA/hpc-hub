@@ -3,6 +3,8 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("quick_fix", ROOT / "packaging" / "quick_fix.py")
 quick_fix = importlib.util.module_from_spec(spec)
@@ -66,6 +68,7 @@ def test_a_module_the_beta_never_imported_is_named(tmp_path):
     assert quick_fix.new_imports("HEAD", tmp_path) == ["colorsys"]
 
 
+@pytest.mark.source_scan
 def test_the_package_doesnt_use_filecmp_which_beta_101s_backend_lacks():
     sources = [f.read_text(encoding="utf-8") for f in (ROOT / "hpc_hub").rglob("*.py")]
     assert "filecmp" not in quick_fix.imports(sources)
