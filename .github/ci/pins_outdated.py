@@ -1,15 +1,21 @@
-"""Two pins in .github/workflows/test.yml that nothing else moves, checked each week (.github/workflows/pins.yml):
+"""Pins that nothing else moves, checked each week (.github/workflows/pins.yml):
 
-- fedora: python-fedora's container, mirror.gcr.io/library/fedora:latest@sha256:<digest> (Docker Hub's official
-  Fedora image through Google's mirror). It is called behind once Docker Hub's latest moved on from it more than
-  GRACE_DAYS ago (the tag's tag_last_pushed).
-- rust: RUST_LINT_TOOLCHAIN, the Rust of the fmt and clippy steps: is it still the newest stable?
+- fedora: python-fedora's container in .github/workflows/test.yml, mirror.gcr.io/library/fedora:latest@sha256:<digest>
+  (Docker Hub's official Fedora image through Google's mirror). It is called behind once Docker Hub's latest moved on
+  from it more than GRACE_DAYS ago (the tag's tag_last_pushed).
+- rust: test.yml's RUST_LINT_TOOLCHAIN, the Rust of the fmt and clippy steps: is it still the newest stable?
+- psl: hpc_hub/connect/public_suffix_list.dat, the Public Suffix List built into HPC Hub (psl.py, the apps' psl.rs),
+  against https://publicsuffix.org/list/public_suffix_list.dat. Upstream changes several times a week (each change
+  a new "// VERSION: <date>_UTC" line), so "differs from upstream" alone would be red nearly always. The copy is
+  called behind only when it differs from upstream AND its own VERSION is more than PSL_GRACE_DAYS old: refreshed
+  about once a month, about as often as the browsers ship theirs. A copy without a readable VERSION line is behind
+  at once (it is not the file as publicsuffix.org serves it, so its age can't be told).
 
-Exit 0: current. Exit 1: behind; the message says what to change it to. Exit 2: hub.docker.com or
-static.rust-lang.org didn't answer (or answered with something else), so nothing could be said: its own message,
-apart from "behind". Only https: a redirect is refused, not followed.
+Exit 0: current. Exit 1: behind; the message says what to change it to. Exit 2: hub.docker.com,
+static.rust-lang.org or publicsuffix.org didn't answer (or answered with something else), so nothing could be said:
+its own message, apart from "behind". Only https: a redirect is refused, not followed.
 
-    python3 .github/ci/pins_outdated.py fedora|rust
+    python3 .github/ci/pins_outdated.py fedora|rust|psl
 """
 
 import http.client
@@ -20,20 +26,28 @@ import time
 import tomllib
 import urllib.request
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 TEST_YML = Path(__file__).resolve().parents[1] / "workflows" / "test.yml"
+PSL = Path(__file__).resolve().parents[2] / "hpc_hub" / "connect" / "public_suffix_list.dat"
+PSL_NAME = "hpc_hub/connect/public_suffix_list.dat"
 FEDORA = "mirror.gcr.io/library/fedora"
 HUB_TAG = "https://hub.docker.com/v2/namespaces/library/repositories/fedora/tags/latest"
 RUST_CHANNEL = "https://static.rust-lang.org/dist/channel-rust-stable.toml"
+PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 TIMEOUT = 30  # seconds, each request
 GRACE_DAYS = 14
+PSL_GRACE_DAYS = 30
 
 IMAGE = re.compile(r"^\s+image: " + re.escape(FEDORA) + r":latest@(sha256:[0-9a-f]{64})$", re.M)
 TOOLCHAIN = re.compile(r'^  RUST_LINT_TOOLCHAIN: "(\d+\.\d+\.\d+)"$', re.M)
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+PSL_VERSION = re.compile(r"^// VERSION: (\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_UTC$", re.M)
+# a whole list, both parts: not an error page, not cut short
+PSL_MARKS = ("// ===BEGIN ICANN DOMAINS===", "// ===END ICANN DOMAINS===", "// ===BEGIN PRIVATE DOMAINS===",
+             "// ===END PRIVATE DOMAINS===")
 
 
 class FetchError(Exception):
@@ -41,7 +55,7 @@ class FetchError(Exception):
 
 
 class NoRedirects(urllib.request.HTTPRedirectHandler):
-    """Both servers answer directly; a redirect (to http, say) is refused, not followed"""
+    """Each server answers directly; a redirect (to http, say) is refused, not followed"""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise FetchError(f"{req.full_url}: answered {code} to {newurl}; redirects are not followed")
@@ -131,14 +145,61 @@ def check_rust(text: str, stable: Callable[[], str]) -> tuple[int, str]:
     return 0, f"Rust: RUST_LINT_TOOLCHAIN {pinned} is the newest stable ({now})"
 
 
+def psl_version(text: str) -> tuple[str, float]:
+    """A Public Suffix List's "// VERSION: 2026-12-18_13-31-53_UTC" line: the version, and its time (Unix
+    seconds); a ValueError when there is no such line or it isn't a date"""
+    m = PSL_VERSION.search(text)
+    if not m:
+        raise ValueError('no "// VERSION: <yyyy-mm-dd_hh-mm-ss>_UTC" line')
+    when = datetime.strptime(m.group(1), "%Y-%m-%d_%H-%M-%S").replace(tzinfo=UTC)
+    return m.group(1) + "_UTC", when.timestamp()
+
+
+def psl_upstream() -> str:
+    """The list publicsuffix.org serves now: the whole file, with its VERSION line"""
+    try:
+        text = fetch(PSL_URL).decode("utf-8")
+        psl_version(text)
+    except (UnicodeDecodeError, ValueError) as e:
+        raise FetchError(f"{PSL_URL}: not a Public Suffix List with a VERSION line ({e})") from e
+    if not all(mark in text for mark in PSL_MARKS):
+        raise FetchError(f"{PSL_URL}: not the whole Public Suffix List (no {' / '.join(PSL_MARKS)})")
+    return text
+
+
+def check_psl(pinned: bytes, upstream: Callable[[], str], now: float) -> tuple[int, str]:
+    """(exit code, message) for the built-in Public Suffix List (the rule: this module's docstring)"""
+    try:
+        text = pinned.decode("utf-8")
+        version, when = psl_version(text)
+    except (UnicodeDecodeError, ValueError) as e:
+        return 1, (f"::error::Public Suffix List: {PSL_NAME} has no readable \"// VERSION: <date>_UTC\" line ({e}). "
+                   f"Replace the file with {PSL_URL} as it is served (unchanged)")
+    try:
+        latest = upstream()
+    except FetchError as e:
+        return 2, f"::error::Public Suffix List: couldn't check the list, publicsuffix.org didn't answer: {e}"
+    if latest == text:
+        return 0, f"Public Suffix List: {PSL_NAME} ({version}) is publicsuffix.org's"
+    latest_version = psl_version(latest)[0]
+    days = (now - when) / 86400
+    if days > PSL_GRACE_DAYS:
+        return 1, (f"::error::Public Suffix List: {PSL_NAME} is {version}, {days:.0f} days old, and publicsuffix.org "
+                   f"has {latest_version}. Replace the file with {PSL_URL} as it is served (unchanged), then run "
+                   f"pytest tests/connect and cargo test in app/src-tauri and mobile/src-tauri")
+    return 0, (f"Public Suffix List: publicsuffix.org has {latest_version}, {PSL_NAME} is {version} "
+               f"({days:.1f} days old); called behind after {PSL_GRACE_DAYS} days")
+
+
 def main(argv: list[str]) -> int:
-    text = TEST_YML.read_text(encoding="utf-8")
     if argv == ["fedora"]:
-        code, line = check_fedora(text, hub_latest, time.time())
+        code, line = check_fedora(TEST_YML.read_text(encoding="utf-8"), hub_latest, time.time())
     elif argv == ["rust"]:
-        code, line = check_rust(text, rust_stable)
+        code, line = check_rust(TEST_YML.read_text(encoding="utf-8"), rust_stable)
+    elif argv == ["psl"]:
+        code, line = check_psl(PSL.read_bytes(), psl_upstream, time.time())
     else:
-        print("usage: pins_outdated.py fedora|rust", file=sys.stderr)
+        print("usage: pins_outdated.py fedora|rust|psl", file=sys.stderr)
         return 2
     print(line)
     return code
