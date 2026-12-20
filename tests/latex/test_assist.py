@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 
 import pytest
 
@@ -240,3 +241,14 @@ def test_run_script_failure_and_cancel(tmp_path):
 def test_ids_are_checked():
     with pytest.raises(ValueError):
         assist.run_dir("../etc")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash and file modes")
+def test_the_paper_prompt_is_written_private(tmp_path):
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    subprocess.run(["bash", "-c", "umask 022; " + assist.prepare_script("abc127", "echo\n")], input=b"My paper.",
+                   env=env, check=True)
+    d = tmp_path / assist.RUN_ROOT / "abc127"
+    assert (d / "prompt.md").read_text() == "My paper."
+    assert (d / "prompt.md").stat().st_mode & 0o777 == 0o600 and d.stat().st_mode & 0o777 == 0o700
+    assert (tmp_path / ".hpc-hub").stat().st_mode & 0o777 == 0o700
