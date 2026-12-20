@@ -33,7 +33,7 @@ def test_why_a_move_stayed_put_names_the_file_in_a_slot():
     class Ssh:
         def run(self, command, timeout=60, fast=None):
             import subprocess
-            return subprocess.CompletedProcess(command, 0, "taken a.txt\ninside data\n", "")
+            return subprocess.CompletedProcess(command, 0, "taken\0a.txt\0inside\0data\0", "")
 
     why = remote_fs.move(Ssh(), ["/home/jdoe/a.txt", "/home/jdoe/data"], "/home/jdoe/data/in")
     assert why == ["a.txt is already there", "data can't go inside itself"]

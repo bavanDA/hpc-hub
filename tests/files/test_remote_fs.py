@@ -321,7 +321,6 @@ def test_expand_finds_another_users_home():
     assert remote_fs.expand(LocalShell(), "~root/x") in ("~root/x", pwd.getpwnam("root").pw_dir.rstrip("/") + "/x")
 
 
-@pytest.mark.xfail(strict=True, reason="a newline in a name is shown as a space, so two names read the same")
 def test_a_move_that_stayed_put_names_the_file_as_it_is(tmp_path):
     """why a file stayed put names it so it can't be read as another one: a newline or tab in it shows as \\n or
     \\t, so "a\\nb" and "a b" read differently."""

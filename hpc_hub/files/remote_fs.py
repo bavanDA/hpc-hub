@@ -1,6 +1,7 @@
 """Files on a cluster, through the SSH master: list, read, write, zip, copy."""
 
 import base64
+import json
 import os
 import posixpath
 import re
@@ -323,13 +324,12 @@ def rename(ssh: SshMaster, src: str, dst: str) -> None:
 
 
 # Shell: move each argument after the first into the folder $1; one whose name is taken there stays put and is
-# printed as "taken <name>", one that is the folder itself or holds it as "inside <name>"
+# printed as "taken", NUL, its name, NUL; one that is the folder itself or holds it as "inside" (NULs: a name can
+# hold any other character)
 MOVE_SH = r"""
 # names by parameter expansion, and an x after pwd's output: $(...) drops trailing newlines, and a name can end in one
 phys() { p=$(cd -- "$1" && pwd -P && printf x) && p=${p%?x}; }
-say() { n=$2; printf '%s %s
-' "$1" "${n//$'
-'/ }"; }
+say() { printf '%s\0%s\0' "$1" "$2"; }
 dst=$1; shift
 [ -d "$dst" ] || { echo "$dst is not a folder" >&2; exit 1; }
 phys "$dst" || exit 1; real=$p
@@ -352,8 +352,16 @@ def move(ssh: SshMaster, paths: list[str], folder: str) -> list[str]:
         return []
     out = _run(ssh, f"bash -c {q(MOVE_SH)} move {q(folder)} {' '.join(q(p) for p in paths)}", timeout=600)
     why = {"taken": "backend.files.alreadyThere", "inside": "backend.files.cantGoInside"}
-    return [t(why[line.split(" ", 1)[0]], name=line.split(" ", 1)[1]) for line in out.splitlines()
-            if line.split(" ", 1)[0] in why and " " in line]
+    items = out.split("\0")
+    return [t(why[kind], name=shown_name(name)) for kind, name in zip(items[::2], items[1::2]) if kind in why]
+
+
+def shown_name(name: str) -> str:
+    """A file's name for a message: as it is, or, when it holds a control character (a newline, a tab...), quoted
+    with that character escaped (a\\nb), so it can't read as another name."""
+    if not any(c < " " or c == "\x7f" for c in name):
+        return name
+    return json.dumps(name, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def remove(ssh: SshMaster, path: str) -> None:
