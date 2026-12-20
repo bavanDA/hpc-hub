@@ -130,7 +130,7 @@ def test_rename_and_stop_run_tmux(ssh):
     terminals.stop("wulver", "1234.work", kind="screen")
     rename, stop = ssh.ran
     assert rename.startswith("ssh") and "n0042" in rename and "@hpchub_label" in rename and "=build:" in rename
-    assert stop == "screen -S 1234.work -X quit"
+    assert stop == "bash -s\nscreen -S 1234.work -X quit\n"  # on stdin
     with pytest.raises(ValueError):
         terminals.rename("wulver", "build", "  ")
     assert len(ssh.ran) == 2
