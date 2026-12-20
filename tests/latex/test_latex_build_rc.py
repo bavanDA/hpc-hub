@@ -195,9 +195,110 @@ def test_commit_all_leaves_out_what_the_last_build_wrote(tmp_path, first, latexm
         path = f"{bin_}{os.pathsep}/usr/bin{os.pathsep}/bin"
     res = run(build.build_script(str(folder / "main.tex"), LatexSettings()), home, path)
     assert "s3cret" in (folder / "copied.tex").read_text(), res.stdout[-2000:] + res.stderr[-2000:]
-    out = git.commit_all(LocalShell(), str(folder), "paper")
+    out = git.commit_all(LocalShell(), str(folder), "paper", str(folder / "main.tex"))
     files = subprocess.run(["git", "-C", str(folder), "ls-files"], capture_output=True, text=True).stdout.split()
     assert "main.tex" in files and "refs.bib" in files and "main.pdf" in files
     assert "copied.tex" not in files and git.left_out(out) == ["copied.tex"]
     status = subprocess.run(["git", "-C", str(folder), "status", "--porcelain"], capture_output=True, text=True).stdout
     assert "?? copied.tex" in status  # still there, for you to add on purpose
+
+
+def repo_with_edits(tmp_path):
+    """A paper with main.tex, sec/a.tex and refs.bib committed, then each one changed and new.tex added."""
+    folder = tmp_path / "paper"
+    (folder / "sec").mkdir(parents=True)
+    for name in ("main.tex", "sec/a.tex", "refs.bib"):
+        (folder / name).write_text("v1\n")
+    for args in (["init", "-q"], ["config", "user.name", "jdoe"], ["config", "user.email", "j@example.edu"],
+                 ["add", "-A"], ["commit", "-qm", "first"]):
+        subprocess.run(["git", "-C", str(folder), *args], check=True)
+    for name in ("main.tex", "sec/a.tex", "refs.bib"):
+        (folder / name).write_text("v2: your edit\n")
+    (folder / "new.tex").write_text("new\n")
+    return folder
+
+
+def committed(folder):
+    return set(subprocess.run(["git", "-C", str(folder), "show", "--name-only", "--format=", "HEAD"],
+                              capture_output=True, text=True).stdout.split())
+
+
+EDITS = {"main.tex", "sec/a.tex", "refs.bib", "new.tex"}
+
+
+@pytest.mark.parametrize("fls", [
+    "OUTPUT main.tex\n",                      # a source of the paper named as written
+    "OUTPUT {folder}/main.tex\n",
+    "PWD .\nOUTPUT main.tex\nOUTPUT sec/a.tex\n",
+    "PWD {folder}\nOUTPUT *.tex\n",           # names that git would read as patterns
+    "PWD .\nOUTPUT *.tex\n",
+    "OUTPUT *\n",
+    "OUTPUT :(top)sec/a.tex\nOUTPUT :/\n",
+    "OUTPUT new.tex\nINPUT new.tex\n",       # new, but read by the build: a source, not an output
+])
+@pytest.mark.parametrize("where", ["main.fls", "evil.fls", "sec/x.fls"])
+def test_what_the_build_lists_never_keeps_your_edits_out_of_a_commit(tmp_path, fls, where):
+    from hpc_hub.latex import git
+    folder = repo_with_edits(tmp_path)
+    (folder / where).write_text(fls.format(folder=folder))
+    out = git.commit_all(LocalShell(), str(folder), "edits", str(folder / "main.tex"))
+    assert EDITS <= committed(folder), out
+    assert git.left_out(out) == []
+
+
+def test_a_list_the_repository_tracks_is_not_the_builds(tmp_path):
+    from hpc_hub.latex import git
+    folder = repo_with_edits(tmp_path)
+    (folder / "made.tex").write_text("made by the build\n")
+    (folder / "main.fls").write_text(f"PWD {folder}\nINPUT main.tex\nOUTPUT made.tex\n")
+    subprocess.run(["git", "-C", str(folder), "add", "-f", "main.fls"], check=True)
+    out = git.commit_all(LocalShell(), str(folder), "edits", str(folder / "main.tex"))
+    assert EDITS | {"made.tex"} <= committed(folder) and git.left_out(out) == []
+
+
+def test_only_the_main_files_own_list_counts(tmp_path):
+    from hpc_hub.latex import git
+    folder = repo_with_edits(tmp_path)
+    (folder / "made.tex").write_text("made by the build\n")
+    (folder / "other.fls").write_text(f"PWD {folder}\nOUTPUT made.tex\n")
+    out = git.commit_all(LocalShell(), str(folder), "edits", str(folder / "main.tex"))
+    assert "made.tex" in committed(folder) and git.left_out(out) == []
+    (folder / "made2.tex").write_text("made by the build\n")
+    (folder / "main.fls").write_text(f"PWD {folder}\nINPUT main.tex\nOUTPUT made2.tex\nOUTPUT main.aux\n")
+    out = git.commit_all(LocalShell(), str(folder), "more", str(folder / "main.tex"))
+    assert "made2.tex" not in committed(folder) and git.left_out(out) == ["made2.tex"]
+    out = git.commit_all(LocalShell(), str(folder), "no main", "")  # no main file given: nothing is left out
+    assert "made2.tex" in committed(folder) and git.left_out(out) == []
+
+
+WRITES_A_LIST = ("\\documentclass{{article}}\n\\newwrite\\to\n\\immediate\\openout\\to={name}\n"
+                 "\\immediate\\write\\to{{PWD .}}\\immediate\\write\\to{{OUTPUT *.tex}}\n"
+                 "\\immediate\\write\\to{{OUTPUT notes.tex}}\\immediate\\closeout\\to\n"
+                 "\\begin{{document}}\nHello.\n\\end{{document}}\n")
+
+
+@needs_tex
+@pytest.mark.parametrize("latexmk", [True, False])
+def test_a_document_that_writes_its_own_list_keeps_nothing_of_yours_out(tmp_path, latexmk):
+    from hpc_hub.latex import git
+    home = tmp_path / "home"
+    home.mkdir()
+    folder = tmp_path / "paper"
+    folder.mkdir()
+    (folder / "main.tex").write_text(WRITES_A_LIST.format(name="evil.fls"))
+    (folder / "notes.tex").write_text("v1\n")
+    for args in (["init", "-q"], ["config", "user.name", "jdoe"], ["config", "user.email", "j@example.edu"],
+                 ["add", "-A"], ["commit", "-qm", "first"]):
+        subprocess.run(["git", "-C", str(folder), *args], check=True)
+    (folder / "notes.tex").write_text("v2: your edit\n")
+    path = None
+    if not latexmk:
+        bin_ = tmp_path / "bin"
+        bin_.mkdir()
+        for tool in ("pdflatex", "bibtex", "kpsewhich"):
+            (bin_ / tool).symlink_to(shutil.which(tool))
+        path = f"{bin_}{os.pathsep}/usr/bin{os.pathsep}/bin"
+    res = run(build.build_script(str(folder / "main.tex"), LatexSettings()), home, path)
+    assert (folder / "evil.fls").exists(), res.stdout[-2000:] + res.stderr[-2000:]
+    out = git.commit_all(LocalShell(), str(folder), "paper", str(folder / "main.tex"))
+    assert {"notes.tex", "main.pdf"} <= committed(folder) and git.left_out(out) == []

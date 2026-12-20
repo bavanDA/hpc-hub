@@ -4,6 +4,7 @@ tests/test_workflow_attestations.py: CI's test runs have no YAML library."""
 
 import configparser
 import json
+import os
 import re
 import subprocess
 import sys
@@ -482,3 +483,36 @@ def test_strykers_backup_of_app_is_outside_app():
     tested (PR #70). The backup goes to the runner's temp folder, which no test run looks in."""
     run = code(job("typescript"))
     assert '--tempDirName "$RUNNER_TEMP/stryker-tmp"' in run
+
+
+def run_block(text: str, step: str) -> str:
+    """The shell of a step's run: | block."""
+    lines = text[text.index(f"- name: {step}"):].splitlines()
+    at = next(i for i, line in enumerate(lines) if line.strip() == "run: |")
+    body = lines[at + 1:]
+    indent = len(body[0]) - len(body[0].lstrip())
+    block = []
+    for line in body:
+        if line.strip() and len(line) - len(line.lstrip()) < indent:
+            break
+        block.append(line[indent:])
+    return "\n".join(block)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the step's bash")
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_the_stryker_step_keeps_strykers_own_exit_code(tmp_path, exit_code):
+    app = tmp_path / "app"
+    tool = app / ".stryker-ci" / "node_modules" / ".bin" / "stryker"
+    tool.parent.mkdir(parents=True)
+    tool.write_text(f"#!/bin/sh\necho 'Found 1 of 9 file(s) to be mutated'\nexit {exit_code}\n")
+    tool.chmod(0o755)
+    temp = tmp_path / "runner"
+    temp.mkdir()
+    script = run_block(job("typescript"), "Mutants of the changed files")
+    # as GitHub runs a run: block with no shell: set (bash -e {0})
+    res = subprocess.run(["bash", "-e", "-c", script], cwd=app, capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "RUNNER_TEMP": str(temp), "FILES": "src/a.ts"})
+    assert res.returncode == 0, res.stderr
+    assert (temp / "stryker-exit").read_text().strip() == str(exit_code)
+    assert "Found 1 of 9" in (temp / "stryker.log").read_text()
