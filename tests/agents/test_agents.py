@@ -150,6 +150,11 @@ def test_task_is_the_first_prompt():
     assert agents.command(agents.CODEX, s, "abc", task_file=TASK) == X("codex resume --no-daemon abc", told)
     assert agents.command(agents.AGY, s, task_file=TASK) == "agy -i " + told
     assert agents.command(agents.AGY, s, task_file="  ") == "agy"
+
+
+@on_linux_cluster
+def test_the_first_prompt_reads_as_a_sentence_in_the_shell():
+    told = agents.task_pointer(TASK)
     said = subprocess.run(["bash", "-c", f"printf %s {told}"], env={"HOME": "/home/jdoe"}, capture_output=True,
                           text=True).stdout
     assert said == TOLD.format("/home/jdoe/.hpc-hub/agent-tasks/t1.md")

@@ -221,6 +221,7 @@ def test_the_lookup_names_the_file_as_the_reader_takes_it(home):
 def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
     looks = []
     monkeypatch.setattr(codex_where, "find", lambda ssh, session, title="": looks.append(session))
+    monkeypatch.setattr(chat_codex, "_looked", {})  # fresh, even when pytest runs twice in one process (mutmut)
     clock = [1000.0]
     monkeypatch.setattr(chat_codex.time, "monotonic", lambda: clock[0])
     session = "hpchub-codex-1700001-143001"

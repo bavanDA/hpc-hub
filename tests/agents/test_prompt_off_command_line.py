@@ -118,6 +118,7 @@ def test_the_tools_send_what_they_write_on_stdin(monkeypatch):
                for _, _, d in piped[4:])
 
 
+@on_linux_cluster
 def test_tasks_and_prompts_are_written_private(tmp_path):
     """The files that hold them are 0600 in a 0700 folder (the folder may be a shared project's)."""
     from hpc_hub.api.methods import tools
