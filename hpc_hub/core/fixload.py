@@ -39,7 +39,11 @@ PUBKEY = ("dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlDOEU3QkFCQzNGM
           "VFFmZjNhZW9xbTdYb1BpYSsrR1BlalBxWVA5ZURsQncK")
 KEPT = "fix.zip"  # in <number>/, beside its .sig (core/quickfix.py install)
 META = "fix.json"
-MAX_ZIP = 60 * 1024 * 1024  # as core/quickfix.py downloads
+# the window's limits (quickfix.rs): a zip as core/quickfix.py downloads it, a file in it unpacked, the files in it
+MAX_ZIP = 60 * 1024 * 1024
+MAX_FILE = 64 * 1024 * 1024
+MAX_FILES = 5000
+PACKED = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)  # all the window reads
 PY_ENV, NUMBER_ENV, VERSION_ENV = "HPC_HUB_QUICKFIX_PY", "HPC_HUB_QUICKFIX_NUMBER", "HPC_HUB_APP_VERSION"
 
 
@@ -52,7 +56,11 @@ class Unsigned(Exception):
 
 
 class NotUsable(Exception):
-    """The kept fix can't be used: the message says why."""
+    """The kept fix can't be used: the message says why; name is the file of the zip it is about, if one."""
+
+    def __init__(self, why: str, name: str | None = None):
+        super().__init__(why)
+        self.name = name
 
 
 def _lines(b64: str) -> list[str]:
@@ -63,8 +71,9 @@ def _lines(b64: str) -> list[str]:
 
 
 # minisign, as `tauri signer sign` writes it (the format the updater checks): the public key is "Ed" + 8 bytes key id
-# + 32 bytes key; a signature is "ED" (the file's BLAKE2b-512 signed) or "Ed" (the file itself) + key id + 64 bytes,
-# then a trusted comment and a second signature over the first one and that comment.
+# + 32 bytes key; a signature is "ED" (the file's BLAKE2b-512 signed) + key id + 64 bytes, then a trusted comment and a
+# second signature over the first one and that comment. minisign's older kind, "Ed" (the file itself signed), is
+# refused, as the window refuses it (quickfix.rs verify): what the window wouldn't take doesn't run here either.
 def verify(data: bytes, signature: str, pubkey: str) -> None:
     """Raises Unsigned unless data is signed with pubkey."""
     from cryptography.exceptions import InvalidSignature
@@ -80,10 +89,9 @@ def verify(data: bytes, signature: str, pubkey: str) -> None:
         raise Unsigned("unreadable") from None
     if len(key) != 42 or len(sig) != 74 or sig[2:10] != key[2:10]:
         raise Unsigned("other_key")
-    alg = sig[:2]
-    if alg not in (b"ED", b"Ed"):
+    if sig[:2] != b"ED":
         raise Unsigned("unreadable")
-    signed = hashlib.blake2b(data, digest_size=64).digest() if alg == b"ED" else data
+    signed = hashlib.blake2b(data, digest_size=64).digest()
     pk = Ed25519PublicKey.from_public_bytes(key[10:])
     try:
         pk.verify(sig[10:], signed)
@@ -97,6 +105,49 @@ def _safe(rel: str) -> bool:
     if not rel or "\\" in rel or ":" in rel or rel.startswith("/"):
         return False
     return all(part not in ("", ".", "..") for part in rel.split("/"))
+
+
+def entries(z: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    """The zip's entries, when every reader of a fix reads it the same way: this loader, install's unpack
+    (core/quickfix.py) and the window (quickfix.rs entries, the same rules). Each name is plain ASCII and read as
+    written (Python reads some names otherwise: cut at a NUL, \\ made / on Windows, renamed by a Unicode path
+    field), named once, and fix.json or a plain path inside ui/ or py/; each file is stored or deflated, not
+    encrypted, and at most MAX_FILE unpacked. NotUsable names the file that isn't."""
+    infos = z.infolist()
+    if len(infos) > MAX_FILES:
+        raise NotUsable(f"more than {MAX_FILES} files")
+    seen = set()
+    for info in infos:
+        name = info.filename
+        if info.orig_filename != name or not all(" " <= c <= "~" for c in name):
+            raise NotUsable(f"a file it shouldn't have: {info.orig_filename!r}", info.orig_filename)
+        if name in seen:
+            raise NotUsable(f"a file named twice: {name}", name)
+        seen.add(name)
+        if info.compress_type not in PACKED or info.flag_bits & 0x1:
+            raise NotUsable(f"a file packed in a way the window doesn't read: {name}", name)
+        if info.file_size > MAX_FILE:
+            raise NotUsable(f"a file too big: {name}", name)
+        if name == META:
+            continue
+        path = name[:-1] if info.is_dir() else name
+        kind, _, rel = path.partition("/")
+        if kind not in ("ui", "py") or not (_safe(rel) or info.is_dir() and path == kind):
+            raise NotUsable(f"a file it shouldn't have: {name}", name)
+    return infos
+
+
+def signed_for(z: zipfile.ZipFile) -> tuple[str, int]:
+    """The version and number the zip's fix.json names: a string and a whole number, as the window reads them
+    (quickfix.rs: as_str, as_u64), so neither 4.0 nor true is a number."""
+    try:
+        meta = json.loads(z.read(META))
+        base, n = meta.get("base"), meta.get("number")
+    except (KeyError, ValueError, AttributeError, zipfile.BadZipFile) as e:
+        raise NotUsable(f"its zip doesn't say what it is for ({type(e).__name__}: {e})") from None
+    if not isinstance(base, str) or type(n) is not int or not 0 <= n < 2**64:
+        raise NotUsable(f"its zip doesn't say what it is for (base {base!r}, number {n!r})")
+    return base, n
 
 
 def read_checked(folder: Path, version: str, number: int, pubkey: str) -> dict[str, bytes]:
@@ -116,21 +167,18 @@ def read_checked(folder: Path, version: str, number: int, pubkey: str) -> dict[s
         raise NotUsable(f"its zip isn't signed with the update key ({e.why})") from None
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
-        meta = json.loads(z.read(META))
-        base, n = meta.get("base"), meta.get("number")
-    except (KeyError, ValueError, AttributeError, zipfile.BadZipFile) as e:
-        raise NotUsable(f"its zip doesn't say what it is for ({type(e).__name__}: {e})") from None
+    except (ValueError, zipfile.BadZipFile) as e:
+        raise NotUsable(f"its zip can't be read ({type(e).__name__}: {e})") from None
+    infos = entries(z)
+    base, n = signed_for(z)
     if base != version or n != number:
         raise NotUsable(f"signed for {base} fix {n}, not {version} fix {number}")
     files: dict[str, bytes] = {}
     try:
-        for info in z.infolist():
-            name = info.filename
-            if info.is_dir() or name == META:
+        for info in infos:
+            if info.is_dir() or info.filename == META:
                 continue
-            kind, _, rel = name.partition("/")
-            if kind not in ("ui", "py") or not _safe(rel):
-                raise NotUsable(f"a file it shouldn't have: {name}")
+            kind, _, rel = info.filename.partition("/")
             if kind == "py":
                 files[rel] = z.read(info)  # read now: a CRC that doesn't match fails here, not at an import
     except (zipfile.BadZipFile, OSError, ValueError, RuntimeError) as e:  # zlib.error is an OSError's sibling

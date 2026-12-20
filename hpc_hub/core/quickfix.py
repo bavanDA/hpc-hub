@@ -33,8 +33,8 @@ RELEASE_FEED = "https://github.com/bavanDA/hpc-hub/releases/download/beta/quick-
 PUBKEY = fixload.PUBKEY
 # the only place quick fixes come from: this repository's releases, over https
 DOWNLOADS = "https://github.com/bavanDA/hpc-hub/releases/download/"
-MAX_ZIP = 60 * 1024 * 1024
-MAX_FILES = 5000
+MAX_ZIP = fixload.MAX_ZIP
+MAX_FILES = fixload.MAX_FILES
 TIMEOUT = 30
 CURRENT = "current.json"
 META = "fix.json"  # in the zip: {"base", "number"}, signed with it
@@ -190,15 +190,12 @@ def unpack(data: bytes, into: Path) -> None:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
         raise BadFix(t("backend.core.fixNotZip")) from None
-    names = z.namelist()
-    if len(names) > MAX_FILES:
-        raise BadFix(t("backend.core.fixTooManyFiles"))
-    for name in names:
-        parts = Path(name).parts
-        if name == META:
-            continue
-        if name.startswith(("/", "\\")) or ".." in parts or ":" in name or not parts or parts[0] not in ("ui", "py"):
-            raise BadFix(t("backend.core.fixBadFile", name=name))
+    try:
+        names = [info.filename for info in fixload.entries(z)]  # the loader's and the window's rules
+    except fixload.NotUsable as e:
+        if e.name is None:
+            raise BadFix(t("backend.core.fixTooManyFiles")) from None
+        raise BadFix(t("backend.core.fixBadFile", name=e.name)) from None
     if "ui/index.html" not in names and "py/hpc_hub/__init__.py" not in names:
         raise BadFix(t("backend.core.fixEmpty"))
     tmp = into.with_name(into.name + ".part")
@@ -210,9 +207,8 @@ def unpack(data: bytes, into: Path) -> None:
 def signed_for(data: bytes) -> tuple[str, int]:
     """The version and number a verified zip is for, from its own fix.json."""
     try:
-        meta = json.loads(zipfile.ZipFile(io.BytesIO(data)).read(META))
-        return str(meta["base"]), int(meta["number"])
-    except (KeyError, ValueError, TypeError, zipfile.BadZipFile):
+        return fixload.signed_for(zipfile.ZipFile(io.BytesIO(data)))
+    except (fixload.NotUsable, zipfile.BadZipFile):
         raise BadFix(t("backend.core.fixNoVersion")) from None
 
 
