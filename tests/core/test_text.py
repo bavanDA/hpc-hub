@@ -94,18 +94,31 @@ def test_an_error_raised_with_a_text_reaches_the_app_as_one(words):
                                 "v": {"reason": "timed out"}}
 
 
-def _without_mutants(path: Path) -> str:
-    """The file's text without the planted bugs mutmut keeps beside each function in its copy of the tree
-    (x_name__mutmut_3: a changed string, such as a key in lower case), which are not the program's code: the
-    mutation job runs this test there (2026-12-19: every key of quickfix.py "missing")."""
-    source = path.read_text(encoding="utf-8")
-    if "__mutmut_" not in source:
-        return source
-    lines = source.splitlines()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and re.search(r"__mutmut_\d+$", node.name):
-            lines[node.lineno - 1:node.end_lineno] = [""] * (node.end_lineno - node.lineno + 1)
-    return "\n".join(lines)
+MUTANT = re.compile(r"__mutmut_\d+$")  # mutmut's copy (mutants/) holds each mutant as a function of this name
+
+
+def backend_keys(source: str) -> set[str]:
+    """The t()/tn() keys a module's text names, leaving out mutmut's mutants of its functions: the mutation job runs
+    this test on its copy, where a mutant's key in other letters ("backend.app.xxanswerNotSentxx") is planted."""
+    lines = source.split("\n")
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        tree = None
+    for node in ast.walk(tree) if tree else ():
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and MUTANT.search(node.name):
+            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            for i in range(first - 1, node.end_lineno or node.lineno):
+                lines[i] = ""
+    return {m.group(1) for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", "\n".join(lines))}
+
+
+def test_the_key_scan_leaves_out_mutmuts_mutants_and_keeps_the_original():
+    source = ('def f():\n    return t("backend.app.answerNotSent")\n\n'
+              'def x_f__mutmut_orig():\n    return t("backend.app.answerNotSent")\n\n'
+              'def x_f__mutmut_1():\n    return t("backend.app.answernotsent")\n\n'
+              'async def x_g__mutmut_12():\n    return tn("XXbackend.app.xXX", 2)\n')
+    assert backend_keys(source) == {"backend.app.answerNotSent"}
 
 
 def test_every_key_the_backend_uses_is_in_the_words_file():
@@ -113,8 +126,7 @@ def test_every_key_the_backend_uses_is_in_the_words_file():
     someone whose connection just failed."""
     used = set()
     for path in (p for p in (ROOT / "hpc_hub").rglob("*.py") if p.name != "text.py"):  # its notes show made-up keys
-        for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", _without_mutants(path)):
-            used.add((m.group(1), path.name))
+        used |= {(key, path.name) for key in backend_keys(path.read_text(encoding="utf-8"))}
     missing = [(key, name) for key, name in sorted(used) if text.lookup(key) is None]
     assert not missing, missing
 
@@ -140,11 +152,3 @@ def test_an_answer_that_holds_itself_does_not_go_round_for_ever():
     worker.start()
     worker.join(5)
     assert got == [False, True]
-
-
-def test_the_key_check_reads_past_mutmuts_planted_bugs(tmp_path):
-    f = tmp_path / "m.py"
-    f.write_text('def x_go__mutmut_1():\n    return t("backend.core.fixbadfile")\n\n\n'
-                 'def go():\n    return t("backend.core.fixBadFile")\n', encoding="utf-8")
-    kept = _without_mutants(f)
-    assert "fixbadfile" not in kept and 't("backend.core.fixBadFile")' in kept

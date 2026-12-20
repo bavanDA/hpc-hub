@@ -72,6 +72,6 @@ export type GitInfo = {
   root: string  // "" when the folder is not a git repository
   branch: string
   remotes: { name: string; url: string }[]
-  changes: { status: string; path: string }[]
+  changes: { status: string; path: string; old_path?: string }[]  // old_path: a rename's name before
   history: Commit[]
 }

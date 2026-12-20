@@ -28,6 +28,10 @@ class Session:
     def __init__(self, cid, name, connected=True):
         self.cfg = ClusterConfig(cid, name)
         self.ssh, self.connected, self.limits = LocalShell(), connected, None
+        self.said = []
+
+    def _log(self, line):  # as ClusterSession's: the projects' background sharing says here why it couldn't share
+        self.said.append(line)
 
 
 class FakeHub:

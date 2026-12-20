@@ -12,7 +12,8 @@ def git_info(cluster: str, folder: str) -> dict:
     """root "" when the folder is not in a repository."""
     i = git.info(hub().connected(cluster).ssh, folder)
     return {"root": i.root, "branch": i.branch, "remotes": [{"name": n, "url": u} for n, u in i.remotes.items()],
-            "changes": [{"status": c[:2].strip(), "path": c[3:]} for c in i.changes],
+            "changes": [{"status": c.status.strip(), "path": c.path, **({"old_path": c.old_path} if c.old_path else {})}
+                        for c in i.changes],
             "history": [asdict(c) for c in i.history]}
 
 

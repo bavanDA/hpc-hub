@@ -2,7 +2,7 @@ import pytest
 
 from hpc_hub.latex.git import GitError
 from hpc_hub.latex.history.blame import relpath
-from hpc_hub.latex.history.commits import new_path, numstat
+from hpc_hub.latex.history.commits import numstat
 from hpc_hub.latex.history.diff_parse import parse_diff
 from hpc_hub.latex.history.diff_words import blocks, word_marks
 
@@ -35,10 +35,11 @@ def test_parse_diff_unquotes_utf8_paths():
 
 
 def test_numstat_follows_renames_and_binaries():
-    rows = numstat("3\t1\tsrc/{a.tex => b.tex}\n-\t-\tfig.png\nnot a row\n")
+    """--numstat -z: a rename is its counts with no name, then the old name and the new one, each ending in NUL."""
+    rows = numstat("\0\n3\t1\t\0src/a.tex\0src/b.tex\0-\t-\tfig.png\0" "1\t0\tfoo => bar.tex\0")
     assert rows == [{"path": "src/b.tex", "added": 3, "removed": 1, "binary": False},
-                    {"path": "fig.png", "added": 0, "removed": 0, "binary": True}]
-    assert new_path("a => b") == "b" and new_path("x/{ => y}/z") == "x/y/z"
+                    {"path": "fig.png", "added": 0, "removed": 0, "binary": True},
+                    {"path": "foo => bar.tex", "added": 1, "removed": 0, "binary": False}]
 
 
 def test_word_marks_join_marks_split_by_spaces():
