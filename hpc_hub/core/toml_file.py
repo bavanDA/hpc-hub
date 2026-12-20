@@ -72,15 +72,20 @@ def table(out: list[str], name: str, data: dict) -> None:
             table(out, f"{name}.{k}", v)
 
 
+# held while a file is written and put in place: two saves at once (the projects' sharing in the background and a
+# change from the window) take turns, as Windows refuses to replace a file that another replace has open
+SAVING = threading.Lock()
+
+
 def tmp_beside(path: Path) -> Path:
-    """A file next to path to write it in first, one for each process and thread: two saves at once (the projects'
-    sharing in the background and a change from the window) each replace path whole, rather than one taking the
-    other's half-written file or finding it gone."""
+    """A file next to path to write it in first, one for each process and thread, so a save never takes another's
+    half-written file or finds it gone."""
     return path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
 
 
 def write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = tmp_beside(path)
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    with SAVING:
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)

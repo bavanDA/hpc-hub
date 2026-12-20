@@ -8,7 +8,7 @@ from dataclasses import asdict
 
 from ..core import applog
 from ..core.paths import log_dir
-from ..core.toml_file import tmp_beside
+from ..core.toml_file import SAVING, tmp_beside
 from .chats import Chat
 
 
@@ -28,9 +28,10 @@ def remember(key: str, chats: list[Chat], extra: dict | None = None) -> None:
     try:
         path = _file(key)
         tmp = tmp_beside(path)
-        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-            json.dump({"chats": [asdict(c) for c in chats], **(extra or {})}, f)
-        tmp.replace(path)
+        with SAVING:
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                json.dump({"chats": [asdict(c) for c in chats], **(extra or {})}, f)
+            tmp.replace(path)
     except OSError as e:
         applog.note(f"Chats: the chat list couldn't be kept for next time: {type(e).__name__}: {e}")
 
