@@ -251,7 +251,6 @@ def test_an_endpoint_you_started_yourself_is_started_again_with_these_rules(tmp_
         _stop(gcp)
 
 
-@pytest.mark.xfail(strict=True, reason="the help doesn't say that Start restarts an endpoint you started yourself")
 def test_the_help_says_start_restarts_one_you_started_yourself():
     root = Path(personal.__file__).parents[2]
     words = json.loads((root / "hpc_hub" / "locales" / "en.json").read_text())
@@ -261,8 +260,6 @@ def test_the_help_says_start_restarts_one_you_started_yourself():
 
 @on_linux_cluster
 @with_proc
-@pytest.mark.xfail(strict=True, reason="only the newest install's gc.py is looked for, so an older one keeps running "
-                   "with its rules")
 def test_an_older_install_that_is_running_is_stopped_and_the_newest_started(tmp_path):
     """An older Globus Connect Personal in home (globusconnectpersonal-3.2.0) runs with other rules: it is stopped,
     and the newest one is started with these."""

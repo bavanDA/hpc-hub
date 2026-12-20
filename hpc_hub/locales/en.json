@@ -1649,7 +1649,7 @@
         "collectionsNote": "Where Globus finds each cluster's files.",
         "notSet": "Not set",
         "connect": "Globus Connect",
-        "connectNote": "Shares your folders with your own Globus account: home can be copied from but not written to, and project and scratch folders are read-write.",
+        "connectNote": "Shares your folders with your own Globus account: home can be copied from but not written to, and project and scratch folders are read-write. If you started it yourself, Start runs it again with these rules.",
         "advancedSub": "Your own Globus app"
       },
       "setUp": {
