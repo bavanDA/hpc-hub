@@ -231,6 +231,14 @@ def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
     assert chat_codex.read(None, "hpchub-codex-oops") == {"waiting": True, "unknown": True}
 
 
+@pytest.mark.xfail(strict=True, reason="read remembers each tab's last look in the module, so the test run a second "
+                   "time in one process (as the mutation job's runs do) finds its tab looked at already")
+def test_the_waiting_test_runs_again_in_the_same_process():
+    for _ in range(2):
+        with pytest.MonkeyPatch.context() as mp:
+            test_until_codex_writes_it_waits_and_looks_only_now_and_then(mp)
+
+
 # -- what waits on you ---------------------------------------------------------------------------------------------
 
 IDLE = "\n".join([
