@@ -36,7 +36,7 @@ _KEY_VALUE = re.compile(
     r"""(?i)(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie"""
     r"""|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)"""
     # a quoted value up to its closing quote (a backslash escapes one), or to the line's end when it has none (cut)
-    r"""(?:(")(?:[^"\\\n]|\\.?)*("|(?=\n)|\Z)|(')(?:[^'\\\n]|\\.?)*('|(?=\n)|\Z)|[^\s,;&"'}\]]+)""")
+    r"""(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|\Z)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|\Z)|[^\s,;&"'}\]]+)""")
 _TOKENS = re.compile(
     r"\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*"  # a JWT
     r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}"

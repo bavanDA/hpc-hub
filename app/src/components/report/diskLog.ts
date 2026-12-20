@@ -40,7 +40,7 @@ const SECRETS: [RegExp, string | ((...m: string[]) => string)][] = [
   [/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/gi, `$1<user>:${HIDDEN}@`],
   // a quoted value stays in its quotes, so what follows it is never taken as the value when the backend scrubs again;
   // it ends at its closing quote (a backslash escapes one), or at the line's end when it has none (cut)
-  [/(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)(?:(")(?:[^"\\\n]|\\.?)*("|(?=\n)|$)|(')(?:[^'\\\n]|\\.?)*('|(?=\n)|$)|[^\s,;&"'}\]]+)/gi,
+  [/(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|$)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|$)|[^\s,;&"'}\]]+)/gi,
     (_: string, key: string, dqOpen?: string, dqClose?: string, sqOpen?: string, sqClose?: string) =>
       `${key}${dqOpen ?? sqOpen ?? ''}${HIDDEN}${dqClose ?? sqClose ?? ''}`],
   [/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*/g, HIDDEN],  // a JWT
