@@ -16,7 +16,7 @@ import traceback
 from dataclasses import asdict
 from pathlib import Path
 
-from ...core import applog, downloads, remote
+from ...core import applog, downloads, hub_dir, remote
 from ...core.ssh import CHANNEL
 from ...core.text import t
 from ...files import remote_fs
@@ -105,6 +105,7 @@ PASTE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "ima
 # Saves stdin as a new file in ~/.hpc-hub/pastes (only you can read it), forgets pastes over 7 days old, prints its path
 PASTE_SH = r"""
 set -e
+""" + hub_dir.PRIVATE + r"""
 dir="$HOME/.hpc-hub/pastes"
 mkdir -p -- "$dir"
 chmod 700 -- "$dir"
@@ -147,6 +148,7 @@ if [ -n "$want" ] && [ -d "$want" ] && mkdir -p -- "$want/tmp/pasted" 2>/dev/nul
   dir=$(cd -- "$want" && pwd)/tmp/pasted
   [ -e "$dir/.gitignore" ] || printf '*\n' > "$dir/.gitignore"
 else
+  """ + hub_dir.PRIVATE + r"""
   dir="$HOME/.hpc-hub/pasted"
   mkdir -p -- "$dir"
   chmod 700 "$dir"

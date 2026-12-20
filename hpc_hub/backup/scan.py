@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import clusters
 from ..compute import limits, slurm_args
-from ..core import applog
+from ..core import applog, hub_dir
 from ..core.config import ComputeProfile
 from ..core.text import t, tn
 from .model import Purge
@@ -122,6 +122,7 @@ def start_command(scan_id: str, meta: dict, job: str, on_node: bool = False) -> 
     here on the running job's node instead, apart from this shell so it goes on without the app; prints its pid."""
     d = folder(scan_id)
     return " && ".join([
+        hub_dir.PRIVATE,
         f"mkdir -p {d}",
         f"cd {d}",
         f"printf %s {shlex.quote(_b64(json.dumps(meta)))} | base64 -d > meta.json",
