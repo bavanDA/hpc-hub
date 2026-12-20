@@ -3,7 +3,9 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::validate::{check_resolve, check_str, check_url, is_cidr, is_domain, is_protocol, is_tunnel_name};
+use crate::validate::{
+    check_resolve, check_str, check_url, is_cidr, is_domain, is_protocol, is_server_pin, is_tunnel_name,
+};
 
 /// The protocol version `{"op": "version"}` answers; the app installs the helper again when it differs.
 /// 2: several tunnels side by side, each with a name (up, status and down carry it).
@@ -68,6 +70,9 @@ pub fn check_up(up: &Up, gateways: &[String]) -> Result<String, String> {
     let host = check_url(&up.url, gateways)?;
     if up.cookie.is_empty() {
         return Err("No cookie".into());
+    }
+    if !is_server_pin(&up.servercert) {
+        return Err("No server certificate pin".into());
     }
     if !is_protocol(&up.protocol) {
         return Err(format!("Unknown protocol {}", up.protocol));

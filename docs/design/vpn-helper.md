@@ -97,7 +97,7 @@ Every answer has `"ok": true|false`, and `"error": "<text>"` when false.
 Version 2 runs several tunnels side by side, one per `name` (the app sends the cluster's id): 1 to 32 of
 `a-z 0-9 -`, not starting with `-`. A name never started is `down`. At most 8 run at once.
 
-`up` fields: `name`, `url` (the gateway, `https://host[/path]`), `cookie`, `servercert` (`pin-sha256:...`), `useragent`,
+`up` fields: `name`, `url` (the gateway, `https://host[/path]`), `cookie`, `servercert` (`pin-sha256:...`, always: the tunnel checks the server against it), `useragent`,
 `protocol` (`anyconnect`, `gp`, `nc`, `pulse`, `f5`, `fortinet`, `array`), `resolve` (`host:ip`, may be empty),
 `routes` (list of CIDRs; empty: the routes the server pushes) and `domains` (list of DNS domains for split DNS).
 

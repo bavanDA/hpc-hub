@@ -114,6 +114,21 @@ pub fn is_sid(s: &str) -> bool {
         })
 }
 
+/// `--servercert`: the certificate pin the sign-in gave, as openconnect writes it (`pin-sha256:` and base64), or a
+/// hash (`sha256:` or `sha1:` and hex). The tunnel always checks the server against it.
+pub fn is_server_pin(s: &str) -> bool {
+    let hex = |h: &str, n: usize| h.len() == n && h.bytes().all(|b| b.is_ascii_hexdigit());
+    if let Some(b64) = s.strip_prefix("pin-sha256:") {
+        !b64.is_empty() && b64.len() <= 88 && b64.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+    } else if let Some(h) = s.strip_prefix("sha256:") {
+        hex(h, 64)
+    } else if let Some(h) = s.strip_prefix("sha1:") {
+        hex(h, 40)
+    } else {
+        false
+    }
+}
+
 /// Who may be in config `users` on this platform.
 pub fn is_user_id(s: &str) -> bool {
     if cfg!(windows) { is_sid(s) } else { is_uid(s) }
