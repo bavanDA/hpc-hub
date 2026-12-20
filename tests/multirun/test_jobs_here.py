@@ -10,6 +10,7 @@ import subprocess
 
 import pytest
 
+from hpc_hub.agents import permissions
 from hpc_hub.compute.limits import Limits
 from hpc_hub.core.config import AgentSettings, ComputeProfile
 from hpc_hub.multirun import handlers, ops, picks, run_files, visits
@@ -272,3 +273,13 @@ def test_the_agent_on_a_cluster_with_jobs_here_off_never_sends_a_fixed_job_there
     w.sh("wulver", "watch.sh", RUN, "wulver")
     assert len(w.prompts("wulver")) == 1 and [r[3] for r in w.events("fixed")] == ["g01"]  # fixed here
     assert w.log("wulver", "sbatch.log") == ""  # and sent again on expanse only, never here
+
+
+@needs_git
+def test_a_claude_watcher_narrows_an_older_hpc_hubs_allow_list_first(tmp_path, monkeypatch):
+    narrowed = []
+    monkeypatch.setattr(permissions, "migrate_quietly", lambda ssh: narrowed.append(ssh))
+    lab = test_ops.Lab(tmp_path, agent="bouchet")
+    assert lab.setup()["ok"]
+    assert lab.submit()["bouchet"]["watcher"] == "scrontab"
+    assert narrowed == [lab.sessions["bouchet"].ssh]

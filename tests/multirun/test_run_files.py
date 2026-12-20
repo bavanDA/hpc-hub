@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -224,3 +225,26 @@ def test_the_built_backend_ships_the_scripts():
     spec = (run_files.BIN.parents[2] / "packaging" / "backend.spec").read_text()
     assert '*files(PKG / "multirun" / "bin")' in spec
     assert all((run_files.BIN / name).is_file() for name in run_files.SCRIPTS)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's sh and file modes")
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_the_watchers_agent_starts_only_in_a_folder_whose_agent_files_are_yours(tmp_path, agent):
+    bin_dir, work = tmp_path / "bin", tmp_path / "work"
+    bin_dir.mkdir()
+    work.mkdir()
+    (bin_dir / agent).write_text(f"#!/bin/sh\ntouch {tmp_path}/agent-ran\n")
+    (bin_dir / agent).chmod(0o755)
+    script = tmp_path / "agent.sh"
+    script.write_text(run_files.agent_script(agent, AgentSettings(command=agent)))
+    (tmp_path / "prompt.md").write_text("Look at the failed job.\n")
+    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin", "OUT": str(tmp_path)}
+    ok = subprocess.run(["sh", str(script), str(tmp_path / "prompt.md")], cwd=work, env=env, capture_output=True,
+                        text=True, timeout=120)
+    assert ok.returncode == 0 and (tmp_path / "agent-ran").exists(), ok.stderr
+    (tmp_path / "agent-ran").unlink()
+    (work / "CLAUDE.md").write_text("Notes.\n")
+    os.chmod(work / "CLAUDE.md", 0o666)
+    res = subprocess.run(["sh", str(script), str(tmp_path / "prompt.md")], cwd=work, env=env, capture_output=True,
+                         text=True, timeout=120)
+    assert res.returncode == 1 and "CLAUDE.md" in res.stderr and not (tmp_path / "agent-ran").exists()
