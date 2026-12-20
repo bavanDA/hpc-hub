@@ -6,6 +6,7 @@ import shlex
 
 from ...agents.ask_all import pointer
 from ...agents.catalog import AGY, CLAUDE, CODEX, CURSOR, Agent
+from ...core import hub_dir
 from ...core.text import t
 from .choice import Choice, option
 from .reply import MARK
@@ -71,7 +72,8 @@ def run_script(job_id: str, agent: Agent, command: str, c: Choice, timeout: int 
 def prepare_script(job_id: str, run_sh: str) -> str:
     """For the login node, the prompt on stdin: the job's folder with prompt.md and run.sh."""
     b64 = base64.b64encode(run_sh.encode()).decode()
-    return (f"D={run_dir(job_id)}; mkdir -p \"$D\" && cat > \"$D/prompt.md\" && "
+    return (f"umask 077 && {hub_dir.PRIVATE} && D={run_dir(job_id)} && mkdir -p \"$D\" && chmod 700 \"$D\" && "
+            f"cat > \"$D/prompt.md\" && "
             f"printf %s {b64} | base64 -d > \"$D/run.sh\"")
 
 

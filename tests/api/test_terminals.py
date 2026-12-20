@@ -23,6 +23,10 @@ class FakeSsh:
         return subprocess.CompletedProcess(command, 0, self.out, "")
     on_login = run
 
+    def fed(self, command, data, timeout=30):  # the line on stdin: recorded with what ran it
+        self.ran.append(f"{command}\n{data}")
+        return subprocess.CompletedProcess(command, 0, self.out, "")
+
     def run_on_host(self, node, command, timeout=15):
         self.ran.append((node, command))
         if node in self.silent:  # a node that doesn't answer

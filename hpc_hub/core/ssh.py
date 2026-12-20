@@ -301,6 +301,16 @@ class SshMaster:
                 return res
         return self.on_login(command, timeout, fast)
 
+    def fed(self, command: str, data: str, timeout: float = 30) -> subprocess.CompletedProcess:
+        """command on the login node with data on its stdin (a line that holds what you typed): never in a command
+        line there, which ps shows to every user of the node."""
+        argv = self.argv(command)
+        try:
+            return subprocess.run(argv, input=data, capture_output=True, text=True, errors="replace",
+                                  timeout=timeout, env=ssh_bridge.env_for(argv), **no_window())
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(argv, 255, "", f"no answer from the cluster in {timeout:g} s")
+
     def node_argv(self, command: str) -> list[str]:
         """argv for a command fed on stdin (a kept shell can't): on the running job's node when there is one."""
         if self.work_node and self._shell_on(self.work_node):
