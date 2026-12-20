@@ -203,6 +203,8 @@ def test_the_summary_never_says_all_caught_when_nothing_ran(tmp_path):
     tauri = cargo / "src-tauri"
     tauri.mkdir()
     (tauri / "exit").write_text("0\n")  # finished, and wrote no outcomes: nothing in the changed lines to mutate
+    (tauri / "listed").write_text("")
+    (tauri / "listed-exit").write_text("0\n")
     text = mutation.summary("cargo", cargo)
     assert "No mutants were tested" in text and "vpn-helper: did not finish (the tests fail before any mutant)" in text
     (tauri / "mutants.out").mkdir()
@@ -325,7 +327,9 @@ def test_a_cargo_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
     (tauri / "mutants.out" / "missed.txt").write_text("src/links.rs:9:1: replace g -> u8 with 0\n")
     code, text = run_summary(capsys, "cargo", cargo)  # one crate tested, the other never started: not a pass
     assert code != 0 and "1 of 1 mutants were not caught" in text and "vpn-helper: did not finish" in text
-    (cargo / "vpn-helper" / "exit").write_text("0\n")
+    (cargo / "vpn-helper" / "exit").write_text("0\n")  # finished: no mutant in its changed lines
+    (cargo / "vpn-helper" / "listed").write_text("")
+    (cargo / "vpn-helper" / "listed-exit").write_text("0\n")
     code, text = run_summary(capsys, "cargo", cargo)
     assert code == 0 and "1 of 1 mutants were not caught" in text
     (tauri / "mutants.out" / "missed.txt").write_text("")

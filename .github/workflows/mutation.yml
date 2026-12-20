@@ -115,11 +115,12 @@ jobs:
         working-directory: app
         run: |
           code=0
+          # its log too: with no mutant, it tells files that hold none from a --mutate that matched nothing
           .stryker-ci/node_modules/.bin/stryker run --testRunner vitest --inPlace --mutate "$FILES" \
-            --reporters clear-text,json --concurrency 2 || code=$?
+            --reporters clear-text,json --concurrency 2 2>&1 | tee "$RUNNER_TEMP/stryker.log" || code=$?
           echo "$code" > "$RUNNER_TEMP/stryker-exit"  # the summary tells a finished run from one that wasn't
       - if: always()
-        run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" >> "$GITHUB_STEP_SUMMARY"
+        run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" "$RUNNER_TEMP/stryker.log" >> "$GITHUB_STEP_SUMMARY"
 
   rust:
     name: mutation-rust
@@ -158,6 +159,11 @@ jobs:
             mkdir -p "$RUNNER_TEMP/mutants/$name"
             lib=""
             if [ "$name" = src-tauri ]; then lib=--cargo-test-arg=--lib; fi  # as test.yml runs it
+            # the diff's mutants first: with none, cargo-mutants writes no mutants.out, and the summary must tell that
+            # from output that went missing
+            listed=0
+            (cd "$crate" && cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --list > "$RUNNER_TEMP/mutants/$name/listed") || listed=$?
+            echo "$listed" > "$RUNNER_TEMP/mutants/$name/listed-exit"
             # --in-place: the checkout is thrown away anyway, and the cached build is reused
             code=0
             (cd "$crate" && cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --in-place --cargo-arg=--locked $lib \
