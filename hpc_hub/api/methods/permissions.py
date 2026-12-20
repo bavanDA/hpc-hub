@@ -2,12 +2,14 @@
 (it can hold API keys): saving reads it again on the cluster and changes only our keys."""
 
 import secrets
+import subprocess
 
 from ...agents import permissions
 from ...agents.lock import remote as lock
 from ...agents.lock.activity import recent
 from ...agents.lock.qr import grouped, qr_png
 from ...agents.permissions import ASKS, COMMANDS, GROUPS, ask_label, group_json
+from ...core import applog
 from ...core.text import t
 from ..hub import hub
 from ..server import method
@@ -32,7 +34,11 @@ def get(cluster: str) -> dict:
     s = hub().connected(cluster)
     p = permissions.read(s.ssh)
     if p.migrated:  # an older HPC Hub's broad suggestion, as it came: saved narrowed, once
-        permissions.save(s.ssh, p)
+        try:  # only when settings.json is still as read; the page opens either way, showing it narrowed
+            permissions.save(s.ssh, p, expect=p.read_as)
+        except (OSError, subprocess.SubprocessError) as e:
+            applog.note(f"Permissions: the old suggested allow list couldn't be saved narrowed yet ({e}); "
+                        "the page shows it narrowed, and Save writes it")
     return _json(s.cfg.name, p, lock.status(s.ssh))
 
 
@@ -45,7 +51,7 @@ def save(cluster: str, allowed: list[str], trash: bool = True, ask: list[str] | 
     p.allowed = {c.strip() for c in allowed if c.strip() and c.strip() != "rm"}
     p.trash, p.accept_edits = trash, accept_edits
     p.ask = set(ask or []) & set(ASKS)
-    permissions.save(s.ssh, p)
+    permissions.save(s.ssh, p, expect=p.read_as)
     if lock_config:
         c = lock_config
         minutes, tries = min(max(int(c.get("minutes", 10)), 0), 240), min(max(int(c.get("tries", 3)), 1), 10)

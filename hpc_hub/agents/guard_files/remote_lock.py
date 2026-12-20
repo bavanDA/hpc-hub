@@ -358,6 +358,17 @@ def remove_hook(settings, folder):
 
 def edit_settings(change):
     path = settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(os.path.join(os.path.dirname(path), ".hpchub-settings.lock"), "a") as held:
+        try:
+            import fcntl
+            fcntl.flock(held, fcntl.LOCK_EX)  # one change at a time, HPC Hub's saves included
+        except (ImportError, OSError):  # quiet: no flock here: the change goes on as before
+            pass
+        _edit_settings(path, change)
+
+
+def _edit_settings(path, change):
     try:
         with open(path) as f:
             settings = json.load(f)

@@ -66,6 +66,7 @@ class Permissions:
     accept_edits: bool = True  # Claude edits files without asking
     settings: dict = field(default_factory=dict)  # the whole settings.json, kept as is apart from our keys
     migrated: bool = False  # the old suggestion, saved as it came, read as the new one (saving writes it)
+    read_as: str = ""  # settings.json's sha256 when read ("" when there was none): save(expect=) checks it
 
     @property
     def custom(self) -> list[str]:
@@ -216,11 +217,15 @@ def set_remote(ssh: SshMaster, startup_key: str, on: bool) -> None:
 
 
 def read(ssh: SshMaster) -> Permissions:
-    res = ssh.run(f"cat ~/{SETTINGS} 2>/dev/null; echo; echo @@HPCHUB@@; cat ~/{GUARD_CONF} 2>/dev/null; true")
+    res = ssh.run(f"cat ~/{SETTINGS} 2>/dev/null; echo; echo @@HPCHUB@@; cat ~/{GUARD_CONF} 2>/dev/null; echo; "
+                  f"echo @@HPCHUB@@; {HASH}; true")
     if res.returncode != 0:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsUnread"))
-    settings_text, _, guard_text = res.stdout.partition("@@HPCHUB@@")
-    return parse(settings_text, guard_text)
+    settings_text, _, rest = res.stdout.partition("@@HPCHUB@@")
+    guard_text, _, digest = rest.partition("@@HPCHUB@@")
+    p = parse(settings_text, guard_text)
+    p.read_as = digest.strip()[:64]
+    return p
 
 
 def _write(path: str, text: str, mode: str = "") -> str:
@@ -229,13 +234,20 @@ def _write(path: str, text: str, mode: str = "") -> str:
     return line + (f" && chmod {mode} ~/{path}" if mode else "")
 
 
-def save_command(p: Permissions) -> str:
+HASH = f"sha256sum ~/{SETTINGS} 2>/dev/null | cut -c1-64"  # nothing when there is no settings.json
+LOCK = ".claude/.hpchub-settings.lock"  # one save at a time: HPC Hub's and remote-lock's (it flocks it too)
+CHANGED = 3  # save's exit code when settings.json changed since it was read
+
+
+def save_command(p: Permissions, expect: str | None = None) -> str:
     """Writes the hook files; settings.json itself comes on stdin (it can hold API keys, and a command line
-    shows in ps on the shared login node)."""
+    shows in ps on the shared login node). One save at a time (flock, else a lock folder); expect: only when
+    settings.json is still what was read (its sha256, "" for none), so a change made meanwhile is never lost."""
     guard = {"trash": p.trash, "ask": sorted(p.ask), "defaults": DEFAULTS}
+    same = (f'[ "$({HASH})" = {shlex.quote(expect)} ] || {{ echo "settings.json changed meanwhile" >&2; '
+            f'exit {CHANGED}; }}') if expect is not None else "true"
     steps = [
-        "umask 077",  # settings.json can hold API keys: only you may read what we write
-        "mkdir -p ~/.claude/hooks ~/.local/bin",
+        same,
         f"cp ~/{SETTINGS} ~/{SETTINGS}.bak 2>/dev/null; true",
         f"cat > ~/{SETTINGS}.new && mv ~/{SETTINGS}.new ~/{SETTINGS}",
         _write(GUARD, (FILES / "guard.py").read_text(), "+x"),
@@ -245,11 +257,16 @@ def save_command(p: Permissions) -> str:
     if p.trash:  # tell Claude once, in every project
         note = shlex.quote(TRASH_NOTE)
         steps.append(f"grep -qs 'Use `trash' ~/{CLAUDE_MD} || printf '\\n%s' {note} >> ~/{CLAUDE_MD}")
-    return " && ".join(steps)
+    body = shlex.quote(" && ".join(steps))
+    return ("umask 077 && mkdir -p ~/.claude/hooks ~/.local/bin && "  # settings.json can hold API keys
+            f"if command -v flock >/dev/null 2>&1; then flock -w 30 ~/{LOCK} sh -c {body}; else "
+            f"i=0; until mkdir ~/{LOCK}.d 2>/dev/null; do i=$((i + 1)); "
+            f"if [ \"$i\" -ge 30 ]; then rmdir ~/{LOCK}.d 2>/dev/null; i=0; fi; sleep 1; done; "
+            f"sh -c {body}; r=$?; rmdir ~/{LOCK}.d; exit \"$r\"; fi")
 
 
-def save(ssh: SshMaster, p: Permissions) -> None:
-    argv = ssh.node_argv(save_command(p))
+def save(ssh: SshMaster, p: Permissions, expect: str | None = None) -> None:
+    argv = ssh.node_argv(save_command(p, expect))
     res = subprocess.run(argv, input=json.dumps(apply(p), indent=2) + "\n", capture_output=True, text=True,
                          timeout=60, env=ssh_bridge.env_for(argv), **no_window())
     if res.returncode != 0:
@@ -262,7 +279,7 @@ def migrate(ssh: SshMaster) -> bool:
     p = read(ssh)
     if not p.migrated:
         return False
-    save(ssh, p)
+    save(ssh, p, expect=p.read_as)  # changed meanwhile: not saved (OSError); the next start reads it again
     applog.note("Permissions: the old suggested allow list on the cluster was narrowed (no shells, interpreters or "
                 "network tools without asking); commands you added are kept")
     return True
