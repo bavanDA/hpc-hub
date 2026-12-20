@@ -4,6 +4,7 @@ import base64
 import os
 import socket
 import struct
+import sys
 import threading
 
 import pytest
@@ -150,6 +151,7 @@ class Gate:
         self.proc.wait()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the node's Unix socket files")
 def test_the_gate_lets_only_the_key_through(tmp_path):
     """The desktop's gate relays to VNC only after the right key."""
     gate = Gate(tmp_path)
