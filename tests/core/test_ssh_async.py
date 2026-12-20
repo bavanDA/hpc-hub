@@ -615,3 +615,72 @@ def test_a_forward_and_the_bridge_look_their_caller_up_off_the_event_loop(master
     done = subprocess.run(argv, env=ssh_bridge.env_for(argv), capture_output=True, timeout=30)
     assert done.stdout.strip() == b"hi", done.stderr
     assert seen and not any(seen), seen
+
+
+def test_a_changed_key_of_a_cluster_hpc_hub_knows_says_how_to_go_on(sshd, monkeypatch):
+    """The message names your known_hosts (where a new key you trust can go) and updating HPC Hub, not a file inside
+    the app that can't be edited."""
+    from hpc_hub.clusters import host_keys
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(other)}\n")
+    with pytest.raises(ssh.SshError, match="Host key verification failed") as e:
+        login(sshd, answers([]))
+    said = str(e.value)
+    assert "host_keys" not in said and ".py" not in said, said
+    assert str(ssh_async.KNOWN_HOSTS) in said and "update HPC Hub" in said, said
+
+
+def test_a_key_of_yours_that_isnt_the_one_hpc_hub_knows_is_warned_about(sshd, monkeypatch):
+    """Your known_hosts wins, as in OpenSSH (it is how a changed key is taken), but a key of yours for a cluster HPC
+    Hub knows that isn't the one HPC Hub came with is said at every sign-in."""
+    from hpc_hub.clusters import host_keys
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(other)}\n")
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
+    ssh_async.KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n")
+    m = login(sshd, answers([]))
+    try:
+        warned = [line for line in m.lines if "isn't the one HPC Hub came with" in line]
+        assert warned and str(ssh_async.KNOWN_HOSTS) in warned[0], m.lines
+    finally:
+        m.stop()
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n")
+    m = login(sshd, answers([]))  # the same key in both: nothing to say
+    try:
+        assert not [line for line in m.lines if "HPC Hub came with" in line], m.lines
+    finally:
+        m.stop()
+
+
+def test_openssh_keeps_the_computers_known_hosts_files_beside_the_shipped_keys(monkeypatch, tmp_path):
+    """OpenSSH's GlobalKnownHostsFile replaces the whole setting: the files your ssh_config (or OpenSSH's default)
+    names stay, ssh_known_hosts2 too, and a cluster HPC Hub has no keys for keeps OpenSSH's own setting."""
+    monkeypatch.setattr(ssh, "runtime_dir", lambda: tmp_path)
+    monkeypatch.setattr(ssh, "_global_known_files", lambda host, port: ["/etc/ssh/ssh_known_hosts",
+                                                                         "/etc/ssh/ssh_known_hosts2",
+                                                                         "/opt/site known_hosts"])
+    argv = ssh.SshMaster(ClusterConfig(id="t", name="Test", host="wulver.njit.edu"), "u", {}, print).argv("true")
+    opt = next(a for a in argv if a.startswith("GlobalKnownHostsFile="))
+    assert '"/etc/ssh/ssh_known_hosts2"' in opt and '"/opt/site known_hosts"' in opt, opt
+    argv = ssh.SshMaster(ClusterConfig(id="t", name="Test", host="login.example.edu"), "u", {}, print).argv("true")
+    assert not any(a.startswith("GlobalKnownHostsFile=") for a in argv), argv
+
+
+def test_the_computers_known_hosts_files_are_read_from_ssh_g(monkeypatch):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "user u\nglobalknownhostsfile /etc/a /etc/b\nport 22\n", "")
+    monkeypatch.setattr(ssh.subprocess, "run", run)
+    ssh._global_known_files.cache_clear()
+    assert ssh._global_known_files("wulver.njit.edu", 22) == ["/etc/a", "/etc/b"]
+    assert calls[0][:2] == ["ssh", "-G"] and calls[0][-1] == "wulver.njit.edu"
+
+    def broken(argv, **kw):
+        raise OSError("no ssh")
+    monkeypatch.setattr(ssh.subprocess, "run", broken)
+    ssh._global_known_files.cache_clear()
+    assert ssh._global_known_files("wulver.njit.edu", 22) == [str(ssh_async.SYSTEM_KNOWN_HOSTS),
+                                                              str(ssh_async.SYSTEM_KNOWN_HOSTS) + "2"]
+    ssh._global_known_files.cache_clear()
