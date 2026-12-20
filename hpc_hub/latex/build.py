@@ -34,6 +34,21 @@ def with_setup(script: str, setup: str) -> str:
 RC = ('set -- -norc; rc="${XDG_CONFIG_HOME:-$HOME/.config}/latexmk/latexmkrc"; [ -f "$rc" ] || rc="$HOME/.latexmkrc"; '
       'if [ -f "$rc" ] && ! git ls-files --error-unmatch -- "$rc" >/dev/null 2>&1; then set -- "$@" -r "$rc"; fi; ')
 SAFE_TEX = "export openout_any=p shell_escape=f; "
+# says so when the paper has a latexmkrc of its own, which the build leaves out
+REPO_RC_NOTE = ('for f in latexmkrc .latexmkrc; do if [ -f "$f" ] && ! [ "$f" -ef "$rc" ]; then '
+                'echo "note: ./$f is not used: HPC Hub runs latexmk with your own latexmkrc only. Settings you trust '
+                'go in ~/.latexmkrc (or ~/.config/latexmk/latexmkrc)."; fi; done; ')
+# openout_any=p covers Lua's io.open only in newer LuaTeX. lualatex -ini, in a folder of its own, tries to write
+# next to that folder (and takes the file away again); the build says so when it could
+LUA_PROBE = ('d="${XDG_CACHE_HOME:-$HOME/.cache}/hpc-hub/lua-probe/w"; '
+             'if command -v lualatex >/dev/null 2>&1 && mkdir -p "$d" && (cd "$d" && lualatex -ini '
+             '-interaction=batchmode ' + shlex.quote(
+                 # (in -ini, braces group only once \catcode says so)
+                 '\\catcode123=1 \\catcode125=2 \\directlua{local f=io.open("../hpc-hub-lua-probe","w") '
+                 'if f then f:close() os.remove("../hpc-hub-lua-probe") print("hpc-hub-lua-wrote") end}\\end') +
+             ' </dev/null 2>/dev/null) | grep -q hpc-hub-lua-wrote; then echo "warning: this TeX Live\'s LuaTeX lets '
+             'Lua code in a document write files outside its folder. A newer TeX Live (or the pdf or xelatex engine) '
+             'keeps it in the folder."; fi; ')
 
 
 def build_script(main_tex: str, s: LatexSettings) -> str:
@@ -43,8 +58,11 @@ def build_script(main_tex: str, s: LatexSettings) -> str:
     flag, binary = {"xelatex": ("-pdfxe", "xelatex"), "lualatex": ("-pdflua", "lualatex")}.get(
         s.engine, ("-pdf", "pdflatex"))
     q, base = shlex.quote(name), shlex.quote(posixpath.splitext(name)[0])
-    once = f"{binary} -no-shell-escape -interaction=nonstopmode -file-line-error -synctex=1 -halt-on-error {q}"
-    tool = (f"{SAFE_TEX}if command -v latexmk >/dev/null 2>&1; then {RC}"
+    # -recorder: the .fls lists the files it wrote, as latexmk's does (git.commit_all leaves them out)
+    once = (f"{binary} -no-shell-escape -recorder -interaction=nonstopmode -file-line-error -synctex=1 "
+            f"-halt-on-error {q}")
+    probe = LUA_PROBE if s.engine == "lualatex" else ""
+    tool = (f"{SAFE_TEX}{probe}if command -v latexmk >/dev/null 2>&1; then {RC}{REPO_RC_NOTE}"
             f'latexmk "$@" {flag} -interaction=nonstopmode -file-line-error -synctex=1 -halt-on-error {q}; '
             f"else {once} && {{ ! grep -q '\\\\citation' {base}.aux 2>/dev/null || bibtex {base}; }} "
             f"&& {once} && {once}; fi")
