@@ -60,18 +60,37 @@ and our wrapper `hpchub-script.sh` / `hpchub-script.js`), and `config.json`.
 The helper never runs anything from a folder the user can write: install copies everything into the admin-owned
 folder, and the service runs only that copy.
 
+The app's folder is one its user can change (a per-user install on Windows), while install runs as admin. So
+install copies only the files the helper was built with: the release build fills `app/src-tauri/vpn/openconnect` first and
+builds the helper with `HPCHUB_VPN_BUNDLE=../src-tauri/vpn/openconnect`, and `build.rs` builds in the path, SHA-256
+and executable bit of each file there. Install reads each one once, checks its SHA-256 and writes those same
+bytes; any difference, a missing file or a helper built without the list (tests, local builds) and it installs
+nothing, before stopping the old service. Files not on the list (the tunnel program beside the helper) are not
+copied. `hpc-hub-vpn-helper verify --from <resources/vpn>` runs the same check and changes nothing; the release
+build runs it on the folder it built from and, on macOS, on the signed app's copy. The helper program itself comes
+from the same folder; only code-signing the Windows and macOS builds closes that part.
+
 ## config.json
 
 ```json
 {"version": 1,
  "users": ["S-1-5-21-...-1001"],            // Windows SIDs, or macOS uids as strings, allowed to ask
- "gateways": ["vpn.njit.edu", "access.yale.edu"]}
+ "gateways": ["vpn.njit.edu", "access.yale.edu"],
+ "domains": ["njit.edu", "yale.edu"],       // DNS suffixes split DNS may name (each and the names under it)
+ "pins": {"vpn.example.edu": ["pin-sha256:..."]}}  // certificate pins an administrator accepted, per gateway
 ```
+
+Everything the helper trusts is written here at install time, as admin; a request can only
+pick among it. The app installs with the built-in clusters' gateways and DNS suffixes plus the connecting
+cluster's own. A config.json without `domains` or `pins` (an older helper's) allows no split DNS and no pins,
+never everything; the app installs the helper again anyway, as protocol 3 differs from the 2 an older one answers.
 
 ## Command line
 
 ```
-hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>...] --from <resources/vpn dir>
+hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>...]
+                           [--domain <dns suffix>...] [--pin <host>=pin-sha256:<base64>...] --from <resources/vpn dir>
+hpc-hub-vpn-helper verify --from <resources/vpn dir>                              # the files install would copy
 hpc-hub-vpn-helper uninstall
 hpc-hub-vpn-helper serve [--socket <path>] [--config <path>] [--dir <install dir>]   # what the service runs
 hpc-hub-vpn-helper --version                                                       # prints the version, exits 0
@@ -89,29 +108,40 @@ Every answer has `"ok": true|false`, and `"error": "<text>"` when false.
 
 | Request | Answer |
 |---|---|
-| `{"op": "version"}` | `{"ok": true, "version": "2"}` |
+| `{"op": "version"}` | `{"ok": true, "version": "3"}` |
 | `{"op": "status", "name": "<tunnel>"}` | `{"ok": true, "state": "down"\|"connecting"\|"up", "gateway": "<host>", "error": "<last failure>", "log": ["<last 30 lines>"]}` |
 | `{"op": "up", "name": "<tunnel>", ...}` | `{"ok": true}` once openconnect is started; poll `status` until `up`, or `down` with an error |
 | `{"op": "down", "name": "<tunnel>"}` | `{"ok": true}` once that tunnel's openconnect has stopped |
 
 Version 2 runs several tunnels side by side, one per `name` (the app sends the cluster's id): 1 to 32 of
-`a-z 0-9 -`, not starting with `-`. A name never started is `down`. At most 8 run at once.
+`a-z 0-9 -`, not starting with `-`. A name never started is `down`. At most 8 run at once. Version 3 takes DNS
+suffixes and certificate pins only from config.json (below).
 
 `up` fields: `name`, `url` (the gateway, `https://host[/path]`), `cookie`, `servercert` (`pin-sha256:...`), `useragent`,
 `protocol` (`anyconnect`, `gp`, `nc`, `pulse`, `f5`, `fortinet`, `array`), `resolve` (`host:ip`, may be empty),
 `routes` (list of CIDRs; empty: the routes the server pushes) and `domains` (list of DNS domains for split DNS).
 
+`servercert` is the sign-in's pin, and the helper passes it to openconnect only when config.json `pins` has it
+for that gateway. Otherwise openconnect checks the certificate against the certificate authorities itself (the
+system's on Windows, `openconnect/cert.pem` in the install folder on macOS), whatever `resolve` says. When openconnect
+can't check a gateway's certificate by itself (Windows' store lacks a root it fills in only when first needed,
+as at sign-in), the tunnel goes down with openconnect's `--servercert pin-sha256:...` line; when that pin is the
+sign-in's, the app asks and installs the helper again with `--pin <host>=<pin>`. A refused DNS domain of the
+connecting cluster also makes the app ask and install again, as an unknown built-in server does.
+
 The helper refuses (`ok: false`) when: the caller is not in `users` (macOS: the socket's peer uid; Windows: the
 pipe's client SID); the url's host is not in `gateways` (case-insensitive) or the scheme is not https; any string
-has a newline or NUL, or is over 8 KB; a route is not a CIDR; a domain is not `[A-Za-z0-9.-]+`; the name is not
-a tunnel name; 8 other tunnels are running. `up` for a name that is running stops that one first; other names
+has a newline or NUL, or is over 8 KB; a route is not a CIDR, or is all of IPv4 or IPv6 (`/0`: send no routes for
+a full tunnel); a domain is not two or more labels of `[A-Za-z0-9-]` (none empty, so no `.`, `..` or bare `edu`),
+or is not one of config.json `domains` or a name under one; `resolve`'s address is loopback, unspecified,
+link-local, broadcast or multicast; the name is not a tunnel name; 8 other tunnels are running. `up` for a name that is running stops that one first; other names
 keep running.
 
 It runs, from the install folder, with the cookie on stdin:
 
 ```
-openconnect --protocol <p> --useragent <ua> --servercert <pin> --cookie-on-stdin --non-inter
-            --script <wrapper> [--resolve <host:ip>] <url>
+openconnect --protocol <p> --useragent <ua> [--servercert <recorded pin>] [--cafile <dir>/openconnect/cert.pem]
+            --cookie-on-stdin --non-inter --script <wrapper> [--resolve <host:ip>] <url>
 ```
 
 with environment `HPCHUB_ROUTES="<cidr> <cidr>..."` and `HPCHUB_DOMAINS="<d> <d>..."` (both may be empty), and

@@ -204,6 +204,8 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "gnu: the stand-in cluster needs GNU tools (macOS: Homebrew's, first in PATH)")
     config.addinivalue_line("markers", "keyring_backends: may call credentials' real backend functions "
                                        "(the test stands in for the vault modules itself)")
+    config.addinivalue_line("markers", "source_scan: reads the backend's source files rather than running them "
+                                       "(left out of mutation runs: mutmut's copy holds every mutant beside the code)")
 
 
 def pytest_report_header(config):

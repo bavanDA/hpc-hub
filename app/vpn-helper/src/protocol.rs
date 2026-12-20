@@ -3,11 +3,16 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::validate::{check_resolve, check_str, check_url, is_cidr, is_domain, is_protocol, is_tunnel_name};
+use crate::config::Config;
+use crate::validate::{
+    check_resolve, check_str, check_url, is_cidr, is_domain, is_protocol, is_tunnel_name, is_whole_internet,
+};
 
 /// The protocol version `{"op": "version"}` answers; the app installs the helper again when it differs.
 /// 2: several tunnels side by side, each with a name (up, status and down carry it).
-pub const VERSION: &str = "2";
+/// 3: DNS suffixes and certificate pins come from config.json, written at install time; a helper set up
+///    by an older app has neither, so the app sets it up again.
+pub const VERSION: &str = "3";
 
 /// Longest request line the helper reads, in bytes.
 pub const MAX_LINE: u64 = 256 * 1024;
@@ -57,8 +62,9 @@ pub fn parse(line: &str) -> Result<Request, String> {
     serde_json::from_str(line.trim_end()).map_err(|_| "Bad request".to_string())
 }
 
-/// Everything `up` carries checked against the spec. Returns the gateway host.
-pub fn check_up(up: &Up, gateways: &[String]) -> Result<String, String> {
+/// Everything `up` carries checked against the spec and against what the helper was set up for. Returns the gateway
+/// host.
+pub fn check_up(up: &Up, config: &Config) -> Result<String, String> {
     check_name(&up.name)?;
     for (name, s) in [
         ("cookie", &up.cookie),
@@ -69,7 +75,7 @@ pub fn check_up(up: &Up, gateways: &[String]) -> Result<String, String> {
     ] {
         check_str(name, s)?;
     }
-    let host = check_url(&up.url, gateways)?;
+    let host = check_url(&up.url, &config.gateways)?;
     if up.cookie.is_empty() {
         return Err("No cookie".into());
     }
@@ -82,14 +88,32 @@ pub fn check_up(up: &Up, gateways: &[String]) -> Result<String, String> {
         if !is_cidr(r) {
             return Err(format!("Not a network: {r}"));
         }
+        if is_whole_internet(r) {
+            return Err(format!(
+                "{r} is the whole internet, not a split route (send no routes for a full tunnel)"
+            ));
+        }
     }
     for d in &up.domains {
         check_str("domain", d)?;
         if !is_domain(d) {
             return Err(format!("Not a domain: {d}"));
         }
+        if !config.allows_domain(d) {
+            return Err(format!("{d} is not a DNS domain this helper was set up for"));
+        }
     }
     Ok(host)
+}
+
+/// `up` as the helper runs it: checked (`check_up`), and with the caller's certificate pin kept only when an
+/// administrator recorded it for this gateway. Without one openconnect checks the server's certificate itself.
+pub fn admit(mut up: Up, config: &Config) -> Result<(Up, String), String> {
+    let host = check_up(&up, config)?;
+    if !config.trusts_pin(&host, &up.servercert) {
+        up.servercert.clear();
+    }
+    Ok((up, host))
 }
 
 pub fn ok() -> Value {
@@ -103,13 +127,24 @@ pub fn refuse(error: impl Into<String>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
-    fn gws() -> Vec<String> {
-        vec!["vpn.example.edu".into()]
+    const PIN: &str = "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    const OTHER_PIN: &str = "pin-sha256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=";
+
+    /// What an administrator set the helper up for: one gateway and the DNS suffix example.edu, no pins.
+    fn gws() -> Config {
+        Config {
+            version: 1,
+            users: vec!["4242".into()],
+            gateways: vec!["vpn.example.edu".into()],
+            domains: vec!["example.edu".into()],
+            ..Config::default()
+        }
     }
 
     fn up_line() -> &'static str {
-        r#"{"op": "up", "name": "wulver", "url": "https://vpn.example.edu", "cookie": "webvpn=abc", "servercert": "pin-sha256:xyz=",
+        r#"{"op": "up", "name": "wulver", "url": "https://vpn.example.edu", "cookie": "webvpn=abc", "servercert": "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
             "useragent": "AnyConnect Linux_64 4.10", "protocol": "anyconnect", "resolve": "vpn.example.edu:192.0.2.7",
             "routes": ["10.0.0.0/8"], "domains": ["example.edu"]}"#
     }
@@ -154,6 +189,90 @@ mod tests {
             panic!("not up")
         };
         assert!(u.resolve.is_empty() && u.routes.is_empty() && u.domains.is_empty());
+        assert!(check_up(&u, &gws()).is_ok());
+    }
+
+    /// The caller's certificate pin is used only when an administrator recorded it for that gateway at
+    /// install time (config.json "pins"). Otherwise openconnect checks the server's certificate itself.
+    #[test]
+    fn only_pins_an_administrator_recorded_are_used() {
+        let (u, host) = admit(up(), &gws()).unwrap();
+        assert_eq!(host, "vpn.example.edu");
+        assert_eq!(
+            u.servercert, "",
+            "no pins recorded: openconnect checks the certificate itself"
+        );
+        assert_eq!(u.cookie, "webvpn=abc", "the rest is as sent");
+
+        let mut cfg = gws();
+        cfg.pins
+            .insert("vpn.example.edu".into(), vec![OTHER_PIN.into(), PIN.into()]);
+        assert_eq!(admit(up(), &cfg).unwrap().0.servercert, PIN);
+
+        let mut cfg = gws();
+        cfg.pins.insert("vpn.example.edu".into(), vec![OTHER_PIN.into()]);
+        assert_eq!(
+            admit(up(), &cfg).unwrap().0.servercert,
+            "",
+            "another pin for the gateway"
+        );
+
+        let mut cfg = gws();
+        cfg.gateways.push("access.example.org".into());
+        cfg.pins.insert("access.example.org".into(), vec![PIN.into()]);
+        assert_eq!(
+            admit(up(), &cfg).unwrap().0.servercert,
+            "",
+            "that pin is another gateway's"
+        );
+    }
+
+    /// Split DNS only for the DNS suffixes recorded at install time (and the names under them).
+    #[test]
+    fn domains_must_be_ones_the_helper_was_set_up_for() {
+        for ok in [vec![], vec!["example.edu"], vec!["cs.example.edu", "EXAMPLE.edu"]] {
+            let mut u = up();
+            u.domains = ok.iter().map(|d| d.to_string()).collect();
+            assert!(check_up(&u, &gws()).is_ok(), "{ok:?}");
+        }
+        for bad in [
+            "example.org",
+            "edu",
+            "notexample.edu",
+            "example.edu.example.com",
+            ".",
+            "..",
+            "com",
+        ] {
+            let mut u = up();
+            u.domains = vec!["example.edu".into(), bad.into()];
+            assert!(check_up(&u, &gws()).is_err(), "{bad}");
+        }
+        let mut u = up();
+        u.domains = vec!["example.org".into()];
+        assert_eq!(
+            check_up(&u, &gws()).unwrap_err(),
+            "example.org is not a DNS domain this helper was set up for"
+        );
+        let mut cfg = gws();
+        cfg.domains.clear();
+        assert!(
+            check_up(&up(), &cfg).is_err(),
+            "a config without domains allows no split DNS"
+        );
+    }
+
+    /// Split routes are parts of the internet; a route for all of it is a full tunnel, which is asked for by
+    /// sending no routes (then the gateway's own routes apply).
+    #[test]
+    fn a_route_for_the_whole_internet_is_refused() {
+        for bad in ["0.0.0.0/0", "::/0", "10.0.0.0/0", "0.0.0.0/00"] {
+            let mut u = up();
+            u.routes = vec!["10.0.0.0/8".into(), bad.into()];
+            assert!(check_up(&u, &gws()).is_err(), "{bad}");
+        }
+        let mut u = up();
+        u.routes = vec!["0.0.0.0/1".into(), "128.0.0.0/1".into(), "2001:db8::/32".into()];
         assert!(check_up(&u, &gws()).is_ok());
     }
 

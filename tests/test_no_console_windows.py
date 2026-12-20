@@ -3,6 +3,8 @@
 import ast
 from pathlib import Path
 
+import pytest
+
 from hpc_hub.core import paths
 
 ROOT = Path(__file__).resolve().parents[1] / "hpc_hub"
@@ -58,6 +60,7 @@ def test_no_window_helper(monkeypatch):
     assert paths.no_window(0x200) == {}
 
 
+@pytest.mark.source_scan
 def test_all_windows_background_subprocesses_hide_console_window():
     missing: list[str] = []
     for path in sorted(ROOT.rglob("*.py")):
@@ -110,6 +113,7 @@ def test_wrappers_keep_a_callers_flags_and_add_no_window(monkeypatch):
     assert seen[-1]["creationflags"] == paths.CREATE_NO_WINDOW
 
 
+@pytest.mark.source_scan
 def test_create_no_window_never_combined_with_detached_process():
     """Win32 CreateProcess ignores CREATE_NO_WINDOW when DETACHED_PROCESS is also set, opening a visible cmd window."""
     bad: list[str] = []

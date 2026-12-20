@@ -110,7 +110,7 @@ def test_a_failed_tunnel_says_why(tmp_path, wulver, monkeypatch):
 
 def test_no_helper_asks_before_installing(tmp_path, wulver, monkeypatch):
     asked, installed = [], []
-    monkeypatch.setattr(vpn_helper, "install", installed.append)
+    monkeypatch.setattr(vpn_helper, "install", lambda gateways, **more: installed.append(gateways))
     v, _ = make(wulver, str(tmp_path / "none.sock"), lambda title, text: asked.append(text) or False)
     with pytest.raises(VpnError, match="needs the helper"):
         v.ensure_profile()
@@ -125,7 +125,7 @@ def test_a_standard_windows_account_is_told_what_works_without_an_admin(tmp_path
     """Its permission prompt wants an administrator's password: say so first, and the ways that need none."""
     asked = []
     monkeypatch.setattr(vpn_helper, "standard_user", lambda: True)
-    monkeypatch.setattr(vpn_helper, "install", lambda g: (_ for _ in ()).throw(VpnError("not given")))
+    monkeypatch.setattr(vpn_helper, "install", lambda g, **more: (_ for _ in ()).throw(VpnError("not given")))
     v, _ = make(wulver, str(tmp_path / "none.sock"), lambda title, text: asked.append(text) or False)
     with pytest.raises(VpnError, match="university's own VPN app"):
         v.ensure_profile()
@@ -146,6 +146,178 @@ def test_install_args_always_allow_the_known_gateways():
     assert [args[i + 1] for i, a in enumerate(args) if a == "--gateway"] == \
         ["vpn.njit.edu", "access.yale.edu", "vpn3.its.yale.edu", "vpn4.its.yale.edu", "vpn5.its.yale.edu",
          "vpn6.its.yale.edu", "vpn.example.edu"]
+
+
+PIN = "pin-sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+OTHER_PIN = "pin-sha256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+SYSTEM = "Windows" if vpn_helper.WINDOWS else "macOS"
+
+
+def test_the_app_and_the_helper_speak_the_same_version():
+    rust = (Path(__file__).resolve().parents[2] / "app" / "vpn-helper" / "src" / "protocol.rs").read_text()
+    assert f'pub const VERSION: &str = "{vpn_helper.VERSION}";' in rust
+
+
+# -- the helper takes DNS suffixes and certificate pins only from its install -----------------------------------------
+
+def test_install_records_the_dns_suffixes_and_the_pins_the_helper_may_use():
+    args = vpn_helper.install_args(["vpn.example.edu"], "4242", Path("/x"), domains=["CS.example.edu", "njit.edu"],
+                                   pins=[("VPN.example.edu", PIN)])
+    assert {"njit.edu", "yale.edu"} <= set(vpn_helper.KNOWN_DOMAINS)
+    domains = [args[i + 1] for i, a in enumerate(args) if a == "--domain"]
+    assert domains == [*dict.fromkeys(vpn_helper.KNOWN_DOMAINS), "cs.example.edu"]  # each once, lower case
+    assert [args[i + 1] for i, a in enumerate(args) if a == "--pin"] == [f"vpn.example.edu={PIN}"]
+
+
+def test_installing_records_the_clusters_own_dns_suffixes(tmp_path, wulver, monkeypatch):
+    installed = []
+    monkeypatch.setattr(vpn_helper, "install",
+                        lambda gateways, domains=(), pins=(): installed.append((gateways, list(domains), list(pins))))
+    wulver.vpn.domains = "~cs.example.edu njit.edu"
+    v, _ = make(wulver, str(tmp_path / "none.sock"), lambda title, text: True)
+    v.ensure_profile()
+    assert installed == [(["vpn.njit.edu"], ["cs.example.edu", "njit.edu"], [])]
+
+
+@pytest.mark.parametrize("domain", ["edu", "~edu", ".", "~.", "..", "a..b", ".njit.edu", "njit.edu.", "-x.edu"])
+def test_a_domain_the_helper_refuses_is_said_before_installing(tmp_path, wulver, monkeypatch, domain):
+    """The helper refuses single labels and empty labels, so the app says so first, and never asks
+    for permission to set the helper up with them."""
+    installed, asked = [], []
+    monkeypatch.setattr(vpn_helper, "install", lambda gateways, **more: installed.append(gateways))
+    wulver.vpn.domains = f"njit.edu {domain}"
+    v, _ = make(wulver, str(tmp_path / "none.sock"), lambda title, text: asked.append(text) or True)
+    with pytest.raises(VpnError, match=re.escape(domain.lstrip("~"))):
+        v.ensure_profile()
+    assert installed == [] and asked == []
+
+
+def test_the_helpers_refusal_names_the_domain():
+    """The words of app/vpn-helper/src/protocol.rs check_up, which this reads."""
+    rust = (Path(__file__).resolve().parents[2] / "app" / "vpn-helper" / "src" / "protocol.rs").read_text()
+    assert '"{d} is not a DNS domain this helper was set up for"' in rust
+    said = "VPN helper: cs.example.edu is not a DNS domain this helper was set up for"
+    assert vpn_helper.untrusted_domain(said) == "cs.example.edu"
+    assert vpn_helper.untrusted_domain("VPN helper: Failed to open tun device") == ""
+
+
+class SuffixHelper(FakeHelper):
+    """Refuses DNS domains it wasn't set up for, in protocol.rs's words."""
+
+    def __init__(self, path, domains):
+        super().__init__(path)
+        self.domains = set(domains)
+
+    def _answer(self, req):
+        if req.get("op") == "up":
+            for d in req["domains"]:
+                if d not in self.domains:
+                    return {"ok": False, "error": f"{d} is not a DNS domain this helper was set up for"}
+        return super()._answer(req)
+
+
+def test_a_domain_the_helper_wasnt_set_up_for_is_added_once_with_permission(tmp_path, wulver, monkeypatch):
+    monkeypatch.setattr(vpn_helper, "UP_TIMEOUT", 5)
+    wulver.vpn.domains = "njit.edu cs.example.edu"
+    helper = SuffixHelper(tmp_path / "h.sock", {"njit.edu"})  # set up for another cluster first
+    installed, asked = [], []
+
+    def install(gateways, domains=(), pins=()):
+        installed.append((gateways, list(domains)))
+        helper.domains |= set(domains)
+    monkeypatch.setattr(vpn_helper, "install", install)
+    try:
+        v, _ = make(wulver, helper.path, lambda title, text: asked.append(text) or True)
+        auth = {"COOKIE": "c", "HOST": "vpn.njit.edu", "FINGERPRINT": PIN, "RESOLVE": "vpn.njit.edu:192.0.2.7"}
+        v.up(auth)
+        assert v.is_active()
+        assert installed == [(["vpn.njit.edu"], ["njit.edu", "cs.example.edu"])]
+        assert asked == [t("backend.vpn.askAgainDomain", name=wulver.short or wulver.name, domain="cs.example.edu",
+                           system=SYSTEM)]
+        v.up(auth)  # set up for it now: nothing asked again
+        assert len(installed) == 1 and len(asked) == 1
+        v.confirm = lambda title, text: False
+        wulver.vpn.domains = "njit.edu other.example.org"
+        with pytest.raises(VpnError, match="until it is set up again"):
+            v.up(auth)
+        assert len(installed) == 1
+    finally:
+        helper.close()
+
+
+def cert_log(host: str, pin: str) -> list[str]:
+    """What openconnect --non-inter says when it can't check a server's certificate by itself (main.c)."""
+    return [f'Certificate from VPN server "{host}" failed verification.', "Reason: signer not found",
+            "To trust this server in future, perhaps add this to your command line:", f"    --servercert {pin}",
+            "SSL connection failure", "Failed to open HTTPS connection to " + host]
+
+
+class CertHelper(FakeHelper):
+    """Its openconnect can't check the server's certificate by itself (its trust store lacks the root): the tunnel
+    goes down with openconnect's words unless the caller's pin is one recorded at install time."""
+
+    def __init__(self, path, server_pin):
+        super().__init__(path)
+        self.server_pin, self.pins, self.logs = server_pin, set(), {}
+
+    def _answer(self, req):
+        name = req.get("name")
+        if req.get("op") == "up":
+            self.logs[name] = [] if req["servercert"] in self.pins else cert_log("vpn.njit.edu", self.server_pin)
+        if req.get("op") == "status" and self.logs.get(name) and self.states.get(name) == "connecting":
+            self.states[name] = "down"
+            return {"ok": True, "state": "down", "error": "Failed to open HTTPS connection to vpn.njit.edu",
+                    "log": self.logs[name]}
+        return super()._answer(req)
+
+
+WULVER_AUTH = {"COOKIE": "webvpn=abc", "HOST": "vpn.njit.edu", "FINGERPRINT": PIN, "RESOLVE": "vpn.njit.edu:192.0.2.7"}
+
+
+def test_a_certificate_the_helpers_openconnect_cant_check_is_trusted_once_with_permission(tmp_path, wulver,
+                                                                                            monkeypatch):
+    """The helper uses only pins an administrator recorded; when its openconnect can't check the certificate by
+    itself, the app asks to set it up again with the sign-in's pin (the one HPC Hub's own check vouched for)."""
+    monkeypatch.setattr(vpn_helper, "UP_TIMEOUT", 5)
+    helper = CertHelper(tmp_path / "h.sock", PIN)
+    installed, asked = [], []
+
+    def install(gateways, domains=(), pins=()):
+        installed.append((gateways, list(pins)))
+        helper.pins |= {p for _, p in pins}
+    monkeypatch.setattr(vpn_helper, "install", install)
+    try:
+        v, _ = make(wulver, helper.path, lambda title, text: asked.append(text) or True)
+        v.up(WULVER_AUTH)
+        assert v.is_active()
+        assert installed == [(["vpn.njit.edu"], [("vpn.njit.edu", PIN)])]
+        assert asked == [t("backend.vpn.askAgainCert", name=wulver.short or wulver.name, host="vpn.njit.edu",
+                           system=SYSTEM)]
+        assert [r["op"] for r in helper.requests].count("up") == 2
+        v.up(WULVER_AUTH)  # recorded now: nothing asked again
+        assert len(installed) == 1 and len(asked) == 1
+    finally:
+        helper.close()
+
+
+def test_a_certificate_other_than_the_sign_ins_or_a_no_is_never_trusted(tmp_path, wulver, monkeypatch):
+    monkeypatch.setattr(vpn_helper, "UP_TIMEOUT", 5)
+    helper = CertHelper(tmp_path / "h.sock", OTHER_PIN)  # not the server the sign-in checked
+    installed = []
+    monkeypatch.setattr(vpn_helper, "install", lambda gateways, **more: installed.append(gateways))
+    try:
+        v, logged = make(wulver, helper.path, lambda title, text: True)
+        with pytest.raises(VpnError, match="Failed to open HTTPS connection"):
+            v.up(WULVER_AUTH)
+        assert installed == []
+        assert any("failed verification" in line for line in logged)
+        helper.server_pin = PIN
+        v.confirm = lambda title, text: False
+        with pytest.raises(VpnError, match="trust its certificate"):
+            v.up(WULVER_AUTH)
+        assert installed == []
+    finally:
+        helper.close()
 
 
 def test_full_tunnel_sends_no_routes(wulver):
@@ -255,7 +427,7 @@ def test_a_helper_set_up_before_it_knew_yales_servers_is_set_up_again_once(tmp_p
     helper = PickyHelper(tmp_path / "h.sock", {"vpn.njit.edu", "access.yale.edu"})  # an older install
     installed, asked = [], []
 
-    def install(gateways):
+    def install(gateways, **more):
         installed.append(gateways)
         helper.trusted |= {*vpn_helper.KNOWN_GATEWAYS, *gateways}
     monkeypatch.setattr(vpn_helper, "install", install)
@@ -276,7 +448,7 @@ def test_a_helper_set_up_before_it_knew_yales_servers_is_set_up_again_once(tmp_p
 def test_saying_no_or_an_unknown_server_installs_nothing(tmp_path, yale, monkeypatch):
     helper = PickyHelper(tmp_path / "h.sock", {"access.yale.edu"})
     installed = []
-    monkeypatch.setattr(vpn_helper, "install", installed.append)
+    monkeypatch.setattr(vpn_helper, "install", lambda gateways, **more: installed.append(gateways))
     try:
         v, _ = make(yale, helper.path, lambda title, text: False)
         with pytest.raises(VpnError, match="until it is set up again"):

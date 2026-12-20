@@ -141,6 +141,17 @@ def test_the_mutmut_config_names_the_files_and_tests():
     assert "packaging/" in m["also_copy"] and "bin/" in m["also_copy"]
 
 
+def test_mutmut_leaves_out_the_tests_that_read_the_backends_source():
+    """mutmut's copy of a module holds every mutant beside the original under other names: a test that reads the
+    module's source (keys, imports, flags) finds them there and fails before any mutant is tested."""
+    cfg = configparser.ConfigParser()
+    cfg.read_string(mutation.mutmut_config(["hpc_hub/core/stall.py"], ["tests/core/"]))
+    args = [a for a in cfg["mutmut"]["pytest_add_cli_args"].split("\n") if a]
+    assert args[args.index("-m") + 1] == "not source_scan"
+    conftest = (mutation.ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+    assert '"markers", "source_scan:' in conftest
+
+
 def test_targets_reads_the_pull_requests_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(mutation, "changed", lambda base: ["hpc_hub/core/stall.py", "app/src/rpc.ts",
                                                           "app/src/nav.ts", "app/vpn-helper/src/dns.rs"])
@@ -239,7 +250,25 @@ def test_the_cli_writes_output_lines_and_refuses_unknown_commands(monkeypatch, c
 
 
 def tracked() -> list[str]:
-    return subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+    return subprocess.run(["git", "ls-files", "--full-name", "--", ":/"], cwd=ROOT, capture_output=True, text=True,
+                          check=True).stdout.split("\n")
+
+
+def test_tracked_lists_the_repository_from_a_copy_inside_it(tmp_path):
+    """The mutation job runs the tests in mutmut's copy (mutants/, untracked, inside the checkout): what the
+    repository tracks is still listed whole, from its top."""
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=jdoe", "-c", "user.email=jdoe@example.edu", *args], cwd=tmp_path,
+                       check=True, capture_output=True)
+    (tmp_path / "packaging").mkdir()
+    (tmp_path / "packaging" / "a.sh").write_text("true\n")
+    (tmp_path / "README.md").write_text("hi\n")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "one")
+    (tmp_path / "mutants").mkdir()
+    assert sorted(mutation.tracked(tmp_path / "mutants")) == ["README.md", "packaging/a.sh"]
+    assert sorted(mutation.tracked(tmp_path)) == ["README.md", "packaging/a.sh"]
 
 
 def test_mutmut_copies_everything_beside_the_code_that_a_test_may_read():

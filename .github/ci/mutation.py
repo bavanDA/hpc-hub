@@ -103,7 +103,9 @@ def targets(base: str) -> str:
 
 
 def tracked(root: Path = ROOT) -> list[str]:
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, check=True).stdout
+    # ":/" and --full-name: the whole repository from its top, even from a copy inside it (mutmut's mutants/)
+    out = subprocess.run(["git", "ls-files", "-z", "--full-name", "--", ":/"], cwd=root, capture_output=True, text=True,
+                         check=True).stdout
     return [p for p in out.split("\0") if p]
 
 
@@ -116,13 +118,14 @@ def copied(paths: list[str]) -> list[str]:
 
 
 def mutmut_config(files: list[str], tests: list[str], also: list[str] | None = None) -> str:
-    """mutmut reads [mutmut] in setup.cfg (the repository has none); mutants/ holds its copy of the tree."""
+    """mutmut reads [mutmut] in setup.cfg (the repository has none); mutants/ holds its copy of the tree. The tests
+    marked source_scan read the source files, where mutmut's copy holds every mutant beside the code: left out."""
     def block(name: str, items: list[str]) -> str:
         return f"{name}=\n" + "".join(f"    {i}\n" for i in items)
     return ("[mutmut]\nsource_paths=hpc_hub/\n" + block("only_mutate", files)
             + block("pytest_add_cli_args_test_selection", tests)
             + block("also_copy", copied(tracked()) if also is None else also)
-            + block("pytest_add_cli_args", ["-q", "-p", "no:cacheprovider"]))
+            + block("pytest_add_cli_args", ["-q", "-p", "no:cacheprovider", "-m", "not source_scan"]))
 
 
 # Mutants the tool made but never ran a test on. Those it stopped before (not checked, Pending) mean the run ended
