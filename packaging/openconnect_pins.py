@@ -14,6 +14,9 @@ in only through a reviewed change to a lock, never because a repository moved on
     python packaging/openconnect_pins.py outdated       what the repositories have newer than the locks (exits 1)
     python3 packaging/openconnect_pins.py bottles LOCK  (fetch_openconnect_bottles.sh) formula version sha256 name-on-
                                                         ghcr.io, a line each, every field checked
+    python3 packaging/openconnect_pins.py check-bottle FILE FORMULA VERSION     (fetch_openconnect_bottles.sh)
+                                                        exits 1 unless the bottle holds only FORMULA/VERSION/, its
+                                                        links pointing inside it
     python3 packaging/openconnect_pins.py package LOCK FORMULA     a bundled library's PACKAGE.txt
     python3 packaging/openconnect_pins.py ca LOCK       the CA bundle's URL and SHA-256
 
@@ -28,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -283,6 +287,35 @@ def ca(lock: dict) -> tuple[str, str]:
     return c["url"], c["sha256"]
 
 
+def check_bottle(path: Path, name: str, version: str) -> list[str]:
+    """What is wrong (nothing: []) with a bottle's .tar.gz before it is unpacked: everything in it is a file, folder
+    or link under <name>/<version>/, every link (symbolic or hard) points inside it, and nothing is setuid or setgid."""
+    keg = f"{name}/{version}"
+    try:
+        with tarfile.open(path, "r:gz") as tar:
+            members = tar.getmembers()
+    except (OSError, tarfile.TarError) as e:
+        return [f"{name} {version}: the bottle is not a .tar.gz ({e})"]
+    wrong = []
+    if not any(m.name.startswith(keg + "/") for m in members):
+        return [f"{name}'s bottle holds no {keg}"]
+    for m in members:
+        where = posixpath.normpath(m.name)
+        if m.name.startswith("/") or ".." in m.name.split("/") or not (where == keg or where.startswith(keg + "/")
+                                                                       or (where == name and m.isdir())):
+            wrong.append(f"{name}'s bottle has files outside {keg}: {m.name}")
+        elif not (m.isfile() or m.isdir() or m.issym() or m.islnk()):
+            wrong.append(f"{name}'s bottle has {m.name}, which is not a file, folder or link")
+        elif m.mode & 0o6000:
+            wrong.append(f"{name}'s bottle has {m.name} setuid or setgid")
+        elif m.issym() or m.islnk():
+            # a symbolic link's target is from its folder, a hard link's from the top of the bottle
+            to = m.linkname if m.islnk() else posixpath.join(posixpath.dirname(where), m.linkname)
+            if m.linkname.startswith("/") or not posixpath.normpath(to).startswith(keg + "/"):
+                wrong.append(f"{name}'s bottle has {m.name} -> {m.linkname}, which points outside {keg}")
+    return wrong
+
+
 def package(lock: dict, name: str) -> str:
     f = (lock.get("formulae") or {}).get(name)
     if not f:
@@ -366,6 +399,11 @@ def main(argv: list[str]) -> int:
             return 1
     elif argv[:1] == ["bottles"] and len(argv) == 2:
         sys.stdout.write("".join(" ".join(b) + "\n" for b in bottles(read_macos(Path(argv[1])))))
+    elif argv[:1] == ["check-bottle"] and len(argv) == 4:
+        wrong = check_bottle(Path(argv[1]), argv[2], argv[3])
+        for w in wrong:
+            sys.stderr.write(f"error: {w}\n")
+        return 1 if wrong else 0
     elif argv[:1] == ["package"] and len(argv) == 3:
         sys.stdout.write(package(read_macos(Path(argv[1])), argv[2]))
     elif argv[:1] == ["ca"] and len(argv) == 2:
