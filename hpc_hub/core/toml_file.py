@@ -1,10 +1,14 @@
 """Read settings dataclasses from TOML tables and write them back."""
 
+import glob
 import os
 import re
 import threading
+from contextlib import contextmanager
 from dataclasses import fields
 from pathlib import Path
+
+from .paths import runtime_dir
 
 # what no setting holds: the settings dialog refuses these in any text (api/methods/cluster_settings.py), and one in
 # a value that ends up in a command (an #SBATCH line, an ssh option) would start another line
@@ -75,6 +79,8 @@ def table(out: list[str], name: str, data: dict) -> None:
 # held while a file is written and put in place: two saves at once (the projects' sharing in the background and a
 # change from the window) take turns, as Windows refuses to replace a file that another replace has open
 SAVING = threading.Lock()
+LOCK_FILE = "saving.lock"  # in the runtime folder (yours only): the same turns between HPC Hub's processes
+LOCK_WAIT = 60  # seconds a save waits for another process's before it fails
 
 
 def tmp_beside(path: Path) -> Path:
@@ -83,9 +89,59 @@ def tmp_beside(path: Path) -> Path:
     return path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
 
 
-def write_atomic(path: Path, text: str) -> None:
+def _lock(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+        import time
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+    import fcntl
+    fcntl.flock(fd, fcntl.LOCK_EX)
+
+
+def _unlock(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextmanager
+def saving(path: Path):
+    """Held while path is written and put in place: this process's threads and HPC Hub's other processes take turns
+    (a lock on LOCK_FILE, which stays there empty). Every temporary file of path still there is then a stopped save's (a
+    process ended halfway), so it goes; so does the single one older versions wrote (projects.tmp)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = tmp_beside(path)
     with SAVING:
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
+        fd = os.open(runtime_dir() / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            _lock(fd)
+            try:
+                for old in (*path.parent.glob(f".{glob.escape(path.name)}.*.tmp"), path.with_suffix(".tmp")):
+                    old.unlink(missing_ok=True)
+                yield
+            finally:
+                _unlock(fd)
+        finally:
+            os.close(fd)
+
+
+def write_atomic(path: Path, text: str) -> None:
+    with saving(path):
+        tmp = tmp_beside(path)
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)  # one that couldn't be put in place
