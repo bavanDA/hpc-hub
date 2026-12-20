@@ -397,6 +397,169 @@ mod tests {
         d
     }
 
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    /// A zip of stored files written byte by byte, so a name is exactly what is given (a zip writer refuses or
+    /// changes some), the same in both of its headers.
+    fn raw_zip(files: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let (mut out, mut list) = (Vec::new(), Vec::new());
+        for (name, body) in files {
+            let at = out.len() as u32;
+            let mut fields = Vec::new();
+            fields.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x21, 0]); // flags, stored, time, date (1980-01-01)
+            fields.extend_from_slice(&crc32(body).to_le_bytes());
+            fields.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            fields.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            fields.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            fields.extend_from_slice(&[0, 0]); // no extra field
+            out.extend_from_slice(b"PK\x03\x04\x14\x00");
+            out.extend_from_slice(&fields);
+            out.extend_from_slice(name);
+            out.extend_from_slice(body);
+            list.extend_from_slice(b"PK\x01\x02\x14\x00\x14\x00");
+            list.extend_from_slice(&fields);
+            list.extend_from_slice(&[0; 12]); // comment, disk, attributes
+            list.extend_from_slice(&at.to_le_bytes());
+            list.extend_from_slice(name);
+        }
+        let (start, size) = (out.len() as u32, list.len() as u32);
+        out.extend_from_slice(&list);
+        out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&start.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out
+    }
+
+    const META: &[u8] = b"{\"base\":\"1.0.0-beta.1\",\"number\":4}";
+
+    /// A plain fix and one more file: a folder when its name ends in /.
+    fn with(name: &[u8]) -> Vec<u8> {
+        let body: &[u8] = if name.ends_with(b"/") { b"" } else { b"x" };
+        raw_zip(&[
+            (b"fix.json", META),
+            (b"ui/index.html", b"<html>fixed</html>"),
+            (b"py/hpc_hub/__init__.py", b"x = 1\n"),
+            (name, body),
+        ])
+    }
+
+    /// Where name's headers start, its own and its entry in the list of files, both counted so that a field is at
+    /// the same offset in each (6 flags, 8 method, 14 CRC, 22 size, 30 the name in its own).
+    fn headers_of(data: &[u8], name: &[u8]) -> (usize, usize) {
+        let find = |magic: &[u8], name_at: usize| {
+            (0..data.len() - name_at)
+                .find(|&i| data[i..].starts_with(magic) && data[i + name_at..].starts_with(name))
+                .unwrap()
+        };
+        (find(b"PK\x03\x04", 30), find(b"PK\x01\x02", 46) + 2) // the list's fields sit 2 bytes further on
+    }
+
+    #[test]
+    fn a_plain_fix_is_read_by_the_rules() {
+        let (fix, meta) = entries(&with(b"py/hpc_hub/core/")).unwrap();
+        assert_eq!(meta.as_deref(), Some(META));
+        assert_eq!(fix.ui["index.html"], b"<html>fixed</html>");
+        assert_eq!(fix.py["hpc_hub/__init__.py"], b"x = 1\n");
+    }
+
+    /// The same list as the backend's readers' test (tests/core/test_fix_zip_rules.py).
+    #[test]
+    fn the_names_every_reader_takes_or_refuses_alike() {
+        let names: serde_json::Value = serde_json::from_str(include_str!("testdata/quickfix/names.json")).unwrap();
+        for name in names["taken"].as_array().unwrap() {
+            let name = name.as_str().unwrap();
+            assert!(entries(&with(name.as_bytes())).is_ok(), "{name} taken");
+        }
+        for name in names["refused"].as_array().unwrap() {
+            let name = name.as_str().unwrap();
+            assert!(entries(&with(name.as_bytes())).is_err(), "{name} refused");
+        }
+    }
+
+    #[test]
+    fn a_name_given_twice_is_refused() {
+        let twice = raw_zip(&[(b"fix.json", META), (b"py/a.py", b"first"), (b"py/a.py", b"second")]);
+        assert!(entries(&twice).is_err());
+        let meta_twice = raw_zip(&[(b"fix.json", META), (b"ui/index.html", b"x"), (b"fix.json", META)]);
+        assert!(entries(&meta_twice).is_err());
+    }
+
+    #[test]
+    fn a_name_with_a_byte_outside_plain_ascii_is_refused() {
+        for name in [&b"py/a\0b.py"[..], b"py/a\x7fb.py", b"py/a\xe9b.py"] {
+            assert!(entries(&with(name)).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_packed_otherwise_or_bigger_than_a_file_may_be_is_refused() {
+        let name = b"py/hpc_hub/m.py";
+        for (field, value) in [(8, 12u32), (22, MAX_FILE as u32 + 1)] {
+            let mut data = with(name);
+            let (own, listed) = headers_of(&data, name);
+            for at in [own + field, listed + field] {
+                if field == 8 {
+                    data[at..at + 2].copy_from_slice(&(value as u16).to_le_bytes());
+                } else {
+                    data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+                }
+            }
+            assert!(entries(&data).is_err(), "field {field}");
+        }
+    }
+
+    #[test]
+    fn a_file_whose_two_headers_disagree_is_refused() {
+        let name = b"ui/a.js";
+        for at in [14, 22, 33] {
+            let mut data = with(name);
+            let (own, _) = headers_of(&data, name);
+            data[own + at] ^= 1; // its CRC, its size, a letter of its name: in its own header only
+            assert!(entries(&data).is_err(), "at {at}");
+        }
+    }
+
+    #[test]
+    fn a_zip_bigger_or_with_more_files_than_the_backend_takes_is_refused() {
+        let mut big = with(b"py/hpc_hub/m.py");
+        big.resize(MAX_ZIP + 1, 0);
+        assert!(entries(&big).unwrap_err().contains("too big"));
+        let folders: Vec<Vec<u8>> = (0..MAX_FILES).map(|i| format!("py/d{i}/").into_bytes()).collect();
+        let mut files: Vec<(&[u8], &[u8])> = vec![(b"fix.json", META)];
+        files.extend(folders.iter().map(|n| (n.as_slice(), &b""[..])));
+        assert!(entries(&raw_zip(&files)).unwrap_err().contains("files"));
+        assert!(entries(&raw_zip(&files[..MAX_FILES])).is_ok());
+    }
+
+    #[test]
+    fn a_fix_number_that_isnt_a_whole_number_is_refused() {
+        assert!(says(Some(META.to_vec()), V, 4).is_ok());
+        for meta in [
+            "{\"base\":\"1.0.0-beta.1\",\"number\":true}",
+            "{\"base\":\"1.0.0-beta.1\",\"number\":4.0}",
+            "{\"base\":\"1.0.0-beta.1\",\"number\":\"4\"}",
+        ] {
+            assert!(says(Some(meta.as_bytes().to_vec()), V, 4).is_err(), "{meta}");
+        }
+        assert!(says(None, V, 4).unwrap_err().contains("fix.json"));
+    }
+
     #[test]
     fn the_key_is_the_update_key() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
