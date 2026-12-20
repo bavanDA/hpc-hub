@@ -217,6 +217,44 @@ mod tests {
         assert_eq!(ascii_label("njit"), "njit");
     }
 
+    /// UTS-46 through the url crate, as the address bar reads a host: the same answers as psl.py's ascii_host.
+    #[test]
+    fn host_names_are_read_as_the_address_bar_reads_them() {
+        assert_eq!(ascii_host("ｖｐｎ．ｎｊｉｔ．ｅｄｕ"), "vpn.njit.edu");
+        assert_eq!(ascii_host("vpn\u{3002}njit\u{ff61}edu\u{3002}"), "vpn.njit.edu.");
+        assert_eq!(ascii_host("vpn.git-pages.r\u{ad}it.edu"), "vpn.git-pages.rit.edu");
+        assert_eq!(ascii_host("Stra\u{df}e.de"), "xn--strae-oqa.de");
+        assert_eq!(ascii_host("STRASSE.de"), "strasse.de");
+        assert_eq!(ascii_host("\u{3a3}\u{391}\u{3a3}.gr"), "xn--mxa9ab.gr");
+        assert_eq!(ascii_host("\u{13e3}.com"), "xn--2be.com");
+        assert_eq!(ascii_host("\u{abb3}.com"), "xn--2be.com");
+        assert_eq!(ascii_host("a.\u{5d0}\u{5d1}"), "a.xn--4dbc");
+        for refused in [
+            "vpn.njit.edu/x",
+            "a\u{200d}b.com",
+            "\u{5d0}a.com",
+            "\u{301}a.com",
+            "xn--zz.com",
+            "a b.com",
+            "a\u{3000}b.com",
+            "a\u{fffd}b.com",
+            "a\u{fe12}b.com",
+            "a\u{2488}b.com",
+            "jdoe@vpn.njit.edu",
+            "vpn.njit.edu:443",
+            "vpn.nj%69t.edu",
+            "vpn.nj\tit.edu",
+        ] {
+            assert_eq!(ascii_host(refused), "", "{refused}");
+        }
+        // an address in another spelling is not a name, and not the address either (psl.py the same)
+        for host in ["127.1", "0x7f.0.0.1", "１０.０.０.１", "1.2.3.999", "vpn.njit.123"] {
+            assert_eq!(registrable(host), "", "{host}");
+        }
+        assert_eq!(registrable("10.0.0.1"), "10.0.0.1");
+        assert_eq!(registrable("[::1]"), "[::1]");
+    }
+
     #[test]
     fn suffixes_under_a_site() {
         assert_eq!(suffixes_under("rit.edu"), ["git-pages.rit.edu"]);
