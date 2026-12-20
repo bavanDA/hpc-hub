@@ -288,13 +288,24 @@ def test_the_msys2_installer_installs_only_files_with_the_locked_sha256(tmp_path
     assert res.returncode != 0 and "pins nothing" in res.stderr
 
 
-def bottle(name: str, version: str, members: dict[str, bytes]) -> bytes:
+def bottle(name: str, version: str, members: dict[str, bytes | tuple[str, str]]) -> bytes:
+    """A bottle's .tar.gz: each member a file's bytes, or ("symlink" | "hardlink" | "fifo" | "setuid", target)."""
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as tar:
         for path, data in members.items():
             info = tarfile.TarInfo(path)
-            info.size = len(data)
-            tar.addfile(info, io.BytesIO(data))
+            if isinstance(data, tuple):
+                kind, target = data
+                info.type = {"symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE, "fifo": tarfile.FIFOTYPE,
+                             "setuid": tarfile.REGTYPE}[kind]
+                if kind in ("symlink", "hardlink"):
+                    info.linkname = target
+                if kind == "setuid":
+                    info.mode = 0o4755
+                tar.addfile(info)
+            else:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
     return out.getvalue()
 
 
@@ -334,3 +345,22 @@ def test_the_bottle_fetcher_unpacks_only_bottles_with_the_locked_digest(tmp_path
     res, _ = run({**good, "gmp": extra},
                  {**locked, "gmp": {**locked["gmp"], "sha256": hashlib.sha256(extra).hexdigest()}})
     assert res.returncode != 0 and "outside gmp/6.3.0" in res.stderr
+    lib = "gmp/6.3.0/lib/libgmp.10.dylib"
+    inside = {lib: b"gmp", "gmp/6.3.0/lib/libgmp.dylib": ("symlink", "libgmp.10.dylib"),
+              "gmp/6.3.0/lib/again.dylib": ("hardlink", lib)}
+    for members, said in ((inside, ""),
+                          ({lib: b"gmp", "gmp/6.3.0/lib/x": ("symlink", "/etc/passwd")}, "points outside gmp/6.3.0"),
+                          ({lib: b"gmp", "gmp/6.3.0/lib/x": ("symlink", "../../../../x")}, "points outside gmp/6.3.0"),
+                          ({lib: b"gmp", "gmp/6.3.0/x": ("symlink", "../6.2.0/lib")}, "points outside gmp/6.3.0"),
+                          ({lib: b"gmp", "gmp/6.3.0/x": ("hardlink", "openconnect/9.21/bin/x")},
+                           "points outside gmp/6.3.0"),
+                          ({lib: b"gmp", "gmp/6.3.0/x": ("fifo", "")}, "not a file, folder or link"),
+                          ({lib: b"gmp", "gmp/6.3.0/bin/x": ("setuid", "")}, "setuid")):
+        data = bottle("gmp", "6.3.0", members)
+        res, cellar = run({**good, "gmp": data},
+                          {**locked, "gmp": {**locked["gmp"], "sha256": hashlib.sha256(data).hexdigest()}})
+        if said:
+            assert res.returncode != 0 and said in res.stderr and not (cellar / "gmp").exists(), said
+        else:
+            assert res.returncode == 0, res.stderr
+            assert (cellar / "gmp/6.3.0/lib/libgmp.dylib").resolve() == (cellar / lib).resolve()
