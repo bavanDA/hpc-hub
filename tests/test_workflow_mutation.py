@@ -135,6 +135,9 @@ def test_a_module_is_tested_with_the_tests_that_import_it(tmp_path):
         "tests/core/test_b.py": "import hpc_hub.core.stall as s\n",
         "tests/files/helpers.py": "from hpc_hub.core.stall import run\n",
         "tests/files/test_c.py": "from tests.files import helpers\n",
+        "tests/agents/helpers/__init__.py": "from ...files.helpers import run\n",
+        "tests/agents/test_i.py": "from .helpers import run\n",
+        "tests/api/test_j.py": "MUTANT = 'hpc_hub.core.stall.x_run__mutmut_1: killed'\n",
         "tests/api/test_d.py": "def test(monkeypatch):\n    monkeypatch.setattr('hpc_hub.core.stall.run', None)\n",
         "tests/api/test_e.py": "from hpc_hub.core import stallion\n",
         "tests/test_f.py": "import os\n",
@@ -142,13 +145,13 @@ def test_a_module_is_tested_with_the_tests_that_import_it(tmp_path):
         "tests/core/test_h.py": "from hpc_hub.core import (\n    paths,\n    stall,\n)\n",
     })
     assert mutation.python_tests(["hpc_hub/core/stall.py"], tmp_path) == [
-        "tests/api/test_d.py", "tests/core/test_a.py", "tests/core/test_b.py", "tests/core/test_h.py",
-        "tests/files/test_c.py"]
+        "tests/agents/test_i.py", "tests/api/test_d.py", "tests/core/test_a.py", "tests/core/test_b.py",
+        "tests/core/test_h.py", "tests/files/test_c.py"]
     # a package's __init__ runs for every import of the package or of a module in it
     assert mutation.python_tests(["hpc_hub/clusters/__init__.py"], tmp_path) == ["tests/clusters/test_g.py"]
     assert mutation.python_tests(["hpc_hub/core/stall.py", "hpc_hub/clusters/__init__.py"], tmp_path) == [
-        "tests/api/test_d.py", "tests/clusters/test_g.py", "tests/core/test_a.py", "tests/core/test_b.py",
-        "tests/core/test_h.py", "tests/files/test_c.py"]
+        "tests/agents/test_i.py", "tests/api/test_d.py", "tests/clusters/test_g.py", "tests/core/test_a.py",
+        "tests/core/test_b.py", "tests/core/test_h.py", "tests/files/test_c.py"]
 
 
 def test_a_module_no_test_imports_is_tested_with_every_test(tmp_path):
@@ -399,9 +402,9 @@ GUARDED = {"t/test_mixed.py": (
     "def test_fine():\n    assert True\n")}
 
 
-def _pytest(root: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+def _pytest(root: Path, env: dict[str, str], tests: str = "t/test_mixed.py") -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", "-p",
-                           "tests.mutmut_guard", "t/test_mixed.py"], cwd=root, capture_output=True, text=True,
+                           "tests.mutmut_guard", tests], cwd=root, capture_output=True, text=True,
                           env={**os.environ, "PYTHONPATH": str(ROOT), **env}, timeout=120)
 
 
@@ -413,12 +416,26 @@ def test_a_test_that_fails_only_in_mutmuts_copy_is_listed_and_the_run_goes_on(tm
     lines = left.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1 and lines[0].startswith("t/test_mixed.py::test_fails_only_here\tcall\t")
     assert "reads something the copy lacks" in lines[0]
-    mutant = _pytest(root, {"MUTANT_UNDER_TEST": "hpc_hub.core.stall.x_run__mutmut_1",
+    mutant = _pytest(root, {"MUTANT_UNDER_TEST": "m.x_f__mutmut_1",
                             "HPC_HUB_MUTMUT_LEFT_OUT": str(left)})
     assert mutant.returncode == 0 and "1 passed" in mutant.stdout and "1 deselected" in mutant.stdout, mutant.stdout
     assert left.read_text(encoding="utf-8").splitlines() == lines  # said once
     clean = _pytest(root, {"MUTANT_UNDER_TEST": "", "HPC_HUB_MUTMUT_LEFT_OUT": str(left)})  # mutmut's clean run
     assert clean.returncode == 0 and "1 deselected" in clean.stdout, clean.stdout
+
+
+def test_a_test_file_that_cannot_be_imported_in_mutmuts_copy_is_listed_too(tmp_path):
+    root = _tree(tmp_path / "copy", {**GUARDED, "t/test_broken.py": "import no_such_module_here\n"})
+    left = tmp_path / "left-out.txt"
+    stats = _pytest(root, {"MUTANT_UNDER_TEST": "stats", "HPC_HUB_MUTMUT_LEFT_OUT": str(left)}, "t")
+    assert stats.returncode == 0 and "1 passed" in stats.stdout, stats.stdout
+    lines = sorted(left.read_text(encoding="utf-8").splitlines())
+    assert [line.split("\t")[:2] for line in lines] == [["t/test_broken.py", "collect"],
+                                                         ["t/test_mixed.py::test_fails_only_here", "call"]]
+    assert "no_such_module_here" in lines[0]
+    mutant = _pytest(root, {"MUTANT_UNDER_TEST": "m.x_f__mutmut_1", "HPC_HUB_MUTMUT_LEFT_OUT": str(left)}, "t")
+    assert mutant.returncode == 0 and "1 passed" in mutant.stdout and "error" not in mutant.stdout, mutant.stdout
+    assert _pytest(root, {"MUTANT_UNDER_TEST": "", "HPC_HUB_MUTMUT_LEFT_OUT": ""}, "t").returncode != 0
 
 
 def test_outside_a_mutation_run_a_failing_test_still_fails(tmp_path):

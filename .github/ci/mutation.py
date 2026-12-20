@@ -71,25 +71,29 @@ def python_files(paths: list[str]) -> list[str]:
     return [p for p in paths if p.startswith("hpc_hub/") and p.endswith(".py") and not p.startswith("hpc_hub/vendor/")]
 
 
-DOTTED = re.compile(r"\bhpc_hub(?:\.\w+)+")
+DOTTED = re.compile(r"hpc_hub(?:\.\w+)+")
 
 
-def _imports(path: Path) -> set[str]:
-    """The dotted names a file of tests/ imports (each name it takes from a module, as module.name) or names in a
-    string ("hpc_hub.core.x.f", as monkeypatch.setattr takes them). Empty when it can't be read."""
+def _imports(path: Path, module: str) -> set[str]:
+    """The dotted names the file of tests/ named MODULE imports (each name it takes from a module, as module.name;
+    a relative import from its own package), and strings that are such a name ("hpc_hub.core.x.f", as
+    monkeypatch.setattr takes them). Empty when it can't be read."""
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
     except (OSError, SyntaxError, UnicodeDecodeError, ValueError):  # quiet: a file that isn't Python imports nothing
         return set()
+    package = module.split(".")[:-1] if path.name != "__init__.py" else module.split(".")
     names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names.update(a.name for a in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names.add(node.module)
-            names.update(f"{node.module}.{a.name}" for a in node.names)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            names.update(DOTTED.findall(node.value))
+        elif isinstance(node, ast.ImportFrom):
+            base = ".".join((package[:len(package) - node.level + 1] if node.level else [])
+                            + ([node.module] if node.module else []))
+            names.add(base)
+            names.update(f"{base}.{a.name}" for a in node.names)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and DOTTED.fullmatch(node.value):
+            names.add(node.value)
     return names
 
 
@@ -102,7 +106,7 @@ def python_tests(files: list[str], root: Path = ROOT) -> list[str]:
     """The test files that import each changed module, themselves or through a module of tests/ (a helper): only
     they run against its mutants. Importing a module in a package runs the package's __init__, so its importers
     count for that. A module no test imports gets the whole of tests/: which tests reach it isn't known."""
-    imports = {p: _imports(p) for p in sorted((root / "tests").rglob("*.py"))}
+    imports = {p: _imports(p, _module(p.relative_to(root).as_posix())) for p in sorted((root / "tests").rglob("*.py"))}
 
     def importers(modules: set[str]) -> set[Path]:
         return {p for p, names in imports.items() if any(n == m or n.startswith(m + ".") for m in modules
