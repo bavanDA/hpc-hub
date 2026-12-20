@@ -286,8 +286,17 @@ def test_a_stryker_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
     report, ended = tmp_path / "mutation.json", tmp_path / "exit"
     ended.write_text("0\n")
     report.write_text(json.dumps({"files": {}}))
-    code, text = run_summary(capsys, "stryker", report, ended)  # it made no mutant: nothing to mutate, not a failure
+    code, text = run_summary(capsys, "stryker", report, ended)  # no mutant, and nothing says the files were found
+    assert code != 0 and "Nothing to mutate" not in text
+    log = tmp_path / "stryker.log"
+    log.write_text("INFO ProjectReader Found 1 of 412 file(s) to be mutated.\n")
+    code, text = run_summary(capsys, "stryker", report, ended, log)  # the files were there and hold no mutant
     assert code == 0 and "Nothing to mutate" in text
+    log.write_text("WARN ProjectReader Warning: No files found for mutation with the given glob expressions.\n")
+    code, text = run_summary(capsys, "stryker", report, ended, log)  # --mutate matched nothing: a broken run
+    assert code != 0 and "Nothing to mutate" not in text and "no file to mutate" in text
+    code, text = run_summary(capsys, "stryker", report, ended, tmp_path / "no-log")
+    assert code != 0 and "Nothing to mutate" not in text
     report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": [{"status": "Ignored"}, {"status": "Pending"},
                                                                      {"status": "CompileError"}]}}}))
     code, text = run_summary(capsys, "stryker", report, ended)
@@ -329,7 +338,7 @@ def test_a_cargo_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
 def test_each_run_keeps_its_exit_code_for_the_summary(name, tool):
     j = code(job(name))
     assert f'echo "$code" > "$RUNNER_TEMP/{tool}-exit"' in j and "|| code=$?" in j
-    assert re.search(rf'summary {tool} \S+ "\$RUNNER_TEMP/{tool}-exit"( mutants)? >> "\$GITHUB_STEP_SUMMARY"', j)
+    assert re.search(rf'summary {tool} \S+ "\$RUNNER_TEMP/{tool}-exit"( \S+)? >> "\$GITHUB_STEP_SUMMARY"', j)
     assert "ended with" not in j  # a failed run is not swallowed by an echo
 
 
@@ -423,9 +432,20 @@ def test_nothing_to_mutate_is_neutral_not_a_failure(tmp_path, capsys, monkeypatc
     assert code != 0
     cargo = tmp_path / "cargo" / "src-tauri"
     cargo.mkdir(parents=True)
-    (cargo / "exit").write_text("0\n")  # finished, and no mutant in the changed lines
+    (cargo / "exit").write_text("0\n")  # finished with no mutants.out: no mutant, or output gone elsewhere
+    code, text = run_summary(capsys, "cargo", cargo.parent)
+    assert code != 0 and "Nothing to mutate" not in text
+    (cargo / "listed").write_text("")  # cargo mutants --in-diff --list: no mutant in the changed lines
+    (cargo / "listed-exit").write_text("0\n")
     code, text = run_summary(capsys, "cargo", cargo.parent)
     assert code == 0 and "Nothing to mutate" in text
+    (cargo / "listed").write_text("src/pty.rs:12:5: replace f -> bool with true\n")  # there were mutants
+    code, text = run_summary(capsys, "cargo", cargo.parent)
+    assert code != 0 and "mutants.out" in text
+    (cargo / "listed").write_text("")
+    (cargo / "listed-exit").write_text("1\n")  # the list itself failed
+    code, text = run_summary(capsys, "cargo", cargo.parent)
+    assert code != 0
 
 
 def test_mutants_cannot_reach_the_checkout_and_the_summary_is_not_theirs():
@@ -438,3 +458,15 @@ def test_mutants_cannot_reach_the_checkout_and_the_summary_is_not_theirs():
     assert script.index('cp .github/ci/mutation.py "$RUNNER_TEMP/mutation.py"') < script.index("mutmut run")
     summary = job[job.index("summary mutmut") - 200:job.index("summary mutmut")]
     assert summary.rstrip().endswith('run: python "$RUNNER_TEMP/mutation.py"')
+
+
+def test_a_run_with_no_mutant_shows_how_it_knows():
+    # Stryker's log says whether --mutate found the files; cargo-mutants lists the mutants of the diff first
+    ts = code(job("typescript"))
+    assert '2>&1 | tee "$RUNNER_TEMP/stryker.log"' in ts
+    assert ('summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" '
+            '"$RUNNER_TEMP/stryker.log"') in ts
+    rs = code(job("rust"))
+    listing = 'cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --list > "$RUNNER_TEMP/mutants/$name/listed"'
+    assert listing in rs and rs.index(listing) < rs.index("--output")
+    assert 'echo "$listed" > "$RUNNER_TEMP/mutants/$name/listed-exit"' in rs
