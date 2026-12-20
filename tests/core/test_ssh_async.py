@@ -684,3 +684,15 @@ def test_the_computers_known_hosts_files_are_read_from_ssh_g(monkeypatch):
     assert ssh._global_known_files("wulver.njit.edu", 22) == [str(ssh_async.SYSTEM_KNOWN_HOSTS),
                                                               str(ssh_async.SYSTEM_KNOWN_HOSTS) + "2"]
     ssh._global_known_files.cache_clear()
+
+
+def test_a_program_of_an_older_hpc_hub_is_told_to_reopen_it(master):
+    """An HPC Hub from before one-time tokens brings the bridge's own token: it is still refused, and both it (on its
+    stderr) and the log say why and what to do."""
+    argv = master.argv("echo hi")
+    env = ssh_bridge.env_for(argv)
+    env[ssh_bridge.TOKEN_ENV] = ssh_async.TOKEN
+    old = subprocess.run(argv, env=env, capture_output=True, timeout=30)
+    assert old.returncode != 0 and b"hi" not in old.stdout
+    assert b"older HPC Hub" in old.stderr and b"open it again" in old.stderr, old.stderr
+    assert any("older HPC Hub" in line for line in master.lines), master.lines
