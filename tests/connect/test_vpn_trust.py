@@ -1,0 +1,69 @@
+"""Every openconnect that reaches a gateway checks its certificate against something HPC Hub chose: the sign-in
+against the CA list that ships beside it (macOS: always, as its GnuTLS would otherwise read a file under
+/opt/homebrew) or the computer's own store, and each tunnel against the server's pin from the sign-in."""
+
+import sys
+
+import pytest
+
+from hpc_hub.connect import vpn, vpn_android, vpn_helper
+from hpc_hub.connect.vpn import VpnError
+from hpc_hub.core import config
+
+AUTH = {"COOKIE": "webvpn=abc", "HOST": "vpn.example.edu", "FINGERPRINT": "pin-sha256:abc=",
+        "RESOLVE": "vpn.example.edu:192.0.2.1"}
+
+
+@pytest.fixture
+def wulver():
+    cfg = config.default_clusters()[0]
+    cfg.vpn.enabled = True
+    return cfg
+
+
+def test_a_tunnel_needs_the_servers_pin(wulver):
+    argv = vpn_android.tunnel_argv(wulver, AUTH, "/x/openconnect", "/x/forward", [])
+    assert argv[argv.index("--servercert") + 1] == "pin-sha256:abc="
+    no_pin = {k: v for k, v in AUTH.items() if k != "FINGERPRINT"}
+    with pytest.raises(VpnError):
+        vpn_android.tunnel_argv(wulver, no_pin, "/x/openconnect", "/x/forward", [])
+    with pytest.raises(VpnError):
+        vpn_android.tunnel_argv(wulver, {**AUTH, "FINGERPRINT": " "}, "/x/openconnect", "/x/forward", [])
+
+
+def test_the_helper_is_asked_for_a_tunnel_only_with_the_servers_pin(wulver):
+    assert vpn_helper.up_request(wulver, AUTH)["servercert"] == "pin-sha256:abc="
+    with pytest.raises(VpnError):
+        vpn_helper.up_request(wulver, {k: v for k, v in AUTH.items() if k != "FINGERPRINT"})
+
+
+def test_the_shipped_openconnect_on_macos_always_gets_its_ca_list(tmp_path):
+    exe = tmp_path / "openconnect"
+    ca = tmp_path / "cert.pem"
+    assert vpn.shipped_ca(str(exe), mac=True) == ["--cafile", str(ca)]  # even when the file is gone
+    assert vpn.shipped_ca(str(exe), mac=False) == []  # the computer's store (Windows, Linux)
+    ca.write_text("certs")
+    assert vpn.shipped_ca(str(exe), mac=False) == ["--cafile", str(ca)]
+
+
+def test_a_missing_ca_list_stops_a_tunnel_before_it_starts(wulver, tmp_path):
+    with pytest.raises(VpnError, match="cert.pem"):
+        vpn_android.tunnel_argv(wulver, AUTH, "/x/openconnect", "/x/forward", ["--cafile", str(tmp_path / "cert.pem")])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for openconnect")
+def test_a_missing_ca_list_stops_the_sign_in_before_openconnect_runs(tmp_path, wulver, monkeypatch):
+    monkeypatch.setenv("HPC_HUB_RESOURCES", str(tmp_path))
+    monkeypatch.setattr(vpn, "MAC", True)
+    exe = tmp_path / "vpn" / "openconnect" / "openconnect"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/args\"\necho COOKIE=abc\n")
+    exe.chmod(0o755)
+    v = vpn_helper.HelperVpn(wulver, lambda line: None, address=str(tmp_path / "none.sock"))
+    with pytest.raises(VpnError, match="cert.pem"):
+        v.authenticate("jdoe", "pw", ask=lambda p: None, on_duo=lambda: None)
+    assert not (exe.parent / "args").exists(), "openconnect ran without a CA list"
+    (exe.parent / "cert.pem").write_text("certs")
+    v = vpn_helper.HelperVpn(wulver, lambda line: None, address=str(tmp_path / "none.sock"))
+    v.authenticate("jdoe", "pw", ask=lambda p: None, on_duo=lambda: None)
+    assert f"--cafile {exe.parent / 'cert.pem'}" in (exe.parent / "args").read_text()

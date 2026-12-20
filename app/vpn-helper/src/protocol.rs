@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn up_defaults() {
-        let line = r#"{"op":"up","name":"x","url":"https://vpn.example.edu","cookie":"c","servercert":"","useragent":"","protocol":"gp"}"#;
+        let line = r#"{"op":"up","name":"x","url":"https://vpn.example.edu","cookie":"c","servercert":"pin-sha256:xyz=","useragent":"","protocol":"gp"}"#;
         let Ok(Request::Up(u)) = parse(line) else { panic!("not up") };
         assert!(u.resolve.is_empty() && u.routes.is_empty() && u.domains.is_empty());
         assert!(check_up(&u, &gws()).is_ok());
@@ -175,6 +175,18 @@ mod tests {
         let mut u = up();
         u.servercert = "pin\0".into();
         assert!(check_up(&u, &gw).is_err());
+        // the tunnel always checks the server against the sign-in's pin: none, or not a pin, is refused
+        for bad in ["", " ", "pin-sha256:", "abc", "pin-sha256:a b", "--cafile=/tmp/x"] {
+            let mut u = up();
+            u.servercert = bad.into();
+            assert!(check_up(&u, &gw).is_err(), "{bad:?}");
+        }
+        for good in ["pin-sha256:xyz=", "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+                     "sha256:0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100", "sha1:0123456789abcdef0123456789abcdef01234567"] {
+            let mut u = up();
+            u.servercert = good.into();
+            assert!(check_up(&u, &gw).is_ok(), "{good:?}");
+        }
         let mut u = up();
         u.protocol = "openvpn".into();
         assert!(check_up(&u, &gw).is_err());
