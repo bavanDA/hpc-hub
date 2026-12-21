@@ -446,3 +446,103 @@ def test_strykers_backup_of_app_is_outside_app():
     tested (PR #70). The backup goes to the runner's temp folder, which no test run looks in."""
     run = code(job("typescript"))
     assert '--tempDirName "$RUNNER_TEMP/stryker-tmp"' in run
+
+
+def test_each_mutant_runs_in_a_fresh_process_of_a_fork_server():
+    """forkserver: stats, the clean run and each mutant run in a new child of a process that never ran a test, so no
+    run inherits what an earlier one left in memory (mutmut's default, fork, runs the stats and clean runs in its own
+    process)."""
+    m = configparser.ConfigParser()
+    m.read_string(mutation.mutmut_config(["hpc_hub/core/stall.py"], ["tests/core/"]))
+    assert m["mutmut"]["process_isolation"] == "forkserver"
+
+
+def _py(root: Path, path: str, text: str = "") -> None:
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text, encoding="utf-8")
+
+
+def test_a_module_is_tested_by_its_folder_and_by_every_test_that_reaches_it(tmp_path):
+    """The folder rule stays, so the tests are never fewer than before, and the tests that reach the module through
+    other modules of hpc_hub/ (or a helper of tests/) are added: a mutant only they catch is counted as caught."""
+    for d in ("tests/core", "tests/files", "tests/api"):
+        (tmp_path / d).mkdir(parents=True)
+    _py(tmp_path, "hpc_hub/core/a.py")
+    _py(tmp_path, "hpc_hub/files/b.py", "from ..core import a\n")
+    _py(tmp_path, "hpc_hub/files/c.py", "import hpc_hub.files.b\n")
+    _py(tmp_path, "tests/files/test_c.py", "from hpc_hub.files import c\n")
+    _py(tmp_path, "tests/stand_in.py", "from hpc_hub.files.b import thing\n")
+    _py(tmp_path, "tests/api/test_d.py", "from tests import stand_in\n")
+    _py(tmp_path, "tests/api/test_none.py", "import json\n")
+    assert mutation.python_tests(["hpc_hub/core/a.py"], tmp_path) == [
+        "tests/api/test_d.py", "tests/core/", "tests/files/test_c.py"]
+    assert mutation.python_tests(["hpc_hub/files/c.py"], tmp_path) == ["tests/files/"]  # in its folder already
+    assert mutation.python_tests(["hpc_hub/globus/api.py"], tmp_path) == ["tests/"]
+
+
+def test_the_real_selection_is_never_smaller_than_the_folder_rule():
+    for f in ("hpc_hub/core/ssh_bridge.py", "hpc_hub/core/toml_file.py", "hpc_hub/connect/vpn_local.py"):
+        got = mutation.python_tests([f])
+        folder = f"tests/{Path(f).parts[1]}/"
+        assert got == ["tests/"] or folder in got, (f, got)
+
+
+@pytest.mark.parametrize("shards", [1, 2, 5, 10])
+def test_the_shards_split_the_mutants_between_them_once_each(shards):
+    import fnmatch
+    names = [f"hpc_hub.core.x.x_f__mutmut_{n}" for n in range(1, 60)] + ["hpc_hub.core.x.xǁCǁm__mutmut_7"]
+    for name in names:
+        mine = [k for k in range(shards) if mutation.in_shard(name, (k, shards))]
+        globbed = [k for k in range(shards)
+                   if any(fnmatch.fnmatchcase(name, g) for g in mutation.shard_globs((k, shards)))]
+        assert len(mine) == 1 and mine == globbed, (name, mine, globbed)
+    assert mutation.in_shard("anything", None) and mutation.shard_globs(None) == []
+
+
+@pytest.mark.parametrize("said", ["", "1/5", "5/5", "-1/5", "0/3", "0/0", "a/5", "0/5/1", " 0/5"])
+def test_a_shard_is_read_only_in_its_exact_form(said):
+    if said in ("", "1/5"):
+        assert mutation.shard(said) == (None if not said else (1, 5))
+    else:
+        with pytest.raises(ValueError):
+            mutation.shard(said)
+
+
+def test_a_shards_summary_counts_only_its_mutants_and_says_how_many_of_how_many(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FILES", "hpc_hub/a.py")
+    monkeypatch.setenv("SHARD", "1/5")
+    meta = tmp_path / "mutants" / "hpc_hub"
+    meta.mkdir(parents=True)
+    keys = {f"hpc_hub.a.x_f__mutmut_{n}": 0 for n in range(1, 21)}
+    (meta / "a.py.meta").write_text(json.dumps({"exit_code_by_key": keys}))
+    results, ended = tmp_path / "results.txt", tmp_path / "exit"
+    lines = [f"    hpc_hub.a.x_f__mutmut_{n}: not checked" for n in range(1, 21)]  # the other shards' mutants
+    lines[0] = "    hpc_hub.a.x_f__mutmut_1: killed"
+    lines[5] = "    hpc_hub.a.x_f__mutmut_6: survived"
+    lines[10] = "    hpc_hub.a.x_f__mutmut_11: killed"
+    lines[15] = "    hpc_hub.a.x_f__mutmut_16: killed"
+    results.write_text("\n".join(lines) + "\n")
+    ended.write_text("0\n")
+    code, text = run_summary(capsys, "mutmut", results, ended, tmp_path / "mutants")
+    assert code == 0 and "shard 2 of 5" in text, text
+    assert "4 of 4 mutants tested" in text and "1 not caught" in text, text
+    results.write_text("\n".join(lines[:6] + ["    hpc_hub.a.x_f__mutmut_11: not checked"] + lines[11:]) + "\n")
+    ended.write_text("124\n")  # stopped by the time limit, part way
+    code, text = run_summary(capsys, "mutmut", results, ended, tmp_path / "mutants")
+    assert code != 0 and "3 of 4 mutants tested" in text, text
+    results.write_text("\n".join(line.replace("killed", "not checked").replace("survived", "not checked")
+                                 for line in lines) + "\n")
+    code, text = run_summary(capsys, "mutmut", results, ended, tmp_path / "mutants")
+    assert code != 0 and "0 of 4 mutants tested" in text, text  # nothing tested: never a pass
+
+
+def test_the_python_job_runs_its_mutants_in_shards_within_a_time_limit():
+    python = job("python")
+    assert re.search(r"matrix:\n\s+shard: \[0, 1, 2, 3, 4\]", python) and "fail-fast: false" in python
+    assert 'SHARD: "${{ matrix.shard }}/5"' in python
+    run = code(python)
+    assert 'mapfile -t globs < <(python .github/ci/mutation.py shard-globs)' in run
+    assert re.search(r'timeout --signal=INT \d+m mutmut run --max-children 4 "\$\{globs\[@\]\}"', run)
+    limit = int(re.search(r"timeout --signal=INT (\d+)m", run)[1])
+    assert limit + 10 <= int(re.search(r"timeout-minutes: (\d+)", python)[1])  # the summary still runs

@@ -180,3 +180,21 @@ def test_the_scope_check_counts_from_the_branch_point_and_only_inside_test_block
     assert scope.main("side") == ["src/l.rs"]  # #[cfg(test)] on a function is not a test block
     (tmp_path / "src/l.rs").write_text(rust.replace("pub fn f() -> u8 {\n    1", "pub fn f() -> u8 {\n    3"))
     assert scope.main("side") == ["src/l.rs"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="git check-ignore with forward-slash paths")
+def test_the_ignore_rules_are_read_from_the_tree_alone(tmp_path):
+    """The rules are checked in a scratch repository holding only the tree's .gitignore files, so they read the same
+    in a copy of the tree with no repository around it (the mutation job's) and no settings of yours can change the
+    answer. A rule taken away is noticed."""
+    copy = tmp_path / "copy"
+    for f in (".gitignore", "app/.gitignore", "mobile/.gitignore"):
+        (copy / f).parent.mkdir(parents=True, exist_ok=True)
+        (copy / f).write_bytes((ROOT / f).read_bytes())
+    paths = [".claude/settings.local.json", "app/.claude/settings.local.json",
+             ".claude/skills/edge-case-hunter/SKILL.md"]
+    assert ignored_paths(copy, paths, tmp_path / "scratch") == {".claude/settings.local.json",
+                                                                 "app/.claude/settings.local.json"}
+    rules = (copy / ".gitignore").read_text(encoding="utf-8")
+    (copy / ".gitignore").write_text(rules.replace("/*/**/.claude/\n", ""), encoding="utf-8")
+    assert "app/.claude/settings.local.json" not in ignored_paths(copy, paths, tmp_path / "again")
