@@ -6,6 +6,7 @@ import configparser
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -516,3 +517,25 @@ def test_the_stryker_step_keeps_strykers_own_exit_code(tmp_path, exit_code):
     assert res.returncode == 0, res.stderr
     assert (temp / "stryker-exit").read_text().strip() == str(exit_code)
     assert "Found 1 of 9" in (temp / "stryker.log").read_text()
+
+
+@pytest.mark.skipif(shutil.which("setsid") is None, reason="the mutation job runs on Linux")
+def test_a_mutant_that_signals_its_process_group_ends_only_mutmut(tmp_path):
+    # kill(0) reaches every process in the caller's group: on a hosted runner the step's, with the runner's worker
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "mutmut").write_text('#!/bin/sh\n[ "$1" = run ] && { kill -TERM 0; sleep 5; }\nexit 0\n')
+    (bin_ / "python").write_text("#!/bin/sh\nexit 0\n")
+    for tool in bin_.iterdir():
+        tool.chmod(0o755)
+    work = tmp_path / "work"
+    (work / ".github" / "ci").mkdir(parents=True)
+    (work / ".github" / "ci" / "mutation.py").write_text("")
+    temp = tmp_path / "runner"
+    temp.mkdir()
+    script = run_block(job("python"), "Mutants of the changed modules")
+    env = {**os.environ, "RUNNER_TEMP": str(temp), "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
+    res = subprocess.run(["bash", "-e", "-c", script], cwd=work, capture_output=True, text=True, timeout=60, env=env,
+                         start_new_session=True)  # a step without its own session for mutmut would end here
+    assert res.returncode == 0, res.stderr
+    assert (temp / "mutmut-exit").read_text().strip() not in ("", "0")
