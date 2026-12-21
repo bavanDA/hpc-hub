@@ -31,20 +31,23 @@ exec sleep infinity
 """
 
 
-GATE_SECONDS = 10  # the whole key must come within this
-GATE_WAITING = 16  # connections still sending their key; more are closed at once
+GATE_SECONDS = 3  # the whole key must come within this: vnc_bridge sends it in its first packet
+GATE_WAITING = 16  # connections still sending their key; one more closes the oldest of them
 
 # The gate, run by the job with the node's python3 (3.6 and newer) or the system's own: argv[1] is the desktop's
 # folder. It starts only with a whole key (40 letters and digits), writes the port it got to gate, then lets through
-# to VNC's socket file only connections that send the key first, within GATE_SECONDS.
-GATE = r"""import hmac, os, re, socket, sys, threading, time
+# to VNC's socket file only connections that send the key first, within GATE_SECONDS. Of the connections still
+# sending their key it keeps the GATE_WAITING newest, so ones that send nothing never keep HPC Hub's own out.
+# GATE_SCRIPT % (seconds, waiting) is the gate with other limits (the tests use a longer wait).
+GATE_SCRIPT = r"""import collections, hmac, os, re, socket, sys, threading, time
 d = sys.argv[1]
 key = open(os.path.join(d, "key"), "rb").read()
 if not re.match(br"[A-Za-z0-9]{40}\Z", key):
     sys.stderr.write("the desktop's key is not whole\n")
     sys.exit(1)
 SECONDS, WAITING = %d, %d
-waiting = threading.BoundedSemaphore(WAITING)
+lock = threading.Lock()
+waiting = collections.deque()  # connections still sending their key, oldest first
 srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 srv.bind(("", 0))
 srv.listen(64)
@@ -84,13 +87,29 @@ def read_key(c):
     return got
 
 
+def let_go(c):  # True if c was still waiting (not closed to make room for a newer one)
+    with lock:
+        if c in waiting:
+            waiting.remove(c)
+            return True
+    return False
+
+
+def make_room():
+    while len(waiting) >= WAITING:
+        try:
+            waiting.popleft().shutdown(socket.SHUT_RDWR)  # its read_key ends at once
+        except OSError:
+            pass
+
+
 def serve(c):
     try:
         try:
-            ok = hmac.compare_digest(read_key(c), key)
+            got = read_key(c)
         finally:
-            waiting.release()
-        if not ok:
+            mine = let_go(c)
+        if not (mine and hmac.compare_digest(got, key)):
             c.close()
             return
         v = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -110,15 +129,16 @@ while True:
     except OSError:  # out of files for a moment: those connections close, and the gate goes on
         time.sleep(0.2)
         continue
-    if not waiting.acquire(False):
-        conn.close()
-        continue
+    with lock:
+        make_room()
+        waiting.append(conn)
     try:
         threading.Thread(target=serve, args=(conn,), daemon=True).start()
     except RuntimeError:  # no thread to be had: drop this one
-        waiting.release()
+        let_go(conn)
         conn.close()
-""" % (GATE_SECONDS, GATE_WAITING)
+"""
+GATE = GATE_SCRIPT % (GATE_SECONDS, GATE_WAITING)
 
 
 def body(width: int = 1600, height: int = 900) -> str:

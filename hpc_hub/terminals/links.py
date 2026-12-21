@@ -5,7 +5,9 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
-URL_RE = re.compile(r"https?://[^\s'\"<>()\x1b]+")
+URL_RE = re.compile(r"https?://[^\s'\"<>()`\x1b]+")  # ` : RFC 3986 has none; a Markdown code span ends there
+# Sentence punctuation after a link is not part of it: the same set as the app's (terminals/wrappedLinks.ts TRAILING)
+TRAILING = ".,;:!?'\")]}>"
 CODE_RE = re.compile(r"\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
 
@@ -40,9 +42,12 @@ class Link:
 
 
 def classify(url: str, text: str = "", node: str = "") -> Link:
-    url = url.rstrip(".,;:")
-    parts = urlsplit(url)
-    host = parts.hostname or ""
+    url = url.rstrip(TRAILING)
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:  # quiet: "x.org[1]" ("Invalid IPv6 URL") or a port that isn't a number: no link to act on
+        return Link(OTHER, url)
     if host == "vscode.dev" and parts.path.startswith("/tunnel"):
         return Link(TUNNEL, url)
     if parts.scheme == "https" and host in DEVICE_HOSTS and parts.path.rstrip("/") in DEVICE_PATHS:
@@ -56,8 +61,8 @@ def classify(url: str, text: str = "", node: str = "") -> Link:
         return Link(DEVICE_LOGIN, url)
     if host in REMOTE_PATHS and parts.path.startswith(REMOTE_PATHS[host]):
         return Link(REMOTE, url)
-    if parts.scheme == "http" and parts.port and (host in LOCAL_HOSTS or (node and host.startswith(node))):
-        return Link(LOCAL_WEB, url, host=host, port=parts.port)
+    if parts.scheme == "http" and port and (host in LOCAL_HOSTS or (node and host.startswith(node))):
+        return Link(LOCAL_WEB, url, host=host, port=port)
     return Link(OTHER, url)
 
 
@@ -118,19 +123,39 @@ def cut_after(text: str) -> set[int]:
     return out
 
 
+def _pages_in(lines: list[str], i: int, wide: int, cut: set[int], skip: int) -> tuple[list[tuple[int, str]], int]:
+    """([(start, path)], how far into the next line the last one runs) for line i. A full line whose path is cut
+    inside its .html ending ("report.htm" then "l", "report." then "html", "report" then ".html") is read joined with
+    the next line, so the page is whole and not the .htm file next to it (a cut before it, in a folder or the name, is
+    page_paths' join from the line above). skip: the start of line i that ended a page above."""
+    line = lines[i]
+    found = [(m.start(1), m.group(1)) for m in PAGE_RE.finditer(line) if m.start() >= skip]
+    nxt = lines[i + 1] if i + 1 < len(lines) else ""
+    if (len(line) >= wide * 0.8 and line[-1:].strip() and nxt[:1].strip() and i + 1 not in cut):
+        for m in PAGE_RE.finditer(line + nxt):
+            ending = m.start(1) + m.group(1).rindex(".")
+            if m.start() >= skip and m.start(1) < len(line) < m.end(1) and ending <= len(line):  # cut in .html
+                return [x for x in found if x[0] < m.start(1)] + [(m.start(1), m.group(1))], m.end(1) - len(line)
+    return found, 0
+
+
 def page_paths(text: str, cut: set[int] = frozenset()) -> list[str]:
     """The .html paths in text. A long path the screen wrapped (".../proj/.claude" then "/worktrees/a.html" on the next
-    line) is put back together: a page at the start of a line takes the path piece ending a full line above it. cut:
-    lines whose start carries on a web address from the line above (cut_after), so no page starts there."""
+    line) is put back together: a page at the start of a line takes the path piece ending a full line above it, and
+    one cut inside its name or ending is read with the line below (_pages_in). cut: lines whose start carries on a
+    web address from the line above (cut_after), so no page starts there."""
     lines = text.splitlines()
     wide = max((len(x.rstrip()) for x in lines), default=0)
     out = []
-    for i, line in enumerate(lines):
-        for m in PAGE_RE.finditer(line):
-            if i in cut and not line[:m.start()].strip():
+    skip = 0
+    for i in range(len(lines)):
+        found, skip = _pages_in(lines, i, wide, cut, skip)
+        line = lines[i]
+        for start, path in found:
+            if i in cut and not line[:start].strip():
                 continue
-            path, j = m.group(1), i - 1
-            while not line[:m.start()].strip() and j >= 0:
+            j = i - 1
+            while not line[:start].strip() and j >= 0:
                 prev = lines[j].rstrip()
                 piece = WRAPPED_RE.search(prev)
                 if not piece or len(prev) < wide * 0.8:  # a line that ended early wasn't wrapped
@@ -138,7 +163,7 @@ def page_paths(text: str, cut: set[int] = frozenset()) -> list[str]:
                 path = piece.group(1) + path
                 if prev[:piece.start(1)].strip():  # the path starts on that line
                     break
-                line, j = prev, j - 1
+                line, start, j = prev, piece.start(1), j - 1
             out.append(path)
     return out
 
@@ -150,8 +175,11 @@ def local_url(link: Link, local_port: int) -> str:
 
 
 def tunnel_name(url: str) -> str:
-    """https://vscode.dev/tunnel/<name>/<path> -> name."""
-    parts = urlsplit(url).path.split("/")
+    """https://vscode.dev/tunnel/<name>/<path> -> name ("" for anything else)."""
+    try:
+        parts = urlsplit(url).path.split("/")
+    except ValueError:  # quiet: not a web address urlsplit reads (a '[' after the host): no tunnel
+        return ""
     return parts[2] if len(parts) > 2 and parts[1] == "tunnel" else ""
 
 

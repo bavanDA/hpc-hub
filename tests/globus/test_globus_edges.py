@@ -50,9 +50,6 @@ def test_a_cancelled_task_says_cancelled_not_failed():
 
 
 @pytest.mark.parametrize("code", ["PERMISSION_DENIED", "ENDPOINT_ERROR", "EXPIRED"])
-@pytest.mark.xfail(strict=True, reason="task_info reads the problem only from nice_status, which the Transfer API "
-                   "leaves empty or null for completed tasks; a FAILED task's reason is in fatal_error.code, so the "
-                   "row says only 'Failed' and the user can't tell a permission problem from an expired task")
 def test_a_failed_task_says_why(code):
     """Feature-test-plan A13 "Task states ... FAILED with faults (PERMISSION_DENIED ...)" and past bug
     globus-raw-errors: a failed copy says why, from the task document's fatal_error."""
@@ -84,6 +81,30 @@ def test_error_bodies_that_arent_globus_json_still_say_the_http_code(monkeypatch
         assert "<" not in said and "Expecting" not in said and "Traceback" not in said, (i, body, said)
         if b"message" not in body and b"error_description" not in body:
             assert said == f"HTTP {code}", (i, body, said)
+
+
+@pytest.mark.parametrize("body", [b"[]", b"null", b'"Bad gateway"', b"42", b'{"message": {"text": "x"}}',
+                                  b'{"authorization_parameters": [1]}'])
+def test_an_error_body_that_is_json_of_another_shape_says_globus_error(monkeypatch, body):
+    """a proxy's or gateway's error body that is JSON but not Globus's
+    object is a GlobusError, never AttributeError; its message is always words."""
+    _http_error(monkeypatch, 502, body)
+    with pytest.raises(globus.GlobusError) as e:
+        globus._http("GET", "https://transfer.api.globus.org/v0.10/task_list")
+    assert isinstance(e.value.args[0] if e.value.args else "", str), e.value.args
+
+
+@pytest.mark.parametrize("body", [b"[]", b"null", b'"ok"'])
+def test_an_answer_that_is_json_of_another_shape_says_globus_error(monkeypatch, body):
+    class Page(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.close()
+    monkeypatch.setattr(globus.urllib.request, "urlopen", lambda req, timeout=60: Page(body))
+    with pytest.raises(globus.GlobusError):
+        globus._http("GET", "https://transfer.api.globus.org/v0.10/task_list")
 
 
 @pytest.fixture

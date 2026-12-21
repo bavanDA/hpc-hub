@@ -12,7 +12,7 @@ import tarfile
 from collections.abc import Callable
 from pathlib import Path
 
-from ..agents.chat_copy import moved, project_dir
+from ..agents.chat_copy import PATH_END, moved, project_dir
 from ..agents.chats import Chat
 
 HEAD = 262144  # bytes read from each end of a chat file for its first prompt and title
@@ -180,7 +180,7 @@ def moved_from(data: bytes, old: str, new: str) -> bytes:
     if "\\" not in old:
         return moved(data, old, new)
     escaped = old.rstrip("\\").replace("\\", "\\\\").encode()
-    pattern = re.escape(escaped) + rb"((?:\\\\[^\"\\]+)*)(?=[\"\\\s']|$)"
+    pattern = re.escape(escaped) + rb"((?:\\\\[^\"\\]+)*)" + PATH_END
 
     def swap(m: re.Match) -> bytes:
         return new.rstrip("/").encode() + m.group(1).replace(b"\\\\", b"/")
