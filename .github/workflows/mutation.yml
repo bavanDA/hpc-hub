@@ -45,7 +45,9 @@ jobs:
     needs: targets
     if: needs.targets.outputs.python != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # 7 VPN and LaTeX modules make some 3900 mutants, many of them tested by the sign-in tests that wait on purpose:
+    # about 110 minutes with 4 at a time
+    timeout-minutes: 150
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,7 +75,10 @@ jobs:
           python .github/ci/mutation.py mutmut-config > setup.cfg
           cat setup.cfg
           code=0
-          mutmut run --max-children 4 || code=$?
+          # a session of its own: a mutant that signals its process group (kill 0) ends mutmut, not the runner's
+          # worker beside this step (the job then stopped part way, which the summary says). The tests mostly wait
+          # (on sign-in stand-ins and timeouts), so 8 at a time on the 4 CPUs
+          setsid --wait mutmut run --max-children 8 || code=$?
           echo "$code" > "$RUNNER_TEMP/mutmut-exit"  # the summary tells a finished run from one that wasn't
           mutmut results --all true > mutmut-results.txt
       # mutants/ tells "nothing to mutate" (mutmut made no mutant of $FILES) from a run that stopped
