@@ -28,11 +28,13 @@ class FastShellError(Exception):
 def wrap(command: str, token: str) -> str:
     """Shell text for one command: run it in the background with its own files, then print 'token rc out_bytes
     err_bytes' and both outputs. Only the command itself can be stopped, never the printing, and the lock (mkdir is
-    atomic) keeps results whole. The command goes in quoted, for eval: one with an open quote or here-document
-    fails by itself, where as shell text it took in every command after it."""
+    atomic) keeps results whole. Once the shell itself is gone ($$, with its folder) no lock can be had and no one
+    reads the result, so the wait ends: it went on for ever, one busy loop for each command that a dropped connection
+    cut off (2026-12-21: 53 of them filled the job's two CPUs). The command goes in quoted, for eval: one with an
+    open quote or here-document fails by itself, where as shell text it took in every command after it."""
     o, e, p = f'"$T/{token}.o"', f'"$T/{token}.e"', f'"$T/{token}.p"'
     return (f"{{ ( eval {shlex.quote(command)} ) >{o} 2>{e} </dev/null & c=$!; echo $c >{p}; wait $c; rc=$?; "
-            'until mkdir "$T/l" 2>/dev/null; do sleep 0.01; done; '
+            'until mkdir "$T/l" 2>/dev/null; do [ -d "$T" ] && kill -0 $$ 2>/dev/null || exit; sleep 0.01; done; '
             f"printf '%s %d %d %d\\n' {token} \"$rc\" \"$(stat -c%s {o})\" \"$(stat -c%s {e})\"; "
             f'cat {o} {e}; rm -f {o} {e} {p}; rmdir "$T/l"; }} &\n')
 
