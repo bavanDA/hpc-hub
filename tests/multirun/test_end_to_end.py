@@ -113,9 +113,7 @@ class Lab:
         (self.project / ".gitignore").write_text("data/\n")
         (self.project / "data" / "input.txt").write_text("ACGT\n")
         monkeypatch.setattr(store, "PROJECTS_FILE", tmp / "projects.toml")
-        # each cluster's home as the Projects page found it, and when it last shared the list there: this lab's own.
-        # An earlier lab's home (one test run after another in the same process) brought that lab's project in
-        monkeypatch.setattr(projects_api, "_homes", {})
+        # when the Projects page last shared its list with each cluster: this lab's own
         monkeypatch.setattr(projects_api, "_synced", {})
         store.save([Project("genes", "wulver", str(self.project))], store.PROJECTS_FILE)
         # hpchub and its skill on each cluster, as the app's Run on several clusters puts them

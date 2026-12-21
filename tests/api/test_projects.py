@@ -55,7 +55,6 @@ def hub(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "PROJECTS_FILE", tmp_path / "projects.toml")
     monkeypatch.setattr(config, "APP_FILE", tmp_path / "app.toml")
     monkeypatch.setattr(browse, "_places", {})
-    monkeypatch.setattr(api, "_homes", {})
     monkeypatch.setattr(api, "_synced", {})
     monkeypatch.setattr(api, "sync_soon", lambda cluster: None)  # tests call api.sync themselves
     h = FakeHub(FakeSession("wulver", "Wulver"), FakeSession("yale", "Yale"), FakeSession("sdsc", "Expanse", False))
@@ -438,7 +437,6 @@ def test_a_sign_in_globus_wants_is_said_before_choosing(hub, tmp_path, monkeypat
     assert list(globus_methods._wants) == ["wulver"]
 
 
-@pytest.mark.xfail(strict=True, reason="the first home found for a cluster id was kept for good")
 def test_a_clusters_home_is_found_again_when_it_signs_in_as_someone_else(hub, tmp_path, monkeypatch):
     assert api._home("wulver") == str(tmp_path / "home")
     other = tmp_path / "other-home"

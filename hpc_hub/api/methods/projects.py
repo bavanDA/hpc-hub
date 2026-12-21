@@ -21,7 +21,6 @@ from ..server import method
 SYNC_EVERY = 60
 
 _lock = threading.Lock()
-_homes: dict[str, str] = {}
 _synced: dict[str, float] = {}  # cluster -> when it was last merged with its shared file
 
 
@@ -49,9 +48,9 @@ def _find(items: list[Project], id: str) -> Project:
 
 
 def _home(cluster: str) -> str:
-    if cluster not in _homes:
-        _homes[cluster] = remote_fs.home(hub().connected(cluster).ssh)
-    return _homes[cluster]
+    """$HOME of the cluster's sign-in now: remote_fs keeps it per sign-in, so a cluster signed in again (its settings
+    changed, maybe to another account) is asked again."""
+    return remote_fs.home(hub().connected(cluster).ssh)
 
 
 def _json(p: Project) -> dict:

@@ -161,7 +161,7 @@ def test_submit_script_refuses_what_slurm_would():
 def test_claudes_agent_edits_and_runs_only_listed_commands_with_no_one_there():
     text = run_files.agent_script("claude", AgentSettings(command="claude", mode="manual", model="opus"))
     checked(text)
-    assert "claude --allowedTools" in text and "--permission-mode acceptEdits" in text and "--model opus" in text
+    assert "--allowedTools" in text and "--permission-mode acceptEdits" in text and "--model opus" in text
     assert " -p " in text and '"$(cat "$1")"' in text and '--add-dir "$OUT"' in text
     assert "dangerously" not in text and "Bash(sbatch" not in text and "Bash(scancel" not in text
     assert 'export PATH="$HOME/.local/bin:$PATH"' in text
@@ -249,7 +249,7 @@ def test_a_newline_in_an_option_never_makes_a_line_of_its_own(where):
 def test_the_watchers_claude_cannot_pull_or_change_git_or_its_own_settings():
     text = run_files.agent_script("claude", AgentSettings(command="claude"))
     assert "git pull" not in run_files.CLAUDE_TOOLS and "--disallowedTools" in text
-    for rule in ("Edit(./.git/**)", "Write(./.git/**)", "Edit(./.claude/**)", "Write(./.claude/**)"):
+    for rule in ("Edit(./.git/**)", "Edit(./.claude/**)"):
         assert rule in text
 
 
@@ -260,7 +260,7 @@ def test_the_watchers_claude_runs_no_command_that_writes_a_file_by_its_options()
 
 def test_the_watchers_claude_cannot_edit_the_git_file_of_its_copy():
     denied = run_files.CLAUDE_DENIED.split(",")
-    assert "Edit(./.git)" in denied and "Write(./.git)" in denied
+    assert "Edit(./.git)" in denied  # Write too: an Edit rule covers it
 
 
 # what the watcher's agent is given, read from the command agent.sh really runs ------------------------------------
@@ -297,7 +297,6 @@ def _after(args, flag):
     return [args[i + 1] for i, a in enumerate(args) if a == flag]
 
 
-@pytest.mark.xfail(strict=True, reason="Read, Edit and Write are allowed on any path")
 def test_the_watchers_agent_reaches_only_its_copy_and_its_own_folder(tmp_path):
     args, cwd, base, project = _watcher_claude(tmp_path)
     # where Claude lets it read and edit on its own: the folder it runs in and each --add-dir
@@ -311,13 +310,11 @@ def test_the_watchers_agent_reaches_only_its_copy_and_its_own_folder(tmp_path):
         assert tool.startswith("Bash(") and tool.endswith(":*)") and tool[5:-3] in WATCHER_COMMANDS, tool
 
 
-@pytest.mark.xfail(strict=True, reason="your own Claude settings and MCP servers apply to the watcher's agent too")
 def test_the_watchers_agent_takes_no_settings_but_hpc_hubs(tmp_path):
     args, _, _, _ = _watcher_claude(tmp_path)
     assert _after(args, "--setting-sources") == [""] and "--strict-mcp-config" in args
 
 
-@pytest.mark.xfail(strict=True, reason="Write rules are listed, which Claude does not check for files")
 def test_the_watchers_denied_list_has_only_rules_claude_checks(tmp_path):
     args, _, _, _ = _watcher_claude(tmp_path)
     [denied] = _after(args, "--disallowedTools")

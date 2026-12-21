@@ -110,7 +110,6 @@ def cluster(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(store, "PROJECTS_FILE", tmp_path / "projects.toml")
-    monkeypatch.setattr(api, "_homes", {})
     monkeypatch.setattr(api, "_synced", {})
     monkeypatch.setattr(api, "sync_soon", lambda cluster: None)
     monkeypatch.setattr(hub_mod, "_hub", FakeHub(FakeSession("wulver", "Wulver")))

@@ -66,17 +66,22 @@ WATCH_EVERY = 5  # minutes between looks
 WATCH_MEM_GB = 4  # the agent's command line tool needs a little room
 WATCH_TIME = "1-00:00:00"  # the watcher job's time when the cluster's longest isn't known; it sends itself again
 SCRON_TIME = "01:30:00"  # one look from scrontab: an agent's fix may take up to an hour (watch.sh)
-# what the watcher's Claude may do without asking (nobody is there to answer): read and change files in its own copy
-# of the project (a git worktree on a fix branch: watch.sh proposes the change to you), commit there, and look at
-# jobs. Never sbatch or scancel: the watcher does that. No git pull or push: what it commits stays on its branch.
-# No git log or git diff either: both write a file of any name with --output (Read and Grep read instead).
-CLAUDE_TOOLS = ("Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git add:*),"
-                "Bash(git commit:*),Bash(scontrol show:*),Bash(squeue:*),"
-                "Bash(sacct:*),Bash(cat:*),Bash(tail:*),Bash(head:*),Bash(ls:*),Bash(grep:*)")
+# what the watcher's Claude may do without asking (nobody is there to answer): commands that take no path, to commit
+# its change in its own copy of the project and to look at jobs. Reading and changing files it does with Claude's
+# accept-edits mode, which reaches only the folder it runs in (that copy, a git worktree on a fix branch: watch.sh
+# proposes the change to you) and its own folder ($OUT, given with --add-dir). No Read, Edit or Write here: listed
+# bare they reach every path, the run's conf and scripts and your project folder too. No cat, head, tail, ls or grep:
+# they read any path. Never sbatch or scancel: the watcher does that. No git pull or push: what it commits stays on
+# its branch. No git log or git diff: both write a file of any name with --output.
+CLAUDE_TOOLS = ("Bash(git status:*),Bash(git add:*),Bash(git commit:*),Bash(scontrol show:*),Bash(squeue:*),"
+                "Bash(sacct:*)")
 # what it may never change, even where it may edit: git's own files (hooks run on the next commit) and the project's
-# agent settings and instructions, which the next agent in that folder would load
-CLAUDE_DENIED = ",".join(f"{tool}(./{path})" for path in (".git", ".git/**", ".claude/**", ".mcp.json", "CLAUDE.md",
-                                                          "AGENTS.md") for tool in ("Edit", "Write"))
+# agent settings and instructions, which the next agent in that folder would load. An Edit rule keeps Write out too
+CLAUDE_DENIED = ",".join(f"Edit(./{path})" for path in (".git", ".git/**", ".claude/**", ".mcp.json", "CLAUDE.md",
+                                                       "AGENTS.md"))
+# and only HPC Hub's own settings: none of yours (~/.claude/settings.json allow rules would widen the list above),
+# none of the project's, and no MCP servers
+CLAUDE_ALONE = "--setting-sources '' --strict-mcp-config"
 
 
 def new_run_id() -> str:
@@ -255,8 +260,8 @@ def agent_script(agent_id: str, settings: AgentSettings) -> str:
         agent = CLAUDE
     s = replace(settings, mode="acceptEdits") if agent is CLAUDE else settings
     if agent is CLAUDE:
-        s = replace(s, command=f"{(s.command or 'claude').strip()} --allowedTools {shlex.quote(CLAUDE_TOOLS)} "
-                               f"--disallowedTools {shlex.quote(CLAUDE_DENIED)}")
+        s = replace(s, command=f"{(s.command or 'claude').strip()} {CLAUDE_ALONE} --allowedTools "
+                               f"{shlex.quote(CLAUDE_TOOLS)} --disallowedTools {shlex.quote(CLAUDE_DENIED)}")
     return "\n".join(["#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
                       'export PATH="$HOME/.local/bin:$PATH"', headless(agent, s, '"$1"'), ""])
 
