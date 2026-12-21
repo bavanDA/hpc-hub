@@ -62,3 +62,10 @@ describe.skipIf(instrumented(hook))('to this computer', () => {
     expect(hook).toContain('if (inTauri) await openPage(here)')
   })
 })
+
+describe('the mutation job\'s instrumented file', () => {
+  it.fails('is told apart by the header Stryker puts first, not by its marker anywhere in the text', () => {
+    expect(instrumented('// @ts-nocheck\nfunction stryNS_9fa48() {}\nconst a = stryMutAct_9fa48("1") ? 0 : 1')).toBe(true)
+    expect(instrumented("const note = 'stryMutAct_9fa48 is the marker'\nexport const a = 1")).toBe(false)
+  })
+})
