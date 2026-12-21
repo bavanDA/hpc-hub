@@ -295,6 +295,15 @@ def _no_mailbox_reader_left():
 
 
 @pytest.fixture(autouse=True)
+def _no_ssh_g(monkeypatch):
+    """OpenSSH's own known_hosts files, which ssh -G says for a cluster HPC Hub has keys for, are its defaults in a
+    test: no test runs the computer's ssh for them (tests that count the commands a login runs saw it)."""
+    from hpc_hub.core import ssh, ssh_async
+    known = str(ssh_async.SYSTEM_KNOWN_HOSTS)
+    monkeypatch.setattr(ssh, "_global_known_files", lambda host, port: [known, known + "2"])
+
+
+@pytest.fixture(autouse=True)
 def _own_cache_folder(tmp_path_factory, monkeypatch):
     """Logs and the chat lists the app keeps go to a temporary folder, never the user's ~/.cache."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("cache")))

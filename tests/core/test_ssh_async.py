@@ -673,17 +673,14 @@ def test_the_computers_known_hosts_files_are_read_from_ssh_g(monkeypatch):
         calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, "user u\nglobalknownhostsfile /etc/a /etc/b\nport 22\n", "")
     monkeypatch.setattr(ssh.subprocess, "run", run)
-    ssh._global_known_files.cache_clear()
-    assert ssh._global_known_files("wulver.njit.edu", 22) == ["/etc/a", "/etc/b"]
+    assert ssh._ssh_g_known("wulver.njit.edu", 22) == ["/etc/a", "/etc/b"]
     assert calls[0][:2] == ["ssh", "-G"] and calls[0][-1] == "wulver.njit.edu"
 
     def broken(argv, **kw):
         raise OSError("no ssh")
     monkeypatch.setattr(ssh.subprocess, "run", broken)
-    ssh._global_known_files.cache_clear()
-    assert ssh._global_known_files("wulver.njit.edu", 22) == [str(ssh_async.SYSTEM_KNOWN_HOSTS),
-                                                              str(ssh_async.SYSTEM_KNOWN_HOSTS) + "2"]
-    ssh._global_known_files.cache_clear()
+    assert ssh._ssh_g_known("wulver.njit.edu", 22) == [str(ssh_async.SYSTEM_KNOWN_HOSTS),
+                                                       str(ssh_async.SYSTEM_KNOWN_HOSTS) + "2"]
 
 
 def test_a_program_of_an_older_hpc_hub_is_told_to_reopen_it(master):

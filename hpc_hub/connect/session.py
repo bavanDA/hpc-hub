@@ -734,7 +734,7 @@ class ClusterSession(NodesMixin):
         """Logged in: use a node that is already running before asking Slurm for a new one."""
         if self.ssh:
             self.ssh.find_slurm()  # Slurm only on a login shell's PATH: use that one
-            if self.cfg.key_login:
+            if getattr(self.cfg, "key_login", False):
                 self._limit_phone_key()
         if self.is_server:
             self._server_slurm()

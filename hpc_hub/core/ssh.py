@@ -35,8 +35,7 @@ COMMON = [
 ]
 
 
-@functools.lru_cache(maxsize=32)
-def _global_known_files(host: str, port: int) -> list[str]:
+def _ssh_g_known(host: str, port: int) -> list[str]:
     """The computer's known_hosts files OpenSSH reads for host: your ssh_config's GlobalKnownHostsFile, or OpenSSH's
     default (ssh_known_hosts and ssh_known_hosts2), as ssh -G says them."""
     from .ssh_async import SYSTEM_KNOWN_HOSTS
@@ -51,6 +50,9 @@ def _global_known_files(host: str, port: int) -> list[str]:
         applog.note(f"ssh: ssh -G couldn't say the computer's known_hosts files ({type(e).__name__}); "
                     "OpenSSH's defaults are used")
     return [str(SYSTEM_KNOWN_HOSTS), str(SYSTEM_KNOWN_HOSTS) + "2"]
+
+
+_global_known_files = functools.lru_cache(maxsize=32)(_ssh_g_known)  # asked once per cluster, not per command
 
 
 def known_hosts_option(host: str, port: int = 22) -> list[str]:
