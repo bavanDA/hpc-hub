@@ -49,4 +49,4 @@ A Globus transfer copies files from one cluster to another and keeps going after
 5. HPC Hub finds each cluster's Globus collection. If it cannot, pick the collection from the list.
 6. When a collection needs your consent, select **Allow**.
 
-On some clusters the collection only works while Globus Connect runs there. HPC Hub tells you, and offers to start it on the login node.
+On some clusters the collection only works while Globus Connect runs there. HPC Hub tells you, and offers to start it on the login node. It shares your folders only with your own Globus account: home can be copied from but not written to (its hidden files and folders, such as `.ssh`, not at all), and your project and scratch folders are read-write. Copy into a project or scratch folder.

@@ -27,7 +27,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 /// Blocks (on a worker thread) until a code is read or you close the camera.
 #[tauri::command]
-pub async fn scan_qr<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
+pub async fn scan_qr<R: Runtime>(webview: tauri::Webview<R>, app: AppHandle<R>) -> Result<String, String> {
+    crate::ipc::main_window(&webview)?;
     let handle = app
         .try_state::<Handle<R>>()
         .ok_or("Scanning needs the Android app")?

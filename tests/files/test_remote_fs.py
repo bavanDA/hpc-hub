@@ -279,3 +279,55 @@ def test_keep_bad_copy_says_when_it_cant(tmp_path):
     with pytest.raises(remote_fs.FsError):
         remote_fs.keep_bad_copy(LocalShell(), str(tmp_path / "gone.json"))
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["ends in a newline\n", "\n\n", "two\n\n"])
+def test_writing_a_file_whose_name_ends_in_a_newline_replaces_that_file(tmp_path, name):
+    """write_bytes (and so Code's save) replaces the file it was given, whatever its name ends with."""
+    f = tmp_path / name
+    f.write_bytes(b"one\n")
+    remote_fs.write_bytes(LocalShell(), str(f), b"two\n")
+    assert f.read_bytes() == b"two\n" and sorted(p.name for p in tmp_path.iterdir()) == [name]
+
+
+
+@pytest.mark.parametrize("name", ["ends in a newline\n", "\n", "dir\n/"])
+def test_moving_a_file_whose_name_ends_in_a_newline_keeps_its_name(tmp_path, name):
+    """Sibling of the write_bytes test above: files.move keeps every name as it is."""
+    (tmp_path / "into").mkdir()
+    src = tmp_path / name
+    src.mkdir() if name.endswith("/") else src.write_bytes(b"x")
+    assert remote_fs.move(LocalShell(), [str(tmp_path) + "/" + name], str(tmp_path / "into")) == []
+    assert sorted(p.name for p in (tmp_path / "into").iterdir()) == [name.rstrip("/")]
+
+
+@pytest.mark.parametrize("rest", ["bob/x", "bob", "jdoe2/notes", "nosuchuser-hpchub/x", "$(touch ran)/x", "a b/c"])
+def test_expand_turns_only_your_own_tilde_into_your_home(tmp_path, monkeypatch, rest):
+    """'~' and '~/x' are your home; '~name/x' is name's home (the cluster's to say), or
+    the path as it was when there is no such user, never your home with 'name' glued on; nothing in it runs."""
+    monkeypatch.setenv("HOME", str(tmp_path / "jdoe"))
+    monkeypatch.chdir(tmp_path)
+    sh = LocalShell()
+    assert remote_fs.expand(sh, "~") == str(tmp_path / "jdoe")
+    assert remote_fs.expand(sh, "~/x y") == str(tmp_path / "jdoe" / "x y")
+    got = remote_fs.expand(sh, "~" + rest)
+    assert not got.startswith(str(tmp_path / "jdoe")) and not (tmp_path / "ran").exists(), got
+    assert got == "~" + rest or got.startswith("/"), got
+
+
+def test_expand_finds_another_users_home():
+    """root's home is the cluster's answer for ~root."""
+    import pwd
+    assert remote_fs.expand(LocalShell(), "~root/x") in ("~root/x", pwd.getpwnam("root").pw_dir.rstrip("/") + "/x")
+
+
+def test_a_move_that_stayed_put_names_the_file_as_it_is(tmp_path):
+    """why a file stayed put names it so it can't be read as another one: a newline or tab in it shows as \\n or
+    \\t, so "a\\nb" and "a b" read differently."""
+    sh = LocalShell()
+    (tmp_path / "into").mkdir()
+    for name in ("a\nb", "a b", "tab\there"):
+        (tmp_path / name).write_text("new")
+        (tmp_path / "into" / name).write_text("old")
+    why = remote_fs.move(sh, [str(tmp_path / n) for n in ("a\nb", "a b", "tab\there")], str(tmp_path / "into"))
+    assert why == ['"a\\nb" is already there', "a b is already there", '"tab\\there" is already there']

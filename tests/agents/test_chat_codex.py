@@ -239,6 +239,12 @@ def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
     assert chat_codex.read(None, "hpchub-codex-oops") == {"waiting": True, "unknown": True}
 
 
+def test_the_waiting_test_runs_again_in_the_same_process():
+    for _ in range(2):
+        with pytest.MonkeyPatch.context() as mp:
+            test_until_codex_writes_it_waits_and_looks_only_now_and_then(mp)
+
+
 # -- what waits on you ---------------------------------------------------------------------------------------------
 
 IDLE = "\n".join([

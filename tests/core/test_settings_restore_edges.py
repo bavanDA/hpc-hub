@@ -132,9 +132,15 @@ def test_text_with_control_characters_keeps_its_default_when_loaded():
 
 
 def test_any_text_is_written_as_toml_reads_it_back():
-    for s in ["\x7f", "a\x00b", "\u2028", "tab\there", 'q"\\', "\ud83d", "\U0001f642", "\x1b[31m"]:
-        back = tomllib.loads(f"v = {toml_value(s)}\n")["v"]
-        assert back == s.encode("utf-8", "replace").decode("utf-8") or (s == "\ud83d" and back == "\ufffd"), s
+    """Text TOML can hold reads back as it was; a lone surrogate, which it can't, is refused, never written as
+    another character, and a backup holding one leaves that setting at its default."""
+    for s in ["\x7f", "a\x00b", "\u2028", "tab\there", 'q"\\', "\U0001f642", "\x1b[31m"]:
+        assert tomllib.loads(f"v = {toml_value(s)}\n")["v"] == s, s
+    with pytest.raises(ValueError):
+        toml_value("\ud83d")
+    app = config.AppSettings()
+    merge(app, {"mono_font": "Mono\ud83d", "hidden_groups": "a,b"})
+    assert app.mono_font == "" and app.hidden_groups == "a,b"
 
 
 def test_a_number_switch_keeps_its_default_when_written_as_on_or_off():

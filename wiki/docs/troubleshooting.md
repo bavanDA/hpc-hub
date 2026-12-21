@@ -101,6 +101,7 @@ A Globus copy needs the one-time setup, Globus Connect running, and your consent
 1. Check the one-time [Globus setup](files.md#set-up-globus).
 2. Let HPC Hub start Globus Connect when it asks.
 3. When Globus needs your consent, select **Allow**.
+4. Through the Globus Connect that HPC Hub starts, home can be copied from but not written to. Copy into a project or scratch folder instead.
 
 ## Still stuck?
 
