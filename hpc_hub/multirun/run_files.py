@@ -245,7 +245,7 @@ def agent_script(agent_id: str, settings: AgentSettings) -> str:
         s = replace(s, command=f"{(s.command or 'claude').strip()} --allowedTools {shlex.quote(CLAUDE_TOOLS)}")
     return "\n".join(["#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
                       'export PATH="$HOME/.local/bin:$PATH"', NO_FSMONITOR, OWN_FOLDER,
-                      "hpchub_own_folder || exit 1  # the agent files it would load: only yours",
+                      "hpchub_own_folder ${OUT:+\"$OUT\"} || exit 1  # what it would load, and its folder: only yours",
                       headless(agent, s, '"$1"'), ""])
 
 
