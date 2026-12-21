@@ -122,7 +122,8 @@ def test_write_message_in_the_background(h, repo, tmp_path):
     assert running["about"] == {"files": 2, "lines": 4}
     prompt = (tmp_path / "last-prompt").read_text()
     assert "+Hello, Section 14." in prompt and "- First draft" in prompt
-    assert "--tools  --no-session-persistence --model haiku --effort low" in (tmp_path / "last-args").read_text()
+    assert ("--tools  --setting-sources  --strict-mcp-config --no-session-persistence --model haiku --effort low"
+            in (tmp_path / "last-args").read_text())
     assert git(repo, "status", "--porcelain").strip()  # nothing committed
 
 
