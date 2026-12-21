@@ -222,7 +222,7 @@ def test_home_can_be_copied_from_but_not_written_to(tmp_path):
         _stop(gcp)
     assert shared[:2] == ["r~/", "N~/.*"] and f"rw{folder}" in shared
     assert not [r for r in shared if r.startswith(("rw~", f"rw{os.path.realpath(home)}"))]
-    words = json.loads((Path(personal.__file__).parents[1] / "locales" / "en.json").read_text())
+    words = json.loads((Path(personal.__file__).parents[1] / "locales" / "en.json").read_text(encoding="utf-8"))
     here, phone = words["clusters"]["globus"], words["phone"]["globus"]
     for text in (here["pane"]["notRunningText"], here["settings"]["connectNote"], phone["pane"]["offlineText"]):
         assert "copied from but not written to" in text and "read-write" in text, text
@@ -253,9 +253,9 @@ def test_an_endpoint_you_started_yourself_is_started_again_with_these_rules(tmp_
 
 def test_the_help_says_start_restarts_one_you_started_yourself():
     root = Path(personal.__file__).parents[2]
-    words = json.loads((root / "hpc_hub" / "locales" / "en.json").read_text())
+    words = json.loads((root / "hpc_hub" / "locales" / "en.json").read_text(encoding="utf-8"))
     assert "started it yourself" in words["clusters"]["globus"]["settings"]["connectNote"]
-    assert "started it yourself" in (root / "wiki" / "docs" / "files.md").read_text()
+    assert "started it yourself" in (root / "wiki" / "docs" / "files.md").read_text(encoding="utf-8")
 
 
 @on_linux_cluster
