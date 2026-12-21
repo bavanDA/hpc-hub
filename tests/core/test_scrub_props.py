@@ -156,6 +156,22 @@ def test_cutting_a_long_line_takes_no_longer_than_reading_it():
     assert time.perf_counter() - start < 1.0
 
 
+@pytest.mark.parametrize("line, kept", [
+    ("run --password hunter2 next", "run --password <hidden> next"),  # an option's value after a space
+    ("login --token abc123 --verbose", "login --token <hidden> --verbose"),
+    ("mysql -u jdoe --db-password s3cr3t -h db", "mysql -u jdoe --db-password <hidden> -h db"),
+    ("duo --otp 123456", "duo --otp <hidden>"),
+    ("ssh --token-file /etc/hpc/tok", "ssh --token-file /etc/hpc/tok"),  # names where the secret is
+    ("cmd --password --verbose", "cmd --password --verbose"),  # no value: the next option
+    ("password=Tr0ub4dor&3 next", "password=<hidden> next"),  # an & is part of the value
+    ("https://h.example.edu/x?a=1&password=x&b=2", "https://h.example.edu/x?a=1&password=<hidden>&b=2"),
+    ("GET /cb?token=abc&state=ok&api_key=def#top", "GET /cb?token=<hidden>&state=ok&api_key=<hidden>#top"),
+])
+def test_option_values_and_values_with_an_ampersand_are_hidden(line, kept):
+    once = scrub(line)
+    assert once == kept and scrub(once) == once
+
+
 LONG_KEYS = [  # keys that name a secret with a long name around it, as configuration files have them
     ("fs.s3a.bucket.nyc-tlc-trip-records-production-archive-2024-us-east-1.secret.key", "wJalrXUtnFEMI/K7MDENG/bPxRfi"),
     ("spring.cloud.gcp.secretmanager.projects.my-company-analytics-platform-prod-123456.secrets.db", "hunter2hunter2"),

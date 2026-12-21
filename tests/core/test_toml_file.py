@@ -165,3 +165,96 @@ def test_saves_go_on_when_the_runtime_folder_cant_be_used(tmp_path, monkeypatch)
     assert lock.exists()
     if os.name != "nt":  # Windows keeps no such modes: the folder is yours (AppData)
         assert stat.S_IMODE(lock.stat().st_mode) == 0o600
+
+
+posix_only = pytest.mark.skipif(__import__("os").name == "nt", reason="links and owners as POSIX has them")
+
+
+@posix_only
+def test_the_lock_file_is_never_followed_through_a_link(tmp_path):
+    from hpc_hub.core import toml_file
+    target = tmp_path / "elsewhere"
+    (tmp_path / toml_file.LOCK_BESIDE).symlink_to(target)
+    with pytest.raises(PermissionError):
+        write_atomic(tmp_path / "app.toml", "n = 1\n")
+    assert not target.exists() and not (tmp_path / "app.toml").exists()
+
+
+@posix_only
+def test_a_lock_file_someone_else_owns_is_refused(tmp_path, monkeypatch):
+    import os
+
+    from hpc_hub.core import toml_file
+    (tmp_path / toml_file.LOCK_BESIDE).write_text("")
+    me = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: me + 1)
+    with pytest.raises(PermissionError):
+        write_atomic(tmp_path / "app.toml", "n = 1\n")
+    assert not (tmp_path / "app.toml").exists()
+
+
+def test_a_lock_that_is_not_a_file_is_refused(tmp_path):
+    from hpc_hub.core import toml_file
+    (tmp_path / toml_file.LOCK_BESIDE).mkdir()
+    with pytest.raises(PermissionError):
+        write_atomic(tmp_path / "app.toml", "n = 1\n")
+    assert not (tmp_path / "app.toml").exists()
+
+
+def _holding(tmp_path, path):
+    """Another process holding path's save, until it is killed."""
+    import subprocess
+    import sys
+    import time
+    root = Path(__file__).resolve().parents[2]
+    ready = tmp_path / f"ready-{path.name}"
+    holder = subprocess.Popen([sys.executable, "-c",
+                               f"import sys, time; sys.path.insert(0, {str(root)!r}); from pathlib import Path; "
+                               f"from hpc_hub.core.toml_file import saving\n"
+                               f"with saving(Path({str(path)!r})):\n"
+                               f"    Path({str(ready)!r}).write_text('1'); time.sleep(60)"])
+    for _ in range(1200):
+        if ready.exists():
+            return holder
+        time.sleep(0.05)
+    holder.kill()
+    raise AssertionError("the holder never got its turn")
+
+
+WAIT_ONE = ("from hpc_hub.core import toml_file\n"
+            "toml_file.LOCK_WAIT = 1\n")
+
+
+def test_a_process_without_the_runtime_folder_takes_turns_with_one_that_has_it(tmp_path):
+    path = tmp_path / "app.toml"
+    holder = _holding(tmp_path, path)
+    try:
+        got = _run_alone(WAIT_ONE +
+                         "def taken():\n"
+                         "    raise RuntimeError('not your folder')\n"
+                         "toml_file.runtime_dir = taken\n"
+                         "try:\n"
+                         f"    toml_file.write_atomic(Path({str(path)!r}), 'n = 1')\n"
+                         "except TimeoutError:\n"
+                         "    print('waited')\n", seconds=40)
+        assert got is not None and got[1].strip() == "waited", got
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_a_save_inside_a_save_of_another_folder_takes_that_folders_turn(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    holder = _holding(tmp_path, tmp_path / "b" / "held.toml")
+    try:
+        got = _run_alone(WAIT_ONE +
+                         f"with toml_file.saving(Path({str(tmp_path / 'a' / 'a.toml')!r})):\n"
+                         "    try:\n"
+                         f"        toml_file.write_atomic(Path({str(tmp_path / 'b' / 'b.toml')!r}), 'n = 1')\n"
+                         "    except TimeoutError:\n"
+                         "        print('waited')\n", seconds=40)
+        assert got is not None and got[1].strip() == "waited", got
+    finally:
+        holder.kill()
+        holder.wait()
