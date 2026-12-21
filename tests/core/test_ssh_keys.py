@@ -1,5 +1,6 @@
 """The phone's SSH key: made on the desktop, saved on the phone, added once to the cluster."""
 
+import os
 import shutil
 import stat
 import subprocess
@@ -67,7 +68,8 @@ def test_a_phone_key_added_without_its_limits_gets_them_and_nothing_else_changes
     assert keys.read_text().splitlines() == ["ssh-ed25519 AAAAmine jdoe@laptop",
                                              f"{ssh_keys.OPTIONS} ssh-ed25519 AAAA/old+key= hpc-hub-phone",
                                              "ssh-rsa AAAAother jdoe@desk"]
-    assert stat.S_IMODE(keys.stat().st_mode) == 0o600
+    if os.name != "nt":  # the file keeps its own mode (Windows: no such modes)
+        assert stat.S_IMODE(keys.stat().st_mode) == 0o600
     before = keys.read_text()
     run()  # already limited: the same file
     assert keys.read_text() == before and not (tmp_path / ".ssh" / "authorized_keys.hpchub").exists()
