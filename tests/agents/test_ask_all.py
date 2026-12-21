@@ -1,9 +1,13 @@
 import base64
+import json
 import os
 import re
 import subprocess
+import sys
 
-from hpc_hub.agents import ask_all, catalog
+import pytest
+
+from hpc_hub.agents import ask_all, catalog, permissions
 from hpc_hub.agents.catalog import AGY, CLAUDE, CODEX, CURSOR
 from hpc_hub.core.config import AgentSettings
 
@@ -128,3 +132,70 @@ def test_headless_claude_reads_only_your_own_settings():
     assert " --setting-sources user " in line
     for agent in (CODEX, AGY, CURSOR):
         assert "--setting-sources" not in ask_all.headless(agent, AgentSettings(command=agent.id), '"$OUT/.p"')
+
+
+def _claude_args(tmp_path, settings=None):
+    """The argv a headless Claude line gives claude, run by bash with a fake claude that prints it."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "claude").write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done\n')
+    (bin_dir / "claude").chmod(0o755)
+    if settings is not None:
+        (tmp_path / ".claude").mkdir(exist_ok=True)
+        (tmp_path / ".claude" / "settings.json").write_text(settings)
+    (tmp_path / ".p").write_text("Why is the loss flat?\n")
+    line = ask_all.headless(CLAUDE, AgentSettings(command="claude"), '"$OUT/.p"')
+    res = subprocess.run(["bash", "-c", line], capture_output=True, text=True, check=True,
+                         env={"HOME": str(tmp_path), "OUT": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"})
+    return res.stdout.splitlines()
+
+
+def _after(args, flag):
+    return [args[i + 1] for i, a in enumerate(args) if a == flag]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash")
+def test_headless_claude_loads_no_settings_file_and_no_mcp_server(tmp_path):
+    args = _claude_args(tmp_path)
+    assert _after(args, "--setting-sources") == [""] and "--strict-mcp-config" in args
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash")
+def test_headless_claude_runs_only_suggested_commands_you_kept(tmp_path):
+    """Your list on the Permissions page, narrowed to what HPC Hub suggests: a command you added for your own chats
+    (python here) or a file tool listed bare (it would reach every path) never reaches a run with nobody there."""
+    allow = ["Bash(grep:*)", "Bash(cat:*)", "Bash(python:*)", "Read", "Edit", "Write(/**)", "WebFetch"]
+    [tools] = _after(_claude_args(tmp_path, json.dumps({"permissions": {"allow": allow}})), "--allowedTools")
+    assert tools.split(",") == ["Bash(cat:*)", "Bash(grep:*)"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash")
+@pytest.mark.parametrize("settings", [None, "not json", '{"permissions": 3}'])
+def test_headless_claude_without_a_list_of_yours_gets_the_suggested_one(tmp_path, settings):
+    [tools] = _after(_claude_args(tmp_path, settings), "--allowedTools")
+    assert tools.split(",") == [f"Bash({c}:*)" for c in sorted(permissions.SUGGESTED)]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash")
+def test_headless_claude_never_edits_the_folders_agent_files(tmp_path):
+    args = _claude_args(tmp_path)
+    [denied] = _after(args, "--disallowedTools")
+    for path in (".claude/**", ".mcp.json", "CLAUDE.md", "AGENTS.md", ".git/**"):
+        assert f"Edit(./{path})" in denied.split(",")
+    assert _after(args, "--permission-mode") == ["acceptEdits"] and _after(args, "--add-dir") == [str(tmp_path)]
+
+
+def test_the_backup_agent_gets_no_file_tool_that_reaches_every_path():
+    from hpc_hub.backup import agent as backup_agent
+    line = backup_agent.agent_command(CLAUDE, AgentSettings(command="claude"))
+    for listed in re.findall(r"--allowedTools ('[^']*'|\S+)", line):
+        assert not {"Read", "Edit", "Write"} & set(listed.strip("'").split(","))
+    assert "--disallowedTools Bash " in line
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash")
+def test_headless_claude_still_runs_hpc_hubs_command_check(tmp_path):
+    """The check that sends rm to trash and asks before scancel: given on the command line, as no settings file is."""
+    [given] = _after(_claude_args(tmp_path), "--settings")
+    hooks = json.loads(given)["hooks"]["PreToolUse"]
+    assert {"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 ~/{permissions.GUARD}"}]} in hooks
