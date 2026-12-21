@@ -157,10 +157,20 @@ restarts the app; the window then serves its files from the fix, and every backe
 bridge, the SSH keeper) checks the kept zip again at its own start and imports the fix's hpc_hub from the bytes it
 checked, never from the unpacked folder (hpc_hub/core/quickfix.py, app/src-tauri/src/quickfix.rs,
 packaging/backend.py, hpc_hub/core/fixload.py). Every system takes the same fix, and the next beta or release
-replaces it.
+replaces it. Each version keeps the highest fix number it has run (`floor.json` in the fixes' folder, raised by the
+backend's install and the window's start, never lowered): a `current.json` naming a lower one is not run, by either.
+The window and the backend take a fix zip by the same rules (hpc_hub/core/fixload.py `entries`, quickfix.rs
+`entries`; the names both take or refuse are in app/src-tauri/src/testdata/quickfix/names.json).
+
+The frozen backend unpacks its files at each start; the build records the sha256 of each one
+(packaging/bundle_files.py, in a module of the program's own archive, which is never unpacked), and the backend
+reads, loads and runs them only as recorded (hpc_hub/core/bundled.py): data and scripts are read once and checked,
+extension modules and their libraries load from checked copies, and what ssh or openconnect run (askpass, the
+sign-in window) are copies that can't change while the backend runs. build_backend.py runs the built program with
+`--check-files`, so a build whose record doesn't match what it unpacks fails there.
 
 The workflow refuses a change since the beta that needs a build (Rust, packaging, the backend's libraries, the fix
-loader hpc_hub/core/fixload.py): make a
+loader hpc_hub/core/fixload.py, the file checks hpc_hub/core/bundled.py): make a
 beta for those. "Since the release" is from the commit a release was built from, as its build wrote it into the
 release (`source.json`) and recorded it (its attestation, which the workflow checks with `gh attestation verify`
 against build.yml; a `source.json` without that record stops the quick fix), not from its tag: any writer can move a
