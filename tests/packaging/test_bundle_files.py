@@ -63,7 +63,7 @@ def test_the_spec_puts_the_record_in_the_programs_own_archive():
     assert "bundle_files" in SPEC
     pyz = SPEC[SPEC.index("pyz = PYZ("):]
     pyz = pyz[:pyz.index("\n")]
-    assert "hpc_hub_bundle_files" in pyz and "PYMODULE" in pyz
+    assert "(bundle_files.MODULE, str(RECORD), \"PYMODULE\")" in pyz
     # recorded from what goes in: the analysis' data files and libraries, as the EXE packs them (no strip, no UPX)
     assert re.search(r"digests\(\[\*a\.datas, \*a\.binaries\]", SPEC)
     exe = SPEC[SPEC.index("exe = EXE("):]
@@ -72,7 +72,7 @@ def test_the_spec_puts_the_record_in_the_programs_own_archive():
 
 def test_the_frozen_backend_checks_its_files_before_anything_else():
     first = ENTRY.index("bundled.start()")
-    assert first < ENTRY.index("fixload") and first < ENTRY.index("import hpc_hub.api")
+    assert first < ENTRY.index("from hpc_hub.core import fixload") and first < ENTRY.index("import hpc_hub.api")
     assert '"--check-files"' in ENTRY
 
 

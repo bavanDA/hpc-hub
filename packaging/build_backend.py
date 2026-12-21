@@ -31,6 +31,8 @@ def main() -> None:
     BINARIES.mkdir(parents=True, exist_ok=True)
     dest = BINARIES / f"hpc-hub-backend-{target()}{exe}"
     shutil.copy2(WORK / "dist" / f"hpc-hub-backend{exe}", dest)
+    # the record of its files (packaging/bundle_files.py) must be what it unpacks, or it would refuse its own files
+    subprocess.run([str(dest), "--check-files"], check=True, timeout=300)
     print(dest)
 
 

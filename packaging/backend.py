@@ -11,6 +11,17 @@ runs."""
 import os
 import sys
 
+from hpc_hub.core import bundled  # the build's own, and nothing else of hpc_hub yet
+
+# Every file the program unpacked is used only as the build made it: extension modules and libraries load from
+# checked copies, and on Linux the program's modules are read from the running program (core/bundled.py).
+bundled.start()
+
+if sys.argv[1:2] == ["--check-files"]:  # the build's check of its record (build_backend.py)
+    bad = bundled.check_all()
+    print("\n".join(bad) or "all files as recorded", file=sys.stderr)
+    sys.exit(1 if bad else 0)
+
 FIX = None
 if os.environ.get("HPC_HUB_QUICKFIX_PY"):
     from hpc_hub.core import fixload  # the build's own: nothing of the fix is importable yet

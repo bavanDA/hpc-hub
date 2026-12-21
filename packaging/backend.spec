@@ -1,5 +1,6 @@
 # PyInstaller: the Python backend (python -m hpc_hub.api) as one executable, hpc-hub-backend.
 # Build with packaging/build_backend.py, which also puts it where Tauri looks for its sidecar.
+import importlib.util
 import re
 from pathlib import Path
 
@@ -61,7 +62,15 @@ a = Analysis(
     excludes=["gi", "tkinter"],  # no GTK in the backend: credentials falls back to keyring
     noarchive=False,
 )
-pyz = PYZ(a.pure)
+# What the program unpacks at each start, recorded as it is packed (packaging/bundle_files.py), in a module of the
+# program's own archive, which is never unpacked: the backend checks each file against it (hpc_hub/core/bundled.py),
+# and build_backend.py checks the record against what the built program unpacks.
+_spec = importlib.util.spec_from_file_location("bundle_files", Path(SPECPATH) / "bundle_files.py")
+bundle_files = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bundle_files)
+RECORD = bundle_files.write(bundle_files.digests([*a.datas, *a.binaries], bundle_files.processed_by_pyinstaller),
+                            ROOT / "build" / "pyinstaller" / "record")
+pyz = PYZ(a.pure + [(bundle_files.MODULE, str(RECORD), "PYMODULE")])
 exe = EXE(
     pyz,
     a.scripts,
