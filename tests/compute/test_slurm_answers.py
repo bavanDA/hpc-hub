@@ -27,6 +27,13 @@ class Cluster:
     on_login = read = run
 
 
+@pytest.fixture(autouse=True)
+def untagged(monkeypatch):
+    """These stand-ins answer with canned text, not what the command asks for: no tag (test_jobs_other_users has
+    the tagged listing, from a stand-in squeue that prints what -o asks)."""
+    monkeypatch.setattr(jobs, "new_tag", lambda: "")
+
+
 def said(rc=0, out="", err=""):
     return subprocess.CompletedProcess("", rc, out, err)
 

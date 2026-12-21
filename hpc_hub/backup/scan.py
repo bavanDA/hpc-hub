@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import clusters
 from ..compute import limits, slurm_args
-from ..core import applog
+from ..core import applog, hub_dir
 from ..core.config import ComputeProfile
 from ..core.text import t, tn
 from .model import Purge
@@ -22,7 +22,8 @@ ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 STATES = ("starting", "waiting_for_node", "scanning", "thinking", "done", "failed", "cancelled")
 SCAN_MINUTES = 90
 LFS_CANDIDATES = 3_000_000  # more files than this on Lustre: lfs find picks candidates instead of a full walk
-FIELDS = r"%A@\037%T@\037%C@\037%B@\037%s\037%b\037%n\037%y\037%l\037%P\000"
+# the link's target and the path each end in NUL: either can hold \037, never a NUL (summarize.py pairs them)
+FIELDS = r"%A@\037%T@\037%C@\037%B@\037%s\037%b\037%n\037%y\037%l\000%P\000"
 HERE = Path(__file__).parent
 LOCAL_IMPORT = re.compile(r"^from hpc_hub\.backup\.\w+ import .*# local only.*\n", re.M)
 
@@ -121,6 +122,7 @@ def start_command(scan_id: str, meta: dict, job: str, on_node: bool = False) -> 
     here on the running job's node instead, apart from this shell so it goes on without the app; prints its pid."""
     d = folder(scan_id)
     return " && ".join([
+        hub_dir.PRIVATE,
         f"mkdir -p {d}",
         f"cd {d}",
         f"printf %s {shlex.quote(_b64(json.dumps(meta)))} | base64 -d > meta.json",

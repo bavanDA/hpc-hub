@@ -48,5 +48,7 @@ webview2-com = "0.39"
 windows-core = "0.62"
 
 [dev-dependencies]
+# its mock runtime, to call the window checks (src/ipc.rs) with real windows; the feature adds no crate
+tauri = { version = "2.13.1", features = ["test"] }
 # property tests of pure helpers with fixed seeds (screen_fit, sso, quickfix, pty, fonts); std only, no forking runner
 proptest = { version = "1.12", default-features = false, features = ["std"] }

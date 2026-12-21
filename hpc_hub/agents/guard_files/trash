@@ -17,7 +17,11 @@ bin_for() {  # a .trash on the same disk as $1 (moving is instant), in the highe
   if [ -n "$top" ]; then echo "$top/.trash"; else echo "$HOME/.trash"; fi  # never a shared folder like /tmp
 }
 
-remember() { mkdir -p "$HOME/.trash"; grep -qxF -- "$1" "$BINS" 2>/dev/null || printf '%s\n' "$1" >> "$BINS"; }
+# A trash folder is yours alone (0700), as a file from a private folder must stay private once it is in it (made
+# so, and made so again where an older trash made it with the default umask)
+own_bin() { mkdir -p -m 700 -- "$1" && chmod 700 "$1"; }  # an absolute path: no -- (BSD chmod takes none)
+
+remember() { own_bin "$HOME/.trash"; grep -qxF -- "$1" "$BINS" 2>/dev/null || printf '%s\n' "$1" >> "$BINS"; }
 
 all_bins() {
   { echo "$HOME/.trash"; cat "$BINS" 2>/dev/null; } | awk '!seen[$0]++' |
@@ -47,7 +51,7 @@ for a in "$@"; do
   fi
   bin=$(bin_for "$a")
   day="$bin/$(date +%F)"
-  mkdir -p "$day" || { status=1; continue; }
+  { own_bin "$bin" && mkdir -p -- "$day"; } || { status=1; continue; }
   remember "$bin"
   dest="$day/$(date +%H%M%S)-$$-$(basename -- "$a")"
   if mv -- "$a" "$dest"; then

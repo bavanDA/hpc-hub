@@ -148,9 +148,10 @@ jobs:
         timeout-minutes: 15
         shell: msys2 {0}
         run: bash packaging/fetch_openconnect_windows.sh
-      - name: openconnect (macOS, Homebrew's)
+      # no Homebrew command runs: the locked bottles, fetched by SHA-256 (packaging/vpn/openconnect-macos.json)
+      - name: openconnect (macOS, from Homebrew's bottles)
         if: runner.os == 'macOS' && steps.openconnect.outputs.cache-hit != 'true'
-        timeout-minutes: 10  # dylibbundler waits for an answer if it can't find a library; brew updates first
+        timeout-minutes: 10  # dylibbundler waits for an answer if it can't find a library
         run: bash packaging/fetch_openconnect_macos.sh
       - name: Keep openconnect for the next build
         if: runner.os != 'Linux' && steps.openconnect.outputs.cache-hit != 'true'

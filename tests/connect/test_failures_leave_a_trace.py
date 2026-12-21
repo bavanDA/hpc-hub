@@ -24,6 +24,15 @@ from hpc_hub.core.config import ClusterConfig
 from hpc_hub.core.paths import runtime_dir
 
 
+@pytest.fixture(autouse=True)
+def nothing_said_yet(monkeypatch):
+    """What was said once is kept for the process: a run of these tests before in the same process (mutmut runs
+    them twice in one, its stats and then its clean run) had said it already, and the next saw it said 0 times."""
+    monkeypatch.setattr(vpn_android, "_said_note", set())
+    monkeypatch.setattr(vpn_android, "_said_gone", set())
+    monkeypatch.setattr(vpn_local, "_copy_failed", set())
+
+
 class Listener:
     def __init__(self):
         self.lines: list[str] = []

@@ -7,6 +7,7 @@ import os
 import random
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -32,16 +33,14 @@ SHAPES = [
     pytest.param("null", id="null"),
     pytest.param("[]", id="a-list"),
     pytest.param('{"version": 1, "notes": [{"id": "a1b2c3d4", "text": "Say wh', id="cut-off"),
-    pytest.param('{"version": 1, "notes": null}', id="notes-null", marks=pytest.mark.xfail(
-        strict=True, raises=TypeError, reason='notes._read iterates "notes" outside its try: null raises TypeError '
-                                              "(a raw Python error) instead of keeping a copy")),
+    pytest.param('{"version": 1, "notes": null}', id="notes-null"),
     pytest.param('{"version": 2, "notes": {"a1b2c3d4": {"id": "a1b2c3d4", "text": "Say where"}}}',
-                 id="newer-version-dict", marks=pytest.mark.xfail(
-                     strict=True, reason='a "notes" that is not a list reads as no notes and no .bad copy is kept, so '
-                                         "the next note writes over it")),
-    pytest.param('{"version": 2, "pins": [{"id": "a1b2c3d4", "text": "Say where"}]}', id="newer-version-key",
-                 marks=pytest.mark.xfail(strict=True, reason='an object without "notes" reads as no notes and no '
-                                                             ".bad copy is kept, so the next note writes over it")),
+                 id="newer-version-dict"),
+    pytest.param('{"version": 2, "pins": [{"id": "a1b2c3d4", "text": "Say where"}]}', id="newer-version-key"),
+    pytest.param('{"version": 2, "notes": [{"id": "a1b2c3d4", "text": "Say where", "new": 1}]}',
+                 id="newer-version-list"),
+    pytest.param('{"version": 1, "notes": [{"id": "a1b2c3d4", "text": "Say where"}]}\r\n', id="crlf"),
+    pytest.param('"notes"', id="a-string"),
 ]
 
 
@@ -61,9 +60,6 @@ def test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them(tmp_
 
 
 @on_linux_cluster
-@pytest.mark.xfail(strict=True, reason='an empty notes.json reads as "no file" (hash ""), but WRITE_SH compares "" '
-                                       "with the empty file's sha1 and exits 75, so _write raises 'Could not save "
-                                       "file' on every try: no note can ever be added")
 @pytest.mark.parametrize("raw", ["", "\n"], ids=["empty", "newline"])
 def test_an_empty_notes_file_takes_a_new_note(tmp_path, raw):
     """An empty notes file holds no notes: adding one just works (nothing is lost by replacing it)."""
@@ -220,3 +216,30 @@ def test_the_build_runs_latexmk_on_exactly_the_main_file_named(tmp_path):
 
 if sys.platform == "win32":
     pytestmark = pytest.mark.skip(reason="git and bash stand in for the cluster")
+
+
+@on_linux_cluster
+def test_the_papers_tree_never_lists_a_file_that_isnt_there(tmp_path, monkeypatch):
+    """the Papers file tree lists each file under its own name, a newline or CR in it too."""
+    import types
+
+    from hpc_hub.api.methods.latex import files as latex_files
+    (tmp_path / "main.tex").write_text("\\documentclass{article}\n")
+    (tmp_path / "x\nf ghost.tex").write_text("")
+    (tmp_path / "sub\r").mkdir()
+    (tmp_path / "sub\r" / "a.tex").write_text("")
+    fake = types.SimpleNamespace(connected=lambda cluster: types.SimpleNamespace(ssh=LocalShell()))
+    monkeypatch.setattr(latex_files, "hub", lambda: fake)
+    listed = latex_files.tree("wulver", str(tmp_path))
+    assert sorted((e["kind"], e["path"]) for e in listed) == [
+        ("d", "sub\r"), ("f", "main.tex"), ("f", "sub\r/a.tex"), ("f", "x\nf ghost.tex")], listed
+
+
+def test_two_github_sign_in_tabs_in_the_same_second_are_two_sessions(monkeypatch):
+    import types
+
+    from hpc_hub.api.methods.latex import github as gh_api
+    s = types.SimpleNamespace(ssh=types.SimpleNamespace(argv=lambda line, tty=False: [line]))
+    monkeypatch.setattr(gh_api, "hub", lambda: types.SimpleNamespace(connected=lambda c: s))
+    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")
+    assert gh_api.gh_sign_in("wulver")["name"] != gh_api.gh_sign_in("wulver")["name"]

@@ -52,15 +52,13 @@ def test_odd_names_round_trip_through_write_list_read_and_rename(tmp_path):
 @on_linux_cluster
 @gnu
 @no_gnu
-@pytest.mark.xfail(strict=True, reason="list_dir prints one entry per line (find -printf '...%f\\n'), so a file named "
-                   "'a\\nb' (legal on Linux) is listed as 'a', a file that isn't there; Delete or Open then acts on "
-                   "the wrong name, and on a real 'a' when one exists")
 def test_a_name_with_a_newline_is_never_listed_as_another_file(tmp_path):
-    """A12: "File names with newline". The listing may leave such a file out, but never shows a name that isn't
-    in the folder."""
-    (tmp_path / "a\nb").write_text("x")
+    """File names with a newline: the listing never shows a name that isn't in the folder: the file is
+    listed under its own name (entries end in NUL, and come back as base64 so a CR stays a CR)."""
+    for name in ("a\nb", "c\rd", "e\r\nf", "g\n"):
+        (tmp_path / name).write_text("x")
     listed = [e.name for e in remote_fs.list_dir(LocalShell(), str(tmp_path))]
-    assert all((tmp_path / n).exists() for n in listed) and listed.count("a") == 0, listed
+    assert all((tmp_path / n).exists() for n in listed) and sorted(listed) == ["a\nb", "c\rd", "e\r\nf", "g\n"], listed
 
 
 def test_parse_listing_keeps_every_good_line_among_junk():
