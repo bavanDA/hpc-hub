@@ -190,8 +190,12 @@ def test_an_extension_module_as_built_loads_and_its_file_is_held(tmp_path, modul
     top = tmp_path / "_MEI"
     top.mkdir()
     (top / so.name).write_bytes(so.read_bytes())
+    built = {so.name: sha(so.read_bytes())}
+    for dll in so.parent.glob("*.dll"):  # Windows: the libraries beside it (_ctypes needs libffi), as PyInstaller packs
+        (top / dll.name).write_bytes(dll.read_bytes())
+        built[dll.name] = sha(dll.read_bytes())
     name = so.name.split(".")[0]
-    res = started(top, {so.name: sha(so.read_bytes())}, f"""
+    res = started(top, built, f"""
         import os
         import {name}
         print({name}.__file__ == os.path.join(sys.argv[1], {so.name!r}))
