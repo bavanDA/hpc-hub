@@ -3,6 +3,7 @@ only and cites its sources, the verifier runs in a fresh context and edits nothi
 reaches the network (the test plan's safety notes)."""
 
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -88,20 +89,44 @@ def test_every_file_a_skill_names_exists():
     assert missing == []
 
 
+def ignored_paths(root: Path, paths: list[str], scratch: Path) -> set[str]:
+    """Which of paths the .gitignore files of the tree at root ignore, as git reads them. They are copied (each one on
+    the way to a path) into a new repository at scratch, and git reads no settings of yours or the computer's: the
+    answer is the tree's own, in the repository or in a copy of the tree without one (the mutation job's)."""
+    scratch.mkdir(parents=True)
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(scratch)}
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    env["GIT_CEILING_DIRECTORIES"] = str(scratch.parent)
+    subprocess.run(["git", "init", "-q", str(scratch)], env=env, check=True, capture_output=True)
+    for path in paths:
+        for folder in [Path(path).parents[i] for i in range(len(Path(path).parents))]:
+            rules = root / folder / ".gitignore"
+            if rules.is_file():
+                (scratch / folder).mkdir(parents=True, exist_ok=True)
+                (scratch / folder / ".gitignore").write_bytes(rules.read_bytes())
+    out = subprocess.run(["git", "-c", "core.excludesFile=" + os.devnull, "check-ignore", "--no-index", "--stdin"],
+                         cwd=scratch, env=env, input="\n".join(paths) + "\n", capture_output=True, text=True)
+    assert out.returncode in (0, 1), out.stderr  # 1: none ignored; anything else: git couldn't say
+    return {line for line in out.stdout.splitlines() if line}
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="git check-ignore with forward-slash paths")
-def test_only_the_edge_case_skills_are_shared_from_dot_claude():
-    def ignored(path: str) -> bool:
-        return subprocess.run(["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT).returncode == 0
-    for shared in (".claude/skills/edge-case-hunter/SKILL.md", ".claude/skills/edge-case-hunter/scope.py",
-                   ".claude/skills/edge-case-hunter/checklists.md", ".claude/skills/edge-case-verifier/SKILL.md"):
-        assert not ignored(shared), shared
+def test_only_the_edge_case_skills_are_shared_from_dot_claude(tmp_path):
+    shared_paths = [".claude/skills/edge-case-hunter/SKILL.md", ".claude/skills/edge-case-hunter/scope.py",
+                    ".claude/skills/edge-case-hunter/checklists.md", ".claude/skills/edge-case-verifier/SKILL.md"]
+    local_paths = [".claude/settings.local.json", ".claude/settings.json", ".claude/skills/tdd/SKILL.md",
+                   ".claude/skills/tdd/x", ".claude/agents/x.md", "app/.claude/settings.local.json",
+                   "mobile/.claude/settings.json", "hpc_hub/.claude/x", "a/b/.claude/x",
+                   ".claude/skills/edge-case-hunter/settings.local.json",
+                   ".claude/skills/edge-case-verifier/.claude/settings.json"]
+    said = ignored_paths(ROOT, shared_paths + local_paths, tmp_path / "rules")
+
+    for shared in shared_paths:
+        assert shared not in said, shared
     # main ignored .claude/ at any depth; the re-include for the two skills must not undo that below the root
-    for local in (".claude/settings.local.json", ".claude/settings.json", ".claude/skills/tdd/SKILL.md",
-                  ".claude/skills/tdd/x", ".claude/agents/x.md", "app/.claude/settings.local.json",
-                  "mobile/.claude/settings.json", "hpc_hub/.claude/x", "a/b/.claude/x",
-                  ".claude/skills/edge-case-hunter/settings.local.json",
-                  ".claude/skills/edge-case-verifier/.claude/settings.json"):
-        assert ignored(local), local
+    for local in local_paths:
+        assert local in said, local
 
 
 def load_scope():
@@ -191,10 +216,10 @@ def test_the_ignore_rules_are_read_from_the_tree_alone(tmp_path):
     for f in (".gitignore", "app/.gitignore", "mobile/.gitignore"):
         (copy / f).parent.mkdir(parents=True, exist_ok=True)
         (copy / f).write_bytes((ROOT / f).read_bytes())
-    paths = [".claude/settings.local.json", "app/.claude/settings.local.json",
+    paths = [".claude/settings.local.json", "app/.claude/agents/x.md",
              ".claude/skills/edge-case-hunter/SKILL.md"]
     assert ignored_paths(copy, paths, tmp_path / "scratch") == {".claude/settings.local.json",
-                                                                 "app/.claude/settings.local.json"}
+                                                                 "app/.claude/agents/x.md"}
     rules = (copy / ".gitignore").read_text(encoding="utf-8")
     (copy / ".gitignore").write_text(rules.replace("/*/**/.claude/\n", ""), encoding="utf-8")
-    assert "app/.claude/settings.local.json" not in ignored_paths(copy, paths, tmp_path / "again")
+    assert "app/.claude/agents/x.md" not in ignored_paths(copy, paths, tmp_path / "again")

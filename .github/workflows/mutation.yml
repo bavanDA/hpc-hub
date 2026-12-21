@@ -6,6 +6,13 @@ name: Mutation
 # summary step fails (the job shows red, the pull request is not blocked) when no mutant was tested, the run stopped
 # part way, the tool exited non-zero, or a status is unknown: a run that proved nothing never looks clean. Changed
 # code that holds no mutant at all passes, saying "Nothing to mutate".
+#
+# Python's mutants are split between 5 jobs (shards, by each mutant's number) so a big module finishes within the
+# job's time, and each job's mutmut run has its own time limit, so its summary always says how many of its mutants
+# were tested; a shard that tested none fails. mutmut runs with process_isolation=forkserver: its default, fork, runs
+# the stats and clean runs in mutmut's own process and forks each mutant from it, so a mutant inherits what those
+# runs left in memory. With fork, a test that keeps state between runs could fail the clean run, and a mutant could
+# be counted as caught for what an earlier run did: forkserver catches somewhat fewer mutants, and those are real.
 on:
   pull_request:
     paths: ["hpc_hub/**.py", "app/src/**.ts", "app/src/**.tsx", "app/src-tauri/src/**.rs", "app/vpn-helper/src/**.rs"]
@@ -41,12 +48,18 @@ jobs:
         run: python3 .github/ci/mutation.py targets "$BASE" | tee -a "$GITHUB_OUTPUT"
 
   python:
-    name: mutation-python
+    name: mutation-python (shard ${{ matrix.shard }})
     needs: targets
     if: needs.targets.outputs.python != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    env:
+      SHARD: "${{ matrix.shard }}/5"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,8 +85,10 @@ jobs:
           cp .github/ci/mutation.py "$RUNNER_TEMP/mutation.py"
           python .github/ci/mutation.py mutmut-config > setup.cfg
           cat setup.cfg
+          mapfile -t globs < <(python .github/ci/mutation.py shard-globs)
           code=0
-          mutmut run --max-children 4 || code=$?
+          # stopped (SIGINT, as Ctrl-C) well before the job's own limit, so the summary still says what was tested
+          timeout --signal=INT 75m mutmut run --max-children 4 "${globs[@]}" || code=$?
           echo "$code" > "$RUNNER_TEMP/mutmut-exit"  # the summary tells a finished run from one that wasn't
           mutmut results --all true > mutmut-results.txt
       # mutants/ tells "nothing to mutate" (mutmut made no mutant of $FILES) from a run that stopped

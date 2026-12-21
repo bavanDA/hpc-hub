@@ -125,9 +125,9 @@ def test_a_module_is_tested_with_its_own_folder_of_tests(tmp_path):
         "tests/api/", "tests/core/"]
     assert mutation.python_tests(["hpc_hub/globus/api.py"], tmp_path) == ["tests/"]  # no folder of its own
     assert mutation.python_tests(["hpc_hub/core/x.py", "hpc_hub/__init__.py"], tmp_path) == ["tests/"]
-    # the real layout: every feature folder has its tests folder (CONTRIBUTING.md)
+    # the real layout: every feature folder has its tests folder (CONTRIBUTING.md); a module no test reaches yet
     for area in ("core", "files", "compute", "agents"):
-        assert mutation.python_tests([f"hpc_hub/{area}/x.py"]) == [f"tests/{area}/"]
+        assert mutation.python_tests([f"hpc_hub/{area}/no_such_module.py"]) == [f"tests/{area}/"]
 
 
 def test_the_mutmut_config_names_the_files_and_tests():
@@ -145,8 +145,8 @@ def test_targets_reads_the_pull_requests_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(mutation, "changed", lambda base: ["hpc_hub/core/stall.py", "app/src/rpc.ts",
                                                           "app/src/nav.ts", "app/vpn-helper/src/dns.rs"])
     lines = dict(line.split("=", 1) for line in mutation.targets("origin/main").splitlines())
-    assert lines == {"python": "hpc_hub/core/stall.py", "python_tests": "tests/core/", "ts": "src/rpc.ts,src/nav.ts",
-                     "rust": "app/vpn-helper"}
+    assert lines.pop("python_tests").split() == mutation.python_tests(["hpc_hub/core/stall.py"])
+    assert lines == {"python": "hpc_hub/core/stall.py", "ts": "src/rpc.ts,src/nav.ts", "rust": "app/vpn-helper"}
     monkeypatch.setattr(mutation, "changed", lambda base: [f"hpc_hub/core/m{i}.py" for i in range(20)])
     assert len(mutation.targets("origin/main").splitlines()[0].split("=")[1].split()) == mutation.MOST
 
@@ -357,7 +357,8 @@ def test_no_other_workflow_has_a_check_named_like_a_required_one():
         names = check_names(wf.read_text(encoding="utf-8"))
         same = {n for n in names if n in REQUIRED or n.split(" (")[0] in {r.split(" (")[0] for r in REQUIRED}}
         assert not same, f"{wf.name}: {same} share a required check's name"
-    assert {"mutation-targets", "mutation-python", "mutation-typescript", "mutation-rust"} == check_names(WORKFLOW)
+    assert {"mutation-targets", "mutation-python", "mutation-typescript", "mutation-rust"} == {
+        n.split(" (")[0] for n in check_names(WORKFLOW)}  # the python job's shards: "mutation-python (shard 0)"
 
 
 def test_the_mutmut_parser_fails_closed_on_what_it_does_not_know(tmp_path, capsys):
