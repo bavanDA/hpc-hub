@@ -35,7 +35,7 @@ import { arrive, history, rises, type Arrivals } from './arrivals'
 import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft, type Sent } from './draft'
 import { kept, placeOf, type Place } from './keepPlace'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
-import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODELS, MODES, modelFamily, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
+import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
 import { previewable } from './fileKind'
@@ -785,7 +785,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     {agent.id === 'agy' && modeGroup}
   </>
   const controls = agent.id === 'codex' ? (codexMenus || codexModel) : agent.controls && <>
-        <Menu label={t('terminals.chat.view.model')} value={model || modelFamily(used.model)} choices={MODELS} note={t('terminals.chat.view.sends', { command: '/model', who })}
+        <Menu label={t('terminals.chat.view.model')} value={model || modelFamily(used.model)} choices={modelsNow(used.model)} note={t('terminals.chat.view.sends', { command: '/model', who })}
           onPick={(v) => { setModel(v); send(`/model ${v}`).catch(fail) }} />
         <Menu label={t('terminals.chat.view.effort')} value={effort || used.effort} choices={EFFORTS} note={t('terminals.chat.view.sends', { command: '/effort', who })}
           onPick={(v) => { setEffort(v); send(`/effort ${v}`).catch(fail) }} />

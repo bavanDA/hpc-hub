@@ -7,7 +7,7 @@ import { chatRead } from '../terminals/pageBar'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf } from './agents'
 import { COMMANDS, type BeforeAnswer, type Mode, type ReadAnswer, type Screen } from './model'
-import { empty, merge, older, type State } from './state'
+import { empty, merge, older, sameScreen, type State } from './state'
 
 const EVERY_MS = 1500
 // after you press something (an answer, Esc, a message) the screen changes within a moment: look again at once and
@@ -56,7 +56,8 @@ export function useChat(tab: Tab, shown: boolean) {
         const stale = began < (acted.get(tab.key) ?? 0)  // the screen from before your press: not that one
         const now = chatState(tab.key)
         const next = merge(now, r)
-        put({ ...next, screen: stale ? now.screen : screen })
+        const shows = stale ? now.screen : sameScreen(now.screen, screen)
+        put(shows === next.screen ? next : { ...next, screen: shows })  // the same state: nothing is drawn again
         chatRead(tab, now.events, next.events, next.cwd)  // a page it just wrote or named: the page bar
       } catch (e) {
         if (!stop) put({ ...chatState(tab.key), error: e instanceof Error ? e.message : String(e) })

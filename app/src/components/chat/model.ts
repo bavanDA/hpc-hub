@@ -221,8 +221,8 @@ export function items(events: ChatEvent[], cwd = '', draft = '', links: Record<s
 
 export const MODELS = [
   { value: 'fable', label: 'Fable', get note() { return t('terminals.chat.model.fable') } },
-  { value: 'opus', label: 'Opus 5.5', get note() { return t('terminals.chat.model.opus') } },
-  { value: 'sonnet', label: 'Sonnet 5.5', get note() { return t('terminals.chat.model.sonnet') } },
+  { value: 'opus', label: 'Opus 5.6', get note() { return t('terminals.chat.model.opus') } },
+  { value: 'sonnet', label: 'Sonnet 5.6', get note() { return t('terminals.chat.model.sonnet') } },
   { value: 'haiku', label: 'Haiku 5.5', get note() { return t('terminals.chat.model.haiku') } },
 ]
 
@@ -301,4 +301,12 @@ export function toolHolds(t: { detail?: string | null; result: string | null; di
 export function modelFamily(id: string | undefined): string {
   const low = (id ?? '').toLowerCase()
   return MODELS.find((m) => low.includes(m.value))?.value ?? ''
+}
+
+/** The Model menu, with the version Claude really used (claude-opus-5-6 -> Opus 5.6): "opus" is always the newest
+ * one, so the version listed here is old as soon as the next comes out (2026-12-21: it said 5.5 while 5.6 ran). */
+export function modelsNow(used: string | undefined): typeof MODELS {
+  const m = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/.exec(used ?? '')
+  return m ? MODELS.map((x) => x.value !== m[1] ? x : { value: x.value, get note() { return x.note },
+    label: `${x.label.split(' ')[0]} ${m[2]}${m[3] ? `.${m[3]}` : ''}` }) : MODELS
 }
