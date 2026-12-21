@@ -1,5 +1,6 @@
 """Read settings dataclasses from TOML tables and write them back."""
 
+import errno
 import glob
 import os
 import re
@@ -8,7 +9,6 @@ from contextlib import contextmanager
 from dataclasses import fields
 from pathlib import Path
 
-from .paths import runtime_dir
 from .text import t
 
 # what no setting holds: the settings dialog refuses these in any text (api/methods/cluster_settings.py), and one in
@@ -80,11 +80,12 @@ def table(out: list[str], name: str, data: dict) -> None:
 # held while a file is written and put in place: two saves at once (the projects' sharing in the background and a
 # change from the window) take turns, as Windows refuses to replace a file that another replace has open
 SAVING = threading.RLock()
-LOCK_FILE = "saving.lock"  # in the runtime folder (yours only): the same turns between HPC Hub's processes
-LOCK_BESIDE = ".hpc-hub-saving.lock"  # in the saved file's folder, when the runtime folder can't be used
+# in the saved file's folder, always: every HPC Hub process saving a file takes the same turn, whatever else it can
+# use (a lock in the runtime folder would split them when one process can't use that folder)
+LOCK_BESIDE = ".hpc-hub-saving.lock"
 LOCK_WAIT = 60  # seconds a save waits for another process's before it fails
 STALE = 10 * 60  # seconds after which a temporary file is a stopped save's, not one still being written
-_held = threading.local()  # this thread's depth of saving(): a save inside a save already has the turn
+_held = threading.local()  # this thread's lock files held, by path: a save inside a save already has that turn
 
 
 def tmp_beside(path: Path) -> Path:
@@ -129,17 +130,40 @@ def _unlock(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
-def _lock_file(path: Path) -> int:
-    """The lock file's descriptor: the runtime folder's, or one beside path when that folder can't be used (another
-    user made /tmp/hpc-hub-<uid> first), so settings still save."""
+def _not_a_link(lock: Path) -> None:
+    """Windows: no reparse point (a link or junction) where the lock file is: one would send the lock elsewhere."""
+    if os.name == "nt":
+        import stat
+        try:
+            attrs = os.lstat(lock).st_file_attributes
+        except FileNotFoundError:
+            return
+        if attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise PermissionError(str(t("backend.core.lockNotAFile", path=str(lock))))
+
+
+def _lock_file(lock: Path) -> int:
+    """The lock file's descriptor, opened without following a link and only when it is a plain file of yours:
+    anything else there (a link to another file, a folder, someone else's file) is refused."""
+    import stat
+    _not_a_link(lock)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) \
+        | getattr(os, "O_NOINHERIT", 0)
     try:
-        return os.open(runtime_dir() / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
-    except (RuntimeError, OSError):
-        beside = path.parent / LOCK_BESIDE
-        fd = os.open(beside, os.O_RDWR | os.O_CREAT, 0o600)
-        if os.name != "nt":
-            os.fchmod(fd, 0o600)
-        return fd
+        fd = os.open(lock, flags, 0o600)
+    except (IsADirectoryError, PermissionError) as e:
+        raise PermissionError(str(t("backend.core.lockNotAFile", path=str(lock)))) from e
+    except OSError as e:  # ELOOP: a link where the lock file should be
+        if e.errno != errno.ELOOP:
+            raise
+        raise PermissionError(str(t("backend.core.lockNotAFile", path=str(lock)))) from e
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or (os.name != "nt" and st.st_uid != os.getuid()):
+        os.close(fd)
+        raise PermissionError(str(t("backend.core.lockNotAFile", path=str(lock))))
+    if os.name != "nt":
+        os.fchmod(fd, 0o600)
+    return fd
 
 
 def _clear_stopped(path: Path) -> None:
@@ -159,28 +183,29 @@ def _clear_stopped(path: Path) -> None:
 @contextmanager
 def saving(path: Path):
     """Held while path is written and put in place: this process's threads and HPC Hub's other processes take turns
-    (a lock on LOCK_FILE, which stays there empty), each waiting at most LOCK_WAIT. A save inside a save, in the same
-    thread, already has the turn."""
+    for path's folder (a lock on LOCK_BESIDE there, which stays there empty), each waiting at most LOCK_WAIT. A save
+    inside a save, in the same thread, already has its folder's turn, or takes that other folder's."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.parent.resolve() / LOCK_BESIDE  # the folder however it is spelled; the lock file itself never followed
     with SAVING:
-        depth = getattr(_held, "depth", 0)
-        if depth:
-            _held.depth = depth + 1
+        held = _held.__dict__.setdefault("locks", {})
+        if lock in held:
+            held[lock] += 1
             try:
                 _clear_stopped(path)
                 yield
             finally:
-                _held.depth = depth
+                held[lock] -= 1
             return
-        fd = _lock_file(path)
+        fd = _lock_file(lock)
         try:
             _lock(fd, path)
-            _held.depth = 1
+            held[lock] = 1
             try:
                 _clear_stopped(path)
                 yield
             finally:
-                _held.depth = 0
+                del held[lock]
                 _unlock(fd)
         finally:
             os.close(fd)

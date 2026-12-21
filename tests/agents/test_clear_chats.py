@@ -22,7 +22,8 @@ def test_clear_removes_only_the_kept_chat_lists(tmp_path, monkeypatch):
     assert reset_api.clear_chats() == {"lists": 2}
 
     assert chat_cache.recall("wulver\nclaude\n") is None and chat_cache.recall("wulver\ncodex\n") is None
-    assert list((cache / "hpc-hub" / "chats").iterdir()) == []
+    from hpc_hub.core.toml_file import LOCK_BESIDE
+    assert [f.name for f in (cache / "hpc-hub" / "chats").iterdir()] in ([], [LOCK_BESIDE])  # the empty save lock
     for f in others:
         assert f.read_text() == "kept", f
 

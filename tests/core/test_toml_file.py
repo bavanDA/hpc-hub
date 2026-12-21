@@ -158,7 +158,8 @@ def test_saves_go_on_when_the_runtime_folder_cant_be_used(tmp_path, monkeypatch)
 
     def taken():
         raise RuntimeError("/tmp/hpc-hub-1000 is not your folder")
-    monkeypatch.setattr(toml_file, "runtime_dir", taken)
+    from hpc_hub.core import paths
+    monkeypatch.setattr(paths, "runtime_dir", taken)
     write_atomic(tmp_path / "app.toml", "n = 1\n")
     assert (tmp_path / "app.toml").read_text() == "n = 1\n"
     lock = tmp_path / toml_file.LOCK_BESIDE
@@ -232,7 +233,8 @@ def test_a_process_without_the_runtime_folder_takes_turns_with_one_that_has_it(t
         got = _run_alone(WAIT_ONE +
                          "def taken():\n"
                          "    raise RuntimeError('not your folder')\n"
-                         "toml_file.runtime_dir = taken\n"
+                         "import hpc_hub.core.paths\n"
+                         "hpc_hub.core.paths.runtime_dir = taken\n"
                          "try:\n"
                          f"    toml_file.write_atomic(Path({str(path)!r}), 'n = 1')\n"
                          "except TimeoutError:\n"

@@ -6911,7 +6911,8 @@
       "noVault": "No safe place to keep passwords here (no vault key)",
       "notYourFolder": "{path} is not your own folder. Remove it and start HPC Hub again",
       "anotherOpen": "Another HPC Hub is open. Close it, and this one carries on by itself.",
-      "saveWaited": "{path} wasn't saved: another HPC Hub was still saving there after {seconds} s. Try again"
+      "saveWaited": "{path} wasn't saved: another HPC Hub was still saving there after {seconds} s. Try again",
+      "lockNotAFile": "Nothing was saved: {path} should be an empty file of yours that HPC Hub uses to take turns saving, but something else is there. Remove it and try again"
     },
     "settings": {
       "errors": "{first}. {rest}",

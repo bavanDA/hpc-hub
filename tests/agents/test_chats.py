@@ -92,5 +92,7 @@ def test_last_list_is_kept_and_private(tmp_path, monkeypatch):
     chat_cache.remember("wulver\nclaude\n", kept, {"home": "/home/jdoe"})
     back, extra = chat_cache.recall("wulver\nclaude\n")
     assert back == kept and extra == {"home": "/home/jdoe"}
+    from hpc_hub.core.toml_file import LOCK_BESIDE
     files = list((tmp_path / "hpc-hub" / "chats").iterdir())
-    assert len(files) == 1 and stat.S_IMODE(os.stat(files[0]).st_mode) == 0o600
+    assert all(stat.S_IMODE(os.stat(f).st_mode) == 0o600 for f in files)  # the save lock beside it too
+    assert len([f for f in files if f.name != LOCK_BESIDE]) == 1
