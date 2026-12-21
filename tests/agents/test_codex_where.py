@@ -174,3 +174,13 @@ def test_the_title_names_the_folder():
 def test_continuing_resumes_that_chat_without_the_background_server():
     line = catalog.command(catalog.CODEX, AgentSettings(command="codex"), C)
     assert f"codex resume --no-daemon {C}" in line
+
+
+def test_a_tab_named_by_its_start_and_a_random_tail_is_still_ours():
+    """Now a ChatGPT tab that started a new chat is hpchub-codex-<job>-<HHMMSS><4 hex>: its chat is still
+    found by its start, and it can still be restarted."""
+    from hpc_hub.api.methods import tools
+    assert codex_where.parse_tab("hpchub-codex-1659999-143015ab12") == ("1659999", "143015")
+    assert codex_where.parse_tab("hpchub-codex-host-1430150f9e") == ("", "143015")
+    assert codex_where.parse_tab("hpchub-codex-1659999-01a2b3c4") == ("1659999", "01a2b3c4")  # resumed: the id's start
+    assert tools.AGENT_TAB.match("hpchub-codex-1659999-143015ab12")

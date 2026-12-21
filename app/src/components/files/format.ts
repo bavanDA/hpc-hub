@@ -47,9 +47,11 @@ export const isArchive = (e: Entry) => !isDir(e) && ARCHIVES.includes(ext(e.name
 export function size(n: number): string {
   if (n < 1000) return tn('code.files.bytes', n)
   const units = ['kB', 'MB', 'GB', 'TB', 'PB']
+  const shown = (v: number) => v >= 100 ? Math.round(v) : +v.toFixed(1)
   let v = n / 1000, u = 0
-  while (v >= 1000 && u < units.length - 1) { v /= 1000; u++ }
-  return `${v >= 100 ? Math.round(v) : +v.toFixed(1)} ${units[u]}`
+  // the unit is picked on the number as shown: 999,999 bytes is "1 MB", never "1000 kB"
+  while (shown(v) >= 1000 && u < units.length - 1) { v /= 1000; u++ }
+  return `${shown(v)} ${units[u]}`
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')

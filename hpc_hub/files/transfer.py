@@ -176,6 +176,15 @@ def copy(src_ssh: SshMaster, src: str, dst_ssh: SshMaster, dest_dir: str, progre
             stall.kill(p)
     guard = stall.Guard(watch, stop, f"the copy of {posixpath.basename(src.rstrip('/'))}", lambda: progress.done,
                         getattr(dst_ssh, "log", None))
+    ended = threading.Event()
+
+    def stop_when_asked():  # a silent source (tar on a slow filesystem) sends no next piece: Stop can't wait for it
+        while not ended.is_set():
+            if progress.cancelled.wait(0.5):
+                if not ended.is_set():
+                    stop()
+                return
+    threading.Thread(target=stop_when_asked, daemon=True, name="copy-stop").start()
     try:
         while chunk := reader.stdout.read1(CHUNK):  # read1: a slow source still counts as moving
             if progress.cancelled.is_set():
@@ -184,6 +193,8 @@ def copy(src_ssh: SshMaster, src: str, dst_ssh: SshMaster, dest_dir: str, progre
             progress.done += len(chunk)
             watch.saw(progress.done)
             on_update(progress)
+        if progress.cancelled.is_set():  # the source ended because Stop killed it
+            raise TransferError(t("backend.files.cancelled"))
         writer.stdin.close()
         if (code := reader.wait()) != 0:
             err = reader.stderr.read().decode(errors="replace").strip()
@@ -197,10 +208,12 @@ def copy(src_ssh: SshMaster, src: str, dst_ssh: SshMaster, dest_dir: str, progre
             if p.poll() is None:
                 p.kill()
         progress.error = (stall.message(watch.limit, "copy") if guard.fired.is_set()
+                          else t("backend.files.cancelled") if progress.cancelled.is_set()
                           else message(e) if not isinstance(e, BrokenPipeError)
                           else t("backend.files.destinationClosed"))
         raise TransferError(progress.error) from e
     finally:
+        ended.set()
         guard.end()
         progress.finished = True
         on_update(progress)

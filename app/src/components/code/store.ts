@@ -205,7 +205,7 @@ export async function saveFile(key: string, force = false): Promise<SaveOutcome>
   const text = f.text
   try {
     const r = await call<SaveResult>('code.save',
-      { cluster: f.cluster, path: f.path, text, base_sha: f.sha, force })
+      { cluster: f.cluster, path: f.path, text, base_sha: f.sha, eol: f.eol, force })
     if (!r.saved) return { saved: false, conflict: true, sha: r.sha, mtime: r.mtime }
     const now = getFile(key)
     if (now) patch(key, { saved: text, sha: r.sha, mtime: r.mtime, error: '' })

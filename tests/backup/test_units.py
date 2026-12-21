@@ -72,11 +72,11 @@ def test_classify(path, kind):
 def test_summary_reads_odd_names_and_never_opens_files(tmp_path):
     def rec(path, days_old, size=10, kind="f", target=""):
         t = NOW - days_old * DAY
-        return "\x1f".join(map(str, [t, t, t, "-", size, 8, 1, kind, target, path])).encode() + b"\0"
+        return "\x1f".join(map(str, [t, t, t, "-", size, 8, 1, kind, target])).encode() + b"\0" + path.encode() + b"\0"
 
     names = ["a/new\nline.csv", "a/tab\tname.csv", "a/-rf", "a/résumé.md", "a/fresh.csv"]
     data = b"".join(rec(n, 1 if "fresh" in n else 40) for n in names) + rec("a/out", 40, kind="l", target="/etc")
-    data += "\x1f".join(["1", "1", "1", "-", "1", "0", "1", "f", "", "a/bad\udcffbyte"]).encode(
+    data += "\x1f".join(["1", "1", "1", "-", "1", "0", "1", "f", ""]).encode() + b"\0" + "a/bad\udcffbyte".encode(
         "utf-8", "surrogateescape") + b"\0"
     args = {"days": 30, "basis": "oldest", "horizon": 14, "now": NOW, "depth": 3, "busy": ["a"], "expected": 0,
             "scratch": str(tmp_path), "id": "x"}
@@ -86,6 +86,31 @@ def test_summary_reads_odd_names_and_never_opens_files(tmp_path):
     assert f["path"] == "a" and f["links_out"] == 1 and f["busy"]
     listed = [os.fsdecode(r).split("\x1f")[-1] for r in (tmp_path / "files.list0").read_bytes().split(b"\0") if r]
     assert set(names) <= set(listed) and "a/bad\udcffbyte" in listed
+
+
+@pytest.mark.parametrize("target", ["/elsewhere\x1f40\x1fb/c", "\x1f", "t\x1f\x1f"])
+def test_a_link_whose_target_holds_the_separator_keeps_its_record(tmp_path, target):
+    """a link whose target holds \\x1f; the scan's records (find's
+    real output, as the job runs it) still name each file as it is, the link as a link."""
+    import shutil
+    import subprocess
+    if not shutil.which("find") or subprocess.run(["find", "--version"], capture_output=True).returncode:
+        pytest.skip("GNU find runs the scan on the cluster")
+    scratch = tmp_path / "scratch"
+    (scratch / "a").mkdir(parents=True)
+    os.symlink(target, scratch / "a" / "link")
+    (scratch / "a" / "f.csv").write_text("x")
+    walk = scan.walk_command(str(scratch), True, Purge(days=0), 14, 0, 60)
+    stream = subprocess.run(["bash", "-c", walk], capture_output=True, env={**os.environ, "S": str(scratch)}).stdout
+    out = tmp_path / "out"
+    out.mkdir()
+    args = {"days": 30, "basis": "oldest", "horizon": 14, "now": NOW, "depth": 3, "busy": [], "expected": 0,
+            "scratch": str(scratch), "id": "x"}
+    s = summarize.summarize(io.BytesIO(stream), args, str(out))
+    listed = sorted(os.fsdecode(r).split("\x1f", 5)[5] for r in (out / "files.list0").read_bytes().split(b"\0") if r)
+    kinds = sorted(os.fsdecode(r).split("\x1f", 5)[4] for r in (out / "files.list0").read_bytes().split(b"\0") if r)
+    assert s["files"] == 2 and listed == ["a/f.csv", "a/link"] and kinds == ["f", "l"], (listed, kinds)
+    assert s["folders"][0]["links_out"] == 1
 
 
 def test_remote_scripts_run_on_old_python():
@@ -288,3 +313,13 @@ def test_the_demo_shows_the_fixtures():
     found = dict(re.findall(r"^export const (\w+): \w+ = (.*)$", text, re.M))
     assert {k: json.loads(v) for k, v in found.items()} == {n: fixture(f"{n}.json")
                                                              for n in ("summary", "plan", "result")}
+
+
+def test_a_record_with_an_empty_path_keeps_the_next_ones_in_step():
+    """find prints the start folder itself with an empty %P (a link given as the place to scan): that record still
+    takes its own path item, so the records after it pair as they are."""
+    def head(kind="f", target=""):
+        return "\x1f".join(["1", "2", "3", "4", "10", "8", "1", kind, target])
+    stream = io.BytesIO("\0".join([head("l", "/elsewhere"), "", head(), "a/b.csv", head(), "c.txt", ""]).encode())
+    got = [(f[7], path) for f, path in summarize.entries(stream)]
+    assert got == [("l", ""), ("f", "a/b.csv"), ("f", "c.txt")]

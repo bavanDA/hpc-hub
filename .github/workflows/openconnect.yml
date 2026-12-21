@@ -1,0 +1,70 @@
+name: openconnect
+
+# The openconnect the Windows and macOS apps ship is built only from the locks in packaging/vpn/ (see
+# packaging/openconnect_pins.py). This builds it on both, with no secrets, whenever its scripts or locks change, so a
+# change is tried before a release needs it; and checks each week that every locked file can still be fetched with
+# its SHA-256, and that the locks are not behind the repositories (a newer GnuTLS, say, comes in only by a re-lock:
+# python packaging/openconnect_pins.py lock windows / lock macos, then review the change).
+on:
+  pull_request:
+    paths:
+      - "packaging/fetch_openconnect_*.sh"
+      - "packaging/vpn/**"
+      - "packaging/openconnect_pins.py"
+      - ".github/workflows/openconnect.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openconnect-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  locks:
+    name: openconnect-locks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Every locked file can be fetched, with its SHA-256
+        run: python packaging/openconnect_pins.py verify
+      # behind on a pull request: a note; on the weekly run: red, until someone makes the locks again
+      - name: The locks are not behind MSYS2, Homebrew and curl.se
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        run: python packaging/openconnect_pins.py outdated
+
+  macos:
+    name: openconnect-macos
+    runs-on: macos-15
+    timeout-minutes: 15  # dylibbundler waits for an answer if it can't find a library
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: openconnect from the locked bottles
+        run: bash packaging/fetch_openconnect_macos.sh
+
+  windows:
+    name: openconnect-windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          update: false
+      - name: openconnect built from the locked MSYS2 packages
+        shell: msys2 {0}
+        run: bash packaging/fetch_openconnect_windows.sh

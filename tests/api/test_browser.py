@@ -144,10 +144,11 @@ def test_why_no_profiles_goes_to_the_log_once(chrome, monkeypatch):
     assert len(said) == 2 and "profile list" in said[1]
 
 
-def test_open_here_uses_default_chrome_profile_only_when_enabled(chrome, tmp_path, monkeypatch):
+def test_open_page_uses_default_chrome_profile_only_when_enabled(chrome, tmp_path, monkeypatch):
     monkeypatch.setattr(downloads, "downloads", lambda **_: tmp_path / "Downloads")
     monkeypatch.setattr(downloads.sys, "platform", "linux")
-    page = downloads.cluster_folder("wulver") / "index.html"
+    page = downloads.cluster_folder("wulver") / "pages" / "out-1a2b3c" / "index.html"
+    page.parent.mkdir(parents=True)
     page.write_text("<h1>hi</h1>")
 
     # off: Chrome's Local State is never read, and the system opener runs
@@ -156,11 +157,11 @@ def test_open_here_uses_default_chrome_profile_only_when_enabled(chrome, tmp_pat
     monkeypatch.setattr(downloads.subprocess, "Popen", lambda argv, **_: opened.append(argv) or done)
     orig_find = browser.find
     monkeypatch.setattr(browser, "find", lambda *a: pytest.fail("Chrome's Local State was read"))
-    files_local.open_here(str(page))
+    files_local.open_page(str(page))
     assert opened == [["xdg-open", str(page)]]
 
     # on with default "Uni": opens the saved HTML file in Uni's Chrome profile
     monkeypatch.setattr(browser, "find", orig_find)
     config.save_app(config.AppSettings(chrome_profiles=True, browser_profile="Uni"), config.APP_FILE)
-    files_local.open_here(str(page))
+    files_local.open_page(str(page))
     assert opened[-1] == ["google-chrome", "--profile-directory=Profile 2", "--", page.resolve().as_uri()]
