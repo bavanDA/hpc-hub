@@ -23,12 +23,13 @@ SYS32 = r"C:\Windows\System32"
 USER_HELPER = r"C:\Users\Ann Lee\AppData\Local\HPC Hub\vpn\hpc-hub-vpn-helper.exe"
 BUNDLE = r"C:\Users\Ann Lee\AppData\Local\HPC Hub\vpn"
 SHA = hashlib.sha256(b"the helper").hexdigest()
+STAGE = r"C:\Program Files\HPC Hub VPN setup"
 ARGS = ["install", "--user", "S-1-5-21-1-2-3-1001", "--from", BUNDLE, "--gateway", "vpn.njit.edu",
         "--pin", "vpn.njit.edu=pin-sha256:ab+/cd="]
 
 
 def windows():
-    return vpn_helper.windows_elevation(USER_HELPER, ARGS, SHA, SYS32)
+    return vpn_helper.windows_elevation(USER_HELPER, ARGS, SHA, SYS32, STAGE)
 
 
 def commands(line: str) -> list[str]:
@@ -55,8 +56,7 @@ def test_windows_runs_only_system_programs_and_the_admin_only_copy():
     helper in the app's folder is only ever read, by copy."""
     _, params = windows()
     line = params[len('/d /v:off /s /c "'):-1]
-    stage = vpn_helper.STAGE_WINDOWS
-    assert stage.startswith("C:\\Program Files\\")
+    stage = STAGE
     for command in commands(line):
         builtin = command in {"if", "md", "copy", "rd", "exit"}
         assert builtin or command.startswith((SYS32 + "\\", stage + "\\")), command
@@ -70,6 +70,31 @@ def test_windows_runs_only_system_programs_and_the_admin_only_copy():
     assert f"|| (rd /s /q \"{stage}\" & exit {vpn_helper.NOT_THE_HELPER})" in line
 
 
+def test_windows_locks_the_stage_to_administrators_before_the_copy():
+    """md makes the folder with Program Files' rights, which let Users read it: the copy would show what the elevated
+    step read. icacls keeps Administrators and SYSTEM only, in the same && chain, before anything is copied."""
+    _, params = windows()
+    lock = (f'md "{STAGE}" && "{SYS32}\\icacls.exe" "{STAGE}" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F"'
+            ' "*S-1-5-18:(OI)(CI)F" >nul && copy /y /b')
+    assert lock in params
+    assert params.index(lock) < params.index("-hashfile")
+
+
+@pytest.mark.parametrize("unc", [r"\\server\share\vpn", r"\\?\C:\Users\a\vpn", r"\\.\pipe\vpn", "//server/share/vpn"])
+def test_windows_refuses_a_network_or_device_path(unc):
+    with pytest.raises(VpnError, match="another folder"):
+        vpn_helper.windows_elevation(unc + "\\hpc-hub-vpn-helper.exe", ARGS, SHA, SYS32, STAGE)
+    with pytest.raises(VpnError, match="another folder"):
+        vpn_helper.windows_elevation(USER_HELPER, ["--from", unc], SHA, SYS32, STAGE)
+
+
+def test_windows_stage_is_in_the_computers_program_files():
+    assert vpn_helper.windows_stage(r"D:\Programs") == r"D:\Programs\HPC Hub VPN setup"
+    for odd in ("Programs", r"\\server\share", ""):
+        with pytest.raises(VpnError):
+            vpn_helper.windows_stage(odd)
+
+
 def test_windows_never_pipes_or_names_the_users_environment():
     """A pipe makes cmd start %COMSPEC%, and %...% is the environment of whoever allowed the prompt."""
     _, params = windows()
@@ -79,19 +104,25 @@ def test_windows_never_pipes_or_names_the_users_environment():
 
 def test_windows_quotes_each_argument_on_its_own():
     _, params = windows()
-    run = params[params.index('"C:\\Program Files\\HPC Hub VPN setup\\hpc-hub-vpn-helper.exe" "install"'):]
+    run = params[params.index(f'"{STAGE}\\hpc-hub-vpn-helper.exe" "install"'):]
     for a in ARGS:
         assert f'"{a}"' in run
-    folder = vpn_helper.windows_elevation(USER_HELPER, ["--from", "C:\\odd\\"], SHA, SYS32)[1]
+    folder = vpn_helper.windows_elevation(USER_HELPER, ["--from", "C:\\odd\\"], SHA, SYS32, STAGE)[1]
     assert '"C:\\odd\\\\"' in folder  # a trailing backslash would swallow the closing quote
 
 
 @pytest.mark.parametrize("odd", ["C:\\Users\\a%PATH%b\\vpn", 'C:\\Users\\a"b\\vpn', "C:\\Users\\a\nb", "x\x00"])
 def test_windows_refuses_a_path_cmd_would_change(odd):
     with pytest.raises(VpnError, match="another folder"):
-        vpn_helper.windows_elevation(odd + "\\hpc-hub-vpn-helper.exe", ARGS, SHA, SYS32)
+        vpn_helper.windows_elevation(odd + "\\hpc-hub-vpn-helper.exe", ARGS, SHA, SYS32, STAGE)
     with pytest.raises(VpnError):
-        vpn_helper.windows_elevation(USER_HELPER, ["--from", odd], SHA, SYS32)
+        vpn_helper.windows_elevation(USER_HELPER, ["--from", odd], SHA, SYS32, STAGE)
+
+
+def test_a_gateway_or_pin_cmd_would_change_is_named_as_such():
+    with pytest.raises(VpnError) as e:
+        vpn_helper.windows_elevation(USER_HELPER, ["--gateway", "vpn%x%.example.edu"], SHA, SYS32, STAGE)
+    assert "vpn%x%.example.edu" in str(e.value) and "another folder" not in str(e.value)
 
 
 @pytest.mark.parametrize(("sha", "system32"), [
@@ -100,7 +131,7 @@ def test_windows_refuses_a_path_cmd_would_change(odd):
 ])
 def test_windows_needs_a_sha256_and_an_absolute_system_folder(sha, system32):
     with pytest.raises(ValueError):
-        vpn_helper.windows_elevation(USER_HELPER, ARGS, sha, system32)
+        vpn_helper.windows_elevation(USER_HELPER, ARGS, sha, system32, STAGE)
 
 
 def test_windows_finds_the_hash_in_either_certutil_layout():
@@ -112,7 +143,7 @@ def test_windows_finds_the_hash_in_either_certutil_layout():
 def test_windows_command_fits_cmds_line_limit():
     gateways = [a for g in sorted(vpn_helper.KNOWN_GATEWAYS) for a in ("--gateway", g)]
     domains = [a for d in sorted(vpn_helper.KNOWN_DOMAINS) for a in ("--domain", d)]
-    program, params = vpn_helper.windows_elevation(USER_HELPER, ARGS + gateways + domains, SHA, SYS32)
+    program, params = vpn_helper.windows_elevation(USER_HELPER, ARGS + gateways + domains, SHA, SYS32, STAGE)
     assert len(program) + len(params) < 8000
 
 
@@ -125,7 +156,8 @@ def test_macos_runs_apples_programs_by_absolute_path_with_an_empty_environment()
     assert argv[2].startswith('do shell script "/usr/bin/env -i /bin/sh -c ')
     assert argv[2].endswith('" with administrator privileges')
     line = vpn_helper.macos_shell("/x/hpc-hub-vpn-helper", ["install"], SHA)
-    for tool in ("/usr/bin/mktemp -d", "/bin/cat", "/usr/bin/shasum -a 256", "/bin/chmod 0700", "/bin/rm -rf"):
+    for tool in ("/usr/bin/mktemp -d", f"/usr/bin/head -c {vpn_helper.MAX_HELPER}", "/usr/bin/shasum -a 256",
+                 "/bin/chmod 0700", "/bin/rm -rf"):
         assert tool in line
     assert "/Library/Application Support/HPC Hub VPN setup.XXXXXX" in line
 
@@ -178,6 +210,51 @@ def test_macos_says_when_it_cant_make_the_copy(tmp_path):
     assert res.returncode == vpn_helper.NOT_STAGED and not out.exists()
 
 
+@needs_sh
+def test_macos_copies_at_most_the_helpers_largest_size(tmp_path):
+    """A copy stops at max_bytes (head -c): one bigger is cut short, so its SHA-256 differs and nothing runs."""
+    helper, out = tmp_path / "hpc-hub-vpn-helper", tmp_path / "ran.txt"
+    sha = hashlib.sha256(_fake_helper(helper, out)).hexdigest()
+    stage = str(tmp_path / "stage.XXXXXX")
+    line = vpn_helper.macos_shell(str(helper), ["install"], sha, stage, max_bytes=helper.stat().st_size - 1)
+    res = subprocess.run(["/bin/sh", "-c", line], capture_output=True, text=True, timeout=30)
+    assert res.returncode == vpn_helper.NOT_THE_HELPER and not out.exists()
+
+
+def _elevated_windows() -> bool:
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+@pytest.mark.skipif(not _elevated_windows(), reason="Windows, as an administrator (as CI runs): the stage is locked "
+                    "to Administrators, so an account that isn't one can't copy into it")
+def test_windows_runs_the_line_it_builds(tmp_path):
+    """The line itself, run by cmd.exe without a prompt, with the stage in a temporary folder and a copy of cmd.exe
+    as the helper: the copy runs and the stage is gone; one changed byte and nothing runs (90)."""
+    sys32 = vpn_helper._system32()
+    helper = tmp_path / "app" / "hpc-hub-vpn-helper.exe"
+    helper.parent.mkdir()
+    shutil.copyfile(Path(sys32) / "cmd.exe", helper)
+    stage = tmp_path / "HPC Hub VPN setup"
+
+    def run(args):
+        sha = hashlib.sha256(Path(sys32, "cmd.exe").read_bytes()).hexdigest()
+        program, params = vpn_helper.windows_elevation(str(helper), args, sha, sys32, str(stage))
+        return subprocess.run(f'"{program}" {params}', capture_output=True, text=True, timeout=120).returncode
+
+    assert run(["/d", "/c", "exit 0"]) == 0
+    assert not stage.exists()
+    assert run(["/d", "/c", "exit 3"]) == 1  # the helper failed
+    assert not stage.exists()
+    body = bytearray(helper.read_bytes())
+    body[-1] ^= 1
+    helper.write_bytes(bytes(body))
+    assert run(["/d", "/c", "exit 0"]) == vpn_helper.NOT_THE_HELPER
+    assert not stage.exists()
+
+
 # -- before any prompt ----------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -188,6 +265,7 @@ def shipped(tmp_path, monkeypatch):
     monkeypatch.setattr(vpn_helper, "bundle", lambda: tmp_path)
     monkeypatch.setattr(vpn_helper, "_user_id", lambda: "S-1-5-21-1")
     monkeypatch.setattr(vpn_helper, "_system32", lambda: SYS32)
+    monkeypatch.setattr(vpn_helper, "_program_files", lambda: r"D:\Programs")
     monkeypatch.setattr(vpn_helper, "HELPER_SHA256", SHA)
     monkeypatch.setattr(vpn_helper, "WINDOWS", True)
     elevated = []
@@ -202,6 +280,7 @@ def test_windows_install_elevates_cmd_with_the_builds_sha256(shipped):
     [(exe, params)] = elevated
     assert exe == SYS32 + "\\cmd.exe"
     assert f'copy /y /b "{program}"' in params and f'/c:"{SHA}"' in params
+    assert 'md "D:\\Programs\\HPC Hub VPN setup" && ' in params  # the computer's own Program Files
 
 
 def test_a_build_without_the_helpers_sha256_sets_nothing_up(shipped, monkeypatch):
@@ -232,8 +311,9 @@ def test_a_copy_the_elevated_step_refuses_says_so(shipped, monkeypatch):
 
 
 def test_the_built_in_sha256_is_empty_in_the_source_and_written_by_the_build():
-    from hpc_hub.connect import vpn_helper_sha256
-    assert vpn_helper_sha256.SHA256 == ""  # packaging/pin_vpn_helper.py fills it in the release build only
+    pins = (ROOT / "packaging" / "backend_pins.py").read_text(encoding="utf-8")
+    assert 'VPN_HELPER_SHA256 = ""' in pins  # packaging/pin_vpn_helper.py fills it in the release build only
+    assert not list((ROOT / "hpc_hub").rglob("*pins*.py")), "never in the package a quick fix replaces"
     build = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
     pin = build.index("python packaging/pin_vpn_helper.py \"app/src-tauri/vpn/hpc-hub-vpn-helper$exe\"")
     assert build.index("cargo build --release --manifest-path app/vpn-helper/Cargo.toml\n") < pin
@@ -249,7 +329,8 @@ def test_the_permission_question_says_what_the_prompt_shows(monkeypatch):
     asked = []
     v = vpn_helper.HelperVpn(config.default_clusters()[0], lambda line: None,
                              lambda title, text: asked.append(text) or False)
-    for windows, words in ((True, ["Windows Command Processor", "Microsoft Windows", "Unknown publisher"]),
+    for windows, words in ((True, ["Windows Command Processor", "Microsoft Windows", "Unknown publisher",
+                                   "Show more details", "HPC Hub VPN setup"]),
                            (False, ["osascript"])):
         monkeypatch.setattr(vpn_helper, "WINDOWS", windows)
         with pytest.raises(VpnError):
@@ -275,7 +356,13 @@ def test_removing_the_helper_runs_the_checked_copy_too(monkeypatch):
 
     monkeypatch.setattr(vpn_helper, "run_elevated", refused)
     reset.remove_vpn_helper(notes.append)
-    assert any(t("backend.vpn.helperNotOurs") in n for n in notes)
+    assert notes[-1] == f"The VPN helper was left in place: {t('backend.vpn.helperNotOurs')}"
+    monkeypatch.setattr(vpn_helper, "run_elevated", lambda args: (1, "launchctl bootout failed"))
+    reset.remove_vpn_helper(notes.append)
+    assert notes[-1] == "The VPN helper was left in place (exit code 1): launchctl bootout failed"
+    monkeypatch.setattr(vpn_helper, "run_elevated", lambda args: (1, "0:1: execution error: User canceled. (-128)"))
+    reset.remove_vpn_helper(notes.append)
+    assert notes[-1] == "The VPN helper was left in place (permission was not given)"
 
 
 # -- the build's SHA-256 -------------------------------------------------------------------------------------------
@@ -290,14 +377,14 @@ def _pin_module():
 
 def test_the_build_writes_the_helpers_sha256_and_checks_the_shipped_copy(tmp_path):
     pin = _pin_module()
-    module = tmp_path / "vpn_helper_sha256.py"
-    shutil.copy(ROOT / "hpc_hub" / "connect" / "vpn_helper_sha256.py", module)
+    module = tmp_path / "backend_pins.py"
+    shutil.copy(ROOT / "packaging" / "backend_pins.py", module)
     helper = tmp_path / "hpc-hub-vpn-helper"
     helper.write_bytes(b"the helper")
     assert not pin.check(helper, module), "an empty SHA-256 matches nothing"
     assert pin.pin(helper, module) == SHA
     text = module.read_text(encoding="utf-8")
-    assert f'SHA256 = "{SHA}"' in text and '"""The SHA-256' in text
+    assert f'VPN_HELPER_SHA256 = "{SHA}"' in text and "def refuses" in text
     assert pin.check(helper, module)
     helper.write_bytes(b"changed")
     assert not pin.check(helper, module)
@@ -305,6 +392,114 @@ def test_the_build_writes_the_helpers_sha256_and_checks_the_shipped_copy(tmp_pat
     res = subprocess.run([sys.executable, str(ROOT / "packaging" / "pin_vpn_helper.py"), "--check", str(helper)],
                          capture_output=True, text=True, env=env, timeout=60)
     assert res.returncode == 1  # the repository's own module is empty
+
+
+def _quick_fix_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("quick_fix_for_pins", ROOT / "packaging" / "quick_fix.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_a_quick_fix_can_neither_change_nor_blank_the_built_in_sha256(tmp_path):
+    """The frozen backend imports backend_pins before a quick fix's py/ goes first on the path (packaging/backend.py),
+    and vpn_helper reads it from there: the fix's own hpc_hub, or a backend_pins of its own, changes nothing."""
+    pin, quick_fix = _pin_module(), _quick_fix_module()
+    frozen = tmp_path / "frozen"
+    frozen.mkdir()
+    shutil.copy(ROOT / "packaging" / "backend_pins.py", frozen / "backend_pins.py")
+    helper = tmp_path / "helper"
+    helper.write_bytes(b"the helper")
+    pinned = pin.pin(helper, frozen / "backend_pins.py")
+    (tmp_path / "dist").mkdir()
+    fix_zip = tmp_path / "fix.zip"
+    quick_fix.pack(fix_zip, tmp_path / "dist", ROOT / "hpc_hub", "0.0.0-beta.1", 1)
+    import zipfile
+    with zipfile.ZipFile(fix_zip) as z:
+        assert not [n for n in z.namelist() if "pins" in n.rsplit("/", 1)[-1]]
+        z.extractall(tmp_path / "fix")
+    fix = tmp_path / "fix" / "py"
+    planted = tmp_path / "planted"
+    shutil.copytree(fix, planted)
+    (planted / "backend_pins.py").write_text('VPN_HELPER_SHA256 = ""\n', encoding="utf-8")
+    code = ("import sys, json; sys.path[:0] = [sys.argv[1]]; import backend_pins; "
+            "refused = backend_pins.refuses(sys.argv[2]); sys.path.insert(0, sys.argv[2]); "
+            "from hpc_hub.connect import vpn_helper; "
+            "print(json.dumps([vpn_helper.HELPER_SHA256, refused, vpn_helper.__file__]))")
+    for folder, refused in ((fix, False), (planted, True)):
+        res = subprocess.run([sys.executable, "-c", code, str(frozen), str(folder)], capture_output=True, text=True,
+                             timeout=120, cwd=tmp_path)
+        assert res.returncode == 0, res.stderr[-2000:]
+        seen, was_refused, where = json.loads(res.stdout.strip().splitlines()[-1])
+        assert seen == pinned and was_refused is refused
+        assert Path(where).is_relative_to(folder), "the fix's own vpn_helper ran, with the frozen pin"
+    assert quick_fix.needs_build(["packaging/backend_pins.py"]) == ["packaging/backend_pins.py"]
+
+
+def test_packing_refuses_a_quick_fix_that_carries_the_pins(tmp_path):
+    quick_fix = _quick_fix_module()
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "backend_pins.py").write_text('VPN_HELPER_SHA256 = ""\n', encoding="utf-8")
+    with pytest.raises(SystemExit, match="backend_pins"):
+        quick_fix.pack(tmp_path / "fix.zip", tmp_path / "dist", ROOT / "hpc_hub", "0.0.0-beta.1", 1)
+
+
+def test_without_the_frozen_pins_nothing_is_trusted(monkeypatch):
+    """Run from source (no packaging/backend.py), or with a module of that name from anywhere but sys.modules."""
+    monkeypatch.delitem(sys.modules, "backend_pins", raising=False)
+    assert vpn_helper.built_in_sha256() == ""
+    fake = type(sys)("backend_pins")
+    fake.VPN_HELPER_SHA256 = SHA
+    monkeypatch.setitem(sys.modules, "backend_pins", fake)
+    assert vpn_helper.built_in_sha256() == SHA
+    fake.VPN_HELPER_SHA256 = "not a sha"
+    assert vpn_helper.built_in_sha256() == ""
+
+
+def test_the_backend_imports_the_pins_before_any_quick_fix():
+    backend = (ROOT / "packaging" / "backend.py").read_text(encoding="utf-8")
+    assert backend.index("import backend_pins") < backend.index("sys.path.insert(0, FIX)")
+    assert "backend_pins.refuses(FIX)" in backend
+    spec = (ROOT / "packaging" / "backend.spec").read_text(encoding="utf-8")
+    assert '"backend_pins"' in spec  # in the PYZ, not a data file under _MEIPASS (a %TEMP% folder)
+
+
+# -- the helper's own build ---------------------------------------------------------------------------------------
+
+def test_the_windows_helper_carries_its_c_runtime():
+    """Built with +crt-static, so the elevated copy loads no VCRUNTIME140.dll from a folder on the user's PATH; the
+    build checks its imports."""
+    build = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+    step = build[build.index("- name: VPN helper\n"):]
+    step = step[:step.index("- name:", 10)]
+    assert "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static" in step
+    assert ("python packaging/pe_imports.py --no-vc-runtime app/src-tauri/vpn/hpc-hub-vpn-helper.exe"
+            " app/src-tauri/vpn/hpc-hub-vpn-tunnel.exe") in build
+
+
+def _pe_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pe_imports", ROOT / "packaging" / "pe_imports.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_import_check_names_the_c_runtime_dlls():
+    pe = _pe_module()
+    assert pe.vc_runtime(["KERNEL32.dll", "VCRUNTIME140.dll", "msvcp140.dll", "api-ms-win-crt-heap-l1-1-0.dll"]) == [
+        "VCRUNTIME140.dll", "msvcp140.dll"]
+    assert pe.vc_runtime(["KERNEL32.dll", "ntdll.dll", "bcryptprimitives.dll"]) == []
+    with pytest.raises(ValueError):
+        pe.imports(b"not a program")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="reads a Windows program")
+def test_the_import_check_reads_a_windows_program():
+    pe = _pe_module()
+    names = [n.lower() for n in pe.imports((Path(vpn_helper._system32()) / "cmd.exe").read_bytes())]
+    assert "kernel32.dll" in names or any(n.startswith("api-ms-win-") for n in names)
 
 
 # -- the Windows installer ---------------------------------------------------------------------------------------

@@ -85,7 +85,7 @@ def test_uninstalling_removes_the_vpn_helper_but_an_update_does_not():
     assert "${If} $UpdateMode <> 1" in text
     assert '${FileExists} "$PROGRAMFILES64\\HPC Hub VPN\\hpc-hub-vpn-helper.exe"' in text
     helper = (ROOT / "app" / "vpn-helper" / "src" / "main.rs").read_text(encoding="utf-8")
-    assert 'pub const DIR: &str = r"C:\\Program Files\\HPC Hub VPN";' in helper  # where the hook looks
+    assert 'program_files()?.join("HPC Hub VPN")' in helper  # where the hook looks: Windows' own Program Files
 
 
 def test_removing_the_helper_runs_only_windows_own_programs_as_admin():
@@ -102,5 +102,7 @@ def test_removing_the_helper_runs_only_windows_own_programs_as_admin():
                         (ROOT / "app" / "vpn-helper" / "src" / "windows.rs").read_text(encoding="utf-8")).group(1)
     assert f'"$SYSDIR\\sc.exe" stop {service} >nul & "$SYSDIR\\sc.exe" delete {service} >nul' in line
     assert 'rd /s /q "$PROGRAMFILES64\\HPC Hub VPN"' in line
+    assert 'rd /s /q "$PROGRAMFILES64\\HPC Hub VPN setup"' in line  # a setup's copy left by a stopped computer
+    assert line.count("%") == 1  # the loop's own name, never a pair the environment could fill in
     assert "|" not in line  # a pipe starts %COMSPEC%, which the user's environment names
     assert len(line.replace("$SYSDIR", "C:\\Windows\\System32").replace("$PROGRAMFILES64", "C:\\Program Files")) < 1000
