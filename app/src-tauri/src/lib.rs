@@ -7,7 +7,9 @@ mod backend;
 mod clipboard_files;
 pub mod fonts;
 mod hostenv;
+mod ipc;
 mod links;
+mod psl;
 mod pty;
 mod quickfix;
 mod screen_fit;
@@ -19,21 +21,24 @@ use tauri::{Manager, RunEvent};
 /// Before an update is installed: stop the backend, so the installer can replace its program (Windows can't replace
 /// a running .exe). Connections on the cluster (tmux, jobs) keep running; the new version picks them up.
 #[tauri::command]
-fn update_ready(app: tauri::AppHandle) {
+fn update_ready(webview: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
+    crate::ipc::main_window(&webview)?;
     backend::stop(&app);
+    Ok(())
 }
 
 /// After an update: HPC Hub starts again. On Linux (the AppImage) the new copy starts once this one has quit, the
 /// way the desktop starts it: Tauri's own restart starts it while this copy still runs and with the AppImage's
 /// settings (2026-12-04 owner: "when the app get update, it won't open auto"). Elsewhere, Tauri's restart.
 #[tauri::command]
-fn restart_app(app: tauri::AppHandle) {
+fn restart_app(webview: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
+    crate::ipc::main_window(&webview)?;
     #[cfg(target_os = "linux")]
     if let Some(image) = std::env::var_os("APPIMAGE") {
         match start_after_exit(&image) {
             Ok(()) => {
                 app.exit(0);
-                return;
+                return Ok(());
             }
             Err(e) => applog::note(&format!(
                 "the updated AppImage can't be started after this one quits: {e}"
@@ -41,6 +46,7 @@ fn restart_app(app: tauri::AppHandle) {
         }
     }
     app.request_restart();
+    Ok(())
 }
 
 /// $1: this copy's process, $2: the program. Waits for $1 to end (a zombie counts as ended: it holds nothing), at
@@ -88,6 +94,7 @@ const BETA_UPDATES: &str = "https://github.com/bavanDA/hpc-hub/releases/download
 /// answers (the update kept in the resources table under rid), so the window downloads and installs it the same way.
 #[tauri::command]
 async fn check_beta_update(webview: tauri::Webview) -> Result<Option<serde_json::Value>, String> {
+    crate::ipc::main_window(&webview)?;
     use tauri_plugin_updater::UpdaterExt;
     let url = tauri::Url::parse(BETA_UPDATES).map_err(|e| e.to_string())?;
     let updater = webview
@@ -106,6 +113,7 @@ async fn check_beta_update(webview: tauri::Webview) -> Result<Option<serde_json:
 /// release's; the first that has this version or a newer one.
 #[tauri::command]
 async fn check_reinstall(webview: tauri::Webview, beta: bool) -> Result<Option<serde_json::Value>, String> {
+    crate::ipc::main_window(&webview)?;
     use tauri_plugin_updater::UpdaterExt;
     let mut files = vec![];
     if beta {

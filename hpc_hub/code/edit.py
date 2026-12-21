@@ -17,7 +17,8 @@ MAX_FOUND = 5000
 SKIP_DIRS = (".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache",
              ".ipynb_checkpoints", ".tox", "build", "dist")
 
-SHA = '{ sha256sum -- "$1" 2>/dev/null || shasum -a 256 -- "$1"; } | cut -d" " -f1'
+# from stdin: GNU sha256sum starts its line with a backslash when the file name has one (or a newline)
+SHA = '{ sha256sum < "$1" 2>/dev/null || shasum -a 256 < "$1"; } | cut -d" " -f1'
 
 # $1 path, $2 limit: "META size mtime writable sha", then the bytes (the end of a big file) as base64
 OPEN_SH = rf"""
@@ -44,12 +45,15 @@ replace_file "$1" || exit 1
 echo "SAVED $(state "$1")"
 """
 
-# each path: "path<TAB>exists<TAB>size<TAB>mtime<TAB>sha"
+# each path, by its place in the arguments (a name can hold a tab or a newline):
+# "index<TAB>exists<TAB>size<TAB>mtime<TAB>sha"
 STAT_SH = rf"""
+i=0
 for p in "$@"; do
   set -- "$p"
-  if [ -f "$1" ]; then printf '%s\t1\t%s\t%s\n' "$1" "$(stat -L -c '%s	%Y' -- "$1")" "$({SHA})"
-  else printf '%s\t0\t0\t0\t\n' "$1"; fi
+  if [ -f "$1" ]; then printf '%s\t1\t%s\t%s\n' "$i" "$(stat -L -c '%s	%Y' -- "$1")" "$({SHA})"
+  else printf '%s\t0\t0\t0\t\n' "$i"; fi
+  i=$((i + 1))
 done
 """
 
@@ -98,12 +102,15 @@ def decode(data: bytes, size: int, limit: int, can_write: bool) -> tuple[str, st
         reason = t("backend.code.tooBig", size=_mb(limit))
     elif not can_write:
         reason = t("backend.code.noWrite")
-    eol = "crlf" if "\r\n" in text else "lf"
-    return text.replace("\r\n", "\n"), eol, lossy, reason
+    # crlf only when every line ends in CRLF; a file with mixed line ends stays as it is (eol lf, its CRs kept in
+    # the text), so saving it unchanged writes the same bytes
+    lf = text.count("\n")
+    eol = "crlf" if lf and text.count("\r\n") == lf else "lf"
+    return (text.replace("\r\n", "\n") if eol == "crlf" else text), eol, lossy, reason
 
 
 def encode(text: str, eol: str) -> bytes:
-    text = text.replace("\r\n", "\n")
+    """decode's text back to bytes: each \n as CRLF for a CRLF file (a CR already before it is the file's own)."""
     return (text.replace("\n", "\r\n") if eol == "crlf" else text).encode("utf-8")
 
 
@@ -147,9 +154,9 @@ def stat(ssh: SshMaster, paths: list[str]) -> list[FileState]:
     out = []
     for line in res.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) == 5:
-            p, exists, size, mtime, sha = parts
-            out.append(FileState(p, exists == "1", sha, float(mtime or 0), int(size or 0)))
+        if len(parts) == 5 and parts[0].isdigit() and int(parts[0]) < len(paths):
+            i, exists, size, mtime, sha = parts
+            out.append(FileState(paths[int(i)], exists == "1", sha, float(mtime or 0), int(size or 0)))
     return out
 
 

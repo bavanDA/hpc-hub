@@ -5,7 +5,7 @@ import { t } from '../../../i18n'
 import { call } from '../../../rpc'
 import type { Transfer } from '../../../types/files'
 import { inTauri } from '../../app/platform'
-import { openFolder, openHere } from '../../files/local'
+import { openFolder, openPage } from '../../files/local'
 import { fileOf, savedMessage } from '../../latex/pdfDownload'
 import { useToast } from '../../useToast'
 
@@ -56,7 +56,7 @@ export function useHere() {
     toast(t('code.here.opening', { file: fileOf(path) }))
     try {
       const here = await call<string>('terminals.page', { cluster, path })
-      if (inTauri) await openHere(here)
+      if (inTauri) await openPage(here)
       else toast(savedMessage(here))
     } catch (e) {
       toast(t('code.here.couldNotOpen', { file: fileOf(path), error: (e as Error).message ?? String(e) }))

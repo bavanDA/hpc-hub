@@ -38,6 +38,7 @@ class SignInArgs {
   var clicks: String = "" // notes a link you clicked yourself, so filling in stops
   var fillSite: String = "" // pages there (and on fillHosts) may get the login, over https only
   var fillHosts: Array<String> = arrayOf()
+  var fillNotUnder: Array<String> = arrayOf() // public suffixes under fillSite (student pages): someone else's
 }
 
 /** A web sign-in in the app: the page full screen. Done once its sign-in cookies are set (a cluster's portal), or
@@ -94,8 +95,9 @@ class WebSignInPlugin(private val activity: Activity) : Plugin(activity) {
         val page = Uri.parse(url)
         val host = (page.host ?: "").lowercase()
         val site = args.fillSite.lowercase()
+        val other = args.fillNotUnder.any { host == it || host.endsWith(".$it") }
         return page.scheme == "https" && host.isNotEmpty() &&
-          (host in args.fillHosts || (site.isNotEmpty() && (host == site || host.endsWith(".$site"))))
+          (host in args.fillHosts || (site.isNotEmpty() && !other && (host == site || host.endsWith(".$site"))))
       }
       lateinit var step: () -> Unit
       fun later(ms: Long) {

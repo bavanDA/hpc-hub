@@ -33,7 +33,8 @@ impl Backend {
 
 /// One JSON-RPC message from the UI to the backend.
 #[tauri::command]
-pub fn rpc_send(line: String, backend: State<Backend>) -> Result<(), String> {
+pub fn rpc_send(webview: tauri::Webview, line: String, backend: State<Backend>) -> Result<(), String> {
+    crate::ipc::main_window(&webview)?;
     backend.send_line(&line)
 }
 

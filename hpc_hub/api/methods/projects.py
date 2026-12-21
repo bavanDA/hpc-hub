@@ -23,6 +23,7 @@ SYNC_EVERY = 60
 
 _lock = threading.Lock()
 _synced: dict[str, float] = {}  # cluster -> when it was last merged with its shared file
+_told_newer: set[str] = set()  # shared lists from a newer HPC Hub the user was told about (once, not every sync)
 
 
 def _load() -> list[Project]:
@@ -77,13 +78,22 @@ def _sync_quietly(cluster: str) -> None:
 
 
 def _read_shared(s, path: str) -> dict:
-    """The shared list's contents. One that can't be read is kept as a copy first, as sync writes over it: no copy,
-    no sync (RuntimeError). 2026-12-07: a half-written list was read as empty and the next sync lost it for good."""
+    """The shared list's contents. One that can't be read, or has another shape (a list, "removed" as a list), is
+    kept as a copy first, as sync writes over it: no copy, no sync (RuntimeError). One from a newer HPC Hub is left
+    as it is and not synced (RuntimeError). 2026-12-07: a half-written list was read as empty and the next sync lost
+    it for good."""
     res = s.ssh.run(f"cat {remote_fs.q(path)} 2>/dev/null || test ! -e {remote_fs.q(path)}", timeout=30)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or "could not read the shared list")
     try:
         data = json.loads(res.stdout) if res.stdout.strip() else {}
+        if shared.newer(data):
+            if f"{s.cfg.id}:{path}" not in _told_newer:
+                _told_newer.add(f"{s.cfg.id}:{path}")
+                say(s, t("backend.projects.sharedListNewer", cluster=s.cfg.name, path=path))
+            raise RuntimeError(f"the shared list {path} is from a newer HPC Hub (version {data.get('version')})")
+        if not shared.readable(data):
+            raise ValueError(f"a {type(data).__name__} of another shape, not the list of projects")
     except ValueError as e:
         applog.note(f"projects: the shared list {path} on {s.cfg.id} couldn't be read: {e}")
         try:
@@ -93,7 +103,7 @@ def _read_shared(s, path: str) -> dict:
                                  error=str(why))) from why
         say(s, t("backend.projects.sharedListKept", cluster=s.cfg.name, path=kept))
         data = {}  # starts again from this computer's list
-    return data if isinstance(data, dict) else {}
+    return data
 
 
 def sync(cluster: str) -> bool:
@@ -109,7 +119,7 @@ def sync(cluster: str) -> bool:
         items = _load()
         for p in items:  # one name for a folder on both sides
             if p.cluster == cluster and p.path.startswith("~"):
-                p.path = home + p.path[1:]
+                p.path = remote_fs.with_home(home, p.path)
         mine = [p for p in items if p.cluster == cluster]
         removed = store.load_removed()
         ours_gone = {k[len(prefix):]: v for k, v in removed.items() if k.startswith(prefix)}

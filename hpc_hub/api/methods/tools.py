@@ -6,7 +6,6 @@ import re
 import secrets
 import shlex
 import subprocess
-import time
 import uuid
 from concurrent.futures import Future
 from dataclasses import asdict, replace
@@ -207,7 +206,7 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     # a new Claude or Cursor chat gets its id now: the tmux name ends in its start, so the Chat view finds its file
     session_id = str(uuid.uuid4()) if a in (catalog.CLAUDE, catalog.CURSOR) and not chat_id else ""
     # agy picks its chat's id itself: its tab gets a tag of its own, which names its log (agents/chat_agy.py)
-    new = secrets.token_hex(4) if a is catalog.AGY else time.strftime("%H%M%S")
+    new = secrets.token_hex(4) if a is catalog.AGY else tmux.stamp()
     tag = (chat_id or session_id)[:8] or new  # one tmux session per chat
     while label.strip().startswith(f"{a.name} · "):  # a chat saved under its tab's title: "Claude · Claude · survey"
         label = label.strip().removeprefix(f"{a.name} · ")
@@ -239,7 +238,7 @@ def _runnable(s, a: catalog.Agent, c):
 # an agent tab HPC Hub started: hpchub-<agent>-<job>-<tag> (host-<tag> on a server without Slurm), as the Chat view
 # readers take them (chat_view.TAG, codex_where.TAB)
 AGENT_TAB = re.compile(r"^hpchub-(claude|agy|cursor)-(?:host-|\d*-?)[0-9a-f]{8}$"
-                       r"|^hpchub-(codex)-(?:\d+-|host-)?(?:[0-9a-f]{8}|\d{6})$")
+                       r"|^hpchub-(codex)-(?:\d+-|host-)?(?:[0-9a-f]{8}|\d{6})(?:[0-9a-f]{4})?$")
 
 
 def restart_line(a: catalog.Agent, run_as, session: str, node: str, chat_id: str, folder: str) -> str:
@@ -330,7 +329,7 @@ def installer_script(name: str, how: str, cmd: str, done: str, path: bool = True
 
 def install_tab(s, key: str, title: str, script: str, color: str = "") -> dict:
     """A terminal tab on the login node that runs script, so you watch it."""
-    name = f"hpchub-install-{key}-{time.strftime('%H%M%S')}"
+    name = f"hpchub-install-{key}-{tmux.stamp()}"
     line = tmux.open_line(name, f"bash -c {shlex.quote(script)}", title, color)
     return {"argv": s.ssh.argv(line, tty=True), "name": name, "node": "", "title": title, "color": color}
 
@@ -369,6 +368,6 @@ def ask_start(cluster: str, folder: str, out: str, prompt: str, agents: list[str
     node = _node(s, picked)
     ask = ask_all.Ask(folder, out, prompt, [(a, getattr(s.cfg, a.id)) for a in picked_agents], bool(discuss))
     title = f"Ask all · {prompt.strip().splitlines()[0][:40]}"
-    tab = _tab(s, node, f"hpchub-ask-{node.job_id}-{time.strftime('%H%M%S')}", ask_all.command(ask), folder, title,
+    tab = _tab(s, node, f"hpchub-ask-{node.job_id}-{tmux.stamp()}", ask_all.command(ask), folder, title,
                tmux.AGENT_COLORS["ask"])
     return {**tab, "out": out}

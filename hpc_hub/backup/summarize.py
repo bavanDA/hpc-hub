@@ -1,5 +1,6 @@
-"""The scan's summary, run on the cluster over find's NUL-ended records (atime mtime ctime btime size blocks
-links type target path, split by \\037); it never opens a file. classify.py is pasted in front."""
+"""The scan's summary, run on the cluster over find's records (atime mtime ctime btime size blocks links type target,
+split by \\037 and ended by NUL, then the path ended by NUL: a target or a path can hold \\037, neither a NUL); it
+never opens a file. classify.py is pasted in front."""
 
 import heapq
 import json
@@ -34,7 +35,8 @@ def number(text):
 
 
 def records(stream):
-    """NUL-ended records from a binary stream, decoded as file names are (surrogates for odd bytes)."""
+    """NUL-ended records from a binary stream, decoded as file names are (surrogates for odd bytes). An empty one
+    is kept (the start folder's own %P), so the path items stay paired with their records."""
     buf = b""
     while True:
         chunk = stream.read(1 << 20)
@@ -43,10 +45,32 @@ def records(stream):
         buf += chunk
         *done, buf = buf.split(b"\0")
         for rec in done:
-            if rec:
-                yield os.fsdecode(rec)
+            yield os.fsdecode(rec)
     if buf:
         yield os.fsdecode(buf)
+
+
+KINDS = set("fldpscbD")  # find's %y
+
+
+def head_of(item):
+    """The fields before the path (atime ... type target), or None for an item that isn't them."""
+    f = item.split(SEP, 8)
+    if len(f) != 9 or f[7] not in KINDS or not all(x.isdigit() for x in f[4:7]):
+        return None
+    return f
+
+
+def entries(stream):
+    """(the fields before the path, path) for each file: two NUL-ended items each. An item that can't start an entry
+    (a cut-off record) is passed over, so one bad record never shifts the ones after it."""
+    head = None
+    for item in records(stream):
+        if head is None:
+            head = head_of(item)
+            continue
+        yield head, item
+        head = None
 
 
 def folder_of(path, depth):
@@ -83,13 +107,12 @@ def summarize(stream, args, out):
     days, basis, horizon, now = args["days"], args["basis"], args["horizon"], args["now"]
     listing = open(os.path.join(out, "files.list0"), "wb")
     n = 0
-    for rec in records(stream):
-        f = rec.split(SEP, 9)
-        if len(f) != 10:
+    for f, path in entries(stream):
+        if not path:  # the place scanned itself, not a file in it
             continue
         atime, mtime, ctime, btime = (number(x) for x in f[:4])
         size, blocks, nlink = (int(number(x)) for x in f[4:7])
-        kind, target, path = f[7], f[8], f[9]
+        kind, target = f[7], f[8]
         if path.startswith("/"):  # lfs find's candidates come as full paths
             path = os.path.relpath(path, args["scratch"])
         stamp, guessed = when(atime, mtime, ctime, btime, basis)
