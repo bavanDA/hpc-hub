@@ -83,7 +83,7 @@ fn ask(h: &Helper, msg: &Value) -> Value {
 }
 
 fn up_msg(name: &str, url: &str) -> Value {
-    json!({"op": "up", "name": name, "url": url, "cookie": "webvpn=s3cret-cookie", "servercert": "pin-sha256:abc=",
+    json!({"op": "up", "name": name, "url": url, "cookie": "webvpn=s3cret-cookie", "servercert": "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
            "useragent": "AnyConnect Linux_64 4.10", "protocol": "anyconnect", "resolve": "",
            "routes": ["10.0.0.0/8", "192.0.2.0/24"], "domains": ["example.edu"]})
 }
@@ -146,7 +146,7 @@ fn version_status_up_down() {
     assert_eq!(
         args,
         &format!(
-            "args: --protocol anyconnect --useragent AnyConnect Linux_64 4.10 --servercert pin-sha256:abc= \
+            "args: --protocol anyconnect --useragent AnyConnect Linux_64 4.10 --servercert pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU= \
              --cookie-on-stdin --non-inter --script '{}' https://VPN.example.edu/group",
             script.display()
         )

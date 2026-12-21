@@ -10,7 +10,8 @@ from hpc_hub.connect import vpn, vpn_android, vpn_helper
 from hpc_hub.connect.vpn import VpnError
 from hpc_hub.core import config
 
-AUTH = {"COOKIE": "webvpn=abc", "HOST": "vpn.example.edu", "FINGERPRINT": "pin-sha256:abc=",
+PIN = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="  # as openconnect gives it: a SHA-256, in base64
+AUTH = {"COOKIE": "webvpn=abc", "HOST": "vpn.example.edu", "FINGERPRINT": PIN,
         "RESOLVE": "vpn.example.edu:192.0.2.1"}
 
 
@@ -23,7 +24,7 @@ def wulver():
 
 def test_a_tunnel_needs_the_servers_pin(wulver):
     argv = vpn_android.tunnel_argv(wulver, AUTH, "/x/openconnect", "/x/forward", [])
-    assert argv[argv.index("--servercert") + 1] == "pin-sha256:abc="
+    assert argv[argv.index("--servercert") + 1] == PIN
     no_pin = {k: v for k, v in AUTH.items() if k != "FINGERPRINT"}
     with pytest.raises(VpnError):
         vpn_android.tunnel_argv(wulver, no_pin, "/x/openconnect", "/x/forward", [])
@@ -32,7 +33,7 @@ def test_a_tunnel_needs_the_servers_pin(wulver):
 
 
 def test_the_helper_is_asked_for_a_tunnel_only_with_the_servers_pin(wulver):
-    assert vpn_helper.up_request(wulver, AUTH)["servercert"] == "pin-sha256:abc="
+    assert vpn_helper.up_request(wulver, AUTH)["servercert"] == PIN
     with pytest.raises(VpnError):
         vpn_helper.up_request(wulver, {k: v for k, v in AUTH.items() if k != "FINGERPRINT"})
 
@@ -68,3 +69,17 @@ def test_a_missing_ca_list_stops_the_sign_in_before_openconnect_runs(tmp_path, w
     v = vpn_helper.HelperVpn(wulver, lambda line: None, address=str(tmp_path / "none.sock"))
     v.authenticate("jdoe", "pw", ask=lambda p: None, on_duo=lambda: None)
     assert f"--cafile {exe.parent / 'cert.pem'}" in (exe.parent / "args").read_text()
+
+
+@pytest.mark.parametrize("pin", ["pin-sha256:abc=", PIN[:-1], PIN + "A", PIN.replace("4", " "), "sha1:" + "a" * 40,
+                                 "sha256:" + "a" * 63, PIN + ",sha256:" + "a" * 64, "--cafile=/tmp/x"])
+def test_only_a_whole_pin_is_a_pin(wulver, pin):
+    assert not vpn.is_server_pin(pin)
+    with pytest.raises(VpnError):
+        vpn_android.tunnel_argv(wulver, {**AUTH, "FINGERPRINT": pin}, "/x/openconnect", "/x/forward", [])
+    with pytest.raises(VpnError):
+        vpn_helper.up_request(wulver, {**AUTH, "FINGERPRINT": pin})
+
+
+def test_a_whole_pin_is_one():
+    assert vpn.is_server_pin(PIN) and vpn.is_server_pin("sha256:" + "0123456789abcdef" * 4)
