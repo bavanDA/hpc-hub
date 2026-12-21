@@ -31,7 +31,8 @@ export function expectAgentChange(key: string, agent: string) {
 export async function undoAgentChange(key: string, before: string): Promise<boolean> {
   const f = getFile(key)
   if (!f) return false
-  const r = await call<SaveResult>('code.save', { cluster: f.cluster, path: f.path, text: before, base_sha: f.sha })
+  const r = await call<SaveResult>('code.save',
+    { cluster: f.cluster, path: f.path, text: before, base_sha: f.sha, eol: f.eol })
   if (!r.saved) return false
   markSaved(key, before, r.sha, r.mtime)
   return true

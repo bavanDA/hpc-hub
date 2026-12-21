@@ -127,11 +127,13 @@ class TaskInfo:
 
 def task_info(t: dict) -> TaskInfo:
     nice = t.get("nice_status") or ""
+    fatal = t.get("fatal_error") if isinstance(t.get("fatal_error"), dict) else {}
+    problem = "" if nice in ("", "OK", "Queued", "SUCCEEDED") else str(nice)
+    if not problem and t.get("status") == "FAILED":  # a finished task's nice_status is empty: why is in fatal_error
+        problem = str(fatal.get("code") or "")
     return TaskInfo(t.get("status", ""), int(t.get("bytes_transferred") or 0),
                     int(t.get("files_transferred") or 0) + int(t.get("files_skipped") or 0), int(t.get("files") or 0),
-                    float(t.get("effective_bytes_per_second") or 0),
-                    "" if nice in ("", "OK", "Queued", "SUCCEEDED") else nice,
-                    (t.get("fatal_error") or {}).get("code") == "CANCELED")
+                    float(t.get("effective_bytes_per_second") or 0), problem, fatal.get("code") == "CANCELED")
 
 
 def collection_path(real: str, top: set[str]) -> str:
@@ -155,9 +157,12 @@ def parse_ls(resp: dict) -> tuple[str, list[Item]]:
 
 def session_domains(err: dict, text: str) -> list[str]:
     """Domains a collection wants you signed in from; also when buried in a GridFTP message."""
-    found = (err.get("authorization_parameters") or {}).get("session_required_single_domain")
-    if found:
-        return list(found)
+    params = err.get("authorization_parameters")
+    found = params.get("session_required_single_domain") if isinstance(params, dict) else None
+    if isinstance(found, str):
+        found = [found]
+    if isinstance(found, list) and (found := [d for d in found if isinstance(d, str) and d]):
+        return found
     m = re.search(r'"session_required_single_domain":\s*\[([^\]]*)\]', text)
     return re.findall(r'"([^"]+)"', m.group(1)) if m else []
 
@@ -174,15 +179,19 @@ def _http(method: str, url: str, token: str = "", body: dict | None = None, form
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
-            return json.loads(resp.read() or b"{}")
+            answer = json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
             err = json.loads(e.read() or b"{}")
         except ValueError:  # quiet: a body that isn't Globus's JSON; the HTTP code below says what happened
             err = {}
+        if not isinstance(err, dict):  # a proxy's "[]", null or a string: only the HTTP code says what happened
+            err = {}
         if err.get("code") == "ConsentRequired":
-            raise ConsentRequired(err.get("required_scopes") or []) from e
-        message = err.get("message") or err.get("error_description") or f"HTTP {e.code}"
+            scopes = err.get("required_scopes")
+            raise ConsentRequired([x for x in scopes if isinstance(x, str)] if isinstance(scopes, list) else []) from e
+        said = [x for x in (err.get("message"), err.get("error_description")) if isinstance(x, str) and x]
+        message = said[0] if said else f"HTTP {e.code}"
         if domains := session_domains(err, message):
             raise SessionRequired(domains) from e
         raise GlobusError(message) from e
@@ -192,6 +201,9 @@ def _http(method: str, url: str, token: str = "", body: dict | None = None, form
     # past every "except GlobusError" as itself: Globus panes and transfers failed with a bare TimeoutError
     except (OSError, http.client.HTTPException, ValueError) as e:
         raise GlobusError(text.t("backend.globus.cannotReach", reason=f"{type(e).__name__}: {e}")) from e
+    if not isinstance(answer, dict):  # every Globus answer is an object; anything else is a proxy's, not Globus's
+        raise GlobusError(text.t("backend.globus.cannotReach", reason=f"an answer that isn't Globus's: {answer!r:.60}"))
+    return answer
 
 
 def transfer_tokens(resp: dict) -> dict:

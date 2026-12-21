@@ -44,12 +44,18 @@ def project_dir(folder: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", folder.rstrip("/") or "/")
 
 
+# Where a path in a chat ends, so the folder in it is whole (not /old2, /old.bak): a slash, a quote, a backslash (a
+# JSON escape), a space, Markdown code or a closing bracket, or the end; or . , : ; ! ? ending a sentence, so followed
+# by one of those.
+PATH_END = rb'(?=[/"\\\s\'`)\]}>]|$|[.,:;!?]+(?:[/"\\\s\'`)\]}>]|$))'
+
+
 def moved(data: bytes, old: str, new: str) -> bytes:
     """old folder -> new folder wherever it appears as a whole path (not /old2)."""
     old, new = old.rstrip("/"), new.rstrip("/")
     if not old or old == new:
         return data
-    return re.sub(re.escape(old.encode()) + rb'(?=[/"\\\s\']|$)', new.encode(), data)
+    return re.sub(re.escape(old.encode()) + PATH_END, new.encode(), data)
 
 
 def _exists(ssh: SshMaster, path: str) -> bool:

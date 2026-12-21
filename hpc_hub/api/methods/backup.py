@@ -138,12 +138,25 @@ def _summary(cluster: str, scan_id: str) -> dict:
     text = _fetch(cluster, scan_id, "summary.json")
     if not text.strip():
         raise RuntimeError(t("backend.backup.noResultsYet"))
-    data = json.loads(text)
-    meta = next((m for m in scans(cluster, 50) if m.get("id") == scan_id), {})
-    pol = meta.get("policy") or _policy(cluster)  # a scheduled check saved no policy: ask the cluster now
-    data["purge"] = {**data.get("purge", {}), **pol.get("purge", {})}
-    data["scratch_fill_pct"] = pol.get("scratch_fill_pct", 0)
-    data["destinations"] = pol.get("destinations", [])
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise RuntimeError(t("backend.backup.summaryUnreadable", error=str(e))) from e
+    if not isinstance(data, dict):  # summary.json comes from the cluster: a cut-off job, another version, a hand edit
+        raise RuntimeError(t("backend.backup.summaryUnreadable", error=f"a {type(data).__name__}, not an object"))
+    if not isinstance(data.get("purge", {}), dict):
+        raise RuntimeError(t("backend.backup.summaryUnreadable", error="its purge rule is not an object"))
+    meta = next((m for m in scans(cluster, 50) if isinstance(m, dict) and m.get("id") == scan_id), {})
+    pol = meta.get("policy")
+    if not isinstance(pol, dict) or not pol:  # a scheduled check saved no policy (or one of another shape): ask now
+        pol = _policy(cluster)
+
+    def part(d: dict, key: str, kind: type, empty):
+        return d.get(key) if isinstance(d.get(key), kind) else empty
+    data["purge"] = {**part(data, "purge", dict, {}), **part(pol, "purge", dict, {})}
+    fill = pol.get("scratch_fill_pct", 0)
+    data["scratch_fill_pct"] = fill if isinstance(fill, (int, float)) and not isinstance(fill, bool) else 0
+    data["destinations"] = part(pol, "destinations", list, [])
     with _lock:
         _summaries[cluster] = data
     return data

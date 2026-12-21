@@ -35,7 +35,10 @@ def from_uris(text: str) -> list[str]:
         line = line.strip()
         if not line.lower().startswith("file://"):
             continue
-        u = urlsplit(line)
+        try:
+            u = urlsplit(line)
+        except ValueError:  # quiet: "file://[draft]/x" ("Invalid IPv6 URL"): left out, the other files still paste
+            continue
         if u.netloc not in ("", "localhost"):
             continue
         out.append(unquote(u.path))

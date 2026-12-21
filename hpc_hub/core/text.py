@@ -14,6 +14,7 @@ Only words people see go through t(): errors, a card's line, a notice. Log lines
 plain."""
 
 import json
+import re
 from functools import cache
 from pathlib import Path
 
@@ -34,10 +35,13 @@ def lookup(key: str) -> str | dict | None:
     return at if isinstance(at, (str, dict)) else None
 
 
+SLOT = re.compile(r"\{(\w+)\}")
+
+
 def _fill(text: str, values: dict) -> str:
-    for name, value in values.items():
-        text = text.replace("{" + name + "}", str(value))
-    return text
+    """Each {name} slot of the text filled in one pass, as the app's i18n fill does: a value that holds another
+    slot's name ("~/notes/{error}.md") is put in as it is, never filled again."""
+    return SLOT.sub(lambda m: str(values[m.group(1)]) if m.group(1) in values else m.group(0), text)
 
 
 class Text(str):

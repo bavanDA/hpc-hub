@@ -24,7 +24,7 @@ vi.mock('../../rpc', () => ({
 }))
 vi.mock('../app/openLink', () => ({ openLink: () => {} }))
 vi.mock('../app/platform', () => ({ inTauri: true }))
-vi.mock('../files/local', () => ({ openHere: async () => {} }))
+vi.mock('../files/local', () => ({ openPage: async () => {} }))
 vi.mock('./tabStore', () => ({ changed: () => {}, getTab: () => undefined }))
 vi.mock('./tabNotify', () => ({ tabNotify: () => {} }))
 vi.mock('./xterm', () => ({ copyText: async () => true }))

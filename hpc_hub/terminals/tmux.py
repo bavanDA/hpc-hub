@@ -6,6 +6,7 @@ import base64
 import re
 import secrets
 import shlex
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -39,6 +40,15 @@ AGENT_COLORS = {"claude": "#d97757", "codex": "#10a37f", "agy": "#4285f4", "curs
                 "ask": "#9141ac", "vscode": "#3584e4"}
 
 
+AGENT_TAB = re.compile(r"^hpchub-(?!term-)[a-z0-9]+-(\d+)-[0-9a-z]+$")  # an agent's or Ask all's: names its job
+
+
+def stamp(fmt: str = "%H%M%S") -> str:
+    """The end of a new tab's tmux name: when it started, and 4 random hex digits, as tmux's create-or-attach would
+    attach a second tab started in the same second to the first one's shell."""
+    return time.strftime(fmt) + secrets.token_hex(2)
+
+
 @dataclass
 class Session:
     name: str
@@ -65,8 +75,9 @@ class Session:
 
     @property
     def job(self) -> str:
-        """Slurm job the agent runs in, from hpchub-<agent>-<job>-<tag>."""
-        m = re.match(r"hpchub-[a-z]+-(\d+)-", self.name)
+        """Slurm job the agent runs in, from hpchub-<agent>-<job>-<tag>; a plain terminal (hpchub-term-<date>-<time>)
+        runs in none (as the app's nodeJob.ts AGENT_TAB)."""
+        m = AGENT_TAB.match(self.name)
         return m.group(1) if m else ""
 
 

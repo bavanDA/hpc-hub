@@ -1,6 +1,7 @@
 import json
 import re
 import subprocess
+import time
 
 import pytest
 
@@ -317,3 +318,13 @@ def test_two_installs_or_asks_started_in_one_second_are_two_sessions(env, one_se
     y = tools.ask_start("wulver", "~", "~/b", "hi", ["claude"])
     assert x["name"] != y["name"]
     assert all(re.fullmatch(r"hpchub-ask-123-[0-9a-z]+", n["name"]) for n in (x, y))  # nodeJob.ts reads the job
+def test_tabs_started_in_the_same_second_are_two_sessions(env, monkeypatch):
+    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")  # every clock reading in one second
+    a = tools.agent_start("wulver", "codex", "~/survey")
+    b = tools.agent_start("wulver", "codex", "~/survey")
+    assert a["name"] != b["name"] and a["name"].startswith("hpchub-codex-123-")
+    i, j = (tools.install_tab(env.s, "claude", "Install Claude", "true") for _ in range(2))
+    assert i["name"] != j["name"]
+    x, y = (tools.ask_start("wulver", "~/survey", "~/survey/.hpc-hub/ask/1", "Why is the loss flat?", ["claude"])
+            for _ in range(2))
+    assert x["name"] != y["name"] and x["name"].startswith("hpchub-ask-")

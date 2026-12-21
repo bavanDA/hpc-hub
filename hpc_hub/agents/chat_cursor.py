@@ -719,7 +719,7 @@ def key_command(session: str, key: str, node: str = "") -> str:
     """The keys for an answer: the key Cursor names beside a choice (y, n, tab, btab), escape (stops Cursor while it
     works and gives your message back into its box, as Claude does), enter, move:+N (down N choices, then Enter) or
     go:+N (only down)."""
-    move = MOVE.match(key)
+    move = MOVE.fullmatch(key)
     if move:
         n = int(move.group(2))
         keys = ["Down" if n > 0 else "Up"] * abs(n) + (["Enter"] if move.group(1) == "move" else [])
