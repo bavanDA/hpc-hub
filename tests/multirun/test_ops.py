@@ -2,6 +2,7 @@
 local bash with its own home, fake gh and Slurm commands, and a folder of bare repos standing in for GitHub; the
 stand-in SSH keeps every command it was given."""
 
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -215,7 +216,7 @@ def test_submit_sends_each_clusters_order_and_starts_one_agent(lab):
     assert "g01" in sent[0] and "--nice=0" in sent[0] and "g02" in sent[1] and "--nice=1" in sent[1]
     assert out["expanse"]["jobs"] == {"g01": "500", "g02": "501"} and out["expanse"]["later"] == ["g00"]
     assert "Expanse took 2 jobs now. The other 1 go when there is room" in lab.said
-    assert "claude --allowedTools" in (lab.base("wulver") / "agent.sh").read_text()
+    assert f"--allowedTools {shlex.quote(run_files.CLAUDE_TOOLS)}" in (lab.base("wulver") / "agent.sh").read_text()
     for cid in ("expanse", "bouchet"):  # nothing but the jobs on the others: no core for an agent
         assert out[cid]["watcher"] == "" and out[cid]["error"] == ""
         assert lab.log(cid, "scrontab.txt") == "" and "watch" not in lab.log(cid, "sbatch.log")

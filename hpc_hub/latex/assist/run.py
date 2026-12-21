@@ -27,7 +27,8 @@ def run_dir(job_id: str) -> str:
 
 
 def agent_line(agent: Agent, command: str, c: Choice, plain: bool = False) -> str:
-    """The agent once on "$D/prompt.md", printing its answer. No tools: everything it needs is in the prompt.
+    """The agent once on "$D/prompt.md", printing its answer. No tools: everything it needs is in the prompt (Claude:
+    and no settings file or MCP server).
     plain: only the flags every version knows (a cluster with an older agent). The prompt (your paper) is not passed
     as a command-line argument: Claude and Codex read it on stdin,
     Cursor and Antigravity get a line that names the file (it is in their folder)."""
@@ -37,7 +38,9 @@ def agent_line(agent: Agent, command: str, c: Choice, plain: bool = False) -> st
     if agent is CLAUDE:
         if plain:
             return " ".join([base, "-p", *option(agent, "model").args(c.model), '< "$D/prompt.md"'])
-        return " ".join([base, "-p", "--tools", "''", "--no-session-persistence", *opts, '< "$D/prompt.md"'])
+        # no settings file (your hooks would run on your paper) and no MCP server: their tools aren't built in
+        return " ".join([base, "-p", "--tools", "''", "--setting-sources", "''", "--strict-mcp-config",
+                         "--no-session-persistence", *opts, '< "$D/prompt.md"'])
     if agent is CODEX:
         return " ".join([base, "--no-daemon", "exec", "--skip-git-repo-check", "-s", "read-only", *opts, "-",
                          '< "$D/prompt.md"'])

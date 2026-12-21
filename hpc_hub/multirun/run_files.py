@@ -65,11 +65,14 @@ WATCH_EVERY = 5  # minutes between looks
 WATCH_MEM_GB = 4  # the agent's command line tool needs a little room
 WATCH_TIME = "1-00:00:00"  # the watcher job's time when the cluster's longest isn't known; it sends itself again
 SCRON_TIME = "01:30:00"  # one look from scrontab: an agent's fix may take up to an hour (watch.sh)
-# what the watcher's Claude may do without asking (nobody is there to answer): read and change files, git in the
-# project, and look at jobs. Never sbatch or scancel: the watcher does that.
-CLAUDE_TOOLS = ("Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),"
-                "Bash(git commit:*),Bash(git pull:*),Bash(scontrol show:*),Bash(squeue:*),"
-                "Bash(sacct:*),Bash(cat:*),Bash(tail:*),Bash(head:*),Bash(ls:*),Bash(grep:*)")
+# what the watcher's Claude may do without asking (nobody is there to answer): commands that take no path, to commit
+# its change in the project and to look at jobs. Reading and changing files it does with Claude's accept-edits mode,
+# which reaches only the folder it runs in (the project) and its own ($OUT, given with --add-dir), never the folder's
+# agent files or .git (ask_all.headless denies those). No Read, Edit, Write, Glob or Grep here: listed bare they reach
+# every path. No cat, head, tail, ls or grep: they read any path. Never sbatch or scancel: the watcher does that. No
+# git pull or push: HPC Hub does both after it. No git log or git diff: both write a file of any name with --output.
+CLAUDE_TOOLS = ("Bash(git status:*),Bash(git add:*),Bash(git commit:*),Bash(scontrol show:*),Bash(squeue:*),"
+                "Bash(sacct:*)")
 
 
 def new_run_id() -> str:
@@ -241,12 +244,10 @@ def agent_script(agent_id: str, settings: AgentSettings) -> str:
     if agent not in (CLAUDE, CODEX):
         agent = CLAUDE
     s = replace(settings, mode="acceptEdits") if agent is CLAUDE else settings
-    if agent is CLAUDE:
-        s = replace(s, command=f"{(s.command or 'claude').strip()} --allowedTools {shlex.quote(CLAUDE_TOOLS)}")
     return "\n".join(["#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
                       'export PATH="$HOME/.local/bin:$PATH"', NO_FSMONITOR, OWN_FOLDER,
                       "hpchub_own_folder ${OUT:+\"$OUT\"} || exit 1  # what it would load, and its folder: only yours",
-                      headless(agent, s, '"$1"'), ""])
+                      headless(agent, s, '"$1"', tools=CLAUDE_TOOLS if agent is CLAUDE else None), ""])
 
 
 def conf(run: dict, cluster_id: str, watcher: str) -> str:
