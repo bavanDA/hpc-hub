@@ -185,7 +185,6 @@ def test_text_the_app_saves_from_elsewhere_is_one_line_so_a_backup_of_it_imports
 
 
 @pytest.mark.parametrize("bad", ['[app]\nmono_font = "Mono\ud83d"\n', '{"x": "\udcff"}'])
-@pytest.mark.xfail(strict=True, reason="text that can't be written as UTF-8 stops the restore halfway")
 def test_a_backup_whose_file_holds_text_that_cant_be_written_is_refused_before_anything_moves(home, bad):
     """A settings file whose text holds a lone surrogate (JSON can carry one) is refused with a BackupError before
     anything is set aside or written: the settings there stay as they were, and no .import file is left."""
