@@ -1,7 +1,30 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "default",
-  "description": "The app's one window: the backend link and its events, opening links, notifications",
+  "description": "The app's one window: the backend link and its events, opening links, notifications, and every app command (build.rs)",
   "windows": ["main"],
-  "permissions": ["core:default", "opener:allow-open-url", "opener:allow-default-urls", "notification:default"]
+  "permissions": [
+    "core:default",
+    "allow-rpc-send",
+    "allow-scan-qr",
+    "allow-open-duo",
+    "allow-web-sign-in",
+    "allow-vpn-sign-in",
+    "allow-close-sign-in",
+    "allow-pick-files",
+    "allow-save-to-downloads",
+    "allow-open-with",
+    "allow-share-file",
+    "allow-keep-alive",
+    "allow-keep-alive-listen",
+    "allow-battery-status",
+    "allow-battery-ask",
+    "allow-speech-listen",
+    "allow-speech-voices",
+    "allow-speech-speak",
+    "allow-speech-stop",
+    "opener:allow-open-url",
+    "opener:allow-default-urls",
+    "notification:default"
+  ]
 }

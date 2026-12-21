@@ -2,8 +2,10 @@
 # openconnect for the Windows app, with the DLLs it needs, vpnc-script-win.js, wintun.dll, our wrapper
 # and the licenses, in app/src-tauri/vpn/openconnect/. See docs/design/vpn-helper.md.
 # MSYS2 has no openconnect package, so this builds the release (as openconnect-gui does) against
-# MSYS2's GnuTLS. The compiler and every library come from packaging/vpn/openconnect-windows.lock (exact files,
-# checked by SHA-256; python packaging/openconnect_pins.py lock windows makes it). Runs in an MSYS2 UCRT64 shell:
+# MSYS2's GnuTLS. The compiler, the build tools (make, patch, ...) and every library come from
+# packaging/vpn/openconnect-windows.lock (exact files, checked by SHA-256; python packaging/openconnect_pins.py lock
+# windows makes it); the rest is setup-msys2's pinned base install, held to the lock's versions. Runs in an MSYS2
+# UCRT64 shell:
 #
 #     bash packaging/fetch_openconnect_windows.sh      (CI: msys2/setup-msys2, shell: msys2 {0})
 set -euo pipefail
@@ -40,14 +42,11 @@ esac
 	die "MINGW_PREFIX not set: use an MSYS2 login shell"
 P=$MINGW_PACKAGE_PREFIX
 
-# The tools that only run here (make, patch, ...): MSYS2's own, signed, at its current versions. -y: the package
-# lists of a fresh MSYS2 can be older than its mirrors. Nothing of these ships.
-pacman -Sy --needed --noconfirm --noprogressbar make diffutils patch curl unzip
-
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK" "$OUT/licenses"
 
-# The compiler and every library a shipped DLL comes from: the locked files only, each checked by SHA-256
+# The compiler, the tools and every library a shipped DLL comes from: the locked files only, each checked by
+# SHA-256, before any of them runs
 bash "$ROOT/packaging/fetch_openconnect_msys2_pins.sh" "$LOCK" "$WORK/packages"
 
 # openconnect: the release tarball (has configure, so no autotools), only the program and its DLL
@@ -116,8 +115,11 @@ cp "$SRC/COPYING.LGPL" "$OUT/licenses/openconnect/"
 fetch "https://gitlab.com/openconnect/vpnc-scripts/-/raw/$VPNC_SCRIPTS_COMMIT/COPYING" \
 	"$VPNC_SCRIPTS_COPYING_SHA256" "$OUT/licenses/vpnc-scripts/COPYING"
 cp "$WORK/wintun/LICENSE.txt" "$OUT/licenses/wintun/"
+# Every DLL is one of ours (built here, or wintun's) or from a locked package: one from neither stops the build
+OURS="libopenconnect-5.dll wintun.dll"
 for dll in "$OUT"/*.dll; do
-	pkg=$(pacman -Qqo "$MINGW_PREFIX/bin/$(basename "$dll")" 2>/dev/null) || continue
+	case " $OURS " in *" $(basename "$dll") "*) continue ;; esac
+	pkg=$(pacman -Qqo "$MINGW_PREFIX/bin/$(basename "$dll")" 2>/dev/null) || die "$(basename "$dll") is in no MSYS2 package and is not one of ours ($OURS)"
 	grep -q "^$pkg " "$LOCK" || die "$(basename "$dll") comes from $pkg, which $LOCK does not pin"
 	name=${pkg#"$P"-}
 	[ -d "$OUT/licenses/$name" ] && continue

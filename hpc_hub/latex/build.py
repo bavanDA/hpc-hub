@@ -26,15 +26,26 @@ def with_setup(script: str, setup: str) -> str:
     return f"bash -lc {shlex.quote(f'{setup.strip()} && {script}')}" if setup.strip() else script
 
 
+# The paper's repository is someone else's. latexmk runs ./latexmkrc and ./.latexmkrc, which are Perl: -norc turns
+# off every rc file, then your own comes back (latexmk's choice of it: $XDG_CONFIG_HOME/latexmk/latexmkrc, else
+# ~/.latexmkrc) unless the paper's repository tracks it. TeX writes nothing outside the folder (openout_any=p, as
+# TeX Live's default, now whatever the cluster's texmf.cnf says) and runs no command (shell_escape=f, which
+# latexmk's engine runs read from the environment too). Sets "$@" to latexmk's rc arguments.
+RC = ('set -- -norc; rc="${XDG_CONFIG_HOME:-$HOME/.config}/latexmk/latexmkrc"; [ -f "$rc" ] || rc="$HOME/.latexmkrc"; '
+      'if [ -f "$rc" ] && ! git ls-files --error-unmatch -- "$rc" >/dev/null 2>&1; then set -- "$@" -r "$rc"; fi; ')
+SAFE_TEX = "export openout_any=p shell_escape=f; "
+
+
 def build_script(main_tex: str, s: LatexSettings) -> str:
-    """latexmk if the cluster has it, else pdflatex and bibtex by hand."""
+    """latexmk if the cluster has it, else pdflatex and bibtex by hand; never the repository's latexmkrc, and no
+    shell escape."""
     folder, name = posixpath.split(main_tex)
     flag, binary = {"xelatex": ("-pdfxe", "xelatex"), "lualatex": ("-pdflua", "lualatex")}.get(
         s.engine, ("-pdf", "pdflatex"))
     q, base = shlex.quote(name), shlex.quote(posixpath.splitext(name)[0])
-    once = f"{binary} -interaction=nonstopmode -file-line-error -synctex=1 -halt-on-error {q}"
-    tool = (f"if command -v latexmk >/dev/null 2>&1; then "
-            f"latexmk {flag} -interaction=nonstopmode -file-line-error -synctex=1 -halt-on-error {q}; "
+    once = f"{binary} -no-shell-escape -interaction=nonstopmode -file-line-error -synctex=1 -halt-on-error {q}"
+    tool = (f"{SAFE_TEX}if command -v latexmk >/dev/null 2>&1; then {RC}"
+            f'latexmk "$@" {flag} -interaction=nonstopmode -file-line-error -synctex=1 -halt-on-error {q}; '
             f"else {once} && {{ ! grep -q '\\\\citation' {base}.aux 2>/dev/null || bibtex {base}; }} "
             f"&& {once} && {once}; fi")
     return with_setup(f"{remote.cd_part(folder or '.')} && {tool}", s.setup)

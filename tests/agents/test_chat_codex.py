@@ -228,6 +228,7 @@ def _fresh_tabs(monkeypatch):
 def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
     looks = []
     monkeypatch.setattr(codex_where, "find", lambda ssh, session, title="": looks.append(session))
+    monkeypatch.setattr(chat_codex, "_looked", {})  # fresh, even when pytest runs twice in one process (mutmut)
     clock = [1000.0]
     monkeypatch.setattr(chat_codex.time, "monotonic", lambda: clock[0])
     session = "hpchub-codex-1700001-143001"
@@ -236,6 +237,12 @@ def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
     clock[0] += chat_codex.LOOK_EVERY
     assert chat_codex.read(None, session) == {"waiting": True} and len(looks) == 2
     assert chat_codex.read(None, "hpchub-codex-oops") == {"waiting": True, "unknown": True}
+
+
+def test_the_waiting_test_runs_again_in_the_same_process():
+    for _ in range(2):
+        with pytest.MonkeyPatch.context() as mp:
+            test_until_codex_writes_it_waits_and_looks_only_now_and_then(mp)
 
 
 # -- what waits on you ---------------------------------------------------------------------------------------------

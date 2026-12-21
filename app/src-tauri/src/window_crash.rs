@@ -48,8 +48,9 @@ pub type State = Mutex<Crashes>;
 
 /// Asked by the page when it starts: did the window just come back from a crash?
 #[tauri::command]
-pub fn window_restarted(state: tauri::State<'_, State>) -> bool {
-    crate::applog::lock(&state, "the window's crash count").take_untold()
+pub fn window_restarted(webview: tauri::Webview, state: tauri::State<'_, State>) -> Result<bool, String> {
+    crate::ipc::main_window(&webview)?;
+    Ok(crate::applog::lock(&state, "the window's crash count").take_untold())
 }
 
 // the stopped page is shown on Linux and Windows only (macOS reloads by itself, see watch)

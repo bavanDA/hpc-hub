@@ -56,7 +56,7 @@ def clean(raw: dict) -> Schedule:
         raise ValueError(t("backend.agents.noAgent", agent=agent))
     if not task:
         raise ValueError(t("backend.schedules.writeTask"))
-    if not TIME_RE.match(at):
+    if not TIME_RE.fullmatch(at):
         raise ValueError(t("backend.schedules.timeFormat"))
     days = raw.get("days") or []
     if not isinstance(days, list) or any(isinstance(d, bool) or d not in range(1, 8) for d in days):

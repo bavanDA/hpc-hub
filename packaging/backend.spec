@@ -37,6 +37,9 @@ datas = [
     one(ROOT / "bin" / "hpc-hub-sso"),
     one(PKG / "connect" / "askpass.py"),
     one(PKG / "connect" / "sso.py"),
+    # sso.py loads psl.py by path; both it and vpn_sso.py read the Public Suffix List next to it (connect/psl.py)
+    one(PKG / "connect" / "psl.py"),
+    one(PKG / "connect" / "public_suffix_list.dat"),
 ]
 
 # The version this program is built as, at the bundle's top and not in hpc_hub, so a quick fix can't stand in for it
