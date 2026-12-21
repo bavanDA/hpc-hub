@@ -1,6 +1,7 @@
 """Listing, inspecting and cancelling Slurm jobs."""
 
 import re
+import secrets
 import shlex
 import time
 from dataclasses import dataclass
@@ -78,25 +79,39 @@ def seconds(text: str) -> int:
 MY_ACCOUNTS = 'a=$(sacctmgr -n -P show assoc user="$USER" format=account 2>/dev/null | sort -u | paste -sd, -); '
 
 
-def _queued(who: str) -> str:
+def _marked(tag: str) -> tuple[str, str, str, str]:
+    """FAILED, BILLING, QOS_LIST and TZ_MARK as one listing writes them. With a tag (list_jobs makes a new one each
+    time) nobody else can write them: in the group and all scopes the output holds other people's job names, which
+    Slurm keeps as given, newlines and all."""
+    failed, billing, qos_list, tz_mark = (f"{m}-{tag}" if tag else m for m in (FAILED, BILLING, QOS_LIST, TZ_MARK))
+    return failed, billing, qos_list, tz_mark
+
+
+def _queued(who: str, tag: str = "") -> str:
     """The queued jobs of who (squeue's options), then what Slurm counts for each: its billing and its GPUs, which
-    squeue -o has no field for. For the same jobs: yours only left the GPU jobs of your group without their GPUs."""
-    return (f"{{ squeue -h{who} -o {shlex.quote(SQUEUE_FORMAT)} || echo {FAILED}; }} | head -n {MAX_ROWS}; "
-            f"echo {BILLING}; "
-            f"squeue -h{who} -O 'JobID:|,tres-alloc:|' 2>/dev/null | head -n {MAX_ROWS}; {QOS_PART}; "
-            f"echo {TZ_MARK}; date +%z 2>/dev/null")
+    squeue -o has no field for. For the same jobs: yours only left the GPU jobs of your group without their GPUs.
+    With a tag, each job's line starts with it: a line without it is the rest of a name with a newline."""
+    failed, billing, qos_list, tz_mark = _marked(tag)
+    fmt = f"{tag}|{SQUEUE_FORMAT}" if tag else SQUEUE_FORMAT
+    qos = QOS_PART.replace(QOS_LIST, qos_list, 1)
+    return (f"{{ squeue -h{who} -o {shlex.quote(fmt)} || echo {failed}; }} | head -n {MAX_ROWS}; "
+            f"echo {billing}; "
+            f"squeue -h{who} -O 'JobID:|,tres-alloc:|' 2>/dev/null | head -n {MAX_ROWS}; {qos}; "
+            f"echo {tz_mark}; date +%z 2>/dev/null")
 
 
-def jobs_command(scope: str, days: int = 7, account: str = "") -> str:
-    """account: with the group scope, only that group's jobs."""
-    if scope == HISTORY:
+def jobs_command(scope: str, days: int = 7, account: str = "", tag: str = "") -> str:
+    """account: with the group scope, only that group's jobs. tag: see _marked (parse_jobs needs the same one)."""
+    if scope == HISTORY:  # your own jobs only: their lines carry no tag (sacct can't write one), its markers do
+        failed, _, qos_list, _ = _marked(tag)
         return (f'{{ sacct -n -P -X -u "$USER" -S now-{int(days)}days '
-                f"-o {SACCT_FIELDS} || echo {FAILED}; }} | tail -n {MAX_ROWS}; {QOS_PART}")
+                f"-o {SACCT_FIELDS} || echo {failed}; }} | tail -n {MAX_ROWS}; "
+                f"{QOS_PART.replace(QOS_LIST, qos_list, 1)}")
     if scope == GROUP and account:
-        return _queued(f" -A {shlex.quote(account)}")
+        return _queued(f" -A {shlex.quote(account)}", tag)
     if scope == GROUP:  # no accounts found: just yours
-        return MY_ACCOUNTS + _queued(' $([ -n "$a" ] && echo "-A $a" || echo "-u $USER")')
-    return _queued("" if scope == ALL else ' -u "$USER"')
+        return MY_ACCOUNTS + _queued(' $([ -n "$a" ] && echo "-A $a" || echo "-u $USER")', tag)
+    return _queued("" if scope == ALL else ' -u "$USER"', tag)
 
 
 def _billing(tres: str) -> int:
@@ -121,10 +136,33 @@ def _whole_name(parts: list[str]) -> list[str]:
     return parts
 
 
-def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
-    """per_su: Slurm's billing number for 1 SU an hour on this cluster."""
-    jobs, tres, ids, factors, part, tz = [], {}, {}, {}, "", ""
+def _tagged(text: str, tag: str, rows: bool) -> list[str]:
+    """jobs_command's output with a tag, as the lines parse_jobs reads without one: its markers plain and, where
+    rows (not the history, yours only), each job's line without the tag, and the rest of a name with a newline joined
+    back to its line with a space. No other line before the first marker is a row or a marker of its own."""
+    marks = dict(zip(_marked(tag), (FAILED, BILLING, QOS_LIST, TZ_MARK)))
+    out: list[str] = []
+    in_rows, open_row = rows, False
     for line in text.splitlines():
+        plain = marks.get(line.strip())
+        if plain:
+            out.append(plain)
+            in_rows = open_row = False
+        elif not in_rows:
+            out.append(line)
+        elif line.startswith(f"{tag}|"):
+            out.append(line[len(tag) + 1:])
+            open_row = True
+        elif open_row:
+            out[-1] += " " + line
+    return out
+
+
+def parse_jobs(text: str, per_su: int = 1, tag: str = "", rows_tagged: bool = True) -> list[JobInfo]:
+    """per_su: Slurm's billing number for 1 SU an hour on this cluster. tag: the one jobs_command was given;
+    rows_tagged: False for the history, whose rows carry none."""
+    jobs, tres, ids, factors, part, tz = [], {}, {}, {}, "", ""
+    for line in _tagged(text, tag, rows_tagged) if tag else text.splitlines():
         line = line.strip()
         if line in (BILLING, QOS_LIST, TZ_MARK):
             part = line
@@ -160,11 +198,18 @@ def parse_jobs(text: str, per_su: int = 1) -> list[JobInfo]:
     return jobs
 
 
+def new_tag() -> str:
+    """A new one for each listing: no job name can hold it."""
+    return secrets.token_hex(8)
+
+
 def list_jobs(ssh: SshMaster, scope: str, days: int = 7, account: str = "", per_su: int = 1) -> list[JobInfo]:
-    res = ssh.read(jobs_command(scope, days, account), timeout=60)
-    if (res.returncode != 0 and not res.stdout.strip()) or re.search(rf"^{FAILED}$", res.stdout, re.M):
+    tag = new_tag()
+    res = ssh.read(jobs_command(scope, days, account, tag), timeout=60)
+    failed = _marked(tag)[0]
+    if (res.returncode != 0 and not res.stdout.strip()) or any(ln.strip() == failed for ln in res.stdout.splitlines()):
         raise SlurmError(res.stderr.strip() or t("backend.jobs.listFailed"))
-    jobs = parse_jobs(res.stdout, per_su)
+    jobs = parse_jobs(res.stdout, per_su, tag, rows_tagged=scope != HISTORY)
     return sorted(jobs, key=lambda j: _id_key(j.job_id), reverse=True)
 
 

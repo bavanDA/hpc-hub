@@ -6,7 +6,10 @@ const UNITS = ['B', 'kB', 'MB', 'GB', 'TB']
 export function size(n: number): string {
   let i = 0
   while (n >= 1000 && i < UNITS.length - 1) { n /= 1000; i++ }
-  return `${i === 0 || n >= 100 ? n.toFixed(0) : n.toFixed(1)} ${UNITS[i]}`
+  let text = i === 0 || n >= 100 ? n.toFixed(0) : n.toFixed(1)
+  // rounding can reach 1000 (999.6 kB): that is the next unit's 1.0
+  if (Number(text) >= 1000 && i < UNITS.length - 1) { n /= 1000; i++; text = n.toFixed(1) }
+  return `${text} ${UNITS[i]}`
 }
 
 export const rate = (n: number | null) => (n === null ? '...' : `${size(n)}/s`)

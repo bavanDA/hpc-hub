@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -444,3 +445,16 @@ def test_a_clusters_home_is_found_again_when_it_signs_in_as_someone_else(hub, tm
     monkeypatch.setenv("HOME", str(other))
     hub.sessions["wulver"].ssh = LocalShell()  # its settings changed: a new sign-in, maybe another account
     assert api._home("wulver") == str(other)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the cluster's shell and file modes (BSD chmod takes no --)")
+def test_the_shared_list_folder_is_made_private(hub, tmp_path):
+    """Sync runs at every sign-in, so it is often the first to write ~/.hpc-hub: it makes it private (700)."""
+    import os
+    import stat
+    old = os.umask(0o022)  # the usual umask on a cluster
+    try:
+        api.sync("wulver")
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(os.stat(tmp_path / "home" / ".hpc-hub").st_mode) == 0o700

@@ -622,7 +622,7 @@ def clear_command(session: str, draft: str, node: str = "") -> str:
 
 def key_command(session: str, key: str, node: str = "") -> str:
     """An answer's keys: move:+N (down N choices, then Enter), escape (stop Codex, or say no), enter."""
-    if key not in ("escape", "enter") and not chat_view.MOVE.match(key):
+    if key not in ("escape", "enter") and not chat_view.MOVE.fullmatch(key):
         raise ValueError(t("backend.chat.notAKeyFor", agent="ChatGPT", pressed=key))
     return chat_view.key_command(session, key, node)
 

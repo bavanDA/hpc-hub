@@ -6,7 +6,7 @@ const GB = 1024 ** 3
 /** "38.2 GB", "260 GB", "1.62 TB" */
 export function gb(bytes: number): string {
   const g = bytes / GB
-  if (g >= 1000) return `${(g / 1024).toFixed(2)} TB`
+  if (g >= 999.5) return `${(g / 1024).toFixed(2)} TB` // 999.5 would round to "1000 GB"
   if (g >= 100) return `${Math.round(g)} GB`
   if (g >= 0.1) return `${g.toFixed(1)} GB`
   return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`
@@ -14,7 +14,7 @@ export function gb(bytes: number): string {
 
 /** The same for numbers already in GB (space checks). */
 export function gbOf(g: number): string {
-  return g >= 1000 ? `${(g / 1024).toFixed(2)} TB` : `${g >= 100 ? Math.round(g) : g.toFixed(1)} GB`
+  return g >= 999.5 ? `${(g / 1024).toFixed(2)} TB` : `${g >= 100 ? Math.round(g) : g.toFixed(1)} GB`
 }
 
 export function count(n: number): string {

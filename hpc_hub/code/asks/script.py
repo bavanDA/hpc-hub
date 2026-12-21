@@ -5,6 +5,7 @@ import base64
 import json
 import shlex
 
+from ...core import hub_dir
 from .model import ROOT, Ask, check_id
 from .prompt import prompt
 
@@ -88,7 +89,8 @@ def start_command(a: Ask, run_sh: str, tmux_line: str) -> str:
     """One shell line for the login node: make the folder, write meta.json, prompt is in run.sh, then tmux_line
     (which starts `bash run.sh` in tmux on the node)."""
     out = f'"$HOME"/{ROOT}/{a.id}'
-    return (f"mkdir -p {out} && printf %s {_b64(json.dumps(a.meta()))} | base64 -d > {out}/meta.json && "
+    return (f"{hub_dir.PRIVATE} && mkdir -p {out} && "
+            f"printf %s {_b64(json.dumps(a.meta()))} | base64 -d > {out}/meta.json && "
             f"printf %s {_b64(run_sh)} | base64 -d > {out}/run.sh && printf starting > {out}/state && "
             f"{tmux_line}")
 

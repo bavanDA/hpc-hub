@@ -57,14 +57,18 @@ def open_(cluster: str, job: str) -> dict:
     got = status(cluster, job)
     if got["phase"] != "ready":
         raise RuntimeError(got["problem"] or t("backend.desktop.notReady"))
+    if not got["port"]:  # no gate: started by an older HPC Hub, its VNC port open to the cluster's other users
+        raise RuntimeError(t("backend.desktop.noGate"))
     password = s.ssh.run(desktop_job.password_command(job), timeout=30).stdout.strip()
-    if not password:
+    gate_key = s.ssh.run(desktop_job.key_command(job), timeout=30).stdout.strip()
+    if not password or not gate_key:
         raise RuntimeError(t("backend.desktop.noPassword"))
     key = f"{cluster}/{job}"
     with _lock:
         bridge = _bridges.get(key)
         if not bridge or bridge.closed:
-            bridge = _bridges[key] = vnc_bridge.Bridge("127.0.0.1", s.ssh.forward(got["node"], got["port"]))
+            bridge = _bridges[key] = vnc_bridge.Bridge("127.0.0.1", s.ssh.forward(got["node"], got["port"]),
+                                                       preface=gate_key.encode())
     return {"url": bridge.url, "password": password, "node": got["node"],
             "title": t("backend.desktop.title", cluster=s.cfg.short_name, node=got["node"])}
 

@@ -45,11 +45,11 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
     """The dry run before a switch: your changes, how many files differ on the target, and the spots that would
     clash ([{path, line}]); bring is True when your changes can come along."""
     tg = _target(ssh, folder, target)
-    G, ref, mk = g(folder), shlex.quote(tg["ref"]), marks()
+    G, qref, mk = g(folder), shlex.quote(tg["ref"]), marks()
     p = mk.parts(run(ssh, f"{G} branch --show-current; echo {mk.sep}; "
                           f"{G} diff HEAD --numstat -z --no-color -- . {saved.SKIP}; echo {mk.sep}; "
                           f"cd {shlex.quote(folder)} && {ENV} git ls-files --full-name -o --exclude-standard "
-                          f"-- . {saved.SKIP} | head -n 300; echo {mk.sep}; {G} diff --name-only HEAD {ref} -- :/"), 4)
+                          f"-- . {saved.SKIP} | head -n 300; echo {mk.sep}; {G} diff --name-only HEAD {qref} -- :/"), 4)
     # names as git prints them: quoted when they hold letters beyond ASCII, a quote, a TAB or a newline
     changes = [{"path": c["path"], "added": c["added"], "removed": c["removed"], "new": False} for c in numstat(p[1])]
     new = names(p[2])
@@ -58,7 +58,8 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
     if clash and changes:
         # maybe git can carry them over anyway: merge them, in objects only, onto the target
         snap = saved.snapshot(ssh, folder, "Switch check", new_files=False)
-        res = ssh.run(f"{G} merge-tree --write-tree --name-only --merge-base=HEAD {ref} {snap['commit']}", timeout=60)
+        res = ssh.run(f"{G} merge-tree --write-tree --name-only --merge-base=HEAD {qref} "
+                      f"{shlex.quote(snap['commit'])}", timeout=60)
         if res.returncode == 0:
             clash = []
         elif res.returncode == 1:
@@ -67,7 +68,7 @@ def check(ssh: SshMaster, folder: str, target: str) -> dict:
     clash += [n for n in new if n in differs]  # a new file of yours that the target has too
     spots = []
     for path in clash:
-        d = ssh.run(f"{G} diff -U0 --no-color --no-ext-diff HEAD {ref} -- "
+        d = ssh.run(f"{G} diff -U0 --no-color --no-ext-diff HEAD {qref} -- "
                     f"{shlex.quote(':(top,literal)' + path)} | head -c 20000", timeout=30).stdout
         m = HUNK_RE.search(d)
         spots.append({"path": path, "line": int(m.group(1)) if m else 0})
@@ -129,17 +130,17 @@ def switch(ssh: SshMaster, folder: str, target: str, mode: str, step: Callable[[
 def restore_aside(ssh: SshMaster, folder: str, branch: str) -> str:
     """Changes kept with a branch come back when you are on it again: "back", "kept" (they would not apply
     cleanly, so they wait), or "" (none)."""
-    G, ref = g(folder), shlex.quote(ASIDE + branch)  # quoted, not rev(): any name git allows, incl. one you left
-    aside = ssh.run(f"{G} rev-parse -q --verify {ref}", timeout=30).stdout.strip()
+    G, qref = g(folder), shlex.quote(ASIDE + branch)  # quoted, not rev(): any name git allows, incl. one you left
+    aside = ssh.run(f"{G} rev-parse -q --verify {qref}", timeout=30).stdout.strip()
     if not aside:
         return ""
     res = ssh.run(f"cd {shlex.quote(folder)} && top=$(git rev-parse --show-toplevel) && "
-                  f"{G} diff --binary --no-color --no-ext-diff {aside}^ {aside} "
+                  f"{G} diff --binary --no-color --no-ext-diff {shlex.quote(aside + '^')} {shlex.quote(aside)} "
                   f"| (cd \"$top\" && {ENV} git apply --binary -)",
                   timeout=120)
     if res.returncode != 0:
         return "kept"
-    run(ssh, f"{G} update-ref -d {ref}")
+    run(ssh, f"{G} update-ref -d {qref}")
     return "back"
 
 
