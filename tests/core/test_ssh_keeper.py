@@ -168,6 +168,20 @@ def test_keeper_bridge_forward_pty_and_sleep_pace(sshd, keeper, tmp_path):
         m.stop()
 
 
+@pytest.mark.xfail(strict=True, reason="the keeper has no stream to a command")
+def test_the_keeper_gives_a_stream_to_a_command(sshd, keeper):
+    from tests.core.test_ssh_async import stream_both_ways
+    _, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        stream_both_ways(m.open_stream("cat"))
+        stream_both_ways(m.open_stream("cat"))  # one per viewer
+    finally:
+        m.stop()
+
+
 def test_lasting_exe_copies_outside_windows_install_dir(tmp_path, monkeypatch):
     inst = tmp_path / "HPC Hub"
     inst.mkdir()

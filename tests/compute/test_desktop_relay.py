@@ -1,0 +1,89 @@
+"""The way from the cluster's login straight to the desktop's VNC socket file on its node (desktop_job.relay_command):
+ssh from the login to the node, and there a small relay that joins the command's input and output to vnc.sock. No
+port on the node: only you can open the socket file."""
+
+import os
+import stat
+import subprocess
+import sys
+import time
+
+import pytest
+
+from hpc_hub.compute import desktop_job
+from tests.compute.test_desktop_gate import vnc_on_socket
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the node's Unix socket files")
+
+FAKE_SSH = """#!/bin/sh
+# the login's ssh to a compute node: options, then the node, then the command its shell runs
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -o) shift 2;;
+    --) shift; break;;
+    -*) shift;;
+    *) break;;
+  esac
+done
+echo "$1" > "$HOME/node-asked"
+shift
+exec sh -c "$*"
+"""
+
+
+def read_some(out, n: int, seconds: float = 10) -> bytes:
+    got = b""
+    end = time.monotonic() + seconds
+    while len(got) < n and time.monotonic() < end:
+        part = os.read(out.fileno(), n - len(got))
+        if not part:
+            break
+        got += part
+    return got
+
+
+def talk(argv, env=None) -> tuple[bytes, bytes, int]:
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    hello = read_some(p.stdout, 12)
+    p.stdin.write(b"ping\x00\xff")
+    p.stdin.flush()
+    echo = read_some(p.stdout, 6)
+    p.stdin.close()
+    return hello, echo, p.wait(timeout=10)
+
+
+@pytest.fixture
+def desk(tmp_path):
+    """A home with the desktop's folder for job 777 and a stand-in VNC on its socket file."""
+    d = tmp_path / desktop_job.DIR / "777"
+    d.mkdir(parents=True)
+    stop = vnc_on_socket(d)
+    yield tmp_path
+    stop.set()
+
+
+@pytest.mark.xfail(strict=True, reason="there is no relay to the socket file")
+def test_the_relay_joins_its_input_and_output_to_the_vnc_socket(desk):
+    sock = desk / desktop_job.DIR / "777" / "vnc.sock"
+    hello, echo, code = talk([sys.executable, "-c", desktop_job.RELAY, str(sock)])
+    assert (hello, echo, code) == (b"RFB 003.008\n", b"ping\x00\xff", 0)
+
+
+@pytest.mark.xfail(strict=True, reason="there is no relay to the socket file")
+def test_the_relay_command_reaches_the_socket_through_ssh_to_the_node(desk):
+    fake = desk / "bin"
+    fake.mkdir()
+    (fake / "ssh").write_text(FAKE_SSH)
+    (fake / "ssh").chmod(stat.S_IRWXU)
+    env = {**os.environ, "HOME": str(desk), "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+    hello, echo, code = talk(["sh", "-c", desktop_job.relay_command("n0042", "777")], env)
+    assert (hello, echo, code) == (b"RFB 003.008\n", b"ping\x00\xff", 0)
+    assert (desk / "node-asked").read_text().strip() == "n0042"
+
+
+@pytest.mark.xfail(strict=True, reason="there is no relay to the socket file")
+@pytest.mark.parametrize("node,job", [("-oProxyCommand=x", "777"), ("n0042; id", "777"), ("", "777"),
+                                      ("n0042", "7 7"), ("n0042", "../777")])
+def test_the_relay_command_takes_only_a_node_name_and_a_job_number(node, job):
+    with pytest.raises(ValueError):
+        desktop_job.relay_command(node, job)

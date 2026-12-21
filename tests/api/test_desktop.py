@@ -1,6 +1,10 @@
+import socket
+import threading
+
 import pytest
 
 from hpc_hub.api.methods import desktop
+from hpc_hub.compute import desktop_job
 from hpc_hub.compute.slurm import Allocation, StopFailed
 
 from .test_tools import FakeHub, FakeSession, FakeSsh
@@ -88,3 +92,40 @@ def test_job_ids_are_checked(env):
     for call in (lambda: desktop.status("wulver", "7; rm -rf ~"), lambda: desktop.stop("wulver", "x")):
         with pytest.raises(ValueError):
             call()
+
+
+def stream_to(hello: bytes):
+    """A stream that answers as the desktop's VNC (or anything else) would, then echoes."""
+    def open_():
+        mine, theirs = socket.socketpair()
+
+        def run():
+            with theirs:
+                theirs.sendall(hello)
+                while data := theirs.recv(65536):
+                    theirs.sendall(data)
+        threading.Thread(target=run, daemon=True).start()
+        return mine
+    return open_
+
+
+@pytest.mark.xfail(strict=True, reason="open always goes through the gate's port")
+def test_open_goes_straight_to_the_vnc_socket_when_the_node_lets_it(env):
+    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
+    env.s.ssh.stream = stream_to(b"RFB 003.008\n")
+    got = desktop.open_("wulver", "780")
+    bridge = desktop._bridges["wulver/780"]
+    assert getattr(env.s.ssh, "forwarded", None) is None and bridge.opener and not bridge.preface
+    assert env.s.ssh.streamed == [desktop_job.relay_command("n0042", "780")]
+    assert got["password"] == "Ab3dEf9h" and not any("/key" in r for r in env.s.ssh.ran)
+
+
+@pytest.mark.xfail(strict=True, reason="open always goes through the gate's port")
+@pytest.mark.parametrize("hello", [b"", b"ssh: connect to host n0042 port 22: Connection refused\n"])
+def test_open_falls_back_to_the_gate_when_the_way_to_the_socket_gives_no_vnc(env, hello):
+    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
+    env.s.ssh.stream = stream_to(hello) if hello else None  # None: the cluster refuses the channel
+    desktop.open_("wulver", "781")
+    assert env.s.ssh.forwarded == ("n0042", 41234) and env.s.ssh.streamed
+    assert desktop._bridges["wulver/781"].preface == b"k" * 40
+    assert any("gate" in line for line in env.s.logged), env.s.logged

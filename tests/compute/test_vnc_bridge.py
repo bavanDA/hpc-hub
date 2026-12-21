@@ -171,3 +171,72 @@ def test_the_gate_lets_only_the_key_through(tmp_path):
             bridge.close()
     finally:
         gate.close()
+
+
+def vnc_stream() -> socket.socket:
+    """A stream to a stand-in VNC, as the SSH login gives one (open_stream): says hello, then echoes."""
+    mine, theirs = socket.socketpair()
+
+    def run():
+        with theirs:
+            theirs.sendall(b"RFB 003.008\n")
+            while data := theirs.recv(65536):
+                theirs.sendall(data)
+    threading.Thread(target=run, daemon=True).start()
+    return mine
+
+
+@pytest.mark.xfail(strict=True, reason="the bridge reaches VNC only through a port")
+def test_the_bridge_reaches_vnc_through_a_stream_it_opens():
+    opened = []
+    bridge = vnc_bridge.Bridge(opener=lambda: opened.append(1) or vnc_stream())
+    try:
+        s, head = upgrade(bridge.port, bridge.token)
+        with s:
+            assert b" 101 " in head and opened == [1]
+            assert vnc_bridge.read_frame(s) == (2, b"RFB 003.008\n")
+            s.sendall(masked(b"hello"))
+            assert vnc_bridge.read_frame(s) == (2, b"hello")
+    finally:
+        bridge.close()
+
+
+def notes(monkeypatch) -> list[str]:
+    said: list[str] = []
+    monkeypatch.setattr(vnc_bridge.applog, "note", said.append)
+    return said
+
+
+@pytest.mark.xfail(strict=True, reason="a gate that closes before VNC answers is neither logged nor told the viewer")
+@pytest.mark.skipif(sys.platform == "win32", reason="the node's Unix socket files")
+def test_a_gate_that_closes_before_vnc_answers_is_logged_and_the_viewer_told(tmp_path, monkeypatch):
+    said = notes(monkeypatch)
+    gate = Gate(tmp_path)
+    try:
+        bridge = vnc_bridge.Bridge("127.0.0.1", gate.port, preface=b"x" * 40)  # not its key
+        try:
+            s, head = upgrade(bridge.port, bridge.token)
+            s.close()
+            assert head.startswith(b"HTTP/1.1 502")
+            assert any("gate" in n and "before" in n for n in said), said
+        finally:
+            bridge.close()
+    finally:
+        gate.close()
+
+
+@pytest.mark.xfail(strict=True, reason="the bridge reaches VNC only through a port")
+def test_a_stream_that_ends_before_vnc_answers_is_logged_and_the_viewer_told(monkeypatch):
+    said = notes(monkeypatch)
+
+    def closed() -> socket.socket:
+        a, b = socket.socketpair()
+        b.close()
+        return a
+    bridge = vnc_bridge.Bridge(opener=closed)
+    try:
+        s, head = upgrade(bridge.port, bridge.token)
+        s.close()
+        assert head.startswith(b"HTTP/1.1 502") and any("before" in n for n in said), said
+    finally:
+        bridge.close()

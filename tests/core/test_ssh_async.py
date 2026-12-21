@@ -407,6 +407,31 @@ def test_forward(master):
             assert c.recv(100) == b"PING"
 
 
+def stream_both_ways(stream) -> None:
+    """A stream to `cat` gives back every byte sent, and ends when its input does."""
+    data = bytes(range(256)) * 300
+    with stream:
+        stream.settimeout(10)
+        stream.sendall(data)
+        stream.shutdown(socket.SHUT_WR)
+        got = b""
+        while part := stream.recv(65536):
+            got += part
+    assert got == data
+
+
+@pytest.mark.xfail(strict=True, reason="the connection has no stream to a command")
+def test_a_stream_to_a_command(master):
+    stream_both_ways(master.open_stream("cat"))
+
+
+@pytest.mark.xfail(strict=True, reason="the connection has no stream to a command")
+def test_a_stream_without_a_connection_says_so(master):
+    master.stop()
+    with pytest.raises(ssh.SshError):
+        master.open_stream("cat")
+
+
 def test_terminal_channel(master):
     assert master.argv("tmux attach -t x", tty=True) == [ssh_async.CHANNEL, "t", "tmux attach -t x"]
     out, ended = bytearray(), threading.Event()
