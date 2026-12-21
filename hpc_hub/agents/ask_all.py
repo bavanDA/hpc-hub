@@ -2,12 +2,14 @@
 where each reads the others' answers. One bash script in one tmux session on the node outlives the app."""
 
 import base64
+import json
 import shlex
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..core import hub_dir
 from ..core.config import AgentSettings
+from . import permissions
 from .catalog import AGY, CLAUDE, CLAUDE_NOTE, CLAUDE_NOTE_SET, CODEX, CODEX_NOTE, CODEX_NOTE_SET, CURSOR, Agent
 
 
@@ -55,7 +57,33 @@ def pointer(prompt_file: str) -> str:
             + shlex.quote(". Read that file and do what it asks."))
 
 
-def headless(agent: Agent, s: AgentSettings, prompt_file: str) -> str:
+# Headless Claude reads no settings file (--setting-sources ''): not the folder's .claude/settings*.json, which a
+# cloned project brings, and not ~/.claude/settings.json, whose allow rules are for your chats, where you see each
+# command. What it may run is given here instead: your list on the Permissions page, narrowed to what HPC Hub
+# suggests (commands that look at things), read on the cluster when it starts; the suggested list when you have none.
+# No file tool is listed: accept-edits mode reaches only the folder it runs in and --add-dir ones, and it may never
+# change the agent files there that the next agent in that folder would load, or git's own.
+_KEPT = ('import json,os,sys\n'
+         'ok=sys.argv[1].split(",")\n'
+         'try:\n'
+         ' a=json.load(open(os.path.expanduser("~/.claude/settings.json")))["permissions"]["allow"]\n'
+         ' ok=[c for c in ok if "Bash(%s:*)"%c in a] if isinstance(a,list) else ok\n'
+         'except Exception:\n'
+         ' pass\n'
+         'print(",".join("Bash(%s:*)"%c for c in ok))')
+HEADLESS_TOOLS = f'"$(python3 -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))})"'
+AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
+               ".codex", ".codex/**", ".cursor", ".cursor/**", ".cursorrules", ".agents", ".agents/**", "GEMINI.md",
+               ".gemini", ".gemini/**", ".git", ".git/**")
+HEADLESS_DENIED = tuple(f"Edit(./{p})" for p in AGENT_FILES)  # an Edit rule keeps Write out too
+# the check that sends rm to trash and asks before scancel (asking there: no), when the Permissions page set it up
+_GUARD_HOOK = f"[ ! -f ~/{permissions.GUARD} ] || python3 ~/{permissions.GUARD}"
+HEADLESS_SETTINGS = json.dumps({"hooks": {"PreToolUse": [
+    {"matcher": "Bash", "hooks": [{"type": "command", "command": _GUARD_HOOK}]}]}}, separators=(",", ":"))
+
+
+def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str, ...] = (),
+             tools: str | None = None) -> str:
     """Command that runs one prompt non-interactively and prints the answer. prompt_file is a shell word.
     Claude and Codex get HPC Hub's note as in a tab (catalog.command, agents/notes.py): its job-size tip used to
     reach them from their own instructions files. Their line is then one brace group, so callers can still put it
@@ -76,9 +104,11 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str) -> str:
     opts = [a for o in agent.options for a in o.args(getattr(s, o.key))]
     if agent is AGY:  # agy's -p takes the prompt as its value, so it goes last
         return " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(prompt_file)])
-    if agent is CLAUDE:
-        # only your own settings (~/.claude): never a folder's .claude/settings*.json, which a cloned project brings
-        line = " ".join([base, "-p", "--setting-sources", "user", "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, stdin])
+    if agent is CLAUDE:  # denied: more tools it may never use (Bash, for the backup scan); tools: in place of yours
+        alone = ["--setting-sources", "''", "--strict-mcp-config", "--settings", shlex.quote(HEADLESS_SETTINGS),
+                 "--allowedTools", HEADLESS_TOOLS if tools is None else shlex.quote(tools),
+                 "--disallowedTools", shlex.quote(",".join((*denied, *HEADLESS_DENIED)))]
+        line = " ".join([base, "-p", *alone, "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, stdin])
         return "{ " + CLAUDE_NOTE_SET + line + "; }"
     if agent is CURSOR:
         args = ["-p", "--trust", "--add-dir", '"$OUT"']

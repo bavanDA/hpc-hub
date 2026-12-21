@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -26,8 +27,10 @@ def test_headless_flags():
     # Claude and Codex: HPC Hub's note too, as in a tab (tests/agents/test_hub_note.py runs these lines)
     claude_note = " ".join(catalog.CLAUDE_NOTE)
     assert ask_all.headless(CLAUDE, AgentSettings(command="claude", model="opus"), p) == \
-        ("{ " + catalog.CLAUDE_NOTE_SET + 'claude -p --setting-sources user --add-dir "$OUT" --model opus '
-         f'--permission-mode acceptEdits {claude_note} < "$OUT/.p"; }}')
+        ("{ " + catalog.CLAUDE_NOTE_SET + "claude -p --setting-sources '' --strict-mcp-config --settings "
+         f"{shlex.quote(ask_all.HEADLESS_SETTINGS)} --allowedTools {ask_all.HEADLESS_TOOLS} --disallowedTools "
+         f"{shlex.quote(','.join(ask_all.HEADLESS_DENIED))} "
+         f'--add-dir "$OUT" --model opus --permission-mode acceptEdits {claude_note} < "$OUT/.p"; }}')
     assert ask_all.headless(CODEX, AgentSettings(command="codex", effort="high"), p) == \
         ("{ " + catalog.CODEX_NOTE_SET + 'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" '
          f'-s workspace-write -c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; }}')
@@ -125,11 +128,11 @@ def test_the_run_stops_when_the_answers_folder_is_not_yours_alone(tmp_path):
     assert res.returncode == 1 and "answers" in res.stderr and not (out / "prompt.md").exists()
 
 
-def test_headless_claude_reads_only_your_own_settings():
+def test_headless_claude_never_reads_the_folders_settings():
     """Not the folder's .claude/settings.json or settings.local.json: a cloned project's file can't widen what a run
-    with nobody watching may do."""
+    with nobody watching may do (nor, since, your own: see the tests below)."""
     line = ask_all.headless(CLAUDE, AgentSettings(command="claude"), '"$OUT/.p"')
-    assert " --setting-sources user " in line
+    assert " --setting-sources '' " in line
     for agent in (CODEX, AGY, CURSOR):
         assert "--setting-sources" not in ask_all.headless(agent, AgentSettings(command=agent.id), '"$OUT/.p"')
 
@@ -190,7 +193,7 @@ def test_the_backup_agent_gets_no_file_tool_that_reaches_every_path():
     line = backup_agent.agent_command(CLAUDE, AgentSettings(command="claude"))
     for listed in re.findall(r"--allowedTools ('[^']*'|\S+)", line):
         assert not {"Read", "Edit", "Write"} & set(listed.strip("'").split(","))
-    assert "--disallowedTools Bash " in line
+    assert "Bash" in re.search(r"--disallowedTools '([^']*)'", line).group(1).split(",")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash")
@@ -198,4 +201,13 @@ def test_headless_claude_still_runs_hpc_hubs_command_check(tmp_path):
     """The check that sends rm to trash and asks before scancel: given on the command line, as no settings file is."""
     [given] = _after(_claude_args(tmp_path), "--settings")
     hooks = json.loads(given)["hooks"]["PreToolUse"]
-    assert {"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 ~/{permissions.GUARD}"}]} in hooks
+    [hook] = [h["hooks"][0]["command"] for h in hooks if h["matcher"] == "Bash"]
+    assert hook.endswith(f"|| python3 ~/{permissions.GUARD}")  # and nothing to check where it isn't set up
+
+
+def test_a_caller_can_give_headless_claude_fewer_tools():
+    line = ask_all.headless(CLAUDE, AgentSettings(command="claude"), '"$1"', denied=("Bash(git push:*)",),
+                            tools="Bash(squeue:*)")
+    assert " --allowedTools 'Bash(squeue:*)' " in line and ask_all.HEADLESS_TOOLS not in line
+    assert line.count("--allowedTools") == line.count("--disallowedTools") == line.count("--setting-sources") == 1
+    assert "--disallowedTools 'Bash(git push:*),Edit(./.claude)," in line

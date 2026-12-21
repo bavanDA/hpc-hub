@@ -146,7 +146,7 @@ def test_the_agent_answer_is_checked():
 
 def test_the_agent_gets_no_shell():
     line = agent.agent_command(catalog.CLAUDE, AgentSettings())
-    assert "--disallowedTools Bash" in line and "--allowedTools Read,Write,Glob,Grep" in line
+    assert "--disallowedTools 'Bash," in line and "Read,Write" not in line  # its file tools: its folders only
     assert "—" not in agent.PROMPT and "–" not in agent.PROMPT
 
 
