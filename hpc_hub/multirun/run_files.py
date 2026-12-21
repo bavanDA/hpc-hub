@@ -66,19 +66,18 @@ WATCH_EVERY = 5  # minutes between looks
 WATCH_MEM_GB = 4  # the agent's command line tool needs a little room
 WATCH_TIME = "1-00:00:00"  # the watcher job's time when the cluster's longest isn't known; it sends itself again
 SCRON_TIME = "01:30:00"  # one look from scrontab: an agent's fix may take up to an hour (watch.sh)
-# what the watcher's Claude may do without asking (nobody is there to answer): commands that take no path, to commit
-# its change in its own copy of the project and to look at jobs. Reading and changing files it does with Claude's
-# accept-edits mode, which reaches only the folder it runs in (that copy, a git worktree on a fix branch: watch.sh
-# proposes the change to you) and its own folder ($OUT, given with --add-dir). No Read, Edit or Write here: listed
-# bare they reach every path, the run's conf and scripts and your project folder too. No cat, head, tail, ls or grep:
-# they read any path. Never sbatch or scancel: the watcher does that. No git pull or push: what it commits stays on
-# its branch. No git log or git diff: both write a file of any name with --output.
-CLAUDE_TOOLS = ("Bash(git status:*),Bash(git add:*),Bash(git commit:*),Bash(scontrol show:*),Bash(squeue:*),"
-                "Bash(sacct:*)")
-# what it may never change, even where it may edit: git's own files (hooks run on the next commit) and the project's
-# agent settings and instructions, which the next agent in that folder would load. An Edit rule keeps Write out too
-CLAUDE_DENIED = ",".join(f"Edit(./{path})" for path in (".git", ".git/**", ".claude/**", ".mcp.json", "CLAUDE.md",
-                                                       "AGENTS.md"))
+# what the watcher's Claude may do without asking (nobody is there to answer): commands that take no file to read or
+# write, to look at its copy's state and at jobs. Reading and changing files it does with Claude's accept-edits mode,
+# which reaches only the folder it runs in (its own copy of the project, a git worktree on a fix branch) and its own
+# folder ($OUT, given with --add-dir). It commits nothing: watch.sh commits what it leaves and proposes that to you.
+# Left out, as each reads or writes a path it is given: Read, Edit and Write listed bare (every path), cat, head,
+# tail, ls and grep, git add (--pathspec-from-file), git commit (-F, --template), git log and git diff (--output), and
+# sacct (--file). No git pull or push, no sbatch or scancel: the watcher does those.
+CLAUDE_TOOLS = "Bash(git status:*),Bash(scontrol show:*),Bash(squeue:*)"
+# what it may never change, even where it may edit: git's own files (hooks run on the next commit) and the settings
+# and instructions an agent loads in that folder. An Edit rule keeps Write out too
+AGENT_FILES = (".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md")
+CLAUDE_DENIED = ",".join(f"Edit(./{path})" for path in (".git", ".git/**", *AGENT_FILES))
 # and only HPC Hub's own settings: none of yours (~/.claude/settings.json allow rules would widen the list above),
 # none of the project's, and no MCP servers
 CLAUDE_ALONE = "--setting-sources '' --strict-mcp-config"

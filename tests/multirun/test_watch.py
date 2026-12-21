@@ -366,7 +366,6 @@ def test_a_proposal_merged_before_it_was_logged_is_not_said_to_wait(w):
     assert not [e for e in w.events("proposed") if "waits for you" in e[4]]
 
 
-@pytest.mark.xfail(strict=True, reason="the prompt asks the agent to commit its change itself")
 def test_the_agent_leaves_its_change_and_hpc_hub_commits_it(w):
     fails_on(w, "bouchet")
     watch(w)
@@ -374,7 +373,6 @@ def test_the_agent_leaves_its_change_and_hpc_hub_commits_it(w):
     assert "commit the" not in prompt and "HPC Hub commits it" in prompt
 
 
-@pytest.mark.xfail(strict=True, reason="everything the agent left in the copy went into the proposal")
 def test_the_proposal_holds_the_fix_and_nothing_the_agent_left_by_the_way(w):
     # empty files Claude leaves at its start, attributes, and instructions for the next agent: never proposed
     (w.fake("wulver") / "agent-script").write_text(

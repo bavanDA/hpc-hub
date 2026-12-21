@@ -83,6 +83,11 @@ copy_for_fix() {  # copy_for_fix <folder> <branch> <commit>: a worktree of the p
   mkdir -p "$(dirname "$1")" && pg -C "$PROJECT" worktree add -q -b "$2" "$1" "$3" >/dev/null 2>&1
 }
 
+# what is never part of a proposal, even when the agent changed it: git attributes, and the settings and instructions
+# an agent loads in that folder (the agent can't write most of them; these are kept out all the same)
+NEVER_PROPOSED="**/.gitattributes .claude/** **/CLAUDE.md **/CLAUDE.local.md **/AGENTS.md **/AGENTS.override.md"
+NEVER_PROPOSED="$NEVER_PROPOSED .mcp.json"
+
 wg() {  # git on the agent's copy ($wt), with the repository it was made with ($wgd), whatever its .git file says
   # now, and with no hooks or file monitor: the agent could write any file there
   pg --git-dir="$wgd" --work-tree="$wt" -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
@@ -93,6 +98,26 @@ drop_copy() {  # drop_copy <folder> [-d <branch>]: the agent's worktree goes; it
   pg -C "$PROJECT" worktree prune >/dev/null 2>&1
   if [ "${2:-}" = -d ]; then pg -C "$PROJECT" branch -D "$3" >/dev/null 2>&1; fi
   return 0
+}
+
+left_in_copy() {  # left_in_copy <start>: what the agent left in $wt, committed on its branch when anything is left
+  # once what is never proposed is taken out. New empty files at the top are left out too: Claude leaves some (named
+  # 2, or a number) at its start
+  wg add -A >/dev/null 2>&1 || return 1
+  set +f  # globbed here only, for the files at the top
+  for f in "$wt"/* "$wt"/.[!.]*; do
+    if [ ! -f "$f" ] || [ -L "$f" ] || [ -s "$f" ]; then continue; fi
+    if ! wg cat-file -e "$1:${f##*/}" 2>/dev/null; then  # new and empty: back out of the commit, left in the copy
+      wg reset -q "$1" -- ":(literal)${f##*/}" >/dev/null 2>&1
+    fi
+  done
+  set -f  # and the patterns below are git's, never the shell's
+  for n in $NEVER_PROPOSED; do  # back to what it was in your branch
+    wg reset -q "$1" -- ":(glob)$n" >/dev/null 2>&1
+  done
+  if ! wg diff --cached --quiet; then
+    wg commit -q -m "The fix of $JOB (HPC Hub)" >/dev/null 2>&1
+  fi
 }
 
 propose() {  # propose <job> <branch> <your branch>: the fix branch on GitHub and a pull request into your
@@ -223,9 +248,9 @@ for JOB in $todo; do
       echo "from GitHub."
       echo
       echo "Do this:"
-      echo "- Find why it failed. Change the job's script or code in this copy so it runs on every cluster, and commit the"
-      echo "  change with git on $fixb. Do not push, and do not change branches: HPC Hub proposes your commit to the"
-      echo "  user as a pull request, and it runs only once they accept it."
+      echo "- Find why it failed. Change the job's script or code in this copy so it runs on every cluster, and leave"
+      echo "  your change in this copy: HPC Hub commits it on $fixb and proposes it to the user as a pull request,"
+      echo "  and it runs only once they accept it. Do not push, and do not change branches."
       echo "- If it needs more memory, time or cores, write them as sbatch options on one line (for example"
       echo "  --mem=600G --time=24:00:00) to $OUTD/opts/$JOB. Only --mem, --mem-per-cpu, --time, --cpus-per-task,"
       echo "  --ntasks, --nodes and --tmp count: the queue, account and priority are each cluster's own."
@@ -253,10 +278,8 @@ for JOB in $todo; do
     agent "$p" "agent-$JOB-$at-$id" "$wt"
     code=$?
     if [ "$code" -eq 0 ]; then
-      # what it left uncommitted is part of its proposal too: nothing it wrote reaches your folder
-      if [ -n "$(wg status --porcelain 2>/dev/null)" ]; then
-        wg add -A >/dev/null 2>&1 && wg commit -q -m "The rest of the fix of $JOB (HPC Hub)" >/dev/null 2>&1
-      fi
+      # what it changed is the proposal: committed here, on its branch, never in your folder
+      left_in_copy "$start"
       if [ "$(wg rev-parse HEAD 2>/dev/null)" != "$start" ]; then
         if propose "$JOB" "$fixb" "$yours"; then
           code=proposed
