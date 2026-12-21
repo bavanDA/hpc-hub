@@ -149,6 +149,60 @@ def test_an_extension_module_loads_from_its_checked_copy(tmp_path):
     assert res.stdout.split() == ["True", "True", "False"], res.stderr
 
 
+LOADED_EARLY = """
+import ctypes, json, sys
+sys.frozen, sys._MEIPASS = True, sys.argv[1]
+ctypes.CDLL(sys.argv[1] + "/" + sys.argv[3])  # as the bootloader loads its libraries: by path, before any check
+sys.path.insert(0, sys.argv[2])
+from hpc_hub.core import bundled
+bundled.BUILT = json.loads(sys.argv[4])
+try:
+    bundled.start()
+    print("started")
+except SystemExit as e:
+    print("refused", e)
+"""
+
+
+@linux
+@pytest.mark.parametrize("change", ["none", "recorded otherwise", "swapped after loading"])
+def test_a_library_loaded_before_the_check_is_checked_where_it_was_loaded_from(tmp_path, change):
+    so = extension("_csv")
+    top = tmp_path / "_MEI"
+    top.mkdir()
+    (top / so.name).write_bytes(so.read_bytes())
+    built = {so.name: sha(so.read_bytes()) if change != "recorded otherwise" else "0" * 64}
+    code = LOADED_EARLY
+    if change == "swapped after loading":
+        code = code.replace("sys.path.insert", "import os, shutil; shutil.copy(sys.argv[1] + '/' + sys.argv[3], "
+                            "sys.argv[1] + '/x'); os.replace(sys.argv[1] + '/x', sys.argv[1] + '/' + sys.argv[3])"
+                            "\nsys.path.insert", 1)
+    res = subprocess.run([sys.executable, "-c", code, str(top), str(ROOT), so.name, json.dumps(built)],
+                         capture_output=True, text=True, timeout=120, cwd=tmp_path)
+    assert res.stdout.split()[0] == ("started" if change == "none" else "refused"), res.stderr
+
+
+@pytest.mark.skipif(LINUX, reason="Linux loads a checked copy, the tests above")
+def test_an_extension_module_as_built_loads_and_its_file_is_held(tmp_path):
+    so = extension("_ctypes" if sys.platform == "win32" else "_csv")
+    top = tmp_path / "_MEI"
+    top.mkdir()
+    (top / so.name).write_bytes(so.read_bytes())
+    name = so.name.split(".")[0]
+    res = started(top, {so.name: sha(so.read_bytes())}, f"""
+        import os
+        import {name}
+        print({name}.__file__ == os.path.join(sys.argv[1], {so.name!r}))
+        try:
+            open(os.path.join(sys.argv[1], {so.name!r}), "r+b").close()
+            print("writable")
+        except OSError:
+            print("held")
+    """)
+    # macOS can't hold a file: it is checked just before it loads
+    assert res.stdout.split() == ["True", "held" if sys.platform == "win32" else "writable"], res.stderr
+
+
 def test_a_changed_extension_module_isnt_loaded(tmp_path):
     so = extension("_csv")
     top = tmp_path / "_MEI"
