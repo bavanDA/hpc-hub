@@ -81,13 +81,13 @@ fn established_timeout_outlasts_ssh_keepalive_and_clock_is_monotonic() {
 #[path = "far_side.rs"]
 mod far_side;
 
+/// A listener on a port the system picked, and that port: bound at once, so no other connection of a test running
+/// beside it can take the port between picking it and binding it.
 #[cfg(unix)]
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+fn bound() -> (TcpListener, u16) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (listener, port)
 }
 
 #[cfg(unix)]
@@ -104,13 +104,12 @@ fn forwards_a_port_through_the_tunnel_by_name() {
         let stop = stop.clone();
         std::thread::spawn(move || far_side::run(&far_side::Datagram::new(theirs), stop))
     };
-    let port = free_port();
+    let (listener, port) = bound();
     let forward = Forward {
         local: port,
         host: "login".into(),
         port: 22,
     };
-    let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     let s = Settings {
         address: Ipv4Addr::new(10, 9, 0, 10),
         mtu: 1300,
@@ -217,13 +216,12 @@ fn more_than_four_dns_servers_does_not_panic() {
     use std::time::Duration;
 
     let (ours, theirs) = UnixDatagram::pair().unwrap();
-    let port = free_port();
+    let (listener, port) = bound();
     let forward = Forward {
         local: port,
         host: "10.9.0.1".into(),
         port: 22,
     };
-    let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     let s = Settings {
         address: Ipv4Addr::new(10, 9, 0, 10),
         mtu: 1300,
@@ -257,13 +255,12 @@ fn closing_local_client_during_dns_resolution_cancels_cleanly() {
     use std::time::Duration;
 
     let (ours, theirs) = UnixDatagram::pair().unwrap();
-    let port = free_port();
+    let (listener, port) = bound();
     let forward = Forward {
         local: port,
         host: "never-answers.example.edu".into(),
         port: 22,
     };
-    let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     let s = Settings {
         address: Ipv4Addr::new(10, 9, 0, 10),
         mtu: 1300,
@@ -308,8 +305,8 @@ fn forwards_multiple_ports_through_one_tunnel() {
         let stop = stop.clone();
         std::thread::spawn(move || far_side::run(&far_side::Datagram::new(theirs), stop))
     };
-    let port1 = free_port();
-    let port2 = free_port();
+    let (listener1, port1) = bound();
+    let (listener2, port2) = bound();
     let forwards = vec![
         Forward {
             local: port1,
@@ -322,10 +319,7 @@ fn forwards_multiple_ports_through_one_tunnel() {
             port: 22,
         },
     ];
-    let listeners = vec![
-        TcpListener::bind(("127.0.0.1", port1)).unwrap(),
-        TcpListener::bind(("127.0.0.1", port2)).unwrap(),
-    ];
+    let listeners = vec![listener1, listener2];
     let s = Settings {
         address: Ipv4Addr::new(10, 9, 0, 10),
         mtu: 1300,
@@ -536,13 +530,12 @@ fn a_connection_that_is_not_yours_is_closed_at_once() {
         let stop = stop.clone();
         std::thread::spawn(move || far_side::run(&far_side::Datagram::new(theirs), stop))
     };
-    let port = free_port();
+    let (listener, port) = bound();
     let forward = Forward {
         local: port,
         host: "login".into(),
         port: 22,
     };
-    let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     let s = Settings {
         address: Ipv4Addr::new(10, 9, 0, 10),
         mtu: 1300,
