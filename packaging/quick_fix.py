@@ -22,10 +22,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 REPO = "bavanDA/hpc-hub"
 # changed since the beta, these need a new build: the window's Rust, what it bundles, the backend's libraries
-# hpc_hub/core/fixload.py loads a fix, so the build's own copy is always the one that runs (packaging/backend.py)
+# hpc_hub/core/fixload.py loads a fix and hpc_hub/core/bundled.py checks the program's files before it, so the build's
+# own copies are always the ones that run (packaging/backend.py); packaging/bundle_files.py makes the record they check
 NEEDS_BUILD = ("app/src-tauri/", "app/vpn-helper/", "packaging/backend", "packaging/build_backend.py",
-               "packaging/requirements-backend.txt", "packaging/locks/", "packaging/tauri.", "pyproject.toml", "bin/",
-               "hpc_hub/core/fixload.py")
+               "packaging/bundle_files.py", "packaging/requirements-backend.txt", "packaging/locks/",
+               "packaging/tauri.", "pyproject.toml", "bin/", "hpc_hub/core/fixload.py", "hpc_hub/core/bundled.py")
 
 
 def changed_since(base_commit: str, root: Path = ROOT) -> list[str]:
