@@ -303,8 +303,8 @@ def started(pid: int) -> str:
 def end(pid: int) -> None:
     """Stop pid now (TerminateProcess on Windows)."""
     try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:  # quiet: it ended already
+        vpn_android.kill_one(pid, signal.SIGTERM)
+    except ProcessLookupError:  # quiet: it ended already, or isn't one process
         pass
     except OSError as e:  # Windows says so for one that ended too (invalid handle), but also when it can't
         applog.note(f"vpn: pid {pid} couldn't be ended: {type(e).__name__}: {e}")

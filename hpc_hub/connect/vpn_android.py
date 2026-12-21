@@ -193,7 +193,7 @@ class AndroidVpn(Vpn):
     def _drop(self, pid: int, proc: subprocess.Popen | None) -> None:
         """End openconnect without logging out, so its sign-in still works for the next one (resume)."""
         try:
-            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # Windows: SIGTERM is TerminateProcess
+            kill_one(pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # Windows: SIGTERM is TerminateProcess
         except OSError:  # quiet: ended already
             pass
         if proc:
@@ -379,7 +379,7 @@ def reconnect(cluster_id: str) -> bool:
     if proc is None or proc.poll() is not None:
         return False
     try:
-        os.kill(proc.pid, signal.SIGUSR2)
+        kill_one(proc.pid, signal.SIGUSR2)
         return True
     except (OSError, AttributeError):  # quiet: gone meanwhile; Windows has no SIGUSR2
         return False
@@ -395,11 +395,19 @@ def network_changed() -> int:
     told = 0
     for proc in procs:
         try:
-            os.kill(proc.pid, signal.SIGUSR2)
+            kill_one(proc.pid, signal.SIGUSR2)
             told += 1
         except (OSError, AttributeError):  # quiet: gone meanwhile; Windows has no SIGUSR2
             pass
     return told
+
+
+def kill_one(pid: int, sig: int) -> None:
+    """os.kill for one process only. kill(2) takes 0 for the caller's own process group and -1 for every process
+    it may signal: a pid read from a note, or a bug, must never get there. OSError like a process that is gone."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        raise ProcessLookupError(f"not one process: {pid!r}")
+    os.kill(pid, sig)
 
 
 def stop(pid: int, proc: subprocess.Popen | None = None, timeout: float = 5,
@@ -411,7 +419,7 @@ def stop(pid: int, proc: subprocess.Popen | None = None, timeout: float = 5,
         return proc.poll() is not None if proc else not running(pid)
 
     try:
-        os.kill(pid, signal.SIGTERM)
+        kill_one(pid, signal.SIGTERM)
     except OSError:  # quiet: ended meanwhile (the callers checked it ran just before)
         return
     deadline = time.monotonic() + timeout
@@ -420,7 +428,7 @@ def stop(pid: int, proc: subprocess.Popen | None = None, timeout: float = 5,
             return
         time.sleep(0.1)
     try:
-        os.kill(pid, signal.SIGKILL)
+        kill_one(pid, signal.SIGKILL)
     except ProcessLookupError:  # quiet: it did end, just late
         pass
     except OSError as e:  # still running: the VPN stays up
