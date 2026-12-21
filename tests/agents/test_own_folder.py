@@ -209,7 +209,7 @@ def posix(*entries):
     return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", tag, perm, ident) for tag, perm, ident in entries)
 
 
-ME = os.getuid()
+ME = getattr(os, "getuid", lambda: 1000)()  # Windows has none: these tests are skipped there
 OTHER = 4242424  # a made-up uid and gid nobody here has
 ST = types.SimpleNamespace(st_uid=ME, st_gid=ME, st_mode=0o100644)
 
