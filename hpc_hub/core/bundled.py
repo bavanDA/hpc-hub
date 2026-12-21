@@ -418,6 +418,13 @@ def start() -> None:
     _own_archive()
     if LINUX:
         _check_loaded()
+    elif WINDOWS:
+        # what holding a file needs (ctypes, its _ctypes.pyd) loads first, by path, then every library is held and
+        # checked, those loaded already too: a library in use can't be written, and held, it can't be swapped
+        import ctypes.wintypes  # noqa: F401
+        import msvcrt  # noqa: F401
+
+        _hold_libraries()
     _stdlib_zip()
     for i, finder in enumerate(sys.meta_path):
         if finder is importlib.machinery.PathFinder:
