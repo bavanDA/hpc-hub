@@ -3,8 +3,6 @@ viewer goes over it straight to VNC's socket file on the node (api/methods/deskt
 
 import sys
 
-import pytest
-
 from hpc_hub.core import config, ssh
 from tests.core.test_ssh_async import stream_both_ways
 

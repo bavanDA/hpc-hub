@@ -102,11 +102,11 @@ class Bridge:
     def _reach(self) -> tuple[socket.socket | None, bytes]:
         """VNC for one viewer, and the first bytes it said; (None, b"") when it couldn't be reached, said why in
         HPC Hub's log."""
-        way = "the stream to the desktop's VNC" if self.opener else f"the desktop's port {self.target[1]}"
+        way = "the stream to the desktop's VNC" if self.opener else f"the desktop's VNC port {self.target[1]}"
         try:
             vnc = self.opener() if self.opener else socket.create_connection(self.target, timeout=10)
         except (OSError, SshError) as e:  # the desktop's server, the way to it, or the SSH login is gone
-            applog.note(f"Desktop: {way} couldn't be opened: {type(e).__name__}: {e}")
+            applog.note(f"Desktop: {way} didn't answer: {type(e).__name__}: {e}")
             return None, b""
         try:
             vnc.settimeout(FIRST_WAIT)
