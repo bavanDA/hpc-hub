@@ -85,7 +85,7 @@ export function History({ where, clusterName, main, pdf, active, ask, guard, onB
   const commit = async (message: string, push: boolean) => {
     if (!(await onSave())) return false
     try {
-      const done = await call<{ left_out?: string[] }>('latex.git_commit', { ...where, message })
+      const done = await call<{ left_out?: string[] }>('latex.git_commit', { ...where, message, main })
       toast(t('latex.history.history.committed'))
       leftOut(done?.left_out)
       await refresh()
@@ -100,7 +100,7 @@ export function History({ where, clusterName, main, pdf, active, ask, guard, onB
   const commitSplit = async (parts: { message: string; files: string[] }[], push: boolean) => {
     if (!(await onSave())) return false
     try {
-      const r = await git<{ commits: number; left_out?: string[] }>('commit_split', where, { commits: parts })
+      const r = await git<{ commits: number; left_out?: string[] }>('commit_split', where, { commits: parts, main })
       toast(tn('latex.history.history.madeCommits', r.commits))
       leftOut(r.left_out)
       await refresh()

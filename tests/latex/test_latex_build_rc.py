@@ -264,6 +264,7 @@ def test_only_the_main_files_own_list_counts(tmp_path):
     out = git.commit_all(LocalShell(), str(folder), "edits", str(folder / "main.tex"))
     assert "made.tex" in committed(folder) and git.left_out(out) == []
     (folder / "made2.tex").write_text("made by the build\n")
+    (folder / "main.tex").write_text("v3: another edit\n")
     (folder / "main.fls").write_text(f"PWD {folder}\nINPUT main.tex\nOUTPUT made2.tex\nOUTPUT main.aux\n")
     out = git.commit_all(LocalShell(), str(folder), "more", str(folder / "main.tex"))
     assert "made2.tex" not in committed(folder) and git.left_out(out) == ["made2.tex"]

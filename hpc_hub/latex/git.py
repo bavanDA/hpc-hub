@@ -1,3 +1,4 @@
+import posixpath
 import secrets
 import shlex
 from dataclasses import dataclass, field
@@ -201,19 +202,33 @@ BUILD_FILES = ("aux", "log", "out", "toc", "fls", "fdb_latexmk", "synctex.gz", "
 
 
 LEFT_OUT = "hpc-hub-left-out: "
-# The files the last build wrote (the OUTPUT lines of each .fls, latexmk's and the engine's by hand), but PDFs, stay
-# out of a commit of everything: the build makes them, and one you want in the repository you commit by name. A
-# relative OUTPUT is from the run's PWD. Prints LEFT_OUT and the name for each one it unstaged.
-LEAVE_OUT_BUILT = (
-    'h=$(git rev-parse -q --verify HEAD); '
-    "find . -name .git -prune -o -name '*.fls' -type f -print | while IFS= read -r fls; do "
-    'd=$(sed -n "s/^PWD //p" "$fls" | head -n 1); '
-    'case "$fls" in ./*/*) r="${fls#./}"; r="${r%/*}/";; *) r="";; esac; '
-    'sed -n "s/^OUTPUT //p" "$fls" | sort -u | while IFS= read -r o; do '
-    'case "$o" in *.pdf) continue;; /*) p=$o; r=;; *) [ -n "$d" ] || continue; p="$d/$o";; esac; '
-    'git diff --cached --quiet -- "$p" 2>/dev/null; [ $? -eq 1 ] || continue; '  # staged and not as in HEAD
-    '{ if [ -n "$h" ]; then git reset -q -- "$p"; else git update-index --force-remove -- "$p"; fi; } '
-    f'|| exit 1; echo "{LEFT_OUT}$r$o"; done || exit 1; done')
+
+
+def _new_built(main_tex: str) -> str:
+    """Shell that sets $new to the files the last build of main_tex wrote that git doesn't have yet, a line each.
+
+    Only the main file's own <base>.fls next to it counts, and only while git doesn't track it: that is the list TeX
+    keeps of what it read (INPUT) and wrote (OUTPUT). A file in it may still be one of yours, so only a new file, not
+    a PDF, not one git tracks and not one the build also read, is a candidate. Every name is a literal path, and a
+    relative one is from the main file's folder, where the build runs."""
+    fls = posixpath.splitext(main_tex)[0] + ".fls"
+    return (f"fls={shlex.quote(fls)}; d={shlex.quote(posixpath.dirname(main_tex))}; new=; "
+            'if [ -f "$fls" ] && ! git ls-files --error-unmatch -- ":(literal)$fls" >/dev/null 2>&1; then '
+            'new=$(sed -n "s/^OUTPUT //p" "$fls" | sort -u | while IFS= read -r o; do '
+            'case "$o" in ""|*.pdf) continue;; /*) p=$o;; *) p="$d/$o";; esac; '
+            'grep -qxF -e "INPUT $o" -e "INPUT $p" "$fls" && continue; '
+            '[ -f "$p" ] || continue; '
+            'git ls-files --error-unmatch -- ":(literal)$p" >/dev/null 2>&1 && continue; '
+            'printf "%s\\n" "$p"; done); fi; ')
+
+
+def _leave_out(folder: str) -> str:
+    """Shell, after git add: unstage each file in $new that the add staged as new (one outside the repository or
+    already in HEAD is not), printing LEFT_OUT and its name from folder."""
+    return ('printf "%s\\n" "$new" | while IFS= read -r p; do [ -n "$p" ] || continue; '
+            '[ -n "$(git diff --cached --name-only --diff-filter=A -- ":(literal)$p" 2>/dev/null)" ] || continue; '
+            f'git update-index --force-remove -- "$p" || exit 1; f={shlex.quote(folder.rstrip("/"))}; '
+            f'echo "{LEFT_OUT}${{p#"$f"/}}"; done')
 
 
 def left_out(output: str) -> list[str]:
@@ -221,11 +236,13 @@ def left_out(output: str) -> list[str]:
     return [line[len(LEFT_OUT):] for line in output.splitlines() if line.startswith(LEFT_OUT)]
 
 
-def commit_all(ssh: SshMaster, folder: str, message: str) -> str:
-    """Stage everything except LaTeX build files and what the last build wrote (LEAVE_OUT_BUILT), then commit."""
+def commit_all(ssh: SshMaster, folder: str, message: str, main_tex: str = "") -> str:
+    """Stage everything except LaTeX build files, then commit. With main_tex, the new files its last build wrote
+    stay out (_new_built): the build makes them, and one you want in the repository you commit by name."""
     skip = " ".join(shlex.quote(f":!*.{ext}") for ext in BUILD_FILES)
-    res = ssh.run(f"cd {shlex.quote(folder)} && export {ENV} && git add -A -- . {skip} && {{ {LEAVE_OUT_BUILT}; }} "
-                  f"&& git commit -m {shlex.quote(message)}", timeout=120)
+    built, leave = (_new_built(main_tex), f"{{ {_leave_out(folder)}; }} && ") if main_tex else ("", "")
+    res = ssh.run(f"cd {shlex.quote(folder)} && export {ENV} && {built}git add -A -- . {skip} && {leave}"
+                  f"git commit -m {shlex.quote(message)}", timeout=120)
     if res.returncode != 0:
         raise GitError(res.stderr.strip() or res.stdout.strip()
                        or t("backend.latex.gitCommandFailed", command="commit"))
