@@ -115,6 +115,7 @@ jobs:
           FILES: ${{ needs.targets.outputs.ts }}
         working-directory: app
         run: |
+          set -o pipefail  # Stryker's exit code, not tee's (a run: block's bash has no pipefail)
           code=0
           # its log too: with no mutant, it tells files that hold none from a --mutate that matched nothing
           .stryker-ci/node_modules/.bin/stryker run --testRunner vitest --inPlace --mutate "$FILES" \
