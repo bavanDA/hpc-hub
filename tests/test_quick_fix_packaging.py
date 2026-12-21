@@ -23,6 +23,13 @@ def test_the_quick_fix_loader_needs_a_build():
     assert quick_fix.needs_build(["hpc_hub/core/fixload.py", "hpc_hub/core/quickfix.py"]) == ["hpc_hub/core/fixload.py"]
 
 
+def test_the_check_of_the_programs_own_files_needs_a_build():
+    """The build's own hpc_hub/core/bundled.py checks the unpacked files from the start, before anything of a fix
+    (packaging/backend.py), against the record the build makes (packaging/bundle_files.py)."""
+    assert quick_fix.needs_build(["hpc_hub/core/bundled.py", "packaging/bundle_files.py", "hpc_hub/core/text.py"]) == [
+        "hpc_hub/core/bundled.py", "packaging/bundle_files.py"]
+
+
 def test_pack_takes_the_window_and_the_package_at_the_betas_version(tmp_path):
     dist, pkg = tmp_path / "dist", tmp_path / "hpc_hub"
     (dist / "assets").mkdir(parents=True)
