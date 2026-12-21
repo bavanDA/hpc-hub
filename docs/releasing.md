@@ -153,15 +153,17 @@ minute) as "<beta> fix <n>":
 
 It builds the window, zips it with the hpc_hub package, signs the zip with the update key and puts it next to the
 beta's installers (`quick-fix-<n>.zip`, `quick-fix.json`). Installing downloads it, checks the signature and
-restarts the app; the window then serves its files from the fix and the frozen backend imports the fix's hpc_hub
-first (hpc_hub/core/quickfix.py, app/src-tauri/src/quickfix.rs, packaging/backend.py). Every system takes the same
-fix, and the next beta or release replaces it.
+restarts the app; the window then serves its files from the fix, and every backend process (the backend, each SSH
+bridge, the SSH keeper) checks the kept zip again at its own start and imports the fix's hpc_hub from the bytes it
+checked, never from the unpacked folder (hpc_hub/core/quickfix.py, app/src-tauri/src/quickfix.rs,
+packaging/backend.py, hpc_hub/core/fixload.py). Every system takes the same fix, and the next beta or release
+replaces it.
 
-The workflow refuses a change since the beta that needs a build (Rust, packaging, the backend's libraries): make a
-beta for those. "Since the release" is from the commit a release was built from, as its build wrote it into the
-release (`source.json`) and recorded it (its attestation, which the workflow checks with `gh attestation verify`
-against build.yml; a `source.json` without that record stops the quick fix), not from its tag: any writer can move a
-tag. Since immutable releases came on, the `beta` release takes no new files, so it has no `source.json`: a quick fix
+The workflow refuses a change since the beta that needs a build (Rust, packaging, the backend's libraries, the fix
+loader hpc_hub/core/fixload.py): make a beta for those. "Since the release" is from the commit a release was built
+from, as its build wrote it into the release (`source.json`) and recorded it (its attestation, which the workflow
+checks with `gh attestation verify` against build.yml; a `source.json` without that record stops the quick fix), not
+from its tag: any writer can move a tag. Since immutable releases came on, the `beta` release takes no new files, so it has no `source.json`: a quick fix
 for the beta compares with the `beta` tag's commit, which stays where it was when GitHub refuses to move it, with a
 warning on the run. So does a release made before `source.json`, or one whose file can't be fetched. A tag ruleset
 (Settings, Rules: no update or deletion of `v*` and `beta`, for everyone but the release workflow) keeps the tags
