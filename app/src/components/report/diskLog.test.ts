@@ -210,6 +210,7 @@ describe('what is written', () => {
   })
 
   it('cuts a long line in about the time it takes to read it', () => {
+    vi.useRealTimers()  // performance.now() as it is: the fake timers stop it
     const line = `${'x'.repeat(WORD_MAX)} ${'y'.repeat(100)}`
     const start = performance.now()
     for (let i = 0; i < 50; i++) {
@@ -217,6 +218,36 @@ describe('what is written', () => {
       expect(cutWords('x'.repeat(3 * WORD_MAX), 2 * WORD_MAX)).toBe('x'.repeat(2 * WORD_MAX))
     }
     expect(performance.now() - start).toBeLessThan(1000)
+  })
+
+  it.each([  // keys that name a secret with a long name around it, as configuration files have them
+    ['fs.s3a.bucket.nyc-tlc-trip-records-production-archive-2024-us-east-1.secret.key', 'wJalrXUtnFEMI/K7MDENG/bPxRfi'],
+    ['spring.cloud.gcp.secretmanager.projects.my-company-analytics-platform-prod-123456.secrets.db', 'hunter2hunter2'],
+    ['--hpc-hub-very-long-option-name-for-the-cluster-login-node-sso-session-token', 'abc123def456'],
+    ['x-amz-security-token-for-the-temporary-session-credentials-issued-by-sts-assume-role-with-saml', 'FQoGZXIvYXdz'],
+  ])('hides a secret whose key has a long name around it: %s', (key, value) => {
+    expect(clean(`conf ${key}=${value} next`)).toBe(`conf ${key}=<hidden> next`)
+  })
+
+  it('cleans a long word full of secret names in about the time it takes to read it', () => {
+    vi.useRealTimers()  // performance.now() as it is: the fake timers stop it
+    const words = ['password'.repeat(WORD_MAX / 8), 'secret_'.repeat(WORD_MAX).slice(0, WORD_MAX),
+      'token.'.repeat(WORD_MAX).slice(0, WORD_MAX), 'api-key'.repeat(WORD_MAX).slice(0, WORD_MAX)]
+    for (const w of words) expect(clean(w)).toMatch(new RegExp(`^${w.slice(0, 100)}`))  // no secret: kept
+    const plain = Array(words.length).fill('a quick brown fox '.repeat(WORD_MAX / 18))  // as long, in short words
+    const fastest = (texts: string[]) => {  // of five: a busy computer's pauses aren't the cleaner's
+      const rounds: number[] = []
+      for (let i = 0; i < 5; i++) {
+        const start = performance.now()
+        for (const w of texts) clean(w)
+        rounds.push(performance.now() - start)
+      }
+      return Math.min(...rounds)
+    }
+    const took = fastest(words)
+    expect(took < 50 || took < 10 * fastest(plain)).toBe(true)  // read once: the old patterns took 1000 times as long
+    expect(clean(`${words[0].slice(0, 200)} db_password=hunter2`)).toBe(`${words[0].slice(0, 200)} db_password=<hidden>`)
+    expect(clean('my.app.session_id.backup: abc123')).toBe('my.app.session_id.backup: <hidden>')
   })
 
   it('hides a private key whole', () => {
