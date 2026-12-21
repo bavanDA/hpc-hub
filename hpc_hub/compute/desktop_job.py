@@ -11,7 +11,9 @@ job's log); HPC Hub forwards the gate's port over SSH and the viewer connects th
 body(...) is the job's script; status_command(job) / status(job, out) read how far it got."""
 
 import re
+import shlex
 
+from ..core.ssh import NODE_SSH
 from ..core.text import t
 from .sbatch import BATCH_DIR
 from .slurm import STILL_ON
@@ -139,6 +141,50 @@ while True:
         conn.close()
 """
 GATE = GATE_SCRIPT % (GATE_SECONDS, GATE_WAITING)
+
+
+# The way in that needs no gate: run on the cluster's login, ssh takes it to the node, where this relay joins its
+# input and output to VNC's socket file, which only you can open (python3 3.6 and newer). argv[1]: the socket file.
+RELAY = r"""import os, socket, sys, threading
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(sys.argv[1])
+
+
+def up():
+    try:
+        while True:
+            data = os.read(0, 65536)
+            if not data:
+                break
+            s.sendall(data)
+        s.shutdown(socket.SHUT_WR)
+    except OSError:
+        s.close()
+
+
+threading.Thread(target=up, daemon=True).start()
+try:
+    while True:
+        data = s.recv(65536)
+        if not data:
+            break
+        view = memoryview(data)
+        while view:
+            view = view[os.write(1, view):]
+except OSError:
+    pass
+os._exit(0)
+"""
+NODE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
+
+
+def relay_command(node: str, job_id: str) -> str:
+    """The command, run on the login, whose input and output are the desktop's VNC (RELAY on node)."""
+    if not NODE_NAME.fullmatch(node or "") or not (job_id or "").isdigit():
+        raise ValueError(t("backend.jobs.badIdWords"))
+    on_node = ('py=$(command -v python3 || echo /usr/libexec/platform-python); '
+               f'exec "$py" -c {shlex.quote(RELAY)} "$HOME/{DIR}/{int(job_id)}/vnc.sock"')
+    return f"exec {NODE_SSH} -- {shlex.quote(node)} {shlex.quote(on_node)}"
 
 
 def body(width: int = 1600, height: int = 900) -> str:

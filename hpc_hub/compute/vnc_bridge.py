@@ -1,7 +1,8 @@
 """The Desktop's viewer (noVNC, in the app) speaks WebSocket; a VNC server speaks plain TCP. This bridge, on this
-computer only, turns one into the other: the VNC port is already forwarded here over SSH, and the viewer connects to
-ws://127.0.0.1:<port>/<token>. The token is a one-time secret in the path, so a web page open in a browser on this
-computer can't reach the desktop through it. Standard library only (RFC 6455, binary frames)."""
+computer only, turns one into the other. It reaches VNC through a stream the SSH login opens for each viewer (to
+VNC's socket file on the node), or else through a port forwarded here over SSH (the desktop's gate), and the viewer
+connects to ws://127.0.0.1:<port>/<token>. The token is a one-time secret in the path, so a web page open in a
+browser on this computer can't reach the desktop through it. Standard library only (RFC 6455, binary frames)."""
 
 import base64
 import hashlib
@@ -9,8 +10,10 @@ import secrets
 import socket
 import struct
 import threading
+from collections.abc import Callable
 
 from ..core import applog
+from ..core.ssh import SshError
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 MAX_HEADER = 16384
@@ -20,14 +23,20 @@ CHUNK = 65536
 MAX_FRAME = 16 * 1024 * 1024
 
 
-class Bridge:
-    """Listens on 127.0.0.1; each viewer that knows the token gets its own connection to target."""
+FIRST_WAIT = 20  # seconds for VNC to say hello once reached (it speaks first); else the viewer is told it failed
 
-    def __init__(self, target_host: str, target_port: int, preface: bytes = b""):
-        """preface: sent to target first, before the viewer's bytes: the desktop job's gate takes its key so
+
+class Bridge:
+    """Listens on 127.0.0.1; each viewer that knows the token gets its own connection to VNC."""
+
+    def __init__(self, target_host: str = "", target_port: int = 0, preface: bytes = b"",
+                 opener: Callable[[], socket.socket] | None = None):
+        """opener: a new stream to VNC for each viewer (the SSH login's open_stream); else target_host:target_port.
+        preface: sent to it first, before the viewer's bytes: the desktop job's gate takes its key so
         (desktop_job.GATE)."""
         self.target = (target_host, target_port)
         self.preface = preface
+        self.opener = opener
         self.token = secrets.token_urlsafe(24)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("127.0.0.1", 0))
@@ -69,23 +78,18 @@ class Bridge:
                 except OSError:  # quiet: that viewer has gone already
                     pass
                 return
-            try:
-                vnc = socket.create_connection(self.target, timeout=10)
-            except OSError as e:  # the forwarded VNC port: the desktop's server or its tunnel is gone
-                applog.note(f"Desktop: the desktop's VNC port {self.target[1]} didn't answer: {type(e).__name__}: {e}")
+            vnc, first = self._reach()
+            if not first:
                 try:
                     conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 except OSError:  # quiet: that viewer has gone already
                     pass
                 return
             try:
-                if self.preface:
-                    vnc.sendall(self.preface)
-            except OSError as e:  # the gate went away as it was reached
-                applog.note(f"Desktop: the desktop's gate didn't take its key: {type(e).__name__}: {e}")
+                conn.sendall(reply + frame(first))
+            except OSError:  # quiet: that viewer has gone already
                 vnc.close()
                 return
-            conn.sendall(reply)
             conn.settimeout(None)
             vnc.settimeout(None)
             with vnc:
@@ -93,6 +97,34 @@ class Bridge:
                 threading.Thread(target=_to_viewer, args=(vnc, conn, done), daemon=True).start()
                 _to_vnc(conn, vnc, done)
                 done.wait(5)
+
+
+    def _reach(self) -> tuple[socket.socket | None, bytes]:
+        """VNC for one viewer, and the first bytes it said; (None, b"") when it couldn't be reached, said why in
+        HPC Hub's log."""
+        way = "the stream to the desktop's VNC" if self.opener else f"the desktop's port {self.target[1]}"
+        try:
+            vnc = self.opener() if self.opener else socket.create_connection(self.target, timeout=10)
+        except (OSError, SshError) as e:  # the desktop's server, the way to it, or the SSH login is gone
+            applog.note(f"Desktop: {way} couldn't be opened: {type(e).__name__}: {e}")
+            return None, b""
+        try:
+            vnc.settimeout(FIRST_WAIT)
+            if self.preface:
+                vnc.sendall(self.preface)
+            first = vnc.recv(CHUNK)
+            why = "it closed"
+        except OSError as e:
+            first, why = b"", f"{type(e).__name__}: {e}"
+        if first:
+            return vnc, first
+        if self.preface:  # the gate closes a connection whose key came too late or wrong, or when it is full
+            applog.note(f"Desktop: the desktop's gate closed the connection before VNC answered ({why}): its key was "
+                        "refused or came too late, or many connections were waiting there")
+        else:
+            applog.note(f"Desktop: {way} ended before VNC answered ({why})")
+        vnc.close()
+        return None, b""
 
 
 def _read_head(conn: socket.socket) -> bytes | None:

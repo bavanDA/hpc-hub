@@ -186,7 +186,6 @@ def vnc_stream() -> socket.socket:
     return mine
 
 
-@pytest.mark.xfail(strict=True, reason="the bridge reaches VNC only through a port")
 def test_the_bridge_reaches_vnc_through_a_stream_it_opens():
     opened = []
     bridge = vnc_bridge.Bridge(opener=lambda: opened.append(1) or vnc_stream())
@@ -207,7 +206,6 @@ def notes(monkeypatch) -> list[str]:
     return said
 
 
-@pytest.mark.xfail(strict=True, reason="a gate that closes before VNC answers is neither logged nor told the viewer")
 @pytest.mark.skipif(sys.platform == "win32", reason="the node's Unix socket files")
 def test_a_gate_that_closes_before_vnc_answers_is_logged_and_the_viewer_told(tmp_path, monkeypatch):
     said = notes(monkeypatch)
@@ -225,7 +223,6 @@ def test_a_gate_that_closes_before_vnc_answers_is_logged_and_the_viewer_told(tmp
         gate.close()
 
 
-@pytest.mark.xfail(strict=True, reason="the bridge reaches VNC only through a port")
 def test_a_stream_that_ends_before_vnc_answers_is_logged_and_the_viewer_told(monkeypatch):
     said = notes(monkeypatch)
 

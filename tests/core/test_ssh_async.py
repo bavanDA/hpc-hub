@@ -420,12 +420,10 @@ def stream_both_ways(stream) -> None:
     assert got == data
 
 
-@pytest.mark.xfail(strict=True, reason="the connection has no stream to a command")
 def test_a_stream_to_a_command(master):
     stream_both_ways(master.open_stream("cat"))
 
 
-@pytest.mark.xfail(strict=True, reason="the connection has no stream to a command")
 def test_a_stream_without_a_connection_says_so(master):
     master.stop()
     with pytest.raises(ssh.SshError):

@@ -62,14 +62,12 @@ def desk(tmp_path):
     stop.set()
 
 
-@pytest.mark.xfail(strict=True, reason="there is no relay to the socket file")
 def test_the_relay_joins_its_input_and_output_to_the_vnc_socket(desk):
     sock = desk / desktop_job.DIR / "777" / "vnc.sock"
     hello, echo, code = talk([sys.executable, "-c", desktop_job.RELAY, str(sock)])
     assert (hello, echo, code) == (b"RFB 003.008\n", b"ping\x00\xff", 0)
 
 
-@pytest.mark.xfail(strict=True, reason="there is no relay to the socket file")
 def test_the_relay_command_reaches_the_socket_through_ssh_to_the_node(desk):
     fake = desk / "bin"
     fake.mkdir()
@@ -81,7 +79,6 @@ def test_the_relay_command_reaches_the_socket_through_ssh_to_the_node(desk):
     assert (desk / "node-asked").read_text().strip() == "n0042"
 
 
-@pytest.mark.xfail(strict=True, reason="there is no relay to the socket file")
 @pytest.mark.parametrize("node,job", [("-oProxyCommand=x", "777"), ("n0042; id", "777"), ("", "777"),
                                       ("n0042", "7 7"), ("n0042", "../777")])
 def test_the_relay_command_takes_only_a_node_name_and_a_job_number(node, job):

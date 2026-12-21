@@ -1,11 +1,14 @@
 """The Desktop: a Linux desktop on a compute node (compute/desktop_job.py), shown in the app's viewer. One per
-cluster. Opening it forwards its VNC port over SSH and puts the local bridge (compute/vnc_bridge.py) in front, so
-the viewer gets ws://127.0.0.1:<port>/<one-time token> and the desktop's password; nothing listens beyond this
-computer."""
+cluster. Opening it puts the local bridge (compute/vnc_bridge.py) in front of VNC, so the viewer gets
+ws://127.0.0.1:<port>/<one-time token> and the desktop's password; nothing listens beyond this computer. The bridge
+reaches VNC over the SSH login, through ssh to the node and straight to VNC's socket file there
+(desktop_job.relay_command), which only you can open. Where the cluster doesn't let that through, it goes to the
+desktop's gate instead: its port, forwarded over SSH, with its key sent first."""
 
 import threading
 
 from ...compute import desktop_job, sbatch, slurm, vnc_bridge
+from ...core.ssh import SshError
 from ...core.text import t
 from ..hub import hub
 from ..server import method
@@ -60,17 +63,46 @@ def open_(cluster: str, job: str) -> dict:
     if not got["port"]:  # no gate: started by an older HPC Hub, its VNC port open to the cluster's other users
         raise RuntimeError(t("backend.desktop.noGate"))
     password = s.ssh.run(desktop_job.password_command(job), timeout=30).stdout.strip()
-    gate_key = s.ssh.run(desktop_job.key_command(job), timeout=30).stdout.strip()
-    if not password or not gate_key:
+    if not password:
         raise RuntimeError(t("backend.desktop.noPassword"))
     key = f"{cluster}/{job}"
     with _lock:
         bridge = _bridges.get(key)
         if not bridge or bridge.closed:
-            bridge = _bridges[key] = vnc_bridge.Bridge("127.0.0.1", s.ssh.forward(got["node"], got["port"]),
-                                                       preface=gate_key.encode())
+            bridge = _bridges[key] = _bridge(s, got["node"], job, got["port"])
     return {"url": bridge.url, "password": password, "node": got["node"],
             "title": t("backend.desktop.title", cluster=s.cfg.short_name, node=got["node"])}
+
+
+def _bridge(s, node: str, job: str, gate_port: int) -> vnc_bridge.Bridge:
+    """Straight to VNC's socket file when the cluster lets the way there through (VNC said hello on it); else the
+    gate, and the log says why."""
+    command = desktop_job.relay_command(node, job)
+    why = _straight(s, command)
+    if not why:
+        return vnc_bridge.Bridge(opener=lambda: s.ssh.open_stream(command))
+    s._log(f"Desktop: job {job}'s VNC socket on {node} couldn't be reached over SSH ({why}): using the desktop's gate")
+    gate_key = s.ssh.run(desktop_job.key_command(job), timeout=30).stdout.strip()
+    if not gate_key:
+        raise RuntimeError(t("backend.desktop.noPassword"))
+    return vnc_bridge.Bridge("127.0.0.1", s.ssh.forward(node, gate_port), preface=gate_key.encode())
+
+
+def _straight(s, command: str) -> str:
+    """"" when a stream through command reaches VNC (it says "RFB " first); else what happened instead."""
+    try:
+        stream = s.ssh.open_stream(command)
+    except (SshError, OSError) as e:
+        return f"{type(e).__name__}: {e}"
+    with stream:
+        stream.settimeout(vnc_bridge.FIRST_WAIT)
+        hello = b""
+        try:
+            while len(hello) < 4 and (part := stream.recv(4 - len(hello))):
+                hello += part
+        except OSError as e:
+            return f"{type(e).__name__}: {e}"
+    return "" if hello == b"RFB " else f"it said {hello!r}" if hello else "it ended at once"
 
 
 @method("desktop.stop")

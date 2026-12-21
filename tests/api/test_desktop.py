@@ -109,7 +109,6 @@ def stream_to(hello: bytes):
     return open_
 
 
-@pytest.mark.xfail(strict=True, reason="open always goes through the gate's port")
 def test_open_goes_straight_to_the_vnc_socket_when_the_node_lets_it(env):
     env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
     env.s.ssh.stream = stream_to(b"RFB 003.008\n")
@@ -120,7 +119,6 @@ def test_open_goes_straight_to_the_vnc_socket_when_the_node_lets_it(env):
     assert got["password"] == "Ab3dEf9h" and not any("/key" in r for r in env.s.ssh.ran)
 
 
-@pytest.mark.xfail(strict=True, reason="open always goes through the gate's port")
 @pytest.mark.parametrize("hello", [b"", b"ssh: connect to host n0042 port 22: Connection refused\n"])
 def test_open_falls_back_to_the_gate_when_the_way_to_the_socket_gives_no_vnc(env, hello):
     env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})

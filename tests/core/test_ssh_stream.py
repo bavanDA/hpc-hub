@@ -11,7 +11,6 @@ from tests.core.test_ssh_async import stream_both_ways
 CAT = "import shutil, sys; shutil.copyfileobj(sys.stdin.buffer, sys.stdout.buffer)"
 
 
-@pytest.mark.xfail(strict=True, reason="OpenSSH's login has no stream to a command")
 def test_openssh_gives_a_stream_to_a_command(monkeypatch):
     m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
     asked = []

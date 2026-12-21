@@ -478,6 +478,48 @@ class SshMaster:
             raise SshError(res.stderr.strip() or t("backend.ssh.forwardFailed"))
         return local
 
+    def open_stream(self, command: str) -> socket.socket:
+        """command on the cluster, without a terminal, riding the master: what is sent to the socket given back is its
+        input, and what it says comes back on it (as AsyncSshMaster.open_stream)."""
+        argv = self.argv(command)
+        try:
+            proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    env=ssh_bridge.env_for(argv), **no_window())
+        except OSError as e:
+            raise SshError(t("backend.ssh.forwardFailedWhy", error=str(e))) from e
+        mine, theirs = socket.socketpair()
+
+        def up():
+            try:
+                while data := theirs.recv(65536):
+                    proc.stdin.write(data)
+                    proc.stdin.flush()
+            except OSError:  # quiet: the command ended first
+                pass
+            try:
+                proc.stdin.close()
+            except OSError:  # quiet: already gone
+                pass
+
+        def down():
+            try:
+                while data := proc.stdout.read1(65536):
+                    theirs.sendall(data)
+            except OSError:  # quiet: the local end went away
+                pass
+            try:
+                theirs.shutdown(socket.SHUT_RDWR)
+            except OSError:  # quiet: already shut
+                pass
+            told = proc.stderr.read(2000)
+            if told:
+                self.log(f"ssh: a stream's command said: {told.decode(errors='replace').strip()[:300]}")
+            proc.wait()
+            theirs.close()
+        threading.Thread(target=up, daemon=True, name="ssh-stream-in").start()
+        threading.Thread(target=down, daemon=True, name="ssh-stream-out").start()
+        return mine
+
     def copy_argv(self, src: str, dst: str) -> list[str]:
         """scp argv riding the master. Remote paths are written as ':path'."""
         fix = lambda p: f"{self.cfg.host}:{scp_path(p[1:])}" if p.startswith(":") else p  # noqa: E731
