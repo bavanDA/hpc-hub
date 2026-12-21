@@ -243,6 +243,40 @@ def _elf_needed(data: bytes) -> list[str]:
 _loaded: set[str] = set()  # the program's libraries loaded from a checked copy, by their path inside _MEIPASS
 
 
+def _maps() -> list[tuple[str, int, str]]:
+    """The files this process has mapped (/proc/self/maps): (device as major:minor, inode, path)."""
+    try:
+        with open("/proc/self/maps", encoding="utf-8", errors="replace") as f:
+            rows = [line.split(None, 5) for line in f]
+    except OSError:
+        return []
+    return [(row[3], int(row[4]), row[5].strip()) for row in rows if len(row) == 6 and row[5].startswith("/")]
+
+
+def _check_loaded() -> None:
+    """Linux: the program's libraries loaded before this ran (by the bootloader: the Python library, and those of
+    the modules this needs), checked now: the file they were loaded from must still be there and be the build's."""
+    top = home() or ""
+    for device, inode, path in {row for row in _maps()}:
+        rel = _inside(path.removesuffix(" (deleted)"), top)
+        if rel is None:
+            continue
+        try:
+            st = os.stat(path)
+        except OSError:  # removed or renamed since (the kernel says "<path> (deleted)")
+            raise SystemExit(f"hpc-hub: {rel} changed after it was loaded") from None
+        if st.st_ino != inode or f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}" != device:
+            raise SystemExit(f"hpc-hub: {rel} changed after it was loaded")
+        if expected(path) != _digest_of(path):
+            raise SystemExit(f"hpc-hub: {rel} isn't the file the program was built with")
+        _loaded.add(rel)
+
+
+def _digest_of(path) -> str:
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
 def _mapped() -> set[str]:
     """The files this process has mapped (/proc/self/maps): libraries already loaded, by their own path."""
     try:
@@ -375,6 +409,8 @@ def start() -> None:
     if home() is None or BUILT is None:
         return
     _own_archive()
+    if LINUX:
+        _check_loaded()
     _stdlib_zip()
     for i, finder in enumerate(sys.meta_path):
         if finder is importlib.machinery.PathFinder:
