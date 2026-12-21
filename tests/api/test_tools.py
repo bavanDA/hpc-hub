@@ -300,7 +300,7 @@ def test_a_chat_saved_under_its_tabs_title_isnt_named_claude_twice(env, label):
 def one_second(monkeypatch):
     """Every clock reading in the same second (two clicks, or the laptop and the phone, which share the cluster's
     tmux)."""
-    monkeypatch.setattr(tools.time, "strftime", lambda fmt, *a: "141500")
+    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")
 
 
 def test_two_codex_tabs_started_in_one_second_are_two_sessions(env, one_second):
