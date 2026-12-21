@@ -268,6 +268,26 @@ def test_the_stdlib_zip_is_read_from_its_checked_copy(tmp_path):
 
 
 @linux
+def test_a_package_of_the_stdlib_zip_imported_before_reads_from_the_checked_copy_too(tmp_path):
+    top = tmp_path / "_MEI"
+    top.mkdir()
+    with zipfile.ZipFile(top / "base_library.zip", "w") as z:
+        z.writestr("hpc_pkg/__init__.py", "")
+        z.writestr("hpc_pkg/later.py", "WHERE = __file__\n")
+    data = (top / "base_library.zip").read_bytes()
+    res = started(top, {"base_library.zip": sha(data)}, """
+        import os
+        path = os.path.join(sys.argv[1], "base_library.zip")
+        sys.path.insert(0, path)
+        import hpc_pkg  # as the stdlib's encodings is, before the program's first line
+        bundled._stdlib_zip()
+        import hpc_pkg.later
+        print(hpc_pkg.later.WHERE.startswith("/proc/"))
+    """)
+    assert res.stdout.strip() == "True", res.stderr
+
+
+@linux
 def test_the_programs_modules_are_read_from_the_running_program(tmp_path):
     (tmp_path / "_MEI").mkdir()
     res = started(tmp_path / "_MEI", {}, """
