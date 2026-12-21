@@ -94,7 +94,9 @@ def test_random_names_in_a_fix_never_write_outside_its_folder(tmp_path):
         for p in (tmp_path / str(case)).rglob("*"):
             assert p in (app, into.parent) or any(p == d or d in p.parents for d in (into, part)), (case, names, p)
         assert sorted(tmp_path.iterdir()) == sorted(tmp_path / str(c) for c in range(case + 1)), (case, names)
-    assert taken >= 10  # the control: plenty of the made-up fixes were good ones and did unpack
+    # the control: plenty of the made-up fixes were good ones and did unpack (fewer since empty and "." parts, "\\"
+    # and letters beyond ASCII are refused, as the window refuses them: 9 of these 100)
+    assert taken >= 5
 
 
 @pytest.mark.parametrize("feed", [b"<html><body>Service Unavailable</body></html>", b'{"base": "1.0.0-beta.1", "num',
@@ -132,7 +134,7 @@ def test_installing_the_same_fix_twice_leaves_one_whole_copy(app):
     first = quickfix.install(feed, lambda url, limit: data)
     second = quickfix.install(feed, lambda url, limit: data)
     assert first == second == {"base": "1.0.0-beta.1", "number": 5, "notes": "fix 5"}
-    assert sorted(p.name for p in root.iterdir()) == ["5", "current.json"]
+    assert sorted(p.name for p in root.iterdir()) == ["5", "current.json", "floor.json"]  # floor: the highest used
     got = sorted(p.relative_to(root / "5").as_posix() for p in (root / "5").rglob("*") if p.is_file())
     assert got == ["fix.json", "fix.zip", "fix.zip.sig", "py/hpc_hub/__init__.py", "ui/index.html"]
 

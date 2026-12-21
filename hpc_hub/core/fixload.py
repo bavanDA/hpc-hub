@@ -371,9 +371,9 @@ def floor_of(root: Path, version: str) -> int | None:
     fix run until the next install writes it again."""
     try:
         floors = json.loads((root / FLOOR).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except FileNotFoundError:  # quiet: no fix used yet with any version
         return 0
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # quiet: said by what it means: no fix runs (quickfix.current, start)
         return None
     n = floors.get(version, 0) if isinstance(floors, dict) else None
     return n if type(n) is int and n >= 0 else None

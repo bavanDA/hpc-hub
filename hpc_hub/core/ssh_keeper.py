@@ -183,7 +183,7 @@ class _Pinned:
         if not WINDOWS:
             try:
                 st = os.stat(f"/proc/{pid}/exe")
-            except OSError:
+            except OSError:  # quiet: no such process (or not ours to look at): it isn't the one started
                 return False
             if (st.st_dev, st.st_ino) != (self.st.st_dev, self.st.st_ino):
                 return False
