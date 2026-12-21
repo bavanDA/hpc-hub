@@ -36,10 +36,19 @@ _URL_LOGIN = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,31}://)[^/\s:@]+:[^/\s@]+@")
 _KEY_VALUE = re.compile(
     # (at most 256 characters each side of the name, and one start per word: a long word full of names is read in
     # about the time it takes to read it, not once per name)
-    r"""(?i)(["']?(?<![\w.-])(?:[\w.-]{0,256}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key"""
+    # (a key in a URL's query, after ? or &, is _QUERY_VALUE's)
+    r"""(?i)(["']?(?<![\w.?&-])(?:[\w.-]{0,256}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key"""
     r"""|cookie|session[_-]?id)[\w.-]{0,256}|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)"""
     # a quoted value up to its closing quote (a backslash escapes one), or to the line's end when it has none (cut)
-    r"""(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|\Z)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|\Z)|[^\s,;&"'}\]]+)""")
+    r"""(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|\Z)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|\Z)|[^\s,;"'}\]]+)""")
+_NAMES = r"(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)"
+# a secret in a URL's query (?a=1&password=x&b=2): its value ends at the next &, #, quote or space
+_QUERY_VALUE = re.compile(rf"(?i)(?<=[?&])([\w.-]{{0,256}}{_NAMES}[\w.-]{{0,256}}=|(?:pass|pwd|pw|otp|totp|pin)=)"
+                          r"""[^\s&#"']+""")
+# an option's value after a space (--password VALUE, --db-token VALUE, --otp VALUE); not an option that names where
+# the secret is (--token-file PATH), and not when the next word is another option
+_OPTION_VALUE = re.compile(rf"(?i)(?<![\w.-])(--?[\w-]{{0,256}}{_NAMES}[\w-]{{0,256}}(?<!file)(?<!path)(?<!dir)"
+                           r"""(?<!name)|-{1,2}(?:pass|pwd|pw|otp|totp|pin))([ \t]+)(?!-)[^\s"']+""")
 _TOKENS = re.compile(
     r"\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*"  # a JWT
     r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16}"
@@ -109,6 +118,8 @@ def scrub(text: str, known: Known | None = None) -> str:
     text = _HEADER.sub(lambda m: m.group(1) + HIDDEN, text)
     text = _BEARER.sub(lambda m: f"{m.group(1)} {HIDDEN}", text)
     text = _URL_LOGIN.sub(lambda m: f"{m.group(1)}<user>:{HIDDEN}@", text)
+    text = _QUERY_VALUE.sub(lambda m: m.group(1) + HIDDEN, text)
+    text = _OPTION_VALUE.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, text)
     text = _KEY_VALUE.sub(_key_value, text)
     text = _TOKENS.sub(HIDDEN, text)
     text = _EMAIL.sub("<email>", text)

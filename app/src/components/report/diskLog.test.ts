@@ -247,7 +247,8 @@ describe('what is written', () => {
   it('cleans a long word full of secret names in about the time it takes to read it', () => {
     vi.useRealTimers()  // performance.now() as it is: the fake timers stop it
     const words = ['password'.repeat(WORD_MAX / 8), 'secret_'.repeat(WORD_MAX).slice(0, WORD_MAX),
-      'token.'.repeat(WORD_MAX).slice(0, WORD_MAX), 'api-key'.repeat(WORD_MAX).slice(0, WORD_MAX)]
+      'token.'.repeat(WORD_MAX).slice(0, WORD_MAX), 'api-key'.repeat(WORD_MAX).slice(0, WORD_MAX),
+      '&password'.repeat(WORD_MAX).slice(0, WORD_MAX), '--password'.repeat(WORD_MAX).slice(0, WORD_MAX)]
     for (const w of words) expect(clean(w)).toMatch(new RegExp(`^${w.slice(0, 100)}`))  // no secret: kept
     const plain = Array(words.length).fill('a quick brown fox '.repeat(WORD_MAX / 18))  // as long, in short words
     const fastest = (texts: string[]) => {  // of five: a busy computer's pauses aren't the cleaner's
@@ -260,7 +261,8 @@ describe('what is written', () => {
       return Math.min(...rounds)
     }
     const took = fastest(words)
-    expect(took < 50 || took < 10 * fastest(plain)).toBe(true)  // read once: the old patterns took 1000 times as long
+    const usual = fastest(plain)
+    expect(took, `a line of short words took ${usual} ms`).toBeLessThan(Math.max(50, 10 * usual))  // old: 1000 times
     expect(clean(`${words[0].slice(0, 200)} db_password=hunter2`)).toBe(`${words[0].slice(0, 200)} db_password=<hidden>`)
     expect(clean('my.app.session_id.backup: abc123')).toBe('my.app.session_id.backup: <hidden>')
   })

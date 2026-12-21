@@ -41,7 +41,12 @@ const SECRETS: [RegExp, string | ((...m: string[]) => string)][] = [
   // a quoted value stays in its quotes, so what follows it is never taken as the value when the backend scrubs again;
   // it ends at its closing quote (a backslash escapes one), or at the line's end when it has none (cut); at most 256
   // characters each side of the name, so a long word full of names is read once, not once per name
-  [/(["']?(?<![\w.-])(?:[\w.-]{0,256}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]{0,256}|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|$)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|$)|[^\s,;&"'}\]]+)/gi,
+  // a secret in a URL's query (?a=1&password=x&b=2): its value ends at the next &, #, quote or space
+  [/(?<=[?&])([\w.-]{0,256}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]{0,256}=|(?:pass|pwd|pw|otp|totp|pin)=)[^\s&#"']+/gi, `$1${HIDDEN}`],
+  // an option's value after a space (--password VALUE); not one that names where the secret is (--token-file PATH)
+  [/(?<![\w.-])(--?[\w-]{0,256}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w-]{0,256}(?<!file)(?<!path)(?<!dir)(?<!name)|-{1,2}(?:pass|pwd|pw|otp|totp|pin))([ \t]+)(?!-)[^\s"']+/gi, `$1$2${HIDDEN}`],
+  // (a key in a URL's query, after ? or &, is the line above's)
+  [/(["']?(?<![\w.?&-])(?:[\w.-]{0,256}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]{0,256}|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|$)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|$)|[^\s,;"'}\]]+)/gi,
     (_: string, key: string, dqOpen?: string, dqClose?: string, sqOpen?: string, sqClose?: string) =>
       `${key}${dqOpen ?? sqOpen ?? ''}${HIDDEN}${dqClose ?? sqClose ?? ''}`],
   [/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*/g, HIDDEN],  // a JWT
