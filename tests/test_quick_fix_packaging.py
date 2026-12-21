@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import shlex
 import subprocess
 import zipfile
 from pathlib import Path
@@ -158,8 +159,10 @@ def test_the_quick_fix_checks_source_json_was_made_by_the_build_and_stops_when_i
     """source.json counts only with the build's own record of it: gh attestation verify, signed by build.yml of this
     repository. A file that fails the check stops the quick fix; it never falls back to the tag."""
     step = _baseline_step()
+    # build.yml publishes only from main (its release environment takes no other branch), so the record must say
+    # the build ran on main, not on a branch of its own
     verify = ('gh attestation verify source.json --repo "$GITHUB_REPOSITORY" '
-              '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml"')
+              '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" --source-ref refs/heads/main')
     assert verify in step
     after = step[step.index(verify):]
     assert after.index("exit 1") < after.index("\n          fi")  # its failure ends the step
@@ -176,6 +179,37 @@ def test_the_quick_fix_falls_back_to_the_tag_only_when_the_release_has_no_source
     assert "gh release view \"$T\" --json assets" in step
     assert step.count("::warning::") >= 3
     assert "2>/dev/null; then" not in step  # a download that fails is said, not hidden
+
+
+def _again() -> str:
+    """The step's again(): a command GitHub's API answers, tried again a few times."""
+    step = _baseline_step()
+    start = step.index("again() {")
+    return "\n".join(line.strip() for line in step[start:step.index("\n          }", start) + 12].splitlines())
+
+
+def test_what_the_quick_fix_asks_githubs_api_for_is_tried_again_before_it_falls_back_or_stops():
+    """Listing the release's files, downloading source.json and checking its record each go through again(), so a
+    passing API error neither sends the quick fix to the tag nor stops it."""
+    step = _baseline_step()
+    for call in ('again gh release view "$T" --json assets', 'again gh release download "$T" --pattern source.json',
+                 "again gh attestation verify source.json"):
+        assert call in step, call
+
+
+@pytest.mark.parametrize("fails, ok", [(0, True), (2, True), (3, False)])
+def test_again_tries_a_failing_command_three_times_in_all(tmp_path, fails, ok):
+    import shutil
+    import subprocess
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("no bash")
+    count = shlex.quote(str(tmp_path / "n"))
+    script = (_again() + "\nsleep() { :; }\n"
+              f"try() {{ echo x >> {count}; [ $(wc -l < {count}) -gt {fails} ]; }}\nagain try")
+    res = subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=30)
+    assert (res.returncode == 0) == ok, res.stderr
+    assert len((tmp_path / "n").read_text().splitlines()) == min(fails + 1, 3)
 
 
 def test_the_docs_say_what_the_beta_quick_fix_compares_with():

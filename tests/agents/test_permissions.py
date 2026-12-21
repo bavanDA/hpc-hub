@@ -84,18 +84,33 @@ def test_set_key_keeps_other_settings(tmp_path):
                                                                           "remoteControlAtStartup": True}
 
 
-@pytest.fixture
-def own_top(tmp_path):
-    """A folder of the test's own whose parent isn't yours, so the trash puts its .trash in it (its highest folder
-    of yours on that disk) and the test cleans up only in it: tmp_path's own parents are yours (pytest-of-<you>)."""
+def unowned_top(tmp_path) -> Path:
+    """A folder to write to that isn't yours, nor are its parents: near tmp_path, else /tmp. Where there is none (a
+    node whose /tmp is yours), the trash would pick a folder above the test's own, so the test is skipped there."""
     def yours(p):
         return p.stat().st_uid == os.getuid()
     tops = [p for p in reversed(tmp_path.resolve().parents) if os.access(p, os.W_OK)]
     base = next((p for p in [*tops, Path("/tmp").resolve()] if not yours(p) and not any(map(yours, p.parents))), None)
-    assert base, "no folder to write to whose parents aren't yours"
-    top = Path(tempfile.mkdtemp(prefix="hpchub-trash-", dir=base))
+    if base is None:
+        pytest.skip("no folder to write to here whose parents aren't yours (this /tmp is yours)")
+    return base
+
+
+@pytest.fixture
+def own_top(tmp_path):
+    """A folder of the test's own whose parent isn't yours, so the trash puts its .trash in it (its highest folder
+    of yours on that disk) and the test cleans up only in it: tmp_path's own parents are yours (pytest-of-<you>)."""
+    top = Path(tempfile.mkdtemp(prefix="hpchub-trash-", dir=unowned_top(tmp_path)))
     yield top
     shutil.rmtree(top, ignore_errors=True)
+
+
+def test_the_trash_tests_skip_where_every_folder_to_write_to_is_yours(tmp_path, monkeypatch):
+    """On a node whose /tmp is your own (as on some compute nodes) there is no folder whose parents aren't yours, so
+    the trash tests are skipped there, not failed."""
+    monkeypatch.setattr(os, "getuid", lambda: 0)  # everything from / down is "yours"
+    with pytest.raises(pytest.skip.Exception):
+        unowned_top(tmp_path)
 
 
 def test_trash_keeps_files_on_their_own_disk(own_top):
