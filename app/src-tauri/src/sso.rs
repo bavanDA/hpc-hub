@@ -5,7 +5,8 @@
 //!
 //! The password never passes through the UI: the backend hands the UI a one-time askpass token, and this module
 //! asks the backend's askpass socket for the login with it (on Windows a port of 127.0.0.1, "tcp:127.0.0.1:<port>",
-//! since there is no Unix socket). The page gets no IPC (no capability names it).
+//! since there is no Unix socket). The page gets no IPC: no capability names its window, and every command checks
+//! its caller (ipc.rs).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -122,25 +123,24 @@ const SIGN_IN_HOSTS: [&str; 3] = [
     "accounts.google.com",
 ];
 
-/// The part of a host name an organization owns: vpn.njit.edu -> njit.edu, vpn.ox.ac.uk -> ox.ac.uk.
+/// The part of a host name one owner holds, by the Public Suffix List (psl.rs): vpn.njit.edu -> njit.edu,
+/// vpn.ox.ac.uk -> ox.ac.uk, jdoe.github.io -> jdoe.github.io; "" for a public suffix itself (github.io).
 pub fn site(host: &str) -> String {
-    let host = host.to_lowercase();
-    let labels: Vec<&str> = host.trim_end_matches('.').split('.').collect();
-    let n = labels.len();
-    let second =
-        n > 2 && labels[n - 1].len() == 2 && ["ac", "co", "edu", "gov", "org", "net", "com"].contains(&labels[n - 2]);
-    labels[n.saturating_sub(if second { 3 } else { 2 })..].join(".")
+    crate::psl::registrable(host)
 }
 
-/// Type the password only over https, on the sign-in start page's own site or a known sign-in host, so a link
-/// or redirect to another site never gets it. Okta only as the university's own tenant.
+/// Type the password only over https, on the sign-in start page's own host or site or a known sign-in host, so a
+/// link or redirect to another site never gets it (nor a neighbour on a shared suffix). A host
+/// under the site counts only when its own site is that site: a public suffix under it (student pages) is someone
+/// else's. Okta only as the university's own tenant.
 pub fn may_fill(uri: &str, start: &str) -> bool {
     let Ok(page) = Url::parse(uri) else { return false };
     let host = page.host_str().unwrap_or("").to_lowercase();
-    let home = Url::parse(start)
+    let start_host = Url::parse(start)
         .ok()
-        .and_then(|u| u.host_str().map(site))
+        .and_then(|u| u.host_str().map(str::to_lowercase))
         .unwrap_or_default();
+    let home = site(&start_host);
     if page.scheme() != "https" || host.is_empty() {
         return false;
     }
@@ -151,7 +151,8 @@ pub fn may_fill(uri: &str, start: &str) -> bool {
         .map(|s| format!("{s}.okta.com"));
     SIGN_IN_HOSTS.contains(&host.as_str())
         || okta.as_deref() == Some(host.as_str())
-        || (!home.is_empty() && (host == home || host.ends_with(&format!(".{home}"))))
+        || (!start_host.is_empty() && host == start_host)
+        || (!home.is_empty() && site(&host) == home)
 }
 
 fn decode(s: &str) -> String {
@@ -476,10 +477,7 @@ fn navigating(app: &AppHandle, run: &Shared, url: &Url) -> bool {
     true
 }
 
-fn from_main(webview: &tauri::Webview, id: &str) -> Result<(), String> {
-    if webview.label() != "main" {
-        return Err("Only the main window may do this".into());
-    }
+fn good_id(id: &str) -> Result<(), String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("Bad sign-in id".into());
     }
@@ -489,7 +487,8 @@ fn from_main(webview: &tauri::Webview, id: &str) -> Result<(), String> {
 /// Open the sign-in window for one "web-login" question (a second call for the same one just shows it).
 #[tauri::command]
 pub async fn sso_open(app: AppHandle, webview: tauri::Webview, req: SignIn) -> Result<(), String> {
-    from_main(&webview, &req.id)?;
+    crate::ipc::main_window(&webview)?;
+    good_id(&req.id)?;
     if let Some(w) = app.get_webview_window(&label(&req.id)) {
         if let Err(e) = w.set_focus() {
             crate::applog::note(&format!("sign-in: its window couldn't come to the front: {e}"));
@@ -551,7 +550,8 @@ pub async fn sso_open(app: AppHandle, webview: tauri::Webview, req: SignIn) -> R
 
 #[tauri::command]
 pub fn sso_show(app: AppHandle, webview: tauri::Webview, id: String) -> Result<(), String> {
-    from_main(&webview, &id)?;
+    crate::ipc::main_window(&webview)?;
+    good_id(&id)?;
     if let Some(w) = app.get_webview_window(&label(&id))
         && let Err(e) = w.unminimize().and_then(|_| w.set_focus())
     {
@@ -563,7 +563,8 @@ pub fn sso_show(app: AppHandle, webview: tauri::Webview, id: String) -> Result<(
 /// Close the window (the question was cancelled or answered elsewhere).
 #[tauri::command]
 pub fn sso_close(app: AppHandle, webview: tauri::Webview, id: String) -> Result<(), String> {
-    from_main(&webview, &id)?;
+    crate::ipc::main_window(&webview)?;
+    good_id(&id)?;
     if let Some(w) = app.get_webview_window(&label(&id))
         && let Err(e) = w.destroy()
     {
@@ -614,9 +615,7 @@ pub async fn open_key_page(
     proxy_url: String,
     title: String,
 ) -> Result<(), String> {
-    if webview.label() != "main" {
-        return Err("Only the main window may do this".into());
-    }
+    crate::ipc::main_window(&webview)?;
     let page = Url::parse(&url).map_err(|e| e.to_string())?;
     if page.scheme() != "https" {
         return Err("The key page is not https".into());
@@ -780,9 +779,79 @@ mod tests {
         assert!(!may_fill("https://uni.edu.evil.example/login", start));
         assert!(!may_fill("https://evil.example/?next=uni.edu", start));
         assert!(may_fill("https://uni.okta.com/app/saml", start));
-        assert!(!may_fill("https://attacker.okta.com/app/saml", start));
+        assert!(!may_fill("https://other.okta.com/app/saml", start));
         assert!(!may_fill("not a url", start));
         assert!(!may_fill("https://idp.uni.edu/login", "about:blank"));
+    }
+
+    /// The site is the registrable domain by the Public Suffix List, not the last two or three
+    /// labels. tests/connect/psl_cases.json: the list's own tests and HPC Hub's cases (psl.py answers them too).
+    #[test]
+    fn site_is_the_registrable_domain() {
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/connect/psl_cases.json")).unwrap();
+        for case in doc["official"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(doc["ours"].as_array().unwrap())
+        {
+            let (host, want) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
+            assert_eq!(site(host), want, "{host}");
+        }
+    }
+
+    /// Hosts on a shared suffix belong to different owners (any school under k12.tx.us, any page on github.io,
+    /// any Okta tenant): a neighbour never gets the password (the same cases as tests/connect/test_vpn_sso.py).
+    #[test]
+    fn the_password_never_goes_to_a_neighbour_on_a_shared_suffix() {
+        for (start, neighbour, own) in [
+            (
+                "https://vpn.uni.k12.tx.us/",
+                "https://other.k12.tx.us/login",
+                "https://idp.uni.k12.tx.us/",
+            ),
+            (
+                "https://vpn.uni.gob.mx/",
+                "https://other.gob.mx/",
+                "https://sso.uni.gob.mx/",
+            ),
+            (
+                "https://jdoe.github.io/vpn",
+                "https://other.github.io/",
+                "https://jdoe.github.io/idp",
+            ),
+            (
+                "https://sso.uni.herokuapp.com/",
+                "https://other.herokuapp.com/",
+                "https://idp.uni.herokuapp.com/",
+            ),
+            (
+                "https://uni.okta.com/app/vpn",
+                "https://other.okta.com/",
+                "https://uni.okta.com/login",
+            ),
+            (
+                "https://github.io/",
+                "https://other.github.io/",
+                "https://github.io/login",
+            ),
+            // a public suffix under the university's own domain (student pages): someone else's site
+            (
+                "https://vpn.rit.edu/",
+                "https://other.git-pages.rit.edu/login",
+                "https://idp.rit.edu/",
+            ),
+            ("https://vpn.rit.edu/", "https://git-pages.rit.edu/", "https://rit.edu/"),
+            (
+                "https://vpn.amazonaws.com/",
+                "https://other.us-east-1.elb.amazonaws.com/",
+                "https://sso.amazonaws.com/",
+            ),
+        ] {
+            assert!(!may_fill(neighbour, start), "{neighbour} from {start}");
+            assert!(may_fill(own, start), "{own} from {start}");
+        }
     }
 
     #[test]
@@ -849,15 +918,15 @@ mod props {
 
         #[test]
         fn the_password_goes_only_to_the_universitys_own_site_over_https(
-            school in label().prop_filter("a second-level word", |s| {
-                !["ac", "co", "edu", "gov", "org", "net", "com"].contains(&s.as_str())
-            }),
+            school in label(),
             tld in prop_oneof![Just("edu"), Just("org"), Just("ac.uk"), Just("edu.au"), Just("de")],
             sub in proptest::collection::vec(label(), 0..3),
             start_sub in proptest::collection::vec(label(), 1..3),
             path in "(/[a-zA-Z0-9._~-]{0,8}){0,3}(\\?[a-z=&]{0,10})?"
         ) {
             let home = format!("{school}.{tld}");
+            // a school named like a public suffix under its country (co.uk, nsw.edu.au) owns no site there
+            prop_assume!(site(&home) == home);
             let start_host = format!("{}.{home}", start_sub.join("."));
             prop_assert_eq!(site(&start_host), home.clone());
             let start = format!("https://{start_host}/");
