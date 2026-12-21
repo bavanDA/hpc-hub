@@ -72,8 +72,7 @@ job=$(sed -n 's/.*Job \\([^ ]*\\) failed on .*/\\1/p' "$FAKE/prompts/$n.md" | he
 [ -f "$FAKE/agent-opts" ] && [ -n "$job" ] && cp "$FAKE/agent-opts" "$OUT/opts/$job"
 [ -d "$FAKE/agent-opts-of" ] && cp "$FAKE/agent-opts-of"/* "$OUT/opts/"
 [ -f "$FAKE/agent-script" ] && sh "$FAKE/agent-script"
-if [ -f "$FAKE/agent-fixes" ]; then echo "fixed $n" >> fix.txt && git add fix.txt && \
-git -c user.name=Agent -c user.email=agent@example.edu commit -qm "fix $n"; fi
+if [ -f "$FAKE/agent-fixes" ]; then echo "fixed $n" >> fix.txt; fi
 exit "$(cat "$FAKE/agent-exit" 2>/dev/null || echo 0)" """,
 }
 

@@ -364,3 +364,26 @@ def test_a_proposal_merged_before_it_was_logged_is_not_said_to_wait(w):
     watch(w)
     assert [e[3] for e in w.events("fixed")] == ["g00"]
     assert not [e for e in w.events("proposed") if "waits for you" in e[4]]
+
+
+@pytest.mark.xfail(strict=True, reason="the prompt asks the agent to commit its change itself")
+def test_the_agent_leaves_its_change_and_hpc_hub_commits_it(w):
+    fails_on(w, "bouchet")
+    watch(w)
+    [prompt] = w.prompts("wulver")
+    assert "commit the" not in prompt and "HPC Hub commits it" in prompt
+
+
+@pytest.mark.xfail(strict=True, reason="everything the agent left in the copy went into the proposal")
+def test_the_proposal_holds_the_fix_and_nothing_the_agent_left_by_the_way(w):
+    # empty files Claude leaves at its start, attributes, and instructions for the next agent: never proposed
+    (w.fake("wulver") / "agent-script").write_text(
+        ": > 2; : > 1797812345; echo '* filter=x' > .gitattributes; echo note > CLAUDE.local.md;"
+        " mkdir -p sub; echo hi > sub/AGENTS.override.md; : > sub/empty-but-new.txt\n")
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w)
+    files = git("--git-dir", str(w.hub), "ls-tree", "-r", "--name-only", FIX).split()
+    assert "fix.txt" in files and "sub/empty-but-new.txt" in files  # an empty file it made in a folder is kept
+    for stray in ("2", "1797812345", ".gitattributes", "CLAUDE.local.md", "sub/AGENTS.override.md"):
+        assert stray not in files, stray

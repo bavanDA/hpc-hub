@@ -266,7 +266,7 @@ def test_the_watchers_claude_cannot_edit_the_git_file_of_its_copy():
 # what the watcher's agent is given, read from the command agent.sh really runs ------------------------------------
 
 # commands it may run without asking: none of them takes a path to read or write
-WATCHER_COMMANDS = {"git status", "git add", "git commit", "scontrol show", "squeue", "sacct"}
+WATCHER_COMMANDS = {"git status", "scontrol show", "squeue"}
 
 
 def _watcher_claude(tmp_path):
@@ -297,6 +297,7 @@ def _after(args, flag):
     return [args[i + 1] for i, a in enumerate(args) if a == flag]
 
 
+@pytest.mark.xfail(strict=True, reason="git add, git commit and sacct are allowed, and each reads a file it is given")
 def test_the_watchers_agent_reaches_only_its_copy_and_its_own_folder(tmp_path):
     args, cwd, base, project = _watcher_claude(tmp_path)
     # where Claude lets it read and edit on its own: the folder it runs in and each --add-dir
@@ -321,3 +322,18 @@ def test_the_watchers_denied_list_has_only_rules_claude_checks(tmp_path):
     rules = denied.split(",")
     assert all(r.startswith("Edit(./") for r in rules), rules  # an Edit rule keeps Write out too
     assert {"Edit(./.git)", "Edit(./.git/**)", "Edit(./.claude/**)"} <= set(rules)
+
+
+@pytest.mark.xfail(strict=True, reason="git add, git commit and sacct are allowed")
+def test_the_watchers_agent_cannot_commit_or_add_or_ask_sacct(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    [tools] = _after(args, "--allowedTools")
+    assert not [t for t in tools.split(",") if t.startswith(("Bash(git add", "Bash(git commit", "Bash(sacct"))]
+
+
+@pytest.mark.xfail(strict=True, reason="CLAUDE.local.md and AGENTS.override.md may be written in the copy")
+def test_the_watchers_agent_cannot_write_any_agents_instructions(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    [denied] = _after(args, "--disallowedTools")
+    for name in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".mcp.json"):
+        assert f"Edit(./{name})" in denied.split(","), name
