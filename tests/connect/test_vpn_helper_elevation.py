@@ -410,6 +410,45 @@ def test_the_build_writes_the_helpers_sha256_and_checks_the_shipped_copy(tmp_pat
     assert res.returncode == 1  # the repository's own module is empty
 
 
+def test_the_pin_script_can_write_into_a_copy(tmp_path):
+    """--module: the PR tests pin a copy of backend_pins and check against it, as the release build does with the
+    real one, without changing the repository's."""
+    module = tmp_path / "backend_pins.py"
+    shutil.copy(ROOT / "packaging" / "backend_pins.py", module)
+    helper = tmp_path / "hpc-hub-vpn-helper"
+    helper.write_bytes(b"the helper")
+    script = [sys.executable, str(ROOT / "packaging" / "pin_vpn_helper.py")]
+
+    def run(*args):
+        return subprocess.run([*script, *args], capture_output=True, text=True, timeout=60).returncode
+
+    assert run("--module", str(module), str(helper)) == 0
+    assert f'VPN_HELPER_SHA256 = "{SHA}"' in module.read_text(encoding="utf-8")
+    assert run("--module", str(module), "--check", str(helper)) == 0
+    assert run("--check", str(helper)) == 1  # the repository's own stays empty
+    assert 'VPN_HELPER_SHA256 = ""' in (ROOT / "packaging" / "backend_pins.py").read_text(encoding="utf-8")
+    helper.write_bytes(b"the helper, changed")
+    assert run("--module", str(module), "--check", str(helper)) == 1
+
+
+def test_every_pr_pins_and_checks_the_helper_as_the_release_build_does():
+    """The rust job (Windows and macOS) builds the helper as Build does, pins a copy of backend_pins with it and
+    runs the same --check, and on Windows the import check; it uploads nothing."""
+    tests = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    job = tests[tests.index("\n  rust:\n"):]
+    job = job[:job.index("\n  mobile:\n")]
+    flat = " ".join(job.split())
+    assert "upload-artifact" not in job and "secrets." not in job
+    assert "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static" in job
+    assert "cargo build --release --locked --manifest-path app/vpn-helper/Cargo.toml" in flat
+    assert 'python packaging/pin_vpn_helper.py --module "$pins" "$helper"' in flat
+    assert 'python packaging/pin_vpn_helper.py --module "$pins" --check "$helper"' in flat
+    assert 'if python packaging/pin_vpn_helper.py --module "$pins" --check "$changed"; then exit 1; fi' in flat
+    assert 'if python packaging/pin_vpn_helper.py --check "$helper"; then exit 1; fi' in flat
+    assert "\n          ! " not in job, "bash -e ignores a failure under !"
+    assert "python packaging/pe_imports.py --no-vc-runtime" in flat
+
+
 def _quick_fix_module():
     import importlib.util
     spec = importlib.util.spec_from_file_location("quick_fix_for_pins", ROOT / "packaging" / "quick_fix.py")

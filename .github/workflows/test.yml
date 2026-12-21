@@ -244,6 +244,32 @@ jobs:
       - run: cargo +"$RUST_LINT_TOOLCHAIN" clippy --all-targets --locked -- -D warnings
         shell: bash
         working-directory: app/vpn-helper
+      # the helper as Build makes it, pinned into a copy of the backend's pins and checked with the same --check
+      # (packaging/pin_vpn_helper.py): the path the release build takes, on every change, uploading nothing
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: The VPN helper is pinned and checked as the release build does
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/vpn-helper-release
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release --locked --manifest-path app/vpn-helper/Cargo.toml
+          exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
+          helper="$CARGO_TARGET_DIR/release/hpc-hub-vpn-helper$exe"
+          pins="$RUNNER_TEMP/backend_pins.py"
+          cp packaging/backend_pins.py "$pins"
+          python packaging/pin_vpn_helper.py --module "$pins" "$helper"
+          python packaging/pin_vpn_helper.py --module "$pins" --check "$helper"
+          # (bash -e ignores a failure under !, so each refusal is checked with if)
+          if python packaging/pin_vpn_helper.py --check "$helper"; then exit 1; fi  # the repository's stays empty
+          changed="$RUNNER_TEMP/changed-helper$exe"
+          cp "$helper" "$changed" && printf x >> "$changed"
+          if python packaging/pin_vpn_helper.py --module "$pins" --check "$changed"; then exit 1; fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            python packaging/pe_imports.py --no-vc-runtime "$helper" "$CARGO_TARGET_DIR/release/hpc-hub-vpn-tunnel.exe"
+          fi
 
   # the phone app shares the desktop's screens (@shared): a change there must not break it unseen
   mobile:

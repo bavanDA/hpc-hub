@@ -2,6 +2,7 @@
 
     python packaging/pin_vpn_helper.py <helper>            write the helper's SHA-256 into the backend's code
     python packaging/pin_vpn_helper.py --check <helper>    exit 1 unless <helper> has the SHA-256 written there
+    --module <file> first: a copy of backend_pins.py instead (the PR tests pin and check one: test.yml)
 
 The release build runs the first after building the helper and before freezing the backend, and the second on the
 helper inside the finished app. The app installs the helper only from a copy with this SHA-256, checked in the
@@ -48,12 +49,15 @@ def check(helper: Path, module: Path = MODULE) -> bool:
 
 
 def main(argv: list[str]) -> int:
+    module = MODULE
+    if len(argv) >= 2 and argv[0] == "--module":
+        module, argv = Path(argv[1]), argv[2:]
     if len(argv) == 2 and argv[0] == "--check":
-        ok = check(Path(argv[1]))
+        ok = check(Path(argv[1]), module)
         print(f"{argv[1]}: {'the helper the backend was built with' if ok else 'NOT the helper the backend knows'}")
         return 0 if ok else 1
     if len(argv) == 1:
-        print(f"{MODULE.relative_to(ROOT)}: VPN_HELPER_SHA256 = {pin(Path(argv[0]))}")
+        print(f"{module}: VPN_HELPER_SHA256 = {pin(Path(argv[0]), module)}")
         return 0
     print(__doc__, file=sys.stderr)
     return 2
