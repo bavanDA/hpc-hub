@@ -215,7 +215,9 @@ def _new_built(main_tex: str) -> str:
     return (f"fls={shlex.quote(fls)}; d={shlex.quote(posixpath.dirname(main_tex))}; new=; "
             'if [ -f "$fls" ] && ! git ls-files --error-unmatch -- ":(literal)$fls" >/dev/null 2>&1; then '
             'new=$(sed -n "s/^OUTPUT //p" "$fls" | sort -u | while IFS= read -r o; do '
-            'case "$o" in ""|*.pdf) continue;; /*) p=$o;; *) p="$d/$o";; esac; '
+            # no case: macOS's bash 3.2 reads its pattern's ) as the end of $(
+            '{ [ -n "$o" ] && [ "${o%.pdf}" = "$o" ]; } || continue; '
+            'if [ "${o#/}" != "$o" ]; then p=$o; else p="$d/$o"; fi; '
             'grep -qxF -e "INPUT $o" -e "INPUT $p" "$fls" && continue; '
             '[ -f "$p" ] || continue; '
             'git ls-files --error-unmatch -- ":(literal)$p" >/dev/null 2>&1 && continue; '
