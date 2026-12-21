@@ -27,7 +27,7 @@ def browse(cluster: str, path: str = "~") -> dict:
     """The folders inside path, links to folders included."""
     s = hub().connected(cluster)
     home = _home(cluster)
-    target = home + path[1:] if path.startswith("~") else path
+    target = remote_fs.expand(s.ssh, path) if path.startswith("~") else path
     target = posixpath.normpath(target) if target else home
     folders = [e.name for e in remote_fs.list_dir(s.ssh, target) if e.is_dir]
     return {"path": target, "home": home, "folders": folders}

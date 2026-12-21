@@ -220,3 +220,26 @@ def test_marks_of_a_gone_session_after_a_bashrc_line_say_it_ended(ssh, monkeypat
     monkeypatch.setattr(ssh, "on_login", lambda command, timeout=60, fast=None: subprocess.CompletedProcess(
         command, 0, f"Welcome\n{history.GONE}\n", ""))
     assert marks.resolve(ssh, "hpchub-term-1", "", [{"text": "hello row", "line": 3}])["ended"]
+
+
+class Said:
+    """An ssh whose command fails after the pane's facts and some of its text came (a timeout, a capture that
+    broke), the pane showing the GONE marker as text: a file about the app, or a log that printed it."""
+
+    def __init__(self):
+        self.out = f"{history.META_MARK} 10 2000 40 120 0 0\n$ grep GONE history.py\nGONE = \"{history.GONE}\"\n"
+
+    def on_login(self, command, timeout=60, fast=None):
+        return subprocess.CompletedProcess(command, 1, self.out, "capture-pane: timed out")
+
+
+def test_a_failed_read_is_an_error_even_when_the_pane_shows_the_gone_marker():
+    """Only the session's own GONE line means gone: a failed read whose pane shows that word is an error."""
+    with pytest.raises(RuntimeError, match="timed out"):
+        history.window(Said(), "hpchub-term-1", "", 0, 10)
+
+
+def test_marks_say_a_failed_read_even_when_the_pane_shows_the_gone_marker():
+    """marks.resolve reads GONE the same way."""
+    with pytest.raises(RuntimeError, match="timed out"):
+        marks.resolve(Said(), "hpchub-term-1", "", [{"id": "ab12", "name": "x", "text": "GONE"}])

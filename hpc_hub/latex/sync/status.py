@@ -31,7 +31,7 @@ def status(ssh: SshMaster, folder: str) -> dict | None:
         found = blocks(text)
         if not found:
             continue
-        who = run(ssh, f"{G} log -1 --format={who_fmt} {st['orig']}..{shlex.quote(st['upstream'])} -- "
+        who = run(ssh, f"{G} log -1 --format={who_fmt} {shlex.quote(st['orig'] + '..' + st['upstream'])} -- "
                        f"{shlex.quote(':(top,literal)' + f)} 2>/dev/null || true").strip("\n").split(m.fs)
         for k, b in enumerate(found):
             spots.append({"path": f, "index": k, **b,

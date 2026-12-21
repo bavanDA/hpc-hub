@@ -21,6 +21,13 @@ SCONTROL = ("JobId=7 JobName=vs\n   JobState=RUNNING Reason=None\n   RunTime=01:
             "   StdErr=/home/jdoe/run/out.txt StdOut=/home/jdoe/run/out.txt\n")
 
 
+@pytest.fixture(autouse=True)
+def untagged(monkeypatch):
+    """These stand-ins answer with canned text, not what the command asks for: no tag (test_jobs_other_users has
+    the tagged listing, from a stand-in squeue that prints what -o asks)."""
+    monkeypatch.setattr(jobs, "new_tag", lambda: "")
+
+
 class FakeSsh:
     username = "jdoe"
 

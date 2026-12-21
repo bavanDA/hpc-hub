@@ -3,6 +3,8 @@ chat copy started ssh without its own stdin; ssh shared the window's pipe and ma
 reading the pipe then found it empty, which Python takes as its end, so serve() returned and the backend exited 0.
 Now the window's pipe is on a handle of the backend's own, and fd 0 is the null device."""
 
+import ast
+import re
 import subprocess
 import sys
 import time
@@ -69,11 +71,53 @@ print(subprocess.run(["readlink", "/proc/self/fd/0"], capture_output=True, text=
     assert out.strip() == "/dev/null"
 
 
-@pytest.mark.source_scan
-def test_the_chat_copy_gives_ssh_its_own_stdin():
-    # every ssh of the copy goes through _run_ssh: a read gets DEVNULL, a write its data, never the window's pipe
-    src = (ROOT / "hpc_hub" / "agents" / "chat_copy.py").read_text()
+MUTMUT_ONLY = re.compile(r"__mutmut_(?:\d+|orig)$")  # the mutation job's copies of a function, next to it
+
+
+def _check_run_ssh(src: str) -> None:
+    # the mutation job's copy of the file keeps the function under its own name and again as x_<name>__mutmut_orig,
+    # with each mutant as x_<name>__mutmut_<n>: the check reads the function under its own name only
+    lines = src.split("\n")
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and MUTMUT_ONLY.search(node.name):
+            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            lines[first - 1:node.end_lineno] = [""] * (node.end_lineno - first + 1)
+    src = "\n".join(lines)
     helper = src.split("def _run_ssh(")[1].split("\ndef ")[0]
     assert ('kwargs["input" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL'
             in helper)
     assert src.count("subprocess.run(") == 1 and "subprocess.run(argv, **kwargs)" in helper
+
+
+@pytest.mark.source_scan
+def test_the_chat_copy_gives_ssh_its_own_stdin():
+    # every ssh of the copy goes through _run_ssh: a read gets DEVNULL, a write its data, never the window's pipe
+    _check_run_ssh((ROOT / "hpc_hub" / "agents" / "chat_copy.py").read_text())
+
+
+MUTMUT_COPY = '''import subprocess
+from mutmut.mutation.trampoline import wrap_in_trampoline as _mutmut_mutated, MutantDict
+mutants_x__run_ssh__mutmut: MutantDict = {}  # type: ignore # mutmut generated
+
+
+@_mutmut_mutated(mutants_x__run_ssh__mutmut)
+def _run_ssh(argv, data=None, **kwargs):
+    kwargs["input" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL
+    return subprocess.run(argv, **kwargs)
+
+
+def x__run_ssh__mutmut_orig(argv, data=None, **kwargs):
+    kwargs["input" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL
+    return subprocess.run(argv, **kwargs)
+
+
+def x__run_ssh__mutmut_1(argv, data=None, **kwargs):
+    kwargs["XXinputXX" if data is not None else "stdin"] = data if data is not None else subprocess.DEVNULL
+    return subprocess.run(argv, **kwargs)
+'''
+
+
+def test_the_stdin_check_reads_the_mutation_jobs_copy_too():
+    """As mutmut 3.10 writes a changed file: the function under its own name (wrapped), its original again as
+    x_<name>__mutmut_orig, and each mutant as x_<name>__mutmut_<n>."""
+    _check_run_ssh(MUTMUT_COPY)

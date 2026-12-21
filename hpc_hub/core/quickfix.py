@@ -5,15 +5,14 @@ release quick-fix-release.json, so each kind of version has its own.
 
 Kept in HPC_HUB_QUICKFIX_DIR (the app's data folder, set by the window, release builds only): <number>/ui, <number>/py,
 the signed zip itself (<number>/fix.zip and fix.zip.sig) and current.json naming the one in use. The window checks the
-zip's signature again at every start (app/src-tauri/src/quickfix.rs): it serves ui/ from the checked zip and puts py/
-back the way the zip has it before the backend starts with py/ first on its path (packaging/backend.py). A start
+zip's signature again at every start (app/src-tauri/src/quickfix.rs) and serves ui/ from the checked zip; every
+backend process (the backend, each --ssh-bridge, the --ssh-keeper) checks it again at its own start and imports the
+fix's Python from the bytes it checked, never from the loose py/ (core/fixload.py, packaging/backend.py). A start
 that never gets going drops the fix by itself.
 
 The feed (quick-fix.json) isn't signed: only the zip is. So which version and number a fix is for comes from the
 signed fix.json inside the zip, never from the feed alone; an old signed zip can't be passed off as a newer fix."""
 
-import base64
-import hashlib
 import io
 import json
 import os
@@ -25,17 +24,13 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-from . import applog
+from . import applog, fixload
 from .text import t
 
 FEED = "https://github.com/bavanDA/hpc-hub/releases/download/beta/quick-fix.json"
 RELEASE_FEED = "https://github.com/bavanDA/hpc-hub/releases/download/beta/quick-fix-release.json"
 # the update key's public half, the same as plugins.updater.pubkey in app/src-tauri/tauri.conf.json
-PUBKEY = ("dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlDOEU3QkFCQzNGMDgxMzQKUldRMGdmRERxM3VPbkw2d3BJY2xpenRu"
-          "VFFmZjNhZW9xbTdYb1BpYSsrR1BlalBxWVA5ZURsQncK")
+PUBKEY = fixload.PUBKEY
 # the only place quick fixes come from: this repository's releases, over https
 DOWNLOADS = "https://github.com/bavanDA/hpc-hub/releases/download/"
 MAX_ZIP = 60 * 1024 * 1024
@@ -121,38 +116,17 @@ def running() -> int | None:
     return int(n) if n.isdigit() else None
 
 
-# minisign, as `tauri signer sign` writes it (the format the updater checks): the public key is "Ed" + 8 bytes key id
-# + 32 bytes key; a signature is "ED" (the file's BLAKE2b-512 signed) or "Ed" (the file itself) + key id + 64 bytes,
-# then a trusted comment and a second signature over the first one and that comment.
-def _lines(b64: str) -> list[str]:
-    try:
-        return base64.b64decode(b64).decode().splitlines()
-    except (ValueError, UnicodeDecodeError):
-        raise BadFix(t("backend.core.fixSignatureUnreadable")) from None
+_WHY = {"unreadable": "backend.core.fixSignatureUnreadable", "other_key": "backend.core.fixOtherKey",
+        "wrong": "backend.core.fixSignatureWrong"}
 
 
 def verify(data: bytes, signature: str, pubkey: str = "") -> None:
-    """Raises BadFix unless data is signed with the update key."""
-    key = base64.b64decode(_lines(pubkey or PUBKEY)[1])
-    lines = _lines(signature)
-    if len(lines) < 4 or not lines[2].startswith("trusted comment: "):
-        raise BadFix(t("backend.core.fixSignatureUnreadable"))
+    """Raises BadFix unless data is signed with the update key (the check is fixload's, which every backend process
+    makes again at its start)."""
     try:
-        sig, glob = base64.b64decode(lines[1]), base64.b64decode(lines[3])
-    except ValueError:
-        raise BadFix(t("backend.core.fixSignatureUnreadable")) from None
-    if len(key) != 42 or len(sig) != 74 or sig[2:10] != key[2:10]:
-        raise BadFix(t("backend.core.fixOtherKey"))
-    alg = sig[:2]
-    if alg not in (b"ED", b"Ed"):
-        raise BadFix(t("backend.core.fixSignatureUnreadable"))
-    signed = hashlib.blake2b(data, digest_size=64).digest() if alg == b"ED" else data
-    pk = Ed25519PublicKey.from_public_bytes(key[10:])
-    try:
-        pk.verify(sig[10:], signed)
-        pk.verify(glob, sig[10:] + lines[2][len("trusted comment: "):].encode())
-    except InvalidSignature:
-        raise BadFix(t("backend.core.fixSignatureWrong")) from None
+        fixload.verify(data, signature, pubkey or PUBKEY)
+    except fixload.Unsigned as e:
+        raise BadFix(t(_WHY[e.why])) from None
 
 
 def _get(url: str, limit: int) -> bytes:

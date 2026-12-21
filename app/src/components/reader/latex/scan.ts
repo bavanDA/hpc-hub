@@ -1,7 +1,9 @@
 export const LETTER = /[A-Za-z@]/
 
+/** The text without its comments. A % starts one unless an odd number of backslashes come right before it: \% is a
+ *  percent sign, \\% a line break and then a comment. A line that is only a comment goes whole. */
 export function stripComments(s: string): string {
-  return s.replace(/^[ \t]*%.*\r?\n/gm, '').replace(/(^|[^\\])%.*$/gm, '$1')
+  return s.replace(/^[ \t]*%.*\r?\n/gm, '').replace(/((?:^|[^\\])(?:\\\\)*)%.*$/gm, '$1')
 }
 
 /** Where the bracket opened at i closes (skipping \{ and nested ones), or the end. */

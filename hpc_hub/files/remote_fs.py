@@ -1,8 +1,10 @@
 """Files on a cluster, through the SSH master: list, read, write, zip, copy."""
 
 import base64
+import json
 import os
 import posixpath
+import re
 import shlex
 import subprocess
 import threading
@@ -17,7 +19,7 @@ from ..core.ssh import SshMaster
 from ..core.text import t
 from . import transfer
 
-LIST_FORMAT = r"%Y\t%s\t%T@\t%f\n"
+LIST_FORMAT = r"%Y\t%s\t%T@\t%f\0"  # \0 ends an entry: a file name can hold a newline, never a NUL
 MAX_READ = 64 * 1024 * 1024
 UPLOAD_CHECK = 2.0  # seconds between asks for an upload's size on the cluster
 
@@ -58,8 +60,10 @@ def q_start(path: str) -> str:
 
 
 def parse_listing(text: str) -> list[Entry]:
+    """Entries from find -printf LIST_FORMAT: ended by NUL (a name can hold a newline); a listing without NULs is
+    read a line at a time."""
     out = []
-    for line in text.splitlines():
+    for line in text.split("\0") if "\0" in text else text.splitlines():
         parts = line.split("\t", 3)
         if len(parts) != 4 or parts[3] in (".", ".."):
             continue
@@ -106,15 +110,33 @@ def home(ssh: SshMaster) -> str:
     return found or "/"
 
 
+def with_home(home_dir: str, path: str) -> str:
+    """~ and ~/x with your home put in; any other path (~name/x too) as it is."""
+    return home_dir + path[1:] if path == "~" or path.startswith("~/") else path
+
+
+USER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+
+
 def expand(ssh: SshMaster, path: str) -> str:
-    """~/x -> /home/you/x (asks the cluster only when needed)."""
-    return home(ssh) + path[1:] if path.startswith("~") else path
+    """~/x -> /home/you/x (asks the cluster only when needed). ~name/x is name's home, as the cluster's shell says
+    (POSIX tilde-prefix), or the path as it is when there is no such user: never your home with name glued on."""
+    if path == "~" or path.startswith("~/"):
+        return with_home(home(ssh), path)
+    name, slash, rest = path[1:].partition("/")
+    if path.startswith("~") and USER_NAME.fullmatch(name):  # only a user name's characters reach the shell
+        found = _run(ssh, f"printf %s ~{name}").strip()
+        if found.startswith("/"):
+            return found.rstrip("/") + slash + rest if found != "/" else "/" + rest
+    return path
 
 
 def list_dir(ssh: SshMaster, path: str) -> list[Entry]:
-    # -H: if path is a link to a folder (Yale's ~/project_pi_xyz), list the folder it points to
-    return parse_listing(_run(ssh, f"find -H {q_start(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)}",
-                              timeout=60))
+    # -H: if path is a link to a folder (Yale's ~/project_pi_xyz), list the folder it points to. base64: the
+    # listing comes back as bytes, so a CR or newline in a name isn't turned into a line end on the way
+    raw = _run(ssh, f"set -o pipefail; find -H {q_start(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)} "
+                    "| base64 -w0", timeout=60)
+    return parse_listing(base64.b64decode(raw.strip()).decode("utf-8", "replace"))
 
 
 # Where people keep work on clusters: $HOME, $SCRATCH/$PROJECT/$WORK, site scratch/project trees, links in ~.
@@ -129,9 +151,8 @@ for p in /scratch/$USER /scratch/*/$USER /mmfs1/scratch/*/$USER /project/*/$USER
   [ -d "$p" ] || continue
   d=$(dirname "$p"); emit "$(basename "$(dirname "$d")")/$(basename "$d")" "$p"
 done 2>/dev/null
-find "$HOME" -mindepth 1 -maxdepth 1 -type l -xtype d -printf '%f
-' 2>/dev/null | sort | while read -r n; do
-  emit "$n" "$HOME/$n"; done
+find "$HOME" -mindepth 1 -maxdepth 1 -type l -xtype d -printf '%f\0' 2>/dev/null | sort -z |
+  while IFS= read -r -d '' n; do case $n in *$'\n'*|*$'\t'*) continue;; esac; emit "$n" "$HOME/$n"; done
 """
 
 
@@ -210,8 +231,10 @@ def read_bytes(ssh: SshMaster, path: str, limit: int = MAX_READ) -> bytes:
 # file's mode and group (a script stays runnable). A new file gets the usual umask mode. Hard links aren't kept.
 REPLACE_SH = r"""
 replace_file() {
-  target=$(readlink -f -- "$1" 2>/dev/null); [ -n "$target" ] || target=$1
-  tmp=$(mktemp -- "$(dirname -- "$target")/.$(basename -- "$target").hpchub-XXXXXX") || return 1
+  # x after readlink's own newline: $(...) drops trailing newlines, and a name can end in one
+  target=$(readlink -f -- "$1" 2>/dev/null && printf x) && [ "$target" != x ] && target=${target%?x} || target=$1
+  case $target in */*) dir=${target%/*}; base=${target##*/};; *) dir=.; base=$target;; esac
+  tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
   if ! cat > "$tmp"; then rm -f -- "$tmp"; return 1; fi
   if [ -e "$target" ]; then
     chmod "$(stat -c %a -- "$target")" -- "$tmp" && { chgrp "$(stat -c %g -- "$target")" -- "$tmp" 2>/dev/null; :; }
@@ -301,17 +324,23 @@ def rename(ssh: SshMaster, src: str, dst: str) -> None:
 
 
 # Shell: move each argument after the first into the folder $1; one whose name is taken there stays put and is
-# printed as "taken <name>", one that is the folder itself or holds it as "inside <name>"
+# printed as "taken", NUL, its name, NUL; one that is the folder itself or holds it as "inside" (NULs: a name can
+# hold any other character)
 MOVE_SH = r"""
+# names by parameter expansion, and an x after pwd's output: $(...) drops trailing newlines, and a name can end in one
+phys() { p=$(cd -- "$1" && pwd -P && printf x) && p=${p%?x}; }
+say() { printf '%s\0%s\0' "$1" "$2"; }
 dst=$1; shift
 [ -d "$dst" ] || { echo "$dst is not a folder" >&2; exit 1; }
-real=$(cd -- "$dst" && pwd -P)
+phys "$dst" || exit 1; real=$p
 for src in "$@"; do
-  name=$(basename -- "$src")
-  s=$(cd -- "$(dirname -- "$src")" && pwd -P)/$name
-  case "$real/" in "$s"/*) echo "inside $name"; continue;; esac
-  [ "$(dirname -- "$s")" = "$real" ] && continue
-  if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then echo "taken $name"; continue; fi
+  while case $src in ?*/) true;; *) false;; esac; do src=${src%/}; done
+  name=${src##*/}
+  case $src in */*) dir=${src%/*}; dir=${dir:-/};; *) dir=.;; esac
+  phys "$dir" || p=; s=$p/$name
+  case "$real/" in "$s"/*) say inside "$name"; continue;; esac
+  [ "$p" = "$real" ] && continue
+  if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then say taken "$name"; continue; fi
   mv -- "$src" "$dst/$name" || exit 1
 done
 """
@@ -323,8 +352,16 @@ def move(ssh: SshMaster, paths: list[str], folder: str) -> list[str]:
         return []
     out = _run(ssh, f"bash -c {q(MOVE_SH)} move {q(folder)} {' '.join(q(p) for p in paths)}", timeout=600)
     why = {"taken": "backend.files.alreadyThere", "inside": "backend.files.cantGoInside"}
-    return [t(why[line.split(" ", 1)[0]], name=line.split(" ", 1)[1]) for line in out.splitlines()
-            if line.split(" ", 1)[0] in why and " " in line]
+    items = out.split("\0")
+    return [t(why[kind], name=shown_name(name)) for kind, name in zip(items[::2], items[1::2]) if kind in why]
+
+
+def shown_name(name: str) -> str:
+    """A file's name for a message: as it is, or, when it holds a control character (a newline, a tab...), quoted
+    with that character escaped (a\\nb), so it can't read as another name."""
+    if not any(c < " " or c == "\x7f" for c in name):
+        return name
+    return json.dumps(name, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def remove(ssh: SshMaster, path: str) -> None:
