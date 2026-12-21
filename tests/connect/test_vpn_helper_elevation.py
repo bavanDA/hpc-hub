@@ -400,7 +400,7 @@ def test_the_build_writes_the_helpers_sha256_and_checks_the_shipped_copy(tmp_pat
     assert not pin.check(helper, module), "an empty SHA-256 matches nothing"
     assert pin.pin(helper, module) == SHA
     text = module.read_text(encoding="utf-8")
-    assert f'VPN_HELPER_SHA256 = "{SHA}"' in text and "def refuses" in text
+    assert f'VPN_HELPER_SHA256 = "{SHA}"' in text and '"""What the release build pins' in text
     assert pin.check(helper, module)
     helper.write_bytes(b"changed")
     assert not pin.check(helper, module)
@@ -457,9 +457,18 @@ def _quick_fix_module():
     return mod
 
 
+SAYS_PIN = ('\nimport os as _os, sys as _sys\nfrom hpc_hub.connect import vpn_helper as _v\n'
+            'with open(_os.environ["FIX_MARK"], "a") as _f:\n'
+            '    _f.write(" ".join([_v.HELPER_SHA256, _v.__file__, _sys.modules["backend_pins"].__file__]) + "\\n")\n')
+
+
 def test_a_quick_fix_can_neither_change_nor_blank_the_built_in_sha256(tmp_path):
-    """The frozen backend imports backend_pins before a quick fix's py/ goes first on the path (packaging/backend.py),
-    and vpn_helper reads it from there: the fix's own hpc_hub, or a backend_pins of its own, changes nothing."""
+    """packaging/backend.py imports the frozen backend_pins before a quick fix goes on the path
+    (hpc_hub/core/fixload.py), and vpn_helper reads it from sys.modules: the fix's own hpc_hub, built from a source
+    whose pin is empty, sees the build's SHA-256; a fix carrying a backend_pins of its own isn't used at all."""
+    from tests.core.test_quickfix import keypair, signed
+    from tests.core.test_quickfix_load import a_fix, backend, installed, package
+
     pin, quick_fix = _pin_module(), _quick_fix_module()
     frozen = tmp_path / "frozen"
     frozen.mkdir()
@@ -467,28 +476,29 @@ def test_a_quick_fix_can_neither_change_nor_blank_the_built_in_sha256(tmp_path):
     helper = tmp_path / "helper"
     helper.write_bytes(b"the helper")
     pinned = pin.pin(helper, frozen / "backend_pins.py")
+    sk, pub = keypair()
+
+    data = a_fix(package({"core/ssh_bridge.py": SAYS_PIN}))
+    fix = installed(tmp_path / "quick-fix", data, signed(sk, data))
+    res, mark = backend(tmp_path, fix, pub, "--ssh-bridge", pins=frozen)
+    seen, module, pins_file = mark.split()
+    assert seen == pinned, res.stderr
+    assert "hpc-hub-fix-" in module, "the fix's own vpn_helper ran, with the frozen pin"
+    assert Path(pins_file).parent == frozen
+
+    blank = a_fix({**package({"core/ssh_bridge.py": SAYS_PIN}), "py/backend_pins.py": b'VPN_HELPER_SHA256 = ""\n'},
+                  number=5)
+    fix = installed(tmp_path / "quick-fix", blank, signed(sk, blank), number=5)
+    (tmp_path / "mark").unlink()
+    res, mark = backend(tmp_path, fix, pub, "--ssh-bridge", pins=frozen, number=5)
+    assert "quick fix 5 not used" in res.stderr and "py/backend_pins.py" in res.stderr
+    assert mark == "", "the built-in version ran"
+
     (tmp_path / "dist").mkdir()
-    fix_zip = tmp_path / "fix.zip"
-    quick_fix.pack(fix_zip, tmp_path / "dist", ROOT / "hpc_hub", "0.0.0-beta.1", 1)
+    quick_fix.pack(tmp_path / "fix.zip", tmp_path / "dist", ROOT / "hpc_hub", "0.0.0-beta.1", 1)
     import zipfile
-    with zipfile.ZipFile(fix_zip) as z:
+    with zipfile.ZipFile(tmp_path / "fix.zip") as z:
         assert not [n for n in z.namelist() if "pins" in n.rsplit("/", 1)[-1]]
-        z.extractall(tmp_path / "fix")
-    fix = tmp_path / "fix" / "py"
-    planted = tmp_path / "planted"
-    shutil.copytree(fix, planted)
-    (planted / "backend_pins.py").write_text('VPN_HELPER_SHA256 = ""\n', encoding="utf-8")
-    code = ("import sys, json; sys.path[:0] = [sys.argv[1]]; import backend_pins; "
-            "refused = backend_pins.refuses(sys.argv[2]); sys.path.insert(0, sys.argv[2]); "
-            "from hpc_hub.connect import vpn_helper; "
-            "print(json.dumps([vpn_helper.HELPER_SHA256, refused, vpn_helper.__file__]))")
-    for folder, refused in ((fix, False), (planted, True)):
-        res = subprocess.run([sys.executable, "-c", code, str(frozen), str(folder)], capture_output=True, text=True,
-                             timeout=120, cwd=tmp_path)
-        assert res.returncode == 0, res.stderr[-2000:]
-        seen, was_refused, where = json.loads(res.stdout.strip().splitlines()[-1])
-        assert seen == pinned and was_refused is refused
-        assert Path(where).is_relative_to(folder), "the fix's own vpn_helper ran, with the frozen pin"
     assert quick_fix.needs_build(["packaging/backend_pins.py"]) == ["packaging/backend_pins.py"]
 
 
@@ -514,8 +524,7 @@ def test_without_the_frozen_pins_nothing_is_trusted(monkeypatch):
 
 def test_the_backend_imports_the_pins_before_any_quick_fix():
     backend = (ROOT / "packaging" / "backend.py").read_text(encoding="utf-8")
-    assert backend.index("import backend_pins") < backend.index("sys.path.insert(0, FIX)")
-    assert "backend_pins.refuses(FIX)" in backend
+    assert backend.index("\nimport backend_pins") < backend.index("fixload.start()")
     spec = (ROOT / "packaging" / "backend.spec").read_text(encoding="utf-8")
     assert '"backend_pins"' in spec  # in the PYZ, not a data file under _MEIPASS (a %TEMP% folder)
 

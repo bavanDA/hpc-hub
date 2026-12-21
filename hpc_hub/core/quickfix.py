@@ -199,8 +199,8 @@ def unpack(data: bytes, into: Path) -> None:
             continue
         if name.startswith(("/", "\\")) or ".." in parts or ":" in name or not parts or parts[0] not in ("ui", "py"):
             raise BadFix(t("backend.core.fixBadFile", name=name))
-        # py/ goes first on the backend's path: only hpc_hub may be there, never a stand-in for a frozen module
-        # (backend_pins, what the build pinned: packaging/backend.py)
+        # a fix's Python is its hpc_hub only, never a stand-in for a module the build froze (backend_pins, what the
+        # build pinned: packaging/backend.py; core/fixload.py refuses one too)
         if parts[0] == "py" and (len(parts) < 3 or parts[1] != "hpc_hub"):
             raise BadFix(t("backend.core.fixBadFile", name=name))
     if "ui/index.html" not in names and "py/hpc_hub/__init__.py" not in names:

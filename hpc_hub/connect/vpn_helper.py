@@ -172,8 +172,9 @@ def install_args(gateways: list[str], user: str, source: Path, domains: Iterable
 
 def built_in_sha256() -> str:
     """The helper's SHA-256 the release build froze into this backend (packaging/backend_pins.py), read only from the
-    module packaging/backend.py imported before any quick fix went on the path: never imported here, where a module of
-    that name in a quick fix's folder would be found first. "" when run from source, or if it isn't a SHA-256."""
+    module packaging/backend.py imported before any quick fix went on the path (core/fixload.py): never imported here,
+    where a module of that name in a quick fix would be found first. "" when run from source, or if it isn't a
+    SHA-256."""
     pins = sys.modules.get("backend_pins")
     value = getattr(pins, "VPN_HELPER_SHA256", "")
     return value if isinstance(value, str) and SHA256_HEX.fullmatch(value) else ""

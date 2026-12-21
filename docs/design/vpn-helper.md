@@ -94,10 +94,11 @@ The helper program itself is in the same folder, so the elevated step never runs
   helper's SHA-256 into `packaging/backend_pins.py` (`packaging/pin_vpn_helper.py`) after building the helper and
   before freezing the backend, and checks the helper in the finished app (`--check`). It is a top-level module
   frozen into the backend's own archive (a hidden import, not a data file under `_MEIPASS`), imported by
-  `packaging/backend.py` before a quick fix's `py/` goes first on the path; `vpn_helper.built_in_sha256` reads it
-  only from `sys.modules`. A quick fix may carry only `py/hpc_hub/` (`hpc_hub/core/quickfix.py` `unpack`), its zip
-  is never packed with a `backend_pins` (`packaging/quick_fix.py`), and the backend runs its built-in version if one
-  is there anyway. It is empty in the source, and the app then sets up nothing (a helper built from source has no
+  `packaging/backend.py` before a quick fix goes on the path (`hpc_hub/core/fixload.py`);
+  `vpn_helper.built_in_sha256` reads it only from `sys.modules`. A quick fix's zip is never packed with a
+  `backend_pins` (`packaging/quick_fix.py`), is not unpacked with anything in `py/` but `hpc_hub/`
+  (`hpc_hub/core/quickfix.py` `unpack`), and is not loaded with one (`fixload.read_checked`): the backend then runs
+  its built-in version. It is empty in the source, and the app then sets up nothing (a helper built from source has no
   file list either). The app checks the shipped copy first too, so a changed one fails before any prompt.
 - **Nothing the user's environment names is used.** cmd.exe runs with `/d` (no AutoRun), `/v:off`, no `%` (a path
   with `%` or `"` is refused) and no pipe (a pipe starts `%COMSPEC%`); every program is a cmd built-in or a full
