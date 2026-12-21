@@ -7,7 +7,7 @@ import json
 import shlex
 from pathlib import Path
 
-from ..core import applog
+from ..core import applog, hub_dir
 from ..core.ssh import SshMaster
 from ..core.text import t, tn
 from .job_text import joined
@@ -31,7 +31,7 @@ def _put(path: str, text: str, mode: str = "") -> str:
 
 def install_line() -> str:
     """Puts hpchub-size (or a newer copy) on the cluster: its files in ~/.hpc-hub/size, the command in ~/.local/bin."""
-    steps = [f'mkdir -p "$HOME/{FOLDER}" "$HOME/.local/bin"']
+    steps = [hub_dir.PRIVATE, f'mkdir -p "$HOME/{FOLDER}" "$HOME/.local/bin"']
     steps += [_put(f"{FOLDER}/{name}", (SIZING / name).read_text()) for name in SOURCES]
     steps.append(_put(BIN, LAUNCHER, "+x"))
     return " && ".join(steps)

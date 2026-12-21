@@ -8,7 +8,7 @@
 import { t } from '../../i18n'
 
 const CLAUDE_TAB = /^hpchub-claude-(?:host-|\d*-?)[0-9a-f]{8}$/  // as agents/chat_view.py TAG
-const CODEX_TAB = /^hpchub-codex-(?:\d+-|host-)?(?:[0-9a-f]{8}|\d{6})$/  // as agents/codex_where.py TAB
+const CODEX_TAB = /^hpchub-codex-(?:\d+-|host-)?(?:[0-9a-f]{8}|\d{6})(?:[0-9a-f]{4})?$/  // as agents/codex_where.py TAB
 
 /** The agent whose chat an ended tab can continue: '' when it has none HPC Hub can find. */
 export function chatAgent(session: string): 'claude' | 'codex' | '' {

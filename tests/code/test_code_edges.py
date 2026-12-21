@@ -78,9 +78,6 @@ def test_saving_unchanged_crlf_texts_keeps_their_bytes():
         assert edit.encode(text, eol) == data, (case, data)
 
 
-@pytest.mark.xfail(strict=True, reason="a CR right before CRLF is lost: decode turns b'a\\r\\r\\n' into 'a\\r\\n' "
-                                       "(eol crlf) and encode first folds that '\\r\\n' to '\\n', so saving the "
-                                       "file unchanged writes b'a\\r\\n'")
 def test_a_cr_before_crlf_survives_an_unchanged_save():
     """CRLF files whose lines end in a stray CR (a tool that added CRLF to CRLF text) save back unchanged."""
     data = b"x = 1\r\r\ny = 2\r\n"
@@ -105,7 +102,7 @@ def test_files_with_shell_characters_in_their_names_open_and_save(tmp_path):
     """Remote commands quote every path (CONTRIBUTING.md); a name like '-n', '$(x)' or 'a b;c' is just a name."""
     rng = random.Random(1502)
     sh = LocalShell()
-    chars = "".join(c for c in SHELL_CHARS if c not in "/\n\\")  # backslash: the xfail below
+    chars = "".join(c for c in SHELL_CHARS if c != "/")  # a backslash or newline too
     for case in range(25):
         name = random_text(rng, 12, chars=chars)
         if name in (".", "..") or name.startswith("~"):
@@ -130,10 +127,39 @@ def test_stat_reports_odd_names_as_they_are(tmp_path, name):
     assert st.exists and st.sha == sha(b"x\n") and st.path == str(f)
 
 
-@pytest.mark.xfail(strict=True, reason="GNU sha256sum starts its line with a backslash when the name has one "
-                                       "(coreutils: 'escaped' names), and SHA keeps that '\\' in the sha, so it "
-                                       "never matches the bytes read: Code says 'The file changed while it was "
-                                       "read' for every such file")
+@pytest.mark.parametrize("name", ["a\tb.py", "a\nb.py", "c\\d.py", "tab\tand\nnewline"])
+def test_stat_reports_names_with_a_tab_or_newline(tmp_path, name):
+    """code.stat answers for every open file, whatever its name holds, so the watch never takes a file with a
+    tab in its name for one that was deleted."""
+    f = tmp_path / name
+    f.write_bytes(b"x\n")
+    gone = tmp_path / ("gone " + name)
+    got = edit.stat(LocalShell(), [str(f), str(gone)])
+    assert [(s.path, s.exists, s.sha) for s in got] == [(str(f), True, sha(b"x\n")), (str(gone), False, "")], got
+
+
+@pytest.mark.parametrize("data", [b"#!/bin/bash\necho one\r\necho two\n", b"a\r\nb\n", b"a\nb\r\n"])
+def test_a_file_with_mixed_line_ends_saves_back_unchanged(data):
+    """a script with one CRLF line pasted into an LF file saves back byte for byte."""
+    text, eol, lossy, reason = edit.decode(data, len(data), 1 << 20, True)
+    assert not lossy and reason == ""
+    assert edit.encode(text, eol) == data
+
+
+def test_saving_unchanged_texts_with_any_line_ends_keeps_their_bytes():
+    """The round-trip property over random lines with any mix of LF, CRLF, lone CR and CR before CRLF (the
+    property above makes files all CRLF or all LF, which is how mixed line ends got past it)."""
+    rng = random.Random(1503)
+    for case in range(CASES):
+        parts = []
+        for _ in range(rng.randint(1, 6)):
+            parts.append(random_text(rng, 8, chars="ab \t\u00e9;", least=0))
+            parts.append(rng.choice(["\n", "\r\n", "\r", "\r\r\n", "\n\r"]))
+        data = "".join(parts[:rng.randint(1, len(parts))]).encode()
+        text, eol, lossy, reason = edit.decode(data, len(data), 1 << 20, True)
+        assert not lossy and edit.encode(text, eol) == data, (case, data)
+
+
 @pytest.mark.parametrize("name", ["C:\\Users\\jdoe.txt", "a\\b.py"])
 def test_a_file_with_a_backslash_in_its_name_opens(tmp_path, name):
     """Files copied from Windows keep backslashes in their names; Linux allows them, so Code opens them."""

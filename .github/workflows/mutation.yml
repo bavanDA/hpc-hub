@@ -4,7 +4,8 @@ name: Mutation
 # Python, StrykerJS for TypeScript, cargo-mutants --in-diff for Rust (step 6 of the test plan). It only reports, in
 # each job's summary: it never fails the pull request (for now). .github/ci/mutation.py picks the files. Each job's
 # summary step fails (the job shows red, the pull request is not blocked) when no mutant was tested, the run stopped
-# part way, or the tool exited non-zero: a run that proved nothing never looks clean.
+# part way, the tool exited non-zero, or a status is unknown: a run that proved nothing never looks clean. Changed
+# code that holds no mutant at all passes, saying "Nothing to mutate".
 on:
   pull_request:
     paths: ["hpc_hub/**.py", "app/src/**.ts", "app/src/**.tsx", "app/src-tauri/src/**.rs", "app/vpn-helper/src/**.rs"]
@@ -16,8 +17,12 @@ concurrency:
   group: mutation-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+# Each job's name starts with mutation-: the ids python and rust would also be the check names of test.yml's jobs,
+# and "python" is a required check of the Protect main ruleset (a second check run of that name could pass or
+# fail it). tests/test_workflow_mutation.py keeps it so.
 jobs:
   targets:
+    name: mutation-targets
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -36,6 +41,7 @@ jobs:
         run: python3 .github/ci/mutation.py targets "$BASE" | tee -a "$GITHUB_OUTPUT"
 
   python:
+    name: mutation-python
     needs: targets
     if: needs.targets.outputs.python != ''
     runs-on: ubuntu-24.04
@@ -55,21 +61,29 @@ jobs:
       # python .github/ci/mutation.py lock)
       - run: |
           pip install --require-hashes --only-binary :all: -r .github/ci/mutation/locks/mutmut-linux.txt
+      # A mutant can send git anywhere: GIT_CEILING_DIRECTORIES keeps git in mutants/ from finding the checkout,
+      # and the summary runs a copy of mutation.py made before any mutant ran
       - name: Mutants of the changed modules
         env:
           FILES: ${{ needs.targets.outputs.python }}
           TESTS: ${{ needs.targets.outputs.python_tests }}
+          GIT_CEILING_DIRECTORIES: ${{ github.workspace }}
         run: |
+          cp .github/ci/mutation.py "$RUNNER_TEMP/mutation.py"
           python .github/ci/mutation.py mutmut-config > setup.cfg
           cat setup.cfg
           code=0
           mutmut run --max-children 4 || code=$?
           echo "$code" > "$RUNNER_TEMP/mutmut-exit"  # the summary tells a finished run from one that wasn't
           mutmut results --all true > mutmut-results.txt
+      # mutants/ tells "nothing to mutate" (mutmut made no mutant of $FILES) from a run that stopped
       - if: always()
-        run: python .github/ci/mutation.py summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          FILES: ${{ needs.targets.outputs.python }}
+        run: python "$RUNNER_TEMP/mutation.py" summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" mutants >> "$GITHUB_STEP_SUMMARY"
 
   typescript:
+    name: mutation-typescript
     needs: targets
     if: needs.targets.outputs.ts != ''
     runs-on: ubuntu-24.04
@@ -109,6 +123,7 @@ jobs:
         run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" >> "$GITHUB_STEP_SUMMARY"
 
   rust:
+    name: mutation-rust
     needs: targets
     if: needs.targets.outputs.rust != ''
     runs-on: ubuntu-24.04

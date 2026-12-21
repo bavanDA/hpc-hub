@@ -6,6 +6,8 @@ import threading
 from dataclasses import fields
 from pathlib import Path
 
+from .text import t
+
 # what no setting holds: the settings dialog refuses these in any text (api/methods/cluster_settings.py), and one in
 # a value that ends up in a command (an #SBATCH line, an ssh option) would start another line
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -28,10 +30,10 @@ def merge(obj, data: dict) -> None:
                 setattr(obj, f.name, bool(value))
         elif isinstance(current, int) and isinstance(value, int) and not isinstance(value, bool):
             setattr(obj, f.name, value)
-        elif isinstance(current, str) and isinstance(value, str) and not CONTROL.search(value):
+        elif isinstance(current, str) and isinstance(value, str) and _settable(value):
             setattr(obj, f.name, value)
         elif isinstance(current, list) and isinstance(value, list):  # a list of names (a server's GPUs)
-            setattr(obj, f.name, [x for x in value if isinstance(x, str) and not CONTROL.search(x)])
+            setattr(obj, f.name, [x for x in value if isinstance(x, str) and _settable(x)])
 
 
 def toml_value(v) -> str:
@@ -46,7 +48,10 @@ def toml_value(v) -> str:
 
 def toml_string(s: str) -> str:
     """s as a TOML basic string. TOML allows no control character as it is, DEL (0x7f) included, which JSON's
-    escaping leaves raw (a file with one can't be read at all); a lone surrogate can't be written: U+FFFD."""
+    escaping leaves raw (a file with one can't be read at all). A lone surrogate (a JSON \\ud800, an odd byte in a
+    file name) is no character, so TOML has no way to hold it: refused, never saved as another character."""
+    if LONE_SURROGATE.search(s):
+        raise ValueError(t("backend.core.notText", text=s.encode("utf-8", "backslashreplace").decode()))
     out = ['"']
     for ch in s:
         o = ord(ch)
@@ -54,11 +59,23 @@ def toml_string(s: str) -> str:
             out.append("\\" + ch)
         elif o < 0x20 or o == 0x7F:
             out.append(f"\\u{o:04x}")
-        elif 0xD800 <= o < 0xE000:
-            out.append("\ufffd")
         else:
             out.append(ch)
     return "".join(out) + '"'
+
+
+LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def is_text(v: str) -> bool:
+    """v holds only characters TOML can save (no lone surrogate)."""
+    return not LONE_SURROGATE.search(v)
+
+
+def _settable(v: str) -> bool:
+    """Text a setting may take from a file: no control character (CONTROL) and nothing TOML can't save again (a
+    lone surrogate, which only JSON, as in a settings backup, can hold)."""
+    return not CONTROL.search(v) and is_text(v)
 
 
 def table(out: list[str], name: str, data: dict) -> None:
