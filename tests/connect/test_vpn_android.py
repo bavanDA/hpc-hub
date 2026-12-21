@@ -2,6 +2,7 @@
 serves the -L port it is given, as openconnect and ocproxy do together. No network, no real VPN."""
 
 import os
+import signal
 import socket
 import sys
 import textwrap
@@ -394,3 +395,16 @@ def test_on_the_phone_the_forwarder_keeps_out_of_the_way_of_the_ssh_keepalives(f
     assert vpn.script(4242).endswith(f"-L 4242:login.example.edu:22 -k {vpn_android.PHONE_KEEPALIVE}")
     assert vpn_android.PHONE_KEEPALIVE > 180  # longer than the SSH login's keepalive out of sight (ssh_async.AWAY)
     assert vpn.extra_args[-2:] == ["--reconnect-timeout", str(vpn_android.RECONNECT)]
+
+
+@pytest.mark.parametrize("pid", [0, -1, -4242, None, True])
+def test_a_pid_that_is_not_one_process_is_never_signalled(monkeypatch, pid):
+    """kill(2) takes 0 for the caller's process group and -1 for every process it may signal."""
+    from hpc_hub.connect import vpn_local
+    sent = []
+    monkeypatch.setattr(vpn_android.os, "kill", lambda *a: sent.append(a))
+    vpn_android.stop(pid, None, timeout=0.1, running=lambda _pid: True)
+    vpn_local.end(pid)
+    with pytest.raises(OSError):
+        vpn_android.kill_one(pid, signal.SIGTERM)
+    assert sent == []
