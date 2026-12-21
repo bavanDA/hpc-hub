@@ -1,6 +1,7 @@
 """LaTeX failures leave a trace and take nothing down (2026-12-06): a background version that fails, a notes file
 that isn't HPC Hub's, a GitHub look that fails, a sync that can't be cleared."""
 
+import base64
 import subprocess
 import time
 
@@ -46,7 +47,7 @@ def test_a_background_version_that_fails_is_logged(monkeypatch):
 
 
 def test_a_notes_file_that_isnt_json_is_said():
-    ssh = Said(done(0, "{not json"))
+    ssh = Said(done(0, "HAVE\n" + base64.b64encode(b"{not json").decode()))  # notes._read reads the bytes
     assert notes._read(ssh, "/home/jdoe/thesis/.hpc-hub/notes.json")[0] == []
     assert ssh.lines[0].startswith("Notes: /home/jdoe/thesis/.hpc-hub/notes.json isn't HPC Hub's notes file")
 

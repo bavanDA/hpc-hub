@@ -31,7 +31,7 @@ def status(cluster: str) -> dict:
     if not paths:
         return {}
     home = _home(cluster) if any(p.startswith("~") for p in paths) else ""
-    full = {home + p[1:] if p.startswith("~") else p: p for p in paths}
+    full = {remote_fs.with_home(home, p): p for p in paths}
     res = s.ssh.read(git_command(sorted(full)), timeout=GIT_SECONDS * 2 + 30)
     out = {}
     for line in res.stdout.splitlines():

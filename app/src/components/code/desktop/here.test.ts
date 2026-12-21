@@ -44,7 +44,11 @@ describe('the bar over the open file', () => {
   })
 })
 
-describe('to this computer', () => {
+// The mutation job's Stryker rewrites a changed file in place (catches.guard.test.ts): its text is then not the
+// source, so these checks of the source's text wait for the plain file
+const instrumented = (text: string) => text.includes('stryMutAct_9fa48')
+
+describe.skipIf(instrumented(hook))('to this computer', () => {
   it('Download keeps the file its own name in Downloads/HPC Hub/<cluster>, with Show in folder', () => {
     expect(hook).toContain("call<{ id: string; path: string }>('files.download',")
     expect(hook).toContain('{ cluster, remote_path: path, local_dir: await openFolder(cluster) })')
@@ -55,6 +59,6 @@ describe('to this computer', () => {
   })
   it('Open in browser brings the page and its files, then opens it with the default browser', () => {
     expect(hook).toContain("call<string>('terminals.page', { cluster, path })")
-    expect(hook).toContain('if (inTauri) await openHere(here)')
+    expect(hook).toContain('if (inTauri) await openPage(here)')
   })
 })
