@@ -36,7 +36,7 @@ if "--authenticate" in argv:
     if sys.stdin.readline().strip() != "pw":
         sys.stderr.write("\\nLogin failed.\\n")
         sys.exit(1)
-    print("COOKIE='{cookie}'\\nHOST='vpn.example'\\nFINGERPRINT='pin-sha256:abc='")
+    print("COOKIE='{cookie}'\\nHOST='vpn.example'\\nFINGERPRINT='pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='")
     sys.exit(0)
 if sys.stdin.readline().strip() != "{cookie}":
     sys.stderr.write("Cookie was rejected by server; exiting.\\n")
@@ -110,7 +110,8 @@ def cluster(cid="wulver", host="login.example.edu") -> ClusterConfig:
     return cfg
 
 
-AUTH = {"COOKIE": COOKIE, "HOST": "vpn.example.edu", "FINGERPRINT": "pin-sha256:abc=",
+PIN = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="  # a server pin as openconnect gives it
+AUTH = {"COOKIE": COOKIE, "HOST": "vpn.example.edu", "FINGERPRINT": PIN,
         "RESOLVE": "vpn.example.edu:192.0.2.1"}
 
 
@@ -124,7 +125,7 @@ def test_argv_has_the_pin_and_ocproxy_but_never_the_cookie(tmp_path):
     assert argv[0] == "/lib/libhpchub_openconnect.so" and argv[-1] == "https://vpn.example.edu"
     assert "--cookie-on-stdin" in argv and "--script-tun" in argv
     assert argv[argv.index("--script") + 1] == "/lib/libhpchub_ocproxy.so -L 4242:login.example.edu:22 -k 30"
-    assert argv[argv.index("--servercert") + 1] == "pin-sha256:abc="
+    assert argv[argv.index("--servercert") + 1] == PIN
     assert argv[argv.index("--resolve") + 1] == "vpn.example.edu:192.0.2.1"
     assert argv[argv.index("--useragent") + 1] == "AnyConnect Linux_64 4.10.07061"
     assert argv[argv.index("--cafile") + 1] == str(cacerts)
@@ -215,7 +216,7 @@ def test_password_gateways_sign_in_with_the_same_openconnect(fake_vpn):
     vpn = vpn_android.AndroidVpn(cluster(), print)
     vpn.extra_args = []
     auth = vpn.authenticate("jdoe", "pw", ask=lambda p: None, on_duo=lambda: None)
-    assert auth["COOKIE"] == COOKIE and auth["FINGERPRINT"] == "pin-sha256:abc="
+    assert auth["COOKIE"] == COOKIE and auth["FINGERPRINT"] == PIN
 
 
 def test_session_on_the_phone_connects_ssh_through_the_tunnel(fake_vpn, sshd, monkeypatch):

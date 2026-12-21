@@ -119,16 +119,15 @@ pub fn is_sid(s: &str) -> bool {
         })
 }
 
-/// `--servercert`: the certificate pin the sign-in gave, as openconnect writes it (`pin-sha256:` and base64), or a
-/// hash (`sha256:` or `sha1:` and hex). The tunnel always checks the server against it.
+/// `--servercert`: the certificate pin the sign-in gave, as openconnect writes it (`pin-sha256:` and the SHA-256 in
+/// base64: 43 characters and `=`), or a whole SHA-256 in hex (`sha256:`). Nothing shorter, which openconnect would
+/// match as a prefix. The tunnel always checks the server against it (hpc_hub/connect/vpn.py SERVER_PIN too).
 pub fn is_server_pin(s: &str) -> bool {
-    let hex = |h: &str, n: usize| h.len() == n && h.bytes().all(|b| b.is_ascii_hexdigit());
     if let Some(b64) = s.strip_prefix("pin-sha256:") {
-        !b64.is_empty() && b64.len() <= 88 && b64.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+        let b = b64.as_bytes();
+        b.len() == 44 && b[43] == b'=' && b[..43].iter().all(|c| c.is_ascii_alphanumeric() || b"+/".contains(c))
     } else if let Some(h) = s.strip_prefix("sha256:") {
-        hex(h, 64)
-    } else if let Some(h) = s.strip_prefix("sha1:") {
-        hex(h, 40)
+        h.len() == 64 && h.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
     } else {
         false
     }

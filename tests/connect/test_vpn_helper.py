@@ -11,6 +11,8 @@ from hpc_hub.connect.vpn import VpnError
 from hpc_hub.core import config
 from hpc_hub.core.text import t
 
+PIN = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="  # a server pin as openconnect gives it
+
 
 class FakeHelper:
     """Speaks the helper's protocol (docs/design/vpn-helper.md) on a Unix socket; each named tunnel comes up after
@@ -82,13 +84,13 @@ def test_up_and_down_through_the_helper(tmp_path, wulver, monkeypatch):
         v, _ = make(wulver, helper.path)
         v.ensure_profile()  # installed and the right version: nothing asked
         assert not v.is_active()
-        v.up({"COOKIE": "webvpn=abc", "HOST": "vpn.njit.edu", "FINGERPRINT": "pin-sha256:xyz",
+        v.up({"COOKIE": "webvpn=abc", "HOST": "vpn.njit.edu", "FINGERPRINT": PIN,
               "RESOLVE": "vpn.njit.edu:192.0.2.7"})
         assert v.is_active()
         up = next(r for r in helper.requests if r["op"] == "up")
         assert up["name"] == "wulver"
         assert up["url"] == "https://vpn.njit.edu" and up["cookie"] == "webvpn=abc"
-        assert up["servercert"] == "pin-sha256:xyz" and up["resolve"] == "vpn.njit.edu:192.0.2.7"
+        assert up["servercert"] == PIN and up["resolve"] == "vpn.njit.edu:192.0.2.7"
         assert up["routes"] == ["128.235.0.0/16"] and up["domains"] == ["njit.edu"]  # Wulver's split tunnel
         v.down()
         assert not v.is_active()
@@ -102,7 +104,7 @@ def test_a_failed_tunnel_says_why(tmp_path, wulver, monkeypatch):
     try:
         v, logged = make(wulver, helper.path)
         with pytest.raises(VpnError, match="tun device"):
-            v.up({"COOKIE": "c", "HOST": "vpn.njit.edu", "FINGERPRINT": "pin-sha256:xyz=", "RESOLVE": "x:1"})
+            v.up({"COOKIE": "c", "HOST": "vpn.njit.edu", "FINGERPRINT": PIN, "RESOLVE": "x:1"})
         assert "vpn: Failed to open tun device" in logged
     finally:
         helper.close()
@@ -151,7 +153,7 @@ def test_install_args_always_allow_the_known_gateways():
 def test_full_tunnel_sends_no_routes(wulver):
     wulver.vpn.split_tunnel = False
     req = vpn_helper.up_request(wulver, {"COOKIE": "c", "HOST": "https://vpn.njit.edu/gw",
-                                          "FINGERPRINT": "pin-sha256:xyz=", "RESOLVE": "a:1"})
+                                          "FINGERPRINT": PIN, "RESOLVE": "a:1"})
     assert req["url"] == "https://vpn.njit.edu/gw" and req["routes"] == [] and req["domains"] == []
 
 
@@ -177,7 +179,7 @@ def test_two_clusters_have_two_tunnels(tmp_path, monkeypatch):
     try:
         w, _ = make(wulver, helper.path)
         y, _ = make(yale, helper.path)
-        auth = {"COOKIE": "c", "HOST": "vpn.njit.edu", "FINGERPRINT": "pin-sha256:xyz=", "RESOLVE": "x:1"}
+        auth = {"COOKIE": "c", "HOST": "vpn.njit.edu", "FINGERPRINT": PIN, "RESOLVE": "x:1"}
         w.up(auth)
         y.up({**auth, "HOST": "access.yale.edu"})
         assert w.is_active() and y.is_active()
@@ -230,7 +232,7 @@ def yale():
     return next(c for c in config.default_clusters() if c.id == "yale")
 
 
-YALE_AUTH = {"COOKIE": "webvpn=abc", "HOST": "vpn4.its.yale.edu", "FINGERPRINT": "pin-sha256:xyz",
+YALE_AUTH = {"COOKIE": "webvpn=abc", "HOST": "vpn4.its.yale.edu", "FINGERPRINT": PIN,
              "RESOLVE": "vpn4.its.yale.edu:130.132.2.14"}
 
 

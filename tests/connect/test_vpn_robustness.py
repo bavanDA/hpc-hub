@@ -17,6 +17,8 @@ from hpc_hub.connect.askpass_server import AskpassServer
 from hpc_hub.core import tunnels
 from hpc_hub.core.config import ClusterConfig, VpnSettings
 
+PIN = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="  # a server pin as openconnect gives it
+
 
 def _cfg(cid: str = "testvpn", key_page: str = "") -> ClusterConfig:
     return ClusterConfig(
@@ -387,7 +389,7 @@ def test_helper_vpn_up_cancels_immediately_and_calls_down(monkeypatch):
     v = vpn_helper.HelperVpn(_cfg("helpercancel"), lambda _: None)
 
     with pytest.raises(vpn.VpnError):
-        v.up({"COOKIE": "webvpn=abc", "FINGERPRINT": "pin-sha256:xyz="}, cancelled=lambda: polls >= 2)
+        v.up({"COOKIE": "webvpn=abc", "FINGERPRINT": PIN}, cancelled=lambda: polls >= 2)
     assert "down" in ops
     assert polls == 2
 

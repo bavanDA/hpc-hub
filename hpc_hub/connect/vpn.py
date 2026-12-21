@@ -44,6 +44,15 @@ def shipped_ca(openconnect: str, mac: bool | None = None) -> list[str]:
     return ["--cafile", str(cafile)] if shipped_mac or cafile.is_file() else []
 
 
+# --servercert: the pin the sign-in gave (openconnect's FINGERPRINT, a SHA-256 of the server's key in base64), or a
+# whole SHA-256 in hex; nothing shorter, which openconnect would match as a prefix (app/vpn-helper validate.rs too)
+SERVER_PIN = re.compile(r"pin-sha256:[A-Za-z0-9+/]{43}=|sha256:[0-9a-f]{64}")
+
+
+def is_server_pin(pin: str) -> bool:
+    return bool(SERVER_PIN.fullmatch(pin))
+
+
 def check_ca(argv: list[str]) -> None:
     """VpnError when argv names a --cafile that isn't there: openconnect must not fall back to another list."""
     for i, arg in enumerate(argv[:-1]):
