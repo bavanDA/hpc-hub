@@ -199,7 +199,7 @@ mod platform {
 
     use super::{Install, fill, openconnect_files, remove_dir, this_program};
     use crate::config::Config;
-    use crate::paths::{CONFIG, DIR, ENDPOINT, HELPER};
+    use crate::paths::{self, CONFIG, ENDPOINT, HELPER};
 
     const LABEL: &str = "org.hpchub.vpn";
     const PLIST: &str = "/Library/LaunchDaemons/org.hpchub.vpn.plist";
@@ -271,12 +271,13 @@ mod platform {
         let me = this_program()?;
         let _ = launchctl(&["bootout", &format!("system/{LABEL}")]); // the old one, if loaded
 
-        let dir = Path::new(DIR);
-        remove_dir(dir).map_err(|e| format!("Can't remove the old {DIR}: {e}"))?;
-        fs::create_dir_all(dir).map_err(|e| format!("Can't create {DIR}: {e}"))?;
+        let dir = &paths::dir()?;
+        let shown = dir.display();
+        remove_dir(dir).map_err(|e| format!("Can't remove the old {shown}: {e}"))?;
+        fs::create_dir_all(dir).map_err(|e| format!("Can't create {shown}: {e}"))?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         fill(dir, &files, &me, &config)?;
-        lock_down(dir).map_err(|e| format!("Can't set the owner of {DIR}: {e}"))?;
+        lock_down(dir).map_err(|e| format!("Can't set the owner of {shown}: {e}"))?;
 
         let tmp = format!("{PLIST}.tmp");
         let helper = dir.join(HELPER);
@@ -294,7 +295,8 @@ mod platform {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Can't remove {PLIST}: {e}")),
             _ => {}
         }
-        remove_dir(Path::new(DIR)).map_err(|e| format!("Can't remove {DIR}: {e}"))?;
+        let dir = paths::dir()?;
+        remove_dir(&dir).map_err(|e| format!("Can't remove {}: {e}", dir.display()))?;
         if fs::symlink_metadata(ENDPOINT).is_ok_and(|m| m.file_type().is_socket()) {
             let _ = fs::remove_file(ENDPOINT);
         }
@@ -330,7 +332,7 @@ mod platform {
 
     use super::{Install, fill, openconnect_files, remove_dir, this_program};
     use crate::config::Config;
-    use crate::paths::{DIR, HELPER};
+    use crate::paths::{self, HELPER};
     use crate::windows::{SERVICE, is_elevated, system_dir};
 
     fn need_admin() -> Result<(), String> {
@@ -459,9 +461,9 @@ mod platform {
             .map_err(|e| format!("Can't open the service manager: {e}"))?;
         remove_service(&manager)?;
 
-        let dir = Path::new(DIR);
-        retry(&format!("Can't remove the old {DIR}"), || remove_dir(dir))?;
-        fs::create_dir_all(dir).map_err(|e| format!("Can't create {DIR}: {e}"))?;
+        let dir = &paths::dir()?;
+        retry(&format!("Can't remove the old {}", dir.display()), || remove_dir(dir))?;
+        fs::create_dir_all(dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
         lock_down(dir)?; // before the copy, so every file inherits it
         fill(dir, &files, &me, &config)?;
         create_service(&manager, dir)
@@ -472,7 +474,8 @@ mod platform {
         let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
             .map_err(|e| format!("Can't open the service manager: {e}"))?;
         remove_service(&manager)?;
-        retry(&format!("Can't remove {DIR}"), || remove_dir(Path::new(DIR)))
+        let dir = paths::dir()?;
+        retry(&format!("Can't remove {}", dir.display()), || remove_dir(&dir))
     }
 }
 

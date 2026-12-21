@@ -75,9 +75,21 @@ def files(folder: Path):
             yield f
 
 
+PINS = "backend_pins"  # what the build pinned into the frozen backend (packaging/backend_pins.py): never in a fix
+
+
+def carries_pins(names) -> list[str]:
+    """The names (zip entries or paths) that are, or would shadow, the build's pins."""
+    return [n for n in names if Path(n).name == PINS or Path(n).name.startswith(PINS + ".")]
+
+
 def pack(zip_path: Path, dist: Path, package: Path, version: str, number: int) -> int:
     """ui/ from the built window, py/hpc_hub/ from the package, its __version__ set to the beta's own, and fix.json
-    naming the version and number: the feed isn't signed, so the app takes those from the signed zip."""
+    naming the version and number: the feed isn't signed, so the app takes those from the signed zip. Refuses
+    anything named like the build's pins (backend_pins): the frozen backend's own copy is the only one."""
+    pins = carries_pins(str(f) for f in [*files(dist), *files(package)])
+    if pins:
+        raise SystemExit(f"a quick fix can't carry {PINS}: {pins}")
     count = 0
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("fix.json", json.dumps({"base": version, "number": number}) + "\n")

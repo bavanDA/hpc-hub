@@ -95,13 +95,15 @@ HPC Hub connects through its own VPN, which needs no administrator and nothing i
 1. Select **Set up**.
 2. Approve the system prompt.
 
-On Windows, the prompt asks about "Windows Command Processor" from the verified publisher Microsoft Windows. On macOS, it asks for your password for "osascript". If the prompt names another program, or says "Unknown publisher", select No.
+On Windows, the prompt asks about "Windows Command Processor" from the verified publisher Microsoft Windows. On macOS, it asks for your password for "osascript". If the prompt names another program, or says "Unknown publisher", select No. To check on Windows, select **Show more details**: the program's line starts with Windows' `cmd.exe` and names the `HPC Hub VPN setup` folder in Program Files.
 
 HPC Hub copies its helper into a folder only an administrator can change, checks that it is the helper this HPC Hub was built with, and only then runs it.
 
 !!! note "Which install is safer"
 
-    Installed for everyone (the `.msi` on Windows), HPC Hub's own files can only be changed by an administrator. Installed just for you, any program running as you can change them, and so could change HPC Hub itself before you approve a prompt. On macOS, the app in Applications can be changed from your account too.
+    Installed for everyone (the `.msi` on Windows), HPC Hub's files on disk can only be changed by an administrator, so another program can't swap them before HPC Hub starts. Installed just for you, any program running as you can change them, and so could change HPC Hub itself before you approve a prompt. On macOS, the app in Applications can be changed from your account too.
+
+    Neither install protects HPC Hub from a program already running as you while HPC Hub runs: such a program can change the running app, or the files it unpacks into your temporary folder. Only approve a permission prompt you expected, and check it as described above.
 
 On Linux, install `openconnect` from your distribution. Yale's web sign-in also needs `python3-gi` and `gir1.2-webkit-6.0` on Ubuntu or Debian, or `python3-gobject` and `webkitgtk6.0` on Fedora.
 

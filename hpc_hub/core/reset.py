@@ -129,11 +129,14 @@ def remove_vpn_helper(log) -> None:
     try:  # the shipped helper's "uninstall", run as admin only from a checked copy (vpn_helper.run_elevated)
         code, said = vpn_helper.run_elevated(["uninstall"])
     except VpnError as e:  # not a refusal: say what it was (2026-12-06)
-        log(f"Removing the VPN helper failed: {message(e)}")
-        code, said = 1, ""
-    if code not in (0, vpn_helper.CANCELLED) and said:
-        log(f"Removing the VPN helper failed: {said}")
-    log("VPN helper removed" if code == 0 else "The VPN helper was left in place (permission was not given)")
+        log(f"The VPN helper was left in place: {message(e)}")
+        return
+    if code == 0:
+        log("VPN helper removed")
+    elif vpn_helper.declined(code, said):
+        log("The VPN helper was left in place (permission was not given)")
+    else:  # the last line says why, so a Reset's summary shows it
+        log(f"The VPN helper was left in place (exit code {code})" + (f": {said}" if said else ""))
 
 
 # -- after the app quits --------------------------------------------------------------------------------

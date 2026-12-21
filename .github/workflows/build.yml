@@ -165,6 +165,9 @@ jobs:
           # the helper is built with the SHA-256 of each file of this folder, and installs only files that match
           # (app/vpn-helper/build.rs); relative to app/vpn-helper
           HPCHUB_VPN_BUNDLE: ../src-tauri/vpn/openconnect
+          # Visual C++'s runtime inside the program: run as administrator from its setup folder, it loads no
+          # VCRUNTIME140.dll from a folder on the PATH (checked below)
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
         run: |
           cargo build --release --manifest-path app/vpn-helper/Cargo.toml
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
@@ -172,6 +175,12 @@ jobs:
           cp "app/vpn-helper/target/release/hpc-hub-vpn-helper$exe" app/src-tauri/vpn/
           # the VPN without administrator (hpc_hub/connect/vpn_local.py) too
           cp "app/vpn-helper/target/release/hpc-hub-vpn-tunnel$exe" app/src-tauri/vpn/
+      - name: The VPN helper imports no Visual C++ runtime DLL
+        if: runner.os == 'Windows'
+        shell: bash
+        run: >-
+          python packaging/pe_imports.py --no-vc-runtime app/src-tauri/vpn/hpc-hub-vpn-helper.exe
+          app/src-tauri/vpn/hpc-hub-vpn-tunnel.exe
       - name: Bundled openconnect and VPN helper start
         if: runner.os != 'Linux'
         timeout-minutes: 2
@@ -191,7 +200,7 @@ jobs:
             ./hpc-hub-vpn-helper verify --from .
           fi
 
-      # The backend knows the helper it ships with (hpc_hub/connect/vpn_helper_sha256.py): it sets the helper up only
+      # The backend knows the helper it ships with (packaging/backend_pins.py): it sets the helper up only
       # from a copy with this SHA-256, checked as admin (docs/design/vpn-helper.md). So the backend is frozen after it.
       - name: The backend knows the VPN helper's SHA-256
         if: runner.os != 'Linux'

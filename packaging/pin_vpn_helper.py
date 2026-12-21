@@ -1,4 +1,4 @@
-"""Build the VPN helper's SHA-256 into the backend (hpc_hub/connect/vpn_helper_sha256.py).
+"""Build the VPN helper's SHA-256 into the backend (packaging/backend_pins.py, outside hpc_hub).
 
     python packaging/pin_vpn_helper.py <helper>            write the helper's SHA-256 into the backend's code
     python packaging/pin_vpn_helper.py --check <helper>    exit 1 unless <helper> has the SHA-256 written there
@@ -13,8 +13,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "hpc_hub" / "connect" / "vpn_helper_sha256.py"
-LINE = re.compile(r'^SHA256 = "[0-9a-f]*"$', re.M)
+MODULE = ROOT / "packaging" / "backend_pins.py"
+LINE = re.compile(r'^VPN_HELPER_SHA256 = "[0-9a-f]*"$', re.M)
 
 
 def sha256(path: Path) -> str:
@@ -28,7 +28,7 @@ def sha256(path: Path) -> str:
 def pinned(module: Path = MODULE) -> str:
     m = LINE.search(module.read_text(encoding="utf-8"))
     if not m:
-        raise SystemExit(f"{module} has no SHA256 line")
+        raise SystemExit(f"{module} has no VPN_HELPER_SHA256 line")
     return m.group(0).split('"')[1]
 
 
@@ -37,8 +37,8 @@ def pin(helper: Path, module: Path = MODULE) -> str:
     digest = sha256(helper)
     text = module.read_text(encoding="utf-8")
     if not LINE.search(text):
-        raise SystemExit(f"{module} has no SHA256 line")
-    module.write_text(LINE.sub(f'SHA256 = "{digest}"', text, count=1), encoding="utf-8", newline="\n")
+        raise SystemExit(f"{module} has no VPN_HELPER_SHA256 line")
+    module.write_text(LINE.sub(f'VPN_HELPER_SHA256 = "{digest}"', text, count=1), encoding="utf-8", newline="\n")
     return digest
 
 
@@ -53,7 +53,7 @@ def main(argv: list[str]) -> int:
         print(f"{argv[1]}: {'the helper the backend was built with' if ok else 'NOT the helper the backend knows'}")
         return 0 if ok else 1
     if len(argv) == 1:
-        print(f"{MODULE.relative_to(ROOT)}: SHA256 = {pin(Path(argv[0]))}")
+        print(f"{MODULE.relative_to(ROOT)}: VPN_HELPER_SHA256 = {pin(Path(argv[0]))}")
         return 0
     print(__doc__, file=sys.stderr)
     return 2

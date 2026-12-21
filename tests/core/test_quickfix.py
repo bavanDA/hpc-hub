@@ -139,6 +139,16 @@ def test_unpack_writes_nothing_outside(tmp_path, name):
     assert not (tmp_path / "1").exists()
 
 
+@pytest.mark.parametrize("name", ["py/backend_pins.py", "py/backend_pins/__init__.py", "py/hashlib.py",
+                                  "py/sitecustomize.py"])
+def test_a_fix_brings_only_hpc_hub_to_the_path(tmp_path, name):
+    """py/ goes first on the frozen backend's path: anything beside hpc_hub there would stand in for a module the
+    build froze (backend_pins: what the build pinned)."""
+    with pytest.raises(quickfix.BadFix):
+        quickfix.unpack(a_zip({**FIX, name: "x"}), tmp_path / "1")
+    assert not (tmp_path / "1").exists()
+
+
 def test_older_fixes_are_tidied_but_not_the_running_one(app, monkeypatch):
     app.mkdir()
     for n in ("1", "2", "3"):

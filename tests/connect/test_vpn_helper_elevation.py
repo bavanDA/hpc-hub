@@ -60,8 +60,9 @@ def test_windows_runs_only_system_programs_and_the_admin_only_copy():
     for command in commands(line):
         builtin = command in {"if", "md", "copy", "rd", "exit"}
         assert builtin or command.startswith((SYS32 + "\\", stage + "\\")), command
-    assert line.count(f'"{USER_HELPER}"') == 1
-    assert f'copy /y /b "{USER_HELPER}" "{stage}\\hpc-hub-vpn-helper.exe"' in line
+    assert USER_HELPER not in line, "only its folder, for robocopy to read from"
+    robocopy = f'"{SYS32}\\robocopy.exe" "{BUNDLE}" "{stage}" "hpc-hub-vpn-helper.exe" /MAX:{vpn_helper.MAX_HELPER} '
+    assert robocopy in line
     staged = f'"{stage}\\hpc-hub-vpn-helper.exe"'
     # the copy runs last, after certutil hashed it and findstr found the build's SHA-256
     run = line.index(f"({staged} ")
@@ -74,10 +75,18 @@ def test_windows_locks_the_stage_to_administrators_before_the_copy():
     """md makes the folder with Program Files' rights, which let Users read it: the copy would show what the elevated
     step read. icacls keeps Administrators and SYSTEM only, in the same && chain, before anything is copied."""
     _, params = windows()
-    lock = (f'md "{STAGE}" && "{SYS32}\\icacls.exe" "{STAGE}" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F"'
-            ' "*S-1-5-18:(OI)(CI)F" >nul && copy /y /b')
+    lock = (f'(md "{STAGE}" && "{SYS32}\\icacls.exe" "{STAGE}" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F"'
+            f' "*S-1-5-18:(OI)(CI)F" >nul || (rd /s /q "{STAGE}" 2>nul & exit {vpn_helper.NOT_STAGED})) & (')
     assert lock in params
-    assert params.index(lock) < params.index("-hashfile")
+    assert params.index(lock) < params.index("robocopy.exe") < params.index("-hashfile")
+
+
+def test_windows_copies_only_a_helper_of_at_most_the_largest_size():
+    """robocopy /MAX leaves a bigger file out (and says 0, not 1, so the line looks for the copy): NOT_STAGED."""
+    _, params = windows()
+    copy = f'"{STAGE}\\hpc-hub-vpn-helper.exe"'
+    assert f"/NP >nul & if not exist {copy} (rd /s /q \"{STAGE}\" 2>nul & exit {vpn_helper.NOT_STAGED})) & " in params
+    assert vpn_helper.MAX_HELPER == 64 * 1024 * 1024
 
 
 @pytest.mark.parametrize("unc", [r"\\server\share\vpn", r"\\?\C:\Users\a\vpn", r"\\.\pipe\vpn", "//server/share/vpn"])
@@ -231,28 +240,32 @@ def _elevated_windows() -> bool:
 @pytest.mark.skipif(not _elevated_windows(), reason="Windows, as an administrator (as CI runs): the stage is locked "
                     "to Administrators, so an account that isn't one can't copy into it")
 def test_windows_runs_the_line_it_builds(tmp_path):
-    """The line itself, run by cmd.exe without a prompt, with the stage in a temporary folder and a copy of cmd.exe
-    as the helper: the copy runs and the stage is gone; one changed byte and nothing runs (90)."""
+    """The line itself, run by cmd.exe without a prompt, with the stage in a temporary folder and a copy of Windows'
+    where.exe as the helper (it reads its arguments as any program does, and says 0 when it finds a program, 1 when
+    not): the copy runs and the stage is gone; one changed byte and nothing runs (90); too big, nothing is copied."""
     sys32 = vpn_helper._system32()
+    where = Path(sys32) / "where.exe"
     helper = tmp_path / "app" / "hpc-hub-vpn-helper.exe"
     helper.parent.mkdir()
-    shutil.copyfile(Path(sys32) / "cmd.exe", helper)
+    shutil.copyfile(where, helper)
+    sha = hashlib.sha256(where.read_bytes()).hexdigest()
     stage = tmp_path / "HPC Hub VPN setup"
 
     def run(args):
-        sha = hashlib.sha256(Path(sys32, "cmd.exe").read_bytes()).hexdigest()
         program, params = vpn_helper.windows_elevation(str(helper), args, sha, sys32, str(stage))
-        return subprocess.run(f'"{program}" {params}', capture_output=True, text=True, timeout=120).returncode
+        res = subprocess.run(f'"{program}" {params}', capture_output=True, text=True, timeout=120)
+        assert not stage.exists(), "the stage is removed whatever happened"
+        return res.returncode
 
-    assert run(["/d", "/c", "exit 0"]) == 0
-    assert not stage.exists()
-    assert run(["/d", "/c", "exit 3"]) == 1  # the helper failed
-    assert not stage.exists()
+    assert run(["/q", "cmd.exe"]) == 0
+    assert run(["/q", "no-such-program-for-this-test.exe"]) == 1  # the helper's own failure
     body = bytearray(helper.read_bytes())
     body[-1] ^= 1
     helper.write_bytes(bytes(body))
-    assert run(["/d", "/c", "exit 0"]) == vpn_helper.NOT_THE_HELPER
-    assert not stage.exists()
+    assert run(["/q", "cmd.exe"]) == vpn_helper.NOT_THE_HELPER
+    with open(helper, "r+b") as f:
+        f.truncate(vpn_helper.MAX_HELPER + 1)
+    assert run(["/q", "cmd.exe"]) == vpn_helper.NOT_STAGED
 
 
 # -- before any prompt ----------------------------------------------------------------------------------------
@@ -279,7 +292,10 @@ def test_windows_install_elevates_cmd_with_the_builds_sha256(shipped):
         vpn_helper.install(["vpn.example.edu"])
     [(exe, params)] = elevated
     assert exe == SYS32 + "\\cmd.exe"
-    assert f'copy /y /b "{program}"' in params and f'/c:"{SHA}"' in params
+    from pathlib import PureWindowsPath
+    folder = PureWindowsPath(program).parent
+    assert f'robocopy.exe" "{folder}" "D:\\Programs\\HPC Hub VPN setup" "{program.name}"' in params
+    assert f'/c:"{SHA}"' in params
     assert 'md "D:\\Programs\\HPC Hub VPN setup" && ' in params  # the computer's own Program Files
 
 
@@ -474,8 +490,12 @@ def test_the_windows_helper_carries_its_c_runtime():
     step = build[build.index("- name: VPN helper\n"):]
     step = step[:step.index("- name:", 10)]
     assert "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static" in step
+    check = build[build.index("- name: The VPN helper imports no Visual C++ runtime DLL\n"):]
+    check = " ".join(check[:check.index("- name:", 10)].split())
+    assert "if: runner.os == 'Windows'" in check
     assert ("python packaging/pe_imports.py --no-vc-runtime app/src-tauri/vpn/hpc-hub-vpn-helper.exe"
-            " app/src-tauri/vpn/hpc-hub-vpn-tunnel.exe") in build
+            " app/src-tauri/vpn/hpc-hub-vpn-tunnel.exe") in check
+    assert build.index("- name: VPN helper\n") < build.index("- name: The VPN helper imports no Visual C++")
 
 
 def _pe_module():
@@ -493,6 +513,21 @@ def test_the_import_check_names_the_c_runtime_dlls():
     assert pe.vc_runtime(["KERNEL32.dll", "ntdll.dll", "bcryptprimitives.dll"]) == []
     with pytest.raises(ValueError):
         pe.imports(b"not a program")
+
+
+def test_the_import_check_finds_the_c_runtime_in_a_program_that_imports_it():
+    """setuptools ships small Windows programs built against VCRUNTIME140.dll: a real PE file on any system."""
+    import importlib.util
+    spec = importlib.util.find_spec("setuptools")
+    found = sorted(Path(spec.origin).parent.glob("cli-64.exe")) if spec and spec.origin else []
+    if not found:
+        pytest.skip("no setuptools launcher to read")
+    pe = _pe_module()
+    names = pe.imports(found[0].read_bytes())
+    assert "KERNEL32.dll" in names and pe.vc_runtime(names) == ["VCRUNTIME140.dll"]
+    res = subprocess.run([sys.executable, str(ROOT / "packaging" / "pe_imports.py"), "--no-vc-runtime",
+                          str(found[0])], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 1 and "VCRUNTIME140.dll" in res.stderr
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="reads a Windows program")

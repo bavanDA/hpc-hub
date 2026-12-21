@@ -48,7 +48,7 @@ How it works:
 
 | | Windows | macOS |
 |---|---|---|
-| Helper, openconnect, scripts (admin-owned copy) | `C:\Program Files\HPC Hub VPN\` | `/Library/Application Support/HPC Hub VPN/` |
+| Helper, openconnect, scripts (admin-owned copy) | `<Program Files>\HPC Hub VPN\` (`FOLDERID_ProgramFiles`) | `/Library/Application Support/HPC Hub VPN/` |
 | Service | `HpcHubVpn` (LocalSystem, automatic) | `/Library/LaunchDaemons/org.hpchub.vpn.plist` (root, RunAtLoad, KeepAlive) |
 | Where the app talks to it | named pipe `\\.\pipe\hpc-hub-vpn` | Unix socket `/var/run/hpc-hub-vpn.sock` |
 | Config (admin-only) | `config.json` in the install folder | `config.json` in the install folder |
@@ -80,23 +80,34 @@ The helper program itself is in the same folder, so the elevated step never runs
   and tells you to say No to anything else (a prompt saying "Unknown publisher" is not HPC Hub's). macOS:
   `/usr/bin/osascript` `do shell script ... with administrator privileges`, running `/usr/bin/env -i /bin/sh -c`.
 - **As admin, it copies the helper into an admin-only folder, checks the copy, and runs only the copy.** Windows:
-  `copy /b` into `C:\Program Files\HPC Hub VPN setup` (only administrators may create folders in Program Files),
-  `certutil -hashfile ... SHA256` into a file there, `findstr /x` for the expected SHA-256, then that copy with the
-  arguments, then the folder is deleted. macOS: `mktemp -d` under `/Library/Application Support` (root's, 0700),
-  `cat` the helper into it, `shasum -a 256`, compare, `chmod 0700`, run, and a trap deletes the folder on exit.
+  `md "<Program Files>\HPC Hub VPN setup"` (Program Files from `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`, not
+  a typed `C:\`), then at once, in the same `&&` chain, `icacls ... /inheritance:r /grant:r` Administrators and
+  SYSTEM only (by SID), so no other account can even read it; `robocopy ... /MAX:67108864` copies the helper in only
+  if it is at most 64 MB; `certutil -hashfile ... SHA256` into a file there, `findstr /x` for the expected SHA-256,
+  then that copy with the arguments, then the folder is deleted. A source on a network share or a device path
+  (starting `\\`) is refused. macOS: `mktemp -d` under `/Library/Application Support` (root's, 0700),
+  `head -c 67108864` of the helper into it, `shasum -a 256`, compare, `chmod 0700`, run, and a trap deletes the
+  folder on exit (a bigger file is cut short, so its SHA-256 differs).
   The bytes checked are the bytes run: only an administrator can change the copy between the check and the start.
   A different copy exits 90 and nothing runs; the app then says the helper isn't the one it was built with.
-- **The expected SHA-256 is part of the backend.** The release build writes the helper's SHA-256 into
-  `hpc_hub/connect/vpn_helper_sha256.py` (`packaging/pin_vpn_helper.py`) after building the helper and before
-  freezing the backend, and checks the helper in the finished app (`--check`). It is empty in the source, and the
-  app then sets up nothing (a helper built from source has no file list either). The app checks the shipped copy
-  first too, so a changed one fails before any prompt.
+- **The expected SHA-256 is part of the backend, outside what a quick fix replaces.** The release build writes the
+  helper's SHA-256 into `packaging/backend_pins.py` (`packaging/pin_vpn_helper.py`) after building the helper and
+  before freezing the backend, and checks the helper in the finished app (`--check`). It is a top-level module
+  frozen into the backend's own archive (a hidden import, not a data file under `_MEIPASS`), imported by
+  `packaging/backend.py` before a quick fix's `py/` goes first on the path; `vpn_helper.built_in_sha256` reads it
+  only from `sys.modules`. A quick fix may carry only `py/hpc_hub/` (`hpc_hub/core/quickfix.py` `unpack`), its zip
+  is never packed with a `backend_pins` (`packaging/quick_fix.py`), and the backend runs its built-in version if one
+  is there anyway. It is empty in the source, and the app then sets up nothing (a helper built from source has no
+  file list either). The app checks the shipped copy first too, so a changed one fails before any prompt.
 - **Nothing the user's environment names is used.** cmd.exe runs with `/d` (no AutoRun), `/v:off`, no `%` (a path
   with `%` or `"` is refused) and no pipe (a pipe starts `%COMSPEC%`); every program is a cmd built-in or a full
   System32 path. On macOS, `env -i` empties the environment before anything runs as root. The helper itself takes
-  `icacls.exe` from `GetSystemDirectoryW` too.
+  `icacls.exe` and PowerShell (for the DNS rules) from `GetSystemDirectoryW` too, and its own folder from
+  `FOLDERID_ProgramFiles`. It is built with `+crt-static`, so the admin copy loads no `VCRUNTIME140.dll` from a
+  folder on the PATH; the build checks its imports (`packaging/pe_imports.py --no-vc-runtime`).
 - **Uninstalling HPC Hub** (the NSIS hook) runs only Windows' programs as admin: `cmd.exe /d` with `sc.exe stop`,
-  `sc.exe delete HpcHubVpn` and `rd /s /q "C:\Program Files\HPC Hub VPN"`.
+  `sc.exe delete HpcHubVpn` and `rd /s /q "$PROGRAMFILES64\HPC Hub VPN"`, and a leftover
+  `HPC Hub VPN setup` folder too.
 - Once set up, the service and the daemon run only the copy in the admin-only install folder; nothing from the
   app's folder runs as admin again until the next setup, which goes through the same check.
 
@@ -108,9 +119,15 @@ What this does not cover:
   and with it the SHA-256 it checks against; it can also show a permission prompt of its own. What the check
   closes is a swap of the helper file alone, at any moment, including while the prompt is open. A per-user install
   can't be fully protected from programs that run as the same user.
-- **Installed for everyone** (the Windows `.msi`, in Program Files), the backend and the helper are files only an
-  administrator can change, so the SHA-256 and the check are out of reach of programs running as you. That is the
-  safer install for anyone who has an administrator, and the wiki says so. The Windows setup stays per user:
+- **Installed for everyone** (the Windows `.msi`, in Program Files), the backend and the helper are, at rest, files
+  only an administrator can change, so a program running as you can't replace them, or the SHA-256 the backend
+  checks against, before the app starts. That is the safer install for anyone who has an administrator, and the
+  wiki says so. It does not protect what runs as you once it runs: a program running as you can still change the
+  running app (inject code into its process, or drive its window), the onefile backend unpacks itself into your
+  `%TEMP%\_MEI...` folder at each start (a program running as you can change those files while it runs), and a
+  quick fix's `py/` lives in your profile (checked against its signed zip at each start, but changeable after).
+  Those can show a prompt of their own; the check above still means the helper that runs as admin is the one this
+  build pinned, whatever asked for it. The Windows setup stays per user:
   Tauri's "both" mode would make every administrator approve a prompt for each install and update, even of a
   per-user copy, and would run each downloaded update elevated. Accounts without an administrator keep working.
 - Updating an install for everyone runs the downloaded update (checked against the update key first) as admin from

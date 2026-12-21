@@ -24,10 +24,18 @@ use tunnel::Tunnels;
 
 /// Where things go on this platform (Linux has no install; tests pass --socket, --config and --dir).
 pub mod paths {
+    use std::path::PathBuf;
+
+    /// The helper's own folder: in Program Files as Windows names it (not always on C:), or macOS's admin-only
+    /// /Library/Application Support.
     #[cfg(windows)]
-    pub const DIR: &str = r"C:\Program Files\HPC Hub VPN";
+    pub fn dir() -> Result<PathBuf, String> {
+        Ok(crate::windows::program_files()?.join("HPC Hub VPN"))
+    }
     #[cfg(not(windows))]
-    pub const DIR: &str = "/Library/Application Support/HPC Hub VPN";
+    pub fn dir() -> Result<PathBuf, String> {
+        Ok(PathBuf::from("/Library/Application Support/HPC Hub VPN"))
+    }
     #[cfg(windows)]
     pub const ENDPOINT: &str = r"\\.\pipe\hpc-hub-vpn";
     #[cfg(not(windows))]
@@ -101,7 +109,10 @@ fn serve(args: &[String]) -> Result<(), String> {
             _ => dir = Some(PathBuf::from(value)),
         }
     }
-    let dir = dir.unwrap_or_else(|| PathBuf::from(paths::DIR));
+    let dir = match dir {
+        Some(dir) => dir,
+        None => paths::dir()?,
+    };
     let config = Config::load(&config.unwrap_or_else(|| dir.join(paths::CONFIG)))?;
     let endpoint = socket.unwrap_or_else(|| paths::ENDPOINT.to_string());
     dns::forget(None); // left by a helper that didn't stop cleanly: no tunnel is running yet

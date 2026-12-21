@@ -20,7 +20,6 @@ from ..core import applog
 from ..core.config import ClusterConfig
 from ..core.paths import WINDOWS, resources_dir
 from ..core.text import message, t
-from . import vpn_helper_sha256
 from .vpn import CERT_PIN, CERT_SERVER, Vpn, VpnError, joined, nm_secrets, split_errors
 
 # the protocol this app speaks (2: a named tunnel per cluster; 3: DNS suffixes and certificate pins only from the
@@ -167,19 +166,33 @@ def install_args(gateways: list[str], user: str, source: Path, domains: Iterable
 # The helper ships in the app's folder, which on a per-user install its user (and any program running as them) can
 # change. So the elevated step never runs it from there: the system's own program (Windows' cmd.exe, macOS's
 # osascript and /bin/sh, by absolute path) copies it into a folder only administrators can change, checks the copy's
-# SHA-256 against the one built into this backend (vpn_helper_sha256.py, written by the release build), and runs only
-# that copy. The prompt then names Microsoft's or Apple's program, never one from the app's folder.
+# SHA-256 against the one built into this backend (built_in_sha256), and runs only that copy. The prompt then names
+# Microsoft's or Apple's program, never one from the app's folder.
 
-HELPER_SHA256 = vpn_helper_sha256.SHA256
-# beside the helper's own C:\Program Files\HPC Hub VPN (main.rs paths::DIR): Program Files is admin-only
-STAGE_WINDOWS = r"C:\Program Files\HPC Hub VPN setup"
+
+def built_in_sha256() -> str:
+    """The helper's SHA-256 the release build froze into this backend (packaging/backend_pins.py), read only from the
+    module packaging/backend.py imported before any quick fix went on the path: never imported here, where a module of
+    that name in a quick fix's folder would be found first. "" when run from source, or if it isn't a SHA-256."""
+    pins = sys.modules.get("backend_pins")
+    value = getattr(pins, "VPN_HELPER_SHA256", "")
+    return value if isinstance(value, str) and SHA256_HEX.fullmatch(value) else ""
+
+
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+HELPER_SHA256 = built_in_sha256()
+STAGE_NAME = "HPC Hub VPN setup"  # in Program Files, beside the helper's own HPC Hub VPN (main.rs paths::DIR)
 # mktemp makes it fresh (0700, root's) under /Library/Application Support, which only root can change
 STAGE_MACOS = "/Library/Application Support/HPC Hub VPN setup.XXXXXX"
 NOT_THE_HELPER = 90  # the elevated step's exit code: the copy isn't the helper this HPC Hub was built with
 NOT_STAGED = 91  # ... it couldn't make the admin-only copy
-SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+# the largest helper the elevated step copies (the helper is a few MB): one bigger is never copied (Windows) or is cut
+# short, so its SHA-256 differs (macOS)
+MAX_HELPER = 64 * 1024 * 1024
 # cmd.exe expands %...% even inside quotes, and a quote would end one; the rest are plain text inside quotes
 _NOT_FOR_CMD = re.compile(r'["%\x00-\x1f]')
+# Administrators and SYSTEM, by their well-known SIDs (a name would be in the computer's language)
+_ADMINS_ONLY = '/inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F"'
 
 
 def file_sha256(path: Path) -> str:
@@ -190,36 +203,56 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _cmd_quoted(text: str) -> str:
+def _cmd_quoted(text: str, path: bool = True) -> str:
     """`text` in double quotes for cmd.exe, as a path for its own commands or one argument of a program it starts
-    (backslashes before the closing quote doubled, as programs read them). VpnError for what can't be quoted."""
-    if _NOT_FOR_CMD.search(text):
+    (backslashes before the closing quote doubled, as programs read them). VpnError for what can't be quoted, and
+    for a path on a network share or a device (one starting with two backslashes): only a folder on this computer."""
+    if path and text.startswith(("\\\\", "//")):
         raise VpnError(t("backend.vpn.helperPathOdd", path=text))
+    if _NOT_FOR_CMD.search(text):
+        raise VpnError(t("backend.vpn.helperPathOdd" if path else "backend.vpn.helperValueOdd",
+                         path=text, value=text))
     return '"' + re.sub(r"(\\+)$", r"\1\1", text) + '"'
 
 
-def windows_elevation(helper: str, args: list[str], sha256: str, system32: str,
-                      stage: str = STAGE_WINDOWS) -> tuple[str, str]:
+def windows_stage(program_files: str) -> str:
+    """The admin-only folder the elevated step copies the helper into: in Program Files, as Windows names it."""
+    folder = PureWindowsPath(program_files)
+    if program_files.startswith(("\\\\", "//")) or not folder.drive.endswith(":") or not folder.is_absolute():
+        raise VpnError(t("backend.vpn.helperFailed", why=f"Program Files is not a folder on this computer: {folder}"))
+    return str(folder / STAGE_NAME)
+
+
+def windows_elevation(helper: str, args: list[str], sha256: str, system32: str, stage: str) -> tuple[str, str]:
     """(program, parameters) for ShellExecuteEx "runas": Windows' cmd.exe (verified publisher Microsoft Windows at
-    the prompt), which as administrator copies `helper` into `stage` (admin-only), checks the copy's SHA-256 with
-    certutil, runs only that copy with `args`, and removes `stage`. Its exit code: the helper's (0 or 1),
+    the prompt), which as administrator makes `stage` (windows_stage) and locks it to Administrators and SYSTEM
+    (icacls), copies `helper` into it (robocopy, only if it is at most MAX_HELPER bytes), checks the copy's SHA-256
+    with certutil, runs only that copy with `args`, and removes `stage`. Its exit code: the helper's (0 or 1),
     NOT_THE_HELPER or NOT_STAGED. /d: no AutoRun commands; /v:off: ! is plain text; no pipe (a pipe starts %COMSPEC%,
-    which the user's environment names)."""
+    which the user's environment names). `args` after --from are folders; the rest are values."""
     if not SHA256_HEX.fullmatch(sha256):
         raise ValueError(f"not a SHA-256: {sha256!r}")
     folder = PureWindowsPath(system32)
     if not folder.drive or not folder.is_absolute():
         raise ValueError(f"not an absolute folder: {system32!r}")
     q = _cmd_quoted
-    s, copy = q(stage), q(f"{stage}\\{PureWindowsPath(helper).name}")
+    source = PureWindowsPath(helper)
+    s, copy = q(stage), q(f"{stage}\\{source.name}")
     sums = q(f"{stage}\\sha256.txt")
+    quoted = [q(a, path=before == "--from") for before, a in zip(["", *args[:-1]], args, strict=True)]
+    tool = {name: q(str(folder / f"{name}.exe")) for name in ("icacls", "robocopy", "certutil", "findstr")}
     spaced = " ".join(sha256[i:i + 2] for i in range(0, 64, 2))  # certutil before Windows 10 spaced its bytes
+    staged = f"rd /s /q {s} 2>nul & exit {NOT_STAGED}"
     line = (f"(if exist {s} rd /s /q {s}) & "
-            f"(md {s} && copy /y /b {q(helper)} {copy} >nul && {q(str(folder / 'certutil.exe'))} -hashfile {copy}"
-            f" SHA256 >{sums} || (rd /s /q {s} 2>nul & exit {NOT_STAGED})) & "
-            f'({q(str(folder / "findstr.exe"))} /x /i /c:"{sha256}" /c:"{spaced}" {sums} >nul'
+            # locked before anything is in it: md gives it Program Files' rights, which let every user read it
+            f"(md {s} && {tool['icacls']} {s} {_ADMINS_ONLY} >nul || ({staged})) & "
+            # robocopy copies the file only if it is at most /MAX bytes; its exit code is 1 when it copied one
+            f"({tool['robocopy']} {q(str(source.parent))} {s} {q(source.name, path=False)} /MAX:{MAX_HELPER}"
+            f" /COPY:D /R:0 /W:0 /NJH /NJS /NFL /NDL /NP >nul & if not exist {copy} ({staged})) & "
+            f"({tool['certutil']} -hashfile {copy} SHA256 >{sums} || ({staged})) & "
+            f'({tool["findstr"]} /x /i /c:"{sha256}" /c:"{spaced}" {sums} >nul'
             f" || (rd /s /q {s} & exit {NOT_THE_HELPER})) & "
-            f"({' '.join([copy, *map(q, args)])} && (rd /s /q {s} & exit 0) || (rd /s /q {s} & exit 1))")
+            f"({' '.join([copy, *quoted])} && (rd /s /q {s} & exit 0) || (rd /s /q {s} & exit 1))")
     return str(folder / "cmd.exe"), f'/d /v:off /s /c "{line}"'
 
 
@@ -229,11 +262,12 @@ def macos_elevation(helper: str, args: list[str], sha256: str, stage: str = STAG
     return ["/usr/bin/osascript", "-e", f'do shell script "{_applescript(line)}" with administrator privileges']
 
 
-def macos_shell(helper: str, args: list[str], sha256: str, stage: str = STAGE_MACOS) -> str:
-    """The shell command that, as root, copies `helper` into a fresh root-only folder (mktemp under `stage`), checks
-    the copy's SHA-256, runs only that copy with `args`, and removes the folder. Its exit code: the helper's,
-    NOT_THE_HELPER or NOT_STAGED. Everything by absolute path, with an empty environment (env -i), so nothing of the
-    user's changes what runs as root."""
+def macos_shell(helper: str, args: list[str], sha256: str, stage: str = STAGE_MACOS,
+                max_bytes: int = MAX_HELPER) -> str:
+    """The shell command that, as root, copies at most `max_bytes` of `helper` into a fresh root-only folder (mktemp
+    under `stage`), checks the copy's SHA-256, runs only that copy with `args`, and removes the folder. Its exit code:
+    the helper's, NOT_THE_HELPER or NOT_STAGED. Everything by absolute path, with an empty environment (env -i), so
+    nothing of the user's changes what runs as root."""
     if not SHA256_HEX.fullmatch(sha256):
         raise ValueError(f"not a SHA-256: {sha256!r}")
     q = shlex.quote
@@ -241,7 +275,7 @@ def macos_shell(helper: str, args: list[str], sha256: str, stage: str = STAGE_MA
     script = "; ".join([
         f"s=$(/usr/bin/mktemp -d {q(stage)}) || exit {NOT_STAGED}",
         "trap '/bin/rm -rf \"$s\"' EXIT",
-        f"/bin/cat {q(helper)} > {copy} || exit {NOT_STAGED}",
+        f"/usr/bin/head -c {int(max_bytes)} {q(helper)} > {copy} || exit {NOT_STAGED}",
         f"h=$(/usr/bin/shasum -a 256 {copy}) || exit {NOT_STAGED}",
         f'if [ "${{h%% *}}" != {sha256} ]; then echo {q(NOT_THE_HELPER_SAID)} >&2; exit {NOT_THE_HELPER}; fi',
         f"/bin/chmod 0700 {copy} || exit {NOT_STAGED}",
@@ -261,6 +295,29 @@ def _system32() -> str:
     if not 0 < n < len(buf):
         raise VpnError(t("backend.vpn.helperFailed", why="Windows didn't say where its System32 folder is"))
     return buf.value
+
+
+def _program_files() -> str:
+    """Windows' own Program Files folder (FOLDERID_ProgramFiles), from Windows itself, not a name typed in here."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Guid(ctypes.Structure):
+        _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+
+    # FOLDERID_ProgramFiles {905e63b6-c1bf-494e-b29c-65b732d3d21a}
+    folder_id = Guid(0x905E63B6, 0xC1BF, 0x494E, (ctypes.c_ubyte * 8)(0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A))
+    path = ctypes.c_wchar_p()
+    shell = ctypes.WinDLL("shell32")
+    shell.SHGetKnownFolderPath.argtypes = [ctypes.POINTER(Guid), wintypes.DWORD, wintypes.HANDLE,
+                                           ctypes.POINTER(ctypes.c_wchar_p)]
+    shell.SHGetKnownFolderPath.restype = ctypes.c_long
+    try:
+        if shell.SHGetKnownFolderPath(ctypes.byref(folder_id), 0, None, ctypes.byref(path)) != 0 or not path.value:
+            raise VpnError(t("backend.vpn.helperFailed", why="Windows didn't say where its Program Files folder is"))
+        return path.value
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(path)
 
 
 def prompt_note() -> str:
@@ -286,7 +343,8 @@ def run_elevated(args: list[str]) -> tuple[int, str]:
         applog.note(f"vpn: {program} is not the VPN helper this HPC Hub was built with")
         raise VpnError(t("backend.vpn.helperNotOurs"))
     if WINDOWS:
-        return _run_as_admin_windows(*windows_elevation(str(program), args, HELPER_SHA256, _system32()))
+        return _run_as_admin_windows(*windows_elevation(str(program), args, HELPER_SHA256, _system32(),
+                                                        windows_stage(_program_files())))
     try:
         res = subprocess.run(macos_elevation(str(program), args, HELPER_SHA256), capture_output=True, text=True,
                              timeout=300)

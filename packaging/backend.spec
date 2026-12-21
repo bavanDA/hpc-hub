@@ -49,7 +49,7 @@ datas.append((str(BUILT_AS), "."))
 
 a = Analysis(
     [str(Path(SPECPATH) / "backend.py")],
-    pathex=[str(ROOT)],
+    pathex=[str(ROOT), str(Path(SPECPATH))],  # packaging/: backend_pins, beside backend.py
     datas=datas,
     # methods.load_all() finds these at run time, so the analysis can't see them, and multirun's handlers import
     # its plan and ops by name (2026-12-14: the built backend had no hpc_hub.multirun.ops, and the Runs section
@@ -57,6 +57,9 @@ a = Analysis(
     # its parts at run time
     hiddenimports=[*collect_submodules("hpc_hub.api.methods"), *collect_submodules("hpc_hub.multirun"),
                    "hpc_hub.core.ssh_async", "hpc_hub.core.ssh_bridge", "hpc_hub.core.ssh_keeper",
+                   # what the build pinned (the VPN helper's SHA-256): in the archive, not a data file under
+                   # _MEIPASS, which a onefile program unpacks into the user's %TEMP%
+                   "backend_pins",
                    *collect_submodules("asyncssh")],
     excludes=["gi", "tkinter"],  # no GTK in the backend: credentials falls back to keyring
     noarchive=False,

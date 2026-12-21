@@ -4,10 +4,14 @@ With --ssh-bridge it is the bridge instead (hpc_hub/core/ssh_bridge.py): the asy
 command lines through it, since a frozen app has no python to start that file with.
 
 A quick fix (hpc_hub/core/quickfix.py) puts its hpc_hub first on the path: PyInstaller finds its own modules
-through a path entry, so a folder ahead of it wins. If the fix doesn't import, the built-in package runs."""
+through a path entry, so a folder ahead of it wins. If the fix doesn't import, the built-in package runs. What the
+build pinned (backend_pins, beside this file) is imported first, so no fix can stand in for it."""
 
 import os
 import sys
+
+# before a quick fix goes first on the path: the pins frozen into this program are the ones in sys.modules from now on
+import backend_pins
 
 FIX = os.environ.get("HPC_HUB_QUICKFIX_PY", "")
 
@@ -19,7 +23,10 @@ def _without_fix() -> None:
     os.environ.pop("HPC_HUB_QUICKFIX_NUMBER", None)
 
 
-if FIX and os.path.isfile(os.path.join(FIX, "hpc_hub", "__init__.py")):
+if FIX and backend_pins.refuses(FIX):  # a fix may change hpc_hub, never what the build pinned
+    print("hpc-hub: the quick fix carries the build's pins; running the built-in version", file=sys.stderr)
+    os.environ.pop("HPC_HUB_QUICKFIX_NUMBER", None)
+elif FIX and os.path.isfile(os.path.join(FIX, "hpc_hub", "__init__.py")):
     # no __pycache__ beside the fix: the window puts py/ back the way the signed zip has it at every start and
     # would remove one each time (quickfix.rs restore), and a .pyc there is code no signature covers
     sys.dont_write_bytecode = True

@@ -488,6 +488,7 @@ def test_the_install_says_whether_you_said_no_or_why_it_failed(tmp_path, monkeyp
     monkeypatch.setattr(vpn_helper, "_user_id", lambda: "S-1-5-21-1")
     monkeypatch.setattr(vpn_helper, "HELPER_SHA256", hashlib.sha256(b"").hexdigest())
     monkeypatch.setattr(vpn_helper, "_system32", lambda: r"C:\Windows\System32")
+    monkeypatch.setattr(vpn_helper, "_program_files", lambda: r"C:\Program Files")
     monkeypatch.setattr(vpn_helper, "_run_as_admin_windows", lambda p, a: ran)
     with pytest.raises(VpnError, match=re.escape(says)) as e:
         vpn_helper.install(["vpn.example.edu"])
