@@ -248,8 +248,8 @@ def _maps() -> list[tuple[str, int, str]]:
     try:
         with open("/proc/self/maps", encoding="utf-8", errors="replace") as f:
             rows = [line.split(None, 5) for line in f]
-    except OSError:
-        return []
+    except OSError as e:
+        raise SystemExit(f"hpc-hub: the program can't see what it has loaded (/proc/self/maps: {e})") from None
     return [(row[3], int(row[4]), row[5].strip()) for row in rows if len(row) == 6 and row[5].startswith("/")]
 
 
@@ -279,12 +279,8 @@ def _digest_of(path) -> str:
 
 def _mapped() -> set[str]:
     """The files this process has mapped (/proc/self/maps): libraries already loaded, by their own path."""
-    try:
-        with open("/proc/self/maps", encoding="utf-8", errors="replace") as f:
-            paths = {line.split(None, 5)[5].strip() for line in f if len(line.split(None, 5)) == 6}
-    except OSError:
-        return set()
-    return paths | {os.path.realpath(p) for p in paths if p.startswith("/")}
+    paths = {path for _, _, path in _maps()}
+    return paths | {os.path.realpath(p) for p in paths}
 
 
 def _load_library(path: str) -> None:
@@ -296,7 +292,7 @@ def _load_library(path: str) -> None:
     spec = importlib.machinery.ModuleSpec("_hpc_hub_checked_library", None, origin=path)
     try:
         _imp.create_dynamic(spec)
-    except ImportError:  # no module in a library: what was expected
+    except ImportError:  # quiet: no module in a library, which is what was expected: it is loaded all the same
         pass
 
 
@@ -314,6 +310,8 @@ def _with_libraries(rel: str, data: bytes, seen: set[str]) -> None:
         mapped = _mapped() if mapped is None else mapped
         path = os.path.join(top, *lib.split("/"))
         if path in mapped or os.path.realpath(path) in mapped:  # loaded before this ran, by its path
+            continue
+        if any(os.path.basename(p) == name for p in mapped):  # one of that name is loaded: ld.so takes that one
             continue
         lib_data = read_bytes(path)
         _with_libraries(lib, lib_data, seen)
@@ -401,7 +399,16 @@ def _stdlib_zip() -> None:
     if at != path:
         import zipimport
 
-        sys.path_importer_cache[path] = zipimport.zipimporter(at)
+        def checked_copy(entry: str):
+            """The importer of the zip, or of one of its packages (base_library.zip/encodings), in the copy."""
+            if entry == path or entry.startswith(path + os.sep):
+                return zipimport.zipimporter(at + entry[len(path):])
+            raise ImportError("not the stdlib's zip")
+
+        sys.path_hooks.insert(0, checked_copy)
+        for key in [k for k in sys.path_importer_cache if k == path or k.startswith(path + os.sep)]:
+            sys.path_importer_cache[key] = checked_copy(key)  # those made before this ran
+        sys.path_importer_cache[path] = checked_copy(path)
 
 
 def start() -> None:
