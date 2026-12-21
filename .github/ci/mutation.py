@@ -4,12 +4,14 @@ TypeScript, cargo-mutants --in-diff for Rust, on changed code only, reporting an
 
     python .github/ci/mutation.py targets BASE      lines for $GITHUB_OUTPUT: python, python_tests, ts, rust
     python .github/ci/mutation.py mutmut-config     setup.cfg for mutmut, from $FILES and $TESTS
-    python .github/ci/mutation.py summary TOOL PATH [EXIT]
+    python .github/ci/mutation.py summary TOOL PATH [EXIT [MUTANTS]]
                                                     Markdown for $GITHUB_STEP_SUMMARY: mutmut's results, Stryker's
                                                     JSON report, or the folder of cargo-mutants' outputs; EXIT is
-                                                    the file holding the tool's exit code. Exits 1 when the run
-                                                    tested no mutant, stopped part way, or the tool failed: a run
-                                                    that proves nothing must not look like a clean one
+                                                    the file holding the tool's exit code (mutmut, Stryker);
+                                                    MUTANTS is mutmut's mutants/ (with $FILES: how many it made).
+                                                    Exits 1 when the run tested no mutant, stopped part way, the
+                                                    tool failed, or a status is unknown: a run that proves nothing
+                                                    must not look like a clean one. Nothing to mutate passes.
     python .github/ci/mutation.py lock              .github/ci/mutation/locks/mutmut-linux.txt from requirements.in:
                                                     exact versions with their hashes (needs uv)
 
@@ -109,8 +111,8 @@ def tracked(root: Path = ROOT) -> list[str]:
 
 def copied(paths: list[str]) -> list[str]:
     """What mutmut copies into mutants/ beside hpc_hub/ and tests/: every top-level file and folder the repository
-    tracks. Tests read files all over the tree (the workflows, en.json's users, the mobile app's Rust); a hand-kept
-    list missed mobile/src-tauri/src/websignin.rs, the tests failed before any mutant and nothing was tested."""
+    tracks. Tests read files all over the tree (the workflows, en.json's users, the mobile app's Rust), so a hand-kept
+    list would fall behind."""
     tops = {p.split("/", 1)[0] + ("/" if "/" in p else "") for p in paths}
     return sorted(t for t in tops if t not in OWN and t != "mutants/")
 
@@ -125,10 +127,16 @@ def mutmut_config(files: list[str], tests: list[str], also: list[str] | None = N
             + block("pytest_add_cli_args", ["-q", "-p", "no:cacheprovider"]))
 
 
-# Mutants the tool made but never ran a test on. Those it stopped before (not checked, Pending) mean the run ended
-# part way; the others it leaves out by design (mutmut's pragma, Stryker's ignore, mutants that don't compile).
-MUTMUT_STOPPED, MUTMUT_LEFT = {"not checked", "check was interrupted by user"}, {"skipped"}
-STRYKER_STOPPED, STRYKER_LEFT = {"Pending"}, {"Ignored", "CompileError"}
+# Each status a tool gives a mutant (mutmut 3.10's stats.py; Stryker's mutation-testing-report-schema): tested and
+# caught, tested and not caught (suspicious: no clear answer, so not counted as caught), stopped before it was tested
+# (the run ended part way), or left out by design (mutmut's pragma, Stryker's ignore, mutants that don't compile).
+# A status not listed here fails the summary: a newer tool's word is never guessed to mean "caught".
+MUTMUT = {"caught": {"killed", "timeout", "segfault", "caught by type check"},
+          "missed": {"survived", "no tests", "suspicious"},
+          "stopped": {"not checked", "check was interrupted by user"}, "left": {"skipped"}}
+STRYKER = {"caught": {"Killed", "Timeout", "RuntimeError"}, "missed": {"Survived", "NoCoverage"},
+           "stopped": {"Pending"}, "left": {"Ignored", "CompileError"}}
+MUTMUT_LINE = re.compile(r"\s+(\S+): (.+)")  # `mutmut results` prints `    <mutant>: <status>`, nothing else
 
 
 class Outcome(NamedTuple):
@@ -136,49 +144,69 @@ class Outcome(NamedTuple):
     total: int  # the mutants tested: each has an outcome
     stopped: int = 0  # never tested because the run stopped part way
     left: int = 0  # never tested by design
-    unfinished: tuple[str, ...] = ()  # cargo: the crates whose run did not finish
+    unfinished: tuple[str, ...] = ()  # the crates whose run did not finish, and what the parser didn't know
+
+
+def _count(kinds: dict[str, set[str]], items: list[tuple[str, str]]) -> Outcome:
+    found, total, stopped, left, unknown = [], 0, 0, 0, []
+    for name, status in items:
+        if status in kinds["stopped"]:
+            stopped += 1
+        elif status in kinds["left"]:
+            left += 1
+        elif status in kinds["caught"] or status in kinds["missed"]:
+            total += 1
+            if status in kinds["missed"]:
+                found.append(f"{name} ({status})")
+        else:
+            unknown.append(f"{name}: unknown status {status!r}, so the run can't be read")
+    return Outcome(found, total, stopped, left, tuple(unknown[:5]))
 
 
 def mutmut_outcomes(text: str) -> Outcome:
-    """`mutmut results --all true`: every mutant, as `name: status`."""
-    found, total, stopped, left = [], 0, 0, 0
+    """`mutmut results --all true`: every mutant, as `    name: status`; any other line is not understood."""
+    items = []
     for line in text.splitlines():
-        name, sep, status = line.strip().rpartition(": ")
-        if not sep:
+        if not line.strip():
             continue
-        if status in MUTMUT_STOPPED:
-            stopped += 1
-            continue
-        if status in MUTMUT_LEFT:
-            left += 1
-            continue
-        total += 1
-        if status in ("survived", "no tests"):
-            found.append(f"`{name}` ({status})")
-    return Outcome(found, total, stopped, left)
+        m = MUTMUT_LINE.fullmatch(line.rstrip())
+        items.append((f"`{m[1]}`", m[2]) if m else (f"line {line.strip()[:80]!r}", "(not a mutant)"))
+    return _count(MUTMUT, items)
+
+
+def mutmut_made(mutants: Path, files: list[str]) -> int | None:
+    """How many mutants mutmut made of FILES (from mutants/<file>.meta), or None when one of them has no record:
+    mutmut stopped before making them."""
+    made = 0
+    for f in files:
+        try:
+            made += len(json.loads((mutants / f"{f}.meta").read_text(encoding="utf-8"))["exit_code_by_key"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    return made if files else None
 
 
 def stryker_outcomes(report: dict) -> Outcome:
     """Stryker's JSON report (mutation-testing-report-schema): files, each with its mutants and their status."""
-    found, total, stopped, left = [], 0, 0, 0
-    for name, f in sorted((report.get("files") or {}).items()):
+    files = report.get("files") if isinstance(report, dict) else None
+    if not isinstance(files, dict) or not all(isinstance(f, dict) and isinstance(f.get("mutants", []), list)
+                                              and all(isinstance(m, dict) for m in f.get("mutants", []))
+                                              for f in files.values()):
+        raise ValueError("not a mutation-testing-report-schema report")
+    items = []
+    for name, f in sorted(files.items()):
         for m in f.get("mutants") or []:
-            if m.get("status") in STRYKER_STOPPED:
-                stopped += 1
-                continue
-            if m.get("status") in STRYKER_LEFT:
-                left += 1
-                continue
-            total += 1
-            if m.get("status") in ("Survived", "NoCoverage"):
-                line = ((m.get("location") or {}).get("start") or {}).get("line", "?")
-                found.append(f"`{name}:{line}` {m.get('mutatorName', '?')} ({m.get('status')})")
-    return Outcome(found, total, stopped, left)
+            line = ((m.get("location") or {}).get("start") or {}).get("line", "?")
+            items.append((f"`{name}:{line}` {m.get('mutatorName', '?')}", str(m.get("status"))))
+    return _count(STRYKER, items)
 
 
 # cargo-mutants' exit codes (mutants.rs/exit-codes.html): 0, 2 and 3 are finished runs, the others tested nothing
 CARGO_ENDED = {0: "", 2: "", 3: "", 1: "bad arguments", 4: "the tests fail before any mutant",
                5: "the diff doesn't match the tree", 6: "the diff can't be read", 70: "an internal error"}
+
+
+EXIT = re.compile(r"-?\d+")
 
 
 def cargo_outcomes(folder: Path) -> Outcome | None:
@@ -188,8 +216,8 @@ def cargo_outcomes(folder: Path) -> Outcome | None:
     found, total, left, unfinished = [], 0, 0, []
     for crate in sorted(p for p in folder.iterdir() if p.is_dir()):
         code = (crate / "exit").read_text(encoding="utf-8").strip() if (crate / "exit").is_file() else ""
-        if not code.isdigit() or CARGO_ENDED.get(int(code), "?"):
-            why = CARGO_ENDED.get(int(code), f"exit {code}") if code.isdigit() else "no exit code"
+        if not EXIT.fullmatch(code) or CARGO_ENDED.get(int(code), "?"):
+            why = CARGO_ENDED.get(int(code), f"exit {code}") if EXIT.fullmatch(code) else "no exit code"
             unfinished.append(f"{crate.name}: did not finish ({why})")
             continue
         for kind in ("missed", "caught", "timeout", "unviable"):  # none at all: no mutant in the changed lines
@@ -211,17 +239,22 @@ FAILS = ("\nThis fails the step (the job still never blocks the pull request): a
          "look like one where every mutant was caught.\n")
 
 
-def report(tool: str, path: Path, ended: Path | None = None) -> tuple[str, bool]:
-    """The summary's Markdown, and whether the run counts: it tested at least one mutant, ran to the end, and the
-    tool exited 0 (EXIT, the file holding its exit code, when given; cargo keeps one per crate)."""
+def report(tool: str, path: Path, ended: Path | None = None, made: int | None = None) -> tuple[str, bool]:
+    """The summary's Markdown, and whether the run counts: it tested at least one mutant, ran to the end, the tool
+    exited 0 (ENDED, the file holding its exit code: mutmut and Stryker need it; cargo keeps one per crate), and
+    every status was understood. A run that made no mutant at all is neutral: it passes, saying so. MADE is how many
+    mutants mutmut made (mutmut_made), as mutmut stops with exit 1 when there are none."""
     title = f"### {TITLES[tool]}\n\n"
     unfinished = f"{title}No results: the run did not finish. See the job's log.\n{FAILS}"
+    nothing = (f"{title}Nothing to mutate: the changed code holds no mutant, so there is nothing to test here.\n")
     code = 0
-    if ended is not None:
-        said = ended.read_text(encoding="utf-8").strip() if ended.is_file() else ""
-        if not said.lstrip("-").isdigit():
+    if tool != "cargo":
+        said = ended.read_text(encoding="utf-8", errors="replace").strip() if ended and ended.is_file() else ""
+        if not EXIT.fullmatch(said):
             return unfinished, False
         code = int(said)
+    if tool == "mutmut" and made == 0:
+        return nothing, True
     if tool == "cargo":
         outcome = cargo_outcomes(path) if path.is_dir() else None
     elif not path.is_file():
@@ -236,6 +269,8 @@ def report(tool: str, path: Path, ended: Path | None = None) -> tuple[str, bool]
     if outcome is None:
         return unfinished, False
     found, total, stopped, left, crates = outcome
+    if not (total or stopped or left or crates or code) and (tool == "stryker" or (tool == "cargo" and path.is_dir())):
+        return nothing, True
     notes = [*crates]
     if code:
         notes.insert(0, f"{tool} ended with exit {code}, so it did not finish (a test that fails before any mutant, "
@@ -260,6 +295,9 @@ def summary(tool: str, path: Path, ended: Path | None = None) -> str:
     return report(tool, path, ended)[0]
 
 
+USAGE_SUMMARY = "summary mutmut RESULTS EXIT [MUTANTS] | summary stryker REPORT EXIT | summary cargo FOLDER"
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["targets"] and len(argv) == 2:
         sys.stdout.write(targets(argv[1]))
@@ -267,8 +305,9 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(mutmut_config(os.environ.get("FILES", "").split(), os.environ.get("TESTS", "").split()))
     elif argv == ["lock"]:
         lock()
-    elif argv[:1] == ["summary"] and len(argv) in (3, 4):
-        text, ok = report(argv[1], Path(argv[2]), Path(argv[3]) if len(argv) == 4 else None)
+    elif argv[:1] == ["summary"] and len(argv) in (3, 4, 5) and argv[1] in TITLES:
+        made = mutmut_made(Path(argv[4]), os.environ.get("FILES", "").split()) if len(argv) == 5 else None
+        text, ok = report(argv[1], Path(argv[2]), Path(argv[3]) if len(argv) >= 4 else None, made)
         sys.stdout.write(text)
         if not ok:
             sys.stderr.write(f"{argv[1]}: no mutant was tested, or the run did not finish (see the summary)\n")
