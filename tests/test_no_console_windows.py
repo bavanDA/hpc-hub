@@ -32,7 +32,7 @@ EXEMPT_FUNCS = {
     ("core/reset.py", "remove_vpn_helper"),  # macOS osascript branch
     ("core/reset.py", "parent_of"),  # macOS ps branch
     ("core/reset.py", "after_quit"),  # POSIX /bin/sh branch (Windows uses _start_windows with NO_WINDOW)
-    ("core/ssh_keeper.py", "ensure_keeper"),  # POSIX branch (the Windows one right above is detached, no window)
+    ("core/ssh_keeper.py", "_start"),  # POSIX branch (the Windows one right above is detached, no window)
 }
 
 

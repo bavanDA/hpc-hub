@@ -183,8 +183,10 @@ def test_a_library_loaded_before_the_check_is_checked_where_it_was_loaded_from(t
 
 
 @pytest.mark.skipif(LINUX, reason="Linux loads a checked copy, the tests above")
-def test_an_extension_module_as_built_loads_and_its_file_is_held(tmp_path):
-    so = extension("_ctypes" if sys.platform == "win32" else "_csv")
+@pytest.mark.parametrize("module", ["_ctypes", "unicodedata"] if sys.platform == "win32" else ["_csv"])
+def test_an_extension_module_as_built_loads_and_its_file_is_held(tmp_path, module):
+    """_ctypes too, which the holding itself needs (Windows)."""
+    so = extension(module)
     top = tmp_path / "_MEI"
     top.mkdir()
     (top / so.name).write_bytes(so.read_bytes())
