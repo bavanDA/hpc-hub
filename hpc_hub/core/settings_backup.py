@@ -19,7 +19,7 @@ from pathlib import Path
 from . import applog, credentials
 from .config import CONFIG_DIR
 from .text import t, tn
-from .toml_file import CONTROL
+from .toml_file import CONTROL, is_text
 
 FORMAT = "hpc-hub-backup"
 SUFFIX = ".hpchub"
@@ -192,7 +192,8 @@ def read(path: str, password: str) -> dict:
 def _settings_of(files) -> dict[str, str]:
     """The backup's settings files, checked as the settings dialog checks a change: each one must read as what it
     is (TOML, JSON), clusters.toml and app.toml in their shape, and no text in them may hold a control character
-    (cluster_settings.CONTROL: a newline in a Slurm option would be a line of its own in a batch script). Any file
+    (cluster_settings.CONTROL: a newline in a Slurm option would be a line of its own in a batch script), and the
+    text must be one that can be written (no lone surrogate, toml_file.is_text). Any file
     that isn't one refuses the whole import, before anything is set aside. Names that aren't a settings file's are
     left out (as before)."""
     import tomllib
@@ -203,7 +204,7 @@ def _settings_of(files) -> dict[str, str]:
         if not (isinstance(name, str) and name == Path(name).name and Path(name).suffix in FILE_TYPES
                 and not name.startswith(".")):
             continue
-        if not isinstance(text, str):
+        if not isinstance(text, str) or not is_text(text):  # a lone surrogate (JSON can carry one) can't be written
             raise BackupError(t("backend.core.backupFileNotText", file=name))
         try:
             data = tomllib.loads(text) if name.endswith(".toml") else json.loads(text)

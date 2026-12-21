@@ -45,8 +45,10 @@ describe('the bar over the open file', () => {
 })
 
 // The mutation job's Stryker rewrites a changed file in place (catches.guard.test.ts): its text is then not the
-// source, so these checks of the source's text wait for the plain file
-const instrumented = (text: string) => text.includes('stryMutAct_9fa48')
+// source, so these checks of the source's text wait for the plain file. Stryker's file starts with its own header
+// (// @ts-nocheck, then its stryNS_9fa48 function): a source that only mentions the marker is still checked
+const STRYKER_HEADER = /^\/\/ @ts-nocheck\n(?:\/\/[^\n]*\n)*function stryNS_9fa48\(/
+const instrumented = (text: string) => STRYKER_HEADER.test(text)
 
 describe.skipIf(instrumented(hook))('to this computer', () => {
   it('Download keeps the file its own name in Downloads/HPC Hub/<cluster>, with Show in folder', () => {
@@ -60,5 +62,12 @@ describe.skipIf(instrumented(hook))('to this computer', () => {
   it('Open in browser brings the page and its files, then opens it with the default browser', () => {
     expect(hook).toContain("call<string>('terminals.page', { cluster, path })")
     expect(hook).toContain('if (inTauri) await openPage(here)')
+  })
+})
+
+describe('the mutation job\'s instrumented file', () => {
+  it('is told apart by the header Stryker puts first, not by its marker anywhere in the text', () => {
+    expect(instrumented('// @ts-nocheck\nfunction stryNS_9fa48() {}\nconst a = stryMutAct_9fa48("1") ? 0 : 1')).toBe(true)
+    expect(instrumented("const note = 'stryMutAct_9fa48 is the marker'\nexport const a = 1")).toBe(false)
   })
 })
