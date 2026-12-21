@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-import pytest
-
 from hpc_hub.core.toml_file import merge, table, toml_value, write_atomic
 
 
