@@ -967,6 +967,7 @@ def test_compare_says_when_new_files_are_left_out(paper):
 
 def test_a_repository_of_someone_else_is_said(paper, tmp_path, monkeypatch):
     assert history.state(LocalShell(), str(tmp_path))["root"] == "" and git.info(LocalShell(), str(tmp_path)).root == ""
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")  # a machine can trust every folder, for everybody
     monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
     for read in (history.state, git.info):
         with pytest.raises(GitError, match="safe.directory"):
