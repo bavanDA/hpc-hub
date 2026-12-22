@@ -47,7 +47,9 @@ def _home(tmp_path):
     bin_.mkdir()
     sacct = (f"1001|train|COMPLETED|01:00:00|02:00:00|16|256G||1||n0042|general|{proj}|sbatch run.sh\n"
              "1001.batch|batch|COMPLETED|01:00:00|01:59:59|16||36000000K|1|1|n0042|||\n")
-    (bin_ / "sacct").write_text(f"#!/bin/sh\necho \"$@\" >> {tmp_path}/sacct.log\ncat <<'EOF'\n{sacct}EOF\n")
+    (bin_ / "sacct").write_text(f"#!/bin/sh\necho \"$@\" >> {tmp_path}/sacct.log\n"
+                                f"for a in \"$@\"; do case $a in --delimiter=*) d=${{a#*=}};; -j) one=1;; esac; done\n"
+                                f"sed \"${{one:+s/|[^|]*\\$//;}}s/|/$d/g;s/\\$/$d/\" <<'EOF'\n{sacct}EOF\n")
     (bin_ / "sinfo").write_text("#!/bin/sh\ncase \"$*\" in *%N*) echo 'n0042|128';; "
                                 "*) echo 'general*|128|512000';; esac\n")
     for f in bin_.iterdir():

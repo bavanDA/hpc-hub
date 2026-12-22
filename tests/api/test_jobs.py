@@ -18,7 +18,7 @@ USAGE = "mygroup|60000|30000|7200\n"  # minutes, minutes, seconds
 SCONTROL = ("JobId=7 JobName=vs\n   JobState=RUNNING Reason=None\n   RunTime=01:30:00 TimeLimit=04:00:00\n"
             "   StartTime=2026-10-19T17:07:01 EndTime=2026-10-19T21:07:01\n   NodeList=n1 NumCPUs=4\n"
             "   AllocTRES=cpu=4,mem=16G,node=1,billing=6,gres/gpu:a100=2\n   WorkDir=/home/jdoe/run\n"
-            "   StdErr=/home/jdoe/run/out.txt StdOut=/home/jdoe/run/out.txt\n")
+            "   StdErr=/home/jdoe/run/out.txt\n   StdOut=/home/jdoe/run/out.txt\n")
 
 
 @pytest.fixture(autouse=True)
@@ -36,7 +36,7 @@ class FakeSsh:
 
     def run(self, command, timeout=60, fast=None):
         self.ran.append(command)
-        out = (SQUEUE if command.startswith("{ squeue -h -u") else USAGE if "expanse-client" in command
+        out = (SQUEUE if "squeue -h -u" in command else USAGE if "expanse-client" in command
                else SCONTROL if command.startswith("scontrol show job") else "")
         return subprocess.CompletedProcess(command, 0, out, "")
     on_login = run
@@ -123,12 +123,14 @@ def test_submit_answers_the_job_id(session, monkeypatch):
 def test_details_of_a_finished_job_say_what_it_used(session, monkeypatch):
     from hpc_hub.compute import job_size
     assert all(g["title"] != "What it used" for g in m.details("wulver", "7")["groups"])  # still running
-    done = ("JobID|JobName|State|Elapsed|Timelimit|AllocCPUS|ReqMem|NodeList\n"
-            "11|train|COMPLETED|01:00:00|04:00:00|16|256G|n0042\n")
+    done = ("JobID=11\nJobName=train\nState=COMPLETED\nElapsed=01:00:00\nTimelimit=04:00:00\nAllocCPUS=16\n"
+            "ReqMem=256G\nNodeList=n0042\n")
     used = ("11|train|COMPLETED|01:00:00|02:00:00|16|256G||1||n0042|general|/home/jdoe/run\n"
             "11.batch|batch|COMPLETED|01:00:00|02:00:00|16||36000000K|1|1|n0042||\n"
             f"{job_size.CORES}\nn0042|128\n")
     monkeypatch.setattr(jobs, "job_details", lambda ssh, job_id: done)
+    monkeypatch.setattr(m.size_measure, "separator", lambda: "@1f@")
+    used = "\n".join(x.replace("|", "@1f@") + "@1f@" if x.startswith("11") else x for x in used.split("\n"))
     session.ssh.read = lambda command, timeout=60, fast=None: subprocess.CompletedProcess(command, 0, used, "")
     got = m.details("wulver", "11")
     titles = [g["title"] for g in got["groups"]]
@@ -215,7 +217,7 @@ def test_a_job_with_a_gpu_says_so_in_the_list(session, monkeypatch):
                f"{jobs.BILLING}\n21|cpu=8,mem=64G,node=1,billing=40,gres/gpu=2,gres/gpu:a100=2|\n"
                "20|cpu=8,mem=64G,node=1,billing=8|\n")
     monkeypatch.setattr(session.ssh, "read", lambda command, timeout=60, fast=None: subprocess.CompletedProcess(
-        command, 0, listing if command.startswith("{ squeue") else "", ""))
+        command, 0, listing if "squeue -h -u" in command else "", ""))
     train, prep = m.list_jobs("wulver")["jobs"]
     assert (train["name"], train["gpu"]) == ("train", "2 × A100")
     assert prep["gpu"] == ""

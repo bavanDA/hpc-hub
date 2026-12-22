@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 
-import { t } from '../../i18n'
+import { t, tn } from '../../i18n'
 import { call } from '../../rpc'
 import type { Inside, Job } from '../../types/jobs'
 import { AlertDialog } from '../ui/AlertDialog'
 import { Spinner } from '../ui/Spinner'
 import { useToast } from '../useToast'
 import { ranFor } from './format'
+import { hasBegun } from './states'
+import { arrayTasks, cancelId, jobPart, shortId } from './tasks'
 
 export function CancelDialog({ cluster, job: j, appJob, onClose, onDone }: {
   cluster: string; job: Job; appJob: string; onClose: () => void; onDone: () => void
@@ -19,17 +21,21 @@ export function CancelDialog({ cluster, job: j, appJob, onClose, onDone }: {
       .catch(() => setInside({ sessions: [], app_node: false }))
   }, [cluster, j.job_id])
 
-  const running = j.state === 'RUNNING'
+  const running = hasBegun(j.state)
+  const tasks = arrayTasks(j.job_id)
+  const part = jobPart(j)
+  const target = cancelId(j)
+  const id = shortId(target)
   const appNode = inside?.app_node || appJob === j.job_id
 
   const confirm = () => {
     onClose()
     toast(appNode && running ? t('clusters.jobs.cancel.releasing', { node: j.where })
-      : t('clusters.jobs.cancel.cancelling', { id: j.job_id }))
-    call<{ gone: boolean }>('jobs.cancel', { cluster, job_id: j.job_id })
+      : t('clusters.jobs.cancel.cancelling', { id }))
+    call<{ gone: boolean }>('jobs.cancel', { cluster, job_id: target })
       .then(({ gone }) => toast(t(gone ? 'clusters.jobs.cancel.cancelled' : 'clusters.jobs.cancel.stillStopping',
-        { id: j.job_id })))
-      .catch((e: Error) => toast(t('clusters.jobs.cancel.couldNotCancel', { id: j.job_id, error: e.message })))
+        { id })))
+      .catch((e: Error) => toast(t('clusters.jobs.cancel.couldNotCancel', { id, error: e.message })))
       .finally(onDone)
   }
   const stopToo = inside && inside.sessions.length > 0 &&
@@ -46,11 +52,18 @@ export function CancelDialog({ cluster, job: j, appJob, onClose, onDone }: {
   return (
     <AlertDialog
       title={j.name ? t('clusters.jobs.cancel.titleNamed', { name: j.name })
-        : t('clusters.jobs.cancel.titleJob', { id: j.job_id })}
+        : t('clusters.jobs.cancel.titleJob', { id })}
       keep={t(running ? 'clusters.jobs.cancel.keepRunning' : 'clusters.jobs.cancel.keepWaiting')}
-      act={t('clusters.jobs.cancel.cancelJob')} disabled={!inside} onAct={confirm} onClose={onClose}>
+      act={tasks ? tn('clusters.jobs.cancel.cancelTasks', tasks.count)
+        : t(!part ? 'clusters.jobs.cancel.cancelJob' : part.whole ? 'clusters.jobs.cancel.cancelAllParts'
+          : 'clusters.jobs.cancel.cancelPart')}
+      disabled={!inside} onAct={confirm} onClose={onClose}>
       <p>{running ? t('clusters.jobs.cancel.hasRun', { time: ranFor(j.elapsed) })
-        : t('clusters.jobs.cancel.stillWaiting')}</p>
+        : t(j.state === 'CONFIGURING' ? 'clusters.jobs.cancel.nodeStarting' : 'clusters.jobs.cancel.stillWaiting')}</p>
+      {tasks && <p className="max-h-40 overflow-y-auto">
+        {tn('clusters.jobs.cancel.tasks', tasks.count, { list: tasks.list })}</p>}
+      {part && <p>{part.whole ? t('clusters.jobs.cancel.allParts', { job: part.job })
+        : t('clusters.jobs.cancel.onePart', { job: part.job, id })}</p>}
       {stopToo}
       {appNode && <p>{t('clusters.jobs.cancel.terminalsStop')}</p>}
       {!inside && <p className="flex items-center gap-2 text-sm"><Spinner size={14} />
