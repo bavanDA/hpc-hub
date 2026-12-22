@@ -5,6 +5,7 @@ stayed at Disconnecting, or a node request never answered), an outside program t
 note of the VPN from before that can't be read (so it isn't picked up, and the next Connect starts a second one).
 Each fails without its fix. Everything is a stand-in: no real cluster, VPN or Chrome."""
 
+import hashlib
 import json
 import socket
 import subprocess
@@ -127,9 +128,10 @@ def test_a_new_node_that_breaks_still_answers(monkeypatch):
 
 # -- the VPN from before ---------------------------------------------------------------------------------------
 
-def test_a_vpn_note_that_cant_be_read_says_why_once(capsys):
+def test_a_vpn_note_that_cant_be_read_says_why_once(capsys, monkeypatch):
     """Unread, the VPN from before isn't picked up, and Connect starts a second one: the owner's rule is that HPC
     Hub's VPN outlives the window and is reused. Said once, not at every 30 s check."""
+    monkeypatch.setattr(vpn_android, "_said_note", set())  # nothing said yet, whatever ran before in this process
     note = runtime_dir() / "vpn-garbled.json"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("{not json")
@@ -143,7 +145,8 @@ def test_a_vpn_note_that_cant_be_read_says_why_once(capsys):
     assert "JSONDecodeError" in err
 
 
-def test_a_vpn_note_without_pid_and_port_says_so(capsys):
+def test_a_vpn_note_without_pid_and_port_says_so(capsys, monkeypatch):
+    monkeypatch.setattr(vpn_android, "_said_note", set())  # nothing said yet, whatever ran before in this process
     note = runtime_dir() / "vpn-halfway.json"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(json.dumps(["not", "a", "note"]))
@@ -271,11 +274,19 @@ def test_vpn_helper_install_that_hangs_on_macos_says_why(monkeypatch, tmp_path, 
     monkeypatch.setattr(vpn_helper, "helper_program", lambda: program)
     monkeypatch.setattr(vpn_helper, "bundle", lambda: tmp_path)
     monkeypatch.setattr(vpn_helper, "_user_id", lambda: "501")
+    monkeypatch.setattr(vpn_helper, "HELPER_SHA256", hashlib.sha256(b"").hexdigest())
 
-    def hangs(argv, **k):
-        raise subprocess.TimeoutExpired(argv, k["timeout"])
+    class Hangs:
+        returncode = None
 
-    monkeypatch.setattr(vpn_helper.subprocess, "run", hangs)
+        def __init__(self, argv, **k):
+            pass
+
+        def communicate(self, input=None, timeout=None):
+            raise subprocess.TimeoutExpired("osascript", timeout)
+
+    monkeypatch.setattr(vpn_helper.subprocess, "Popen", Hangs)
+    monkeypatch.setattr(vpn_helper, "_waiting", None)
     started = time.monotonic()
     with pytest.raises(VpnError):
         vpn_helper.install(["vpn.example.edu"])

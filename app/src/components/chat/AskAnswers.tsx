@@ -33,8 +33,8 @@ export function AskDetail({ ask, phone }: { ask: Ask; phone: boolean }) {
 export function AskAnswers({ ask, tabKey, who, phone, looked, press, write, fail }: { ask: Ask; tabKey: string; who: string
   phone: boolean
   looked: boolean  // you opened the terminal while this question showed
-  press: (key: string, ask: string, looked: boolean) => Promise<Pressed>
-  write: (key: string, text: string, ask: string) => Promise<Pressed>
+  press: (key: string, ask: string | undefined, looked: boolean) => Promise<Pressed>
+  write: (key: string, text: string, ask?: string) => Promise<Pressed>
   fail: (e: Error) => void }) {
   const toast = useToast()
   // your pick shows at once, and the buttons can't be pressed again; the card goes when the agent's screen moves on

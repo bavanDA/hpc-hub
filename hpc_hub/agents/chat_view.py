@@ -451,7 +451,7 @@ def _arrow_menu(lines: list[str], boxless: bool = False) -> tuple[list[dict], in
     "Choose ..." title above makes it a menu too."""
     bottom = [CHECKED.sub(lambda c: c.group(1) + "  ", ln) for ln in lines[-40:]]
     start = len(lines) - len(bottom)
-    for i, ln in enumerate(bottom):
+    for i, ln in reversed(list(enumerate(bottom))):  # the lowest: a menu written in the chat is above it
         m = POINTED.match(ln)
         if not m:
             continue
@@ -667,22 +667,28 @@ ASK_TITLE = re.compile(r"^\s*Ask(?: · |\s{2,})\S")  # Claude's own question box
 # the line a question starts under: at the pane's edge, where nothing of what is asked ever is
 RULE = re.compile(r"^[╭┌]?[─▔]{20,}[╮┐]?$")
 DIVIDER = re.compile(r"^╌{20,}$")
+UNDER = 5  # rows under a menu at most (its hints)
+WRAPPED = 3  # a choice's text going on to the next row stands this far right of its number
 
 
 def _numbered(lines: list[str]) -> tuple[list[dict], int | None, int, int]:
-    """A menu with numbers at the bottom of the screen: its choices, its first row and its last, and the
-    marked choice. With boxes to check, each choice says whether it is, and Submit (or Next) under them is a choice
-    of its own, reached with the arrows."""
+    """The menu with numbers at the bottom of the screen: its choices, its first row and its last, and the marked
+    choice. With boxes to check, each choice says whether it is, and Submit (or Next) under them is a choice of its
+    own, reached with the arrows. What Claude asks about may hold rows that look like a menu ("❯ 1. No"), so only the
+    lowest one counts, under the last line Claude draws at the pane's edge, its numbers all in one column."""
     options: list[dict] = []
-    first, last, marked = None, 0, -1
-    several = write_in = False
+    first, last, marked, column = None, 0, -1, 0
+    several = write_in = ended = False
     go_on = None
-    for i in range(max(0, len(lines) - 40), len(lines)):
+    drawn = max((i for i, ln in enumerate(lines) if RULE.match(ln) or DIVIDER.match(ln)), default=-1)
+    for i in range(max(0, len(lines) - 40, drawn + 1), len(lines)):
         ln = lines[i]
         m = OPTION.match(ln)
-        if m and int(m.group(2)) == len(options) + 1 or m and m.group(2) == "1":  # the next choice, or a new list
-            if m.group(2) == "1":
-                options, first, marked, several, write_in, go_on = [], i, -1, False, False, None
+        begins = m and m.group(2) == "1" and (ended or not options or m.start(2) < column + WRAPPED)
+        if begins or m and not ended and int(m.group(2)) == len(options) + 1 and m.start(2) == column:
+            if begins:
+                options, first, marked, several, write_in, go_on, ended = [], i, -1, False, False, None, False
+                column = m.start(2)
             if m.group(1):
                 marked = len(options)
             label = m.group(3).strip()
@@ -692,14 +698,14 @@ def _numbered(lines: list[str]) -> tuple[list[dict], int | None, int, int]:
                 option.update(label=box.group(2).strip(), checked=box.group(1) != " ")
             options.append(option)
             last = i
+        elif ended:
+            continue
         elif several and go_on is None and (m := GO_ON.match(ln)):
             go_on, last = m.group(2), i
             if m.group(1):
                 marked = len(options)
         elif options and ln.strip(" │|─╭╮╰╯") and not ln.startswith(("   ", "│  ")):
-            if len(options) >= 2 and marked >= 0:
-                break
-            options, first, marked = [], None, -1
+            ended = True  # another may come: the rows of a command end so too
         elif options and ln.strip(" │|─╭╮╰╯") and go_on is None:  # a choice's text going on to the next line
             last = i
             if FEEDBACK in ln:
@@ -707,7 +713,7 @@ def _numbered(lines: list[str]) -> tuple[list[dict], int | None, int, int]:
             else:
                 options[-1]["label"] += " " + ln.strip(" │|")
     # only a real menu: Claude marks the picked choice with ❯ (a numbered list in its answer has no mark)
-    if len(options) < 2 or marked < 0 or first is None:
+    if len(options) < 2 or marked < 0 or first is None or sum(1 for ln in lines[last + 1:] if ln.strip(BOX)) > UNDER:
         return [], None, 0, 0
     if write_in or chat_ask.unwritten(options[-1]["label"]):
         options[-1]["type"] = True
@@ -742,8 +748,10 @@ def _question(lines: list[str], options: list[dict], first: int, last: int) -> d
     if cut < 0:
         start = max(0, first - 12)
     said = [i for i in range(start, first) if lines[i].strip(BOX + "▔")]
-    title = next((i for i in said if ASK_TITLE.match(lines[i])), None)
-    if title is not None and (known or cut > 0):  # Claude's own question, or the page that sends its answers
+    # only right under the line the box starts with: a plan may hold such a row too, and what is above it would go
+    title = said[0] if known and said and ASK_TITLE.match(lines[said[0]]) else None
+    dividers = [i for i in range(start, first) if DIVIDER.match(lines[i])]  # Claude's own, around what it wants to do
+    if title is not None:  # Claude's own question, or the page that sends its answers
         rows = [lines[i].strip() for i in said if i > title]
         sends = options[0]["label"].lower().startswith("submit")
         question = t("backend.chat.sendAnswers") if sends else " ".join(rows)
@@ -754,30 +762,40 @@ def _question(lines: list[str], options: list[dict], first: int, last: int) -> d
         elif not sends and options[-1].get("done") and len(options) > 2:
             options[-2]["type"] = True
     else:
+        if dividers:  # Claude asks under them: a "?" above is part of what it asks about
+            asks = [i for i in said if i > dividers[-1] and lines[i].rstrip().endswith("?")]
+            q = said.index(asks[-1]) if asks else None
         above = [lines[i].strip(BOX) for i in said]
-        q = next((i for i in range(len(above) - 1, -1, -1) if above[i].endswith("?")), None)
-        if q is None:  # "Is this a project you trust? (Like your own code…)": the question sits inside the line
+        if not dividers:
+            q = next((i for i in range(len(above) - 1, -1, -1) if above[i].endswith("?")), None)
+        # "Is this a project you trust? (Like your own code…)": the question sits inside the line
+        if q is None and not dividers:
             q = next((i for i in range(len(above) - 1, -1, -1) if "?" in above[i]), None)
         titled = None
-        if q is None:  # "Choose the text style that looks best with your terminal" (Claude's first start)
+        # "Choose the text style that looks best with your terminal" (Claude's first start)
+        if q is None and not dividers:
             q = titled = next((i for i in range(len(above) - 1, -1, -1) if TITLE.match(above[i].strip())), None)
         fallback = t("backend.chat.waitingChoice", agent="Claude")
-        question = above[q] if q is not None else (above[-1] if above else fallback)
+        question = above[q] if q is not None else (above[-1] if above and not dividers else fallback)
         # a "Choose ..." title says more under it ("To change this later, run /theme"); above it is the welcome art
         kept = said[q + 1:] if titled is not None else said[:q] if q is not None else said[:-1]
+        if dividers:  # all but the question
+            kept = [i for n, i in enumerate(said) if n != q]
         detail = "\n".join(_unframed(lines[i]) for i in kept)
         q_row = said[q] if q is not None else first
     low = question.lower()
     ask = {"question": question, "detail": detail, "options": options,
-           "permission": low.startswith(("do you want", "would you like to proceed")),
-           "rows": chat_ask.rows_of(lines[start:last + 1] if cut <= 0 else lines[start:])}
+           "permission": title is None and (bool(dividers) or cut > 0
+                                            or low.startswith(("do you want", "would you like to proceed"))),
+           "rows": chat_ask.rows_of(lines[start:last + 1] if cut <= 0 else lines[start:]),
+           "pane": chat_ask.rows_of(lines[start:])}
     if cut and (cut > 0 or ask["permission"]):
-        dividers = [i for i in range(start, q_row) if DIVIDER.match(lines[i])]
         end = dividers[-1] if dividers else q_row
         begin = dividers[-2] + 1 if len(dividers) > 1 else start
         plan = re.search(r"([\w-]+\.md) · ", "\n".join(lines[last + 1:]))
         ask.update(cut=cut, body=lines[begin:end], under=[_unframed(ln) for ln in lines[end:q_row] if ln.strip(BOX)],
-                   planFile=plan.group(1) if plan else "")
+                   planFile=plan.group(1) if plan else "",
+                   width=max((len(ln) for ln in lines if RULE.match(ln) or DIVIDER.match(ln)), default=80))
     return ask
 
 
@@ -896,6 +914,8 @@ def parse_screen(text: str) -> dict:
     options, first, last, marked = ([], None, 0, 0) if transcript else _numbered(lines)
     if not options and not transcript:
         options, first = _arrow_menu(lines, boxless=where is None and not busy)
+        if first is not None and where is not None and first < where[0]:  # said in the chat above the input box
+            options, first = [], None
         last = first + len(options) - 1 if first is not None else 0
     if len(options) >= 2 and first is not None:
         ask = {**_question(lines, options, first, last), "marked": marked}

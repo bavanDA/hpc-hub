@@ -111,11 +111,13 @@ export function useChat(tab: Tab, shown: boolean) {
       put({ ...chatState(tab.key), since: Date.now() })
     }
   }
-  /** An answer to the question with this id, refused ({changed}) once another shows. */
-  const key = (k: string, ask: string, looked: boolean) =>
-    pressed(tab.key, () => call<Pressed>('chat.key', { ...where, key: k, ask, looked }))
+  /** An answer to the question with this id, refused ({changed}) once another shows. No id: a
+   * backend from before it gave one, which knows neither that nor looked. */
+  const key = (k: string, ask: string | undefined, looked: boolean) =>
+    pressed(tab.key, () => call<Pressed>('chat.key', ask === undefined ? { ...where, key: k }
+      : { ...where, key: k, ask, looked }))
   /** An answer in your own words, for a choice that takes them (chat.answer). */
-  const answer = (k: string, text: string, ask: string) =>
+  const answer = (k: string, text: string, ask = '') =>
     pressed(tab.key, () => call<Pressed>('chat.answer', { ...where, key: k, text, ask }))
   /** Empties the agent's input box, sending nothing (chat.clear). */
   const clear = () => pressed(tab.key, () => call('chat.clear', where))

@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..core import applog, browser, ssh_bridge
@@ -30,6 +31,33 @@ CERT_SERVER = re.compile(r'Certificate from VPN server "([^"]+)" failed verifica
 CERT_PIN = re.compile(r"--servercert\s+(pin-sha256:\S+)")
 CERT_REASON = re.compile(r"\bReason:\s*(.+)")
 NM_ENV = {**os.environ, "LC_ALL": "C"}
+MAC = sys.platform == "darwin"
+
+
+def shipped_ca(openconnect: str, mac: bool | None = None) -> list[str]:
+    """openconnect's --cafile: the CA list beside it, which ships with the app. For the shipped openconnect (a full
+    path) on macOS always, there or not (check_ca stops a run whose list is gone): without it the shipped GnuTLS
+    reads /opt/homebrew/etc/gnutls/cert.pem, a file outside the app. Elsewhere only when there is one: Windows'
+    GnuTLS uses the system's store, and an openconnect from PATH (run from source, Linux) is the computer's own."""
+    cafile = Path(openconnect).with_name("cert.pem")
+    shipped_mac = (MAC if mac is None else mac) and Path(openconnect).is_absolute()
+    return ["--cafile", str(cafile)] if shipped_mac or cafile.is_file() else []
+
+
+# --servercert: the pin the sign-in gave (openconnect's FINGERPRINT, a SHA-256 of the server's key in base64), or a
+# whole SHA-256 in hex; nothing shorter, which openconnect would match as a prefix (app/vpn-helper validate.rs too)
+SERVER_PIN = re.compile(r"pin-sha256:[A-Za-z0-9+/]{43}=|sha256:[0-9a-f]{64}")
+
+
+def is_server_pin(pin: str) -> bool:
+    return bool(SERVER_PIN.fullmatch(pin))
+
+
+def check_ca(argv: list[str]) -> None:
+    """VpnError when argv names a --cafile that isn't there: openconnect must not fall back to another list."""
+    for i, arg in enumerate(argv[:-1]):
+        if arg == "--cafile" and not Path(argv[i + 1]).is_file():
+            raise VpnError(t("backend.vpn.noCaList", path=argv[i + 1]))
 
 
 class VpnError(Exception):
@@ -302,6 +330,7 @@ class Vpn:
         if v.authgroup:
             argv += ["--authgroup", v.authgroup]
         argv.append(v.gateway)
+        check_ca(argv)
 
         asked = {prompts.PASSWORD: 0, prompts.DUO: 0}
         self.sms_sent = False
@@ -398,6 +427,8 @@ class Vpn:
         if cancelled():
             raise VpnError(t("backend.vpn.cancelled"))
         secrets = nm_secrets(auth, self.cfg.vpn.gateway)
+        if not is_server_pin(secrets["gwcert"]):  # the tunnel checks the server against the sign-in's pin, always
+            raise VpnError(t("backend.vpn.noServerPin"))
         body = "".join(f"vpn.secrets.{k}:{v}\n" for k, v in secrets.items())
         fd, path = tempfile.mkstemp(dir=runtime_dir(), prefix="nm-")
         try:

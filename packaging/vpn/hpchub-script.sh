@@ -91,7 +91,12 @@ fi
 
 dns=''
 for domain in ${HPCHUB_DOMAINS:-}; do
-	case $domain in *[!A-Za-z0-9.-]*) die "not a DNS domain: $domain" ;; esac
+	# two labels or more, none empty: "edu" would send a whole top-level domain's names to the VPN's DNS servers
+	case $domain in
+	*[!A-Za-z0-9.-]* | .* | *. | *..*) die "not a DNS domain: $domain" ;;
+	*.*) ;;
+	*) die "not a DNS domain: $domain" ;;
+	esac
 	dns=${dns:+$dns,}$domain
 done
 if [ -n "$dns" ]; then

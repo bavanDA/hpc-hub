@@ -14,11 +14,18 @@ describe('Reset and Uninstall never show nothing', () => {
   })
   it("what the backend lists fills it in, within a limit, and never reopens a question you closed", () => {
     expect(reset).toContain("within(call<ResetInfo>('app.reset_info'), INFO_MS")
-    expect(reset).toContain('if (open && info) ask(info)')
+    expect(reset).toContain('if (!open || !info) return')
     expect(reset).toContain('const shut = () => { open = false; close() }')
   })
+  it('a permission the reset asks for is said in the question, and gets time to be answered', () => {
+    expect(reset).toContain("{kind === 'reset' && info?.note ? <p")
+    expect(reset).toContain("RESET_MS + (kind === 'reset' && note ? PERMISSION_MS : 0)")
+    // the backend asks only when the question said so: not when its answer came after you chose, or not at all
+    expect(reset).toContain("kind === 'reset' ? { asked: !!note } : { erase }")
+    expect(reset).toMatch(/if \(!open \|\| !info\) return\s+note = info\.note \?\? ''\s+ask\(info\)/)
+  })
   it('a backend that never answers the reset itself says so', () => {
-    expect(reset).toMatch(/within\(call\(kind === 'reset' \? 'app\.reset' : 'app\.uninstall'[^)]*\), RESET_MS/)
+    expect(reset).toMatch(/within\(call\(kind === 'reset' \? 'app\.reset' : 'app\.uninstall'[^)]*\),\s*RESET_MS/)
     expect(src).toMatch(/const within = <T,>\(p: Promise<T>, ms: number, what: string\) =>/)
   })
 })

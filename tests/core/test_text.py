@@ -121,6 +121,7 @@ def test_the_key_scan_leaves_out_mutmuts_mutants_and_keeps_the_original():
     assert backend_keys(source) == {"backend.app.answerNotSent"}
 
 
+@pytest.mark.source_scan
 def test_every_key_the_backend_uses_is_in_the_words_file():
     """Like the app's typed keys: a t()/tn() key that isn't in hpc_hub/locales/en.json fails here, not in front of
     someone whose connection just failed."""

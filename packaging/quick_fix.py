@@ -61,8 +61,9 @@ def new_imports(base_commit: str, package: Path | None = None) -> list[str]:
     what its own code imported when it was built, so a quick fix that needs one never loads: the app runs the
     built-in version instead (2026-12-07: filecmp, and no quick fix loaded on beta 101 after that)."""
     package = package or ROOT / "hpc_hub"
-    listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", base_commit, "hpc_hub"], cwd=ROOT,
-                            check=True, capture_output=True, text=True, encoding="utf-8").stdout.split("\0")
+    # --full-tree: hpc_hub/ at the repository's top even from a copy inside it (mutmut's mutants/)
+    listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", "--name-only", base_commit, "hpc_hub"],
+                            cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout.split("\0")
     # utf-8 everywhere: Windows reads git's output as cp1252, and a source with é or → failed (CI, 2026-12-08)
     before = (subprocess.run(["git", "show", f"{base_commit}:{f}"], cwd=ROOT, check=True, capture_output=True,
                              text=True, encoding="utf-8").stdout for f in listed if f.endswith(".py"))
@@ -76,9 +77,21 @@ def files(folder: Path):
             yield f
 
 
+PINS = "backend_pins"  # what the build pinned into the frozen backend (packaging/backend_pins.py): never in a fix
+
+
+def carries_pins(names) -> list[str]:
+    """The names (zip entries or paths) that are, or would shadow, the build's pins."""
+    return [n for n in names if Path(n).name == PINS or Path(n).name.startswith(PINS + ".")]
+
+
 def pack(zip_path: Path, dist: Path, package: Path, version: str, number: int) -> int:
     """ui/ from the built window, py/hpc_hub/ from the package, its __version__ set to the beta's own, and fix.json
-    naming the version and number: the feed isn't signed, so the app takes those from the signed zip."""
+    naming the version and number: the feed isn't signed, so the app takes those from the signed zip. Refuses
+    anything named like the build's pins (backend_pins): the frozen backend's own copy is the only one."""
+    pins = carries_pins(str(f) for f in [*files(dist), *files(package)])
+    if pins:
+        raise SystemExit(f"a quick fix can't carry {PINS}: {pins}")
     count = 0
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("fix.json", json.dumps({"base": version, "number": number}) + "\n")
