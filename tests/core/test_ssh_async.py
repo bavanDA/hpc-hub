@@ -1095,7 +1095,8 @@ def test_another_key_at_a_new_key_exchange_is_always_refused(sshd, exchanges, ki
         text = known.read_text() if known.exists() else None
         exchange_again(exchanges[0], [other])
         assert not goes_on(m) and not m.alive()
-        why = ("Host key is not trusted", "No matching host key algorithm")  # the second: it knew another kind of key
+        # the last two: it knew another kind of key, said by this end or by the cluster's (asyncssh before 2.25)
+        why = ("Host key is not trusted", "No matching host key algorithm", "Unable to find compatible server host key")
         assert any(w in line for line in m.lines for w in why), m.lines
         assert (known.read_text() if known.exists() else None) == text  # and never remembered
     finally:
