@@ -206,7 +206,7 @@ def test_copy_on_one_cluster_copies_and_can_be_stopped(tmp_path, monkeypatch):
     copies._on_cluster(t, LocalShell(), str(tmp_path / "src"), str(tmp_path / "dst"))
     assert (tmp_path / "dst" / "src" / "a.txt").read_text() == "hi" and t.status == "Done"
 
-    monkeypatch.setattr(copies, "_cp_command", lambda *a: "sleep 30 & echo $!; wait $!")  # a copy that takes long
+    monkeypatch.setattr(copies, "_cp_command", lambda *a: "sleep 30 & echo PID:$!; wait $!")  # a copy that takes long
     t2 = copies.Transfer("2", "x", "cluster")
     threading.Timer(0.5, t2.progress.cancelled.set).start()
     start = time.time()

@@ -74,8 +74,12 @@ def _run(t: Transfer, work) -> None:
     except Exception as e:  # noqa: BLE001 - shows on the transfer's row, and in HPC Hub's log for a bug report
         applog.note(f"files: copy {t.id} ({t.how}) stopped: {type(e).__name__}: {e}")
         t.progress.error = t.progress.error or text.message(e)
-        t.status = (text.t(CANCELLED) if t.progress.cancelled.is_set()
-                    else text.t("backend.files.failed", error=t.progress.error))
+        if t.progress.cancelled.is_set():
+            told = getattr(t.progress.error, "key", "") in ("backend.files.stoppedAfter", "backend.files.placingLost")
+            t.note = t.progress.error if told else ""  # what it had done already, to say instead of "Cancelled"
+            t.status = t.note or text.t(CANCELLED)
+        else:
+            t.status = text.t("backend.files.failed", error=t.progress.error)
     t.progress.finished = True
     emit(t)
 
@@ -214,7 +218,7 @@ NEW_FILE_SH = transfer.ASIDE_SH + r"""
 [ -f "$1" ] || { echo "$1 is not a file" >&2; exit 1; }
 aside "$2" "$3" "" && cp -L --preserve=timestamps -- "$1" "$stage/new" || exit 1
 place "$stage/new" "$INTO" "$3" ""
-exit "${bad:-${STOPPED:-0}}"
+exit "${bad:-${LEFT:-0}}"
 """
 
 
@@ -231,7 +235,7 @@ def _cp_command(src_path: str, dst_dir: str, name: str = "", folder: bool = True
         line = f"bash -c {remote_fs.q(REPLACE_ONE_SH)} _ {remote_fs.q(target)} {remote_fs.q(src)}"
     else:
         line = f"bash -c {remote_fs.q(NEW_FILE_SH)} _ " + " ".join(remote_fs.q(x) for x in (src, dst_dir, name))
-    return f"echo $$ && exec {line}"
+    return f"echo PID:$$ && exec {line}"
 
 
 def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", folder: bool = True,
@@ -240,16 +244,28 @@ def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", f
     emit(t)
     proc = ssh.popen(_cp_command(src_path, dst_dir, name, folder, answer),
                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    pid = (proc.stdout.readline() or "").strip()
+    p, last = t.progress, 0.0
+
+    def heard(line: bytes) -> None:
+        nonlocal last
+        now = time.monotonic()
+        if transfer.hear(p, line) and p.to_place and now - last > UPDATE_EVERY:
+            last, t.status = now, transfer.placing_line(p)
+            emit(t)
+    hearing, err = transfer.Drain(proc.stdout, heard), transfer.Drain(proc.stderr)
     while proc.poll() is None:
-        if t.progress.cancelled.is_set() and pid.isdigit():
-            ssh.on_login(transfer.cancel_command(int(pid)), timeout=30)
-            proc.wait(timeout=30)
-            raise RuntimeError(text.t(CANCELLED))
+        if p.cancelled.is_set() and p.pid:
+            if not transfer.stop_there(ssh, proc, p):
+                proc.kill()
+            break
         time.sleep(0.5)
-    if proc.returncode != 0:
-        err = proc.stderr.read().strip()
-        raise RuntimeError(err.splitlines()[-1] if err else text.t("backend.files.copyFailed"))
+    code = proc.wait()
+    hearing.join(5)
+    if code != 0:
+        if p.cancelled.is_set() or (p.to_place and not p.over):
+            raise RuntimeError(transfer.stopped_line(p))
+        said = err.text()
+        raise RuntimeError(said.splitlines()[-1] if said else text.t("backend.files.copyFailed"))
     t.note = transfer.links_note(ssh, src_path, None, True) if folder else ""
     t.status = t.note or text.t("backend.files.done")
 
@@ -263,7 +279,7 @@ def _laptop(t: Transfer, src, src_path: str, dst, dst_dir: str, skip, total: int
         now = time.monotonic()
         if not p.finished and now - last > UPDATE_EVERY:
             last = now
-            t.status = ""  # the UI shows "x of y"
+            t.status = transfer.placing_line(p)  # "" while it sends: the UI shows "x of y"
             emit(t)
     transfer.copy(src, src_path, dst, dst_dir, t.progress, update, skip, total, name, answer)
     t.note = transfer.links_note(src, src_path, skip, False) if folder else ""

@@ -7059,6 +7059,9 @@
         "one": "{names} and {n} more",
         "other": "{names} and {n} more"
       },
+      "placing": "Putting files in place: {done} of {total}",
+      "stoppedAfter": "Cancelled. Already done before that: {replaced} replaced, {added} added",
+      "placingLost": "The cluster stopped answering while it put files in place ({done} of {total} so far). It may still go on, so look there before you copy again",
       "notPlaced": "Could not write {names}. {error}",
       "linksOut": {
         "one": "Copied {name}, but a link in it leads to something outside that was not copied: {links}",

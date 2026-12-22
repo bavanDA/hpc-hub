@@ -164,7 +164,7 @@ def _start(title: str, work) -> str:
             applog.note(f"projects: copy {tid} stopped: {type(e).__name__}: {e}")
             p.finished = True
             if p.cancelled.is_set():
-                msg = text.t("backend.files.cancelled")
+                msg = p.error or text.t("backend.files.cancelled")
                 report(msg, error=msg)
             else:
                 msg = _error(e)
@@ -176,7 +176,8 @@ def _start(title: str, work) -> str:
 
 
 def _copying(report: _Report):
-    return lambda pr: pr.finished or report(text.t("backend.projects.copying"), now=False)
+    return lambda pr: pr.finished or report(
+        transfer.placing_line(pr) or text.t("backend.projects.copying"), now=False)
 
 
 def _laptop(src, path: str, dst, parent: str, skip: list[str], size: int, spot: place.Spot):

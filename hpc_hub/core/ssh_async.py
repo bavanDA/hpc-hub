@@ -834,6 +834,7 @@ class AsyncSshMaster(SshMaster):
                 raise ValueError("copy one local and one remote path")
 
         job = asyncio.ensure_future(copy())
+        job.add_done_callback(lambda j: j.cancelled() or j.exception())  # a stopped one may end with an error: no news
         try:
             while not job.done():
                 await asyncio.wait({job}, timeout=stall.POLL)

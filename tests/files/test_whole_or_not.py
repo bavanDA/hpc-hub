@@ -3,18 +3,22 @@ nobody gets more access than before. Real files, the local bash stands in for th
 
 import io
 import os
+import re
 import shutil
 import stat
 import subprocess
 import tarfile
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from hpc_hub.agents import chat_copy
 from hpc_hub.api.methods import files_copy, projects_local
+from hpc_hub.core import stall
 from hpc_hub.files import place, transfer
+from hpc_hub.projects import from_laptop
 from tests.helpers import LocalShell, on_linux_cluster
 
 pytestmark = on_linux_cluster
@@ -171,6 +175,157 @@ def test_a_link_to_a_folder_inside_the_folder_stays_that_link(two, tmp_path, roa
     ROADS[road](src, dst.parent, "replace")
     assert (dst / "sub").is_symlink() and sorted(p.name for p in (tmp_path / "far").iterdir()) == ["deep", "k"]
     assert (tmp_path / "far" / "k").read_bytes() == b"new" * 100_000
+
+
+def _many(tmp_path, n):
+    src, dst = tmp_path / "src" / "res", tmp_path / "dst" / "res"
+    for d, text in ((src, "new"), (dst, "old!")):
+        d.mkdir(parents=True)
+        for i in range(n):
+            (d / str(i)).write_text(text)
+    return src, dst, lambda: sum((dst / str(i)).read_text() == "new" for i in range(n))
+
+
+def _run(road, src, dst, p):
+    if road == "a paste":
+        files_copy._on_cluster(files_copy.Transfer("1", "res", "cluster", progress=p), LocalShell(), str(src),
+                               str(dst.parent), "res", True, "replace")
+    elif road == "a project":
+        transfer.copy_here(LocalShell(), str(src), str(dst.parent), p, answer="replace")
+    else:
+        transfer.copy(LocalShell(), str(src), LocalShell(), str(dst.parent), p, answer="replace")
+
+
+def test_putting_many_files_in_place_is_no_stall(tmp_path, monkeypatch):
+    monkeypatch.setattr(stall, "STALL_LIMIT", 1.2)
+    src, dst, new = _many(tmp_path, 300)
+    p, said = transfer.Progress(), []
+    transfer.copy(LocalShell(), str(src), LocalShell(), str(dst.parent), p, lambda p: said.append(
+        transfer.placing_line(p)), answer="replace")
+    assert new() == 300 and (p.placed, p.to_place, p.replaced, p.added, p.over) == (300, 300, 300, 0, True)
+    assert "Putting files in place: 100 of 300" in said
+
+
+@pytest.mark.parametrize("road", ROADS)
+def test_stop_while_files_go_to_their_places_stops_and_says_how_many(tmp_path, road):
+    src, dst, new = _many(tmp_path, 1500)
+    p = transfer.Progress()
+
+    def stop():
+        while p.placed < 20 and not p.finished:
+            time.sleep(0.02)
+        p.cancelled.set()
+    threading.Thread(target=stop, daemon=True).start()
+    with pytest.raises((transfer.TransferError, RuntimeError), match="Cancelled. Already done before that") as e:
+        _run(road, src, dst, p)
+    n = new()  # it has really ended
+    said = int(re.search(r"(\d+) replaced", str(e.value))[1])
+    assert 20 <= n < 1500 and abs(said - n) <= 1
+    time.sleep(1)
+    assert new() == n and not list(dst.rglob(".*"))
+
+
+def _from_here(src, dst, cancelled=None):
+    def send(out):
+        from_laptop.pack_paths([(str(src), ".")], out)
+        out.write(transfer.WHOLE)
+    projects_local._stream(SimpleNamespace(ssh=LocalShell()), transfer.receive_command(
+        str(dst.parent), "res", True, "replace"), send, "res", cancelled)
+
+
+def test_files_from_this_computer_go_to_their_places_without_a_stall_and_stop_when_asked(tmp_path, monkeypatch):
+    monkeypatch.setattr(stall, "STALL_LIMIT", 1.2)
+    src, dst, new = _many(tmp_path, 300)
+    _from_here(src, dst)
+    assert new() == 300
+    src, dst, new = _many(tmp_path / "again", 1500)
+    asked = threading.Event()
+
+    def stop():
+        while new() < 20:
+            time.sleep(0.05)
+        asked.set()
+    threading.Thread(target=stop, daemon=True).start()
+    with pytest.raises(transfer.TransferError, match="Already done before that"):
+        _from_here(src, dst, asked)
+    n = new()
+    time.sleep(1)
+    assert 20 <= n < 1500 and new() == n
+
+
+def test_a_copy_whose_cluster_goes_silent_while_it_places_doesnt_say_cancelled(tmp_path, monkeypatch):
+    """Nobody knows then what it still does."""
+    src, dst, _new = _many(tmp_path, 3)
+
+    class Silent(LocalShell):
+        def on_login(self, command, timeout=60, fast=None):
+            raise subprocess.TimeoutExpired(command, timeout)
+    monkeypatch.setattr(transfer, "receive_command",
+                        lambda *a: "echo PID:$$; echo AT:5 9 5 0; cat > /dev/null; sleep 30")
+    p = transfer.Progress()
+    threading.Timer(1, p.cancelled.set).start()
+    with pytest.raises(transfer.TransferError, match="5 of 9 so far.*may still go on"):
+        transfer.copy(LocalShell(), str(src), Silent(), str(dst.parent), p, answer="replace")
+
+
+@pytest.mark.parametrize("answer", ["skip", "replace"])
+@pytest.mark.parametrize("road", ROADS)
+def test_a_new_folder_that_was_stopped_opens_when_a_copy_completes_it(tmp_path, monkeypatch, road, answer):
+    src, dst = tmp_path / "res", _made(tmp_path / "dst")
+    src.mkdir(mode=0o755)
+    for i in range(3):
+        (src / str(i)).write_text(str(i))
+    if shutil.which("rsync") is None:
+        pytest.skip("no rsync here")
+    shim = _made(tmp_path / "bin") / "rsync"  # stopped after the first file
+    shim.write_text(f"#!/bin/bash\n{shutil.which('rsync')} --exclude=1 --exclude=2 \"$@\"; exit 20\n")
+    shim.chmod(0o755)
+    with monkeypatch.context() as m, pytest.raises(RuntimeError):
+        m.setenv("PATH", f"{shim.parent}:{os.environ['PATH']}")
+        paste(src, dst)
+    assert mode(dst / "res") == 0o700 and (dst / "res" / "0").exists() and not (dst / "res" / "1").exists()
+    ROADS[road](src, dst, answer)
+    assert mode(dst / "res") == 0o755 and sorted(p.name for p in (dst / "res").iterdir()) == ["0", "1", "2"]
+    (dst / "res").chmod(0o700)  # closed by its owner: no copy opens it
+    ROADS[road](src, dst, answer)
+    assert mode(dst / "res") == 0o700
+
+
+@pytest.mark.parametrize("road", ROADS)
+def test_a_new_file_gets_what_its_folder_gives(two, road):
+    src, dst = two
+    (src / "sub" / "new").write_text("new")
+    (src / "sub" / "deep").mkdir()
+    (src / "sub" / "deep" / "f").write_text("f")
+    if not shutil.which("setfacl") or subprocess.run(["setfacl", "-d", "-m", "u:nobody:r", str(dst / "sub")],
+                                                     capture_output=True).returncode:
+        pytest.skip("no access lists here")
+    groups = [g for g in os.getgroups() if g != os.getgid()]
+    if groups:
+        os.chown(dst / "sub", -1, groups[0])
+        (dst / "sub").chmod(0o2770)
+    ROADS[road](src, dst.parent, "skip")
+    (dst / "sub" / "plain").write_text("made there")
+
+    def who(p):
+        return p.stat().st_gid, subprocess.run(["getfacl", "-cp", str(p)], capture_output=True).stdout
+    assert who(dst / "sub" / "new") == who(dst / "sub" / "plain")
+    assert (dst / "sub" / "deep" / "f").stat().st_gid == (dst / "sub" / "plain").stat().st_gid
+    assert not list(dst.rglob(".*"))
+
+
+@pytest.mark.parametrize("road", ["a project", "a paste"])
+def test_add_what_is_missing_copies_only_that(two, tmp_path, monkeypatch, road):
+    src, dst = two
+    if shutil.which("rsync") is None:
+        pytest.skip("no rsync here")
+    shim, log = _made(tmp_path / "bin") / "rsync", tmp_path / "log"
+    shim.write_text(f"#!/bin/bash\n{shutil.which('rsync')} --log-file={log} \"$@\"\n")
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim.parent}:{os.environ['PATH']}")
+    ROADS[road](src, dst.parent, "skip")
+    assert (dst / "only-new").exists() and (dst / "model.bin").read_bytes() == b"old"
+    assert "only-new" in log.read_text() and "model.bin" not in log.read_text()
 
 
 def test_a_paste_whose_name_was_taken_meanwhile_is_no_done(tmp_path):
