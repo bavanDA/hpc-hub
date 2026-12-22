@@ -68,8 +68,8 @@ agent() {  # agent <prompt file> <log name> <folder>: run the agent in folder (i
 }
 
 take() {  # take <name in $OUTD> <file> <KB>: a plain file of the agent's, smaller than that, copied out of its reach.
-  # Never what a link names (cp -P), and the copy is what is checked and used from then on
-  [ -n "$(find "$OUTD/$1" -prune -type f -size "-$3k" 2>/dev/null)" ] || return 1
+  # Never what a link names (cp -P) nor a file with a second name, and the copy is what is checked and used from then on
+  [ -n "$(find "$OUTD/$1" -prune -type f -links 1 -size "-$3k" 2>/dev/null)" ] || return 1
   timeout 60 cp -RP "$OUTD/$1" "$2" 2>/dev/null && [ -f "$2" ] && [ ! -L "$2" ]
 }
 
