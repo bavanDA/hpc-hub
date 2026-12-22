@@ -81,6 +81,16 @@
 .md-compact pre { font-size: 12px; line-height: 18px; padding: 10px 12px; }
 .md-compact .katex { font-size: 1em; }
 
+/* a reply may read from the right (rehypeDir): its marks, bars and columns go to that side, its code stays as it is */
+.md-chat ul, .md-chat ol { padding-left: 0; padding-inline-start: 24px; }
+.md-chat ul.contains-task-list { padding-inline-start: 0; }
+.md-chat li.task-list-item { padding-left: 0; padding-inline-start: 28px; }
+.md-chat .md-check { left: auto; inset-inline-start: 0; }
+.md-chat blockquote { padding: 2px 0; padding-inline-start: 14px; border-left: 0; border-inline-start: 3px solid var(--color-line-strong); }
+.md-chat th:not([style]), .md-chat td:not([style]) { text-align: start; }
+.md-chat .md-code { direction: ltr; text-align: left; }
+.md-chat code { unicode-bidi: isolate; }
+
 /* an agent's reply: the chat's own sizes, its paragraphs keep the lines the agent broke */
 .md-chat { line-height: 1.6; }
 .md-chat p, .md-chat ul, .md-chat ol, .md-chat blockquote, .md-chat .md-table, .md-chat .md-code, .md-chat .md-math,

@@ -79,9 +79,34 @@ def test_a_long_chat_shows_its_end_first(home, monkeypatch):
 def test_huge_strings_are_cut(home, monkeypatch):
     h, folder = home
     monkeypatch.setattr(chat_view, "STRING_MAX", 50)
-    (folder / f"{SID}.jsonl").write_text(line(type="user", uuid="u1", message={"content": "y" * 500}))
-    text = run(h)["lines"][0]["message"]["content"]
-    assert text.startswith("y" * 50) and "450 more characters" in text
+    (folder / f"{SID}.jsonl").write_text(line(type="user", uuid="u1", message={"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "y" * 500}]}]},
+        toolUseResult={"text": "y" * 500, "command": "y" * 500}))
+    got = run(h)["lines"][0]
+    for text in (got["message"]["content"][0]["content"][0]["text"], got["toolUseResult"]["text"],
+                 got["toolUseResult"]["command"]):
+        assert text == "y" * 50 + "\n[450 more characters]"
+
+
+def test_what_you_and_claude_say_is_never_cut(home):
+    """2026-12-22: a long answer ended in "[N more characters]", so did what Copy gave, and a long message of yours
+    stood there twice: cut, and whole as "Sending…"."""
+    h, folder = home
+    long = "".join(f"line {i} of a pasted log\n" for i in range(4000)) + "the end"
+    assert len(long) > 5 * chat_view.STRING_MAX
+    call = {"command": f"cat > a.txt <<E\n{long}", "description": "Write it"}
+    (folder / f"{SID}.jsonl").write_text(
+        line(type="user", uuid="u1", message={"role": "user", "content": long})
+        + line(type="user", uuid="u2", message={"role": "user", "content": [{"type": "text", "text": long}]})
+        + line(type="user", uuid="u3", message={"role": "user", "content":
+               f'<pasted_content id="b253">\n{long}\n</pasted_content id="b253">'})
+        + line(type="attachment", uuid="u4", attachment={"type": "queued_command", "prompt": long + "!"})
+        + line(type="assistant", uuid="a1", message={"role": "assistant", "content": [
+            {"type": "text", "text": long}, {"type": "tool_use", "id": "t1", "name": "Bash", "input": call},
+            {"type": "tool_use", "id": "t2", "name": "ExitPlanMode", "input": {"plan": long}}]}))
+    got = chat_view.events(run(h)["lines"])
+    assert [e["text"] for e in got if e["kind"] in ("user", "text")] == [long, long + "!", long]
+    assert [e["input"] for e in got if e["kind"] == "tool"] == [call, {"plan": long}]
 
 
 PICTURE = line(type="user", uuid="u2", message={"role": "user", "content": [

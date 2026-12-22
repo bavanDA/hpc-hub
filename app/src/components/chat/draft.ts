@@ -1,6 +1,7 @@
 // What you type in a Claude tab's chat box, kept until you send it. It lived only in the chat view, so it went when
 // the view did: another page, the Terminal view, a reload (a quick fix), a command from the / menu
 // (2026-11-23 report: "she wrote long text ... all the text disappeared"). Kept on this computer only.
+import { clearHeld, moveHeld } from './held'
 
 const PREFIX = 'hpchub-chat-draft:'
 export const DRAFT_MAX = 200_000  // characters kept at most
@@ -30,6 +31,7 @@ function stored(t: { cluster: string; session: string }, text: string): boolean 
  * lost when the chat was opened again). */
 export function moveDraft(cluster: string, from: string, to: string) {
   if (!from || !to || from === to) return
+  moveHeld(cluster, from, to)  // and the pictures and files pasted with it
   const old = loadDraft({ cluster, session: from })
   if (!old.trim()) return
   const there = loadDraft({ cluster, session: to })
@@ -49,6 +51,7 @@ export function clearDrafts(store: Pick<Storage, 'length' | 'key' | 'removeItem'
     if (k?.startsWith(PREFIX)) keys.push(k)
   }
   for (const k of keys) store.removeItem(k)
+  clearHeld(store)  // the pictures and files waiting with them
   return keys.length
 }
 

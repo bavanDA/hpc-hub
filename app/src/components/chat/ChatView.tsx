@@ -6,9 +6,9 @@
 // terminal (2026-12-01 owner: "the terminal is very hard to use"), so nothing there leads into one: a menu of the
 // agent's own is closed with Esc, and a / command that opens one is left for the computer.
 import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, Copy, FileText, Gauge, ListTodo, Loader2, Network, Pencil, Search, Square, SquareTerminal, TriangleAlert, Wrench, X } from 'lucide-react'
-import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as PasteEvent, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as PasteEvent, type KeyboardEvent as KeyPress, type ReactNode } from 'react'
 
-import { t, tx } from '../../i18n'
+import { t, tn, tx } from '../../i18n'
 import { useGo } from '../../nav'
 import { copyText, readClipboard, readImage } from '../app/clipboard'
 import { ContextMenu, type MenuItem } from '../files/ContextMenu'
@@ -31,16 +31,17 @@ import { AGY_FALLBACK, agentEffortChoices, agentModelChoices, agentModelCommand,
 import { toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
+import { change, landed as pasted, newId, useHeld, type Held } from './held'
 import { arrive, history, rises, type Arrivals } from './arrivals'
-import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft, type Sent } from './draft'
+import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft } from './draft'
 import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
-import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
+import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, pickedNow, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
 import { previewable } from './fileKind'
 import { openSpot } from './openSpot'
-import { mayHoldPicture, pictureIn, splitPictures, withPictures } from './pasteImage'
+import { mayHoldPicture, picturesIn, splitPictures, withPictures } from './pasteImage'
 import { copiedFiles, filesIn, maybeCopied, nameOf, splitFiles, typeInto, withFiles } from './pasteFile'
 import { AgentsAtWork } from './AgentsAtWork'
 import { FileChip } from './FileChip'
@@ -124,11 +125,12 @@ const ICON: Record<string, typeof FileText> = { Read: FileText, Edit: Pencil, Mu
 
 function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
   const opened = useContext(Opened)
-  const [open, setOpenNow] = useState(() => opened.get(tool.id) ?? false)
+  const [open, setOpenNow] = useState(() => opened.get(tool.id) ?? !!tool.plan)  // a plan is there to be read
   const setOpen = (on: boolean) => { opened.set(tool.id, on); setOpenNow(on) }
   const q = useContext(Find)
   const phone = useContext(Phone)
   const over = useContext(Over)
+  const openPath = useContext(Open)
   const Icon = ICON[tool.name] ?? Wrench
   if (tool.todos) {
     return (
@@ -144,7 +146,7 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
       </div>
     )
   }
-  const body = tool.diff || !!tool.result?.trim() || tool.detail  // an empty result (Cursor keeps none) opens to nothing
+  const body = tool.diff || !!tool.result?.trim() || tool.detail || tool.code || tool.plan  // an empty result (Cursor keeps none) opens to nothing
   const shown = open || (!!q && toolHolds(tool, q))
   const running = tool.result === null && !tool.error && !over
   const thinking = tool.name === 'Thinking'
@@ -158,6 +160,7 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
         <Icon size={15} className={`shrink-0 ${running ? 'animate-pulse text-text' : 'text-dim'}`} />
         <b className="shrink-0 font-semibold">{tool.verb}</b>
         <span className="min-w-0 truncate font-mono text-[12.5px] text-dim"><Hl text={tool.target} /></span>
+        {tool.code?.includes('\n') && <span className="shrink-0 text-xs text-dim">{tn('terminals.chat.tool.lines', tool.code.split('\n').length)}</span>}
         <span className="flex-1" />
         {tool.error && <span className="text-xs font-medium text-bad">{t('terminals.chat.tool.failed')}</span>}
         {tool.result === null && !tool.error && (
@@ -171,7 +174,19 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
       </button>
       {shown && (
         <div className="border-t border-line">
-          {tool.detail && <div className="px-4 py-2 text-sm text-dim"><Hl text={tool.detail} /></div>}
+          {tool.code && (
+            <div className="group relative border-b border-line/60">
+              <pre data-command className="m-0 max-h-80 overflow-auto px-4 py-2 font-mono text-[12.5px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]"><Hl text={tool.code} /></pre>
+              <CopyButton text={tool.code} />
+            </div>
+          )}
+          {tool.detail && <div dir="auto" className="px-4 py-2 text-sm whitespace-pre-wrap text-dim [overflow-wrap:anywhere]"><Hl text={tool.detail} /></div>}
+          {tool.plan && (
+            <div className="group relative px-4 py-3">
+              <MarkdownView text={tool.plan} look="chat" find={mayHold(tool.plan, q) ? q : ''} phone={phone} onSpot={openPath} />
+              <CopyButton text={tool.plan} />
+            </div>
+          )}
           {tool.diff && (
             <div className="overflow-x-auto font-mono text-[12.5px] leading-5">
               {tool.diff.map((d, i) => (
@@ -201,7 +216,7 @@ function Said({ text, className }: { text: string; className: string }) {
     <Pictures cluster={cluster} paths={paths} />
     {files.length > 0 && <div className={`flex max-w-full flex-wrap justify-end gap-1.5${paths.length ? ' mt-1.5' : ''}`}>
       {files.map((path, i) => <FileChip key={`${i}-${path}`} name={nameOf(path)} onOpen={() => view(path)} />)}</div>}
-    {words && <div className={`${className}${paths.length || files.length ? ' mt-1.5' : ''}`}><Hl text={words} /></div>}
+    {words && <div dir="auto" className={`${className}${paths.length || files.length ? ' mt-1.5' : ''}`}><Hl text={words} /></div>}
   </>
 }
 
@@ -248,17 +263,21 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
   useEffect(() => {
     if (!open) return
     const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
     window.addEventListener('mousedown', away)
-    return () => window.removeEventListener('mousedown', away)
+    window.addEventListener('keydown', esc)
+    return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', esc) }
   }, [open])
   const shown = choices.find((c) => c.value === value)?.label ?? t('terminals.chat.view.default')
+  const known = choices.some((c) => c.value === value)
   return (
     <div ref={box} className="relative shrink-0">
-      <button onClick={() => setOpen(!open)} aria-expanded={open}
+      <button onClick={() => setOpen(!open)} aria-expanded={open} title={open ? undefined : label}
         className={`flex items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm hover:bg-hover ${
           phone ? 'h-9 whitespace-nowrap active:bg-pressed' : 'h-8'}`}>
-        {phone && !choices.some((c) => c.value === value) ? <span>{label}</span>
-          : <>{!phone && <span className="text-dim">{label}</span>}<b className="font-semibold">{shown}</b></>}
+        {phone && !known ? <span>{label}</span>
+          : <>{!phone && <span className="text-dim group-data-narrow/bar:sr-only">{label}</span>}{known ? <b className="font-semibold">{shown}</b>
+            : <><b className="font-semibold group-data-narrow/bar:hidden">{shown}</b><span aria-hidden className="hidden group-data-narrow/bar:inline">{label}</span></>}</>}
         <ChevronDown size={12} />
       </button>
       {open && phone && (  // a panel from the bottom: a list under the button would be cut by the row that scrolls
@@ -299,6 +318,8 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
   )
 }
 
+const BAR_WORDS = 1480  // the top bar's width that has room for all its words in one row
+const BAR_TITLE = 620  // and for the chat's name and folder beside its buttons (the tab above has the name too)
 const ANSWER_SHOWS_MS = 6000  // a pick still on Claude's screen after this: its buttons come back
 
 /** phone: the Android app's layout; useBack: Android's Back closes the Model and Effort panels there; over: the
@@ -324,6 +345,10 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
   const [dismissedWarn, setDismissedWarn] = useState('')  // dismissed screen warning text (a newer warning shows again)
   const [draft, setDraft] = useState(() => loadDraft(tab))  // what you typed comes back with the view
+  const { pics, files, pending, back, sent } = useHeld(tab)  // and what goes with it, or waits its turn (held.ts)
+  const setPics = (to: Held['pics'] | ((was: Held['pics']) => Held['pics'])) => change(tab, 'pics', to)
+  const setFiles = (to: Held['files'] | ((was: Held['files']) => Held['files'])) => change(tab, 'files', to)
+  const setPending = (to: Held['pending'] | ((was: Held['pending']) => Held['pending'])) => change(tab, 'pending', to)
   const [slash, setSlash] = useState(false)
   const [menuAt, setMenuAt] = useState<{ x: number; y: number; items: MenuItem[][] } | null>(null)
   const [model, setModel] = useState('')  // what you just picked, until Claude's next answer says what it used
@@ -355,13 +380,13 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   // what sits unsent in Claude's input box: a message it gave back when you stopped it before it answered, or the
   // one you went back to. It comes into the box below to edit; sending replaces it (2026-11-22 report)
   // Not the message you just sent, on its way in (2026-11-24 report: it came back into the box once sent)
-  const sent = useRef<Sent | null>(null)  // your last message, while Claude's box may still show it on its way
   const inBox = screen?.draft ?? ''
   const echo = isEcho(inBox, sent.current)
   const given = echo ? '' : inBox
   // worked out again only when a read brought something (not for each key typed in the box)
   const shownItems = useMemo(() => items(state.events, state.cwd, given, state.links),
     [state.events, state.cwd, given, state.links])
+  const picked = useMemo(() => pickedNow(shownItems), [shownItems])  // what it says it switched to since its last answer
   const took = useRef('')
   useEffect(() => {
     if (echo) { sent.current!.seen = true; return }
@@ -374,6 +399,11 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     took.current = given
     setDraft((d) => d.trim() ? d : given)
   }, [given, echo])
+  useEffect(() => {  // not sent (refused, or the connection was cut): in the box again, after what you typed since
+    if (!back) return
+    setDraft((d) => unsentInto(d, [{ text: back }]))
+    change(tab, 'back', '')
+  }, [back])  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => saveDraft(tab, draft), [tab, draft])
   useEffect(() => {  // Settings > Clear chat previews and drafts: the open box empties too
     const cleared = () => setDraft('')
@@ -390,9 +420,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   }, [screen, shown]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // your message at once, dimmed until Claude's file has it (2026-11-24 report: sending looked like nothing happened)
-  const [pending, setPending] = useState<Pending[]>([])
   const [now, setNow] = useState(() => Date.now())
-  const sends = useRef(0)
   useEffect(() => {
     if (!pending.length || over) return  // over: the clock stops, so what waits stays, marked not sent
     const tick = setInterval(() => setNow(Date.now()), 1000)
@@ -401,13 +429,19 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const { left, took: inFile } = settle(pending, shownItems, given, now)
   useEffect(() => { if (left.length < pending.length) setPending(left) }, [left.length, pending.length])  // eslint-disable-line react-hooks/exhaustive-deps
   // over: what the agent never took goes back into your box, kept with the tab and taken along when it opens again
-  useEffect(() => { if (over && left.length) setDraft((d) => unsentInto(d, left)) }, [over, left.length])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const fresh = over ? left.filter((p) => !p.back) : []  // once: you may have taken it out of the box again
+    if (!fresh.length) return
+    setDraft((d) => unsentInto(d, fresh))
+    setPending((ps) => ps.map((p) => ({ ...p, back: true })))
+  }, [over, left.length])  // eslint-disable-line react-hooks/exhaustive-deps
   const swapped = useRef(new Set<string>())  // yours, in Claude's file in a dimmed copy's place: no second rise
   for (const id of inFile) swapped.current.add(id)
 
   // what arrives while you watch comes in with a short rise; never the history, on opening or coming back
   const seen = useRef<Arrivals | undefined>(undefined)
   const askId = ask ? `ask:${ask.question}` : ''
+  useEffect(() => { if (askId) { setModel(''); setEffort('') } }, [askId])  // "Switch model?": not on yet, and you may say no
   // your pick shows at once, and the buttons can't be pressed again (a second press would answer the next question);
   // the card goes when Claude's screen moves on, or comes back after a while if it didn't
   const [answered, setAnswered] = useState<{ id: string; label: string } | null>(null)
@@ -582,48 +616,51 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const fail = (e: Error) => toast(e.message, { kind: 'error' })
   // a picture pasted into the message box goes up to the cluster and waits above the box, shown small; its path goes
   // with your message when you send it (pasteImage.ts, pictures.tsx)
-  const [pics, setPics] = useState<{ id: number; url: string; path: string | null }[]>([])
-  const picIds = useRef(0)
   const pastePicture = (blob: Blob) => {
-    const id = ++picIds.current
+    const id = newId()
     // a data: address, not a blob: one: the app's CSP shows pictures only from itself and data: (tauri.conf.json;
     // 2026-12-06, a blob: one showed only "Pasted picture" in the app, though it showed in the browser)
-    toBase64(blob).then((data) => {
+    return toBase64(blob).then((data) => {
       const url = `data:${blob.type};base64,${data}`
       setPics((ps) => [...ps, { id, url, path: null }])
-      return call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type }).then((path) => ({ path, url }))
-    }).then(({ path, url }) => {
-      rememberPicture(path, url)
-      setPics((ps) => ps.map((x) => (x.id === id ? { ...x, path } : x)))
-    }).catch((e: Error) => {
-      setPics((ps) => ps.filter((x) => x.id !== id))
-      toast(e.message || t('terminals.view.couldNotPasteImage'), { kind: 'error' })
+      void call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type }).then((path) => {
+        rememberPicture(path, url)
+        pasted(id, { path })
+      }).catch((e: Error) => {
+        pasted(id, null)
+        toast(e.message || t('terminals.view.couldNotPasteImage'), { kind: 'error' })
+      })
     })
   }
+  const pastePictures = async (blobs: Blob[]) => { for (const b of blobs) await pastePicture(b) }  // in their order
   const unpick = (id: number) => setPics((ps) => ps.filter((x) => x.id !== id))
   // any other file pasted (a PDF, a table) goes to tmp/pasted in the chat's folder, and waits above the box by name
-  const [files, setFiles] = useState<{ id: number; name: string; path: string | null; percent: number }[]>([])
   const [viewing, setViewing] = useState<string | null>(null)
   useBack(() => setViewing(null), !!viewing)
   const pasteId = (id: number) => `${tab.key}:${id}`
   useEvent<{ id: string; percent: number }>('paste-progress', (p) =>
     setFiles((fs) => fs.some((x) => pasteId(x.id) === p.id) ? fs.map((x) => (pasteId(x.id) === p.id ? { ...x, percent: p.percent } : x)) : fs))
   const pasteFile = (from: string | File) => {
-    const id = ++picIds.current
+    const id = newId()
     const name = typeof from === 'string' ? nameOf(from) : from.name
     setFiles((fs) => [...fs, { id, name, path: null, percent: 0 }])
     const what = typeof from === 'string' ? Promise.resolve({ path: from }) : toBase64(from).then((data) => ({ data, name }))
     what.then((w) => call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, id: pasteId(id), ...w }))
-      .then((path) => setFiles((fs) => fs.map((x) => (x.id === id ? { ...x, path } : x))))
+      .then((path) => pasted(id, { path }))
       .catch((e: Error) => {
-        setFiles((fs) => fs.filter((x) => x.id !== id))
+        pasted(id, null)
         toast(t('terminals.chat.file.couldNotPaste', { error: e.message }), { kind: 'error' })
       })
   }
   const onPaste = (e: PasteEvent<HTMLTextAreaElement>) => {
-    const blob = pictureIn(e.clipboardData)
-    if (blob) { e.preventDefault(); pastePicture(blob); return }
     const inside = filesIn(e.clipboardData)  // read now: a paste's data is gone once this returns
+    const pictures = picturesIn(e.clipboardData)
+    if (pictures.length) {
+      e.preventDefault()
+      void pastePictures(pictures)
+      inside.filter((f) => !f.type.startsWith('image/')).forEach(pasteFile)  // a PDF copied along with them
+      return
+    }
     const text = e.clipboardData.getData('text/plain')
     const box = e.currentTarget
     if (inside.length) {
@@ -664,14 +701,15 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       toast(t('terminals.chat.view.phoneMenu', { command: msg.split(/\s/)[0] }))
       return
     }
-    const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${++sends.current}`) : null
+    const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`) : null
     if (p) { setPending((ps) => [...ps, p]); setNow(p.at) }
     // not sent (a question or a menu is open): your text comes back to the box, never lost, and its copy goes
     const kept = pics, keptFiles = files
     const keep = (e: Error) => {
-      setDraft((d) => d.trim() ? d : text.trim())
-      if (withPics) setPics((ps) => ps.length ? ps : kept)
-      if (withOther) setFiles((fs) => fs.length ? fs : keptFiles)
+      saveDraft(tab, unsentInto(loadDraft(tab), [{ text: text.trim() }]))  // also when you went to another page meanwhile
+      change(tab, 'back', (was) => unsentInto(was, [{ text: text.trim() }]))
+      if (withPics) setPics((ps) => [...kept, ...ps])
+      if (withOther) setFiles((fs) => [...keptFiles, ...fs])
       if (p) drop(p)
       fail(e)
     }
@@ -692,6 +730,23 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
         onRemove={() => setFiles((fs) => fs.filter((f) => f.id !== x.id))} />)}
     </div>
   )
+  const working = !!screen?.busy && !state.error  // cut off: nobody knows if it still works
+  useEffect(() => {  // the / menu closes as any menu does: Esc, or a click beside it
+    if (!slash) return
+    const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.('[data-slash]')) setSlash(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setSlash(false) }
+    window.addEventListener('mousedown', away)
+    window.addEventListener('keydown', esc)
+    return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', esc) }
+  }, [slash])
+  /** Esc in the message box: closes what is open over the chat, else stops the agent while it works, as in its own
+   *  terminal. */
+  const escape = (e: KeyPress<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || slash || menuAt) return  // theirs
+    if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
+    if (finding) closeFind()
+    else if (working && !e.repeat) { sent.current = null; stop().catch(fail) }
+  }
   const command = (c: string) => {
     setSlash(false)
     if (!agent.controls || (c !== '/model' && c !== '/effort')) submit(c)  // ChatGPT's /model: its menu, in the terminal
@@ -765,6 +820,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   }, [agent.id, tab.cluster])
   const [otherModel, setOtherModel] = useState('')
   const [otherEffort, setOtherEffort] = useState('')
+  const unswitched = (e: Error) => { setOtherModel(otherModel); setOtherEffort(otherEffort); fail(e) }  // refused: as it was
   const otherList = agent.id === 'agy' ? agyList : cursorList
   const otherActive = otherList.find((x) => x.slug === otherModel) ?? otherList[0]
   const otherEfforts = agentEffortChoices(otherActive)
@@ -788,12 +844,12 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     <Menu label={t('terminals.chat.view.model')} value={otherModel} choices={agentModelChoices(otherList)}
       note={t('terminals.chat.view.sends', { command: '/model', who })}
       onPick={(v) => {
-        setOtherModel(v)
         const picked = otherList.find((x) => x.slug === v)
         if (picked) {
           const nextEffort = picked.efforts.some((e) => e.value === otherEffort) ? otherEffort : picked.default
+          setOtherModel(v)
           setOtherEffort(nextEffort)
-          send(agentModelCommand(picked, nextEffort)).catch(fail)
+          send(agentModelCommand(picked, nextEffort)).catch(unswitched)
         }
       }} />
     {otherEfforts.length > 0 && (
@@ -801,18 +857,20 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
         note={t('terminals.chat.view.sends', { command: agent.id === 'agy' ? '/effort' : '/model', who })}
         onPick={(v) => {
           setOtherEffort(v)
-          if (otherActive && otherModel) send(agentModelCommand(otherActive, v)).catch(fail)
-          else if (agent.id === 'agy') send(`/effort ${v}`).catch(fail)
-          else if (otherActive) send(agentModelCommand(otherActive, v)).catch(fail)
+          if (otherActive && otherModel) send(agentModelCommand(otherActive, v)).catch(unswitched)
+          else if (agent.id === 'agy') send(`/effort ${v}`).catch(unswitched)
+          else if (otherActive) send(agentModelCommand(otherActive, v)).catch(unswitched)
         }} />
     )}
     {agent.id === 'agy' && modeGroup}
   </>
   const controls = agent.id === 'codex' ? (codexMenus || codexModel) : agent.controls && <>
-        <Menu label={t('terminals.chat.view.model')} value={model || modelFamily(used.model)} choices={modelsNow(used.model)} note={t('terminals.chat.view.sends', { command: '/model', who })}
-          onPick={(v) => { setModel(v); send(`/model ${v}`).catch(fail) }} />
-        <Menu label={t('terminals.chat.view.effort')} value={effort || used.effort} choices={EFFORTS} note={t('terminals.chat.view.sends', { command: '/effort', who })}
-          onPick={(v) => { setEffort(v); send(`/effort ${v}`).catch(fail) }} />
+        <Menu label={t('terminals.chat.view.model')} value={model || picked.model || modelFamily(used.model)} choices={modelsNow(used.model)}
+          note={t(phone ? 'terminals.chat.view.modelDefaultPhone' : 'terminals.chat.view.modelDefault', { who })}
+          onPick={(v) => { setModel(v); send(`/model ${v}`).catch((e: Error) => { setModel(''); fail(e) }) }} />
+        <Menu label={t('terminals.chat.view.effort')} value={effort || picked.effort || used.effort} choices={EFFORTS}
+          note={t(phone ? 'terminals.chat.view.effortDefaultPhone' : 'terminals.chat.view.effortDefault', { who })}
+          onPick={(v) => { setEffort(v); send(`/effort ${v}`).catch((e: Error) => { setEffort(''); fail(e) }) }} />
         {modeGroup}
         </>
   // what one job can ask for on this cluster: Usage › Limits, a page change like the sidebar's (not a window)
@@ -820,7 +878,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     <button type="button" onClick={() => openLimits(go, tab.cluster)} title={t('terminals.chat.view.limitsTip')}
       className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
         hover:bg-hover hover:text-text ${phone ? 'h-9 whitespace-nowrap active:bg-pressed' : 'h-8'}`}>
-      <Gauge size={14} aria-hidden />{t('terminals.chat.view.limits')}
+      <Gauge size={14} aria-hidden /><span className="group-data-narrow/bar:sr-only">{t('terminals.chat.view.limits')}</span>
     </button>
   )
   // start the agent again in this session, same chat; not once the session is over (its card offers Continue)
@@ -833,7 +891,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     <button type="button" onClick={() => setTurbo(true)} title={t('terminals.chat.runClusters.tip')}
       className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
         hover:bg-hover hover:text-text">
-      <Network size={14} aria-hidden />{t('terminals.chat.runClusters.button')}
+      <Network size={14} aria-hidden /><span className="group-data-narrow/bar:sr-only">{t('terminals.chat.runClusters.button')}</span>
     </button>
   )
   // Prompts up/down, as the Terminal tab's history bar has them; one bordered group as tall as the buttons beside it
@@ -849,9 +907,23 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       className={`flex shrink-0 items-center gap-0.5 rounded-lg border border-line-strong px-0.5 ${phone ? 'h-9' : 'h-8'}`}>
       {promptButton(ArrowUp, t('terminals.history.previousPrompt'), -1)}
       {promptButton(ArrowDown, t('terminals.history.nextPrompt'), 1)}
-      {!phone && <span className="pr-2 pl-0.5 text-sm text-dim select-none">{t('terminals.history.prompts')}</span>}
+      {!phone && <span className="pr-2 pl-0.5 text-sm text-dim select-none group-data-narrow/bar:sr-only">{t('terminals.history.prompts')}</span>}
     </div>
   )
+  // the bar's words take three rows and more beside the lists of sessions: then its icons do, with the words as tips
+  const bar = useRef<HTMLDivElement>(null)
+  const [wide, setWide] = useState<'all' | 'icons' | 'tight'>('all')
+  const tight = wide === 'tight'
+  useLayoutEffect(() => {
+    if (!bar.current || typeof ResizeObserver === 'undefined') return
+    const el = bar.current
+    const sized = new ResizeObserver(() => { 
+      const w = el.offsetWidth
+      if (w) setWide(w < BAR_TITLE ? 'tight' : w < BAR_WORDS ? 'icons' : 'all')
+    })
+    sized.observe(el)
+    return () => sized.disconnect()
+  }, [phone])
   const small = phone ? 'h-10 px-3.5 text-sm active:bg-pressed' : 'h-8 px-3 text-sm'  // a button in a card
 
   return (
@@ -877,17 +949,17 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
               {(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{restart}</div>}</>}
         </div>
       ) : (
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+      <div ref={bar} data-narrow={wide === 'all' ? undefined : ''}
+        className="group/bar flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2 data-narrow:gap-1.5 data-narrow:px-3 data-narrow:py-1.5">
         {toggle}
-        {title}
+        {!tight && <div className="min-w-28 flex-1 basis-0">{title}</div>}
         {promptNav}
-        <span className="flex-1" />
         {runClusters}
         {limits}
-        {controls}
-        {extraControls}
+        {!tight && <>{controls}{extraControls}</>}
         {usage}
         {restart}
+        {tight && <>{controls}{extraControls}</>}
       </div>
       )}
       {viewing && <FileView cluster={tab.cluster} path={viewing} phone={phone} onClose={() => setViewing(null)}
@@ -1019,7 +1091,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
               ) : !phone && <button onClick={onTerminal} className="self-start text-sm text-dim underline hover:text-text">{t('terminals.chat.view.openInTerminal')}</button>}
             </div>
           )}
-          {screen?.busy && (
+          {working && (
             <div className="chat-fade chat-working-pill inline-flex w-fit flex-wrap items-center gap-2 rounded-full border border-line bg-card px-3.5 py-1.5 text-sm text-dim shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
               <span className="typing" aria-hidden="true"><span /><span /><span /></span>{t('terminals.chat.view.working', { who })}
               {/* on a phone Stop sits beside Send */}
@@ -1030,7 +1102,14 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
               )}
             </div>
           )}
-          {state.error && <div className="text-sm text-bad">{state.error}</div>}
+          {state.error && !over && (  // the next look comes by itself; what the system said is one click away
+            <div role="status" className="text-sm text-dim">
+              <span className="mr-2 inline-block size-2 animate-pulse rounded-full bg-[var(--color-orange)]" aria-hidden />
+              {t('terminals.chat.view.lostTouch')}
+              <details className="mt-1 text-xs"><summary className="cursor-pointer">{t('terminals.chat.view.lostTouchWhy')}</summary>
+                <span className="[overflow-wrap:anywhere]">{state.error}</span></details>
+            </div>
+          )}
         </div>
       </div>
       {word && dictionary && area.current && <WordCard key={word.word} pick={word} box={area.current} onClose={() => setWord(null)} />}
@@ -1038,10 +1117,14 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
         // (2026-12-15, the owner with a screenshot of a round arrow: "it should be like this, no text"); the words
         // stay as its name and tip
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
-          <button onClick={follow} aria-label={endLabel} title={endLabel}
+          {ask ? (  // an arrow alone didn't say that nothing goes on until you answer
+            <button onClick={follow} className={`chat-in pointer-events-auto flex items-center gap-2 rounded-full border border-warn/60 bg-warn-bg
+              font-medium text-text shadow-[var(--shadow-menu)] ${phone ? 'h-11 px-4' : 'h-9 px-3.5 text-sm'}`}>
+              {t('terminals.chat.view.waitsForYou', { who })}<ArrowDown size={15} aria-hidden /></button>
+          ) : <button onClick={follow} aria-label={endLabel} title={endLabel}
             className={`chat-in pointer-events-auto grid place-items-center rounded-full border border-line-strong
               bg-window text-text shadow-[var(--shadow-menu)] hover:bg-hover ${phone ? 'size-10' : 'size-8'}`}>
-            <ArrowDown size={phone ? 18 : 16} aria-hidden /></button>
+            <ArrowDown size={phone ? 18 : 16} aria-hidden /></button>}
         </div>
       )}
       </div>
@@ -1049,7 +1132,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
       <div className={`shrink-0 ${phone ? 'border-t border-line px-2 pt-2 pb-2' : 'px-6 pb-4'}`}>
         <div className="relative mx-auto w-full max-w-[820px]">
           {slash && (
-            <div role="menu" aria-label={t('terminals.chat.view.commands')}
+            <div role="menu" data-slash aria-label={t('terminals.chat.view.commands')}
               className={`menu-in absolute bottom-full left-0 z-30 mb-2 rounded-xl bg-raised p-1.5 shadow-[var(--shadow-menu)] ${phone
                 ? 'right-0 max-h-[50vh] overflow-y-auto' : 'w-96'}`}>
               {agent.commands.filter((c) => !phone || c.now).map((c) => (
@@ -1096,12 +1179,13 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
             : 'flex flex-col gap-2 rounded-2xl border border-line-strong bg-window px-3.5 py-2.5 shadow-[0_2px_8px_rgb(0_0_0/0.05)] transition-all focus-within:border-accent/45 focus-within:shadow-[0_0_0_3px_var(--color-accent-soft)]'}>
             {!phone && strip}
             <label htmlFor={`msg-${tab.key}`} className="sr-only">{t('terminals.chat.view.message', { who })}</label>
-            {phone && <button onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
+            {phone && <button data-slash onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
               className="size-10 shrink-0 rounded-full font-mono text-dim active:bg-pressed">/</button>}
-            <textarea ref={input} id={`msg-${tab.key}`} rows={phone ? 1 : 2} value={draft}
+            <textarea ref={input} id={`msg-${tab.key}`} rows={phone || tight ? 1 : 2} value={draft} dir="auto"
               placeholder={pics.length ? t('terminals.chat.picture.addWords') : files.length ? t('terminals.chat.file.addWords') : t('terminals.chat.view.message', { who })}
               onChange={(e) => setDraft(e.target.value)} onPaste={onPaste}
-              onKeyDown={(e) => { if (!phone && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
+              onKeyDown={(e) => { if (e.key === 'Escape') { escape(e); return }
+                if (!phone && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
               enterKeyHint={phone ? 'enter' : undefined}
               className={`resize-none bg-transparent outline-none placeholder:text-faint ${phone
                 ? 'min-h-10 min-w-0 flex-1 py-2 text-[16px] leading-6' : 'leading-[21px]'}`} />
@@ -1113,10 +1197,10 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
                 className="flex h-10 shrink-0 items-center gap-1 rounded-full bg-accent px-4 text-sm font-semibold text-on-accent transition-transform active:scale-95 disabled:opacity-40">{t('terminals.chat.view.send')}<ArrowUp size={15} /></button>
             </> : (
             <div className="flex items-center gap-1.5">
-              <button onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
+              <button data-slash onClick={() => setSlash(!slash)} aria-label={t('terminals.chat.view.commands')} aria-expanded={slash}
                 className="h-7 min-w-7 rounded-md border border-line-strong px-2 font-mono text-dim transition-colors hover:bg-hover">/</button>
               <span className="flex-1" />
-              <span className="text-xs text-dim">{t('terminals.chat.view.enterSends')}</span>
+              <span className={`text-xs text-dim${tight ? ' sr-only' : ''}`}>{t(working ? 'terminals.chat.view.enterSendsEscStops' : 'terminals.chat.view.enterSends', { who })}</span>
               <button onClick={() => submit()} disabled={!draft.trim()}
                 className="flex h-7 items-center gap-1 rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition-transform hover:bg-accent-hover active:scale-95 disabled:opacity-40">{t('terminals.chat.view.send')}<ArrowUp size={14} /></button>
             </div>

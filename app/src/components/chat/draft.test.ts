@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import view from './ChatView.tsx?raw'
 import run from '../terminals/workspace/run.ts?raw'
 import tabs from '../terminals/tabs.ts?raw'
+import { change, held, landed, newId } from './held'
 import { clearDrafts, DRAFT_MAX, ECHO_MS, isEcho, loadDraft, moveDraft, saveDraft } from './draft'
 
 const store = new Map<string, string>()
@@ -149,6 +150,39 @@ describe('a chat that comes back under a new session name', () => {
   it('is wired where a chat comes back', () => {
     expect(run).toContain('moveDraft(cluster, p.session, c.name)')
     expect(tabs).toContain('moveDraft(cluster, session, c.name)')
-    expect(view).toContain('if (over && left.length) setDraft((d) => unsentInto(d, left))')
+    expect(view).toContain('setDraft((d) => unsentInto(d, fresh))')
+  })
+})
+
+describe('the pictures and files waiting with it', () => {
+  const later = { ...tab, session: 'hpchub-claude-1660001-ab12cd34' }
+  const put = (session: string) => {
+    const at = { cluster: 'wulver', session }, id = newId()
+    change(at, 'pics', [{ id, url: 'data:x', path: null }])
+    change(at, 'files', [{ id: newId(), name: 'a.pdf', path: '/p/tmp/pasted/a.pdf', percent: 100 }])
+    return { at, id }
+  }
+  it('go along to the new name, also one that lands on the cluster only then', () => {
+    const { at, id } = put('hpchub-claude-1-aaaaaaaa')
+    moveDraft('wulver', at.session, later.session)
+    landed(id, { path: '/h/.hpc-hub/pastes/paste-1.png' })
+    expect(held(at)).toMatchObject({ pics: [], files: [] })
+    expect(held(later)).toMatchObject({ pics: [{ path: '/h/.hpc-hub/pastes/paste-1.png' }], files: [{ name: 'a.pdf' }] })
+  })
+  it('are written down once they are on the cluster, for a reload', () => {
+    const { id } = put('hpchub-claude-2-bbbbbbbb')
+    const kept = () => JSON.parse(store.get('hpchub-chat-attached:wulver/hpchub-claude-2-bbbbbbbb')!)
+    expect(kept()).toEqual({ pics: [], files: [{ name: 'a.pdf', path: '/p/tmp/pasted/a.pdf' }] })
+    landed(id, { path: '/q.png' })
+    expect(kept().pics).toEqual(['/q.png'])
+    store.set('hpchub-chat-attached:wulver/s-reloaded', JSON.stringify(kept()))
+    expect(held({ cluster: 'wulver', session: 's-reloaded' })).toMatchObject({ pics: [{ path: '/q.png' }], files: [{ name: 'a.pdf' }] })
+  })
+  it('go with Clear chat previews and drafts; a message on its way stays', () => {
+    const { at } = put('hpchub-claude-3-cccccccc')
+    change(at, 'pending', [{ id: 'p', text: 'hi', at: 1, before: 0 }])
+    clearDrafts()
+    expect(held(at)).toMatchObject({ pics: [], files: [], pending: [{ id: 'p' }] })
+    expect([...store.keys()].filter((k) => k.includes('attached'))).toEqual([])
   })
 })

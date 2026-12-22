@@ -93,9 +93,10 @@ describe('the message box', () => {
   it('waits for the upload, wants a few words, and gives them back when the message is not sent', () => {
     expect(view).toContain("if (going) { toast(t('terminals.chat.file.uploading', { name: going.name })); return }")
     expect(view).toContain("if (withOther && !text.trim()) { toast(t('terminals.chat.file.addWords')); return }")
-    expect(view).toContain('if (withOther) setFiles((fs) => fs.length ? fs : keptFiles)')
+    expect(view).toContain('if (withOther) setFiles((fs) => [...keptFiles, ...fs])')
   })
   it('a picture is still a picture', () => {
-    expect(view.indexOf('const blob = pictureIn(e.clipboardData)')).toBeLessThan(view.indexOf('const inside = filesIn(e.clipboardData)'))
+    expect(view).toContain('void pastePictures(pictures)')
+    expect(view).toContain("inside.filter((f) => !f.type.startsWith('image/')).forEach(pasteFile)")
   })
 })

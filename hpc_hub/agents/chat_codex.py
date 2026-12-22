@@ -33,6 +33,7 @@ NAME = "ChatGPT"
 MODES = False  # Codex has no Shift+Tab permission modes for chat.mode to switch
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string
+WORDS_MAX = 400_000  # of what you and the agent say, a plan, a command: read and copied whole (chat_view.py)
 LOOK_EVERY = 5  # seconds between looks for a tab's file while Codex has written none (a look runs sacct)
 TURN_TAIL = 256_000  # bytes at the file's end looked through for the last turn's start or end
 TURN_STALE = 30 * 60  # seconds without a write after which a turn that never ended is taken as over (Codex quit)
@@ -43,20 +44,23 @@ SKIP = ("exec", "wait", "write_stdin", "request_user_input", "request_user_input
 SCRIPT = r'''
 import base64, glob, json, os, sys, time
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
-READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
+READ_MAX, STRING_MAX, WORDS_MAX = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[7])
 TURN_TAIL, TURN_STALE = int(sys.argv[5]), int(sys.argv[6])
 SKIP = set(sys.argv[4].split(","))
 root = os.path.realpath(os.path.expanduser("~/.codex/sessions"))
 def ours(p):
     r = os.path.realpath(p)
     return r.startswith(root + os.sep) and os.path.basename(r).startswith("rollout-") and r.endswith(".jsonl")
-def shrink(v):
+WHOLE = ("text", "message", "command", "arguments")
+def shrink(v, key="", out=False):  # out: inside what a tool gave back
     if isinstance(v, str):
-        return v if len(v) <= STRING_MAX else v[:STRING_MAX] + "\n[%d more characters]" % (len(v) - STRING_MAX)
+        most = WORDS_MAX if key in WHOLE and not out else STRING_MAX
+        return v if len(v) <= most else v[:most] + "\n[%d more characters]" % (len(v) - most)
     if isinstance(v, list):
-        return [shrink(x) for x in v]
+        return [shrink(x, key, out) for x in v]
     if isinstance(v, dict):
-        return dict((k, shrink(x)) for k, x in v.items())
+        out = out or str(v.get("type")).endswith("_output")
+        return dict((k, shrink(x, k, out)) for k, x in v.items())
     return v
 def cwd_of(p):
     try:
@@ -176,7 +180,8 @@ print(json.dumps({"file": shown, "offset": start + done, "size": size, "trimmed"
 
 def read_command(file: str, offset: int = -1, since: float = 0) -> str:
     args = base64.b64encode(json.dumps({"file": file, "offset": offset, "since": since}).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {','.join(SKIP)} {TURN_TAIL} {TURN_STALE}"
+    return (f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {','.join(SKIP)} {TURN_TAIL} {TURN_STALE}"
+            f" {WORDS_MAX}")
 
 
 _looked: dict[str, float] = {}  # tab -> when its file was last looked for and not there

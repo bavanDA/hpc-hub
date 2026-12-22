@@ -96,6 +96,18 @@ describe('text', () => {
   })
 })
 
+describe('Persian and Arabic in a reply', () => {
+  it('read from the right, block by block; the rest is as it was', () => {
+    expect(reply('حافظه تمام شد\n\nDone.')).toContain('<p dir="auto">حافظه تمام شد</p>\n<p>Done.</p>')
+    const list = reply('- **اول** جدول را بخوان\n- بعد `run.sh`')
+    expect(list).toContain('<ul dir="rtl">')
+    // "auto" on the box itself would not see its paragraph, so its bar stayed on the left
+    expect(reply('> سلام\n>\n> run it')).toMatch(/<blockquote dir="rtl">\s*<p dir="auto">سلام<\/p>\s*<p dir="auto">run it<\/p>/)
+    expect(reply('| نام |\n|---|\n| a |')).toMatch(/<th dir="auto">نام<\/th>[\s\S]*<td>a<\/td>/)
+    expect(reply('- run سلام')).toContain('<ul>')
+  })
+})
+
 describe('tables and headings in what an agent writes', () => {
   // 2026-11-18: a status table showed as raw | pipes in the chat view (owner's screenshot)
   it('a table becomes a header and rows, between its paragraphs', () => {

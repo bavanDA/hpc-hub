@@ -50,6 +50,8 @@ export type Item =
       hook?: Hook
       warn?: boolean }
   | { kind: 'tool'; id: string; name: string; verb: string; target: string; detail: string
+      code?: string  // a command whose first line, cut to one row, doesn't say it all: whole
+      plan?: string  // Claude's plan, as Markdown
       diff: DiffLine[] | null; todos: Todo[] | null; result: string | null; error: boolean }
 
 const str = (v: unknown) => typeof v === 'string' ? v : v === undefined || v === null ? '' : JSON.stringify(v)
@@ -88,9 +90,11 @@ export function hunks(text: string): DiffLine[] {
   return out
 }
 
+const ONE_ROW = 60  // characters of a command sure to show in a closed card
+
 /** How a tool call reads in a card: its verb, what it worked on, and a line more. */
 export function describe(name: string, input: Record<string, unknown>, cwd = ''):
-  { verb: string; target: string; detail: string; diff: DiffLine[] | null; todos: Todo[] | null } {
+  { verb: string; target: string; detail: string; code?: string; plan?: string; diff: DiffLine[] | null; todos: Todo[] | null } {
   const path = shortPath(str(input.file_path ?? input.notebook_path ?? input.path), cwd)
   const plain = { detail: '', diff: null, todos: null }
   switch (name) {
@@ -106,7 +110,16 @@ export function describe(name: string, input: Record<string, unknown>, cwd = '')
       return { ...plain, verb: t('terminals.chat.tool.edited'), target: path, detail: tn('terminals.chat.tool.changes', edits.length),
         diff: edits.flatMap((e) => diff(str(e.old_string), str(e.new_string))) }
     }
-    case 'Bash': return { ...plain, verb: t('terminals.chat.tool.ran'), target: str(input.command).split('\n')[0], detail: str(input.description) }
+    case 'Bash': {
+      const code = str(input.command).trim(), target = code.split('\n')[0]
+      return { ...plain, verb: t('terminals.chat.tool.ran'), target, detail: str(input.description),
+        ...(code !== target || code.length > ONE_ROW ? { code } : {}) }
+    }
+    case 'ExitPlanMode': {
+      const plan = str(input.plan).trim()
+      if (plan) return { ...plain, verb: t('terminals.chat.tool.planned'), target: plan.split('\n')[0].replace(/^#+\s*|\*\*/g, '').slice(0, 120), plan }
+      break
+    }
     case 'Grep': return { ...plain, verb: t('terminals.chat.tool.searchedFor'), target: str(input.pattern), detail: path }
     case 'Glob': return { ...plain, verb: t('terminals.chat.tool.lookedFor'), target: str(input.pattern), detail: path }
     case 'WebFetch': return { ...plain, verb: t('terminals.chat.tool.read'), target: str(input.url) }
@@ -131,8 +144,8 @@ export function describe(name: string, input: Record<string, unknown>, cwd = '')
       return { ...plain, verb: t('terminals.chat.tool.toDo'), target: '', todos: todos.map((td) => ({ text: str(td.content),
         status: (['pending', 'in_progress', 'completed'].includes(str(td.status)) ? td.status : 'pending') as Todo['status'] })) }
     }
-    default: return { ...plain, verb: name.replace(/^mcp__\w+__/, ''), target: '', detail: JSON.stringify(input).slice(0, 300) }
   }
+  return { ...plain, verb: name.replace(/^mcp__\w+__/, ''), target: '', detail: Object.entries(input).map(([k, v]) => `${k}: ${str(v)}`).join('\n') }
 }
 
 // The view works items out again on every read of the chat (every 1.5 s): a tool call already seen keeps its card's
@@ -152,7 +165,7 @@ export function sameItem(a: Item, b: Item): boolean {
   if (a === b) return true
   if (a.kind !== b.kind || a.id !== b.id) return false
   if (a.kind === 'tool' && b.kind === 'tool') {
-    return a.name === b.name && a.verb === b.verb && a.target === b.target && a.detail === b.detail
+    return a.name === b.name && a.verb === b.verb && a.target === b.target && a.detail === b.detail && a.code === b.code && a.plan === b.plan
       && a.diff === b.diff && a.todos === b.todos && a.result === b.result && a.error === b.error
   }
   return a.kind !== 'tool' && b.kind !== 'tool' && a.text === b.text && !!a.again === !!b.again && !!a.warn === !!b.warn
@@ -160,7 +173,7 @@ export function sameItem(a: Item, b: Item): boolean {
 
 /** What copying an item gives when it is not in the page (Rows.tsx): its words, a tool's card as it shows closed. */
 export const itemText = (it: Item): string => it.kind !== 'tool' ? it.text
-  : [it.verb, it.target, ...(it.todos ?? []).map((x) => `\n${x.text}`)].filter(Boolean).join(' ')
+  : [it.verb, it.target, it.plan ? `\n${it.plan}` : '', ...(it.todos ?? []).map((x) => `\n${x.text}`)].filter(Boolean).join(' ')
 
 /** A note that a hook in Claude's setup refused something (chat_view.py _blocked): "message" when it was your
  * message. The backend marks it, as its words come in the app's language; a backend before that only said it in
@@ -295,10 +308,24 @@ export function needsTerminal(text: string, commands: Command[] = COMMANDS): boo
 }
 
 /** Ctrl+F: does a tool card hold what you look for in its folded part (so it opens by itself)? */
-export function toolHolds(t: { detail?: string | null; result: string | null; diff?: { text: string }[] | null }, q: string): boolean {
+export function toolHolds(t: { detail?: string | null; code?: string; plan?: string; result: string | null; diff?: { text: string }[] | null }, q: string): boolean {
   const low = q.trim().toLowerCase()
   if (!low) return false
-  return [t.detail ?? '', t.result ?? '', ...(t.diff ?? []).map((d) => d.text)].some((x) => x.toLowerCase().includes(low))
+  return [t.detail ?? '', t.code ?? '', t.plan ?? '', t.result ?? '', ...(t.diff ?? []).map((d) => d.text)].some((x) => x.toLowerCase().includes(low))
+}
+
+/** What Claude said it switched to, after a pick in the Model or Effort menu (or typed in the terminal), until its next
+ * answer says what it used. Only this shows a pick is on: it may ask first, and you may say no. */
+export function pickedNow(items: readonly Item[]): { model: string; effort: string } {
+  const got = { model: '', effort: '' }
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'text') break
+    if (it.kind !== 'note') continue
+    got.model ||= modelFamily(/^Set model to (.+)/.exec(it.text)?.[1])
+    got.effort ||= /^Set effort level to (\w+)/.exec(it.text)?.[1] ?? ''
+  }
+  return got
 }
 
 /** The menu's model for a model id from Claude's file: claude-opus-5-5 -> opus, fable -> fable; '' if none fits. */

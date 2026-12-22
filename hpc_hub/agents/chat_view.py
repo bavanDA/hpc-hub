@@ -19,6 +19,7 @@ from ..terminals import tmux
 
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
+WORDS_MAX = 400_000  # but of what you and Claude say, a plan or a command: read and copied whole
 LINE_MAX = 16 * READ_MAX  # the longest line read whole; a longer one is left out, so the chat goes on past it
 FIRST_LINES = 40  # a first read goes back until it holds this many lines and a message of yours (enough())
 TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
@@ -29,18 +30,21 @@ TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a ser
 SCRIPT = r'''
 import base64, glob, json, os, sys
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
-READ_MAX, STRING_MAX, LINE_MAX = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+READ_MAX, STRING_MAX, LINE_MAX, WORDS_MAX = [int(x) for x in sys.argv[2:6]]
 root = os.path.realpath(os.path.expanduser("~/.claude/projects"))
 def ours(p):
     r = os.path.realpath(p)
     return r.startswith(root + os.sep) and r.endswith(".jsonl")
-def shrink(v):
+WHOLE = ("text", "prompt", "plan", "command")
+def shrink(v, key="", out=False):  # out: inside what a tool gave back
     if isinstance(v, str):
-        return v if len(v) <= STRING_MAX else v[:STRING_MAX] + "\n[%d more characters]" % (len(v) - STRING_MAX)
+        most = WORDS_MAX if key in WHOLE and not out else STRING_MAX
+        return v if len(v) <= most else v[:most] + "\n[%d more characters]" % (len(v) - most)
     if isinstance(v, list):
-        return [shrink(x) for x in v]
+        return [shrink(x, key, out) for x in v]
     if isinstance(v, dict):
-        return dict((k, shrink(x)) for k, x in v.items())
+        out = out or v.get("type") == "tool_result" or key == "toolUseResult"
+        return dict((k, shrink(x, "text" if k == "content" and "role" in v else k, out)) for k, x in v.items())
     return v
 path = os.path.expanduser(a.get("file") or "")
 if path and not ours(path):
@@ -132,7 +136,7 @@ def tag_of(session: str) -> str:
 def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0, first: int = 0, before: int = 0) -> str:
     a = {"tag": tag, "file": file, "offset": offset, "since": since, "first": first, "before": before}
     args = base64.b64encode(json.dumps(a).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {LINE_MAX}"
+    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {LINE_MAX} {WORDS_MAX}"
 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------

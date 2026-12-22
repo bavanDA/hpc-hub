@@ -51,6 +51,30 @@ export function remarkTidy() {
   }
 }
 
+const RIGHT = /[\u0590-\u08ff\ufb1d-\ufefc]/  // letters read from the right
+const LETTER = /\p{L}/u
+const LINES = /^(?:p|h[1-6]|td|th)$/
+const BOXES = /^(?:ul|ol|blockquote)$/
+const wordsIn = (n: HastRoot | ElementContent): string =>
+  n.type === 'text' ? n.value : 'children' in n ? n.children.map((c) => wordsIn(c as ElementContent)).join('') : ''
+
+/** Each block of a reply reads the way its own words do: Persian and Arabic from the right, with their list's marks. A
+ *  box says its side itself: "auto" doesn't look into the blocks in it. */
+export function rehypeDir() {
+  const each = (n: HastRoot | Element, inRight: boolean) => {
+    for (const c of n.children) {
+      if (c.type !== 'element') continue
+      const words = LINES.test(c.tagName) || BOXES.test(c.tagName) ? wordsIn(c) : ''
+      const right = RIGHT.test(LETTER.exec(words)?.[0] ?? '')
+      const dir = BOXES.test(c.tagName) ? (right ? 'rtl' : inRight ? 'ltr' : '')
+        : words && (inRight || RIGHT.test(words)) ? 'auto' : ''
+      if (dir) c.properties = { ...c.properties, dir }
+      each(c, dir === 'rtl' || inRight && dir !== 'ltr')
+    }
+  }
+  return (tree: HastRoot) => { if (RIGHT.test(wordsIn(tree))) each(tree, false) }
+}
+
 const spotLink = (s: Spot, children: PhrasingContent[]): Link =>
   ({ type: 'link', url: '#', children, data: { hProperties: { dataSpot: JSON.stringify(s) } } })
 

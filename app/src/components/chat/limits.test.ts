@@ -40,9 +40,9 @@ describe("the chat's Limits button", () => {
   })
   it('is in the chat header, on the computer and the phone, and opens no window', () => {
     expect(view).toContain('onClick={() => openLimits(go, tab.cluster)}')
-    expect(view).toContain("<Gauge size={14} aria-hidden />{t('terminals.chat.view.limits')}")
+    expect(view).toContain("<Gauge size={14} aria-hidden /><span className=\"group-data-narrow/bar:sr-only\">{t('terminals.chat.view.limits')}</span>")
     // the computer's header row (Turbo, the runs' clusters, just before it)
-    expect(view).toMatch(/<span className="flex-1" \/>\s*\{runClusters\}\s*\{limits\}\s*\{controls\}/)
+    expect(view).toMatch(/\{promptNav\}\s*\{runClusters\}\s*\{limits\}\s*\{!tight && <>\{controls\}/)
     expect(view).toContain('{controls}{limits}{restart}</div>')  // the phone's row, with Claude's switches
     expect(view).toContain('{(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{restart}</div>}')  // without
   })

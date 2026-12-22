@@ -44,14 +44,14 @@ describe('where Restart is offered', () => {
 
   it('in the chat top bar, on a phone too, and in the agent tab\'s Terminal bar', () => {
     expect(view).toContain('const restart = offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} />')
-    expect(view).toContain('{usage}\n        {restart}\n      </div>')
+    expect(view).toContain('{usage}\n        {restart}\n')
     expect(view).toContain('{controls}{limits}{restart}')
     expect(terminalView).toContain('{offersRestart(tab, card) && agent && <><span className="flex-1" /><RestartButton tab={tab} who={agent.name} /></>}')
   })
 
   it('draws a Restart button that names the agent', () => {
     const out = renderToStaticMarkup(<RestartButton tab={TAB} who="ChatGPT" />)
-    expect(out).toContain('>Restart</button>')
+    expect(out).toContain('>Restart</span></button>')
     expect(out).toContain('title="Restart ChatGPT here and continue this chat"')
   })
 })
