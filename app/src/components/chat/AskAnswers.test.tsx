@@ -56,3 +56,33 @@ it('the mode last seen stays while a question or a notice hides it', () => {
   expect(sameScreen(was, { busy: false, mode: '', ask: null })).toBe(was)
   expect(sameScreen(null, { busy: false, mode: '', ask: null }).mode).toBe('')
 })
+
+describe('having looked in the terminal', () => {
+  it('counts for that question only, however you went there, and also once the Chat view was gone meanwhile', async () => {
+    const { looked, toTerminal } = await import('./looked')
+    const { chatState } = await import('./useChat')
+    const tab = chatState('t1')
+    toTerminal('t1')
+    expect(looked('t1', undefined)).toBe(false)  // nothing was asked
+    tab.screen = { busy: false, mode: '', ask: CUT }
+    expect(looked('t1', 'a1')).toBe(false)
+    toTerminal('t1')
+    expect(looked('t1', 'a1')).toBe(true)
+    expect(looked('t1', 'a2')).toBe(false)
+    expect(looked('t2', 'a1')).toBe(false)
+  })
+  it('is set by the Chat | Terminal switch and by the card\'s own link', async () => {
+    const terminal = (await import('../terminals/TerminalView.tsx?raw')).default
+    expect(terminal).toMatch(/const setView = [^\n]+\n\s+if \(v === 'terminal'\) toTerminal\(tab\.key\)/)
+    expect(terminal).toContain("onTerminal={() => setView('terminal')}")
+    expect((await import('./ChatView.tsx?raw')).default).toContain('looked={looked(tab.key, ask.id)}')
+  })
+})
+
+it('a backend from before, which names no question, still gets answers it knows', async () => {
+  const hook = (await import('./useChat.ts?raw')).default
+  expect(hook).toContain("ask === undefined ? { ...where, key: k }")
+  const view = (await import('./ChatView.tsx?raw')).default
+  expect(view).toContain('(ask.id ?? ask.question).split')
+  expect(buttons(card({ ...CUT, id: undefined, cut: undefined, options: [{ key: '1', label: 'Yes' }] }))[0].off).toBe(false)
+})

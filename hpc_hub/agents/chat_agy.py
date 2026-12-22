@@ -314,6 +314,7 @@ def events(lines: list[dict], cid: str = "") -> list[dict]:
 CHOICE = re.compile(r"^(\s*)(>\s)?\s*(?:(\d)\.\s+)?(\S.*?)\s*$")
 HINT = "navigate"
 RULE = re.compile(r"^\s*─{20,}\s*$")
+EDGE = re.compile(r"^─{20,}$")  # the line of agy's panel, at the pane's edge: a line in a command is indented
 FOOTER_MODES = (("accept-edits", "edits"), ("plan", "plan"), ("auto", "auto"))
 BUSY = ("esc to cancel", "esc to interrupt")
 # Antigravity's sign-in and first-start onboarding screens: the Chat view switches to the terminal (signIn.ts)
@@ -351,9 +352,11 @@ def _menu(lines: list[str], use_move: bool = False) -> tuple[list[dict], int | N
     rows = [m for m in (CHOICE.match(ln) for ln in lines[top:end]) if m]
     numbered = any(m.group(3) for m in rows)
     choices: list[list] = []  # [label, picked]
+    column = next((m.start(3) for m in rows if m.group(3)), 0)
     for m in rows:
-        if numbered and not m.group(3) and choices:  # a long choice going on to the next row
-            choices[-1][0] += " " + m.group(4)
+        # a long choice going on to the next row, which may start with a number of its own
+        if numbered and choices and (m.start(3) != column or m.group(3) != str(len(choices) + 1)):
+            choices[-1][0] += " " + " ".join(m.group(0).split())
         else:
             choices.append([m.group(4), bool(m.group(2))])
     marked = next((k for k, c in enumerate(choices) if c[1]), None)
@@ -393,7 +396,7 @@ def parse_screen(text: str) -> dict:
     options, first = _menu(lines, use_move=signing)
     if options and first is not None:
         # what it asks starts under the rule of its panel ("Command", "Question"); a menu without one, 10 rows up
-        panel = next((k for k in range(first - 1, -1, -1) if RULE.match(lines[k])), None)
+        panel = next((k for k in range(first - 1, -1, -1) if EDGE.match(lines[k])), None)
         top = panel + 1 if panel is not None else max(0, first - 10)
         above = [ln.strip() for ln in lines[top:first]]
         above = [ln for ln in above if ln and ln != "Accessing workspace:"]
@@ -404,8 +407,8 @@ def parse_screen(text: str) -> dict:
         detail = "\n".join(above[:q] if q is not None else above[:-1])
         permission = "permission" in detail.lower() or question.lower().startswith(("run this", "allow", "do you"))
         ask = {"question": question, "detail": detail, "options": options, "permission": permission,
-               "rows": chat_ask.rows_of(lines[top:first + len(options)])}
-        if permission and (panel is None and first >= 10 or chat_ask.trimmed(detail)):
+               "rows": chat_ask.rows_of(lines[top:first + len(options)]), "pane": chat_ask.rows_of(lines[top:])}
+        if permission and (panel is None and any(o["key"].isdigit() for o in options) or chat_ask.trimmed(detail)):
             ask["cut"] = -1  # it starts above the pane, or agy left some out (Ctrl+G there shows it)
     if signing:  # sign-in or first-start onboarding: Chat view switches to the terminal
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="Antigravity"), "detail": "", "options": [],

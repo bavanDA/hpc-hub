@@ -18,7 +18,8 @@ export type ReadAnswer = { waiting?: boolean; unknown?: boolean; file?: string; 
 /** chat.read_before: the piece before the earliest line the view holds, for a scroll to its top. */
 export type BeforeAnswer = { start: number; trimmed: boolean; events: ChatEvent[]; links: [string, string][] }
 
-export type Ask = { id: string; question: string; detail: string; permission: boolean  // id: goes back with the answer
+export type Ask = { id?: string; question: string; detail: string; permission: boolean  // id: goes back with the
+  // answer (none from a backend of before)
   options: { key: string; label: string
     checked?: boolean  // several may be picked: is this one?
     done?: boolean  // sends what is picked (Submit, Next)

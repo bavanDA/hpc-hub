@@ -14,7 +14,9 @@ import hashlib
 import json
 import re
 import shlex
+import subprocess
 import time
+import unicodedata
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -26,7 +28,9 @@ MORE_ABOVE = re.compile(r"^\s*↑ (\d+) more lines?\s*$")
 LOOK_EVERY = 10.0  # seconds the text found for a cut question is kept (an answer always looks again)
 CALLS_TAIL = 8_000_000  # bytes of Claude's file read back for the call that waits
 WHOLE_MAX = 200_000  # characters shown at most; a longer one is said to be cut
-OURS = ("rows", "call", "body", "under", "planFile", "marked")  # what a question holds for this module only
+LOOK_AGAIN = 1.0  # and one whose text isn't found, at first: Claude may write the call down just after it asks
+# what a question holds for this module only
+OURS = ("rows", "pane", "call", "body", "under", "planFile", "marked", "width")
 
 
 def rows_of(lines: list[str]) -> str:
@@ -46,15 +50,21 @@ def unwritten(label: str) -> bool:
 CHECK = re.compile(r"(\d\.\s+)\[[ ✔✓x]\]")
 
 
+def _hash(s: str) -> str:
+    return hashlib.sha256(s.encode("utf-8", "surrogatepass")).hexdigest()[:20]
+
+
 def ask_id(ask: dict) -> str:
-    """Which question this is: its rows, whichever choice is marked, and the call it is about when that is known.
-    Where several may be picked, what is picked comes after a dot: "3f…9c.101"."""
+    """Which question this is: its rows, whichever choice is marked; for a cut one, after a dash, the call it is
+    about with its whole text, or else all calls that wait. Where several may be picked, what is picked comes after a
+    dot: "3f…9c-7a…01.101"."""
     rows = ask.get("rows")
     if rows is None:
         rows = json.dumps([ask.get("question"), ask.get("detail"), [o.get("label") for o in ask.get("options") or []]])
     said = "\n".join(CHECK.sub(r"\1[ ]", MARK.sub(lambda m: m.group(1) + " ", r)) for r in rows.split("\n"))
     picked = "".join(str(int(o["checked"])) for o in ask.get("options") or [] if "checked" in o)
-    return hashlib.sha256(f"{ask.get('call', '')}\n{said}".encode()).hexdigest()[:20] + (f".{picked}" if picked else "")
+    call = f"-{_hash(ask['call'])}" if ask.get("call") else ""
+    return _hash(said) + call + (f".{picked}" if picked else "")
 
 
 def same(ask: dict, given: str, key: str) -> bool:
@@ -64,16 +74,45 @@ def same(ask: dict, given: str, key: str) -> bool:
     one = next((o for o in ask.get("options") or [] if o["key"] == key), {})
     if "checked" in one:
         return mine.partition(".")[0] == given.partition(".")[0]
+    if not approves(ask, key):  # a No to these rows, also when the call behind them can't be read just now
+        return re.split(r"[-.]", mine)[0] == re.split(r"[-.]", given)[0]
     return mine == given
+
+
+ARABIC = re.compile("[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufefc]")
+BLANK = "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0"  # letters and marks that draw nothing
+
+
+def marked(text: str) -> str:
+    """Characters that draw nothing or turn the text around them, as "<U+202E>": what you read is what runs."""
+    if text.isascii() and text.isprintable():
+        return text
+    out = []
+    for i, c in enumerate(text):
+        kind = unicodedata.category(c)
+        hidden = (kind in ("Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn") and c not in "\n\t" or c in BLANK
+                  or kind == "Zs" and c not in " \u00a0" or "\ufe00" <= c <= "\ufe0e" or c >= "\U000e0100")
+        if c == "\u200c" and ARABIC.match(text[i - 1:i] or " ") and ARABIC.match(text[i + 1:i + 2] or " "):
+            hidden = False  # inside a Persian word
+        out.append(f"<U+{ord(c):04X}>" if hidden else c)
+    return "".join(out)
+
+
+def typed(text: str) -> str:
+    """Your words without control characters: an ESC in them could end the paste early, and the rest be keys."""
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc")
 
 
 def for_view(screen: dict) -> dict:
     """The screen as the app gets it: the question with its id, without the rows it was read from."""
     out = {k: v for k, v in screen.items() if k != "at"}
     if ask := out.get("ask"):
-        out["ask"] = {**{k: v for k, v in ask.items() if k not in OURS}, "id": ask_id(ask)}
+        out["ask"] = {**{k: v for k, v in ask.items() if k not in OURS}, "id": ask_id(ask),
+                      "question": marked(ask["question"]), "detail": marked(ask.get("detail") or ""),
+                      "options": [{**o, "label": marked(o["label"])} for o in ask.get("options") or []]}
         if ask.get("cut"):  # a Yes to what isn't all here: the view asks you to look first
-            out["ask"]["options"] = [{**o, "look": True} if approves(ask, o["key"]) else o for o in ask["options"]]
+            out["ask"]["options"] = [{**o, "look": True} if approves(ask, o["key"]) else o
+                                     for o in out["ask"]["options"]]
     return out
 
 
@@ -88,9 +127,15 @@ def approves(ask: dict, key: str) -> bool:
     return not (o and (o.get("type") or re.match(r"(no|cancel|skip|reject)\b", o["label"], re.I)))
 
 
-def guarded(session: str, rows: str, line: str, node: str = "") -> str:
-    """line (keys for the session, without its node) run only while rows still show in the pane, one right after the
-    other on the cluster. rows "": always."""
+def answers(session: str, ask: dict, line: str, node: str = "") -> str:
+    """line (keys that answer ask) run only while the pane ends in the very rows ask was read from: its menu is still
+    the lowest one, with the same words at each number."""
+    return guarded(session, ask.get("pane") or ask.get("rows", ""), line, node, last=True)
+
+
+def guarded(session: str, rows: str, line: str, node: str = "", last: bool = False) -> str:
+    """line (keys for the session, without its node) run only while rows still show in the pane (last: as its last
+    ones), one right after the other on the cluster. rows "": always."""
     if not rows:
         return tmux.on(node, line)
     target = shlex.quote(session + ":")
@@ -98,7 +143,7 @@ def guarded(session: str, rows: str, line: str, node: str = "") -> str:
     # in a shell of its own: "exit" there never ends the shell kept open on the cluster
     check = (f"( want=$(printf %s {want} | base64 -d); "
              f"now=$(tmux capture-pane -p -t {target} 2>/dev/null | sed 's/\u00a0/ /g; s/[ \t]*$//' | grep -v '^$'); "
-             f"case \"$now\" in *\"$want\"*) ;; *) echo '{CHANGED}' >&2; exit 97;; esac ) && ")
+             f"case \"$now\" in *\"$want\"{'' if last else '*'}) ;; *) echo '{CHANGED}' >&2; exit 97;; esac ) && ")
     return tmux.on(node, check + line)
 
 
@@ -130,14 +175,20 @@ def aged(paths):
         except OSError:  # quiet: gone since it was listed
             pass
     return [p for _, p in sorted(out)]
-calls, plan = [], ""
+calls, plan, left = [], "", 0
 mains = aged(glob.glob(os.path.join(root, "*", tag + "*.jsonl")))[-1:]
-for path in mains + (aged(glob.glob(os.path.join(mains[0][:-6], "subagents", "*.jsonl")))[-8:] if mains else []):
+helpers = aged(glob.glob(os.path.join(mains[0][:-6], "subagents", "*.jsonl")))[::-1] if mains else []
+left += len(helpers[60:])  # left: what may wait and isn't in the answer
+for n, path in enumerate(mains + helpers[:60]):
+    if n > 8:  # an old helper: only its end, to see whether it waits
+        tail = min(tail, 262144)
     waits, done = [], set()
     try:
         with open(path, "rb") as f:
             f.seek(max(0, os.path.getsize(path) - tail))
             data = f.read(tail)
+            if len(data) == tail and data.find(b"\n") not in range(most):  # it begins inside a very long line
+                left += 1
     except OSError:  # quiet: gone since it was listed
         continue
     for raw in data.split(b"\n"):
@@ -158,10 +209,13 @@ for path in mains + (aged(glob.glob(os.path.join(mains[0][:-6], "subagents", "*.
         content = msg.get("content") if isinstance(msg, dict) else None
         for b in content if isinstance(content, list) else []:
             if isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("input"), dict):
-                waits.append({"id": str(b.get("id")), "name": str(b.get("name")), "input": b["input"]})
+                waits.append({"id": str(b.get("id")), "name": str(b.get("name")), "input": b["input"],
+                              "helper": path != mains[0]})
             elif isinstance(b, dict) and b.get("type") == "tool_result":
                 done.add(str(b.get("tool_use_id")))
-    calls += [c for c in waits if c["id"] not in done and len(json.dumps(c["input"])) <= most]
+    waits = [c for c in waits if c["id"] not in done]
+    calls += [c for c in waits if len(json.dumps(c["input"])) <= most]
+    left += sum(1 for c in waits if len(json.dumps(c["input"])) > most)
 text = ""
 if plan and os.path.realpath(plan).startswith(os.path.join(home, "plans") + os.sep):
     try:
@@ -169,7 +223,9 @@ if plan and os.path.realpath(plan).startswith(os.path.join(home, "plans") + os.s
             text = f.read(most + 1).decode("utf-8", "replace")
     except OSError:  # quiet: no plan written yet
         pass
-print(json.dumps({"calls": calls[-40:], "plan": {"path": plan, "text": text if len(text) <= most else ""}}))
+left += len(calls[:-40])
+plan = {"path": plan, "text": text if len(text) <= most else ""}
+print(json.dumps({"calls": calls[-40:], "left": left, "plan": plan}))
 '''
 
 
@@ -235,25 +291,59 @@ def _shows(call: dict, body: list[str]) -> str:
     return ""
 
 
+HEAD = 12  # rows of a question's box that aren't the call's text, at most (its title, a tip, what it is for, context)
+
+
+def _rows(text: str, width: int) -> tuple[int, int]:
+    """How many rows a text takes on the pane, at least and at most (letters may be two wide, a tab eight)."""
+    lines = text.strip("\n").split("\n")
+    room = max(10, width - 12)
+    return len(lines), sum(1 + (2 * len(x) + 7 * x.count("\t")) // room for x in lines)
+
+
+def _as_long(call: dict, ask: dict) -> bool:
+    """Is the call's text as long as the rows on the pane and the "↑ 27 more lines" above them, roughly?"""
+    given, width = call["input"], ask.get("width") or 80
+    seen = ask["cut"] + len(ask["body"])
+
+    def rows(k: str) -> tuple[int, int]:
+        return _rows(str(given.get(k) or ""), width)
+    if call["name"] == "Edit":
+        (a, b), (c, d) = rows("old_string"), rows("new_string")
+        least, most = max(a, c), b + d
+    elif call["name"] == "ExitPlanMode":  # drawn from Markdown: no marks and fences, rows around tables and titles
+        text = str(given.get("plan") or "")
+        least = sum(1 for x in text.split("\n") if re.search(r"\w", x) and not x.lstrip().startswith("```"))
+        most = 3 * _rows(text, width)[1]
+    else:
+        least, most = rows("command" if call["name"] == "Bash" else "content")
+    return least <= seen <= most + HEAD
+
+
 def whole(ask: dict, found: dict) -> dict:
     """A cut question with all of its text, when the call it is about is found for sure: exactly one that waits ends
-    in what the pane shows. The same question, still cut, when not."""
-    body = ask.get("body") or []
+    in what the pane shows, none was left out, and it is as long as the pane says. Still cut when not, its id then
+    naming what waits."""
     plan = found.get("plan") or {}
     waits = [c for c in found.get("calls") or [] if isinstance(c.get("input"), dict)]
     tail = ask.get("planFile", "")
     if tail and str(plan.get("path", "")).endswith(tail) and not any(c["name"] == "ExitPlanMode" for c in waits):
         # Claude writes the plan's own call only once it is answered; its plan is in the file named under the choices
         waits.append({"id": plan["path"], "name": "ExitPlanMode", "input": {"plan": plan.get("text", "")}})
-    fits = [(c, text) for c in waits if (text := _shows(c, body))]
-    if len(fits) != 1:
-        return ask
+    fits = [(c, text) for c in waits if (text := _shows(c, ask.get("body") or []))]
+    if len(fits) != 1 or found.get("left") or ask["cut"] > 0 and not _as_long(fits[0][0], ask):
+        return {**ask, "call": json.dumps([[c["id"], c["input"]] for c in waits], sort_keys=True)}
     call, text = fits[0]
+    notes = [t("backend.chat.fromHelper")] if call.get("helper") else []
+    if call["input"].get("dangerouslyDisableSandbox"):
+        notes.append(t("backend.chat.unsandboxed"))
     under = "\n".join(ask.get("under") or [])
-    return {**ask, "detail": f"{text}\n\n{under}".strip("\n"), "cut": 0, "call": call["id"]}
+    return {**ask, "detail": "\n\n".join(x for x in ("\n".join(notes), text, under) if x).strip("\n"), "cut": 0,
+            "call": f"{call['id']}\n{text}"}
 
 
-_found: dict[str, tuple[float, str, dict]] = {}  # tab -> when, the question's rows, the question whole
+# tab -> when it was looked up, when next (time.monotonic), the question's rows, the question as whole as it got
+_found: dict[str, tuple[float, float, str, dict]] = {}
 
 
 def forget(session: str) -> None:
@@ -263,17 +353,21 @@ def forget(session: str) -> None:
 
 def complete(ssh: SshMaster, session: str, tag: str, ask: dict) -> dict:
     """ask with its missing lines, from Claude's file; as it is when they can't be told for sure."""
-    at, rows, was = _found.get(session, (0.0, "", {}))
-    if was and rows == ask["rows"] and time.monotonic() - at < LOOK_EVERY:
-        return was
-    res = ssh.run(calls_command(tag), timeout=30)
+    at, again, rows, was = _found.get(session, (0.0, 0.0, "", {}))
+    if was and rows == ask["rows"] and time.monotonic() < again:
+        return {**was, "marked": ask.get("marked"), "pane": ask.get("pane", "")}
+    found = {}
     try:
-        found = json.loads(res.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):  # quiet: no answer: the question says that its start is missing
-        return ask
+        res = ssh.run(calls_command(tag), timeout=30)
+        found = json.loads(res.stdout.strip().split("\n")[-1])
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):  # quiet: the question says it is cut
+        pass
     got = whole(ask, found if isinstance(found, dict) else {})
-    if not got.get("cut"):
-        _found[session] = (time.monotonic(), ask["rows"], got)
+    now = time.monotonic()
+    wait = LOOK_EVERY
+    if got["cut"]:  # each time twice as long as before
+        wait = min(LOOK_EVERY, 2 * (again - at)) if was and was["cut"] and rows == ask["rows"] else LOOK_AGAIN
+    _found[session] = (now, now + wait, ask["rows"], got)
     return got
 
 

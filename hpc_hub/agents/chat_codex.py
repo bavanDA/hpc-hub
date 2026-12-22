@@ -493,9 +493,10 @@ def _choices(lines: list[str]) -> tuple[list[dict], int | None, int]:
         if not m or m.group(2) != "1":
             continue
         found, picked, j = [], None, i
+        column = m.start(2)  # all its numbers stand in it: "1. ..." in a choice's wrapped text doesn't
         while j < len(rows):
             m = CHOICE.match(rows[j])
-            if m and int(m.group(2)) == len(found) + 1:
+            if m and int(m.group(2)) == len(found) + 1 and m.end(2) == column + 1:
                 if m.group(1):
                     picked = len(found)
                 found.append(m.group(3))
@@ -554,7 +555,10 @@ def parse_screen(text: str, working: bool = False) -> dict:
     if options and first is not None:
         # a long command pushes the question off the 15 rows above its choices, or off the pane: look for its opening
         # words over all of the pane, and say so when they aren't there (cut)
-        opens = next((k for k in range(first - 1, -1, -1) if OPENS.match(lines[k])), None)
+        # (the topmost since Codex's last step, with an empty row above: its reason may hold such words too)
+        since = next((k for k in range(first - 1, -1, -1) if lines[k].startswith(("• ", "› ", "─"))), -1)
+        opens = next((k for k in range(since + 1, first)
+                      if OPENS.match(lines[k]) and (k == 0 or not lines[k - 1])), None)
         top = opens if opens is not None else max(0, first - 15)
         above = [ln.strip() for ln in lines[top:first]]
         above = [ln for ln in above if ln]
@@ -567,8 +571,8 @@ def parse_screen(text: str, working: bool = False) -> dict:
         detail = "\n".join(above[q + 1:] if q is not None else above[:-1])
         ask = {"question": question, "detail": detail, "options": options,
                "permission": question.lower().startswith(("would you like", "allow", "do you want", "approve")),
-               "rows": chat_ask.rows_of(lines[top:end])}
-        if opens is None and q is None and first >= 15 or opens is not None and chat_ask.trimmed(detail):
+               "rows": chat_ask.rows_of(lines[top:end]), "pane": chat_ask.rows_of(lines[top:])}
+        if chat_ask.trimmed(detail) if opens is not None else q is None and first >= 15 or ask["permission"]:
             ask.update(cut=-1, permission=True)
     up, draft = _box(lines, raw) if not ask else (False, "")
     if not up and not busy and _signing_in(lines):

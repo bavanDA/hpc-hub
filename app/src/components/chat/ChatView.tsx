@@ -33,6 +33,7 @@ import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
 import { arrive, history, rises, type Arrivals } from './arrivals'
 import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft, type Sent } from './draft'
+import { looked } from './looked'
 import { kept, placeOf, type Place } from './keepPlace'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
@@ -299,7 +300,7 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
 
 /** phone: the Android app's layout; useBack: Android's Back closes the Model and Effort panels there; over: the
  * session is not running any more (it ended, or went with its node), so nothing here is still on its way. */
-export function ChatView({ tab, shown, title, toggle, onTerminal: toTerminal, phone = false, useBack = noBack, over = false }: { tab: Tab
+export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false, useBack = noBack, over = false }: { tab: Tab
   shown: boolean; title: ReactNode; toggle: ReactNode; onTerminal: () => void; phone?: boolean; useBack?: UseBack
   over?: boolean }) {
   const toast = useToast()
@@ -369,8 +370,6 @@ export function ChatView({ tab, shown, title, toggle, onTerminal: toTerminal, ph
   }, [])
   const wait = starting(screen)  // Claude is still starting: say so, and nothing to switch yet
   const ask = screen?.ask ?? null
-  const [looked, setLooked] = useState('')  // the question that showed when you went to the terminal
-  const onTerminal = () => { if (ask) setLooked(ask.id); toTerminal() }
   // Claude's sign-in is done in the terminal: there by itself, once each time it shows (signIn.ts)
   useEffect(() => {
     if (phone || !shown || !goesToSignIn(tab.key, screen ? !!screen.ask?.signIn : null)) return
@@ -396,7 +395,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal: toTerminal, ph
 
   // what arrives while you watch comes in with a short rise; never the history, on opening or coming back
   const seen = useRef<Arrivals | undefined>(undefined)
-  const askId = ask ? `ask:${ask.id.split('.')[0]}` : ''  // after the dot: what is checked in it so far
+  const askId = ask ? `ask:${(ask.id ?? ask.question).split('.')[0]}` : ''  // after the dot: what is checked in it so far
   if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
     state.waiting ? null : landed)
@@ -942,7 +941,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal: toTerminal, ph
             <div key={askId} className={`flex flex-col gap-2.5 rounded-xl border p-3.5 ${ask.permission ? 'border-warn/50 bg-warn-bg' : 'border-accent/40 bg-accent-soft'}${rise(askId)}`}>
               <div className="font-semibold">{ask.question}</div>
               <AskDetail ask={ask} phone={phone} />
-              <AskAnswers ask={ask} tabKey={tab.key} who={who} phone={phone} looked={looked === ask.id} press={key} write={answer} fail={fail} />
+              <AskAnswers ask={ask} tabKey={tab.key} who={who} phone={phone} looked={looked(tab.key, ask.id)} press={key} write={answer} fail={fail} />
               {ask.menu && phone ? (
                 <div className="flex flex-col gap-2">
                   <p className="m-0 text-sm text-dim">{t('terminals.chat.view.menuOpenPhone', { who })}</p>

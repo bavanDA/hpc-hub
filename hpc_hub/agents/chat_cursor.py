@@ -492,9 +492,11 @@ BUSY = "ctrl+c to stop"  # at the right of the box while Cursor works
 HINTS = ("Plan, search, build anything", "Add a follow-up", "Tell the agent what to do instead")
 # a choice with the key Cursor names for it: "→ Run (once) (y)", "Skip & tell the agent what to do instead (esc or n)"
 CHOICE = re.compile(r"^(\s*)(?:→\s+)?(\S.*?)\s+\(([^()]+)\)\s*$")
+UNDER = 3  # rows under a question's choices at most (a hint, its frame)
 BRACKET = re.compile(r"^[\s│]*(?:▶\s*)?\[(\w)\]\s+(.+?)\s*│?\s*$")  # "▶ [a] Trust this workspace"
 FRAME = " │|─╭╮╰╯┌┐└┘"
-RULE = re.compile(r"^\s*[╭┌]?─{20,}[╮┐]?\s*$")  # the line over a question, or its frame's top
+RULE = re.compile(r"^─{20,}$")  # the line over a question, at the pane's edge: a line in a command is indented
+FRAMED = re.compile(r"^\s*[╭┌]─{20,}[╮┐]\s*$")  # or its frame's top, when its choices stand in the frame too
 
 
 def _hint_key(hint: str) -> str:
@@ -576,13 +578,18 @@ def _choices(lines: list[str]) -> tuple[list[dict], int | None]:
         group = BRACKET if BRACKET.match(ln) else CHOICE
         if not group.match(ln):
             continue
+        part = 1 if group is BRACKET else 2
+
+        def mine(j: int) -> bool:  # a choice stands in the picked one's column: the row above may be the command's
+            m = group.match(bottom[j])
+            return bool(m) and m.start(part) == group.match(ln).start(part)
         top = i
-        while top > 0 and group.match(bottom[top - 1]):
+        while top > 0 and mine(top - 1):
             top -= 1
         end = i + 1
-        while end < len(bottom) and group.match(bottom[end]):
+        while end < len(bottom) and mine(end):
             end += 1
-        if end - top < 2:
+        if end - top < 2 or sum(1 for x in bottom[end:] if x.strip(FRAME)) > UNDER:
             continue
         options = []
         for j in range(top, end):
@@ -609,7 +616,8 @@ def parse_screen(text: str) -> dict:
     ask = None
     options, first = _choices(lines)
     if len(options) >= 2 and first is not None and (where is None or first > where[1]):
-        rule = max((k for k, ln in enumerate(lines[:first]) if RULE.match(ln)), default=-1)  # the question is under it
+        edge = FRAMED if lines[first].lstrip().startswith("│") else RULE
+        rule = max((k for k, ln in enumerate(lines[:first]) if edge.match(ln)), default=-1)  # the question is under it
         top = rule + 1 if rule >= 0 else max(0, first - 14)
         above = [ln.strip(FRAME) for ln in lines[top:first]]
         above = [ln for ln in above if ln]
@@ -620,8 +628,8 @@ def parse_screen(text: str) -> dict:
         detail = "\n".join(rest)
         ask = {"question": question, "detail": detail, "options": options,
                "permission": not any(o["label"].lower().startswith("trust") for o in options),
-               "rows": chat_ask.rows_of(lines[top:first + len(options)])}
-        if ask["permission"] and (rule < 0 and first >= 14 or chat_ask.trimmed(detail)):
+               "rows": chat_ask.rows_of(lines[top:first + len(options)]), "pane": chat_ask.rows_of(lines[top:])}
+        if ask["permission"] and (rule < 0 or chat_ask.trimmed(detail)):
             ask["cut"] = -1  # it starts above the pane, or Cursor left some of it out
     up = where is not None and ask is None
     if not up and _signing_in(lines):

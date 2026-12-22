@@ -121,7 +121,8 @@ def send(cluster: str, session: str, text: str, node: str = "") -> dict:
             if not now.get("ready"):
                 hub().log(s, f"Chat: no input box on {a.name}'s screen ({now.get('shape', '')})")
                 raise RuntimeError(t("backend.chat.stillStarting", agent=a.name))
-        if _typed(ssh, a, session, node, a.module.send_command(session, text, now.get("draft", "")), now):
+        line = a.module.send_command(session, chat_ask.typed(text), now.get("draft", ""))
+        if _typed(ssh, a, session, node, line, now):
             return {"replaced": bool(now.get("draft"))}
     raise RuntimeError(t("backend.chat.screenBusy", agent=a.name))
 
@@ -147,8 +148,7 @@ def close_menu(cluster: str, session: str, node: str = "") -> dict:
     ask = m.screen(ssh, session, node).get("ask") or {}
     if not ask.get("menu"):
         return {"closed": False}
-    return {"closed": chat_ask.press(ssh, chat_ask.guarded(session, ask.get("rows", ""),
-                                                          m.key_command(session, "escape"), node))}
+    return {"closed": chat_ask.press(ssh, chat_ask.answers(session, ask, m.key_command(session, "escape"), node))}
 
 
 @method("chat.stop")
@@ -182,7 +182,10 @@ def _asked(ssh, a, session: str, node: str, key: str, ask: str, looked: bool) ->
     more). Raises for a Yes to something the view couldn't show whole, until you looked at it in the terminal."""
     chat_ask.forget(session)
     now = a.module.screen(ssh, session, node).get("ask")
-    if not now or not chat_ask.same(now, ask, key):
+    if now and not ask:  # a page from before answers named their question: its No still counts
+        if chat_ask.approves(now, key):
+            raise RuntimeError(t("backend.chat.oldPage"))
+    elif not now or not chat_ask.same(now, ask, key):
         return None
     if now.get("cut") and not looked and chat_ask.approves(now, key):
         raise RuntimeError(chat_ask.missing(now))
@@ -214,7 +217,7 @@ def key(cluster: str, session: str, key: str, node: str = "", ask: str = "", loo
                 raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
             return {"pressed": True}
         line = a.module.key_command(session, key)
-        if chat_ask.press(ssh, chat_ask.guarded(session, now.get("rows", ""), line, node)):
+        if chat_ask.press(ssh, chat_ask.answers(session, now, line, node)):
             return {"pressed": True}
     return {"pressed": False, "changed": True}
 
@@ -224,7 +227,7 @@ def answer(cluster: str, session: str, key: str, text: str, node: str = "", ask:
     """An answer in your own words, for a choice that takes them ("Type something else", "Tell Claude what to
     change"): the mark goes to it, your words are pasted there, and Enter sends them. Where several may be picked
     they only fill that choice in: Submit sends it with the rest."""
-    said = " ".join(text.split())  # one line: Enter sends
+    said = " ".join(chat_ask.typed(text).split())  # one line: Enter sends
     if not said:
         raise ValueError(t("backend.terminals.nothingToSend"))
     ssh = hub().connected(cluster).ssh
@@ -260,8 +263,8 @@ def _choose(ssh, a, session: str, node: str, ask: dict, key: str) -> bool | None
             return False  # its choices are others now: pressing on could take the wrong one
         enter = mine["key"] == "move:+0"
         press = "enter" if enter else "go:" + mine["key"][len("move:"):]
-        went = chat_ask.press(ssh, chat_ask.guarded(session, now.get("rows", ""),
-                                                    a.module.key_command(session, press), node))
+        went = chat_ask.press(ssh, chat_ask.answers(session, now, a.module.key_command(session, press),
+                                                    node))
         for _look in range(CHOOSE_LOOKS):
             time.sleep(CHOOSE_WAIT)
             seen = a.module.screen(ssh, session, node).get("ask")
@@ -277,7 +280,7 @@ def _write(ssh, a, session: str, node: str, ask: dict, at: int, words: str) -> b
     """Your own words into choice at: the mark to it, what was written there cleared, the words pasted, and Enter
     once they show (not where several may be picked). False when a step doesn't show on the screen."""
     def press(line: str, now: dict) -> bool:
-        return chat_ask.press(ssh, chat_ask.guarded(session, now.get("rows", ""), line, node))
+        return chat_ask.press(ssh, chat_ask.answers(session, now, line, node))
 
     def seen(ok) -> dict | None:
         for _ in range(CHOOSE_LOOKS * 2):

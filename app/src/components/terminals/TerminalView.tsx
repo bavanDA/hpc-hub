@@ -13,6 +13,7 @@ import { FileView } from '../chat/FileView'
 import { openSpot } from '../chat/openSpot'
 import { chatAgentOf } from '../chat/agents'
 import { lastView, rememberView } from '../chat/tabs'
+import { toTerminal } from '../chat/looked'
 import { chatState } from '../chat/useChat'
 import { setActiveCluster } from '../clusters/active'
 import { parent } from '../files/format'
@@ -46,6 +47,7 @@ export function TerminalView({ tab, shown, rail = false, plain = false }: { tab:
   const chats = !!agent
   const [view, setViewState] = useState<'chat' | 'terminal'>(() => chats ? lastView() : 'terminal')
   const setView = (v: 'chat' | 'terminal') => {
+    if (v === 'terminal') toTerminal(tab.key)
     rememberView(v)
     setViewState(v)
     if (v === 'terminal') requestAnimationFrame(() => { tab.fit.fit(); tab.term.focus() })
