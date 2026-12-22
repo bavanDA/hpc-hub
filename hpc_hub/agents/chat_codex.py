@@ -183,7 +183,8 @@ print(json.dumps({"file": shown, "offset": start + done, "size": size, "trimmed"
 
 def read_command(file: str, offset: int = -1, since: float = 0) -> str:
     args = base64.b64encode(json.dumps({"file": file, "offset": offset, "since": since}).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {','.join(SKIP)} {TURN_TAIL} {TURN_STALE}"
+    return (f"python3 -I -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {','.join(SKIP)} {TURN_TAIL} "
+            f"{TURN_STALE}")
 
 
 _looked: dict[str, float] = {}  # tab -> when its file was last looked for and not there

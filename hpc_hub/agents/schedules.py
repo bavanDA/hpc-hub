@@ -21,6 +21,7 @@ from .ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path
 from .catalog import BY_ID, Agent
 
 ROOT = ".hpc-hub/schedules"  # under $HOME
+MARK = "# hpc-hub script 2"  # in run.sbatch; raised when a saved schedule must get the new script (renew)
 JOB_PREFIX = "hpc-hub-sched-"
 DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # their words: backend.schedules.day.*
 
@@ -86,6 +87,7 @@ class Status:
     start: str = ""  # when the queued job will start
     last_log: str = ""  # newest answer file in logs/
     last_run: int = 0
+    old: bool = False  # its run.sbatch is from an older HPC Hub, without the checks this one makes
 
 
 def slug(name: str) -> str:
@@ -114,6 +116,7 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         return remind.scheduled_script(s, profile)
     days = " ".join(str(d) for d in (s.days or range(1, 8)))
     body = "\n".join([
+        MARK,
         f"DIR={folder_of(s.name)}",
         f"DAYS={shlex.quote(days)}",
         f"TIME={shlex.quote(s.time)}",
@@ -206,6 +209,7 @@ def delete_command(s: Schedule) -> str:
 
 LIST = (f'for d in "$HOME"/{ROOT}/*/; do [ -f "$d/schedule.json" ] || continue; '
         'echo "@@SCHED"; cat "$d/schedule.json"; echo; '
+        f'grep -qsxF "{MARK}" "$d/run.sbatch" || echo "@@OLD"; '
         'f=$(ls -t "$d"logs/*.md 2>/dev/null | head -1); [ -n "$f" ] && echo "@@LAST $(stat -c %Y "$f") $f"; '
         "done; echo @@JOBS; "
         f'squeue -h -u "$USER" -o "%j|%i|%T|%S" 2>/dev/null | grep "^{JOB_PREFIX}"; true')
@@ -232,6 +236,8 @@ def parse_list(text: str) -> list[Status]:
             sched = Schedule(**{k: v for k, v in raw.items() if k in names})
             sched.name = slug(str(sched.name))  # names go into job names and paths: only safe characters
             out.append(Status(sched))
+        elif line == "@@OLD" and out:
+            out[-1].old = out[-1].schedule.runner == "agent"  # the scratch check's script has no agent
         elif line.startswith("@@LAST ") and out:
             _, stamp, path = line.split(" ", 2)
             out[-1].last_run, out[-1].last_log = int(stamp) if stamp.isdigit() else 0, path

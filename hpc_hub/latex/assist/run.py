@@ -4,7 +4,7 @@ import base64
 import re
 import shlex
 
-from ...agents.ask_all import pointer
+from ...agents.ask_all import HEADLESS_SETUP, pointer
 from ...agents.catalog import AGY, CLAUDE, CODEX, CURSOR, Agent
 from ...core import hub_dir
 from ...core.text import t
@@ -26,9 +26,14 @@ def run_dir(job_id: str) -> str:
     return f'"$HOME"/{RUN_ROOT}/{check_id(job_id)}'
 
 
+# your sign-in settings (an API key helper, a proxy, Bedrock or Vertex), without hooks or rules; none: signed in as ever
+SIGN_IN = (f'(umask 077; {HEADLESS_SETUP} sign-in > "$D/settings.json" 2>/dev/null || echo "{{}}" > '
+           '"$D/settings.json")')
+
+
 def agent_line(agent: Agent, command: str, c: Choice, plain: bool = False) -> str:
     """The agent once on "$D/prompt.md", printing its answer. No tools: everything it needs is in the prompt (Claude:
-    and no settings file or MCP server).
+    and no settings file or MCP server, only what signs you in from yours, in "$D/settings.json").
     plain: only the flags every version knows (a cluster with an older agent). The prompt (your paper) is not passed
     as a command-line argument: Claude and Codex read it on stdin,
     Cursor and Antigravity get a line that names the file (it is in their folder)."""
@@ -39,8 +44,9 @@ def agent_line(agent: Agent, command: str, c: Choice, plain: bool = False) -> st
         if plain:
             return " ".join([base, "-p", *option(agent, "model").args(c.model), '< "$D/prompt.md"'])
         # no settings file (your hooks would run on your paper) and no MCP server: their tools aren't built in
-        return " ".join([base, "-p", "--tools", "''", "--setting-sources", "''", "--strict-mcp-config",
-                         "--no-session-persistence", *opts, '< "$D/prompt.md"'])
+        line = " ".join([base, "-p", "--tools", "''", "--setting-sources", "''", "--strict-mcp-config",
+                         "--no-session-persistence", *opts, "--settings", '"$D/settings.json"', '< "$D/prompt.md"'])
+        return f'{SIGN_IN}; {line}'
     if agent is CODEX:
         return " ".join([base, "--no-daemon", "exec", "--skip-git-repo-check", "-s", "read-only", *opts, "-",
                          '< "$D/prompt.md"'])

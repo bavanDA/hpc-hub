@@ -180,7 +180,7 @@ def apply(p: Permissions) -> dict:
         s["hooks"]["PreToolUse"] = []
     pre = s["hooks"]["PreToolUse"]
     pre[:] = [h for h in pre if "guard.py" not in json.dumps(h)]
-    pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 ~/{GUARD}"}]})
+    pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 -I ~/{GUARD}"}]})
     return s
 
 
@@ -199,8 +199,9 @@ os.replace(p + ".new", p)
 
 
 def set_key_command(key: str, value) -> str:
-    """Set one top-level key in Claude's settings.json, keeping the rest."""
-    return f"python3 -c {shlex.quote(SET_KEY)} {shlex.quote(key)} {shlex.quote(json.dumps(value))}"
+    """Set one top-level key in Claude's settings.json, keeping the rest. One save at a time, as save_command."""
+    return "umask 077 && mkdir -p ~/.claude && " + _locked(
+        f"python3 -I -c {shlex.quote(SET_KEY)} {shlex.quote(key)} {shlex.quote(json.dumps(value))}")
 
 
 def set_key(ssh: SshMaster, key: str, value) -> None:
@@ -239,6 +240,15 @@ LOCK = ".claude/.hpchub-settings.lock"  # one save at a time: HPC Hub's and remo
 CHANGED = 3  # save's exit code when settings.json changed since it was read
 
 
+def _locked(line: str) -> str:
+    """The shell line run while no one else saves settings.json (~/.claude is there); its exit code is the line's."""
+    body = shlex.quote(line)
+    return (f"if command -v flock >/dev/null 2>&1; then flock -w 30 ~/{LOCK} sh -c {body}; else "
+            f"i=0; until mkdir ~/{LOCK}.d 2>/dev/null; do i=$((i + 1)); "
+            f"if [ \"$i\" -ge 30 ]; then rmdir ~/{LOCK}.d 2>/dev/null; i=0; fi; sleep 1; done; "
+            f"sh -c {body}; r=$?; rmdir ~/{LOCK}.d; exit \"$r\"; fi")
+
+
 def save_command(p: Permissions, expect: str | None = None) -> str:
     """Writes the hook files; settings.json itself comes on stdin (it can hold API keys, and a command line
     shows in ps on the shared login node). One save at a time (flock, else a lock folder); expect: only when
@@ -257,12 +267,8 @@ def save_command(p: Permissions, expect: str | None = None) -> str:
     if p.trash:  # tell Claude once, in every project
         note = shlex.quote(TRASH_NOTE)
         steps.append(f"grep -qs 'Use `trash' ~/{CLAUDE_MD} || printf '\\n%s' {note} >> ~/{CLAUDE_MD}")
-    body = shlex.quote(" && ".join(steps))
     return ("umask 077 && mkdir -p ~/.claude/hooks ~/.local/bin && "  # settings.json can hold API keys
-            f"if command -v flock >/dev/null 2>&1; then flock -w 30 ~/{LOCK} sh -c {body}; else "
-            f"i=0; until mkdir ~/{LOCK}.d 2>/dev/null; do i=$((i + 1)); "
-            f"if [ \"$i\" -ge 30 ]; then rmdir ~/{LOCK}.d 2>/dev/null; i=0; fi; sleep 1; done; "
-            f"sh -c {body}; r=$?; rmdir ~/{LOCK}.d; exit \"$r\"; fi")
+            + _locked(" && ".join(steps)))
 
 
 def save(ssh: SshMaster, p: Permissions, expect: str | None = None) -> None:
@@ -273,11 +279,19 @@ def save(ssh: SshMaster, p: Permissions, expect: str | None = None) -> None:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsNotSaved"))
 
 
+# HPC Hub's own trash command from before it knew HPCHUB_TRASH_ONLY, written again (another program of that name stays)
+NEWER_TRASH = (f"if grep -qs 'trash: like rm, but files go to a .trash folder' ~/{TRASH} && "
+               f"! grep -q HPCHUB_TRASH_ONLY ~/{TRASH}; then "
+               + _write(TRASH, (FILES / "trash").read_text(encoding="utf-8"), "+x") + "; fi")
+
+
 def migrate(ssh: SshMaster) -> bool:
     """A list an older HPC Hub saved with its whole old suggestion (shells, interpreters, network tools) is saved again
     with the narrow one, once; nothing else in the files changes. True when it was. Run before agents start."""
     p = read(ssh)
     if not p.migrated:
+        if p.trash:
+            ssh.run(NEWER_TRASH)
         return False
     save(ssh, p, expect=p.read_as)  # changed meanwhile: not saved (OSError); the next start reads it again
     applog.note("Permissions: the old suggested allow list on the cluster was narrowed (no shells, interpreters or "

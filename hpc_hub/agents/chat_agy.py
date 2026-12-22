@@ -202,7 +202,7 @@ print(json.dumps({"file": shown, "id": cid, "offset": nxt, "size": total, "trimm
 
 def read_command(tag: str, file: str = "", offset: int = -1) -> str:
     args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset}).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {FIRST_STEPS} {STEPS_MAX} {READ_MAX} {STRING_MAX}"
+    return f"python3 -I -c {shlex.quote(SCRIPT)} {args} {FIRST_STEPS} {STEPS_MAX} {READ_MAX} {STRING_MAX}"
 
 
 def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0, node: str = "") -> dict:
@@ -503,7 +503,7 @@ def where(ssh: SshMaster, session: str) -> dict:
     tag = tag_of(session)
     if not tag:
         raise ValueError(t("backend.chat.notFound"))
-    res = ssh.run(f"python3 -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
+    res = ssh.run(f"python3 -I -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

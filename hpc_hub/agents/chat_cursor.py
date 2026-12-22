@@ -198,7 +198,7 @@ def where(ssh: SshMaster, session: str) -> dict:
     tag = tag_of(session)
     if not tag:
         raise ValueError(t("backend.chat.notFound"))
-    res = ssh.run(f"python3 -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
+    res = ssh.run(f"python3 -I -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -269,7 +269,7 @@ def models(ssh: SshMaster) -> list[dict]:
 
 def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0) -> str:
     args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset, "since": since}).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {READ_HOLD}"
+    return f"python3 -I -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {READ_HOLD}"
 
 
 def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:

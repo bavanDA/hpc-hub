@@ -197,7 +197,7 @@ def parse(text: str) -> list[Chat]:
 
 def command(agent: str = "claude", limit: int = LIMIT, full_size: bool = False) -> str:
     """full_size: add the chat's subagents, saved tool output and edit history to its size (for copying)."""
-    return f"python3 -c {shlex.quote(SCRIPT)} {shlex.quote(agent)} {int(limit)}" + (" full" if full_size else "")
+    return f"python3 -I -c {shlex.quote(SCRIPT)} {shlex.quote(agent)} {int(limit)}" + (" full" if full_size else "")
 
 
 def list_chats(ssh: SshMaster, agent: str = "claude", limit: int = LIMIT, full_size: bool = False) -> list[Chat]:

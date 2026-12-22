@@ -394,11 +394,12 @@ def ask_start(cluster: str, folder: str, out: str, prompt: str, agents: list[str
     # named by its folder, not the prompt's first line: the title is on the tab's command line
     title = f"Ask all · {posixpath.basename(folder.rstrip('/')) or folder}"
     try:  # run.sh holds the prompt: on stdin, not on a command line, into a new private folder it names
-        run_dir = remote_fs.pipe(s.ssh, ask_all.write_command(), [], ask_all.script(ask).encode()).strip()
+        printed = remote_fs.pipe(s.ssh, ask_all.write_command(), [], ask_all.script(ask).encode())
     except remote_fs.FsError as e:
         raise RuntimeError(t("backend.agents.taskNotSent", error=str(e))) from e
-    if not re.fullmatch(ask_all.RUN_DIR, run_dir):
-        raise RuntimeError(t("backend.agents.taskNotSent", error=run_dir[-200:] or "no folder"))
+    run_dir = ask_all.run_dir_in(printed)
+    if not run_dir:
+        raise RuntimeError(t("backend.agents.taskNotSent", error=printed.strip()[-200:] or "no folder"))
     tab = _tab(s, node, f"hpchub-ask-{node.job_id}-{tmux.stamp()}", ask_all.command(run_dir), folder, title,
                tmux.AGENT_COLORS["ask"])
     return {**tab, "out": out}

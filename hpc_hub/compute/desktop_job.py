@@ -179,7 +179,7 @@ if ! "$xvnc" -help 2>&1 | grep -q -- -rfbunixpath; then
 fi
 cat > "$d/gate.py" <<'GATE'
 {GATE}GATE
-"$py" "$d/gate.py" "$d" >/dev/null &
+"$py" -I "$d/gate.py" "$d" >/dev/null &
 gate=$!
 trap 'kill "$gate" 2>/dev/null' EXIT
 i=0

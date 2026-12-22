@@ -1,10 +1,12 @@
 import re
+import subprocess
 from dataclasses import asdict
 
 from ...agents import notes, permissions, schedules
 from ...agents.catalog import AGENTS, BY_ID
 from ...agents.schedules import PRESETS, Schedule, Status
 from ...connect.session import ClusterSession
+from ...core import applog
 from ...core.text import t
 from ..hub import hub
 from ..server import method
@@ -45,6 +47,22 @@ def _queue(s: ClusterSession, sc: Schedule) -> None:
     if sc.agent == "claude":  # it runs with nobody watching: an older HPC Hub's broad list narrowed
         permissions.migrate_quietly(s.ssh)
     schedules.save(s.ssh, sc, getattr(s.cfg, sc.agent), s.cfg.profile, t("backend.schedules.notSaved", name=sc.name))
+
+
+def _renew(s: ClusterSession, found: list[Status]) -> bool:
+    """A schedule an older HPC Hub saved keeps queueing its old script, without the checks before the agent starts: it
+    is saved again as it is (its waiting job is queued anew). True when any was."""
+    done = False
+    for st in found:
+        if not st.old or st.schedule.agent not in BY_ID:
+            continue
+        try:
+            _queue(s, st.schedule)
+            done = True
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            applog.note(f"Schedules: {st.schedule.name} still has an older HPC Hub's script; it couldn't be saved "
+                        f"again: {e}")
+    return done
 
 
 def clean(raw: dict) -> Schedule:
@@ -90,7 +108,11 @@ def options(cluster: str) -> dict:
 @method("schedules.list", slurm=True)
 def list_schedules(cluster: str) -> list[dict]:
     """Every schedule on the cluster with its queued job and newest answer."""
-    return [_json(st) for st in schedules.list_schedules(hub().connected(cluster).ssh)]
+    s = hub().connected(cluster)
+    found = schedules.list_schedules(s.ssh)
+    if _renew(s, found):
+        found = schedules.list_schedules(s.ssh)
+    return [_json(st) for st in found]
 
 
 @method("schedules.save", slurm=True)

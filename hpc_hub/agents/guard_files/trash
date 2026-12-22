@@ -28,6 +28,21 @@ all_bins() {
     while read -r b; do [ -d "$b" ] && [ -O "$b" ] && echo "$b"; done
 }
 
+# A run with nobody watching may only move files of its own folder (HPC Hub sets HPCHUB_TRASH_ONLY to it), and none
+# that an agent or git loads: without your settings the next run would have fewer limits
+may_go() {
+  local top p name
+  [ -n "${HPCHUB_TRASH_ONLY:-}" ] || return 0
+  name=$(basename -- "$1")
+  case "$name" in .|..|/) return 1 ;; esac
+  top=$(realpath -m -- "$HPCHUB_TRASH_ONLY"); p=$(realpath -m -- "$(dirname -- "$1")")/$name
+  case "$p" in "$top"/*) ;; *) return 1 ;; esac
+  case "/${p#"$top"/}/" in
+    */.claude/*|*/.mcp.json/*|*/CLAUDE.md/*|*/CLAUDE.local.md/*|*/AGENTS.md/*|*/AGENTS.override.md/*|*/.codex/*) return 1 ;;
+    */.cursor/*|*/.cursorrules/*|*/.agents/*|*/.agent/*|*/GEMINI.md/*|*/.gemini/*|*/.git/*) return 1 ;;
+  esac
+}
+
 purge() { all_bins | while read -r b; do find "$b" -mindepth 1 -maxdepth 1 -type d -mtime +$KEEP_DAYS -exec /bin/rm -rf {} + 2>/dev/null; done; }
 
 case "$1" in
@@ -48,6 +63,10 @@ for a in "$@"; do
   if [ ! -e "$a" ] && [ ! -L "$a" ]; then
     [ $force = 1 ] || { echo "trash: $a: no such file or directory" >&2; status=1; }
     continue
+  fi
+  if ! may_go "$a"; then
+    echo "trash: $a: a run with nobody watching may only move files in its own folder, and no agent or git files" >&2
+    status=1; continue
   fi
   bin=$(bin_for "$a")
   day="$bin/$(date +%F)"

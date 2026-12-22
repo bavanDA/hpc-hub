@@ -675,7 +675,7 @@ def read(ssh: SshMaster, fresh: bool = False) -> dict:
     """Read local usage/quota records for installed AI agents on the cluster. fresh (a click on Usage): Claude's
     numbers come from Claude Code's `/usage` and Codex's from `codex app-server` (`account/rateLimits/read`),
     asked live in separate processes without spending any tokens."""
-    res = ssh.read(f"python3 -c {shlex.quote(SCRIPT)}" + (" fresh" if fresh else ""), timeout=34 if fresh else 20)
+    res = ssh.read(f"python3 -I -c {shlex.quote(SCRIPT)}" + (" fresh" if fresh else ""), timeout=34 if fresh else 20)
     if res.returncode != 0 or not (res.stdout or "").strip():
         return {"agents": []}
     try:

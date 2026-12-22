@@ -128,7 +128,7 @@ def write_command(note: str = JOB_SIZE) -> str:
     """Puts the note in each agent's instructions file (replacing an older one), for the agents used here."""
     data = base64.b64encode(note.encode()).decode()
     args = [WRITE, data, BEGIN, END, ADDED, *FILES]
-    return f"{hub_dir.PRIVATE} && python3 -c " + " ".join(shlex.quote(x) for x in args)
+    return f"{hub_dir.PRIVATE} && python3 -I -c " + " ".join(shlex.quote(x) for x in args)
 
 
 def launch_command(note: str | None = None) -> str:
@@ -137,7 +137,7 @@ def launch_command(note: str | None = None) -> str:
     note = hub_note() if note is None else note
     md, toml = (base64.b64encode(x.encode()).decode() for x in (note, json.dumps(note)))  # JSON's string is TOML's
     args = [LAUNCH, md, toml, NOTE, BEGIN, END, *TIDY]
-    return f"{hub_dir.PRIVATE} && python3 -c " + " ".join(shlex.quote(x) for x in args)
+    return f"{hub_dir.PRIVATE} && python3 -I -c " + " ".join(shlex.quote(x) for x in args)
 
 
 def prepare(ssh: SshMaster) -> None:

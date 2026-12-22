@@ -65,8 +65,9 @@ WATCH_EVERY = 5  # minutes between looks
 WATCH_MEM_GB = 4  # the agent's command line tool needs a little room
 WATCH_TIME = "1-00:00:00"  # the watcher job's time when the cluster's longest isn't known; it sends itself again
 SCRON_TIME = "01:30:00"  # one look from scrontab: an agent's fix may take up to an hour (watch.sh)
-# what the watcher's Claude may do without asking (nobody is there to answer): commands that take no path, to commit
-# its change in the project and to look at jobs. Reading and changing files it does with Claude's accept-edits mode,
+# what the watcher's Claude may do without asking (nobody is there to answer): commit its change in the project and
+# look at jobs. git add, git commit and sacct can still be told to read a file (--pathspec-from-file, -F, --file),
+# but none of the six writes one. Reading and changing files it does with Claude's accept-edits mode,
 # which reaches only the folder it runs in (the project) and its own ($OUT, given with --add-dir), never the folder's
 # agent files or .git (ask_all.headless denies those). No Read, Edit, Write, Glob or Grep here: listed bare they reach
 # every path. No cat, head, tail, ls or grep: they read any path. Never sbatch or scancel: the watcher does that. No

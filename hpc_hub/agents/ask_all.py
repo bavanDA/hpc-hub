@@ -2,7 +2,7 @@
 where each reads the others' answers. One bash script in one tmux session on the node outlives the app."""
 
 import base64
-import json
+import re
 import shlex
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -31,7 +31,7 @@ OWN_FOLDER_FILE = Path(__file__).parent / "guard_files" / "own_folder.py"
 OWN_FOLDER = ("hpchub_own_folder() {\n"
               "  command -v python3 >/dev/null 2>&1 || { echo \"HPC Hub did not start the agent: python3, which checks"
               " its folder first, isn't on this node.\" >&2; return 1; }\n"
-              f"  python3 -c \"$(echo {base64.b64encode(OWN_FOLDER_FILE.read_bytes()).decode()} | base64 -d)\""
+              f"  python3 -I -c \"$(echo {base64.b64encode(OWN_FOLDER_FILE.read_bytes()).decode()} | base64 -d)\""
               " \"$@\"\n}")
 
 
@@ -57,10 +57,15 @@ def pointer(prompt_file: str) -> str:
             + shlex.quote(". Read that file and do what it asks."))
 
 
-# Headless Claude reads no settings file (--setting-sources ''): not the folder's .claude/settings*.json, which a
-# cloned project brings, and not ~/.claude/settings.json, whose allow rules are for your chats, where you see each
-# command. What it may run is given here instead: your list on the Permissions page, narrowed to what HPC Hub
-# suggests (commands that look at things), read on the cluster when it starts; the suggested list when you have none.
+# Headless Claude reads no settings file itself (--setting-sources ''): not the folder's .claude/settings*.json, which
+# a cloned project brings, and not ~/.claude/settings.json, whose allow rules are for your chats, where you see each
+# command. guard_files/headless.py hands over the rest of yours when it starts (hooks, deny and ask rules, sign-in,
+# proxy, model; the text of your CLAUDE.md and the folder's), with the folder's own deny and ask rules, in a private
+# folder that goes when the run ends. Not handed over: allow rules, skills (one can bring allow rules), plugins, MCP
+# servers and your own subagents (the Permissions page says so).
+# What it may run is given here: your list on the Permissions page, narrowed to what HPC Hub suggests (commands that
+# look at things), read on the cluster when it starts; the suggested list when you have none. With the trash switch
+# on, trash too, for files in the run's folder only (HPCHUB_TRASH_ONLY, which an older trash doesn't know: left out).
 # No file tool is listed: accept-edits mode reaches only the folder it runs in and --add-dir ones, and it may never
 # change the agent files there that the next agent in that folder would load, or git's own.
 _KEPT = ('import json,os,sys\n'
@@ -68,18 +73,23 @@ _KEPT = ('import json,os,sys\n'
          'try:\n'
          ' a=json.load(open(os.path.expanduser("~/.claude/settings.json")))["permissions"]["allow"]\n'
          ' ok=[c for c in ok if "Bash(%s:*)"%c in a] if isinstance(a,list) else ok\n'
+         ' if "Bash(trash:*)" in a and "HPCHUB_TRASH_ONLY" in open(os.path.expanduser("~/.local/bin/trash")).read():\n'
+         '  ok.append("trash")\n'
          'except Exception:\n'
          ' pass\n'
          'print(",".join("Bash(%s:*)"%c for c in ok))')
-HEADLESS_TOOLS = f'"$(python3 -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))})"'
+HEADLESS_TOOLS = f'"$(python3 -I -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))})"'
 AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
                ".codex", ".codex/**", ".cursor", ".cursor/**", ".cursorrules", ".agents", ".agents/**", "GEMINI.md",
                ".gemini", ".gemini/**", ".git", ".git/**")
 HEADLESS_DENIED = tuple(f"Edit(./{p})" for p in AGENT_FILES)  # an Edit rule keeps Write out too
-# the check that sends rm to trash and asks before scancel (asking there: no), when the Permissions page set it up
-_GUARD_HOOK = f"[ ! -f ~/{permissions.GUARD} ] || python3 ~/{permissions.GUARD}"
-HEADLESS_SETTINGS = json.dumps({"hooks": {"PreToolUse": [
-    {"matcher": "Bash", "hooks": [{"type": "command", "command": _GUARD_HOOK}]}]}}, separators=(",", ":"))
+HEADLESS_FILE = OWN_FOLDER_FILE.with_name("headless.py")
+HEADLESS_SETUP = f'python3 -I -c "$(echo {base64.b64encode(HEADLESS_FILE.read_bytes()).decode()} | base64 -d)"'
+_OWN = '"$hpchub_own"'  # the private folder headless.py made: settings.json, and instructions.md when there are any
+_START = (f"hpchub_own=$({HEADLESS_SETUP} run) && ( trap 'rm -rf {_OWN}' EXIT; trap 'exit 143' HUP INT TERM; "
+          'export HPCHUB_TRASH_ONLY="$PWD"; hpchub_text=; '
+          f'[ ! -f {_OWN}/instructions.md ] || hpchub_text={_OWN}/instructions.md; ')
+_TEXT = ["${hpchub_text:+--append-system-prompt-file}", '${hpchub_text:+"$hpchub_text"}']
 
 
 def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str, ...] = (),
@@ -87,7 +97,8 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
     """Command that runs one prompt non-interactively and prints the answer. prompt_file is a shell word.
     Claude and Codex get HPC Hub's note as in a tab (catalog.command, agents/notes.py): its job-size tip used to
     reach them from their own instructions files. Their line is then one brace group, so callers can still put it
-    after `cd x &&`, redirect it, or run it with bash -c.
+    after `cd x &&`, redirect it, or run it with bash -c. It ends with an error, and Claude isn't started, when
+    your settings.json can't be read (headless.py).
     The prompt is not passed as a command-line argument: Claude
     (-p) and Codex (exec -) read it on stdin; Antigravity and Cursor get a line that names the file."""
     base = s.command.strip() or agent.id
@@ -105,11 +116,11 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
     if agent is AGY:  # agy's -p takes the prompt as its value, so it goes last
         return " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(prompt_file)])
     if agent is CLAUDE:  # denied: more tools it may never use (Bash, for the backup scan); tools: in place of yours
-        alone = ["--setting-sources", "''", "--strict-mcp-config", "--settings", shlex.quote(HEADLESS_SETTINGS),
+        alone = ["--setting-sources", "''", "--strict-mcp-config", "--settings", f"{_OWN}/settings.json",
                  "--allowedTools", HEADLESS_TOOLS if tools is None else shlex.quote(tools),
                  "--disallowedTools", shlex.quote(",".join((*denied, *HEADLESS_DENIED)))]
-        line = " ".join([base, "-p", *alone, "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, stdin])
-        return "{ " + CLAUDE_NOTE_SET + line + "; }"
+        line = " ".join([base, "-p", *alone, "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, *_TEXT, stdin])
+        return "{ " + CLAUDE_NOTE_SET + _START + line + " ); }"
     if agent is CURSOR:
         args = ["-p", "--trust", "--add-dir", '"$OUT"']
     else:
@@ -168,6 +179,12 @@ def script(ask: Ask) -> str:
 
 RUNS = ".hpc-hub/ask-runs"  # under $HOME: one new folder per ask, for its run.sh
 RUN_DIR = r"/[^\s'\"\\$`]+/\.hpc-hub/ask-runs/[A-Za-z0-9]{10}"  # what write_command prints
+
+
+def run_dir_in(printed: str) -> str:
+    """The folder write_command printed: its last line that is one, as a login shell may print lines of its own
+    (~/.bashrc). "" when there is none."""
+    return next((x.strip() for x in reversed(printed.splitlines()) if re.fullmatch(RUN_DIR, x.strip())), "")
 
 
 def write_command() -> str:

@@ -114,6 +114,7 @@ export function Permissions() {
         onSetUp={() => setLockDialog('setup')} onOff={() => setLockDialog('off')}
         onUnlock={() => lockAction('permissions.lock_reset', t('app.permissionsPage.unlocked'))} />
       <p className="px-5 pt-5 text-sm text-dim">{t('app.permissionsPage.others')}</p>
+      <p className="px-5 pt-3 text-sm text-dim">{t('app.permissionsPage.unattended')}</p>
     </div>
   )
 

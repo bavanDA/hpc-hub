@@ -132,6 +132,7 @@ export function Permissions() {
         onActivity={() => setOpen({ kind: 'activity' })}
         onUnlock={() => lockAction('permissions.lock_reset', t('phone.agents.permissions.unlocked'))} />
       <p className="px-5 pt-5 text-sm text-dim">{t('phone.agents.permissions.othersAsk')}</p>
+      <p className="px-5 pt-3 text-sm text-dim">{t('phone.agents.permissions.unattended')}</p>
     </>
   )
 
