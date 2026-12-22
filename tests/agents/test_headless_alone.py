@@ -90,7 +90,7 @@ def test_it_gets_no_bare_file_tool(name):
 def test_it_never_edits_the_folders_agent_files(name):
     args = claude_args(name)
     [denied] = after(args, "--disallowedTools")
-    for path in (".claude", ".claude/**", ".mcp.json", "CLAUDE.md", ".git/**"):
+    for path in (".claude", ".claude/**", ".mcp.json", "CLAUDE.local.md", ".git/**"):
         assert f"Edit(./{path})" in denied.split(",")
     assert after(args, "--permission-mode") == ["acceptEdits"]
 

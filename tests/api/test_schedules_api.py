@@ -261,3 +261,14 @@ def test_a_run_now_job_shows_while_it_runs_and_not_as_the_next_run():
     timed, once = "hpc-hub-sched-clean|5|PENDING|2026-10-20T02:00:00", "hpc-hub-once-clean|6|{}|N/A"
     assert listed(once.format("PENDING")) == ("", "") and listed(timed, once.format("PENDING")) == ("5", "PENDING")
     assert listed(timed, once.format("RUNNING")) == ("6", "RUNNING")
+
+
+def test_run_now_queues_the_next_run_when_none_waits(home):
+    """An older app's Run now may have been the job the timed run took for the next one."""
+    m.save("wulver", NEW)
+    script = home / ".hpc-hub/schedules/clean-thesis/run.sbatch"
+    for waiting, queued in (("", True), ("77\n", False)):
+        (home / "waiting").write_text(waiting)
+        (home / "slurm.log").write_text("")
+        subprocess.run(["bash", str(script)], capture_output=True, timeout=60, env={**os.environ, "HPCHUB_ONCE": "1"})
+        assert ("--begin" in slurm(home)) == queued

@@ -88,7 +88,13 @@ class World:
     def given(self, line=None):
         res = self.run(line)
         assert res.returncode == 0, res.stderr
-        return json.loads((self.home / "settings-given").read_text())
+        return self.last()
+
+    def last(self):
+        given = json.loads((self.home / "settings-given").read_text())
+        deny = given.get("permissions", {}).get("deny", [])  # without HPC Hub's own, for the folder's CLAUDE.md
+        deny[:] = [r for r in deny if not (r.startswith(f"Edit(/{self.project}/") and r.endswith("/CLAUDE.md)"))]
+        return given
 
 
 @pytest.fixture
@@ -100,6 +106,17 @@ def test_your_deny_and_ask_rules_still_count(world):
     world.yours({"permissions": {"deny": ["Read(~/.ssh/**)", "Bash(rm:*)"], "ask": ["Bash(scancel:*)"]}})
     perm = world.given()["permissions"]
     assert perm["deny"] == ["Read(~/.ssh/**)", "Bash(rm:*)"] and perm["ask"] == ["Bash(scancel:*)"]
+
+
+def test_the_folders_claude_md_stays_as_it_is_and_an_answer_may_be_claude_md(world):
+    """Claude reads a rule without regard to case."""
+    def denied(out):
+        assert world.run(OUT=str(out)).returncode == 0
+        return json.loads((world.home / "settings-given").read_text())["permissions"]["deny"]
+    (world.project / "out").mkdir()
+    (world.project / "out" / "prompt.md").write_text("x")
+    top, below = f"Edit(/{world.project}/CLAUDE.md)", f"Edit(/{world.project}/**/CLAUDE.md)"
+    assert denied(world.home) == [top, below] and denied(world.project / "out") == [top]
 
 
 def test_your_hooks_still_run(world):
@@ -200,7 +217,7 @@ def test_a_claude_that_cant_be_asked_gets_only_what_was_checked(world):
                  "hooks": {"Stop": [{"matcher": "", "hooks": [hook]}]}})
     res = world.run(FAKE_REJECTS="hooks")
     assert res.returncode == 0 and "can not be asked" in res.stderr
-    given = json.loads((world.home / "settings-given").read_text())
+    given = world.last()
     assert given["permissions"]["deny"] == ["Read(~/.ssh/**)"] and "cleanupPeriodDays" not in given
     assert given["hooks"]["Stop"] == [{"matcher": "", "hooks": [hook]}]
     assert given["sandbox"]["enabled"] is True
