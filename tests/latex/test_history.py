@@ -335,7 +335,8 @@ def test_safe_push_pulls_first_and_brings_changes_back(repo, sh, shared):
     assert git(origin, "log", "-1", "--format=%s", "main").strip() == "Fix the constant"
     assert git(repo, "log", "-2", "--format=%s").split("\n")[:2] == ["Fix the constant", "Rename the appendix"]
     assert (repo / "main.tex").read_text().endswith("% a note\n") and (repo / "draft.tex").exists()
-    assert steps[0].startswith("Put your 1 change") and steps[-1] == "Bring your changes back"
+    assert steps[0] == "Get the latest from origin" and steps[1].startswith("Put your 1 change")
+    assert steps[-1] == "Bring your changes back"
     assert sync.load(sh, str(repo)) is None
     assert history.refs(sh, str(repo))["last_pull"]
 

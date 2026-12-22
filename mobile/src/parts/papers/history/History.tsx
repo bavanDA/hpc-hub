@@ -181,6 +181,7 @@ export function History(p: Props) {
             {sel.kind === 'sync' ? <div className="phone-push"><PushView push={run?.push ?? paused?.push ?? true} steps={sync.job?.steps ?? []}
               running={!!run && !paused && !run.error && !sync.job?.done} paused={paused} error={run?.error ?? ''} busy={sync.settling}
               onStop={sync.stop} onContinue={sync.settle} onRetry={() => void sync.start(run?.push ?? true)}
+              where={run?.where} onWhere={(to) => void sync.start(true, to)}
               onOpen={(path, l) => p.onOpen(`${state.root}/${path}`, l)} /></div>
               : <Detail key={JSON.stringify(sel) + (sel.kind === 'now' ? state.head : '')} sel={sel} where={where} state={state} commits={commits}
                   saved={saved} refs={refs} clusterName={p.clusterName} main={p.main} pdf={p.pdf} guard={p.guard} onOpen={p.onOpen}

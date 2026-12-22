@@ -7,7 +7,7 @@ import time
 import pytest
 
 from hpc_hub.api import hub as hub_module
-from hpc_hub.api.methods.latex import branches, files, history, sync, version_pdf
+from hpc_hub.api.methods.latex import branches, files, history, jobs, sync, version_pdf
 from hpc_hub.api.methods.latex import saved as saved_api
 from hpc_hub.latex import saved
 from tests.api.test_latex_api import FakeHub
@@ -80,6 +80,25 @@ def test_a_failed_job_says_why(h, repo):
     job = sync.git_sync("wulver", str(repo), True)
     end = wait(h, "latex-git", lambda e: e["id"] == job["id"] and e["done"])
     assert not end["ok"] and "no remote" in end["error"]
+
+
+def test_stop_waits_for_the_push_that_still_runs(h, repo):
+    """Another window can show the same paper: its Stop must not run beside the push."""
+    with jobs.alone("push", "wulver", str(repo)), pytest.raises(RuntimeError, match="Wait for the push"):
+        sync.git_sync_stop("wulver", str(repo) + "/")
+    assert sync.git_sync_stop("wulver", str(repo))["stopped"] is False
+
+
+def test_a_push_that_must_ask_where_it_goes_says_the_two_branches(h, repo, tmp_path):
+    git(repo, "clone", "-q", "--bare", str(repo), str(tmp_path / "origin.git"))
+    git(repo, "remote", "add", "origin", str(tmp_path / "origin.git"))
+    git(repo, "fetch", "-q")
+    git(repo, "switch", "-q", "-c", "work", "--track", "origin/main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Mine")
+    job = sync.git_sync("wulver", str(repo), True)
+    end = wait(h, "latex-git", lambda e: e["id"] == job["id"] and e["done"])
+    assert end["error_kind"] == "push-where"
+    assert end["details"] == {"branch": "work", "target": "main", "remote": "origin"}
 
 
 def test_old_version_pdf(h, repo):

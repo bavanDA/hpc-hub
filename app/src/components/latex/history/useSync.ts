@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { t } from '../../../i18n'
 import type { CallError } from '../../../rpc'
-import type { GitJob, GitState, HCommit, Pick, SyncDone, SyncState } from '../../../types/history'
+import type { GitJob, GitState, HCommit, Pick, PushWhere, SyncDone, SyncState } from '../../../types/history'
 import { noted } from '../../report/recent'
 import { useToast } from '../../useToast'
 import { type GhDetails, ghDetails } from '../git/github'
@@ -11,10 +11,12 @@ import { git, type Where } from './git'
 import { syncedText } from './jobText'
 import type { Sel } from './list/CommitList'
 import { newCommits } from './newCommits'
+import { pushWhere } from './push/where'
 import { useJob } from './useJob'
 
 // gh: GitHub turned down the sign-in, with what gh is like on the cluster (the guide to sign in with gh)
-type Run = { id: string; push: boolean; error: string; gh?: GhDetails | null }
+// where: your branch follows one with another name, so the push asks where it goes
+type Run = { id: string; push: boolean; error: string; gh?: GhDetails | null; where?: PushWhere | null }
 
 // A push or Get the latest that GitHub turned down, kept while you sign in with gh in Terminals: back on the paper
 // it is shown again, with Try again
@@ -58,14 +60,14 @@ export function useSync({ where, commits, onSave, onPause, onFiles, refresh, set
     return true
   }, [where, onPause, setSel, setRun])
 
-  const start = async (push: boolean) => {
+  const start = async (push: boolean, to = '') => {
     if (!(await onSave())) return
     before.current = commits()
     setPaused(null)
     setSel({ kind: 'sync' })
     onPause(true)
     try {
-      const { id } = await git<{ id: string }>('sync', where, { push })
+      const { id } = await git<{ id: string }>('sync', where, { push, to })
       setRun({ id, push, error: '' })
     } catch (e) {
       onPause(false)
@@ -76,7 +78,8 @@ export function useSync({ where, commits, onSave, onPause, onFiles, refresh, set
   const job = useJob(run?.id || null, (j: GitJob) => {
     const r = j.result as (SyncDone | SyncState | undefined)
     if (!j.ok) {
-      setRun((x) => x && { ...x, error: lastLine(j.error ?? t('latex.history.sync.didNotWork')), gh: ghDetails(j.error_kind, j.details) })
+      setRun((x) => x && { ...x, error: lastLine(j.error ?? t('latex.history.sync.didNotWork')), gh: ghDetails(j.error_kind, j.details),
+        where: pushWhere(j.error_kind, j.details) })
       onPause(false)
       onFiles()
       void refresh()
@@ -112,8 +115,8 @@ export function useSync({ where, commits, onSave, onPause, onFiles, refresh, set
   const stop = async () => {
     setSettling(true)
     try {
-      const r = await git<{ stopped: boolean; kept: boolean }>('sync_stop', where)
-      toast(r.kept ? t('latex.history.sync.stoppedKept') : t('latex.history.sync.stopped'))
+      const r = await git<{ stopped: boolean; kept: boolean; written: string }>('sync_stop', where)
+      toast(r.written ? t('latex.history.sync.stoppedWritten', { version: r.written }) : r.kept ? t('latex.history.sync.stoppedKept') : t('latex.history.sync.stopped'))
     } catch (e) {
       toast(lastLine((e as Error).message), { kind: 'error' })
     } finally {

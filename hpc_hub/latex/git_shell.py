@@ -1,13 +1,15 @@
 """Git on the cluster in shell scripts: one trip runs several commands, their outputs split by a fresh
 marker (marks())."""
 
-__all__ = ["EMPTY_TREE", "REV_RE", "SKIP", "Marks", "g", "marks", "rev", "run"]
+__all__ = ["EMPTY_TREE", "REV_RE", "SKIP", "LostConnection", "Marks", "feed", "g", "marks", "rev", "run"]
 
 import re
 import shlex
+import subprocess
 
 from ..core.ssh import SshMaster
 from ..core.text import t
+from ..files import remote_fs
 from .git import BUILD_FILES, ENV, GitError, Marks, marks
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git's tree with nothing in it: the root commit's parent
@@ -31,3 +33,22 @@ def run(ssh: SshMaster, script: str, timeout: float = 120) -> str:
     if res.returncode != 0:
         raise GitError(res.stderr.strip() or res.stdout.strip() or t("backend.latex.gitFailed"))
     return res.stdout
+
+
+class LostConnection(GitError):
+    """The connection broke under a command: it may have run, half run, or still be running."""
+
+
+def feed(ssh: SshMaster, script: str, args: list[str], fields: list[str] | None = None,
+         timeout: float = 300) -> list[str]:
+    """Run a bash script with args and with fields on its stdin, each ended by a NUL (a file name can hold anything
+    else, and a list of them can be too long for a command). Its output, split the same way."""
+    data = b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in fields or [])
+    try:
+        res = remote_fs.pipe_raw(ssh, script, args, data, timeout)
+    except subprocess.TimeoutExpired as e:
+        raise LostConnection(t("backend.latex.gitFailed")) from e
+    if res.returncode:
+        said = res.stderr.decode("utf-8", "replace").strip() or t("backend.latex.gitFailed")
+        raise LostConnection(said) if res.returncode == 255 else GitError(said)
+    return res.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1]

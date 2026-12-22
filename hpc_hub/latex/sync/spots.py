@@ -7,7 +7,7 @@ from ..git import GitError
 def blocks(text: str) -> list[dict]:
     """The spots git could not settle in a file, with conflictStyle diff3. The top side is what came in (theirs),
     the bottom side yours: in a rebase your commit is the one replayed, when your changes come back they are the
-    patch."""
+    patch. In a file with Windows line ends git's marks have them too."""
     rows, out, i = text.split("\n"), [], 0
     while i < len(rows):
         if rows[i].startswith("<<<<<<<"):
@@ -16,7 +16,7 @@ def blocks(text: str) -> list[dict]:
             while i < len(rows) and not rows[i].startswith(">>>>>>>"):
                 if rows[i].startswith("|||||||"):
                     side = "base"
-                elif rows[i] == "=======" or rows[i].startswith("======= "):
+                elif rows[i].rstrip("\r") == "=======" or rows[i].startswith("======= "):
                     side = "mine"
                 else:
                     b[side].append(rows[i])
@@ -37,8 +37,10 @@ def resolve(text: str, picks: list[dict]) -> str:
         if rows[i].startswith("<<<<<<<"):
             b, p = found[n], picks[n]
             take = p.get("take")
+            end = "\r" if rows[i].endswith("\r") else ""
+            typed = [x.rstrip("\r") + end for x in str(p.get("text", "")).split("\n")]
             out += (b["mine"] if take == "mine" else b["theirs"] if take == "theirs"
-                    else b["mine"] + b["theirs"] if take == "both" else str(p.get("text", "")).split("\n"))
+                    else b["mine"] + b["theirs"] if take == "both" else typed)
             i, n = b["end"], n + 1
             continue
         out.append(rows[i])
