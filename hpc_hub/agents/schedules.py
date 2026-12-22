@@ -1,7 +1,9 @@
 """Agents that run a task on their own, e.g. every night at 02:00.
 
 Wulver has scrontab off, so each schedule is a batch job that waits (sbatch --begin) and first queues its
-next run. Files: ~/.hpc-hub/schedules/<name>/{schedule.json, task.md, run.sbatch, enabled, logs/}."""
+next run. Files: ~/.hpc-hub/schedules/<name>/{schedule.json, task.md, run.sbatch, enabled, runs/}, and for each run a
+new agent.XXXXXX/, the one folder there its agent may write in. An older HPC Hub kept the answers in logs/, where the
+agent could write: they are still listed, and nothing is written there any more."""
 
 import base64
 import json
@@ -15,12 +17,12 @@ from ..core import applog, hub_dir
 from ..core.config import AgentSettings, ComputeProfile
 from ..core.ssh import SshMaster, feed
 from ..core.text import t
-from .ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path
+from .ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path, whole
 from .catalog import BY_ID, Agent
 from .permissions import locked
 
 ROOT = ".hpc-hub/schedules"  # under $HOME
-MARK = "# hpc-hub script 3"  # in run.sbatch; raised when a saved schedule must get the new script (renew)
+MARK = "# hpc-hub script 5"  # in run.sbatch; raised when a saved schedule must get the new script (renew)
 LOCK = ".hpc-hub/schedules.lock"  # one save at a time: the phone and the computer may both be open
 JOB_PREFIX = "hpc-hub-sched-"
 ONCE_PREFIX = "hpc-hub-once-"  # Run now: a job that queues no next run, so it must not count as the one that waits
@@ -90,7 +92,7 @@ class Status:
     job_id: str = ""  # the queued or running job
     state: str = ""  # PENDING (waiting for its time) or RUNNING
     start: str = ""  # when the queued job will start
-    last_log: str = ""  # newest answer file in logs/
+    last_log: str = ""  # newest answer file in runs/ (or an older HPC Hub's logs/)
     last_run: int = 0
     old: bool = False  # its run.sbatch is from an older HPC Hub, without the checks this one makes
     problem: str = ""  # why it couldn't be given the new one (api/methods/schedules.py)
@@ -132,18 +134,20 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         'if [ -z "$WAITING" ] && [ -f "$DIR/enabled" ]; then',
         '  sbatch --quiet --begin="$(next_run)" "$DIR/run.sbatch"',
         "fi",
-        'OUT="$DIR/logs"',
-        f'{hub_dir.PRIVATE} && mkdir -p "$OUT"',  # ~/.hpc-hub only yours, even if something made it open before
+        f'{hub_dir.PRIVATE} && mkdir -p "$DIR/runs"',  # ~/.hpc-hub only yours, even if something made it open before
+        'find "$DIR" -mindepth 1 -maxdepth 1 -type d -name "agent.??????" -mtime +30 -exec rm -rf {} + 2>/dev/null',
+        'OUT=$(mktemp -d "$DIR/agent.XXXXXX") && export OUT || exit 1',
         f"cd {shell_path(s.folder)} || exit 1",
         NO_FSMONITOR,
-        'LOG="$OUT/$(date +%F-%H%M).md"',
+        'LOG="$DIR/runs/$(date +%F-%H%M).md"',
         OWN_FOLDER,
         'hpchub_own_folder > "$LOG" 2>&1 || exit 1  # its agent files are yours alone: the log says why not',
         f'{headless(agent, settings, chr(34) + "$DIR/task.md" + chr(34))} > "$LOG" 2>&1',
+        'rc=$?; rmdir "$OUT" 2>/dev/null; exit $rc',
     ])
-    lines = ["#!/bin/bash -l", f"#SBATCH --job-name={s.job_name}", '#SBATCH --output=logs/slurm-%j.out']
+    lines = ["#!/bin/bash -l", f"#SBATCH --job-name={s.job_name}", '#SBATCH --output=runs/slurm-%j.out']
     lines += slurm_args.sbatch_lines(replace(profile, time=limits.slurm_time(s.minutes)))
-    return "\n".join(lines + ["", body, ""])
+    return "\n".join(lines + ["", whole(body)])
 
 
 COMPUTE_INTS = ("cpus", "mem_gb", "gpus")
@@ -200,7 +204,7 @@ def save_command(s: Schedule) -> str:
               '{ [ -z "$old" ] || scancel --quiet $old || '
               '! squeue -h -j "$(echo $old | tr " " ,)" -t PENDING -o %i 2>/dev/null | grep -q .; }',
               'printf "%s\\n" "${job:-}"']
-    return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {d}/logs && chmod 700 {d} && "
+    return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {d}/runs && chmod 700 {d} && "
             + locked(" && ".join(steps), LOCK, "bash"))
 
 
@@ -222,10 +226,13 @@ def delete_command(s: Schedule) -> str:
     return f"scancel --quiet --name={names} {MINE} 2>/dev/null; rm -rf {folder_of(s.name)}"
 
 
-LIST = (f'for d in "$HOME"/{ROOT}/*/; do [ -f "$d/schedule.json" ] || continue; '
+# Shell: f = the newest answer in the schedule's folder $d; a plain file (the agent could write in an older logs/)
+NEWEST = ('f=$(ls -t "$d"/runs/*.md "$d"/logs/*.md 2>/dev/null | while IFS= read -r x; do '
+          'if [ -f "$x" ] && [ ! -L "$x" ]; then echo "$x"; break; fi; done)')
+LIST = (f'for d in "$HOME"/{ROOT}/*/; do d=${{d%/}}; [ -f "$d/schedule.json" ] || continue; '
         'echo "@@SCHED"; cat "$d/schedule.json"; echo; '
         f'grep -qsxF "{MARK}" "$d/run.sbatch" || echo "@@OLD"; '
-        'f=$(ls -t "$d"logs/*.md 2>/dev/null | head -1); [ -n "$f" ] && echo "@@LAST $(stat -c %Y "$f") $f"; '
+        f'{NEWEST}; ' '[ -n "$f" ] && echo "@@LAST $(stat -c %Y "$f") $f"; '
         "done; echo @@JOBS; "
         f'squeue -h -u "$USER" -o "%j|%i|%T|%S" 2>/dev/null | grep -e "^{JOB_PREFIX}" -e "^{ONCE_PREFIX}"; true')
 

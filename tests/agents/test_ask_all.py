@@ -35,13 +35,18 @@ def test_headless_flags():
          f'--add-dir "$OUT" --model opus --permission-mode acceptEdits {claude_note} '
          f'{" ".join(ask_all._TEXT)} < "$OUT/.p" ); }}')
     assert ask_all.headless(CODEX, AgentSettings(command="codex", effort="high"), p) == \
-        ("{ " + catalog.CODEX_NOTE_SET + 'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" '
-         f'-s workspace-write -c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; }}')
-    # the prompt on stdin, or a line naming its file: never on the command line
+        ("{ " + catalog.CODEX_NOTE_SET + ask_all._HELD + "if hpchub_held free </dev/null; then "
+         'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" -s workspace-write '
+         f'-c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; else hpchub_held codex codex '
+         f'-c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; fi; }}')
+    # the prompt on stdin, or a line naming a copy in the agent's own folder: never on the command line
+    copy, named = 'cat < "$OUT/.p" > "$OUT/request.md" && ', ask_all.pointer('"$OUT/request.md"')
     assert ask_all.headless(AGY, AgentSettings(command="agy"), p) == \
-        'agy --add-dir "$OUT" --mode accept-edits -p ' + ask_all.pointer(p)
+        (f"{{ {ask_all._HELD}hpchub_held free Antigravity </dev/null && {copy}"
+         'agy --add-dir "$OUT" --mode accept-edits -p ' + named + "; }")
     assert ask_all.headless(CURSOR, AgentSettings(command="cursor-agent"), p) == \
-        'cursor-agent -p --trust --add-dir "$OUT" ' + ask_all.pointer(p)
+        (f"{{ {ask_all._HELD}hpchub_held free Cursor </dev/null && {copy}"
+         'cursor-agent -p --trust --add-dir "$OUT" ' + named + "; }")
 
 
 def test_shell_path():
@@ -57,21 +62,26 @@ def test_script_is_valid_bash_and_has_rounds():
         assert subprocess.run(["bash", "-n"], input=text, text=True).returncode == 0
     assert one.count("wait") == 1 and two.count("wait") == 2
     assert "run claude.round2 " in two and "round2" not in one
-    prompts = [base64.b64decode(b).decode() for b in re.findall(r"printf %s (\S+) \| base64 -d", two)]
-    assert prompts[0] == _ask().prompt  # the user's prompt, untouched
-    assert any("write your complete answer as Markdown to ~/proj/.hpc-hub/ask/1/codex.md" in p for p in prompts)
-    assert any("Round 2" in p and "cursor.md (Cursor)" in p for p in prompts)
+    [asked] = re.findall(r"^printf %s (\S+) \| base64 -d", two, re.M)
+    assert base64.b64decode(asked).decode() == _ask().prompt  # the user's prompt, untouched
+    prompts = [base64.b64decode(b).decode() for b in re.findall(r"^run \S+ (\S+) ", two, re.M)]
+    assert len(prompts) == 8
+    assert all(f"as Markdown to {ask_all.HERE}/answer.md" in p for p in prompts)
+    assert any("Round 2" in p and f"in {ask_all.HERE}/round1: " in p and "cursor.md (Cursor)" in p for p in prompts)
 
 
 def test_script_runs_with_fake_agents(tmp_path):
-    """Fake agents: one writes its own file, one only prints. Both end up as <id>.md."""
+    """Fake agents: one writes its own file, one only prints. Both end up as <id>.md. In round 2 each finds both."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "claude").write_text('#!/bin/sh\necho "file answer" > "$OUT/claude.md"\n')
+    (bin_dir / "claude").write_text(
+        '#!/bin/sh\n{ [ ! -d "$OUT/round1" ] || cat "$OUT/round1/claude.md" "$OUT/round1/codex.md"; '
+        'echo "file answer"; } > "$OUT/answer.md"\n')
     (bin_dir / "codex").write_text('#!/bin/sh\necho "printed answer"\n')
     for f in bin_dir.iterdir():
         f.chmod(0o755)
-    ask = ask_all.Ask(str(tmp_path), str(tmp_path / "out"), "hi", [
+    (tmp_path / "proj").mkdir()
+    ask = ask_all.Ask(str(tmp_path / "proj"), str(tmp_path / "out"), "hi", [
         (CLAUDE, AgentSettings(command="claude")), (CODEX, AgentSettings(command="codex"))], discuss=True)
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
     wrote = subprocess.run(["bash", "-c", ask_all.write_command()], input=ask_all.script(ask), env=env, text=True,
@@ -83,6 +93,9 @@ def test_script_runs_with_fake_agents(tmp_path):
     out = tmp_path / "out"
     assert (out / "claude.md").read_text() == "file answer\n"
     assert (out / "codex.md").read_text() == "printed answer\n"
+    assert (out / "claude.round2.md").read_text() == "file answer\nprinted answer\nfile answer\n"
+    assert sorted(f.name for f in out.iterdir()) == sorted(
+        ["prompt.md"] + [f"{a}{r}.{x}" for a in ("claude", "codex") for r in ("", ".round2") for x in ("md", "log")])
     assert (out / "codex.round2.md").exists() and (out / "prompt.md").read_text() == "hi"
     assert "All done" in res.stdout
 

@@ -5,7 +5,7 @@ import posixpath
 from dataclasses import dataclass
 
 from ...core.text import t
-from .model import ROOT, check_id
+from .model import ROOT, UNKEPT, check_id
 
 STATES = ("starting", "waiting_for_node", "running", "done", "failed", "cancelled")
 LIST_SEP = "\x1e"
@@ -14,10 +14,12 @@ LIST_SEP = "\x1e"
 def list_command(limit: int = 30, ask_id: str = "") -> str:
     """meta.json and state of the newest asks (or only ask_id), separated by LIST_SEP."""
     pick = f"echo {check_id(ask_id)}/" if ask_id else f"ls -1d */ 2>/dev/null | sort -r | head -n {int(limit)}"
+    # plain files only: in an older HPC Hub's ask the agent could leave a link or a pipe under these names
     return (f'cd "$HOME"/{ROOT} 2>/dev/null && {pick} | '
-            f"while read -r d; do d=${{d%/}}; [ -f \"$d/meta.json\" ] || continue; cat \"$d/meta.json\"; "
-            f"printf '\\n{LIST_SEP}'; cat \"$d/state\" 2>/dev/null; echo; "
-            f"tail -n 1 \"$d/log\" 2>/dev/null | cut -c1-200; "
+            f"while read -r d; do d=${{d%/}}; is() {{ [ -f \"$d/$1\" ] && [ ! -L \"$d/$1\" ]; }}; "
+            f"is meta.json || continue; cat \"$d/meta.json\"; "
+            f"printf '\\n{LIST_SEP}'; ! is state || cat \"$d/state\"; echo; "
+            f"! is log || tail -n 1 \"$d/log\" | cut -c1-200; "
             f"printf '\\n{LIST_SEP}\\n'; done")
 
 
@@ -59,5 +61,7 @@ def parse_list(text: str) -> list[Status]:
         except ValueError:  # quiet: a run still being set up: listed next time
             continue
         state, _, last = parts[i + 1].lstrip("\n").partition("\n")
+        if state.strip() == UNKEPT:  # the log may be on the full disk too
+            state, last = "failed", t("backend.code.ask.unkept")
         out.append(status_of(meta, state, last if state.strip() == "failed" else ""))
     return out

@@ -179,7 +179,7 @@ def test_agent_lines_have_no_tools_and_the_choice():
     assert "--mode ask --model auto" in assist.agent_line(CURSOR, "cursor-agent", assist.Choice("cursor", "auto"))
     assert codex.endswith(' - < "$D/prompt.md"')  # the paper on stdin, never on the command line
     assert assist.agent_line(AGY, "agy", assist.Choice("agy", "", "low")).endswith(
-        "-p " + pointer('"$D/prompt.md"'))
+        "-p " + pointer('"$D/agent/prompt.md"'))  # a copy in its own folder
 
 
 def _fake(tmp_path, body: str):

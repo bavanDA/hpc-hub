@@ -2,6 +2,7 @@ import secrets
 import shlex
 from dataclasses import dataclass, field
 
+from ..core import git_look
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import built
@@ -15,8 +16,15 @@ PINNED = ("diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/
           "diff.relative=false", "diff.renames=true", "status.renames=true", "status.showUntrackedFiles=normal",
           "log.showSignature=false", "color.ui=false", "i18n.logOutputEncoding=UTF-8",
           "core.fsmonitor=", "safe.bareRepository=explicit")
-ENV = ("GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' "
-       "GIT_CONFIG_PARAMETERS=\"" + " ".join(f"'{p}'" for p in PINNED) + "\"")
+
+
+def _env(*settings: str) -> str:
+    return ("GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' "
+            "GIT_CONFIG_PARAMETERS=\"" + " ".join(f"'{p}'" for p in settings) + "\"")
+
+
+ENV = _env(*PINNED)
+NO_HOOKS = _env(*PINNED, "core.hooksPath=/dev/null")  # for what HPC Hub does by itself: ENV, and no hook in a folder
 LOG_FORMAT = "%h{FS}%ad{FS}%an{FS}%s"
 
 
@@ -194,7 +202,8 @@ def info(ssh: SshMaster, folder: str) -> RepoInfo:
     script = (f"{G} rev-parse --show-toplevel || exit 3; echo {sep}; "
               f"{G} branch --show-current; echo {sep}; "
               f"{G} remote -v; echo {sep}; "
-              f"{G} status --porcelain -z; echo {sep}; "
+              f"{ENV} {git_look.LOOK} {shlex.quote(folder)} status --porcelain {git_look.NOT_IN_SUBMODULES} -z; "
+              f"echo {sep}; "
               f"{G} log --date=short --pretty=format:{shlex.quote(m.fmt(LOG_FORMAT))} -n 200"
               " 2>/dev/null; true")  # a new repository has no commits yet: no history, not an error
     res = ssh.run(script, timeout=60)

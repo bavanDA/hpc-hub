@@ -11,6 +11,7 @@
 #     may run on the proposal's branch as soon as it is there; the agent can't change those (NEVER_PROPOSED)
 #  4. a proposed fix you merged goes out like any fix; one you closed gives the job up
 #  5. every job finished, or out of fixes: the agent's watcher stops itself
+{  # read whole before it starts
 set -u
 if [ $# -ne 2 ]; then echo "usage: watch.sh <run> <cluster>" >&2; exit 2; fi
 RUN=$1
@@ -67,8 +68,8 @@ agent() {  # agent <prompt file> <log name> <folder>: run the agent in folder (i
 }
 
 take() {  # take <name in $OUTD> <file> <KB>: a plain file of the agent's, smaller than that, copied out of its reach.
-  # Never what a link names (cp -P), and the copy is what is checked and used from then on
-  [ -n "$(find "$OUTD/$1" -prune -type f -size "-$3k" 2>/dev/null)" ] || return 1
+  # Never what a link names (cp -P) nor a file with a second name, and the copy is what is checked and used from then on
+  [ -n "$(find "$OUTD/$1" -prune -type f -links 1 -size "-$3k" 2>/dev/null)" ] || return 1
   timeout 60 cp -RP "$OUTD/$1" "$2" 2>/dev/null && [ -f "$2" ] && [ ! -L "$2" ]
 }
 
@@ -576,3 +577,4 @@ if [ -n "$JOBS" ] && [ "$all" = 1 ] && lock; then
   say "every job is done: the watcher stops"
 fi
 exit 0
+}

@@ -72,6 +72,7 @@ class World:
         fake.chmod(0o755)
         (self.home / "prompt.md").write_text("Why is the loss flat?\n")
         self.env = {"HOME": str(self.home), "OUT": str(self.home), "DIR": str(self.home), "D": str(self.home),
+                    "HPCHUB_RUN": str(self.home),
                     "PATH": os.pathsep.join([str(tmp_path / "bin"), *GNU_PATH, "/usr/bin", "/bin"])}
 
     def yours(self, settings):
@@ -109,15 +110,35 @@ def test_your_deny_and_ask_rules_still_count(world):
     assert perm["deny"] == ["Read(~/.ssh/**)", "Bash(rm:*)"] and perm["ask"] == ["Bash(scancel:*)"]
 
 
-def test_the_folders_claude_md_stays_as_it_is_and_an_answer_may_be_claude_md(world):
-    """Claude reads a rule without regard to case."""
+def test_the_folders_claude_md_files_stay_as_they_are(world):
+    """Wherever the agent's own folder is: no answer has that name."""
     def denied(out):
         assert world.run(OUT=str(out)).returncode == 0
         return json.loads((world.home / "settings-given").read_text())["permissions"]["deny"]
     (world.project / "out").mkdir()
     (world.project / "out" / "prompt.md").write_text("x")
     top, below = f"Edit(/{world.project}/CLAUDE.md)", f"Edit(/{world.project}/**/CLAUDE.md)"
-    assert denied(world.home) == [top, below] and denied(world.project / "out") == [top]
+    assert denied(world.home) == [top, below] and denied(world.project / "out") == [top, below]
+
+
+@pytest.mark.parametrize("cwd, out, open_", [
+    ("runs/r1/fix/g00", "runs/r1/agent-out", True), ("runs/r1/fix/g00/src", "runs/r1/agent-out", True),
+    ("runs/r1", "runs/r1/agent-out", False), ("runs/r1/fix", "runs/r1/agent-out", False),
+    ("runs/r1/fix/g00", "runs/r2/agent-out", False), ("runs/r1/sync", "runs/r1/agent-out", False),
+    ("runs/r1/fix/g00", "runs/r1/logs", False), ("schedules/fix/x", "schedules/agent-out", False),
+    ("asks/a1/fix/x", "asks/a1/agent-out", False), ("runs/r1/fix/g00", "", False)])
+def test_of_hpc_hubs_folder_a_run_may_change_only_the_copy_made_for_it(world, cwd, out, open_):
+    hub = world.home / ".hpc-hub"
+    (hub / cwd).mkdir(parents=True)
+    if out:
+        (hub / out).mkdir(parents=True, exist_ok=True)
+    line = ask_all.headless(CLAUDE, ON, '"$HOME/prompt.md"')
+    res = subprocess.run(["bash", "-c", line], cwd=hub / cwd, timeout=60, capture_output=True, text=True,
+                         env={**world.env, "OUT": str(hub / out) if out else ""})
+    assert res.returncode == 0, res.stderr
+    denied = json.loads((world.home / "settings-given").read_text())["permissions"]["deny"]
+    kept = any(fits("/" + r[len("Edit("):-1].lstrip("/"), hub / cwd / "job.sh") for r in denied)
+    assert kept == (not open_), denied
 
 
 def fits(rule, path):
@@ -564,6 +585,7 @@ def _whole_runs(world):
     (world.home / ".hpc-hub" / "schedules" / "nightly" / "task.md").write_text("hi")
     a = asks.Ask(id="20261219-101500-ab12", agent="claude", agent_name="Claude", kind="free",
                  path=str(world.project / "main.py"), question="go")
+    (world.home / asks.ROOT / a.id).mkdir(parents=True)  # start_command makes it
     return {"Ask all": ask_all.script(ask),
             "a schedule": "export HPCHUB_ONCE=1\n" + schedules.script(s, CLAUDE, ON, ComputeProfile()),
             "a code ask": asks.script(a, code_ask.agent_command(CLAUDE, ON)),

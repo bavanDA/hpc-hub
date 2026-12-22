@@ -183,6 +183,15 @@ def test_a_note_swapped_for_a_link_while_it_is_pushed_is_not_read(w):
     assert "only yours" not in w.shared("notes.md") and "what I changed" in w.shared("notes.md")
 
 
+def test_a_file_with_a_second_name_elsewhere_is_not_read(w):
+    secret = w.fake("wulver") / "secret"
+    secret.write_text("--mem=7G only yours\n")
+    script(w, f'ln {secret} "$OUT/note.md"; ln {secret} "$OUT/opts/g00"\n')
+    fails_on(w, "bouchet")
+    watch(w)
+    assert "sizes" in gave_up(w) and w.shared("opts/g00") == "" and "only yours" not in w.shared("notes.md")
+
+
 @pytest.mark.parametrize("make", ['mkfifo "$OUT/note.md"', 'mkdir "$OUT/note.md"',
                                   'head -c 5000000 /dev/zero | tr "\\0" a > "$OUT/note.md"'],
                          ids=["fifo", "folder", "huge"])

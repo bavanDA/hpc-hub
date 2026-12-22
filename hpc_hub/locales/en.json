@@ -757,7 +757,7 @@
       "askFirst": "Ask first",
       "unlocked": "Unlocked",
       "others": "ChatGPT and Antigravity ask before running commands.",
-      "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs and commit), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md.",
+      "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md. Antigravity and Cursor have no sandbox in these runs: there they can change every file that you can.",
       "reload": "Reload from the cluster",
       "lockOffAsk": "Turn off the passcode lock on {name}?",
       "keepLock": "Keep the lock",
@@ -4729,6 +4729,7 @@
           "other": "{n} saved versions · {label}"
         },
         "since": "since {time}",
+        "noneByItself": "HPC Hub saves no versions by itself here. Git has a filter set other than Git LFS, and saving a version would start it each time. Commit to keep your work.",
         "beforeCommit": "before this commit",
         "notCommitted": "Not committed yet",
         "putAside": {
@@ -5718,6 +5719,7 @@
         "pickTo": "Pick the To version in the list.",
         "noBranch": "no branch",
         "since": "since {time}",
+        "noneByItself": "HPC Hub saves no versions by itself here. Git has a filter set other than Git LFS, and saving a version would start it each time. Commit to keep your work.",
         "beforeCommit": "before this commit",
         "putAside": "Put aside for the push",
         "saved": "saved {when}",
@@ -6033,7 +6035,7 @@
         "runWithoutAskingNote": "Anything not allowed here asks you first.",
         "unlocked": "Unlocked",
         "othersAsk": "ChatGPT and Antigravity ask before running commands.",
-        "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs and commit), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md.",
+        "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md. Antigravity and Cursor have no sandbox in these runs: there they can change every file that you can.",
         "reload": "Reload from the cluster",
         "turnOffTitle": "Turn off the passcode lock on {cluster}?",
         "keepLock": "Keep the lock",
@@ -7979,6 +7981,7 @@
         "ready": "Answer ready",
         "failedWhy": "Didn't finish: {why}",
         "failed": "Didn't finish",
+        "unkept": "HPC Hub could not keep what the agent left. Your disk on the cluster may be full. Files the agent changed may still be as it left them.",
         "stopped": "Stopped",
         "theAgent": "The agent"
       },

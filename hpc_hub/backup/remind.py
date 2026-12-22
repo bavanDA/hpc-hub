@@ -45,7 +45,7 @@ def scheduled_script(s: schedules.Schedule, profile: ComputeProfile) -> str:
     lines = [
         "#!/bin/bash -l",
         f"#SBATCH {slurm_args.directive('--job-name=' + s.job_name)}",
-        "#SBATCH --output=logs/slurm-%j.out",
+        "#SBATCH --output=runs/slurm-%j.out",
         *slurm_args.sbatch_lines(profile),
         "",
         f"SDIR={schedules.folder_of(s.name)}",

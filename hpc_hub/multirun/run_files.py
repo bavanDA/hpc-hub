@@ -38,7 +38,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from ..agents.ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path
+from ..agents.ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path, whole
 from ..agents.catalog import BY_ID, CLAUDE, CODEX, CODEX_NOTE, CODEX_NOTE_SET, Agent
 from ..compute import limits, slurm_args
 from ..core.config import AgentSettings, ComputeProfile
@@ -290,8 +290,7 @@ def submit_script(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
     return "\n".join(lines)
 
 
-AGENT_HEAD = ("#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
-              'export PATH="$HOME/.local/bin:$PATH"')
+AGENT_HEAD = "#!/bin/sh\n# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).\n"
 
 
 def _program(command: str, agent: Agent) -> tuple[str, list[str]]:
@@ -338,14 +337,14 @@ def agent_script(agent_id: str, settings: AgentSettings) -> str:
     agent = BY_ID.get(agent_id, CLAUDE)
     if agent not in (CLAUDE, CODEX):
         agent = CLAUDE
-    head = [*AGENT_HEAD, NO_FSMONITOR, OWN_FOLDER,
+    head = ['export PATH="$HOME/.local/bin:$PATH"', NO_FSMONITOR, OWN_FOLDER,
             'hpchub_own_folder ${OUT:+"$OUT"} || exit 1  # what it would load, and its folder: only yours']
     if agent is CODEX:
-        return "\n".join([*head, _watcher_codex(settings), ""])
+        return AGENT_HEAD + whole("\n".join([*head, _watcher_codex(settings)]))
     base, said = _program(settings.command, CLAUDE)
     s = replace(settings, mode="acceptEdits", command=f"{base} {CLAUDE_ALONE}")
-    return "\n".join([*head, *said, headless(agent, s, '"$1"', denied=tuple(CLAUDE_DENIED.split(",")),
-                                             tools=CLAUDE_TOOLS), ""])
+    return AGENT_HEAD + whole("\n".join([*head, *said, headless(agent, s, '"$1"', denied=tuple(
+        CLAUDE_DENIED.split(",")), tools=CLAUDE_TOOLS)]))
 
 
 def conf(run: dict, cluster_id: str, watcher: str) -> str:

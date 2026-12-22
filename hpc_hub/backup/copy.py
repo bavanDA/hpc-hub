@@ -205,7 +205,8 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
 def start_command(scan_id: str, mode: str, job: str, rules: str = "") -> str:
     """Write the job (and for the trial run the rules and the filter) into the scan's folder, then submit it."""
     d = folder(scan_id)
-    steps = [f"cd {d}"]
+    # HPC Hub makes no links or pipes in there; in an older one's scan the agent could, under a name written to below
+    steps = [f"cd {d}", r"find . -mindepth 1 -maxdepth 1 \( -type l -o -type p -o -type f -links +1 \) -delete"]
     if mode == "dry":
         steps += [f"printf %s {shlex.quote(_b64(rules))} | base64 -d > rules.json",
                   f"printf %s {shlex.quote(_b64(remote_source('listfilter')))} | base64 -d > listfilter.py",

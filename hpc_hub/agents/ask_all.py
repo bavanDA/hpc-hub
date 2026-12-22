@@ -11,7 +11,7 @@ from pathlib import Path
 from ..core import hub_dir
 from ..core.config import AgentSettings
 from . import permissions
-from .catalog import AGY, CLAUDE, CLAUDE_NOTE, CLAUDE_NOTE_SET, CODEX, CODEX_NOTE, CODEX_NOTE_SET, CURSOR, Agent
+from .catalog import AGY, CLAUDE, CLAUDE_NOTE, CLAUDE_NOTE_SET, CODEX, CODEX_NOTE, CODEX_NOTE_SET, Agent
 
 
 @dataclass
@@ -49,6 +49,24 @@ OWN_FOLDER = ("hpchub_own_folder() {\n"
 # monitor (core.fsmonitor): -c for the run's own git (any version), GIT_CONFIG_* for the agent's (git 2.31+)
 NO_FSMONITOR = ('git() { command git -c core.fsmonitor=false "$@"; }\n'
                 "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false")
+
+
+# HPC Hub's scripts go on after the agent ended, and they aren't in its sandbox. So the agent gets one folder of its
+# own ($OUT: --add-dir, and what its sandbox may write), new for each run, and HPC Hub's own files lie elsewhere, where
+# no agent writes. hpchub_answers takes what the agent left there, as plain files only, and is the one way to write in
+# a folder the agent could change: guard_files/answers.py says how.
+ANSWERS_FILE = OWN_FOLDER_FILE.with_name("answers.py")
+ANSWERS = f'hpchub_answers() {{ {_python(ANSWERS_FILE)} "$@"; }}'
+
+
+FULL_PATHS = ('hb_p=; hb_i=$IFS; IFS=:; set -f; for hb_d in $PATH; do case $hb_d in /*) hb_p=$hb_p${hb_p:+:}$hb_d ;; '
+              'esac; done; set +f; IFS=$hb_i; export PATH="$hb_p"')
+
+
+def whole(script: str) -> str:
+    """The script so that bash reads all of it before it starts: what is changed in the file later never runs. A
+    program is never taken from the folder it works in (a part of PATH like "." is left out)."""
+    return "{\n" + FULL_PATHS + "\n" + script.rstrip("\n") + "\nexit\n}\n"
 
 
 def shell_path(path: str) -> str:
@@ -101,6 +119,10 @@ AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.local.md", "AGENTS.
 HEADLESS_DENIED = tuple(f"Edit({at}/{p})" for at in (".", "**") for p in AGENT_FILES)
 HEADLESS_FILE = OWN_FOLDER_FILE.with_name("headless.py")
 HEADLESS_SETUP = _python(HEADLESS_FILE, TRASH=(permissions.FILES / "trash").read_text(encoding="utf-8"))
+# For the other agents: whether the folder is your home, or holds what later runs read or run (headless.py: held).
+# Codex then runs in a sandbox that keeps it as it is; nothing does that for Antigravity and Cursor, whose own sandbox
+# is for commands only and leaves your dot files open, so they don't start there
+_HELD = f'hpchub_held() {{ {_python(HEADLESS_FILE)} "$@"; }}; '
 _OWN = '"$hpchub_own"'  # the private folder headless.py made: settings.json, and instructions.md when there are any
 _NOT_KEPT = ("HPC Hub: Claude runs here with nobody watching: your deny rules, hooks, sign-in and CLAUDE.md "
              "count; your other allow rules, skills, plugins, MCP servers and own subagents are not used.")
@@ -139,21 +161,24 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
     after `cd x &&`, redirect it, or run it with bash -c. It ends with an error, and Claude isn't started, when
     your settings.json can't be read (headless.py).
     The prompt is not passed as a command-line argument: Claude
-    (-p) and Codex (exec -) read it on stdin; Antigravity and Cursor get a line that names the file."""
+    (-p) and Codex (exec -) read it on stdin; Antigravity and Cursor get a line that names a copy in their own folder.
+    $OUT must be that: a folder new for this run, with nothing of HPC Hub's in it."""
     base = s.command.strip() or agent.id
     stdin = f"< {prompt_file}"
     if agent is CODEX:
-        args = ["--no-daemon", "exec", "--skip-git-repo-check", "--add-dir", '"$OUT"']
-        args += ["-s", "workspace-write"]
-        if s.effort:
-            args += ["-c", shlex.quote(f"model_reasoning_effort={s.effort}")]
-        return "{ " + CODEX_NOTE_SET + " ".join([base, *args, *CODEX_NOTE, "-", stdin]) + "; }"
+        args = ["--no-daemon", "exec", "--skip-git-repo-check", "--add-dir", '"$OUT"', "-s", "workspace-write"]
+        end = ["-c", shlex.quote(f"model_reasoning_effort={s.effort}")] if s.effort else []
+        end += [*CODEX_NOTE, "-", stdin]
+        return ("{ " + CODEX_NOTE_SET + _HELD + "if hpchub_held free </dev/null; then " + " ".join([base, *args, *end])
+                + "; else " + " ".join(["hpchub_held codex", shlex.quote(base), *end]) + "; fi; }")
     # nobody is there to answer prompts: let it edit files (commands follow the cluster's allow list)
     mode = {CLAUDE: "acceptEdits", AGY: "accept-edits"}
     s = replace(s, mode=s.mode or mode.get(agent, ""))
     opts = [a for o in agent.options for a in o.args(getattr(s, o.key))]
+    asked = '"$OUT/request.md"'
+    alone = (f"{{ {_HELD}hpchub_held free {shlex.quote(agent.name)} </dev/null && cat {stdin} > {asked} && ")
     if agent is AGY:  # agy's -p takes the prompt as its value, so it goes last
-        return " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(prompt_file)])
+        return alone + " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(asked)]) + "; }"
     if agent is CLAUDE:  # denied: more tools it may never use (Bash, for the backup scan); tools: in place of yours
         alone = ["--setting-sources", "''", "--strict-mcp-config", "--settings", f'{_OWN}/"$hpchub_set".json',
                  "--allowedTools", HEADLESS_TOOLS if tools is None else shlex.quote(tools),
@@ -161,11 +186,11 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
         trash = tools is None and "Bash" not in denied
         line = " ".join([base, "-p", *alone, "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, *_TEXT, stdin])
         return "{ " + CLAUDE_NOTE_SET + _start(base, trash) + line + " ); }"
-    if agent is CURSOR:
-        args = ["-p", "--trust", "--add-dir", '"$OUT"']
-    else:
-        args = ["-p"]
-    return " ".join([base, *args, *opts, pointer(prompt_file)])
+    return alone + " ".join([base, "-p", "--trust", "--add-dir", '"$OUT"', *opts, pointer(asked)]) + "; }"
+
+
+RUNS = ".hpc-hub/ask-runs"  # under $HOME: new folders for each ask, one for its run.sh and one for the run itself
+HERE = "@@HPCHUB_OUT@@"  # in a prompt: the agent's own folder, known when the run starts
 
 
 def round1_prompt(ask: Ask, agent: Agent) -> str:
@@ -173,17 +198,17 @@ def round1_prompt(ask: Ask, agent: Agent) -> str:
     return (f"{ask.prompt.strip()}\n\n---\n"
             f"You are {agent.name}, one of several AI agents ({names}) answering this same request in parallel. "
             f"Work in {ask.folder}. When you are done, write your complete answer as Markdown to "
-            f"{ask.out}/{agent.id}.md. Do not change the other files in {ask.out}.\n")
+            f"{HERE}/answer.md.\n")
 
 
 def round2_prompt(ask: Ask, agent: Agent) -> str:
     names = ", ".join(a.name for a, _ in ask.agents)
     files = ", ".join(f"{a.id}.md ({a.name})" for a, _ in ask.agents)
     return (f"Round 2. These agents answered the request below: {names}.\n"
-            f"Their answers are in {ask.out}: {files}. Yours is {agent.id}.md.\n"
+            f"Their answers are in {HERE}/round1: {files}. Yours is {agent.id}.md.\n"
             "Read all of them. Say where you agree, where you disagree and why, and what the others missed. "
             "Then give your improved final answer.\n"
-            f"Write it as Markdown to {ask.out}/{agent.id}.round2.md. Do not change the other files.\n\n"
+            f"Write it as Markdown to {HERE}/answer.md.\n\n"
             f"The request was:\n\n{ask.prompt.strip()}\n")
 
 
@@ -192,32 +217,51 @@ def _b64(text: str) -> str:
 
 
 def script(ask: Ask) -> str:
-    """The bash script that runs both rounds and keeps answers in ask.out."""
-    lines = ["set -u", "umask 077", NO_FSMONITOR, f"OUT={shell_path(ask.out)}", 'mkdir -p "$OUT"',
-             f"cd {shell_path(ask.folder)} || exit 1", OWN_FOLDER,
-             'hpchub_own_folder "$OUT" || exit 1',  # the answers' folder too: only yours
-             f"printf %s {_b64(ask.prompt)} | base64 -d > \"$OUT/prompt.md\"",
-             "run() {  # run <name> <command>: output goes to <name>.log, and to <name>.md if the agent wrote none",
+    """The bash script that runs both rounds. ask.out, which may lie in the project the agents work in, only gets
+    copies: HPC Hub's files (prompts, logs, answers) are in a new folder of its own ($HPCHUB_RUN) below ~/.hpc-hub,
+    and in there each agent has one for itself for each round."""
+    lines = ["set -u", "umask 077", NO_FSMONITOR, f"ANSWERS={shell_path(ask.out)}", 'mkdir -p "$ANSWERS"',
+             f"cd {shell_path(ask.folder)} || exit 1", OWN_FOLDER, ANSWERS,
+             'hpchub_own_folder "$ANSWERS" || exit 1',  # the answers' folder too: only yours
+             f'{hub_dir.PRIVATE} && mkdir -p "$HOME"/{RUNS} && HPCHUB_RUN=$(mktemp -d "$HOME"/{RUNS}/XXXXXXXXXX) || '
+             "exit 1",
+             "export HPCHUB_RUN",
+             'hpchub_answers mark "$ANSWERS" "$HPCHUB_RUN/answers.json" || exit 1',
+             'give() { hpchub_answers give "$HPCHUB_RUN/answers.json" "$HPCHUB_RUN/$1" "$1"; }',
+             f"printf %s {_b64(ask.prompt)} | base64 -d > \"$HPCHUB_RUN/prompt.md\"",
+             "give prompt.md || exit 1",
+             "run() {  # run <name> <prompt> <command>: <name>.log: its output, also <name>.md if it wrote none",
+             '  OUT=$HPCHUB_RUN/$1; export OUT',
+             '  P=$(printf %s "$2" | base64 -d)',
+             f'  printf "%s\\n" "${{P//{HERE}/"$OUT"}}" > "$HPCHUB_RUN/$1.prompt"',
              '  echo "$(date +%H:%M:%S)  $1 started"',
-             '  bash -c "$2" > "$OUT/$1.log" 2>&1 </dev/null',
+             '  bash -c "$3" > "$HPCHUB_RUN/$1.log" 2>&1 </dev/null',
              '  rc=$?',
-             '  [ -s "$OUT/$1.md" ] || cp "$OUT/$1.log" "$OUT/$1.md"',
+             '  hpchub_answers take "$OUT" answer.md "$HPCHUB_RUN/$1.md"',
+             '  [ -s "$HPCHUB_RUN/$1.md" ] || cp "$HPCHUB_RUN/$1.log" "$HPCHUB_RUN/$1.md"',
+             '  give "$1.log"; give "$1.md" || echo "The answer of $1 stays in $HPCHUB_RUN/$1.md"',
              '  echo "$(date +%H:%M:%S)  $1 finished (exit $rc)"',
-             "}",
-             "export OUT"]
+             "}"]
     rounds = [("", round1_prompt)] + ([(".round2", round2_prompt)] if ask.discuss else [])
     for n, (suffix, make) in enumerate(rounds, 1):
         lines.append(f'echo "Round {n}: {", ".join(a.name for a, _ in ask.agents)}"')
+        for agent, _ in ask.agents:  # new, and filled before its agent starts
+            own = f'"$HPCHUB_RUN/{agent.id}{suffix}"'
+            lines.append(f"mkdir {own} || exit 1")
+            if suffix:
+                told = " ".join(f'"$HPCHUB_RUN/{a.id}.md"' for a, _ in ask.agents)
+                lines.append(f"mkdir {own}/round1 && cp {told} {own}/round1/")
         for agent, s in ask.agents:
-            pfile = f'"$OUT/.prompt.{agent.id}{suffix}"'
-            lines.append(f"printf %s {_b64(make(ask, agent))} | base64 -d > {pfile}")
-            lines.append(f"run {agent.id}{suffix} {shlex.quote(headless(agent, s, pfile))} &")
+            line = headless(agent, s, f'"$HPCHUB_RUN/{agent.id}{suffix}.prompt"')
+            lines.append(f"run {agent.id}{suffix} {_b64(make(ask, agent))} {shlex.quote(line)} &")
         lines.append("wait")
-    lines += ['echo', 'echo "All done. Answers are in $OUT:"', 'ls -1 "$OUT"/*.md']
-    return "\n".join(lines) + "\n"
+    # once more: an agent that works in the project could change the copies there while the others still ran
+    names = " ".join(f"{a.id}{suffix}" for suffix, _ in rounds for a, _ in ask.agents)
+    lines += ["give prompt.md", f'for n in {names}; do give "$n.log"; give "$n.md"; done']
+    lines += ['echo', 'echo "All done. Answers are in $ANSWERS:"', 'ls -1 "$ANSWERS"/*.md']
+    return whole("\n".join(lines))
 
 
-RUNS = ".hpc-hub/ask-runs"  # under $HOME: one new folder per ask, for its run.sh
 RUN_DIR = r"/[^\s'\"\\$`]+/\.hpc-hub/ask-runs/[A-Za-z0-9]{10}"  # what write_command prints
 
 
@@ -230,10 +274,11 @@ def run_dir_in(printed: str) -> str:
 def write_command() -> str:
     """Puts run.sh (it holds the prompt) from stdin in a new folder of its own with a name nobody can guess, under
     ~/.hpc-hub (only yours), not in the answers' folder (which may be a shared project's); prints that folder.
-    A month-old run.sh goes."""
+    Month-old files go, and the folders they leave empty (one an agent works in may be empty for hours)."""
     runs = f'"$HOME"/{RUNS}'
     return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {runs} && chmod 700 {runs} && "
-            f"{{ find {runs} -mindepth 2 -maxdepth 2 -type f -mtime +30 -delete 2>/dev/null; "
+            f"{{ find {runs} -mindepth 2 ! -type d -mtime +30 -delete 2>/dev/null; "
+            f"find {runs} -mindepth 2 -type d -empty -mtime +30 -delete 2>/dev/null; "
             f"find {runs} -mindepth 1 -maxdepth 1 -type d -empty -mmin +60 -delete 2>/dev/null; true; }} && "
             f'D=$(mktemp -d {runs}/XXXXXXXXXX) && cat > "$D/run.sh" && printf "%s\\n" "$D"')
 

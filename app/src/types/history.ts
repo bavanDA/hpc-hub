@@ -36,6 +36,7 @@ export type GitState = {
   changes: Change[]
   saved: SavedSetting
   saved_at: number
+  saved_why?: '' | 'filter'  // why no version is saved by itself: a git filter other than Git LFS'
   syncing: boolean
   remotes: string[]
 }
