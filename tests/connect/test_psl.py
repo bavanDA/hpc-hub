@@ -67,7 +67,8 @@ def sso():
     with pytest.MonkeyPatch.context() as mp:
         mp.setitem(sys.modules, "gi", gi)
         mp.setitem(sys.modules, "gi.repository", repo)
-        spec = importlib.util.spec_from_file_location("sso_alone", SSO)
+        # its own module name, so mutmut knows its functions; never put in sys.modules, so nothing else gets this copy
+        spec = importlib.util.spec_from_file_location("hpc_hub.connect.sso", SSO)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     return module

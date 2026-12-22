@@ -446,3 +446,17 @@ def test_strykers_backup_of_app_is_outside_app():
     tested (PR #70). The backup goes to the runner's temp folder, which no test run looks in."""
     run = code(job("typescript"))
     assert '--tempDirName "$RUNNER_TEMP/stryker-tmp"' in run
+
+
+def test_tests_that_read_a_source_files_text_get_it_without_the_mutants():
+    """Many app tests read a file's text (?raw). Stryker writes its mutants into that same file, so for a pull request
+    that changed ChatView.tsx they failed in its first run and no mutant was tested (PRs #90 and #91)."""
+    run = code(job("typescript"))
+    copy, stryker = run.index('cp -R src "$MUTATION_SOURCES"'), run.index("/stryker run")
+    assert run.index('export MUTATION_SOURCES="$RUNNER_TEMP/app-src"') < copy < stryker  # before any mutant is written
+    assert "stryker run .stryker-ci/stryker.config.json --inPlace" in run
+    folder = Path(__file__).resolve().parents[1] / ".github" / "ci" / "mutation"
+    config = json.loads((folder / "stryker.config.json").read_text(encoding="utf-8"))
+    assert config == {"testRunner": "vitest", "vitest": {"configFile": ".stryker-ci/vitest.config.mjs"}}
+    vitest = (folder / "vitest.config.mjs").read_text(encoding="utf-8")
+    assert "import app from '../vite.config.ts'" in vitest and "query !== 'raw'" in vitest

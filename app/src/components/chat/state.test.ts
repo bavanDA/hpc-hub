@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import real from './fixtures/stop-and-rewind.json'
-import { items, type ReadAnswer } from './model'
-import { empty, merge, older } from './state'
+import { items, type ReadAnswer, type Screen } from './model'
+import { empty, merge, older, sameScreen } from './state'
 
 const F = '~/.claude/projects/-home-jdoe-proj/3f2a9c1e.jsonl'
 
@@ -117,5 +117,29 @@ describe('stopping, editing and going back (2026-11-22 report)', () => {
     const ev = [{ kind: 'user' as const, id: 'u1', text: 'a', line: 'u1' }, { kind: 'text' as const, id: 't', text: 'ok', line: 't' },
       { kind: 'user' as const, id: 'u2', text: 'b', line: 'u2' }]
     expect(items(ev, '', '', { u1: 's1', t: 'u1', u2: 's1' }).some((i) => i.kind === 'user' && i.again)).toBe(false)
+  })
+})
+
+describe('a look that found nothing new', () => {  // 2026-12-21: a long chat was worked out again every 1.5 s, idle or not
+  const first = merge(empty(), { file: 'a', offset: 10, start: 0, now: { model: 'claude-opus-5-6', effort: 'high' },
+    events: [{ kind: 'user', id: 'u', text: 'hi' }], links: [['u', '']] })
+  it('leaves the state as it is, so nothing is drawn again', () => {
+    expect(merge(first, { file: 'a', offset: 10, start: 10, cwd: '', events: [], links: [], now: {} })).toBe(first)
+  })
+  it('keeps the events and links when only the place in the file moved on', () => {
+    const next = merge(first, { file: 'a', offset: 20, start: 10, events: [], links: [] })
+    expect(next.offset).toBe(20)
+    expect(next.events).toBe(first.events)
+    expect(next.links).toBe(first.links)
+  })
+  it('clears an error, and waiting, all the same', () => {
+    const r = { file: 'a', offset: 10, events: [], links: [] }
+    expect(merge({ ...first, error: 'timed out' }, r).error).toBe('')
+    expect(merge(empty(), { waiting: true }).waiting).toBe(true)
+  })
+  it('keeps the same screen object while the screen says the same', () => {
+    const was: Screen = { busy: false, mode: 'auto', ask: null, agents: [] }
+    expect(sameScreen(was, { ...was, agents: [] })).toBe(was)
+    expect(sameScreen(was, { ...was, busy: true })).toEqual({ ...was, busy: true })
   })
 })

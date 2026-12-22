@@ -12,22 +12,31 @@ export type State = { events: ChatEvent[]; file: string; offset: number; trimmed
 export const empty = (): State => ({ events: [], file: '', offset: -1, trimmed: false, waiting: true, unknown: false,
   cwd: '', screen: null, error: '', since: 0, start: 0, older: [], links: {}, using: { model: '', effort: '' } })
 
-/** Merge one read into the state: new events after the old, a new file after a note. */
+/** Merge one read into the state: new events after the old, a new file after a note. A read that brought nothing new
+ * gives the same state back, and one without events or links keeps the lists it had: the view works its rows out from
+ * them, and did so for the whole chat every 1.5 s while nothing happened (2026-12-21 report: a long chat was slow). */
 export function merge(s: State, r: ReadAnswer): State {
   if (r.waiting) return { ...s, waiting: !s.file, unknown: !!r.unknown, error: '', cwd: s.cwd || r.cwd || '' }
   const switched = !!s.file && !!r.file && r.file !== s.file
   const events = r.reset ? [] : s.events
-  const links = r.reset || switched ? {} : { ...s.links }  // a new file links only its own lines
-  for (const [line, before] of r.links ?? []) links[line] = before
+  let links = r.reset || switched ? {} : s.links  // a new file links only its own lines
+  if (r.links?.length) links = { ...links, ...Object.fromEntries(r.links) }
   const note: ChatEvent[] = switched ? [{ kind: 'note', id: `new-${r.file}`, text: t('terminals.chat.newConversation') }] : []
-  const seen = new Set(events.map((e) => e.id))
-  const fresh = (r.events ?? []).filter((e) => !seen.has(e.id))
+  const seen = r.events?.length ? new Set(events.map((e) => e.id)) : null
+  const fresh = seen ? r.events!.filter((e) => !seen.has(e.id)) : []
   const using = { model: r.now?.model || s.using.model, effort: r.now?.effort || s.using.effort }
   const begun = !s.file || switched || !!r.reset  // this read is the first of its file: its start is the file's
-  return { ...s, using, waiting: false, unknown: false, error: '', file: r.file ?? s.file, offset: r.offset ?? s.offset,
-    trimmed: s.file ? s.trimmed : !!r.trimmed, cwd: r.cwd || s.cwd, events: [...events, ...note, ...fresh], links,
+  const next: State = { ...s, using: using.model === s.using.model && using.effort === s.using.effort ? s.using : using,
+    waiting: false, unknown: false, error: '', file: r.file ?? s.file, offset: r.offset ?? s.offset,
+    trimmed: s.file ? s.trimmed : !!r.trimmed, cwd: r.cwd || s.cwd,
+    events: note.length || fresh.length ? [...events, ...note, ...fresh] : events, links,
     start: begun ? r.start ?? 0 : s.start, older: begun ? [] : s.older }
+  return (Object.keys(next) as (keyof State)[]).every((k) => next[k] === s[k]) ? s : next
 }
+
+/** The screen as it was when the new look says the same, so the view has nothing to draw. */
+export const sameScreen = (was: Screen | null, now: Screen): Screen =>
+  was && JSON.stringify(was) === JSON.stringify(now) ? was : now
 
 /** What came before the earliest event held, read on a scroll to the top: in front of the rest. Nothing read and
  * no way further back (a line too long to read): start 0, so the view asks no more, and the note stays. asked: the

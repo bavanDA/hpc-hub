@@ -35,7 +35,7 @@ import { arrive, history, rises, type Arrivals } from './arrivals'
 import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft, type Sent } from './draft'
 import { kept, placeOf, type Place } from './keepPlace'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
-import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODELS, MODES, modelFamily, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
+import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn, needsLoginPrompt } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
 import { previewable } from './fileKind'
@@ -305,7 +305,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
+  const { state, landed, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
@@ -412,7 +412,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   }
   if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
-    state.waiting ? null : state.events)
+    state.waiting ? null : landed)
   const live = useRef(false)
   live.current = !seen.current.quiet
   const rise = (id: string) => rises(seen.current!, id) && !swapped.current.has(id) ? ' chat-in' : ''
@@ -787,7 +787,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     {agent.id === 'agy' && modeGroup}
   </>
   const controls = agent.id === 'codex' ? (codexMenus || codexModel) : agent.controls && <>
-        <Menu label={t('terminals.chat.view.model')} value={model || modelFamily(used.model)} choices={MODELS} note={t('terminals.chat.view.sends', { command: '/model', who })}
+        <Menu label={t('terminals.chat.view.model')} value={model || modelFamily(used.model)} choices={modelsNow(used.model)} note={t('terminals.chat.view.sends', { command: '/model', who })}
           onPick={(v) => { setModel(v); send(`/model ${v}`).catch(fail) }} />
         <Menu label={t('terminals.chat.view.effort')} value={effort || used.effort} choices={EFFORTS} note={t('terminals.chat.view.sends', { command: '/effort', who })}
           onPick={(v) => { setEffort(v); send(`/effort ${v}`).catch(fail) }} />
