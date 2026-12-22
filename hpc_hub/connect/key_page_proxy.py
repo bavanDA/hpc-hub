@@ -23,6 +23,8 @@ TIMEOUT = 20  # seconds for the browser's CONNECT header, and to reach the other
 IDLE = 300  # seconds a relayed connection may carry nothing either way before it is closed
 HEAD_MAX = 16384  # bytes of CONNECT header
 MAX_CONNECTIONS = 64  # at once, per proxy
+MAX_WAITING = 64  # connections whose owner isn't known yet, or being turned down; more wait in the system's queue
+ACCEPT_PAUSE = 0.1  # seconds before accept is tried again after it failed (no file descriptor left just then)
 DRAIN_S, DRAIN_MAX = 0.3, 65536  # reading what's left before closing after an answer
 OTHER_PORT = 443  # the only port other hosts are reached on (the sign-in pages are all https)
 
@@ -107,6 +109,8 @@ class _Proxy:
         self.target_port = target_port
         self.local_port = local_port
         self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        # its own: another user's connections must not take the places of yours
+        self._waiting = threading.BoundedSemaphore(MAX_WAITING)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.bind(("127.0.0.1", 0))
         self._sock.listen(32)
@@ -118,8 +122,12 @@ class _Proxy:
         while not self._closed:
             try:
                 client, _ = self._sock.accept()
-            except OSError:  # quiet: proxy closed
-                return
+            except OSError:  # quiet: proxy closed, or no file descriptor left: one may be free in a moment
+                if not self._closed:
+                    time.sleep(ACCEPT_PAUSE)
+                continue
+            while not self._closed and not self._waiting.acquire(timeout=1):
+                pass
             if self._closed:
                 client.close()
                 return
@@ -128,15 +136,18 @@ class _Proxy:
                 threading.Thread(target=self._take, args=(client,), daemon=True).start()
             except RuntimeError:  # quiet: no thread to be had; the browser sees it closed and tries again
                 client.close()
+                self._waiting.release()
 
     def _take(self, client: socket.socket) -> None:
-        if not loopback.sock_from_you(client, "key page proxy"):
-            _answer(client, b"403 Forbidden")
-            client.close()
-        elif not self._slots.acquire(blocking=False):
-            _answer(client, b"503 Service Unavailable")
-            client.close()
-        else:
+        try:
+            yours = loopback.sock_from_you(client, "key page proxy")
+            taken = yours and self._slots.acquire(blocking=False)
+            if not taken:
+                _answer(client, b"503 Service Unavailable" if yours else b"403 Forbidden")
+                client.close()
+        finally:
+            self._waiting.release()
+        if taken:
             self._handle(client)
 
     def _head(self, client: socket.socket) -> tuple[bytes, bytes] | None:

@@ -717,10 +717,14 @@ fn accept_that_fails_is_tried_again_after_a_pause_and_said_once() {
     let (mut taken, mut said) = (vec![], vec![]);
     let began = Instant::now();
     let steps = [full(), full(), full(), Ok(1), full(), Ok(2)];
-    stack::accept_each(steps.into_iter(), |e| said.push(e.to_string()), |n| {
-        taken.push(n);
-        true
-    });
+    stack::accept_each(
+        steps.into_iter(),
+        |e| said.push(e.to_string()),
+        |n| {
+            taken.push(n);
+            true
+        },
+    );
     assert_eq!((taken, said.len()), (vec![1, 2], 1));
     assert!(began.elapsed() >= stack::ACCEPT_PAUSE * 4, "{:?}", began.elapsed());
 

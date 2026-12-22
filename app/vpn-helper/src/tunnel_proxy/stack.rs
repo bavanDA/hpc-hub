@@ -47,7 +47,7 @@ pub struct Settings {
     pub keepalive: Option<u64>,
 }
 
-enum Event {
+pub enum Event {
     Packet(Vec<u8>),
     TunnelGone,
     Accepted(TcpStream, usize),
@@ -131,6 +131,13 @@ impl Conn {
     }
 }
 
+/// Connections waiting for their owner's lookup, besides those being looked up (as many at most): each takes a file
+/// descriptor, so more of them wait in the system's queue.
+pub const WAITING: usize = 64;
+/// Before accept is tried again after it failed (no file descriptor left just then).
+pub const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+const SAY_AGAIN: Duration = Duration::from_secs(60);
+
 /// Which of these connections may use the forwarded ports, in their order.
 pub type Allow = fn(&[TcpStream]) -> Vec<bool>;
 
@@ -164,26 +171,7 @@ pub fn run(
             }
         });
     }
-    let (accepted, unchecked) = mpsc::channel::<(TcpStream, usize)>();
-    {
-        let events = events.clone();
-        thread::spawn(move || check(unchecked, allow, events));
-    }
-    for (i, listener) in listeners.into_iter().enumerate() {
-        let accepted = accepted.clone();
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                match stream {
-                    Ok(s) => {
-                        if accepted.send((s, i)).is_err() {
-                            return;
-                        }
-                    }
-                    Err(e) => eprintln!("hpc-hub-vpn-tunnel: accept: {e}"),
-                }
-            }
-        });
-    }
+    take_connections(listeners, allow, events.clone());
 
     let mut device = Tunnel {
         link: link.as_ref(),
@@ -270,12 +258,61 @@ pub fn run(
     }
 }
 
+/// Takes the local ports' connections, in threads of their own; those allow lets through become Event::Accepted.
+pub fn take_connections(listeners: Vec<TcpListener>, allow: Allow, events: Sender<Event>) {
+    let (accepted, unchecked) = mpsc::sync_channel::<(TcpStream, usize)>(WAITING);
+    thread::spawn(move || check(unchecked, allow, events));
+    for (i, listener) in listeners.into_iter().enumerate() {
+        let accepted = accepted.clone();
+        thread::spawn(move || {
+            accept_each(
+                listener.incoming(),
+                |e| eprintln!("hpc-hub-vpn-tunnel: accept: {e}"),
+                |s| accepted.send((s, i)).is_ok(),
+            );
+        });
+    }
+}
+
+/// Passes on each connection until pass says false. After a failure (say is told, once a minute at most) the next try
+/// waits a moment; not after one that only means that the other side left already.
+pub fn accept_each<T>(
+    streams: impl Iterator<Item = io::Result<T>>,
+    mut say: impl FnMut(&io::Error),
+    mut pass: impl FnMut(T) -> bool,
+) {
+    let mut said: Option<std::time::Instant> = None;
+    for stream in streams {
+        match stream {
+            Ok(s) => {
+                if !pass(s) {
+                    return;
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset
+                ) => {}
+            Err(e) => {
+                if said.is_none_or(|at| at.elapsed() >= SAY_AGAIN) {
+                    said = Some(std::time::Instant::now());
+                    say(&e);
+                }
+                thread::sleep(ACCEPT_PAUSE);
+            }
+        }
+    }
+}
+
 /// Passes on the connections allow lets through; a refused one is dropped: closed before anything is forwarded.
 /// One question answers for every connection waiting then, so someone opening many connections doesn't keep yours
 /// waiting: it waits for the lookup under way at most, then for its own.
 fn check(unchecked: Receiver<(TcpStream, usize)>, allow: Allow, events: Sender<Event>) {
     while let Ok(first) = unchecked.recv() {
-        let (streams, targets): (Vec<_>, Vec<_>) = std::iter::once(first).chain(unchecked.try_iter()).unzip();
+        let (streams, targets): (Vec<_>, Vec<_>) = std::iter::once(first)
+            .chain(unchecked.try_iter().take(WAITING - 1))
+            .unzip();
         let allowed = allow(&streams);
         for ((stream, i), yes) in streams.into_iter().zip(targets).zip(allowed) {
             if yes && events.send(Event::Accepted(stream, i)).is_err() {
