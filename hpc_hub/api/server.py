@@ -8,6 +8,7 @@ stdout carries only protocol messages; anything printed goes to stderr.
 """
 
 import functools
+import io
 import itertools
 import json
 import math
@@ -71,6 +72,14 @@ def server_input():
     return open(own, "r", encoding=enc, errors=errors, newline=None)
 
 
+def server_output():
+    """The window's answers on a stream of their own, apart from sys.stdout, which python -m hpc_hub.api then points
+    at the log: what is printed or logged can't reach the window, and an answer (it may hold what you typed or a
+    file's text) can't reach the log."""
+    sys.stdout.flush()
+    return io.TextIOWrapper(sys.stdout.buffer, encoding=sys.stdout.encoding, errors=sys.stdout.errors)
+
+
 def _key(k):
     """A dict key as JSON.stringify writes it: NaN and Infinity as the words (json.dumps refuses them as keys too)."""
     if isinstance(k, float) and not math.isfinite(k):
@@ -98,8 +107,8 @@ def _dumps(message: dict) -> str:
 
 
 class Server:
-    def __init__(self, out=None, workers: int = 16, slow_workers: int = 16):
-        self.out = out or sys.stdout
+    def __init__(self, out, workers: int = 16, slow_workers: int = 16):
+        self.out = out  # to the window only (server_output), never what the log gets
         self.lock = threading.Lock()
         self.parts = itertools.count(1)
         self.on_close: list = []  # run when the window is gone (stdin ended)
@@ -172,7 +181,9 @@ class Server:
             try:
                 self.send({"jsonrpc": "2.0", "id": rid, **reply})
             except Exception as e:  # noqa: BLE001 - 2026-12-06: on a pool's thread this went nowhere, the UI waited
-                say(f"rpc: the answer to {name} couldn't be sent:\n{traceback.format_exc()}")
+                # the log gets the method's name as it is registered, never a word of the window's line
+                known = next((m for m in list(METHODS) if m == name), "an unknown method")
+                say(f"rpc: the answer to {known} couldn't be sent:\n{traceback.format_exc()}")
                 try:  # an answer that can't be put in JSON: the UI gets an error instead of waiting for good
                     self.send({"jsonrpc": "2.0", "id": rid,
                                "error": {"code": -32603, "message": text.t("backend.app.answerNotSent", error=str(e))}})
