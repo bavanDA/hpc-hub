@@ -5,7 +5,7 @@ import { useEvent } from '../hooks'
 import { t } from '../i18n'
 import { setDemoLinkNote } from './app/openLink'
 import { inWebDemo } from './app/platform'
-import { setDraftNews } from './code/draftNews'
+import { setDraftNews, type DraftNews } from './code/draftNews'
 import { errorReport, openReport, type ReportStart } from './report/open'
 import { failureFor } from './report/recent'
 import { ToastContext, type ToastOptions } from './useToast'
@@ -13,6 +13,13 @@ import { ToastContext, type ToastOptions } from './useToast'
 type Toast = { id: number; text: string; reportWith?: ReportStart } & ToastOptions
 
 const SHOWN_MS = 4000
+const NAMED = 3  // files named in one message; the others are a number
+
+function newsText(said: DraftNews): string {
+  if (said.kind !== 'old') return t('latex.doc.notKept')
+  const files = said.files.slice(0, NAMED).join(', '), n = said.files.length - NAMED
+  return n > 0 ? t('latex.doc.oldMany', { files, n }) : t('latex.doc.old', { files })
+}
 
 /** news: shows what the backend and the storage have to say. A tab's own window doesn't, the main one does. */
 export function ToastProvider({ children, news = true }: { children: ReactNode; news?: boolean }) {
@@ -27,7 +34,8 @@ export function ToastProvider({ children, news = true }: { children: ReactNode; 
     if (options.kind !== 'error' && !options.stay) {
       setTimeout(() => drop(id), options.action || reportWith ? SHOWN_MS * 2 : SHOWN_MS)
     }
-    return () => drop(id)
+    return (next?: string) => typeof next === 'string'
+      ? setToasts((t) => t.map((x) => x.id === id ? { ...x, text: next } : x)) : drop(id)
   }, [drop])
   const notices = useRef(new Map<string, () => void>())
   useEvent<{ message: string; about: string }>('notice', ({ message, about }) => {
@@ -39,8 +47,10 @@ export function ToastProvider({ children, news = true }: { children: ReactNode; 
   })
   useEffect(() => {
     if (!news) return
-    setDraftNews((said) => toast(said.kind === 'old' ? t('latex.doc.old', { files: said.files.join(', ') })
-      : t('latex.doc.notKept'), { stay: true }))
+    setDraftNews((said) => {
+      const change = toast(newsText(said), { stay: true })
+      return (next) => change(next && newsText(next))
+    })
     return () => setDraftNews(null)
   }, [news, toast])
   useEffect(() => {  // a plain browser (design work): ?toast=error shows one

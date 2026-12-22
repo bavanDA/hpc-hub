@@ -164,7 +164,8 @@ Off until you turn them on in Settings, under Experimental. They may change.
   saves the built PDF on your computer, named after the paper (thesis.pdf), in Downloads/HPC Hub.
   When a co-author or an agent changed the open file, saving asks first: compare, use theirs, or save yours. Compare
   shows your edits on top of their version, so their new lines stay. Text you didn't save is kept on your device and
-  is back when you open the paper again. After 30 days HPC Hub says that it is old, and a week later it goes.
+  is back when you open the paper again. 30 days after you last opened the paper, HPC Hub says that it is old, and
+  it goes a week or more after that. Opening the paper keeps the text of all its files.
 - **Skills:** add instructions to your agents on each cluster.
 - **Scheduled agents:** an agent runs a task at set times, for example every night, as a Slurm job.
 

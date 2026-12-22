@@ -48,7 +48,7 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 }
 
 /** True once it is in the storage: a full one only says no when the whole step ends. */
-async function put(value: Draft | PaperDraft, key: string): Promise<boolean> {
+async function put(value: Draft | PaperDraft, key: string, say = true): Promise<boolean> {
   const d = await open()
   const ok = !!d && await new Promise<boolean>((resolve) => {
     try {
@@ -61,7 +61,7 @@ async function put(value: Draft | PaperDraft, key: string): Promise<boolean> {
       resolve(false)
     }
   })
-  noteKept(ok)
+  if (ok || say) noteKept(ok)
   return ok
 }
 
@@ -96,10 +96,10 @@ export async function paperDrafts(): Promise<[string, Stored][]> {
   }
   return all.flatMap((d) => 'paper' in d ? [[d.paper, d.held]] : [])
 }
-/** False when it couldn't be kept. */
-export async function setPaperDraft(paper: string, held?: Stored): Promise<boolean> {
+/** False when it couldn't be kept; say: that is said too. */
+export async function setPaperDraft(paper: string, held?: Stored, say = true): Promise<boolean> {
   const key = `paper\n${paper}`
-  if (held) return put({ paper, held }, key)
+  if (held) return put({ paper, held }, key, say)
   const gone = await run('readwrite', (s) => s.delete(key)) !== null
   if (gone) noteKept(true)
   return gone

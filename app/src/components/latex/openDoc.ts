@@ -15,8 +15,8 @@ export type Conflict = { path: string; sha: string
 type State = { doc: Doc | null; error: string; dirty: boolean; saving: boolean; conflict: Conflict | null }
 
 const unsaved = (o: Held) => o.text !== o.saved
-const held = (r: OpenedFile, path: string): Held =>
-  ({ path, text: r.text, saved: r.text, sha: r.sha, eol: r.eol, readOnly: r.writable ? '' : r.readonly_reason, sent: [] })
+const held = (r: OpenedFile, path: string, paper: string): Held =>
+  ({ path, paper, text: r.text, saved: r.text, sha: r.sha, eol: r.eol, readOnly: r.writable ? '' : r.readonly_reason, sent: [] })
 
 /** The last save of each paper. One at a time: the next one starts from its version. */
 const queues = new Map<string, Promise<unknown>>()
@@ -154,7 +154,7 @@ export function openDocs(cluster: string, folder: string,
       if (from.path === path && (unsaved(from) || from.sha !== sha)) return ''
       if (!(await saveAll()) || n !== asked) return ''
     }
-    const o = held(got, path)
+    const o = held(got, path, folder)
     if (fresh && open && open.text !== given) {
       if (o.readOnly) {
         failed.read(new Error(o.readOnly), path)
@@ -175,6 +175,7 @@ export function openDocs(cluster: string, folder: string,
     /** The first file of the paper, or the one that still has unsaved text from before you went to another page. */
     start: async (first: string) => {
       const n = ++asked
+      kept.opened(cluster, folder)
       await kept.ready()
       if (n !== asked) return ''  // you left, or opened a file meanwhile
       const left = kept.paths().find(([key, o]) => key === keyOf(o.path) && under(o.path, folder))
@@ -228,7 +229,7 @@ export function openDocs(cluster: string, folder: string,
     merged: (text: string, r: OpenedFile): Promise<boolean> => {
       if (!open) return Promise.resolve(false)
       asked += 1  // an older read would show its version in place of this one
-      const o = held(r, open.path)
+      const o = held(r, open.path, folder)
       o.text = keepEnds(o.saved, text)
       kept.delete(keyOf(o.path))
       show(o)

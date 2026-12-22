@@ -96,6 +96,7 @@ class Opened:
     readonly_reason: str
     lossy: bool
     cut: str = ""  # a save of it was killed halfway: where the text from before that save is
+    cut_on: str = ""  # the node, when only that one has the text
 
 
 @dataclass
@@ -153,8 +154,9 @@ def open_file(ssh: SshMaster, path: str, limit: int = LIMIT) -> Opened:
     if size <= limit and hashlib.sha256(data).hexdigest() != sha:
         raise FsError(t("backend.code.changedWhileRead"))
     text, eol, lossy, reason = decode(data, size, limit, can_write)
-    cut = [line[4:] for line in res.stderr.splitlines() if line.startswith("CUT ")]
-    return Opened(path, text, sha, mtime, size, eol, not reason and not lossy, reason, lossy, "\n".join(cut))
+    cut = [line[4:].partition("\t") for line in res.stderr.splitlines() if line.startswith("CUT ")]
+    return Opened(path, text, sha, mtime, size, eol, not reason and not lossy, reason, lossy,
+                  "\n".join(c[0] for c in cut), next((c[2] for c in cut if c[2]), ""))
 
 
 def told(ssh: SshMaster, cut: str) -> None:

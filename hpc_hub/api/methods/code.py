@@ -20,8 +20,9 @@ def tell_cut(cluster: str, ssh, opened: edit.Opened) -> None:
     if opened.cut:
         about = f"{cluster}:{opened.path}"
         _told.add(about)
+        where = t("backend.code.cutOn", path=opened.cut, node=opened.cut_on) if opened.cut_on else opened.cut
         hub().emit("notice", {"about": about, "message": t(
-            "backend.code.cutSave", name=opened.path.rsplit("/", 1)[-1], path=opened.cut)})
+            "backend.code.cutSave", name=opened.path.rsplit("/", 1)[-1], path=where)})
         try:
             edit.told(ssh, opened.cut)
         except Exception as e:  # the file is open all the same: the next open says it again

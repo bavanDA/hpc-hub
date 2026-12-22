@@ -14,8 +14,9 @@ Papers is an editor for a LaTeX paper in a project on the cluster. The cluster b
 2. Open a project made as a **LaTeX paper**.
 
 Text you didn't save is kept on your computer or phone, and is back when you open the paper again, also after you
-closed HPC Hub. It goes when you save or discard it. When you haven't typed in it or opened it for 30 days, HPC
-Hub says so, and it goes a week or more after that, unless you open the paper.
+closed HPC Hub. It goes when you save or discard it. When you haven't opened the paper for 30 days, HPC Hub says so,
+and the text goes a week or more after that. Opening the paper keeps the text of all its files, and their 30 days
+start again.
 
 How the build runs:
 

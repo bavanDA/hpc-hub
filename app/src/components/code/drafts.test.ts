@@ -47,8 +47,21 @@ it('a storage that could not be read is not an empty one', async () => {
   broken = true
   await expect(paperDrafts()).rejects.toThrow('could not be read')
 })
+it('a copy without anything typed says nothing when it fails', async () => {
+  full = true
+  expect([await setPaperDraft('w:/p/a.tex', held, false), times()]).toEqual([false, [0, 0]])
+})
+it('the message about old text changes, and goes when no file is left', () => {
+  const news = (...files: string[]) => ({ kind: 'old', files })
+  for (const files of [['p/a.tex', 'q/b.tex'], ['q/b.tex'], []]) expect(sayOld(files)).toBe(true)
+  expect([said.mock.calls, over.mock.calls]).toEqual([[[news('p/a.tex', 'q/b.tex')]], [[news('q/b.tex')], [undefined]]])
+  sayOld(['r/c.tex'])
+  expect(said).toHaveBeenLastCalledWith(news('r/c.tex'))
+  sayOld([])
+})
 it('old text counts as said only when it was shown', () => {
   expect([sayOld(['p/a.tex']), said.mock.calls]).toEqual([true, [[{ kind: 'old', files: ['p/a.tex'] }]]])
+  sayOld([])
   setDraftNews(null)
   expect(sayOld(['p/a.tex'])).toBe(false)
 })

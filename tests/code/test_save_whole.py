@@ -419,12 +419,24 @@ def test_a_save_killed_with_a_full_home_folder_is_told_too(folder, tmp_path, sti
         f.write_bytes(b"one\nand more\n")
     kept = folder.parent / "home/.hpc-hub/cut-saves"
     [old(d) for d in kept.iterdir()]
-    cut_ = edit.open_file(LocalShell(), str(f)).cut
+    opened = edit.open_file(LocalShell(), str(f))
+    cut_ = opened.cut
+    assert opened.cut_on == ("" if still_there else os.uname().nodename)
     if still_there:
         assert cut_ == "" and not list(kept.iterdir())
         assert not list(other.glob("hpchub-old-*"))
     else:
         assert Path(cut_).read_bytes() == b"one\n"
+
+
+def test_the_message_names_the_node_that_has_the_text(monkeypatch):
+    from hpc_hub.api.methods import code
+    said = []
+    monkeypatch.setattr(code, "hub", lambda: SimpleNamespace(emit=lambda _what, notice: said.append(notice["message"])))
+    monkeypatch.setattr(code.edit, "told", lambda *_a: None)
+    for node in ("", "node07"):
+        code.tell_cut("w", None, SimpleNamespace(cut="/home/me/old", cut_on=node, path="/p/main.tex"))
+    assert "/home/me/old on node07" in said[1] and "node07" not in said[0]
 
 
 def test_a_file_opens_when_what_was_told_cannot_be_marked(folder, monkeypatch):
@@ -434,7 +446,7 @@ def test_a_file_opens_when_what_was_told_cannot_be_marked(folder, monkeypatch):
 
     def lost(*_a, **_k):
         raise subprocess.TimeoutExpired("touch", 30)
-    code.tell_cut("w", SimpleNamespace(run=lost), SimpleNamespace(cut="/home/me/old", path="/p/main.tex"))
+    code.tell_cut("w", SimpleNamespace(run=lost), SimpleNamespace(cut="/home/me/old", cut_on="", path="/p/main.tex"))
     assert len(said) == 1
 
 
@@ -457,7 +469,36 @@ def test_an_odd_python_neither_fails_nor_holds_a_save(folder, tmp_path, python):
                 PATH=f"{tools}:{os.environ['PATH']}")
         go.join()
     assert r.stdout.split()[:2] == [b"SAVED", sha(b"mine\n").encode()]
-    assert 1 <= time.time() - began < 7  # it waited for the other save, with flock
+    # it waited for the other save, with flock; a python3 that hangs is asked twice, for 3 and 9 seconds
+    assert 1 <= time.time() - began < (25 if python.startswith("sleep") else 7)
+
+
+@pytest.mark.skipif(not shutil.which("timeout"), reason="without timeout it waits for python3 anyway")
+def test_a_python_that_starts_slowly_once_still_locks(folder, tmp_path):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "python3").write_text(f'#!/bin/bash\n[ -e "$HOME/warm" ] || {{ : > "$HOME/warm"; sleep 100; }}\n'
+                                   f'exec {remote_fs.q(sys.executable)} "$@"\n')
+    (tools / "python3").chmod(0o755)
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    r = run('flock() { echo asked; return 1; }\n' + remote_fs.LOCK_SH + 'exec 9<> "$1"; lock_9; echo "got $?"',
+            [str(f)], b"", PATH=f"{tools}:{os.environ['PATH']}")
+    assert r.stdout == b"got 0\n"
+
+
+def test_a_file_that_keeps_changing_is_given_up_in_a_minute(folder):
+    """Each lock takes 5 seconds of the shell's clock, and the file is another one each time it is there."""
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    odd = ('python3() { :; }\nlimit() { SECONDS=$((SECONDS + 5)); echo hub:locked; }\n'
+           'lock_9() { SECONDS=$((SECONDS + 5)); real_lock_9; }\nat=$1; echo 0 > "$at.n"\n'
+           'id_at() { local k; read -r k < "$at.n"; k=$((k + 1)); echo $k > "$at.n"\n'
+           '  [ $((k % 3)) = 0 ] && echo other || echo one; }\n')
+    steps = remote_fs.SAVE_STEPS_SH.replace("lock_9() {", "real_lock_9() {")
+    r = run(steps + odd + 'began=$SECONDS; lock_file; echo "$? $((SECONDS - began))"', [str(f)], b"")
+    code, seconds = map(int, r.stdout.split())
+    assert code == 1 and 60 <= seconds <= 75 and b"keeps changing" in r.stderr
 
 
 def test_a_mac_is_not_asked_for_python(folder):

@@ -323,19 +323,21 @@ whole() {
 LOCK_SH = r"""
 limit() { if command -v timeout > /dev/null 2>&1; then timeout -k 1 "$@"; else shift; "$@"; fi; }
 lock_9() {
+  local until said ended got wait=3
   until=$((SECONDS + ${1:-20}))
   while [ "$(uname)" = Linux ]; do  # a Mac without python3 opens a window that offers to install it
-    said=$(limit 3 python3 -I -S -c '
+    said=$(limit $wait python3 -I -S -c '
 import fcntl, struct
 try:
     fcntl.fcntl(9, 37, struct.pack("hhqqi4x", fcntl.F_WRLCK, 0, 0, 0, 0))
     print("hub:locked")
 except OSError as e:
-    if e.errno in (11, 13): print("hub:busy")' 2> /dev/null)
+    if e.errno in (11, 13): print("hub:busy")' 2> /dev/null); ended=$?
     case $said in
       *hub:locked*) return 0;;
       *hub:busy*) [ $SECONDS -lt $until ] || return 75; sleep 0.1;;
-      *) break;;
+      # it can start slowly, from a disk nobody read for a while: once more, with more time
+      *) case $wait:$ended in 3:124|3:137) wait=9;; *) break;; esac;;
     esac
   done
   flock -w "${1:-20}" -E 75 9 2> /dev/null; got=$?
@@ -356,8 +358,8 @@ cut_place() {
 no_save_runs() {
   ( { exec 9<> "$1"; } 2> /dev/null && lock_9 0 || { [ $? != 75 ] && [ -n "$(find "$2" -maxdepth 0 -mmin +60)" ]; } )
 }
-# prints where the text of the file $1 from before a cut save is, until its folder has a file "told" (the app makes it
-# once it has the answer)
+# prints where the text of the file $1 from before a cut save is, a tab, and the node when only that one has it; until
+# its folder has a file "told" (the app makes it once it has the answer)
 cut_save() {
   for d in "$HOME/.hpc-hub/cut-saves/$(cut_key "$1")"-*; do
     [ -d "$d" ] && [ ! -e "$d/told" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1)" ] || continue
@@ -368,7 +370,7 @@ cut_save() {
       if head -c "$(wc -c < "$f")" -- "$1" | cmp -s - "$f"; then
         [ ! -L "$f" ] || rm -f -- "$(readlink -- "$f")"
         rm -f -- "$f"
-      else printf '%s\n' "$f"; fi
+      else printf '%s\t%s\n' "$f" "$([ ! -L "$f" ] || hostname)"; fi
     done
     rmdir -- "$d" 2> /dev/null
   done
@@ -406,7 +408,8 @@ receive() {
 # A file that is another one at every look is not saved, and that is said: the text is still in the app.
 id_at() { stat -L -c %d:%i -- "$at" 2>/dev/null; }
 lock_file() {
-  tries=0; until=$((SECONDS + 60))
+  local until id got tries=0
+  until=$((SECONDS + 60))
   while [ -e "$at" ]; do
     tries=$((tries + 1))
     [ $tries -le 100 ] && [ $SECONDS -le $until ] ||
