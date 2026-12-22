@@ -697,6 +697,37 @@ MISSING = {  # the paper, the files git ignores, what is committed too, whether 
     "comment after text": ("x \\\\% old: \\includegraphics{figures/plot}\ny", ["figures/plot.pdf"], [], False),
     "comment environment": ("\\begin{comment}\n\\includegraphics{plot}\n\\end{comment}", ["plot.pdf"], [], False),
     "iffalse": ("\\iffalse\\includegraphics{plot}\\fi", ["plot.pdf"], [], False),
+    "iffalse around another if": (
+        "\\iffalse\\ifx\\a\\b x\\else y\\fi\\includegraphics{plot}\\fi", ["plot.pdf"], [], False),
+    "after an iffalse": ("\\iffalse\\ifnum1<2 x\\fi\\fi\\includegraphics{plot}", ["plot.pdf"], [], True),
+    "else of iffalse": ("\\iffalse a\\else\\includegraphics{plot}\\fi", ["plot.pdf"], [], True),
+    "iftrue": ("\\iftrue\\includegraphics{plot}\\else x\\fi", ["plot.pdf"], [], True),
+    "else of iftrue": ("\\iftrue x\\else\\includegraphics{plot}\\fi", ["plot.pdf"], [], False),
+    "if0": ("\\if0 \\includegraphics{plot}\\fi", ["plot.pdf"], [], False),
+    "newif": ("\\newif\\iflong\\longfalse\\iflong\\includegraphics{plot}\\fi", ["plot.pdf"], [], False),
+    "after a newif": ("\\newif\\iflong\\longfalse\\iflong x\\fi\\includegraphics{plot}", ["plot.pdf"], [], True),
+    "let": ("\\let\\iflong\\iffalse\\iflong\\includegraphics{plot}\\fi\\includegraphics{b}", ["b.pdf"], [], True),
+    "let, inside": ("\\let\\iflong\\iffalse\\iflong\\includegraphics{plot}\\fi", ["plot.pdf"], [], False),
+    "ifthenelse": ("\\ifthenelse{\\equal{a}{b}}{\\includegraphics{plot}}{x}", ["plot.pdf"], [], False),
+    "after ifthenelse": ("\\ifthenelse{\\equal{a}{b}}{y}{x} \\includegraphics{plot}", ["plot.pdf"], [], True),
+    "iff": ("$a\\iff b$ \\includegraphics{plot}", ["plot.pdf"], [], True),
+    "ifx of an if": ("\\ifx\\iflong\\undefined x\\fi\\includegraphics{plot}", ["plot.pdf"], [], True),
+    "loop": ("\\loop\\ifnum\\i<3 x\\repeat \\includegraphics{plot}", ["plot.pdf"], [], True),
+    "never closed": ("\\ifdraft x \\includegraphics{plot}", ["plot.pdf"], [], False),
+    "half a name": ("\\includegraphics{\\ifdraft low\\else high\\fi plot}", ["plot.pdf"], [], False),
+    "folder that depends": ("\\newcommand\\d{a}\\ifdraft\\renewcommand\\d{b}\\fi\\includegraphics{\\d/plot}",
+                            ["a/plot.pdf"], [], False),
+    "graphicspath that depends": ("\\ifdraft\\graphicspath{{a/}}\\fi\\includegraphics{plot}",
+                                  ["plot.pdf"], ["a/plot.pdf"], False),
+    "chapters that depend": ("\\ifdraft\\includeonly{b}\\fi\\include{a}", ["a.tex"], [], False),
+    "end that depends": ("\\ifdraft\\endinput\\fi\\includegraphics{plot}", ["plot.pdf"], [], False),
+    "excluded environment": (
+        "\\excludecomment{long}\\begin{long}\\includegraphics{plot}\\end{long}", ["plot.pdf"], [], False),
+    "macro that drops it": ("\\newcommand{\\hide}[1]{}\\hide{\\includegraphics{plot}}", ["plot.pdf"], [], False),
+    "macro that drops it, inside others": (
+        "\\newcommand{\\hide}[1]{}\\newcommand\\f[1]{\\hide{\\includegraphics{#1}}}\\newcommand\\one[2]{#2}"
+        "\\f{plot}\\one{x}{\\hide{\\includegraphics{plot}}}", ["plot.pdf"], [], False),
+    "macro that drops one": ("\\newcommand{\\one}[2]{#2}\\one{x}{\\includegraphics{plot}}", ["plot.pdf"], [], True),
     "verbatim": ("\\verb|\\includegraphics{plot}|", ["plot.pdf"], [], False),
     "prose": ("We plot the results of the test {results}.", ["out/results.csv", "results.csv"], [], False),
     "label": ("\\label{data}\\ref{data}", ["data.csv"], [], False),
@@ -977,3 +1008,28 @@ def test_with_no_name_set_the_login_is_shown(paper):
     g(paper, "config", "--unset", "user.name")
     st = history.state(LocalShell(), str(paper))
     assert (st["user"], st["email"]) == (st["login"], "j@example.edu")
+
+
+@pytest.mark.parametrize("wrong", ["no perl", "slow", "stuck"])
+def test_a_look_that_fails_or_takes_too_long_costs_only_the_note(paper, latexmk, monkeypatch, tmp_path, wrong):
+    latexmk("echo PDF > main.pdf")
+    (paper / ".gitignore").write_text("plot.pdf\n")
+    more = "\\newcommand{\\a}{" * 20_000 if wrong == "slow" else ""
+    (paper / "main.tex").write_text(DOC % ("\\includegraphics{plot}" + more))
+    commit(paper)
+    (paper / "plot.pdf").write_text("x")
+    monkeypatch.setattr(pdfdiff, "LOOK", 3)
+    if wrong == "slow":
+        real = pdfdiff.lacks
+        monkeypatch.setattr(pdfdiff, "lacks", lambda *a: real(*a, seconds=1))
+    else:
+        (tmp_path / "no").mkdir()
+        perl = shutil.which("perl")
+        (tmp_path / "no" / "perl").write_text(  # only the look for the note has a time to end after
+            f'#!/bin/bash\ncase "$*" in *"alarm "*) {"exit 127" if wrong == "no perl" else "exec sleep 20"} ;; esac\n'
+            f'exec {perl} "$@"\n')
+        (tmp_path / "no" / "perl").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path / 'no'}{os.pathsep}{os.environ['PATH']}")
+    began = time.monotonic()
+    p = pdf(paper, version="HEAD")
+    assert p["note"] == "" and open(p["pdf"]).read() == "PDF\n" and time.monotonic() - began < 15

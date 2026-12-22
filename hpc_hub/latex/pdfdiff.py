@@ -5,7 +5,9 @@ import posixpath
 import re
 import secrets
 import shlex
+import subprocess
 
+from ..core import applog
 from ..core.config import LatexSettings
 from ..core.ssh import SshMaster
 from ..core.text import Text, t
@@ -13,7 +15,7 @@ from . import box, saved
 from . import build as latex
 from .git import ENV, GitError
 from .git_shell import g, marks, rev, run
-from .lacks import lacks
+from .lacks import SECONDS, lacks
 
 # the script's exit codes when latexdiff is missing, and when its folders or the PDF can't be made in .git
 NO_LATEXDIFF, NO_FOLDER = 7, 8
@@ -22,6 +24,7 @@ WHY = re.compile(r"^(?:\S*/)?(?:mkdir|chmod|cp|mv|fatal|error): *(.+)", re.M)
 USED = ("pdf", "png", "jpg", "jpeg", "eps", "mps", "tex", "tikz", "pgf", "bib", "bst", "sty", "cls", "csv",
         "dat", "txt")
 USED_FILE, USED_ALL = 50_000_000, 500_000_000
+LOOK = SECONDS + 10  # the look for the note ends by itself; git's list before it may not
 USED_COUNT = 3000  # making new files is what takes the time: 20,000 took 20 to 130 s on GPFS
 # the names of the PDFs kept in the shared folder "pdf" before each person got a folder
 OLD_NAME = r"^(?:diff-[0-9a-f]{12}-[0-9a-f]{12}|[0-9a-f]{16})(?:-[0-9a-f]{12})?\.(?:pdf|synctex\.gz)\z"
@@ -162,6 +165,18 @@ def ignored(root: str, main: str, then: str) -> str:
             f"{ENV} perl -0 -e {shlex.quote(CHOOSE)} -- {shlex.join(given)} | {then})")
 
 
+def _lacks(ssh: SshMaster, w: dict, commit: str, text: bool = False) -> bool:
+    """Whether to say that this version is without a file it names. Only for that word: when the look fails or takes too
+    long, there is no word and the PDF is made all the same."""
+    try:
+        res = ssh.run(lacks(w["root"], commit, w["main"], _list(), ENV, text) + " 2>/dev/null", timeout=LOOK,
+                      fast=False)  # not in the shell that is kept open: a look that is cut off would break it
+    except (OSError, subprocess.SubprocessError) as e:
+        applog.note(f"latex: could not look for files that git ignores: {type(e).__name__}")
+        return False
+    return res.returncode == 0 and bool(res.stdout.strip())
+
+
 def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | None, s: LatexSettings,
          run_id: str = "") -> dict:
     """What to build: {pdf (where it is kept), cached, note (what to say beside the PDF, or ""), script, clean, part}.
@@ -183,10 +198,9 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
     # one without some of the files is never taken for the whole one, and what it lacks is said each time it is shown
     pdf = posixpath.join(cache, key + ("-part" if left else "") + ".pdf")
     note = t("backend.latex.versionPdf.madeWithout") if left else ""
-    if version and run(ssh, lacks(w["root"], new_commit, w["main"], _list(), ENV) + " 2>/dev/null"):
+    if version and _lacks(ssh, w, new_commit):
         note = t("backend.latex.versionPdf.onlyKept")
-    elif against and not note and run(ssh, lacks(w["root"], old_commit, w["main"], _list(), ENV, text=True)
-                                      + " 2>/dev/null"):
+    elif against and not note and _lacks(ssh, w, old_commit, text=True):
         note = t("backend.latex.versionPdf.oldOnlyKept")
     if _kept(ssh, cache, pdf):
         return {"pdf": pdf, "cached": True, "note": note, "script": "", "clean": "", "part": ""}
