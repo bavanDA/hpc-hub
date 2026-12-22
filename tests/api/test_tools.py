@@ -9,6 +9,7 @@ from hpc_hub.agents import catalog
 from hpc_hub.api.methods import tools
 from hpc_hub.compute.slurm import Allocation
 from hpc_hub.core.config import ClusterConfig
+from hpc_hub.core.ssh import SshError
 from tests.helpers import on_linux_cluster
 
 
@@ -31,6 +32,14 @@ class FakeSsh:
     def forward(self, host, port):
         self.forwarded = (host, port)
         return 50123
+
+    def open_stream(self, command):
+        """The command's input and output, as a socket: here the cluster refuses, unless a test gives a stream."""
+        self.streamed = [*getattr(self, "streamed", []), command]
+        stream = getattr(self, "stream", None)
+        if stream is None:
+            raise SshError("channel open failed: administratively prohibited")
+        return stream()
 
 
 class FakeSession:
