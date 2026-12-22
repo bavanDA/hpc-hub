@@ -108,12 +108,8 @@ opts_in() {  # opts_in <job> <folder>: the sizes the agent wrote in folder for t
   done
 }
 
-pg() {  # pg -C "$PROJECT" ...: git in your project, with your settings. Never on the agent's copy: that is cg
-  if git config user.email >/dev/null 2>&1; then
-    timeout "${HPCHUB_GIT_TIME:-120}" git "$@" </dev/null
-  else
-    timeout "${HPCHUB_GIT_TIME:-120}" git -c user.name="HPC Hub" -c user.email="hpc-hub@localhost" "$@" </dev/null
-  fi
+pg() {  # git in your project, with your settings but no hook of yours. Never on the agent's copy: that is cg
+  no_hooks "$PROJECT" "$@" </dev/null
 }
 
 # -- the agent's copy of the project ($wt) --
@@ -168,7 +164,7 @@ copy_for_fix() {  # copy_for_fix <commit>: the project's files at that commit in
     # a clone without all its files (--filter): git gets them as it makes a copy of its own
     mkdir -p "$wtg/full" || return 1
     ( export GIT_INDEX_FILE="$wtg/full-index"
-      pg -C "$PROJECT" -c core.hooksPath=/dev/null --work-tree="$wtg/full" read-tree -m -u "$1" ) >/dev/null 2>&1
+      pg --work-tree="$wtg/full" read-tree -m -u "$1" ) >/dev/null 2>&1
     rm -rf "$wtg/full" "$wtg/full-index"
     files_out "$1" || return 1
   fi
@@ -247,7 +243,7 @@ kept_why() {  # kept_why <left_in_copy's answer>
 }
 
 push_fix() {  # push_fix <branch>: to GitHub, with your settings and sign-in but no hook of yours
-  pg -C "$PROJECT" -c core.hooksPath=/dev/null -c push.gpgSign=false -c push.recurseSubmodules=no \
+  pg -c push.gpgSign=false -c push.recurseSubmodules=no \
     push -q origin "$1" --no-verify >/dev/null 2>&1
 }
 
@@ -259,7 +255,7 @@ propose() {  # propose <job> <branch> <your branch> <commit>: the fix branch on 
   cp -R "$taken/opts" "$BASE/proposed/$1.opts" 2>/dev/null &&
     { echo "$2 $4 $3 " > "$BASE/proposed/$1"; } 2>/dev/null || return 1
   # the commit from HPC Hub's own repository into your project's, on its branch. Your files are not touched
-  if ! pg -C "$PROJECT" -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false \
+  if ! pg -c gc.auto=0 -c maintenance.auto=false \
       -c protocol.file.allow=always fetch -q --no-tags --no-recurse-submodules "$wtg" "+HEAD:refs/heads/$2" \
       >/dev/null 2>&1 || ! { push_fix "$2" || { pause; push_fix "$2"; }; }; then
     rm -rf "$BASE/proposed/$1" "$BASE/proposed/$1.opts"
@@ -289,7 +285,7 @@ answered() {  # answered <branch> <commit> <your branch> <address>: MERGED, CLOS
     case "$a_state" in MERGED|CLOSED) echo "$a_state"; return ;; esac
   fi
   # no gh (or it didn't say): merged when your branch on GitHub has the fix
-  if pg -C "$PROJECT" fetch -q origin "$3" >/dev/null 2>&1 &&
+  if pg fetch -q origin "$3" >/dev/null 2>&1 &&
      git -C "$PROJECT" merge-base --is-ancestor "$2" FETCH_HEAD 2>/dev/null; then echo MERGED; else echo OPEN; fi
 }
 
@@ -314,7 +310,7 @@ for JOB in $JOBS; do
   p_state=$(answered "$p_branch" "$p_sha" "$p_base" "${p_url:-}")
   [ "$p_state" = OPEN ] && continue
   if [ "$p_state" = MERGED ]; then
-    pg -C "$PROJECT" pull -q --ff-only >/dev/null 2>&1 || say "could not update $PROJECT with the fix of $JOB"
+    pg pull -q --ff-only >/dev/null 2>&1 || say "could not update $PROJECT with the fix of $JOB"
   fi
   lock || continue
   pull || say "git pull failed: going by what this clone has"

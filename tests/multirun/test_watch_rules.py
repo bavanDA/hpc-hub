@@ -64,7 +64,8 @@ PROGRAMS = {
     "merge-driver": [("merge.x.driver", "sh ./mine.sh")],
     "fsmonitor": [("core.fsmonitor", "./mine.sh")],
     "hooks": [("core.hooksPath", "mine-hooks")],
-    "config-hook": [("hook.x.command", "sh ./mine.sh"), ("hook.x.event", "pre-commit"), ("hook.x.event", "pre-push")],
+    "config-hook": [("hook.x.command", "sh ./mine.sh"), *(("hook.x.event", e) for e in (
+        "pre-commit", "prepare-commit-msg", "post-commit", "pre-push", "reference-transaction", "post-index-change"))],
     "signing": [("gpg.program", "./mine.sh"), ("commit.gpgsign", "true"), ("user.signingkey", "x")],
     "editor-pager": [("core.editor", "sh ./mine.sh"), ("core.pager", "sh ./mine.sh")],
     "credentials-ssh": [("credential.helper", "!sh ./mine.sh"), ("core.sshCommand", "sh ./mine.sh")],
@@ -88,6 +89,18 @@ def test_no_program_your_git_names_runs_what_the_agent_wrote(w, name, where):
     agent_does(w, agent_fixes="")
     watch(w)
     assert not ran.exists()
+    assert "fix.txt" in files_proposed(w) and [e[3] for e in w.events("proposed")] == ["g00"]
+
+
+def test_the_hooks_named_in_your_gits_settings_are_turned_off(w):
+    """git 2.54 and later run them wherever core.hooksPath points. Here any git does as those would."""
+    for key, value in (("hook.my lint.command", "false"), ("hook.my lint.event", "reference-transaction")):
+        git("config", "--file", str(w.home("wulver") / ".gitconfig"), key, value)
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    calls = "|".join(f'" -C "*" {c} "*' for c in ("commit", "push", "pull", "fetch", "reset"))
+    fake_git(w, calls, f'[ "$({shutil.which("git")} config "hook.my lint.enabled")" = false ] || exit 1')
+    watch(w)
     assert "fix.txt" in files_proposed(w) and [e[3] for e in w.events("proposed")] == ["g00"]
 
 
@@ -124,15 +137,13 @@ def test_every_git_call_on_the_copy_goes_through_the_one_wrapper():
     code = [x for x in code if not x.startswith(("#", "echo ")) and '&& echo "' not in x]
     calls = [x for x in code if re.search(r"""(?<![\w./'"$-])git (?=["$a-z-])""", x.split("  # ")[0])]
     assert not [x for x in calls if '-C "$PROJECT"' not in x and x not in (
-        # pg, which is only ever given your project (below), and clean_git, which cg and init go through
-        "if git config user.email >/dev/null 2>&1; then",
-        'timeout "${HPCHUB_GIT_TIME:-120}" git "$@" </dev/null',
-        'timeout "${HPCHUB_GIT_TIME:-120}" git -c user.name="HPC Hub" -c user.email="hpc-hub@localhost" "$@" '
-        "</dev/null",
+        # clean_git, which cg and init go through
         'GIT_NO_LAZY_FETCH=1 GIT_CONFIG_GLOBAL=/dev/null git "$@" ) </dev/null')]
+    # pg is git in your project and nowhere else (common.sh's no_hooks takes the folder first)
+    assert [x for x in code if "no_hooks" in x] == ['no_hooks "$PROJECT" "$@" </dev/null']
     for x in code:
         if re.search(r"\bpg ", x):
-            assert 'pg -C "$PROJECT"' in x and "$wt/" not in x and '"$wt"' not in x, x
+            assert " -C " not in x and "$wt/" not in x and '"$wt"' not in x, x
         if "clean_git " in x:
             assert "clean_git init " in x or "clean_git --git-dir=" in x, x
 
