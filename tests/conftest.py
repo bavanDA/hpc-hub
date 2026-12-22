@@ -10,6 +10,7 @@
 import os
 import sys
 import tempfile
+import weakref
 from pathlib import Path
 
 # Before anything imports hpc_hub: its settings, caches and data go to a folder of the test run's own, never the
@@ -22,6 +23,12 @@ for _name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_H
 # deleted the real vpn-wulver.json, so the running HPC Hub lost its VPN: it couldn't pick it up or stop it, and
 # signed in to a second one (2026-12-06). A short name: Unix sockets go in it.
 os.environ["XDG_RUNTIME_DIR"] = str(_HOME / "run")
+# And the home folder: a stand-in cluster is the local bash, so its "home" was the person's real one in every test that
+# didn't set HOME. The tests' made-up projects were saved in the real ~/.hpc-hub/projects.json (the list every HPC Hub
+# of yours shares), and a later test read them back (2026-12-22: a run of an earlier test run was listed).
+if sys.platform != "win32":
+    os.environ["HOME"] = str(_HOME / "home")
+    (_HOME / "home").mkdir()
 # The app signs in with the closed login (core/ssh_async.py) on every system, tested against tests/fake_sshd.py
 # (the sshd fixture, which asks for it itself). The posix tests' stand-in cluster is OpenSSH's instead: the fake ssh
 # in tests/connect/fake_bin, which rides the OpenSSH ControlMaster login (core/ssh.py SshMaster), so on Linux and
@@ -304,6 +311,17 @@ def _no_mailbox_reader_left():
         mailbox.Poller.start = real
         for p in started:
             p.stop.set()
+
+
+@pytest.fixture(autouse=True)
+def _no_cluster_home_kept(monkeypatch):
+    """files/remote_fs.py keeps each sign-in's home folder, and the projects API when each cluster's shared list was
+    read. The next test's "wulver" is another folder: with the last one's kept, its shared list was read and written
+    there."""
+    if fs := sys.modules.get("hpc_hub.files.remote_fs"):
+        monkeypatch.setattr(fs, "_homes", weakref.WeakKeyDictionary())
+    if api := sys.modules.get("hpc_hub.api.methods.projects"):
+        monkeypatch.setattr(api, "_synced", {})
 
 
 @pytest.fixture(autouse=True)

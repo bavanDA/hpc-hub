@@ -15,7 +15,7 @@ import pytest
 
 from hpc_hub.api import hub as hub_mod
 from hpc_hub.api.methods import multirun as api
-from hpc_hub.api.methods import projects as projects_api
+from hpc_hub.api.methods import projects as project_list
 from hpc_hub.api.methods import projects_copy
 from hpc_hub.compute.limits import Limits
 from hpc_hub.core.config import ClusterConfig, ComputeProfile
@@ -113,8 +113,9 @@ class Lab:
         (self.project / ".gitignore").write_text("data/\n")
         (self.project / "data" / "input.txt").write_text("ACGT\n")
         monkeypatch.setattr(store, "PROJECTS_FILE", tmp / "projects.toml")
-        # when the Projects page last shared its list with each cluster: this lab's own
-        monkeypatch.setattr(projects_api, "_synced", {})
+        # each cluster's shared list of projects is in its own home here (each lab signs in anew, and the home folder is
+        # kept by sign-in), whatever ran before
+        monkeypatch.setattr(project_list, "_synced", {})
         store.save([Project("genes", "wulver", str(self.project))], store.PROJECTS_FILE)
         # hpchub and its skill on each cluster, as the app's Run on several clusters puts them
         for s in sessions.values():
@@ -262,7 +263,8 @@ def test_a_run_from_the_agents_first_question_to_stop(lab):
     assert f"hpc-hub-run-{rid}" not in lab.log("wulver", "scrontab.txt") + lab.log("expanse", "scrontab.txt")
     assert (lab.fake("wulver") / "squeue.txt").read_text() == ""
     assert visits.visit(api._up()) == 0 and visits.load() == {}  # nothing left to visit
-    # the Jobs page finds the run in the project
+    # the Jobs page finds the run in the project, and no other: the projects are this test's own
+    assert {p.path for p in store.load(store.PROJECTS_FILE)} <= {str(lab.project), str(clone), "~/genes"}
     listed = api.runs()
     assert [r["id"] for r in listed["runs"]] == [rid], "\n".join(  # what each listed run is, when one is too many
         f"{r['id']} folder={r['folder']} created={r['created']} jobs={r['jobs']} clusters={r['clusters']}"
