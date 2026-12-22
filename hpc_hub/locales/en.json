@@ -4298,6 +4298,11 @@
           "one": "{done}, your {n} change is back",
           "other": "{done}, your {n} changes are back"
         },
+        "alsoWritten": "{done}. Text of yours that is in no file now is in Saved versions, as \"{version}\".",
+        "changesKept": {
+          "one": "{done}. {n} of your changes could not go back in the files. It is in Saved versions, as \"{version}\".",
+          "other": "{done}. {n} of your changes could not go back in the files. They are in Saved versions, as \"{version}\"."
+        },
         "switchingTo": "Switching to {branch}",
         "pushing": "Pushing",
         "gettingLatest": "Getting the latest",
@@ -4305,6 +4310,8 @@
           "one": "Push paused: {n} spot to settle",
           "other": "Push paused: {n} spots to settle"
         },
+        "pushCut": "Push not finished",
+        "updateCut": "Update not finished",
         "updatePaused": {
           "one": "Update paused: {n} spot to settle",
           "other": "Update paused: {n} spots to settle"
@@ -4334,7 +4341,8 @@
       "sync": {
         "didNotWork": "It did not work",
         "stoppedKept": "Stopped. Your changes are in Saved versions.",
-        "stopped": "Stopped. Everything is back as it was."
+        "stopped": "Stopped. Everything is back as it was.",
+        "stoppedWritten": "Stopped. Text of yours that is in no file now is in Saved versions, as \"{version}\"."
       },
       "historyTab": {
         "selectedText": "the selected text in {file}",
@@ -4827,6 +4835,11 @@
         },
         "notPushed": "Nothing has been pushed yet.",
         "pushedBack": "Your commit is pushed; this is about your changes not committed yet.",
+        "aboutChanges": "This is about your changes not committed yet.",
+        "cut": "This did not finish. Your changes are safe. Continue finishes it, Stop puts everything back.",
+        "toOwn": "Push to {branch}",
+        "toUpstream": "Push to {target}",
+        "spotOf": "file {at} of {total}",
         "startingPush": "Starting the push…",
         "startingUpdate": "Starting the update…",
         "spotAt": "line {line} · spot {at} of {total}",
@@ -4851,6 +4864,11 @@
         "theirs": "{theirs}'s",
         "tip": "Tip: Edit lets you take {theirs}'s wording and keep your own changes.",
         "linesLabel": "The lines as they should read",
+        "youDeleted": "You deleted this file.",
+        "theyDeleted": "{theirs} deleted this file.",
+        "notText": "Not a text file ({kb} KB).",
+        "link": "A link to another place.",
+        "wholeTip": "Pick one: the file can't be mixed.",
         "lineWillRead": "Line {line} will read",
         "linesWillRead": "Lines {from} to {to} will read",
         "cameWith": "{theirs}'s change came in with \"{subject}\"."
@@ -7269,7 +7287,22 @@
         "getLatest": "Get the latest from origin",
         "couldNotReach": "Could not reach {remote}: {error}",
         "noAnswer": "no answer",
-        "notOnTop": "Could not put your commits on top of the latest",
+        "notOnTopWhy": "Could not put your commits on top of the latest: {error}",
+        "notIn": "Could not get the latest: {error}",
+        "notBack": "{error}. Not everything is back yet. Your changes are safe in Saved versions, as \"{version}\". Try again, or press Stop.",
+        "notBackClean": "{error}. Not everything is back yet. Try again, or press Stop.",
+        "lost": "The connection broke. Your changes are safe. Press Try again to finish, or Stop to put everything back.",
+        "stillChanging": "Something keeps changing your files. Try again when it is done.",
+        "inTheWay": "{file} is in the way of a file with that name that comes in, and too big to put aside. Move or rename it first.",
+        "nestedRepo": "A file would go in {folder}, which is a git repository of its own, so nothing was changed. Move or rename that folder first.",
+        "movedOn": "The branch or its commits changed outside HPC Hub since this began, so HPC Hub left everything as it is now. Your changes from before are in Saved versions of {branch}, as \"{version}\".",
+        "movedOnClean": "The branch or its commits changed outside HPC Hub since this began, so HPC Hub left everything as it is now.",
+        "alsoKept": "Text of yours that is in no file now is in Saved versions, as \"{version}\". {error}",
+        "changedNow": "{file} changed just now. Look at it again, then choose.",
+        "gitBusy": "git is at work in this paper, or was cut off here: {file} is there. Try again when it is done. If no git runs here any more, delete that file in a terminal first.",
+        "wroteSince": "{file} changed while this was open. Press Stop: what you wrote is kept in Saved versions.",
+        "noCommitYet": "This paper has no commit yet. Commit first.",
+        "pushWhere": "Your branch {branch} follows {target} on GitHub. Where should your commits go?",
         "pushYour": {
           "one": "Push your {n} commit",
           "other": "Push your {n} commits"
@@ -7277,6 +7310,7 @@
         "pushFailed": "the push failed",
         "nothingPushed": "Nothing was pushed: {error}.",
         "nothingPushedBack": "Nothing was pushed: {error}. Your changes are back.",
+        "nothingPushedKept": "Nothing was pushed: {error}. Some of your changes are only in Saved versions, as \"{version}\".",
         "nothingPushedSaid": "Nothing was pushed: {error}",
         "nothingPushedSaidBack": "Nothing was pushed: {error} Your changes are back.",
         "bringBack": "Bring your changes back",

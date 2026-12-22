@@ -6,8 +6,8 @@ import shlex
 
 from ...core import applog
 from ...core.ssh import SshMaster
-from ...files import remote_fs
-from ..git_shell import g, marks, run
+from ..files_now import START
+from ..git_shell import feed, g, marks, run
 
 ORIG, ASIDE = "refs/hpc-hub/sync/orig", "refs/hpc-hub/sync/aside"
 
@@ -28,13 +28,20 @@ def load(ssh: SshMaster, folder: str) -> dict | None:
     res = ssh.run(f"cat {shlex.quote(state_path(gitdir))}", timeout=30)
     if res.returncode != 0 or not res.stdout.strip():
         return None
-    return json.loads(res.stdout)
+    # a sync begun by an HPC Hub from before 2026-12-22 has not all of these
+    return {"branch": "", "version": "Before getting the latest", "tip": "", "came": "", "written": [],
+            **json.loads(res.stdout)}
+
+
+# Whole or not at all: the read fails when only part of the text arrived
+SAVE = START + r"""
+IFS= read -r -d '' st <&3 || { echo "Only part of the file arrived" >&2; exit 1; }
+mkdir -p "$gd/hpc-hub" && printf %s "$st" > "$tmp/state" && mv -f -- "$tmp/state" "$gd/hpc-hub/sync.json"
+"""
 
 
 def save(ssh: SshMaster, st: dict) -> None:
-    path = state_path(st["git_dir"])
-    run(ssh, f"mkdir -p {shlex.quote(posixpath.dirname(path))}")
-    remote_fs.write_bytes(ssh, path, json.dumps(st).encode())
+    feed(ssh, SAVE, [st["root"]], [json.dumps(st)])
 
 
 def clear(ssh: SshMaster, st: dict) -> None:

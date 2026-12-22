@@ -1,7 +1,8 @@
 import secrets
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from ....core.text import message, t
 from ...hub import hub
@@ -13,14 +14,30 @@ _lock = threading.Lock()
 _busy: dict[tuple[str, str], str] = {}  # (cluster, folder) -> the job running there
 
 
-def run(kind: str, cluster: str, folder: str, work: Callable[[Callable[[str], None]], dict]) -> dict:
-    """work(step) on a thread, one job per paper at a time; each step and the end go out as `latex-git` events."""
-    key = (cluster, folder.rstrip("/"))
+def _take(key: tuple[str, str], kind: str) -> None:
     with _lock:
         if key in _busy:
             busy = _busy[key]
             raise RuntimeError(WAIT[busy]() if busy in WAIT else t("backend.latex.jobs.waitFor", what=busy))
         _busy[key] = kind
+
+
+@contextmanager
+def alone(kind: str, cluster: str, folder: str) -> Iterator[None]:
+    """For a call that must not run beside a job of the same paper (another window's)."""
+    key = (cluster, folder.rstrip("/"))
+    _take(key, kind)
+    try:
+        yield
+    finally:
+        with _lock:
+            _busy.pop(key, None)
+
+
+def run(kind: str, cluster: str, folder: str, work: Callable[[Callable[[str], None]], dict]) -> dict:
+    """work(step) on a thread, one job per paper at a time; each step and the end go out as `latex-git` events."""
+    key = (cluster, folder.rstrip("/"))
+    _take(key, kind)
     jid, h = secrets.token_hex(6), hub()
     steps: list[dict] = []
     clock = [time.monotonic()]

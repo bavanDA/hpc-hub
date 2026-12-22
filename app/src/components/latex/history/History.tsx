@@ -186,6 +186,7 @@ export function History({ where, clusterName, main, pdf, active, ask, guard, onB
               && !run.error && !sync.job?.done} paused={paused} error={run?.error ?? ''}
               guide={run?.gh && <GhGuide cluster={where.cluster} details={run.gh} />} busy={sync.settling}
               onStop={sync.stop} onContinue={sync.settle} onRetry={() => void sync.start(run?.push ?? true)}
+              where={run?.where} onWhere={(to) => void sync.start(true, to)}
               onOpen={(p, l) => onOpen(`${state.root}/${p}`, l)} />
           ) : (
             <Detail key={JSON.stringify(sel) + (sel.kind === 'now' ? state.head : '')} sel={sel} where={where} state={state} commits={commits} saved={saved} refs={refs}

@@ -12,7 +12,7 @@ from ..core.ssh import SshMaster
 from ..core.text import t
 from . import github
 from .git import BUILD_FILES, ENV, GitError, names
-from .git_shell import g, marks, rev, run
+from .git_shell import feed, g, marks, rev, run
 
 GAP = 300  # seconds between two automatic versions
 KEEP_DAYS = 30
@@ -21,6 +21,10 @@ SETTINGS = ("off", "cluster", "backup")
 SKIP = " ".join(shlex.quote(f":(top,exclude)*.{e}") for e in BUILD_FILES)
 IDENTITY = ('n=$(git config user.name || id -un); e=$(git config user.email || echo "$(id -un)@$(hostname)"); '
             'export GIT_AUTHOR_NAME="$n" GIT_AUTHOR_EMAIL="$e" GIT_COMMITTER_NAME="$n" GIT_COMMITTER_EMAIL="$e"')
+
+# Your branch in $b, also while a push or Get the latest puts its commits on top of the latest (git is on none then)
+BRANCH = ('b=$(git branch --show-current); [ -n "$b" ] || b=$(d=$(git rev-parse --absolute-git-dir); '
+          "sed -n 's#^refs/heads/##p' \"$d/rebase-merge/head-name\" \"$d/rebase-apply/head-name\" 2>/dev/null); ")
 
 
 def tree_script(folder: str, new_files: bool = True) -> str:
@@ -47,6 +51,10 @@ def snapshot(ssh: SshMaster, folder: str, message: str, new_files: bool = True) 
     return {"commit": out[0], "tree": out[1], "head": out[2] if len(out) > 2 else ""}
 
 
+def _branch(ssh: SshMaster, folder: str) -> str:
+    return run(ssh, f"cd {shlex.quote(folder)} && {BRANCH}printf %s \"$b\"").strip()
+
+
 def _ref(branch: str) -> str:
     return f"refs/hpc-hub/saved/{rev(branch) if branch else 'detached'}"
 
@@ -56,7 +64,7 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
     nothing changed. {saved: hash or "", why: off|soon|same|clean|""}."""
     now = int(time.time())
     script = (f"{tree_script(folder)} && "
-              'setting=$(git config hpc-hub.saved || echo cluster); b=$(git branch --show-current); '
+              'setting=$(git config hpc-hub.saved || echo cluster); ' + BRANCH +
               'ref="refs/hpc-hub/saved/${b:-detached}"; '
               'if [ "$setting" = off ]; then echo off; exit 0; fi; '
               'last=$(git rev-parse -q --verify "$ref"); '
@@ -87,16 +95,21 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
 VERSION_FMT = "{RS}%H{FS}%ct{FS}%P{FS}%s{FS}%b"  # Marks.fmt()
 
 
+def _after(body: str, head: str) -> list[str]:
+    """The lines of a version's message under a line `head`, to the next empty one."""
+    lines = body.split("\n")
+    rest = lines[lines.index(head) + 1:] if head in lines else []
+    return rest[:rest.index("")] if "" in rest else rest
+
+
 def files_of(body: str) -> list[str]:
     """A saved version's files from its message: a "files:" line, then one name a line as git prints them; or,
     from an HPC Hub before 2026-12, "files: a.tex b.tex" on one line."""
-    lines = body.split("\n")
-    for k, line in enumerate(lines):
+    for line in body.split("\n"):
         if line.startswith("files: "):
             return line[7:].split()
         if line == "files:":
-            rest = lines[k + 1:]
-            return names("\n".join(rest[:rest.index("")] if "" in rest else rest))
+            return names("\n".join(_after(body, line)))
     return []
 
 
@@ -104,7 +117,7 @@ def versions(ssh: SshMaster, folder: str, branch: str = "") -> list[dict]:
     """The saved versions of a branch (yours now if ""), newest first: {hash, time, kind, files, base (the commit
     you were on), previous}."""
     G = g(folder)
-    b = branch or run(ssh, f"{G} branch --show-current").strip()
+    b = branch or _branch(ssh, folder)
     m = marks()
     res = ssh.run(f"{G} log --first-parent -n 400 --format={shlex.quote(m.fmt(VERSION_FMT))} "
                   f"{shlex.quote(_ref(b))} --",
@@ -129,7 +142,7 @@ def prune(ssh: SshMaster, folder: str, days: int = KEEP_DAYS, branch: str = "") 
     """Clear versions older than `days`: the chain is made again from the oldest one kept, with the same dates.
     Returns how many were cleared."""
     G = g(folder)
-    b = branch or run(ssh, f"{G} branch --show-current").strip()
+    b = branch or _branch(ssh, folder)
     found = versions(ssh, folder, b)
     cut = time.time() - days * 86400
     keep = [v for v in found if v["time"] >= cut]
@@ -165,13 +178,24 @@ def setting(ssh: SshMaster, folder: str, mode: str) -> str:
 def restore(ssh: SshMaster, folder: str, version: str) -> dict:
     """Make the files what they were in a saved version (or any commit). What you have now is saved first, as a
     version, so you can come back to it. Nothing is committed and the index stays as it is."""
-    now = save(ssh, folder, "Before restoring", force=True)
-    before = now["saved"] or now.get("last") or snapshot(ssh, folder, "Before restoring")["commit"]
-    G = g(folder)
-    q = shlex.quote(rev(version))
-    run(ssh, f"cd {shlex.quote(folder)} && top=$(git rev-parse --show-toplevel) && "
-             f"{G} diff --binary --no-color --no-ext-diff {shlex.quote(before)} {q} -- . {SKIP} "
-             f"| (cd \"$top\" && {ENV} git apply --binary -)")
+    from . import files_now  # it builds on this module
+    G, version = g(folder), rev(version)
+    q = shlex.quote(version)
+    root = run(ssh, f"{G} rev-parse --show-toplevel").removesuffix("\n")
+    also = names("\n".join(_after(run(ssh, f"{G} log -1 --format=%b {q} --"), "also:")))
+    if also:  # made around a push or Get the latest, of the whole repository
+        prefix = ""
+    else:
+        prefix = run(ssh, f"{G} rev-parse --show-prefix").removesuffix("\n")
+    there = files_now.said(feed(ssh, files_now.THERE, [root, version]))[1:]
+    if also or there:
+        before = files_now.keep(ssh, root, "Before restoring", also + there)
+    else:
+        now = save(ssh, folder, "Before restoring", force=True)
+        before = now["saved"] or now.get("last") or snapshot(ssh, folder, "Before restoring")["commit"]
+    build = [p for p in also if p.endswith(tuple(f".{e}" for e in BUILD_FILES))]
+    if feed(ssh, files_now.RESTORE, [root, before, version, prefix], build)[0] == "changed":
+        raise GitError(t("backend.latex.saved.changedSince"))
     return {"before": before}
 
 

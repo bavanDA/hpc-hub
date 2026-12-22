@@ -11,8 +11,14 @@ export function SpotView({ spot, theirs, pick, onPick }:
   { spot: Spot; theirs: string; pick: Pick | undefined; onPick: (p: Pick) => void }) {
   const [text, setText] = useState(spot.mine.join('\n'))
   useEffect(() => setText(spot.mine.join('\n')), [spot])
-  const result = !pick ? null : pick.take === 'mine' ? spot.mine : pick.take === 'theirs' ? spot.theirs
+  const result = !pick || spot.whole ? null : pick.take === 'mine' ? spot.mine : pick.take === 'theirs' ? spot.theirs
     : pick.take === 'both' ? [...spot.mine, ...spot.theirs] : (pick.text ?? '').split('\n')
+  const about = (who: 'mine' | 'theirs') => {  // a file settled as a whole, when there are no lines to show
+    const f = spot.whole?.[who]
+    return !f || f.is === 'text' ? '' : f.is === 'link' ? t('latex.history.spotView.link')
+      : f.is === 'binary' ? t('latex.history.spotView.notText', { kb: Math.max(1, Math.round(f.size / 1024)) })
+        : who === 'mine' ? t('latex.history.spotView.youDeleted') : t('latex.history.spotView.theyDeleted', { theirs })
+  }
   const side = (who: 'mine' | 'theirs') => {
     const rows = spot[who], c = who === 'mine' ? spot.mine_commit : spot.theirs_commit
     const on = pick?.take === who
@@ -28,11 +34,12 @@ export function SpotView({ spot, theirs, pick, onPick }:
           <span className={`grid size-[18px] place-items-center rounded-full border-2 ${on ? 'border-text' : 'border-line-strong'}`}>
             {on && <span className="size-2 rounded-full bg-text" />}</span>
         </div>
-        <div className="py-1 font-mono text-[13px] leading-[19px]">
+        {about(who) ? <p className="px-3 py-2 text-sm">{about(who)}</p>
+          : <div className="max-h-[420px] overflow-y-auto py-1 font-mono text-[13px] leading-[19px]">
           {spot.before.map((t, i) => <CodeLine key={`b${i}`} n={spot.line - spot.before.length + i} t={t} />)}
           {rows.map((t, i) => <CodeLine key={i} n={spot.line + i} t={t} changed />)}
           {spot.after.slice(0, 1).map((t, i) => <CodeLine key={`a${i}`} n={spot.line + rows.length + i} t={t} />)}
-        </div>
+        </div>}
       </button>
     )
   }
@@ -41,10 +48,10 @@ export function SpotView({ spot, theirs, pick, onPick }:
       <div className="mt-3 flex gap-3">{side('mine')}{side('theirs')}</div>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Segments value={pick?.take ?? ('' as Pick['take'])} onChange={(take) => onPick(take === 'edit'
-          ? { take, text } : { take })} options={(['mine', 'theirs', 'both', 'edit'] as const)
+          ? { take, text } : { take })} options={(spot.whole ? ['mine', 'theirs'] as const : ['mine', 'theirs', 'both', 'edit'] as const)
           .map((k): [Pick['take'], string] => [k, pickLabel(k, theirs)])} />
         <span className="flex-1" />
-        <span className="text-sm text-dim">{t('latex.history.spotView.tip', { theirs })}</span>
+        <span className="text-sm text-dim">{spot.whole ? t('latex.history.spotView.wholeTip') : t('latex.history.spotView.tip', { theirs })}</span>
       </div>
       {pick?.take === 'edit' ? (
         <textarea value={text} onChange={(e) => { setText(e.target.value); onPick({ take: 'edit', text: e.target.value }) }}

@@ -85,18 +85,27 @@ export type SwitchCheck = { from: string; target: string; remote_only: boolean; 
 export type Step = { label: string; key?: string; seconds: number; done: boolean }
 export type GitJob = { id: string; cluster: string; folder: string; kind: 'switch' | 'push' | 'pull'
   steps: Step[]; done: boolean; ok?: boolean; error?: string; result?: unknown
-  error_kind?: string; details?: Record<string, unknown> | null }  // github-auth: sign in with gh
+  error_kind?: string; details?: Record<string, unknown> | null }  // github-auth: sign in with gh; push-where: PushWhere
 
 export type SwitchDone = { branch: string; from: string; brought: number; kept: number; back: '' | 'back' | 'kept' }
 export type SyncDone = { done: true; push: boolean; branch: string; pulled: number; pulled_by: string
-  pushed: number; back: number }
+  pushed: number; back: number
+  kept: number; version: string  // changes that are only in a saved version, and its name
+  written: string }  // other text of yours that is in no file now: the names of its saved versions, or ""
 
 export type Who = { hash: string; subject: string; author: string }
+/** What one side has of a file that is settled as a whole: it was deleted there, or it isn't lines of text. */
+export type FileSide = { is: 'text' | 'binary' | 'link' | 'deleted'; size: number }
 export type Spot = { path: string; index: number; line: number; end: number; mine: string[]; theirs: string[]
-  base: string[]; before: string[]; after: string[]; mine_commit: Who | null; theirs_commit: Who | null }
-export type SyncState = { push: boolean; stage: 'aside' | 'pull' | 'back'; branch: string; upstream: string
+  base: string[]; before: string[]; after: string[]; mine_commit: Who | null; theirs_commit: Who | null
+  whole?: { mine: FileSide; theirs: FileSide } }
+export type SyncState = { push: boolean; stage: 'aside' | 'pull' | 'push' | 'back'; branch: string; upstream: string
   remote: string; pulled: number; pulled_by: string; pulled_at: number; changes: number; pushed: number
-  spots: Spot[] }
+  spots: Spot[]
+  cut?: boolean        // nothing to settle: it was cut off, Continue finishes it
+  push_error?: string }  // why nothing was pushed
+/** A push from a branch that follows one with another name: push to a branch of its own, or to that one? */
+export type PushWhere = { branch: string; target: string }
 export type Pick = { take: 'mine' | 'theirs' | 'both' | 'edit'; text?: string }
 
 export type SavedVersion = { hash: string; time: number; kind: string; files: string[]; previous: string
