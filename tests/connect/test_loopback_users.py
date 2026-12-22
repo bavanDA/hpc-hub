@@ -183,7 +183,7 @@ def test_the_key_page_proxy_goes_on_after_accept_failed(key_page_tunnel, monkeyp
     """No file descriptor left just then (someone opened too many connections): it waits a moment and goes on."""
     import errno
     assert b"200 Connection Established" in through_proxy()
-    proxy, = key_page_proxy._proxies.values()
+    proxy = key_page_proxy._proxies["keys.example.edu", 443]  # other tests may have left theirs
 
     class Full:
         failed = 0

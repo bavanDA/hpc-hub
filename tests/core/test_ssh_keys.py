@@ -204,7 +204,9 @@ def test_a_read_only_file_is_left_alone(tmp_path, command):
 
 
 def _shims(tmp_path, **scripts: str) -> str:
-    """A PATH where these programs are scripts of the test ($REAL: the real one's folder)."""
+    """A PATH where these programs are scripts of the test ($REAL: the real one's folder). Its wc puts spaces before
+    the number, as the one of macOS and the BSDs does."""
+    scripts.setdefault("wc", "$REAL/wc \"$@\" | sed 's/^/      /'")
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     for name, body in scripts.items():
@@ -260,8 +262,8 @@ def test_a_key_added_meanwhile_is_kept(tmp_path, command, times):
     """ssh-copy-id adds a key just before the new file takes the old one's place: it starts over with that key too,
     and gives up, changing nothing, when that goes on."""
     keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
-    add = (f"echo >> \"$N\"; [ $(wc -l < \"$N\") -gt {times} ] || echo ssh-ed25519 AAAAadded$(wc -l < \"$N\") x@y >> "
-           "\"$K\"; exec $REAL/find \"$@\"")
+    add = (f"echo >> \"$N\"; [ $(wc -l < \"$N\") -gt {times} ] || "
+           "echo ssh-ed25519 AAAAadded$(($(wc -l < \"$N\"))) x@y >> \"$K\"; exec $REAL/find \"$@\"")
     res = _with(tmp_path, command, _shims(tmp_path, find=add))
     got = keys.read_text()
     assert got.startswith(MINE) and "AAAAadded1 x@y\n" in got and _nothing_left(keys)
