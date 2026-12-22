@@ -71,11 +71,16 @@ def arrived(ssh: SshMaster, path: str) -> tuple[int, str]:
     return int(parts[0]), parts[1] if len(parts) == 3 else ""
 
 
+SIZES_MARK = "hpc-hub-sizes:"  # a ~/.bashrc can print before it
+SIZES_SH = f"cd -- \"$1\" && echo && echo {SIZES_MARK} && du -0 -sb -- * .[!.]* ..?* 2>/dev/null | base64"
+
+
 def subfolder_sizes(ssh: SshMaster, path: str) -> list[tuple[str, int]]:
     """(name, bytes) of what is directly inside path, biggest first."""
-    res = ssh.run(f"cd {quote(path)} && du -0 -sb -- * .[!.]* ..?* 2>/dev/null | base64", timeout=600)
+    # bash, as a login shell like zsh runs nothing at all when one of the patterns matches nothing
+    res = ssh.run(f"bash -c {quote(SIZES_SH)} _ {quote(path)}", timeout=600)
     out = []
-    for line in unpack(res.stdout).split("\0"):
+    for line in unpack(res.stdout.partition(f"\n{SIZES_MARK}\n")[2]).split("\0"):
         size, _, name = line.partition("\t")
         if size.isdigit() and name:
             out.append((name, int(size)))
@@ -423,10 +428,11 @@ missing() {
   local p
   find "$src/" -mindepth 1 \( -name 'HIDDEN' -o -name 'FILLING' \) -prune -o -mindepth 1 -printf '%P\0' \
     > "$stage/all"; FOUND=$?
+  # ./ before each: rsync takes a line that begins with ; or # for a comment
   # LC_ALL=C wherever names are read: else bash 5 takes the NUL after a name ending in \xe9 for a part of that letter
   while LC_ALL=C IFS= read -r -d '' p; do
     case $OUT in *"/${p%%/*}/"*) continue;; esac
-    there "$1/$p" || printf '%s\0' "$p"
+    there "$1/$p" || printf './%s\0' "$p"
   done < "$stage/all" > "$stage/list"
 }
 have_rsync() { command -v rsync > /dev/null || [ $# -gt 2 ]; }

@@ -409,6 +409,8 @@ def test_a_folder_that_came_while_a_download_waited_is_said_plainly(h, tmp_path,
 def test_a_download_waits_for_the_server_to_take_one_more_session(h, tmp_path, monkeypatch):
     (tmp_path / "x").write_text("x")
     real, asked = files_local.transfer.kind, []
+    emit, shown = files_local.emit, []
+    monkeypatch.setattr(files_local, "emit", lambda t: (shown.append(t.status), emit(t)))
 
     def full(ssh, path):
         asked.append(path)
@@ -418,3 +420,4 @@ def test_a_download_waits_for_the_server_to_take_one_more_session(h, tmp_path, m
     monkeypatch.setattr(files_local.transfer, "kind", full)
     t = _wait(h, files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"])
     assert not t["error"] and len(asked) == 2 and (tmp_path / "here" / "x").read_text() == "x"
+    assert "all the sessions" in shown[0] and shown[1] == ""

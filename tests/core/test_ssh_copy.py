@@ -307,9 +307,17 @@ def test_a_folder_that_is_too_deep_is_named_and_the_rest_comes(master, sshd, tmp
         at, old = os.open("d", os.O_RDONLY, dir_fd=at), at
         os.close(old)
     os.close(at)
-    code, left, err = _copy(master, ":/data", str(tmp_path / "got"))
-    assert (code, err) == (0, "") and (tmp_path / "got" / "top.txt").read_text() == "t"
-    assert left.failed == ["d/…/d"] and "too many folders" in left.why
+    try:
+        code, left, err = _copy(master, ":/data", str(tmp_path / "got"))
+        assert (code, err) == (0, "") and (tmp_path / "got" / "top.txt").read_text() == "t"
+        assert left.failed == ["d/…/d"] and "too many folders" in left.why
+    finally:  # pytest can't take away what is this deep
+        for folder in (top, tmp_path / "got"):
+            while (folder / "d/d").is_dir():
+                (folder / "d/d").rename(folder / "next")
+                (folder / "d").rmdir()
+                (folder / "next").rename(folder / "d")
+    assert not any((folder / "d/d").exists() for folder in (top, tmp_path / "got"))
 
 
 def test_a_copy_waits_for_a_free_session(master, sshd, tmp_path, monkeypatch):
