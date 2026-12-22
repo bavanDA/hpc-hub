@@ -205,6 +205,37 @@ def test_a_killed_save_leaves_no_lock(folder):
         fcntl.lockf(again, fcntl.LOCK_EX | fcntl.LOCK_NB)  # nobody holds it
 
 
+class Stat(LocalShell):
+    """stat answers {says} for every path that fits {path}."""
+
+    def __init__(self, path: str, says: str):
+        self.stat = (f'stat() {{ case "${{!#}}" in {path}) echo "{says}";; *) command stat "$@";; esac; }}; '
+                     'export -f stat; ')
+
+    def node_argv(self, command, tty=False):
+        return ["bash", "-c", self.stat + command]
+
+
+def test_a_system_whose_stat_does_not_know_open_files(folder):
+    """macOS answers for the device /dev/fd/9, not for the file that is open there: that is no reason to wait."""
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    mac = Stat("/dev/fd/*", "1:9")
+    assert edit.save(mac, str(f), "two\n", sha(b"one\n"))["saved"]
+    assert not edit.save(mac, str(f), "three\n", sha(b"one\n"))["saved"]
+    remote_fs.write_bytes(mac, str(f), b"four\n")
+    assert listing(folder) == {"main.tex": b"four\n"}
+
+
+@pytest.mark.skipif(not shutil.which("flock"), reason="without flock nothing waits")
+def test_a_file_that_is_another_one_at_every_look_ends_the_save(folder):
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    with pytest.raises(FsError, match="keeps changing"):
+        edit.save(Stat("*/main.tex", "1:$RANDOM$RANDOM"), str(f), "two\n", sha(b"one\n"), force=True)
+    assert listing(folder) == {"main.tex": b"one\n"}
+
+
 def test_a_save_stopped_during_the_upload_leaves_nothing(folder):
     f = folder / "main.tex"
     f.write_bytes(b"one\n")
