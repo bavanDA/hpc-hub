@@ -20,6 +20,7 @@ import { hasSeveralClusters } from '../multirun/picks'
 import { RunClustersDialog } from '../multirun/RunClustersDialog'
 import { inTauri } from '../app/platform'
 import { chromeProfilesListed, getProfiles, openLink, pickProfile } from '../app/openLink'
+import { ltrRuns, RIGHT, turns } from '../markdown/ltr'
 import { MarkdownView } from '../markdown/MarkdownView'
 import { splitHits } from '../reader/hits'
 import { TextFind } from '../reader/TextFind'
@@ -31,10 +32,10 @@ import { AGY_FALLBACK, agentEffortChoices, agentModelChoices, agentModelCommand,
 import { toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
-import { change, landed as pasted, newId, useHeld, type Held } from './held'
+import { change, during, held, landed as pasted, newId, useHeld, type Held } from './held'
 import { pickedNow } from './model'
 import { arrive, history, rises, type Arrivals } from './arrivals'
-import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft } from './draft'
+import { DRAFTS_CLEARED, isEcho } from './draft'
 import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
@@ -90,6 +91,23 @@ function Hl({ text }: { text: string }) {
   return <>{splitHits(text, q).map((part, k) => k % 2
     ? <mark key={k} className="chat-hit rounded-[2px] bg-[rgb(229_165_10/0.4)] text-inherit data-[on]:bg-[rgb(230_97_0/0.6)]">{part}</mark>
     : part)}</>
+}
+
+/** Hl for words that may be Persian or Arabic: each line reads by its own words, and commands, paths and dates in it
+ *  from the left (ltr.ts). A text that holds what you look for stays whole, for its marks. */
+function Words({ text, className }: { text: string; className: string }) {
+  const q = useContext(Find)
+  const parts: ReactNode[] = []
+  if (RIGHT.test(text) && !mayHold(text, q)) {
+    let at = 0
+    for (const [a, b] of ltrRuns(text)) {
+      if (!turns(text.slice(a, b))) continue
+      parts.push(text.slice(at, a), <bdi key={a} dir="ltr">{text.slice(a, b)}</bdi>)
+      at = b
+    }
+    parts.push(text.slice(at))
+  }
+  return <div dir="auto" className={`[unicode-bidi:plaintext] ${className}`}>{parts.length ? parts : <Hl text={text} />}</div>
 }
 
 /** A small Copy button, shown when you point at what it copies (on a phone, always there, under the reply). */
@@ -183,7 +201,7 @@ function ToolCard({ t: tool, rise }: { t: Tool; rise: string }) {
               <CopyButton text={tool.code} />
             </div>
           )}
-          {tool.detail && <div dir="auto" className="px-4 py-2 text-sm whitespace-pre-wrap text-dim [overflow-wrap:anywhere]"><Hl text={tool.detail} /></div>}
+          {tool.detail && <Words text={tool.detail} className="px-4 py-2 text-sm whitespace-pre-wrap text-dim [overflow-wrap:anywhere]" />}
           {tool.plan && (
             <div className="group relative px-4 py-3">
               <MarkdownView text={tool.plan} look="chat" find={mayHold(tool.plan, q) ? q : ''} phone={phone} onSpot={openPath} />
@@ -219,7 +237,7 @@ function Said({ text, className }: { text: string; className: string }) {
     <Pictures cluster={cluster} paths={paths} />
     {files.length > 0 && <div className={`flex max-w-full flex-wrap justify-end gap-1.5${paths.length ? ' mt-1.5' : ''}`}>
       {files.map((path, i) => <FileChip key={`${i}-${path}`} name={nameOf(path)} onOpen={() => view(path)} />)}</div>}
-    {words && <div dir="auto" className={`${className}${paths.length || files.length ? ' mt-1.5' : ''}`}><Hl text={words} /></div>}
+    {words && <Words text={words} className={`${className}${paths.length || files.length ? ' mt-1.5' : ''}`} />}
   </>
 }
 
@@ -321,6 +339,9 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
   )
 }
 
+/** A key of the input method's (Chinese, Japanese): WebKit says so only by 229 on the one that ends the composing. */
+const composing = (e: KeyPress) => e.nativeEvent.isComposing || e.keyCode === 229
+
 const ANSWER_SHOWS_MS = 6000  // a pick still on Claude's screen after this: its buttons come back
 
 /** phone: the Android app's layout; useBack: Android's Back closes the Model and Effort panels there; over: the
@@ -345,8 +366,9 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
   const [dismissedWarn, setDismissedWarn] = useState('')  // dismissed screen warning text (a newer warning shows again)
-  const [draft, setDraft] = useState(() => loadDraft(tab))  // what you typed comes back with the view
-  const { pics, files, pending, back, sent } = useHeld(tab)  // and what goes with it, or waits its turn (held.ts)
+  // what you typed, what goes with it, and what waits its turn: kept beside the view, for every window (held.ts)
+  const { text: draft, pics, files, pending, sent } = useHeld(tab)
+  const setDraft = (to: string | ((was: string) => string)) => change(tab, 'text', to)
   const setPics = (to: Held['pics'] | ((was: Held['pics']) => Held['pics'])) => change(tab, 'pics', to)
   const setFiles = (to: Held['files'] | ((was: Held['files']) => Held['files'])) => change(tab, 'files', to)
   const setPending = (to: Held['pending'] | ((was: Held['pending']) => Held['pending'])) => change(tab, 'pending', to)
@@ -389,7 +411,10 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     [state.events, state.cwd, given, state.links])
   const picked = useMemo(() => pickedNow(shownItems), [shownItems])  // what it says it switched to since its last answer
   const took = useRef('')
+  // read since the view opened: what it held from before may be old by now (the tab was in a window of its own)
+  const read = landed > 0 || (!!tab.ended && !!state.file)
   useEffect(() => {
+    if (!read) return
     if (echo) { sent.current!.seen = true; return }
     if (!given) {
       took.current = ''
@@ -399,18 +424,12 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     if (given === took.current) return
     took.current = given
     setDraft((d) => d.trim() ? d : given)
-  }, [given, echo])
-  useEffect(() => {  // not sent (refused, or the connection was cut): in the box again, after what you typed since
-    if (!back) return
-    setDraft((d) => unsentInto(d, [{ text: back }]))
-    change(tab, 'back', '')
-  }, [back])  // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => saveDraft(tab, draft), [tab, draft])
+  }, [given, echo, read])  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {  // Settings > Clear chat previews and drafts: the open box empties too
     const cleared = () => setDraft('')
     window.addEventListener(DRAFTS_CLEARED, cleared)
     return () => window.removeEventListener(DRAFTS_CLEARED, cleared)
-  }, [])
+  }, [])  // eslint-disable-line react-hooks/exhaustive-deps
   const wait = starting(screen)  // Claude is still starting: say so, and nothing to switch yet
   const ask = screen?.ask ?? null
   // Claude's sign-in is done in the terminal: there by itself, once each time it shows (signIn.ts)
@@ -427,15 +446,18 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(tick)
   }, [pending.length, over])
-  const { left, took: inFile } = settle(pending, shownItems, given, now)
-  useEffect(() => { if (left.length < pending.length) setPending(left) }, [left.length, pending.length])  // eslint-disable-line react-hooks/exhaustive-deps
+  const { left, took: inFile } = settle(pending, shownItems, given, over && read ? 0 : now)
+  const gone = pending.filter((p) => !left.includes(p)).map((p) => p.id)
+  useEffect(() => {
+    if (read && gone.length) setPending((ps) => ps.filter((p) => !gone.includes(p.id)))
+  }, [read, gone.join()])  // eslint-disable-line react-hooks/exhaustive-deps
   // over: what the agent never took goes back into your box, kept with the tab and taken along when it opens again
   useEffect(() => {
-    const fresh = over ? left.filter((p) => !p.back) : []  // once: you may have taken it out of the box again
+    const fresh = over && read ? left.filter((p) => !p.back) : []  // once: you may have taken it out of the box again
     if (!fresh.length) return
     setDraft((d) => unsentInto(d, fresh))
-    setPending((ps) => ps.map((p) => ({ ...p, back: true })))
-  }, [over, left.length])  // eslint-disable-line react-hooks/exhaustive-deps
+    setPending((ps) => ps.map((p) => fresh.some((x) => x.id === p.id) ? { ...p, back: true } : p))
+  }, [over, read, left.length])  // eslint-disable-line react-hooks/exhaustive-deps
   const swapped = useRef(new Set<string>())  // yours, in Claude's file in a dimmed copy's place: no second rise
   for (const id of inFile) swapped.current.add(id)
 
@@ -621,17 +643,17 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     const id = newId()
     // a data: address, not a blob: one: the app's CSP shows pictures only from itself and data: (tauri.conf.json;
     // 2026-12-06, a blob: one showed only "Pasted picture" in the app, though it showed in the browser)
-    return toBase64(blob).then((data) => {
+    return during(toBase64(blob).then((data) => {
       const url = `data:${blob.type};base64,${data}`
       setPics((ps) => [...ps, { id, url, path: null }])
-      void call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type }).then((path) => {
+      void during(call<string>('terminals.paste_image', { cluster: tab.cluster, data, kind: blob.type }).then((path) => {
         rememberPicture(path, url)
         pasted(id, { path })
       }).catch((e: Error) => {
         pasted(id, null)
         toast(e.message || t('terminals.view.couldNotPasteImage'), { kind: 'error' })
-      })
-    })
+      }))
+    }))
   }
   const pastePictures = async (blobs: Blob[]) => { for (const b of blobs) await pastePicture(b) }  // in their order
   const unpick = (id: number) => setPics((ps) => ps.filter((x) => x.id !== id))
@@ -646,12 +668,12 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     const name = typeof from === 'string' ? nameOf(from) : from.name
     setFiles((fs) => [...fs, { id, name, path: null, percent: 0 }])
     const what = typeof from === 'string' ? Promise.resolve({ path: from }) : toBase64(from).then((data) => ({ data, name }))
-    what.then((w) => call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, id: pasteId(id), ...w }))
+    void during(what.then((w) => call<string>('terminals.paste_file', { cluster: tab.cluster, folder: state.cwd, id: pasteId(id), ...w }))
       .then((path) => pasted(id, { path }))
       .catch((e: Error) => {
         pasted(id, null)
         toast(t('terminals.chat.file.couldNotPaste', { error: e.message }), { kind: 'error' })
-      })
+      }))
   }
   const onPaste = (e: PasteEvent<HTMLTextAreaElement>) => {
     const inside = filesIn(e.clipboardData)  // read now: a paste's data is gone once this returns
@@ -688,6 +710,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const drop = (p: Pending) => setPending((ps) => ps.filter((x) => x.id !== p.id))
   const submit = (text = draft) => {
     const mine = text === draft  // a command from the / menu leaves what you typed in the box, and its pictures
+    if (mine && held(tab).text !== text) return  // gone from the box already: sent by an Enter just before
     const withPics = mine && pics.length > 0
     const withOther = mine && files.length > 0
     if (withPics && !text.trim()) { toast(t('terminals.chat.picture.addWords')); return }  // a path alone: an attachment Claude names [Image #1]
@@ -707,20 +730,23 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
     // not sent (a question or a menu is open): your text comes back to the box, never lost, and its copy goes
     const kept = pics, keptFiles = files
     const keep = (e: Error) => {
-      saveDraft(tab, unsentInto(loadDraft(tab), [{ text: text.trim() }]))  // also when you went to another page meanwhile
-      change(tab, 'back', (was) => unsentInto(was, [{ text: text.trim() }]))
+      setDraft((d) => unsentInto(d, [{ text: text.trim() }]))  // after what you typed since, also when this view is gone
       if (withPics) setPics((ps) => [...kept, ...ps])
       if (withOther) setFiles((fs) => [...keptFiles, ...fs])
       if (p) drop(p)
       fail(e)
     }
     if (needsTerminal(msg, agent.commands)) {
-      void send(msg).then(onTerminal).catch(keep)
+      void during(send(msg).then(onTerminal).catch(keep))
       toast(t('terminals.chat.view.commandMenu'))
     } else {
-      void send(msg).catch(keep)
+      void during(send(msg).catch(keep))
     }
-    if (mine) { setDraft(''); setPics([]); setFiles([]) }
+    if (mine) {  // what went, and nothing that came in from another window meanwhile
+      setDraft((d) => d === text ? '' : d)
+      setPics((ps) => ps.filter((x) => !kept.some((k) => k.id === x.id)))
+      setFiles((fs) => fs.filter((x) => !keptFiles.some((k) => k.id === x.id)))
+    }
     sent.current = { text: msg, at: Date.now(), seen: false }
     follow()  // what you send always takes you to the end
   }
@@ -743,7 +769,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   /** Esc in the message box: closes what is open over the chat, else stops the agent while it works, as in its own
    *  terminal. */
   const escape = (e: KeyPress<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || slash || menuAt) return  // theirs
+    if (composing(e) || slash || menuAt) return  // theirs
     if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
     if (finding) closeFind()
     else if (working && !e.repeat) { sent.current = null; stop().catch(fail) }
@@ -1186,7 +1212,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
               placeholder={pics.length ? t('terminals.chat.picture.addWords') : files.length ? t('terminals.chat.file.addWords') : t('terminals.chat.view.message', { who })}
               onChange={(e) => setDraft(e.target.value)} onPaste={onPaste}
               onKeyDown={(e) => { if (e.key === 'Escape') { escape(e); return }
-                if (!phone && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
+                if (!phone && e.key === 'Enter' && !e.shiftKey && !composing(e)) { e.preventDefault(); submit() } }}
               enterKeyHint={phone ? 'enter' : undefined}
               className={`resize-none bg-transparent outline-none placeholder:text-faint ${phone
                 ? 'min-h-10 min-w-0 flex-1 py-2 text-[16px] leading-6' : 'leading-[21px]'}`} />

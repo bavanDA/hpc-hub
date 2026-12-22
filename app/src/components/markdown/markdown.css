@@ -89,7 +89,8 @@
 .md-chat blockquote { padding: 2px 0; padding-inline-start: 14px; border-left: 0; border-inline-start: 3px solid var(--color-line-strong); }
 .md-chat th:not([style]), .md-chat td:not([style]) { text-align: start; }
 .md-chat .md-code { direction: ltr; text-align: left; }
-.md-chat code { unicode-bidi: isolate; }
+.md-chat code, .md-chat a[data-spot] { direction: ltr; unicode-bidi: isolate; }
+.md-chat p[dir="auto"] { unicode-bidi: plaintext; }  /* each of its lines by its own words: a command alone on one */
 
 /* an agent's reply: the chat's own sizes, its paragraphs keep the lines the agent broke */
 .md-chat { line-height: 1.6; }

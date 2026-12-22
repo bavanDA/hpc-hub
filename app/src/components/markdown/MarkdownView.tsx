@@ -60,7 +60,7 @@ function MarkdownViewInner({ text, look = 'page', source, lines = false, find = 
   const rehype = useMemo((): Options['rehypePlugins'] => [
     ...(find ? [[rehypeMarks, { query: find }] as [typeof rehypeMarks, { query: string }]] : []),
     ...(lines ? [rehypeLines] : []),
-    ...(look === 'chat' ? [rehypeDir] : []),
+    ...(look === 'chat' ? [[rehypeDir, { find: !!find }] as [typeof rehypeDir, { find: boolean }]] : []),
     [rehypeKatex, KATEX],
   ], [find, lines, look])
 

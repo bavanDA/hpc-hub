@@ -87,12 +87,16 @@ describe('a chat that comes back under a new name', () => {
 
 describe('the chat view keeps it', () => {
   it('starts from the kept text and keeps every change', () => {
-    expect(view).toContain('useState(() => loadDraft(tab))')
-    expect(view).toContain('useEffect(() => saveDraft(tab, draft), [tab, draft])')
+    const typed = { cluster: 'wulver', session: 'hpchub-claude-4-dddddddd' }
+    saveDraft(typed, 'half a mess')
+    expect(held(typed).text).toBe('half a mess')
+    change(typed, 'text', 'half a message')
+    expect(loadDraft(typed)).toBe('half a message')
+    expect(view).toContain("const setDraft = (to: string | ((was: string) => string)) => change(tab, 'text', to)")
   })
   it('a command from the / menu never wipes what you typed', () => {
     expect(view).toContain('const mine = text === draft')
-    expect(view).toContain("if (mine) { setDraft(''); setPics([]); setFiles([]) }")
+    expect(view).toMatch(/if \(mine\) \{.*\n\s+setDraft\(\(d\) => d === text \? '' : d\)\n/)
     expect(view).not.toContain("if (c === '/model' || c === '/effort') setDraft(c + ' ')")
     expect(view).toContain("else if (!draft.trim()) setDraft(c + ' ')")
   })

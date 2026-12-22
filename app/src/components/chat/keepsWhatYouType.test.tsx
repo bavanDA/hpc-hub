@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { testPage, type PageElement } from '../../testPage'
 import type { Tab } from '../terminals/tabs'
 import type { ChatEvent, Screen } from './model'
+import en from '../../../../hpc_hub/locales/en.json'
 
 type Done = { ok: (v: unknown) => void; no: (e: Error) => void }
 const h = vi.hoisted(() => ({ screen: {} as object, down: '', calls: [] as { method: string; args: Record<string, unknown> }[],
@@ -37,8 +38,11 @@ beforeEach(() => {
   page = testPage({ height: 600, isList: (e) => e.getAttribute('data-list') !== null, row: () => 200 })
   for (const [k, v] of Object.entries(page.globals)) vi.stubGlobal(k, v)
   store = new Map()
-  vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) },
-    removeItem: (k: string) => { store.delete(k) } })
+  // every window reads the same storage, and is told what another one changed
+  const say = (k: string, v: string | null) => { if (v === null) store.delete(k); else store.set(k, v)
+    setTimeout(() => page.win.listeners.get('storage')?.forEach((fn) => fn({ key: k, newValue: v }))) }
+  vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: say, removeItem: (k: string) => say(k, null),
+    get length() { return store.size }, key: (n: number) => [...store.keys()][n] ?? null })
   roots = []
   Object.assign(h, { screen: IDLE, down: '', calls: [], waits: new Map(), hold: new Set() })
 })
@@ -58,10 +62,11 @@ const props = (e: PageElement) => Object.entries(e).find(([k]) => k.startsWith('
 const tab = { key: 'k', cluster: 'wulver', session: 'hpchub-claude-1-ab12cd34', node: '', ended: false } as unknown as Tab
 const TALK: ChatEvent[] = [{ kind: 'user', id: 'u1', text: 'Hi' }, { kind: 'text', id: 'a1', text: 'Hello' }]
 
+/** The app's code as one window has it. After vi.resetModules() the next one is another window: a tab moved out. */
+const appWindow = async () => ({ ...await import('./ChatView'), ...await import('./useChat'), ...await import('./held'), ...await import('./draft') })
 /** A chat on the page; leave: you look at the terminal or another page, and it is gone from this one. */
-async function open(events = TALK, over = false) {
-  const { ChatView } = await import('./ChatView')
-  const { chatState } = await import('./useChat')
+async function open(events = TALK, over = false, from?: Awaited<ReturnType<typeof appWindow>>) {
+  const { ChatView, chatState } = from ?? await appWindow()
   Object.assign(chatState('k'), { events, file: 'f', waiting: false, offset: 9, using: { model: 'claude-opus-5-6', effort: 'high' } })
   const host = (page.page.document as unknown as { createElement: (n: string) => PageElement }).createElement('div')
   page.body.appendChild(host)
@@ -76,11 +81,12 @@ async function open(events = TALK, over = false) {
     leave: () => act(() => { root.unmount(); roots.splice(roots.indexOf(root), 1); host.parentNode?.removeChild(host) }),
     type: (value: string) => act(() => props(box()).onChange({ target: { value } })),
     typed: () => box().value || (props(box()) as unknown as { value: string }).value,
-    press: (key: string) => act(() => props(box()).onKeyDown({ key, preventDefault() {}, stopPropagation() {}, nativeEvent: {} })),
+    press: (key: string, more = {}) => act(() => props(box()).onKeyDown({ key, ...more, preventDefault() {}, stopPropagation() {}, nativeEvent: {} })),
     paste: (files: object[]) => act(() => props(box()).onPaste({ preventDefault() {}, currentTarget: box(),
       clipboardData: { getData: () => '', types: ['Files'], items: files.map((f) => ({ kind: 'file', type: (f as { type: string }).type, getAsFile: () => f })) } })),
     click: (words: string) => act(() => props(button(words)).onClick()),
-    pictures: () => host.querySelectorAll('img').length }
+    pictures: () => host.querySelectorAll('img').length,
+    inBox: () => buttons().filter((b) => b.getAttribute('aria-label') === en.terminals.chat.picture.remove).length }
 }
 const picture = (name: string) => ({ name, type: 'image/png', arrayBuffer: async () => new Uint8Array([1]).buffer })
 const waiting = (method: string) => h.waits.get(method) as Done[]
@@ -112,6 +118,13 @@ describe('what you pasted', () => {
 })
 
 describe('a message on its way', () => {
+  it('goes once, however fast Enter comes again', async () => {
+    const c = await open()
+    await c.type('only once')
+    const enter = props(c.box()).onKeyDown
+    await act(() => { for (let i = 0; i < 2; i++) enter({ key: 'Enter', preventDefault() {}, nativeEvent: {} }) })
+    expect(sent()).toEqual(['only once'])
+  })
   it('is still there after a look at another page', async () => {
     let c = await open()
     await c.type('and the other runs?')
@@ -202,6 +215,16 @@ describe('Esc', () => {
     await c.press('Escape')
     expect(stops()).toBe(1)
   })
+  it('that ends a word being composed (Chinese, Japanese) is the input method\'s; so is Enter', async () => {
+    h.screen = { ...IDLE, busy: true }
+    const c = await open()
+    await c.type('你好')
+    await c.press('Escape', { keyCode: 229 })
+    await c.press('Enter', { keyCode: 229 })
+    expect(stops()).toBe(0)
+    expect(sent()).toEqual([])
+    expect(c.typed()).toBe('你好')
+  })
   it('closes an open menu and leaves Claude at work; so does a click beside it', async () => {
     h.screen = { ...IDLE, busy: true }
     const c = await open()
@@ -255,4 +278,176 @@ describe('what the view says is so', () => {
     expect(c.box().getAttribute('dir')).toBe('auto')
     expect(c.host.querySelectorAll('[dir="auto"]').some((e) => e.textContent === 'سلام')).toBe(true)
   })
+  it('and a command, a path or a date among them as it is written', async () => {
+    const said = 'این را با --force اجرا کن:\n./run.sh -n 4\nتا 2026-12-22'
+    const c = await open([{ kind: 'user', id: 'u', text: said }])
+    expect(c.host.querySelectorAll('bdi').map((e) => e.textContent)).toEqual(['--force', './run.sh -n 4', '2026-12-22'])
+    expect(c.text()).toContain(said)
+  })
+})
+
+// a tab moved to a window of its own, and back: two windows, one storage
+describe('in two windows', () => {
+  const two = async () => { const main = await appWindow(); vi.resetModules(); return { main, own: await appWindow() } }
+  type Chat = Awaited<ReturnType<typeof open>>
+  const paste = async (c: Chat, method: 'image' | 'file', path: string) => {
+    h.hold.add(`terminals.paste_${method}`)
+    h.waits.delete(`terminals.paste_${method}`)
+    await c.paste([method === 'image' ? picture('a.png') : { ...picture('a.pdf'), type: 'application/pdf' }])
+    await act(() => waiting(`terminals.paste_${method}`)[0].ok(path))
+  }
+  const PDF = '/p/tmp/pasted/a.pdf'
+  const names = (c: Chat) => c.text().split('a.pdf').length - 1
+
+  for (const both of [false, true]) {
+    const when = both ? 'both open' : 'moved out and back'
+    it(`sent there, a picture, a file and the text are gone here (${when})`, async () => {
+      const { main, own } = await two()
+      let m = await open(TALK, false, main)
+      await paste(m, 'image', PATHS[0])
+      await paste(m, 'file', PDF)
+      await m.type('first')
+      if (!both) await m.leave()
+      const o = await open(TALK, false, own)
+      expect([o.typed(), o.inBox(), names(o)]).toEqual(['first', 1, 1])
+      await o.press('Enter')
+      if (!both) { await o.leave(); m = await open(TALK, false, main) }
+      expect(m.typed()).toBe('')
+      await m.type('second')
+      await m.press('Enter')
+      expect(sent()).toHaveLength(2)
+      expect(sent()[0]).toContain(PATHS[0])
+      expect(sent()[0]).toContain(PDF)
+      expect(sent()[1]).toBe('second')
+    })
+    it(`put in the box there, it is here (${when})`, async () => {
+      const { main, own } = await two()
+      let m = await open(TALK, false, main)
+      await m.type('start')
+      if (!both) await m.leave()
+      const o = await open(TALK, false, own)
+      await paste(o, 'image', PATHS[0])
+      await paste(o, 'file', PDF)
+      await o.type('start and more')
+      if (!both) { await o.leave(); m = await open(TALK, false, main) }
+      expect([m.typed(), m.inBox(), names(m)]).toEqual(['start and more', 1, 1])
+      await paste(m, 'image', PATHS[1])
+      await m.press('Enter')
+      for (const x of [PATHS[0], PATHS[1], PDF]) expect(sent()[0]).toContain(x)
+    })
+    it(`a message on its way there shows here, and comes back once if never taken (${when})`, async () => {
+      const { main, own } = await two()
+      let m = await open(TALK, false, main)
+      if (!both) await m.leave()
+      const o = await open(TALK, false, own)
+      await o.type('and the other runs?')
+      await o.press('Enter')
+      if (!both) { await o.leave(); m = await open(TALK, false, main) }
+      expect(m.text().split('and the other runs?')).toHaveLength(2)
+      await m.leave()
+      m = await open(TALK, true, main)
+      expect(m.typed()).toBe('and the other runs?')
+      await m.type('')
+      await m.leave()
+      await o.leave()
+      expect((await open(TALK, true, own)).typed()).toBe('')
+      expect((await open(TALK, true, main)).typed()).toBe('')
+    })
+    it(`refused there: in the box here, once (${when})`, async () => {
+      const { main, own } = await two()
+      let m = await open(TALK, false, main)
+      if (!both) await m.leave()
+      const o = await open(TALK, false, own)
+      await paste(o, 'image', PATHS[0])
+      await o.type('look')
+      h.hold.add('chat.send')
+      await o.press('Enter')
+      if (!both) { await o.leave(); m = await open(TALK, false, main) }
+      await m.type('the next one')
+      await act(() => waiting('chat.send')[0].no(new Error('Claude asks something')))
+      expect([m.typed(), m.inBox()]).toEqual(['the next one\n\nlook', 1])
+      h.hold.delete('chat.send')
+      await m.press('Enter')
+      await m.leave()
+      if (both) await o.leave()
+      const again = await open(TALK, false, own)
+      expect([again.typed(), again.inBox()]).toEqual(['', 0])
+      expect(sent()).toHaveLength(2)
+    })
+  }
+  it('two pasting at the same time lose nothing', async () => {
+    const { main, own } = await two()
+    const m = await open(TALK, false, main), o = await open(TALK, false, own)
+    h.hold.add('terminals.paste_image')
+    await m.paste([picture('a.png')])
+    await o.paste([picture('b.png')])
+    await act(() => waiting('terminals.paste_image').forEach((w, i) => w.ok(PATHS[i])))
+    expect([m.inBox(), o.inBox()]).toEqual([2, 2])
+  })
+  it('a message the agent has, or holds in its box on the way in, is not put back into yours', async () => {
+    const { main, own } = await two()
+    let m = await open(TALK, false, main)
+    await m.leave()
+    const o = await open(TALK, false, own)
+    await o.type('yes')
+    await o.press('Enter')
+    await o.leave()
+    h.screen = { ...IDLE, draft: 'yes' }
+    m = await open(TALK, false, main)
+    expect(m.typed()).toBe('')
+    // what this window's screen showed before the tab was away says nothing about now
+    await m.leave()
+    store.clear()
+    main.chatState('k').screen = { ...IDLE, draft: 'from before' }
+    h.screen = IDLE
+    expect((await open(TALK, false, main)).typed()).toBe('')
+  })
+  it('a short answer said before, further up than the other window read, is not taken for this one', async () => {
+    const { main, own } = await two()
+    const o = await open(TALK, false, own)
+    await o.type('yes')
+    await o.press('Enter')
+    await o.leave()
+    const longer: ChatEvent[] = [{ kind: 'user', id: 'u0', text: 'yes' }, { kind: 'text', id: 'a0', text: 'Fine' }, ...TALK]
+    const m = await open(longer, true, main)
+    expect(m.typed()).toBe('yes')
+  })
+  it('and the other way round: with less read, one that arrived is not offered again', async () => {
+    const { main, own } = await two()
+    const o = await open([{ kind: 'user', id: 'u0', text: 'yes' }, ...TALK], false, own)
+    await o.type('yes')
+    await o.press('Enter')
+    await o.leave()
+    const m = await open([...TALK, { kind: 'user', id: 'u2', text: 'yes' }], true, main)
+    expect(m.typed()).toBe('')
+  })
+  it('a window that closes waits for what is on its way', async () => {
+    const { own } = await two()
+    const o = await open(TALK, false, own)
+    h.hold.add('terminals.paste_image')
+    await o.paste([picture('a.png')])
+    let closed = false
+    void own.onTheWay().then(() => { closed = true })
+    await wait(5000)
+    expect(closed).toBe(false)
+    await act(() => waiting('terminals.paste_image')[0].ok(PATHS[0]))
+    expect(closed).toBe(true)
+    void own.onTheWay().then(() => { closed = false })
+    await wait(1)
+    expect(closed).toBe(false)  // nothing on its way: at once
+  })
+})
+
+it('Clear chat previews and drafts: a message refused before it does not come back after', async () => {
+  const from = await appWindow()
+  let c = await open(TALK, false, from)
+  h.hold.add('chat.send')
+  await c.type('not taken')
+  await c.press('Enter')
+  await c.leave()
+  await act(() => waiting('chat.send')[0].no(new Error('Claude asks something')))
+  from.clearDrafts()
+  c = await open(TALK, false, from)
+  expect(c.typed()).toBe('')
+  expect([...store.keys()].filter((k) => k.startsWith('hpchub-chat'))).toEqual([])
 })

@@ -165,9 +165,9 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
   it('Stop goes through chat.stop (Esc only while Claude works), and a message not sent comes back to the box', () => {
     expect(view).toContain('stop().catch(fail)')
     expect(view).not.toContain("key('escape')")
-    expect(view).toContain('setDraft((d) => unsentInto(d, [{ text: back }]))')  // your words back, and your pictures
+    expect(view).toContain('setDraft((d) => unsentInto(d, [{ text: text.trim() }]))')  // your words back, and your pictures
     expect(view).toContain('if (withPics) setPics((ps) => [...kept, ...ps])')
-    expect(view).toContain('void send(msg).catch(keep)')
+    expect(view).toContain('void during(send(msg).catch(keep))')
   })
 })
 
@@ -176,7 +176,7 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
 describe('the chat feels live', () => {
   it('your message shows at once, dimmed, until Claude\'s file has it (not a / command)', () => {
     expect(view).toContain("const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`) : null")
-    expect(view).toContain('settle(pending, shownItems, given, now)')
+    expect(view).toContain('settle(pending, shownItems, given, over && read ? 0 : now)')
     expect(view).toContain('{left.map((p) => (')
     expect(view).toContain('opacity-60')
     expect(view).toContain('pendingNote(p, !!screen?.busy, now, who, over)')
