@@ -87,7 +87,7 @@ export function TabWindow() {
     void askMain({ what: 'go', page, params }), params: {} }), [])
   const tab = tabs[0]
   return (
-    <ToastProvider>
+    <ToastProvider news={false}>
       <NavContext.Provider value={nav}>
         <div className="flex h-full flex-col">
           <Grip title={spec?.title ?? tab?.title ?? ''} />

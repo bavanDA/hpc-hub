@@ -1,69 +1,149 @@
 // Papers' files with text that isn't on the cluster yet: still there after you visit another page (in memory), and
 // after the app was closed (a copy in the browser storage, next to Code's drafts).
 import type { OpenedFile } from '../../types/code'
+import { noteKept, sayOld } from '../code/draftNews'
 import { paperDrafts, setPaperDraft } from '../code/drafts'
+import { noted } from '../report/recent'
+import { basename, under } from './bits'
 
 export type Held = { path: string; text: string; saved: string; sha: string; eol: OpenedFile['eol']; readOnly: string
-  sent: string[] }  // texts whose save got no answer: one of them may be on the cluster
+  sent: string[]  // texts whose save got no answer: one of them may be on the cluster
+  paper?: string  // the paper's folder
+  at?: number  // when it was typed, or its paper last opened
+  warned?: number  // when it was said to be old
+  due?: number  // the first start a week or more after that
+  seen?: number }  // the last start of the app that found it
 /** As it is stored: older are texts of earlier runs that weren't shown yet. */
 export type Stored = Held & { older?: Held[] }
 
+const DAY = 24 * 3600_000
+const DAYS = 30  // text of a paper you don't open is old after that: it is said, and goes a week or more later
+const WEEK = 7 * DAY
 const EVERY = 500  // ms between two copies to the storage while you type
 const WAIT = 1500  // a storage that doesn't answer never keeps a paper, or the closing window, waiting
 
 const all = new Map<string, Held>()
 const changed = new Set<string>()
 const back = new Map<string, Held[]>()  // from before the app was closed, and not shown yet: newest first
+const opened = new Set<string>()  // the papers opened in this run
+const told = new Map<string, string>()  // the files the message about old text names
 let timer: ReturnType<typeof setTimeout> | undefined
 let found: Promise<unknown> | undefined
 let waited: Promise<unknown> | undefined
 
-const soon = (p: Promise<unknown>) => Promise.race([p, new Promise((ok) => setTimeout(ok, WAIT))])
+/** Whether p was done, and in time. */
+const soon = (p: Promise<unknown>) => Promise.race([
+  p.then(() => true, noted('Papers: unsaved text could not be read or kept', false)),
+  new Promise<boolean>((ok) => setTimeout(() => ok(false), WAIT))])
 const touch = (key: string) => {
   changed.add(key)
   timer ??= setTimeout(() => void keepNow(), EVERY)
 }
 
-/** Copies what you typed since the last copy: before the app closes. */
-export async function keepNow(): Promise<void> {
+const writing = new Set<Promise<unknown>>()
+/** Copies what you typed since the last copy, and waits for copies still being written: before the app closes. False
+ *  when text you typed isn't in the storage. */
+export async function keepNow(): Promise<boolean> {
   clearTimeout(timer)
   timer = undefined
-  await soon((found ??= find()).then(() => {  // never over text in the storage that wasn't read yet
-    const keys = [...changed]
-    changed.clear()
-    return Promise.all(keys.map((key) => {
-      const [first, ...older] = [all.get(key) ?? [], back.get(key) ?? []].flat()
-      return setPaperDraft(key, first && { ...first, older })
-    }))
-  }))
+  if (changed.size) {
+    const copy = read().then(async () => {  // never over text in the storage that wasn't read yet
+      const keys = [...changed]
+      changed.clear()
+      await Promise.all(keys.map(async (key) => {
+        const [first, ...older] = [all.get(key) ?? [], back.get(key) ?? []].flat()
+        // text you typed in this run is said when it can't be kept; the days of older text aren't worth a message
+        const done = await setPaperDraft(key, first && { ...first, older }, all.has(key))
+        if (!done) changed.add(key)  // again with the next one
+      }))
+    }).finally(() => writing.delete(copy))
+    writing.add(copy)
+  }
+  const done = !writing.size || await soon(Promise.all(writing))
+  if (!done && all.size) noteKept(false)
+  return !all.size || done && ![...all.keys()].some((key) => changed.has(key))
+}
+
+/** Its days start again. */
+const again = <T extends Held>(x: T): T =>
+  Object.assign(x, { at: Date.now(), warned: undefined, due: undefined, seen: undefined })
+
+/** A text at a start of the app: undefined when it goes. Only text that was said to be old goes, a week or more after
+ *  that, and not at the first start after that week: you may have been away, and can still open the paper. A clock that
+ *  was changed, or an app not opened for long (that looks the same), starts the days again. */
+function aged(x: Held, now: number): Held | undefined {
+  const last = Math.max(x.at ?? now, x.warned ?? 0, x.seen ?? 0)
+  if (last > now || now - last > DAYS * DAY) return { ...again({ ...x }), seen: now }
+  if (x.due && now - x.due >= DAY) return undefined
+  if (x.warned && now - x.warned >= WEEK) return { ...x, due: x.due ?? now, seen: now }
+  return { ...x, at: x.at ?? now, seen: now }
 }
 
 /** Text of an earlier run of the app, once. Its last save may have arrived without an answer, so it counts as sent. */
-const find = async () => {
+async function find() {
+  const now = Date.now()
   for (const [key, { older = [], ...o }] of await paperDrafts()) {
-    back.set(key, [o, ...older].map((x) => ({ ...x, sent: [...x.sent.slice(-4), x.text] })))
+    const open = [...opened].some((paper) => under(key, paper))  // before the storage had answered
+    const stay = [o, ...older].flatMap((x) => open ? again(x) : aged(x, now) ?? [])
+    if (stay.length) back.set(key, stay.map((x) => ({ ...x, sent: [...x.sent.slice(-4), x.text] })))
+    touch(key)
   }
+  setTimeout(() => {  // later: a paper that opens right now shows its text itself
+    const old = [...back].flatMap(([key, list]) => list.filter((x) => !x.warned && now - x.at! >= DAYS * DAY)
+      .map((x) => ({ key, x })))
+    if (!old.length || !sayOld([...new Set(old.map(({ x }) => named(x)))])) return
+    old.forEach(({ key, x }) => { x.warned = now; told.set(key, named(x)); touch(key) })
+  }, 5000)
 }
+/** The paper's name and the file in it: survey/sections/results.tex. */
+const named = ({ path, paper }: Held) => paper && under(path, paper) ? basename(paper) + path.slice(paper.length) : path
+/** The message about old text names only files whose text is still going to go. */
+function untell() {
+  const before = told.size
+  for (const key of [...told.keys()]) if (!back.get(key)?.some((x) => x.warned)) told.delete(key)
+  if (told.size < before) sayOld([...told.values()])
+}
+/** Reads the storage once. When that fails it is tried again the next time, and nothing is written before it worked. */
+const read = () => found ??= find().catch((e) => { found = undefined; throw e })
 
 export const kept = {
   get: (key: string) => all.get(key),
   /** Every file with unsaved text, also from before. */
   paths: () => [...all, ...[...back].map(([key, [o]]) => [key, o!] as const)],
-  set: (key: string, o: Held) => { all.set(key, o); touch(key) },
+  set: (key: string, o: Held) => {
+    all.set(key, again(o))
+    touch(key)
+  },
   delete: (key: string) => { if (all.delete(key)) touch(key) },
   /** Resolves once the text from before is here, or the storage takes too long: then that text waits in back. */
-  ready: () => waited ??= soon(found ??= find()),
+  ready: () => waited ??= soon(read()),
+  /** You open a paper: the days of all its files' texts start again. */
+  opened: (cluster: string, folder: string) => {
+    const paper = `${cluster}:${folder}`
+    opened.add(paper)
+    for (const [key, list] of [...back, ...[...all].map(([k, o]) => [k, [o]] as const)]) {
+      if (!under(key, paper)) continue
+      list.forEach((o) => { again(o).paper ??= folder })
+      touch(key)
+    }
+    untell()
+  },
   /** The text from before, to show now, if the file has no newer text that isn't saved. */
   takeBack: (key: string): Held | undefined => {
     const [o, ...older] = back.get(key) ?? []
     if (!o || all.has(key)) return undefined
-    all.set(key, o)
-    if (older.length) back.set(key, older)
+    kept.set(key, o)
+    if (older.length) back.set(key, older.map(again))
     else back.delete(key)
+    untell()
     return o
   },
   /** The file was deleted: none of its texts is needed any more. */
-  forget: (key: string) => { if (back.delete(key)) touch(key); kept.delete(key) },
+  forget: (key: string) => {
+    if (back.delete(key)) touch(key)
+    kept.delete(key)
+    untell()
+  },
   /** The file has a new path. */
   rename: (from: string, to: string, path: string) => {
     const older = back.get(from)

@@ -11,7 +11,7 @@ from ....latex import saved
 from ....pdf import cache as pdf_cache
 from ...hub import hub
 from ...server import method
-from ..code import tell_cut
+from ..code import saved_whole, tell_cut
 
 EDIT_LIMIT = 8 * 1024 * 1024
 CHUNK = 4 * 1024 * 1024
@@ -73,7 +73,7 @@ def read(cluster: str, path: str) -> dict:
     read (Windows' Latin-1, the usual one), not to edit: saving it as UTF-8 would change its letters."""
     ssh = hub().connected(cluster).ssh
     opened = edit.open_file(ssh, path, EDIT_LIMIT)
-    tell_cut(opened)
+    tell_cut(cluster, ssh, opened)
     if opened.size > EDIT_LIMIT:
         raise remote_fs.FsError(t("backend.files.fileTooLarge", mb=EDIT_LIMIT // (1024 * 1024)))
     if not opened.lossy:
@@ -94,6 +94,7 @@ def write(cluster: str, path: str, text: str, base_sha: str | None = None, eol: 
     ssh = hub().connected(cluster).ssh
     done = edit.save(ssh, path, text, base_sha, "crlf" if eol == "crlf" else "lf")
     if done["saved"]:
+        saved_whole(cluster, path)
         saved.auto(ssh, path, "Saved")
     return done
 

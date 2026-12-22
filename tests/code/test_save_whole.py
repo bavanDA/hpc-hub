@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -382,8 +383,159 @@ def test_the_text_before_a_killed_save_is_kept_and_told_once(folder):
     cut_ = edit.open_file(LocalShell(), str(f)).cut
     with open(cut_, "rb") as before:
         assert before.read() == b"the old text\n"
+    assert edit.open_file(LocalShell(), str(f)).cut == cut_  # nobody has heard it yet: the answer may have been lost
+    edit.told(LocalShell(), cut_)
     assert edit.open_file(LocalShell(), str(f)).cut == ""
     assert edit.open_file(LocalShell(), str(folder / "other.tex")).cut == ""
+    assert Path(cut_).exists()
+
+
+def test_a_long_save_keeps_its_copy(folder):
+    """Opened while a save has been writing into the file itself for over a minute."""
+    f = folder / "main.tex"
+    f.write_bytes(b"the old text\n")
+    os.link(f, folder / "other.tex")
+    waits = ": > \"$HOME/writes\"; while [ ! -e \"$HOME/go\" ]; do sleep 0.05; done; return 1"
+    slow = KILLED.replace("kill -9 $$", waits)
+    home = folder.parent / "home"
+    p = subprocess.Popen(["bash", "-c", slow + edit.SAVE_SH, "_", str(f), sha(b"the old text\n"), "0", "5",
+                          sha(b"mine\n")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p.stdin.write(b"mine\n")
+    p.stdin.close()
+    end = time.time() + 20
+    while not (home / "writes").exists() and time.time() < end:
+        time.sleep(0.05)
+    [kept] = (home / ".hpc-hub/cut-saves").iterdir()
+    old(kept)
+    assert edit.open_file(LocalShell(), str(f)).cut == ""
+    assert [c.read_bytes() for c in kept.iterdir()] == [b"the old text\n"]
+    (home / "go").touch()  # the write fails: the copy goes back into the file
+    assert p.wait(20) == 1 and f.read_bytes() == b"the old text\n"
+    p.stdout.close()
+    p.stderr.close()
+
+
+def test_a_full_home_folder_uses_the_other_place(folder):
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    os.link(f, folder / "other.tex")
+    full = "cat() { case $old in */cut-saves/*) echo 'No space left' >&2; return 1;; esac; command cat \"$@\"; }\n"
+    r = run(full + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n")
+    assert r.stdout.startswith(b"SAVED") and listing(folder) == {"main.tex": b"mine\n", "other.tex": b"mine\n"}
+    assert not list((folder.parent / "home/.hpc-hub/cut-saves").iterdir())
+
+
+@pytest.mark.parametrize("still_there", [False, True])
+def test_a_save_killed_with_a_full_home_folder_is_told_too(folder, tmp_path, still_there):
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    os.link(f, folder / "other.tex")
+    other = tmp_path / "other place"
+    other.mkdir()
+    full = KILLED.replace("cat() {", "cat() { case $old in */cut-saves/*) return 1;; esac;")
+    r = run(full + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n", TMPDIR=str(other))
+    assert r.returncode == -signal.SIGKILL and f.read_bytes() == b""
+    if still_there:
+        f.write_bytes(b"one\nand more\n")
+    kept = folder.parent / "home/.hpc-hub/cut-saves"
+    [old(d) for d in kept.iterdir()]
+    opened = edit.open_file(LocalShell(), str(f))
+    cut_ = opened.cut
+    assert opened.cut_on == ("" if still_there else os.uname().nodename)
+    if still_there:
+        assert cut_ == "" and not list(kept.iterdir())
+        assert not list(other.glob("hpchub-old-*"))
+    else:
+        assert Path(cut_).read_bytes() == b"one\n"
+
+
+def test_the_message_names_the_node_that_has_the_text(monkeypatch):
+    from hpc_hub.api.methods import code
+    said = []
+    monkeypatch.setattr(code, "hub", lambda: SimpleNamespace(emit=lambda _what, notice: said.append(notice["message"])))
+    monkeypatch.setattr(code.edit, "told", lambda *_a: None)
+    for node in ("", "node07"):
+        code.tell_cut("w", None, SimpleNamespace(cut="/home/me/old", cut_on=node, path="/p/main.tex"))
+    assert "/home/me/old on node07" in said[1] and "node07" not in said[0]
+
+
+def test_a_file_opens_when_what_was_told_cannot_be_marked(folder, monkeypatch):
+    from hpc_hub.api.methods import code
+    said = []
+    monkeypatch.setattr(code, "hub", lambda: SimpleNamespace(emit=lambda *a: said.append(a)))
+
+    def lost(*_a, **_k):
+        raise subprocess.TimeoutExpired("touch", 30)
+    code.tell_cut("w", SimpleNamespace(run=lost), SimpleNamespace(cut="/home/me/old", cut_on="", path="/p/main.tex"))
+    assert len(said) == 1
+
+
+@pytest.mark.skipif(not (shutil.which("flock") and shutil.which("timeout")), reason="needs flock and timeout")
+@pytest.mark.parametrize("python", ["echo hello", "exit 127", "sleep 100"])
+def test_an_odd_python_neither_fails_nor_holds_a_save(folder, tmp_path, python):
+    import fcntl  # not on Windows
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "python3").write_text(f"#!/bin/bash\n{python}\n")
+    (tools / "python3").chmod(0o755)
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    began = time.time()
+    with f.open("r+") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        go = threading.Timer(1, lambda: fcntl.flock(other, fcntl.LOCK_UN))
+        go.start()
+        r = run(edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n",
+                PATH=f"{tools}:{os.environ['PATH']}")
+        go.join()
+    assert r.stdout.split()[:2] == [b"SAVED", sha(b"mine\n").encode()]
+    # it waited for the other save, with flock; a python3 that hangs is asked twice, for 3 and 9 seconds
+    assert 1 <= time.time() - began < (25 if python.startswith("sleep") else 7)
+
+
+@pytest.mark.skipif(not shutil.which("timeout"), reason="without timeout it waits for python3 anyway")
+def test_a_python_that_starts_slowly_once_still_locks(folder, tmp_path):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "python3").write_text(f'#!/bin/bash\n[ -e "$HOME/warm" ] || {{ : > "$HOME/warm"; sleep 100; }}\n'
+                                   f'exec {remote_fs.q(sys.executable)} "$@"\n')
+    (tools / "python3").chmod(0o755)
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    r = run('flock() { echo asked; return 1; }\n' + remote_fs.LOCK_SH + 'exec 9<> "$1"; lock_9; echo "got $?"',
+            [str(f)], b"", PATH=f"{tools}:{os.environ['PATH']}")
+    assert r.stdout == b"got 0\n"
+
+
+def test_a_file_that_keeps_changing_is_given_up_in_a_minute(folder):
+    """Each lock takes 5 seconds of the shell's clock, and the file is another one each time it is there."""
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    odd = ('python3() { :; }\nlimit() { SECONDS=$((SECONDS + 5)); echo hub:locked; }\n'
+           'lock_9() { SECONDS=$((SECONDS + 5)); real_lock_9; }\nat=$1; echo 0 > "$at.n"\n'
+           'id_at() { local k; read -r k < "$at.n"; k=$((k + 1)); echo $k > "$at.n"\n'
+           '  [ $((k % 3)) = 0 ] && echo other || echo one; }\n')
+    steps = remote_fs.SAVE_STEPS_SH.replace("lock_9() {", "real_lock_9() {")
+    r = run(steps + odd + 'began=$SECONDS; lock_file; echo "$? $((SECONDS - began))"', [str(f)], b"")
+    code, seconds = map(int, r.stdout.split())
+    assert code == 1 and 60 <= seconds <= 75 and b"keeps changing" in r.stderr
+
+
+def test_a_mac_is_not_asked_for_python(folder):
+    """macOS without its developer tools answers python3 with a window that offers to install them."""
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    mac = 'uname() { echo Darwin; }\npython3() { : > "$HOME/asked"; }\n'
+    r = run(mac + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n")
+    assert r.stdout.startswith(b"SAVED") and not (folder.parent / "home/asked").exists()
+
+
+def test_a_struct_py_of_your_own_is_not_run(folder, monkeypatch):
+    (folder / "struct.py").write_text("open('ran', 'w'); print('mine')\n")
+    monkeypatch.chdir(folder)
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    assert edit.save(LocalShell(), str(f), "mine\n", sha(b"one\n"))["saved"] and not (folder / "ran").exists()
 
 
 def test_a_copy_of_text_that_is_still_there_is_not_told(folder):

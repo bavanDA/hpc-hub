@@ -1,10 +1,16 @@
 // The app is closed with unsaved text in a paper: the text is back in the next run, and saving it still asks when the
 // file changed meanwhile.
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import './kept'
 import './openDoc'
 
-const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false, wait: 0 }))
+// Both are imported above so their first load, seconds on a busy computer, is in no test's time. Each run of the app
+// still gets the code anew, from memory.
+vi.resetModules()
+
+const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false, wait: 0,
+  full: false, broken: false, unseen: false, slow: 0, writing: 0, old: [] as string[][], kept: [] as boolean[] }))
 vi.mock('../../rpc', () => ({
   on: () => () => {},
   call: vi.fn(async (m: string, a: { path: string; text: string; base_sha: string }) => {
@@ -16,32 +22,50 @@ vi.mock('../../rpc', () => ({
     return { saved: true, sha: `sha:${a.text}` }
   }),
 }))
+vi.mock('../code/draftNews', () => ({
+  noteKept: (works: boolean) => { h.kept.push(works) },
+  sayOld: (files: string[]) => { if (!h.unseen) h.old.push(files); return !h.unseen },  // [] takes it away
+}))
 vi.mock('../code/drafts', () => ({
   paperDrafts: async () => {
+    if (h.broken) throw new Error('not read')
     const found = [...h.disk].map(([key, held]) => [key, JSON.parse(held)])
     if (h.wait) await new Promise((ok) => setTimeout(ok, h.wait))
     return found
   },
-  setPaperDraft: async (key: string, held?: object) => { if (held) h.disk.set(key, JSON.stringify(held)); else h.disk.delete(key) },
+  setPaperDraft: async (key: string, held?: object, say = true) => {
+    if (h.full) { if (say) h.kept.push(false); return false }
+    h.writing++
+    if (h.slow) await new Promise((ok) => setTimeout(ok, h.slow))
+    if (held) h.disk.set(key, JSON.stringify(held))
+    else h.disk.delete(key)
+    return true
+  },
 }))
 
 const A = '/p/a.tex', B = '/p/b.tex'
-let back: string[] = []
+let back: string[] = [], over: string[] = []
+const runs: (() => Promise<unknown>)[] = []  // closed after the test: no copy of theirs comes in the next one
+afterEach(async () => { await Promise.all(runs.splice(0).map((quit) => quit())) })
+const say = (path: string) => { back.push(path); return () => over.push(path) }
 /** A new run of the app: nothing is left in memory. */
 async function run(folder = '/p') {
   vi.resetModules()
   h.wait = 0
   const { openDocs } = await import('./openDoc')
   const { keepNow } = await import('./kept')
-  const docs = openDocs('w', folder, { save: () => {}, read: () => {}, back: (path) => back.push(path) })
+  runs.push(keepNow)
+  const docs = openDocs('w', folder, { save: () => {}, read: () => {}, back: say })
   await docs.start(`${folder}/a.tex`)
   return { docs, quit: keepNow, type: (text: string) => docs.edit(text, docs.state().doc!.version) }
 }
 
 beforeEach(() => {
-  Object.assign(h, { files: { [A]: 'one', [B]: 'two', '/q/a.tex': 'other' }, lost: false })
+  Object.assign(h, { files: { [A]: 'one', [B]: 'two', '/q/a.tex': 'other' }, lost: false, full: false,
+    broken: false, unseen: false, slow: 0, writing: 0, old: [], kept: [] })
   h.disk.clear()
   back = []
+  over = []
 })
 
 it('text that was not saved is back in the next run, in its own paper, and saves', async () => {
@@ -84,7 +108,8 @@ async function early(ms: number) {
   h.wait = ms
   const { openDocs } = await import('./openDoc')
   const { keepNow } = await import('./kept')
-  const docs = openDocs('w', '/p', { save: () => {}, read: () => {}, back: (path) => back.push(path) })
+  runs.push(keepNow)
+  const docs = openDocs('w', '/p', { save: () => {}, read: () => {}, back: say })
   void docs.start(A)
   await docs.load(A)
   return { docs, quit: keepNow, type: (text: string) => docs.edit(text, docs.state().doc!.version) }
@@ -116,6 +141,171 @@ it('text from before that comes too late waits for its turn, and what you typed 
   await third.quit()
   expect([third.docs.text(), h.disk.size]).toEqual(['newer', 0])
 }, 10_000)
+it('the message goes once it is no longer true, and Discard asks first', async () => {
+  const first = await run()
+  first.type('mine')
+  await first.quit()
+  const next = await run()
+  expect(over).toEqual([])
+  next.docs.discard()
+  expect([next.docs.state().conflict, next.docs.text(), over]).toEqual([{ path: A, sha: 'sha:one', discard: true }, 'mine', []])
+  next.docs.keepEditing()
+  expect([next.docs.text(), await next.docs.save(), over]).toEqual(['mine', true, [A]])
+})
+/** A run some days later in which another paper is open, for longer than it takes to say that text is old. */
+async function elsewhere(days: number) {
+  vi.setSystemTime(Date.now() + days * 24 * 3600_000)
+  const other = await run('/q')
+  await vi.advanceTimersByTimeAsync(6000)
+  await other.quit()
+  return [h.old.length, h.disk.size]  // how often it was said, and whether the text is there
+}
+describe('text nobody opens', () => {
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    const first = await run()
+    first.type('mine')
+    await first.quit()
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('is said to be old after 30 days, once, and goes a week later', async () => {
+    expect(await elsewhere(29)).toEqual([0, 1])
+    expect(await elsewhere(2)).toEqual([1, 1])
+    expect(h.old).toEqual([['p/a.tex']])
+    expect(await elsewhere(6)).toEqual([1, 1])
+    expect(await elsewhere(1)).toEqual([1, 1])  // a week: the paper can still be opened in this run
+    expect(await elsewhere(0)).toEqual([1, 1])  // also when the app is started again right away
+    expect(await elsewhere(1)).toEqual([1, 0])
+  })
+  it('is still there after some weeks away, for the paper you open then', async () => {
+    await elsewhere(29)
+    expect(await elsewhere(2)).toEqual([1, 1])
+    expect(await elsewhere(20)).toEqual([1, 1])
+    const next = await run()
+    expect(next.docs.text()).toBe('mine')
+    await next.quit()
+    for (const days of [1, 27]) expect(await elsewhere(days)).toEqual([1, 1])
+  })
+  it('of every file stays when the paper is opened, and the message names the paper', async () => {
+    const sub = '/p/sections/results.tex'
+    h.files[sub] = 'three'
+    const [[, one]] = [...h.disk]
+    h.disk.set(`w:${sub}`, JSON.stringify({ ...JSON.parse(one), path: sub, text: 'results, mine', saved: 'three', sha: 'sha:three' }))
+    await elsewhere(29)
+    expect(await elsewhere(2)).toEqual([1, 2])
+    expect(h.old).toEqual([['p/a.tex', 'p/sections/results.tex']])
+    await (await run()).quit()  // shows one of the two
+    for (const days of [8, 20]) expect(await elsewhere(days)).toEqual([1, 2])
+    expect(await elsewhere(3)).toEqual([2, 2])
+    const last = await run()
+    await last.docs.load(sub)
+    expect(last.docs.text()).toBe('results, mine')
+  })
+  it('is no longer named once its paper is open, and the message goes with the last one', async () => {
+    const q = await run('/q')
+    q.type('other, mine')
+    await q.quit()
+    await elsewhere(29).then(() => elsewhere(0))
+    vi.setSystemTime(Date.now() + 2 * 24 * 3600_000)
+    h.files['/r/a.tex'] = 'third'
+    await run('/r')
+    await vi.advanceTimersByTimeAsync(6000)
+    const { openDocs } = await import('./openDoc')  // of the same run
+    const open = (folder: string) => openDocs('w', folder, { save: () => {}, read: () => {}, back: say }).start(`${folder}/a.tex`)
+    const said = h.old.at(-1)!
+    expect(said).toEqual(['p/a.tex'])  // q was opened by elsewhere
+    await open('/p')
+    expect(h.old.at(-1)).toEqual([])
+    const n = h.old.length
+    await open('/q')
+    expect(h.old.length).toBe(n)
+  })
+  it('stays when its paper is opened before the storage has answered', async () => {
+    await elsewhere(29)
+    expect(await elsewhere(2)).toEqual([1, 1])
+    expect(await elsewhere(8)).toEqual([1, 1])
+    vi.setSystemTime(Date.now() + 2 * 24 * 3600_000)
+    vi.resetModules()
+    h.wait = 3000
+    const { openDocs } = await import('./openDoc')
+    const { keepNow } = await import('./kept')
+    runs.push(keepNow)
+    const started = openDocs('w', '/p', { save: () => {}, read: () => {} }).start(A)
+    await vi.advanceTimersByTimeAsync(9000)
+    await started
+    await keepNow()
+    expect(h.disk.size).toBe(1)
+  })
+  it('stays when it is opened after that, and its days start again', async () => {
+    await elsewhere(29)
+    expect(await elsewhere(2)).toEqual([1, 1])
+    const next = await run()
+    expect(next.docs.text()).toBe('mine')
+    await next.quit()
+    expect(await elsewhere(8)).toEqual([1, 1])
+    expect(await elsewhere(23)).toEqual([2, 1])
+  })
+  it('is not said to be old when nobody could see that, so it stays', async () => {
+    h.unseen = true
+    await elsewhere(29)
+    expect(await elsewhere(2)).toEqual([0, 1])
+    expect(await elsewhere(8)).toEqual([0, 1])
+  })
+  it('starts its days again when the clock jumps, or the app was closed for long', async () => {
+    for (const days of [400, -400, 31]) expect(await elsewhere(days)).toEqual([0, 1])
+    expect(await elsewhere(29)).toEqual([0, 1])
+    expect(await elsewhere(1)).toEqual([1, 1])
+    for (const days of [31, -31]) expect(await elsewhere(days)).toEqual([1, 1])  // also after it was said
+    expect((await run()).docs.text()).toBe('mine')
+  })
+})
+it('closing waits for a copy that is still being written', async () => {
+  const first = await run()
+  h.slow = 400
+  first.type('mine')
+  await vi.waitFor(() => expect(h.writing).toBe(1), 2000)  // the copy made while you type
+  expect(await first.quit()).toBe(true)
+  expect(h.disk.size).toBe(1)
+})
+it('a storage that never answers is said when you type', async () => {
+  const next = await early(60_000)
+  expect([h.kept, await next.quit()]).toEqual([[], true])  // nothing to lose
+  next.type('mine')
+  expect(await next.quit()).toBe(false)  // so closing asks first
+  expect(h.kept).toEqual([false])
+}, 10_000)
+it('a storage that could not be read is said, keeps the text from before, and is read again', async () => {
+  const first = await run()
+  first.type('mine')
+  await first.quit()
+  h.broken = true
+  const next = await run()
+  next.type('newer')
+  await next.quit()
+  expect([JSON.parse([...h.disk.values()][0]!).text, h.kept]).toEqual(['mine', [false]])
+  h.broken = false
+  await next.quit()
+  const { text, older } = JSON.parse([...h.disk.values()][0]!)
+  expect([text, older.map((o: { text: string }) => o.text)]).toEqual(['newer', ['mine']])
+})
+it('text a full storage did not take is tried again', async () => {
+  const first = await run()
+  h.full = true
+  first.type('mine')
+  expect([await first.quit(), h.kept]).toEqual([false, [false]])
+  h.full = false
+  expect(await first.quit()).toBe(true)
+  expect((await run()).docs.text()).toBe('mine')
+})
+it('a full storage is no message when nothing was typed', async () => {
+  const first = await run()
+  first.type('mine')
+  await first.quit()
+  h.full = true
+  const next = await run('/q')
+  expect([await next.quit(), h.kept, h.disk.size]).toEqual([true, [], 1])
+})
 it('text that was given up, and a deleted file, do not come back', async () => {
   const first = await run()
   first.type('mine')

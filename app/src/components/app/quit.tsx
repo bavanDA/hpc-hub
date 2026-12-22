@@ -46,13 +46,25 @@ export function useQuit() {
   const [dialog, setDialog] = useState<ReactNode>(null)
   const close = useCallback(() => setDialog(null), [])
 
-  const end = useCallback(async () => {
+  const leave = useCallback(async () => {
     quitting = true
-    if (!inTauri) { setDialog(null); toast(t('app.quit.onlyInApp')); quitting = false; return }
-    await keepNow()
     const { getCurrentWindow } = await import('@tauri-apps/api/window')
     await getCurrentWindow().destroy()
-  }, [toast])
+  }, [])
+
+  // The storage doesn't take what you typed in Papers, and closing would lose it
+  const askLost = useCallback(() => {
+    quitting = false
+    setDialog(<AlertDialog title={t('app.quit.notKeptAsk')} keep={t('app.quit.keepOpen')} act={t('app.quit.quit')}
+      onAct={leave} onClose={close}><p>{t('app.quit.notKept')}</p></AlertDialog>)
+  }, [close, leave])
+
+  const end = useCallback(async () => {
+    if (!inTauri) { setDialog(null); toast(t('app.quit.onlyInApp')); return }
+    quitting = true
+    if (await keepNow()) await leave()
+    else askLost()
+  }, [askLost, leave, toast])
 
   const askBusy = useCallback((list: Named[]) => setDialog(
     <Dialog title={t('app.quit.stillConnecting')} onClose={close} width={420} actions={<>
@@ -121,7 +133,7 @@ export function useQuit() {
           <p>{(e as Error).message}</p></Dialog>)
         return
       }
-      await end()
+      if (inTauri) { await keepNow(); await leave() } else await end()  // the reset is done: nothing to ask
     }
     const shut = () => { open = false; close() }
     const ask = (info: ResetInfo | null) => {
@@ -160,7 +172,7 @@ export function useQuit() {
     if (!open || !info) return
     note = info.note ?? ''
     ask(info)
-  }, [close, end])
+  }, [close, end, leave])
 
   // The window's close button (ours, or the system's on macOS) and Alt+F4
   useEffect(() => {
@@ -171,10 +183,13 @@ export function useQuit() {
       if (quitting) return
       const list = await busy()
       if (list.length) { e.preventDefault(); askBusy(list) }
-      else { quitting = true; await keepNow() }
+      else {
+        quitting = true
+        if (!await keepNow()) { e.preventDefault(); askLost() }
+      }
     })).then((un) => { if (gone) un(); else stop = un })
     return () => { gone = true; stop?.() }
-  }, [askBusy])
+  }, [askBusy, askLost])
 
   return { quit, disconnectAndQuit, resetAndQuit, dialog }
 }

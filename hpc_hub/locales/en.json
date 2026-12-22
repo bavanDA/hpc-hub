@@ -330,6 +330,8 @@
       "keptFiles": "Your files and jobs on the clusters",
       "onlyInApp": "Quitting works in the app",
       "stillConnecting": "Still connecting",
+      "notKeptAsk": "Quit without your unsaved text?",
+      "notKept": "What you typed in Papers can't be kept on this device, so quitting loses it. Save it first.",
       "keepOpen": "Keep it open",
       "quit": "Quit",
       "signingInOne": "{names} is still signing in. Quit anyway? Everything already connected keeps running.",
@@ -4113,6 +4115,9 @@
     },
     "doc": {
       "back": "{name} has unsaved text from before the app closed.",
+      "old": "Unsaved text from over 30 days ago: {files}. It goes in a week or more, unless you open its paper.",
+      "oldMany": "Unsaved text from over 30 days ago: {files} and {n} more. It goes in a week or more, unless you open its paper.",
+      "notKept": "Your unsaved text can't be kept on this device, its storage may be full. Save before you close HPC Hub.",
       "couldNotSave": "Could not save: {error}"
     },
     "editorPane": {
@@ -7972,7 +7977,8 @@
       "noWrite": "No write permission",
       "openFailed": "Could not open the file",
       "changedWhileRead": "The file changed while it was read. Open it again",
-      "cutSave": "The last save of {name} was stopped halfway, so check the file. Its text from before that save is in {path}",
+      "cutOn": "{path} on {node}",
+      "cutSave": "A save of {name} was stopped halfway. If you haven't saved it since, check the file. Its text from before is in {path}",
       "saveFailed": "Could not save the file"
     },
     "sessions": {

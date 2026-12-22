@@ -272,14 +272,22 @@ same_access() {
   else chmod -- "$(mode_of "$1")" "$2" 2> /dev/null; fi
   was=$(access_of "$1") && now_is=$(access_of "$2") && [ "$was" = "$now_is" ]
 }
-# write the content of $2 into the file $1 itself; a copy of the old content waits in the folder $3
+# write the content of $2 into the file $1 itself; a copy of the old content waits in the folder $3, or in $4 when $3
+# has no room for it
 write_over() {
   [ -w "$1" ] || { echo "No permission to write to $1" >&2; return 1; }
-  old=$(mktemp -- "$3/hpchub-old-XXXXXX") || return 1
-  cat -- "$1" > "$old" || { rm -f -- "$old"; return 1; }
-  if cat -- "$2" > "$1"; then rm -f -- "$old"; return 0; fi
+  for place in "$3" "${4:-}"; do
+    [ -n "$place" ] && old=$(mktemp -- "$place/hpchub-old-XXXXXX") || { old=; continue; }
+    if cat -- "$1" > "$old"; then break; fi
+    rm -f -- "$old"; old=
+  done
+  [ -n "$old" ] || return 1
+  link=
+  # not in the folder of cut saves: a link there, so that a killed save is found on this node all the same
+  case $3 in "${old%/*}") ;; */cut-saves/*) ln -s -- "$old" "$3/${old##*/}" 2> /dev/null && link=$3/${old##*/};; esac
+  if cat -- "$2" > "$1"; then rm -f -- "$old" ${link:+"$link"}; return 0; fi
   if cat -- "$old" > "$1"; then
-    rm -f -- "$old"; echo "Could not write to $1. It is as it was before" >&2
+    rm -f -- "$old" ${link:+"$link"}; echo "Could not write to $1. It is as it was before" >&2
   else
     echo "Writing to $1 stopped part way. The file as it was before is $old on $(hostname)" >&2
   fi
@@ -308,7 +316,7 @@ replace_file() {
   if [ -n "${2:-}" ]; then
     still "$target" || return 1
     aside=$(cut_place "$target" 2> /dev/null) || aside=${TMPDIR:-/tmp}
-    write_over "$target" "$2" "$aside"; code=$?
+    write_over "$target" "$2" "$aside" "${TMPDIR:-/tmp}"; code=$?
     case $aside in */cut-saves/*) rmdir -- "$aside" 2> /dev/null;; esac  # not empty: the old text has to stay
     return $code
   fi
@@ -333,6 +341,36 @@ whole() {
 }
 """
 
+# Shell: lock_9 locks the open file 9, for SECONDS at most (then 75, someone else has it; 1: nothing here can lock). An
+# fcntl lock is seen on every node of the cluster; on GPFS flock only counts on its own node. Taken for the open file
+# (37: F_OFD_SETLK), it stays when python ends. A python3 that hangs, prints, or finds a struct.py of yours changes
+# nothing: only its own word for a lock counts.
+LOCK_SH = r"""
+limit() { if command -v timeout > /dev/null 2>&1; then timeout -k 1 "$@"; else shift; "$@"; fi; }
+lock_9() {
+  local until said ended got wait=3
+  until=$((SECONDS + ${1:-20}))
+  while [ "$(uname)" = Linux ]; do  # a Mac without python3 opens a window that offers to install it
+    said=$(limit $wait python3 -I -S -c '
+import fcntl, struct
+try:
+    fcntl.fcntl(9, 37, struct.pack("hhqqi4x", fcntl.F_WRLCK, 0, 0, 0, 0))
+    print("hub:locked")
+except OSError as e:
+    if e.errno in (11, 13): print("hub:busy")' 2> /dev/null); ended=$?
+    case $said in
+      *hub:locked*) return 0;;
+      *hub:busy*) [ $SECONDS -lt $until ] || return 75; sleep 0.1;;
+      # it can start slowly, from a disk nobody read for a while: once more, with more time
+      *) case $wait:$ended in 3:124|3:137) wait=9;; *) break;; esac;;
+    esac
+  done
+  flock -w "${1:-20}" -E 75 9 2> /dev/null; got=$?
+  [ $got = 0 ] || [ $got = 75 ] || got=1
+  return $got
+}
+"""
+
 # Shell: `cut_place PATH` makes and prints a folder of your own for the old text of a file that is written itself: a
 # killed save leaves it there, in your home on every node, and `cut_save PATH` finds it when the file is opened.
 CUT_SH = r"""
@@ -341,16 +379,23 @@ cut_place() {
   """ + hub_dir.PRIVATE + r""" && mkdir -p "$HOME/.hpc-hub/cut-saves" &&
     mktemp -d "$HOME/.hpc-hub/cut-saves/$(cut_key "$1")-XXXXXX"
 }
-# prints where the text of the file $1 from before a cut save is, once. Under a minute old, the save may still run
+# no save of the file $1 runs now. Where nothing can lock, one that began over an hour ago ($2) counts as ended
+no_save_runs() {
+  ( { exec 9<> "$1"; } 2> /dev/null && lock_9 0 || { [ $? != 75 ] && [ -n "$(find "$2" -maxdepth 0 -mmin +60)" ]; } )
+}
+# prints where the text of the file $1 from before a cut save is, a tab, and the node when only that one has it; until
+# its folder has a file "told" (the app makes it once it has the answer)
 cut_save() {
   for d in "$HOME/.hpc-hub/cut-saves/$(cut_key "$1")"-*; do
-    [ -d "$d" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1)" ] || continue
+    [ -d "$d" ] && [ ! -e "$d/told" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1)" ] || continue
+    no_save_runs "$1" "$d" || continue
     for f in "$d"/hpchub-old-*; do
-      [ -f "$f" ] || continue
+      [ -f "$f" ] && [ -O "$f" ] || continue
       # all of it is in the file still: stopped before or after the writing
-      if head -c "$(wc -c < "$f")" -- "$1" | cmp -s - "$f"; then rm -f -- "$f"; continue; fi
-      told=${d%/*}/before-${d##*-}
-      mv -- "$d" "$told" && printf '%s\n' "$told/${f##*/}"
+      if head -c "$(wc -c < "$f")" -- "$1" | cmp -s - "$f"; then
+        [ ! -L "$f" ] || rm -f -- "$(readlink -- "$f")"
+        rm -f -- "$f"
+      else printf '%s\t%s\n' "$f" "$([ ! -L "$f" ] || hostname)"; fi
     done
     rmdir -- "$d" 2> /dev/null
   done
@@ -362,7 +407,7 @@ cut_save() {
 # temp file $sent; $at is the file PATH points to), then `lock_file`, then the script's check, then
 # `put_in_place`, or `put_if_new` (2 when there is a file by now). `save_file PATH BYTES SHA` is all
 # of them.
-SAVE_STEPS_SH = CUT_SH + REPLACE_SH + WHOLE_SH + r"""
+SAVE_STEPS_SH = LOCK_SH + CUT_SH + REPLACE_SH + WHOLE_SH + r"""
 sent=
 trap '[ -z "$sent" ] || rm -f -- "$sent"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -384,29 +429,12 @@ receive() {
 # One save of a file at a time. The lock is on the file itself, so there is no lock file to leave behind, and it ends
 # with the script, killed or not. The file may be another one once the lock is there (the save before put its own in
 # place): then that one is locked. Where nothing can lock, there is only the script's check.
-# lock_9 locks the open file 9, for 20 seconds at most (then 75). An fcntl lock is seen on every node of the cluster; on
-# GPFS flock only counts on its own node. Taken for the open file (37: F_OFD_SETLK), it stays when python ends.
-lock_9() {
-  python3 -I -S -c '
-import fcntl, struct, sys, time
-end = time.time() + 20
-while sys.platform.startswith("linux"):
-    try:
-        fcntl.fcntl(9, 37, struct.pack("hhqqi4x", fcntl.F_WRLCK, 0, 0, 0, 0))
-        sys.exit(0)
-    except OSError as e:
-        if e.errno not in (11, 13): break
-        if time.time() > end: sys.exit(75)
-        time.sleep(0.05)
-sys.exit(1)' 2>/dev/null; got=$?
-  [ $got = 0 ] || [ $got = 75 ] || { flock -w 20 -E 75 9 2>/dev/null; got=$?; }
-  return $got
-}
 # Which file is open is known from its path, the same before and after: macOS answers something else for /dev/fd/9.
 # A file that is another one at every look is not saved, and that is said: the text is still in the app.
 id_at() { stat -L -c %d:%i -- "$at" 2>/dev/null; }
 lock_file() {
-  tries=0; until=$((SECONDS + 60))
+  local until id got tries=0
+  until=$((SECONDS + 60))
   while [ -e "$at" ]; do
     tries=$((tries + 1))
     [ $tries -le 100 ] && [ $SECONDS -le $until ] ||
