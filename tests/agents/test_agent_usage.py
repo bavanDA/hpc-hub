@@ -650,3 +650,35 @@ def test_a_click_asks_antigravity_before_its_saved_file(tmp_path):
     _fake_agy(tmp_path, f"print({json.dumps(answer)!r})")
     left = [agent_usage.read(BinSsh(tmp_path), fresh=f)["agents"][0]["windows"][0]["left"] for f in (False, True)]
     assert left == [90, 25]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agents are POSIX scripts")
+@pytest.mark.parametrize("source,known", [("ANTHROPIC_API_KEY", True), ("none", False)])
+def test_an_api_key_has_no_plan_limits(tmp_path, source, known):
+    """The saved numbers are then an earlier plan's. Without a key an empty answer says nothing, and they stay."""
+    (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": _claude_cached(40)}))
+    _fake_claude(tmp_path, f"print(json.dumps({{'type': 'system', 'apiKeySource': {source!r}}}))\n"
+                           "print(json.dumps({'usage_report': {'session': {}, 'rate_limits': None}}))")
+    card = agent_usage.read(BinSsh(tmp_path), fresh=True, agent="claude")["agents"][0]
+    assert (card["no_limits"], card["stale"], len(card["windows"])) == (known, not known, not known)
+
+
+@pytest.mark.parametrize("why,known", [("chatgpt authentication required to read rate limits", True),
+                                       ("failed to fetch codex rate limits", False)])
+def test_codex_with_an_api_key_has_no_plan_limits(tmp_path, why, known):
+    _codex_record(tmp_path, used=35.0)
+    auth = tmp_path / ".codex" / "auth.json"
+    auth.write_text('{"stand": "in"}')
+    os.utime(auth, (1_790_000_000, 1_790_000_000))
+    _fake_codex(tmp_path, f"""
+import json, sys
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    if msg.get("id") == 1:
+        print(json.dumps({{"id": 1, "result": {{}}}}), flush=True)
+    elif msg.get("id") == 2:
+        print(json.dumps({{"id": 2, "error": {{"code": -32600, "message": {why!r}}}}}), flush=True)
+""")
+    card = agent_usage.read(BinSsh(tmp_path), fresh=True, agent="codex")["agents"][0]
+    assert (card["no_limits"], card["stale"], len(card["windows"])) == (known, not known, not known)
+    assert card["since"] == 1_790_000_000

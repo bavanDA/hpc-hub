@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { t } from '../../i18n'
 import { CHAT_AGENTS } from './agents'
 import { partOf, readAll, readUsage, useUsage } from './usageStore'
-import { agoText, buttonWindow, cardPlace, whenText, windowNow } from './usageTimes'
+import { agoText, buttonWindow, cardPlace, inUse, whenText, windowNow } from './usageTimes'
 
 const IDS = CHAT_AGENTS.map((a) => a.id)
 const OPEN_EVERY = 2 * 60_000  // while the card is open
@@ -52,9 +52,16 @@ export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, sh
 
   useEffect(() => {
     if (!open || !shown) return
-    const again = setInterval(() => { if (!document.hidden) refresh() }, OPEN_EVERY)
+    let last = Date.now()
+    const use = () => { last = Date.now() }
+    const uses = ['pointermove', 'keydown', 'touchstart', 'focus']
+    uses.forEach((e) => window.addEventListener(e, use, { capture: true, passive: true }))
+    const again = setInterval(() => { if (!document.hidden && inUse(last)) refresh() }, OPEN_EVERY)
     const tick = setInterval(() => setTick((n) => n + 1), 20_000)
-    return () => { clearInterval(again); clearInterval(tick) }
+    return () => {
+      clearInterval(again); clearInterval(tick)
+      uses.forEach((e) => window.removeEventListener(e, use, { capture: true }))
+    }
   }, [open, shown, refresh])
 
   useLayoutEffect(() => {
@@ -64,7 +71,9 @@ export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, sh
     }
     fit()
     window.addEventListener('resize', fit)
-    return () => window.removeEventListener('resize', fit)
+    const moved = new ResizeObserver(fit)  // the chat's top bar wraps, or unwraps, after the window's own resize
+    if (box.current?.parentElement) moved.observe(box.current.parentElement)
+    return () => { window.removeEventListener('resize', fit); moved.disconnect() }
   }, [open, phone])
 
   useEffect(() => {
@@ -157,7 +166,8 @@ export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, sh
                 </div>
               ) : a && !part.failed && !part.busy && untouched.length === 0 ? (
                 <p className="mt-1.5 text-xs text-dim">
-                  {part.id === 'cursor' ? t('terminals.chat.usage.noLocal', { name: part.name })
+                  {a.no_limits ? t('terminals.chat.usage.noLimits', { name: part.name })
+                    : part.id === 'cursor' ? t('terminals.chat.usage.noLocal', { name: part.name })
                     : t('terminals.chat.usage.noRecord')}</p>
               ) : null}
               {untouched.length > 0 && (

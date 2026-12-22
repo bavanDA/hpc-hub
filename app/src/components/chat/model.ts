@@ -286,9 +286,9 @@ export const CURSOR_COMMANDS: Command[] = [
   { name: '/model', get note() { return t('terminals.chat.command.model') }, now: false },
 ]
 
-/** /usage on its own, for an agent whose numbers the Usage card can read (Cursor's show only in its terminal). */
+/** /usage, for an agent whose numbers the Usage card can read (Cursor's show only in its terminal). */
 export const opensUsage = (text: string, commands: Command[] = COMMANDS): boolean =>
-  commands.some((c) => c.card && c.name === text.trim())
+  commands.some((c) => c.card && c.name === text.trim().split(/\s+/)[0])
 
 /** A slash command HPC Hub can't show (it opens a menu in the terminal): the view switches to the terminal. */
 export function needsTerminal(text: string, commands: Command[] = COMMANDS): boolean {

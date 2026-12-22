@@ -231,7 +231,7 @@ const Row = memo(function Row({ it, rise }: { it: Item; rise: string }) {
     return <div role="status" className={`flex items-start gap-2 rounded-xl border border-warn/50 bg-warn-bg px-3.5 py-2.5 text-sm whitespace-pre-wrap${rise}`}>
       <TriangleAlert size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden /><span><Hl text={it.text} /></span></div>
   }
-  if (it.kind === 'note' && it.text.includes('\n')) return <Printed className={rise}><Hl text={it.text} /></Printed>
+  if (it.kind === 'note' && it.text.includes('\n')) return <Printed text={it.text} className={rise}><Hl text={it.text} /></Printed>
   if (it.kind === 'note') return <div className={`text-center text-xs whitespace-pre-wrap text-dim${rise}`}><Hl text={it.text} /></div>
   return <Prose text={it.text} rise={rise} />
 }, (a, b) => a.rise === b.rise && sameItem(a.it, b.it))

@@ -42,6 +42,9 @@ export function windowNow<T extends { resets_at: number; reset_since: boolean }>
   return !w.reset_since && w.resets_at > 0 && w.resets_at * 1000 <= Date.now() ? { ...w, reset_since: true } : w
 }
 
+/** Is HPC Hub in use? A card left open for hours doesn't go on asking the agents. */
+export const inUse = (last: number, now = Date.now()) => now - last < 10 * 60_000
+
 /** Where the card goes under its button (at) in a window of this size: never over the lower or the left edge. */
 export function cardPlace(at: { bottom: number; right: number }, size: { width: number; height: number }) {
   const width = Math.min(380, size.width - 16)

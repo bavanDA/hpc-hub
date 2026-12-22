@@ -58,6 +58,15 @@ describe('usage numbers', () => {
     expect(part('agy')).toEqual({ card: null, read: true, busy: 0, failed: '' })
   })
 
+  it('after a new sign-in the numbers from before it go, though nothing newer came', async () => {
+    void readUsage('c', 'codex', true); h.asks[0].give({ agents: [card('codex', 200, 10)] }); await settle()
+    void readUsage('c', 'codex', false); h.asks[1].give({ agents: [{ ...card('codex', 100, 90), since: 150 }] }); await settle()
+    expect(part('codex').card?.as_of).toBe(200)  // signed in before that number: still this account's
+    void readUsage('c', 'codex', true)
+    h.asks[2].give({ agents: [{ ...card('codex', 0, 0, true), since: 300, windows: [] }] }); await settle()
+    expect(part('codex')).toMatchObject({ failed: 'now', card: { as_of: 0, windows: [] } })
+  })
+
   it('each cluster has its own numbers', async () => {
     void readUsage('a', 'claude', false); h.asks[0].give({ agents: [card('claude', 1, 1)] }); await settle()
     expect(part('claude', 'b').card).toBeNull()

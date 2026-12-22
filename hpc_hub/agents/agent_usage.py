@@ -26,6 +26,15 @@ ONLY = [a for a in sys.argv[1:] if a != "fresh"]
 deadline = now + (26 if FRESH else 14)
 home = os.path.expanduser("~")
 agents = []
+no_limits = set()  # who answered that there are none: signed in with an API key, not a plan
+
+def signed_at(path):
+    """When this sign-in was last written (its time only, never what is in it): a number the app kept from before it
+    may be another account's."""
+    try:
+        return int(os.path.getmtime(path))
+    except OSError:
+        return 0
 
 def time_for(most):
     """Seconds an agent's own program may take: at most this many, and its saved numbers are read after it."""
@@ -248,7 +257,10 @@ def claude_now(windows, seen_labels):
                       secs, dict(os.environ, DISABLE_AUTOUPDATER="1"))
     if not got or got[0] != 0:
         return 0
+    by_key = False
     for raw in got[1].splitlines():
+        if '"apiKeySource"' in raw:
+            by_key = re.search(r'"apiKeySource"\s*:\s*"(?!none")[^"]', raw) is not None
         if '"usage_report"' not in raw:
             continue
         try:
@@ -259,6 +271,9 @@ def claude_now(windows, seen_labels):
         rl = rep.get("rate_limits") if isinstance(rep, dict) else None
         add_limits(rl.get("limits") if isinstance(rl, dict) else None, windows, seen_labels)
         if windows:
+            return int(time.time())
+        if by_key and isinstance(rep, dict):
+            no_limits.add("claude")
             return int(time.time())
     return 0
 
@@ -274,15 +289,15 @@ def read_claude():
     seen_labels = set()
     if FRESH:
         as_of = claude_now(windows, seen_labels)
-    live = bool(windows)
-    if not windows:
+    live = bool(windows) or "claude" in no_limits
+    if not live:
         # both may be there (CLAUDE_CONFIG_DIR set in one shell, not in another): the one fetched last is current
         for jp in claude_jsons:
             got_w, got_seen = [], set()
             got_ts = add_claude_cached(jp, got_w, got_seen)
             if got_ts > as_of:
                 as_of, windows, seen_labels = got_ts, got_w, got_seen
-    if not windows and os.path.isdir(claude_dir):
+    if not windows and not live and os.path.isdir(claude_dir):
         files = sorted(glob.glob(os.path.join(claude_dir, "projects", "*", "*.jsonl")),
                        key=os.path.getmtime, reverse=True)[:16]
         for path in files:
@@ -357,9 +372,11 @@ def read_claude():
                 break
     signed_in = (bool(os.environ.get("ANTHROPIC_API_KEY"))
                  or file_nonempty(os.path.join(claude_dir, ".credentials.json")))
-    if not windows and not signed_in:
+    if not windows and not signed_in and not live:
         return
-    agents.append({"id": "claude", "plan": plan, "as_of": as_of, "stale": FRESH and not live,
+    agents.append({"id": "claude", "no_limits": "claude" in no_limits,
+                   "since": signed_at(os.path.join(claude_dir, ".credentials.json")), "plan": plan,
+                   "as_of": as_of, "stale": FRESH and not live,
                    "windows": windows, "untouched": []})
 
 # 2. Codex / ChatGPT ($CODEX_HOME or ~/.codex)
@@ -449,6 +466,9 @@ def codex_now():
         p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}}) + "\n")
         p.stdin.flush()
         ans = read_id(2)
+        if isinstance(ans, dict) and "chatgpt authentication required" in str(ans.get("error")).lower():
+            no_limits.add("codex")
+            return [], "", int(time.time())
         res = ans.get("result") if isinstance(ans, dict) else None
         if not isinstance(res, dict):
             return [], "", 0
@@ -483,11 +503,11 @@ def read_codex():
     plan = ""
     if FRESH:
         windows, plan, as_of = codex_now()
-    live = bool(windows)
+    live = bool(windows) or "codex" in no_limits
     # bounded on NFS/GPFS: about 200 folder entries listed, the 3 newest files' tails, 8 MiB read in all
     fallback = None
     candidates = []
-    if not windows:
+    if not live:
         for sub in ("sessions", "archived_sessions"):
             candidates += newest_files(os.path.join(codex_dir, sub), ".jsonl", 100)
         candidates.sort(reverse=True)
@@ -536,7 +556,9 @@ def read_codex():
                  or file_nonempty(os.path.join(codex_dir, "auth.json")))
     if not windows and not signed_in:
         return
-    agents.append({"id": "codex", "plan": plan, "as_of": as_of, "stale": FRESH and not live,
+    agents.append({"id": "codex", "no_limits": "codex" in no_limits,
+                   "since": signed_at(os.path.join(codex_dir, "auth.json")), "plan": plan,
+                   "as_of": as_of, "stale": FRESH and not live,
                    "windows": windows, "untouched": []})
 
 # 3. Antigravity (~/.gemini/antigravity-cli + `agy usage --json`)
@@ -767,6 +789,8 @@ def _words(a: dict) -> dict:
         "plan": t("backend.agents.usage.plan", plan=plan[:1].upper() + plan[1:]) if plan else "",
         "as_of": a.get("as_of") or 0,
         "stale": bool(a.get("stale")),
+        "no_limits": bool(a.get("no_limits")),
+        "since": a.get("since") or 0,
         "windows": [{"label": _label(w), "left": w.get("left", 0), "resets_at": w.get("resets_at") or 0,
                      "reset_since": bool(w.get("reset_since"))} for w in a.get("windows") or [] if isinstance(w, dict)],
         "untouched": [_label(x) if isinstance(x, dict) else str(x) for x in a.get("untouched") or []],
