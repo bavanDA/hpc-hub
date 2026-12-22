@@ -4,7 +4,9 @@ was opened with") and plans/feature-test-plan.md A15 ("CRLF file stays CRLF", "a
 while saving: nothing half written, the error says so")."""
 
 import hashlib
+import os
 import random
+import shutil
 import subprocess
 import sys
 
@@ -115,6 +117,37 @@ def test_files_with_shell_characters_in_their_names_open_and_save(tmp_path):
         assert o.text == "one\n", name
         assert edit.save(sh, str(f), "two\n", o.sha)["saved"], name
         assert f.read_bytes() == b"two\n" and sorted(p.name for p in d.iterdir()) == [name], name
+
+
+@pytest.mark.parametrize("program", ["sha256sum", "cut"])
+def test_a_check_that_fails_once_is_not_told_as_a_change_by_someone_else(tmp_path, monkeypatch, program):
+    """On a busy server a program may not start. The file is saved, or it stays as it was and the reason is said."""
+    real, calls, tools = shutil.which(program), tmp_path / "calls", tmp_path / "bin"
+    if not real:
+        pytest.skip(f"no {program} here")
+    tools.mkdir()
+    f, sh, said = tmp_path / "a.py", LocalShell(), []
+    for nth in range(1, 30):
+        f.write_bytes(b"one\n")
+        base = edit.open_file(sh, str(f)).sha
+        calls.write_text("")
+        (tools / program).write_text(f"""#!/bin/bash
+echo >> {calls}; n=0; while read -r _; do n=$((n + 1)); done < {calls}
+[ $n != {nth} ] || exit 127
+exec {real} "$@"
+""")
+        (tools / program).chmod(0o755)
+        with monkeypatch.context() as m:
+            m.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+            try:
+                assert edit.save(sh, str(f), "two\n", base)["saved"], nth
+                assert f.read_bytes() == b"two\n"
+            except FsError as e:
+                said.append(str(e))
+                assert f.read_bytes() == b"one\n", nth
+        if len(calls.read_text()) < nth:
+            break
+    assert nth < 29 and any("couldn't check the file" in x for x in said) and all("othing was saved" in x for x in said)
 
 
 @pytest.mark.parametrize("name", ["-n", "--help", "-", "a b.py"])
