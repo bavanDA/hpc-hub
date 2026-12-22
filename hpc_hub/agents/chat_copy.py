@@ -85,7 +85,7 @@ def _failed(run: subprocess.CompletedProcess, ssh: SshMaster, fallback: str) -> 
 
 def write_command(folder: str, chat_id: str, size: int) -> str:
     """The line that writes a chat of size bytes from its stdin into folder: a part of it never takes its name. umask
-    077: on a cluster others can read a home folder that isn't 700, and a chat can hold anything."""
+    077: the file is only yours."""
     target = shlex.quote(f"{folder}/{chat_id}.jsonl")
     return (f"umask 077 && mkdir -p {shlex.quote(folder)} && cat > {target}.new && "
             f'[ "$(wc -c < {target}.new)" -eq {int(size)} ] && mv {target}.new {target}')

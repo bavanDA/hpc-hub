@@ -239,11 +239,11 @@ def test_ask_says_that_a_machine_cant_be_reached(two):
 
 def test_a_note_with_no_machine_name_in_it_goes_nowhere(two):
     p, note = two.start()
-    two.up.add("-oProxyCommand=x")  # as ssh takes any word it is given
+    two.up.add("-x")  # as ssh takes any word it is given
     before = len(two.ran)
-    got = noted.ask(two, end_line(note.replace("n0001", "-oProxyCommand=x")))
+    got = noted.ask(two, end_line(note.replace("n0001", "-x")))
     assert got.unreachable and runs_on(p) and {m for m, _ in two.ran[before:]} == {"n0001", "login01"}
-    assert noted.ask(two, end_line(note), node="-oProxyCommand=x").unreachable and runs_on(p)
+    assert noted.ask(two, end_line(note), node="-x").unreachable and runs_on(p)
 
 
 # -- the backup's scan -----------------------------------------------------------------------------------------

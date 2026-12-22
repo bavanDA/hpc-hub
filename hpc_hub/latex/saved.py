@@ -24,9 +24,8 @@ SKIP = " ".join(shlex.quote(f":(top,exclude)*.{e}") for e in BUILD_FILES)
 IDENTITY = ('n=$(git config user.name || id -un); e=$(git config user.email || echo "$(id -un)@$(hostname)"); '
             'export GIT_AUTHOR_NAME="$n" GIT_AUTHOR_EMAIL="$e" GIT_COMMITTER_NAME="$n" GIT_COMMITTER_EMAIL="$e"')
 
-# A version is saved after every save and compile, also when an agent changed the project meanwhile. git may start
-# programs then that its settings name, and what those are may lie in the project. So: never a hook or file monitor,
-# never git in a submodule, and by itself only when every filter there is Git LFS' own.
+# A version is saved after every save and compile. By itself: no hook or file monitor, no git in a submodule, and only
+# when every filter there is Git LFS' own.
 
 # Shell, in the repository: true when each filter set is as Git LFS sets it, word for word, and LFS has no extension.
 # Settings are listed with NUL and newline swapped, so that a value can't pass for a name or for a line of its own

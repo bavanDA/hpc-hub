@@ -97,8 +97,7 @@ def run_line(a: Ask) -> str:
     return f'bash "$HOME"/{ROOT}/{a.id}/run.sh'
 
 
-# An older HPC Hub's ask: its agent could leave a link or a pipe under the names of HPC Hub's own files. So they are
-# read as plain files only, and nothing is written through one.
+# HPC Hub's own files of an ask are read as plain files only, and nothing is written through a link.
 PLAIN = 'plain() { if [ -f "$1" ] && [ ! -L "$1" ]; then cat "$1" 2>/dev/null; fi; }; '
 
 

@@ -161,8 +161,7 @@ def _cancelled_line(scan_id: str) -> str:
 def cancel_command(scan_id: str) -> str:
     """Stop the scan: its job, or its program where the note says it runs. Prints hh=, and marks the scan cancelled
     unless its program runs on another machine, or the note can't tell (core/noted.py; api/methods/backup_copy.py
-    asks there). Its files are read as plain files only: in an older HPC Hub's scan the agent could leave a link
-    or a pipe under these names."""
+    asks there). Its files are read as plain files only."""
     d = folder(scan_id)
     return (f'{noted.SH}\n{SHOW}{job_cancel_line(f"{d}/job_id", JOB_PREFIX + scan_id)}; '
             f'case "$(show {d}/state)" in done|failed|cancelled) hh_is=gone ;; '
@@ -180,7 +179,7 @@ SEP = "\x1e"
 
 def list_command(limit: int = 10) -> str:
     """The newest scans: meta, state, progress, each record ended by SEP."""
-    # plain files only: in an older HPC Hub's scan the agent could leave a link or a pipe under these names
+    # plain files only
     return (f'cd "$HOME"/{ROOT} 2>/dev/null || exit 0; '
             f"{SHOW}"
             f"for d in $(ls -1d */ 2>/dev/null | sort -r | head -n {int(limit)}); do "

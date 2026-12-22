@@ -65,7 +65,7 @@ def git_facts(repo):
                                   errors="surrogateescape", timeout=30).stdout.strip()
         except (OSError, subprocess.SubprocessError):  # quiet: no git, or a slow one: its facts stay empty
             return ""
-    # to compare a changed file git runs the file's filter, which may lie in the repository: off for this look
+    # git runs the file's filter to compare a changed file: off for this look
     # (core/git_look.py says more)
     off = []
     names = {x.split("\n")[0] for x in run("config", "-l", "-z").split("\0")}

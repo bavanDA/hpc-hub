@@ -37,8 +37,8 @@ def where(ssh: SshMaster, folder: str, main: str) -> dict:
 
 
 def _own_folder(path: str) -> str:
-    """Shell that is true once path is a folder of yours that only you can enter: a kept PDF can hold what git
-    ignores, from files or folders that others can't read. A folder of somebody else's, or a link, is not taken.
+    """Shell that is true once path is a folder of yours that only you can enter. A folder of somebody
+    else's, or a link, is not taken.
     With chmod: a file system with access lists (GPFS) doesn't go by the mode asked for."""
     q = shlex.quote(path)
     return (f"{{ mkdir -p {shlex.quote(posixpath.dirname(path))} && {{ mkdir -m 700 {q} 2>/dev/null; "
@@ -46,7 +46,7 @@ def _own_folder(path: str) -> str:
 
 
 def _kept(ssh: SshMaster, cache: str, pdf: str) -> bool:
-    """Is this PDF there already? Makes its folder first, and clears yours from the shared folder of before."""
+    """Is this PDF there already? Makes its folder first, and clears the PDFs an older HPC Hub kept."""
     old, q = shlex.quote(posixpath.join(posixpath.dirname(cache), "pdf")), shlex.quote(cache)
     said = ssh.run(f"[ -L {old} ] || [ ! -d {old} ] || perl -e {shlex.quote(OLD_GO)} -- {old}; "
                    f"if {_own_folder(cache)}; then if test -s {shlex.quote(pdf)}; then echo kept; fi; "

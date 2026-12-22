@@ -1,7 +1,7 @@
 """git for the looks HPC Hub takes at a repository by itself (the project list, a paper as it opens): it starts no
 program that a setting names. To compare a changed file git runs the file's filter (nbstripout, Git LFS) or its text
-converter, and what that is may lie in the project, where an agent worked. With them off a file that such a program
-changes, and that was written since the last commit, counts as changed; the others are told apart by size and time.
+converter: a look leaves them off. A file that such a program changes, and that was written since the last commit, then
+counts as changed; the others are told apart by size and time.
 What a diff or blame shows is the files' own text."""
 
 import shlex
@@ -12,7 +12,7 @@ import shlex
 # core.hooksPath turns off those in a folder; those named in the settings (git 2.54 and later) go off by name.
 # A text converter or diff program goes off by option: git doesn't take an empty one as none, it stops there.
 # A fetch starts the ssh and sign-in programs of your settings. There is none (exit 1) while git reads settings from a
-# file among the project's own (an include.path): an agent can write those
+# file among the project's own (an include.path).
 _SCRIPT = r"""d=$1; shift; sep=$(printf '\001')
 export GIT_OPTIONAL_LOCKS=0
 names=$(git -c safe.bareRepository=explicit -C "$d" config -l -z 2>/dev/null |
