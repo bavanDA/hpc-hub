@@ -6,9 +6,11 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -23,7 +25,7 @@ SYS32 = r"C:\Windows\System32"
 USER_HELPER = r"C:\Users\Ann Lee\AppData\Local\HPC Hub\vpn\hpc-hub-vpn-helper.exe"
 BUNDLE = r"C:\Users\Ann Lee\AppData\Local\HPC Hub\vpn"
 SHA = hashlib.sha256(b"the helper").hexdigest()
-STAGE = r"C:\Program Files\HPC Hub VPN setup"
+STAGE = r"C:\Program Files\HPC Hub VPN setup.0123456789abcdef"  # windows_stage: a new one for each run
 ARGS = ["install", "--user", "S-1-5-21-1-2-3-1001", "--from", BUNDLE, "--gateway", "vpn.njit.edu",
         "--pin", "vpn.njit.edu=pin-sha256:ab+/cd="]
 
@@ -63,6 +65,11 @@ def test_windows_runs_only_system_programs_and_the_admin_only_copy():
     assert USER_HELPER not in line, "only its folder, for robocopy to read from"
     robocopy = f'"{SYS32}\\robocopy.exe" "{BUNDLE}" "{stage}" "hpc-hub-vpn-helper.exe" /MAX:{vpn_helper.MAX_HELPER} '
     assert robocopy in line
+    # what it installs goes into a folder of its own in the locked stage, no junction followed
+    files = f'"{SYS32}\\robocopy.exe" "{BUNDLE}" "{stage}\\files" /E /XJ /MAX:{vpn_helper.MAX_HELPER} '
+    assert files in line
+    assert line.count(BUNDLE) == 2, "the app's folder is read by robocopy alone"
+    assert f'"--from" "{stage}\\files"' in line, "the helper installs from the admin-only copy"
     staged = f'"{stage}\\hpc-hub-vpn-helper.exe"'
     # the copy runs last, after certutil hashed it and findstr found the build's SHA-256
     run = line.index(f"({staged} ")
@@ -73,19 +80,33 @@ def test_windows_runs_only_system_programs_and_the_admin_only_copy():
 
 def test_windows_locks_the_stage_to_administrators_before_the_copy():
     """md makes the folder with Program Files' rights, which let Users read it: the copy would show what the elevated
-    step read. icacls keeps Administrators and SYSTEM only, in the same && chain, before anything is copied."""
+    step read. icacls keeps Administrators and SYSTEM only, before anything is copied."""
     _, params = windows()
-    lock = (f'(md "{STAGE}" && "{SYS32}\\icacls.exe" "{STAGE}" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F"'
+    lock = (f'(md "{STAGE}" 2>nul || exit {vpn_helper.NOT_STAGED}) & '
+            f'("{SYS32}\\icacls.exe" "{STAGE}" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F"'
             f' "*S-1-5-18:(OI)(CI)F" >nul || (rd /s /q "{STAGE}" 2>nul & exit {vpn_helper.NOT_STAGED})) & (')
-    assert lock in params
+    # first, and md fails if the folder is there: a run never uses, or removes, a folder it didn't make
+    assert params.startswith('/d /v:off /s /c "' + lock)
     assert params.index(lock) < params.index("robocopy.exe") < params.index("-hashfile")
 
 
+def test_windows_puts_only_the_helper_in_the_folder_it_runs_from():
+    """A program looks for its DLLs beside itself first, and the app's folder can hold any file: only the helper is
+    copied next to the copy that runs, the rest into a folder below it. Removing it copies nothing else at all."""
+    _, params = windows()
+    copies = re.findall(r'robocopy\.exe" "[^"]*" ("[^"]*" \S+)', params)
+    assert copies == [f'"{STAGE}" "hpc-hub-vpn-helper.exe"', f'"{STAGE}\\files" /E']
+    _, params = vpn_helper.windows_elevation(USER_HELPER, ["uninstall"], SHA, SYS32, STAGE)
+    assert re.findall(r'robocopy\.exe" "[^"]*" ("[^"]*" \S+)', params) == [f'"{STAGE}" "hpc-hub-vpn-helper.exe"']
+
+
 def test_windows_copies_only_a_helper_of_at_most_the_largest_size():
-    """robocopy /MAX leaves a bigger file out (and says 0, not 1, so the line looks for the copy): NOT_STAGED."""
+    """robocopy /MAX leaves a bigger file out (and says 0, not 1, so the line looks for the copy): NOT_STAGED. 8 and
+    up is robocopy's own failure."""
     _, params = windows()
     copy = f'"{STAGE}\\hpc-hub-vpn-helper.exe"'
-    assert f"/NP >nul & if not exist {copy} (rd /s /q \"{STAGE}\" 2>nul & exit {vpn_helper.NOT_STAGED})) & " in params
+    staged = f'(rd /s /q "{STAGE}" 2>nul & exit {vpn_helper.NOT_STAGED})'
+    assert f"/NP >nul & if errorlevel 8 {staged}) & (if not exist {copy} {staged}) & " in params
     assert vpn_helper.MAX_HELPER == 64 * 1024 * 1024
 
 
@@ -98,7 +119,10 @@ def test_windows_refuses_a_network_or_device_path(unc):
 
 
 def test_windows_stage_is_in_the_computers_program_files():
-    assert vpn_helper.windows_stage(r"D:\Programs") == r"D:\Programs\HPC Hub VPN setup"
+    """A new folder for each run: two setups at once (two clusters, or Reset) never share one."""
+    first, second = vpn_helper.windows_stage(r"D:\Programs"), vpn_helper.windows_stage(r"D:\Programs")
+    assert re.fullmatch(r"D:\\Programs\\HPC Hub VPN setup\.[0-9a-f]{16}", first), first
+    assert first != second
     for odd in ("Programs", r"\\server\share", ""):
         with pytest.raises(VpnError):
             vpn_helper.windows_stage(odd)
@@ -115,9 +139,24 @@ def test_windows_quotes_each_argument_on_its_own():
     _, params = windows()
     run = params[params.index(f'"{STAGE}\\hpc-hub-vpn-helper.exe" "install"'):]
     for a in ARGS:
-        assert f'"{a}"' in run
-    folder = vpn_helper.windows_elevation(USER_HELPER, ["--from", "C:\\odd\\"], SHA, SYS32, STAGE)[1]
-    assert '"C:\\odd\\\\"' in folder  # a trailing backslash would swallow the closing quote
+        assert (f'"{STAGE}\\files"' if a == BUNDLE else f'"{a}"') in run
+    value = vpn_helper.windows_elevation(USER_HELPER, ["--pin", "x\\"], SHA, SYS32, STAGE)[1]
+    assert '"x\\\\"' in value  # a trailing backslash would swallow the closing quote
+
+
+def test_windows_installs_only_from_the_helpers_own_folder():
+    """--from is the folder the helper ships in, which is copied into the stage; any other is a mistake here."""
+    with pytest.raises(ValueError):
+        vpn_helper.windows_elevation(USER_HELPER, ["--from", r"C:\Users\Ann Lee\other"], SHA, SYS32, STAGE)
+    same = vpn_helper.windows_elevation(USER_HELPER, ["--from", BUNDLE + "\\"], SHA, SYS32, STAGE)[1]
+    assert f'"--from" "{STAGE}\\files"' in same
+
+
+def test_a_line_longer_than_cmd_takes_says_so():
+    """cmd.exe takes 8191 characters: a longer line (many gateways or pins) would fail at the prompt with no word."""
+    many = [a for i in range(300) for a in ("--gateway", f"vpn{i}.campus-{i}.example.edu")]
+    with pytest.raises(VpnError, match=re.escape(t("backend.vpn.helperTooLong"))):
+        vpn_helper.windows_elevation(USER_HELPER, ARGS + many, SHA, SYS32, STAGE)
 
 
 @pytest.mark.parametrize("odd", ["C:\\Users\\a%PATH%b\\vpn", 'C:\\Users\\a"b\\vpn', "C:\\Users\\a\nb", "x\x00"])
@@ -166,7 +205,7 @@ def test_macos_runs_apples_programs_by_absolute_path_with_an_empty_environment()
     assert argv[2].endswith('" with administrator privileges')
     line = vpn_helper.macos_shell("/x/hpc-hub-vpn-helper", ["install"], SHA)
     for tool in ("/usr/bin/mktemp -d", f"/usr/bin/head -c {vpn_helper.MAX_HELPER}", "/usr/bin/shasum -a 256",
-                 "/bin/chmod 0700", "/bin/rm -rf"):
+                 "/bin/chmod 0700", "/bin/rm -rf", "/bin/kill -9"):
         assert tool in line
     assert "/Library/Application Support/HPC Hub VPN setup.XXXXXX" in line
 
@@ -212,11 +251,12 @@ def test_macos_refuses_a_helper_other_than_the_builds(tmp_path):
 
 @needs_sh
 def test_macos_says_when_it_cant_make_the_copy(tmp_path):
-    out = tmp_path / "ran.txt"
-    stage = str(tmp_path / "missing" / "stage.XXXXXX")
-    res = subprocess.run(["/bin/sh", "-c", vpn_helper.macos_shell(str(tmp_path / "nope"), ["install"], SHA, stage)],
-                         capture_output=True, text=True, timeout=30)
-    assert res.returncode == vpn_helper.NOT_STAGED and not out.exists()
+    helper, out = tmp_path / "hpc-hub-vpn-helper", tmp_path / "ran.txt"
+    sha = hashlib.sha256(_fake_helper(helper, out)).hexdigest()
+    for program, folder in ((helper, tmp_path / "missing"), (tmp_path / "nope", tmp_path)):
+        line = vpn_helper.macos_shell(str(program), ["install"], sha, str(folder / "stage.XXXXXX"))
+        res = subprocess.run(["/bin/sh", "-c", line], capture_output=True, text=True, timeout=30)
+        assert res.returncode == vpn_helper.NOT_STAGED and not out.exists()
 
 
 @needs_sh
@@ -228,6 +268,77 @@ def test_macos_copies_at_most_the_helpers_largest_size(tmp_path):
     line = vpn_helper.macos_shell(str(helper), ["install"], sha, stage, max_bytes=helper.stat().st_size - 1)
     res = subprocess.run(["/bin/sh", "-c", line], capture_output=True, text=True, timeout=30)
     assert res.returncode == vpn_helper.NOT_THE_HELPER and not out.exists()
+
+
+@needs_sh
+def test_macos_never_waits_on_a_helper_that_isnt_a_file(tmp_path):
+    """A pipe in the helper's place would hold the root shell reading it: it isn't a file, so nothing is read; and a
+    read that takes too long (one swapped in after that test) is stopped."""
+    helper, out = tmp_path / "hpc-hub-vpn-helper", tmp_path / "ran.txt"
+    os.mkfifo(helper)
+    stage = str(tmp_path / "stage.XXXXXX")
+    line = vpn_helper.macos_shell(str(helper), ["install"], SHA, stage, read_seconds=2)
+    res = subprocess.run(["/bin/sh", "-c", line], capture_output=True, text=True, timeout=30)
+    assert res.returncode == vpn_helper.NOT_STAGED and not out.exists()
+    assert not list(tmp_path.glob("stage.*"))
+    slow = vpn_helper.macos_shell(str(helper), ["install"], SHA, stage, read_seconds=2).replace(
+        f'[ -f {shlex.quote(str(helper))} ] && [ ! -L {shlex.quote(str(helper))} ] || exit {vpn_helper.NOT_STAGED}; ',
+        "")
+    assert slow != line
+    started = time.monotonic()
+    res = subprocess.run(["/bin/sh", "-c", slow], capture_output=True, text=True, timeout=30)
+    assert res.returncode == vpn_helper.NOT_STAGED and time.monotonic() - started < 15
+    assert not list(tmp_path.glob("stage.*"))
+
+
+def test_macos_starts_osascript_with_a_fixed_environment(tmp_path, monkeypatch):
+    """do shell script runs the line in a root shell that reads its environment before env -i runs: osascript gets
+    a fixed one, never the app's."""
+    program = tmp_path / "hpc-hub-vpn-helper"
+    program.write_bytes(b"the helper")
+    monkeypatch.setattr(vpn_helper, "helper_program", lambda: program)
+    monkeypatch.setattr(vpn_helper, "HELPER_SHA256", SHA)
+    monkeypatch.setattr(vpn_helper, "WINDOWS", False)
+    for name, value in (("SHELLOPTS", "xtrace"), ("PS4", "$(touch /tmp/x)"), ("BASH_ENV", "/tmp/x"),
+                        ("ENV", "/tmp/x"), ("DYLD_INSERT_LIBRARIES", "/tmp/x.dylib")):
+        monkeypatch.setenv(name, value)
+    seen = []
+    monkeypatch.setattr(vpn_helper.subprocess, "run",
+                        lambda argv, **k: seen.append(k) or subprocess.CompletedProcess(argv, 0, "", ""))
+    assert vpn_helper.run_elevated(["uninstall"]) == (0, "")
+    [kwargs] = seen
+    assert kwargs["env"] == {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_helper_that_isnt_a_file_is_refused_before_any_prompt(shipped):
+    program, elevated = shipped
+    program.unlink()
+    os.mkfifo(program)
+    with pytest.raises(VpnError, match=re.escape(t("backend.vpn.helperNotOurs"))):
+        vpn_helper.install(["vpn.example.edu"])
+    assert not elevated
+
+
+def test_only_one_elevated_step_runs_at_a_time(shipped, monkeypatch):
+    """Two clusters connecting at once, or Reset beside them: one prompt, then the other."""
+    import threading
+    running, most = [0], [0]
+
+    def admin(program, params):
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        time.sleep(0.3)
+        running[0] -= 1
+        return 0, ""
+
+    monkeypatch.setattr(vpn_helper, "_run_as_admin_windows", admin)
+    threads = [threading.Thread(target=vpn_helper.run_elevated, args=(["uninstall"],)) for _ in range(3)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert most[0] == 1
 
 
 def _elevated_windows() -> bool:
@@ -268,6 +379,35 @@ def test_windows_runs_the_line_it_builds(tmp_path):
     assert run(["/q", "cmd.exe"]) == vpn_helper.NOT_STAGED
 
 
+@pytest.mark.skipif(not _elevated_windows(), reason="Windows, as an administrator (as CI runs)")
+def test_windows_copies_what_the_helper_installs_into_the_stage(tmp_path):
+    """--from as cmd.exe runs it: the files (in folders too) are in the stage while the helper runs. where.exe is the
+    helper again and looks for them there: --from is spelled /r, where's own name for a folder to look in."""
+    sys32 = vpn_helper._system32()
+    helper = tmp_path / "app" / "hpc-hub-vpn-helper.exe"
+    (helper.parent / "openconnect" / "lib").mkdir(parents=True)
+    shutil.copyfile(Path(sys32) / "where.exe", helper)
+    (helper.parent / "openconnect" / "lib" / "shipped.txt").write_text("x")
+    sha = hashlib.sha256(helper.read_bytes()).hexdigest()
+    stage = tmp_path / "HPC Hub VPN setup"
+
+    def run(name):
+        program, params = vpn_helper.windows_elevation(
+            str(helper), ["/q", "--from", str(helper.parent), name], sha, sys32, str(stage))
+        assert params.count('"--from"') == 1
+        res = subprocess.run(f'"{program}" {params}'.replace('"--from"', '"/r"'), capture_output=True, text=True,
+                             timeout=120)
+        assert not stage.exists()
+        return res.returncode
+
+    assert run("shipped.txt") == 0
+    assert run("not-shipped.txt") == 1
+    stage.mkdir()  # there already: another run's, or anyone's; never used, never removed
+    program, params = vpn_helper.windows_elevation(str(helper), ["/q", "cmd.exe"], sha, sys32, str(stage))
+    res = subprocess.run(f'"{program}" {params}', capture_output=True, text=True, timeout=120)
+    assert res.returncode == vpn_helper.NOT_STAGED and stage.is_dir()
+
+
 # -- before any prompt ----------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -294,9 +434,11 @@ def test_windows_install_elevates_cmd_with_the_builds_sha256(shipped):
     assert exe == SYS32 + "\\cmd.exe"
     from pathlib import PureWindowsPath
     folder = PureWindowsPath(program).parent
-    assert f'robocopy.exe" "{folder}" "D:\\Programs\\HPC Hub VPN setup" "{program.name}"' in params
-    assert f'/c:"{SHA}"' in params
-    assert 'md "D:\\Programs\\HPC Hub VPN setup" && ' in params  # the computer's own Program Files
+    stage = re.search(r'md "(D:\\Programs\\HPC Hub VPN setup\.[0-9a-f]{16})" && ', params)
+    assert stage, params  # the computer's own Program Files
+    assert f'robocopy.exe" "{folder}" "{stage[1]}" "{program.name}" ' in params
+    assert f'robocopy.exe" "{folder}" "{stage[1]}\\files" /E /XJ' in params
+    assert f'/c:"{SHA}"' in params and f'"--from" "{stage[1]}\\files"' in params
 
 
 def test_a_build_without_the_helpers_sha256_sets_nothing_up(shipped, monkeypatch):
@@ -324,6 +466,34 @@ def test_a_copy_the_elevated_step_refuses_says_so(shipped, monkeypatch):
         a, 1, "", f"0:120: execution error: {vpn_helper.NOT_THE_HELPER_SAID} (90)"))
     with pytest.raises(VpnError, match=re.escape(t("backend.vpn.helperNotOurs"))):
         vpn_helper.install(["vpn.example.edu"])
+
+
+def test_a_failed_setup_never_reads_as_a_refusal(shipped, monkeypatch):
+    """You said No, the setup couldn't make its copy, or it didn't finish in time: each says its own."""
+    def says():
+        with pytest.raises(VpnError) as e:
+            vpn_helper.install(["vpn.example.edu"])
+        return str(e.value)
+
+    staged, declined = t("backend.vpn.helperNotStaged"), t("backend.vpn.helperDeclined")
+    late = t("backend.vpn.helperTimedOut")
+    assert len({staged, declined, late}) == 3 and not any("declined" in s for s in (staged, late))
+    monkeypatch.setattr(vpn_helper, "_run_as_admin_windows", lambda p, a: (vpn_helper.NOT_STAGED, ""))
+    assert says() == staged
+    monkeypatch.setattr(vpn_helper, "_run_as_admin_windows", lambda p, a: (vpn_helper.CANCELLED, ""))
+    assert says() == declined
+    monkeypatch.setattr(vpn_helper, "WINDOWS", False)
+    for err, text in ((f"0:9: execution error: The command exited with a non-zero status. ({vpn_helper.NOT_STAGED})",
+                       staged), ("0:9: execution error: User canceled. (-128)", declined)):
+        monkeypatch.setattr(vpn_helper.subprocess, "run",
+                            lambda *a, err=err, **k: subprocess.CompletedProcess(a, 1, "", err))
+        assert says() == text
+
+    def hangs(argv, **k):
+        raise subprocess.TimeoutExpired(argv, k["timeout"])
+
+    monkeypatch.setattr(vpn_helper.subprocess, "run", hangs)
+    assert says() == late
 
 
 def test_the_built_in_sha256_is_empty_in_the_source_and_written_by_the_build():
@@ -426,6 +596,7 @@ def test_the_pin_script_can_write_into_a_copy(tmp_path):
     assert f'VPN_HELPER_SHA256 = "{SHA}"' in module.read_text(encoding="utf-8")
     assert run("--module", str(module), "--check", str(helper)) == 0
     assert run("--check", str(helper)) == 1  # the repository's own stays empty
+    assert run("--module", str(module), "--check", str(tmp_path / "missing")) == 2, "an error is not a refusal"
     assert 'VPN_HELPER_SHA256 = ""' in (ROOT / "packaging" / "backend_pins.py").read_text(encoding="utf-8")
     helper.write_bytes(b"the helper, changed")
     assert run("--module", str(module), "--check", str(helper)) == 1
@@ -443,10 +614,14 @@ def test_every_pr_pins_and_checks_the_helper_as_the_release_build_does():
     assert "cargo build --release --locked --manifest-path app/vpn-helper/Cargo.toml" in flat
     assert 'python packaging/pin_vpn_helper.py --module "$pins" "$helper"' in flat
     assert 'python packaging/pin_vpn_helper.py --module "$pins" --check "$helper"' in flat
-    assert 'if python packaging/pin_vpn_helper.py --module "$pins" --check "$changed"; then exit 1; fi' in flat
-    assert 'if python packaging/pin_vpn_helper.py --check "$helper"; then exit 1; fi' in flat
+    # each refusal must be the script's own (exit 1), not a crash or a missing file
+    assert ('rc=0; python packaging/pin_vpn_helper.py --module "$pins" --check "$changed" || rc=$?; [ "$rc" = 1 ]'
+            in flat)
+    assert 'rc=0; python packaging/pin_vpn_helper.py --check "$helper" || rc=$?; [ "$rc" = 1 ]' in flat
     assert "\n          ! " not in job, "bash -e ignores a failure under !"
-    assert "python packaging/pe_imports.py --no-vc-runtime" in flat
+    # bash -e stops at a failed cp only when it is a command of its own, not the first of an && list
+    assert '\n          cp "$helper" "$changed"\n          printf x >> "$changed"\n' in job
+    assert "python packaging/pe_imports.py --system-only" in flat
 
 
 def _quick_fix_module():
@@ -538,12 +713,12 @@ def test_the_windows_helper_carries_its_c_runtime():
     step = build[build.index("- name: VPN helper\n"):]
     step = step[:step.index("- name:", 10)]
     assert "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static" in step
-    check = build[build.index("- name: The VPN helper imports no Visual C++ runtime DLL\n"):]
+    check = build[build.index("- name: The VPN helper imports only Windows' own DLLs\n"):]
     check = " ".join(check[:check.index("- name:", 10)].split())
     assert "if: runner.os == 'Windows'" in check
-    assert ("python packaging/pe_imports.py --no-vc-runtime app/src-tauri/vpn/hpc-hub-vpn-helper.exe"
+    assert ("python packaging/pe_imports.py --system-only app/src-tauri/vpn/hpc-hub-vpn-helper.exe"
             " app/src-tauri/vpn/hpc-hub-vpn-tunnel.exe") in check
-    assert build.index("- name: VPN helper\n") < build.index("- name: The VPN helper imports no Visual C++")
+    assert build.index("- name: VPN helper\n") < build.index("- name: The VPN helper imports only Windows' own")
 
 
 def _pe_module():
@@ -554,11 +729,16 @@ def _pe_module():
     return mod
 
 
-def test_the_import_check_names_the_c_runtime_dlls():
+def test_the_import_check_allows_only_windows_own_dlls():
+    """An allow list: Windows' API sets and the DLLs Windows keeps in System32; anything else (Visual C++'s runtime,
+    a library a dependency brings) would be looked for beside the program and on the PATH."""
     pe = _pe_module()
-    assert pe.vc_runtime(["KERNEL32.dll", "VCRUNTIME140.dll", "msvcp140.dll", "api-ms-win-crt-heap-l1-1-0.dll"]) == [
-        "VCRUNTIME140.dll", "msvcp140.dll"]
-    assert pe.vc_runtime(["KERNEL32.dll", "ntdll.dll", "bcryptprimitives.dll"]) == []
+    assert pe.not_system(["KERNEL32.dll", "VCRUNTIME140.dll", "msvcp140.dll", "api-ms-win-crt-heap-l1-1-0.dll",
+                          "wintun.dll", "ext-ms-win-ntuser-window-l1-1-0.dll", "libssl-3-x64.dll"]) == [
+        "VCRUNTIME140.dll", "msvcp140.dll", "wintun.dll", "libssl-3-x64.dll"]
+    # what the helper and the tunnel import (rust windows-latest)
+    assert pe.not_system(["kernel32.dll", "api-ms-win-core-synch-l1-2-0.dll", "advapi32.dll", "ntdll.dll",
+                          "shell32.dll", "combase.dll", "KERNEL32.dll", "WS2_32.dll", "bcryptprimitives.dll"]) == []
     with pytest.raises(ValueError):
         pe.imports(b"not a program")
 
@@ -572,8 +752,8 @@ def test_the_import_check_finds_the_c_runtime_in_a_program_that_imports_it():
         pytest.skip("no setuptools launcher to read")
     pe = _pe_module()
     names = pe.imports(found[0].read_bytes())
-    assert "KERNEL32.dll" in names and pe.vc_runtime(names) == ["VCRUNTIME140.dll"]
-    res = subprocess.run([sys.executable, str(ROOT / "packaging" / "pe_imports.py"), "--no-vc-runtime",
+    assert "KERNEL32.dll" in names and pe.not_system(names) == ["VCRUNTIME140.dll"]
+    res = subprocess.run([sys.executable, str(ROOT / "packaging" / "pe_imports.py"), "--system-only",
                           str(found[0])], capture_output=True, text=True, timeout=60)
     assert res.returncode == 1 and "VCRUNTIME140.dll" in res.stderr
 

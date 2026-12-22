@@ -102,7 +102,9 @@ def test_removing_the_helper_runs_only_windows_own_programs_as_admin():
                         (ROOT / "app" / "vpn-helper" / "src" / "windows.rs").read_text(encoding="utf-8")).group(1)
     assert f'"$SYSDIR\\sc.exe" stop {service} >nul & "$SYSDIR\\sc.exe" delete {service} >nul' in line
     assert 'rd /s /q "$PROGRAMFILES64\\HPC Hub VPN"' in line
-    assert 'rd /s /q "$PROGRAMFILES64\\HPC Hub VPN setup"' in line  # a setup's copy left by a stopped computer
-    assert line.count("%") == 1  # the loop's own name, never a pair the environment could fill in
+    # each setup's own copy (HPC Hub VPN setup.<run>) left by a stopped computer
+    assert 'for /d %d in ("$PROGRAMFILES64\\HPC Hub VPN setup*") do @rd /s /q "%d"' in line
+    # % only as a loop's own name (%d, %i), never a pair the environment could fill in
+    assert re.sub(r"%[di]\b", "", line).count("%") == 0
     assert "|" not in line  # a pipe starts %COMSPEC%, which the user's environment names
     assert len(line.replace("$SYSDIR", "C:\\Windows\\System32").replace("$PROGRAMFILES64", "C:\\Program Files")) < 1000

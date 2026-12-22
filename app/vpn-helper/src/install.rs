@@ -662,6 +662,28 @@ mod tests {
         assert!(read_at_most(&from, &as_refs(&l), 2).is_err());
     }
 
+    /// A pipe in a file's place would hold install, as root, until something wrote to it.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_a_files_place_is_refused_at_once() {
+        use std::os::unix::ffi::OsStrExt;
+        let (_t, from, _to) = bundle("pipe");
+        let lib = from.join("lib/libx.dylib");
+        fs::remove_file(&lib).unwrap();
+        let name = std::ffi::CString::new(lib.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let l = list();
+            let _ = tx.send(read_verified(&from, &as_refs(&l)).err());
+        });
+        let err = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("it waited on the pipe")
+            .expect("refused");
+        assert!(err.contains("libx.dylib") && err.contains("not a file"), "{err}");
+    }
+
     #[test]
     fn fill_writes_openconnect_the_helper_and_the_config() {
         let (t, from, _to) = bundle("fill");
