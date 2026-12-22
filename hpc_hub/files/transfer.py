@@ -383,8 +383,10 @@ WHOLE = b"whole."  # sent after the tar: without it the copy broke off, and noth
 # is taken
 RECEIVE_SH = BORN_SH + ASIDE_SH + rf"""
 echo "PID:$$ $(born $$)"
-mkdir -p -- "$1" && aside "$1" "$2" "$4" && mkdir -- "$stage/in" || exit 1
-end=$({{ tee /dev/fd/4 | {{ tar xf - -C "$stage/in" >&2 && cat > /dev/null; }} || echo failed >&4; }} 4>&1 |
+mkdir -p -- "$1" && aside "$1" "$2" "$4" || exit 1
+if tar --version 2> /dev/null | grep -q GNU; then unpack=(-C "$stage/in"); mkdir -- "$stage/in" || exit 1
+else unpack=(-C "$stage" -s ',^\.,in,S'); fi  # BSD's leaves the mode of a folder that is there, so it makes "in"
+end=$({{ tee /dev/fd/4 | {{ tar xf - "${{unpack[@]}}" >&2 && cat > /dev/null; }} || echo failed >&4; }} 4>&1 |
   tail -c {len(WHOLE)} | tr -d '\0')
 [ "$end" = {WHOLE.decode()} ] || {{ echo "The copy broke off. Nothing was changed" >&2; exit 1; }}
 mode=$(mode_of "$stage/in") || trouble "$2" "who may open it could not be read"

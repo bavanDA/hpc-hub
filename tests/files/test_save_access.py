@@ -10,9 +10,10 @@ import pytest
 
 from hpc_hub.code import edit
 from hpc_hub.files import remote_fs
-from tests.helpers import LocalShell, on_linux_cluster
+from tests.helpers import LocalShell, mac_tools, on_linux_cluster
 
-pytestmark = [on_linux_cluster, pytest.mark.gnu]  # opening a file to edit it: stat -c
+pytestmark = on_linux_cluster
+opens = pytest.mark.gnu  # opening a file to edit it: stat -c
 
 
 def _acl(path) -> list[str]:
@@ -42,6 +43,7 @@ class WithoutTools(LocalShell):
     node_argv = argv
 
 
+@opens
 @pytest.mark.parametrize("ssh", [LocalShell, WithoutTools])
 def test_a_shared_file_keeps_its_acl(tmp_path, ssh):
     """The colleague named in it lost access, and the whole group could write (the ACL's mask became the group's)."""
@@ -58,6 +60,7 @@ def test_a_shared_file_keeps_its_acl(tmp_path, ssh):
     assert _acl(f) == before and os.listdir(tmp_path) == ["shared.py"]
 
 
+@opens
 def test_a_private_file_gets_no_access_from_its_folder(tmp_path):
     """A folder's default ACL gives new files more readers; a file made private there stays private."""
     f = tmp_path / "private.py"
@@ -71,6 +74,7 @@ def test_a_private_file_gets_no_access_from_its_folder(tmp_path):
     assert _acl(f) == before == ["user::rw-", "group::---", "other::---"]
 
 
+@opens
 def test_a_file_in_a_folder_you_may_not_write_in_is_saved(tmp_path):
     """The page showed it as one you can edit, and Save failed: a new file next to it wasn't allowed."""
     if os.geteuid() == 0:
@@ -89,6 +93,7 @@ def test_a_file_in_a_folder_you_may_not_write_in_is_saved(tmp_path):
         d.chmod(0o755)
 
 
+@opens
 def test_hard_links_stay_one_file(tmp_path):
     f, other = tmp_path / "a.py", tmp_path / "b.py"
     f.write_text("one\n")
@@ -97,6 +102,7 @@ def test_hard_links_stay_one_file(tmp_path):
     assert other.read_text() == "two\n" and f.stat().st_ino == other.stat().st_ino
 
 
+@opens
 def test_an_own_file_is_still_replaced_whole(tmp_path):
     """A script that runs while it is saved keeps reading the old one: its file isn't written into."""
     f = tmp_path / "run.sh"
@@ -106,6 +112,34 @@ def test_an_own_file_is_still_replaced_whole(tmp_path):
         _save(f)
         assert running.read() == "one\n"
     assert stat.S_IMODE(f.stat().st_mode) == 0o750
+
+
+def test_a_mac_as_the_cluster_writes_a_file_the_same_way(tmp_path, monkeypatch):
+    if os.geteuid() == 0:
+        pytest.skip("root may write everywhere")
+    monkeypatch.setenv("PATH", mac_tools(tmp_path / "mac"))
+    d = tmp_path / "d"
+    d.mkdir()
+    for name in ("own", "linked", "shut/f"):
+        (d / name).parent.mkdir(exist_ok=True)
+        (d / name).write_text("one\n")
+        (d / name).chmod(0o750)
+    os.link(d / "linked", d / "other")
+    (d / "link").symlink_to("own")
+    (d / "shut").chmod(0o555)
+    shut = (d / "shut" / "f").stat().st_ino
+    try:
+        with open(d / "own") as running:
+            for name in ("link", "linked", "shut/f", "new"):
+                remote_fs.write_bytes(LocalShell(), str(d / name), b"two\n")
+            assert running.read() == "one\n"  # the file itself isn't written into
+    finally:
+        (d / "shut").chmod(0o755)
+    assert {n: (d / n).read_text() for n in ("own", "other", "shut/f", "new")} == dict.fromkeys(
+        ("own", "other", "shut/f", "new"), "two\n")
+    assert (d / "link").is_symlink() and (d / "shut" / "f").stat().st_ino == shut
+    assert {stat.S_IMODE((d / n).stat().st_mode) for n in ("own", "linked", "shut/f")} == {0o750}
+    assert sorted(os.listdir(d)) == ["link", "linked", "new", "other", "own", "shut"]
 
 
 def test_writing_into_the_file_puts_the_old_text_back_when_it_fails(tmp_path):

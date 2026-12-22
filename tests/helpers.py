@@ -64,7 +64,7 @@ f=${f//%Mp%Lp/%04a}; exec REAL $l -c "${f//%l/%h}" -- "$@" """,
 exec REAL "$@" """,
     # its patterns: ^ for the start of a name, else after any /
     "tar": r"""[ "$1" != --version ] || { echo 'bsdtar 3.5.3 - libarchive 3.7.4'; exit; }
-args=(); for a in "$@"; do case $a in
+args=(); for a in "$@"; do case $a in -s) ;; ,^*) args+=("--transform=s$a");;
   --exclude=^*) args+=(--anchored "--exclude=${a#--exclude=^}" --no-anchored);;
   --exclude=*|--) args+=("$a");; --*) no "$a";; *) args+=("$a");; esac; done
 exec REAL "${args[@]:0:2}" --wildcards "${args[@]:2}" """,
