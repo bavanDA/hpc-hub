@@ -6,7 +6,7 @@
    writes in the paper's folder, TeX's font folder and a temporary folder.
 
 Where there is no such namespace (a Mac, a cluster that turned them off), a link that leads outside stops the build,
-and lualatex's build prints a note.
+and lualatex's build prints a note. So does every build whose box could not be made.
 
 A link that git has in the paper's repository may lead to other parts of that repository, for example
 paper/figures -> ../figures.
@@ -76,13 +76,14 @@ while (defined(my $d = shift @dirs)) {
 # many folders the build writes in, those, and what in them is read-only. Says "in" on descriptor 9 once all is in
 # place, and only then runs the build. Each mount is made read-only with its own flags kept (a namespace may not drop
 # them); "none" and -c keep mount(8) from looking in /etc/fstab. A mount that can be reached and can't be made
-# read-only ends it, but for the kernel's own.
+# read-only ends it, but for the kernel's own. A mount(8) that can't start (126: a node short of memory) is tried again.
 BOX = r"""
 p=$1 build=$2 cache=$3 at_=$4 n=$5; shift 5
 rw=("${@:1:n}"); shift "$n"
-for d in "${rw[@]}"; do mount -n -i -c --bind -- "$d" "$d" || exit 1; done
-[ -z "$cache" ] || { mount -n -i -c --bind -- "$cache" "$at_" || exit 1; rw+=("$at_"); }
-for d in "$@"; do [ ! -e "$d" ] || mount -n -i -c --bind -- "$d" "$d" || exit 1; done
+mnt() { for _ in 1 2 3 4; do mount -n -i -c "$@"; c=$?; [ $c = 126 ] || return $c; sleep 1; done; return $c; }
+for d in "${rw[@]}"; do mnt --bind -- "$d" "$d" || exit 1; done
+[ -z "$cache" ] || { mnt --bind -- "$cache" "$at_" || exit 1; rw+=("$at_"); }
+for d in "$@"; do [ ! -e "$d" ] || mnt --bind -- "$d" "$d" || exit 1; done
 mounts=(); while IFS= read -r l; do mounts+=("$l"); done < /proc/self/mountinfo
 i=0
 for l in "${mounts[@]}"; do
@@ -90,8 +91,8 @@ for l in "${mounts[@]}"; do
   printf -v at %b "${at//\\/\\0}"
   case $flags in ro|ro,*) continue;; esac
   for d in "${rw[@]}"; do [ "$d" != "$at" ] || continue 2; done
-  mount -n -i -c -o "remount,bind,ro${flags#rw}" none "$at" && continue
-  mountpoint -q -- "$at" || continue
+  mnt -o "remount,bind,ro${flags#rw}" none "$at" && continue
+  mountpoint -q -- "$at"; case $? in 0) ;; 1|32) continue;; *) exit 1;; esac # 1, 32: not one that can be reached
   for m in "${mounts[@]:i}"; do read -r _ _ _ _ d _ <<< "$m"; [ "$d" != "$raw" ] || continue 2; done # one on top
   case ${l#* - } in autofs\ *|binfmt_misc\ *|cgroup*|proc\ *|sysfs\ *|tracefs\ *|debugfs\ *) ;; *) exit 1;; esac
 done
@@ -107,6 +108,8 @@ exec "${drop[@]}" bash -c "exec 2>&8 8>&- 9>&-; $build"
 GUARD = r"""
 build=$1 links=$2 box=$3 dirs=$4 nobox=$5 lua=$6 keep=$7 m_git=$8 m_out=$9 m_un=${10} m_hid=${11}
 shopt -u patsub_replacement 2>/dev/null
+# the build gets its input, output and errors, and no other open file
+for f in /dev/fd/*; do f=${f##*/}; case $f in *[!0-9]*|[0-2]) ;; *) eval "exec $f>&-";; esac; done
 p=$(pwd -P) || exit 1
 one=$(printf "\001") nl="
 "
@@ -149,11 +152,11 @@ for d in "${gits[@]}"; do
   for w in "${rw[@]}"; do if under "$d" "$w" && ! under "$p" "$d"; then ro+=("$d"); fi; done
 done
 
-tmp= cache=; trap "[ -z \"\$tmp\" ] || rm -rf -- \"\$tmp\"" EXIT; trap "exit 143" HUP INT TERM
+tmp= cache= tried=; trap "[ -z \"\$tmp\" ] || rm -rf -- \"\$tmp\"" EXIT; trap "exit 143" HUP INT TERM
 may() { d=$(mkdir -p -- "$1" 2>/dev/null; cd "$1" 2>/dev/null && pwd -P) && [ "$d" != / ] && rw+=("$d"); }
 in=
 if [ -r /proc/self/mountinfo ] && command -v unshare >/dev/null 2>&1 &&
-    unshare -rm true 2>/dev/null && tmp=$(mktemp -d "${TMPDIR:-/tmp}/hpc-hub-build.XXXXXX" 2>/dev/null); then
+    unshare -rm true 2>/dev/null && tried=1 && tmp=$(mktemp -d "${TMPDIR:-/tmp}/hpc-hub-build.XXXXXX" 2>/dev/null); then
   tmp=$(cd "$tmp" && pwd -P); rw+=("$tmp")
   IFS=: read -r -a more <<< "$HPCHUB_BUILD_DIRS"
   for d in "${more[@]}"; do case $d in /*) may "$d";; esac; done
@@ -191,7 +194,8 @@ if [ -r /proc/self/mountinfo ] && command -v unshare >/dev/null 2>&1 &&
 fi
 if [ -z "$in" ]; then
   [ ${#out[@]} -eq 0 ] || { say "$m_out" "${out[@]}"; exit 9; }
-  eval "$nobox"
+  if [ -n "$nobox" ]; then eval "$nobox"
+  elif [ -n "$tried" ]; then echo "warning: this build ran without isolation."; fi
   bash -c "$build"; code=$?
 elif [ $code -ne 0 ] && [ ${#out[@]} -gt 0 ]; then
   echo "note: a build reads what these links lead to, but does not write there, outside the paper:"

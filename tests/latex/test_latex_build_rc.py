@@ -135,7 +135,7 @@ def test_a_lualatex_build_without_a_box_says_so(tmp_path):
         (bin_ / tool).write_text(f"#!/bin/sh\n{does}\n")
         (bin_ / tool).chmod(0o755)
     path = f"{bin_}{os.pathsep}/usr/bin{os.pathsep}/bin"
-    said = "warning: Lua code"
+    said = "warning: this build ran without isolation"
     main = str(folder / "main.tex")
     assert said in run(build.build_script(main, LatexSettings(engine="lualatex")), home, path).stdout
     assert said not in run(build.build_script(main, LatexSettings()), home, path).stdout

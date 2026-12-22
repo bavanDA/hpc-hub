@@ -46,8 +46,7 @@ RC_DIRS = RC + ('[ ! -f "$rc" ] || ! command -v latexmk >/dev/null 2>&1 || latex
                 '</dev/null 2>/dev/null | perl -ne "if (\\$on) { print qq(\\$1\\n) while /\\x27([^\\x27]*)\\x27/g; '
                 'exit } \\$on = /Normalized aux dir/"')
 # printed where there is no box (box.py)
-LUA_NOTE = ('echo "warning: Lua code in a document can write files outside its folder here. Build only documents you '
-            'trust with lualatex, or use the pdf or xelatex engine."; ')
+LUA_NOTE = 'echo "warning: this build ran without isolation. Use lualatex here only for documents you trust."; '
 
 
 def build_script(main_tex: str, s: LatexSettings, note_made: bool = True) -> str:
