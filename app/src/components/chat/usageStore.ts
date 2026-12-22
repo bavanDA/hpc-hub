@@ -37,9 +37,10 @@ function change(cluster: string, id: string, next: (p: Part) => Part) {
 }
 
 /** Numbers read later replace earlier ones, never the other way round (a saved copy can be older than what is shown).
+ *  live: an answer given just now; it wins whatever its time (the cluster's clock may have been set right).
  *  A sign-in written since then goes with them (a renewed token or another account: the card says so if asking fails). */
-const newer = (old: AgentUsage | null, got: AgentUsage | null) =>
-  old && got && (got.as_of < old.as_of || (got.no_limits && !got.windows.length && old.windows.length > 0
+const newer = (old: AgentUsage | null, got: AgentUsage | null, live: boolean) =>
+  old && got && ((!live && got.as_of < old.as_of) || (got.no_limits && !got.windows.length && old.windows.length > 0
     && (got.since ?? 0) <= old.as_of)) ? { ...old, since: got.since } : got
 
 /** Read one agent's part. fresh: its own program is asked now. The same read never runs twice at once. */
@@ -51,7 +52,7 @@ export function readUsage(cluster: string, id: string, fresh: boolean): Promise<
   const run = call<UsageReport>('chat.agent_usage', { cluster, fresh, agent: id }).then((r) => {
     if (r.failed?.includes(id)) throw new Error(id)
     const got = r.agents.find((a) => a.id === id) ?? null
-    change(cluster, id, (p) => ({ ...p, read: true, card: newer(p.card, got),
+    change(cluster, id, (p) => ({ ...p, read: true, card: newer(p.card, got, fresh && !got?.stale),
       failed: fresh ? (got?.stale ? 'now' : '') : p.failed === 'now' ? 'now' : '' }))
   }).catch(() => change(cluster, id, (p) => ({ ...p, failed: fresh ? 'now' : p.failed || 'saved' })))  // quiet: the card says it
     .finally(() => { running.delete(key); change(cluster, id, (p) => ({ ...p, busy: p.busy - 1 })) })

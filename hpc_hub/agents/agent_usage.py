@@ -262,8 +262,9 @@ def claude_now(windows, seen_labels, plan_sign_in):
                       secs, env)
     if not got or got[0] != 0:
         return 0
-    by_key = False
+    by_key = answered = False
     for raw in got[1].splitlines():
+        answered = answered or re.search(r'"local_command"\s*:\s*"usage"', raw) is not None
         if '"apiKeySource"' in raw:
             by_key = re.search(r'"apiKeySource"\s*:\s*"(?!none"|oauth")[^"]', raw) is not None
         if '"usage_report"' not in raw:
@@ -277,9 +278,19 @@ def claude_now(windows, seen_labels, plan_sign_in):
         add_limits(rl.get("limits") if isinstance(rl, dict) else None, windows, seen_labels)
         if windows:
             return int(time.time())
-        if by_key and isinstance(rep, dict):
-            no_limits.add("claude")
+        answered = answered or isinstance(rep, dict)
+    # only after its own answer to /usage: a Claude too old for that could take "auth status" for a message
+    if answered and (by_key or plan_sign_in and "ANTHROPIC_API_KEY" in os.environ and no_plan(exe, env)):
+        no_limits.add("claude")
     return 0
+
+def no_plan(exe, env):
+    """Does Claude itself say that nobody is signed in to a plan? Its sign-in file can hold only an MCP server's."""
+    got = run_bounded([exe, "auth", "status", "--json"], max(1, time_for(5)), env)
+    try:
+        return json.loads(got[1]).get("loggedIn") is False
+    except (TypeError, ValueError, AttributeError):  # quiet: no answer, or an odd one, says nothing
+        return False
 
 # 1. Claude Code (~/.claude.json + ~/.claude)
 def read_claude():
@@ -375,8 +386,8 @@ def read_claude():
                             as_of = max(as_of, mtime)
             if windows:
                 break
-    if windows or signed:
-        no_limits.discard("claude")  # a plan is known here: its last numbers stay, as old ones
+    if windows:
+        no_limits.discard("claude")  # a plan was known here: its last numbers stay, as old ones
     elif "claude" in no_limits:
         live, as_of = True, int(time.time())
     signed_in = bool(os.environ.get("ANTHROPIC_API_KEY")) or signed

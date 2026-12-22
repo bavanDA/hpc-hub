@@ -75,6 +75,15 @@ describe('usage numbers', () => {
     expect(part('claude').card).toMatchObject({ no_limits: true, windows: [] })
   })
 
+  it('a new answer wins though its time is earlier: the cluster clock was ahead and is set right', async () => {
+    for (const [as_of, left] of [[900, 90], [100, 80]]) {
+      void readUsage('c', 'claude', true); h.asks.at(-1)!.give({ agents: [card('claude', as_of, left)] }); await settle()
+    }
+    expect(part('claude').card).toMatchObject({ as_of: 100, windows: [{ left: 80 }] })
+    void readUsage('c', 'claude', true); h.asks[2].give({ agents: [card('claude', 50, 70, true)] }); await settle()
+    expect(part('claude').card?.as_of).toBe(100)  // an old one still doesn't
+  })
+
   it('each cluster has its own numbers', async () => {
     void readUsage('a', 'claude', false); h.asks[0].give({ agents: [card('claude', 1, 1)] }); await settle()
     expect(part('claude', 'b').card).toBeNull()

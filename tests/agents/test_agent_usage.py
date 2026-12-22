@@ -716,3 +716,29 @@ for raw in sys.stdin:
 """)
     card = agent_usage.read(BinSsh(tmp_path), fresh=True, agent="codex")["agents"][0]
     assert (card["no_limits"], card["stale"], [w["left"] for w in card["windows"]], card["since"]) == (*want, at)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is a POSIX script")
+@pytest.mark.parametrize("auth,no_plan", [('{"loggedIn": false, "authMethod": "none"}', True),
+                                          ('{"loggedIn": true, "authMethod": "claude.ai"}', False), ("unknown", False)])
+def test_a_sign_in_file_without_a_plan_is_not_a_plan(tmp_path, auth, no_plan):
+    """The file can hold only an MCP server's sign-in: Claude itself says whether there is a plan."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / ".credentials.json").write_text("made up, never read")
+    _fake_claude(tmp_path, f"""import os
+assert "ANTHROPIC_API_KEY" not in os.environ
+if sys.argv[1:3] == ["auth", "status"]:
+    print({auth!r})
+    sys.exit(1)
+print(json.dumps({{"type": "system", "apiKeySource": "none"}}))
+print(json.dumps({{"type": "result", "is_error": False, "local_command": "usage"}}))""")
+    card = agent_usage.read(KeySsh(tmp_path), fresh=True, agent="claude")["agents"][0]
+    assert (card["no_limits"], card["stale"]) == (no_plan, not no_plan)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is a POSIX script")
+def test_a_key_alone_without_a_usage_report_has_no_plan_limits(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    _fake_claude(tmp_path, "print(json.dumps({'type': 'system', 'apiKeySource': 'ANTHROPIC_API_KEY'}))\n"
+                           "print(json.dumps({'type': 'result', 'is_error': False, 'local_command': 'usage'}))")
+    assert agent_usage.read(KeySsh(tmp_path), fresh=True, agent="claude")["agents"][0]["no_limits"] is True
