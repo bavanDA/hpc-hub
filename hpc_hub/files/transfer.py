@@ -113,7 +113,8 @@ def links_note(ssh: SshMaster, src: str, skip: list[str] | None, same_cluster: b
     except (TransferError, ValueError, OSError, subprocess.SubprocessError) as e:
         applog.note(f"files: the links in {src!r} couldn't be checked: {message(e)}")
         return t("backend.files.linksNotChecked", name=name)
-    return tn("backend.files.globusLinks" if via_globus else "backend.files.linksOut", len(found), name=name, links=place.listed(found)) if found else ""
+    key = "backend.files.globusLinks" if via_globus else "backend.files.linksOut"
+    return tn(key, len(found), name=name, links=place.listed(found)) if found else ""
 
 
 def pack_command(src: str, skip: list[str] | None = None) -> str:

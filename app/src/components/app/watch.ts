@@ -106,7 +106,7 @@ export function useWatch() {
     const was = copies.current.get(t.id)
     copies.current.set(t.id, t.finished)
     if (t.finished && was === false) {
-      notify(t.error ? tr('app.watch.copyFailed') : tr('app.watch.copyDone'), t.error || t.title,
+      notify(t.error ? tr('app.watch.copyFailed') : tr('app.watch.copyDone'), t.error || t.note || t.title,
         { kind: 'copy', page: 'files', params: { tab: 'transfers' } })
           .catch(() => {})  // quiet: notify() keeps its own failure
     }
