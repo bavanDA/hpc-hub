@@ -83,7 +83,7 @@ def test_what_goes_to_a_cluster_is_read_as_utf8():
             "from hpc_hub.backup import scan; from hpc_hub.compute import job_size\n"
             "from hpc_hub.multirun import install\n"
             "job_size.install_line(); install.install_line(); install.skill_text(); scan.remote_source('context')\n"
-            "remote._install_bin(None); permissions.save_command(permissions.Permissions())")
+            "remote._install_bin(None); permissions.save_input(permissions.Permissions())")
     res = subprocess.run([sys.executable, "-X", "warn_default_encoding", "-W", "error::EncodingWarning", "-c", code],
                          cwd=ROOT, capture_output=True, text=True)
     assert res.returncode == 0, res.stderr

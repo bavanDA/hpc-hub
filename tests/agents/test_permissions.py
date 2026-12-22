@@ -1,7 +1,9 @@
+import base64
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -44,10 +46,10 @@ def test_roundtrip_and_turning_things_off():
 def _guard(cmd, conf=None, tmp=None):
     script = FILES / "guard.py"
     if tmp is not None:
-        (tmp / "guard.py").write_text(script.read_text())
+        (tmp / "guard.py").write_bytes(script.read_bytes())
         (tmp / "guard.json").write_text(json.dumps(conf))
         script = tmp / "guard.py"
-    out = subprocess.run(["python3", str(script)], input=json.dumps({"tool_input": {"command": cmd}}),
+    out = subprocess.run([sys.executable, str(script)], input=json.dumps({"tool_input": {"command": cmd}}),
                          capture_output=True, text=True).stdout
     return json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else "pass"
 
@@ -69,6 +71,68 @@ def test_guard(tmp_path):
 def test_save_command_is_valid_bash():
     cmd = permissions.save_command(permissions.parse("", ""))
     assert subprocess.run(["bash", "-n", "-c", cmd]).returncode == 0
+
+
+def test_the_files_go_on_stdin_whole():
+    p = permissions.parse(json.dumps({"env": {"KEY": "sk-1"}}), "")
+    *lines, end = permissions.save_input(p).splitlines()
+    sent = dict(zip(permissions.SENT, (base64.b64decode(x) for x in lines), strict=True))
+    assert end == permissions.WHOLE and json.loads(sent["settings"]) == permissions.apply(p)
+    assert sent["guard"].decode() == (FILES / "guard.py").read_text(encoding="utf-8")
+    assert sent["trash"].decode() == (FILES / "trash").read_text(encoding="utf-8")
+    assert json.loads(sent["conf"])["trash"] is True and sent["note"].decode() == permissions.TRASH_NOTE
+    command = permissions.save_command(p)
+    assert not any(x in command for x in lines) and "sk-1" not in command
+
+
+def _saved(home, given, path=None):
+    """The save with given on its stdin; (its exit code, every file in the home folder but the lock)."""
+    p = permissions.parse((home / permissions.SETTINGS).read_text(), "")
+    env = {**os.environ, "HOME": str(home), **({"PATH": path} if path else {})}
+    code = subprocess.run([shutil.which("bash"), "-c", permissions.save_command(p)], input=given(p).encode(), env=env,
+                          capture_output=True).returncode
+    return code, {str(f.relative_to(home)): f.read_bytes() for f in home.rglob("*")
+                  if f.is_file() and f.name != Path(permissions.LOCK).name}
+
+
+@pytest.mark.parametrize("keep", [0, 0.01, 0.2, 0.5, 0.99, -1, -9])
+def test_a_save_that_was_cut_off_changes_nothing(tmp_path, keep):
+    """keep: how much of it arrives (a share, or all but the last few characters)."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / permissions.SETTINGS).write_text('{"theme": "dark"}')
+
+    def given(p):
+        text = permissions.save_input(p)
+        return text[:keep if keep < 0 else int(len(text) * keep)]
+    code, files = _saved(tmp_path, given)
+    assert code == 1 and files == {permissions.SETTINGS: b'{"theme": "dark"}'}
+
+
+def test_a_save_stops_at_the_first_file_it_cant_write(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / permissions.SETTINGS).write_text("not JSON")
+    (tmp_path / f"{permissions.SETTINGS}.new").mkdir()  # nothing can be written there
+    code, files = _saved(tmp_path, permissions.save_input)
+    assert code != 0 and files.pop(f"{permissions.SETTINGS}.bak") == b"not JSON"
+    assert files.pop(next(f for f in files if ".unread-" in f)) == b"not JSON"
+    assert files == {permissions.SETTINGS: b"not JSON"}
+
+
+def test_a_save_without_flock(tmp_path):
+    """A server without flock (a Mac): a lock folder instead, gone after the save."""
+    home, few = tmp_path / "home", tmp_path / "few"
+    (home / ".claude").mkdir(parents=True)
+    (home / permissions.SETTINGS).write_text('{"theme": "dark"}')
+    few.mkdir()
+    for x in ("sh", "cp", "cut", "sha256sum", "mkdir", "rmdir", "dirname", "mktemp", "base64", "mv", "rm", "chmod",
+              "cat", "grep", "readlink"):
+        (few / x).symlink_to(shutil.which(x))
+    code, files = _saved(home, permissions.save_input, str(few))
+    assert code == 0 and json.loads(files[permissions.SETTINGS])["theme"] == "dark"
+    assert files[permissions.TRASH] == (FILES / "trash").read_bytes()
+    assert files[permissions.GUARD] == (FILES / "guard.py").read_bytes()
+    assert files[permissions.CLAUDE_MD].decode() == "\n" + permissions.TRASH_NOTE
+    assert not (home / f"{permissions.LOCK}.d").exists()
 
 
 def test_trash_script_is_valid_bash():

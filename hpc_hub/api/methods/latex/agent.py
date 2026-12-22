@@ -122,8 +122,8 @@ def start(kind: str, cluster: str, folder: str, override: dict | None, build: Ca
             if job.cancelled:
                 emit(done=True, ok=False, cancelled=True)
                 return
-            remote_fs.pipe(s.ssh, assist.prepare_script(job.id, assist.run_script(job.id, agent, command, c)), [],
-                           prompt.encode())
+            remote_fs.pipe(s.ssh, assist.prepare_script(job.id), [],
+                           assist.prepare_input(assist.run_script(job.id, agent, command, c), prompt))
             emit(stage="running", about=about)
             res = s.ssh.run(tmux.on(job.node, assist.start_line(job.id)), timeout=assist.TIMEOUT + 60)
             if job.cancelled:

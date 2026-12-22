@@ -7,15 +7,13 @@ import base64
 import json
 import re
 import shlex
-import subprocess
 from dataclasses import asdict, dataclass, field, fields, replace
 
 from ..compute import limits, slurm_args
 from ..compute.job_text import joined
-from ..core import applog, hub_dir, ssh_bridge
+from ..core import applog, hub_dir
 from ..core.config import AgentSettings, ComputeProfile
-from ..core.paths import no_window
-from ..core.ssh import SshMaster
+from ..core.ssh import SshMaster, feed
 from ..core.text import t
 from .ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path
 from .catalog import BY_ID, Agent
@@ -205,9 +203,7 @@ def save_command(s: Schedule) -> str:
 
 def save(ssh: SshMaster, s: Schedule, settings: AgentSettings, profile: ComputeProfile, failed: str) -> str:
     """save_command with save_input on its stdin. Its output (the job id); ValueError with the cluster's words."""
-    argv = ssh.node_argv(save_command(s))
-    res = subprocess.run(argv, input=save_input(s, settings, profile), capture_output=True, text=True, timeout=60,
-                         env=ssh_bridge.env_for(argv), **no_window())
+    res = feed(ssh.node_argv(save_command(s)), save_input(s, settings, profile), timeout=60)
     if res.returncode != 0:
         raise ValueError(res.stderr.strip() or failed)
     return res.stdout.strip()

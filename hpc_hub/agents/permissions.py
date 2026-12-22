@@ -5,13 +5,11 @@ import base64
 import json
 import re
 import shlex
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core import applog, ssh_bridge
-from ..core.paths import no_window
-from ..core.ssh import SshMaster
+from ..core import applog
+from ..core.ssh import SshMaster, feed
 from ..core.text import t
 from . import shipped
 
@@ -247,12 +245,6 @@ def _file(name: str) -> str:
     return (FILES / name).read_text(encoding="utf-8")
 
 
-def _write(path: str, text: str, mode: str = "") -> str:
-    data = base64.b64encode(text.encode()).decode()
-    line = f"echo {data} | base64 -d > ~/{path}.new && mv ~/{path}.new ~/{path}"
-    return line + (f" && chmod {mode} ~/{path}" if mode else "")
-
-
 HASH = f"sha256sum ~/{SETTINGS} 2>/dev/null | cut -c1-64"  # nothing when there is no settings.json
 LOCK = ".claude/.hpchub-settings.lock"  # one save at a time: HPC Hub's and remote-lock's (it flocks it too)
 CHANGED = 3  # save's exit code when settings.json changed since it was read
@@ -261,41 +253,55 @@ CHANGED = 3  # save's exit code when settings.json changed since it was read
 def locked(line: str, lock: str = LOCK, shell: str = "sh") -> str:
     """The shell line run while no one else holds the lock (a file under $HOME, its folder there): settings.json's by
     default. Its exit code is the line's; stdin is its own."""
-    body = shlex.quote(line)
-    return (f"if command -v flock >/dev/null 2>&1; then flock -w 30 ~/{lock} {shell} -c {body}; else "
+    body = '"$hpchub_line"'  # the line once: Windows starts no program with more than 32,767 characters
+    return (f"if hpchub_line={shlex.quote(line)}; command -v flock >/dev/null 2>&1; then "
+            f"flock -w 30 ~/{lock} {shell} -c {body}; else "
             f"i=0; until mkdir ~/{lock}.d 2>/dev/null; do i=$((i + 1)); "
             f"if [ \"$i\" -ge 30 ]; then rmdir ~/{lock}.d 2>/dev/null; i=0; fi; sleep 1; done; "
             f"{shell} -c {body}; r=$?; rmdir ~/{lock}.d; exit \"$r\"; fi")
 
 
-def save_command(p: Permissions, expect: str | None = None) -> str:
-    """Writes the hook files; settings.json itself comes on stdin (it can hold API keys, and a command line
-    shows in ps on the shared login node). One save at a time (flock, else a lock folder); expect: only when
-    settings.json is still what was read (its sha256, "" for none), so a change made meanwhile is never lost."""
+SENT = ("settings", "guard", "conf", "trash", "note")  # save_input's lines, and save_command's variables for them
+WHOLE = "@@WHOLE"  # its last line: without it something was cut off, and nothing is written
+
+
+def save_input(p: Permissions) -> str:
+    """What save_command reads on stdin: settings.json, the hook, its settings, the trash command and the note for
+    CLAUDE.md, one base64 line each. settings.json can hold API keys, and a command line shows in ps on the shared
+    login node; the others are too long for one (Windows starts no program with more than 32,767 characters)."""
     guard = {**p.guard, "trash": p.trash, "ask": sorted(p.ask), "defaults": DEFAULTS}
+    texts = {"settings": json.dumps(apply(p), indent=2) + "\n", "guard": _file("guard.py"),
+             "conf": json.dumps(guard) + "\n", "trash": _file("trash"), "note": TRASH_NOTE}
+    return "\n".join([base64.b64encode(texts[x].encode()).decode() for x in SENT] + [WHOLE]) + "\n"
+
+
+def save_command(p: Permissions, expect: str | None = None) -> str:
+    """Writes the files that come on stdin (save_input), all of them or, when something was cut off, none. One save at
+    a time (flock, else a lock folder); expect: only when settings.json is still what was read (its sha256, "" for
+    none), so a change made meanwhile is never lost."""
     same = (f'[ "$({HASH})" = {shlex.quote(expect)} ] || {{ echo "settings.json changed meanwhile" >&2; '
             f'exit {CHANGED}; }}') if expect is not None else "true"
     steps = [
+        "{ " + " && ".join(f"IFS= read -r {x}" for x in (*SENT, "whole")) + f' && [ "$whole" = {WHOLE} ]; }} || exit 1',
         same,
         # .bak is written at every save: one that couldn't be read gets a copy that stays
         f'cp ~/{SETTINGS} ~/{SETTINGS}.unread-"$(date +%F-%H%M%S)"' if p.unread else "true",
-        f"cp ~/{SETTINGS} ~/{SETTINGS}.bak 2>/dev/null; true",
-        f'f=$(readlink -f ~/{SETTINGS}) && cat > "$f.new" && mv "$f.new" "$f"',  # a link (dotfiles) stays one
-        shipped.put("guard", _file("guard.py"), "+x"),
-        _write(GUARD_CONF, json.dumps(guard) + "\n"),
-        shipped.put("trash", _file("trash"), "+x"),
+        f"{{ cp ~/{SETTINGS} ~/{SETTINGS}.bak 2>/dev/null || true; }}",
+        # a link (dotfiles) stays one
+        f'f=$(readlink -f ~/{SETTINGS}) && echo "$settings" | base64 -d > "$f.new" && mv "$f.new" "$f"',
+        shipped.put("guard", mode="+x", var="guard"),
+        f'echo "$conf" | base64 -d > ~/{GUARD_CONF}.new && mv ~/{GUARD_CONF}.new ~/{GUARD_CONF}',
+        shipped.put("trash", mode="+x", var="trash"),
     ]
     if p.trash and not p.noted:  # tell Claude once, in every project
-        note = shlex.quote(TRASH_NOTE)
-        steps.append(f"grep -qs 'Use `trash' ~/{CLAUDE_MD} || printf '\\n%s' {note} >> ~/{CLAUDE_MD}")
+        steps.append(f"{{ grep -qs 'Use `trash' ~/{CLAUDE_MD} || "
+                     f'{{ echo; echo "$note" | base64 -d; }} >> ~/{CLAUDE_MD}; }}')
     return ("umask 077 && mkdir -p ~/.claude/hooks ~/.local/bin && "  # settings.json can hold API keys
             + locked(" && ".join(steps)))
 
 
 def save(ssh: SshMaster, p: Permissions, expect: str | None = None) -> None:
-    argv = ssh.node_argv(save_command(p, expect))
-    res = subprocess.run(argv, input=json.dumps(apply(p), indent=2) + "\n", capture_output=True, text=True,
-                         timeout=60, env=ssh_bridge.env_for(argv), **no_window())
+    res = feed(ssh.node_argv(save_command(p, expect)), save_input(p), timeout=60)
     if res.returncode != 0:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsNotSaved"))
 

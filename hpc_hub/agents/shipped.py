@@ -95,15 +95,17 @@ def _state(name: str, path: str) -> str:
     return f'hpchub_state "$HOME"/{path} {SUMS[name][0]} {shlex.quote(" ".join(SUMS[name][1:]))}'
 
 
-def put(name: str, text: str, mode: str = "", missing: bool = True, path: str = "") -> str:
-    """Shell: the file in place of an older one HPC Hub shipped (and where there is none). $s says what is there."""
+def put(name: str, text: str = "", mode: str = "", missing: bool = True, path: str = "", var: str = "") -> str:
+    """Shell: the file in place of an older one HPC Hub shipped (and where there is none). $s says what is there.
+    var: the shell variable that holds the text in base64, for a line that must stay short; else the line holds it."""
+    data = f'"${var}"' if var else base64.b64encode(text.encode()).decode()
     f = f'"$HOME"/{path or PATHS[name][0]}'
     chmod = f'chmod {mode} "$n" && ' if mode else ""
     # written under a name of its own: half a file, from two at once, would count as the person's ever after
     look = _state(name, path or PATHS[name][0])
     return (f"{{ {STATE}{look}; case $s in old{'|none' if missing else ''}) "
             f'mkdir -p "$(dirname {f})" && n=$(mktemp {f}.new.XXXXXX) && '
-            f'echo {base64.b64encode(text.encode()).decode()} | base64 -d > "$n" && {chmod}'
+            f'echo {data} | base64 -d > "$n" && {chmod}'
             f'{{ {look}; case $s in old|none) mv "$n" {f} ;; *) rm -f "$n" ;; esac; }} ;; esac; }}')  # yours meanwhile?
 
 
