@@ -1,102 +1,136 @@
 // "Usage left" popover in the chat header: remaining weekly / 5-hour limits for Claude, Codex, Antigravity and Cursor,
-// read from each CLI's own local records on the cluster without spending any API quota. Opening the chat reads those
-// records only; a click on Usage (or Refresh) asks Claude Code's own /usage now, in a separate process on the cluster.
+// without spending any API quota. Opening the chat reads this agent's saved numbers; a click on Usage, /usage in the
+// box, or Refresh shows what is known at once and asks each agent's own program now (usageStore.ts).
 import { BarChart3, RefreshCw, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { t } from '../../i18n'
-import { call } from '../../rpc'
-import { agoText, buttonWindow, whenText } from './usageTimes'
+import { CHAT_AGENTS } from './agents'
+import { partOf, readAll, readUsage, useUsage } from './usageStore'
+import { agoText, buttonWindow, cardPlace, whenText, windowNow } from './usageTimes'
 
-export type UsageWindow = { label: string; left: number; resets_at: number; reset_since: boolean }
-export type AgentUsage = {
-  id: string
-  name: string
-  plan: string
-  as_of: number
-  windows: UsageWindow[]
-  untouched: string[]
-}
-export type UsageReport = { agents: AgentUsage[] }
+const IDS = CHAT_AGENTS.map((a) => a.id)
+const OPEN_EVERY = 2 * 60_000  // while the card is open
+const noBack = () => {}
+const SAVED_EVERY = 5 * 60_000  // the button's own number, from the saved records
 
 function barTone(left: number, resetSince: boolean): { text: string; bar: string } {
   if (resetSince) return { text: 'text-dim', bar: 'bg-ok-dot' }
   if (left <= 15) return { text: 'text-bad', bar: 'bg-bad-fill' }
-  if (left <= 30) return { text: 'text-warn-dot', bar: 'bg-amber-500' }
+  if (left <= 30) return { text: 'text-warn', bar: 'bg-amber-500' }
   return { text: 'text-ok-dot', bar: 'bg-ok-dot' }
 }
 
-export function UsagePopover({ cluster, agentId, agentName, phone }:
-  { cluster: string; agentId: string; agentName: string; phone?: boolean }) {
+/** asked: counts the times /usage was typed in the box; each opens the card. shown: the chat is the one in view. */
+export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, shown = true, useBack = noBack }:
+  { cluster: string; agentId: string; agentName: string; phone?: boolean; asked?: number; shown?: boolean
+    useBack?: (onBack: () => void, active: boolean) => void }) {
   const [open, setOpen] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [data, setData] = useState<UsageReport | null>(null)
+  const [place, setPlace] = useState<ReturnType<typeof cardPlace>>()
+  const [, setTick] = useState(0)  // "5 min ago" and "resets today" go on while nothing new is read
   const box = useRef<HTMLDivElement>(null)
-  const latest = useRef(0)
+  const button = useRef<HTMLButtonElement>(null)
+  const parts = useUsage(cluster)
 
-  // fresh: Claude's numbers from Claude Code's /usage now, not its cached copy (a click; opening the chat reads only)
-  const refresh = useCallback((fresh: boolean) => {
-    if (!cluster) return
-    const ask = ++latest.current  // a slower earlier answer never replaces a newer one
-    setLoading(true)
-    call<UsageReport>('chat.agent_usage', { cluster, fresh })
-      .then((r) => { if (ask === latest.current) setData(r) })
-      .catch(() => { if (ask === latest.current) setData((d) => d ?? { agents: [] }) })  // quiet: optional summary
-      .finally(() => { if (ask === latest.current) setLoading(false) })
-  }, [cluster])
+  const refresh = useCallback(() => readAll(cluster, IDS), [cluster])
+  const show = useCallback(() => { setOpen(true); refresh() }, [refresh])
+  const close = useCallback(() => {
+    if (box.current?.contains(document.activeElement)) button.current?.focus()  // the keys aren't left on a gone card
+    setOpen(false)
+  }, [])
+  useBack(close, open && !!phone)
 
-  useEffect(() => { setData(null); refresh(false) }, [refresh])
+  const seen = useRef(asked)
+  useEffect(() => { if (asked !== seen.current) { seen.current = asked; show() } }, [asked, show])
 
   useEffect(() => {
-    if (!open) return
-    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    window.addEventListener('mousedown', away)
-    window.addEventListener('keydown', esc)
-    return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', esc) }
-  }, [open])
+    if (!shown) return
+    void readUsage(cluster, agentId, false)
+    const again = setInterval(() => { if (!document.hidden) void readUsage(cluster, agentId, false) }, SAVED_EVERY)
+    return () => clearInterval(again)
+  }, [cluster, agentId, shown])
 
-  if (!cluster) return null
-  const mine = data?.agents.find((a) => a.id === agentId)
-  const primary = buttonWindow(mine?.windows)
+  useEffect(() => {
+    if (!open || !shown) return
+    const again = setInterval(() => { if (!document.hidden) refresh() }, OPEN_EVERY)
+    const tick = setInterval(() => setTick((n) => n + 1), 20_000)
+    return () => { clearInterval(again); clearInterval(tick) }
+  }, [open, shown, refresh])
+
+  useLayoutEffect(() => {
+    if (!open || phone) return
+    const fit = () => {
+      if (button.current) setPlace(cardPlace(button.current.getBoundingClientRect(), { width: innerWidth, height: innerHeight }))
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [open, phone])
+
+  useEffect(() => {
+    if (!open || !shown) return
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close() } }
+    window.addEventListener('mousedown', away)
+    window.addEventListener('keydown', esc, true)  // first, so this Esc closes the card and nothing else
+    return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', esc, true) }
+  }, [open, shown, close])
+
+  const mine = partOf(parts, agentId).card
+  const primary = buttonWindow(mine?.windows.map(windowNow))
   const label = primary && !primary.reset_since
     ? t('terminals.chat.usage.buttonLeft', { name: agentName, pct: primary.left })
     : t('terminals.chat.usage.button')
+  const tip = mine?.as_of ? t('terminals.chat.usage.tipRead', { when: agoText(mine.as_of) }) : t('terminals.chat.usage.tip')
+  const each = IDS.map((id) => ({ id, name: CHAT_AGENTS.find((a) => a.id === id)?.name ?? id, ...partOf(parts, id) }))
+  const loading = each.some((p) => p.busy > 0)
+  // an agent with nothing known has a row only once it couldn't be read; until then one line stands for them all
+  const noneRead = !loading && each.every((p) => p.failed && !p.card)  // the connection, not one agent
+  const rows = noneRead ? [] : each.filter((p) => p.card || (p.failed && !p.busy))
+  const unknown = each.some((p) => !p.card && !p.read && p.busy > 0)
 
   const body = (
     <>
       <div className="mb-3 flex items-center gap-2">
         <h3 className="flex-1 text-base font-semibold">{t('terminals.chat.usage.title')}</h3>
-        <button type="button" onClick={() => refresh(true)} disabled={loading}
+        <button type="button" onClick={refresh} disabled={loading}
           aria-label={t('terminals.chat.usage.refresh')} title={t('terminals.chat.usage.refresh')}
           className="grid size-7 place-items-center rounded-md text-dim hover:bg-hover hover:text-text disabled:opacity-50">
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
         </button>
-        <button type="button" onClick={() => setOpen(false)} aria-label={t('common.close')}
+        <button type="button" onClick={close} aria-label={t('common.close')}
           className="grid size-7 place-items-center rounded-md text-dim hover:bg-hover hover:text-text">
           <X size={15} />
         </button>
       </div>
-      <div className="flex max-h-[65vh] flex-col gap-2.5 overflow-y-auto">
-        {loading && !data ? (
-          <p className="py-4 text-center text-sm text-dim">{t('terminals.chat.usage.checking')}</p>
-        ) : !data?.agents.length ? (
-          <p className="py-4 text-center text-sm text-dim">{t('terminals.chat.usage.noneFound')}</p>
-        ) : data.agents.map((a) => {
-          const active = a.id === agentId
-          const meta = [a.plan, a.as_of ? t('terminals.chat.usage.asOf', { when: agoText(a.as_of) }) : '']
+      <div aria-live="polite" aria-busy={loading}
+        className={`flex min-h-0 flex-col gap-2.5 overflow-y-auto ${phone ? 'max-h-[65vh]' : 'flex-1'}`}>
+        {!rows.length && !loading && (
+          <p className="py-4 text-center text-sm text-dim">{t(noneRead ? 'terminals.chat.usage.failedAll' : 'terminals.chat.usage.noneFound')}</p>)}
+        {rows.map((part) => {
+          const active = part.id === agentId
+          const a = part.card
+          const meta = [a?.plan, a?.as_of ? t('terminals.chat.usage.asOf', { when: agoText(a.as_of) }) : '']
             .filter(Boolean).join(' · ')
+          const windows = (a?.windows ?? []).map(windowNow)
+          const untouched = a?.untouched ?? []
           return (
-            <div key={a.id} className={`rounded-xl border px-3.5 py-2.5 ${active
+            <div key={part.id} className={`shrink-0 rounded-xl border px-3.5 py-2.5 ${active
               ? 'border-accent/45 bg-card' : 'border-line bg-card'}`}>
               <div className="flex items-baseline gap-2">
-                <b className="font-semibold">{a.name}</b>
+                <b className="font-semibold">{part.name}</b>
+                {part.busy > 0 && <RefreshCw size={11} className="shrink-0 animate-spin self-center text-dim"
+                  aria-label={t('terminals.chat.usage.checking')} />}
                 <span className="flex-1" />
-                {meta && <span className="text-xs text-dim">{meta}</span>}
+                {meta && <span className="text-right text-xs text-dim">{meta}</span>}
               </div>
-              {a.windows.length > 0 ? (
+              {part.failed && !part.busy && (
+                <p className="mt-1 text-xs text-warn">
+                  {t(windows.length ? 'terminals.chat.usage.failedOld' : 'terminals.chat.usage.failed', { name: part.name })}</p>
+              )}
+              {windows.length > 0 ? (
                 <div className="mt-2 flex flex-col gap-2.5">
-                  {a.windows.map((w, i) => {
+                  {windows.map((w, i) => {
                     const tone = barTone(w.left, w.reset_since)
                     const pct = w.reset_since ? 100 : w.left
                     const right = w.resets_at
@@ -121,27 +155,30 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
                     )
                   })}
                 </div>
-              ) : a.untouched.length === 0 ? (
+              ) : a && !part.failed && !part.busy && untouched.length === 0 ? (
                 <p className="mt-1.5 text-xs text-dim">
-                  {a.id === 'cursor' ? t('terminals.chat.usage.noLocal', { name: a.name })
+                  {part.id === 'cursor' ? t('terminals.chat.usage.noLocal', { name: part.name })
                     : t('terminals.chat.usage.noRecord')}</p>
               ) : null}
-              {a.untouched.length > 0 && (
+              {untouched.length > 0 && (
                 <p className="mt-2 text-xs text-dim">
-                  {t('terminals.chat.usage.notStarted', { items: a.untouched.join(', ') })}</p>
+                  {t('terminals.chat.usage.notStarted', { items: untouched.join(', ') })}</p>
               )}
             </div>
           )
         })}
+        {unknown && (
+          <p className={`text-center text-xs text-dim ${rows.length ? 'py-1' : 'py-4'}`}>
+            {t(rows.length ? 'terminals.chat.usage.checkingMore' : 'terminals.chat.usage.checking')}</p>)}
+        <p className="mt-0.5 text-xs leading-relaxed text-dim">{t('terminals.chat.usage.footer')}</p>
       </div>
-      <p className="mt-3 text-xs leading-relaxed text-dim">{t('terminals.chat.usage.footer')}</p>
     </>
   )
 
   return (
     <div ref={box} className="relative shrink-0">
-      <button type="button" onClick={() => { if (!open) refresh(true); setOpen(!open) }}
-        aria-expanded={open} title={open ? undefined : t('terminals.chat.usage.tip')}
+      <button ref={button} type="button" onClick={() => { if (open) close(); else show() }}
+        aria-expanded={open} title={open ? undefined : tip}
         onPointerDown={(e) => e.currentTarget.removeAttribute('title')}
         className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
           transition-colors hover:bg-hover hover:text-text ${open ? 'bg-selected text-text' : ''}
@@ -151,7 +188,7 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
       </button>
       {open && phone && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end bg-scrim"
-          style={{ bottom: 'var(--kb, 0px)' }} onClick={() => setOpen(false)}>
+          style={{ bottom: 'var(--kb, 0px)' }} onClick={close}>
           <div role="dialog" aria-label={t('terminals.chat.usage.title')} onClick={(e) => e.stopPropagation()}
             className="chat-in rounded-t-2xl border-t border-line bg-raised p-4 pb-[calc(var(--bottom,0px)+16px)]
               shadow-[var(--shadow-dialog)]">
@@ -162,8 +199,8 @@ export function UsagePopover({ cluster, agentId, agentName, phone }:
       )}
       {open && !phone && (
         <div role="dialog" aria-label={t('terminals.chat.usage.title')}
-          className="menu-in absolute top-full right-0 z-30 mt-1.5 w-[380px] max-w-[92vw] rounded-2xl border border-line
-            bg-raised p-4 shadow-[var(--shadow-menu)]">
+          style={place} className="menu-in absolute top-full right-0 z-30 mt-1.5 flex w-[380px] flex-col rounded-2xl
+            border border-line bg-raised p-4 shadow-[var(--shadow-menu)]">
           {body}
         </div>
       )}

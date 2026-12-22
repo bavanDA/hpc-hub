@@ -43,8 +43,8 @@ describe("the chat's Limits button", () => {
     expect(view).toContain("<Gauge size={14} aria-hidden />{t('terminals.chat.view.limits')}")
     // the computer's header row (Turbo, the runs' clusters, just before it)
     expect(view).toMatch(/<span className="flex-1" \/>\s*\{runClusters\}\s*\{limits\}\s*\{controls\}/)
-    expect(view).toContain('{controls}{limits}{restart}</div>')  // the phone's row, with Claude's switches
-    expect(view).toContain('{(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{restart}</div>}')  // without
+    expect(view).toContain('{controls}{limits}{usage}{restart}</div>')  // the phone's row, with Claude's switches
+    expect(view).toContain('{(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{usage}{restart}</div>}')  // without
   })
   it('its words are plain, with no dashes', () => {
     expect(words.limits).toBe('Queue limits')

@@ -45,7 +45,7 @@ describe('where Restart is offered', () => {
   it('in the chat top bar, on a phone too, and in the agent tab\'s Terminal bar', () => {
     expect(view).toContain('const restart = offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} />')
     expect(view).toContain('{usage}\n        {restart}\n      </div>')
-    expect(view).toContain('{controls}{limits}{restart}')
+    expect(view).toContain('{controls}{limits}{usage}{restart}')
     expect(terminalView).toContain('{offersRestart(tab, card) && agent && <><span className="flex-1" /><RestartButton tab={tab} who={agent.name} /></>}')
   })
 

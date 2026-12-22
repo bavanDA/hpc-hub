@@ -242,13 +242,16 @@ export const MODES: { value: Mode; label: string; note: string }[] = [
   { value: 'auto', get label() { return t('terminals.chat.mode.auto.label') }, get note() { return t('terminals.chat.mode.auto.note') } },
 ]
 
-// now: shows in the chat (false: opens a menu, or shows only in the terminal); newChat: starts a new chat file
-export type Command = { name: string; note: string; now: boolean; newChat?: boolean }
+// now: shows in the chat (false: opens a menu, or shows only in the terminal); newChat: starts a new chat file;
+// card: opens the Usage card here, and nothing is sent
+export type Command = { name: string; note: string; now: boolean; newChat?: boolean; card?: boolean }
 
 export const COMMANDS: Command[] = [
   { name: '/compact', get note() { return t('terminals.chat.command.compact') }, now: true },
   { name: '/clear', get note() { return t('terminals.chat.command.startFresh') }, now: true, newChat: true },
-  { name: '/cost', get note() { return t('terminals.chat.command.cost') }, now: true },
+  { name: '/usage', get note() { return t('terminals.chat.command.usage') }, now: true, card: true },
+  // another name for Claude's own /usage page, which only the terminal shows
+  { name: '/cost', get note() { return t('terminals.chat.command.cost') }, now: false },
   { name: '/context', get note() { return t('terminals.chat.command.context') }, now: true },
   { name: '/model', get note() { return t('terminals.chat.command.model') }, now: false },
   { name: '/effort', get note() { return t('terminals.chat.command.effort') }, now: false },
@@ -258,6 +261,7 @@ export const COMMANDS: Command[] = [
 export const CODEX_COMMANDS: Command[] = [
   { name: '/compact', get note() { return t('terminals.chat.command.compact') }, now: true },
   { name: '/new', get note() { return t('terminals.chat.command.newChat') }, now: true, newChat: true },
+  { name: '/usage', get note() { return t('terminals.chat.command.usage') }, now: true, card: true },
   { name: '/init', get note() { return t('terminals.chat.command.init') }, now: true },
   { name: '/status', get note() { return t('terminals.chat.command.status') }, now: false },
   { name: '/diff', get note() { return t('terminals.chat.command.diff') }, now: false },
@@ -268,6 +272,7 @@ export const CODEX_COMMANDS: Command[] = [
 // only in its terminal
 export const AGY_COMMANDS: Command[] = [
   { name: '/clear', get note() { return t('terminals.chat.command.newChat') }, now: true, newChat: true },
+  { name: '/usage', get note() { return t('terminals.chat.command.usage') }, now: true, card: true },
   { name: '/diff', get note() { return t('terminals.chat.command.diff') }, now: false },
   { name: '/model', get note() { return t('terminals.chat.command.model') }, now: false },
 ]
@@ -281,6 +286,10 @@ export const CURSOR_COMMANDS: Command[] = [
   { name: '/resume', get note() { return t('terminals.chat.command.resume') }, now: false },
   { name: '/model', get note() { return t('terminals.chat.command.model') }, now: false },
 ]
+
+/** /usage on its own, for an agent whose numbers the Usage card can read (Cursor's show only in its terminal). */
+export const opensUsage = (text: string, commands: Command[] = COMMANDS): boolean =>
+  commands.some((c) => c.card && c.name === text.trim())
 
 /** A slash command HPC Hub can't show (it opens a menu in the terminal): the view switches to the terminal. */
 export function needsTerminal(text: string, commands: Command[] = COMMANDS): boolean {

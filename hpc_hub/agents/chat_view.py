@@ -212,6 +212,19 @@ def _blocked(content: str) -> str:
     return t("backend.chat.hookWhy", head=head, why=why) if why else head
 
 
+def _local(text: str, uid: str, out: list[dict]) -> bool:
+    """A / command, or what it printed, added to out. Its rows keep their places: /context draws in columns."""
+    if m := COMMAND.search(text):
+        args = ARGS.search(text)
+        said = " ".join(x for x in (m.group(1), args.group(1) if args else "") if x.strip())
+        out.append({"kind": "command", "id": uid, "text": said.strip()})
+    elif m := STDOUT.search(text):
+        said = re.sub(r"\A(?:[ \t]*\n)+", "", ANSI.sub("", m.group(1))).rstrip()
+        if said:
+            out.append({"kind": "note", "id": uid, "text": said if "\n" in said else said.strip()})
+    return bool(m)
+
+
 def _event(d, out: list[dict]) -> None:
     """One conversation line's items, added to out."""
     if not isinstance(d, dict):
@@ -228,6 +241,9 @@ def _event(d, out: list[dict]) -> None:
         return
     if kind == "system" and d.get("subtype") == "compact_boundary":
         out.append({"kind": "note", "id": uid, "text": t("backend.chat.compacted")})
+    if kind == "system" and d.get("subtype") == "local_command" and isinstance(d.get("content"), str):
+        _local(d["content"], uid, out)  # newer Claudes: a / command and what it printed, not as your message
+        return
     if kind == "system" and isinstance(d.get("content"), str) and (said := _blocked(d["content"])):
         # hook: the app knows the note by it, in any language ("message": it was your message that was refused)
         out.append({"kind": "note", "id": uid, "text": said,
@@ -249,14 +265,8 @@ def _event(d, out: list[dict]) -> None:
             return
         if INTERRUPTED.match(text):
             out.append({"kind": "note", "id": uid, "text": t("backend.chat.stopped")})
-        elif m := COMMAND.search(text):
-            args = ARGS.search(text)
-            said = " ".join(x for x in (m.group(1), args.group(1) if args else "") if x.strip())
-            out.append({"kind": "command", "id": uid, "text": said.strip()})
-        elif m := STDOUT.search(text):
-            said = ANSI.sub("", m.group(1)).strip()
-            if said:
-                out.append({"kind": "note", "id": uid, "text": said})
+        elif _local(text, uid, out):
+            return
         elif not text.startswith("<"):
             out.append({"kind": "user", "id": uid, "text": text})
     elif kind == "assistant":
@@ -664,9 +674,18 @@ def limit_warning(lines: list[str]) -> str:
     tail = lines[-35:]
     # the agent's own reply or a tool's output (a bullet and the indented lines under it) is prose, not a notice:
     # "you have hit your limit" in an answer, or a cluster's "Disk quota exceeded" under a command it ran
-    prose, inside = set(), False
+    # so is your own message as the screen repeats it, with all its lines (in the input box: up to an empty one)
+    prose, inside = set(), ""
+    box = max((i for i, ln in enumerate(tail) if ln[:1] in ("›", "❯", ">")), default=-1)
     for i, ln in enumerate(tail):
-        inside = bool(PROSE_START.match(ln)) or (inside and (not ln.strip() or ln[:1] in " \t") and not EDGE.match(ln))
+        if PROSE_START.match(ln):
+            inside = "agent"
+        elif ln[:1] in ("›", "❯", ">"):
+            inside = "mine"
+        elif EDGE.match(ln) or (ln.strip() and ln[:1] not in " \t"):
+            inside = ""
+        elif inside == "mine" and (WARN_MARK.match(ln) or ln.lstrip()[:1] == "⎿" or (i > box and not ln.strip())):
+            inside = ""
         if inside:
             prose.add(i)
     for i in range(len(tail) - 1, -1, -1):
