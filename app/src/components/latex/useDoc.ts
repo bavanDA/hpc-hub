@@ -17,7 +17,10 @@ export function useDoc(cluster: string, folder: string, first: string) {
     read: (e, path) => say.current(t('code.save.couldNotRead', { name: basename(path), error: e.message })),
   }))
   const state = useSyncExternalStore(docs.subscribe, docs.state)
-  useEffect(() => { void docs.start(first) }, [docs, first])
+  useEffect(() => {
+    void docs.start(first)
+    return docs.stop
+  }, [docs, first])
   const docRef = useMemo(() => ({ get current(): Doc | null { return docs.state().doc } }), [docs])
   const shown = state.doc?.version ?? 0
   return { ...state, docs, docRef, edit: (text: string) => docs.edit(text, shown) }

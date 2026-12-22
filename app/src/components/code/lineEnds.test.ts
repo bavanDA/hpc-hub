@@ -37,6 +37,22 @@ describe('keepEnds', () => {
     const want = lines.map((l, i) => i === 1 ? 'first\r\n' : i === 3998 ? 'last\r\n' : l).join('')
     expect(keepEnds(lines.join(''), now.join('\n'))).toBe(want)
   })
+  it('is as quick with edits at both ends of a very long file as with one', () => {
+    const was = Array.from({ length: 100_000 }, (_, i) => `line ${i}` + (i % 3 ? '\n' : '\r\n')).join('')
+    const one = was.replace('line 1\n', 'first\nand more\n'), two = one.replace('line 99998\n', 'last\n')
+    const time = (want: string) => {
+      const now = editorText(want)
+      return Math.min(...[1, 2, 3].map(() => {
+        const start = performance.now()
+        const got = keepEnds(was, now)
+        const took = performance.now() - start
+        expect(got === want).toBe(true)
+        return took
+      }))
+    }
+    time(one)  // warm
+    expect(time(two)).toBeLessThan(6 * time(one) + 50)
+  }, 60_000)
   it('never makes one line end of two', () => {
     expect(keepEnds('a\rb\n', 'a\n\n')).toBe('a\r\r\n')
   })

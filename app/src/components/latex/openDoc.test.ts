@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Args = { path: string; text: string; base_sha: string; eol: string }
 const h = vi.hoisted(() => ({
-  files: {} as Record<string, string>, writes: [] as Record<string, unknown>[], hold: [] as (() => void)[], slow: false, down: false }))
+  files: {} as Record<string, string>, writes: [] as Record<string, unknown>[], hold: [] as (() => void)[], slow: false, down: false, lost: false }))
 vi.mock('../../rpc', () => ({
   on: () => () => {},
   call: vi.fn(async (m: string, a: Args) => {
@@ -21,6 +21,7 @@ vi.mock('../../rpc', () => ({
       return { saved: false, conflict: true, sha: there === undefined ? '' : `sha:${there}`, mtime: 2 }
     }
     h.files[a.path] = a.eol === 'crlf' ? a.text.replace(/\n/g, '\r\n') : a.text
+    if (h.lost) throw new Error('Connection lost')
     return { saved: true, sha: `sha:${h.files[a.path]}`, mtime: 2 }
   }),
 }))
@@ -35,7 +36,7 @@ const type = (text: string) => docs.edit(text, docs.state().doc!.version)
 const go = async () => { h.slow = false; h.hold.splice(0).forEach((f) => f()); await tick() }
 
 beforeEach(async () => {
-  Object.assign(h, { files: { [A]: 'one', [B]: 'two' }, writes: [], hold: [], slow: false, down: false })
+  Object.assign(h, { files: { [A]: 'one', [B]: 'two' }, writes: [], hold: [], slow: false, down: false, lost: false })
   said = []
   docs = paper()
   await docs.start(A)
@@ -152,5 +153,89 @@ describe('a paper’s open file', () => {
     await docs.load(B)
     docs.edit('text of a', old)
     expect([docs.text(), docs.state().dirty]).toEqual(['two', false])
+  })
+  it('keeps what you type after you chose theirs, while it is read', async () => {
+    type('mine')
+    h.files[A] = 'theirs\nand more'
+    await docs.save()
+    h.slow = true
+    docs.keepEditing()
+    const read = docs.theirs()
+    await tick()
+    type('mine\nTYPED LATER')
+    await go()
+    expect(await read).toBe('')
+    expect([docs.text(), docs.state().dirty]).toEqual(['theirs\nand more\nTYPED LATER', true])
+    expect(docs.state().doc?.text).toBe(docs.text())
+    expect([await docs.save(), h.files[A]]).toEqual([true, 'theirs\nand more\nTYPED LATER'])
+  })
+  it('keeps your text when you leave the page while theirs is read', async () => {
+    type('mine')
+    h.files[A] = 'theirs'
+    await docs.save()
+    h.slow = true
+    docs.keepEditing()
+    void docs.theirs()
+    await tick()
+    docs.stop()
+    docs = paper()
+    const start = docs.start(A)
+    await go()
+    await start
+    expect([docs.text(), docs.state().dirty]).toEqual(['mine', true])
+    docs = paper()  // and to another page once more
+    await docs.start(A)
+    expect([docs.text(), docs.state().dirty]).toEqual(['mine', true])
+  })
+  it('asks nothing when the version there is a save of yours whose answer was lost', async () => {
+    type('one 2')
+    h.lost = true
+    expect(await docs.save()).toBe(false)
+    h.lost = false
+    expect(h.files[A]).toBe('one 2')
+    type('one 2 3')
+    expect(await docs.save()).toBe(true)
+    expect([h.files[A], docs.state().conflict, docs.state().dirty]).toEqual(['one 2 3', null, false])
+  })
+  it('keeps the new name when the file was being read under the old one', async () => {
+    h.files['/p/c.tex'] = 'one'
+    h.slow = true
+    const read = docs.load(A)
+    await tick()
+    delete h.files[A]
+    docs.renamed('/p/c.tex')
+    await go()
+    await read
+    await tick()
+    expect([docs.state().doc?.path, docs.state().error]).toEqual(['/p/c.tex', ''])
+  })
+  it('shows the text you picked from both, also when an older read ends after it', async () => {
+    h.slow = true
+    const read = docs.load(A)
+    await tick()
+    const older = h.hold.splice(0)
+    h.slow = false
+    const both = { path: A, text: 'theirs', sha: 'sha:theirs', mtime: 1, size: 6, lossy: false, eol: 'lf' as const,
+      writable: true, readonly_reason: '' }
+    h.files[A] = 'theirs'
+    await docs.merged('theirs\nmine', both)
+    older.forEach((f) => f())
+    await read
+    expect([docs.state().doc?.text, docs.text(), h.files[A]]).toEqual(['theirs\nmine', 'theirs\nmine', 'theirs\nmine'])
+  })
+  it('saves a paper while another cluster is slow to answer', async () => {
+    type('one 2')
+    h.slow = true
+    const slow = docs.save()
+    await tick()
+    h.slow = false
+    const other = openDocs('yale', '/q', { save: () => {}, read: () => {} })
+    h.files['/q/x.tex'] = 'x'
+    let read = false
+    void other.load('/q/x.tex').then(() => { read = true })
+    await tick()
+    expect(read).toBe(true)
+    await go()
+    expect(await slow).toBe(true)
   })
 })

@@ -3,17 +3,20 @@ import { AlertDialog } from '../../ui/AlertDialog'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
 
-/** A save found another version on the cluster: Compare, take theirs, or save yours over it. Closing keeps editing. */
-export function ConflictDialog({ name, cluster, onCompare, onTheirs, onMine, onClose }: { name: string; cluster: string
-  onCompare: () => void; onTheirs: () => void; onMine: () => void; onClose: () => void }) {
+/** A save found another version on the cluster: Compare, take theirs, or save yours over it. gone: it found no file,
+ *  so there is only yours. Closing keeps editing. */
+export function ConflictDialog({ name, cluster, gone, onCompare, onTheirs, onMine, onClose }: { name: string
+  cluster: string; gone: boolean; onCompare: () => void; onTheirs: () => void; onMine: () => void; onClose: () => void }) {
   return (
-    <Dialog title={t('code.save.changedOn', { name, cluster })} onClose={onClose} width={460}
-      actions={<>
-        <Button onClick={onCompare}>{t('code.save.compare')}</Button>
-        <Button onClick={onTheirs}>{t('code.save.useTheirs', { cluster })}</Button>
+    <Dialog title={gone ? t('code.save.goneFrom', { name, cluster }) : t('code.save.changedOn', { name, cluster })}
+      onClose={onClose} width={460} actions={<>
+        {gone ? <Button onClick={onClose}>{t('code.save.keepEditing')}</Button> : <>
+          <Button onClick={onCompare}>{t('code.save.compare')}</Button>
+          <Button onClick={onTheirs}>{t('code.save.useTheirs', { cluster })}</Button>
+        </>}
         <Button onClick={onMine}>{t('code.save.saveMine')}</Button>
       </>}>
-      <p className="text-dim">{t('code.save.conflictNote')}</p>
+      <p className="text-dim">{gone ? t('code.save.goneNote') : t('code.save.conflictNote')}</p>
     </Dialog>
   )
 }

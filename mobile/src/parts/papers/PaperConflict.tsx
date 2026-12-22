@@ -14,7 +14,7 @@ export function PaperConflict({ cluster, clusterName, conflict, docs }:
   const toast = useToast()
   const [comparing, setComparing] = useState(false)
   const { path } = conflict
-  const file = { key: `${cluster}:${path}`, cluster, path, name: basename(path), text: docs.text() }
+  const file = { key: `${cluster}:${path}`, cluster, path, name: basename(path), text: docs.text(), saved: docs.from() }
   // another version once more: the question comes back by itself
   const saved = (ok: boolean) => ok ? '' : t('phone.code.conflict.changedAgain')
   const settle: Settle = {
@@ -30,5 +30,6 @@ export function PaperConflict({ cluster, clusterName, conflict, docs }:
   const done = (msg?: string) => { docs.keepEditing(); if (msg) toast(msg) }
   return comparing
     ? <ConflictSheet compare={{ kind: 'cluster', file }} clusterName={clusterName} settle={settle} onDone={done} />
-    : <ConflictChoice file={file} clusterName={clusterName} settle={settle} onCompare={() => setComparing(true)} onDone={done} />
+    : <ConflictChoice file={file} clusterName={clusterName} gone={!conflict.sha} settle={settle}
+        onCompare={() => setComparing(true)} onDone={done} />
 }

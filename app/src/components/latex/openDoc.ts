@@ -1,6 +1,7 @@
 // The file open in the paper's editor, outside React: what you typed, the version it started from, and saving it.
 import { call } from '../../rpc'
 import type { OpenedFile, SaveResult } from '../../types/code'
+import { arrived, combine } from '../code/combine'
 import { keepEnds } from '../code/lineEnds'
 import { under } from './bits'
 
@@ -9,16 +10,18 @@ export type Doc = { path: string; text: string; version: number; line?: number; 
 /** The file changed on the cluster since it was opened. sha: of the cluster's version now, '' when it is gone. */
 export type Conflict = { path: string; sha: string }
 
-type Held = { path: string; text: string; saved: string; sha: string; eol: OpenedFile['eol']; readOnly: string }
+type Held = { path: string; text: string; saved: string; sha: string; eol: OpenedFile['eol']; readOnly: string
+  sent: string[] }  // texts whose save got no answer: one of them may be on the cluster
 type State = { doc: Doc | null; error: string; dirty: boolean; saving: boolean; conflict: Conflict | null }
 
 const unsaved = (o: Held) => o.text !== o.saved
 const held = (r: OpenedFile, path: string): Held =>
-  ({ path, text: r.text, saved: r.text, sha: r.sha, eol: r.eol, readOnly: r.writable ? '' : r.readonly_reason })
+  ({ path, text: r.text, saved: r.text, sha: r.sha, eol: r.eol, readOnly: r.writable ? '' : r.readonly_reason, sent: [] })
 
 /** Files with text that isn't on the cluster yet, so it is still there after you visit another page. */
 const kept = new Map<string, Held>()
-let queue: Promise<unknown> = Promise.resolve()  // one save at a time: the next one starts from its version
+/** The last save of each paper. One at a time: the next one starts from its version. */
+const queues = new Map<string, Promise<unknown>>()
 
 export type Docs = ReturnType<typeof openDocs>
 
@@ -28,6 +31,8 @@ export function openDocs(cluster: string, folder: string,
   let open: Held | null = null
   let version = 0
   let asked = 0
+  let reading: { path: string; line?: number; given?: string } | null = null  // what the last load asked for
+  let moved: { n: number; then: Promise<string> } | null = null  // load n goes on under the file's new name
   const listeners = new Set<() => void>()
   const keyOf = (path: string) => `${cluster}:${path}`
 
@@ -50,7 +55,11 @@ export function openDocs(cluster: string, folder: string,
 
   async function write(): Promise<boolean> {
     const o = open
-    if (!o || !unsaved(o)) return true
+    if (!o) return true
+    if (!unsaved(o)) {
+      note(o)
+      return true
+    }
     const { path, text } = o
     set({ saving: true })
     try {
@@ -58,35 +67,60 @@ export function openDocs(cluster: string, folder: string,
       if (r.saved) {
         o.saved = text  // what you typed meanwhile is in o.text, and stays unsaved
         o.sha = r.sha
+        o.sent = []
         note(o)
         return true
       }
-      if (o.path !== path) return await write()  // renamed meanwhile
+      if (await saveArrived(o) || o.path !== path) return await write()  // or renamed meanwhile
       if (o === open) set({ conflict: { path, sha: r.sha } })
       return false
     } catch (e) {
+      if (!o.sent.includes(text)) o.sent = [...o.sent.slice(-4), text]
       failed.save(e as Error)
       return false
     } finally { set({ saving: false }) }
   }
+  /** The version there is a save of yours whose answer was lost: that is no one else's change. */
+  async function saveArrived(o: Held): Promise<boolean> {
+    if (!o.sent.length) return false
+    const there = await call<OpenedFile>('latex.read', { cluster, path: o.path }).catch(() => null)
+    const text = there ? arrived(o.sent, o.eol, there) : undefined
+    if (!there || text === undefined) return false
+    o.saved = text
+    o.sha = there.sha
+    o.sent = []
+    return true
+  }
   /** Saves what is there now. False when it couldn't, or the cluster has another version (then conflict asks). */
   const save = (): Promise<boolean> => {
-    const mine = queue.then(write)
-    queue = mine
+    const id = keyOf(folder), mine = (queues.get(id) ?? Promise.resolve()).then(write)
+    queues.set(id, mine)
+    void mine.finally(() => { if (queues.get(id) === mine) queues.delete(id) })
     return mine
   }
   /** Before leaving the file, or something that reads it (a build, git): also what was typed during a save. */
   const saveAll = async (): Promise<boolean> => {
-    await queue
+    await queues.get(keyOf(folder))
     while (open && unsaved(open)) if (!(await save())) return false
     return true
   }
 
-  /** Opens a file, or the open one again. Unsaved text stays, unless fresh (you chose the cluster's version).
-   *  Answers why it couldn't be read, or ''. */
-  async function load(path: string, line?: number, fresh = false): Promise<string> {
+  /** Opens a file, or the open one again. Unsaved text stays, except given: the text you gave up for the cluster's
+   *  version. What you typed after that stays too, on top of it. Answers why it couldn't be read, or ''. */
+  async function load(path: string, line?: number, given?: string): Promise<string> {
     const n = ++asked
-    await queue
+    reading = { path, line, given }
+    try {
+      const why = await read(n, path, line, given)
+      return moved?.n === n ? await moved.then : why
+    } finally {
+      if (n === asked) reading = null
+    }
+  }
+
+  async function read(n: number, path: string, line?: number, given?: string): Promise<string> {
+    const fresh = given !== undefined
+    await queues.get(keyOf(folder))
     if (n !== asked) return ''
     const mine = kept.get(keyOf(path))
     if (mine && !fresh) {
@@ -113,8 +147,17 @@ export function openDocs(cluster: string, folder: string,
       if (from.path === path && (unsaved(from) || from.sha !== sha)) return ''
       if (!(await saveAll()) || n !== asked) return ''
     }
+    const o = held(got, path)
+    if (fresh && open && open.text !== given) {
+      if (o.readOnly) {
+        failed.read(new Error(o.readOnly), path)
+        return o.readOnly
+      }
+      o.text = keepEnds(o.saved, combine(given, open.text, o.saved))
+    }
     if (fresh) kept.delete(keyOf(path))
-    show(held(got, path), line)
+    show(o, line)
+    note(o)
     return ''
   }
 
@@ -134,18 +177,28 @@ export function openDocs(cluster: string, folder: string,
       note(open)
     },
     text: () => open?.text ?? '',
+    /** The version of the cluster your text started from. */
+    from: () => open?.saved ?? '',
+    /** The page is left: a read that is still on its way changes nothing any more. */
+    stop: () => {
+      asked += 1
+      reading = null
+    },
     /** The open file has a new path. */
     renamed: (path: string) => {
       if (!open) return
+      const again = reading?.path === open.path ? reading : null
       kept.delete(keyOf(open.path))
       open.path = path
       show(open)
       note(open)
+      if (again) moved = { n: asked, then: load(path, again.line, again.given) }
     },
     /** The open file was deleted, with what you typed in it. */
     deleted: () => {
       if (open) kept.delete(keyOf(open.path))
       open = null
+      asked += 1
       set({ doc: null, dirty: false, conflict: null })
     },
 
@@ -156,10 +209,11 @@ export function openDocs(cluster: string, folder: string,
       set({ conflict: null })
       return save()
     },
-    theirs: (): Promise<string> => open ? load(open.path, undefined, true) : Promise.resolve(''),
+    theirs: (): Promise<string> => open ? load(open.path, undefined, open.text) : Promise.resolve(''),
     /** The cluster's version r with the changes of yours you picked. */
     merged: (text: string, r: OpenedFile): Promise<boolean> => {
       if (!open) return Promise.resolve(false)
+      asked += 1  // an older read would show its version in place of this one
       const o = held(r, open.path)
       o.text = keepEnds(o.saved, text)
       kept.delete(keyOf(o.path))

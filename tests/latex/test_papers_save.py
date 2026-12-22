@@ -54,7 +54,7 @@ def test_a_save_over_a_file_someone_else_changed_is_refused(h, tmp_path):
 def test_a_save_needs_the_version_it_started_from(h, tmp_path):
     f = tmp_path / "main.tex"
     f.write_text("one\n")
-    with pytest.raises(TypeError):
+    with pytest.raises(ValueError, match="this page is older than HPC Hub"):  # a page still open from before an update
         files.write("wulver", str(f), "two\n")
     assert files.write("wulver", str(f), "two\n", "")["conflict"]
     assert f.read_text() == "one\n"
@@ -112,6 +112,13 @@ def test_putting_back_a_line_keeps_the_files_other_bytes(tmp_path):
     with pytest.raises(GitError):  # the shown line has a stand-in for the letter: writing it would lose the letter
         saved.put_back(LocalShell(), str(f), 2, ["2"], ["caf\ufffd"])
     assert f.read_bytes() == b"caf\xe9\r\n2\r\nand\r\nthree\r\n"
+
+
+def test_a_file_with_the_replacement_sign_of_its_own_can_be_put_back(tmp_path):
+    f = tmp_path / "signs.tex"
+    f.write_bytes("U+FFFD is \ufffd\ntwo\n".encode())
+    saved.put_back(LocalShell(), str(f), 1, ["U+FFFD is \ufffd"], ["The sign \ufffd"])
+    assert f.read_bytes() == "The sign \ufffd\ntwo\n".encode()
 
 
 @pytest.mark.parametrize("pick, want", [({"take": "mine"}, b"m\xefn\r\n"), ({"take": "theirs"}, b"th\xe9irs\r\n"),

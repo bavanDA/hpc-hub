@@ -184,10 +184,12 @@ def to_bytes(text: str) -> bytes:
     return text.encode("utf-8", "surrogateescape")
 
 
-def with_ends(lines: list[str], like: list[str]) -> list[str]:
+def with_ends(lines: list[str], like: list[str], text: str = "") -> list[str]:
     """Lines that come from the app, with the CR of a Windows file when the lines they go in place of (or after)
-    have it. A line with a stand-in for a letter the app couldn't show is refused: writing it would lose the letter."""
-    if any("\ufffd" in r for r in lines):
+    have it. A line with a stand-in for a letter the app couldn't show is refused: writing it would lose the letter.
+    text: the file's, from to_text. One that is all UTF-8 with that very sign (U+FFFD) in it may have it in a line."""
+    own = "\ufffd" in text and not any("\udc80" <= c <= "\udcff" for c in text)
+    if not own and any("\ufffd" in r for r in lines):
         raise GitError(t("backend.latex.files.notUtf8"))
     cr = "\r" if like and all(r.endswith("\r") for r in like) else ""
     return [r.removesuffix("\r") + cr for r in lines] if cr else list(lines)
@@ -196,12 +198,13 @@ def with_ends(lines: list[str], like: list[str]) -> list[str]:
 def put_back(ssh: SshMaster, path: str, line: int, expect: list[str], lines: list[str]) -> None:
     """Replace lines [line, line + len(expect)) of a file with `lines`, if they still read `expect`."""
     from ..files import remote_fs
-    rows = to_text(remote_fs.read_bytes(ssh, path)).split("\n")
+    text = to_text(remote_fs.read_bytes(ssh, path))
+    rows = text.split("\n")
     at = max(0, int(line) - 1)
     there = rows[at:at + len(expect)]
     if [r.removesuffix("\r") for r in there] != [e.removesuffix("\r") for e in expect]:
         raise GitError(t("backend.latex.saved.changedSince"))
-    rows[at:at + len(expect)] = with_ends(lines, there or rows[max(0, at - 1):at])
+    rows[at:at + len(expect)] = with_ends(lines, there or rows[max(0, at - 1):at], text)
     remote_fs.write_bytes(ssh, path, to_bytes("\n".join(rows)))
 
 

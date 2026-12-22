@@ -4,16 +4,17 @@
 import { Copy } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { combine } from '@shared/components/code/combine'
 import { Diff, type DiffHandle } from '@shared/components/code/Diff'
-import { reloadFile, replaceText, saveFile, type OpenFile } from '@shared/components/code/store'
+import { putMerged, reloadFile, replaceText, saveFile, type OpenFile } from '@shared/components/code/store'
 import { copyText } from '@shared/components/terminals/xterm'
 import { t } from '@shared/i18n'
 import { call } from '@shared/rpc'
 import type { OpenedFile } from '@shared/types/code'
-import { BottomSheet, Button, Sheet, useToast } from '../../ui'
+import { BottomSheet, Button, ConfirmDialog, Sheet, useToast } from '../../ui'
 import { languageFor } from './util'
 
-type AFile = Pick<OpenFile, 'key' | 'cluster' | 'path' | 'name' | 'text'>
+type AFile = Pick<OpenFile, 'key' | 'cluster' | 'path' | 'name' | 'text' | 'saved'>
 
 export type Compare =
   | { kind: 'cluster'; file: AFile }                // yours vs the cluster's now
@@ -28,39 +29,55 @@ export type Settle = {
   merged: (text: string, theirs: OpenedFile) => Promise<string>
 }
 
-function openFileSettle(f: AFile): Settle {
-  const mine = async () => {
-    const r = await saveFile(f.key, true)
+/** sha: the version on the cluster the question is about ('' when the file is gone there). */
+function openFileSettle(f: AFile, sha: string): Settle {
+  const save = async (over?: string) => {
+    const r = await saveFile(f.key, over)
     return r.saved ? '' : r.conflict ? t('phone.code.conflict.changedAgain') : r.error
   }
   return {
     read: () => call<OpenedFile>('code.open', { cluster: f.cluster, path: f.path }),
-    theirs: () => reloadFile(f.key, false).then(() => ''),  // a file it couldn't read says so in its tab
-    mine,
-    merged: (text) => { replaceText(f.key, text); return mine() },
+    theirs: () => reloadFile(f.key).then(() => ''),  // a file it couldn't read says so in its tab
+    mine: () => save(sha),
+    merged: (text, theirs) => { putMerged(f.key, text, theirs); return save() },
   }
+}
+
+/** Asks before your edits are thrown away for the cluster's version. */
+function TheirsQuestion({ clusterName, onTheirs, onClose }:
+  { clusterName: string; onTheirs: () => void; onClose: () => void }) {
+  return <ConfirmDialog title={t('phone.code.confirm.theirsTitle', { cluster: clusterName })} danger
+    text={t('phone.code.confirm.theirsText', { cluster: clusterName })} keep={t('phone.code.confirm.keep')}
+    confirm={t('phone.code.conflict.useTheirs', { cluster: clusterName })} onConfirm={onTheirs} onClose={onClose} />
 }
 
 type Props = { compare: Compare; clusterName: string; settle?: Settle; onDone: (msg?: string) => void }
 
 /** A save found a newer file on the cluster: what to do about it. The dimmed part and Back keep editing. */
-export function ConflictChoice({ file, clusterName, settle = openFileSettle(file), onCompare, onDone }:
-  { file: AFile; clusterName: string; settle?: Settle; onCompare: () => void; onDone: (msg?: string) => void }) {
+export function ConflictChoice({ file, clusterName, gone, sha = '', settle = openFileSettle(file, sha), onCompare, onDone }:
+  { file: AFile; clusterName: string; gone: boolean; sha?: string; settle?: Settle; onCompare: () => void; onDone: (msg?: string) => void }) {
   const [problem, setProblem] = useState('')
+  const [asking, setAsking] = useState(false)
   async function saveMine() {
     const wrong = await settle.mine()
     if (wrong) setProblem(wrong)
     else onDone(t('phone.code.saved'))
   }
+  const useTheirs = () => void settle.theirs()
+    .then((wrong) => wrong ? setProblem(wrong) : onDone(t('phone.code.conflict.using', { cluster: clusterName })))
+  if (asking) return <TheirsQuestion clusterName={clusterName} onTheirs={useTheirs} onClose={() => setAsking(false)} />
   return (
     <BottomSheet onClose={() => onDone()}>
-      <h2 className="text-lg font-semibold">{t('phone.code.conflict.title', { name: file.name, cluster: clusterName })}</h2>
+      <h2 className="text-lg font-semibold">{gone ? t('code.save.goneFrom', { name: file.name, cluster: clusterName })
+        : t('phone.code.conflict.title', { name: file.name, cluster: clusterName })}</h2>
+      {gone && <p className="pt-1 text-dim">{t('code.save.goneNote')}</p>}
       {problem && <p className="pt-1 text-bad">{problem}</p>}
       <div className="mt-5 flex flex-col gap-3">
-        <Button kind="primary" onClick={onCompare}>{t('phone.code.conflict.compare')}</Button>
-        <Button onClick={() => void settle.theirs()
-          .then((wrong) => wrong ? setProblem(wrong) : onDone(t('phone.code.conflict.using', { cluster: clusterName })))}>
-          {t('phone.code.conflict.useTheirs', { cluster: clusterName })}</Button>
+        {!gone && <>
+          <Button kind="primary" onClick={onCompare}>{t('phone.code.conflict.compare')}</Button>
+          <Button onClick={() => setAsking(true)}>
+            {t('phone.code.conflict.useTheirs', { cluster: clusterName })}</Button>
+        </>}
         <Button onClick={() => void saveMine()}>{t('phone.code.conflict.saveMine')}</Button>
       </div>
     </BottomSheet>
@@ -70,11 +87,12 @@ export function ConflictChoice({ file, clusterName, settle = openFileSettle(file
 export function ConflictSheet({ compare, clusterName, settle, onDone }: Props) {
   const toast = useToast()
   const f = compare.file
-  const how = useRef(settle ?? openFileSettle(f)).current
+  const how = useRef(settle ?? openFileSettle(f, '')).current
   const [opened, setOpened] = useState<OpenedFile | null>(null)
   const theirs = compare.kind === 'draft' ? f.text : opened?.text ?? null
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(false)
   const handle = useRef<DiffHandle | null>(null)
   const ext = useMemo(() => languageFor(f.path), [f.path])
 
@@ -83,7 +101,8 @@ export function ConflictSheet({ compare, clusterName, settle, onDone }: Props) {
     how.read().then(setOpened).catch((e: Error) => setProblem(e.message))
   }, [compare.kind, how])
 
-  const mine = compare.kind === 'draft' ? compare.draft : f.text
+  const mine = compare.kind === 'draft' ? compare.draft
+    : opened ? combine(f.saved, f.text, opened.text) : f.text
   const result = () => handle.current?.text() ?? mine
 
   async function keep() {
@@ -112,12 +131,13 @@ export function ConflictSheet({ compare, clusterName, settle, onDone }: Props) {
               {t('phone.code.conflict.putInEditor')}</Button>
           </>
         : <>
-            <Button className="flex-1" disabled={busy} onClick={() => void useTheirs()}>
+            <Button className="flex-1" disabled={busy} onClick={() => setAsking(true)}>
               {t('phone.code.conflict.useTheirs', { cluster: clusterName })}</Button>
             <Button kind="primary" className="flex-1" disabled={busy || theirs === null} onClick={() => void keep()}>
               {t('phone.code.conflict.saveMine')}</Button>
           </>}>
-      {compare.kind === 'draft' && <p className="mb-3 text-sm text-dim">{t('phone.code.conflict.rejectHint')}</p>}
+      <p className="mb-3 text-sm text-dim">{compare.kind === 'draft' ? t('phone.code.conflict.rejectHint')
+        : t('code.save.compareNote')}</p>
       {problem && <p className="mb-3 text-sm text-bad">{problem}</p>}
       {theirs === null && !problem && <p className="text-sm text-dim">
         {t('phone.code.conflict.getting', { cluster: clusterName })}</p>}
@@ -126,10 +146,11 @@ export function ConflictSheet({ compare, clusterName, settle, onDone }: Props) {
       )}
       {compare.kind === 'cluster' && (
         <Button icon={Copy} className="mt-4"
-          onClick={() => void copyText(mine)
+          onClick={() => void copyText(f.text)
             .then((ok) => toast(ok ? t('phone.code.conflict.mineCopied') : t('phone.code.couldNotCopy')))}>
           {t('phone.code.conflict.copyMine')}</Button>
       )}
+      {asking && <TheirsQuestion clusterName={clusterName} onTheirs={() => void useTheirs()} onClose={() => setAsking(false)} />}
     </Sheet>
   )
 }

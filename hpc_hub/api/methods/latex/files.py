@@ -84,9 +84,11 @@ def read(cluster: str, path: str) -> dict:
 
 
 @method("latex.write")
-def write(cluster: str, path: str, text: str, base_sha: str, eol: str = "lf") -> dict:
+def write(cluster: str, path: str, text: str, base_sha: str | None = None, eol: str = "lf") -> dict:
     """code.save's check: saves only if the file still has base_sha ("" = there is none), else answers the conflict.
     There is no force: to write over a newer version, name that one's sha."""
+    if base_sha is None:  # a page from before 2026-12-22 that is still open: it can't say what it started from
+        raise ValueError(t("backend.latex.files.oldPage"))
     ssh = hub().connected(cluster).ssh
     done = edit.save(ssh, path, text, base_sha, "crlf" if eol == "crlf" else "lf")
     if done["saved"]:

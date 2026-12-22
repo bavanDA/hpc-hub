@@ -40,7 +40,7 @@ def resolve(text: str, picks: list[dict]) -> str:
             take = p.get("take")
             out += (b["mine"] if take == "mine" else b["theirs"] if take == "theirs"
                     else b["mine"] + b["theirs"] if take == "both"
-                    else with_ends(str(p.get("text", "")).split("\n"), b["mine"] + b["theirs"]))
+                    else with_ends(str(p.get("text", "")).split("\n"), b["mine"] + b["theirs"], text))
             i, n = b["end"], n + 1
             continue
         out.append(rows[i])

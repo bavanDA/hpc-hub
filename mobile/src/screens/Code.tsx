@@ -87,7 +87,7 @@ export function Code() {
   const [ask, setAsk] = useState<{ kind: AskKind; id: string | null } | null>(null)
   const [searching, setSearching] = useState(false)
   const [compare, setCompare] = useState<Compare | null>(null)
-  const [conflict, setConflict] = useState<OpenFile | null>(null)
+  const [conflict, setConflict] = useState<{ file: OpenFile; sha: string } | null>(null)
   const [gotoLine, setGotoLine] = useState(false)
   const [lineText, setLineText] = useState('')
   const [confirm, setConfirm] = useState<Confirm>(null)
@@ -202,7 +202,7 @@ export function Code() {
       setEvents((all) => { const { [file.key]: _, ...rest } = all; return rest })
       return true
     }
-    if (r.conflict) setConflict(getFile(file.key) ?? file)
+    if (r.conflict) setConflict({ file: getFile(file.key) ?? file, sha: r.sha })
     else toast(r.error)
     return false
   }
@@ -262,7 +262,7 @@ export function Code() {
         actions: [
           { label: t('phone.code.conflict.compare'), primary: true, run: () => setCompare({ kind: 'cluster', file: f }) },
           { label: t('phone.code.conflict.useTheirs', { cluster: name }), run: () => setConfirm({ kind: 'theirs', file: f }) },
-          { label: t('phone.code.conflict.saveMine'), run: () => void saveFile(f.key, true).then((r) => {
+          { label: t('phone.code.conflict.saveMine'), run: () => void saveFile(f.key, e.sha).then((r) => {
             toast(r.saved ? t('phone.code.saved') : r.conflict ? t('phone.code.conflict.changedAgain') : r.error)
             if (r.saved) setEvents((all) => { const { [f.key]: _, ...rest } = all; return rest })
           }) },
@@ -517,11 +517,12 @@ export function Code() {
             else void reloadFile(file.key)
           }} />
       )}
-      {conflict && <ConflictChoice file={conflict} clusterName={clusterName(conflict.cluster)}
-        onCompare={() => { setCompare({ kind: 'cluster', file: conflict }); setConflict(null) }}
+      {conflict && <ConflictChoice file={conflict.file} sha={conflict.sha} gone={!conflict.sha}
+        clusterName={clusterName(conflict.file.cluster)}
+        onCompare={() => { setCompare({ kind: 'cluster', file: conflict.file }); setConflict(null) }}
         onDone={(msg) => {
           if (msg) toast(msg)
-          setEvents((all) => { const { [conflict.key]: _, ...rest } = all; return rest })
+          setEvents((all) => { const { [conflict.file.key]: _, ...rest } = all; return rest })
           setConflict(null)
         }} />}
       {compare && <ConflictSheet compare={compare} clusterName={clusterName(compare.file.cluster)}
