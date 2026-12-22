@@ -11,7 +11,7 @@ import pytest
 from hpc_hub.api.methods.latex import build as api
 from hpc_hub.core.config import LatexSettings
 from hpc_hub.core.text import t
-from hpc_hub.latex import build, git, history, pdfdiff
+from hpc_hub.latex import box, build, git, history, pdfdiff
 from hpc_hub.latex.git import GitError
 from tests.helpers import LocalShell
 
@@ -112,11 +112,11 @@ def test_only_the_end_of_a_very_long_log_is_kept(monkeypatch):
     monkeypatch.setattr(api, "LOG_LIMIT", 1000)
     monkeypatch.setattr(api, "hub", lambda: type("H", (), {"emit": lambda self, *a: said.append(a)})())
     b = api.Build("x", "c", "/p/main.tex")
-    b.proc = subprocess.Popen([sys.executable, "-c", "for i in range(500): print(f'line {i}')"], text=True,
-                              stdout=subprocess.PIPE)
+    prints = f"print({box.WARNING!r})\nfor i in range(500): print(f'line {{i}}')"
+    b.proc = subprocess.Popen([sys.executable, "-c", prints], text=True, stdout=subprocess.PIPE)
     api._stream_log(b)
     log = "".join(b.log)
-    assert log.endswith("line 499\n") and len(log) <= 1000
+    assert log.endswith("line 499\n") and len(log) <= 1000 and b.warned == [box.WARNING + "\n"]
 
 
 class Hub:

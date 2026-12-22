@@ -30,6 +30,7 @@ class Build:
     main: str
     started: float = field(default_factory=time.monotonic)
     log: deque[str] = field(default_factory=deque)
+    warned: list[str] = field(default_factory=list)  # HPC Hub's own warnings, from the part of the log that is cut
     proc: subprocess.Popen | None = None
     stopped: bool = False
 
@@ -81,7 +82,10 @@ def _stream_log(b: Build) -> int:
         b.log.append(line)
         size += len(line)
         while size > LOG_LIMIT:  # its end is what counts: the last pass, the error
-            size -= len(b.log.popleft())
+            cut = b.log.popleft()
+            size -= len(cut)
+            if latexmk.OURS_RE.match(cut):
+                b.warned.append(cut)
         pending.append(line)
         if time.monotonic() - last > LOG_EVERY:
             h.emit("latex-log", {"id": b.id, "text": "".join(pending)})
@@ -107,7 +111,7 @@ def _watch(b: Build) -> None:
             saved.auto(h.connected(b.cluster).ssh, b.main, "Compiled")
         except Exception as e:  # noqa: BLE001 - not connected any more: no version, no error on screen
             applog.note(f"latex: the compiled version of {b.main} couldn't be saved: {e}")
-    log = "".join(b.log)
+    log = "".join([*b.warned, *b.log])
     h.emit("latex-build", {"id": b.id, "cluster": b.cluster, "main": b.main, "ok": ok, "code": code,
                            "stopped": b.stopped, "seconds": round(time.monotonic() - b.started, 1),
                            "issues": latexmk.issues(log), "log": log[-200_000:]})
