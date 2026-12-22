@@ -707,6 +707,8 @@ def parse_screen(text: str, working: bool = False) -> dict:
     busy = not ask and (working or _at_work(lines, where[0] if where else len(lines)))
     if not ask and panel_open:  # Codex works on behind it: still busy, with Stop
         ask = {**chat_view.waiting("ChatGPT", whole), "question": t("backend.chat.menuOpen", agent="ChatGPT")}
+        if where:  # from the box down: the working row over it moves all the time
+            ask["pane"] = chat_ask.rows_of(whole[where[0]:])
     up = where is not None and not ask
     if not up and _signing_in(lines):
         ask = chat_view.sign_in("ChatGPT", whole, ask)

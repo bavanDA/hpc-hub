@@ -583,7 +583,7 @@ def test_codex_interactive_side_panel_reports_menu_and_clears_draft():
         "options": [],
         "permission": False,
         "menu": True,
-        "pane": chat_ask.rows_of(raw.splitlines()),  # Close goes to these rows only, the panel's among them
+        "pane": chat_ask.rows_of(raw.splitlines()[2:]),  # Close goes to these rows only, the panel's among them
     }
     assert "at" not in got  # nothing is typed while the panel has the keys
     busy = chat_codex.parse_screen(raw, working=True)
