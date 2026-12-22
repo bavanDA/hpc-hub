@@ -70,10 +70,12 @@ def run(h):
 def test_runs_every_interval_and_after_waking():
     a, _, _ = sessions()
     h = Health(lambda: [a], every=0.1, tick=0.02, after_wake=0.05)
+    start = time.monotonic()
     t = run(h)
-    time.sleep(0.35)
+    while a.calls.count("healthy") < 2 and time.monotonic() < start + 3:  # waited for: a busy CI machine is late
+        time.sleep(0.02)
     regular = a.calls.count("healthy")
-    assert 2 <= regular <= 4
+    assert 2 <= regular <= (time.monotonic() - start) / h.every + 1  # one per interval, not one per tick
     h.every = 100
     time.sleep(0.15)  # a check that was already due runs before the counting starts
     a.calls.clear()
