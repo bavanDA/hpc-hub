@@ -44,6 +44,7 @@ for _name in ("TMUX", "TMUX_PANE"):
 
 import pytest  # noqa: E402
 
+from hpc_hub.compute import job_size  # noqa: E402
 from tests.helpers import GNU_PATH  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -374,3 +375,9 @@ def _no_version_lookups_on_the_web(monkeypatch):
     newest.forget()
     yield
     newest.forget()
+
+
+# The mutation job tests a copy of the tree, mutants/, where each script holds all its mutants: too long for the command
+# that puts hpchub-size on a cluster, and not Python 3.6. Tests that install it get the scripts as shipped.
+if job_size.SIZING.parents[2].name == "mutants":
+    job_size.SIZING = job_size.SIZING.parents[3] / "hpc_hub" / "compute" / "sizing"

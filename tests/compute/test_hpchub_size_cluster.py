@@ -5,7 +5,6 @@ import ast
 import json
 import os
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -14,7 +13,7 @@ from hpc_hub.compute import job_size
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="a make-believe Linux cluster in bash")
 
-SIZING = Path(job_size.__file__).parent / "sizing"
+SIZING = job_size.SIZING  # the files as shipped, also in the mutation job (tests/conftest.py)
 
 
 @pytest.mark.parametrize("name", job_size.SOURCES)
