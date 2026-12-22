@@ -254,7 +254,7 @@ export type Command = { name: string; note: string; now: boolean; newChat?: bool
 export const COMMANDS: Command[] = [
   { name: '/compact', get note() { return t('terminals.chat.command.compact') }, now: true },
   { name: '/clear', get note() { return t('terminals.chat.command.startFresh') }, now: true, newChat: true },
-  { name: '/cost', get note() { return t('terminals.chat.command.cost') }, now: true },
+  { name: '/cost', get note() { return t('terminals.chat.command.cost') }, now: false },
   { name: '/context', get note() { return t('terminals.chat.command.context') }, now: true },
   { name: '/model', get note() { return t('terminals.chat.command.model') }, now: false },
   { name: '/effort', get note() { return t('terminals.chat.command.effort') }, now: false },
@@ -288,10 +288,13 @@ export const CURSOR_COMMANDS: Command[] = [
   { name: '/model', get note() { return t('terminals.chat.command.model') }, now: false },
 ]
 
+/** A slash command, not a path ("/home/me/x.py fails, why?"): that is a message, as Claude takes it. */
+export const isCommand = (text: string) => /^\/[^\s/]*(\s|$)/.test(text.trim())
+
 /** A slash command HPC Hub can't show (it opens a menu in the terminal): the view switches to the terminal. */
 export function needsTerminal(text: string, commands: Command[] = COMMANDS): boolean {
   const cmd = text.trim().split(/\s+/)[0]
-  if (!cmd.startsWith('/')) return false
+  if (!isCommand(text)) return false
   const known = commands.find((c) => c.name === cmd)
   if (!known) return true
   return !known.now && text.trim() === cmd  // /model alone opens its menu; /model opus does not

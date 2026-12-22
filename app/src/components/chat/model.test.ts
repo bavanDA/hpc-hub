@@ -47,6 +47,11 @@ describe('commands', () => {
     expect(needsTerminal('/compact')).toBe(false)
     expect(needsTerminal('/agents')).toBe(true)
     expect(needsTerminal('fix the plot')).toBe(false)
+    expect(needsTerminal('/cost')).toBe(true)  // Claude's settings, open on Usage: nothing of it in the chat
+    expect(needsTerminal('/context')).toBe(false)
+    // a path is a message: the view jumped to the terminal, saying the command opens a menu there
+    expect(needsTerminal('/home/me/x.py fails, why?')).toBe(false)
+    expect(needsTerminal('/home/me/x.py')).toBe(false)
   })
 })
 

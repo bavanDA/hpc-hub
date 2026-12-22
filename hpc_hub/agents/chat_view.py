@@ -107,7 +107,7 @@ end = data.rfind(b"\n")  # and stop after one: a line still being written comes 
 done = end + 1 if end >= skip else skip
 body = data[skip:done]
 lines = []
-for raw in body.decode("utf-8", "replace").splitlines():
+for raw in body.decode("utf-8", "replace").split("\n"):  # only there: a message may hold other line separators
     try:
         lines.append(shrink(json.loads(raw)))
     except ValueError:  # quiet: a line still being written: read next time
@@ -138,6 +138,19 @@ def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0, f
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------
 
+# what Claude writes to itself as if you had said it: its notes and reports, each in tags of its own. Newer Claudes say
+# whose a line is (origin); for the others, any other tag is yours ("<div> is not centred, why?")
+OWN = (r"<(?:command-|local-command-|bash-|task-notification|system-|agent-|teammate-|cross-session-|ide_|"
+       r"user-prompt-submit-hook|session-start-hook|user-memory-|new-diagnostics|mcp-)")
+
+
+def _yours(text: str, origin) -> bool:
+    kind = origin.get("kind") if isinstance(origin, dict) else ""
+    if kind:
+        return kind == "human" or not text.startswith("<")
+    return not re.match(OWN + r"|Caveat:", text)
+
+
 def _text(content) -> str:
     if isinstance(content, str):
         return content
@@ -151,6 +164,8 @@ COMMAND = re.compile(r"<command-name>(.*?)</command-name>", re.S)
 INTERRUPTED = re.compile(r"^\[Request interrupted by user[^\]]*\]$")
 ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 STDOUT = re.compile(r"<local-command-stdout>(.*?)</local-command-stdout>", re.S)
+SHELL = re.compile(r"^<bash-input>(.*)</bash-input>$", re.S)  # your "!ls"
+SHELL_SAID = re.compile(r"<bash-std(?:out|err)>(.*?)</bash-std(?:out|err)>", re.S)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # a long paste, as Claude Code 2.1.3xx writes it into your message:
 # <pasted_content id="b253">…</pasted_content id="b253">
@@ -169,17 +184,23 @@ def events(lines: list[dict]) -> list[dict]:
     slash commands and notes. Thinking, bookkeeping and Claude's own reminders are left out. Each item names the
     line it came from ("line"), so the view can leave out what a rewind went back on (links)."""
     out: list[dict] = []
+    given: list[dict] = []  # messages given to Claude mid-turn, not written again so far
     for d in lines:
         start = len(out)
         _event(d, out)
         line = str(d.get("uuid") or "") if isinstance(d, dict) else ""
         for e in out[start:]:
             e["line"] = line
-        # a message given to Claude mid-turn now and then is written again as a plain message: once is enough
+        # a message given to Claude mid-turn now and then is written again as a plain message: once is enough. Only
+        # then: the same words sent twice ("continue") are two messages
         if len(out) == start + 1 and out[-1]["kind"] == "user":
-            before = next((e for e in reversed(out[:start]) if e["kind"] != "result"), None)
-            if before and before["kind"] == "user" and before["text"] == out[-1]["text"]:
+            if d.get("type") == "attachment":
+                given.append(out[-1])
+            elif again := next((e for e in given if e["text"] == out[-1]["text"]), None):
+                given.remove(again)
                 out.pop()
+        elif any(e["kind"] != "result" for e in out[start:]):  # Claude went on
+            given = []
     return out
 
 
@@ -213,6 +234,37 @@ def _blocked(content: str) -> str:
     return t("backend.chat.hookWhy", head=head, why=why) if why else head
 
 
+def _said_back(content) -> str:
+    """What a tool gave back. A picture or a list of tools is named: the card was empty."""
+    said = [ANSI.sub("", _text(content))]
+    for b in content if isinstance(content, list) else []:
+        if isinstance(b, dict) and b.get("type") == "image":
+            said.append(t("backend.chat.picture"))
+        elif isinstance(b, dict) and b.get("type") == "tool_reference":
+            said.append(str(b.get("tool_name") or ""))
+    return "\n".join(x for x in said if x)
+
+
+def _local(d: dict, text: str, uid: str, out: list[dict]) -> bool:
+    """A / command, a ! shell line, or what one of them said, added to out; False for anything else."""
+    if text.startswith("<command-") and (m := COMMAND.search(text)):
+        args = ARGS.search(text)
+        said = " ".join(x for x in (m.group(1), args.group(1) if args else "") if x.strip())
+        out.append({"kind": "command", "id": uid, "text": said.strip()})
+    elif text.startswith("<local-command-stdout") and (m := STDOUT.search(text)):
+        if said := ANSI.sub("", m.group(1)).strip():
+            out.append({"kind": "note", "id": uid, "text": said})
+    elif m := SHELL.match(text):
+        out.append({"kind": "tool", "id": uid, "name": "Bash", "input": {"command": m.group(1)}})
+    elif text.startswith("<bash-std"):  # < > & come escaped, only those
+        said = "\n".join(x.strip("\n") for x in SHELL_SAID.findall(text) if x.strip())
+        said = ANSI.sub("", said).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        out.append({"kind": "result", "id": uid, "tool": str(d.get("parentUuid") or ""), "text": said, "error": False})
+    else:
+        return False
+    return True
+
+
 def _event(d, out: list[dict]) -> None:
     """One conversation line's items, added to out."""
     if not isinstance(d, dict):
@@ -224,11 +276,14 @@ def _event(d, out: list[dict]) -> None:
         # a message you sent while Claude was working, given to it between two steps: Claude writes it only as this
         # (2026-11-22 report: a message missing from the chat)
         text = _unpasted(_prompt(att.get("prompt")))
-        if text and not text.startswith("<"):
+        if text and _yours(text, att.get("origin")):
             out.append({"kind": "user", "id": uid, "text": text})
         return
     if kind == "system" and d.get("subtype") == "compact_boundary":
         out.append({"kind": "note", "id": uid, "text": t("backend.chat.compacted")})
+    if kind == "system" and d.get("subtype") == "local_command" and isinstance(d.get("content"), str):
+        _local(d, d["content"].strip(), uid, out)  # a command Claude answers itself (/context)
+        return
     if kind == "system" and isinstance(d.get("content"), str) and (said := _blocked(d["content"])):
         # hook: the app knows the note by it, in any language ("message": it was your message that was refused)
         out.append({"kind": "note", "id": uid, "text": said,
@@ -242,23 +297,18 @@ def _event(d, out: list[dict]) -> None:
             for i, b in enumerate(content):
                 if isinstance(b, dict) and b.get("type") == "tool_result":
                     out.append({"kind": "result", "id": f"{uid}-{i}", "tool": b.get("tool_use_id", ""),
-                                "text": ANSI.sub("", _text(b.get("content"))), "error": bool(b.get("is_error"))})
+                                "text": _said_back(b.get("content")), "error": bool(b.get("is_error"))})
         if d.get("isMeta"):
             return
         text = _unpasted(_text(content))
-        if not text or text.startswith("Caveat:"):
+        if not text and isinstance(content, list) and any(b.get("type") == "image" for b in content
+                                                          if isinstance(b, dict)):
+            text = t("backend.chat.picture")  # a message that is only a picture
+        if not text:
             return
         if INTERRUPTED.match(text):
             out.append({"kind": "note", "id": uid, "text": t("backend.chat.stopped")})
-        elif m := COMMAND.search(text):
-            args = ARGS.search(text)
-            said = " ".join(x for x in (m.group(1), args.group(1) if args else "") if x.strip())
-            out.append({"kind": "command", "id": uid, "text": said.strip()})
-        elif m := STDOUT.search(text):
-            said = ANSI.sub("", m.group(1)).strip()
-            if said:
-                out.append({"kind": "note", "id": uid, "text": said})
-        elif not text.startswith("<"):
+        elif not _local(d, text, uid, out) and _yours(text, d.get("origin")):
             out.append({"kind": "user", "id": uid, "text": text})
     elif kind == "assistant":
         content = msg.get("content")

@@ -2,7 +2,7 @@
 // brought it, seconds later, so sending looked like nothing happened (2026-11-24 report: "when I send msg in claude
 // chat, it doesn't look real"). Until Claude's file has it, a dimmed copy stands at the end of the chat.
 import { t } from '../../i18n'
-import type { Item } from './model'
+import { isCommand, type Item } from './model'
 
 export const QUEUED_MS = 4_000  // not in Claude's file yet after this while Claude works: it waits its turn
 export const PENDING_MS = 10 * 60_000  // long after: Claude never took it (it is in its box or the terminal by then)
@@ -16,7 +16,7 @@ export const STRAY_MAX = 12  // characters at most that were in the agent's box 
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 /** Shown at once as yours: not a / command (it shows as a command) or a ! shell line (as its output). */
-export const pends = (text: string) => !!flat(text) && !/^[/!]/.test(flat(text))
+export const pends = (text: string) => !!flat(text) && !isCommand(text) && !flat(text).startsWith('!')
 
 const yours = (items: Item[], text: string) => items.filter((i) => i.kind === 'user' && flat(i.text) === flat(text))
 const all = (items: Item[]) => items.filter((i): i is Item & { kind: 'user' } => i.kind === 'user')

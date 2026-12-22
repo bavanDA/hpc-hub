@@ -11,6 +11,7 @@ const reply = (id: string, text: string): Item => ({ kind: 'text', id, text })
 describe('a message you send', () => {
   it('shows at once, unless it is a / command or a ! shell line', () => {
     expect(pends('can you rerun the job on wulver?')).toBe(true)
+    expect(pends('/home/me/x.py fails, why?')).toBe(true)
     expect(pends('/compact')).toBe(false)
     expect(pends('  /model opus')).toBe(false)
     expect(pends('! squeue -u jdoe')).toBe(false)

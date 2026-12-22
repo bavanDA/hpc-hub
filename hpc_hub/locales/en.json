@@ -7528,6 +7528,7 @@
       "listFailed": "Could not list chats",
       "stopped": "Stopped",
       "compacted": "The conversation was compacted",
+      "picture": "(picture)",
       "summarized": "Earlier messages were summarized",
       "cursorStopped": "Cursor stopped",
       "cursorStoppedWhy": "Cursor stopped: {why}",
