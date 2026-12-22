@@ -541,7 +541,7 @@ export const answers: Record<string, unknown> = {
   },
   'latex.git_pdf': async ({ version = '', against }: { version?: string; against?: string | null }) => {
     const id = `pdf-${Math.random().toString(16).slice(2, 8)}`
-    const path = `${FOLDER}/.git/hpc-hub/pdf/${against != null ? `diff-${against}-` : ''}${version || 'now'}.pdf`
+    const path = `${FOLDER}/.git/hpc-hub/pdf-jdoe/${against != null ? `diff-${against}-` : ''}${version || 'now'}.pdf`
     if (pdfs.has(path)) return { path }
     void (async () => {
       const started = performance.now()
