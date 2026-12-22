@@ -243,9 +243,18 @@ def read_bytes(ssh: SshMaster, path: str, limit: int = MAX_READ) -> bytes:
 # copy of the old content at hand until that worked. A new file gets the usual umask mode.
 # chmod and chgrp take their -- first: macOS and the BSDs take one after the mode for a file's name.
 REPLACE_SH = r"""
+GNU=; ! mv --version > /dev/null 2>&1 || GNU=1
+# the ls that lists an ACL with -e; a Mac's own one is asked also when GNU's tools come first in PATH
+LS_E=; [ -n "$GNU" ] || LS_E=ls
+[ "$(uname)" != Darwin ] || LS_E=/bin/ls
+# what stat says of $3, by GNU's format $1 or BSD's $2 (a Mac's own tools); $4: -L follows a link
+facts() { if [ -n "$GNU" ]; then stat $4 -c "$1" -- "$3"; else stat $4 -f "$2" -- "$3"; fi; }
+mode_of() { facts %a %Mp%Lp "$1" "$2"; }
 # all that decides who may open $1, as text; fails when it can't tell
 access_of() {
-  stat -c '%a %u %g' -- "$1" || return 1
+  local acl
+  facts '%a %u %g' '%Mp%Lp %u %g' "$1" || return 1
+  if [ -n "$LS_E" ]; then acl=$("$LS_E" -lde -- "$1") || return 1; printf '%s\n' "$acl" | tail -n +2; return 0; fi
   if command -v getfattr > /dev/null 2>&1; then
     getfattr -d -m acl -e hex --absolute-names -- "$1" 2> /dev/null | tail -n +2; return 0
   fi
@@ -254,8 +263,11 @@ access_of() {
 }
 # give the still empty file $2 the access of $1; fails when it isn't the same afterwards
 same_access() {
-  chgrp -- "$(stat -c %g -- "$1")" "$2" 2> /dev/null
-  cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null
+  chgrp -- "$(facts %g %g "$1")" "$2" 2> /dev/null
+  if [ -n "$GNU" ]; then  # a cp built without xattr (Homebrew's) refuses the first
+    cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null ||
+      cp --attributes-only --preserve=mode -- "$1" "$2" 2> /dev/null
+  else chmod -- "$(mode_of "$1")" "$2" 2> /dev/null; fi
   was=$(access_of "$1") && now_is=$(access_of "$2") && [ "$was" = "$now_is" ]
 }
 # write the content of $2 into the file $1 itself; a copy of the old content waits in the folder $3
@@ -282,7 +294,7 @@ replace_file() {
       mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
     return 0
   fi
-  if [ -O "$target" ] && [ "$(stat -c %h -- "$target")" = 1 ] &&
+  if [ -O "$target" ] && [ "$(facts %h %l "$target")" = 1 ] &&
       tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX" 2> /dev/null); then
     exec 8> "$tmp"  # opened now: the file's own mode may not let you write to it
     if same_access "$target" "$tmp"; then
