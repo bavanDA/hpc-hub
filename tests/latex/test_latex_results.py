@@ -2,6 +2,7 @@
 
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -242,7 +243,7 @@ def test_a_program_that_got_the_number_of_another_is_left_alone(monkeypatch, sam
     known = f'at {other.pid}; left=" {other.pid}:$began"' if same else f'left=" {other.pid}:1"'
     monkeypatch.setattr(remote, "_STOP", remote._STOP.replace("\nleft= n=0", f"\n{known} n=0"))
     try:
-        res = subprocess.run(["bash", "-c", remote.stop_script("abcdef012345")], timeout=60)
+        res = subprocess.run(["bash", "-c", remote.stop_script(secrets.token_hex(6))], timeout=60)
         assert res.returncode == 0 and (other.poll() is not None) == same
     finally:
         other.kill()
@@ -251,6 +252,12 @@ def test_a_program_that_got_the_number_of_another_is_left_alone(monkeypatch, sam
 
 def stopped(token):
     return subprocess.run(["bash", "-c", remote.stop_script(token)], timeout=60).returncode
+
+
+@pytest.fixture
+def token():
+    """New for each test: they run at the same time, also those of others on this computer."""
+    return secrets.token_hex(6)
 
 
 @pytest.fixture
@@ -265,40 +272,42 @@ def pids(tmp_path):
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/environ"), reason="the mark is read from /proc (Linux clusters)")
-def test_a_program_that_left_its_parent_is_stopped_by_its_mark(pids):
+def test_a_program_that_left_its_parent_is_stopped_by_its_mark(pids, token):
     leaves = f"(setsid bash -c 'echo $$ >> {pids}; exec sleep 300' >/dev/null 2>&1 &) ; sleep 0.5"
-    subprocess.run(["bash", "-c", remote.stoppable(leaves, "abcdef012345")], timeout=20)
-    subprocess.Popen(["bash", "-c", remote.stoppable(leaves, "abcdef012346")]).wait(20)  # of another build
+    subprocess.run(["bash", "-c", remote.stoppable(leaves, token)], timeout=20)
+    subprocess.Popen(["bash", "-c", remote.stoppable(leaves, secrets.token_hex(6))]).wait(20)  # of another build
     first, other = pids.read_text().split()
-    assert stopped("abcdef012345") == 0
+    assert stopped(token) == 0
     assert gone(first) and not gone(other)
 
 
 @pytest.mark.parametrize("proc", [True, False])
-def test_all_that_a_run_started_in_turn_is_stopped(pids, monkeypatch, proc):
+def test_all_that_a_run_started_in_turn_is_stopped(pids, token, monkeypatch, proc):
     if not proc:  # macOS: ps tells
         monkeypatch.setattr(remote, "_STOP", remote._STOP.replace("/proc/self/stat", "/nowhere"))
     tree = (f"echo $$ >> {pids}; (trap '' TERM; sleep 300 & echo $! >> {pids}; wait) & "
             f"sleep 300 & echo $! >> {pids}; wait")
-    p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(tree)}", "abcdef012345")])
+    p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(tree)}", token)])
     assert until(lambda: len(pids.read_text().split()) == 3)
-    assert stopped("abcdef012345") == 0
+    assert stopped(token) == 0
     p.wait(10)
     assert all(gone(pid) for pid in pids.read_text().split())
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/environ"), reason="the mark is read from /proc (Linux clusters)")
-def test_programs_started_all_the_time_are_stopped(pids):
+def test_programs_started_all_the_time_are_stopped(pids, token):
     many = f"echo $$ >> {pids}; while :; do sleep 300 & echo $! >> {pids}; sleep 0.05; done"
-    p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(many)}", "abcdef012345")])
+    p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(many)}", token)])
     assert until(lambda: len(pids.read_text().split()) > 20)
-    assert stopped("abcdef012345") == 0
+    start = time.monotonic()
+    assert stopped(token) == 0
     p.wait(10)
     assert all(gone(pid) for pid in pids.read_text().split())
+    assert time.monotonic() - start < 9  # asked, each of them: not left for the KILL after 10 s
 
 
 @pytest.mark.parametrize("proc", [True, False])
-def test_a_number_given_again_while_it_is_looked_at_is_left_alone(pids, monkeypatch, proc):
+def test_a_number_given_again_while_it_is_looked_at_is_left_alone(pids, token, monkeypatch, proc):
     """The programs with the mark are listed, and one of the numbers is another program's than in the table."""
     other = subprocess.Popen(["sleep", "300"])
     script = remote._STOP.replace("/proc/self/stat", "/proc/self/stat" if proc else "/nowhere")
@@ -307,7 +316,7 @@ def test_a_number_given_again_while_it_is_looked_at_is_left_alone(pids, monkeypa
     script = script.replace("more=; table", f"more=; table; starts[{other.pid}]=1")
     monkeypatch.setattr(remote, "_STOP", script)
     try:
-        assert stopped("abcdef012345") == 1 and other.poll() is None
+        assert stopped(token) == 1 and other.poll() is None
     finally:
         other.kill()
         other.wait(10)

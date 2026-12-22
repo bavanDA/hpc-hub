@@ -112,14 +112,18 @@ look() {
     if [ "${starts[m]-}" = "$began" ]; then add "$m"; else more=1; fi
   done
 }
-tell() { for k in $left; do at "${k%%:*}"; [ "$began" != "${k#*:}" ] || kill "$1" "${k%%:*}" 2>/dev/null; done; }
-left= n=0
+tell() { for k in "${@:2}"; do at "${k%%:*}"; [ "$began" != "${k#*:}" ] || kill "$1" "${k%%:*}" 2>/dev/null; done; }
+ask() { # each is asked once, also one that began after the others were
+  for a in $left; do case "$asked " in *" $a "*) ;; *) asked="$asked $a"; tell -TERM "$a";; esac; done
+}
+left= n=0 asked=
 while look; [ -z "$left" ] && [ $n -lt 4 ]; do n=$((n+1)); sleep 0.5; done
-tell -TERM; n=0
+ask; SECONDS=0
 while look; [ -n "$left$more" ]; do
-  [ $n -lt 20 ] || tell -KILL
-  [ $n -lt 30 ] || exit 1
-  n=$((n+1)); sleep 0.5
+  ask
+  [ $SECONDS -lt 10 ] || tell -KILL $left
+  [ $SECONDS -lt 15 ] || exit 1
+  sleep 0.5
 done
 exit 0
 """
