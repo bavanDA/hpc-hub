@@ -155,6 +155,7 @@ GNU_TOOLS = {
         "test_a_file_with_the_replacement_sign_of_its_own_can_be_put_back",
         "test_putting_back_a_line_keeps_what_was_saved_meanwhile",
         "test_a_line_changed_meanwhile_is_not_put_back",
+        "test_a_place_that_moved_meanwhile_is_not_taken_for_the_same",
         "test_putting_back_a_line_in_a_file_that_keeps_changing_ends",
         "test_settling_a_spot_keeps_what_was_saved_meanwhile",
         "test_settling_a_spot_keeps_the_files_other_bytes")),

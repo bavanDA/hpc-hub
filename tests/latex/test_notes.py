@@ -3,7 +3,7 @@ import shutil
 import pytest
 
 from hpc_hub.latex import notes
-from tests.helpers import LocalShell
+from tests.helpers import LocalShell, Without
 
 
 def test_a_place_is_a_line_a_pdf_spot_or_a_commit():
@@ -45,19 +45,6 @@ def test_damaged_notes_are_kept_before_the_next_note_writes_over_them(tmp_path):
     assert f"Couldn't read this paper's notes; kept a copy at {kept}." in sh.lines
     assert notes._write(sh, str(path), [{"id": "e5f6a7b8", "text": "Send the reply to mygroup"}], digest)
     assert kept.read_text() == HALF and notes._read(sh, str(path))[0][0]["id"] == "e5f6a7b8"
-
-
-class Without(LocalShell):
-    """A system that doesn't have these commands."""
-
-    def __init__(self, *names):
-        self.gone = "".join(f"{n}() {{ return 127; }}; export -f {n}; " for n in names) + (
-            'command() { case " %s " in *" ${2-} "*) return 1;; esac; builtin command "$@"; }; export -f command; '
-            % " ".join(names))
-
-    def argv(self, command, tty=False):
-        return super().argv(self.gone + command)
-    node_argv = argv
 
 
 @pytest.mark.parametrize("gone", [["sha1sum"], ["sha1sum", "sha256sum"]])

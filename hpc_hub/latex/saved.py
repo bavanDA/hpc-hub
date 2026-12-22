@@ -207,16 +207,19 @@ def change(ssh: SshMaster, path: str, fn: Callable[[str], str]) -> None:
         data = remote_fs.read_bytes(ssh, path)
         if edit.save_bytes(ssh, path, to_bytes(fn(to_text(data))), hashlib.sha256(data).hexdigest())["saved"]:
             return
-    raise GitError(t("backend.latex.saved.changedSince"))
+    raise GitError(t("backend.latex.saved.keepsChanging"))
 
 
 def put_back(ssh: SshMaster, path: str, line: int, expect: list[str], lines: list[str]) -> None:
     """Replace lines [line, line + len(expect)) of a file with `lines`, if they still read `expect`."""
+    seen: list = []  # the lines up to the place as first read: a line number means the same place only after them
+
     def fn(text: str) -> str:
         rows = text.split("\n")
         at = max(0, int(line) - 1)
         there = rows[at:at + len(expect)]
-        if [r.removesuffix("\r") for r in there] != [e.removesuffix("\r") for e in expect]:
+        seen.append(rows[:at + len(expect)])
+        if seen[-1] != seen[0] or [r.removesuffix("\r") for r in there] != [e.removesuffix("\r") for e in expect]:
             raise GitError(t("backend.latex.saved.changedSince"))
         rows[at:at + len(expect)] = with_ends(lines, there or rows[max(0, at - 1):at], text)
         return "\n".join(rows)

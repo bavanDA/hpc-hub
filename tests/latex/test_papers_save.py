@@ -148,11 +148,21 @@ def test_a_line_changed_meanwhile_is_not_put_back(tmp_path):
     assert f.read_bytes() == b"one\na co-author's two\n"
 
 
+@pytest.mark.parametrize("expect, lines", [([], ["gone"]), ([""], ["gone"])])
+def test_a_place_that_moved_meanwhile_is_not_taken_for_the_same(tmp_path, expect, lines):
+    f = tmp_path / "main.tex"
+    f.write_bytes(b"intro\n\n\nresult\n")
+    moved = b"title\nintro\n\n\nresult\n"
+    with pytest.raises(GitError, match="changed there since"):
+        saved.put_back(Meanwhile(f, moved), str(f), 3, expect, lines)
+    assert f.read_bytes() == moved
+
+
 def test_putting_back_a_line_in_a_file_that_keeps_changing_ends(tmp_path):
     f = tmp_path / "main.tex"
     f.write_bytes(b"one\ntwo\n")
     texts = [b"one\ntwo\n%d\n" % n for n in range(50)]
-    with pytest.raises(GitError, match="changed there since"):
+    with pytest.raises(GitError, match="keeps changing"):
         saved.put_back(Meanwhile(f, *texts), str(f), 2, ["two"], ["2"])
     assert f.read_bytes() in texts
 

@@ -31,6 +31,8 @@ at=$(readlink -f -- "$1" && printf x) && cut_save "${{at%?x}}" 2> /dev/null | se
 st=$(stat -L -c '%s %Y' -- "$1") || exit 1
 set -- "$1" "$2" $st
 w=0; [ -w "$1" ] && w=1
+command -v sha256sum > /dev/null 2>&1 || command -v shasum > /dev/null 2>&1 ||
+  {{ echo "There is neither sha256sum nor shasum here to check the file with, so it can't be opened" >&2; exit 1; }}
 echo "META $3 $4 $w $({SHA})"
 if [ "$3" -gt "$2" ]; then tail -c "$2" -- "$1"; else cat -- "$1"; fi | base64 -w0
 """
