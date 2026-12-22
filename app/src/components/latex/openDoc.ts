@@ -4,29 +4,27 @@ import type { OpenedFile, SaveResult } from '../../types/code'
 import { arrived, combine } from '../code/combine'
 import { keepEnds } from '../code/lineEnds'
 import { under } from './bits'
+import { kept, type Held } from './kept'
 
 /** What the editor shows. A new version starts a new editor; typing doesn't change it. */
 export type Doc = { path: string; text: string; version: number; line?: number; readOnly: string }  // why, or ''
 /** The file changed on the cluster since it was opened. sha: of the cluster's version now, '' when it is gone. */
 export type Conflict = { path: string; sha: string }
 
-type Held = { path: string; text: string; saved: string; sha: string; eol: OpenedFile['eol']; readOnly: string
-  sent: string[] }  // texts whose save got no answer: one of them may be on the cluster
 type State = { doc: Doc | null; error: string; dirty: boolean; saving: boolean; conflict: Conflict | null }
 
 const unsaved = (o: Held) => o.text !== o.saved
 const held = (r: OpenedFile, path: string): Held =>
   ({ path, text: r.text, saved: r.text, sha: r.sha, eol: r.eol, readOnly: r.writable ? '' : r.readonly_reason, sent: [] })
 
-/** Files with text that isn't on the cluster yet, so it is still there after you visit another page. */
-const kept = new Map<string, Held>()
 /** The last save of each paper. One at a time: the next one starts from its version. */
 const queues = new Map<string, Promise<unknown>>()
 
 export type Docs = ReturnType<typeof openDocs>
 
 export function openDocs(cluster: string, folder: string,
-  failed: { save: (e: Error) => void; read: (e: Error, path: string) => void }) {
+  failed: { save: (e: Error) => void; read: (e: Error, path: string) => void
+    back?: (path: string, text: string) => void }) {
   let state: State = { doc: null, error: '', dirty: false, saving: false, conflict: null }
   let open: Held | null = null
   let version = 0
@@ -126,6 +124,7 @@ export function openDocs(cluster: string, folder: string,
     const mine = kept.get(keyOf(path))
     if (mine && !fresh) {
       show(mine, line)
+      if (kept.isBack(keyOf(path))) failed.back?.(path, mine.text)
       return ''
     }
     if (state.error) set({ error: '' })
@@ -167,8 +166,11 @@ export function openDocs(cluster: string, folder: string,
     state: () => state,
     save, saveAll, load,
     /** The first file of the paper, or the one that still has unsaved text from before you went to another page. */
-    start: (first: string) => {
-      const left = [...kept.entries()].find(([key, o]) => key === keyOf(o.path) && under(o.path, folder))
+    start: async (first: string) => {
+      const n = ++asked
+      await kept.ready()
+      if (n !== asked) return ''  // you left, or opened a file meanwhile
+      const left = kept.entries().find(([key, o]) => key === keyOf(o.path) && under(o.path, folder))
       return load(left ? left[1].path : first)
     },
     /** The editor's text now. of: the version it shows, so an editor that is being replaced can't change the next file. */
