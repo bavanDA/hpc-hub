@@ -50,16 +50,58 @@ def refused(names: list[str], count: int = 0) -> Taken:
     return Taken(tn("backend.files.taken", n, names=listed(names, count)))
 
 
+# What a Mac or a BSD server does in another way than Linux: stat, mv, cp and ls know other options there, and macOS's
+# bash is 3.2.
+PORTABLE_SH = r"""
+GNU=; ! mv --version > /dev/null 2>&1 || GNU=1
+# what stat says of $3, by GNU's format $1 or BSD's $2; $4: -L follows a link
+facts() { if [ -n "$GNU" ]; then stat $4 -c "$1" -- "$3"; else stat $4 -f "$2" -- "$3"; fi; }
+mode_of() { facts %a %Mp%Lp "$1" "$2"; }
+# move $1 to the name $2, never over or into anything
+move_new() {
+  if [ -n "$GNU" ]; then mv -nT -- "$1" "$2"
+  else [ -e "$2" ] || [ -L "$2" ] || mv -n -- "$1" "$2"; fi
+}
+# cp for a folder with all in it, and for the file a link leads to
+if [ -n "$GNU" ]; then COPY_ALL=(cp -r --preserve=timestamps) COPY_FILE=(cp -L --preserve=timestamps)
+else COPY_ALL=(cp -Rp) COPY_FILE=(cp -p); fi
+"""
+
+# before a script that needs GNU's tools
+NEEDS_GNU_SH = r"""mv --version > /dev/null 2>&1 || {
+  echo "This needs GNU's tools (rsync, stat, readlink), which macOS and BSD servers don't have. Nothing was changed" >&2
+  exit 1; }
+"""
+
 # Shell: `replace_file PATH [SOURCE]` puts SOURCE (or stdin) in the file PATH points to, through a link (the link stays
 # a link). Nobody gets more access than before, and nobody loses it: the new content goes to a temp file next to it
 # that takes the old one's place, but only when that file provably has the same mode, owner, group and ACL and there is
 # no hard link to keep; checked before the content goes in. Otherwise (a colleague's file, a folder you may not write
 # in, an ACL that can't be copied) the file itself is written, once the new content is on the cluster whole, with a
 # copy of the old content at hand until that worked. A new file gets the usual umask mode.
-REPLACE_SH = r"""
+REPLACE_SH = PORTABLE_SH + r"""
+MASK=$(umask) || MASK=077
+# R: twelve random characters. Stop may kill any program this script runs, and a mktemp that had just made a file could
+# not say its name any more: so the shell makes the name
+random() { printf -v R '%06x%06x' $(((RANDOM << 15 | RANDOM) & 0xffffff)) $(((RANDOM << 15 | RANDOM) & 0xffffff)); }
+# MADE: a new empty file for you alone, whose name starts with $1
+new_file() {
+  local i made=
+  for i in 1 2 3 4 5; do
+    random; MADE=$1${R:0:6}
+    umask 077; set -C; { true > "$MADE"; } 2> /dev/null && made=1; set +C; umask "$MASK"
+    [ -z "$made" ] || return 0
+  done
+  return 1
+}
+gone() { rm -f -- "$1" || rm -f -- "$1"; }  # twice: Stop may end the first
+into_place() { mv -f -- "$1" "$2" || { [ ! -e "$1" ] && [ ! -L "$1" ]; }; }  # Stop may end mv just after it moved $1
+writing() { :; }  # called just before the file $1 itself is written, with its old content kept in $2
+wrote() { :; }  # it is whole again, new or old
 # all that decides who may open $1, as text; fails when it can't tell
 access_of() {
-  stat -c '%a %u %g' -- "$1" || return 1
+  facts '%a %u %g' '%Mp%Lp %u %g' "$1" || return 1
+  if [ -z "$GNU" ]; then ls -lde -- "$1" | tail -n +2; return 0; fi
   if command -v getfattr > /dev/null 2>&1; then
     getfattr -d -m acl -e hex --absolute-names -- "$1" 2> /dev/null | tail -n +2; return 0
   fi
@@ -68,22 +110,33 @@ access_of() {
 }
 # give the still empty file $2 the access of $1; fails when it isn't the same afterwards
 same_access() {
-  chgrp "$(stat -c %g -- "$1")" -- "$2" 2> /dev/null
-  cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null
+  chgrp -- "$(facts %g %g "$1")" "$2" 2> /dev/null
+  if [ -n "$GNU" ]; then  # a cp built without xattr refuses the first
+    cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null ||
+      cp --attributes-only --preserve=mode -- "$1" "$2" 2> /dev/null
+  else chmod -- "$(mode_of "$1")" "$2" 2> /dev/null; fi
   was=$(access_of "$1") && now_is=$(access_of "$2") && [ "$was" = "$now_is" ]
 }
-# write the content of $2 into the file $1 itself; a copy of the old content waits in the folder $3
+# write the content of $2 into the file $1 itself. A copy of the old content waits beside it, or in the folder $3 when
+# nothing can be made there. 1: nothing was changed; 2: it is as it was before; 3: it is not whole, HALF is the copy
 write_over() {
+  local dir=. i
   [ -w "$1" ] || { echo "No permission to write to $1" >&2; return 1; }
-  old=$(mktemp -- "$3/hpchub-old-XXXXXX") || return 1
-  cat -- "$1" > "$old" || { rm -f -- "$old"; return 1; }
-  if cat -- "$2" > "$1"; then rm -f -- "$old"; return 0; fi
-  if cat -- "$old" > "$1"; then
-    rm -f -- "$old"; echo "Could not write to $1. It is as it was before" >&2
-  else
-    echo "Writing to $1 stopped part way. The file as it was before is $old on $(hostname)" >&2
-  fi
-  return 1
+  case $1 in */*) dir=${1%/*};; esac
+  new_file "$dir/.${1##*/}.hpchub-old-" || new_file "$3/.hpchub-old-" ||
+    { echo "No room to keep the old content of $1 while it is written" >&2; return 1; }
+  old=$MADE
+  cat -- "$1" > "$old" || { gone "$old"; return 1; }
+  writing "$1" "$old"
+  if cat -- "$2" > "$1"; then gone "$old" || echo "$old is left over" >&2; wrote; return 0; fi
+  for i in 1 2 3; do  # again: what stopped the first cat can stop this one too
+    if cat -- "$old" > "$1"; then
+      gone "$old"; wrote; echo "Could not write to $1. It is as it was before" >&2; return 2
+    fi
+  done
+  HALF=$old HALF_OF=$1
+  echo "Writing to $1 stopped part way. The file as it was before is $old on $(hostname)" >&2
+  return 3
 }
 replace_file() {
   # x after readlink's own newline: $(...) drops trailing newlines, and a name can end in one
@@ -91,46 +144,98 @@ replace_file() {
   case $target in */*) dir=${target%/*}; base=${target##*/};; *) dir=.; base=$target;; esac
   from=${2:-/dev/stdin}
   if [ ! -e "$target" ]; then
-    tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
-    cat -- "$from" > "$tmp" && chmod "$(printf %o $((0666 & ~$(umask))))" -- "$tmp" &&
-      mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
+    new_file "${dir:-/}/.$base.hpchub-" || { echo "Could not make a new file in ${dir:-/}" >&2; return 1; }
+    tmp=$MADE
+    cat -- "$from" > "$tmp" && chmod -- "$(printf %o $((0666 & ~MASK)))" "$tmp" &&
+      into_place "$tmp" "$target" || { gone "$tmp"; return 1; }
     return 0
   fi
-  if [ -O "$target" ] && [ "$(stat -c %h -- "$target")" = 1 ] &&
-      tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX" 2> /dev/null); then
+  if [ -O "$target" ] && [ "$(facts %h %l "$target")" = 1 ] && new_file "${dir:-/}/.$base.hpchub-"; then
+    tmp=$MADE
     exec 8> "$tmp"  # opened now: the file's own mode may not let you write to it
     if same_access "$target" "$tmp"; then
-      if cat -- "$from" >&8 && exec 8>&- && mv -f -- "$tmp" "$target"; then return 0; fi
-      exec 8>&-; rm -f -- "$tmp"; return 1
+      if cat -- "$from" >&8 && exec 8>&- && into_place "$tmp" "$target"; then return 0; fi
+      exec 8>&-; gone "$tmp"; return 1
     fi
-    exec 8>&-; rm -f -- "$tmp"
+    exec 8>&-; gone "$tmp"
   fi
-  if [ -n "${2:-}" ]; then write_over "$target" "$2" "${TMPDIR:-/tmp}"; return; fi
-  held=$(mktemp -- "${TMPDIR:-/tmp}/hpchub-new-XXXXXX") || return 1
+  if [ -n "${2:-}" ]; then write_over "$target" "$2" "${OLD_IN:-${TMPDIR:-/tmp}}"; return; fi
+  new_file "${TMPDIR:-/tmp}/hpchub-new-" || { echo "Could not make a new file in ${TMPDIR:-/tmp}" >&2; return 1; }
+  held=$MADE
   cat > "$held" && write_over "$target" "$held" "${TMPDIR:-/tmp}"; code=$?
-  rm -f -- "$held"; return $code
+  gone "$held"; return $code
 }
 """
 
-# Shell (bash 4): what is in the hidden folder $stage goes to its place by the answers in A ("x" and a path: its own
-# answer) and OTHERS (all the rest). What happened is printed as word, NUL, name, NUL: taken (no answer, stays put),
-# blocked (it could not be placed).
+# A hidden folder that a copy at work makes, as a pattern of tar, rsync and find. Its twelve random characters are why
+# no file of a person's is ever taken for one.
+HIDDEN = ".hpchub-new-" + "?" * 12
+
+# Shell (bash): what is in the hidden folder $stage goes to its place by the answers for single paths (set_answer) and
+# OTHERS (all the rest). What happened is printed as word, NUL, name, NUL: taken (no answer, stays put),
+# blocked (it could not be placed), and at the very end over: its exit code and `account`.
+#
+# An end is proved: each name under a count in TOTAL ends in just one of REPLACED, ADDED, SAME, BACK and FAILED, so
+# whatever breaks or is stopped on the way leaves DONE short of TOTAL, and nobody has to remember to say so.
 PLACE_SH = REPLACE_SH + r"""
 shopt -s nullglob dotglob
-declare -A A=(); OTHERS= NEAR=() stage= OWN_GROUP=1
-STOPPED= LEFT=  # Stop was asked; and something was left undone by it
-TOTAL=0 DONE=0 REPLACED=0 ADDED=0
+# bash 4 looks answers up (A: "x" and the path); bash 3.2 goes through all of them
+MAPS=; [ "${BASH_VERSINFO[0]}" -lt 4 ] || { MAPS=1; declare -A A; }
+no_answers() { A=() NAMES=() ANSWERS=(); }
+set_answer() { if [ -n "$MAPS" ]; then A["x$1"]=$2; else NAMES+=("$1"); ANSWERS+=("$2"); fi; }
+# ANSWER: the one for the path $1, or $2
+answer_for() {
+  local i
+  ANSWER=$2
+  if [ -n "$MAPS" ]; then ANSWER=${A["x$1"]-$2}; return; fi
+  for ((i = 0; i < ${#NAMES[@]}; i++)); do [ "${NAMES[i]}" != "$1" ] || ANSWER=${ANSWERS[i]}; done
+}
+no_answers
+OTHERS= NEAR=() stage= OWN_GROUP=1 OLD_IN= HALF=
+STOPPED=  # Stop was asked
+# names to place; those done, which are: written over, new, left as they are (the same, or the answer says so), put back
+# to the old content after Stop, not possible. TROUBLE: other steps that failed
+TOTAL=0 DONE=0 REPLACED=0 ADDED=0 SAME=0 BACK=0 FAILED=0 TROUBLE=0
 tell() { :; }  # says how far it is, for a script whose words are read while it runs (transfer.ASIDE_SH)
-over() { :; }  # the very last
 say() { printf '%s\0%s\0' "$1" "$2"; }
+account() { echo "$TOTAL $REPLACED $ADDED $SAME $BACK $FAILED $TROUBLE"; }
+over() { say over "$1 $(account)"; }  # the very last; $1: the exit code
+did() { (($1 += 1)); DONE=$((DONE + 1)); tell; }
+trouble() { TROUBLE=$((TROUBLE + 1)); echo "$1: $2" >&2; }
+# $1 stays as it was; after Stop that only means that it isn't done
+fail() { [ -z "$STOPPED" ] || return 0; did FAILED; say blocked "$1"; }
+all_done() { [ "$DONE" = "$TOTAL" ] && [ $((BACK + FAILED + TROUBLE)) = 0 ]; }
+# run a program that can take long and may be stopped half way. Its number is in $child for the trap that stops it,
+# which would otherwise wait for its end
+child=
+go() {
+  local code
+  "$@" &
+  child=$!
+  [ -z "$STOPPED" ] || kill "$child" 2> /dev/null
+  while wait "$child"; code=$?; kill -0 "$child" 2> /dev/null; do :; done
+  child=
+  return "$code"
+}
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 isdir() { [ -d "$1" ] && [ ! -L "$1" ]; }
+odd() { [ -e "$1" ] && [ ! -f "$1" ] && [ ! -d "$1" ]; }  # a pipe or a device: reading it can wait for ever
 clean() {
-  trap '' TERM HUP PIPE
-  chmod -R u+rwX -- "$stage" "${NEAR[@]}" 2> /dev/null; rm -rf -- "$stage" "${NEAR[@]}"
-  over
+  [ -n "$stage${NEAR[*]}" ] || return 0
+  chmod -R -- u+rwX ${stage:+"$stage"} "${NEAR[@]}" 2> /dev/null
+  rm -rf -- ${stage:+"$stage"} "${NEAR[@]}" || trouble "${stage:-${NEAR[*]}}" "this hidden folder could not be removed"
 }
-new_stage() { stage=$(mktemp -d -- "$1/.hpchub-new-XXXXXX") && trap clean EXIT; }
+finish() {
+  local code=$1
+  trap '' TERM HUP PIPE USR1
+  clean
+  [ "$code" != 0 ] || [ "$TROUBLE" = 0 ] || code=1
+  over "$code"; trap - EXIT; exit "$code"
+}
+new_stage() {
+  random; stage=$1/.hpchub-new-$R OLD_IN=$1; trap 'finish $?' EXIT
+  mkdir -m 700 -- "$stage" || { rmdir -- "$stage" 2> /dev/null; stage=; return 1; }
+}
 # FREE: the name $2, or "name (1).ext" and so on when it is taken in the folder $1; $3: d for a folder
 free_name() {
   local stem=$2 ext= n=1
@@ -144,13 +249,18 @@ free_name() {
   FREE=$2
   while there "$1/$FREE"; do FREE="$stem ($n)$ext"; n=$((n + 1)); done
 }
+# move the link $1 over the file or link $2, never into the folder that leads to
+move_link() { if [ -n "$GNU" ]; then mv -fT -- "$1" "$2"; else mv -fh -- "$1" "$2"; fi; }
 # move $1 to the new name $2, never over anything; fails when it stayed where it was
 mv_new() {
-  local mode=
-  if isdir "$1" && [ ! -w "$1" ]; then mode=$(stat -c %a -- "$1"); chmod u+w -- "$1"; fi  # moving a folder writes in it
-  mv -nT -- "$1" "$2"
-  if there "$1"; then [ -z "$mode" ] || chmod "$mode" -- "$1"; return 1; fi
-  [ -z "$mode" ] || chmod "$mode" -- "$2"
+  local mode= at=$2
+  if isdir "$1" && [ ! -w "$1" ]; then  # moving a folder writes in it
+    mode=$(mode_of "$1") && chmod -- u+w "$1" || return 1
+  fi
+  move_new "$1" "$2"
+  ! there "$1" || at=$1
+  [ -z "$mode" ] || chmod -- "$mode" "$at" || trouble "$at" "who may open it could not be set"
+  [ "$at" = "$2" ] && there "$2"
 }
 # say each name under $1 that is there already in $2 and has no answer; $3 is its name for people
 check() {
@@ -158,15 +268,20 @@ check() {
   there "$2" || return 0
   if isdir "$1" && [ -d "$2" ]; then
     for e in "$1"/*; do n=${e##*/}; check "$e" "$2/$n" "$3/$n"; done
-  elif [ -z "${A["x$3"]-$OTHERS}" ]; then say taken "$3"; UNANSWERED=1
+  else
+    answer_for "$3" "$OTHERS"
+    [ -n "$ANSWER" ] || { say taken "$3"; UNANSWERED=1; }
   fi
 }
-# what the folder $1 gives to files made in it: its group (setgid) and its default access list
+# what the folder $1 gives to files made in it: its group (setgid) and its default access list, or "?"
 passes_on() {
   local m g
-  read -r m g < <(stat -L -c '%a %g' -- "$1")
+  read -r m g < <(facts '%a %g' '%Mp%Lp %g' "$1" -L) || { echo '?'; return; }
+  if [ -z "$GNU" ]; then echo "g$g"; ls -lde -- "$1/." | tail -n +2; return; fi  # there every folder gives its group
   case $m in [2367]???) printf 'g%s ' "$g";; esac
-  getfattr --absolute-names -d -m '^system.posix_acl_default$' -e hex -- "$1" 2> /dev/null | tail -n +2
+  command -v getfattr > /dev/null || return 0
+  (set -o pipefail
+   getfattr --absolute-names -d -m '^system.posix_acl_default$' -e hex -- "$1" 2> /dev/null | tail -n +2) || echo '?'
 }
 # NEAR_IN: a hidden folder in the folder $1 for what is new in it, when moving it there from $stage wouldn't do: $1 is a
 # link, maybe to another disk (a move is a copy then), or gives its files another group or access list
@@ -178,19 +293,23 @@ near() {
     to=$(passes_on "$1")
     [ "$to" != "$GIVES" ] && [ -n "$to$OWN_GROUP" ] || return 0
   fi
-  NEAR_IN=$(mktemp -d -- "$1/.hpchub-new-XXXXXX") && NEAR+=("$NEAR_IN")
+  random; NEAR_IN=$1/.hpchub-new-$R
+  mkdir -m 700 -- "$NEAR_IN" || { rmdir -- "$NEAR_IN" 2> /dev/null; return 1; }
+  NEAR+=("$NEAR_IN")
 }
+# whether what is in $1 goes into the folder $2 that is there; $3 its name for people
+into() { isdir "$1" && [ -d "$2" ] && answer_for "$3" && [ "$ANSWER" != keep ]; }
 # put what is in the folder $1 into the folder $2
 put_all() {
   local e n in=
-  [ -w "$1" ] && [ -x "$1" ] || chmod u+rwx -- "$1"  # moving out of a folder writes in it
+  [ -w "$1" ] && [ -x "$1" ] || chmod -- u+rwx "$1"  # moving out of a folder writes in it
   for e in "$1"/*; do
     n=${e##*/}
-    if [ -n "$STOPPED" ]; then LEFT=1; return 0; fi
+    [ -z "$STOPPED" ] || return 0
     if ! there "$2/$n"; then
-      if [ -z "$in" ]; then near "$2" || { say blocked "$3/$n"; continue; }; in=${NEAR_IN:--}; fi
+      if [ -z "$in" ]; then near "$2" || { fail "$3/$n"; continue; }; in=${NEAR_IN:--}; fi
       if [ "$in" != - ]; then  # made there, so it gets what a file made there gets
-        cp -r --preserve=timestamps -- "$e" "$in/$n" || { [ -n "$STOPPED" ] || say blocked "$3/$n"; continue; }
+        go "${COPY_ALL[@]}" -- "$e" "$in/$n" || { fail "$3/$n"; continue; }
         e=$in/$n
       fi
     fi
@@ -198,55 +317,79 @@ put_all() {
   done
 }
 put() {
-  if [ -n "$STOPPED" ]; then LEFT=1; return 0; fi
-  if isdir "$1" && [ -d "$2" ] && [ "${A["x$3"]-}" != keep ]; then put_all "$@"; return 0; fi
-  put_one "$@"; DONE=$((DONE + 1)); tell
+  [ -z "$STOPPED" ] || return 0
+  if into "$@"; then put_all "$@"; else put_one "$@"; fi
 }
 put_one() {
   local kind= answer
   if ! there "$2"; then
-    if mv_new "$1" "$2"; then ADDED=$((ADDED + 1)); return 0; fi
-    there "$2" || { say blocked "$3"; return 0; }  # else: it came meanwhile
+    if mv_new "$1" "$2"; then did ADDED; return; fi
+    there "$2" && [ -z "$STOPPED" ] || { fail "$3"; return; }  # else: it came meanwhile
   fi
-  answer=${A["x$3"]-$OTHERS}
+  answer_for "$3" "$OTHERS"; answer=$ANSWER
   if isdir "$1"; then
     kind=d
-    if [ -d "$2" ] && [ "${A["x$3"]-}" != keep ]; then put_all "$@"; return 0; fi
+    if into "$@"; then TOTAL=$((TOTAL - 1)); count "$@"; put_all "$@"; return; fi
   fi
   case $answer in
-    skip) ;;
+    skip) did SAME;;
     keep)
       while :; do
         free_name "${2%/*}" "${2##*/}" "$kind"
-        if mv_new "$1" "${2%/*}/$FREE"; then ADDED=$((ADDED + 1)); return 0; fi
-        there "${2%/*}/$FREE" || { say blocked "$3"; return 0; }
+        if mv_new "$1" "${2%/*}/$FREE"; then did ADDED; return; fi
+        there "${2%/*}/$FREE" && [ -z "$STOPPED" ] || { fail "$3"; return; }
       done;;
     replace)
-      if [ "$kind" = d ] || [ -d "$2" ]; then say blocked "$3"  # a file never replaces a whole folder, nor back
-      elif [ -L "$1" ]; then mv -fT -- "$1" "$2" && REPLACED=$((REPLACED + 1)) || say blocked "$3"
-      elif cmp -s -- "$1" "$2"; then touch -r "$1" -- "$2" 2> /dev/null; :
-      elif replace_file "$2" "$1"; then REPLACED=$((REPLACED + 1)); touch -r "$1" -- "$2" 2> /dev/null; :
-      else say blocked "$3"; fi;;
-    *) say taken "$3";;
+      if [ "$kind" = d ] || [ -d "$2" ]; then fail "$3"  # a file never replaces a whole folder, nor back
+      elif [ -L "$1" ] && ! odd "$2"; then if move_link "$1" "$2" || ! there "$1"; then did REPLACED; else fail "$3"; fi
+      else put_file "$@"; fi;;
+    *) did FAILED; say taken "$3";;
   esac
 }
-# count into TOTAL what `put $1 $2` will go through: a folder that is new there goes in one step
+# the content of $1 into the file $2. The time is only for looks (another person's file keeps its own)
+put_file() {
+  if odd "$1" || odd "$2"; then fail "$3"; echo "$3: a pipe or a device, not a file" >&2; return; fi
+  if cmp -s -- "$1" "$2"; then did SAME
+  else
+    replace_file "$2" "$1"
+    case $? in
+      0) did REPLACED;;
+      2) if [ -n "$STOPPED" ]; then did BACK; else fail "$3"; fi; return;;
+      3) did FAILED; say blocked "$3"; return;;
+      *) fail "$3"; return;;
+    esac
+  fi
+  touch -r "$1" -- "$2" 2> /dev/null
+}
+# count into TOTAL what `put "$@"` will go through: a folder that is new there goes in one step
 count() {
-  local e
-  if isdir "$1" && [ -d "$2" ]; then for e in "$1"/*; do count "$e" "$2/${e##*/}"; done
+  local e n
+  if into "$@"; then for e in "$1"/*; do n=${e##*/}; count "$e" "$2/$n" "$3/$n"; done
   else TOTAL=$((TOTAL + 1)); fi
 }
 # put $1 at $2 with the one answer $4 for it and everything in it; without an answer only as a new name
 place() {
-  there "$1" || { say blocked "$3"; return 0; }
-  if [ -n "$STOPPED" ]; then LEFT=1; return 0; fi
-  OTHERS=$4; [ "$4" != keep ] || A["x$3"]=keep
-  if [ -n "$4" ]; then count "$1" "$2"; tell; put "$1" "$2" "$3"
-  elif ! mv_new "$1" "$2"; then
-    if there "$2"; then say taken "$3"; else say blocked "$3"; fi
-  fi
+  OTHERS=$4; [ "$4" != keep ] || set_answer "$3" keep
+  if [ -z "$4" ] || ! there "$1"; then TOTAL=1; else count "$1" "$2" "$3"; fi
+  tell
+  [ -z "$STOPPED" ] || return 0
+  if ! there "$1"; then fail "$3"
+  elif [ -n "$4" ]; then put "$1" "$2" "$3"
+  elif mv_new "$1" "$2"; then did ADDED
+  elif there "$2"; then did FAILED; say taken "$3"
+  else fail "$3"; fi
 }
 """
+
+
+def account(line: str) -> bool:
+    """Whether the very last line of a script says that all it was asked for is there and no step failed. line: its
+    exit code, then account's numbers."""
+    try:
+        code, total, replaced, added, same, back, failed, trouble = map(int, line.split())
+    except ValueError:  # quiet: cut off, so it proves nothing
+        return False
+    return not (code or back or failed or trouble) and replaced + added + same == total
 
 # $1 folder, then names: "index<TAB>1 for a folder" for each that is there
 TAKEN_SH = r"""
@@ -260,13 +403,18 @@ done
 
 
 def run(ssh: SshMaster, script: str, args: list[str], data: bytes = b"",
-        timeout: float = 3600) -> list[tuple[str, str]]:
+        timeout: float = 3600, proved: bool = False) -> list[tuple[str, str]]:
     """A script on the login node (so it doesn't end with the job), data on its stdin; the (word, name) pairs it
-    said. FsError with its last error when it fails; Taken when it says names are taken."""
+    said. FsError with its last error when it fails; Taken when it says names are taken. proved: it fails too when the
+    script doesn't say at its very end that all is done (PLACE_SH)."""
     argv = ssh.argv(f"bash -c {shlex.quote(script)} _ " + " ".join(shlex.quote(a) for a in args))
     res = subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=ssh_bridge.env_for(argv),
                          **no_window())
-    return read_said(res.returncode, res.stdout, res.stderr)
+    said = read_said(res.returncode, res.stdout, res.stderr)
+    if proved and not (said and said[-1][0] == "over" and account(said[-1][1])):
+        why = res.stderr.decode(errors="replace").strip().splitlines()
+        raise FsError(why[-1] if why else t("backend.files.endUnknown"))
+    return said
 
 
 def read_said(code: int, out: bytes, err: bytes) -> list[tuple[str, str]]:
@@ -348,7 +496,9 @@ def decide(name: str, is_dir: bool, answer: str, there: There | None, free: Call
 
 # $1 the hidden folder, $2 a name in it, $3 the folder it goes to, $4 the answer for it and everything inside
 PLACE_ONE_SH = PLACE_SH + r"""
-stage=$1; place "$stage/$2" "$3/$2" "$2" "$4"
+stage=$1 OLD_IN=$3; place "$stage/$2" "$3/$2" "$2" "$4"
+stage=  # the rest of an upload still lands in it: only what was made on the way goes now
+all_done; finish $?
 """
 
 
@@ -360,7 +510,7 @@ class Stage:
     path: str = field(init=False, default="")
 
     def __enter__(self) -> "Stage":
-        res = self.ssh.on_login(f"mktemp -d -- {shlex.quote(self.folder.rstrip('/') + '/.hpchub-new-XXXXXX')}",
+        res = self.ssh.on_login(f"mktemp -d -- {shlex.quote(self.folder.rstrip('/') + '/.hpchub-new-XXXXXXXXXXXX')}",
                                 timeout=60)
         self.path = res.stdout.strip()
         if res.returncode != 0 or not self.path:
@@ -369,7 +519,7 @@ class Stage:
         return self
 
     def place(self, name: str, answer: str) -> None:
-        run(self.ssh, PLACE_ONE_SH, [self.path, name, self.folder.rstrip("/"), answer])
+        run(self.ssh, PLACE_ONE_SH, [self.path, name, self.folder.rstrip("/"), answer], proved=True)
 
     def __exit__(self, *_exc) -> None:
         try:
@@ -393,17 +543,18 @@ def extract_script(name: str) -> str:
     archive can't be unpacked whole, what came out only goes to free names, and it fails."""
     return PLACE_SH + rf"""
 cd -- "$2" || exit 1
-while IFS= read -r -d '' k && IFS= read -r -d '' v; do A["x$k"]=$v; done
+while IFS= read -r -d '' k && IFS= read -r -d '' v; do set_answer "$k" "$v"; done
 OTHERS=$3
 new_stage . || exit 1
 BROKE= UNANSWERED=
 {_unpack(name)}
-chmod u+rwx -- "$stage"  # the archive's own ./ may be read-only
-[ -z "$BROKE" ] || {{ A=(); OTHERS=skip; }}
+chmod -- u+rwx "$stage"  # the archive's own ./ may be read-only
+[ -z "$BROKE" ] || {{ no_answers; OTHERS=skip; }}
 for e in "$stage"/*; do n=${{e##*/}}; check "$e" "./$n" "$n"; done
 [ -z "$UNANSWERED" ] || exit 0
+for e in "$stage"/*; do n=${{e##*/}}; count "$e" "./$n" "$n"; done
 for e in "$stage"/*; do n=${{e##*/}}; put "$e" "./$n" "$n"; done
-[ -z "$BROKE" ]
+[ -z "$BROKE" ] && all_done
 """
 
 
@@ -411,7 +562,7 @@ def extract(ssh: SshMaster, path: str, answers: dict[str, str] | None = None, ot
     """Unpack an archive into the folder it is in. answers: by name in the archive; others: for the rest."""
     folder, name = posixpath.split(path)
     data = "".join(f"{k}\0{answer_ok(v)}\0" for k, v in (answers or {}).items()).encode("utf-8", "surrogateescape")
-    run(ssh, extract_script(name), ["./" + name, folder or "/", answer_ok(others)], data)
+    run(ssh, extract_script(name), ["./" + name, folder or "/", answer_ok(others)], data, proved=True)
 
 
 # $1 the archive (./name), $2 its folder, $3 the most to name: "there" and each file in it that is in the folder
@@ -421,17 +572,30 @@ cd -- "$2" || exit 1
 say() { printf '%s\0%s\0' "$1" "$2"; }
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 found() { n=$((n + 1)); [ $n -gt "$most" ] || say there "$1"; }
-n=0; most=$3; declare -A LOOKED=()
+# whether the folder $1 was looked at before; now it is
+if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+  declare -A LOOKED
+  looked() { [ -n "${LOOKED["x$1"]-}" ] || { LOOKED["x$1"]=1; return 1; }; }
+else
+  LOOKED=/
+  looked() { case $LOOKED in *"//$1//"*) return 0;; esac; LOOKED=$LOOKED/$1//; return 1; }
+fi
+names() {
+  case $1 in
+    (*.zip) unzip -Z1 "$1";;
+    (*) if tar --version | grep -q GNU; then tar tf "$1" --quoting-style=literal; else tar tf "$1"; fi;;
+  esac
+}
+n=0; most=$3
 while IFS= read -r p; do
   while case $p in ./*) true;; *) false;; esac; do p=${p#./}; done
   case $p in '') continue;; */) p=${p%/}; up=$p;; */*) up=${p%/*};; *) up=;; esac
   [ "$up" = "$p" ] || ! there "./$p" || found "$p"
-  while [ -n "$up" ] && [ -z "${LOOKED["x$up"]-}" ]; do  # the folders it is in
-    LOOKED["x$up"]=1
+  while [ -n "$up" ] && ! looked "$up"; do  # the folders it is in
     [ -d "./$up" ] || ! there "./$up" || found "$up"
     case $up in */*) up=${up%/*};; *) up=;; esac
   done
-done < <(case $1 in *.zip) unzip -Z1 "$1";; *) tar tf "$1" --quoting-style=literal;; esac)
+done < <(names "$1")
 say count $n
 """
 

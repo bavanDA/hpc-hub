@@ -109,7 +109,8 @@ GNU_TOOLS = {
         "test_scan_plan_try_copy_check", "test_copy_needs_the_trial_run_of_the_same_plan",
         "test_refuses_without_space", "test_destination_must_be_from_scratch_outside_scratch",
         "test_newer_files_in_project_win_and_replaced_ones_are_kept", "test_a_killed_copy_starts_again_where_it_was",
-        "test_the_weekly_check_scans_like_a_scan_by_hand", "test_a_copy_out_of_time_goes_on_in_a_new_job")),
+        "test_the_weekly_check_scans_like_a_scan_by_hand", "test_a_copy_out_of_time_goes_on_in_a_new_job",
+        "test_a_file_that_changed_during_the_copy_goes_where_its_folder_goes")),
     *(f"api/test_backup.py::{t}" for t in (
         "test_scan_plan_try_and_copy", "test_your_choices_are_kept_for_later_scans",
         "test_reminders_are_a_scheduled_job", "test_cancel_and_not_connected",
@@ -244,7 +245,7 @@ def pytest_collection_modifyitems(config, items):
             if WINDOWS:
                 item.add_marker(pytest.mark.skip(reason="posix: the stand-in cluster is the local bash and "
                                                         "Unix tools; runs on Linux"))
-        if MACOS and test in GNU_TOOLS:
+        if MACOS and (test in GNU_TOOLS or item.get_closest_marker("gnu")):
             item.add_marker(pytest.mark.gnu)
             if not GNU_PATH:
                 item.add_marker(pytest.mark.skip(reason="gnu: the stand-in cluster needs GNU tools (brew install "

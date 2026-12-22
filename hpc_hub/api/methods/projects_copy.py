@@ -164,7 +164,8 @@ def _start(title: str, work) -> str:
             applog.note(f"projects: copy {tid} stopped: {type(e).__name__}: {e}")
             p.finished = True
             if p.cancelled.is_set():
-                msg = p.error or text.t("backend.files.cancelled")
+                msg = p.error or (_error(e) if isinstance(e, transfer.TransferError)
+                                  else text.t("backend.files.cancelled"))
                 report(msg, error=msg)
             else:
                 msg = _error(e)
@@ -235,7 +236,7 @@ def _chats(src, picked: list[str], dst, dest: str):
 
             def update(pr, base=base):
                 p.done = base + pr.done
-                report(text.t("backend.projects.copying"), now=False)
+                report(transfer.placing_line(pr) or text.t("backend.projects.copying"), now=False)
             chat_copy.copy(src.ssh, c, dst.ssh, dest, part, update)
             p.done = base + part.done
         p.finished = True
@@ -246,8 +247,8 @@ def _chats(src, picked: list[str], dst, dest: str):
 def _same_cluster_job(src, path: str, parent: str) -> str:
     """The job whose node copies the project into another group's folder; refused into itself or where it is."""
     # each real path ended by a NUL: a folder's name can hold a space or a newline
-    real = src.ssh.run(f"for p in {remote_fs.q(path)} {remote_fs.q(parent)}; do readlink -m -- \"$p\" && "
-                       "printf '\\0' || exit 1; done", timeout=30)
+    real = src.ssh.run(f"{place.NEEDS_GNU_SH}for p in {remote_fs.q(path)} {remote_fs.q(parent)}; do "
+                       "readlink -m -- \"$p\" && printf '\\0' || exit 1; done", timeout=30)
     ends = [x.removesuffix("\n") for x in real.stdout.split("\0")[:-1]]
     if real.returncode != 0 or len(ends) != 2:  # never copied unchecked
         raise RuntimeError(real.stderr.strip() or text.t("backend.files.commandFailed"))

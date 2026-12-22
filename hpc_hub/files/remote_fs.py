@@ -303,7 +303,7 @@ def rename(ssh: SshMaster, src: str, dst: str) -> None:
 # Shell: move each argument after the first into the folder $1; one whose name is taken there stays put and is
 # printed as "taken", NUL, its name, NUL; one that is the folder itself or holds it as "inside" (NULs: a name can
 # hold any other character)
-MOVE_SH = r"""
+MOVE_SH = place.PORTABLE_SH + r"""
 # names by parameter expansion, and an x after pwd's output: $(...) drops trailing newlines, and a name can end in one
 phys() { p=$(cd -- "$1" && pwd -P && printf x) && p=${p%?x}; }
 say() { printf '%s\0%s\0' "$1" "$2"; }
@@ -318,7 +318,7 @@ for src in "$@"; do
   case "$real/" in "$s"/*) say inside "$name"; continue;; esac
   [ "$p" = "$real" ] && continue
   if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then say taken "$name"; continue; fi
-  mv -nT -- "$src" "$dst/$name" || exit 1
+  move_new "$src" "$dst/$name" || exit 1
   if [ -e "$src" ] || [ -L "$src" ]; then say taken "$name"; fi  # its name was taken just now
 done
 """

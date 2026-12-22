@@ -12,7 +12,7 @@ from hpc_hub.code import edit
 from hpc_hub.files import remote_fs
 from tests.helpers import LocalShell, on_linux_cluster
 
-pytestmark = on_linux_cluster
+pytestmark = [on_linux_cluster, pytest.mark.gnu]  # opening a file to edit it: stat -c
 
 
 def _acl(path) -> list[str]:
@@ -121,5 +121,5 @@ WHICH=$2; write_over "$1" "$2" "$3"
 """
     got = subprocess.run(["bash", "-c", script, "_", str(f), str(new), str(tmp_path / "keep")], capture_output=True,
                          text=True)
-    assert got.returncode == 1 and "It is as it was before" in got.stderr
+    assert got.returncode == 2 and "It is as it was before" in got.stderr
     assert f.read_text() == "the old text\n" and os.listdir(tmp_path / "keep") == []

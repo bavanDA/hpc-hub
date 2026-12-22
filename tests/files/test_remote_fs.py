@@ -186,7 +186,7 @@ def test_long_work_stays_on_the_login_node_so_it_outlasts_the_job():
 
         def argv(self, command):  # the login node, as on_login; node_argv is the job's
             self.login.append(command)
-            return [sys.executable, "-c", r"import sys; sys.stdout.write('made\0data.zip\0')"]
+            return [sys.executable, "-c", r"import sys; sys.stdout.write('made\0data.zip\0over\0' '0 1 0 1 0 0 0 0\0')"]
 
         def run(self, command, timeout=60, fast=None):
             self.node.append(command)
