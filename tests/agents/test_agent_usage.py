@@ -5,6 +5,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -17,6 +18,22 @@ AGENT_FOLDERS = {"CURSOR_DATA_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_C
                  "XDG_DATA_HOME", "HOMEDRIVE", "HOMEPATH"}
 
 
+def run_here(command: str, env: dict) -> subprocess.CompletedProcess:
+    """The cluster's "python3 -I -c <script> <args>" run by this Python, not through bash: on Windows bash may not find
+    a python3, or finds one that is not this one. The script goes in a file: Windows starts no program with more than
+    32,767 characters after its name, and the app sends the script over SSH, which has no such limit."""
+    argv = shlex.split(command)
+    assert argv[0] == "python3", command
+    at = argv.index("-c")
+    with tempfile.TemporaryDirectory() as folder:
+        script = os.path.join(folder, "script.py")
+        with open(script, "w", encoding="utf-8", newline="") as f:
+            f.write(argv[at + 1])
+        local = [sys.executable, *argv[1:at], script, *argv[at + 2:]]
+        assert len(subprocess.list2cmdline(local)) < 32_767
+        return subprocess.run(local, capture_output=True, text=True, env=env, timeout=20)
+
+
 class LocalHomeSsh:
     def __init__(self, home):
         self.home = str(home)
@@ -26,11 +43,7 @@ class LocalHomeSsh:
         # (CURSOR_DATA_DIR and the like) would point the cluster script at a real folder
         env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
         env.update(HOME=self.home, USERPROFILE=self.home)
-        # the cluster's "python3 -I -c <script> <args>" run by this Python, not through bash: on Windows bash may not
-        # find a python3, or finds one that is not this one
-        argv = shlex.split(command)
-        assert argv[0] == "python3", command
-        return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
+        return run_here(command, env)
 
     def read(self, command: str, timeout: float = 20):
         return self._exec(command)
@@ -149,8 +162,7 @@ def test_agent_usage_reads_claude_json_codex_large_and_agy_cli(tmp_path):
         def _exec(self, command: str):
             env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
             env.update(HOME=self.home, USERPROFILE=self.home, PATH=str(local_bin))
-            argv = shlex.split(command)
-            return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
+            return run_here(command, env)
 
     got = agent_usage.read(IsolatedSsh(tmp_path))
     by_id = {a["id"]: a for a in got["agents"]}
@@ -249,8 +261,7 @@ class BinSsh(LocalHomeSsh):
     def _exec(self, command: str):
         env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
         env.update(HOME=self.home, USERPROFILE=self.home, PATH=os.path.join(self.home, ".local", "bin"))
-        argv = shlex.split(command)
-        return subprocess.run([sys.executable, *argv[1:]], capture_output=True, text=True, env=env, timeout=20)
+        return run_here(command, env)
 
 
 def _codex_record(home, used=35.0, day="15", name="rollout-demo.jsonl"):
