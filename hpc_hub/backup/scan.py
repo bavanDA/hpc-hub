@@ -113,7 +113,8 @@ def body(scratch: str, purge: Purge, horizon: int, *, group: bool = False, expec
             'export OUT="$DIR/agent"',
             'mkdir "$OUT" && cp -r "$DIR/context" "$OUT/context"',
             f'P=$(printf %s {shlex.quote(_b64(PROMPT))} | base64 -d)',
-            r'printf "%s\n" "${P//\$OUT/"$OUT"}" > "$DIR/prompt.md"',
+            r'P=${P//\$OUT/"$OUT"}',  # not inside "...": there bash 3.2 leaves the quotes in the text
+            r'printf "%s\n" "$P" > "$DIR/prompt.md"',
             f'(cd "$OUT/context" && {agent_cmd}) > "$DIR/agent.log" 2>&1',
             f'hpchub_answers take "$OUT" plan.agent.json "$DIR/plan.agent.json" {MAX_PLAN} 2>> "$DIR/agent.log"',
         ]

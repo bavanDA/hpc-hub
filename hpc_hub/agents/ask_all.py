@@ -229,7 +229,8 @@ def script(ask: Ask) -> str:
              "run() {  # run <name> <prompt> <command>: <name>.log: its output, also <name>.md if it wrote none",
              '  OUT=$HPCHUB_RUN/$1; export OUT',
              '  P=$(printf %s "$2" | base64 -d)',
-             f'  printf "%s\\n" "${{P//{HERE}/"$OUT"}}" > "$HPCHUB_RUN/$1.prompt"',
+             f'  P=${{P//{HERE}/"$OUT"}}',  # not inside "...": there a Mac's bash 3.2 leaves the quotes in the text
+             '  printf "%s\\n" "$P" > "$HPCHUB_RUN/$1.prompt"',
              '  echo "$(date +%H:%M:%S)  $1 started"',
              '  bash -c "$3" > "$HPCHUB_RUN/$1.log" 2>&1 </dev/null',
              '  rc=$?',
