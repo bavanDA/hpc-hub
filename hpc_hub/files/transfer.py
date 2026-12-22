@@ -473,6 +473,14 @@ missing() {
     there "$1/$p" || printf './%s\0' "$p"
   done < "$stage/all" > "$stage/list"
 }
+# whether each name of the list came into $to: rsync's 0 doesn't prove it. A pipe or a device it leaves out
+arrived() {
+  local p
+  while LC_ALL=C IFS= read -r -d '' p; do
+    p=${p#./}
+    there "$to/$p" || ! there "$src/$p" || odd "$src/$p" || trouble "$p" "it did not arrive"
+  done < "$stage/list"
+}
 # not a Mac's own rsync with names to leave out: whether it reads them as this one does isn't known
 have_rsync() {
   [ -n "$GNU" ] || [ "$N_OUT" = 0 ] || return 1
@@ -503,6 +511,7 @@ else
   if [ -n "$GNU" ] && have_rsync "$@" && [ "$answer" = skip ] && [ -d "$dir/$name" ]; then
     missing "$dir/$name"
     go rsync -lt "$@" --from0 --files-from="$stage/list" -- "$src/" "$to/"; code=$?
+    [ $code != 0 ] || arrived
     [ $code != 0 ] || [ $FOUND = 0 ] || code=23
     (exit $code)
   elif have_rsync "$@"; then
