@@ -48,7 +48,7 @@ How it works:
 
 | | Windows | macOS |
 |---|---|---|
-| Helper, openconnect, scripts (admin-owned copy) | `C:\Program Files\HPC Hub VPN\` | `/Library/Application Support/HPC Hub VPN/` |
+| Helper, openconnect, scripts (admin-owned copy) | `<Program Files>\HPC Hub VPN\` (`FOLDERID_ProgramFiles`) | `/Library/Application Support/HPC Hub VPN/` |
 | Service | `HpcHubVpn` (LocalSystem, automatic) | `/Library/LaunchDaemons/org.hpchub.vpn.plist` (root, RunAtLoad, KeepAlive) |
 | Where the app talks to it | named pipe `\\.\pipe\hpc-hub-vpn` | Unix socket `/var/run/hpc-hub-vpn.sock` |
 | Config (admin-only) | `config.json` in the install folder | `config.json` in the install folder |
@@ -67,8 +67,97 @@ and executable bit of each file there. Install reads each one once, checks its S
 bytes; any difference, a missing file or a helper built without the list (tests, local builds) and it installs
 nothing, before stopping the old service. Files not on the list (the tunnel program beside the helper) are not
 copied. `hpc-hub-vpn-helper verify --from <resources/vpn>` runs the same check and changes nothing; the release
-build runs it on the folder it built from and, on macOS, on the signed app's copy. The helper program itself comes
-from the same folder; only code-signing the Windows and macOS builds closes that part.
+build runs it on the folder it built from and, on macOS, on the signed app's copy.
+
+### Running the helper as admin
+
+The helper program itself is in the same folder, so the elevated step never runs it from there
+(`hpc_hub/connect/vpn_helper.py` `run_elevated`, for `install` and for Reset's `uninstall`):
+
+- **What is elevated is the system's own program, by absolute path.** Windows: `ShellExecuteEx "runas"` of
+  `<System32>\cmd.exe /d /v:off /s /c "..."`, System32 from `GetSystemDirectoryW` (not `%SystemRoot%`). The UAC
+  prompt shows "Windows Command Processor", verified publisher Microsoft Windows; the app says so before it asks,
+  and tells you to say No to anything else (a prompt saying "Unknown publisher" is not HPC Hub's). macOS:
+  `/usr/bin/osascript` `do shell script ... with administrator privileges`, running `/usr/bin/env -i /bin/sh -c`.
+  One elevated step runs at a time, so HPC Hub never shows a second prompt while one is open. It waits up to 5
+  minutes. On macOS that includes the prompt, so an osascript still there then is not killed (its prompt could
+  outlive it): until it ends, by your password or Cancel, another setup says that one is still open and starts none.
+  (HPC Hub knows only of the prompts it opened since it started.) On Windows the wait starts once the prompt is
+  answered; a step that takes longer is left to itself, and the next one gets a folder of its own.
+- **As admin, it copies the helper into an admin-only folder, checks the copy, and runs only the copy.** Windows:
+  `md "<Program Files>\HPC Hub VPN setup.<16 random hex digits>"`, new for each run (it stops if the folder is
+  there; Program Files from `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`, not a typed `C:\`), then at once `icacls
+  ... /inheritance:r /grant:r` Administrators and SYSTEM only (by SID), so no other account can even read it;
+  `robocopy ... /MAX:67108864` copies the helper in, by its name, only if it is at most 64 MB; `certutil -hashfile
+  ... SHA256` into a file there, `findstr /x` for the expected SHA-256, then that copy with the arguments, then the
+  folder is deleted. Nothing else is copied before that check. The checked helper then brings the files it installs
+  into the folder's own `files` (never beside itself, where it would look for its DLLs; `src/stage.rs` `bring`):
+  `robocopy` with the names on its built-in list, never a whole folder, stopped after 60 seconds or at 256 MB in all.
+  It reads and checks them there. A source on a network share or a device path
+  (starting `\\`) is refused. macOS: `mktemp -d` under `/Library/Application Support` (root's, 0700), `head -c
+  67108864` of the helper into it, `shasum -a 256`, compare, `chmod 0700`, run, and a trap deletes the folder on
+  exit (a bigger file is cut short, so its SHA-256 differs). A helper that isn't a file is not read, and reading it
+  stops after a minute; the helper refuses to install from anything that isn't a file too. The bytes checked are the
+  bytes run: only an administrator can change the copy between the check and the start. A different copy exits 90
+  and nothing runs; the app then says the helper isn't the one it was built with. 91: the copy couldn't be made. The
+  app says which it was: you said No, the copy failed, the setup failed, or it didn't finish in 5 minutes. (osascript
+  puts the exit code at the end of its message, so it is read before a long message is cut.)
+- **The line arrives whole.** cmd.exe takes 8191 characters; HPC Hub sends at most 8000 and says so when a setup needs
+  more. A test on GitHub's Windows runner sends the real line, once with a long user name and folder and once as long
+  as HPC Hub ever sends, through the same `ShellExecuteEx "runas"`, and compares the arguments that came out.
+- **A setup that is stopped part way** (a shutdown) leaves its folder, which only an administrator can remove. The next
+  setup removes it, and so do `uninstall`, and `clean` when no helper is installed (`src/stage.rs` `clean`): only
+  a folder with a run's exact name, in Program Files or `/Library/Application Support` (where only an administrator
+  can make one), holding nothing but a setup's files (macOS: also root's alone), not changed in the last 2 minutes and
+  whose helper isn't running; a link or junction is neither followed nor removed. Reset HPC Hub asks for permission
+  for this only when there is such a folder, and its question says so first.
+- **The expected SHA-256 is part of the backend, outside what a quick fix replaces.** The release build writes the
+  helper's SHA-256 into `packaging/backend_pins.py` (`packaging/pin_vpn_helper.py`) after building the helper and
+  before freezing the backend, and checks the helper in the finished app (`--check`). It is a top-level module
+  frozen into the backend's own archive (a hidden import, not a data file under `_MEIPASS`), imported by
+  `packaging/backend.py` before a quick fix goes on the path (`hpc_hub/core/fixload.py`);
+  `vpn_helper.built_in_sha256` reads it only from `sys.modules`. A quick fix's zip is never packed with a
+  `backend_pins` (`packaging/quick_fix.py`), is not unpacked with anything in `py/` but `hpc_hub/`
+  (`hpc_hub/core/quickfix.py` `unpack`), and is not loaded with one (`fixload.read_checked`): the backend then runs
+  its built-in version. It is empty in the source, and the app then sets up nothing (a helper built from source has no
+  file list either). The app checks the shipped copy first too, so a changed one fails before any prompt.
+- **Nothing the user's environment names is used.** cmd.exe runs with `/d` (no AutoRun), `/v:off`, no `%` (a path
+  with `%` or `"` is refused) and no pipe (a pipe starts `%COMSPEC%`); every program is a cmd built-in or a full
+  System32 path. On macOS, osascript is started with a fixed environment (`PATH` only), so the root shell it starts
+  reads nothing of the user's, and `env -i` empties the rest before the script runs. The helper itself takes
+  `icacls.exe` and PowerShell (for the DNS rules) from `GetSystemDirectoryW` too, and its own folder from
+  `FOLDERID_ProgramFiles`. It is built with `+crt-static`, so the admin copy loads no `VCRUNTIME140.dll` from a
+  folder on the PATH; the build checks its imports against a list of Windows' own (`packaging/pe_imports.py
+  --system-only`).
+- **Uninstalling HPC Hub** (the NSIS hook) runs only Windows' programs as admin: `cmd.exe /d` with `sc.exe stop`,
+  `sc.exe delete HpcHubVpn` and `rd /s /q "$PROGRAMFILES64\HPC Hub VPN"`, and a leftover
+  `HPC Hub VPN setup.<run>` folder too, also when the helper isn't installed (then only if there is one).
+- Once set up, the service and the daemon run only the copy in the admin-only install folder; nothing from the
+  app's folder runs as admin again until the next setup, which goes through the same check.
+
+What this does not cover:
+
+- **The trust root is the app's own files.** The expected SHA-256 is in the frozen backend, which is in the app's
+  folder. Installed per user (the Windows `-setup.exe`, the default; the Mac app in /Applications, which your own
+  account can change), any program running as you can replace the backend, or the whole app, before it starts,
+  and with it the SHA-256 it checks against; it can also show a permission prompt of its own. What the check
+  closes is a swap of the helper file alone, at any moment, including while the prompt is open. A per-user install
+  can't be fully protected from programs that run as the same user.
+- **Installed for everyone** (the Windows `.msi`, in Program Files), the backend and the helper are, at rest, files
+  only an administrator can change, so a program running as you can't replace them, or the SHA-256 the backend
+  checks against, before the app starts. That is the safer install for anyone who has an administrator, and the
+  wiki says so. It does not protect what runs as you once it runs: a program running as you can still change the
+  running app (inject code into its process, or drive its window), the onefile backend unpacks itself into your
+  `%TEMP%\_MEI...` folder at each start (a program running as you can change those files while it runs), and a
+  quick fix's `py/` lives in your profile (checked against its signed zip at each start, but changeable after).
+  Those can show a prompt of their own; the check above still means the helper that runs as admin is the one this
+  build pinned, whatever asked for it. The Windows setup stays per user:
+  Tauri's "both" mode would make every administrator approve a prompt for each install and update, even of a
+  per-user copy, and would run each downloaded update elevated. Accounts without an administrator keep working.
+- Updating an install for everyone runs the downloaded update (checked against the update key first) as admin from
+  your temporary folder, as any per-machine updater does.
+- No paid code-signing certificate: the setup and the `.msi` still show "Unknown publisher"; the helper's own
+  setup prompt names Microsoft's cmd.exe instead.
 
 ## config.json
 
@@ -92,12 +181,14 @@ hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>..
                            [--domain <dns suffix>...] [--pin <host>=pin-sha256:<base64>...] --from <resources/vpn dir>
 hpc-hub-vpn-helper verify --from <resources/vpn dir>                              # the files install would copy
 hpc-hub-vpn-helper uninstall
+hpc-hub-vpn-helper clean                                                          # folders of setups that were stopped
 hpc-hub-vpn-helper serve [--socket <path>] [--config <path>] [--dir <install dir>]   # what the service runs
 hpc-hub-vpn-helper --version                                                       # prints the version, exits 0
 ```
 
-`install` must run as admin (the app starts it elevated). It copies itself and `--from` into the install folder,
-writes config.json, registers the service/daemon and starts it; run again, it replaces all of them (upgrade).
+`install` must run as admin (the app starts a checked copy elevated, above). It copies itself and `--from` into
+the install folder, writes config.json, registers the service/daemon and starts it; run again, it replaces all of
+them (upgrade).
 `serve` without options uses the platform paths above; tests run it on Linux with `--socket` and `--config`, and
 `--dir` pointing at a folder with a fake `openconnect/openconnect`.
 

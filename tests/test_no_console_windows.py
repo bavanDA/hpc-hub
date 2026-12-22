@@ -27,11 +27,10 @@ EXEMPT_FILES = {
 EXEMPT_FUNCS = {
     ("connect/vpn.py", "end_stale_sign_ins"),
     ("connect/vpn.py", "_nmcli"),
-    ("connect/vpn_helper.py", "install"),  # macOS osascript branch
+    ("connect/vpn_helper.py", "_run_osascript"),  # macOS only
     ("connect/vpn_local.py", "image"),  # macOS ps branch
     ("connect/vpn_local.py", "started"),  # macOS ps branch
     ("connect/vpn_local.py", "_spawn"),  # POSIX branch (Windows branch right above passes CREATE_NO_WINDOW)
-    ("core/reset.py", "remove_vpn_helper"),  # macOS osascript branch
     ("core/reset.py", "parent_of"),  # macOS ps branch
     ("core/reset.py", "after_quit"),  # POSIX /bin/sh branch (Windows uses _start_windows with NO_WINDOW)
     ("core/ssh_keeper.py", "ensure_keeper"),  # POSIX branch (the Windows one right above is detached, no window)

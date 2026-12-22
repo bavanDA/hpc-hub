@@ -19,8 +19,8 @@ pub mod bundle {
     include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 }
 
-/// Largest file install copies (openconnect's biggest library is a few MB).
-const MAX_FILE: u64 = 256 * 1024 * 1024;
+/// Largest file install copies, and the most it copies in all (openconnect and its libraries are some tens of MB).
+pub const MAX_FILE: u64 = 256 * 1024 * 1024;
 
 pub struct Install {
     pub users: Vec<String>,
@@ -68,7 +68,7 @@ pub struct Verified {
 }
 
 /// `rel` ("lib/libx.dylib") as a relative path of plain names only: no "..", ".", root or empty part.
-fn plain_path(rel: &str) -> Result<PathBuf, String> {
+pub fn plain_path(rel: &str) -> Result<PathBuf, String> {
     let parts: Vec<&str> = rel.split('/').collect();
     let path: PathBuf = parts.iter().collect();
     // an empty part ("a//b", "a/", "") drops out of `path`, so the count below refuses it too
@@ -88,6 +88,23 @@ pub fn read_verified(from: &Path, list: &[(&str, &str, bool)]) -> Result<Vec<Ver
     read_at_most(from, list, MAX_FILE)
 }
 
+/// Open `path` to read it, only if it is a file: a pipe or a device in its place would never end. Opened without
+/// waiting (a pipe waits for its writer), then asked what it is, so it can't change in between.
+fn open_file(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "it is not a file"));
+    }
+    Ok(file)
+}
+
 /// `read_verified` with files of at most `max` bytes.
 fn read_at_most(from: &Path, list: &[(&str, &str, bool)], max: u64) -> Result<Vec<Verified>, String> {
     if list.is_empty() {
@@ -104,7 +121,7 @@ fn read_at_most(from: &Path, list: &[(&str, &str, bool)], max: u64) -> Result<Ve
         let path = plain_path(rel)?;
         let src = from.join(&path);
         let mut bytes = Vec::new();
-        File::open(&src)
+        open_file(&src)
             .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
             .map_err(|e| format!("Can't read {}: {e}", src.display()))?;
         if bytes.len() as u64 > max || !sha256::hex(&bytes).eq_ignore_ascii_case(sha) {
@@ -151,6 +168,11 @@ pub fn verify(args: &[String]) -> Result<(), String> {
     }
     let from = from.ok_or("verify needs --from")?;
     let files = read_verified(&openconnect::folder(&from), bundle::FILES)?;
+    if files.iter().map(|f| f.bytes.len() as u64).sum::<u64>() > MAX_FILE {
+        return Err(format!(
+            "the files are more than {MAX_FILE} bytes in all, which install wouldn't copy"
+        ));
+    }
     println!("{} files match the ones this helper was built with", files.len());
     Ok(())
 }
@@ -162,8 +184,36 @@ fn this_program() -> Result<Vec<u8>, String> {
 }
 
 /// The checked openconnect folder from `--from`, read before anything is changed.
+#[cfg(not(windows))]
 fn openconnect_files(from: &Path) -> Result<Vec<Verified>, String> {
     read_verified(&openconnect::folder(from), bundle::FILES)
+}
+
+/// The same on Windows, where this runs from the setup's admin-only folder (vpn_helper.py windows_elevation): the
+/// files of the list alone are copied into a folder there first (stage::bring), and read from that copy.
+#[cfg(windows)]
+fn openconnect_files(from: &Path) -> Result<Vec<Verified>, String> {
+    use crate::stage;
+    let me = std::env::current_exe().map_err(|e| format!("Can't find this program: {e}"))?;
+    let files = me.parent().ok_or("This program is in no folder")?.join(stage::FILES);
+    let robocopy = crate::windows::system_dir().join("robocopy.exe"); // Windows' own, whatever the environment says
+    let (src, dst) = (openconnect::folder(from), openconnect::folder(&files));
+    let read = stage::bring(&robocopy, &src, &dst, bundle::FILES, &stage::LIMITS)
+        .and_then(|()| read_verified(&dst, bundle::FILES));
+    let _ = remove_dir(&files);
+    read
+}
+
+/// Remove the folders of setups that were stopped part way (stage.rs), beside the install folder.
+#[cfg(any(target_os = "macos", windows))]
+fn clean_stages() -> Result<(), String> {
+    let dir = crate::paths::dir()?;
+    let me = std::env::current_exe().ok();
+    let own = me.as_deref().and_then(Path::parent);
+    match dir.parent() {
+        Some(parent) => crate::stage::clean(parent, own, std::time::SystemTime::now()),
+        None => Ok(()),
+    }
 }
 
 /// Remove `dir` (or a symlink in its place) if it is there.
@@ -197,9 +247,9 @@ mod platform {
     use std::path::Path;
     use std::process::Command;
 
-    use super::{Install, fill, openconnect_files, remove_dir, this_program};
+    use super::{Install, clean_stages, fill, openconnect_files, remove_dir, this_program};
     use crate::config::Config;
-    use crate::paths::{CONFIG, DIR, ENDPOINT, HELPER};
+    use crate::paths::{self, CONFIG, ENDPOINT, HELPER};
 
     const LABEL: &str = "org.hpchub.vpn";
     const PLIST: &str = "/Library/LaunchDaemons/org.hpchub.vpn.plist";
@@ -264,19 +314,26 @@ mod platform {
         Ok(())
     }
 
+    pub fn clean() -> Result<(), String> {
+        need_root()?;
+        clean_stages()
+    }
+
     pub fn install(a: Install) -> Result<(), String> {
         need_root()?;
+        let _ = clean_stages(); // one that can't be removed doesn't stop the setup
         let config = Config::new(a.users, a.gateways, a.domains, a.pins)?;
         let files = openconnect_files(&a.from)?; // checked before anything changes
         let me = this_program()?;
         let _ = launchctl(&["bootout", &format!("system/{LABEL}")]); // the old one, if loaded
 
-        let dir = Path::new(DIR);
-        remove_dir(dir).map_err(|e| format!("Can't remove the old {DIR}: {e}"))?;
-        fs::create_dir_all(dir).map_err(|e| format!("Can't create {DIR}: {e}"))?;
+        let dir = &paths::dir()?;
+        let shown = dir.display();
+        remove_dir(dir).map_err(|e| format!("Can't remove the old {shown}: {e}"))?;
+        fs::create_dir_all(dir).map_err(|e| format!("Can't create {shown}: {e}"))?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         fill(dir, &files, &me, &config)?;
-        lock_down(dir).map_err(|e| format!("Can't set the owner of {DIR}: {e}"))?;
+        lock_down(dir).map_err(|e| format!("Can't set the owner of {shown}: {e}"))?;
 
         let tmp = format!("{PLIST}.tmp");
         let helper = dir.join(HELPER);
@@ -289,12 +346,14 @@ mod platform {
 
     pub fn uninstall() -> Result<(), String> {
         need_root()?;
+        let _ = clean_stages();
         let _ = launchctl(&["bootout", &format!("system/{LABEL}")]);
         match fs::remove_file(PLIST) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Can't remove {PLIST}: {e}")),
             _ => {}
         }
-        remove_dir(Path::new(DIR)).map_err(|e| format!("Can't remove {DIR}: {e}"))?;
+        let dir = paths::dir()?;
+        remove_dir(&dir).map_err(|e| format!("Can't remove {}: {e}", dir.display()))?;
         if fs::symlink_metadata(ENDPOINT).is_ok_and(|m| m.file_type().is_socket()) {
             let _ = fs::remove_file(ENDPOINT);
         }
@@ -316,7 +375,7 @@ mod platform {
 mod platform {
     use std::ffi::{OsStr, OsString};
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::process::Command;
     use std::thread::sleep;
     use std::time::{Duration, Instant};
@@ -328,10 +387,10 @@ mod platform {
     use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
     use windows_sys::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_MARKED_FOR_DELETE};
 
-    use super::{Install, fill, openconnect_files, remove_dir, this_program};
+    use super::{Install, clean_stages, fill, openconnect_files, remove_dir, this_program};
     use crate::config::Config;
-    use crate::paths::{DIR, HELPER};
-    use crate::windows::{SERVICE, is_elevated};
+    use crate::paths::{self, HELPER};
+    use crate::windows::{SERVICE, is_elevated, system_dir};
 
     fn need_admin() -> Result<(), String> {
         if !is_elevated() {
@@ -385,8 +444,7 @@ mod platform {
 
     /// Admins and SYSTEM may change the folder, Users may only read and run it. Nothing inherited.
     fn lock_down(dir: &Path) -> Result<(), String> {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| OsString::from(r"C:\Windows"));
-        let icacls = PathBuf::from(root).join("System32").join("icacls.exe");
+        let icacls = system_dir().join("icacls.exe"); // Windows' own, whatever the environment says
         let out = Command::new(icacls)
             .arg(dir)
             .args([
@@ -450,8 +508,14 @@ mod platform {
             .map_err(|e| format!("Can't start the service: {e}"))
     }
 
+    pub fn clean() -> Result<(), String> {
+        need_admin()?;
+        clean_stages()
+    }
+
     pub fn install(a: Install) -> Result<(), String> {
         need_admin()?;
+        let _ = clean_stages(); // one that can't be removed doesn't stop the setup
         let config = Config::new(a.users, a.gateways, a.domains, a.pins)?;
         let files = openconnect_files(&a.from)?; // checked before anything changes
         let me = this_program()?;
@@ -460,9 +524,9 @@ mod platform {
             .map_err(|e| format!("Can't open the service manager: {e}"))?;
         remove_service(&manager)?;
 
-        let dir = Path::new(DIR);
-        retry(&format!("Can't remove the old {DIR}"), || remove_dir(dir))?;
-        fs::create_dir_all(dir).map_err(|e| format!("Can't create {DIR}: {e}"))?;
+        let dir = &paths::dir()?;
+        retry(&format!("Can't remove the old {}", dir.display()), || remove_dir(dir))?;
+        fs::create_dir_all(dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
         lock_down(dir)?; // before the copy, so every file inherits it
         fill(dir, &files, &me, &config)?;
         create_service(&manager, dir)
@@ -470,10 +534,12 @@ mod platform {
 
     pub fn uninstall() -> Result<(), String> {
         need_admin()?;
+        let _ = clean_stages();
         let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
             .map_err(|e| format!("Can't open the service manager: {e}"))?;
         remove_service(&manager)?;
-        retry(&format!("Can't remove {DIR}"), || remove_dir(Path::new(DIR)))
+        let dir = paths::dir()?;
+        retry(&format!("Can't remove {}", dir.display()), || remove_dir(&dir))
     }
 }
 
@@ -495,9 +561,13 @@ mod platform {
     pub fn uninstall() -> Result<(), String> {
         Err("uninstall is for Windows and macOS".into())
     }
+
+    pub fn clean() -> Result<(), String> {
+        Err("clean is for Windows and macOS".into())
+    }
 }
 
-pub use platform::{install, uninstall};
+pub use platform::{clean, install, uninstall};
 
 #[cfg(test)]
 mod tests {
@@ -658,6 +728,28 @@ mod tests {
         let l = list();
         assert!(read_at_most(&from, &as_refs(&l), 3).is_ok(), "3 bytes each");
         assert!(read_at_most(&from, &as_refs(&l), 2).is_err());
+    }
+
+    /// A pipe in a file's place would hold install, as root, until something wrote to it.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_a_files_place_is_refused_at_once() {
+        use std::os::unix::ffi::OsStrExt;
+        let (_t, from, _to) = bundle("pipe");
+        let lib = from.join("lib/libx.dylib");
+        fs::remove_file(&lib).unwrap();
+        let name = std::ffi::CString::new(lib.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let l = list();
+            let _ = tx.send(read_verified(&from, &as_refs(&l)).err());
+        });
+        let err = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("it waited on the pipe")
+            .expect("refused");
+        assert!(err.contains("libx.dylib") && err.contains("it is not a file"), "{err}");
     }
 
     #[test]

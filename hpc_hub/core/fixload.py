@@ -41,6 +41,7 @@ KEPT = "fix.zip"  # in <number>/, beside its .sig (core/quickfix.py install)
 META = "fix.json"
 MAX_ZIP = 60 * 1024 * 1024  # as core/quickfix.py downloads
 PY_ENV, NUMBER_ENV, VERSION_ENV = "HPC_HUB_QUICKFIX_PY", "HPC_HUB_QUICKFIX_NUMBER", "HPC_HUB_APP_VERSION"
+PINS = "backend_pins"  # imported by packaging/backend.py before any fix: a fix may not carry one
 
 
 class Unsigned(Exception):
@@ -130,6 +131,9 @@ def read_checked(folder: Path, version: str, number: int, pubkey: str) -> dict[s
                 continue
             kind, _, rel = name.partition("/")
             if kind not in ("ui", "py") or not _safe(rel):
+                raise NotUsable(f"a file it shouldn't have: {name}")
+            # what the build pinned (packaging/backend_pins.py) is the build's own, never a fix's
+            if kind == "py" and rel.split("/")[0].split(".")[0] == PINS:
                 raise NotUsable(f"a file it shouldn't have: {name}")
             if kind == "py":
                 files[rel] = z.read(info)  # read now: a CRC that doesn't match fails here, not at an import

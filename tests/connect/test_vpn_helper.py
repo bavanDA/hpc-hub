@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import socket
@@ -235,7 +236,7 @@ def test_a_domain_the_helper_wasnt_set_up_for_is_added_once_with_permission(tmp_
         assert v.is_active()
         assert installed == [(["vpn.njit.edu"], ["njit.edu", "cs.example.edu"])]
         assert asked == [t("backend.vpn.askAgainDomain", name=wulver.short or wulver.name, domain="cs.example.edu",
-                           system=SYSTEM)]
+                           system=SYSTEM) + " " + vpn_helper.prompt_note()]  # what the prompt shows, said first
         v.up(auth)  # set up for it now: nothing asked again
         assert len(installed) == 1 and len(asked) == 1
         v.confirm = lambda title, text: False
@@ -294,7 +295,7 @@ def test_a_certificate_the_helpers_openconnect_cant_check_is_trusted_once_with_p
         assert v.is_active()
         assert installed == [(["vpn.njit.edu"], [("vpn.njit.edu", PIN)])]
         assert asked == [t("backend.vpn.askAgainCert", name=wulver.short or wulver.name, host="vpn.njit.edu",
-                           system=SYSTEM)]
+                           system=SYSTEM) + " " + vpn_helper.prompt_note()]  # what the prompt shows, said first
         assert [r["op"] for r in helper.requests].count("up") == 2
         v.up(WULVER_AUTH)  # recorded now: nothing asked again
         assert len(installed) == 1 and len(asked) == 1
@@ -440,7 +441,8 @@ def test_a_helper_set_up_before_it_knew_yales_servers_is_set_up_again_once(tmp_p
         assert v.is_active()
         assert installed == [["access.yale.edu", "vpn4.its.yale.edu"]]
         assert asked == [t("backend.vpn.askAgain", name=yale.short or yale.name, host="vpn4.its.yale.edu",
-                           system="Windows" if vpn_helper.WINDOWS else "macOS")]
+                           system="Windows" if vpn_helper.WINDOWS else "macOS")
+                         + " " + vpn_helper.prompt_note()]
         assert [r["op"] for r in helper.requests].count("up") == 2  # refused, then through
         v.up(YALE_AUTH)  # trusted now: nothing asked again
         assert len(installed) == 1 and len(asked) == 1
@@ -487,6 +489,9 @@ def test_the_install_says_whether_you_said_no_or_why_it_failed(tmp_path, monkeyp
     monkeypatch.setattr(vpn_helper, "helper_program", lambda: program)
     monkeypatch.setattr(vpn_helper, "bundle", lambda: tmp_path)
     monkeypatch.setattr(vpn_helper, "_user_id", lambda: "S-1-5-21-1")
+    monkeypatch.setattr(vpn_helper, "HELPER_SHA256", hashlib.sha256(b"").hexdigest())
+    monkeypatch.setattr(vpn_helper, "_system32", lambda: r"C:\Windows\System32")
+    monkeypatch.setattr(vpn_helper, "_program_files", lambda: r"C:\Program Files")
     monkeypatch.setattr(vpn_helper, "_run_as_admin_windows", lambda p, a: ran)
     with pytest.raises(VpnError, match=re.escape(says)) as e:
         vpn_helper.install(["vpn.example.edu"])
