@@ -15,12 +15,15 @@ const LINE = 24
 /** About how tall a row will be, before it was ever drawn. Only the scroll bar shows how far off it is: the view stays
  * on its row when the real height comes (keepPlace.ts). */
 export function guess(it: Item): number {
-  if (it.kind === 'tool') return ROW_GAP + (it.todos ? 46 + it.todos.length * 24 : 42)
+  if (it.kind === 'tool') return ROW_GAP + (it.todos ? 46 + it.todos.length * 24 : 42) + (it.plan ? textual(it.plan, 100) + 25 : 0)
   if (it.kind === 'command' || it.kind === 'note') return ROW_GAP + 20
+  return ROW_GAP + (it.kind === 'user' ? textual(it.text, 75) + 22 : textual(it.text, 100))
+}
+
+function textual(text: string, wide: number): number {
   let breaks = 0
-  for (let at = it.text.indexOf('\n'); at >= 0; at = it.text.indexOf('\n', at + 1)) breaks++
-  const lines = breaks + Math.ceil(it.text.length / (it.kind === 'user' ? 75 : 100)) || 1
-  return ROW_GAP + lines * LINE + (it.kind === 'user' ? 22 : 0)
+  for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) breaks++
+  return (breaks + Math.ceil(text.length / wide) || 1) * LINE
 }
 
 /** Where each row begins, from the first row's top; one more at the end: how tall they are together. */

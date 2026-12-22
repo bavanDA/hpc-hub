@@ -10,6 +10,7 @@ import remarkMath from 'remark-math'
 
 import { findPaths, spot, type Spot } from '../chat/paths'
 import { splitHits } from '../reader/hits'
+import { ltrRuns, RIGHT, turns } from './ltr'
 
 type MdParent = { type: string; children: RootContent[]; url?: string; data?: Link['data'] }
 
@@ -49,6 +50,70 @@ export function remarkTidy() {
       })
     })
   }
+}
+
+const LETTER = /\p{L}/u
+const LINES = /^(?:p|h[1-6]|td|th)$/
+const BOXES = /^(?:ul|ol|blockquote)$/
+const wordsIn = (n: HastRoot | ElementContent): string =>
+  n.type === 'text' ? n.value : 'children' in n ? n.children.map((c) => wordsIn(c as ElementContent)).join('') : ''
+
+const AS_IS = /^(?:code|pre|a|bdi|ul|ol|table|p|blockquote)$/  // drawn on its own already, or a block with its own turn
+
+/** Commands, paths and dates in a line read from the right, each on its own (ltr.ts); a path that is a link stays with
+ *  the words of its command. While you look for something the texts stay whole, for its marks. */
+function fromLeft(line: Element) {
+  type Part = { nodes: ElementContent[]; left: boolean; link?: boolean }
+  const parts = line.children.flatMap((c): Part[] => {
+    if (c.type === 'element') {
+      const link = c.tagName === 'a' && !RIGHT.test(wordsIn(c))
+      if (link) c.properties = { ...c.properties, dir: 'ltr' }
+      else if (!AS_IS.test(c.tagName) && !isMath(c)) fromLeft(c)
+      return [{ nodes: [c], left: link, link }]
+    }
+    if (c.type !== 'text') return [{ nodes: [c], left: false }]
+    const out: Part[] = []
+    let at = 0
+    const text = (value: string, left: boolean) => { if (value) out.push({ nodes: [{ type: 'text', value }], left }) }
+    for (const [a, b] of ltrRuns(c.value)) {
+      text(c.value.slice(at, a), false)
+      text(c.value.slice(a, b), true)
+      at = b
+    }
+    text(c.value.slice(at), false)
+    return out
+  })
+  const words = (p?: Part) => p ? p.nodes.map(wordsIn).join('') : ''
+  const out: ElementContent[] = []
+  for (let i = 0; i < parts.length; i++) {
+    let end = i
+    // "cat" and the path after it are one command
+    while (parts[i].left && (parts[end + 1]?.left || /^ +$/.test(words(parts[end + 1])) && parts[end + 2]?.left)) end += parts[end + 1].left ? 1 : 2
+    const run = parts.slice(i, end + 1), nodes = run.flatMap((p) => p.nodes)
+    const alone = run.length === 1 && (run[0].link || !turns(words(run[0])))
+    if (parts[i].left && !alone) out.push({ type: 'element', tagName: 'bdi', properties: { dir: 'ltr' }, children: nodes })
+    else out.push(...nodes)
+    i = end
+  }
+  line.children = out
+}
+
+/** Each block of a reply reads the way its own words do: Persian and Arabic from the right, with their list's marks. A
+ *  box says its side itself: "auto" doesn't look into the blocks in it. */
+export function rehypeDir(options: { find?: boolean } = {}) {
+  const each = (n: HastRoot | Element, inRight: boolean) => {
+    for (const c of n.children) {
+      if (c.type !== 'element') continue
+      const words = LINES.test(c.tagName) || BOXES.test(c.tagName) ? wordsIn(c) : ''
+      const right = RIGHT.test(LETTER.exec(words)?.[0] ?? '')
+      const dir = BOXES.test(c.tagName) ? (right ? 'rtl' : inRight ? 'ltr' : '')
+        : words && (inRight || RIGHT.test(words)) ? 'auto' : ''
+      if (dir) c.properties = { ...c.properties, dir }
+      each(c, dir === 'rtl' || inRight && dir !== 'ltr')
+      if (!options.find && LINES.test(c.tagName) && dir || c.tagName === 'li' && !options.find && RIGHT.test(wordsIn(c))) fromLeft(c)
+    }
+  }
+  return (tree: HastRoot) => { if (RIGHT.test(wordsIn(tree))) each(tree, false) }
 }
 
 const spotLink = (s: Spot, children: PhrasingContent[]): Link =>

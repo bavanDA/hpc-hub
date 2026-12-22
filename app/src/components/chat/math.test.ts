@@ -7,6 +7,11 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { MarkdownView } from '../markdown/MarkdownView'
 
+// from disk: Vitest empties CSS imports. By a name, not `import 'node:fs'`: see app/textWrap.test.ts
+const NODE_FS = 'node:fs'
+const fs: { readFileSync(path: URL, encoding: 'utf8'): string } = await import(/* @vite-ignore */ NODE_FS)
+const css = fs.readFileSync(new URL('../markdown/markdown.css', import.meta.url), 'utf8')
+
 vi.mock('../../rpc', () => ({ call: vi.fn() }))  // the backend needs a window
 vi.mock('../app/platform', () => ({ inTauri: false, isMac: false }))
 
@@ -93,6 +98,30 @@ describe('text', () => {
   })
   it('keeps the lines the agent broke (a paragraph is drawn pre-wrap)', () => {
     expect(reply('one\ntwo')).toContain('<p>one\ntwo</p>')
+  })
+})
+
+describe('Persian and Arabic in a reply', () => {
+  it('read from the right, block by block; the rest is as it was', () => {
+    expect(reply('حافظه تمام شد\n\nDone.')).toContain('<p dir="auto">حافظه تمام شد</p>\n<p>Done.</p>')
+    const list = reply('- **اول** جدول را بخوان\n- بعد `run.sh`')
+    expect(list).toContain('<ul dir="rtl">')
+    // "auto" on the box itself would not see its paragraph, so its bar stayed on the left
+    expect(reply('> سلام\n>\n> run it')).toMatch(/<blockquote dir="rtl">\s*<p dir="auto">سلام<\/p>\s*<p dir="auto">run it<\/p>/)
+    expect(reply('| نام |\n|---|\n| a |')).toMatch(/<th dir="auto">نام<\/th>[\s\S]*<td>a<\/td>/)
+    expect(reply('- run سلام')).toContain('<ul>')
+  })
+  // "--force" was drawn as "force--", "/home/u/proj/job.sh" as "home/u/proj/job.sh/"
+  it('commands, paths and dates in it stay as they are written, from the left', () => {
+    expect(css).toMatch(/\.md-chat code, \.md-chat a\[data-spot\] \{ direction: ltr; unicode-bidi: isolate; \}/)
+    expect(reply('با --force اجرا کن')).toContain('<p dir="auto">با <bdi dir="ltr">--force</bdi> اجرا کن</p>')
+    expect(reply('- تا 2026-12-22 بماند')).toContain('<bdi dir="ltr">2026-12-22</bdi>')
+    expect(reply('اول cat /home/u/a.txt را بزن')).toMatch(/<bdi dir="ltr">cat <a [^>]*>\/home\/u\/a.txt<\/a><\/bdi> را/)
+    expect(reply('ببین cat /home/u/a.txt.')).toMatch(/<bdi dir="ltr">cat <a [^>]*>\/home\/u\/a.txt<\/a><\/bdi>\./)
+    expect(reply('ببین https://x.org/a/ را')).toMatch(/<a [^>]*dir="ltr"[^>]*>https:\/\/x.org\/a\/<\/a> را/)
+    expect(reply('با **-n 4** بزن')).toContain('<strong><bdi dir="ltr">-n 4</bdi></strong>')
+    expect(reply('Slurm را ببین')).not.toContain('<bdi')
+    expect(reply('Use --force here')).not.toContain('<bdi')
   })
 })
 

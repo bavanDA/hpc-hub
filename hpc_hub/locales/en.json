@@ -3152,7 +3152,15 @@
         "editCopy": "Edit {who}'s copy",
         "message": "Message {who}",
         "send": "Send",
-        "enterSends": "Enter sends · Shift+Enter new line"
+        "enterSends": "Enter sends · Shift+Enter new line",
+        "enterSendsEscStops": "Enter sends · Esc stops {who}",
+        "waitsForYou": "{who} is waiting for your answer",
+        "lostTouch": "Can't reach this chat right now. Trying again…",
+        "lostTouchWhy": "What went wrong",
+        "modelDefault": "New {who} sessions will use it too. For this chat only: type /model in the terminal, choose one and press s.",
+        "modelDefaultPhone": "New {who} sessions will use it too.",
+        "effortDefault": "New {who} sessions will use it too, except Max. For this chat only: type /effort in the terminal, choose one and press s.",
+        "effortDefaultPhone": "New {who} sessions will use it too, except Max."
       },
       "tool": {
         "read": "Read",
@@ -3165,6 +3173,7 @@
         "askedHelper": "Asked a helper",
         "deleted": "Deleted",
         "thought": "Thought",
+        "planned": "Planned",
         "toDo": "To do",
         "lines": {
           "one": "{n} line",

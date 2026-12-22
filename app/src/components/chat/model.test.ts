@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { describe as describeTool, atRest, gaveBack, toolHolds, diff, items, needsTerminal, sameItem, shortPath, starting, type ChatEvent, type Screen } from './model'
+import { describe as describeTool, atRest, itemText, pickedNow, gaveBack, toolHolds, diff, items, needsTerminal, sameItem, shortPath, starting, type ChatEvent, type Screen } from './model'
 
 describe('the chat as items', () => {
   const events: ChatEvent[] = [
@@ -147,5 +147,46 @@ describe('a chat whose session is over', () => {
   it('a running one is shown as it is', () => {
     expect(atRest(last, false)).toBe(last)
     expect(atRest(null, true)).toBeNull()
+  })
+})
+
+describe('what a card says of a tool call', () => {
+  const card = (name: string, input: Record<string, unknown>) =>
+    items([{ kind: 'tool', id: 't', name, input }])[0] as Extract<ReturnType<typeof items>[number], { kind: 'tool' }>
+  it('a command of several lines is there whole, not only its first line', () => {
+    const command = 'cat > job.sh <<E\n#SBATCH --mem=50G\nE\nrm -r old_results'
+    const got = card('Bash', { command, description: 'Write the job' })
+    expect(got).toMatchObject({ target: 'cat > job.sh <<E', code: command, detail: 'Write the job' })
+    expect(toolHolds(got, 'old_results')).toBe(true)
+  })
+  it('so is a long one, which its row cuts; a short one says it all there', () => {
+    const command = `ls ${'/a/long/path'.repeat(20)}`
+    expect(card('Bash', { command }).code).toBe(command)
+    expect(card('Bash', { command: 'squeue --me' }).code).toBeUndefined()
+  })
+  it('a plan is its own text, whole', () => {
+    const plan = `# Resize the job\n\n${'- a step\n'.repeat(200)}- the last step`
+    const got = card('ExitPlanMode', { plan, planFilePath: '/home/jdoe/.claude/plans/x.md' })
+    expect(got).toMatchObject({ verb: 'Planned', target: 'Resize the job', plan, detail: '' })
+    expect(toolHolds(got, 'last step')).toBe(true)
+    expect(itemText(got)).toContain('the last step')
+  })
+  it('any other tool says what it was given, all of it', () => {
+    const got = card('mcp__hub__move', { from: 'a'.repeat(400), to: { x: 1 } })
+    expect(got.verb).toBe('move')
+    expect(got.detail).toBe(`from: ${'a'.repeat(400)}\nto: {"x":1}`)
+    expect(card('ExitPlanMode', {}).detail).toBe('')
+  })
+})
+
+describe('the model Claude says it switched to', () => {
+  const note = (text: string): ChatEvent => ({ kind: 'note', id: text, text })
+  const answer: ChatEvent = { kind: 'text', id: 'a', text: 'Set model to `Opus 5.6`' }  // its words, not a switch
+  it('counts until its next answer', () => {
+    const said = [answer, note('Set model to `Haiku 5.5` and saved as your default for new sessions'),
+      note('Set effort level to low (saved as your default for new sessions): Quick')]
+    expect(pickedNow(items(said))).toEqual({ model: 'haiku', effort: 'low' })
+    expect(pickedNow(items([...said, note('Set model to `Sonnet 5.6`')])).model).toBe('sonnet')
+    expect(pickedNow(items([...said, { ...answer, id: 'b' }]))).toEqual({ model: '', effort: '' })
   })
 })

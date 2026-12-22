@@ -77,12 +77,12 @@ export class PageElement extends PageNode {
   fire(k: string) { for (const fn of this.listeners.get(k) ?? []) fn({ type: k, target: this, currentTarget: this }) }
   /** Every element under this one, in order. */
   all(): PageElement[] { return this.children.flatMap((c) => [c, ...c.all()]) }
-  matches(one: string): boolean {  // tag, .class and [attribute], as the chat asks for them
-    const m = /^([a-z]*)((?:\.[\w-]+)*)((?:\[[\w-]+\])*)$/.exec(one.trim())
+  matches(one: string): boolean {  // tag, .class, [attribute] and [attribute="value"], as the chat asks for them
+    const m = /^([a-z]*)((?:\.[\w-]+)*)((?:\[[\w-]+(?:="[^"]*")?\])*)$/.exec(one.trim())
     if (!m) throw new Error(`not a selector this page knows: ${one}`)
     const names = (this.attributes.get('class') ?? '').split(' ')
     return (!m[1] || m[1].toUpperCase() === this.nodeName) && m[2].split('.').filter(Boolean).every((c) => names.includes(c))
-      && [...m[3].matchAll(/\[([\w-]+)\]/g)].every(([, k]) => this.attributes.has(k))
+      && [...m[3].matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([, k, v]) => this.attributes.has(k) && (v === undefined || this.attributes.get(k) === v))
   }
   querySelectorAll(selector: string) { return this.all().filter((e) => selector.split(',').some((s) => e.matches(s))) }
   querySelector(selector: string) { return this.querySelectorAll(selector)[0] ?? null }
@@ -152,7 +152,7 @@ export function testPage(as: Sizes) {
   })
   const body = new PageElement('body', doc)
   doc.appendChild(body)
-  Object.assign(doc, { body, documentElement: body })
+  Object.assign(doc, { body, documentElement: body, querySelector: (s: string) => body.querySelector(s) })
   const win = Object.assign(new PageElement('window', doc), {
     document: doc, getSelection: () => page.selection, HTMLIFrameElement: class {}, event: undefined,
     requestAnimationFrame: (fn: () => void) => setTimeout(fn), cancelAnimationFrame: clearTimeout,

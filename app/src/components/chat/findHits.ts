@@ -10,7 +10,7 @@ import { splitPictures } from './pasteImage'
 /** The texts a row marks (ChatView.tsx's Hl, and a reply's Markdown), as it draws them. */
 export function markedTexts(it: Item): string[] {
   if (it.kind === 'text') return markdownRuns(it.text)
-  if (it.kind === 'tool') return it.todos ? [] : [it.target, it.detail, ...(it.diff ?? []).map((d) => d.text), it.result ?? '']
+  if (it.kind === 'tool') return it.todos ? [] : [it.target, it.code ?? '', it.detail, ...(it.plan ? markdownRuns(it.plan) : []), ...(it.diff ?? []).map((d) => d.text), it.result ?? '']
   if (it.kind === 'user') return [splitPictures(splitFiles(it.text).rest).words]
   if (it.kind === 'note' && isHookNote(it)) return it.text.includes('\n') ? [it.text.slice(it.text.indexOf('\n') + 1)] : []
   return [it.text]

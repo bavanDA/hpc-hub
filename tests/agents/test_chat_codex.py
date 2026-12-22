@@ -70,11 +70,16 @@ def test_a_long_chat_shows_its_end_first_and_a_huge_string_is_cut(home, monkeypa
     h, day = home
     monkeypatch.setattr(chat_codex, "READ_MAX", 3000)
     monkeypatch.setattr(chat_codex, "STRING_MAX", 40)
-    msg = {"type": "event_msg", "payload": {"type": "agent_message", "message": "z" * 200}}
+    msg = {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c", "output": "z" * 200}}
     (day / NAME).write_text("".join(json.dumps(msg) + "\n" for _ in range(100)))
     got = run(h, file=SHOWN)
     assert got["trimmed"] and 0 < len(got["lines"]) < 100
-    assert got["lines"][0]["payload"]["message"].startswith("z" * 40 + "\n[160 more characters]")
+    assert got["lines"][0]["payload"]["output"] == "z" * 40 + "\n[160 more characters]"
+    said = [{"type": "event_msg", "payload": {"type": "agent_message", "message": "z" * 200}},
+            {"type": "event_msg", "payload": {"type": "item_completed", "item": {
+                "type": "AgentMessage", "id": "m1", "content": [{"type": "text", "text": "y" * 200}]}}}]
+    (day / NAME).write_text("".join(json.dumps(d) + "\n" for d in said))  # what you and ChatGPT say: whole
+    assert [e["text"] for e in chat_codex.events(run(h, file=SHOWN)["lines"])] == ["z" * 200, "y" * 200]
 
 
 def test_only_codex_rollouts_are_read(home):
