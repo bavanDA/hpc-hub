@@ -19,8 +19,8 @@ pub mod bundle {
     include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 }
 
-/// Largest file install copies (openconnect's biggest library is a few MB).
-const MAX_FILE: u64 = 256 * 1024 * 1024;
+/// Largest file install copies, and the most it copies in all (openconnect and its libraries are some tens of MB).
+pub const MAX_FILE: u64 = 256 * 1024 * 1024;
 
 pub struct Install {
     pub users: Vec<String>,
@@ -68,7 +68,7 @@ pub struct Verified {
 }
 
 /// `rel` ("lib/libx.dylib") as a relative path of plain names only: no "..", ".", root or empty part.
-fn plain_path(rel: &str) -> Result<PathBuf, String> {
+pub fn plain_path(rel: &str) -> Result<PathBuf, String> {
     let parts: Vec<&str> = rel.split('/').collect();
     let path: PathBuf = parts.iter().collect();
     // an empty part ("a//b", "a/", "") drops out of `path`, so the count below refuses it too
@@ -168,6 +168,11 @@ pub fn verify(args: &[String]) -> Result<(), String> {
     }
     let from = from.ok_or("verify needs --from")?;
     let files = read_verified(&openconnect::folder(&from), bundle::FILES)?;
+    if files.iter().map(|f| f.bytes.len() as u64).sum::<u64>() > MAX_FILE {
+        return Err(format!(
+            "the files are more than {MAX_FILE} bytes in all, which install wouldn't copy"
+        ));
+    }
     println!("{} files match the ones this helper was built with", files.len());
     Ok(())
 }
@@ -179,8 +184,36 @@ fn this_program() -> Result<Vec<u8>, String> {
 }
 
 /// The checked openconnect folder from `--from`, read before anything is changed.
+#[cfg(not(windows))]
 fn openconnect_files(from: &Path) -> Result<Vec<Verified>, String> {
     read_verified(&openconnect::folder(from), bundle::FILES)
+}
+
+/// The same on Windows, where this runs from the setup's admin-only folder (vpn_helper.py windows_elevation): the
+/// files of the list alone are copied into a folder there first (stage::bring), and read from that copy.
+#[cfg(windows)]
+fn openconnect_files(from: &Path) -> Result<Vec<Verified>, String> {
+    use crate::stage;
+    let me = std::env::current_exe().map_err(|e| format!("Can't find this program: {e}"))?;
+    let files = me.parent().ok_or("This program is in no folder")?.join(stage::FILES);
+    let robocopy = crate::windows::system_dir().join("robocopy.exe"); // Windows' own, whatever the environment says
+    let (src, dst) = (openconnect::folder(from), openconnect::folder(&files));
+    let read = stage::bring(&robocopy, &src, &dst, bundle::FILES, &stage::LIMITS)
+        .and_then(|()| read_verified(&dst, bundle::FILES));
+    let _ = remove_dir(&files);
+    read
+}
+
+/// Remove the folders of setups that were stopped part way (stage.rs), beside the install folder.
+#[cfg(any(target_os = "macos", windows))]
+fn clean_stages() -> Result<(), String> {
+    let dir = crate::paths::dir()?;
+    let me = std::env::current_exe().ok();
+    let own = me.as_deref().and_then(Path::parent);
+    match dir.parent() {
+        Some(parent) => crate::stage::clean(parent, own, std::time::SystemTime::now()),
+        None => Ok(()),
+    }
 }
 
 /// Remove `dir` (or a symlink in its place) if it is there.
@@ -214,7 +247,7 @@ mod platform {
     use std::path::Path;
     use std::process::Command;
 
-    use super::{Install, fill, openconnect_files, remove_dir, this_program};
+    use super::{Install, clean_stages, fill, openconnect_files, remove_dir, this_program};
     use crate::config::Config;
     use crate::paths::{self, CONFIG, ENDPOINT, HELPER};
 
@@ -281,8 +314,14 @@ mod platform {
         Ok(())
     }
 
+    pub fn clean() -> Result<(), String> {
+        need_root()?;
+        clean_stages()
+    }
+
     pub fn install(a: Install) -> Result<(), String> {
         need_root()?;
+        let _ = clean_stages(); // one that can't be removed doesn't stop the setup
         let config = Config::new(a.users, a.gateways, a.domains, a.pins)?;
         let files = openconnect_files(&a.from)?; // checked before anything changes
         let me = this_program()?;
@@ -307,6 +346,7 @@ mod platform {
 
     pub fn uninstall() -> Result<(), String> {
         need_root()?;
+        let _ = clean_stages();
         let _ = launchctl(&["bootout", &format!("system/{LABEL}")]);
         match fs::remove_file(PLIST) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Can't remove {PLIST}: {e}")),
@@ -347,7 +387,7 @@ mod platform {
     use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
     use windows_sys::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_MARKED_FOR_DELETE};
 
-    use super::{Install, fill, openconnect_files, remove_dir, this_program};
+    use super::{Install, clean_stages, fill, openconnect_files, remove_dir, this_program};
     use crate::config::Config;
     use crate::paths::{self, HELPER};
     use crate::windows::{SERVICE, is_elevated, system_dir};
@@ -468,8 +508,14 @@ mod platform {
             .map_err(|e| format!("Can't start the service: {e}"))
     }
 
+    pub fn clean() -> Result<(), String> {
+        need_admin()?;
+        clean_stages()
+    }
+
     pub fn install(a: Install) -> Result<(), String> {
         need_admin()?;
+        let _ = clean_stages(); // one that can't be removed doesn't stop the setup
         let config = Config::new(a.users, a.gateways, a.domains, a.pins)?;
         let files = openconnect_files(&a.from)?; // checked before anything changes
         let me = this_program()?;
@@ -488,6 +534,7 @@ mod platform {
 
     pub fn uninstall() -> Result<(), String> {
         need_admin()?;
+        let _ = clean_stages();
         let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
             .map_err(|e| format!("Can't open the service manager: {e}"))?;
         remove_service(&manager)?;
@@ -514,9 +561,13 @@ mod platform {
     pub fn uninstall() -> Result<(), String> {
         Err("uninstall is for Windows and macOS".into())
     }
+
+    pub fn clean() -> Result<(), String> {
+        Err("clean is for Windows and macOS".into())
+    }
 }
 
-pub use platform::{install, uninstall};
+pub use platform::{clean, install, uninstall};
 
 #[cfg(test)]
 mod tests {

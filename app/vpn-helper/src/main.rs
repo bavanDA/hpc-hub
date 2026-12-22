@@ -8,6 +8,7 @@ mod openconnect;
 mod protocol;
 mod server;
 mod sha256;
+mod stage;
 mod tunnel;
 #[cfg(unix)]
 mod unix;
@@ -51,6 +52,7 @@ const USAGE: &str = "usage: hpc-hub-vpn-helper install --user <uid|SID> --gatewa
            [--domain <dns suffix>...] [--pin <host>=pin-sha256:<base64>...] --from <dir>
        hpc-hub-vpn-helper verify --from <dir>
        hpc-hub-vpn-helper uninstall
+       hpc-hub-vpn-helper clean
        hpc-hub-vpn-helper serve [--socket <path>] [--config <path>] [--dir <install dir>]
        hpc-hub-vpn-helper --version";
 
@@ -74,6 +76,7 @@ fn main() -> ExitCode {
         Some("install") => install::parse(rest).and_then(install::install),
         Some("verify") => install::verify(rest),
         Some("uninstall") if rest.is_empty() => install::uninstall(),
+        Some("clean") if rest.is_empty() => install::clean(),
         _ => Err(format!("unknown command\n{USAGE}")),
     };
     match result {

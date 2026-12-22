@@ -2,6 +2,7 @@
 and quits right after: the folders go once it has closed. Also Clear chat previews and drafts, which only asks."""
 
 from ...agents import chat_cache
+from ...connect import vpn_helper
 from ...core import applog, config, reset
 from ...core.text import t
 from ..server import method
@@ -19,16 +20,22 @@ def _cluster_ids() -> list[str]:
 
 @method("app.reset_info")
 def info() -> dict:
-    """What a reset removes and keeps, as the confirmation shows it."""
+    """What a reset removes and keeps, as the confirmation shows it. `note`: the permission it asks for, if any."""
     from ..hub import hub
+    note = ""
+    if vpn_helper.needs_helper() and vpn_helper.setups_left():
+        note = t("backend.reset.setupsWindows" if vpn_helper.WINDOWS else "backend.reset.setupsMac")
     return {"folders": [reset.shown(p) for p in reset.places() if p.exists()],
             "clusters": [c.name for c in hub().clusters],
-            "kept": [t("backend.reset.keptKeys", path="~/.ssh"), t("backend.reset.keptFiles")]}
+            "kept": [t("backend.reset.keptKeys", path="~/.ssh"), t("backend.reset.keptFiles")],
+            "note": note}
 
 
 @method("app.reset")
 def reset_app() -> dict:
-    """Forget the saved logins now; remove the folders once the app has quit. The window quits next."""
+    """Forget the saved logins now; remove the folders once the app has quit. The window quits next. Files a stopped
+    VPN setup left go first, as that asks for permission (`note` in app.reset_info said so)."""
+    reset.remove_vpn_setups(lambda line: applog.note(f"reset: {line}"))
     forgot = reset.forget_logins(_cluster_ids())
     reset.after_quit([p for p in reset.places() if p.exists()], [])
     return {"logins": forgot}

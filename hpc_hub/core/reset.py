@@ -124,7 +124,10 @@ def remove_vpn_helper(log) -> None:
     it up did. Refused or failed, the rest still goes ahead."""
     from ..connect import vpn_helper
     from ..connect.vpn import VpnError
-    if not vpn_helper.needs_helper() or vpn_helper.installed_version() is None:
+    if not vpn_helper.needs_helper():
+        return
+    if vpn_helper.installed_version() is None:
+        remove_vpn_setups(log)
         return
     try:  # the shipped helper's "uninstall", run as admin only from a checked copy (vpn_helper.run_elevated)
         code, said = vpn_helper.run_elevated(["uninstall"])
@@ -137,6 +140,27 @@ def remove_vpn_helper(log) -> None:
         log("The VPN helper was left in place (permission was not given)")
     else:  # the last line says why, so a Reset's summary shows it
         log(f"The VPN helper was left in place (exit code {code})" + (f": {said}" if said else ""))
+
+
+def remove_vpn_setups(log) -> None:
+    """The admin-only folders of VPN setups that were stopped part way (vpn_helper.setups_left), which only an
+    administrator can remove: asks for permission, only when there is one. The helper, if set up, stays."""
+    from ..connect import vpn_helper
+    from ..connect.vpn import VpnError
+    if not vpn_helper.needs_helper() or not vpn_helper.setups_left():
+        return
+    left = "Files left by a stopped VPN setup were left in place"
+    try:
+        code, said = vpn_helper.run_elevated(["clean"])
+    except VpnError as e:
+        log(f"{left}: {message(e)}")
+        return
+    if code == 0:
+        log("Files left by a stopped VPN setup removed")
+    elif vpn_helper.declined(code, said):
+        log(f"{left} (permission was not given)")
+    else:
+        log(f"{left} (exit code {code})" + (f": {said}" if said else ""))
 
 
 # -- after the app quits --------------------------------------------------------------------------------

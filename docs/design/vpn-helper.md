@@ -79,22 +79,38 @@ The helper program itself is in the same folder, so the elevated step never runs
   prompt shows "Windows Command Processor", verified publisher Microsoft Windows; the app says so before it asks,
   and tells you to say No to anything else (a prompt saying "Unknown publisher" is not HPC Hub's). macOS:
   `/usr/bin/osascript` `do shell script ... with administrator privileges`, running `/usr/bin/env -i /bin/sh -c`.
-  One elevated step runs at a time, so HPC Hub never shows two prompts at once.
+  One elevated step runs at a time, so HPC Hub never shows a second prompt while one is open. It waits up to 5
+  minutes. On macOS that includes the prompt, so an osascript still there then is not killed (its prompt could
+  outlive it): until it ends, by your password or Cancel, another setup says that one is still open and starts none.
+  (HPC Hub knows only of the prompts it opened since it started.) On Windows the wait starts once the prompt is
+  answered; a step that takes longer is left to itself, and the next one gets a folder of its own.
 - **As admin, it copies the helper into an admin-only folder, checks the copy, and runs only the copy.** Windows:
   `md "<Program Files>\HPC Hub VPN setup.<16 random hex digits>"`, new for each run (it stops if the folder is
   there; Program Files from `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`, not a typed `C:\`), then at once `icacls
   ... /inheritance:r /grant:r` Administrators and SYSTEM only (by SID), so no other account can even read it;
-  `robocopy ... /MAX:67108864` copies the helper in only if it is at most 64 MB, and `robocopy ... /E /XJ` the files
-  it installs into the folder's own `files` (never beside the helper, which would look there for its DLLs), which
-  `--from` then names; `certutil -hashfile ... SHA256` into a file there, `findstr /x` for the expected SHA-256,
-  then that copy with the arguments, then the folder is deleted. A source on a network share or a device path
+  `robocopy ... /MAX:67108864` copies the helper in, by its name, only if it is at most 64 MB; `certutil -hashfile
+  ... SHA256` into a file there, `findstr /x` for the expected SHA-256, then that copy with the arguments, then the
+  folder is deleted. Nothing else is copied before that check. The checked helper then brings the files it installs
+  into the folder's own `files` (never beside itself, where it would look for its DLLs; `src/stage.rs` `bring`):
+  `robocopy` with the names on its built-in list, never a whole folder, stopped after 60 seconds or at 256 MB in all.
+  It reads and checks them there. A source on a network share or a device path
   (starting `\\`) is refused. macOS: `mktemp -d` under `/Library/Application Support` (root's, 0700), `head -c
   67108864` of the helper into it, `shasum -a 256`, compare, `chmod 0700`, run, and a trap deletes the folder on
   exit (a bigger file is cut short, so its SHA-256 differs). A helper that isn't a file is not read, and reading it
   stops after a minute; the helper refuses to install from anything that isn't a file too. The bytes checked are the
   bytes run: only an administrator can change the copy between the check and the start. A different copy exits 90
   and nothing runs; the app then says the helper isn't the one it was built with. 91: the copy couldn't be made. The
-  app says which it was: you said No, the copy failed, the setup failed, or (macOS) it didn't finish in 5 minutes.
+  app says which it was: you said No, the copy failed, the setup failed, or it didn't finish in 5 minutes. (osascript
+  puts the exit code at the end of its message, so it is read before a long message is cut.)
+- **The line arrives whole.** cmd.exe takes 8191 characters; HPC Hub sends at most 8000 and says so when a setup needs
+  more. A test on GitHub's Windows runner sends the real line, once with a long user name and folder and once as long
+  as HPC Hub ever sends, through the same `ShellExecuteEx "runas"`, and compares the arguments that came out.
+- **A setup that is stopped part way** (a shutdown) leaves its folder, which only an administrator can remove. The next
+  setup removes it, and so do `uninstall`, and `clean` when no helper is installed (`src/stage.rs` `clean`): only
+  a folder with a run's exact name, in Program Files or `/Library/Application Support` (where only an administrator
+  can make one), holding nothing but a setup's files (macOS: also root's alone), not changed in the last 2 minutes and
+  whose helper isn't running; a link or junction is neither followed nor removed. Reset HPC Hub asks for permission
+  for this only when there is such a folder, and its question says so first.
 - **The expected SHA-256 is part of the backend, outside what a quick fix replaces.** The release build writes the
   helper's SHA-256 into `packaging/backend_pins.py` (`packaging/pin_vpn_helper.py`) after building the helper and
   before freezing the backend, and checks the helper in the finished app (`--check`). It is a top-level module
@@ -115,7 +131,7 @@ The helper program itself is in the same folder, so the elevated step never runs
   --system-only`).
 - **Uninstalling HPC Hub** (the NSIS hook) runs only Windows' programs as admin: `cmd.exe /d` with `sc.exe stop`,
   `sc.exe delete HpcHubVpn` and `rd /s /q "$PROGRAMFILES64\HPC Hub VPN"`, and a leftover
-  `HPC Hub VPN setup.<run>` folder too.
+  `HPC Hub VPN setup.<run>` folder too, also when the helper isn't installed (then only if there is one).
 - Once set up, the service and the daemon run only the copy in the admin-only install folder; nothing from the
   app's folder runs as admin again until the next setup, which goes through the same check.
 
@@ -165,6 +181,7 @@ hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>..
                            [--domain <dns suffix>...] [--pin <host>=pin-sha256:<base64>...] --from <resources/vpn dir>
 hpc-hub-vpn-helper verify --from <resources/vpn dir>                              # the files install would copy
 hpc-hub-vpn-helper uninstall
+hpc-hub-vpn-helper clean                                                          # folders of setups that were stopped
 hpc-hub-vpn-helper serve [--socket <path>] [--config <path>] [--dir <install dir>]   # what the service runs
 hpc-hub-vpn-helper --version                                                       # prints the version, exits 0
 ```

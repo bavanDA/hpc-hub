@@ -190,7 +190,7 @@ STAGE_NAME = "HPC Hub VPN setup"
 STAGE_MACOS = "/Library/Application Support/HPC Hub VPN setup.XXXXXX"
 NOT_THE_HELPER = 90  # the elevated step's exit code: the copy isn't the helper this HPC Hub was built with
 NOT_STAGED = 91  # ... it couldn't make the admin-only copy
-TIMED_OUT = -1  # macOS: osascript was still there after ELEVATED_SECONDS
+TIMED_OUT = -1  # the elevated step (macOS: or its password prompt) was still there after ELEVATED_SECONDS
 ELEVATED_SECONDS = 300
 MAX_LINE = 8000  # cmd.exe takes 8191 characters
 READ_SECONDS = 60  # macOS: how long reading the helper may take (a few MB from this computer's disk)
@@ -198,6 +198,11 @@ READ_SECONDS = 60  # macOS: how long reading the helper may take (a few MB from 
 # from there) before the line's own env -i runs.
 _OSASCRIPT_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
 _elevating = threading.Lock()  # one elevated step, and one prompt, at a time
+_waiting: subprocess.Popen | None = None  # macOS: an osascript still there after ELEVATED_SECONDS (_run_osascript)
+# what one run's folder is called, exactly: windows_stage's 16 hex digits, mktemp's 6 letters and digits
+_STAGE_RUN = {True: re.compile(re.escape(STAGE_NAME) + r"\.[0-9a-f]{16}"),
+              False: re.compile(re.escape(STAGE_NAME) + r"\.[A-Za-z0-9]{6}")}
+STAGE_BUSY = 120  # seconds: a folder changed this recently may be a setup that runs now (stage.rs BUSY)
 # the largest helper the elevated step copies (the helper is a few MB): one bigger is never copied (Windows) or is cut
 # short, so its SHA-256 differs (macOS)
 MAX_HELPER = 64 * 1024 * 1024
@@ -243,8 +248,8 @@ def windows_elevation(helper: str, args: list[str], sha256: str, system32: str, 
     with certutil, runs only that copy with `args`, and removes `stage`. A `stage` that is there already is neither
     used nor removed. Its exit code: the helper's (0 or 1), NOT_THE_HELPER or NOT_STAGED. /d: no AutoRun commands;
     /v:off: ! is plain text; no pipe (a pipe starts %COMSPEC%, which the user's environment names).
-    --from in `args` is the helper's own folder: it is copied to `stage`\\files, and the helper installs from there
-    (it checks each file itself). Never beside the copy that runs: that would look there for its DLLs."""
+    --from in `args` is the helper's own folder. Nothing else in it is read here: the checked copy itself brings the
+    files it installs into `stage`, by name and within limits (app/vpn-helper/src/stage.rs bring)."""
     if not SHA256_HEX.fullmatch(sha256):
         raise ValueError(f"not a SHA-256: {sha256!r}")
     folder = PureWindowsPath(system32)
@@ -255,14 +260,12 @@ def windows_elevation(helper: str, args: list[str], sha256: str, system32: str, 
     app, name = q(str(source.parent)), q(source.name, path=False)
     s, copy = q(stage), q(f"{stage}\\{source.name}")
     sums = q(f"{stage}\\sha256.txt")
-    files = f"{stage}\\files"
-    quoted, has_files = [], False
+    quoted = []
     for before, a in zip(["", *args[:-1]], args, strict=True):
         if before == "--from":
             q(a)  # refuses what cmd.exe or a network share would change
             if PureWindowsPath(a) != source.parent:
                 raise ValueError(f"--from is not the helper's own folder: {a!r}")
-            a, has_files = files, True
         quoted.append(q(a, path=before == "--from"))
     tool = {name: q(str(folder / f"{name}.exe")) for name in ("icacls", "robocopy", "certutil", "findstr")}
     spaced = " ".join(sha256[i:i + 2] for i in range(0, 64, 2))  # certutil before Windows 10 spaced its bytes
@@ -274,8 +277,6 @@ def windows_elevation(helper: str, args: list[str], sha256: str, system32: str, 
             f"({tool['icacls']} {s} {_ADMINS_ONLY} >nul || ({staged})) & "
             f"({tool['robocopy']} {app} {s} {name} {options}) & "
             f"(if not exist {copy} ({staged})) & "
-            # /XJ: no junction or link is followed out of the folder
-            + (f"({tool['robocopy']} {app} {q(files)} /E /XJ {options}) & " if has_files else "") +
             f"({tool['certutil']} -hashfile {copy} SHA256 >{sums} || ({staged})) & "
             f'({tool["findstr"]} /x /i /c:"{sha256}" /c:"{spaced}" {sums} >nul'
             f" || (rd /s /q {s} & exit {NOT_THE_HELPER})) & "
@@ -306,12 +307,14 @@ def macos_shell(helper: str, args: list[str], sha256: str, stage: str = STAGE_MA
     script = "; ".join([
         f"[ -f {h} ] && [ ! -L {h} ] || exit {NOT_STAGED}",
         f"s=$(/usr/bin/mktemp -d {q(stage)}) || exit {NOT_STAGED}",
-        "trap '/bin/rm -rf \"$s\"' EXIT",
         f"/usr/bin/head -c {int(max_bytes)} {h} > {copy} & p=$!",
         # its output goes nowhere: osascript waits for whatever still holds its own
         f"( /bin/sleep {int(read_seconds)}; /bin/kill -9 $p ) >/dev/null 2>&1 & w=$!",
         "wait $p 2>/dev/null; c=$?",
-        f"/bin/kill $w 2>/dev/null; [ $c = 0 ] || exit {NOT_STAGED}",
+        "/bin/kill $w 2>/dev/null",
+        # only now: a shell just forked still has its parent's trap, and the one ended above would run it
+        "trap '/bin/rm -rf \"$s\"' EXIT",
+        f"[ $c = 0 ] || exit {NOT_STAGED}",
         f"h=$(/usr/bin/shasum -a 256 {copy}) || exit {NOT_STAGED}",
         f'if [ "${{h%% *}}" != {sha256} ]; then echo {q(NOT_THE_HELPER_SAID)} >&2; exit {NOT_THE_HELPER}; fi',
         f"/bin/chmod 0700 {copy} || exit {NOT_STAGED}",
@@ -356,6 +359,22 @@ def _program_files() -> str:
         ctypes.windll.ole32.CoTaskMemFree(path)
 
 
+def setups_left() -> list[Path]:
+    """The admin-only folders of setups that were stopped (a shutdown) before they removed theirs: by a run's exact
+    name, where only an administrator can make one. Never a link, nor the folder of a setup that may run now. The helper
+    removes them, at the next setup and at `uninstall` and `clean` (stage.rs clean, which looks again)."""
+    try:
+        parent = Path(_program_files()) if WINDOWS else Path(STAGE_MACOS).parent
+        with os.scandir(parent) as entries:
+            return sorted(Path(e.path) for e in entries
+                          if _STAGE_RUN[WINDOWS].fullmatch(e.name) and e.is_dir(follow_symlinks=False)
+                          and not e.is_junction()
+                          and abs(time.time() - e.stat(follow_symlinks=False).st_mtime) > STAGE_BUSY)
+    except (OSError, VpnError) as e:  # nothing to ask permission for then
+        applog.note(f"vpn: couldn't look for folders a stopped VPN setup left: {type(e).__name__}: {e}")
+        return []
+
+
 def prompt_note() -> str:
     """What the system's permission prompt shows, said before it shows: a prompt naming anything else isn't ours."""
     return t("backend.vpn.promptWindows") if WINDOWS else t("backend.vpn.promptMac")
@@ -365,7 +384,7 @@ def run_elevated(args: list[str]) -> tuple[int, str]:
     """Run the shipped helper with `args` as admin: Windows shows its UAC prompt, macOS asks your password. Blocking.
     The elevated step runs only a copy with the helper's SHA-256 built into this backend (windows_elevation,
     macos_elevation); the copy here is checked first too, so a changed one fails before any prompt. One at a time: a
-    second one's prompt comes after the first is done. (exit code, what it said)."""
+    second one's prompt comes after the first was answered (_run_osascript). (exit code, what it said)."""
     program = helper_program()
     if not program.exists():
         raise VpnError(t("backend.vpn.helperNotShipped", program=str(program)))
@@ -383,13 +402,38 @@ def run_elevated(args: list[str]) -> tuple[int, str]:
             if WINDOWS:
                 return _run_as_admin_windows(*windows_elevation(str(program), args, HELPER_SHA256, _system32(),
                                                                 windows_stage(_program_files())))
-            res = subprocess.run(macos_elevation(str(program), args, HELPER_SHA256), capture_output=True, text=True,
-                                 timeout=ELEVATED_SECONDS, env=dict(_OSASCRIPT_ENV))
-        return res.returncode, res.stderr.strip()[:300]
-    except subprocess.TimeoutExpired:  # nobody typed the password, or the setup hung
-        return TIMED_OUT, f"TimeoutExpired: not finished after {ELEVATED_SECONDS} seconds"
+            return _run_osascript(macos_elevation(str(program), args, HELPER_SHA256))
     except (OSError, subprocess.SubprocessError) as e:  # no osascript
         return -2, f"{type(e).__name__}: {e}"
+
+
+def _run_osascript(argv: list[str]) -> tuple[int, str]:
+    """Run osascript and wait for it, up to ELEVATED_SECONDS (nobody typed the password, or the setup hung). It isn't
+    killed then: its password prompt could stay open without it, and the root step it started runs on. Until it ends,
+    a later call starts none, so there is never a second prompt beside an open one."""
+    global _waiting
+    if _waiting is not None and _waiting.poll() is None:
+        return TIMED_OUT, "TimeoutExpired: an earlier setup's password prompt is still open, or that setup still runs"
+    _waiting = None
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                            text=True, errors="replace", env=dict(_OSASCRIPT_ENV))
+    try:
+        said = proc.communicate(timeout=ELEVATED_SECONDS)[1]
+    except subprocess.TimeoutExpired:
+        _waiting = proc
+        return TIMED_OUT, f"TimeoutExpired: not finished after {ELEVATED_SECONDS} seconds"
+    return osascript_result(proc.returncode, said)
+
+
+def osascript_result(code: int, said: str) -> tuple[int, str]:
+    """(exit code, message) of an osascript that ended. It exits with 1 whatever failed, and puts the script's own exit
+    code, or its own error (USER_CANCELED), in brackets at the very end of its message: read before a long message
+    (one with long paths) is cut to 300 characters, which keeps its start and its end."""
+    said = said.strip()
+    m = re.search(r"\((-?\d+)\)$", said)
+    if code and m:
+        code = int(m[1]) or code
+    return code, said if len(said) <= 300 else f"{said[:200]} ... {said[-95:]}"
 
 
 def install(gateways: list[str], domains: Iterable[str] = (), pins: Iterable[tuple[str, str]] = ()) -> None:
@@ -400,9 +444,9 @@ def install(gateways: list[str], domains: Iterable[str] = (), pins: Iterable[tup
         # report 20261215-c3f7fe: "permission was not given, or it failed" said neither; say which it was
         if declined(code, said):
             raise VpnError(t("backend.vpn.helperDeclined"))
-        if code == NOT_THE_HELPER or f"({NOT_THE_HELPER})" in said:
+        if code == NOT_THE_HELPER:
             raise VpnError(t("backend.vpn.helperNotOurs"))
-        if code == NOT_STAGED or f"({NOT_STAGED})" in said:
+        if code == NOT_STAGED:
             raise VpnError(t("backend.vpn.helperNotStaged"))
         if code == TIMED_OUT:
             raise VpnError(t("backend.vpn.helperTimedOut"))
@@ -446,12 +490,13 @@ def _applescript(text: str) -> str:
 
 
 CANCELLED = 1223  # Windows' ERROR_CANCELLED: No at the UAC prompt
+USER_CANCELED = -128  # osascript's: Cancel at the password prompt
 
 
 def declined(code: int, said: str) -> bool:
     """You said No at the permission prompt: Windows' UAC (CANCELLED), or macOS's password prompt (osascript's
     "User canceled. (-128)")."""
-    return code == CANCELLED or "(-128)" in said
+    return code in (CANCELLED, USER_CANCELED) or said.endswith(f"({USER_CANCELED})")
 
 
 def admin_result(started: bool, last_error: int, exit_code: int) -> tuple[int, str]:
@@ -463,9 +508,11 @@ def admin_result(started: bool, last_error: int, exit_code: int) -> tuple[int, s
     return last_error or 1, f"Windows didn't start it (error {last_error})"
 
 
-def _run_as_admin_windows(program: str, parameters: str) -> tuple[int, str]:
+def _run_as_admin_windows(program: str, parameters: str, seconds: int = ELEVATED_SECONDS) -> tuple[int, str]:
     """ShellExecuteEx with "runas" (the UAC prompt) for `program` (Windows' own, windows_elevation), then wait for
-    it: its exit code, or CANCELLED if you said No, or Windows' error if it didn't start (admin_result)."""
+    it: its exit code, or CANCELLED if you said No, or Windows' error if it didn't start (admin_result). The prompt
+    has been answered when the wait starts; a step not done after `seconds` is left to itself (TIMED_OUT: only an
+    administrator can end it), so it holds up no later one."""
     import ctypes
     from ctypes import wintypes
 
@@ -481,7 +528,9 @@ def _run_as_admin_windows(program: str, parameters: str) -> tuple[int, str]:
     if not shell.ShellExecuteExW(ctypes.byref(info)):
         return admin_result(False, ctypes.get_last_error(), 0)  # No at the prompt, or it didn't start
     kernel = ctypes.windll.kernel32
-    kernel.WaitForSingleObject(info.hProcess, 0xFFFFFFFF)
+    if kernel.WaitForSingleObject(info.hProcess, seconds * 1000) == 0x102:  # WAIT_TIMEOUT
+        kernel.CloseHandle(info.hProcess)
+        return TIMED_OUT, f"TimeoutExpired: not finished after {seconds} second{'' if seconds == 1 else 's'}"
     code = wintypes.DWORD()
     kernel.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
     kernel.CloseHandle(info.hProcess)

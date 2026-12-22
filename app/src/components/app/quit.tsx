@@ -19,6 +19,7 @@ const ASK_MS = 2000  // a backend that does not answer never keeps the window op
 const DISCONNECT_MS = 60_000
 const INFO_MS = 3000  // what a reset removes, for its question: shown without it when the backend is slow
 const RESET_MS = 60_000
+const PERMISSION_MS = 300_000  // more, when it asks the system for permission (backend: ELEVATED_SECONDS)
 
 /** p, or an Error saying what after ms. */
 const within = <T,>(p: Promise<T>, ms: number, what: string) =>
@@ -27,7 +28,7 @@ const within = <T,>(p: Promise<T>, ms: number, what: string) =>
 type Named = { id: string; name: string }
 /** What a reset keeps, when the backend doesn't say. */
 const kept = () => [t('app.quit.keptKeys', { path: '~/.ssh' }), t('app.quit.keptFiles')]
-type ResetInfo = { folders: string[]; clusters: string[]; kept: string[] }
+type ResetInfo = { folders: string[]; clusters: string[]; kept: string[]; note?: string }
 const isWindows = navigator.userAgent.includes('Windows')
 const isMac = navigator.userAgent.includes('Mac')
 const needsHelper = isWindows || isMac  // the VPN helper is a system service there
@@ -103,6 +104,7 @@ export function useQuit() {
   const resetAndQuit = useCallback(async (kind: 'reset' | 'uninstall') => {
     let erase = true
     let open = true  // the question is still up
+    let note = ''  // the permission the reset asks for, once the backend said so
     const run = async () => {
       open = false
       setDialog(<Dialog title={kind === 'reset' ? t('app.quit.resetting') : t('app.quit.uninstalling')} onClose={() => {}} width={420}>
@@ -114,7 +116,8 @@ export function useQuit() {
       const until = Date.now() + DISCONNECT_MS
       while (list.length && Date.now() < until && (await active()).length) await new Promise((ok) => setTimeout(ok, 500))
       try {
-        await within(call(kind === 'reset' ? 'app.reset' : 'app.uninstall', kind === 'reset' ? {} : { erase }), RESET_MS,
+        await within(call(kind === 'reset' ? 'app.reset' : 'app.uninstall', kind === 'reset' ? {} : { erase }),
+          RESET_MS + (kind === 'reset' && note ? PERMISSION_MS : 0),
           t('app.quit.noAnswer'))
       } catch (e) {
         setDialog(<Dialog title={kind === 'reset' ? t('app.quit.couldNotReset') : t('app.quit.couldNotUninstall')} onClose={close}
@@ -136,6 +139,7 @@ export function useQuit() {
               : null}</li>
         </ul>
         <p className="pt-3 text-sm text-dim">{t('app.quit.kept', { list: (info?.kept ?? kept()).join('; ') })}</p>
+        {kind === 'reset' && info?.note ? <p className="pt-3 text-sm">{info.note}</p> : null}
       </>
       setDialog(kind === 'reset'
         ? <AlertDialog title={t('app.quit.resetAsk')} keep={t('app.quit.keepAll')} act={t('app.quit.resetQuit')} onAct={run}
@@ -157,6 +161,7 @@ export function useQuit() {
     ask(null)
     const info = await within(call<ResetInfo>('app.reset_info'), INFO_MS, 'no answer')
       .catch(noted('Could not read what a reset removes', null))
+    note = info?.note ?? ''
     if (open && info) ask(info)
   }, [close, end])
 

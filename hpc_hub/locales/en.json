@@ -6759,7 +6759,9 @@
     },
     "reset": {
       "keptKeys": "Your SSH keys and known hosts ({path})",
-      "keptFiles": "Your files and jobs on the clusters"
+      "keptFiles": "Your files and jobs on the clusters",
+      "setupsWindows": "A VPN setup that was stopped left files only an administrator can remove. Windows asks whether to let “Windows Command Processor”, from the verified publisher Microsoft Windows, make changes. That is HPC Hub removing them. Choose No to leave them.",
+      "setupsMac": "A VPN setup that was stopped left files only an administrator can remove. macOS asks for your password for “osascript”, Apple's own script runner. That is HPC Hub removing them. Choose Cancel to leave them."
     },
     "connect": {
       "cancelled": "You cancelled the sign-in.",
