@@ -25,6 +25,8 @@ LAST = 30  # the same once one side has ended: time for the other to send its la
 HEAD_MAX = 16384  # bytes of CONNECT header
 MAX_CONNECTIONS = 64  # at once, per proxy
 MAX_WAITING = 64  # connections whose owner isn't known yet, or being turned down; more wait in the system's queue
+AT_WORK = 5  # seconds since its last byte in which a connection counts as at work, and isn't cut for a new one
+PLACE_WAIT = 5  # seconds for a connection that was cut to give its place back
 ACCEPT_PAUSE = 0.1  # seconds before accept is tried again after it failed (no file descriptor left just then)
 DRAIN_S, DRAIN_MAX = 0.3, 65536  # reading what's left before closing after an answer: seconds in all, and bytes
 OTHER_PORT = 443  # the only port other hosts are reached on (the sign-in pages are all https)
@@ -65,12 +67,14 @@ def open_upstream(host: str, port: int) -> socket.socket | None:
 
 class _Relay:
     """The browser and the far side, each one's bytes to the other. When one ends, the other is told and what it still
-    sends goes on, so the last bytes of a page arrive; it may then be quiet for LAST only."""
+    sends goes on, so the last bytes of a page arrive; it may then be quiet for LAST only, and is cut before that when
+    its place is needed (_Proxy._place)."""
 
     def __init__(self, browser: socket.socket, far: socket.socket):
         self.browser, self.far = browser, far
         self.last = time.monotonic()  # when a byte came, either way (one quiet side alone is a download)
         self.ended = False  # one side has ended
+        self.writing = False  # bytes are on their way to the browser, which can be slow to take them
 
     def run(self, first: bytes) -> None:
         """Until both directions have ended. first: what the browser sent with its header."""
@@ -102,12 +106,14 @@ class _Relay:
                 if until is None:
                     try:
                         self.far.sendall(chunk)
+                    except TimeoutError:  # it takes nothing for too long, but hasn't ended: nothing may be left out
+                        raise
                     except OSError:  # quiet: it ended, and what it sent before may still be on its way down
                         # read on: closing with the browser's bytes unread resets it, which can cost it the last ones
                         until, self.ended = time.monotonic() + LAST, True
                 chunk = self._read(self.browser)
         except OSError:  # quiet: the browser went away, or both were quiet
-            self._cut()
+            self.cut()
             return
         self._finish(self.far)
 
@@ -122,11 +128,18 @@ class _Relay:
                     chunk = b""
                 if not chunk:
                     break
+                self.writing = True
                 self.browser.sendall(chunk)
+                self.last = time.monotonic()
+                self.writing = False
         except OSError:  # quiet: the browser went away, or both were quiet
-            self._cut()
+            self.cut()
             return
         self._finish(self.browser)
+
+    def quiet(self) -> float:
+        """Seconds since it carried a byte."""
+        return 0.0 if self.writing else time.monotonic() - self.last
 
     def _finish(self, dst: socket.socket) -> None:
         self.ended = True
@@ -135,7 +148,7 @@ class _Relay:
         except OSError:  # quiet: already closed
             pass
 
-    def _cut(self) -> None:
+    def cut(self) -> None:
         for s in (self.browser, self.far):
             try:
                 s.shutdown(socket.SHUT_RDWR)
@@ -183,6 +196,8 @@ class _Proxy:
         self.target_port = target_port
         self.local_port = local_port
         self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self._relays: set[_Relay] = set()  # those that hold a place and carry bytes
+        self._relays_lock = threading.Lock()
         # its own: another user's connections must not take the places of yours
         self._waiting = threading.BoundedSemaphore(MAX_WAITING)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -217,7 +232,7 @@ class _Proxy:
     def _take(self, client: socket.socket) -> None:
         try:
             yours = loopback.sock_from_you(client, "key page proxy")
-            taken = yours and self._slots.acquire(blocking=False)
+            taken = yours and self._place()
             if not yours:
                 _turn_down(client)
             elif not taken:
@@ -227,6 +242,20 @@ class _Proxy:
             self._waiting.release()
         if taken:
             self._handle(client)
+
+    def _place(self) -> bool:
+        """One of the MAX_CONNECTIONS places. When all are taken, one of which a side has ended is cut for it: the
+        one that has been quiet the longest, never one at work. False: there is none."""
+        if self._slots.acquire(blocking=False):
+            return True
+        with self._relays_lock:
+            idle = [(quiet, id(r), r) for r in self._relays if r.ended and (quiet := r.quiet()) >= AT_WORK]
+            if not idle:
+                return False
+            idlest = max(idle)[2]
+            self._relays.discard(idlest)  # another connection that comes now takes the next one's
+        idlest.cut()
+        return self._slots.acquire(timeout=PLACE_WAIT)
 
     def _head(self, client: socket.socket) -> tuple[bytes, bytes] | None:
         """The CONNECT header and whatever the browser sent after it, within TIMEOUT and HEAD_MAX; None: it
@@ -273,7 +302,7 @@ class _Proxy:
         return upstream, b"" if upstream else b"403 Forbidden"
 
     def _handle(self, client: socket.socket) -> None:
-        upstream = None
+        upstream = relay = None
         try:
             got = self._head(client)
             if got is None:
@@ -294,10 +323,15 @@ class _Proxy:
                 _answer(client, status)
                 return
             client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-            _Relay(client, upstream).run(rest)  # rest: the start of the TLS handshake, sent with the header
+            relay = _Relay(client, upstream)
+            with self._relays_lock:
+                self._relays.add(relay)
+            relay.run(rest)  # rest: the start of the TLS handshake, sent with the header
         except OSError:  # quiet: the browser closed the connection, or took too long
             pass
         finally:
+            with self._relays_lock:
+                self._relays.discard(relay)
             self._slots.release()
             for s in (client, upstream):
                 if s is not None:
