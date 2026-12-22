@@ -2,16 +2,21 @@
 
 The job starts TurboVNC (as Open OnDemand's desktop does; TigerVNC's vncserver works too) in the foreground, so the
 desktop ends with the job. VNC listens on a socket file in the desktop's private folder only (no TCP port), with a
-password made for this desktop.
-In front of it a small gate (GATE, python3) listens on the node for HPC Hub: a connection gets through only after it
-sent the gate's key, 40 random letters and digits (a VNC password has 8 characters at most). The password, the key
-and the display and port they got are kept in ~/.hpc-hub/desktop/<job>/, where only you can read them (never in the
-job's log); HPC Hub forwards the gate's port over SSH and the viewer connects through vnc_bridge, which sends the key.
+password made for this desktop. HPC Hub's viewer (through vnc_bridge) reaches that socket file over the SSH login:
+ssh from the login to the node, and there RELAY joins the stream to it (relay_command), so no port on the node is
+needed at all.
+Where a cluster doesn't let that through, a small gate (GATE, python3) listens on the node instead: a connection gets
+through only after it sent the gate's key, 40 random letters and digits (a VNC password has 8 characters at most).
+HPC Hub forwards the gate's port over SSH and vnc_bridge sends the key first. The password, the key and the display
+and port they got are kept in ~/.hpc-hub/desktop/<job>/, where only you can read them (never in the job's log).
 
 body(...) is the job's script; status_command(job) / status(job, out) read how far it got."""
 
+import base64
 import re
+import shlex
 
+from ..core.ssh import NODE_SSH
 from ..core.text import t
 from .sbatch import BATCH_DIR
 from .slurm import STILL_ON
@@ -141,6 +146,56 @@ while True:
 GATE = GATE_SCRIPT % (GATE_SECONDS, GATE_WAITING)
 
 
+# The way in that needs no gate: run on the cluster's login, ssh takes it to the node, where this relay joins its
+# input and output to VNC's socket file, which only you can open (python3 3.6 and newer). argv[1]: the socket file.
+RELAY = r"""import os, socket, sys, threading
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(sys.argv[1])
+
+
+def up():
+    try:
+        while True:
+            data = os.read(0, 65536)
+            if not data:
+                break
+            s.sendall(data)
+        s.shutdown(socket.SHUT_WR)
+    except OSError:
+        s.close()
+
+
+threading.Thread(target=up, daemon=True).start()
+try:
+    while True:
+        data = s.recv(65536)
+        if not data:
+            break
+        view = memoryview(data)
+        while view:
+            view = view[os.write(1, view):]
+except OSError:
+    pass
+os._exit(0)
+"""
+# A node that dies under an open viewer: without this the login's ssh to it waits as long as TCP does (for good when
+# the node only hangs) and holds one of the login's sessions, also after HPC Hub closed the stream
+NODE_ALIVE = "-o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+NODE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
+
+
+def relay_command(node: str, job_id: str) -> str:
+    """The command, run on the login, whose input and output are the desktop's VNC (RELAY on node). -I: ssh starts it
+    in your home, and a threading.py there (or on a PYTHONPATH) must not stand in for Python's own. One line, run by
+    sh: a csh login shell can't take a quoted text of several lines."""
+    if not NODE_NAME.fullmatch(node or "") or not (job_id or "").isdigit():
+        raise ValueError(t("backend.jobs.badIdWords"))
+    relay = f"import base64; exec(base64.b64decode('{base64.b64encode(RELAY.encode()).decode()}'))"
+    script = ('py=$(command -v python3 || echo /usr/libexec/platform-python); '
+              f'exec "$py" -I -c "{relay}" "$HOME/{DIR}/{int(job_id)}/vnc.sock"')
+    return f"exec {NODE_SSH} {NODE_ALIVE} -- {shlex.quote(node)} {shlex.quote(f'exec sh -c {shlex.quote(script)}')}"
+
+
 def body(width: int = 1600, height: int = 900) -> str:
     """The job: a one-time password, the desktop's start script, then TurboVNC in the foreground."""
     width, height = max(640, min(int(width), 7680)), max(480, min(int(height), 4320))
@@ -148,6 +203,7 @@ def body(width: int = 1600, height: int = 900) -> str:
 umask 077
 d="$HOME/{DIR}/$SLURM_JOB_ID"
 mkdir -p "$d"
+chmod 700 "$d"  # also when it was there already, or the home folder hands down its own rights
 vnc=""
 for c in {TURBOVNC} "$(command -v vncserver 2>/dev/null)"; do
   [ -n "$c" ] && [ -x "$c" ] && {{ vnc=$c; break; }}

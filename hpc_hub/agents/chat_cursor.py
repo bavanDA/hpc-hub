@@ -38,6 +38,7 @@ MODES = False  # Cursor's Shift+Tab goes Agent, Plan, Debug, Ask: not Claude's m
 READ_HOLD = 3  # seconds: a Grok Build message's last pieces in a file written this recently wait for the next read
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string
+WORDS_MAX = 400_000  # of what you and the agent say, a plan, a command: read and copied whole (chat_view.py)
 TAG = re.compile(r"^hpchub-cursor-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 
 # Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since}. Prints one JSON object; each
@@ -53,8 +54,8 @@ def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (o
             pass
     return sorted(out)
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
-READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
-HOLD = float(sys.argv[4]) if len(sys.argv) > 4 else 0
+READ_MAX, STRING_MAX, WORDS_MAX = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[5])
+HOLD = float(sys.argv[4])
 data_dir = os.environ.get("CURSOR_DATA_DIR", "").strip() or os.path.expanduser("~/.cursor")
 root = os.path.realpath(os.path.join(data_dir, "projects"))
 grok_home = os.environ.get("GROK_HOME", "").strip() or os.path.expanduser("~/.grok")
@@ -75,13 +76,17 @@ def piece(d):
         if isinstance(x, dict) and isinstance(x.get("sessionUpdate"), str):
             return x["sessionUpdate"].endswith("_chunk")
     return False
-def shrink(v):
+WHOLE = ("text", "command")
+def shrink(v, key="", out=False):  # out: inside what a tool gave back
     if isinstance(v, str):
-        return v if len(v) <= STRING_MAX else v[:STRING_MAX] + "\n[%d more characters]" % (len(v) - STRING_MAX)
+        most = WORDS_MAX if key in WHOLE and not out else STRING_MAX
+        return v if len(v) <= most else v[:most] + "\n[%d more characters]" % (len(v) - most)
     if isinstance(v, list):
-        return [shrink(x) for x in v]
+        return [shrink(x, key, out) for x in v]
     if isinstance(v, dict):
-        return dict((k, shrink(x)) for k, x in v.items())
+        tool = str(v.get("sessionUpdate")).startswith("tool_call")
+        return dict((k, shrink(x, "text" if k == "content" and "role" in v else k,
+                               out or tool and k in ("content", "rawOutput"))) for k, x in v.items())
     return v
 def chats(folder, tag):
     return [p for p in glob.glob(os.path.join(folder, tag + "*", tag + "*.jsonl")) if ours(p)]
@@ -269,7 +274,7 @@ def models(ssh: SshMaster) -> list[dict]:
 
 def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0) -> str:
     args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset, "since": since}).encode()).decode()
-    return f"python3 -I -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {READ_HOLD}"
+    return f"python3 -I -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {READ_HOLD} {WORDS_MAX}"
 
 
 def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:

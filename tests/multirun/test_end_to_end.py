@@ -113,8 +113,8 @@ class Lab:
         (self.project / ".gitignore").write_text("data/\n")
         (self.project / "data" / "input.txt").write_text("ACGT\n")
         monkeypatch.setattr(store, "PROJECTS_FILE", tmp / "projects.toml")
-        # each cluster's shared list of projects is in its own home here, whatever ran before
-        monkeypatch.setattr(project_list, "_homes", {cid: str(self.home(cid)) for cid in sessions})
+        # each cluster's shared list of projects is in its own home here (each lab signs in anew, and the home folder is
+        # kept by sign-in), whatever ran before
         monkeypatch.setattr(project_list, "_synced", {})
         store.save([Project("genes", "wulver", str(self.project))], store.PROJECTS_FILE)
         # hpchub and its skill on each cluster, as the app's Run on several clusters puts them
@@ -265,7 +265,10 @@ def test_a_run_from_the_agents_first_question_to_stop(lab):
     assert visits.visit(api._up()) == 0 and visits.load() == {}  # nothing left to visit
     # the Jobs page finds the run in the project, and no other: the projects are this test's own
     assert {p.path for p in store.load(store.PROJECTS_FILE)} <= {str(lab.project), str(clone), "~/genes"}
-    assert [r["id"] for r in api.runs()["runs"]] == [rid]
+    listed = api.runs()
+    assert [r["id"] for r in listed["runs"]] == [rid], "\n".join(  # what each listed run is, when one is too many
+        f"{r['id']} folder={r['folder']} created={r['created']} jobs={r['jobs']} clusters={r['clusters']}"
+        for r in listed["runs"])
 
 
 def test_a_no_in_the_app_runs_nothing(lab):

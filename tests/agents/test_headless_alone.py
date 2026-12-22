@@ -95,10 +95,10 @@ def test_it_never_edits_the_folders_agent_files(name):
     assert after(args, "--permission-mode") == ["acceptEdits"]
 
 
-def test_the_watcher_may_commit_and_look_at_jobs_but_never_send_or_cancel_them():
+def test_the_watcher_may_look_at_jobs_but_never_commit_send_or_cancel_them():
     [allowed] = after(claude_args("a run's watcher"), "--allowedTools")
     tools = allowed.split(",")
-    assert {"Bash(git add:*)", "Bash(git commit:*)", "Bash(squeue:*)", "Bash(sacct:*)"} <= set(tools)
+    assert set(tools) == {"Bash(scontrol show:*)", "Bash(squeue:*)"}  # watch.sh commits what it leaves
     assert not [x for x in tools if x.startswith(("Bash(sbatch", "Bash(scancel", "Bash(git push", "Bash(git pull"))]
     # git diff and git log write a file of any name (--output), past the denied agent files
     assert not [x for x in tools if x.startswith(("Bash(git diff", "Bash(git log"))]

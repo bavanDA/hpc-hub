@@ -9,12 +9,26 @@ from pathlib import Path
 
 import pytest
 
+from hpc_hub.core import remote_shell
 from hpc_hub.core.config import AgentSettings, ClusterConfig, ComputeProfile
 from hpc_hub.multirun import ops, run_files
 from tests.multirun.world import RUN, git, jobs, make_fakes, system_path
 
 pytestmark = pytest.mark.skipif(not shutil.which("git"), reason="needs git")
 NAME = f"hpc-hub-run-{RUN}-"
+
+
+def test_the_setup_of_a_run_with_many_jobs_fits_in_one_command():
+    """It goes to the cluster as one argument, which Linux ends at 128 KiB; past remote_shell.LONGEST it would go
+    without the wrapper that every login shell reads."""
+    many = [{"name": f"train-seed-{i:04d}", "script": "scripts/train_model.sh", "minutes": 240, "cpus": 8,
+             "args": f"--config configs/experiment_a.yaml --seed {i} --out results/seed_{i}"} for i in range(500)]
+    run = {"id": RUN, "project": "genes", "created": 1790000000, "jobs": many,
+           "clusters": [{"id": c, "rank": n, "folder": "~/genes"} for n, c in enumerate(("wulver", "expanse"), 1)]}
+    plan = {"clusters": [{"id": c["id"], "eligible": True, "order": [j["name"] for j in many],
+                          "nice": {j["name"]: i * 10 for i, j in enumerate(many)}} for c in run["clusters"]]}
+    script = ops.source_script(run, "~/genes", run_files.repo_files(run, plan))
+    assert remote_shell.line(script) != script, len(script)
 
 
 class LocalSsh:

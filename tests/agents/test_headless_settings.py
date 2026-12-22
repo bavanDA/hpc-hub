@@ -121,6 +121,26 @@ def test_the_folders_claude_md_files_stay_as_they_are(world):
     assert denied(world.home) == [top, below] and denied(world.project / "out") == [top, below]
 
 
+@pytest.mark.parametrize("cwd, out, open_", [
+    ("runs/r1/fix/g00", "runs/r1/agent-out", True), ("runs/r1/fix/g00/src", "runs/r1/agent-out", True),
+    ("runs/r1", "runs/r1/agent-out", False), ("runs/r1/fix", "runs/r1/agent-out", False),
+    ("runs/r1/fix/g00", "runs/r2/agent-out", False), ("runs/r1/sync", "runs/r1/agent-out", False),
+    ("runs/r1/fix/g00", "runs/r1/logs", False), ("schedules/fix/x", "schedules/agent-out", False),
+    ("asks/a1/fix/x", "asks/a1/agent-out", False), ("runs/r1/fix/g00", "", False)])
+def test_of_hpc_hubs_folder_a_run_may_change_only_the_copy_made_for_it(world, cwd, out, open_):
+    hub = world.home / ".hpc-hub"
+    (hub / cwd).mkdir(parents=True)
+    if out:
+        (hub / out).mkdir(parents=True, exist_ok=True)
+    line = ask_all.headless(CLAUDE, ON, '"$HOME/prompt.md"')
+    res = subprocess.run(["bash", "-c", line], cwd=hub / cwd, timeout=60, capture_output=True, text=True,
+                         env={**world.env, "OUT": str(hub / out) if out else ""})
+    assert res.returncode == 0, res.stderr
+    denied = json.loads((world.home / "settings-given").read_text())["permissions"]["deny"]
+    kept = any(fits("/" + r[len("Edit("):-1].lstrip("/"), hub / cwd / "job.sh") for r in denied)
+    assert kept == (not open_), denied
+
+
 def fits(rule, path):
     """Whether a rule headless.py writes is for this path, read as Claude reads one: without regard to case."""
     parts = re.findall(r"\\.|\[(?:\\.|[^\]\\])*\]|\*\*|\*|.", re.sub(r"/\*\*$", "", rule))
@@ -588,13 +608,22 @@ def test_a_module_in_the_project_folder_is_never_run(world, name, shared):
         assert started == (not shared), res.stderr
 
 
+# python by its name, in $py or from $(python), then a script or any option but -I. Between the two: spaces, line
+# breaks, and the quotes, commas and f of Python code that puts the command together
+NOT_ALONE = re.compile(r"""(?:\bpython3?(?:\.\d+)?|\$\{?py\}?)\)?(?:[\s\\"',]|\bf(?=["']))+(?:-(?!I\b)|\$|~/)""")
+
+
+def not_alone(text: str) -> list[int]:
+    """The lines where a python starts without -I as its first option. Whole lines of comment don't count."""
+    code = "\n".join("" if re.match(r"\s*#", x) else x for x in text.splitlines())
+    return [code.count("\n", 0, m.start()) + 1 for m in NOT_ALONE.finditer(code)]
+
+
 def test_every_python_started_on_the_cluster_leaves_the_current_folder_out():
     """python3 -c puts the current folder first on its import path, and PYTHONPATH may name it: always -I."""
     found = []
     for f in Path(hpc_hub.__file__).parent.rglob("*"):
-        if f.is_file() and f.suffix in (".py", ".sh", ""):
-            for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                if re.search(r"""(\bpython3?|"\$py"|platform-python) +(-c|-m|\\?"\$|~/|\$HOME)""", line) \
-                        and not re.match(r'\s*(#|""")', line) and "python -m hpc_hub.api" not in line:
-                    found.append(f"{f.name}:{n}: {line.strip()[:100]}")
+        if f.is_file() and f.suffix in (".py", ".sh", ".yaml", ""):
+            text = f.read_text(encoding="utf-8", errors="replace").replace("python -m hpc_hub.api", "")  # the app's own
+            found += [f"{f.name}:{n}: {text.splitlines()[n - 1].strip()[:100]}" for n in not_alone(text)]
     assert found == [], found

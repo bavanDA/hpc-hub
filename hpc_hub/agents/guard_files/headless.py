@@ -308,8 +308,13 @@ def within(real, folder):
 
 
 def in_own(cwd, out):
-    """Whether the run works in the agent's own folder (the backup scan), which lies below ~/.hpc-hub."""
-    return bool(out) and (cwd == out or within(cwd, out))
+    """Whether the run works in a folder below ~/.hpc-hub that is there for the agent: its own one (the backup scan),
+    or the copy of the project a run's watcher made for it (multirun/bin/watch.sh: ~/.hpc-hub/runs/<run>/fix/<job>,
+    beside its own folder agent-out). Nothing else of ~/.hpc-hub is."""
+    run, name = os.path.split(out)
+    copies = os.path.join(run, "fix")
+    is_run = os.path.dirname(run) == os.path.realpath(os.path.expanduser("~/.hpc-hub/runs"))
+    return bool(out) and (cwd == out or within(cwd, out) or is_run and name == "agent-out" and within(cwd, copies))
 
 
 def codex_text(name):

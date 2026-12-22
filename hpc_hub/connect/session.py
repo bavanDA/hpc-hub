@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from ..compute import limits
 from ..compute.slurm import Allocation, StopFailed
-from ..core import applog, people, tunnels
+from ..core import applog, people, ssh_keys, tunnels
 from ..core.config import ClusterConfig
 from ..core.credentials import Login
 from ..core.paths import log_dir
@@ -24,12 +24,27 @@ from .messages import (
     banner_link,
     duo_account_off,
     duo_account_off_message,
+    duo_denied_message,
+    duo_said_no,
+    duo_sends,
+    duo_unclear_message,
     login_refused,
     maintenance_message,
     maintenance_notice,
+    must_change_message,
     plain,
+    says_expired,
 )
-from .network import cancel_with, last_failure, link_works, network_name, reachable, route_device, ssh_greets
+from .network import (
+    cancel_with,
+    hears_nothing,
+    last_failure,
+    link_works,
+    network_name,
+    reachable,
+    route_device,
+    ssh_greets,
+)
 from .nodes import NodesMixin
 from .state import State
 from .vpn import NeedsWebLogin, Vpn, VpnError
@@ -59,6 +74,8 @@ class Listener(Protocol):
 LOST = t("backend.connect.lost")
 RIDE_OUT = 240.0  # longest wait for the login from before a drop to answer again (ssh gives up on it sooner)
 RIDE_POLL = 5.0
+VPN_SILENT = 30.0  # the VPN may carry nothing this long, its server answering, before (and after) the one nudge
+HEAR = 8.0  # seconds for the login node to answer through the VPN, before that try counts as silence
 SSO_USER = "hpc-hub:sso-username"
 SSO_PASS = "hpc-hub:sso-password"
 SSO_PUSH = "hpc-hub:sso-push"  # the sign-in window (sso.py) got to Duo: its push is on the way
@@ -102,6 +119,9 @@ class ClusterSession(NodesMixin):
         self.auto = False  # this sign-in was started by HPC Hub itself after the connection dropped (api/reconnect)
         self.waiting = False  # dropped, and will connect again by itself once the network is back
         self.quiet = False  # that try asks nothing: the phone app is out of sight (api/reconnect, api/away)
+        self.lost_why = ""  # why the connection was lost, for the card and a report: a Text with nothing private in it
+        self._check_why = ""  # what the last connection check found, for mark_lost
+        self._vpn_silent = False  # this try found that the VPN runs but carries nothing (_login_still_open)
         self.held = False  # a quiet try needed a new sign-in: it goes on when you open the phone app again
         self.wrong_password = False  # the last sign-in failed because the password was refused
         self.needs_password = False  # the last sign-in (reconnecting by itself) had no password and asked nobody
@@ -158,6 +178,8 @@ class ClusterSession(NodesMixin):
         self.duo_for = duo_for if state == State.DUO else ""
         if state != State.DUO:
             self._duo_over()
+        if state == State.CONNECTED:
+            self.lost_why = ""
         if state != State.ALLOCATING:
             self.waiting_job = self.waiting_start = self.waiting_reason = ""
         self.listener.state_changed(self)
@@ -226,7 +248,7 @@ class ClusterSession(NodesMixin):
                 return
             self.auto = auto
             self.quiet = auto and quiet
-            self.held = False
+            self.held = self._vpn_silent = False
             if auto:
                 self._log("Connecting again by itself after the connection dropped")
             self._cancel.clear()
@@ -349,18 +371,23 @@ class ClusterSession(NodesMixin):
 
     def healthy(self) -> bool:
         """Blocking check; run off the UI thread. Each way it fails says so in the log (2026-12-06: a connection
-        marked lost never said why)."""
+        marked lost never said why), and keeps it for the card in words of its own: the log's may hold an address, a
+        user name or a path."""
+        self._check_why = ""
         if self.vpn_used and not self.vpn.is_active():
             self._log("Connection check: the VPN is down")
+            self._check_why = t("backend.connect.lostWhy.vpnDown")
             return False
         if self.vpn_only:
             return self.vpn_used
         ssh = self.ssh
         if not ssh:
             self._log("Connection check: there is no SSH login")
+            self._check_why = t("backend.connect.lostWhy.loginEnded")
             return False
         if not ssh.alive():
             self._log("Connection check: the SSH login has ended")
+            self._check_why = t("backend.connect.lostWhy.loginEnded")
             return False
         for attempt in range(2):  # after sleep the master can look alive while its link is dead
             try:
@@ -368,10 +395,13 @@ class ClusterSession(NodesMixin):
                 if res.returncode == 0:
                     return True
                 why = f"a test command failed (exit code {res.returncode}): {(res.stderr or '').strip()[:200]}"
+                said = t("backend.connect.lostWhy.checkFailed")
             except subprocess.TimeoutExpired:
                 why = "the cluster didn't answer in 15 s"
+                said = t("backend.connect.lostWhy.noAnswer")
             except OSError as e:
                 why = f"a test command failed: {e}"
+                said = t("backend.connect.lostWhy.checkFailed")
             self._log(f"Connection check {attempt + 1} of 2: {why}")
             if attempt == 0:
                 # the phone only: a tunnel it started gets SIGUSR2 (vpn_android). On a computer the extra VPN check
@@ -388,11 +418,13 @@ class ClusterSession(NodesMixin):
                 if self.ssh is not ssh:  # connected again meanwhile: a new login, not a lost one
                     self._log("Connection check: a new SSH login was made meanwhile, so the connection holds")
                     return True
+        self._check_why = said
         return False
 
     def mark_lost(self) -> None:
         if self.state != State.CONNECTED:
             return
+        self.lost_why = self._check_why
         self._set(State.ERROR, LOST)
         lost = getattr(self.listener, "lost", None)  # the app connects again by itself (api/reconnect.py)
         if lost:
@@ -442,12 +474,24 @@ class ClusterSession(NodesMixin):
         duo_off: list[str] = []
         down: list[str] = []  # the banner said the cluster is down for maintenance: it refuses every password
         links: list[str] = []  # web addresses in the sign-in's lines: the maintenance page
+        # the questions after the password (Duo, a code). A sign-in refused after one isn't called a wrong password:
+        # it is Duo's no (a denied push) or a wrong code, or it can't be told (see below)
+        past: list[str] = []
+        after_past: list[str] = []  # the password asked again after such a question
+        expired: list[str] = []  # the password was right but has expired: PAM asks for a new one
+        duo_no: list[str] = []  # Duo said no in words ("Login request denied."), e.g. after an automatic push
 
         def ssh_log(line: str) -> None:
             if url := banner_link(line):
                 links.append(url)
             if not duo_off and duo_account_off(line):
                 duo_off.append(line)
+            if not expired and says_expired(line):
+                expired.append(line)
+            if why := duo_said_no(line):  # Duo's no, said (OpenSSH shows it now that its debug1 is read: ssh.py)
+                duo_no.append(why)
+            if duo_sends(line) and handler_state[prompts.PASSWORD]:
+                past.append(prompts.DUO)
             if not down and (said := maintenance_notice(line)):
                 down.append(said)
             self._log(line)
@@ -478,18 +522,32 @@ class ClusterSession(NodesMixin):
                 self._set(State.DUO, t("backend.connect.signInVpnThenDuo"), "vpn")
                 return vpn_login.password if vpn_login else None
             kind = prompts.classify(prompt)
+            # an sshd can put Duo's no in front of its next question
+            duo_no.extend(why for line in prompt.splitlines() if (why := duo_said_no(line)))
+            if kind == prompts.CHANGE and handler_state[prompts.PASSWORD]:
+                expired.append(prompt)
+                self._log("The cluster took the password but wants it changed (it has expired); HPC Hub stops here")
+                return None
             code_login = self.cfg.second_factor == "code"  # then any other question is the code
             if kind == prompts.CODE or (code_login and kind in (prompts.DUO, prompts.UNKNOWN)):
+                if handler_state[prompts.PASSWORD]:
+                    past.append(prompts.CODE)
                 self._set(State.SIGNING_IN, t("backend.connect.typeAuthenticatorCode"))
                 return asking(self.listener.code(self, prompt))
             if kind == prompts.DUO:
+                if handler_state[prompts.PASSWORD]:
+                    past.append(prompts.DUO)
                 handler_state[kind] += 1
                 return self._duo(prompt, handler_state[kind], asking, step="ssh")
             if kind in handler_state:
                 handler_state[kind] += 1
                 if handler_state[kind] > 1:
                     self._log(f"{kind} asked again; stopping to avoid lockout")
-                    if kind == prompts.PASSWORD and ssh_login.password and not duo_off and not down:
+                    if kind == prompts.PASSWORD and past:
+                        after_past.append(past[-1])
+                        self._log(f"The password was asked again after {past[-1]}")
+                    elif (kind == prompts.PASSWORD and ssh_login.password and not duo_off and not down
+                          and not expired):
                         self.wrong_password = True
                     return None
                 password = self._password(ssh_login, "ssh")
@@ -509,6 +567,9 @@ class ClusterSession(NodesMixin):
                 self.vpn_used = self.cfg.vpn.enabled and self.vpn.is_active()
                 self._log("Still signed in to the cluster, so no Duo this time")
                 self._after_login()
+                return
+            if self._vpn_silent:
+                self._stop_for_the_vpn()
                 return
         if self.quiet and not self.is_server:  # nothing that could ask for Duo by itself (api/reconnect.py);
             self._hold()  # a server's key asks nothing, so it signs in again by itself
@@ -579,6 +640,9 @@ class ClusterSession(NodesMixin):
                             raise
                         self.wrong_password = False  # ended by you, whatever it asked last
                         handler_state.update({prompts.PASSWORD: 0, prompts.DUO: 0})
+                        past.clear()
+                        after_past.clear()
+                        duo_no.clear()  # it was about the push before
                 self._duo_over()  # approved: the card still says Duo while the limits are read
                 self._log("SSH session ready")
                 duo_pushes.answered(self.cfg.id)
@@ -598,6 +662,33 @@ class ClusterSession(NodesMixin):
                     page = next((u for u in links if "maint" in u.lower()), links[0] if links else "")
                     self._fail(maintenance_message(self.cfg, down[0]), link=page)
                     return
+            if expired and not self.needs_password:
+                self.wrong_password = False
+                if not self._cancel.is_set():
+                    self._fail(must_change_message(self.cfg))
+                    return
+            said_no = duo_no or [why for line in errors if (why := duo_said_no(line))]
+            again = handler_state[prompts.PASSWORD] > 1
+            duo_last = bool(past) and past[-1] == prompts.DUO
+            refused = again or "permission denied" in message(e).lower()  # not a drop, nor a sign-in out of time
+            after = after_past or (said_no and (again or duo_last)) or (duo_last and refused)
+            if after and not self.needs_password and not self._cancel.is_set():
+                self.wrong_password = False
+                if after_past and after_past[-1] == prompts.CODE:
+                    self._log("The password was right (the code came after it), so it is kept")
+                    self._fail(t("backend.connect.codeRefused", name=self.cfg.name))
+                elif said_no and said_no[-1] == "timeout":
+                    self._log("Duo's request timed out after the right password")
+                    self._fail(t("backend.connect.duoTooSlow"))
+                elif said_no:
+                    self._log("Duo said no after the right password (a denied or unanswered push)")
+                    self._fail(duo_denied_message(self.cfg))
+                else:
+                    # a push refused without Duo's words getting here, or a password refused by a cluster that asks Duo
+                    # even after a wrong one: said as either, the password is kept, and nothing is tried again
+                    self._log("Refused after Duo, with no word on why (the Duo request or the password)")
+                    self._fail(duo_unclear_message(self.cfg))
+                return
             if self.wrong_password:
                 self._refused("ssh")
             if self.needs_password and not self._cancel.is_set():
@@ -625,7 +716,16 @@ class ClusterSession(NodesMixin):
     def _login_still_open(self, live) -> bool:
         """The login answers. After a drop (auto) it is given time: through a short sleep the cluster keeps it open,
         and it answers again once the network (and the VPN) are back. So it is waited for while its ssh still waits
-        for the cluster (ServerAlive*, a few minutes), and Duo is asked only when it is really gone."""
+        for the cluster (ServerAlive*, a few minutes), and Duo is asked only when it is really gone.
+
+        A VPN can run and carry nothing (2026-12-15: after a Wi-Fi blip its link to the VPN server was up, but no
+        data came through), and then the login can't answer however long it is waited for. So once the VPN has been
+        silent for VPN_SILENT while its server answers, openconnect is told once to reconnect with the sign-in it
+        has; after as long again without data the wait ends (_stop_for_the_vpn). Before that it is left alone: right
+        after a wake or on another Wi-Fi it gets back in by itself, and touching it then cost the VPN and a Duo push
+        (2026-12-16). One that can't be told (Windows, the computer's own VPN) is named, and waited for all the time:
+        getting back in by itself is all it can do, and then the login needs no Duo. Nobody is asked for Duo in here,
+        so a slow approval is never taken for a silent VPN."""
         if link_works(live):
             return True
         why = last_failure()
@@ -636,14 +736,84 @@ class ClusterSession(NodesMixin):
         self._set(State.SIGNING_IN, t("backend.connect.pickingUpLogin"))
         self._log("Waiting for the login from before the drop to answer again (no Duo if it does)")
         deadline = time.monotonic() + RIDE_OUT
+        since = None  # since when the VPN carries nothing (None: it does, or that can't be told)
+        told: bool | None = None  # whether the VPN could be told to reconnect (None: not tried yet)
+        named, before = False, self.lost_why  # the card names the VPN while it is waited for
         while time.monotonic() < deadline and not self._cancel.is_set():
+            began = time.monotonic()
+            if not self._vpn_carries_nothing():
+                since = None
+                if named and not self._cancel.is_set():
+                    named, self.lost_why = False, before
+                    self._set(State.SIGNING_IN, t("backend.connect.pickingUpLogin"))
+            elif since is None:
+                since = began
+                self._log(f"The VPN is on and its server answers, but nothing comes through it from {self.cfg.host}")
+            elif time.monotonic() - since >= VPN_SILENT:
+                if told:
+                    self._vpn_silent = True
+                    return False
+                if told is None:
+                    told, since = self._nudge_vpn(), time.monotonic()
+                if not told and not named:
+                    named, self.lost_why = True, t("backend.connect.lostWhy.vpnSilent")
+                    self._set(State.SIGNING_IN, t("backend.connect.vpnSilentWaiting"))
             time.sleep(RIDE_POLL)
             if not live.alive():
                 self._log("The cluster ended that login; signing in again")
                 return False
             if link_works(live):
                 return True
+        self._vpn_silent = named and not self._cancel.is_set()
         return False
+
+    def _vpn_carries_nothing(self) -> bool:
+        """The login went through a VPN that runs, whose own server answers from here, but only silence comes back
+        from the login node through it. With no network (asleep, between two Wi-Fis, a Wi-Fi's sign-in page) the VPN
+        server doesn't answer either: that is not the VPN's fault, so False. False too when it can't be told (the
+        login node refused or hung up), or you stopped it: then the login is waited for as ever."""
+        if not (self.cfg.vpn.enabled and self.vpn_used and self.cfg.host):
+            return False
+        port = self.cfg.port or 22
+        try:
+            with cancel_with(self._cancel.is_set):
+                if not self.vpn.is_active():
+                    return False
+                local = tunnels.local_port(self.cfg.host, port)
+                host, port = ("127.0.0.1", local) if local else (self.cfg.host, port)
+                if not hears_nothing(host, port, timeout=HEAR, forwarded=bool(local)):
+                    return False
+                gateway = self.cfg.vpn.gateway
+                gw = urlsplit(gateway if "//" in gateway else "//" + gateway)
+                return (bool(gw.hostname) and vpn_sso.gateway_answers(gw.hostname, gw.port or 443)
+                        and not self._cancel.is_set())
+        except (OSError, ValueError, VpnError, subprocess.SubprocessError) as e:
+            self._log(f"Couldn't tell whether the VPN carries data ({e}); waiting for the login from before")
+            return False
+
+    def _nudge_vpn(self) -> bool:
+        """Tell HPC Hub's own openconnect, once, to drop its link and get back in with the sign-in it has: no Duo, and
+        the login through it goes on. False: not told. The computer's VPN is never touched, and Windows has no way
+        to tell it."""
+        if self._own_vpn() and self.vpn.nudge():
+            self._log("Told the VPN to reconnect with the sign-in it has (no Duo)")
+            return True
+        self._log("This VPN can't be told to reconnect, so HPC Hub waits for it to do that by itself")
+        return False
+
+    def _stop_for_the_vpn(self) -> None:
+        """A try by itself found the VPN silent, before and after the nudge (or, where it can't be told, to the end of
+        the wait): say so and leave the rest to you. Starting the VPN again ends the login inside it, so SSH's Duo
+        would follow: only Reconnect does that. The VPN and the login stay as they are, so a VPN that wakes up later
+        still gives the login back with no Duo."""
+        self._log("The VPN is still on but nothing comes through it, so HPC Hub stops waiting. Reconnect starts the "
+                  "VPN again; if that doesn't help, the cluster itself may be down")
+        self.lost_why = t("backend.connect.lostWhy.vpnSilent")
+        self.held = self.quiet  # the phone, out of sight: it goes on when you open HPC Hub (a try in sight ends here)
+        self._set(State.ERROR, LOST)
+        held = getattr(self.listener, "held", None)
+        if self.held and held:
+            held(self)
 
     def _hold(self) -> None:
         """A quiet try (by itself after a drop: always on the computer, out of sight on the phone) found the login
@@ -681,6 +851,8 @@ class ClusterSession(NodesMixin):
         """Logged in: use a node that is already running before asking Slurm for a new one."""
         if self.ssh:
             self.ssh.find_slurm()  # Slurm only on a login shell's PATH: use that one
+            if getattr(self.cfg, "key_login", False):
+                self._limit_phone_key()
         if self.is_server:
             self._server_slurm()
             self._read_admin()
@@ -712,6 +884,17 @@ class ClusterSession(NodesMixin):
         else:
             self.allocation = None
             self._set(State.CONNECTED)
+
+    def _limit_phone_key(self) -> None:
+        """A phone key an older HPC Hub added with no limits gets them (ssh_keys.OPTIONS) at the next sign-in."""
+        try:
+            res = self.ssh.run(ssh_keys.restrict_command(), timeout=20)
+        except (subprocess.SubprocessError, OSError) as e:
+            self._log(f"Couldn't check the phone's key on the cluster: {type(e).__name__}: {e}")
+            return
+        if res.returncode:  # its last line: a login's own greetings come before it
+            why = ((res.stderr or "").strip().splitlines() or [""])[-1]
+            self._log(f"Couldn't check the phone's key on the cluster (exit code {res.returncode}): {why[:1000]}")
 
     def _server_slurm(self) -> None:
         """A server: what this sign-in found about Slurm is kept, when it changed since Check (or the last one)."""

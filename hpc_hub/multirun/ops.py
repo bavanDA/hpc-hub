@@ -19,6 +19,7 @@ from ..core import applog
 from ..core.config import AgentSettings
 from ..core.text import message, t
 from . import run_files
+from .mailbox import PRIVATE_HOME
 from .plan import label
 
 GH_PATH = 'export PATH="$HOME/.local/bin:$PATH"'  # where HPC Hub's Tools put gh (agents/research.py)
@@ -96,13 +97,18 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         # a folder inside another repo (a home kept in git) gets a repo of its own
         '[ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || git init -q || fail git-init',
         "new=no; git rev-parse -q --verify HEAD >/dev/null || new=yes",
-        f"for l in {ignore}; do grep -qxF \"$l\" .gitignore 2>/dev/null || {{ echo \"$l\" >> .gitignore; "
-        "echo \"ignored=$l\"; }; done",
+        # each rule on a line of its own, also after a file without a final newline
+        "endline() { if [ -s \"$1\" ] && [ -n \"$(tail -c 1 \"$1\")\" ]; then echo >> \"$1\"; fi; }",
+        f"for l in {ignore}; do grep -qxF \"$l\" .gitignore 2>/dev/null || "
+        "{ endline .gitignore; echo \"$l\" >> .gitignore; echo \"ignored=$l\"; }; done",
         'if [ "$new" = yes ]; then',
         # big files stay out of git (kept out in .git/info/exclude, not in your .gitignore): the data copy has them
         "  mkdir -p .git/info",
         f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | while IFS= read -r b; do",
-        '    echo "/$b" >> .git/info/exclude; echo "big=$b"; done',
+        # the name as a pattern that matches only itself: [ ] * ? \\ are glob characters there, and a trailing space
+        # is dropped unless escaped
+        "    e=$(printf '%s' \"$b\" | sed 's/[][*?\\\\]/\\\\&/g; s/ $/\\\\ /')",
+        '    endline .git/info/exclude; echo "/$e" >> .git/info/exclude; echo "big=$b"; done',
         '  git add -A && git $who commit -q -m "Project files" || fail commit "$(git status --short | head -n 5)"',
         "elif ! git diff --quiet -- .gitignore 2>/dev/null || ! git ls-files --error-unmatch .gitignore "
         ">/dev/null 2>&1; then",
@@ -125,6 +131,7 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         '[ "$(gh repo view "$url" --json isPrivate --jq .isPrivate 2>/dev/null)" = true ] && private=yes || private=no',
         'echo "private=$private"',
         # the run's own branch, in this cluster's sync clone
+        PRIVATE_HOME + " || fail sync",  # the sync clone may be the first thing in ~/.hpc-hub: yours only
         f"S={sync}",
         'if [ ! -d "$S/.git" ]; then',
         f"  if git ls-remote -q --exit-code --heads origin {run_files.BRANCH} >/dev/null 2>&1; then",
@@ -140,8 +147,11 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         f'if [ "$private" = yes ]; then mkdir -p "$S/{reports}" && '
         f"printf '%s\\n' {shlex.quote(str(t('backend.multirun.reportsReadme')))} > \"$S/{reports}/README.md\"; fi",
         f'git -C "$S" add -A -- {run_files.folder(rid)} && {{ git -C "$S" diff --cached --quiet || '
-        f'git -C "$S" $who commit -q -m "Run {rid}"; }} || fail sync',
-        f'out=$(git -C "$S" push -q -u origin {run_files.BRANCH} 2>&1) || fail push "$out"',
+        # no hook of yours: they are for your work, not the run's own files
+        f'git -C "$S" $who -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --no-verify '
+        f'-m "Run {rid}"; }} || fail sync',
+        f'out=$(git -C "$S" -c core.hooksPath=/dev/null push -q --no-verify -u origin {run_files.BRANCH} '
+        '2>&1) || fail push "$out"',
         "echo ok=yes",
     ]) + "\n"
 
@@ -284,7 +294,7 @@ def prepare_script(run: dict, cid: str) -> str:
         '[ -d "$F/.git" ] || fail no-project',
         'url=$(git -C "$F" remote get-url origin 2>/dev/null) || fail no-project',
         'out=$(git -C "$F" pull -q --ff-only 2>&1) || echo "pull=$(printf \'%s\' "$out" | tr \'\\n\' \' \')"',
-        'mkdir -p "$B/logs"',
+        PRIVATE_HOME + ' && mkdir -p "$B/logs"',
         'if [ -d "$S/.git" ]; then out=$(git -C "$S" pull -q --rebase 2>&1) || fail sync "$out"',
         f'else out=$(git clone -q --single-branch -b {run_files.BRANCH} "$url" "$S" 2>&1) || fail sync "$out"; fi',
         f'[ -f "$S/{run_files.folder(rid)}/run.json" ] || fail no-run',

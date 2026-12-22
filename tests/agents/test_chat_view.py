@@ -79,9 +79,34 @@ def test_a_long_chat_shows_its_end_first(home, monkeypatch):
 def test_huge_strings_are_cut(home, monkeypatch):
     h, folder = home
     monkeypatch.setattr(chat_view, "STRING_MAX", 50)
-    (folder / f"{SID}.jsonl").write_text(line(type="user", uuid="u1", message={"content": "y" * 500}))
-    text = run(h)["lines"][0]["message"]["content"]
-    assert text.startswith("y" * 50) and "450 more characters" in text
+    (folder / f"{SID}.jsonl").write_text(line(type="user", uuid="u1", message={"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "y" * 500}]}]},
+        toolUseResult={"text": "y" * 500, "command": "y" * 500}))
+    got = run(h)["lines"][0]
+    for text in (got["message"]["content"][0]["content"][0]["text"], got["toolUseResult"]["text"],
+                 got["toolUseResult"]["command"]):
+        assert text == "y" * 50 + "\n[450 more characters]"
+
+
+def test_what_you_and_claude_say_is_never_cut(home):
+    """2026-12-22: a long answer ended in "[N more characters]", so did what Copy gave, and a long message of yours
+    stood there twice: cut, and whole as "Sending…"."""
+    h, folder = home
+    long = "".join(f"line {i} of a pasted log\n" for i in range(4000)) + "the end"
+    assert len(long) > 5 * chat_view.STRING_MAX
+    call = {"command": f"cat > a.txt <<E\n{long}", "description": "Write it"}
+    (folder / f"{SID}.jsonl").write_text(
+        line(type="user", uuid="u1", message={"role": "user", "content": long})
+        + line(type="user", uuid="u2", message={"role": "user", "content": [{"type": "text", "text": long}]})
+        + line(type="user", uuid="u3", message={"role": "user", "content":
+               f'<pasted_content id="b253">\n{long}\n</pasted_content id="b253">'})
+        + line(type="attachment", uuid="u4", attachment={"type": "queued_command", "prompt": long + "!"})
+        + line(type="assistant", uuid="a1", message={"role": "assistant", "content": [
+            {"type": "text", "text": long}, {"type": "tool_use", "id": "t1", "name": "Bash", "input": call},
+            {"type": "tool_use", "id": "t2", "name": "ExitPlanMode", "input": {"plan": long}}]}))
+    got = chat_view.events(run(h)["lines"])
+    assert [e["text"] for e in got if e["kind"] in ("user", "text")] == [long, long + "!", long]
+    assert [e["input"] for e in got if e["kind"] == "tool"] == [call, {"plan": long}]
 
 
 PICTURE = line(type="user", uuid="u2", message={"role": "user", "content": [
@@ -233,6 +258,19 @@ PERMISSION = """\
 │   3. No, and tell Claude what to do differently (esc)    │
 ╰──────────────────────────────────────────────────────────╯
 """
+
+
+def test_claudes_own_sign_in_error_is_marked_never_a_reply_with_its_words():
+    def said(text, **more):
+        return {"type": "assistant", "uuid": "a1", **more, "message": {"content": [{"type": "text", "text": text}]}}
+    words = "Login expired · Please run /login"
+    failed = {"isApiErrorMessage": True, "error": "authentication_failed"}
+    assert chat_view.events([said(words, **failed)]) == [
+        {"kind": "text", "id": "a1-0", "text": words, "signIn": True, "line": "a1"}]
+    for more in ({}, {"isApiErrorMessage": True, "error": "rate_limit"}, {"isApiErrorMessage": True},
+                 {"error": "authentication_failed"}):
+        assert chat_view.events([said(words, **more)]) == [
+            {"kind": "text", "id": "a1-0", "text": words, "line": "a1"}], more
 
 
 def test_a_permission_question_is_read_with_its_own_choices():
@@ -475,3 +513,18 @@ def test_the_latest_answer_says_which_model_and_effort_claude_uses():
     assert chat_view.using(lines) == {"model": "fable", "effort": "max"}
     assert chat_view.using(lines[:1]) == {"model": "claude-opus-5-5", "effort": "high"}
     assert chat_view.using([{"type": "user"}]) == {}
+
+
+@pytest.mark.parametrize("newer", [False, True])
+def test_what_a_command_printed_keeps_its_columns(newer):
+    def line(uid, text):
+        return ({"type": "system", "subtype": "local_command", "content": text, "uuid": uid} if newer
+                else {"type": "user", "uuid": uid, "message": {"role": "user", "content": text}})
+
+    got = chat_view.events([
+        line("a", "<command-name>/context</command-name>\n<command-args></command-args>"),
+        line("b", "<local-command-stdout>\n   \x1b[1mContext\x1b[22m   40k\n   Messages  12k  \n"
+                  "</local-command-stdout>"),
+        line("c", "<local-command-stdout>  Set model to opus </local-command-stdout>")])
+    assert [(e["kind"], e["text"]) for e in got] == [
+        ("command", "/context"), ("note", "   Context   40k\n   Messages  12k"), ("note", "Set model to opus")]

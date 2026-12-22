@@ -57,6 +57,9 @@ case "${1:-} ${2:-}" in
   "repo view") if [ -f "$FAKE/gh-public" ]; then echo false; else echo true; fi ;;
   "repo create") d="$GITHUB/$3.git"; mkdir -p "$(dirname "$d")" && git init -q --bare "$d" &&
                  git remote add origin "$d" && git push -q -u origin HEAD && echo "https://github.com/$3" ;;
+  "pr create") [ -f "$FAKE/gh-pr-fails" ] && { echo "pull request create failed" >&2; exit 1; }
+               echo "https://github.com/jdoe/genes/pull/7" ;;
+  "pr view") cat "$FAKE/pr-state" 2>/dev/null || echo OPEN ;;
   *) echo "gh: unknown command $*" >&2; exit 1 ;;
 esac""",
     # keeps each prompt, its arguments and folder; writes the note and a fix the test asked for
@@ -71,8 +74,8 @@ echo "$OUT" > "$FAKE/prompts/$n.out"
 job=$(sed -n 's/.*Job \\([^ ]*\\) failed on .*/\\1/p' "$FAKE/prompts/$n.md" | head -n 1)
 [ -f "$FAKE/agent-opts" ] && [ -n "$job" ] && cp "$FAKE/agent-opts" "$OUT/opts/$job"
 [ -d "$FAKE/agent-opts-of" ] && cp "$FAKE/agent-opts-of"/* "$OUT/opts/"
-if [ -f "$FAKE/agent-fixes" ]; then echo "fixed $n" >> fix.txt && git add fix.txt && \
-git -c user.name=Agent -c user.email=agent@example.edu commit -qm "fix $n"; fi
+[ -f "$FAKE/agent-script" ] && sh "$FAKE/agent-script"
+if [ -f "$FAKE/agent-fixes" ]; then echo "fixed $n" >> fix.txt; fi
 exit "$(cat "$FAKE/agent-exit" 2>/dev/null || echo 0)" """,
 }
 
@@ -178,6 +181,9 @@ class World:
         agent = next(x["agent"] for x in self.run["clusters"] if x["id"] == c)
         git("clone", "-q", str(self.hub), str(self.home(c) / "genes"))
         git("clone", "-q", "--single-branch", "-b", run_files.BRANCH, str(self.hub), str(self.sync(c)))
+        # GitHub reads none of your settings; a remote that is a folder does, and runs the hooks they name
+        for clone in (self.home(c) / "genes", self.sync(c)):
+            git("config", "remote.origin.receivepack", "env GIT_CONFIG_GLOBAL=/dev/null git-receive-pack", cwd=clone)
         make_fakes(self.fake(c))
         files = run_files.cluster_files(self.run, self.plan, c, ComputeProfile(account="ab12", partition="general"),
                                         AgentSettings(command="claude"), "scrontab" if agent else "none")

@@ -1,6 +1,7 @@
 import { CircleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 
+import { useEvent } from '../hooks'
 import { t } from '../i18n'
 import { setDemoLinkNote } from './app/openLink'
 import { inWebDemo } from './app/platform'
@@ -26,6 +27,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }
     return () => drop(id)
   }, [drop])
+  useEvent<{ message: string }>('notice', ({ message }) => { toast(message, { stay: true }) })  // the backend has news
   useEffect(() => {  // a plain browser (design work): ?toast=error shows one
     if ('__TAURI_INTERNALS__' in window || new URLSearchParams(location.search).get('toast') !== 'error') return
     toast('Could not connect: the sign-in was refused.',

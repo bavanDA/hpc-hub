@@ -68,18 +68,19 @@ def check(ssh: SshMaster, path: str, text: str = "") -> dict:
 CORES = "@@HPCHUB_CORES@@"
 
 
-def usage_command(job_id: str) -> str:
-    """sacct for the job, then the cores of its nodes: a job with all of them blocked nobody with its memory."""
+def usage_command(job_id: str, sep: str) -> str:
+    """sacct for the job, then the cores of its nodes: a job with all of them blocked nobody with its memory. sep: a
+    size_measure.separator, which usage_rows needs too."""
     j = shlex.quote(job_id)
     nodes = f'"$(sacct -n -X -P -j {j} -o NodeList 2>/dev/null | head -n 1)"'
-    return (f"sacct -n -P -j {j} -o {size_measure.FIELDS}; echo {CORES}; "
+    return (f"sacct -n -p --delimiter={shlex.quote(sep)} -j {j} -o {size_measure.FIELDS}; echo {CORES}; "
             f"sinfo -h -N -n {nodes} -o '%N|%c' 2>/dev/null | head -n 50")
 
 
-def usage_rows(text: str) -> list[dict]:
+def usage_rows(text: str, sep: str = "") -> list[dict]:
     """A finished job's "What it used" rows: memory used of what it asked for, cores busy, and a hint."""
     acct, _, cores = text.partition(CORES)
-    runs = size_measure.parse_sacct(acct, submit=False, kinds=False)
+    runs = size_measure.parse_sacct(acct, submit=False, kinds=False, sep=sep)
     if not runs:
         return []
     size_measure.mark_whole(runs, lambda argv: (0, cores.strip()))

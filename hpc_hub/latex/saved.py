@@ -10,7 +10,7 @@ import traceback
 from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
-from . import github
+from . import built, github
 from .git import BUILD_FILES, ENV, GitError, names
 from .git_shell import g, marks, rev, run
 
@@ -23,9 +23,10 @@ IDENTITY = ('n=$(git config user.name || id -un); e=$(git config user.email || e
             'export GIT_AUTHOR_NAME="$n" GIT_AUTHOR_EMAIL="$e" GIT_COMMITTER_NAME="$n" GIT_COMMITTER_EMAIL="$e"')
 
 
-def tree_script(folder: str, new_files: bool = True) -> str:
+def tree_script(folder: str, new_files: bool = True, made: bool = True) -> str:
     """Shell that cds to the project and leaves the tree of its files now in $tree (and HEAD in $head). Without
-    new_files only changes to files git has are in it."""
+    new_files only changes to files git has are in it; without made, not the new files builds made (built.py)."""
+    leave_out = "" if made else built.leave_out() + "; "
     return (f"cd {shlex.quote(folder)} && export {ENV} && gd=$(git rev-parse --absolute-git-dir) && "
             'export GIT_INDEX_FILE="$gd/hpc-hub-index.$$" && rm -f "$GIT_INDEX_FILE" && big="$gd/hpc-hub-big.$$" && '
             'head=$(git rev-parse -q --verify HEAD); { [ -z "$head" ] || git read-tree HEAD; } && '
@@ -34,7 +35,7 @@ def tree_script(folder: str, new_files: bool = True) -> str:
             f"'for f; do set -- \"$@\" \"./$f\"; shift; done; find \"$@\" -maxdepth 0 -type f -size +{BIG} -print0' sh"
             f" > \"$big\"; "
             f"git add {'-A' if new_files else '-u'} -- . {SKIP} && "
-            f"xargs -0 -r git rm -q --cached --ignore-unmatch -- < \"$big\"; "
+            f"xargs -0 -r git rm -q --cached --ignore-unmatch -- < \"$big\"; {leave_out}"
             'tree=$(git write-tree); rm -f "$GIT_INDEX_FILE" "$big"; unset GIT_INDEX_FILE; [ -n "$tree" ]')
 
 
@@ -55,7 +56,7 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
     """Keep a version now, unless the setting is off, the last one is under 5 minutes old (force skips that), or
     nothing changed. {saved: hash or "", why: off|soon|same|clean|""}."""
     now = int(time.time())
-    script = (f"{tree_script(folder)} && "
+    script = (f"{tree_script(folder, made=False)} && "
               'setting=$(git config hpc-hub.saved || echo cluster); b=$(git branch --show-current); '
               'ref="refs/hpc-hub/saved/${b:-detached}"; '
               'if [ "$setting" = off ]; then echo off; exit 0; fi; '
@@ -175,16 +176,37 @@ def restore(ssh: SshMaster, folder: str, version: str) -> dict:
     return {"before": before}
 
 
+def to_text(data: bytes) -> str:
+    """A file's bytes as text that to_bytes turns back into the same bytes, also when they aren't UTF-8."""
+    return data.decode("utf-8", "surrogateescape")
+
+
+def to_bytes(text: str) -> bytes:
+    return text.encode("utf-8", "surrogateescape")
+
+
+def with_ends(lines: list[str], like: list[str], text: str = "") -> list[str]:
+    """Lines that come from the app, with the CR of a Windows file when the lines they go in place of (or after)
+    have it. A line with a stand-in for a letter the app couldn't show is refused: writing it would lose the letter.
+    text: the file's, from to_text. One that is all UTF-8 with that very sign (U+FFFD) in it may have it in a line."""
+    own = "\ufffd" in text and not any("\udc80" <= c <= "\udcff" for c in text)
+    if not own and any("\ufffd" in r for r in lines):
+        raise GitError(t("backend.latex.files.notUtf8"))
+    cr = "\r" if like and all(r.endswith("\r") for r in like) else ""
+    return [r.removesuffix("\r") + cr for r in lines] if cr else list(lines)
+
+
 def put_back(ssh: SshMaster, path: str, line: int, expect: list[str], lines: list[str]) -> None:
     """Replace lines [line, line + len(expect)) of a file with `lines`, if they still read `expect`."""
     from ..files import remote_fs
-    text = remote_fs.read_bytes(ssh, path).decode("utf-8", "replace")
+    text = to_text(remote_fs.read_bytes(ssh, path))
     rows = text.split("\n")
     at = max(0, int(line) - 1)
-    if rows[at:at + len(expect)] != list(expect):
+    there = rows[at:at + len(expect)]
+    if [r.removesuffix("\r") for r in there] != [e.removesuffix("\r") for e in expect]:
         raise GitError(t("backend.latex.saved.changedSince"))
-    rows[at:at + len(expect)] = list(lines)
-    remote_fs.write_bytes(ssh, path, "\n".join(rows).encode())
+    rows[at:at + len(expect)] = with_ends(lines, there or rows[max(0, at - 1):at], text)
+    remote_fs.write_bytes(ssh, path, to_bytes("\n".join(rows)))
 
 
 _last: dict[tuple[int, str], float] = {}

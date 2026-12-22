@@ -361,7 +361,8 @@
       "uninstallText": "HPC Hub disconnects, quits and removes itself.",
       "uninstallWindows": "HPC Hub disconnects, quits and removes itself (Windows then shows its uninstaller).",
       "uninstallMac": "HPC Hub disconnects, quits and removes itself (it goes to the Trash).",
-      "helperToo": "Its VPN helper is removed too, which asks for your permission.",
+      "helperWindows": "If its VPN helper is set up, that is removed first. Windows then asks whether to let “Windows Command Processor”, from the verified publisher Microsoft Windows, make changes. That is HPC Hub removing it. Choose No to stop the uninstall.",
+      "helperMac": "If its VPN helper is set up, that is removed first. macOS then asks for your password for “osascript”, Apple's own script runner. That is HPC Hub removing it. Choose Cancel to stop the uninstall.",
       "erase": "Also remove my saved logins and data"
     },
     "welcome": {
@@ -754,7 +755,7 @@
       "askFirst": "Ask first",
       "unlocked": "Unlocked",
       "others": "ChatGPT and Antigravity ask before running commands.",
-      "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs and commit), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md.",
+      "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md. Antigravity and Cursor have no sandbox in these runs: there they can change every file that you can.",
       "reload": "Reload from the cluster",
       "lockOffAsk": "Turn off the passcode lock on {name}?",
       "keepLock": "Keep the lock",
@@ -1129,6 +1130,7 @@
       "onlyUsed": "Your saved password is only used to sign in to this cluster and its VPN.",
       "leaveUnchecked": "Leave this box unchecked and HPC Hub won't save your password.",
       "removeFrom": "To remove your password from {store}, open the cluster's Settings and select \"Forget saved password\".",
+      "noKeyring": "This computer has no keyring, so HPC Hub keeps your password only until you quit it.",
       "removeOnPhone": "To remove your password, open the cluster's Settings and select \"Forget saved password\".",
       "gnomeKeyring": "GNOME Keyring",
       "kwallet": "KWallet",
@@ -1777,11 +1779,12 @@
         "time": "Time used",
         "res": "CPUs · memory · GPUs",
         "su": "Hours (SU)",
-        "where": "Node or reason"
+        "where": "Node or estimated start"
       },
       "details": {
         "su": "Hours (SU)",
-        "jobId": "Job ID"
+        "jobId": "Job ID",
+        "reason": "Reason"
       },
       "format": {
         "states": {
@@ -1789,7 +1792,8 @@
           "timeout": "Out of time",
           "outOfMemory": "Out of memory",
           "nodeFail": "Node failed",
-          "preempted": "Stopped for another job"
+          "preempted": "Stopped for another job",
+          "configuring": "Starting"
         },
         "leftFirst": "{account}: {left} hours left (SU) of {quota}, you used {mine}",
         "left": "{account}: {left} hours left of {quota}, you used {mine}",
@@ -1823,6 +1827,19 @@
         "cancelJob": "Cancel job",
         "hasRun": "It has run {time}. Its output so far stays in your folder.",
         "stillWaiting": "It's still waiting in the queue. Nothing has started yet.",
+        "nodeStarting": "Its node is starting up. Nothing has run yet.",
+        "tasks": {
+          "one": "This cancels 1 task of the array: {list}.",
+          "other": "This cancels {n} tasks of the array: {list}."
+        },
+        "cancelTasks": {
+          "one": "Cancel 1 task",
+          "other": "Cancel {n} tasks"
+        },
+        "allParts": "This cancels all parts of job {job}, not only this one.",
+        "onePart": "This cancels only part {id}. The other parts of job {job} go on.",
+        "cancelAllParts": "Cancel all parts",
+        "cancelPart": "Cancel this part",
         "terminalsStop": "Your terminals on this node stop too.",
         "checking": "Checking what runs in it…"
       },
@@ -1846,6 +1863,16 @@
           "other": "Cancel {n} jobs"
         },
         "jobName": "job {id}",
+        "nameTasks": {
+          "one": "{name} (1 task)",
+          "other": "{name} ({n} tasks)"
+        },
+        "nameAllParts": "{name} (all parts)",
+        "nameOnePart": "{name} (only part {id})",
+        "allParts": {
+          "one": "This cancels all parts of job {list}, also those you didn't tick.",
+          "other": "This cancels all parts of these {n} jobs, also those you didn't tick: {list}."
+        },
         "allWaiting": "They're still waiting in the queue. Nothing has started yet.",
         "allRunning": "They stop now. Their output so far stays in your folders.",
         "some": "The running ones stop now and keep their output so far. The waiting ones leave the queue.",
@@ -1862,7 +1889,8 @@
         "allFields": "All fields"
       },
       "row": {
-        "pick": "Pick job {id}"
+        "pick": "Pick job {id}",
+        "noEstimate": "Not estimated"
       },
       "footer": {
         "suHelp": "Service units, the cluster's currency. 1 SU is roughly 1 core for 1 hour. Free queues cost nothing.",
@@ -2477,7 +2505,7 @@
     "save": {
       "couldNotSave": "Couldn't save {name}: {error}",
       "compareTitle": "{name}: the cluster's version and yours",
-      "compareNote": "Your edits are green. Reject any you want to discard, then use the result.",
+      "compareNote": "This is the cluster's version with your edits on top, in green. New lines from others stay. A line you both changed is there twice. Reject what you want to leave out.",
       "useThis": "Use this",
       "useThisAndSave": "Use this and save",
       "couldNotRead": "Couldn't read {name}: {error}",
@@ -2488,7 +2516,9 @@
       "changedOn": "{name} changed on {cluster}",
       "compare": "Compare",
       "saveMine": "Save mine",
-      "conflictNote": "The file changed while you were editing. Save mine overwrites the cluster copy."
+      "conflictNote": "The file changed while you were editing. Save mine overwrites the cluster copy.",
+      "goneFrom": "{name} is no longer on {cluster}",
+      "goneNote": "It was deleted or renamed there while you were editing. Save mine puts it back with your text."
     },
     "switcher": {
       "openTitle": "Open a project or a folder",
@@ -3044,6 +3074,7 @@
         "buttonLeft": "{name} · {pct}% left",
         "title": "Usage left",
         "tip": "Remaining usage limits read from each AI agent's own local records",
+        "tipRead": "Usage left, read {when}",
         "refresh": "Refresh usage",
         "pctLeft": "{pct}% left",
         "resetSince": "reset since",
@@ -3051,11 +3082,17 @@
         "newWindow": "new window began {when}",
         "asOf": "as of {when}",
         "notStarted": "Not started, all left: {items}",
-        "noRecord": "No usage record yet. Run /usage or send a message.",
+        "noRecord": "No usage record yet. It comes with your next message.",
         "noLocal": "{name} does not save usage locally. Run /usage in its terminal to check.",
         "checking": "Checking usage…",
+        "checkingMore": "Looking for other agents…",
+        "failed": "Couldn't read {name}'s usage now. Refresh tries again.",
+        "failedBefore": "Couldn't get new numbers from {name} now. These are from before its sign-in was last renewed, so they may be another account's.",
+        "noLimits": "{name} is signed in with an API key, so there are no plan limits to show.",
+        "failedAll": "Couldn't read usage on this cluster now. Refresh tries again.",
+        "failedOld": "Couldn't get new numbers from {name} now. These are the last known ones.",
         "noneFound": "No AI agent usage records found on this cluster yet.",
-        "footer": "Usage comes from each tool's own records and uses none of your limits. Opening this gets Claude Code's and Codex's numbers now.",
+        "footer": "Usage comes from each tool's own records and uses none of your limits. New numbers are read when you open this, and every 2 minutes while it is open and you use HPC Hub.",
         "justNow": "just now",
         "minAgo": "{n} min ago",
         "hoursAgo": "{n} h ago",
@@ -3068,8 +3105,8 @@
         "copyReply": "Copy {who}'s reply",
         "stoppedBefore": "Stopped before {who} answered · sent again below",
         "default": "Default",
-        "phoneMenu": "{command} opens a menu the chat can't show. Use it in HPC Hub on your computer.",
-        "commandMenu": "That command opens a menu: answer it in the terminal",
+        "phoneMenu": "The chat can't show {command}. Use it in HPC Hub on your computer.",
+        "commandMenu": "That command goes on in the terminal",
         "staysPickModel": "Your message stays in the box. Pick a model at the top instead",
         "staysPickEffort": "Your message stays in the box. Pick an effort at the top instead",
         "codexWorking": "ChatGPT is working. Change the model when it is done",
@@ -3096,7 +3133,12 @@
         "menuOpen": "{who} has a menu open that only the terminal can handle. Your message sends once it is closed.",
         "closeMenu": "Close it (Esc)",
         "openInTerminal": "Open in terminal",
+        "findLoaded": "Searching the messages read so far.",
+        "findEarlier": "Read earlier ones",
         "signInHere": "{who} needs you to sign in. Its link is here in the terminal; the chat is a click away when you're done.",
+        "loginExpired": "{who} needs you to sign in again. Run /login in the terminal, then come back here.",
+        "loginExpiredPhone": "{who} needs you to sign in again. Open HPC Hub on your computer and run /login in the terminal.",
+        "runLogin": "Sign in (/login)",
         "working": "{who} is working",
         "stop": "Stop",
         "stopWho": "Stop {who}",
@@ -3113,7 +3155,15 @@
         "editCopy": "Edit {who}'s copy",
         "message": "Message {who}",
         "send": "Send",
-        "enterSends": "Enter sends · Shift+Enter new line"
+        "enterSends": "Enter sends · Shift+Enter new line",
+        "enterSendsEscStops": "Enter sends · Esc stops {who}",
+        "waitsForYou": "{who} is waiting for your answer",
+        "lostTouch": "Can't reach this chat right now. Trying again…",
+        "lostTouchWhy": "What went wrong",
+        "modelDefault": "New {who} sessions will use it too. For this chat only: type /model in the terminal, choose one and press s.",
+        "modelDefaultPhone": "New {who} sessions will use it too.",
+        "effortDefault": "New {who} sessions will use it too, except Max. For this chat only: type /effort in the terminal, choose one and press s.",
+        "effortDefaultPhone": "New {who} sessions will use it too, except Max."
       },
       "tool": {
         "read": "Read",
@@ -3126,6 +3176,7 @@
         "askedHelper": "Asked a helper",
         "deleted": "Deleted",
         "thought": "Thought",
+        "planned": "Planned",
         "toDo": "To do",
         "lines": {
           "one": "{n} line",
@@ -4043,6 +4094,7 @@
       "couldNotBuild": "Could not build: {error}"
     },
     "doc": {
+      "back": "{name} has unsaved text from before the app closed.",
       "couldNotSave": "Could not save: {error}"
     },
     "editorPane": {
@@ -5958,7 +6010,7 @@
         "runWithoutAskingNote": "Anything not allowed here asks you first.",
         "unlocked": "Unlocked",
         "othersAsk": "ChatGPT and Antigravity ask before running commands.",
-        "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs and commit), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md.",
+        "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or beside your own CLAUDE.md. Antigravity and Cursor have no sandbox in these runs: there they can change every file that you can.",
         "reload": "Reload from the cluster",
         "turnOffTitle": "Turn off the passcode lock on {cluster}?",
         "keepLock": "Keep the lock",
@@ -6663,6 +6715,10 @@
   "backend": {
     "vpn": {
       "rejectedPassword": "VPN rejected the password",
+      "programsChanged": "HPC Hub's copy of its VPN programs was changed after it was made, and it couldn't be made again from the app, so the VPN doesn't start. Install HPC Hub again.",
+      "duoDenied": "The VPN took your password, but the Duo request was denied. Click Try again and approve it on your phone.",
+      "duoOrPassword": "The VPN didn't let you in after Duo and didn't say why. Either the Duo request wasn't approved, or the password is wrong. Click Try again and approve the request. Still refused? Check your password in Settings.",
+      "passwordExpired": "The VPN took your password, but it has expired and must be changed first. Change it on your university's password page, then connect again with the new one.",
       "loginFailed": "VPN login failed: {reason}",
       "loginFailedPlain": "VPN login failed",
       "noCaList": "The list of certificate authorities that comes with HPC Hub's openconnect is missing ({path}). Reinstall HPC Hub.",
@@ -6729,6 +6785,7 @@
       "helperNotOurs": "The VPN helper in HPC Hub's folder is not the one this HPC Hub was built with, so it was not installed. Install HPC Hub again.",
       "helperNotStaged": "You gave permission, but the VPN helper couldn't be copied into a folder only administrators can change, so it was not installed. Connect again to try once more.",
       "helperTimedOut": "The VPN helper's setup didn't finish within 5 minutes, so HPC Hub stopped waiting for it. If a password prompt is still open, choose Cancel in it, then connect again.",
+      "helperStillRuns": "An earlier setup of the VPN helper is still running. Wait a few minutes, then try again. If this stays, restart the computer.",
       "helperTooLong": "HPC Hub can't set up the VPN helper: this many VPN gateways and certificate pins don't fit in one Windows command. Remove clusters you don't use, then connect again.",
       "helperPathOdd": "HPC Hub can't set up the VPN helper from {path}: it is on a network share, or a % or a quote in it would change the command Windows runs. Install HPC Hub in another folder on this computer.",
       "helperValueOdd": "HPC Hub can't pass “{value}” to the VPN helper: a % or a quote in it would change the command Windows runs. Check the VPN gateway and certificate pin in the cluster's settings.",
@@ -6778,6 +6835,9 @@
       "maintenance": "{name} is down for maintenance.",
       "maintenanceHours": "{name} is down for maintenance {hours}.",
       "duoAccountOff": "{name} took your password, but Duo says your account is disabled, so you can't sign in right now. Typing the password again won't help. Ask your university's IT help desk to turn Duo back on, then connect again.",
+      "duoDenied": "{name} took your password, but the Duo request was denied. Click Try again and approve it on your phone.",
+      "duoOrPassword": "{name} didn't let you in after Duo and didn't say why. Either the Duo request wasn't approved, or the password is wrong. Click Try again and approve the request. Still refused? Check your password in Settings.",
+      "passwordExpired": "{name} took your password, but it has expired and must be changed first. Change it on your university's password page, then connect again with the new one.",
       "duoTooSlow": "Duo wasn't approved in time. Click Try again and approve the push on your phone.",
       "signInTooSlow": "The sign-in took too long. Click Try again.",
       "vpnTooSlow": "The VPN sign-in took too long. Click Try again.",
@@ -6786,6 +6846,13 @@
       "cantReach": "Can't reach {name} from this network.",
       "cantReachVpn": "Can't reach {name} from this network. Is the VPN on?",
       "lost": "Connection lost",
+      "lostWhy": {
+        "vpnDown": "The VPN went down.",
+        "vpnSilent": "The VPN is on, but nothing gets through it. Connect again to restart the VPN. Still no answer? The cluster may be down.",
+        "loginEnded": "The SSH sign-in ended.",
+        "noAnswer": "The cluster stopped answering.",
+        "checkFailed": "The cluster didn't run a test command."
+      },
       "needsPassword": "Reconnect needs your password.",
       "unexpected": "Unexpected error: {error}",
       "vpnOnly": "VPN only",
@@ -6798,6 +6865,7 @@
       "typeAuthenticatorCode": "Type the code from your authenticator app",
       "loginAddressEmpty": "The login address is empty. Set it in this cluster's Settings, under Advanced.",
       "pickingUpLogin": "Picking up your login again",
+      "vpnSilentWaiting": "The VPN is on, but nothing gets through it. Waiting for it to come back.",
       "noAuthenticator": "{name} accepted your key but never asked for a code, so no authenticator app is set up for your account. Set one up, wait up to 15 minutes, then connect again.",
       "noAuthenticatorAt": "{name} accepted your key but never asked for a code, so no authenticator app is set up for your account. Set one up at {page} (Manage 2FA), wait up to 15 minutes, then connect again.",
       "checkNoPassword": "No password to check yet, so your login is checked when you connect.",
@@ -6806,6 +6874,7 @@
       "pickCluster": "Pick at least one cluster",
       "usernameWord": "username",
       "keyNotYet": "{who} may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then click Try again.",
+      "keyMaybeNew": "{error} Is your SSH key new? {who} may take up to 10 minutes to pick it up.",
       "emailNotId": "Your {who} user name is an email address. Open Settings and replace it with your {who} {label}."
     },
     "duo": {
@@ -6877,7 +6946,11 @@
       "forwardFailed": "Port forward failed",
       "forwardFailedWhy": "Port forward failed: {error}",
       "permissionDenied": "{who}: Permission denied ({how}).",
-      "hostKeyChanged": "Host key verification failed: {host} is not the server it was before (its key differs from the one in {file})",
+      "hostKeyChanged": "Host key verification failed: {host} is not the server it was before (its key differs from {where}). If {host}'s staff say its key changed, add the new key to {known}, or update HPC Hub; until then, don't sign in there",
+      "jumpHostKey": "Host key verification failed: the jump host {jump}, which your SSH settings (.ssh/config) use to reach {host}, isn't known on this computer or has another key than before. Sign in to {jump} once with ssh in a terminal, check the key it shows, then connect again",
+      "keyInFile": "the one in {file}",
+      "keyShipped": "the one HPC Hub came with",
+      "olderApp": "A program of an older HPC Hub than the one signed in now asked to use the connection, and was refused. Quit HPC Hub and open it again, so that both are the same version.",
       "fileMissing": "Can't open {file}: the file isn't there",
       "connectFailed": "connect to host {host} port {port}: {error}",
       "notConnected": "Not connected to the cluster",
@@ -6901,7 +6974,15 @@
       "noCodeWaiting": "There’s no code waiting. Tap Scan from your computer on your phone, then enter the code on your computer.",
       "noKnownCluster": "The code has no login for a cluster in this app."
     },
+    "settingsFile": {
+      "restored": "Your settings file {file} was damaged, so HPC Hub went back to your last good settings. The damaged file is kept as {kept}.",
+      "defaults": "Your settings file {file} was damaged, so HPC Hub started with its default settings. The damaged file is kept as {kept}.",
+      "leftDamagedGood": "Your settings file {file} is damaged and couldn't be repaired. HPC Hub uses your last good settings for now.",
+      "leftDamaged": "Your settings file {file} is damaged and couldn't be repaired. HPC Hub uses its default settings for now.",
+      "cantRead": "Your settings file {file} can't be read right now: {error}. Nothing in it was changed. Try again."
+    },
     "core": {
+      "diskFull": "The disk on this computer is full. Free some space, then try again.",
       "fixSignatureUnreadable": "The signature can't be read",
       "fixOtherKey": "Signed with another key",
       "fixSignatureWrong": "The signature doesn't match",
@@ -6920,6 +7001,9 @@
       "notAppImage": "This HPC Hub wasn't installed as an AppImage, so remove it the way you installed it (for example with your package manager).",
       "noUninstaller": "The Windows uninstaller wasn't found. Remove HPC Hub in Settings > Apps.",
       "notFromApp": "HPC Hub isn't running from its app, so there's nothing to move to the Trash.",
+      "uninstallDeclined": "Permission wasn't given, so HPC Hub wasn't uninstalled. Nothing was removed. To uninstall it and leave its VPN helper, use Settings > Apps on Windows, or move HPC Hub to the Trash on macOS.",
+      "uninstallLate": "Removing the VPN helper didn't finish within 5 minutes, so HPC Hub wasn't uninstalled. Your logins and settings are kept. If a password prompt is still open, choose Cancel in it, then try again.",
+      "removeStopped": "This was stopped, so nothing was removed. Try again.",
       "notOursToRemove": "Refusing to remove {path}: it isn't HPC Hub's",
       "backupShortPassword": {
         "one": "Use a password of at least {n} character",
@@ -7296,13 +7380,19 @@
       "build": {
         "noEngine": "No engine {engine}",
         "buildingAlready": "It is building already",
-        "buildOnce": "Build once to link the PDF and the source"
+        "buildOnce": "Build once to link the PDF and the source",
+        "linkToGit": "The paper was not built: the link {link} leads into git's own folder ({target}). Remove that link: no paper needs it.",
+        "linkToHidden": "The paper was not built: the link {link} leads to a hidden file that isn't there ({target}). Remove that link, or point it at a file whose name doesn't start with a dot.",
+        "linkOutside": "The paper was not built: the link {link} leads outside the paper's folder ({target}), which can't be used on this computer. Put a copy in place of the link, or give the file's full path in the paper.",
+        "linkNotChecked": "The paper was not built: HPC Hub couldn't check its links ({link} is one). That needs perl: load it in the build setup, or put a copy in place of each link."
       },
       "files": {
         "outsideProject": "That is outside the project",
         "nameWithoutSlash": "Pick a name without /",
         "couldNotList": "Could not list {folder}",
         "notText": "This is not a text file",
+        "oldPage": "Nothing was saved: this page is older than HPC Hub itself. Copy your text, then reload the page or update the app",
+        "notUtf8": "This file isn't UTF-8 text, and saving it here would damage its accents. To edit it, save it as UTF-8 in another editor first",
         "exists": "{name} is there already",
         "insideItself": "A folder can't go inside itself",
         "couldNotRead": "Could not read file",
@@ -7407,6 +7497,8 @@
         "heldByYou": "On hold by you",
         "heldByAdmins": "On hold by the admins",
         "heldAfterFailedStart": "Held after a failed start",
+        "requeuedHeld": "On hold: it went back into the queue",
+        "arrayLimit": "Waiting: its array runs only so many tasks at once",
         "maintenance": "Waiting: maintenance has to finish first",
         "nodesNotAvailable": "Waiting: its nodes are down or reserved",
         "reservation": "Waiting for its reservation",
@@ -7440,6 +7532,7 @@
         "suspended": "Paused",
         "requeued": "Back in the queue",
         "bootFail": "The node didn't start",
+        "configuring": "Its node is starting up",
         "deadline": "Missed its deadline"
       },
       "priorityHigh": "High ({group})",
@@ -7492,6 +7585,11 @@
       "listFailed": "Could not list jobs",
       "queueUnread": "Slurm didn't answer, so HPC Hub can't tell which jobs you have. Try again soon. ({why})",
       "badId": "Bad job id",
+      "cutId": "Slurm cut this job's list of tasks short, so HPC Hub can't tell which tasks it means. Refresh the list and try again.",
+      "tooManyTasks": "These are {n} tasks, more than Slurm cancels at once. To cancel the whole array, run scancel {job} in a terminal.",
+      "partWaits": "This job is still waiting, so its parts can only be cancelled together. Refresh the list and try again.",
+      "partsTogether": "On this cluster, the parts of a job can only be cancelled together. To cancel them all, cancel {first}.",
+      "partsUnread": "HPC Hub couldn't check whether this cluster can cancel one part alone, so nothing was cancelled. Try again soon.",
       "noNode": "Job {job} has no node",
       "openScript": "Open a job script first",
       "sizeFailed": "Could not check the job size",
@@ -7506,6 +7604,7 @@
       "notReady": "The desktop isn't ready yet",
       "noPassword": "Could not read the desktop's password on the cluster",
       "noGate": "This desktop was started by an older HPC Hub, which left it open to the cluster's other users. Stop it and start a new one.",
+      "throughGate": "The desktop couldn't be reached straight over your SSH login, so it goes through a port on the compute node, protected by a key and the desktop's password. Open it again to try the straight way.",
       "title": "Desktop on {cluster} · {node}"
     },
     "terminals": {
@@ -7691,6 +7790,7 @@
         "hoursModel": "{n}-hour · {model}",
         "minutes": "{n}-min",
         "minutesModel": "{n}-min · {model}",
+        "noAnswer": "Couldn't read usage on the cluster",
         "plan": "{plan} plan"
       },
       "install": {
@@ -7827,6 +7927,7 @@
       "noWrite": "No write permission",
       "openFailed": "Could not open the file",
       "changedWhileRead": "The file changed while it was read. Open it again",
+      "cutSave": "The last save of {name} was stopped halfway, so check the file. Its text from before that save is in {path}",
       "saveFailed": "Could not save the file"
     },
     "sessions": {
@@ -7918,6 +8019,7 @@
         "noRun": "{cluster}: run {run} isn't on GitHub yet. Set it up first",
         "otherRepo": "{cluster}: {folder} holds another git project ({url}). Pick another folder",
         "writeFailed": "{cluster}: could not write the run's files: {error}",
+        "optionOneLine": "The Slurm option {option} must be one line",
         "watcherFailed": "{cluster}: the watcher didn't start: {error}"
       },
       "mailbox": {
@@ -7959,6 +8061,11 @@
         "copyTitle": "Copy files to another cluster?",
         "copyText": "An agent asks to copy {src_cluster}:{src_path} ({size}) into {dst_cluster}:{dst_dir}. {route} Files and folders there with the same names are replaced.",
         "copyBtn": "Copy",
+        "submitCommands": "{text} What each job runs: {commands}.",
+        "runChanged": "Run {run} changed after the question, so nothing was submitted. Ask again to see what it runs now.",
+        "lsTitle": "Let the agent list a folder on another cluster?",
+        "lsText": "An agent asks to see the names in {path} on {cluster}, outside this project's folder there ({folder}). Only the names and sizes are shown to it.",
+        "lsBtn": "Show the names",
         "needTarget": "Name the destination cluster: {example}",
         "needPath": "Name the file or folder to copy: {example}",
         "badHow": "\"how\" is auto, globus or laptop, not {how}.",
@@ -8010,6 +8117,7 @@
         "bad": "The picked clusters must be a list, each with its id",
         "twice": "A cluster is picked twice",
         "notText": "{field} must be text, like \"abc123\"",
+        "notYesNo": "{field} must be true or false",
         "default": "default",
         "item": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}{cap}{jobs}).",
         "itemAgent": "{n}. {name} [{id}] (account {account}; queue {queue}; priority {qos}; folder {folder}; agent {agent}{cap}{jobs}).",
@@ -8058,7 +8166,8 @@
         "title": "Put the key on {host}",
         "added": "Your SSH key is on {host} now. Go back to the Add a server window and press Add server.",
         "there": "Your SSH key was on {host} already. Go back to the Add a server window and press Add server.",
-        "failed": "Your SSH key couldn't be added. The lines above say why."
+        "failed": "Your SSH key couldn't be added. The lines above say why.",
+        "backslash": "The ssh program on this computer doesn't take a user name with a backslash. Put the key on {host} yourself, as shown here."
       }
     },
     "people": {

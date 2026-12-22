@@ -98,8 +98,9 @@ def main(argv):
         text = base64.b64decode(words[i + 1]).decode("utf-8", "replace")
         del words[i:i + 2]
     if words[:1] == ["--job"] and len(words) == 2:
-        code, out = m.sh(["sacct", "-n", "-P", "-j", words[1], "-o", m.FIELDS])
-        runs = [advise.view(r) for r in m.parse_sacct(out, submit=False, kinds=False)]
+        sep = m.separator()
+        code, out = m.sh(["sacct", "-n", "-p", "--delimiter=" + sep, "-j", words[1], "-o", m.FIELDS])
+        runs = [advise.view(r) for r in m.parse_sacct(out, submit=False, kinds=False, sep=sep)]
         print(json.dumps(runs) if as_json else "\n".join(one_line(r) for r in runs) or "No such finished job.")
         return 0
     data = m.load()

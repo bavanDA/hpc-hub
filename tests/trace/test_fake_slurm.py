@@ -50,6 +50,13 @@ def test_a_second_job_for_one_intent_is_caught(tmp_path):
     assert trace.findings() == ["lines 1,2: distinct jobs for one intent"]
 
 
+@pytest.mark.parametrize("state, found", [("PENDING", True), ("CONFIGURING", True), ("RUNNING", False)])
+def test_a_node_asked_for_is_waited_for_also_while_it_powers_up(slurm, state, found):
+    slurm.start("812100", state=state)
+    slurm.jobs["812100"]["name"] = real.MAIN_JOB
+    assert (real.waiting_job(slurm) is not None) is found
+
+
 def test_a_poll_says_what_it_told_about_each_job(slurm, trace):
     slurm.start("812100")
     slurm.start("812200", state="PENDING")

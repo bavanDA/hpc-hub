@@ -4,6 +4,7 @@ import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type { Cluster, Session } from '../../types'
 import type { State } from '../../types/clusters'
+import { keepNow } from '../latex/kept'
 import { noted } from '../report/recent'
 import { AlertDialog } from '../ui/AlertDialog'
 import { Button } from '../ui/Button'
@@ -11,6 +12,7 @@ import { Dialog } from '../ui/Dialog'
 import { Spinner } from '../ui/Spinner'
 import { useToast } from '../useToast'
 import { inTauri } from './platform'
+import { removeHub, within } from './removal'
 
 const BUSY: State[] = ['Connecting VPN', 'Signing in', 'Approve Duo on your phone', 'Requesting compute node',
   'Disconnecting']
@@ -18,12 +20,6 @@ const IDLE: State[] = ['Disconnected', 'Error']
 const ASK_MS = 2000  // a backend that does not answer never keeps the window open
 const DISCONNECT_MS = 60_000
 const INFO_MS = 3000  // what a reset removes, for its question: shown without it when the backend is slow
-const RESET_MS = 60_000
-const PERMISSION_MS = 300_000  // more, when it asks the system for permission (backend: ELEVATED_SECONDS)
-
-/** p, or an Error saying what after ms. */
-const within = <T,>(p: Promise<T>, ms: number, what: string) =>
-  Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error(what)), ms))])
 
 type Named = { id: string; name: string }
 /** What a reset keeps, when the backend doesn't say. */
@@ -53,6 +49,7 @@ export function useQuit() {
   const end = useCallback(async () => {
     quitting = true
     if (!inTauri) { setDialog(null); toast(t('app.quit.onlyInApp')); quitting = false; return }
+    await keepNow()
     const { getCurrentWindow } = await import('@tauri-apps/api/window')
     await getCurrentWindow().destroy()
   }, [toast])
@@ -98,7 +95,7 @@ export function useQuit() {
   }, [close, end])
 
   // Settings > Reset HPC Hub and Uninstall HPC Hub: asked first, every cluster disconnected, then the backend
-  // forgets the logins (and starts the uninstall), and the window quits; the folders go once it has closed.
+  // gets ready (removal.ts), and the window quits; the logins, the folders and the app go once it has closed.
   // The question shows at once: what the backend lists comes into it when it answers (it once waited for that
   // answer first, so a slow backend showed nothing at all: 2026-11-22, "I click on this and still nothing happened").
   const resetAndQuit = useCallback(async (kind: 'reset' | 'uninstall') => {
@@ -116,9 +113,8 @@ export function useQuit() {
       const until = Date.now() + DISCONNECT_MS
       while (list.length && Date.now() < until && (await active()).length) await new Promise((ok) => setTimeout(ok, 500))
       try {
-        await within(call(kind === 'reset' ? 'app.reset' : 'app.uninstall', kind === 'reset' ? { asked: !!note } : { erase }),
-          RESET_MS + (kind === 'reset' && note ? PERMISSION_MS : 0),
-          t('app.quit.noAnswer'))
+        await removeHub(call, kind === 'reset' ? 'app.reset' : 'app.uninstall',
+          kind === 'reset' ? { asked: !!note } : { erase }, kind === 'reset' ? !!note : needsHelper, t('app.quit.noAnswer'))
       } catch (e) {
         setDialog(<Dialog title={kind === 'reset' ? t('app.quit.couldNotReset') : t('app.quit.couldNotUninstall')} onClose={close}
           width={440} actions={<Button kind="primary" onClick={close}>{t('common.ok')}</Button>}>
@@ -149,8 +145,8 @@ export function useQuit() {
           </AlertDialog>
         : <AlertDialog title={t('app.quit.uninstallAsk')} keep={t('app.quit.keepHub')} act={t('app.quit.uninstall')}
             onAct={run} onClose={shut}>
-            <p>{t(isWindows ? 'app.quit.uninstallWindows' : isMac ? 'app.quit.uninstallMac' : 'app.quit.uninstallText')}
-              {needsHelper ? ` ${t('app.quit.helperToo')}` : ''}</p>
+            <p>{t(isWindows ? 'app.quit.uninstallWindows' : isMac ? 'app.quit.uninstallMac' : 'app.quit.uninstallText')}</p>
+            {needsHelper ? <p>{t(isWindows ? 'app.quit.helperWindows' : 'app.quit.helperMac')}</p> : null}
             <label className="mt-1 flex items-start gap-2 text-text">
               <input type="checkbox" defaultChecked className="mt-1" onChange={(e) => { erase = e.target.checked }} />
               <span>{t('app.quit.erase')}</span>
@@ -175,7 +171,7 @@ export function useQuit() {
       if (quitting) return
       const list = await busy()
       if (list.length) { e.preventDefault(); askBusy(list) }
-      else quitting = true
+      else { quitting = true; await keepNow() }
     })).then((un) => { if (gone) un(); else stop = un })
     return () => { gone = true; stop?.() }
   }, [askBusy])

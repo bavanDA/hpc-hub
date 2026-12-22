@@ -2,6 +2,9 @@
 
 import json
 import shlex
+import subprocess
+import threading
+from concurrent.futures import Future
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -11,7 +14,8 @@ from .catalog import BY_ID
 # Antigravity (agy), and Cursor. Never reads credential files or spends any API/model quota.
 # argv "fresh" (a click on Usage): Claude's numbers are asked of Claude Code (`claude -p /usage`) and Codex's
 # numbers are asked of Codex (`codex app-server` account/rateLimits/read), both local metadata queries that run no
-# model and spend no tokens; the running chats are never touched.
+# model and spend no tokens; the running chats are never touched. argv "claude", "codex", "agy" or "cursor": only that
+# one is read (the app asks for each by itself, so a slow one never holds the others up).
 SCRIPT = r'''
 import calendar, glob, json, os, re, shutil, signal, subprocess, sys, threading, time
 def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
@@ -25,10 +29,24 @@ def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (o
 
 now = time.time()
 FRESH = "fresh" in sys.argv[1:]
+ONLY = [a for a in sys.argv[1:] if a != "fresh"]
 # the desktop waits 20 s for this whole script (34 s when fresh); stay well inside it
 deadline = now + (26 if FRESH else 14)
 home = os.path.expanduser("~")
 agents = []
+no_limits = set()  # who answered that there are none: signed in with an API key, not a plan
+
+def signed_at(path):
+    """When this sign-in was last written (its time only, never what is in it): a number the app kept from before it
+    may be another account's."""
+    try:
+        return int(os.path.getmtime(path))
+    except OSError:
+        return 0
+
+def time_for(most):
+    """Seconds an agent's own program may take: at most this many, and its saved numbers are read after it."""
+    return min(most, deadline - time.time() - 3)
 
 def pct_left(used):
     try:
@@ -234,20 +252,29 @@ def claude_bin():
             return p
     return None
 
-def claude_now(windows, seen_labels):
+def claude_now(windows, seen_labels, plan_sign_in):
     """Claude Code's /usage, asked now by a separate `claude -p /usage`: a local command (no model, no tokens) in
     its own process, never typed into the running chat, without the person's settings, hooks or MCP servers.
-    Claude Code also writes the answer to its config json, so later reads see it too. Its time, or 0."""
+    Claude Code also writes the answer to its config json, so later reads see it too. Its time, or 0.
+    plan_sign_in: asked without an API key from the shell. This way of asking always takes the key, but a chat goes
+    on with the plan when the person said no to the key."""
     exe = claude_bin()
-    secs = min(12, deadline - time.time() - 8)  # leave the other agents their time
+    secs = time_for(20)  # 4 to 6 s on a busy login node
     if not exe or secs < 3:
         return 0
+    env = dict(os.environ, DISABLE_AUTOUPDATER="1")
+    if plan_sign_in:
+        env.pop("ANTHROPIC_API_KEY", None)
     got = run_bounded([exe, "-p", "/usage", "--output-format", "stream-json", "--verbose",
                        "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
-                      secs, dict(os.environ, DISABLE_AUTOUPDATER="1"))
+                      secs, env)
     if not got or got[0] != 0:
         return 0
+    by_key = answered = False
     for raw in got[1].splitlines():
+        answered = answered or re.search(r'"local_command"\s*:\s*"usage"', raw) is not None
+        if '"apiKeySource"' in raw:
+            by_key = re.search(r'"apiKeySource"\s*:\s*"(?!none"|oauth")[^"]', raw) is not None
         if '"usage_report"' not in raw:
             continue
         try:
@@ -259,7 +286,19 @@ def claude_now(windows, seen_labels):
         add_limits(rl.get("limits") if isinstance(rl, dict) else None, windows, seen_labels)
         if windows:
             return int(time.time())
+        answered = answered or isinstance(rep, dict)
+    # only after its own answer to /usage: a Claude too old for that could take "auth status" for a message
+    if answered and (by_key or plan_sign_in and "ANTHROPIC_API_KEY" in os.environ and no_plan(exe, env)):
+        no_limits.add("claude")
     return 0
+
+def no_plan(exe, env):
+    """Does Claude itself say that nobody is signed in to a plan? Its sign-in file can hold only an MCP server's."""
+    got = run_bounded([exe, "auth", "status", "--json"], max(1, time_for(5)), env)
+    try:
+        return json.loads(got[1]).get("loggedIn") is False
+    except (TypeError, ValueError, AttributeError):  # quiet: no answer, or an odd one, says nothing
+        return False
 
 # 1. Claude Code (~/.claude.json + ~/.claude)
 def read_claude():
@@ -271,8 +310,10 @@ def read_claude():
     as_of = 0
     plan = ""
     seen_labels = set()
+    signed = file_nonempty(os.path.join(claude_dir, ".credentials.json"))
     if FRESH:
-        as_of = claude_now(windows, seen_labels)
+        as_of = claude_now(windows, seen_labels, signed)
+    live = bool(windows)
     if not windows:
         # both may be there (CLAUDE_CONFIG_DIR set in one shell, not in another): the one fetched last is current
         for jp in claude_jsons:
@@ -305,13 +346,20 @@ def read_claude():
                         ("seven_day_sonnet", ("week", 0, "Sonnet")),
                         ("five_hour", ("hours", 5, "")),
                     )
+                    # utilization was written as a part (0.37) and as a percentage (37): a 1 is one percent unless
+                    # another number beside it is a part
+                    used = [i.get("utilization") for i in rl.values() if isinstance(i, dict)]
+                    used = [u for u in used if isinstance(u, (int, float))]
+                    parts = any(0 < u < 1 for u in used) and max(used) <= 1
                     for key, label in mapping:
                         info = rl.get(key)
                         if isinstance(info, dict) and label not in seen_labels:
                             u = info.get("utilization")
                             if u is None:
                                 u = info.get("used_percent")
-                            left = pct_left(u * 100 if isinstance(u, (int, float)) and u <= 1.0 else u)
+                            elif parts and isinstance(u, (int, float)):
+                                u = u * 100
+                            left = pct_left(u)
                             if left is not None:
                                 rs = parse_ts(info.get("resets_at") or info.get("resetsAt"))
                                 windows.append(window(*label, left, rs))
@@ -345,11 +393,16 @@ def read_claude():
                             as_of = max(as_of, mtime)
             if windows:
                 break
-    signed_in = (bool(os.environ.get("ANTHROPIC_API_KEY"))
-                 or file_nonempty(os.path.join(claude_dir, ".credentials.json")))
-    if not windows and not signed_in:
+    if windows:
+        no_limits.discard("claude")  # a plan was known here: its last numbers stay, as old ones
+    elif "claude" in no_limits:
+        live, as_of = True, int(time.time())
+    signed_in = bool(os.environ.get("ANTHROPIC_API_KEY")) or signed
+    if not windows and not signed_in and not live:
         return
-    agents.append({"id": "claude", "plan": plan, "as_of": as_of,
+    agents.append({"id": "claude", "no_limits": "claude" in no_limits,
+                   "since": signed_at(os.path.join(claude_dir, ".credentials.json")), "plan": plan,
+                   "as_of": as_of, "stale": FRESH and not live,
                    "windows": windows, "untouched": []})
 
 # 2. Codex / ChatGPT ($CODEX_HOME or ~/.codex)
@@ -391,7 +444,7 @@ def codex_now():
     """Ask Codex CLI's app-server for current account rate limits (no model, no tokens) so browser/other-machine
     ChatGPT usage updates immediately on Refresh instead of showing stale local rollout logs."""
     exe = codex_bin()
-    secs = min(8, deadline - time.time() - 5)  # leave time for the remaining agents
+    secs = time_for(12)
     if not exe or secs < 2:
         return [], "", 0
     try:
@@ -439,6 +492,9 @@ def codex_now():
         p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}}) + "\n")
         p.stdin.flush()
         ans = read_id(2)
+        if isinstance(ans, dict) and "chatgpt authentication required" in str(ans.get("error")).lower():
+            no_limits.add("codex")
+            return [], "", 0
         res = ans.get("result") if isinstance(ans, dict) else None
         if not isinstance(res, dict):
             return [], "", 0
@@ -473,6 +529,7 @@ def read_codex():
     plan = ""
     if FRESH:
         windows, plan, as_of = codex_now()
+    live = bool(windows)
     # bounded on NFS/GPFS: about 200 folder entries listed, the 3 newest files' tails, 8 MiB read in all
     fallback = None
     candidates = []
@@ -521,11 +578,18 @@ def read_codex():
             break
     if not windows and fallback is not None:
         windows, plan, as_of = fallback
+    since = signed_at(os.path.join(codex_dir, "auth.json"))
+    if windows and as_of >= since:
+        no_limits.discard("codex")  # its last numbers stay, as old ones
+    elif "codex" in no_limits:
+        live, windows, plan, as_of = True, [], "", int(time.time())  # those are from before the key
     signed_in = (bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"))
                  or file_nonempty(os.path.join(codex_dir, "auth.json")))
     if not windows and not signed_in:
         return
-    agents.append({"id": "codex", "plan": plan, "as_of": as_of,
+    agents.append({"id": "codex", "no_limits": "codex" in no_limits,
+                   "since": since, "plan": plan,
+                   "as_of": as_of, "stale": FRESH and not live,
                    "windows": windows, "untouched": []})
 
 # 3. Antigravity (~/.gemini/antigravity-cli + `agy usage --json`)
@@ -542,7 +606,8 @@ def read_agy():
     untouched = []
     as_of = 0
     plan = ""
-    if os.path.isdir(agy_dir):
+    def cached():
+        nonlocal as_of
         for when, path in reversed(aged(glob.glob(os.path.join(agy_dir, "cache", "*.json")) +
                                         glob.glob(os.path.join(agy_dir, "*.json")))):
             bn = os.path.basename(path).lower()
@@ -568,12 +633,16 @@ def read_agy():
                             untouched.append(label)
                         else:
                             windows.append(dict(window("named", 0, "", left, rs), label=label))
+    if not FRESH:
+        cached()
+    live = False
     agy_got = None
     agy_code = 1
     if not windows and not untouched and agy_bin:
         try:
-            # at most 5 s, and only while this script has time left: never past the desktop's wait
-            agy_got = run_bounded([agy_bin, "usage", "--json"], 5) if deadline - time.time() > 6 else None
+            # only while this script has time left: never past the desktop's wait
+            secs = time_for(12 if FRESH else 5)
+            agy_got = run_bounded([agy_bin, "usage", "--json"], secs) if secs > 2 else None
             agy_code, out = agy_got if agy_got else (1, "")
             out = (out or "").strip()
             if agy_code == 0 and out:
@@ -621,12 +690,15 @@ def read_agy():
                             windows.append(w)
                 if windows or untouched:
                     as_of = int(now)
+                    live = True
                     windows.sort(key=lambda x: (0 if x["kind"] == "week" else 1 if x["kind"] == "hours" else 2))
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
+    if FRESH and not live:
+        cached()
     if not windows and not untouched and (not agy_bin or (agy_got is not None and agy_code != 0)):
         return
-    agents.append({"id": "agy", "plan": plan, "as_of": as_of,
+    agents.append({"id": "agy", "plan": plan, "as_of": as_of, "stale": FRESH and not live,
                    "windows": windows, "untouched": untouched})
 
 # 4. Cursor (~/.cursor)
@@ -661,30 +733,70 @@ def read_cursor():
     agents.append({"id": "cursor", "plan": plan, "as_of": as_of,
                    "windows": windows, "untouched": []})
 
-for reader in (read_claude, read_codex, read_agy, read_cursor):
+READERS = (("claude", read_claude), ("codex", read_codex), ("agy", read_agy), ("cursor", read_cursor))
+failed = []
+
+def guarded(name, reader):
     try:
         reader()
     except Exception:
-        pass  # one agent's odd records never blank the other agents' cards
+        failed.append(name)  # one agent's odd records never blank the other agents' cards
 
-print(json.dumps({"agents": agents}))
+# side by side: a slow agent, or a folder that doesn't answer, holds up only itself
+running = [(n, threading.Thread(target=guarded, args=(n, r), daemon=True)) for n, r in READERS if not ONLY or n in ONLY]
+for n, th in running:
+    th.start()
+for n, th in running:
+    th.join(max(0, deadline - time.time()))
+names = [n for n, r in READERS]
+failed += [n for n, th in running if th.is_alive()]
+got = sorted((a for a in agents if a["id"] not in failed), key=lambda a: names.index(a["id"]))
+print(json.dumps({"agents": got, "failed": failed}))
+sys.stdout.flush()
+os._exit(0)  # not waiting for a thread that is stuck on a folder
 '''
 
 
-def read(ssh: SshMaster, fresh: bool = False) -> dict:
-    """Read local usage/quota records for installed AI agents on the cluster. fresh (a click on Usage): Claude's
-    numbers come from Claude Code's `/usage` and Codex's from `codex app-server` (`account/rateLimits/read`),
-    asked live in separate processes without spending any tokens."""
-    res = ssh.read(f"python3 -I -c {shlex.quote(SCRIPT)}" + (" fresh" if fresh else ""), timeout=34 if fresh else 20)
-    if res.returncode != 0 or not (res.stdout or "").strip():
-        return {"agents": []}
+_running: dict = {}  # (ssh, agent, fresh) -> the answer being read
+_lock = threading.Lock()
+
+
+def read(ssh: SshMaster, fresh: bool = False, agent: str = "") -> dict:
+    """{agents, failed}: usage left for the AI agents on the cluster (agent: only that one), and the ids of those whose
+    records couldn't be read. fresh (a click on Usage): asked of the agents' own programs now, in separate processes
+    without spending any tokens; "stale" on a card that got no such answer and shows its saved numbers. The same read
+    never runs twice at once: who asks meanwhile (another window, the phone) gets the answer of the running one."""
+    if agent and agent not in BY_ID:
+        raise ValueError(f"no such agent: {agent}")
+    key = (ssh, agent, fresh)
+    with _lock:
+        waiting = _running.get(key)
+        mine = None if waiting else _running.setdefault(key, Future())
+    if mine is None:
+        return waiting.result(60)
+    try:
+        mine.set_result(_read(ssh, fresh, agent))
+    except Exception as e:
+        mine.set_exception(e)
+    finally:
+        with _lock:
+            _running.pop(key, None)
+    return mine.result()
+
+
+def _read(ssh: SshMaster, fresh: bool, agent: str) -> dict:
+    args = " fresh" * fresh + (f" {agent}" if agent else "")
+    try:
+        res = ssh.read(f"python3 -I -c {shlex.quote(SCRIPT)}{args}", timeout=34 if fresh else 20)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(t("backend.agents.usage.noAnswer")) from None
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        return {"agents": []}
-    if not isinstance(data, dict) or not isinstance(data.get("agents"), list):
-        return {"agents": []}
-    return {"agents": [_words(a) for a in data["agents"] if isinstance(a, dict) and a.get("id") in BY_ID]}
+        agents = [_words(a) for a in data["agents"] if a.get("id") in BY_ID]
+    except (ValueError, IndexError, KeyError, TypeError, AttributeError):
+        # never "no agents here": nothing is known about them (no python3, a broken connection, odd output)
+        raise RuntimeError(t("backend.agents.usage.noAnswer")) from None
+    return {"agents": agents, "failed": [str(x) for x in data.get("failed") or []]}
 
 
 def _label(w: dict) -> str:
@@ -707,6 +819,9 @@ def _words(a: dict) -> dict:
         "id": a["id"], "name": BY_ID[a["id"]].name,
         "plan": t("backend.agents.usage.plan", plan=plan[:1].upper() + plan[1:]) if plan else "",
         "as_of": a.get("as_of") or 0,
+        "stale": bool(a.get("stale")),
+        "no_limits": bool(a.get("no_limits")),
+        "since": a.get("since") or 0,
         "windows": [{"label": _label(w), "left": w.get("left", 0), "resets_at": w.get("resets_at") or 0,
                      "reset_since": bool(w.get("reset_since"))} for w in a.get("windows") or [] if isinstance(w, dict)],
         "untouched": [_label(x) if isinstance(x, dict) else str(x) for x in a.get("untouched") or []],

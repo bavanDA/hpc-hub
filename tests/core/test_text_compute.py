@@ -22,6 +22,7 @@ from hpc_hub.core import text
 from hpc_hub.core.config import ComputeProfile
 from hpc_hub.core.text import Text
 from tests.compute.test_limits import WULVER
+from tests.core.test_text import without_mutants
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -144,7 +145,7 @@ def test_every_key_made_from_parts_is_in_the_words_file():
             + [f"backend.agents.permissions.group.{g}.title" for g, _ in permissions.GROUPS]
             + [f"backend.agents.permissions.group.{g}.note" for g in permissions.NOTED]
             + [f"backend.agents.permissions.ask.{k}" for k in permissions.ASK_WORDS.values()])
-    source = (ROOT / "hpc_hub" / "compute" / "job_text.py").read_text(encoding="utf-8")
+    source = without_mutants((ROOT / "hpc_hub" / "compute" / "job_text.py").read_text(encoding="utf-8"))
     groups = ("status", "resources", "files")
     keys += [f"backend.jobs.details.group.{g}" for g in groups]
     keys += [f"backend.jobs.details.row.{k}" for k in re.findall(r'^\s+\("(\w+)", ', source, re.M)

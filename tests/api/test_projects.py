@@ -56,7 +56,6 @@ def hub(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "PROJECTS_FILE", tmp_path / "projects.toml")
     monkeypatch.setattr(config, "APP_FILE", tmp_path / "app.toml")
     monkeypatch.setattr(browse, "_places", {})
-    monkeypatch.setattr(api, "_homes", {})
     monkeypatch.setattr(api, "_synced", {})
     monkeypatch.setattr(api, "sync_soon", lambda cluster: None)  # tests call api.sync themselves
     h = FakeHub(FakeSession("wulver", "Wulver"), FakeSession("yale", "Yale"), FakeSession("sdsc", "Expanse", False))
@@ -437,6 +436,15 @@ def test_a_sign_in_globus_wants_is_said_before_choosing(hub, tmp_path, monkeypat
     by_id = {x["id"]: x for x in copies.copy_targets("proj")["targets"]}
     assert all(x["globus_cant"] == sign_in for c, x in by_id.items() if c != "wulver")
     assert list(globus_methods._wants) == ["wulver"]
+
+
+def test_a_clusters_home_is_found_again_when_it_signs_in_as_someone_else(hub, tmp_path, monkeypatch):
+    assert api._home("wulver") == str(tmp_path / "home")
+    other = tmp_path / "other-home"
+    other.mkdir()
+    monkeypatch.setenv("HOME", str(other))
+    hub.sessions["wulver"].ssh = LocalShell()  # its settings changed: a new sign-in, maybe another account
+    assert api._home("wulver") == str(other)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the cluster's shell and file modes (BSD chmod takes no --)")

@@ -61,6 +61,14 @@ def test_big_file_shows_its_end(sh, tmp_path):
     assert o.sha == sha(f.read_bytes()) and o.size == f.stat().st_size
 
 
+def test_a_save_that_arrived_before_the_connection_broke_is_no_conflict(sh, tmp_path):
+    f = tmp_path / "a.py"
+    f.write_text("one\n")
+    o = edit.open_file(sh, str(f))
+    first = edit.save(sh, str(f), "two\n", o.sha)  # its answer never came, so the app still has o.sha
+    assert edit.save(sh, str(f), "two\n", o.sha) == first
+
+
 def test_no_write_permission(sh, tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root can write anything")

@@ -42,12 +42,14 @@ export function EditorPane({ doc, error, name, dirty, issues, words, editor, ext
           className="flex h-7 items-center gap-1 rounded-md px-2 text-dim hover:bg-hover hover:text-text">
           {t('latex.editorPane.toPdf')} <ArrowRight size={14} /></button>
       </div>
+      {doc?.readOnly && <p role="status" className="shrink-0 border-b border-line bg-window px-4 py-1.5 text-sm text-dim">
+        {t('code.page.readOnly', { reason: doc.readOnly })}</p>}
       <div className="min-h-0 flex-1">
         {error ? <p className="p-6 text-center text-sm text-bad">{error} <ReportLink className="ml-1" error={error} /></p>
           : !doc ? centered
           : <Suspense fallback={centered}>
               <CodeEditor key={`${doc.path}:${doc.version}`} path={doc.path} version={doc.version} text={doc.text}
-                line={doc.line} issues={issues} words={words} handle={editor} onChange={onChange}
+                readOnly={!!doc.readOnly} line={doc.line} issues={issues} words={words} handle={editor} onChange={onChange}
                 onSave={onSave} onBuild={onBuild} onToPdf={onToPdf} extensions={extensions} />
             </Suspense>}
       </div>

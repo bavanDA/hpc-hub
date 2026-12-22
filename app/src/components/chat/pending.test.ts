@@ -24,6 +24,15 @@ describe('a message you send', () => {
     expect(settle([p], now, '', 3_000)).toEqual({ left: [], took: ['u1'] })
   })
 
+  it('goes also when the file\'s copy of a long one was cut', () => {
+    const long = Array.from({ length: 900 }, (_, i) => `line ${i} of a log`).join('\n')
+    const p = pend(long, [], [], 1_000, 'p1')
+    const cut = (text: string, at = 12_000) => `${text.slice(0, at)}\n[${text.length - at} more characters]`
+    expect(settle([p], [user('u1', cut(long))], '', 2_000)).toEqual({ left: [], took: ['u1'] })
+    expect(settle([p], [user('u1', cut(`x${long}`))], '', 2_000).left).toEqual([p])  // another long one
+    expect(settle([p], [user('u1', long.slice(0, 12_000))], '', 2_000).left).toEqual([p])
+  })
+
   it('the same text sent before is not this one: it waits for one more', () => {
     const before = [user('u1', 'yes'), reply('t1', 'Done.')]
     const p = pend('yes', before, [], 1_000, 'p1')

@@ -15,11 +15,12 @@ l.12 \\foo
 def test_build_script():
     cmd = latex.build_script("/home/u/paper/main.tex", LatexSettings(setup="module load TeXLive"))
     assert cmd.startswith("bash -lc")  # module needs a login shell
-    assert "module load TeXLive && cd /home/u/paper && { hb_rec=" in cmd and 'latexmk "$@" -pdf ' in cmd
+    assert "module load TeXLive && cd /home/u/paper && export " in cmd and 'latexmk "$@" -pdf ' in cmd
     plain = latex.build_script("/p/main.tex", LatexSettings())
-    assert plain.startswith("cd /p && { ") and "{ export openout_any=p shell_escape=f; if command -v latexmk" in plain
+    assert plain.startswith("cd /p && export ")
+    assert "export openout_any=p shell_escape=f; if command -v latexmk" in plain
     bare = latex.build_script("/p/main.tex", LatexSettings(), note_made=False)
-    assert bare.startswith("cd /p && { export openout_any=p shell_escape=f; if command -v latexmk")
+    assert "export openout_any=p shell_escape=f; if command -v latexmk" in bare and "hpc-hub/built" not in bare
     assert "\\\\citation" in plain
     assert latex.pdf_path("/p/main.tex") == "/p/main.pdf"
 

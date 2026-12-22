@@ -276,7 +276,7 @@ export function Code() {
             if (!ok) toast(t('code.page.changedAgain', { name: file.name }))
             dropBanner(file.key)
           }}
-          onSaveAgain={() => { dropBanner(file.key); void save(true) }}
+          onSaveAgain={() => { dropBanner(file.key); void save('') }}
           onRestore={(d) => { replaceText(file.key, d.text); dropBanner(file.key) }}
           onCompareDraft={(d) => setDialog(<CompareDialog
             title={t('code.page.draftTitle', { name: file.name, time: time(d.at) })}

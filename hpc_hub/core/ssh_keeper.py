@@ -35,16 +35,17 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import applog, credentials, quickfix, ssh_async, ssh_bridge, tunnels
+from . import applog, credentials, loopback, quickfix, ssh_async, ssh_bridge, tunnels
 from .config import ClusterConfig
-from .paths import WINDOW_ID, WINDOWS, runtime_dir
+from .paths import WINDOW_ID, WINDOWS, runtime_dir, safe_above
 from .ssh import NODE_SSH, SshError
-from .text import t
+from .text import disk_full, t
 
 try:
     import fcntl
@@ -135,6 +136,16 @@ def _only_yours(path: Path) -> bool:
     return not stat.S_ISLNK(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
 
 
+def _safe_above(folder: Path) -> bool:
+    """No one else can rename or replace what is in folder or any folder above it (paths.safe_above)."""
+    if WINDOWS:
+        return True
+    why = safe_above(folder)
+    if why:
+        applog.note(f"ssh-keeper: {why}: no keeper copy is kept under it, the app's own runs")
+    return not why
+
+
 def _copy_ok(home: Path, name: str, tag: str) -> bool:
     """A finished copy that is still the executable it was made from: its folders and file are only yours, and its
     sha256 matches the tag it is filed under. Anything else (changed, or swapped by another program) is made again
@@ -143,7 +154,8 @@ def _copy_ok(home: Path, name: str, tag: str) -> bool:
     try:
         if not (home / DONE).is_file() or not stat.S_ISREG(exe.lstat().st_mode):
             return False
-        if not all(_only_yours(p) for p in (home.parent, home, exe)):
+        # every folder of HPC Hub's down to the file (ssh/'s own parent too)
+        if not all(_only_yours(p) for p in (home.parent.parent, home.parent, home, exe)):
             applog.note(f"ssh-keeper: the keeper's copy in {home} isn't only yours: making it again")
             return False
         if _sha_tag(exe) != tag:
@@ -194,6 +206,9 @@ def lasting_exe(exe: Path | None = None) -> Path:
         if not tag:
             return src
         home = _copies() / tag
+        above = _copies().parent.parent  # ~/.local/share, %LOCALAPPDATA%: not HPC Hub's to change
+        if above.exists() and not _safe_above(above):
+            raise OSError(f"{above} or a folder above it can be changed by others")
         # checked every time a keeper starts from it, not only when it was made: a copy changed since would run as
         # the keeper, which holds your logins
         if not _copy_ok(home, src.name, tag):
@@ -631,7 +646,21 @@ def ensure_keeper(path: Path | None = None, wait: float = START_WAIT) -> dict:
                 time.sleep(0.1)
         finally:
             spawn_lock.release()
+    if _no_room(path.parent):  # it ends at once when it can't write its state
+        raise SshError(t("backend.core.diskFull"))
     raise SshError(t("backend.ssh.keeperSlow"))
+
+
+def _no_room(folder: Path) -> bool:
+    """Whether a small file can't be written in folder because the disk is full."""
+    try:
+        with tempfile.TemporaryFile(dir=folder) as f:
+            f.write(bytes(8192))
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as e:
+        return disk_full(e)
+    return False
 
 
 # -- client side (inside hpc-hub-backend) ------------------------------------------------------------------
@@ -834,7 +863,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
         """The keeper's bridge for this cluster: its token goes with its port, to the bridge processes only."""
         bt = str(ans.get("bridge_token") or state.get("bridge_token") or "")
         if bt and bt != state.get("token"):
-            ssh_bridge.register(self._port, bt)
+            ssh_bridge.register(self._port, bt, bool(ans.get("bridge_one_time")))
 
     def stop(self) -> None:
         state = self._get_state()
@@ -941,6 +970,36 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
             return int(ans["port"])
         raise SshError(str(ans.get("error") or t("backend.ssh.forwardFailed")))
 
+    def open_stream(self, command: str) -> socket.socket:
+        """The keeper's open_stream (ssh_async.AsyncSshMaster.open_stream), over a connection to the keeper that
+        gave its token: after the keeper's answer line, the socket carries the command's input and output."""
+        state = self._get_state()
+        if not state:
+            raise SshError(t("backend.ssh.notConnected"))
+        try:
+            sock = socket.create_connection(("127.0.0.1", state["port"]), timeout=10.0)
+        except OSError as e:
+            raise SshError(t("backend.ssh.notConnected")) from e
+        req = {"token": state["token"], "op": "stream", "cluster": self.cfg.id, "command": command}
+        try:
+            sock.settimeout(35.0)
+            sock.sendall((json.dumps(req, separators=(",", ":")) + "\n").encode("utf-8"))
+            line = b""
+            while not line.endswith(b"\n") and len(line) < 65536:  # a byte at a time: what follows is the stream's
+                got = sock.recv(1)
+                if not got:
+                    break
+                line += got
+            ans = json.loads(line.decode("utf-8")) if line else {}
+        except (OSError, ValueError) as e:
+            sock.close()
+            raise SshError(str(e)) from e
+        if not ans.get("ok"):
+            sock.close()
+            raise SshError(str(ans.get("error") or t("backend.ssh.notConnected")))
+        sock.settimeout(None)
+        return sock
+
     def open_channel(self, command: str, cols: int, rows: int, on_data: Callable[[bytes], None],
                      on_exit: Callable[[int], None]) -> _KeeperChannel:
         state = self._get_state()
@@ -1022,6 +1081,10 @@ class KeeperServer:
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         op = None
         try:
+            sock = writer.get_extra_info("socket")
+            # its token, too, below; the owner beside the loop (lsof can take seconds)
+            if sock is None or not await loopback.sock_yours(sock, "ssh-keeper"):
+                return
             req = await asyncio.wait_for(ssh_async.read_request(reader, self.token), 10.0)
             if req is None:  # no token, a wrong one, or nothing: nothing more is read from it
                 return
@@ -1077,6 +1140,8 @@ class KeeperServer:
             await self._op_stop(req, writer)
         elif op == "pty":
             await self._op_pty(req, reader, writer)
+        elif op == "stream":
+            await self._op_stream(req, reader, writer)
         elif op == "shutdown":
             await self._send_json(writer, {"ok": True})
             if self._stop_event:
@@ -1093,7 +1158,7 @@ class KeeperServer:
                   and m.username == req.get("username"))
         if ok:
             await self._send_json(writer, {
-                "alive": True, "bridge_port": m._port, "bridge_token": self.bridge_token,
+                "alive": True, "bridge_port": m._port, "bridge_token": self.bridge_token, "bridge_one_time": True,
                 "slurm_path": m.slurm_path, "has_slurm": m.has_slurm,
             })
         else:
@@ -1148,16 +1213,20 @@ class KeeperServer:
                     pending[0] = None
 
         async def read_client() -> None:
+            """The client's answers. Anything but {"answer": text} or {"cancel": true} ends the sign-in, so a
+            question never waits its 600 s for an answer that can't come (a line that was JSON but not an
+            object ended this reader with AttributeError, and nobody answered)."""
             try:
                 while raw := await reader.readline():
                     msg = json.loads(raw.decode("utf-8"))
-                    if msg.get("cancel"):
-                        cancel_ev.set()
-                        deliver(None)
-                        return
+                    if not isinstance(msg, dict) or msg.get("cancel"):
+                        if not isinstance(msg, dict):
+                            applog.note(f"ssh-keeper[{cid}]: the sign-in's client sent a line that isn't an object")
+                        break
                     if "answer" in msg:
-                        deliver(msg["answer"])
-            except (OSError, ValueError):  # quiet: client closed
+                        answer = msg["answer"]
+                        deliver(answer if answer is None or isinstance(answer, str) else None)
+            except (OSError, ValueError):  # quiet: client closed, or sent what isn't JSON: the sign-in ends below
                 pass
             cancel_ev.set()
             deliver(None)
@@ -1176,7 +1245,8 @@ class KeeperServer:
         if isinstance(ka, list) and len(ka) == 2:
             m.pace((int(ka[0]), int(ka[1])))
         self.masters[cid] = m
-        await self._send_json(writer, {"ok": True, "bridge_port": m._port, "bridge_token": self.bridge_token})
+        await self._send_json(writer, {"ok": True, "bridge_port": m._port, "bridge_token": self.bridge_token,
+                                       "bridge_one_time": True})
 
     async def _op_cmd(self, req: dict, writer: asyncio.StreamWriter) -> None:
         cid, fn = str(req.get("cluster", "")), str(req.get("fn", ""))
@@ -1243,6 +1313,39 @@ class KeeperServer:
             await asyncio.to_thread(m.stop)
         await self._send_json(writer, {"ok": True})
         self._maybe_finish_drain()
+
+    async def _op_stream(self, req: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """A stream to a command (open_stream): the answer line, then its bytes both ways until either end closes."""
+        m = self.masters.get(str(req.get("cluster", "")))
+        if not m or not m.alive():
+            await self._send_json(writer, {"error": t("backend.ssh.notConnected")})
+            return
+        try:
+            stream = await asyncio.to_thread(m.open_stream, str(req.get("command") or ""))
+        except SshError as e:
+            await self._send_json(writer, {"error": str(e)})
+            return
+
+        async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+            try:
+                while data := await src.read(65536):
+                    dst.write(data)
+                    await dst.drain()
+                if dst.can_write_eof():
+                    dst.write_eof()
+            except (OSError, RuntimeError):  # quiet: one end went away (or was reset): the stream's end
+                dst.close()  # the other end must hear of it, or a command that says nothing more stays open
+
+        far_writer = up = None
+        try:
+            await self._send_json(writer, {"ok": True})
+            far_reader, far_writer = await asyncio.open_connection(sock=stream)
+            up = asyncio.create_task(pipe(reader, far_writer))
+            await pipe(far_reader, writer)  # until the command's output ended (or its end went away)
+        finally:  # whatever happened, the client gone before the answer included: the command must not stay open
+            if up:
+                up.cancel()
+            (far_writer or stream).close()
 
     async def _op_pty(self, req: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         m = self.masters.get(str(req.get("cluster", "")))
