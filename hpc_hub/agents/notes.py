@@ -26,6 +26,7 @@ BEGIN, END = "<!-- hpc-hub: job size -->", "<!-- /hpc-hub: job size -->"
 FILES = ["~/.gemini/GEMINI.md"]  # the agents that still read the job-size note from their own file
 TIDY = ["~/.claude/CLAUDE.md", "~/.codex/AGENTS.md"]  # they get it at launch now: the old block goes
 ADDED = "~/.hpc-hub/agent-notes.json"
+PAST = "f6daedb162cc5ab1df4b4e154dad4a453b2b6f973f68556d4dbb977739c8ba7d"  # sha256 of the one note shipped so far
 
 HUB_NOTE = Path(__file__).parent / "guard_files" / "hub_note.md"
 NOTE = ".hpc-hub/agents/hub-note"  # in the home folder: .md for Claude, .toml (one TOML string) for Codex
@@ -50,7 +51,7 @@ job really used (peak memory, busy cores, time) and suggests --mem, --cpus-per-t
 """
 
 # Runs on the cluster's python3, which may be 3.6. argv: the note in base64, then the files.
-WRITE = r"""import base64, json, os, sys
+WRITE = r"""import base64, hashlib, json, os, sys
 note = base64.b64decode(sys.argv[1]).decode()
 begin, end = sys.argv[2], sys.argv[3]
 added_at = os.path.expanduser(sys.argv[4])
@@ -58,8 +59,9 @@ try:
     added = json.load(open(added_at))
 except (OSError, ValueError):  # quiet: never written: nothing taken out yet
     added = {}
+sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
 for name in sys.argv[5:]:
-    path = os.path.expanduser(name)
+    path = os.path.realpath(os.path.expanduser(name))  # a link (dotfiles) stays one
     if not os.path.isdir(os.path.dirname(path)):
         continue  # that agent was never used here
     try:
@@ -68,6 +70,8 @@ for name in sys.argv[5:]:
         old = ""
     block = begin + "\n" + note + end
     a, b = old.find(begin), old.find(end)
+    if a >= 0 and b > a and sha(old[a + len(begin) + 1:b]) not in (sha(note), added.get(name), "@@PAST@@"):
+        continue  # you changed the text in it: it stays yours
     if a >= 0 and b > a:
         new = old[:a] + block + old[b + len(end):]
     elif added.get(name):
@@ -78,14 +82,14 @@ for name in sys.argv[5:]:
         with open(path + ".hpchub", "w") as f:
             f.write(new)
         os.replace(path + ".hpchub", path)
-    added[name] = True
+    added[name] = sha(note)
 os.makedirs(os.path.dirname(added_at), exist_ok=True)
 json.dump(added, open(added_at, "w"))
-"""
+""".replace("@@PAST@@", PAST)
 
 # Runs on the cluster's python3 (3.6+). argv: the launch note as Markdown and as a TOML string (base64), its path
 # without the ending, the markers, then the files to take HPC Hub's old block out of. Writes only what changed.
-LAUNCH = r"""import base64, os, stat, sys
+LAUNCH = r"""import base64, hashlib, os, stat, sys
 md, toml = (base64.b64decode(x).decode() for x in sys.argv[1:3])
 note = os.path.join(os.path.expanduser("~"), sys.argv[3])
 begin, end = sys.argv[4], sys.argv[5]
@@ -115,13 +119,15 @@ for name in sys.argv[6:]:
     b = old.find(end, a + len(begin)) if a >= 0 else -1
     if a < 0 or b < 0:
         continue  # not HPC Hub's block: nothing to do
+    if hashlib.sha256(old[a + len(begin) + 1:b].encode()).hexdigest() != "@@PAST@@":
+        continue  # you changed the text in it: it stays yours
     head, tail = old[:a], old[b + len(end):]
     if head.endswith("\n\n"):  # the empty line HPC Hub put before its block
         head = head[:-1]
     if tail.startswith("\n"):  # and the line end after it
         tail = tail[1:]
     put(path, head + tail)
-"""
+""".replace("@@PAST@@", PAST)
 
 
 def write_command(note: str = JOB_SIZE) -> str:

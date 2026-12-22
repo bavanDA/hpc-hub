@@ -4,7 +4,7 @@
 #   trash --list           show what is in the trash
 #   trash --empty          delete everything older than 7 days now
 # Yours to change: HPC Hub puts a newer one here only while this file is exactly as it shipped it, and leaves a
-# changed one, or a link, as it is (agents/permissions.py).
+# changed one, or a link, as it is (agents/shipped.py).
 #
 # A link is moved itself, never what it leads to, also when it is written with a / at its end. Nothing is removed from
 # its place before all of it is in the trash: a move is one rename, or (to another disk) a copy that was compared.
@@ -37,6 +37,12 @@ remember() { own_bin "$HOME/.trash"; grep -qxF -- "$1" "$BINS" 2>/dev/null || pr
 all_bins() {
   { echo "$HOME/.trash"; cat "$BINS" 2>/dev/null; } | awk '!seen[$0]++' |
     while IFS= read -r b; do case "$b" in */.trash) [ -d "$b" ] && [ -O "$b" ] && printf '%s\n' "$b" ;; esac; done
+}
+
+in_bin() {  # $1 is in a trash folder, or is one: moved deeper into it, --list would lose what is in it
+  local b
+  while IFS= read -r b; do case "$1/" in "$(realpath -m -- "$b")"/*) return 0 ;; esac; done < <(all_bins)
+  return 1
 }
 
 purge() {  # only the day folders made below, and never into another file system
@@ -80,9 +86,33 @@ may_go() {
   found=$(find "$1" \( "${any[@]}" \) -print -quit 2>&1) && [ -z "$found" ]  # inside a folder too; a link isn't entered
 }
 
+python() { command -v python3 || command -v /usr/libexec/platform-python; }
+
+# Removes from this folder what the trash holds a copy of ($1). By open folders, so one swapped for a link meanwhile
+# is never emptied, and only a file still as it was copied (its size and time).
+CLEAR='import os, sys
+def clear(at, copy):
+    for e in os.scandir(copy):
+        if e.is_dir(follow_symlinks=False):
+            try:
+                fd = os.open(e.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+            except OSError:
+                continue
+            clear(fd, e.path)
+            os.close(fd)
+        try:
+            a, b = os.lstat(e.name, dir_fd=at), e.stat(follow_symlinks=False)
+            if e.is_dir(follow_symlinks=False):
+                os.rmdir(e.name, dir_fd=at)
+            elif (a.st_mode, a.st_size, int(a.st_mtime)) == (b.st_mode, b.st_size, int(b.st_mtime)):
+                os.unlink(e.name, dir_fd=at)
+        except OSError:
+            pass
+clear(os.open(".", os.O_RDONLY), sys.argv[1])'
+
 rename() {  # 0: done; 18: another disk (or no python3 to ask); 1: refused, with the reason. mv would copy by itself
   local py
-  py=$(command -v python3 || command -v /usr/libexec/platform-python) || return 18
+  py=$(python) || { [ "$(stat -c %d -- "$1")" = "$(stat -c %d -- "${2%/*}")" ] && mv -- "$1" "$2" && return; return 18; }
   "$py" -I -c 'import errno, os, sys
 try:
     os.rename(sys.argv[1], sys.argv[2])
@@ -98,6 +128,10 @@ drop_copy() { [ -L "$1" ] || chmod -R u+rwX "$1" 2>/dev/null; /bin/rm -rf --one-
 copy_over() (  # $1/$2 to $3 on another disk: copied, compared, and only then removed, file by file as in the copy
   # a subshell that stays in the folder: another folder put in its place meanwhile is never the one emptied
   at="${1%/}/$2" dir=""
+  python >/dev/null || { say "$(shown "$at"): moving it to another disk needs python3, so it stays where it is"; return 1; }
+  if [ -n "$(find "$at" \( -type s -o -type p \) -print -quit 2>/dev/null)" ]; then
+    say "$(shown "$at"): it holds a socket or a pipe, which can't go to another disk, so it stays where it is"; return 1
+  fi
   { cd -P -- "$1" && [ "$(pwd -P && echo .)" = "$1$NL." ]; } 2>/dev/null || { say "$(shown "$at"): its folder moved"; return 1; }
   from=./$2 to=$3
   if [ -d "$from" ] && [ ! -L "$from" ]; then
@@ -114,8 +148,7 @@ copy_over() (  # $1/$2 to $3 on another disk: copied, compared, and only then re
     drop_copy "$to"; return 1
   fi
   if [ -n "$dir" ]; then
-    (cd -P -- "$to" && find . ! -type d -print0) | xargs -0 /bin/rm -f --
-    (cd -P -- "$to" && find . -mindepth 1 -depth -type d -print0) | xargs -0 rmdir -- 2>/dev/null
+    "$(python)" -I -c "$CLEAR" "$to"
     left=$(ls -A . 2>&1)
     [ -n "$left" ] || rmdir -- "$at" || left=1
   else
@@ -166,6 +199,7 @@ for a in "$@"; do
     say "$(shown "$given"): a run with nobody watching may only move files in its own folder, and no agent or git files"
     status=1; continue
   fi
+  if in_bin "$p"; then say "$(shown "$given"): it is in the trash already"; status=1; continue; fi
   if has_mount "$p"; then
     say "$(shown "$given"): another file system is mounted there, so it stays where it is"; status=1; continue
   fi

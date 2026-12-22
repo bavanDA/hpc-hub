@@ -143,7 +143,7 @@ def hooks_of(settings):
 
 def with_guard(hooks):
     """HPC Hub's own command check too, where the Permissions page put it but your settings don't name it."""
-    if "guard.py" not in json.dumps(hooks):
+    if GUARD[2:] not in json.dumps(hooks):
         command = "[ ! -f %s ] || %s" % (GUARD, GUARD_COMMAND)
         hooks = dict(hooks)
         hooks["PreToolUse"] = hooks.get("PreToolUse", []) + [
@@ -312,6 +312,14 @@ def this_cluster():
     return found.group(1) if found else None
 
 
+def pids():
+    """Which set of process ids this is: a container, or another machine of the same name, has its own."""
+    try:
+        return " ".join(open("/proc/sys/kernel/random/boot_id").read().split() + [os.readlink("/proc/self/ns/pid")])
+    except OSError:  # quiet: no /proc: told by the job or the days
+        return None
+
+
 def in_use(folder):
     """Whether the run that made this folder may still be on: Claude reads its settings from it."""
     try:
@@ -323,7 +331,7 @@ def in_use(folder):
             return time.time() - os.lstat(folder).st_mtime < 3600
         except OSError:  # quiet: another run took it away
             return False
-    if owner.get("host") == socket.gethostname() and os.path.isdir("/proc/self"):
+    if owner.get("host") == socket.gethostname() and owner.get("pids") == pids():
         if os.path.exists("/proc/%s" % owner.get("pid")):
             return True
         for n in os.listdir("/proc"):  # its Claude may outlive the shell
@@ -388,7 +396,7 @@ def make(cwd, pid):
     text = instructions(cwd, trash)
     put = lambda name, data: write(os.path.join(folder, name), json.dumps(data))  # noqa: E731
     put("owner.json", {"host": socket.gethostname(), "pid": pid, "job": os.environ.get("SLURM_JOB_ID", ""),
-                       "cluster": os.environ.get("SLURM_CLUSTER_NAME", "")})
+                       "cluster": os.environ.get("SLURM_CLUSTER_NAME", ""), "pids": pids() or ""})
     put("settings.json", settings)
 
     def ran(name):  # this folder's path has no quote in it but for a home with one
