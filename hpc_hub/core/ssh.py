@@ -186,7 +186,7 @@ class SshMaster:
         self._open: set[FastShell] = set()
         self._shells = 0
         self._using: Counter[FastShell] = Counter()  # commands that each has now
-        self._short = 0  # how many wait for a session that the server refused: until they have one, one shell is enough
+        self._short = 0  # how many wait for a session that the server refused: no shell opens beside an open one then
         self._shell_lock = threading.Lock()
         self._plain = threading.BoundedSemaphore(PLAIN_SESSIONS)
         self._streams = threading.BoundedSemaphore(STREAM_SESSIONS)
@@ -445,7 +445,7 @@ class SshMaster:
                 shell = min(open_now, key=self._using.__getitem__)  # full: run waits for its turn there
                 self._using[shell] += 1
                 return shell
-            if self._shells >= (1 if self._short else FAST_SHELLS) or time.monotonic() < self._fast_off_until:
+            if self._shells >= FAST_SHELLS or time.monotonic() < self._fast_off_until:
                 return None
             self._shells += 1
         try:
@@ -495,7 +495,7 @@ class SshMaster:
     @contextmanager
     def _wanting(self) -> Iterator[Callable[[], bool]]:
         """Around the wait for a session. What it gives is called at each refusal, and says whether a shell of ours
-        makes room; from the first one to the end of the wait no more shells are opened than one."""
+        makes room; from the first one to the end of the wait quick commands take turns in the shells that are open."""
         counted = False
 
         def refused() -> bool:
