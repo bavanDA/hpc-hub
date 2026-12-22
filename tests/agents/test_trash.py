@@ -272,3 +272,6 @@ def test_with_nobody_watching_your_trash_folder_keeps_its_mode_and_the_day_is_pr
     assert world.run("data/a.txt", HPCHUB_TRASH_ONLY=str(world.work)).returncode == 0
     [day] = {now.parent for now in world.listed().values()}
     assert bin_.stat().st_mode & 0o777 == 0o750 and day.stat().st_mode & 0o777 == 0o700
+    day.chmod(0o755)  # made by an older trash
+    assert world.run("data/deep/b.txt", HPCHUB_TRASH_ONLY=str(world.work)).returncode == 0
+    assert day.stat().st_mode & 0o777 == 0o700

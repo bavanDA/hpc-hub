@@ -213,7 +213,7 @@ for a in "$@"; do
   case "$bin/|$(realpath -m -- "$HOME")/.trash/" in  # its own list is in your home's
     "$p"/*|*"|$p"/*) say "$(shown "$given"): the trash itself is in there"; status=1; continue ;;
   esac
-  { own_bin "$bin" && mkdir -p -m 700 -- "$day"; } || { status=1; continue; }
+  { own_bin "$bin" && mkdir -p -m 700 -- "$day" && chmod 700 "$day"; } || { status=1; continue; }
   remember "$bin"
   n=$((n + 1))
   short=$(LC_ALL=C; printf '%s.' "${name:0:200}"); short=${short%.}  # a name may have 255 bytes, .from is added

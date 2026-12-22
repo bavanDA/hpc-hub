@@ -53,6 +53,7 @@ class World:
 
     def profile(self, what="codex-run"):
         args = self.args(what)
+        args = args[:args.index("--")] if "--" in args else args
         given = [args[i + 1] for i, a in enumerate(args) if a == "-c"]
         conf = tomllib.loads("\n".join(x for x in given if "effort" not in x))
         [(name, profile)] = conf["permissions"].items()

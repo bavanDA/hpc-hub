@@ -120,6 +120,41 @@ def test_the_folders_claude_md_stays_as_it_is_and_an_answer_may_be_claude_md(wor
     assert denied(world.home) == [top, below] and denied(world.project / "out") == [top]
 
 
+def fits(rule, path):
+    """Whether a rule headless.py writes is for this path, read as Claude reads one: without regard to case."""
+    parts = re.findall(r"\\.|\[(?:\\.|[^\]\\])*\]|\*\*|\*|.", re.sub(r"/\*\*$", "", rule))
+    text = "".join({"**": ".*", "*": "[^/]*"}.get(p) or (p if len(p) > 1 else re.escape(p)) for p in parts)
+    return re.fullmatch(text + "(/.*)?", str(path), re.I | re.A) is not None
+
+
+@pytest.mark.parametrize("folder", ["/h", "/a [b]*c"])
+def test_all_but_one_name(folder):
+    rules = [r[1:] for r in headless.all_but(folder, ".hpc-hub", dots=True)]
+    for name in (".a", ".h", ".hp", ".hpc-hu", ".hpc-hubs", ".hpc-hub x", ".hpc.hub", ".zshrc/x", ".k5login", ".[x",
+                 ".]", ".^", ".~", ".-", ".\\", ".\u00e9", ".\u65e5/x", ".ipython/profile_default/startup/a.py"):
+        assert any(fits(r, f"{folder}/{name}") for r in rules), name
+    for name in (".hpc-hub", ".hpc-hub/asks/a1", "notes.txt", "a.b", "proj/.env"):
+        assert not any(fits(r, f"{folder}/{name}") for r in rules), name
+    rules = [r[1:] for r in headless.all_but(folder, "a1")]
+    assert not any(fits(r, f"{folder}/a1/x") for r in rules)
+    assert all(any(fits(r, f"{folder}/{n}") for r in rules) for n in ("a", "a2/x", "a10", "b", ".x", "\u00e9"))
+
+
+def test_answers_behind_a_link(world, tmp_path):
+    (tmp_path / "big").mkdir()
+    (world.home / "asks").symlink_to(tmp_path / "big")
+    (tmp_path / "big" / "prompt.md").write_text("x")
+    assert world.run(OUT=str(world.home / "asks")).returncode == 0
+    assert world.last()["permissions"]["additionalDirectories"] == [str(tmp_path / "big")]
+
+
+def test_a_folder_by_the_path_you_write(world, tmp_path):
+    (tmp_path / "way").symlink_to(world.project)
+    line = ask_all.headless(CLAUDE, ON, '"$HOME/prompt.md"')
+    subprocess.run(["bash", "-c", f"cd {tmp_path}/way && {line}"], env=world.env, timeout=60, check=True)
+    assert world.last()["permissions"]["additionalDirectories"] == [str(tmp_path / "way")]
+
+
 def test_your_hooks_still_run(world):
     mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "~/bin/check", "timeout": 5}]}
     start = {"hooks": [{"type": "command", "command": "echo hi"}]}

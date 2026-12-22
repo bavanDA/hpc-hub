@@ -5,7 +5,9 @@ command)."""
 import hashlib
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,7 +24,8 @@ pytestmark = on_linux_cluster
 ROOT = Path(permissions.__file__).parents[2]
 FILES = {"trash": permissions.FILES / "trash", "guard": permissions.FILES / "guard.py",
          "lock": permissions.FILES / "remote_lock.py", "hpchub": install.COMMAND}
-NOW = {**{k: f.read_text() for k, f in FILES.items()}, "size": job_size.LAUNCHER, "skill": install.skill_text()}
+NOW = {**{k: f.read_text(encoding="utf-8") for k, f in FILES.items()}, "size": job_size.LAUNCHER,
+       "skill": install.skill_text()}
 EACH = [(name, path) for name, paths in shipped.PATHS.items() for path in paths]
 OURS = f"python3 -I ~/{permissions.GUARD}"
 
@@ -68,9 +71,35 @@ def test_every_version_in_the_history_is_known(name):
     commits = git("log", "--format=%h", "--", *paths).stdout.decode().split()
     if len(commits) < 2:
         pytest.skip("no history here (a shallow checkout or a copy)")
-    shas = {hashlib.sha256(r.stdout).hexdigest() for c in commits for p in paths
-            if (r := git("show", f"{c}:{p}")).returncode == 0}
-    assert shas <= set(shipped.SUMS[name])
+    texts = {r.stdout for c in commits for p in paths if (r := git("show", f"{c}:{p}")).returncode == 0}
+    assert {hashlib.sha256(x).hexdigest() for x in texts} <= set(shipped.SUMS[name])
+    sent = [x for x in texts if f"/{name}" != "/hpchub"]  # that one was always read as UTF-8
+    assert {hashlib.sha256(x.decode("cp1252").encode()).hexdigest() for x in sent} <= set(shipped.SUMS[name])
+
+
+def test_what_goes_to_a_cluster_is_read_as_utf8():
+    """On Windows a file read without naming the encoding is cp1252."""
+    code = ("from hpc_hub.agents import permissions; from hpc_hub.agents.lock import remote\n"
+            "from hpc_hub.backup import scan; from hpc_hub.compute import job_size\n"
+            "from hpc_hub.multirun import install\n"
+            "job_size.install_line(); install.install_line(); install.skill_text(); scan.remote_source('context')\n"
+            "remote._install_bin(None); permissions.save_command(permissions.Permissions())")
+    res = subprocess.run([sys.executable, "-X", "warn_default_encoding", "-W", "error::EncodingWarning", "-c", code],
+                         cwd=ROOT, capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("python", [True, False])
+def test_a_cluster_without_sha256sum(home, tmp_path, monkeypatch, python):
+    bin_ = tmp_path / "few"
+    bin_.mkdir()
+    for x in ("bash", "sh", "cut", "mkdir", "dirname", "mktemp", "base64", "mv", "rm", "chmod", *["python3"] * python):
+        (bin_ / x).symlink_to(shutil.which(x))
+    f = home / install.BIN
+    f.parent.mkdir(parents=True)
+    f.write_text(NOW["hpchub"])
+    monkeypatch.setenv("PATH", str(bin_))
+    assert shipped.theirs(LocalShell()) == ([] if python else [("unknown", install.BIN)])
 
 
 @pytest.mark.parametrize("name, path", EACH)
@@ -221,6 +250,16 @@ def test_a_skill_installed_again_keeps_the_one_you_changed(home, tmp_path, way):
         assert LocalShell().run(skills.install_command([sk], ["claude"])).returncode == 0
     assert (there / "SKILL.md").read_text() == "new"
     assert [f.read_text() for f in (home / ".hpc-hub/old-skills").rglob("SKILL.md")] == ["mine"]
+
+
+def test_a_skill_is_installed_again_while_the_clock_ticks(home, tmp_path, monkeypatch):
+    for d in (tmp_path / "pdf", home / ".claude/skills/pdf", tmp_path / "stubs"):
+        d.mkdir(parents=True)
+    (tmp_path / "stubs" / "date").write_text(f'#!/bin/bash\necho x >> {tmp_path}/n; wc -l < {tmp_path}/n\n')
+    (tmp_path / "stubs" / "date").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/stubs:{os.environ['PATH']}")
+    res = LocalShell().run(skills.install_command([skills.Skill(str(tmp_path / "pdf"), "pdf")], ["claude"]))
+    assert res.returncode == 0, res.stderr
 
 
 @pytest.mark.parametrize("link", [True, False])
