@@ -346,7 +346,7 @@ def _item(it: dict, uid: str, out: list[dict]) -> None:
             out.append({"kind": "text", "id": uid, "text": text})
     elif kind == "Reasoning":
         parts = it.get("summary_text") or it.get("summary") or []
-        text = "\n\n".join(p if isinstance(p, str) else p.get("text", "") for p in parts
+        text = "\n\n".join(p if isinstance(p, str) else p.get("text") or "" for p in parts
                            if isinstance(p, (str, dict))).strip() if isinstance(parts, list) else ""
         if text:
             out.append({"kind": "tool", "id": uid, "name": "Thinking", "input": {"text": text}})

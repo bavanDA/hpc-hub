@@ -39,7 +39,7 @@ def tree(p):
     return total
 def text(c):
     if isinstance(c, list):
-        c = " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+        c = " ".join(b.get("text") or "" for b in c if isinstance(b, dict) and b.get("type") == "text")
     return c.strip() if isinstance(c, str) else ""
 def claude(limit):
     files = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))

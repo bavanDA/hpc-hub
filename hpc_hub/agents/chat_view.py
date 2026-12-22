@@ -172,7 +172,7 @@ def _text(content) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        return "\n".join(b.get("text") or "" for b in content if isinstance(b, dict) and b.get("type") == "text")
     return ""
 
 
@@ -368,7 +368,7 @@ def _event(d, out: list[dict]) -> None:
         for i, b in enumerate(content if isinstance(content, list) else []):
             if not isinstance(b, dict):
                 continue
-            if b.get("type") == "text" and b.get("text", "").strip():
+            if b.get("type") == "text" and (b.get("text") or "").strip():
                 # Claude Code marks its own errors: signIn is this one, never a reply that only has its words
                 expired = d.get("isApiErrorMessage") is True and d.get("error") == "authentication_failed"
                 out.append({"kind": "text", "id": f"{uid}-{i}", "text": b["text"].strip(),

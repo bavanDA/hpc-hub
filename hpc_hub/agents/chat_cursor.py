@@ -369,7 +369,7 @@ def _texts(content) -> str:
     if isinstance(content, dict):
         if content.get("type") == "content":
             return _texts(content.get("content"))
-        return str(content.get("text", "")) if content.get("type", "text") == "text" else ""
+        return str(content.get("text") or "") if content.get("type", "text") == "text" else ""
     if isinstance(content, list):
         return "".join(_texts(c) for c in content)
     return ""
@@ -489,10 +489,10 @@ def events(lines: list[dict]) -> list[dict]:
         for i, b in enumerate(_content(d)):
             kind = b.get("type")
             if kind == "text" and role == "user":
-                text = _said(str(b.get("text", "")))
+                text = _said(str(b.get("text") or ""))
                 if text:
                     out.append({"kind": "user", "id": f"{at}-{i}", "text": text, "line": at})
-            elif kind == "text" and role == "assistant" and str(b.get("text", "")).strip():
+            elif kind == "text" and role == "assistant" and str(b.get("text") or "").strip():
                 out.append({"kind": "text", "id": f"{at}-{i}", "text": str(b["text"]).strip(), "line": at})
             elif kind == "tool_use" and role == "assistant":
                 name, given = _tool(str(b.get("name", "")), b.get("input"))
