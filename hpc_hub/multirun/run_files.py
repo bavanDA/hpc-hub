@@ -29,6 +29,7 @@ On each cluster, ~/.hpc-hub/runs/<run>/ (that cluster's own):
     ids/, sent/, round/, opts-sent/, handled/, opts/, logs/, last-look, stopped: the scripts' own state"""
 
 import base64
+import gzip
 import json
 import re
 import secrets
@@ -412,15 +413,17 @@ def cluster_files(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
 
 def write_command(where: str, files: dict[str, str]) -> str:
     """One shell command that writes files (relative name -> content) under where (a shell word), each through
-    base64 so any content survives the shell, and makes the .sh ones executable. ~/.hpc-hub is made yours only first:
-    these may be the first files there."""
+    gzip (the whole command is one argument on the cluster, at most 128 KiB) and base64, so any content survives the
+    shell, and makes the .sh ones executable. ~/.hpc-hub is made yours only first: these may be the
+    first files there."""
     steps = [PRIVATE_HOME, f"mkdir -p {where}"]
     for name, content in files.items():
         path = f"{where}/{shlex.quote(name)}"
         parent = name.rpartition("/")[0]
         if parent:
             steps.append(f"mkdir -p {where}/{shlex.quote(parent)}")
-        steps.append(f"printf %s {base64.b64encode(content.encode()).decode()} | base64 -d > {path}")
+        packed = base64.b64encode(gzip.compress(content.encode(), mtime=0)).decode()
+        steps.append(f"printf %s {packed} | base64 -d | gzip -dc > {path}")
         if name.endswith(".sh"):
             steps.append(f"chmod +x {path}")
     return " && ".join(steps)
