@@ -156,7 +156,7 @@ def hears_nothing(host: str, port: int, timeout: float = 5.0, forwarded: bool = 
             with connect_socket(host, port, timeout=timeout) as s:
                 try:
                     recv_cancelable(s, 64, timeout)
-                except TimeoutError:
+                except TimeoutError:  # quiet: silence is the answer asked for; the session's log says it
                     return True
             return False
         addresses = {info[4][0] for info in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)}
