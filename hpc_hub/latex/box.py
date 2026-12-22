@@ -76,7 +76,8 @@ while (defined(my $d = shift @dirs)) {
 # how many folders the build writes in, those, and what in them is read-only. Each mount is made read-only with its own
 # flags kept (a namespace may not drop them); "none" and -c keep mount(8) from looking in /etc/fstab. One that can't
 # start (126: a node short of memory) is tried again, three times in all.
-# Then two checks of what holds now, whatever the commands said: the kernel's list has no writable mount that a path
+# Then two checks of what holds now, whatever the commands said (up to three rounds, as a mount can come meanwhile):
+# the kernel's list has no writable mount that a path
 # leads to (fdinfo names the mount that one does), but for the build's folders and the kernel's own; and the places
 # most used can't be written. "in" on descriptor 9 comes from the shell that runs the build.
 BOX = r"""
@@ -90,24 +91,31 @@ for d in "$@"; do [ ! -e "$d" ] || mnt --bind -- "$d" "$d" || exit 1; done
 set -f
 look() { mounts=(); while IFS= read -r l; do mounts+=("$l"); done < /proc/self/mountinfo; }
 open() { # a line of that list: its number, path and flags, when it is writable and no folder of the build
-  type=${1#* - }; set -- $1; id=$1 flags=$6; printf -v at %b "${5//\\/\\0}"
+  type=${1#* - }; set -- $1; id=$1 raw=$5 flags=$6; printf -v at %b "${5//\\/\\0}"
   case $flags in ro|ro,*) return 1;; esac
   for d in "${rw[@]}"; do [ "$d" != "$at" ] || { [ "$at" != "$p" ] || seen=1; return 1; }; done
 }
-look
-for l in "${mounts[@]}"; do
-  open "$l" || continue
-  mnt -o "remount,bind,ro${flags#rw}" none "$at" || [ $c != 126 ] || exit 1
+for _ in 1 2 3; do
+  look
+  for l in "${mounts[@]}"; do
+    open "$l" || continue
+    mnt -o "remount,bind,ro${flags#rw}" none "$at" || [ $c != 126 ] || exit 1
+  done
+  look; seen= left= i=0
+  for l in "${mounts[@]}"; do
+    i=$((i+1)); open "$l" || continue
+    case $type in autofs\ *|binfmt_misc\ *|cgroup*|proc\ *|sysfs\ *|tracefs\ *|debugfs\ *) continue;; esac
+    on=; { while read -r k v; do [ "$k" != mnt_id: ] || on=$v; done < /proc/self/fdinfo/3; } 3< "$at"
+    if [ -n "$on" ]; then [ "$on" = "$id" ] || continue # another mount is on top of it
+    else # it could not be opened: can it be entered, and is there a later one at the same place?
+      cd -- "$at" || [ -w "$at" ] || continue
+      for m in "${mounts[@]:i}"; do set -- $m; [ "$5" != "$raw" ] || continue 2; done
+    fi
+    left=1; break
+  done
+  [ -n "$left" ] || break
 done
-look; seen=
-for l in "${mounts[@]}"; do
-  open "$l" || continue
-  case $type in autofs\ *|binfmt_misc\ *|cgroup*|proc\ *|sysfs\ *|tracefs\ *|debugfs\ *) continue;; esac
-  if { on=; while read -r k v; do [ "$k" != mnt_id: ] || on=$v; done < /proc/self/fdinfo/3; } 3< "$at"; then
-    [ -z "$on" ] || [ "$on" = "$id" ] || continue # another mount is on top of it
-  else cd -- "$at" || [ -w "$at" ] || continue; fi
-  exit 1
-done
+[ -z "$left" ] || exit 1
 [ -n "$seen" ] || exit 1
 for d in "$HOME" "$p/.." /tmp /var/tmp /dev/shm; do
   cd -P -- "$d" || continue
