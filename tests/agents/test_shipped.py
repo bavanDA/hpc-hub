@@ -89,6 +89,17 @@ def test_a_changed_one_stays_and_an_older_one_of_ours_is_replaced(home, monkeypa
     assert f.read_text() == NOW[name] and not list(f.parent.glob("*.new*"))
 
 
+def test_a_change_saved_while_the_new_one_is_written_stays(home, tmp_path):
+    f, bin_ = home / install.BIN, tmp_path / "stubs"
+    f.parent.mkdir(parents=True)
+    bin_.mkdir()
+    (bin_ / "base64").write_text(f'#!/bin/bash\necho mine > "{f}"; exec /usr/bin/base64 "$@"\n')
+    (bin_ / "base64").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}
+    assert subprocess.run(["bash", "-c", install.command_line()], env=env).returncode == 0
+    assert f.read_text() == "mine\n" and os.listdir(f.parent) == ["hpchub"]
+
+
 def test_many_at_once_never_leave_half_a_file(home):
     started = [subprocess.Popen(["bash", "-c", install.install_line()]) for _ in range(12)]
     assert [p.wait(timeout=60) for p in started] == [0] * 12

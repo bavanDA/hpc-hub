@@ -263,3 +263,12 @@ def test_with_nobody_watching_a_link_out_of_the_folder_is_no_way_out(either):
     for name in ("out/a.txt", "out/deep", "../data", "out/deep/"):
         assert either.run(name, cwd=run, HPCHUB_TRASH_ONLY=str(run)).returncode == 1, name
     assert either.whole()
+
+
+def test_with_nobody_watching_your_trash_folder_keeps_its_mode_and_the_day_is_private(world):
+    bin_ = world.home / ".trash"
+    bin_.mkdir()
+    bin_.chmod(0o750)
+    assert world.run("data/a.txt", HPCHUB_TRASH_ONLY=str(world.work)).returncode == 0
+    [day] = {now.parent for now in world.listed().values()}
+    assert bin_.stat().st_mode & 0o777 == 0o750 and day.stat().st_mode & 0o777 == 0o700

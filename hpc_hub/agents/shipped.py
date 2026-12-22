@@ -16,6 +16,8 @@ PATHS = {"trash": (".local/bin/trash",), "guard": (".claude/hooks/guard.py",), "
 # (tests/agents/test_shipped.py), or the copies on the clusters never update
 SUMS = {
     "trash": (
+        "12e6ef1895672af1c1b49a36d9fdf099193c2bbcfc58b1c56d09b2133fa01d6e",
+        "7af78678b16a942e34cf3eac8351251940d423e811cc215fe0f368f133744ea0",
         "295f771fdda0dbdcea40afa3e5768dbb07db5762f842a2f38b6bfdf8a1ffb560",
         "236a313e352adea773f61a30ddfe1db9f98cde3bcfa3f3ca974d43b1ded86b8c",
         "d58dac6136722557ae0a492fc477254b1339f856bcc0cf5612ba75b19b8b42d2",
@@ -85,9 +87,11 @@ def put(name: str, text: str, mode: str = "", missing: bool = True, path: str = 
     f = f'"$HOME"/{path or PATHS[name][0]}'
     chmod = f'chmod {mode} "$n" && ' if mode else ""
     # written under a name of its own: half a file, from two at once, would count as the person's ever after
-    return (f"{{ {STATE}{_state(name, path or PATHS[name][0])}; case $s in old{'|none' if missing else ''}) "
+    look = _state(name, path or PATHS[name][0])
+    return (f"{{ {STATE}{look}; case $s in old{'|none' if missing else ''}) "
             f'mkdir -p "$(dirname {f})" && n=$(mktemp {f}.new.XXXXXX) && '
-            f'echo {base64.b64encode(text.encode()).decode()} | base64 -d > "$n" && {chmod}mv "$n" {f} ;; esac; }}')
+            f'echo {base64.b64encode(text.encode()).decode()} | base64 -d > "$n" && {chmod}'
+            f'{{ {look}; case $s in old|none) mv "$n" {f} ;; *) rm -f "$n" ;; esac; }} ;; esac; }}')  # yours meanwhile?
 
 
 def theirs(ssh: SshMaster, first: str = "true") -> list[tuple[str, str]]:

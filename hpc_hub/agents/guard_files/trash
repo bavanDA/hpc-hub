@@ -30,7 +30,10 @@ bin_for() {  # sets bin: a .trash on the same disk as the path $1 (moving is ins
 
 # A trash folder is yours alone (0700), as a file from a private folder must stay private once it is in it (made
 # so, and made so again where an older trash made it with the default umask)
-own_bin() { mkdir -p -m 700 -- "$1" && chmod 700 "$1"; }  # an absolute path: no -- (BSD chmod takes none)
+own_bin() {  # in a run with nobody watching, one that is there keeps the mode you gave it: the day folder is private
+  [ -d "$1" ] && [ -n "${HPCHUB_TRASH_ONLY:-}" ] && return
+  mkdir -p -m 700 -- "$1" && chmod 700 "$1"  # an absolute path: no -- (BSD chmod takes none)
+}
 
 remember() { own_bin "$HOME/.trash"; grep -qxF -- "$1" "$BINS" 2>/dev/null || printf '%s\n' "$1" >> "$BINS"; }
 
@@ -73,13 +76,15 @@ has_mount() {  # a file system is mounted at $1 or inside it: emptying the trash
 # A run with nobody watching may only move files of its own folder (HPC Hub sets HPCHUB_TRASH_ONLY to it), and none
 # that an agent or git loads: without your settings the next run would have fewer limits
 may_go() {
-  local top name found
+  local top name found home
   local -a any=()
   [ -n "${HPCHUB_TRASH_ONLY:-}" ] || return 0
   top=$(realpath -m -- "$HPCHUB_TRASH_ONLY")
   case "$1" in "$top"/*) ;; *) return 1 ;; esac
+  home=$(realpath -m -- "$HOME")  # what starts with a dot there is run or read by programs of yours
+  case "$1" in "$home"/.*) case "$top" in "$home"/.*) ;; *) return 1 ;; esac ;; esac
   for name in .claude .mcp.json CLAUDE.md CLAUDE.local.md AGENTS.md AGENTS.override.md .codex .cursor .cursorrules \
-              .agents .agent GEMINI.md .gemini .git; do
+              .agents .agent GEMINI.md .gemini .git .hpc-hub; do
     case "${1#"$top"}/" in */"$name"/*) return 1 ;; esac
     any+=(${any[0]+-o} -name "$name")
   done
@@ -208,7 +213,7 @@ for a in "$@"; do
   case "$bin/|$(realpath -m -- "$HOME")/.trash/" in  # its own list is in your home's
     "$p"/*|*"|$p"/*) say "$(shown "$given"): the trash itself is in there"; status=1; continue ;;
   esac
-  { own_bin "$bin" && mkdir -p -- "$day"; } || { status=1; continue; }
+  { own_bin "$bin" && mkdir -p -m 700 -- "$day"; } || { status=1; continue; }
   remember "$bin"
   n=$((n + 1))
   short=$(LC_ALL=C; printf '%s.' "${name:0:200}"); short=${short%.}  # a name may have 255 bytes, .from is added

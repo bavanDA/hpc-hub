@@ -275,3 +275,14 @@ def test_two_lists_at_once_may_both_take_a_failure_away(home, monkeypatch):
     st = schedules.Status(Schedule("x"), old=True)
     m._renew(FakeHub().s, [st])
     assert st.problem == "no such partition"
+
+
+def test_run_now_queues_the_next_run_when_none_waits(home):
+    """An older app's Run now may have been the job the timed run took for the next one."""
+    m.save("wulver", NEW)
+    script = home / ".hpc-hub/schedules/clean-thesis/run.sbatch"
+    for waiting, queued in (("", True), ("77\n", False)):
+        (home / "waiting").write_text(waiting)
+        (home / "slurm.log").write_text("")
+        subprocess.run(["bash", str(script)], capture_output=True, timeout=60, env={**os.environ, "HPCHUB_ONCE": "1"})
+        assert ("--begin" in slurm(home)) == queued

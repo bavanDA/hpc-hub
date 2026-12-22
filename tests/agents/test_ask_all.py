@@ -27,7 +27,7 @@ def test_headless_flags():
     # Claude and Codex: HPC Hub's note too, as in a tab (tests/agents/test_hub_note.py runs these lines)
     claude_note = " ".join(catalog.CLAUDE_NOTE)
     assert ask_all.headless(CLAUDE, AgentSettings(command="claude", model="opus"), p) == \
-        ("{ " + catalog.CLAUDE_NOTE_SET + ask_all._start("claude")
+        ("{ " + catalog.CLAUDE_NOTE_SET + ask_all._start("claude", True)
          + "claude -p --setting-sources '' --strict-mcp-config "
          f'--settings "$hpchub_own"/"$hpchub_set".json --allowedTools '
          f"{ask_all.HEADLESS_TOOLS} --disallowedTools "
@@ -193,7 +193,7 @@ def test_headless_claude_without_a_list_of_yours_gets_the_suggested_one(tmp_path
 def test_headless_claude_never_edits_the_folders_agent_files(tmp_path):
     args = _claude_args(tmp_path)
     [denied] = _after(args, "--disallowedTools")
-    for path in (".claude/**", ".mcp.json", "CLAUDE.md", "AGENTS.md", ".git/**"):
+    for path in (".claude/**", ".mcp.json", "CLAUDE.local.md", "AGENTS.md", ".git/**"):
         assert f"Edit(./{path})" in denied.split(",")
     assert _after(args, "--permission-mode") == ["acceptEdits"] and _after(args, "--add-dir") == [str(tmp_path)]
 
