@@ -565,7 +565,7 @@ def _split_screen(prompt: str, right_hint: str = "") -> str:
         row(""),
         row(prompt),
         row(""),
-        row("  GPT-6.3-Astra default · /mmfs1/project/bader/ab2763/graphScheduler · Run the"),
+        row("  GPT-6.3-Astra default · /mmfs1/project/mygroup/jdoe/surveyAnalysis · Run the"),
         row("  HTML presentation"),
         row("", right_hint),
     ])
