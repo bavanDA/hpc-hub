@@ -137,8 +137,11 @@ VPN's resume); what only the phone needs is `api/away.py`, `mobile/src/parts/awa
   what push-fatigue phishing looks like, so the app never sends one by itself.
 - **A VPN that runs but carries nothing** while its server answers is told once, after 30 s, to reconnect (SIGUSR2, as
   above). After another 30 s of silence the try ends, in sight too: the card says the VPN is the problem, and starting
-  it again (which ends the login inside it, so Duo follows) waits for Try again. The same on a computer, where Windows
-  has no such signal and openconnect only gets the time.
+  it again (which ends the login inside it, so Duo follows) waits for Try again. The same on a computer, but a VPN that
+  can't be told (Windows has no such signal; the computer's own VPN is never touched) is named on the card and waited
+  for as long as the login is (4 minutes): it may get back in by itself, and then no Duo is needed.
+  Its server answers means a TLS handshake with its own certificate (a Wi-Fi's sign-in page takes any connection), and
+  nothing means silence: a login node that refuses or hangs up did answer, so the VPN isn't blamed or told anything.
 - **Quitting** (Android ends the app, or you swipe it away) still stops the tunnels, signed out (`vpn_android._stop_all`):
   unlike on a computer nothing could pick them up, since Android ends an app's leftover processes with it and the SSH
   login lived in the backend.

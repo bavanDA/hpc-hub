@@ -146,6 +146,35 @@ def ssh_greets(host: str, port: int, timeout: float = 5.0) -> bool:
     return True
 
 
+def hears_nothing(host: str, port: int, timeout: float = 5.0, forwarded: bool = False) -> bool:
+    """Only silence comes back from host:port. A login node that refuses, resets or hangs up did answer, whatever
+    else is wrong with it, and so did one that takes the connection. False too when it can't be told: no such name,
+    no network, stopped. forwarded: the port is HPC Hub's own VPN's on this computer, which takes every connection
+    itself, so there it is silence after that; a hang-up can be the login node's or the forwarder's own."""
+    try:
+        if forwarded:
+            with connect_socket(host, port, timeout=timeout) as s:
+                try:
+                    recv_cancelable(s, 64, timeout)
+                except TimeoutError:
+                    return True
+            return False
+        addresses = {info[4][0] for info in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)}
+    except OSError:  # quiet: something answered, or it can't be told (see above)
+        return False
+    silent = False
+    for address in addresses:
+        try:
+            connect_socket(str(address), port, timeout=timeout).close()
+            return False
+        except TimeoutError:
+            silent = True
+        except OSError as e:
+            if e.errno != errno.ENETUNREACH:  # that one: no way there from this computer (IPv6), so it wasn't asked
+                return False
+    return silent
+
+
 def route_device(host: str) -> str:
     """Network interface the laptop uses to reach host (vpn0, wlp3s0…), or "". Only the log's words depend on it
     (which network you are on): "" just says less, so its failures stay quiet (no ip on Windows and macOS)."""

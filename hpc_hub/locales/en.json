@@ -6781,6 +6781,7 @@
       "typeAuthenticatorCode": "Type the code from your authenticator app",
       "loginAddressEmpty": "The login address is empty. Set it in this cluster's Settings, under Advanced.",
       "pickingUpLogin": "Picking up your login again",
+      "vpnSilentWaiting": "The VPN is on, but nothing gets through it. Waiting for it to come back.",
       "noAuthenticator": "{name} accepted your key but never asked for a code, so no authenticator app is set up for your account. Set one up, wait up to 15 minutes, then connect again.",
       "noAuthenticatorAt": "{name} accepted your key but never asked for a code, so no authenticator app is set up for your account. Set one up at {page} (Manage 2FA), wait up to 15 minutes, then connect again.",
       "checkNoPassword": "No password to check yet, so your login is checked when you connect.",

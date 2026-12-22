@@ -6,6 +6,8 @@ import re
 from ..core.config import ClusterConfig
 from ..core.text import t
 
+SSH_REFUSED = re.compile(r"permission denied \(([^)]*)\)", re.I)  # ssh's own words, with what it may still try
+
 CANCELLED = t("backend.connect.cancelled")
 
 
@@ -88,11 +90,14 @@ def plain(err: str, cfg: ClusterConfig, duo_asked: bool = True, username: str = 
     low = err.lower()
     if "permission denied" in low and (said := email_not_id(cfg, username)):
         return said
-    if "permission denied" in low and cfg.key_page and key_new and not getattr(cfg, "is_server", False):
-        return t("backend.connect.keyNotYet", who=cfg.who)
-    if "permission denied" in low and cfg.key_page and not getattr(cfg, "is_server", False):
-        # a key added outside HPC Hub leaves no note: the cluster's own words, and the wait as a possibility
-        return t("backend.connect.keyMaybeNew", error=err, who=cfg.who)
+    refused = SSH_REFUSED.search(err)
+    if refused and cfg.key_page and not getattr(cfg, "is_server", False):
+        if key_new:
+            return t("backend.connect.keyNotYet", who=cfg.who)
+        # a key added outside HPC Hub leaves no note: the cluster's own words, and the wait as a possibility. Once
+        # Duo asked, or with publickey no longer on ssh's list, the key had been taken, so it isn't that.
+        if not duo_asked and "publickey" in refused.group(1).lower():
+            return t("backend.connect.keyMaybeNew", error=err, who=cfg.who)
     if getattr(cfg, "is_server", False):  # a server you added: its key, never a password or Duo
         if "ssh login timed out" in low:
             return t("backend.connect.signInTooSlow")
