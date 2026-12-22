@@ -209,7 +209,8 @@ def _shims(tmp_path, **scripts: str) -> str:
     bin_.mkdir()
     for name, body in scripts.items():
         real = os.path.dirname(shutil.which(name, path="/usr/bin:/bin") or "/usr/bin/x")
-        (bin_ / name).write_text(f"#!/bin/sh\nREAL={real}\nK={tmp_path}/.ssh/authorized_keys\nN={tmp_path}/{name}.n\n{body}\n")
+        (bin_ / name).write_text(f"#!/bin/sh\nREAL={real}\nK={tmp_path}/.ssh/authorized_keys\n"
+                                 f"N={tmp_path}/{name}.n\n{body}\n")
         (bin_ / name).chmod(0o755)
     return f"{bin_}:/usr/bin:/bin"
 

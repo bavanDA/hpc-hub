@@ -51,36 +51,86 @@ _BARE = f"^{_S}*ssh-ed25519{_S}{_S}*[A-Za-z0-9+/=]*{_S}{_S}*{COMMENT}{_S}*$"
 _ANY = f"{_S}{COMMENT}{_S}*$"  # a phone key's line, with options or without
 
 
-def _rewrite(new: str) -> str:
-    """Shell for the cluster: authorized_keys ($f) becomes what new (a command) prints. The new file is written beside
-    it, brought to the disk, read back and only then renamed over it, so a full home folder or a dropped connection
-    leaves every key as it was. A link stays a link (the file it leads to is replaced) and the file keeps its
-    permissions. A file with a second name (a hard link) or another owner is written in place, or it would lose them;
-    the new file is then kept, and named, when that write fails."""
-    # flush: one file to the disk (sync of a file fails there on Windows, where the whole disk is synced instead)
-    return (f"new() {{ {new}; }}; umask 077; "
-            "flush() { case $(uname -s) in MINGW*|MSYS*|CYGWIN*) sync;; *) sync \"$1\";; esac; }; "
-            "f=$(readlink -f \"$f\") && [ -f \"$f\" ] && [ -w \"$f\" ] || "
-            "{ echo \"~/.ssh/authorized_keys can't be written\" >&2; exit 1; }; "
-            "t=$(mktemp \"$f.hpchub.XXXXXX\") || exit 1; trap 'rm -f \"$t\"' EXIT; "
-            "cp -p \"$f\" \"$t\" && new > \"$t\" && flush \"$t\" && [ \"$(new | cksum)\" = \"$(cksum < \"$t\")\" ] || "
-            "{ echo \"~/.ssh/authorized_keys was left as it was: the new one couldn't be written "
-            "(is your home folder full?)\" >&2; exit 1; }; "
-            "if [ -n \"$(find \"$f\" -links 1 -user \"$(id -u)\")\" ]; then mv -f \"$t\" \"$f\"; "
-            "elif cat \"$t\" > \"$f\" && flush \"$f\"; then :; "
-            "else echo \"$f wasn't written whole (is your home folder full?): all of its keys are in $t\" >&2; "
-            "t=; exit 1; fi")
+# The cluster's half of _rewrite, in POSIX sh. new prints the new file and ok says whether "$f" has what it should;
+# both are put in front, with f.
+_REWRITE = r"""
+same='~/.ssh/authorized_keys was left as it was'
+fail() { echo "$1" >&2; exit 1; }
+for c in cat cksum cp dd find grep id mktemp mv readlink rm sed tail wc; do
+  command -v "$c" >/dev/null 2>&1 || fail "$same: there is no $c here"
+done
+umask 077
+f=$(readlink -f "$f") && [ -f "$f" ] && [ -w "$f" ] || fail "~/.ssh/authorized_keys can't be written"
+t=; o=; l=
+trap 'rm -f "$t" "$o"; [ -z "$l" ] || rmdir "$l" 2>/dev/null' EXIT
+t=$(mktemp "$f.hpchub.XXXXXX") || exit 1
+# one file to the disk: an old sync takes no file and writes out every disk, so only where dd can't do it
+if dd if=/dev/null of="$t" conv=notrunc,fsync 2>/dev/null
+then flush() { dd if=/dev/null of="$1" conv=notrunc,fsync 2>/dev/null; }
+else flush() { sync; }
+fi
+sum() { cksum < "$1"; }
+# in place, never emptied first: it still has the room it had, so what was there can be put back
+put() {
+  dd if="$1" of="$f" conv=notrunc 2>/dev/null && dd if=/dev/null of="$f" bs=1 seek=$(($(wc -c < "$1"))) 2>/dev/null &&
+    flush "$f" && [ "$(sum "$f")" = "$(sum "$1")" ]
+}
+# another HPC Hub's command at the same file: it takes a moment, so a lock 5 s old was left by one that was stopped
+lock() { mkdir "$f.hpchub.lock" 2>/dev/null && l=$f.hpchub.lock; }
+i=0
+until lock; do
+  [ $i -lt 50 ] || { rmdir "$f.hpchub.lock" 2>/dev/null; lock; break; }
+  if sleep 0.1 2>/dev/null; then i=$((i+1)); else sleep 1; i=$((i+10)); fi
+done
+n=0
+while [ $n -lt 5 ]; do
+  n=$((n+1)); w=
+  s=$(sum "$f") && cp -p "$f" "$t" && { chcon --reference="$f" "$t" 2>/dev/null || :; } && new > "$t" && flush "$t" &&
+    w=$(sum "$t")
+  v=$(new | cksum)
+  p=$(find "$f" -links 1 -user "$(id -u)")
+  [ "$(sum "$f")" = "$s" ] || continue
+  [ -n "$s" ] && [ -n "$w" ] && [ "$v" = "$w" ] ||
+    fail "$same: the new one couldn't be written (is your home folder full?)"
+  if [ -n "$p" ]; then mv -f "$t" "$f" || fail "$same"
+  else
+    o=$(mktemp "$f.hpchub.XXXXXX") && cat "$f" > "$o" && [ "$(sum "$o")" = "$s" ] ||
+      fail "$same: no room for a copy of it (is your home folder full?)"
+    if put "$t"; then :
+    elif put "$o"; then fail "$same: the new one couldn't be written (is your home folder full?)"
+    else k=$t; t=
+      fail "$k has all of your keys: authorized_keys itself couldn't be written whole, so copy that file over it"
+    fi
+    rm -f "$o"
+  fi
+  if ok; then exit 0; fi
+done
+fail "~/.ssh/authorized_keys keeps changing, so the phone's key wasn't set there. Try again."
+"""
+
+
+def _rewrite(new: str, ok: str) -> str:
+    """Shell for the cluster: authorized_keys ($f) becomes what new (a command) prints, and ok (a command) finds what
+    it should in it. The new file is written beside it, brought to the disk, read back and only then renamed over it,
+    so a full home folder or a dropped connection leaves every key as it was. A file that changed meanwhile (another
+    program added a key) is read again first, and one of these commands waits for another. A link stays a link (the
+    file it leads to is replaced) and the file keeps its permissions and label. A file with a second name (a hard link)
+    or another owner is written in place, or it would lose them, and put back when that fails; only when that fails
+    too, the whole new file is kept beside it, and named first in the message."""
+    script = "\n".join(line for line in _REWRITE.splitlines() if line and not line.startswith("#"))
+    return f"new() {{ {new}; }}\nok() {{ {ok}; }}\n{script}"
 
 
 def restrict_command() -> str:
     """Shell for the cluster: a phone key added without OPTIONS (by an HPC Hub before them) gets them; no other line
     changes, and a file without such a key isn't written."""
-    return (f"export LC_ALL=C; f=~/.ssh/authorized_keys; [ -f \"$f\" ] || exit 0; grep -q '{_BARE}' \"$f\" || exit 0; "
-            + _rewrite(f"sed 's|{_BARE}|{OPTIONS} &|' \"$f\""))
+    return (f"export LC_ALL=C; f=~/.ssh/authorized_keys; [ -f \"$f\" ] || exit 0; grep -q '{_BARE}' \"$f\" || exit 0\n"
+            + _rewrite(f"sed 's|{_BARE}|{OPTIONS} &|' \"$f\"", f"! grep -q '{_BARE}' \"$f\""))
 
 
 def authorize_command(line: str) -> str:
     """Shell for the cluster: drop the last phone key from authorized_keys, add this one with OPTIONS."""
     whole = f"[ -z \"$(tail -c1 \"$f\")\" ] || tail -n1 \"$f\" | grep -q '{_ANY}' || echo"  # the last line's end
-    return ("export LC_ALL=C; umask 077; mkdir -p ~/.ssh; f=~/.ssh/authorized_keys; [ -e \"$f\" ] || : >> \"$f\"; "
-            + _rewrite(f"sed '/{_ANY}/d' \"$f\" && {{ {whole}; }} && echo {shlex.quote(f'{OPTIONS} {line}')}"))
+    line = shlex.quote(f"{OPTIONS} {line}")
+    return ("export LC_ALL=C; umask 077; mkdir -p ~/.ssh; f=~/.ssh/authorized_keys; [ -e \"$f\" ] || : >> \"$f\"\n"
+            + _rewrite(f"sed '/{_ANY}/d' \"$f\" && {{ {whole}; }} && echo {line}", f"grep -qxF -- {line} \"$f\""))

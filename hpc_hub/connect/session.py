@@ -784,9 +784,9 @@ class ClusterSession(NodesMixin):
         except (subprocess.SubprocessError, OSError) as e:
             self._log(f"Couldn't check the phone's key on the cluster: {type(e).__name__}: {e}")
             return
-        if res.returncode:
-            self._log(f"Couldn't check the phone's key on the cluster (exit code {res.returncode}): "
-                      f"{(res.stderr or '').strip()[:200]}")
+        if res.returncode:  # its last line: a login's own greetings come before it
+            why = ((res.stderr or "").strip().splitlines() or [""])[-1]
+            self._log(f"Couldn't check the phone's key on the cluster (exit code {res.returncode}): {why[:1000]}")
 
     def _server_slurm(self) -> None:
         """A server: what this sign-in found about Slurm is kept, when it changed since Check (or the last one)."""
