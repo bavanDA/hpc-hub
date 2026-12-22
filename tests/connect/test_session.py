@@ -130,6 +130,23 @@ def test_a_key_refused_long_after_adding_it_says_what_the_cluster_said(env):
     assert s.state == State.ERROR and "Permission denied" in s.detail
 
 
+def test_a_key_added_outside_the_app_gets_the_clusters_words_and_the_possible_wait(env):
+    """Added in your own browser, or from another computer: HPC Hub has no note of it, so it can't say that is why,
+    only that a new key takes a while there."""
+    from hpc_hub.connect import key_added
+    server, _ = env
+    assert not key_added.lately("t")
+    s, rec = connect_with_key(server, "jdoe")
+    assert s.state == State.ERROR and "Permission denied" in s.detail
+    assert s.detail.endswith("Is your SSH key new? Example may take up to 10 minutes to pick it up.")
+    assert s.detail.key == "backend.connect.keyMaybeNew"  # translated, not glued English
+    key_added.added("t")  # then you press "I already added this key": the next refusal says it plainly
+    rec.done.clear()
+    s.connect(Login("jdoe", ""), None)
+    assert rec.done.wait(20)
+    assert s.detail.key == "backend.connect.keyNotYet"
+
+
 def test_an_email_as_the_user_name_says_the_cluster_wants_its_own_id(env):
     server, _ = env
     s, _ = connect_with_key(server, "jdoe@example.edu")

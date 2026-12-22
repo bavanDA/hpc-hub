@@ -79,6 +79,7 @@ class World:
         self.vpn_duo = "approve"
         self.ssh_stall = False  # the SSH server takes the connection but the login never gets anywhere
         self.born: dict[int, str] = {}  # pid -> when it started
+        self.login_stuck = False  # the login from before gives no answer, whatever the VPN does
 
     # processes
     def spawn(self, name: str) -> int:
@@ -109,6 +110,8 @@ class World:
     def kill(self, pid: int, sig: int) -> None:
         if pid not in self.procs:
             raise ProcessLookupError(pid)
+        if sig == getattr(signal, "SIGUSR2", None) and pid in self.tunnels:
+            return self.reconnect(pid)
         self.events.append(f"kill {self.procs[pid]} {'TERM' if sig == signal.SIGTERM else 'KILL'}")
         tunnel = self.tunnels.get(pid)
         # openconnect logs out, then ends. Not on Windows, and not when these tests run on a real Windows: there
@@ -123,6 +126,16 @@ class World:
                 self.exit(oc)
                 return
         self.exit(pid)
+
+    def reconnect(self, pid: int) -> None:
+        """SIGUSR2: openconnect drops its link and gets back in with the sign-in it has. It ends (with no logout)
+        only when the gateway no longer takes that sign-in; its forwarder and the login through it go on."""
+        self.events.append("openconnect told to reconnect")
+        tunnel = self.tunnels[pid]
+        if self.net and tunnel.get("cookie") not in self.valid:
+            self.exit(pid)
+        elif self.net and tunnel.get("dead") == "link":  # a new link carries data again; other faults stay
+            tunnel["dead"] = False
 
     def logout(self, tunnel: dict) -> None:
         if tunnel.get("cookie") in self.valid:
@@ -182,7 +195,7 @@ def make_master(world: World):
 
         def on_login(self, command, timeout=60, fast=None):
             port = world.ssh["port"] if world.ssh else 0
-            ok = self.alive() and (world.carries(port) if port else world.greets(HOST, 22))
+            ok = self.alive() and not world.login_stuck and (world.carries(port) if port else world.greets(HOST, 22))
             return subprocess.CompletedProcess(command, 0 if ok else 255, "", "")
 
         def stop(self):
@@ -1238,3 +1251,183 @@ def test_14_a_new_push_in_the_vpns_window_leaves_the_next_question_to_be_asked(w
     wait(s, rec)
     assert s.state == State.CONNECTED and len(asked) == 1, rec.lines
     disconnect(s, rec)
+
+
+# -- 15. The VPN runs but carries no data ----------------------------------------------------------------------------
+# 2026-12-15, Linux: after a short Wi-Fi blip openconnect kept its link to the VPN server but nothing came through the
+# tunnel, and the card stayed on "Picking up your login again" without ever naming the VPN. An extra nudge in the
+# health check had sent reconnects down the wrong way (scenarios 2, 5 and 6), so this one waits first, is given once,
+# and never signs out, ends a program or sends a push.
+
+NUDGE = "openconnect told to reconnect"
+
+
+@pytest.fixture
+def silent(monkeypatch):
+    """The app waits 30 s for data and 4 minutes for the login; here a moment and a few seconds."""
+    monkeypatch.setattr(session_mod, "VPN_SILENT", 0.1, raising=False)
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 8.0)
+
+
+def nudges(world: World) -> list[str]:
+    """What the one try to wake the tunnel leaves behind: Windows has no signal for it."""
+    return [NUDGE] if not world.windows and hasattr(signal, "SIGUSR2") else []
+
+
+def why_key(s: ClusterSession) -> str:
+    return getattr(getattr(s, "lost_why", ""), "key", "")
+
+
+def stopped_for_the_vpn(s: ClusterSession) -> bool:
+    return (s.state, s.detail, why_key(s)) == (State.ERROR, LOST, "backend.connect.lostWhy.vpnSilent")
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+def test_15_a_vpn_that_carries_nothing_is_found_and_said_and_nobody_is_signed_out(world, silent, quiet):
+    s, rec = connected(world, job="4242")
+    oc, login = world.openconnects(), world.ssh
+    tunnel(world)["dead"] = True
+    began = time.monotonic()
+    again(s, rec, quiet=quiet)
+    assert stopped_for_the_vpn(s), (s.state, s.detail, rec.lines)
+    assert time.monotonic() - began < 6  # not the whole wait for the login
+    assert world.events == nudges(world), world.events  # once; no push, no logout, nothing ended
+    assert world.openconnects() == oc and world.ssh is login and world.signed == 1
+    assert s.held == quiet and rec.said("nothing comes through it")
+    disconnect(s, rec)
+
+
+def test_15_told_to_reconnect_the_vpn_carries_data_again_and_the_login_goes_on(world, silent):
+    if not nudges(world):
+        pytest.skip("Windows has no signal that tells openconnect to reconnect")
+    s, rec = connected(world, job="4242")
+    tunnel(world)["dead"] = "link"
+    again(s, rec, quiet=True)
+    assert s.state == State.CONNECTED and world.events == [NUDGE], (world.events, rec.lines)
+    assert rec.said("no Duo this time") and s.lost_why == ""
+    disconnect(s, rec)
+
+
+def test_15_reconnect_then_starts_the_vpn_again_with_its_sign_in(world, silent):
+    s, rec = connected(world, job="4242")
+    tunnel(world)["dead"] = True
+    again(s, rec, quiet=True)
+    assert stopped_for_the_vpn(s), rec.lines
+    world.events.clear()
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))  # you press Reconnect
+    wait(s, rec)
+    assert s.state == State.CONNECTED and s.lost_why == "", rec.lines
+    assert "vpn sign-in" not in world.events and world.events.count("ssh duo") == 1, world.events
+    assert world.signed == 1 and len(world.openconnects()) == 1
+    disconnect(s, rec)
+
+
+def test_15_a_vpn_that_woke_up_after_all_gives_the_login_back_with_no_duo(world, silent):
+    s, rec = connected(world, job="4242")
+    tunnel(world)["dead"] = True
+    again(s, rec, quiet=True)
+    assert stopped_for_the_vpn(s), rec.lines
+    tunnel(world)["dead"] = False
+    world.events.clear()
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    wait(s, rec)
+    assert s.state == State.CONNECTED and world.events == [], (world.events, rec.lines)
+    disconnect(s, rec)
+
+
+def test_15_with_no_network_the_vpn_is_not_blamed_and_not_touched(world, silent, monkeypatch):
+    """Scenarios 5 and 6: just after a wake or on the way to another Wi-Fi nothing answers, the VPN server either."""
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 1.0)
+    s, rec = connected(world)
+    world.net = False
+    again(s, rec, quiet=True)
+    assert (s.state, s.detail) == (State.ERROR, LOST) and not stopped_for_the_vpn(s), rec.lines
+    assert world.events == [], world.events
+
+
+def test_15_a_short_silence_after_a_wake_is_waited_out(world, monkeypatch):
+    """Scenario 5 and 6 again: openconnect gets back in by itself a moment later, well within the time it is given."""
+    monkeypatch.setattr(session_mod, "VPN_SILENT", 5.0, raising=False)
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 8.0)
+    s, rec = connected(world)
+    tun = tunnel(world)
+    tun["dead"] = True
+    threading.Timer(0.3, lambda: tun.update(dead=False)).start()
+    again(s, rec, quiet=True)
+    assert s.state == State.CONNECTED and world.events == [], (world.events, rec.lines)
+    disconnect(s, rec)
+
+
+def test_15_a_slow_login_behind_a_vpn_that_works_is_still_waited_for(world, silent):
+    s, rec = connected(world)
+    world.login_stuck = True
+    threading.Timer(1.0, lambda: setattr(world, "login_stuck", False)).start()
+    again(s, rec, quiet=True)
+    assert s.state == State.CONNECTED and world.events == [], (world.events, rec.lines)
+    disconnect(s, rec)
+
+
+def test_15_a_sign_in_the_gateway_ended_brings_no_push_when_the_vpn_is_told_to_reconnect(world, silent):
+    s, rec = connected(world)
+    world.valid.clear()  # the link is up, but the gateway takes that sign-in no more
+    again(s, rec, quiet=True)
+    assert (s.state, s.detail, s.held) == (State.ERROR, LOST, True), rec.lines
+    assert not {"vpn sign-in", "ssh duo", "vpn logged out"} & set(world.events), world.events
+
+
+@pytest.mark.parametrize("step", ["vpn", "ssh"])
+def test_15_a_slow_duo_approval_is_not_taken_for_a_dead_vpn(world, silent, step):
+    setattr(world, "vpn_duo" if step == "vpn" else "duo", "wait")
+    s, rec = start(world)
+    assert until(lambda: s.duo_for == step), rec.lines
+    threading.Event().wait(1.0)  # many times VPN_SILENT: you are looking for your phone
+    assert s.state == State.DUO and NUDGE not in world.events and not failed(rec), world.events
+    world.vpn_duo = world.duo = "approve"
+    wait(s, rec)
+    assert s.state == State.CONNECTED and world.events == ["vpn sign-in", "ssh duo"], world.events
+    disconnect(s, rec)
+
+
+def test_15_the_computers_own_vpn_is_named_but_never_touched(world, silent, monkeypatch):
+    s, rec = connected(world)
+    tunnel(world)["dead"] = True
+    calls = []
+    system = SimpleNamespace(is_active=lambda: True, down=lambda: calls.append("down"),
+                             nudge=lambda: calls.append("nudge"), resume=lambda cancelled: calls.append("resume"))
+    monkeypatch.setattr(ClusterSession, "vpn", property(lambda self: system))
+    monkeypatch.setattr(ClusterSession, "_own_vpn", lambda self: False)
+    again(s, rec, quiet=True)
+    assert stopped_for_the_vpn(s) and calls == [] and world.events == [], (calls, world.events, rec.lines)
+
+
+def test_15_stopping_while_it_waits_blames_nothing(world, monkeypatch):
+    monkeypatch.setattr(session_mod, "VPN_SILENT", 3.0, raising=False)
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 8.0)
+    s, rec = connected(world)
+    tunnel(world)["dead"] = True
+    s.state = State.CONNECTED
+    s.mark_lost()
+    rec.done.clear()
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"), auto=True, quiet=True)
+    assert until(lambda: s.detail == t("backend.connect.pickingUpLogin")), rec.lines
+    s.cancel()
+    wait(s, rec)
+    assert not stopped_for_the_vpn(s) and world.events == [], (world.events, rec.lines)
+
+
+def test_15_only_this_clusters_own_openconnect_is_ever_told(world):
+    vpn = vpn_local.LocalVpn(cluster(), print)
+    assert not vpn.nudge()  # none
+    stranger = world.spawn("firefox.exe" if world.windows else "firefox")
+    vpn_android._state_file("wulver").write_text(f'{{"pid": {stranger}, "port": 41999}}')
+    assert not vpn.nudge()
+    other = world.spawn(world.oc_name)  # its pid was this one's before a restart
+    vpn_android._state_file("wulver").write_text(f'{{"pid": {other}, "port": 41999, "since": "before"}}')
+    assert not vpn.nudge() and world.events == []
+
+
+def test_15_a_vpn_from_an_earlier_window_is_told_too(world):
+    connected(world)
+    close_window(world)
+    assert vpn_local.LocalVpn(cluster(), print).nudge() == bool(nudges(world))
+    assert world.events == nudges(world)

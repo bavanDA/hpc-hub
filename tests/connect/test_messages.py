@@ -17,7 +17,7 @@ def test_refused_login_names_the_cluster_and_its_label():
     msg = messages.plain("jdoe@wulver.njit.edu: Permission denied (keyboard-interactive).", WULVER)
     assert msg == "Wulver (NJIT) didn't accept your UCID or password. Check them in Settings, then try again."
     assert "code" in messages.plain("Permission denied", SDSC)
-    assert messages.plain("Permission denied (publickey)", YALE) == "Permission denied (publickey)"  # key flow says
+    assert messages.plain("Permission denied (publickey)", YALE).startswith("Permission denied (publickey) ")
 
 
 # 2026-12-16, twice from Windows: "Yale Bouchet: jdoe@bouchet.ycrc.yale.edu: Permission denied (publickey,keyboard-
@@ -27,7 +27,9 @@ def test_a_key_refused_soon_after_adding_it_says_to_wait_and_try_again():
     said = messages.plain(err, YALE, username="jdoe", key_new=True)
     assert said == ("Yale may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then click "
                     "Try again.")
-    assert messages.plain(err, YALE, username="jdoe") == err  # added long ago: the cluster's own words, as before
+    # nobody told HPC Hub about a new key: the cluster's own words stay, and the wait is only a possibility
+    assert messages.plain(err, YALE, username="jdoe") == (
+        err + " Is your SSH key new? Yale may take up to 10 minutes to pick it up.")
     assert messages.plain(err, WULVER, username="jdoe", key_new=True) != said  # no key page there
 
 
