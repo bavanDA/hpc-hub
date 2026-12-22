@@ -175,16 +175,34 @@ def restore(ssh: SshMaster, folder: str, version: str) -> dict:
     return {"before": before}
 
 
+def to_text(data: bytes) -> str:
+    """A file's bytes as text that to_bytes turns back into the same bytes, also when they aren't UTF-8."""
+    return data.decode("utf-8", "surrogateescape")
+
+
+def to_bytes(text: str) -> bytes:
+    return text.encode("utf-8", "surrogateescape")
+
+
+def with_ends(lines: list[str], like: list[str]) -> list[str]:
+    """Lines that come from the app, with the CR of a Windows file when the lines they go in place of (or after)
+    have it. A line with a stand-in for a letter the app couldn't show is refused: writing it would lose the letter."""
+    if any("\ufffd" in r for r in lines):
+        raise GitError(t("backend.latex.files.notUtf8"))
+    cr = "\r" if like and all(r.endswith("\r") for r in like) else ""
+    return [r.removesuffix("\r") + cr for r in lines] if cr else list(lines)
+
+
 def put_back(ssh: SshMaster, path: str, line: int, expect: list[str], lines: list[str]) -> None:
     """Replace lines [line, line + len(expect)) of a file with `lines`, if they still read `expect`."""
     from ..files import remote_fs
-    text = remote_fs.read_bytes(ssh, path).decode("utf-8", "replace")
-    rows = text.split("\n")
+    rows = to_text(remote_fs.read_bytes(ssh, path)).split("\n")
     at = max(0, int(line) - 1)
-    if rows[at:at + len(expect)] != list(expect):
+    there = rows[at:at + len(expect)]
+    if [r.removesuffix("\r") for r in there] != [e.removesuffix("\r") for e in expect]:
         raise GitError(t("backend.latex.saved.changedSince"))
-    rows[at:at + len(expect)] = list(lines)
-    remote_fs.write_bytes(ssh, path, "\n".join(rows).encode())
+    rows[at:at + len(expect)] = with_ends(lines, there or rows[max(0, at - 1):at])
+    remote_fs.write_bytes(ssh, path, to_bytes("\n".join(rows)))
 
 
 _last: dict[tuple[int, str], float] = {}

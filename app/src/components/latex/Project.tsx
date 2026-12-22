@@ -17,6 +17,7 @@ import { useHistoryTab } from './history/useHistoryTab'
 import { buildMessage, issueFile, issuesIn, labels as labelsIn } from './issues'
 import { PdfPane } from './PdfPane'
 import { ProjectBar } from './ProjectBar'
+import { SaveConflict } from './SaveConflict'
 import { remember, remembered } from './storage'
 import { Split } from './ui/Split'
 import { useBuild } from './useBuild'
@@ -43,7 +44,8 @@ export function Project({ project, onClose }: { project: Opened; onClose: () => 
   const [dialog, setDialog] = useState<ReactNode>(null)
   const [focused, setFocused] = useState(false)  // Just the PDF: this header, the files and the editor hide
   const editor = useRef<EditorHandle | null>(null)
-  const { doc, setDoc, docRef, error: docError, dirty, saving, load, save, edit } = useDoc(cluster, project.main)
+  const { doc, docs, docRef, error: docError, dirty, saving, conflict, edit } = useDoc(cluster, folder, project.main)
+  const { load, save, saveAll } = docs
   const { pdf, progress, reload: loadPdf } = useBuiltPdf(cluster, main)
   const cites = useCites(cluster, folder, tree)
 
@@ -51,9 +53,9 @@ export function Project({ project, onClose }: { project: Opened; onClose: () => 
 
   const switchTo = async (path: string, line?: number) => {
     if (docRef.current?.path === path) { if (line) editor.current?.goto(line); return }
-    if (await save()) load(path, line)
+    if (await saveAll()) void load(path, line)
   }
-  const reloadDoc = () => { const d = docRef.current; if (d) load(d.path, editor.current?.line()) }
+  const reloadDoc = () => { const d = docRef.current; if (d) void load(d.path, editor.current?.line()) }
 
   const refresh = useCallback(() => {
     call<typeof tree>('latex.tree', where).then(setTree).catch((e: Error) => toast(e.message))
@@ -66,7 +68,7 @@ export function Project({ project, onClose }: { project: Opened; onClose: () => 
     if (message) toast(message)
   }
   // "Build on my compute node" with none yet would build on the login node: ask first
-  const builder = useBuild({ cluster, main, save, onDone: built,
+  const builder = useBuild({ cluster, main, save: saveAll, onDone: built,
     guard: (run) => settings.on_node ? nodeFirst.guard(cluster, t('latex.project.pdfBuild'), run) : run() })
   const { build, last } = builder
   const download = usePdfDownload(cluster, folder, main, pdf, builder.running)
@@ -107,15 +109,15 @@ export function Project({ project, onClose }: { project: Opened; onClose: () => 
     moved: (from, to) => {
       const d = docRef.current
       const path = d ? moved(d.path, from, to) : null
-      if (d && path !== null) setDoc({ ...d, path })
+      if (path !== null) docs.renamed(path)
       const m = moved(main, from, to)
       if (m !== null) setMain(m)
     },
-    removed: (p) => { const d = docRef.current; if (d && under(d.path, p)) load(main) } })
+    removed: (p) => { const d = docRef.current; if (d && under(d.path, p)) { docs.deleted(); void load(main) } } })
 
   const inHistory = view === 'history'
   const history = useHistoryTab({ where, clusterName: project.cluster_name, main, pdf: pdf.data, docPath: doc?.path ?? null,
-    docVersion: doc?.version ?? 0, dirty, active: inHistory, save, build, toPdf,
+    docVersion: doc?.version ?? 0, dirty, active: inHistory, save: saveAll, build, toPdf,
     show: (on) => setView(on ? 'history' : 'split'),
     guard: (what, run) => settings.on_node ? nodeFirst.guard(cluster, what, run) : run(),
     agentGuard: (detail, run) => nodeFirst.guard(cluster, t('latex.project.agent'), run, detail),
@@ -142,9 +144,9 @@ export function Project({ project, onClose }: { project: Opened; onClose: () => 
           <BuildButton cluster={cluster} clusterName={project.cluster_name} running={builder.running} settings={settings}
             onSettings={setSettings} auto={auto} onAuto={(on) => { setAuto(on); remember('latex.auto', on ? '1' : '0') }}
             onBuild={build} pdf={download} />
-          <GitMenu where={where} before={save} safe={history} onPulled={() => { refresh(); reloadDoc() }} />
+          <GitMenu where={where} before={saveAll} safe={history} onPulled={() => { refresh(); reloadDoc() }} />
         </>}
-        onClose={async () => { if (await save()) onClose() }} />
+        onClose={async () => { if (await saveAll()) onClose() }} />
       <div className={`flex min-h-0 flex-1 ${inHistory ? 'hidden' : ''}`}>
         {showTree && !focused && <div className="w-[236px] shrink-0 border-r border-line">
           <FileTree id={`${cluster}:${folder}`} entries={tree} current={docRel} main={rel(folder, main)}
@@ -158,6 +160,8 @@ export function Project({ project, onClose }: { project: Opened; onClose: () => 
             onFocus={setFocused} onSync={fromPdf} onGo={goIssue} latex={latexSource} download={download} />} />
       </div>
       {history.pane}
+      {conflict && <SaveConflict key={conflict.sha} cluster={cluster} clusterName={project.cluster_name}
+        conflict={conflict} docs={docs} />}
       {dialog}
       {nodeFirst.dialog}
       {history.overlay}

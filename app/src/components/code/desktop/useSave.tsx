@@ -3,12 +3,10 @@ import type { ReactNode } from 'react'
 import { t } from '../../../i18n'
 import { call } from '../../../rpc'
 import type { OpenedFile } from '../../../types/code'
-import { AlertDialog } from '../../ui/AlertDialog'
-import { Button } from '../../ui/Button'
-import { Dialog } from '../../ui/Dialog'
 import { useToast } from '../../useToast'
 import { getFile, isDirty, reloadFile, replaceText, saveFile, type OpenFile } from '../store'
 import { CompareDialog } from './Compare'
+import { ConflictDialog, TheirsDialog } from './Conflict'
 
 /** Saving the current file, and what to do when the cluster's copy changed under it. */
 export function useSave({ current, name, dropBanner, setDialog, close }: {
@@ -45,23 +43,12 @@ export function useSave({ current, name, dropBanner, setDialog, close }: {
     }
   }
 
-  const takeTheirs = (f: OpenFile) => setDialog(
-    <AlertDialog title={t('code.save.throwAway', { name: f.name })} keep={t('code.save.keepEditing')}
-      act={t('code.save.useTheirs', { cluster: name(f.cluster) })}
-      onClose={close} onAct={() => { close(); void reloadFile(f.key); dropBanner(f.key) }}>
-      {t('code.save.backTo', { cluster: name(f.cluster) })}</AlertDialog>)
+  const takeTheirs = (f: OpenFile) => setDialog(<TheirsDialog name={f.name} cluster={name(f.cluster)} onClose={close}
+    onTheirs={() => { close(); void reloadFile(f.key); dropBanner(f.key) }} />)
 
-  function conflict(f: OpenFile) {
-    setDialog(
-      <Dialog title={t('code.save.changedOn', { name: f.name, cluster: name(f.cluster) })} onClose={close} width={460}
-        actions={<>
-          <Button onClick={() => { close(); void compare(f, 'keep') }}>{t('code.save.compare')}</Button>
-          <Button onClick={() => takeTheirs(f)}>{t('code.save.useTheirs', { cluster: name(f.cluster) })}</Button>
-          <Button onClick={() => { close(); void save(true) }}>{t('code.save.saveMine')}</Button>
-        </>}>
-        <p className="text-dim">{t('code.save.conflictNote')}</p>
-      </Dialog>)
-  }
+  const conflict = (f: OpenFile) => setDialog(<ConflictDialog name={f.name} cluster={name(f.cluster)} onClose={close}
+    onCompare={() => { close(); void compare(f, 'keep') }} onTheirs={() => takeTheirs(f)}
+    onMine={() => { close(); void save(true) }} />)
 
   return { save, compare, takeTheirs }
 }

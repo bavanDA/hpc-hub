@@ -135,8 +135,9 @@ def test_short_names():
 
 def test_files_read_write_and_manage_inside_the_project_only(h, paper):
     f = str(paper)
-    assert files.read("wulver", f + "/main.tex")["text"].startswith("\\documentclass")
-    files.write("wulver", f + "/main.tex", "é\n")
+    opened = files.read("wulver", f + "/main.tex")
+    assert opened["text"].startswith("\\documentclass")
+    assert files.write("wulver", f + "/main.tex", "é\n", opened["sha"], opened["eol"])["saved"]
     assert (paper / "main.tex").read_text() == "é\n"
     assert files.new_file("wulver", f, f + "/sections", "methods.tex") == f + "/sections/methods.tex"
     with pytest.raises(FileExistsError):

@@ -7279,6 +7279,7 @@
         "nameWithoutSlash": "Pick a name without /",
         "couldNotList": "Could not list {folder}",
         "notText": "This is not a text file",
+        "notUtf8": "This file isn't UTF-8 text, and saving it here would damage its accents. To edit it, save it as UTF-8 in another editor first",
         "exists": "{name} is there already",
         "insideItself": "A folder can't go inside itself",
         "couldNotRead": "Could not read file",

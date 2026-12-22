@@ -94,7 +94,8 @@ def test_old_version_pdf(h, repo):
 
 
 def test_a_save_keeps_a_version(h, repo):
-    files.write("wulver", str(repo / "main.tex"), "changed\n")
+    main = str(repo / "main.tex")
+    assert files.write("wulver", main, "changed\n", files.read("wulver", main)["sha"])["saved"]
     end = time.time() + 20
     while time.time() < end and not saved_api.git_saved("wulver", str(repo)):
         time.sleep(0.1)

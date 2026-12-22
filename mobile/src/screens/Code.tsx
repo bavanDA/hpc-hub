@@ -197,7 +197,8 @@ export function Code() {
     const r = await saveFile(file.key)
     if (r.saved) {
       toast(t('phone.code.saved'))
-      void discardDraft(file.cluster, file.path)
+      const now = getFile(file.key)
+      if (!now || !isDirty(now)) void discardDraft(file.cluster, file.path)  // typed meanwhile: the draft has it
       setEvents((all) => { const { [file.key]: _, ...rest } = all; return rest })
       return true
     }

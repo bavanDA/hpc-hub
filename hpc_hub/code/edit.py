@@ -138,11 +138,13 @@ def _state(words: list[str]) -> tuple[str, float]:
 
 def save(ssh: SshMaster, path: str, text: str, base_sha: str, eol: str = "lf", force: bool = False) -> dict:
     """{saved: True, sha, mtime}, or {saved: False, conflict: True, sha, mtime} (sha "" = the file is gone)."""
-    out = remote_fs.pipe(ssh, SAVE_SH, [path, base_sha, "1" if force else "0"], encode(text, eol)).split()
+    data = encode(text, eol)
+    out = remote_fs.pipe(ssh, SAVE_SH, [path, base_sha, "1" if force else "0"], data).split()
     if len(out) != 3 or out[0] not in ("SAVED", "CONFLICT"):
         raise FsError(t("backend.code.saveFailed"))
     sha, mtime = _state(out[1:])
-    if out[0] == "CONFLICT":
+    # the same text is there already: an earlier save arrived, but the connection broke before its answer
+    if out[0] == "CONFLICT" and sha != hashlib.sha256(data).hexdigest():
         return {"saved": False, "conflict": True, "sha": sha, "mtime": mtime}
     return {"saved": True, "sha": sha, "mtime": mtime}
 

@@ -13,20 +13,44 @@ import type { OpenedFile } from '@shared/types/code'
 import { BottomSheet, Button, Sheet, useToast } from '../../ui'
 import { languageFor } from './util'
 
-export type Compare =
-  | { kind: 'cluster'; file: OpenFile }                // yours vs the cluster's now
-  | { kind: 'draft'; file: OpenFile; draft: string }   // the open text vs edits kept from earlier
+type AFile = Pick<OpenFile, 'key' | 'cluster' | 'path' | 'name' | 'text'>
 
-type Props = { compare: Compare; clusterName: string; onDone: (msg?: string) => void }
+export type Compare =
+  | { kind: 'cluster'; file: AFile }                // yours vs the cluster's now
+  | { kind: 'draft'; file: AFile; draft: string }   // the open text vs edits kept from earlier
+
+/** How the file is read and saved: the Code tab's open files, or a paper's (papers/PaperConflict.tsx). */
+export type Settle = {
+  read: () => Promise<OpenedFile>
+  // each answers '' when it is done, else what went wrong
+  theirs: () => Promise<string>
+  mine: () => Promise<string>
+  merged: (text: string, theirs: OpenedFile) => Promise<string>
+}
+
+function openFileSettle(f: AFile): Settle {
+  const mine = async () => {
+    const r = await saveFile(f.key, true)
+    return r.saved ? '' : r.conflict ? t('phone.code.conflict.changedAgain') : r.error
+  }
+  return {
+    read: () => call<OpenedFile>('code.open', { cluster: f.cluster, path: f.path }),
+    theirs: () => reloadFile(f.key, false).then(() => ''),  // a file it couldn't read says so in its tab
+    mine,
+    merged: (text) => { replaceText(f.key, text); return mine() },
+  }
+}
+
+type Props = { compare: Compare; clusterName: string; settle?: Settle; onDone: (msg?: string) => void }
 
 /** A save found a newer file on the cluster: what to do about it. The dimmed part and Back keep editing. */
-export function ConflictChoice({ file, clusterName, onCompare, onDone }:
-  { file: OpenFile; clusterName: string; onCompare: () => void; onDone: (msg?: string) => void }) {
+export function ConflictChoice({ file, clusterName, settle = openFileSettle(file), onCompare, onDone }:
+  { file: AFile; clusterName: string; settle?: Settle; onCompare: () => void; onDone: (msg?: string) => void }) {
   const [problem, setProblem] = useState('')
   async function saveMine() {
-    const r = await saveFile(file.key, true)
-    if (r.saved) onDone(t('phone.code.saved'))
-    else setProblem(r.conflict ? t('phone.code.conflict.changedAgain') : r.error)
+    const wrong = await settle.mine()
+    if (wrong) setProblem(wrong)
+    else onDone(t('phone.code.saved'))
   }
   return (
     <BottomSheet onClose={() => onDone()}>
@@ -34,8 +58,8 @@ export function ConflictChoice({ file, clusterName, onCompare, onDone }:
       {problem && <p className="pt-1 text-bad">{problem}</p>}
       <div className="mt-5 flex flex-col gap-3">
         <Button kind="primary" onClick={onCompare}>{t('phone.code.conflict.compare')}</Button>
-        <Button onClick={() => void reloadFile(file.key, false)
-          .then(() => onDone(t('phone.code.conflict.using', { cluster: clusterName })))}>
+        <Button onClick={() => void settle.theirs()
+          .then((wrong) => wrong ? setProblem(wrong) : onDone(t('phone.code.conflict.using', { cluster: clusterName })))}>
           {t('phone.code.conflict.useTheirs', { cluster: clusterName })}</Button>
         <Button onClick={() => void saveMine()}>{t('phone.code.conflict.saveMine')}</Button>
       </div>
@@ -43,10 +67,12 @@ export function ConflictChoice({ file, clusterName, onCompare, onDone }:
   )
 }
 
-export function ConflictSheet({ compare, clusterName, onDone }: Props) {
+export function ConflictSheet({ compare, clusterName, settle, onDone }: Props) {
   const toast = useToast()
   const f = compare.file
-  const [theirs, setTheirs] = useState<string | null>(compare.kind === 'draft' ? f.text : null)
+  const how = useRef(settle ?? openFileSettle(f)).current
+  const [opened, setOpened] = useState<OpenedFile | null>(null)
+  const theirs = compare.kind === 'draft' ? f.text : opened?.text ?? null
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   const handle = useRef<DiffHandle | null>(null)
@@ -54,24 +80,24 @@ export function ConflictSheet({ compare, clusterName, onDone }: Props) {
 
   useEffect(() => {
     if (compare.kind !== 'cluster') return
-    call<OpenedFile>('code.open', { cluster: f.cluster, path: f.path })
-      .then((o) => setTheirs(o.text)).catch((e: Error) => setProblem(e.message))
-  }, [compare.kind, f.cluster, f.path])
+    how.read().then(setOpened).catch((e: Error) => setProblem(e.message))
+  }, [compare.kind, how])
 
   const mine = compare.kind === 'draft' ? compare.draft : f.text
   const result = () => handle.current?.text() ?? mine
 
   async function keep() {
+    if (!opened) return
     setBusy(true)
-    replaceText(f.key, result())
-    const r = await saveFile(f.key, true)
+    const wrong = await how.merged(result(), opened)
     setBusy(false)
-    if (r.saved) onDone(t('phone.code.saved'))
-    else setProblem(r.conflict ? t('phone.code.conflict.changedAgain') : r.error)
+    if (wrong) setProblem(wrong)
+    else onDone(t('phone.code.saved'))
   }
 
   async function useTheirs() {
-    await reloadFile(f.key, false)
+    const wrong = await how.theirs()
+    if (wrong) return setProblem(wrong)
     onDone(t('phone.code.conflict.using', { cluster: clusterName }))
   }
 

@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react'
 import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type { OpenedFile, SaveResult } from '../../types/code'
+import { keepEnds } from './lineEnds'
 import { movedPath } from './movedPath'
 
 const MAX_OPEN = 10
@@ -149,9 +150,12 @@ export function closeOthers(key: string) {
   changed({ files: state.files.filter((f) => f.key === key || isDirty(f)), current: key })
 }
 
-export function setText(key: string, text: string) {
+/** The editor's text now. It only knows \n, so the file's own line ends go back in (lineEnds.ts). */
+export function setText(key: string, edited: string) {
   const f = getFile(key)
-  if (f && f.text !== text) patch(key, { text })
+  if (!f) return
+  const text = keepEnds(f.saved, edited)
+  if (f.text !== text) patch(key, { text })
 }
 
 export function setCursor(key: string, cursor: Cursor) {
@@ -167,7 +171,7 @@ export function setEditing(key: string, editing: boolean) {
 /** Puts text in the editor from outside it (a restored draft, an accepted proposal). It counts as an unsaved edit. */
 export function replaceText(key: string, text: string) {
   const f = getFile(key)
-  if (f) patch(key, { text, version: f.version + 1 })
+  if (f) patch(key, { text: keepEnds(f.saved, text), version: f.version + 1 })
 }
 
 /** Takes the file as it is on the cluster now. keepEdits false drops unsaved edits; the cursor stays. */
@@ -197,8 +201,20 @@ export async function reloadFile(key: string, keepEdits = false): Promise<void> 
   }
 }
 
-/** Saves the editor's text. force writes over a newer file on the cluster (the user chose "Save mine"). */
-export async function saveFile(key: string, force = false): Promise<SaveOutcome> {
+const saves = new Map<string, Promise<unknown>>()
+
+/** Saves the editor's text. force writes over a newer file on the cluster (the user chose "Save mine"). One save of a
+ *  file at a time: a second Ctrl+S on a slow connection would else start from the version before the first, and find
+ *  its own save as a change on the cluster. */
+export function saveFile(key: string, force = false): Promise<SaveOutcome> {
+  const before = saves.get(key)
+  const mine = before ? before.then(() => saveNow(key, force)) : saveNow(key, force)
+  saves.set(key, mine)
+  void mine.finally(() => { if (saves.get(key) === mine) saves.delete(key) })
+  return mine
+}
+
+async function saveNow(key: string, force: boolean): Promise<SaveOutcome> {
   const f = getFile(key)
   if (!f) return { saved: false, conflict: false, error: t('code.store.notOpen') }
   if (!f.writable) return { saved: false, conflict: false, error: f.readonlyReason || t('code.store.readOnly') }

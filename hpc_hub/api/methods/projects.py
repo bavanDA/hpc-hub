@@ -159,7 +159,7 @@ def list_projects() -> dict:
 
 
 def slug(name: str) -> str:
-    return re.sub(r"[^\w.-]+", "-", name.strip()).strip("-") or "project"
+    return re.sub(r"[^\w.-]+", "-", name.strip()).strip("-.") or "project"
 
 
 def _checked(cluster: str, name: str, path: str) -> Project:
