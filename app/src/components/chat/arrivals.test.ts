@@ -3,6 +3,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { arrive, history, rises, type Arrivals } from './arrivals'
+import view from './ChatView.tsx?raw'
+import { empty, merge, type State } from './state'
+import hook from './useChat.ts?raw'
 
 const read1 = ['e1'], read2 = ['e1', 'e2'], read3 = ['e1', 'e2', 'e3']
 
@@ -67,5 +70,31 @@ describe('which items rise', () => {
     expect(arrive(landed, ['u1', 'u2'], true, read2)).toBe(landed)
     const away: Arrivals = arrive(landed, ['u1', 'u2'], false, read2)
     expect(arrive(away, ['u1', 'u2'], false, read2)).toBe(away)
+  })
+})
+
+describe('a chat that is idle when you open it', () => {
+  const idle = { file: 'a', offset: 1, events: [], links: [] }
+  const ids = (s: State) => s.events.map((e) => e.id)
+  const said = (id: string) => ({ file: 'a', offset: 1, events: [{ kind: 'text' as const, id, text: id }] })
+
+  it('the first question, and the first message, rise however long nothing came before', () => {
+    const was = merge(empty(), said('t1'))
+    let a = arrive(undefined, ids(was), true, 0)
+    let now = merge(was, idle)
+    a = arrive(a, ids(now), true, 1)  // the first look since: nothing new, and the same state
+    for (let i = 0; i < 20; i++) now = merge(now, idle)
+    expect(now).toBe(was)
+    a = arrive(a, [...ids(now), 'ask:Allow?'], true, 1)
+    expect(rises(a, 'ask:Allow?')).toBe(true)
+    now = merge(now, said('t2'))
+    a = arrive(a, ids(now), true, 1)
+    expect(rises(a, 't2')).toBe(true)
+    expect(rises(a, 't1')).toBe(false)
+  })
+
+  it('the view counts the first look since it was shown, not the changes to the conversation', () => {
+    expect(view).toContain('state.waiting ? null : landed)')
+    expect(hook).toContain('if (first) { first = false; setLanded((n) => n + 1) }')
   })
 })

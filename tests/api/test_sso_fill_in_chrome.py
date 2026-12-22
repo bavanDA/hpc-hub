@@ -67,8 +67,18 @@ class Page:
             self.call("Input.dispatchKeyEvent", type="keyUp", key=ch)
 
     def fill(self) -> str:
-        """One step of the app's filling in, with the saved login."""
+        """One step of the app's filling in, with the saved login. The page's timers wait for press(), so each test
+        picks the order itself and a slow computer can't change it."""
+        self.js("window.held = []; window.setTimeout = f => window.held.push(f); 0")
         return self.js(STEP_JS % (json.dumps("jdoe"), json.dumps(SAVED), "false", "false"))
+
+    def press(self) -> None:
+        """The script's timer, 700 ms after typing: it presses Sign in, if it finds a button to press."""
+        assert self.js("window.held.splice(0).map(f => f()).length") == 1
+
+    def show(self, on: bool = True) -> None:
+        """The page's "show password" switch, by its own script: no click or key of yours."""
+        self.js(f"document.getElementById('pw').type = '{'text' if on else 'password'}'")
 
     def box(self) -> str:
         return self.js("document.getElementById('pw').value")
@@ -119,20 +129,16 @@ def page(tmp_path):
         shutil.rmtree(profile, ignore_errors=True)
 
 
-def settle(seconds: float = 0.9) -> None:
-    time.sleep(seconds)  # the script presses Sign in 700 ms after typing (here it finds nothing to press)
-
-
 def test_clicking_sign_in_after_the_app_typed_the_password_sends_it(page):
     assert page.fill() == "pass"
-    settle()
+    page.press()
     page.click(BUTTON)
     assert page.sent() == SAVED
 
 
 def test_typing_the_password_yourself_then_sign_in_sends_what_you_typed(page):
     assert page.fill() == "pass"
-    settle()
+    page.press()
     page.click(BOX)  # you click the box the app filled: it empties, and you type the password there
     assert page.box() == ""
     page.type(SAVED)
@@ -147,7 +153,7 @@ def test_typing_the_password_yourself_then_sign_in_sends_what_you_typed(page):
 
 def test_enter_after_typing_the_password_yourself_keeps_it(page):
     assert page.fill() == "pass"
-    settle()
+    page.press()
     page.click(BOX)
     page.type(SAVED)
     page.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13)
@@ -158,15 +164,45 @@ def test_enter_after_typing_the_password_yourself_keeps_it(page):
 def test_the_saved_password_still_never_shows(page):
     """Owner, 2026-12-02: a "show password" eye never shows what the app typed in."""
     assert page.fill() == "pass"
-    settle()
-    page.js("document.getElementById('pw').type = 'text'")
+    page.press()
+    page.show()
     assert page.box() == ""  # at once: not even for a moment (2026-12-07: a 100 ms check, flaky on Windows CI)
+
+
+def test_a_password_shown_before_sign_in_is_pressed_is_not_typed_back(page):
+    """A box emptied because the page shows what is in it stays empty, and Sign in isn't pressed (2026-12-22)."""
+    page.js("document.getElementById('go').type = 'submit'")  # a button the script does press
+    assert page.fill() == "pass"
+    page.show()
+    assert page.box() == ""
+    page.press()
+    assert page.box() == ""
+    assert page.sent() is None  # nor is an empty box sent
+
+
+def test_a_password_typed_again_is_still_emptied_when_shown(page):
+    """Shown and hidden again before Sign in is pressed: the app types it again, and it still never shows."""
+    assert page.fill() == "pass"
+    page.show()
+    page.show(False)
+    page.press()
+    assert page.box() == SAVED
+    page.show()
+    assert page.box() == ""
+
+
+def test_a_box_the_page_emptied_is_filled_again_before_sign_in(page):
+    page.js("document.getElementById('go').type = 'submit'")
+    assert page.fill() == "pass"
+    page.js("document.getElementById('pw').value = ''")
+    page.press()
+    assert page.sent() == SAVED
 
 
 def test_a_page_script_showing_the_password_finds_it_empty_at_once(page):
     """A page's own eye button: its script switches the box and reads it in the same go."""
     assert page.fill() == "pass"
-    settle()
+    page.press()
     seen = page.call("Runtime.evaluate", awaitPromise=True, returnByValue=True, expression=(
         "(async () => { const b = document.getElementById('pw'); b.setAttribute('type', 'text');"
         " await Promise.resolve(); return b.value })()"))["result"].get("value")
