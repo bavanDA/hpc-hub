@@ -158,7 +158,7 @@ curl -fsSL https://github.com/bavanDA/hpc-hub/releases/latest/download/install.s
 Off until you turn them on in Settings, under Experimental. They may change.
 
 - **Papers:** a LaTeX editor for a project on the cluster, built with latexmk (your own latexmkrc, never the
-  repository's; no shell escape), with git history. Pull and push to
+  repository's; no shell escape; builds write only in the paper's folder), with git history. Pull and push to
   GitHub sign in with GitHub's own gh when it is signed in; when GitHub turns a sign-in down, the paper says why and
   signs you in with gh in a terminal (installing gh in your home folder first, no root needed). **Download PDF**
   saves the built PDF on your computer, named after the paper (thesis.pdf), in Downloads/HPC Hub.

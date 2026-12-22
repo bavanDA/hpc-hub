@@ -6,8 +6,8 @@ import shlex
 from ..core.config import LatexSettings
 from ..core.ssh import SshMaster
 from ..core.text import Text, t
+from . import box, saved
 from . import build as latex
-from . import saved
 from .git import ENV
 from .git_shell import g, marks, rev, run
 
@@ -55,6 +55,7 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
         old_main, new_main = posixpath.join(old_wt, w["main"]), posixpath.join(new_wt, w["main"])
         prep = (f"{{ command -v latexdiff >/dev/null 2>&1 || exit {NO_LATEXDIFF}; }} && "
                 f"git -C {root} worktree add -f --detach -q {shlex.quote(old_wt)} {shlex.quote(old_commit)} && "
+                f"rm -f {tex} && "  # a link of that name in the version
                 f"latexdiff --flatten {shlex.quote(old_main)} {shlex.quote(new_main)} > {tex} && ")
     build = latex.build_script(posixpath.join(new_wt, main_dir, tex), plain, note_made=False)  # cd there && ...
     work = posixpath.join(new_wt, main_dir)
@@ -64,7 +65,7 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
     body = (f"export {ENV}; trap {shlex.quote(clean)} EXIT; mkdir -p {shlex.quote(cache)} && "
             f"rm -rf {shlex.quote(new_wt)} {shlex.quote(old_wt)} && "
             f"git -C {root} worktree add -f --detach -q {shlex.quote(new_wt)} {shlex.quote(new_commit)} && "
-            f"cd {shlex.quote(work)} && {prep}{build} && "
+            f"{box.folder_in(new_wt, main_dir)} && {prep}{build} && "
             f"cp {shlex.quote(posixpath.join(work, base + '.pdf'))} {shlex.quote(pdf)} && "
             f"{{ cp {shlex.quote(posixpath.join(work, base + '.synctex.gz'))} "
             f"{shlex.quote(pdf[:-4] + '.synctex.gz')} 2>/dev/null; true; }}")
@@ -74,6 +75,8 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
 def explain(code: int, output: str, cluster: str, diff: bool) -> Text:
     if code == NO_LATEXDIFF:
         return t("backend.latex.versionPdf.noLatexdiff", cluster=cluster)
+    for _, said in box.refused(output):
+        return said
     issues = latex.parse_issues(output)
     if issues:
         i = issues[0]

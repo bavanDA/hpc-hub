@@ -9,10 +9,13 @@ from .built import committed, left_out  # noqa: F401 - what commit_all's output 
 
 # git's settings that change what it prints, pinned to its defaults for every command the Papers run, whatever the
 # user's ~/.gitconfig says (git -c in the environment; a git too old for a key leaves it): the readers parse that
-# output, and git apply takes the a/ and b/ of a patch
+# output, and git apply takes the a/ and b/ of a patch. The last two: reading a repository starts no program its
+# settings name (core.fsmonitor; "" is off in every git), and a folder that only looks like a repository (HEAD,
+# objects, refs) isn't one
 PINNED = ("diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/", "diff.dstPrefix=b/",
           "diff.relative=false", "diff.renames=true", "status.renames=true", "status.showUntrackedFiles=normal",
-          "log.showSignature=false", "color.ui=false", "i18n.logOutputEncoding=UTF-8")
+          "log.showSignature=false", "color.ui=false", "i18n.logOutputEncoding=UTF-8",
+          "core.fsmonitor=", "safe.bareRepository=explicit")
 ENV = ("GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' "
        "GIT_CONFIG_PARAMETERS=\"" + " ".join(f"'{p}'" for p in PINNED) + "\"")
 LOG_FORMAT = "%h{FS}%ad{FS}%an{FS}%s"
@@ -207,7 +210,8 @@ def commit_all(ssh: SshMaster, folder: str, message: str, main_tex: str = "", na
     they are in named (paths from the repository's top); left_out() has them. When nothing else is left there is no
     commit, which is no error: committed() is False."""
     skip = " ".join(shlex.quote(f":!*.{ext}") for ext in BUILD_FILES)
-    res = ssh.run(f"cd {shlex.quote(folder)} && export {ENV} && {built.before_add()}git add -A -- . {skip} && "
+    res = ssh.run(f"cd {shlex.quote(folder)} && export {ENV} && {built.before_add(folder, main_tex)}"
+                  f"git add -A -- . {skip} && "
                   f"{built.after_add(folder, main_tex, named or [])} && "
                   f"if {built.ONLY_MADE}; then echo {built.NOTHING}; "
                   f"else git commit -m {shlex.quote(message)}; fi", timeout=120)

@@ -7278,7 +7278,11 @@
       "build": {
         "noEngine": "No engine {engine}",
         "buildingAlready": "It is building already",
-        "buildOnce": "Build once to link the PDF and the source"
+        "buildOnce": "Build once to link the PDF and the source",
+        "linkToGit": "The paper was not built: the link {link} leads into git's own folder ({target}), where a build must not write. Remove that link: no paper needs it.",
+        "linkToHidden": "The paper was not built: the link {link} leads to a hidden file that isn't there ({target}), and a build must not make one. Remove that link, or point it at a file whose name doesn't start with a dot.",
+        "linkOutside": "The paper was not built: the link {link} leads outside the paper's folder ({target}), and this computer can't keep a build from changing files there. Put a copy in place of the link, or give the file's full path in the paper.",
+        "linkNotChecked": "The paper was not built: it has a link ({link}), and HPC Hub couldn't check where the paper's links lead. That needs perl: load it in the build setup, or put a copy in place of each link."
       },
       "files": {
         "outsideProject": "That is outside the project",
