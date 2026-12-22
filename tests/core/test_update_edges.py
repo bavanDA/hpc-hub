@@ -77,7 +77,8 @@ def test_random_names_in_a_fix_never_write_outside_its_folder(tmp_path):
     for case in range(CASES // 3):
         names = {"ui/index.html"}
         for _ in range(rng.randint(1, 4)):
-            head = [rng.choice(["ui", "py"])] if rng.random() < 0.7 else []  # most look like a fix's own files
+            # most look like a fix's own files: ui/..., py/hpc_hub/... (all py/ may hold), now and then another py/...
+            head = [rng.choice(["ui", "py/hpc_hub", "py"])] if rng.random() < 0.7 else []
             names.add("/".join(head + [rng.choice(PIECES) for _ in range(rng.randint(1, 3))]))
         files = {n: f"case {case}" for n in names if n and not n.endswith("/")}
         app = tmp_path / str(case) / "data"  # the app's data folder; quick-fix/ is in it, nothing else is
@@ -94,7 +95,7 @@ def test_random_names_in_a_fix_never_write_outside_its_folder(tmp_path):
         for p in (tmp_path / str(case)).rglob("*"):
             assert p in (app, into.parent) or any(p == d or d in p.parents for d in (into, part)), (case, names, p)
         assert sorted(tmp_path.iterdir()) == sorted(tmp_path / str(c) for c in range(case + 1)), (case, names)
-    assert taken >= 10  # the control: plenty of the made-up fixes were good ones and did unpack
+    assert taken >= 10, taken  # the control: plenty of the made-up fixes were good ones and did unpack
 
 
 @pytest.mark.parametrize("feed", [b"<html><body>Service Unavailable</body></html>", b'{"base": "1.0.0-beta.1", "num',
