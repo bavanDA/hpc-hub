@@ -81,7 +81,7 @@ def test_choice_is_kept_for_every_paper(h):
     c = agent.agent_choose(model="opus")  # in the paper: the model alone, the effort stays
     assert (c["agent"], c["model"], c["effort"]) == ("claude", "opus", "low")
     c = agent.agent_choose(effort="xhigh", split=False)
-    assert (c["model"], c["effort"], c["split"], c["label"]) == ("opus", "xhigh", False, "Claude Opus 5.5, Extra high")
+    assert (c["model"], c["effort"], c["split"], c["label"]) == ("opus", "xhigh", False, "Claude Opus 5.6, Extra high")
     saved = config.load_app(config.APP_FILE)
     assert (saved.paper_model, saved.paper_effort) == ("opus", "xhigh")
     with pytest.raises(ValueError):
@@ -140,7 +140,7 @@ def test_split_commits_only_when_asked(h, repo):
 def test_ask_about_a_commit_with_a_one_time_choice(h, repo, tmp_path):
     job = ask.agent_ask("wulver", str(repo), "Why?", {"kind": "commit", "hash": "HEAD"},
                         choice={"model": "opus", "effort": "max"})
-    assert job["label"] == "Claude Opus 5.5, Max" and job["agent"] == "claude"
+    assert job["label"] == "Claude Opus 5.6, Max" and job["agent"] == "claude"
     e = end(h, job)
     assert e["ok"] and e["result"]["cites"][0]["path"] == "main.tex" and e["result"]["question"] == "Why?"
     assert "First draft" in (tmp_path / "last-prompt").read_text()

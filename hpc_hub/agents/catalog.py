@@ -65,7 +65,7 @@ class Agent:
 
 CLAUDE = Agent("claude", "Claude", t("backend.agents.remote.remoteControl"), t("backend.agents.remote.claudeHint"), (
     Option("model", _option("model"), "--model",
-           (DEFAULT, ("fable", "Fable"), ("opus", "Opus 5.5"), ("sonnet", "Sonnet 5.5"), ("haiku", "Haiku 5.5"))),
+           (DEFAULT, ("fable", "Fable"), ("opus", "Opus 5.6"), ("sonnet", "Sonnet 5.6"), ("haiku", "Haiku 5.5"))),
     # auto unless you pick another: Claude checks each step itself and asks only when one looks risky
     Option("mode", _option("permissionMode"), "--permission-mode",
            (_choice("", "auto"), _choice("manual", "askBeforeChanges"), _choice("acceptEdits", "acceptEdits"),

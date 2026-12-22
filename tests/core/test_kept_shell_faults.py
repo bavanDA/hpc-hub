@@ -8,11 +8,13 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
+from pathlib import Path
 
 import pytest
 
 from hpc_hub.core import config, ssh
-from hpc_hub.core.fastshell import FastShell, FastShellError
+from hpc_hub.core.fastshell import START, FastShell, FastShellError, wrap
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="FastShell runs a local ssh; Windows uses asyncssh")
 
@@ -186,3 +188,54 @@ def test_a_server_that_always_refuses_a_session_is_given_up_on(monkeypatch):
     got = m.on_login("squeue", timeout=90)
     assert got.returncode == 255 and len(plain_runs) == len(ssh.REFUSED_WAITS) + 1
     assert len([line for line in lines if "exit code 255" in line]) == 1
+
+
+def _named(word: str) -> list[int]:
+    """The processes whose command line holds this word: a kept shell and everything it forked."""
+    ps = subprocess.run(["ps", "-ww", "-eo", "pid=,args="], capture_output=True, text=True, timeout=20).stdout
+    return [int(ln.split()[0]) for ln in ps.splitlines() if word in ln and "ps -ww" not in ln]
+
+
+def _gone(word: str, within: float) -> bool:
+    end = time.monotonic() + within
+    while _named(word):
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+def _kept_shell(word: str) -> subprocess.Popen:
+    sh = subprocess.Popen(["bash", "--norc", "--noprofile", "-s", word], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    sh.stdin.write(START.encode())
+    sh.stdin.flush()
+    assert sh.stdout.readline().decode().strip() == word
+    return sh
+
+
+@pytest.mark.parametrize("how", ["the shell ends", "the shell is killed", "killed with the lock free"])
+def test_a_command_still_running_when_the_shell_goes_leaves_nothing_behind(how):
+    """2026-12-21: chats got slow. A command that ended after its connection had dropped waited for the shell's lock
+    in a folder the shell had removed, for ever: 53 of these filled both CPUs of the job HPC Hub ran in."""
+    word = f"HPCHUB_READY_{uuid.uuid4().hex}"
+    sh = _kept_shell(word)
+    try:
+        lock = "" if how == "killed with the lock free" else 'mkdir "$T/l"; '  # taken: another command is printing
+        sh.stdin.write((wrap("sleep 1", "HPCHUB_a") + lock + 'echo "$T"\n').encode())
+        sh.stdin.flush()
+        folder = Path(sh.stdout.readline().decode().strip())
+        assert folder.is_dir()
+        if "killed" in how:
+            sh.kill()  # no EXIT trap: its folder stays, and the lock if it was taken
+        else:
+            sh.stdin.close()
+        sh.wait(10)
+        assert _gone(word, 8), "a finished command still waits to print to a shell that is gone"
+        assert not folder.exists(), "the shell's folder, with the command's output, stayed on the cluster"
+    finally:
+        try:
+            os.killpg(sh.pid, signal.SIGKILL)
+        except ProcessLookupError:  # quiet: all gone, as it should be
+            pass
+        sh.stdout.close()

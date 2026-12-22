@@ -21,7 +21,7 @@ describe('picking an answer', () => {
   it('makes the chat look again at once, then often, and never shows a screen from before the press', () => {
     expect(hook).toContain("pressed(tab.key, () => call('chat.key'")
     expect(hook).toContain('const stale = began < (acted.get(tab.key) ?? 0)')
-    expect(hook).toContain('screen: stale ? now.screen : screen')
+    expect(hook).toContain('stale ? now.screen : sameScreen(now.screen, screen)')
     expect(hook).toMatch(/SOON_MS = \d+/)
   })
 
