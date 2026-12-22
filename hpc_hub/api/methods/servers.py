@@ -5,6 +5,7 @@ only: HPC Hub never asks for, types, keeps or logs its password. The key gets th
 keys -> make_key / use_key -> check (key-only ssh that reads the machine, core/machine.py) -> add. remove takes it
 away again (disconnected first)."""
 
+import ipaddress
 import re
 import shlex
 
@@ -17,8 +18,14 @@ from .app import cluster_json
 from .cluster_settings import NAME_LIMIT, _int, _text
 
 NEW_KEY = "hpchub_ed25519"  # the key Make a new key makes in ~/.ssh (never over one that is there)
-HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")  # a name or an IPv4 address; never "-x"
-USER = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._@-]*")
+# a name's parts between its dots: letters, digits, "_" and "-", never first or last a "-"; a final dot is allowed (a
+# full DNS name). An IPv4 address fits too; an IPv6 one is read by ipaddress (_host)
+_LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
+HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*\.?")
+ZONE = re.compile(r"[A-Za-z0-9_.-]{1,32}")  # the network card after an IPv6 address: fe80::1%eth0
+# jdoe, jdoe+lab, jdoe@example.edu, or Active Directory's CAMPUS\\jdoe: one backslash, a name on both sides. Nothing a
+# shell reads (no quote, space, $, ; & | < > or control character), and never first a "-", which ssh reads as an option
+USER = re.compile(r"(?:[A-Za-z0-9._][A-Za-z0-9._-]*\\)?[A-Za-z0-9._][A-Za-z0-9._+@-]*")
 # what Check's reasons (my_key.Result) say for a server
 CHECK = {"ok": "ok", "not_yet": "notYet", "no_vpn": "unreachable", "unreachable": "unreachable",
          "host_key": "hostKey", "unfinished": "unfinished", "no_ssh": "noSsh", "no_answer": "noAnswer"}
@@ -33,22 +40,45 @@ def _name(name) -> str:
     return name
 
 
-def _address(host, port, user) -> tuple[str, int, str]:
-    """The server's address, port and your user name there, checked: none of them can become an ssh option."""
-    host = _text(host, t("backend.servers.labels.address"), 253).rpartition("@")[2]
-    if not host:
-        raise ValueError(t("backend.servers.addressEmpty"))
-    if not HOST.fullmatch(host):
-        raise ValueError(t("backend.servers.badAddress", address=host))
-    if isinstance(port, str) and port.strip().isdigit():
-        port = int(port.strip())
-    port = _int(port, t("backend.servers.labels.port"), 1, 65535)
+def check_user(user) -> str:
     user = _text(user, t("backend.servers.labels.user"), 64)
     if not user:
         raise ValueError(t("backend.servers.userEmpty"))
     if not USER.fullmatch(user):
         raise ValueError(t("backend.servers.badUser", user=user))
-    return host, port, user
+    return user
+
+
+def check_host(host: str) -> str:
+    """The address as it is saved, or ValueError."""
+    found = _host(host)
+    if not found:
+        raise ValueError(t("backend.servers.badAddress", address=host))
+    return found
+
+
+def _host(host: str) -> str:
+    """A name, an IPv4 address or an IPv6 one ([::1] too; written one way, so the same server isn't added twice);
+    "" when it is none."""
+    if ":" not in host:
+        return host if HOST.fullmatch(host) else ""
+    try:
+        found = ipaddress.IPv6Address(host[1:-1] if host.startswith("[") and host.endswith("]") else host)
+    except ValueError:  # quiet: not an address, as the caller says
+        return ""
+    return str(found) if found.scope_id is None or ZONE.fullmatch(found.scope_id) else ""
+
+
+def _address(host, port, user) -> tuple[str, int, str]:
+    """The server's address, port and your user name there, checked: none of them can become an ssh option."""
+    host = _text(host, t("backend.servers.labels.address"), 253).rpartition("@")[2]
+    if not host:
+        raise ValueError(t("backend.servers.addressEmpty"))
+    host = check_host(host)
+    if isinstance(port, str) and port.strip().isdigit():
+        port = int(port.strip())
+    port = _int(port, t("backend.servers.labels.port"), 1, 65535)
+    return host, port, check_user(user)
 
 
 def _key(path) -> my_key.MyKey:
@@ -83,8 +113,9 @@ def unique(name: str, host: str, port: int, skip: str = "") -> None:
 # -- keys ----------------------------------------------------------------------------------------------------------
 
 def _new_key_there() -> bool:
+    """Either half with something in it: an empty file (a disk that was full) is no key."""
     new = my_key.ssh_dir() / NEW_KEY
-    return new.exists() or new.with_name(f"{NEW_KEY}.pub").exists()
+    return any(f.exists() and f.stat().st_size > 0 for f in (new, new.with_name(f"{NEW_KEY}.pub")))
 
 
 @method("servers.keys")

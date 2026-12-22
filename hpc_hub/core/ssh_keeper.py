@@ -35,6 +35,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -44,7 +45,7 @@ from . import applog, credentials, quickfix, ssh_async, ssh_bridge, tunnels
 from .config import ClusterConfig
 from .paths import WINDOW_ID, WINDOWS, runtime_dir
 from .ssh import NODE_SSH, SshError
-from .text import t
+from .text import disk_full, t
 
 try:
     import fcntl
@@ -631,7 +632,21 @@ def ensure_keeper(path: Path | None = None, wait: float = START_WAIT) -> dict:
                 time.sleep(0.1)
         finally:
             spawn_lock.release()
+    if _no_room(path.parent):  # it ends at once when it can't write its state
+        raise SshError(t("backend.core.diskFull"))
     raise SshError(t("backend.ssh.keeperSlow"))
+
+
+def _no_room(folder: Path) -> bool:
+    """Whether a small file can't be written in folder because the disk is full."""
+    try:
+        with tempfile.TemporaryFile(dir=folder) as f:
+            f.write(bytes(8192))
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as e:
+        return disk_full(e)
+    return False
 
 
 # -- client side (inside hpc-hub-backend) ------------------------------------------------------------------

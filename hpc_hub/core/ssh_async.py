@@ -29,7 +29,7 @@ from pathlib import Path
 
 import asyncssh
 
-from . import applog, ssh_bridge, stall, tunnels
+from . import applog, remote_shell, ssh_bridge, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, SshError, SshMaster
@@ -246,7 +246,8 @@ class _Shell:
     async def open(cls, conn: asyncssh.SSHClientConnection, timeout: float, launcher: str,
                    slots: int = SLOTS) -> "_Shell":
         ready = f"HPCHUB_READY_{uuid.uuid4().hex}"
-        shell = cls(await conn.create_process(f"{launcher} -s {ready}", encoding=None, stderr=asyncssh.DEVNULL), slots)
+        shell = cls(await conn.create_process(remote_shell.line(f"{launcher} -s {ready}"), encoding=None,
+                                              stderr=asyncssh.DEVNULL), slots)
         try:
             shell.proc.stdin.write(START.encode())
             await asyncio.wait_for(shell._line_with(ready.encode()), timeout)
@@ -678,11 +679,13 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _exec(conn, command: str, timeout: float) -> tuple[int, bytes, bytes]:
-        proc = await conn.create_process(command, encoding=None, stdin=asyncssh.DEVNULL)
+        mark = remote_shell.new_mark()
+        proc = await conn.create_process(remote_shell.line(command, mark), encoding=None, stdin=asyncssh.DEVNULL)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
         finally:
             proc.close()
+        out, err = (remote_shell.Output(mark).whole(x) for x in (out, err))
         return (255 if proc.exit_status is None else proc.exit_status), out, err
 
     def forward(self, remote_host: str, remote_port: int) -> int:
@@ -708,7 +711,8 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _open_channel(conn, command, cols, rows, on_data, on_exit) -> Channel:
-        proc = await _process(conn, *([command] if command else []), encoding=None, stderr=asyncssh.STDOUT,
+        sent = [remote_shell.line(command)] if command else []
+        proc = await _process(conn, *sent, encoding=None, stderr=asyncssh.STDOUT,
                               term_type="xterm-256color", term_size=(max(1, cols), max(1, rows)))
 
         async def pump():
@@ -755,8 +759,9 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _bridge_exec(conn, command: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> int:
+        mark = remote_shell.new_mark()
         try:
-            proc = await _process(conn, *([command] if command else []), encoding=None)
+            proc = await _process(conn, *([remote_shell.line(command, mark)] if command else []), encoding=None)
         except (OSError, asyncssh.Error) as e:
             # REFUSED, as OpenSSH says it: callers that wait for a free session (chat_copy) know it
             why = f"ssh: {REFUSED} ({_why(e)})" if _refused(e) else f"connection to the cluster broke: {e}"
@@ -780,8 +785,13 @@ class AsyncSshMaster(SshMaster):
                 proc.close()
 
         async def pump(stream, kind: bytes):
+            said = remote_shell.Output(mark) if command else None
             while data := await stream.read(65536):
-                writer.write(ssh_bridge.frame(kind, data))
+                if data := said.feed(data) if said else data:
+                    writer.write(ssh_bridge.frame(kind, data))
+                    await writer.drain()
+            if said and (left := said.end()):
+                writer.write(ssh_bridge.frame(kind, left))
                 await writer.drain()
 
         feeder = _logged(asyncio.get_running_loop().create_task(feed()), "a bridged command's input")

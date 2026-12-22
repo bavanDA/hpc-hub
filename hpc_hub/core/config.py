@@ -2,7 +2,6 @@
 
 import os
 import re
-import tomllib
 from dataclasses import asdict
 from pathlib import Path
 
@@ -24,7 +23,8 @@ from .cluster_settings import (
     VsCodeSettings,
     short_time,
 )
-from .toml_file import CONTROL, merge, table, toml_value, write_atomic
+from .settings_file import read, write
+from .toml_file import CONTROL, merge, table, toml_value
 
 __all__ = [
     "APPEARANCES", "APP_FILE", "CHROME_WINDOW", "CONFIG_DIR", "CONFIG_FILE", "EXPERIMENTS", "FONT_SIZE_RANGE",
@@ -47,10 +47,7 @@ def load(path: Path = CONFIG_FILE) -> list[ClusterConfig]:
     """The built-in clusters with your settings, then the servers you added (tables with kind = "server"; any other
     table that isn't a built-in cluster is left out, as before)."""
     clusters = default_clusters()
-    if not path.exists():
-        return clusters
-    with open(path, "rb") as fh:
-        saved = tomllib.load(fh).get("clusters", {})
+    saved = read(path, "clusters")
     for c, default in zip(clusters, default_clusters()):
         if isinstance(saved.get(c.id), dict):
             merge(c, saved[c.id])
@@ -139,7 +136,7 @@ def dumps(clusters: list[ClusterConfig]) -> str:
 
 
 def save(clusters: list[ClusterConfig], path: Path = CONFIG_FILE) -> None:
-    write_atomic(path, dumps(clusters))
+    write(path, dumps(clusters), "clusters")
 
 
 # app.clusters when you use none of them: Skip on the first start (2026-12-15, the owner: a cluster that isn't listed
@@ -179,12 +176,10 @@ def first_run(app: AppSettings, path: Path = CONFIG_FILE) -> bool:
 
 def load_app(path: Path = APP_FILE) -> AppSettings:
     app = AppSettings()
-    if path.exists():
-        with open(path, "rb") as fh:
-            data = tomllib.load(fh).get("app", {})
-        if "experimental" in data:  # one switch for all three before; saving drops it
-            data = {**{k: data["experimental"] for k in EXPERIMENTS}, **data}
-        merge(app, data)
+    data = read(path, "app")
+    if "experimental" in data:  # one switch for all three before; saving drops it
+        data = {**{k: data["experimental"] for k in EXPERIMENTS}, **data}
+    merge(app, data)
     if app.appearance not in APPEARANCES:
         app.appearance = "system"
     if app.text_size not in TEXT_SIZES:
@@ -198,4 +193,4 @@ def load_app(path: Path = APP_FILE) -> AppSettings:
 
 def save_app(app: AppSettings, path: Path = APP_FILE) -> None:
     lines = ["[app]"] + [f"{k} = {toml_value(v)}" for k, v in one_line(asdict(app)).items()]
-    write_atomic(path, "\n".join(lines) + "\n")
+    write(path, "\n".join(lines) + "\n", "app")

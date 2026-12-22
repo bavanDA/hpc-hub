@@ -89,6 +89,7 @@ class FakeSshd:
         self.maintenance = False  # down for maintenance: the banner says so, and every password is refused
         self.duo_off = False  # Duo says the account is disabled after the right password (Wulver, 2026-12-08)
         self.trace = None  # a TraceRecorder (tests/trace/recorder.py) that gets each push
+        self.login_shell = [BASH, "-c"]  # what a command is given to
         self.key = asyncssh.generate_private_key("ssh-ed25519")
         self.server = None
         self.port = 0
@@ -114,7 +115,7 @@ class FakeSshd:
             fd, script = tempfile.mkstemp(suffix=".sh")
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(command + "\n")
-        argv = [BASH, script.replace("\\", "/")] if script else [BASH, "-c", command]
+        argv = [BASH, script.replace("\\", "/")] if script else [*self.login_shell, command]
         local = await asyncio.create_subprocess_exec(
             *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
 

@@ -2,6 +2,7 @@
 quick fixes, and full updates, as Linux's and macOS's OpenSSH ControlMaster did before the closed login."""
 
 import asyncio
+import errno
 import json
 import os
 import secrets
@@ -551,3 +552,15 @@ def test_a_restarted_backend_finds_the_keeper_with_a_stale_cached_token(keeper, 
     ssh_keeper._remember_token(state_path, 1, "stale" * 8)
     live = ssh_keeper._live_state(state_path)
     assert live is not None and live["token"] == server.token
+
+
+@pytest.mark.parametrize("why, said", [(errno.ENOSPC, "backend.core.diskFull"), (errno.EACCES, "backend.ssh.keeperSlow")])
+def test_a_helper_that_cant_start_on_a_full_disk_says_the_disk_is_full(tmp_path, monkeypatch, why, said):
+    """It ends at once when it can't write its state; that read "took too long to start"."""
+    def write(fd):
+        raise OSError(why, os.strerror(why))
+    monkeypatch.setattr(ssh_keeper.os, "fsync", write)
+    monkeypatch.setattr(ssh_keeper, "_spawn_keeper", lambda *a, **kw: None)
+    with pytest.raises(ssh_keeper.SshError) as e:
+        ssh_keeper.ensure_keeper(tmp_path / "ssh-keeper.json", wait=0.3)
+    assert e.value.args[0].key == said

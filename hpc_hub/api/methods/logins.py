@@ -121,8 +121,9 @@ def login(cluster: str) -> dict:
 @method("clusters.password_store")
 def password_store() -> dict:
     """Where a remembered password is kept on this computer or phone (credentials.store_name), for the note by
-    Remember my password: {store: "gnome-keyring" | "kwallet" | "keychain" | "windows" | "phone"}."""
-    return {"store": credentials.store_name()}
+    Remember my password: {store: "gnome-keyring" | "kwallet" | "keychain" | "windows" | "phone"}, or "none" on a
+    Linux computer with no keyring, where a password stays in memory until HPC Hub quits."""
+    return {"store": "none" if credentials.keyring_missing() else credentials.store_name()}
 
 
 def _username(username: str) -> str:
@@ -160,6 +161,9 @@ def set_login(cluster: str, kind: str, username: str, password: str | None = Non
         raise ValueError(t("backend.logins.noKind", kind=str(kind)))
     if kind == credentials.SSH:  # a campus email typed for the cluster's own domain is the username
         username = credentials.cluster_username(cfg.host, username)
+    if cfg.is_server and username.strip():  # as strict as when it was added
+        from .servers import check_user
+        username = check_user(username)
     save = _save_with_password if remember else _save_username_only
     save(cfg.id, kind, username, password)
 

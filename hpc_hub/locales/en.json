@@ -1128,6 +1128,7 @@
       "onlyUsed": "Your saved password is only used to sign in to this cluster and its VPN.",
       "leaveUnchecked": "Leave this box unchecked and HPC Hub won't save your password.",
       "removeFrom": "To remove your password from {store}, open the cluster's Settings and select \"Forget saved password\".",
+      "noKeyring": "This computer has no keyring, so HPC Hub keeps your password only until you quit it.",
       "removeOnPhone": "To remove your password, open the cluster's Settings and select \"Forget saved password\".",
       "gnomeKeyring": "GNOME Keyring",
       "kwallet": "KWallet",
@@ -6877,7 +6878,15 @@
       "noCodeWaiting": "There’s no code waiting. Tap Scan from your computer on your phone, then enter the code on your computer.",
       "noKnownCluster": "The code has no login for a cluster in this app."
     },
+    "settingsFile": {
+      "restored": "Your settings file {file} was damaged, so HPC Hub went back to your last good settings. The damaged file is kept as {kept}.",
+      "defaults": "Your settings file {file} was damaged, so HPC Hub started with its default settings. The damaged file is kept as {kept}.",
+      "leftDamagedGood": "Your settings file {file} is damaged and couldn't be repaired. HPC Hub uses your last good settings for now.",
+      "leftDamaged": "Your settings file {file} is damaged and couldn't be repaired. HPC Hub uses its default settings for now.",
+      "cantRead": "Your settings file {file} can't be read: {error}. HPC Hub uses your last good settings, or its defaults, for now."
+    },
     "core": {
+      "diskFull": "The disk on this computer is full. Free some space, then try again.",
       "fixSignatureUnreadable": "The signature can't be read",
       "fixOtherKey": "Signed with another key",
       "fixSignatureWrong": "The signature doesn't match",
