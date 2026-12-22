@@ -19,6 +19,7 @@ import pytest
 
 from hpc_hub.api.methods import terminals
 from hpc_hub.code import edit
+from hpc_hub.core.sums import SUM
 from hpc_hub.files import remote_fs
 from hpc_hub.files.remote_fs import FsError
 from hpc_hub.latex import notes
@@ -338,6 +339,17 @@ def test_notes_that_cant_be_read_are_not_written_over(folder):
     assert n.read_bytes() == was
 
 
+def test_a_python3_that_hangs_is_given_up(tmp_path):
+    path = only_tools(tmp_path / "bin", "bash", "cut", "sleep", "timeout")
+    (tmp_path / "bin/python3").write_text("#!/usr/bin/env bash\nexec sleep 60\n")
+    (tmp_path / "bin/python3").chmod(0o755)
+    assert "timeout -k 1 10 " in SUM
+    began = time.monotonic()
+    res = subprocess.run(["bash", "-c", SUM.replace("timeout -k 1 10 ", "timeout -k 1 0.3 ") + "hpchub_sum <<< x"],
+                         env={"PATH": path}, capture_output=True, text=True, timeout=50)
+    assert (res.returncode, res.stdout) == (1, "") and time.monotonic() - began < 30
+
+
 def test_an_old_text_is_not_kept_under_no_name(tmp_path, monkeypatch):
     """A folder of old texts is found by the sum of the file's path: without one there is none to find."""
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -449,6 +461,7 @@ def test_the_text_before_a_killed_save_is_kept_and_told_once(folder):
         assert before.read() == b"the old text\n"
     assert edit.open_file(LocalShell(), str(f)).cut == cut_  # nobody has heard it yet: the answer may have been lost
     edit.told(LocalShell(), cut_)
+    old(kept)
     assert edit.open_file(LocalShell(), str(f)).cut == ""
     assert edit.open_file(LocalShell(), str(folder / "other.tex")).cut == ""
     assert Path(cut_).exists()
