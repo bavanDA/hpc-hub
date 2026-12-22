@@ -129,8 +129,11 @@ class FakeSshd:
                 local.stdin.close()
 
         async def pump(src, dst):
-            while data := await src.read(65536):
-                dst.write(data)
+            try:
+                while data := await src.read(65536):
+                    dst.write(data)
+            except (OSError, asyncssh.Error):  # the client closed this channel mid-output: as in a real sshd only the
+                src._transport.close()  # command hears of it (a broken pipe), never the connection's other channels
 
         feeder = asyncio.get_running_loop().create_task(feed())
         await asyncio.gather(pump(local.stdout, process.stdout), pump(local.stderr, process.stderr))

@@ -941,6 +941,36 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
             return int(ans["port"])
         raise SshError(str(ans.get("error") or t("backend.ssh.forwardFailed")))
 
+    def open_stream(self, command: str) -> socket.socket:
+        """The keeper's open_stream (ssh_async.AsyncSshMaster.open_stream), over a connection to the keeper that
+        gave its token: after the keeper's answer line, the socket carries the command's input and output."""
+        state = self._get_state()
+        if not state:
+            raise SshError(t("backend.ssh.notConnected"))
+        try:
+            sock = socket.create_connection(("127.0.0.1", state["port"]), timeout=10.0)
+        except OSError as e:
+            raise SshError(t("backend.ssh.notConnected")) from e
+        req = {"token": state["token"], "op": "stream", "cluster": self.cfg.id, "command": command}
+        try:
+            sock.settimeout(35.0)
+            sock.sendall((json.dumps(req, separators=(",", ":")) + "\n").encode("utf-8"))
+            line = b""
+            while not line.endswith(b"\n") and len(line) < 65536:  # a byte at a time: what follows is the stream's
+                got = sock.recv(1)
+                if not got:
+                    break
+                line += got
+            ans = json.loads(line.decode("utf-8")) if line else {}
+        except (OSError, ValueError) as e:
+            sock.close()
+            raise SshError(str(e)) from e
+        if not ans.get("ok"):
+            sock.close()
+            raise SshError(str(ans.get("error") or t("backend.ssh.notConnected")))
+        sock.settimeout(None)
+        return sock
+
     def open_channel(self, command: str, cols: int, rows: int, on_data: Callable[[bytes], None],
                      on_exit: Callable[[int], None]) -> _KeeperChannel:
         state = self._get_state()
@@ -1077,6 +1107,8 @@ class KeeperServer:
             await self._op_stop(req, writer)
         elif op == "pty":
             await self._op_pty(req, reader, writer)
+        elif op == "stream":
+            await self._op_stream(req, reader, writer)
         elif op == "shutdown":
             await self._send_json(writer, {"ok": True})
             if self._stop_event:
@@ -1243,6 +1275,39 @@ class KeeperServer:
             await asyncio.to_thread(m.stop)
         await self._send_json(writer, {"ok": True})
         self._maybe_finish_drain()
+
+    async def _op_stream(self, req: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """A stream to a command (open_stream): the answer line, then its bytes both ways until either end closes."""
+        m = self.masters.get(str(req.get("cluster", "")))
+        if not m or not m.alive():
+            await self._send_json(writer, {"error": t("backend.ssh.notConnected")})
+            return
+        try:
+            stream = await asyncio.to_thread(m.open_stream, str(req.get("command") or ""))
+        except SshError as e:
+            await self._send_json(writer, {"error": str(e)})
+            return
+
+        async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+            try:
+                while data := await src.read(65536):
+                    dst.write(data)
+                    await dst.drain()
+                if dst.can_write_eof():
+                    dst.write_eof()
+            except (OSError, RuntimeError):  # quiet: one end went away (or was reset): the stream's end
+                dst.close()  # the other end must hear of it, or a command that says nothing more stays open
+
+        far_writer = up = None
+        try:
+            await self._send_json(writer, {"ok": True})
+            far_reader, far_writer = await asyncio.open_connection(sock=stream)
+            up = asyncio.create_task(pipe(reader, far_writer))
+            await pipe(far_reader, writer)  # until the command's output ended (or its end went away)
+        finally:  # whatever happened, the client gone before the answer included: the command must not stay open
+            if up:
+                up.cancel()
+            (far_writer or stream).close()
 
     async def _op_pty(self, req: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         m = self.masters.get(str(req.get("cluster", "")))
