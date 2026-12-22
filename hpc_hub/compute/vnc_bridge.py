@@ -2,23 +2,29 @@
 computer only, turns one into the other. It reaches VNC through a stream the SSH login opens for each viewer (to
 VNC's socket file on the node), or else through a port forwarded here over SSH (the desktop's gate), and the viewer
 connects to ws://127.0.0.1:<port>/<token>. The token is a one-time secret in the path, so a web page open in a
-browser on this computer can't reach the desktop through it. Standard library only (RFC 6455, binary frames)."""
+browser on this computer can't reach the desktop through it: each URL lets in one viewer, and opening the Desktop
+again gets a new one. On Linux another user's program is refused even with a token (core/loopback.py). Standard
+library only (RFC 6455, binary frames)."""
 
 import base64
 import hashlib
+import hmac
 import secrets
 import socket
 import struct
 import threading
+import time
 from collections.abc import Callable
 from typing import NamedTuple
 
-from ..core import applog
+from ..core import applog, loopback
 from ..core.ssh import SshError
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 MAX_HEADER = 16384
 CHUNK = 65536
+_now = time.monotonic
+TOKEN_S = 120  # a viewer's token not used by then lets no one in (opening the Desktop again gets a new one)
 # The longest frame a viewer may send: noVNC's own messages are a few bytes, a clipboard paste the biggest (a few MB).
 # The length comes from the viewer, up to 2**64: never read more than this into memory
 MAX_FRAME = 16 * 1024 * 1024
@@ -38,7 +44,9 @@ class Bridge:
         self.target = (target_host, target_port)
         self.preface = preface
         self.opener = opener
-        self.token = secrets.token_urlsafe(24)
+        self._lock = threading.Lock()
+        self._tokens: dict[str, float] = {}  # handed out and not used yet: each lets in one viewer, until then
+        self.token = self._new_token()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(4)
@@ -46,9 +54,29 @@ class Bridge:
         self.closed = False
         threading.Thread(target=self._accept, daemon=True, name="vnc-bridge").start()
 
+    def _new_token(self) -> str:
+        token = secrets.token_urlsafe(24)
+        with self._lock:
+            now = _now()
+            self._tokens = {t: until for t, until in self._tokens.items() if until > now}
+            self._tokens[token] = now + TOKEN_S
+        return token
+
     @property
     def url(self) -> str:
+        """The viewer's address, with a new one-time token each time it is asked for (desktop.open)."""
+        self.token = self._new_token()
         return f"ws://127.0.0.1:{self.port}/{self.token}"
+
+    def _take(self, head: bytes) -> bytes | None:
+        """The 101 answer for a request with a token not used yet, which it uses up; None for anything else."""
+        with self._lock:
+            now = _now()
+            for token, until in list(self._tokens.items()):
+                if until > now and (reply := handshake(head, token)) is not None:
+                    del self._tokens[token]
+                    return reply
+        return None
 
     def close(self) -> None:
         self.closed = True
@@ -71,9 +99,10 @@ class Bridge:
         with conn:
             conn.settimeout(10)
             head = _read_head(conn)
-            reply = handshake(head, self.token) if head is not None else None
+            mine = head is not None and loopback.sock_from_you(conn, "Desktop viewer bridge")
+            reply = self._take(head) if mine else None  # another user's program uses up no token
             if reply is None:
-                applog.note("Desktop: the viewer bridge refused a connection without its token")
+                applog.note("Desktop: the viewer bridge refused a connection without a token it handed out")
                 try:
                     conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                 except OSError:  # quiet: that viewer has gone already
@@ -169,7 +198,9 @@ def handshake(head: bytes, token: str) -> bytes | None:
     except UnicodeDecodeError:  # quiet: not a request, refused
         return None
     parts = lines[0].split(" ")
-    if len(parts) != 3 or parts[0] != "GET" or parts[1].lstrip("/").split("?")[0] != token:
+    if len(parts) != 3 or parts[0] != "GET":
+        return None
+    if not hmac.compare_digest(parts[1].lstrip("/").split("?")[0].encode(), token.encode()):  # constant time
         return None
     fields = {}
     for line in lines[1:]:

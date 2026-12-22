@@ -30,7 +30,8 @@ from pathlib import Path
 
 import asyncssh
 
-from . import applog, ssh_bridge, stall, tunnels
+from ..clusters import host_keys
+from . import applog, loopback, ssh_bridge, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, STREAM_ENDS, SshError, SshMaster
@@ -144,7 +145,7 @@ def call(awaitable: Awaitable, timeout: float | None = None):
         raise
 
 
-async def read_request(reader: asyncio.StreamReader, token: str) -> dict | None:
+async def read_request(reader: asyncio.StreamReader, token: str | Callable[[bytes], bool]) -> dict | None:
     """One request line, {"token": ..., then the rest}, for the bridge and the SSH keeper. Its token is read and
     checked first, from at most AUTH_LIMIT bytes, and only then the rest of the line (up to LINE_LIMIT: a long
     command). The tokens are compared as bytes, so one that isn't ASCII is refused like any wrong one (as str,
@@ -157,7 +158,8 @@ async def read_request(reader: asyncio.StreamReader, token: str) -> dict | None:
         head += byte
         quotes += byte == b'"'
     m = _TOKEN_HEAD.fullmatch(head)
-    if not m or not hmac.compare_digest(m.group(1), token.encode()):
+    ok = (token(m.group(1)) if callable(token) else hmac.compare_digest(m.group(1), token.encode())) if m else False
+    if not ok:
         return None
     req = json.loads(head + await reader.readline())
     return req if isinstance(req, dict) else None
@@ -184,6 +186,50 @@ class _LocalPort:
 
     async def create_connection(self, session_factory, _host: str, _port: int):
         return await asyncio.get_running_loop().create_connection(session_factory, "127.0.0.1", self.port)
+
+
+def known_files() -> list[Path]:
+    """Your known_hosts, then the computer's (SYSTEM_KNOWN_HOSTS, then ssh_known_hosts2 beside it, as OpenSSH's
+    default reads both) when you can read them."""
+    files = [KNOWN_HOSTS]
+    for f in (SYSTEM_KNOWN_HOSTS, SYSTEM_KNOWN_HOSTS.with_name(SYSTEM_KNOWN_HOSTS.name + "2")):
+        if f.is_file() and os.access(f, os.R_OK):
+            files.append(f)
+    return files
+
+
+def pinned_keys(host: str, port: int) -> list:
+    """The keys HPC Hub came with for host (clusters/host_keys.py); none for a host it doesn't know."""
+    return list(asyncssh.import_known_hosts(host_keys.KNOWN).match(host, "", None if port == 22 else port)[0])
+
+
+def changed_key_message(host: str, where: Path | None) -> str:
+    """A changed host key: whose key it differs from, and how to go on when the cluster really changed it."""
+    said = t("backend.ssh.keyShipped") if where is None else t("backend.ssh.keyInFile", file=str(where))
+    return t("backend.ssh.hostKeyChanged", host=host, where=said, known=str(KNOWN_HOSTS))
+
+
+def warn_unpinned(host: str, port: int, log: Callable[[str], None]) -> None:
+    """A key in a known_hosts file for a cluster HPC Hub knows that isn't one HPC Hub came with: still trusted (it
+    is how you take a key the cluster changed to, and OpenSSH trusts it too), but said at every sign-in."""
+    pins = pinned_keys(host, port)
+    if not pins:
+        return
+    for f in known_files():
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:  # quiet: a file that can't be read gives no key to warn about
+            continue
+        for line in text.splitlines():
+            try:
+                keys = asyncssh.import_known_hosts(line + "\n").match(host, "", None if port == 22 else port)[0]
+            except ValueError:  # quiet: a line that can't be read trusts nothing (_read_known says so)
+                continue
+            for key in keys:
+                if key not in pins:
+                    log(f"ssh: Warning: {f} has a key for {host} ({key.get_algorithm()} {key.get_fingerprint()}) "
+                        "that isn't the one HPC Hub came with. It is trusted because it is there: if you didn't add "
+                        "it after the cluster's staff said its key changed, take that line out.")
 
 
 class _Client(asyncssh.SSHClient):
@@ -440,7 +486,7 @@ class AsyncSshMaster(SshMaster):
             raise self._error(t("backend.ssh.permissionDenied", who=f"{self.username}@{self.cfg.host}",
                                 how=self._auth))
         except asyncssh.HostKeyNotVerifiable:
-            raise self._error(t("backend.ssh.hostKeyChanged", host=self.cfg.host, file=str(self._pinned_in())))
+            raise self._error(changed_key_message(self.cfg.host, self._pinned_in()))
         except asyncssh.Error as e:
             raise self._error(e.reason or str(e) or t("backend.ssh.loginFailed"))
         except TimeoutError:
@@ -450,6 +496,7 @@ class AsyncSshMaster(SshMaster):
         except OSError as e:
             raise self._error(t("backend.ssh.connectFailed", host=self.cfg.host, port=self.cfg.port,
                                 error=str(e.strerror or e)))
+        warn_unpinned(self.cfg.host, self.cfg.port, self.log)
 
     @property
     def _auth(self) -> str:
@@ -491,6 +538,7 @@ class AsyncSshMaster(SshMaster):
             self.log(f"ssh: Your SSH settings (.ssh/config) name {e.filename or 'a file'}, which isn't there. "
                      "Signing in without them.")
             conn, _ = await connect(config=[])
+        self._one_time = ssh_bridge.OneTime(TOKEN)  # each bridge process's own token, made with TOKEN
         try:
             self._bridge = await asyncio.start_server(self._serve_bridge, "127.0.0.1", 0, limit=LINE_LIMIT)
         except OSError:
@@ -530,11 +578,8 @@ class AsyncSshMaster(SshMaster):
                 self.log(f"ssh: {line.rstrip()}")
 
     def _known_files(self) -> list[Path]:
-        """Your known_hosts, then the computer's (SYSTEM_KNOWN_HOSTS) when there is one you can read."""
-        files = [KNOWN_HOSTS]
-        if SYSTEM_KNOWN_HOSTS.is_file() and os.access(SYSTEM_KNOWN_HOSTS, os.R_OK):
-            files.append(SYSTEM_KNOWN_HOSTS)
-        return files
+        """Your known_hosts, then the computer's (SYSTEM_KNOWN_HOSTS and its ...2) when you can read them."""
+        return known_files()
 
     def _read_known(self, path: Path, strict: bool = False, say: bool = True) -> str:
         """path's known_hosts lines, ending in a newline. A line that can't be read is skipped, as OpenSSH skips it
@@ -576,15 +621,19 @@ class AsyncSshMaster(SshMaster):
         known = asyncssh.SSHKnownHosts()
         for f in self._known_files():
             known.load(self._read_known(f, strict, say))
+        known.load(host_keys.KNOWN)  # the supported clusters' own keys: never trusted on first use
         return known
 
-    def _pinned_in(self) -> Path:
-        """The file that holds this cluster's other key, for the message when its key changed."""
+    def _pinned_in(self) -> Path | None:
+        """The file that holds this cluster's other key, for the message when its key changed; None when it is the
+        key HPC Hub came with (clusters/host_keys.py, inside the app, where it can't be changed)."""
         port = None if self.cfg.port == 22 else self.cfg.port
         for f in self._known_files():
             known = asyncssh.import_known_hosts(self._read_known(f, say=False)).match(self.cfg.host, "", port)
             if known[0] or known[1]:
                 return f
+        if pinned_keys(self.cfg.host, self.cfg.port):
+            return None  # the key HPC Hub came with: the cluster's isn't that one
         return KNOWN_HOSTS
 
     def _accept_new(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
@@ -692,7 +741,15 @@ class AsyncSshMaster(SshMaster):
         if conn is None:
             raise SshError(t("backend.ssh.notConnected"))
         try:
-            listener = call(conn.forward_local_port("127.0.0.1", 0, remote_host, int(remote_port)), 30)
+            port = [0]  # the listener's, once it has one: the end another program connects to
+
+            async def yours(orig_host: str, orig_port: int) -> bool:  # not another user's program
+                # beside the loop: the lookup can take seconds (lsof), and every channel of the connection is on it
+                return await loopback.yours((orig_host, orig_port), ("127.0.0.1", port[0]), "SSH port forward")
+
+            listener = call(conn.forward_local_port("127.0.0.1", 0, remote_host, int(remote_port),
+                                                    accept_handler=yours), 30)
+            port[0] = listener.get_port()
         except (OSError, asyncssh.Error, TimeoutError) as e:
             raise SshError(t("backend.ssh.forwardFailedWhy", error=str(e)))
         self._listeners.append(listener)
@@ -822,7 +879,24 @@ class AsyncSshMaster(SshMaster):
 
     async def _serve_bridge(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            header = await asyncio.wait_for(read_request(reader, TOKEN), 10)
+            sock = writer.get_extra_info("socket")
+            # its token, too, below; the owner beside the loop (lsof can take seconds)
+            if sock is None or not await loopback.sock_yours(sock, "ssh bridge"):
+                return
+            older = []
+
+            def check(got: bytes) -> bool:  # an HPC Hub from before one-time tokens brings this bridge's own token
+                if hmac.compare_digest(got, self._one_time.token.encode()):
+                    older.append(True)
+                    return False
+                return self._one_time(got)
+            header = await asyncio.wait_for(read_request(reader, check), 10)
+            if header is None and older:  # it has the token, so it is HPC Hub's: it is told, though still refused
+                said = t("backend.ssh.olderApp")
+                self.log(f"ssh: {said}")
+                writer.write(ssh_bridge.frame(b"e", f"{said}\n".encode()) + ssh_bridge.frame(b"x", b"255"))
+                await writer.drain()
+                return
             if header is None:
                 self.log("ssh: a local program without HPC Hub's token asked to use the connection: refused")
                 return

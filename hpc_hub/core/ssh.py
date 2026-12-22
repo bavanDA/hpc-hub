@@ -8,6 +8,7 @@ HPC_HUB_SSH=openssh asks for it (tests/connect/fake_bin/ssh stands in for OpenSS
 close_old_masters() ends one an older HPC Hub left running.
 """
 
+import functools
 import os
 import re
 import shlex
@@ -32,6 +33,47 @@ COMMON = [
     "-o", "ServerAliveInterval=15",
     "-o", "ServerAliveCountMax=12",
 ]
+
+
+def _ssh_g_known(host: str, port: int) -> list[str]:
+    """The computer's known_hosts files OpenSSH reads for host: your ssh_config's GlobalKnownHostsFile, or OpenSSH's
+    default (ssh_known_hosts and ssh_known_hosts2), as ssh -G says them."""
+    from .ssh_async import SYSTEM_KNOWN_HOSTS
+    try:
+        res = subprocess.run(["ssh", "-G", "-p", str(port), "--", host], capture_output=True, text=True, timeout=10,
+                             stdin=subprocess.DEVNULL, **no_window())
+        for line in res.stdout.splitlines() if res.returncode == 0 else []:
+            name, _, value = line.partition(" ")
+            if name.lower() == "globalknownhostsfile" and value.split():
+                return value.split()
+    except (OSError, subprocess.SubprocessError) as e:
+        applog.note(f"ssh: ssh -G couldn't say the computer's known_hosts files ({type(e).__name__}); "
+                    "OpenSSH's defaults are used")
+    return [str(SYSTEM_KNOWN_HOSTS), str(SYSTEM_KNOWN_HOSTS) + "2"]
+
+
+_global_known_files = functools.lru_cache(maxsize=32)(_ssh_g_known)  # asked once per cluster, not per command
+
+
+def known_hosts_option(host: str, port: int = 22) -> list[str]:
+    """OpenSSH's GlobalKnownHostsFile for a cluster HPC Hub has keys for: those keys (clusters/host_keys.py, written to
+    a file of yours) and the computer's files, so it showing another key is refused, not trusted on first use. The
+    setting replaces the whole list, so the files OpenSSH would read are named too; any other host keeps it as is."""
+    from ..clusters import host_keys
+    from .ssh_async import pinned_keys
+    if not pinned_keys(host, port):
+        return []
+    computer = " ".join(f'"{f}"' for f in _global_known_files(host, port))
+    shipped = runtime_dir() / "known_hosts.hpc-hub"
+    try:
+        if not shipped.is_file() or shipped.read_text() != host_keys.KNOWN:
+            tmp = shipped.with_name(shipped.name + ".tmp")
+            tmp.write_text(host_keys.KNOWN)
+            os.replace(tmp, shipped)
+    except OSError as e:
+        applog.note(f"ssh: HPC Hub's known hosts couldn't be written ({e}); the computer's are still read")
+        return []
+    return ["-o", f'GlobalKnownHostsFile="{shipped}" {computer}']
 
 
 FAST_SHELLS = 3  # quick commands share these; more at once (or long ones) use plain ssh
@@ -99,6 +141,20 @@ def scp_path(path: str, sftp: bool | None = None) -> str:
         rest = path[2:]
         return "~/" + shlex.quote(rest) if rest else path
     return shlex.quote(path)
+
+
+# OpenSSH's debug lines that carry what the server said in keyboard-interactive (its name and instruction)
+SERVER_SAID = re.compile(r"^debug\d: (?:\w+: )?kbd int (?:name|inst): (.*)$")
+PHONE_TAIL = re.compile(r"(x{3}-x{3}-)\d{4}", re.I)  # Duo's menu names the phone by its last 4 digits
+
+
+def said_by_server(line: str) -> str:
+    """A line of ssh -v's messages as HPC Hub logs it: the server's keyboard-interactive words kept, without
+    OpenSSH's debug prefix; any other debug line dropped ("")."""
+    if not line.startswith("debug"):
+        return line
+    m = SERVER_SAID.match(line)
+    return PHONE_TAIL.sub(r"\1****", m.group(1).strip().strip('"')) if m else ""
 
 
 def _text(out: bytes | str | None) -> str:
@@ -186,7 +242,8 @@ class SshMaster:
 
     def argv(self, command: str | None = None, tty: bool = False) -> list[str]:
         """ssh argv that rides the existing master (never prompts)."""
-        argv = ["ssh", "-o", "ControlMaster=no", "-o", "BatchMode=yes", *COMMON]
+        argv = ["ssh", "-o", "ControlMaster=no", "-o", "BatchMode=yes", *COMMON,
+                *known_hosts_option(self.cfg.host, self.cfg.port)]
         if tty:
             argv.append("-tt")
         argv += self._target()
@@ -202,7 +259,11 @@ class SshMaster:
             return
         self.control_path.unlink(missing_ok=True)
         key = ["-i", self.cfg.ssh_key] if self.cfg.ssh_key else []  # the key you picked, besides ssh's own
-        argv = ["ssh", "-M", "-N", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON, *key,
+        # -v: OpenSSH 9.6 (Ubuntu 24.04's) shows the cluster's keyboard-interactive text that asks nothing (Duo's
+        # "Your account is disabled", "Login request denied.") only at debug1, and the card then blamed the password.
+        # _read_errors keeps those lines and drops the rest of the debug output.
+        argv = ["ssh", "-M", "-N", "-v", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON,
+                *known_hosts_option(self.cfg.host, self.cfg.port), *key,
                 *(KEY_ONLY if getattr(self.cfg, "is_server", False) else []), *self._target()]
         # errors="replace": a banner byte that isn't UTF-8 ended the thread reading ssh's messages (2026-12-06),
         # and then nothing more the login said was ever logged
@@ -221,6 +282,8 @@ class SshMaster:
             if self.proc.poll() is not None:
                 raise SshError(self._last_error() or t("backend.ssh.loginFailed"))
             if self.alive():
+                from .ssh_async import warn_unpinned
+                warn_unpinned(self.cfg.host, self.cfg.port, self.log)
                 return
             if cancelled():
                 self.stop()
@@ -232,7 +295,7 @@ class SshMaster:
     def _read_errors(self, proc: subprocess.Popen) -> None:
         try:
             for line in proc.stderr:
-                line = line.rstrip()
+                line = said_by_server(line.rstrip())
                 if line:
                     self._errors.append(line)
                     self.log(f"ssh: {line}")

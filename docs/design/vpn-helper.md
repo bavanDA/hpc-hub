@@ -36,7 +36,10 @@ How it works:
 - `hpc-hub-vpn-tunnel` (app/vpn-helper/src/tunnel_proxy) is a TCP/IP stack of its own (smoltcp). It forwards
   127.0.0.1:port to the cluster's SSH port, and looks names up with the VPN's DNS. HPC Hub's SSH dials that port
   (core/tunnels.py; OpenSSH with HostName=127.0.0.1 and the cluster's HostKeyAlias), so terminals, files, jobs
-  and agents all work.
+  and agents all work. Only your own programs may use those ports: each connection's owner is looked up once
+  when it is accepted (Linux: /proc/net/tcp; macOS: lsof, at most 5 seconds; Windows: GetExtendedTcpTable and
+  the process's user), the same check as core/loopback.py, and anyone else's, or one whose owner can't be
+  found, is closed before anything is forwarded (src/tunnel_proxy/owner.rs).
 - Linux uses it too (2026-12-01): NetworkManager's VPN signs out whenever the laptop sleeps, so every
   wake meant Duo. This one stays: openconnect gets back in with its sign-in (`--reconnect-timeout` 1 hour), the
   SSH login through it goes on, and closing HPC Hub leaves it up for the next one. Only the tunnel ships with the

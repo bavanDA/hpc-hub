@@ -40,9 +40,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import applog, credentials, quickfix, ssh_async, ssh_bridge, tunnels
+from . import applog, credentials, loopback, quickfix, ssh_async, ssh_bridge, tunnels
 from .config import ClusterConfig
-from .paths import WINDOW_ID, WINDOWS, runtime_dir
+from .paths import WINDOW_ID, WINDOWS, runtime_dir, safe_above
 from .ssh import NODE_SSH, SshError
 from .text import t
 
@@ -135,6 +135,16 @@ def _only_yours(path: Path) -> bool:
     return not stat.S_ISLNK(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
 
 
+def _safe_above(folder: Path) -> bool:
+    """No one else can rename or replace what is in folder or any folder above it (paths.safe_above)."""
+    if WINDOWS:
+        return True
+    why = safe_above(folder)
+    if why:
+        applog.note(f"ssh-keeper: {why}: no keeper copy is kept under it, the app's own runs")
+    return not why
+
+
 def _copy_ok(home: Path, name: str, tag: str) -> bool:
     """A finished copy that is still the executable it was made from: its folders and file are only yours, and its
     sha256 matches the tag it is filed under. Anything else (changed, or swapped by another program) is made again
@@ -143,7 +153,8 @@ def _copy_ok(home: Path, name: str, tag: str) -> bool:
     try:
         if not (home / DONE).is_file() or not stat.S_ISREG(exe.lstat().st_mode):
             return False
-        if not all(_only_yours(p) for p in (home.parent, home, exe)):
+        # every folder of HPC Hub's down to the file (ssh/'s own parent too)
+        if not all(_only_yours(p) for p in (home.parent.parent, home.parent, home, exe)):
             applog.note(f"ssh-keeper: the keeper's copy in {home} isn't only yours: making it again")
             return False
         if _sha_tag(exe) != tag:
@@ -194,6 +205,9 @@ def lasting_exe(exe: Path | None = None) -> Path:
         if not tag:
             return src
         home = _copies() / tag
+        above = _copies().parent.parent  # ~/.local/share, %LOCALAPPDATA%: not HPC Hub's to change
+        if above.exists() and not _safe_above(above):
+            raise OSError(f"{above} or a folder above it can be changed by others")
         # checked every time a keeper starts from it, not only when it was made: a copy changed since would run as
         # the keeper, which holds your logins
         if not _copy_ok(home, src.name, tag):
@@ -834,7 +848,7 @@ class PersistentSshMaster(ssh_async.AsyncSshMaster):
         """The keeper's bridge for this cluster: its token goes with its port, to the bridge processes only."""
         bt = str(ans.get("bridge_token") or state.get("bridge_token") or "")
         if bt and bt != state.get("token"):
-            ssh_bridge.register(self._port, bt)
+            ssh_bridge.register(self._port, bt, bool(ans.get("bridge_one_time")))
 
     def stop(self) -> None:
         state = self._get_state()
@@ -1052,6 +1066,10 @@ class KeeperServer:
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         op = None
         try:
+            sock = writer.get_extra_info("socket")
+            # its token, too, below; the owner beside the loop (lsof can take seconds)
+            if sock is None or not await loopback.sock_yours(sock, "ssh-keeper"):
+                return
             req = await asyncio.wait_for(ssh_async.read_request(reader, self.token), 10.0)
             if req is None:  # no token, a wrong one, or nothing: nothing more is read from it
                 return
@@ -1125,7 +1143,7 @@ class KeeperServer:
                   and m.username == req.get("username"))
         if ok:
             await self._send_json(writer, {
-                "alive": True, "bridge_port": m._port, "bridge_token": self.bridge_token,
+                "alive": True, "bridge_port": m._port, "bridge_token": self.bridge_token, "bridge_one_time": True,
                 "slurm_path": m.slurm_path, "has_slurm": m.has_slurm,
             })
         else:
@@ -1180,16 +1198,20 @@ class KeeperServer:
                     pending[0] = None
 
         async def read_client() -> None:
+            """The client's answers. Anything but {"answer": text} or {"cancel": true} ends the sign-in, so a
+            question never waits its 600 s for an answer that can't come (a line that was JSON but not an
+            object ended this reader with AttributeError, and nobody answered)."""
             try:
                 while raw := await reader.readline():
                     msg = json.loads(raw.decode("utf-8"))
-                    if msg.get("cancel"):
-                        cancel_ev.set()
-                        deliver(None)
-                        return
+                    if not isinstance(msg, dict) or msg.get("cancel"):
+                        if not isinstance(msg, dict):
+                            applog.note(f"ssh-keeper[{cid}]: the sign-in's client sent a line that isn't an object")
+                        break
                     if "answer" in msg:
-                        deliver(msg["answer"])
-            except (OSError, ValueError):  # quiet: client closed
+                        answer = msg["answer"]
+                        deliver(answer if answer is None or isinstance(answer, str) else None)
+            except (OSError, ValueError):  # quiet: client closed, or sent what isn't JSON: the sign-in ends below
                 pass
             cancel_ev.set()
             deliver(None)
@@ -1208,7 +1230,8 @@ class KeeperServer:
         if isinstance(ka, list) and len(ka) == 2:
             m.pace((int(ka[0]), int(ka[1])))
         self.masters[cid] = m
-        await self._send_json(writer, {"ok": True, "bridge_port": m._port, "bridge_token": self.bridge_token})
+        await self._send_json(writer, {"ok": True, "bridge_port": m._port, "bridge_token": self.bridge_token,
+                                       "bridge_one_time": True})
 
     async def _op_cmd(self, req: dict, writer: asyncio.StreamWriter) -> None:
         cid, fn = str(req.get("cluster", "")), str(req.get("fn", ""))
