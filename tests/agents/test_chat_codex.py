@@ -519,3 +519,70 @@ def test_codex_device_sign_in_triggers_terminal_handoff():
     ])
     s = chat_codex.parse_screen(raw)
     assert s["ask"] and s["ask"]["signIn"] is True
+
+
+def _split_screen(prompt: str, right_hint: str = "") -> str:
+    col = 78
+
+    def row(left: str, right: str = "") -> str:
+        vis = chat_codex.TERMINAL_CODES.sub("", left)
+        return left + " " * max(0, col - len(vis)) + "│" + right
+
+    return "\n".join([
+        row("  >_ OpenAI Codex (v0.172.0)"),
+        row(""),
+        row(prompt),
+        row(""),
+        row("  GPT-6.3-Astra default · /mmfs1/project/bader/ab2763/graphScheduler · Run the"),
+        row("  HTML presentation"),
+        row("", right_hint),
+    ])
+
+
+def test_codex_interactive_side_panel_reports_menu_and_clears_draft():
+    raw = _split_screen("›", " esc close · c copy path · p show path")
+    got = chat_codex.parse_screen(raw)
+    assert got["draft"] == "" and got["box"] is False and got["ready"] is True
+    assert got["ask"] == {
+        "question": "ChatGPT has a menu open",
+        "detail": "",
+        "options": [],
+        "permission": False,
+        "menu": True,
+    }
+    busy = chat_codex.parse_screen(raw, working=True)
+    assert busy["ask"] and busy["ask"]["menu"] is True and busy["box"] is False and busy["draft"] == ""
+
+
+def test_codex_side_panel_border_and_footer_do_not_leak_into_draft():
+    empty = chat_codex.parse_screen(_split_screen("›", " Preview"))
+    assert empty["box"] is True and empty["draft"] == "" and empty["ask"] is None
+
+    typed = chat_codex.parse_screen(_split_screen("› check the plot", " Preview"))
+    assert typed["box"] is True and typed["draft"] == "check the plot" and typed["ask"] is None
+
+    dim = chat_codex.parse_screen(_split_screen("› \x1b[2mAsk Codex to do anything\x1b[0m", " Preview"))
+    assert dim["box"] is True and dim["draft"] == "" and dim["ask"] is None
+
+
+def test_codex_draft_stops_before_compact_footer_without_blank_line():
+    raw = "› fix the plot\n  GPT-6-Astra medium · ~/survey\n  ← for agents · ? for shortcuts\n"
+    got = chat_codex.parse_screen(raw)
+    assert got["draft"] == "fix the plot"
+    assert got["using"] == {"model": "GPT-6-Astra", "effort": "medium"}
+
+
+def test_table_with_vertical_bars_in_history_does_not_clip_normal_screen():
+    raw = "\n".join([
+        "  col_a                    │ col_b",
+        "  val_1                    │ 10",
+        "  val_2                    │ 20",
+        "  val_3                    │ 30",
+        "",
+        "› fix the table",
+        "",
+        "  GPT-6-Astra medium · ~/survey",
+        "  ? for shortcuts",
+    ])
+    got = chat_codex.parse_screen(raw)
+    assert got["box"] is True and got["draft"] == "fix the table"
