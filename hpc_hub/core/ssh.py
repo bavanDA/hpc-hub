@@ -17,8 +17,9 @@ import stat
 import subprocess
 import threading
 import time
-from collections import deque
-from collections.abc import Callable
+from collections import Counter, deque
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from . import applog, ssh_bridge, tunnels
 from .config import ClusterConfig
@@ -184,6 +185,8 @@ class SshMaster:
         self._idle: list[FastShell] = []  # one entry per free slot
         self._open: set[FastShell] = set()
         self._shells = 0
+        self._using: Counter[FastShell] = Counter()  # commands that each has now
+        self._short = 0  # how many wait for a session that the server refused: until they have one, one shell is enough
         self._shell_lock = threading.Lock()
         self._plain = threading.BoundedSemaphore(PLAIN_SESSIONS)
         self._streams = threading.BoundedSemaphore(STREAM_SESSIONS)
@@ -435,8 +438,14 @@ class SshMaster:
     def _take_shell(self) -> FastShell | None:
         with self._shell_lock:
             if self._idle:
-                return self._idle.pop()
-            if self._shells >= FAST_SHELLS or time.monotonic() < self._fast_off_until:
+                shell = self._idle.pop()
+                self._using[shell] += 1
+                return shell
+            if self._short and (open_now := [s for s in self._open if s.alive]):
+                shell = min(open_now, key=self._using.__getitem__)  # full: run waits for its turn there
+                self._using[shell] += 1
+                return shell
+            if self._shells >= (1 if self._short else FAST_SHELLS) or time.monotonic() < self._fast_off_until:
                 return None
             self._shells += 1
         try:
@@ -449,21 +458,64 @@ class SshMaster:
             return None
         with self._shell_lock:
             self._open.add(shell)
+            self._using[shell] += 1
             self._idle.extend([shell] * (getattr(shell, "slots", 1) - 1))
         return shell
 
     def _return_shell(self, shell: FastShell) -> None:
         with self._shell_lock:
-            if shell.alive:
+            if shell not in self._open:  # several commands can come back from one dead shell
+                return
+            self._using[shell] -= 1
+            if not shell.alive:
+                self._forget(shell)
+            elif self._using[shell] + self._idle.count(shell) < getattr(shell, "slots", 1):
                 self._idle.append(shell)
-            elif shell in self._open:  # several commands can come back from one dead shell
-                self._open.discard(shell)
-                self._idle = [s for s in self._idle if s is not shell]
-                self._shells -= 1
+
+    def _forget(self, shell: FastShell) -> None:
+        """Out of the pool (under _shell_lock)."""
+        self._open.discard(shell)
+        self._using.pop(shell, None)
+        self._idle = [s for s in self._idle if s is not shell]
+        self._shells -= 1
+
+    def _give_session(self) -> bool:
+        """Close a quick shell on the login node that has no command, so its session is free for what waits for one.
+        Never the last one: quick commands go on in it. False: there is none to close."""
+        with self._shell_lock:
+            alive = [s for s in self._open if s.alive]
+            shell = next((s for s in alive if not self._using[s]), None)
+            if shell is None or len(alive) < 2:
+                return False
+            self._forget(shell)
+        self.log("ssh: closed a quick shell that had nothing to do: its session is needed")
+        shell.close()
+        return True
+
+    @contextmanager
+    def _wanting(self) -> Iterator[Callable[[], bool]]:
+        """Around the wait for a session. What it gives is called at each refusal, and says whether a shell of ours
+        makes room; from the first one to the end of the wait no more shells are opened than one."""
+        counted = False
+
+        def refused() -> bool:
+            nonlocal counted
+            if not counted:
+                counted = True
+                with self._shell_lock:
+                    self._short += 1
+            return self._give_session()
+        try:
+            yield refused
+        finally:
+            if counted:
+                with self._shell_lock:
+                    self._short -= 1
 
     def close_shells(self) -> None:
         with self._shell_lock:
             shells, self._open, self._idle, self._shells = self._open, set(), [], 0
+            self._using.clear()
             nodes, self._node_shells = self._node_shells, {}
         for shell in [*shells, *(sh for sh, _ in nodes.values() if sh)]:  # a node whose shell failed has None
             shell.close()

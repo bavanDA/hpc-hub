@@ -90,6 +90,131 @@ def full(server, tmp_path):
     m.stop()
 
 
+def quick_shells(m, count: int) -> list:
+    """That many quick shells open and idle."""
+    taken = [m._take_shell() for _ in range(count * ssh_async.SLOTS)]
+    assert None not in taken and len(m._open) == count
+    for shell in taken:
+        m._return_shell(shell)
+    return list(dict.fromkeys(taken))
+
+
+@pytest.fixture
+def with_shells(full):
+    """The same, where two of the three sessions are quick shells with nothing to do."""
+    full.free()
+    full.free()
+    for _ in range(100):
+        try:
+            quick_shells(full, 2)
+            break
+        except AssertionError:  # the server hasn't freed both yet
+            full.close_shells()
+            full._fast_off_until = 0.0
+            time.sleep(0.1)
+    assert len(full._open) == 2
+    yield full
+
+
+def download(m, tmp_path, name="got") -> subprocess.Popen:
+    (tmp_path / "f").write_bytes(b"\0text\xff")
+    (tmp_path / f"{name}.part").touch()
+    argv = m.get_argv(f":{tmp_path}/f", str(tmp_path / f"{name}.part"))
+    return subprocess.Popen(argv, env=ssh_bridge.env_for(argv), stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def ask_download(m, tmp_path):
+    p = download(m, tmp_path)
+    assert p.communicate(timeout=20)[1] == b"" and p.returncode == 0
+    assert (tmp_path / "got.part").read_bytes() == b"\0text\xff"
+
+
+def ask_terminal(m, tmp_path):
+    said, ended = [], threading.Event()
+    m.open_channel("echo in a terminal", 80, 24, said.append, lambda _code: ended.set())
+    assert ended.wait(20) and b"in a terminal" in b"".join(said)
+
+
+def ask_command(m, tmp_path):
+    res = m._run_plain(f"echo ran >> {tmp_path}/ran; echo done", 20)
+    assert res.stdout == "done\n" and (tmp_path / "ran").read_text() == "ran\n"
+
+
+def ask_bridged(m, tmp_path):
+    argv = m.argv(f"echo ran >> {tmp_path}/ran; cat")
+    res = subprocess.run(argv, env=ssh_bridge.env_for(argv), input=b"in", capture_output=True, timeout=20)
+    assert res.stdout == b"in" and (tmp_path / "ran").read_text() == "ran\n"
+
+
+def ask_stream(m, tmp_path):
+    with pytest.raises(ssh.SshError, match=ssh.REFUSED):
+        m.open_stream("cat")
+    time.sleep(ssh.REFUSED_WAITS[0])  # as the desktop's viewer asks again
+    m.open_stream("cat").close()
+
+
+@pytest.mark.parametrize("ask", [ask_download, ask_terminal, ask_command, ask_bridged, ask_stream])
+def test_a_quick_shell_with_nothing_to_do_makes_room(with_shells, tmp_path, ask):
+    ask(with_shells, tmp_path)
+    assert len(with_shells._open) == with_shells._shells == 1
+    assert with_shells.run("echo quick").stdout == "quick\n" and not with_shells._short
+
+
+def test_a_quick_shell_at_work_is_never_closed(with_shells, tmp_path):
+    m, got = with_shells, []
+    shells = [m._take_shell() for _ in range(ssh_async.SLOTS + 1)]
+    assert len(set(shells)) == 2  # both have a command
+
+    def work(shell, i):
+        got.append(shell.run(f"echo {i} >> {tmp_path}/worked; sleep 4; echo {i}", 30).stdout)
+        m._return_shell(shell)
+    threads = [threading.Thread(target=work, args=(s, i)) for i, s in enumerate(shells)]
+    for t in threads:
+        t.start()
+    p = download(m, tmp_path)
+    time.sleep(2.5)
+    assert p.poll() is None and len(m._open) == 2 and not got
+    for t in threads:
+        t.join(20)
+    assert p.wait(20) == 0
+    each = [str(i) for i in range(len(shells))]
+    assert sorted(x.strip() for x in got) == each == sorted((tmp_path / "worked").read_text().split())
+
+
+def test_the_last_quick_shell_stays_for_quick_commands(with_shells, tmp_path, monkeypatch):
+    """More of them than it runs at once wait their turn there, while something waits for a session."""
+    m = with_shells
+    ssh_async.call(ssh_async._process(m._conn, "cat", wanting=m._wanting, encoding=None), 20)
+    last = list(m._open)
+    p, got = download(m, tmp_path), []
+    for _ in range(100):
+        if m._short:
+            break
+        time.sleep(0.05)
+    asked = [threading.Thread(target=lambda i=i: got.append(m.run(f"sleep 0.3; echo {i} >> {tmp_path}/ran; echo {i}")))
+             for i in range(10)]
+    for t in asked:
+        t.start()
+    for t in asked:
+        t.join(30)
+    each = sorted(str(i) for i in range(10))
+    assert sorted(r.stdout.strip() for r in got) == each == sorted((tmp_path / "ran").read_text().split())
+    assert p.poll() is None and list(m._open) == last and last[0].alive
+    assert not m._using[last[0]] and m._idle == last * ssh_async.SLOTS
+    m.free()
+    assert p.wait(20) == 0
+
+
+def test_quick_shells_come_back_when_they_are_needed(with_shells, tmp_path):
+    ask_download(with_shells, tmp_path)
+    for _ in range(100):
+        if not with_shells._short:
+            break
+        time.sleep(0.05)
+    time.sleep(0.5)  # the download's own session is free again
+    assert len(quick_shells(with_shells, 2)) == 2
+
+
 def test_what_the_server_answers_when_its_sessions_are_taken(full):
     with pytest.raises(asyncssh.ChannelOpenError) as e:
         ssh_async.call(full._conn.create_process("true"), 30)
