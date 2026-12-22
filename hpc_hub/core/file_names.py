@@ -2,6 +2,7 @@
 old Windows archive) are kept in Python's text as surrogates (os.fsdecode does the same), so the name goes back to the
 cluster as it is instead of as another one that isn't there."""
 
+import base64
 import json
 import re
 import shlex
@@ -18,6 +19,11 @@ def text(raw: bytes) -> str:
 
 def raw(name: str) -> bytes:
     return name.encode("utf-8", "surrogateescape")
+
+
+def unpack(sent: str) -> str:
+    """What a command piped through base64: names in a command's own answer lose the bytes that aren't UTF-8."""
+    return text(base64.b64decode(sent))
 
 
 # control characters, and those that turn the direction of the text after them

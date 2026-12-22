@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core import applog
+from ..core.file_names import quote, unpack
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..files import remote_fs
@@ -53,12 +54,12 @@ def parse(text: str, target: str = "") -> list[Skill]:
 
 
 def _scan(ssh: SshMaster, folders: list[str]) -> str:
-    res = ssh.run(f"bash -c {shlex.quote(SCAN)} _ " + " ".join(folders), timeout=60)
+    res = ssh.run(f"set -o pipefail; bash -c {shlex.quote(SCAN)} _ {' '.join(folders)} | base64", timeout=60)
     if res.returncode != 0 and not res.stdout.strip():  # the page then lists none: say why
         said = res.stderr.strip()
         getattr(ssh, "log", applog.note)(f"Skills: looking for skills failed (exit code {res.returncode})"
                                          + (f": {said.splitlines()[-1]}" if said else ""))
-    return res.stdout
+    return unpack(res.stdout)
 
 
 def installed(ssh: SshMaster) -> list[Skill]:
@@ -92,8 +93,8 @@ def install_command(skills: list[Skill], targets: list[str]) -> str:
         dest = f'"$HOME"/{TARGETS[target][1]}'
         steps.append(f"mkdir -p {dest}")
         for sk in skills:
-            name = shlex.quote(sk.folder)
-            steps.append(f"rm -rf {dest}/{name} && cp -r {shlex.quote(sk.path)} {dest}/{name}")
+            name = quote(sk.folder)
+            steps.append(f"rm -rf {dest}/{name} && cp -r {quote(sk.path)} {dest}/{name}")
     return " && ".join(steps)
 
 
@@ -138,4 +139,4 @@ def install_local(ssh: SshMaster, picked: list[Skill], targets: list[str]) -> No
 def remove_command(skill: Skill) -> str:
     if skill.managed or not skill.target:
         raise ValueError(t("backend.skills.managedByAgent", name=skill.name))
-    return f'rm -rf "$HOME"/{TARGETS[skill.target][1]}/{shlex.quote(skill.folder)}'
+    return f'rm -rf "$HOME"/{TARGETS[skill.target][1]}/{quote(skill.folder)}'

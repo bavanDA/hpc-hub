@@ -12,6 +12,7 @@ import time
 from ...connect.session import say
 from ...core import applog, config
 from ...core.text import t
+from ...core.toml_file import is_text
 from ...files import remote_fs
 from ...projects import papers, store, templates
 from ...projects import sync as shared
@@ -170,7 +171,7 @@ def _checked(cluster: str, name: str, path: str) -> Project:
     target = remote_fs.expand(s.ssh, path)
     if s.ssh.run(f"test -d {remote_fs.q(target)}", timeout=30).returncode != 0:
         raise RuntimeError(t("backend.projects.noFolderOn", path=target, cluster=s.cfg.name))
-    mains = papers.find_main_tex(s.ssh, target)
+    mains = [m for m in papers.find_main_tex(s.ssh, target) if is_text(m)]  # another name can't be saved
     latex = bool(mains) and "/" not in mains[0]
     return Project(name, cluster, target, main_tex=mains[0] if mains else "", kind="latex" if latex else "code")
 

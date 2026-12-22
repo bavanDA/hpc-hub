@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, ssh_bridge, stall
-from ..core.file_names import quote, shown_name, text
+from ..core.file_names import quote, shown_name, text, unpack
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import message, t, tn
@@ -73,9 +73,9 @@ def arrived(ssh: SshMaster, path: str) -> tuple[int, str]:
 
 def subfolder_sizes(ssh: SshMaster, path: str) -> list[tuple[str, int]]:
     """(name, bytes) of what is directly inside path, biggest first."""
-    res = ssh.run(f"cd {quote(path)} && du -sb -- * .[!.]* 2>/dev/null", timeout=600)
+    res = ssh.run(f"cd {quote(path)} && du -0 -sb -- * .[!.]* ..?* 2>/dev/null | base64", timeout=600)
     out = []
-    for line in res.stdout.splitlines():
+    for line in unpack(res.stdout).split("\0"):
         size, _, name = line.partition("\t")
         if size.isdigit() and name:
             out.append((name, int(size)))
@@ -96,7 +96,7 @@ def kind(ssh: SshMaster, path: str) -> str:
 LINKS_SH = r"""
 if find / -maxdepth 0 -printf '' 2> /dev/null; then find -H "$1" -mindepth 1 -type l -printf '%Y\0%P\0%l\0'
 else
-  find -H "$1" -mindepth 1 -type l -print0 | while IFS= read -r -d '' p; do
+  find -H "$1" -mindepth 1 -type l -print0 | while LC_ALL=C IFS= read -r -d '' p; do
     kind=N; [ ! -e "$p" ] || kind=f
     to=$(readlink -n -- "$p" && printf x) || exit 1
     p=${p#"$1"}; printf '%s\0%s\0%s\0' "$kind" "${p#/}" "${to%x}"
@@ -423,7 +423,8 @@ missing() {
   local p
   find "$src/" -mindepth 1 \( -name 'HIDDEN' -o -name 'FILLING' \) -prune -o -mindepth 1 -printf '%P\0' \
     > "$stage/all"; FOUND=$?
-  while IFS= read -r -d '' p; do
+  # LC_ALL=C wherever names are read: else bash 5 takes the NUL after a name ending in \xe9 for a part of that letter
+  while LC_ALL=C IFS= read -r -d '' p; do
     case $OUT in *"/${p%%/*}/"*) continue;; esac
     there "$1/$p" || printf '%s\0' "$p"
   done < "$stage/all" > "$stage/list"

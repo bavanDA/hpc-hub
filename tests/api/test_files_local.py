@@ -390,3 +390,31 @@ def test_free_name_counts_up(tmp_path):
     (tmp_path / "notes (1).txt").write_text("")
     assert ssh_copy.take(str(tmp_path), "notes.txt")[0] == str(tmp_path / "notes (2).txt")
     assert ssh_copy.take(str(tmp_path), ".bashrc")[0] == str(tmp_path / ".bashrc (1)")
+
+
+def test_a_folder_that_came_while_a_download_waited_is_said_plainly(h, tmp_path, monkeypatch):
+    (tmp_path / "d").mkdir()
+    there = tmp_path / "here" / "d"
+    real = files_local.transfer.kind
+
+    def meanwhile(ssh, path):
+        there.mkdir()
+        return real(ssh, path)
+    monkeypatch.setattr(files_local.transfer, "kind", meanwhile)
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))["id"])
+    assert t["error"].startswith(f"{there} was made by something else") and "Errno" not in t["error"]
+    assert [p.name for p in (tmp_path / "here").iterdir()] == ["d"]
+
+
+def test_a_download_waits_for_the_server_to_take_one_more_session(h, tmp_path, monkeypatch):
+    (tmp_path / "x").write_text("x")
+    real, asked = files_local.transfer.kind, []
+
+    def full(ssh, path):
+        asked.append(path)
+        if len(asked) == 1:
+            raise files_local.transfer.TransferError(f"mux: {files_local.REFUSED}")
+        return real(ssh, path)
+    monkeypatch.setattr(files_local.transfer, "kind", full)
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"])
+    assert not t["error"] and len(asked) == 2 and (tmp_path / "here" / "x").read_text() == "x"

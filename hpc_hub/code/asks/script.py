@@ -65,7 +65,7 @@ def script(a: Ask, agent_cmd: str) -> str:
         'if [ $GIT = 1 ]; then',
         '  git status --porcelain --untracked-files=all -z > "$OUT/.after"',
         '  tr "\\0" "\\n" < "$OUT/.before" | cut -c4- | sort -u > "$OUT/.b"',
-        '  tr "\\0" "\\n" < "$OUT/.after" | sort -u | while IFS= read -r line; do',
+        '  tr "\\0" "\\n" < "$OUT/.after" | sort -u | while LC_ALL=C IFS= read -r line; do',
         '    [ -n "$line" ] || continue; code=${line:0:2}; f=${line:3}',
         '    [ "$f" = "$REL" ] && continue',
         '    grep -Fxq -- "$f" "$OUT/.b" && continue',

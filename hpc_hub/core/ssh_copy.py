@@ -113,6 +113,10 @@ class Part(str):
             raise FileNotFoundError(errno.ENOENT, t("backend.files.partGone"), str(self))
         if os.name != "nt":
             self._fd = os.open(self, os.O_RDWR)
+            if _id(os.fstat(self._fd)) != self._made[:2]:  # another took its place just now
+                self.close()
+                self._made = None
+                raise FileNotFoundError(errno.ENOENT, t("backend.files.partGone"), str(self))
         self._held = True
 
     def open_as(self) -> str:
@@ -122,7 +126,10 @@ class Part(str):
         return path if self._fd is not None and os.path.exists(path) else str(self)
 
     def ours(self) -> bool:
-        """Whether that name is still this very file."""
+        """Whether that name is still this very file. Asked of the open file: a disk (FAT) may give a file another
+        number once there is something in it."""
+        if self._fd is not None:
+            return _look(self, _id) == _id(os.fstat(self._fd))
         return self._made is not None and (_look(self, _id) == self._made[:2] if self._held
                                            else _look(self, _stamp) == self._made)
 
@@ -135,6 +142,7 @@ class Part(str):
 
     def close(self) -> None:
         if self._fd is not None:
+            self._made = _stamp(os.fstat(self._fd))
             os.close(self._fd)
         self._fd = None
 
@@ -419,7 +427,7 @@ async def settle(part: Part, path: str, waits: tuple[float, ...] | None = None) 
             await asyncio.sleep(wait)
 
 
-def _move(part: str, path: str) -> None:
+def _move(part: Part, path: str) -> None:
     if os.name != "nt":  # there a rename replaces; on Windows it doesn't
         try:
             os.link(part, path)
@@ -429,7 +437,7 @@ def _move(part: str, path: str) -> None:
             if os.path.lexists(path):
                 raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), path) from e
         else:
-            return _drop(part)
+            return part.drop()  # not a file someone put there since
     os.rename(part, path)
 
 

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ...core import applog, config, downloads, stall, text
 from ...core.file_names import BAD_IN_NAME, WINDOWS_DEVICES, here, own_name, shown_name  # noqa: F401 - own_name: tests
+from ...core.ssh import REFUSED
 from ...core.ssh_copy import Left, Mine, left_of, settle, take
 from ...files import local_clipboard, place, remote_fs, transfer
 from ...files.status import size_text
@@ -90,6 +91,22 @@ def _turn(t: Transfer, ssh):
         yield
     finally:
         turns.release()
+
+
+SESSION_WAIT = 600  # seconds a download waits for the server to take one more session, as the copy itself does
+
+
+def _kind(t: Transfer, ssh, path: str) -> str:
+    """transfer.kind, waiting while terminals and chats hold all the sessions the server allows."""
+    end = time.monotonic() + SESSION_WAIT
+    while True:
+        try:
+            return transfer.kind(ssh, path)
+        except transfer.TransferError as e:
+            if REFUSED not in str(e) or time.monotonic() > end:
+                raise
+        if t.progress.cancelled.wait(3):
+            raise RuntimeError(text.t("backend.files.cancelled"))
 
 
 class BrokeOff(remote_fs.FsError):
@@ -280,12 +297,15 @@ def download(cluster: str, remote_path: str, local_dir: str, name: str = "") -> 
         return left
 
     def fill(t: Transfer) -> Left:
+        is_folder = _kind(t, ssh, remote_path) == "d"
         t.progress.total = transfer.total_size(ssh, remote_path)
-        is_folder = transfer.kind(ssh, remote_path) == "d"
         t.status = ""
         emit(t)
         if is_folder:
-            os.mkdir(target)
+            try:
+                os.mkdir(target)
+            except FileExistsError as e:
+                raise remote_fs.FsError(text.t("backend.files.cameMeanwhile", path=target)) from e
             mine.folder(target)
         else:
             part.hold()

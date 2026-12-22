@@ -2,6 +2,8 @@ import secrets
 import shlex
 from dataclasses import dataclass, field
 
+from ..core import file_names
+from ..core.file_names import quote
 from ..core.ssh import SshMaster
 from ..core.text import t
 
@@ -10,7 +12,8 @@ from ..core.text import t
 # output, and git apply takes the a/ and b/ of a patch
 PINNED = ("diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/", "diff.dstPrefix=b/",
           "diff.relative=false", "diff.renames=true", "status.renames=true", "status.showUntrackedFiles=normal",
-          "log.showSignature=false", "color.ui=false", "i18n.logOutputEncoding=UTF-8")
+          "log.showSignature=false", "color.ui=false", "i18n.logOutputEncoding=UTF-8",
+          "core.quotePath=true")  # so a name that isn't UTF-8 comes back whole
 ENV = ("GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' "
        "GIT_CONFIG_PARAMETERS=\"" + " ".join(f"'{p}'" for p in PINNED) + "\"")
 LOG_FORMAT = "%h{FS}%ad{FS}%an{FS}%s"
@@ -79,7 +82,7 @@ def unquote(name: str) -> str:
                 continue
         out += _utf8(c)
         i += 1
-    return out.decode("utf-8", "replace")
+    return file_names.text(bytes(out))
 
 
 def _utf8(c: str) -> bytes:
@@ -184,7 +187,7 @@ def info(ssh: SshMaster, folder: str) -> RepoInfo:
     script = (f"{G} rev-parse --show-toplevel || exit 3; echo {sep}; "
               f"{G} branch --show-current; echo {sep}; "
               f"{G} remote -v; echo {sep}; "
-              f"{G} status --porcelain -z; echo {sep}; "
+              f"{G} status --porcelain -z | base64; echo {sep}; "
               f"{G} log --date=short --pretty=format:{shlex.quote(m.fmt(LOG_FORMAT))} -n 200"
               " 2>/dev/null; true")  # a new repository has no commits yet: no history, not an error
     res = ssh.run(script, timeout=60)
@@ -194,7 +197,7 @@ def info(ssh: SshMaster, folder: str) -> RepoInfo:
         raise GitError(res.stderr.strip() or t("backend.latex.gitFailed"))
     parts = m.parts(res.stdout, 5)
     return RepoInfo(root=parts[0].strip(), branch=parts[1].strip(), remotes=parse_remotes(parts[2]),
-                    changes=porcelain(parts[3].rstrip("\n")), history=parse_log(parts[4], m))
+                    changes=porcelain(file_names.unpack(parts[3])), history=parse_log(parts[4], m))
 
 
 BUILD_FILES = ("aux", "log", "out", "toc", "fls", "fdb_latexmk", "synctex.gz", "bbl", "blg", "lof", "lot", "nav", "snm")
@@ -212,7 +215,7 @@ def commit_paths(ssh: SshMaster, folder: str, message: str, paths: list[str]) ->
     is. For a change split into several commits."""
     if not paths or any(p.startswith("/") or ".." in p.split("/") for p in paths):
         raise GitError(t("backend.latex.badPath"))
-    specs = " ".join(shlex.quote(f":(top,literal){p}") for p in paths)
+    specs = " ".join(quote(f":(top,literal){p}") for p in paths)
     return _git(ssh, folder, f"add -A -- {specs} && {ENV} git -C {shlex.quote(folder)} commit -q "
                              f"-m {shlex.quote(message)} -- {specs}")
 

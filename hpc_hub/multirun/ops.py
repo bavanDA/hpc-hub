@@ -100,7 +100,8 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         'if [ "$new" = yes ]; then',
         # big files stay out of git (kept out in .git/info/exclude, not in your .gitignore): the data copy has them
         "  mkdir -p .git/info",
-        f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | while IFS= read -r b; do",
+        f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | "
+        "while LC_ALL=C IFS= read -r b; do",
         '    echo "/$b" >> .git/info/exclude; echo "big=$b"; done',
         '  git add -A && git $who commit -q -m "Project files" || fail commit "$(git status --short | head -n 5)"',
         "elif ! git diff --quiet -- .gitignore 2>/dev/null || ! git ls-files --error-unmatch .gitignore "
