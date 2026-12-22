@@ -17,7 +17,8 @@ def test_refused_login_names_the_cluster_and_its_label():
     msg = messages.plain("jdoe@wulver.njit.edu: Permission denied (keyboard-interactive).", WULVER)
     assert msg == "Wulver (NJIT) didn't accept your UCID or password. Check them in Settings, then try again."
     assert "code" in messages.plain("Permission denied", SDSC)
-    assert messages.plain("Permission denied (publickey)", YALE).startswith("Permission denied (publickey) ")
+    refused = "Permission denied (publickey)"
+    assert messages.plain(refused, YALE, duo_asked=False).startswith(refused + " ")
 
 
 # 2026-12-16, twice from Windows: "Yale Bouchet: jdoe@bouchet.ycrc.yale.edu: Permission denied (publickey,keyboard-
@@ -28,9 +29,19 @@ def test_a_key_refused_soon_after_adding_it_says_to_wait_and_try_again():
     assert said == ("Yale may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then click "
                     "Try again.")
     # nobody told HPC Hub about a new key: the cluster's own words stay, and the wait is only a possibility
-    assert messages.plain(err, YALE, username="jdoe") == (
+    assert messages.plain(err, YALE, duo_asked=False, username="jdoe") == (
         err + " Is your SSH key new? Yale may take up to 10 minutes to pick it up.")
     assert messages.plain(err, WULVER, username="jdoe", key_new=True) != said  # no key page there
+
+
+def test_the_key_is_only_suspected_when_it_can_be_the_cause():
+    err = "jdoe@bouchet.ycrc.yale.edu: Permission denied (publickey,keyboard-interactive,password)."
+    assert messages.plain(err, YALE, duo_asked=True, username="jdoe") == err  # Duo comes after the key was taken
+    taken = "jdoe@bouchet.ycrc.yale.edu: Permission denied (keyboard-interactive,password)."
+    assert messages.plain(taken, YALE, duo_asked=False, username="jdoe") == taken
+    openconnect = "Could not start openconnect: [Errno 13] Permission denied"
+    for new in (True, False):
+        assert messages.plain(openconnect, YALE, duo_asked=False, username="jdoe", key_new=new) == openconnect
 
 
 def test_an_email_as_the_user_name_says_to_use_the_clusters_own_id():

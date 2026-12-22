@@ -130,11 +130,12 @@ def test_a_key_refused_long_after_adding_it_says_what_the_cluster_said(env):
     assert s.state == State.ERROR and "Permission denied" in s.detail
 
 
-def test_a_key_added_outside_the_app_gets_the_clusters_words_and_the_possible_wait(env):
+def test_a_key_added_outside_the_app_gets_the_clusters_words_and_the_possible_wait(env, monkeypatch):
     """Added in your own browser, or from another computer: HPC Hub has no note of it, so it can't say that is why,
     only that a new key takes a while there."""
     from hpc_hub.connect import key_added
     server, _ = env
+    monkeypatch.setenv("FAKE_SSH_METHODS", "publickey,keyboard-interactive,password")
     assert not key_added.lately("t")
     s, rec = connect_with_key(server, "jdoe")
     assert s.state == State.ERROR and "Permission denied" in s.detail
