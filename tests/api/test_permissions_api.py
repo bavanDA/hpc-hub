@@ -109,3 +109,14 @@ def test_narrowing_never_overwrites_a_change_made_meanwhile(home):
     assert m.permissions.migrate(ssh) is True  # read again: narrowed, the change kept
     s = json.loads(path.read_text())
     assert s["theme"] == "dark" and "Bash(bash:*)" not in s["permissions"]["allow"]
+
+
+def test_the_page_is_told_of_a_trash_command_that_is_your_own(home):
+    assert m.save("wulver", ["git"])["own_trash"] is False
+    trash = home / ".local" / "bin" / "trash"
+    trash.write_text(trash.read_text().replace("KEEP_DAYS=7", "KEEP_DAYS=60"))
+    assert m.get("wulver")["own_trash"] is True and m.save("wulver", ["git"])["own_trash"] is True
+    assert "KEEP_DAYS=60" in trash.read_text()
+    trash.rename(trash.with_name("my-trash"))  # what the page tells you to do for HPC Hub's own
+    assert m.get("wulver")["own_trash"] is False and "KEEP_DAYS=7\n" in trash.read_text()
+    assert m.save("wulver", ["git"], trash=False)["own_trash"] is False

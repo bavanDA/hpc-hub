@@ -39,7 +39,7 @@ case "$*" in *--begin=*) sleep 0.2
   n=$(($(wc -l < "$HOME/count" 2>/dev/null || echo 0) + 4242)); echo x >> "$HOME/count"
   echo "$n" >> "$HOME/waiting" ;; *) n=4242 ;; esac
 echo "$n\"""",
-    "squeue": """case "$*" in *"-o %i"*) cat "$HOME/waiting" 2>/dev/null ;; esac; true""",
+    "squeue": """case "$*" in *"-n hpc-hub-once-"*) ;; *"-o %i"*) cat "$HOME/waiting" 2>/dev/null ;; esac; true""",
     "scancel": """for id in "$@"; do sed -i "/^$id\\$/d" "$HOME/waiting" 2>/dev/null; done; true""",
 }
 
@@ -126,7 +126,8 @@ def test_toggle_run_now_log_and_delete(home):
     with pytest.raises(ValueError, match="No schedule"):
         m.run_now("wulver", "other")
     m.delete("wulver", "clean-thesis")
-    assert m.list_schedules("wulver") == [] and "scancel --quiet --name=hpc-hub-sched-clean-thesis" in slurm(home)
+    assert m.list_schedules("wulver") == []
+    assert "scancel --quiet --name=hpc-hub-sched-clean-thesis,hpc-hub-once-clean-thesis" in slurm(home)
 
 
 def test_profile_for_keeps_the_node_settings_without_own_compute():
@@ -226,3 +227,37 @@ def test_the_list_opens_when_an_old_schedule_cant_be_saved_again(home, monkeypat
         raise ValueError("Disk quota exceeded")
     monkeypatch.setattr(schedules, "save", full)
     assert [st["name"] for st in m.list_schedules("wulver")] == ["clean-thesis"]
+
+
+def test_a_waiting_run_now_job_is_not_the_next_run(home):
+    """Run now pressed on a full cluster waits; the timed run that starts first must still queue the next one. Run now
+    itself queues none, so the schedule would end there."""
+    m.save("wulver", NEW)
+    (home / "waiting").write_text("")
+    (home / "jobs").write_text("")
+    bin_ = home / "bin"
+    (bin_ / "sbatch").write_text("""#!/bin/bash
+name=$(sed -n 's/^#SBATCH --job-name=//p' "${@: -1}")
+for a in "$@"; do case "$a" in --job-name=*) name=${a#*=} ;; esac; done
+echo "$name $*" >> "$HOME/jobs"; echo 1
+""")
+    (bin_ / "squeue").write_text("""#!/bin/bash
+while [ $# -gt 0 ]; do [ "$1" != -n ] || want=$2; shift; done
+awk -v w="$want" '$1 == w {print NR}' "$HOME/jobs"
+""")
+    m.run_now("wulver", "clean-thesis")
+    script = home / ".hpc-hub/schedules/clean-thesis/run.sbatch"
+    subprocess.run(["bash", str(script)], capture_output=True, timeout=60)  # the timed run starts
+    subprocess.run(["bash", str(script)], capture_output=True, timeout=60, env={**os.environ, "HPCHUB_ONCE": "1"})
+    names = [x.split()[0] for x in (home / "jobs").read_text().splitlines()]
+    assert names == ["hpc-hub-once-clean-thesis", "hpc-hub-sched-clean-thesis"]
+
+
+def test_a_run_now_job_shows_while_it_runs_and_not_as_the_next_run():
+    def listed(*jobs):
+        text = '@@SCHED\n{"name": "clean", "enabled": true}\n@@JOBS\n' + "".join(f"{j}\n" for j in jobs)
+        [st] = schedules.parse_list(text)
+        return st.job_id, st.state
+    timed, once = "hpc-hub-sched-clean|5|PENDING|2026-10-20T02:00:00", "hpc-hub-once-clean|6|{}|N/A"
+    assert listed(once.format("PENDING")) == ("", "") and listed(timed, once.format("PENDING")) == ("5", "PENDING")
+    assert listed(timed, once.format("RUNNING")) == ("6", "RUNNING")

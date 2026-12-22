@@ -26,7 +26,7 @@ from hpc_hub.latex.assist import run as latex_run
 from hpc_hub.latex.assist.choice import Choice
 from hpc_hub.multirun import run_files
 from tests.agents.test_permissions import unowned_top
-from tests.helpers import GNU_PATH, LocalShell, on_linux_cluster
+from tests.helpers import GNU_PATH, on_linux_cluster
 
 pytestmark = on_linux_cluster
 
@@ -50,6 +50,7 @@ printf '%s' "$HPCHUB_TRASH_ONLY" > "$HOME/only"
 while [ $# -gt 0 ]; do
   case "$1" in
     --settings) cp "$2" "$HOME/settings-given"; dirname "$2" > "$HOME/own"
+                cp "$(dirname "$2")/trash" "$HOME/trash-given" 2>/dev/null
                 stat -c '%a' "$2" "$(dirname "$2")" > "$HOME/modes" 2>/dev/null ;;
     --append-system-prompt-file) cp "$2" "$HOME/text-given" ;;
   esac
@@ -194,14 +195,28 @@ def test_asking_claude_starts_none_of_your_hooks_and_no_run(world):
 
 def test_a_claude_that_cant_be_asked_gets_only_what_was_checked(world):
     """An older one, or one whose organization turned hooks off: control.json leaves no mark either."""
+    hook = {"type": "command", "command": "x", "timeout": 5, "async": True}
     world.yours({"permissions": {"deny": ["Read(~/.ssh/**)"]}, "cleanupPeriodDays": "BAD", "sandbox": {"enabled": True},
-                 "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}, {"type": "odd"}]}]}})
+                 "hooks": {"Stop": [{"matcher": "", "hooks": [hook]}]}})
     res = world.run(FAKE_REJECTS="hooks")
     assert res.returncode == 0 and "can not be asked" in res.stderr
     given = json.loads((world.home / "settings-given").read_text())
     assert given["permissions"]["deny"] == ["Read(~/.ssh/**)"] and "cleanupPeriodDays" not in given
-    assert given["hooks"]["Stop"] == [{"hooks": [{"type": "command", "command": "x"}]}]
+    assert given["hooks"]["Stop"] == [{"matcher": "", "hooks": [hook]}]
     assert given["sandbox"]["enabled"] is True
+
+
+@pytest.mark.parametrize("bad", [
+    _hook(type="command", command="x", **{"async": "yes"}), _hook(type="command", command="x", timeout=-1),
+    _hook(type="command", command=" "), _hook(type="http", url="no url"), _hook(type="odd", command="x"),
+    _hook(type="command", command="x", new=1), {"hooks": {"Stop": [{"hooks": [], "new": 1}]}},
+    {"env": {"A": [1]}}, {"forceLoginMethod": "x"}], ids=json.dumps)
+def test_a_claude_that_cant_be_asked_is_not_started_with_a_hook_that_may_cost_the_file(world, bad):
+    world.yours({"permissions": {"deny": ["Read(~/.ssh/**)"]}, **bad})
+    res = world.run(FAKE_REJECTS="hooks")
+    assert res.returncode != 0 and not (world.home / "args").exists()
+    assert "can not be asked" in res.stderr and "did not start the agent" in res.stderr
+    assert world.run().returncode == 0  # one that can be asked, and takes the file, runs
 
 
 def test_a_malformed_rule_of_the_project_costs_only_itself(world):
@@ -263,6 +278,22 @@ def test_files_a_claude_md_includes_are_read_when_they_are_in_the_project(world)
     for x in ("Shared notes.", "Label the axes.", "Use grams.", "My own way."):
         assert text.count(x) == 1, x
     assert "NOT INCLUDED" not in text and "is not read in this run" not in res.stderr
+
+
+def test_your_own_claude_md_may_be_a_link_to_your_dotfiles(world):
+    dot = world.home / "dotfiles" / "claude"
+    dot.mkdir(parents=True)
+    (dot / "CLAUDE.md").write_text("Mine, kept in dotfiles.\n@more.md\n@~/private.txt\n")
+    (dot / "more.md").write_text("More of mine.\n")
+    (dot / "plots.md").write_text("Label the axes.\n")
+    (world.home / "private.txt").write_text("PRIVATE\n")
+    (world.home / ".claude" / "CLAUDE.md").symlink_to(dot / "CLAUDE.md")
+    (world.home / ".claude" / "rules").mkdir()
+    (world.home / ".claude" / "rules" / "plots.md").symlink_to(dot / "plots.md")
+    res = world.run()
+    text = (world.home / "text-given").read_text()
+    assert "Mine, kept in dotfiles." in text and "More of mine." in text and "Label the axes." in text
+    assert "PRIVATE" not in text and "@~/private.txt is not read" in res.stderr
 
 
 def test_files_a_claude_md_includes_from_elsewhere_are_left_out_and_named(world):
@@ -376,20 +407,26 @@ def _tools(world):
     return args[args.index("--allowedTools") + 1].split(",")
 
 
-def test_trash_may_run_when_its_switch_is_on(world):
+@pytest.mark.parametrize("theirs", ["none", "HPC Hub's", "changed", "another program"])
+def test_trash_may_run_when_its_switch_is_on(world, theirs):
+    """HPC Hub's own copy from the run's private folder, by its whole path: ~/.local/bin/trash may be the person's own,
+    without the folder limit, and another trash may come first on PATH."""
+    ours = (permissions.FILES / "trash").read_text()
+    if theirs != "none":
+        trash = world.home / ".local" / "bin" / "trash"
+        trash.parent.mkdir(parents=True)
+        trash.write_text({"HPC Hub's": ours, "changed": ours.replace("may_go()", "may_go() { return 0; }; x()")}.get(
+            theirs, "#!/bin/bash\n# one that moves files from anywhere\n"))
     world.yours({"permissions": {"allow": ["Bash(ls:*)", "Bash(trash:*)"]}})
-    assert _tools(world) == ["Bash(ls:*)"]  # none installed
-    trash = world.home / ".local" / "bin" / "trash"
-    trash.parent.mkdir(parents=True)
-    trash.write_text("#!/bin/bash\n# one that moves files from anywhere\n")
-    assert _tools(world) == ["Bash(ls:*)"]
-    trash.write_text((permissions.FILES / "trash").read_text())
-    # by its whole path: another trash earlier on PATH, without the folder limit, isn't allowed with it
-    assert _tools(world) == ["Bash(ls:*)", f"Bash({trash}:*)"]
-    assert f"run {trash} <path>" in (world.home / "text-given").read_text()
+    tools = _tools(world)
+    own = Path((world.home / "own").read_text().strip()) / "trash"
+    assert tools == ["Bash(ls:*)", f"Bash({own}:*)"]
+    assert (world.home / "trash-given").read_text() == ours
+    assert f"run {own} <path>" in (world.home / "text-given").read_text()
     assert (world.home / "only").read_text() == str(world.project)
     world.yours({"permissions": {"allow": ["Bash(ls:*)"]}})  # the switch off
-    assert _tools(world) == ["Bash(ls:*)"]
+    (world.home / "text-given").unlink()
+    assert _tools(world) == ["Bash(ls:*)"] and not (world.home / "text-given").exists()
 
 
 def _folders(top):
@@ -428,19 +465,6 @@ def test_in_these_runs_trash_moves_the_folders_own_files(tmp_path):
         assert run("CLAUDE.md").returncode == 0  # in a chat, where you see it, anything goes as before
     finally:
         shutil.rmtree(top, ignore_errors=True)
-
-
-def test_an_older_trash_of_hpc_hubs_is_written_again_and_anyone_elses_is_not(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    trash = tmp_path / ".local" / "bin" / "trash"
-    trash.parent.mkdir(parents=True)
-    new = (permissions.FILES / "trash").read_text()
-    trash.write_text(new.replace("hpc-hub trash 2", ""))
-    permissions.migrate_quietly(LocalShell())
-    assert trash.read_text() == new and os.access(trash, os.X_OK)
-    trash.write_text("#!/usr/bin/python3\n# trash-cli\n")
-    permissions.migrate_quietly(LocalShell())
-    assert "trash-cli" in trash.read_text()
 
 
 # --- nothing in the project folder is run by the checks themselves ---------------------------------------------------

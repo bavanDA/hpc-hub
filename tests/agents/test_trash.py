@@ -150,6 +150,18 @@ def test_a_file_written_after_the_copy_is_not_removed(world):
     assert (world.listed()[str(world.real)] / "a.txt").read_text() == "a"
 
 
+@pytest.mark.parametrize("name", ["a.txt", "deep"])
+def test_a_folder_put_in_place_of_the_one_copied_is_not_emptied(world, name):
+    """The folder above is swapped for a link right after the compare: the files it leads to stay."""
+    other = world.work / "other"
+    shutil.copytree(world.real, other, symlinks=True)
+    world.another_disk()
+    world.stub("diff", f"/bin/mv '{world.real}' '{world.work}/away'; ln -s other '{world.real}'; exit 0\n")
+    world.run(f"data/{name}")
+    assert (other / "a.txt").read_text() == "a" and (other / "deep" / "b.txt").read_text() == "b"
+    assert os.readlink(other / "deep" / "l") == "b.txt"
+
+
 def test_a_folder_another_file_system_is_mounted_in_stays(world):
     if not os.path.ismount("/dev/mqueue"):
         pytest.skip("no /dev/mqueue here")
