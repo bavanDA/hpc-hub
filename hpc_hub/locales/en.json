@@ -1208,7 +1208,9 @@
         "agentHint": "Claude only looks. It can't change or run anything.",
         "last": "Last check {when}.",
         "seeLast": "See the last check",
-        "seeCopy": "See the last copy"
+        "seeCopy": "See the last copy",
+        "copyRuns": "Not ended yet. Do not delete anything in scratch.",
+        "noCopy": "Could not read how the last copy ended, so do not delete anything in scratch yet. {why}"
       },
       "scanning": {
         "title": "Checking your scratch",
@@ -1342,7 +1344,8 @@
         "keep": "Keep copying",
         "verifying": "Checking every file against the one in scratch",
         "copied": "Copied",
-        "starting": "Starting"
+        "starting": "Starting",
+        "wait": "Do not delete anything in scratch until this copy has ended."
       },
       "done": {
         "title": "Done. {count} files are safe in project.",
@@ -1363,6 +1366,10 @@
         "weekly": "Check again next week",
         "partial": "Copied {copied} of {total} files.",
         "copyFirst": "Copy again before you delete anything in scratch.",
+        "copyNext": "Copy again opens Space first. The copy starts when you select Copy there.",
+        "lookProject": "Look at what is in project before you delete anything in scratch.",
+        "when": "This copy ended {when}.",
+        "whenStarted": "This copy started {when}.",
         "lookFirst": "Look at the files below before you delete anything in scratch.",
         "busy": {
           "one": "{n} file was still being written by a job. Copy it after the job ends.",
@@ -1376,7 +1383,7 @@
           "one": "{n} file does not match the one in scratch.",
           "other": "{n} files do not match the ones in scratch."
         },
-        "mismatchHelp": "Scratch still has them. Copy again, or write to {help}.",
+        "mismatchHelp": "If copying again does not help, write to {help}.",
         "helpDesk": "your cluster's help desk",
         "again": "Copy again",
         "newCheck": "Check scratch again",
@@ -1433,7 +1440,10 @@
           "other": "Copied {copied} of {n} files. The others were no longer in scratch. Look in Backup before you delete anything in scratch."
         },
         "failed": "Your backup did not finish",
+        "stopped": "Your backup was stopped",
+        "unread": "Could not read how your backup ended",
         "failedText": "{why} Before you delete anything in scratch, open Backup and copy again.",
+        "lostText": "{why} Look at what is in project before you delete anything in scratch.",
         "job": "Look in Backup at what was copied before you delete anything in scratch."
       },
       "banner": {
@@ -7429,6 +7439,8 @@
       "verifying": "Checking every file against the one in scratch",
       "resubmitted": "The copy needed more time, so it goes on in a new job",
       "copyEnded": "The copy has ended",
+      "noWord": "The copy is not in the queue any more, and did not say how it ended.",
+      "lastUnreadable": "The note about the last copy can not be read.",
       "copyStopped": "Stopped. Files copied so far stay in project.",
       "choicesKept": "Couldn't read your backup choices on {cluster}; kept a copy at {path}.",
       "choicesNoCopy": "Couldn't read your backup choices on {cluster} ({path}) or keep a copy of them, so they are left as they are: {error}"

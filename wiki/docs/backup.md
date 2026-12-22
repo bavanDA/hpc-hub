@@ -39,7 +39,9 @@ HPC Hub compares the copy with scratch. Smaller backups are compared by checksum
 
 Files that are not in your project folder are counted and listed with the reason. For example, a job was still writing a file, or the file was no longer in scratch.
 
-If any file is missing, the page and the notification say how many files were copied, for example Copied 98 of 100 files. Select **Copy again** before you delete anything in scratch. To return to this page later, select **See the last copy**.
+If any file is missing, the page and the notification say how many files were copied, for example Copied 98 of 100 files. Select **Copy again** before you delete anything in scratch. To return to this page later, select **See the last copy** on the first page of Backup. While a copy runs, it opens its progress. Don't delete anything in scratch until the copy has ended. If the copy's job is cut off, the page says so after a minute or two. Select **Copy again** then.
+
+If all the files were deleted from scratch before they were copied, copying again can't bring them back. HPC Hub names the first of them and offers **Check scratch again**.
 
 !!! note
 

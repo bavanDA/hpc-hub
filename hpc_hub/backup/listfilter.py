@@ -16,6 +16,8 @@ BUSY_SECONDS = 1800
 DEPTH = 3
 NOTES = "BACKUP-NOTES.md"
 LISTED = 500  # names of a kind in a result; its count beside it is of all
+SAID = 3  # names in the reason of a job that stopped
+LOST = "copying again cannot bring them back"  # in a reason: copy.py looks for it, so the app says what helps
 
 
 def folder_of(path):
@@ -94,22 +96,29 @@ def look(path):
 
 def stop(out, why):
     """End the job as failed; its script says why."""
-    with open(os.path.join(out, "list.why"), "w") as fh:
+    with open(os.path.join(out, "list.why"), "w", encoding="utf-8", errors="replace") as fh:
         fh.write(why)
     sys.exit(1)
 
 
+def names_of(lost):
+    """How many files aren't in project, and the first names, each fit for one line."""
+    names = ["".join(c if c.isprintable() else "?" for c in name) for name in lost[:SAID]]
+    more = f" and {len(lost) - SAID} more" if len(lost) > SAID else ""
+    return f"Files that are not in project: {len(lost)}. Names: {', '.join(names)}{more}."
+
+
 def stop_without(scratch, out, here, lost):
-    """End the job when scratch can't be opened, or when none of the scan's files are there (here) and some (lost, how
-    many) aren't in project either: that is a disk that isn't there or was emptied, not a copy that is done."""
+    """End the job when scratch can't be opened, or when none of the scan's files are there (here) and some (lost, their
+    names) aren't in project either: that is a disk that isn't there or was emptied, not a copy that is done."""
     st, why = look(os.path.join(scratch, "."))
     if why:
         stop(out, f"{scratch} can not be opened now: {why}. Try again later.")
     if lost and st is None:
-        stop(out, f"{scratch} can not be opened now: it is not there. Files that are not in project: {lost}.")
+        stop(out, f"{scratch} can not be opened now: it is not there. {names_of(lost)}")
     if lost and not here:
-        stop(out, f"None of the files that the scan found are in {scratch} now. Files that are not in project: {lost}. "
-                  "Check scratch again.")
+        stop(out, f"None of the files that the scan found are in {scratch} now. {names_of(lost)} "
+                  f"If scratch was emptied, {LOST}. Check scratch again.")
 
 
 class Seen:
@@ -206,7 +215,8 @@ def main(scratch, out, now, dest="", home="", mode=""):
         plan_hash = json.load(fh)["hash"]
     totals = {"files": 0, "bytes": 0}
     busy, gone, unread, closed = [], [], [], []
-    first_time = lost = over_link = replaces = 0
+    lost = []
+    first_time = over_link = replaces = 0
     seen = Seen(out)
     before = bool(dest) and copied_before(scratch, dest)
     for to, name, there, found in (("project", "copy.list0", dest, "differ.out"),
@@ -225,7 +235,8 @@ def main(scratch, out, now, dest="", home="", mode=""):
                 closed.append((path, scanned, b))
             elif st is None:
                 gone.append(path)
-                lost += not arrived(there, path, *seen.of(path, scanned))
+                if not arrived(there, path, *seen.of(path, scanned)):
+                    lost.append(path)
                 continue
             else:
                 waits = now - st.st_mtime < BUSY_SECONDS
@@ -333,7 +344,7 @@ def check(scratch, out, dest, home):
     what the scan found that didn't arrive. The second doesn't go by rsync's lists, so it also finds a name that rsync
     passed over."""
     chosen, busy = picked(out), set(read_names(os.path.join(out, "busy.list0")))
-    seen, dated, size_there, gone, here, lost, closed = 0, 0, 0, [], 0, 0, 0
+    seen, dated, size_there, gone, here, lost, closed = 0, 0, 0, [], 0, [], 0
     last, broke_off = Seen(out), bool(lines_of(os.path.join(out, "check.why")))
     for (to, name, printed), there in zip(LISTS, (dest, home)):
         wrong = differing(os.path.join(out, printed))
@@ -346,7 +357,7 @@ def check(scratch, out, dest, home):
                     last.note(path, (size, mtime, kind), None, look(dst)[0], differs=True)
                 wrong.discard(path)
                 if not arrived(there, path, *last.of(path, (size, mtime, kind))):
-                    lost += 1
+                    lost.append(path)
                     if path not in busy:
                         gone.append(path)
                 elif path not in busy:  # copied before it went
@@ -403,7 +414,7 @@ def result(scratch, out, dest, home, verified):
                 dated += by_date(a, b, stat.S_ISLNK(a.st_mode))
     if late or closed or broke_off:
         here = not late or any(look(os.path.join(scratch, p)) != (None, "") for p in scanned)
-        stop_without(scratch, out, here, len(late))
+        stop_without(scratch, out, here, late)
     last.save()
     stop_unchecked(out)
     failed = [{"path": os.path.join(scratch, p), "why": reasons[p]} for p in still if reasons[p]]

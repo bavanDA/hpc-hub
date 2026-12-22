@@ -87,6 +87,7 @@ class Progress:
     eta_s: int = 0
     resubmits: int = 0
     detail: str = ""
+    again: bool = True  # whether another copy can help one that failed
 
 
 @dataclass

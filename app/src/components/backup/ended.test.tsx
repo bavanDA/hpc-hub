@@ -22,8 +22,8 @@ const progress = (state: 'done' | 'failed', detail = '') => ({ state, detail }) 
 const result = (over: Partial<CopyResult> = {}): CopyResult => ({ copied_files: 8, bytes: 80, verified: 'checksum',
   mismatches: 0, busy: [], failed: [], differ: [], gone: [], notes_path: '/p/from-scratch/BACKUP-NOTES.md', ...over })
 const noop = () => {}
-const page = (r: CopyResult, p = progress('done')) => renderToStaticMarkup(<DoneView cluster="c" result={r} progress={p}
-  onOpen={noop} onWeekly={noop} onAgain={noop} />)
+const page = (r: CopyResult | null, p = progress('done')) => renderToStaticMarkup(<DoneView cluster="c"
+  end={{ progress: p, result: r }} onOpen={noop} onWeekly={noop} onAgain={noop} onCheck={noop} />)
 
 describe('a copy that brought every file', () => {
   it('is done, in the notification and on the page', () => {
@@ -49,6 +49,27 @@ describe('a copy with files missing', () => {
     expect(html).toContain('Copy again</')
     expect(html).not.toMatch(/Done\.|safe in project/)
   })
+  it('has its buttons above a list of the first names, and says that Copy again is not yet the copy', () => {
+    const html = page(result({ busy: Array.from({ length: 500 }, (_, i) => `d/${i}.csv`), busy_count: 700 }))
+    expect(html.indexOf('Copy again</')).toBeLessThan(html.indexOf('d/0.csv'))
+    expect(html).toContain('d/19.csv')
+    expect(html).not.toContain('d/20.csv')
+    expect(html).toContain('and 680 more files')
+    expect(html).toContain('The copy starts when you select Copy there.')
+  })
+  it('does not say that every file was checked, and tells each kind apart', () => {
+    const html = page(result({ copied_files: 0, busy: ['a'], busy_count: 700, failed: [{ path: 'b', why: 'Permission denied' }],
+      failed_count: 1, differ: ['c'], differ_count: 1, mismatches: 2 }))
+    expect(html).not.toContain('Every file was checked')
+    expect(html).toContain('Copied 0 of 702 files.')
+    expect(html).toContain('1 file could not be copied.')
+    expect(html).toContain('1 file does not match the one in scratch.')
+  })
+  it('has no empty list for an older result without names', () => {
+    const html = page(result({ mismatches: 2, differ: undefined }))
+    expect(html).toContain('2 files do not match the ones in scratch.')
+    expect(html).not.toContain('Not copied')
+  })
   it('says to look when the missing ones went, as another copy brings none', () => {
     const r = result({ gone: ['d/b.csv'], gone_count: 1 })
     expect(ended(progress('done'), r)).toEqual({ title: 'Your backup is not complete',
@@ -68,17 +89,27 @@ describe('a copy without a result', () => {
   const none = result({ copied_files: 0, verified: '', notes_path: '' })  // how an empty or unreadable one arrives
   it('says why it failed, and never that anything is safe', () => {
     const why = 'None of the files that the scan found are in /s now. Files that are not in project: 1.'
-    expect(ended(progress('failed', why), none)).toEqual({ title: 'Your backup did not finish',
+    expect(ended(progress('failed', why), none)).toMatchObject({ title: 'Your backup did not finish',
       text: `${why} Before you delete anything in scratch, open Backup and copy again.` })
     expect(page(none, progress('failed', why))).toContain(why)
     expect(page(none, progress('failed', why))).not.toMatch(/Done\.|safe in project|Every file/)
   })
   it.each([['unreadable', none], ['not fetched', null]])('%s: is not done', (_, r) => {
     const said = ended(progress('done'), r)
-    expect(said.title).toBe('Your backup did not finish')
+    expect(said.title).toBe('Could not read how your backup ended')
     expect(said.text).toMatch(/^Before you delete anything in scratch/)
   })
-  it('does not call an unreadable one done on the page', () => expect(page(none)).not.toMatch(/Done\.|safe in project/))
+  it.each([['unreadable', none], ['not fetched', null]])('%s: the page says so, and what to do', (_, r) => {
+    expect(page(r)).not.toMatch(/Done\.|safe in project/)
+    expect(page(r)).toContain('Could not read how your backup ended')
+    expect(page(r)).toMatch(/Copy again before you delete[\s\S]*Copy again<\//)
+  })
+  it('ends the reason of rsync with a full stop, and keeps the warning apart from it', () => {
+    const p = progress('failed', 'rsync said: No space left on device (28)')
+    expect(ended(p, none).text).toContain('device (28). Before you')
+    expect(page(none, p)).toContain('device (28).</p>')
+    expect(page(none, p)).not.toContain('open Backup')
+  })
 })
 
 describe('the Slurm job of a copy', () => {
@@ -104,7 +135,7 @@ it('every end of a copy is told with these words', () => {
   expect(flow).toContain('const { title, text } = ended(p, r)')
   expect(flow).not.toMatch(/notices\.done/)
   for (const page of [desktop, phone]) {
-    expect(page).toContain('progress={b.progress}')
-    expect(page).toContain('onCopied={b.copied ? b.openCopy : undefined}')
+    expect(page).toContain('end={b.end}')
+    expect(page).toContain('copied={b.lastCopy} onCopied={b.openCopy}')
   }
 })

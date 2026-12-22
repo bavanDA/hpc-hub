@@ -2,7 +2,9 @@
 the scan, the trial run and the copy as the cluster would."""
 
 import json
+import os
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -80,10 +82,52 @@ def test_scan_plan_try_and_copy(env):
     assert res["copied_files"] == p["files"] and res["mismatches"] == 0 and res["verified"] == "checksum"
     assert (env.project / "from-scratch/runs/sweep/results/table.csv").exists()
     assert snapshot(env.scratch) == before
+    end = backup_copy.last_copy("wulver")
+    assert (end["copy_id"], end["result"]) == (started["id"], res)
 
     alerts = backup_reminders.alerts()
     assert alerts[0]["cluster"] == "wulver" and alerts[0]["title"].startswith("Scratch on Wulver")
     assert "—" not in alerts[0]["text"] and "–" not in alerts[0]["text"]
+
+
+def test_a_copy_whose_job_was_killed_ends_without_a_word(env, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(backup_copy, "clock", lambda: now[0])
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    backup_plan.make_plan("wulver", scan_id)
+    backup_copy.dry_run("wulver", scan_id)
+    p = backup_plan.make_plan("wulver", scan_id)
+    real = backup_copy._job
+    monkeypatch.setattr(backup_copy, "_job", lambda *a: real(*a).replace(
+        "\nstate copying", "\nstate copying\nkill -9 $$"))
+    backup_copy.start("wulver", scan_id, confirm=p["hash"])
+
+    def look(later, squeue="", state="copying"):
+        """The page looks again after so many seconds, while Slurm answers so."""
+        now[0] += later
+        (env.bin / "squeue").write_text(f"#!/bin/bash\n{squeue}\n")
+        got = backup_copy.progress("wulver", scan_id)
+        assert got["state"] == state, (now[0], got)
+        return got
+
+    look(0), look(100)  # just sent: Slurm may not list it yet
+    d = env.home / ".hpc-hub/backup" / scan_id
+    for name, at in (("dry", 200), ("copy", 100)):
+        os.utime(d / f"{name}.job_id", (time.time() - at,) * 2)
+    look(20), look(50)
+    look(11, "echo 'Unable to contact slurm controller' >&2; exit 1")  # no answer: it counts from the start again
+    look(11), look(50)
+    look(11, "echo RUNNING")
+    look(11), look(30), look(29)
+    got = look(1, state="failed")
+    assert "did not say how it ended" in got["detail"] and got["again"]
+    assert backup_copy.last_copy("wulver")["progress"] == got  # and the first page says the same
+    (d / "copy.state").write_text("done\n")  # its end is seen after all
+    look(1, state="done")
+    monkeypatch.setattr(backup_copy, "_job", real)
+    (env.bin / "sbatch").write_text("#!/bin/bash\necho 4243\n")
+    backup_copy.start("wulver", scan_id, confirm=p["hash"])  # another one is not taken for the dead one
+    look(1)
 
 
 def test_your_choices_are_kept_for_later_scans(env):

@@ -15,7 +15,7 @@ from hpc_hub.backup import copy, plan, scan
 from hpc_hub.backup.model import Destination, Purge
 from hpc_hub.core.config import ComputeProfile
 
-from .conftest import put, snapshot
+from .conftest import SBATCH, put, snapshot
 
 PURGE = Purge(days=30, basis="mtime")
 
@@ -298,10 +298,10 @@ def do(cluster, scan_id, p, mode, change=lambda script: script, before=lambda: N
     script = change(copy.script(mode, scan_id, str(cluster.scratch), p.dest, home, p.hash, ComputeProfile(),
                                 hardlinks=True, total_bytes=p.bytes))
     line = copy.start_command(scan_id, mode, script, plan.rules_json(p) if mode == "dry" else "")
-    write, submit = line.rsplit(" && ", 1)
+    write, submit = line.split(" && sbatch ")
     assert cluster.run(write).returncode == 0
     before()
-    assert cluster.run(f"cd {work(cluster, scan_id)} && {submit}").returncode == 0
+    assert cluster.run(f"cd {work(cluster, scan_id)} && sbatch {submit}").returncode == 0
     d = work(cluster, scan_id)
     why = (d / "copy.why").read_text() if (d / "copy.why").exists() else ""
     assert (d / "copy.state").read_text().strip() == ("tried" if mode == "dry" else "done"), why
@@ -666,8 +666,176 @@ def test_the_jobs_own_words_say_done_only_when_every_file_is_in_project(cluster,
     out = (d / "job.out").read_text()
     assert said in out and ("before you delete anything in scratch" in out) == (missing != "none")
     if missing == "all":
-        assert "Files that are not in project: 3." in out and not notes.exists()
+        assert "Files that are not in project: 3. Names: a.csv, b.csv, c.csv." in out and not notes.exists()
+        assert "copying again cannot bring them back" in out and "Copy again before" not in out
     else:
         assert (said in notes.read_text()) == (missing == "some")
     progress = copy.parse_progress(cluster.run(copy.progress_command(scan_id)).stdout)
     assert (progress.state == "failed") == (missing == "all") and progress.detail != "Done"
+    assert progress.again == (missing != "all")
+
+
+def last(cluster):
+    res = cluster.run(copy.last_command())
+    assert res.returncode == 0, res.stderr
+    return copy.parse_last(res.stdout)
+
+
+def test_the_last_copy_is_told_whatever_ran_after_it(cluster):
+    assert last(cluster) == {}
+    scan_id, p, _ = tried(cluster, "a.csv", "b.csv")
+    assert last(cluster) == {}  # a trial run is no copy
+    start = int(time.time())
+    result = do(cluster, scan_id, p, "copy")
+    got = last(cluster)
+    assert (got["copy_id"], got["progress"]["state"], got["result"]) == (scan_id, "done", result | {
+        k: v for k, v in got["result"].items() if k not in result})
+    assert start <= got["ended"] <= time.time() and (got["horizon"], got["everything"]) == (14, False)
+    do(cluster, scan_id, p, "dry")  # takes result.json away
+    other, _ = run_scan(cluster)
+    cluster.run(scan.cancel_command(other))
+    assert last(cluster) == got
+
+
+def test_the_last_copy_is_told_when_it_failed(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    do(cluster, scan_id, p, "copy")
+    (cluster.scratch / "a.csv").unlink()
+    (cluster.project / "from-scratch/a.csv").unlink()
+    assert "Names: a.csv." in failed_copy(cluster, scan_id, p, lambda: None)
+    do_dry = pytest.raises(AssertionError, do, cluster, scan_id, p, "dry")  # fails for the same reason
+    assert "a.csv" in str(do_dry.value)
+    got = last(cluster)
+    assert (got["copy_id"], got["progress"]["state"], got["progress"]["again"]) == (scan_id, "failed", False)
+    assert "Names: a.csv." in got["progress"]["detail"] and got["result"]["verified"] == ""
+
+
+def test_the_last_copy_of_an_earlier_version_is_its_result(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    do(cluster, scan_id, p, "copy", lambda script: script.replace("last-copy", "other"))
+    beside = work(cluster, scan_id).parent / "last-copy"
+    beside.unlink()
+    got = last(cluster)
+    assert (got["copy_id"], got["progress"]["state"], got["result"]["copied_files"]) == (scan_id, "done", 1)
+    assert abs(got["started"] - time.time()) < 600 and got["horizon"] == 14
+    beside.write_text("cut off")  # a full disk
+    with pytest.raises(RuntimeError, match="can not be read"):  # never the copy before, nor none
+        last(cluster)
+
+
+def shown(cluster):
+    got = last(cluster)
+    return got["copy_id"], "running" if got["running"] else got["progress"]["state"]
+
+
+def sent_before(d, seconds=100):
+    for name, at in (("dry", seconds + 5), ("copy", seconds)):
+        os.utime(d / f"{name}.job_id", (time.time() - at,) * 2)
+
+
+@pytest.mark.parametrize("squeue, seconds, state, gone", [
+    ("", 100, "copying", True), ("", 5, "copying", False), ("echo RUNNING", 100, "copying", False),
+    ("echo COMPLETING", 100, "copying", False), ("", 100, "verifying", True), ("", 100, "done", False),
+    ("echo 'slurm_load_jobs error: Invalid job id specified' >&2; exit 1", 100, "copying", True),
+    ("echo 'slurm_load_jobs error: Invalid job id specified' >&2; exit 1", 5, "copying", False),
+    ("echo 'Unable to contact slurm controller' >&2; exit 1", 100, "copying", False),
+    ("echo 'Invalid account or partition' >&2; exit 1", 100, "copying", False), ("exit 1", 100, "copying", False)])
+def test_a_copys_job_is_gone_only_when_slurm_says_so(cluster, squeue, seconds, state, gone):
+    d = cluster.home / ".hpc-hub/backup" / (scan_id := scan.new_id())
+    d.mkdir(parents=True)
+    for name, text in (("dry.job_id", "1"), ("copy.job_id", "2"), ("copy.state", state)):
+        (d / name).write_text(text + "\n")
+    sent_before(d, seconds)
+    (cluster.bin / "squeue").write_text(f"#!/bin/bash\n{squeue}\n")
+    out = cluster.run(copy.progress_command(scan_id, ask=True)).stdout
+    assert copy.is_gone(out) == gone and copy.parse_progress(out).state == state
+    assert not copy.is_gone(cluster.run(copy.progress_command(scan_id)).stdout)
+    os.utime(d / "dry.job_id")  # a trial run came after it: that one is not the copy
+    assert not copy.is_gone(cluster.run(copy.progress_command(scan_id, ask=True)).stdout)
+
+
+QUEUE = "#!/bin/bash\necho 4243\n"  # it takes the job, which waits
+
+
+@pytest.mark.parametrize("what, state", [
+    ("queued", "running"), ("queue unknown", "running"), ("killed", "failed"), ("stopped", "cancelled"),
+    ("ended by TERM", "cancelled"), ("fails, home full", "failed"), ("done, home full", "done"), ("refused", "failed"),
+    ("earlier version, queued", "running"), ("earlier version, killed", "failed"), ("earlier version, fails", "failed"),
+    ("earlier version, done", "done")])
+def test_a_newer_copy_is_never_shown_as_the_one_before_it(cluster, what, state):
+    """The older one is done, and the newer one has files that aren't in project."""
+    first, p, _ = tried(cluster, "a.csv")
+    do(cluster, first, p, "copy")
+    assert shown(cluster) == (first, "done")
+    scan_id, p, _ = tried(cluster, "a.csv", "new.csv")
+    assert shown(cluster) == (first, "done")
+    script = copy.script("copy", scan_id, str(cluster.scratch), p.dest, "", p.hash, ComputeProfile(),
+                         total_bytes=p.bytes)
+    d = work(cluster, scan_id)
+    if "queue" in what or what == "stopped":
+        (cluster.bin / "sbatch").write_text(QUEUE)
+        (cluster.bin / "squeue").write_text("#!/bin/bash\necho PENDING\n" if what != "queue unknown" else
+                                            "#!/bin/bash\necho no answer >&2\nexit 1\n")
+    elif what == "refused":
+        (cluster.bin / "sbatch").write_text("#!/bin/bash\necho no such queue >&2\nexit 1\n")
+    at = "\nstate copying"
+    add = {"killed": "\nkill -9 $$", "ended by TERM": "\nkill -TERM $$; sleep 1", "fails": '\nfail "no space"'}
+    for word, then in add.items():
+        if word in what:
+            script = script.replace(at, at + then, 1)
+    if "home full" in what:  # nothing new can be written beside the scans once the job runs
+        script = script.replace("> ../last-copy.$$", "> /nowhere/x")
+    if what.startswith("earlier version"):
+        script = script.replace("last-copy", "other")
+        write = f"cd {d} && echo copying > copy.state && sbatch --parsable copy.sbatch | tee copy.job_id"
+        (d / "result.json").unlink(missing_ok=True)
+        (d / "copy.sbatch").write_text(script)
+        time.sleep(0.02)
+        cluster.run(write)
+    else:
+        cluster.run(copy.start_command(scan_id, "copy", script))
+    if what == "stopped":
+        cluster.run(copy.cancel_command(scan_id))
+    if "killed" in what:  # just sent: Slurm may not list it yet
+        assert shown(cluster) == (scan_id, "running")
+        sent_before(d)
+    assert shown(cluster) == (scan_id, state)
+    assert last(cluster)["horizon"] == 14
+    assert ("did not take the job" in last(cluster)["progress"]["detail"]) == (what == "refused")
+    if state == "running":  # nor does a trial run that comes while it runs
+        cluster.run(copy.start_command(scan_id, "dry", "true"))
+        assert shown(cluster) == (scan_id, state)
+        return
+    if not what.startswith("earlier") and "home full" not in what:  # and a trial run takes nothing of it away
+        (cluster.bin / "sbatch").write_text(SBATCH)
+        do(cluster, scan_id, p, "dry")
+        assert shown(cluster) == (scan_id, state)
+
+
+def test_a_copy_is_not_started_when_nothing_can_be_kept_of_it(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    (work(cluster, scan_id).parent / "last-copy").mkdir()
+    (work(cluster, scan_id).parent / "last-copy" / "x").write_text("")
+    beside = work(cluster, scan_id).parent
+    beside.chmod(0o555)
+    try:
+        if os.access(beside, os.W_OK):
+            pytest.skip("root may write anywhere")
+        res = cluster.run(copy.start_command(scan_id, "copy", "true"))
+    finally:
+        beside.chmod(0o755)
+    assert res.returncode and not (work(cluster, scan_id) / "copy.job_id").exists()
+
+
+def test_of_two_copies_at_once_the_one_that_started_last_counts(cluster):
+    first, p, _ = tried(cluster, "a.csv")
+    second, q, _ = tried(cluster, "a.csv", "b.csv")
+    (cluster.bin / "sbatch").write_text(QUEUE)
+    (cluster.bin / "squeue").write_text("#!/bin/bash\necho RUNNING\n")
+    for scan_id, plan_ in ((first, p), (second, q)):
+        cluster.run(copy.start_command(scan_id, "copy", copy.script(
+            "copy", scan_id, str(cluster.scratch), plan_.dest, "", plan_.hash, ComputeProfile(), total_bytes=1)))
+    cluster.run(f"cd {work(cluster, first)} && bash copy.sbatch")
+    assert (work(cluster, first) / "copy.state").read_text() == "done\n" and shown(cluster) == (second, "running")
+    cluster.run(f"cd {work(cluster, second)} && bash copy.sbatch")
+    assert shown(cluster) == (second, "done") and last(cluster)["result"]["copied_files"] == 2

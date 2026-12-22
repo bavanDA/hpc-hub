@@ -151,6 +151,7 @@ export type Progress = {
   eta_s: number
   resubmits: number
   detail: string
+  again?: boolean  // false: it failed, and another copy can't help
 }
 
 export type CopyResult = {
@@ -170,6 +171,12 @@ export type CopyResult = {
   gone_count?: number
   notes_path: string
 }
+
+/** How a copy ended. One from before is told with when it did, or when it started: seconds since 1970, 0 not known. */
+export type CopyEnd = { progress: Progress; result: CopyResult | null; ended?: number; started?: number }
+/** What a copy's plan covers. */
+export type Covers = { horizon: number; everything: boolean }
+export type LastCopy = CopyEnd & Covers & { copy_id: string; running: boolean }
 
 export type Reminders = { enabled: boolean; days: number[]; time: string; horizon_days: number; next?: string }
 

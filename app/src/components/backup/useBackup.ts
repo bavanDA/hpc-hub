@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type {
-  BackupPolicy, Choice, CopyResult, Plan, PlanItem, Progress, Reminders, Scan, Summary,
+  BackupPolicy, Choice, CopyResult, LastCopy, Plan, PlanItem, Progress, Reminders, Scan, Summary,
 } from '../../types/backup'
 import { notify } from '../app/notify'
 import { noted } from '../report/recent'
-import { ended, hasResult } from './ended'
+import { ended } from './ended'
 import { leaveOutBiggest, planParams, scanRunning, watchedId, type Options } from './flow'
 import { keptFor, useKept } from './useKept'
 
@@ -20,11 +21,10 @@ export function useBackup(cluster: string, at = '') {
   const [summary, setSummary] = useState<Summary | null>(null)
   const [plan, setPlan] = useState<Plan | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
-  const [result, setResult] = useState<CopyResult | null>(null)
-  const [copied, setCopied] = useState(false)  // the last check has a copy that ended
+  const [lastCopy, setLastCopy] = useState<LastCopy | null>(null)
   const [reminders, setRemindersState] = useState<Reminders | null>(null)
-  const [options, setOptionsState] = useState<Options>({ horizon: 14, whole: false, everything: false,
-    codeToHome: false })
+  const [options, setOptionsState] = useState<Options>({ horizon: ref.current.covers?.horizon || 14, whole: false,
+    everything: ref.current.covers?.everything ?? false, codeToHome: false })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e))
@@ -42,14 +42,12 @@ export function useBackup(cluster: string, at = '') {
       const last = list.find((s) => s.id === ref.current.scan) ?? list[0]
       if (!last) return
       setScan(last)
-      setOptionsState((o) => ({ ...o, horizon: last.horizon || o.horizon }))
+      if (!ref.current.covers) setOptionsState((o) => ({ ...o, horizon: last.horizon || o.horizon }))
       if (ref.current.step === 'start' && scanRunning(last)) save({ step: 'scanning', scan: last.id })
       else if (at === 'plan' && last.state === 'done' && ['start', 'risk'].includes(ref.current.step)) {
         save({ step: 'plan', scan: last.id })  // a notice or banner about this scratch: straight to its plan
       }
       else if (!ref.current.scan) save({ scan: last.id })
-      call<CopyResult>('backup.result', { cluster, copy_id: last.id }).then((r) => live && setCopied(hasResult(r)))
-        .catch(noted('Backup: could not look for the last copy'))
     }).catch(noted('Backup: could not read the scans'))
     return () => { live = false }
   }, [cluster, save, at])
@@ -66,8 +64,8 @@ export function useBackup(cluster: string, at = '') {
       if (s.state === 'done') save({ step: 'risk' })
     }).catch(noted('Backup: could not read the scan'))
     look()
-    const t = setInterval(look, POLL_MS)
-    return () => { live = false; clearInterval(t) }
+    const timer = setInterval(look, POLL_MS)
+    return () => { live = false; clearInterval(timer) }
   }, [cluster, step, save])
 
   // what the last finished check found
@@ -80,16 +78,25 @@ export function useBackup(cluster: string, at = '') {
     return () => { live = false }
   }, [cluster, step, summary?.id])
 
-  // the last copy's end, for one who comes back to it: a notification sends people here
+  // how the last copy ended, of whichever check, for the first step
   useEffect(() => {
-    const copy_id = ref.current.copy
-    if (!cluster || step !== 'done' || result || !copy_id) return
+    if (!cluster || step !== 'start') return
     let live = true
-    Promise.all([call<Progress>('backup.progress', { cluster, copy_id }),
-      call<CopyResult>('backup.result', { cluster, copy_id })])
-      .then(([p, r]) => { if (live) { setProgress(p); setResult(r) } }).catch((e) => live && fail(e))
+    call<Partial<LastCopy>>('backup.last_copy', { cluster })
+      .then((c) => live && setLastCopy(c.copy_id ? c as LastCopy : null))
+      .catch((e) => live && setError(t('clusters.backup.start.noCopy', { why: e instanceof Error ? e.message : String(e) })))
     return () => { live = false }
-  }, [cluster, step, result])
+  }, [cluster, step])
+
+  // a copy that ended while its result could not be read: once more, for one who comes back to it
+  useEffect(() => {
+    const { end, copy: copy_id } = ref.current
+    if (!cluster || step !== 'done' || !end || end.result) return
+    let live = true
+    call<CopyResult>('backup.result', { cluster, copy_id })
+      .then((r) => live && save({ end: { ...end, result: r } })).catch((e) => live && fail(e))
+    return () => { live = false }
+  }, [cluster, step, save])
 
   const loadPlan = useCallback(async (changes: Choice[] = [], o: Options = options) => {
     if (!ref.current.scan) return null
@@ -128,21 +135,21 @@ export function useBackup(cluster: string, at = '') {
         if (p.state === 'cancelled') { save({ step: 'space', copy: '' }); return }
         const r = await call<CopyResult>('backup.result', { cluster, copy_id: id })
           .catch(() => null)  // quiet: rpc.ts keeps the failed call
-        if (!live) return
-        setResult(r)
-        save({ step: 'done' })
+        if (!live || ref.current.step !== 'copy') return  // two looks at once, on a slow connection: told once
+        save({ step: 'done', end: { progress: p, result: r } })
         const { title, text } = ended(p, r)
         notify(title, text, { kind: 'backup_done', page: 'backup', params: { cluster } })
           .catch(() => {})  // quiet: notify() keeps its own failure
       }
     }).catch(noted('Backup: could not follow the copy'))
     look()
-    const t = setInterval(look, POLL_MS)
-    return () => { live = false; clearInterval(t) }
+    const timer = setInterval(look, POLL_MS)
+    return () => { live = false; clearInterval(timer) }
   }, [cluster, step, watching, loadPlan, save])
 
   return {
-    step, policy, scan, summary, plan, progress, result, reminders, options, error, busy, copied,
+    step, policy, scan, summary, plan, progress, reminders, options, error, busy, lastCopy,
+    end: ref.current.end ?? null,
     tried: ref.current.tried, job: ref.current.job,
     setStep,
     clearError: () => setError(''),
@@ -152,9 +159,9 @@ export function useBackup(cluster: string, at = '') {
       try {
         const r = await call<{ id: string; job_id: string }>('backup.scan',
           { cluster, horizon_days: options.horizon, group: false, agent })
-        setSummary(null); setPlan(null); setResult(null); setProgress(null)
+        setSummary(null); setPlan(null); setProgress(null)
         setOptionsState((o) => ({ ...o, everything }))
-        save({ step: 'scanning', scan: r.id, copy: '', tried: '', job: r.job_id })
+        save({ step: 'scanning', scan: r.id, copy: '', tried: '', job: r.job_id, end: null, covers: null })
         setError('')
       } catch (e) { fail(e) } finally { setBusy(false) }
     },
@@ -195,7 +202,8 @@ export function useBackup(cluster: string, at = '') {
         const r = await call<{ copy_id: string; job_id: string }>('backup.start',
           { cluster, id: ref.current.scan, confirm: plan.hash })
         setProgress(null)
-        save({ step: 'copy', copy: r.copy_id, job: r.job_id })
+        save({ step: 'copy', copy: r.copy_id, job: r.job_id, end: null,
+          covers: { horizon: options.horizon, everything: options.everything } })
         setError('')
       } catch (e) { fail(e) } finally { setBusy(false) }
     },
@@ -207,12 +215,15 @@ export function useBackup(cluster: string, at = '') {
       try { setRemindersState(await call<Reminders>('backup.set_reminders', { cluster, ...r })) } catch (e) { fail(e) }
     },
     openCopy() {
-      if (!scan) return
-      setResult(null); setProgress(null)
-      save({ step: 'done', scan: scan.id, copy: scan.id })
+      if (!lastCopy) return
+      const { copy_id, running, horizon, everything, ...end } = lastCopy
+      setSummary(null); setPlan(null); setProgress(null)  // Copy again goes on with the check it was of
+      setOptionsState((o) => ({ ...o, horizon: horizon || o.horizon, everything }))
+      save({ step: running ? 'copy' : 'done', scan: copy_id, copy: copy_id, job: '', tried: '',
+        end: running ? null : end, covers: { horizon, everything } })
     },
     restart() {
-      setSummary(null); setPlan(null); setResult(null); setProgress(null)
+      setSummary(null); setPlan(null); setProgress(null)
       save({ step: 'start', copy: '', tried: '' })
     },
   }

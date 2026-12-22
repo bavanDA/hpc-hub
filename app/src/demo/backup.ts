@@ -1,15 +1,21 @@
 // The scan, trial run and copy take a few seconds each, so the progress screens show.
-import type { BackupAlert, BackupPolicy, Choice, Plan, PlanItem, Progress, Reminders, Scan } from '../types/backup'
+import type { BackupAlert, BackupPolicy, Choice, LastCopy, Plan, PlanItem, Progress, Reminders, Scan } from '../types/backup'
 import { plan as basePlan, result, summary } from './backup_data'
 
 const GB = 1024 ** 3
-// ?backup=full (project nearly full), tight (the copy doesn't fit), partial (busy files), mismatch: for design work
+// ?backup=full (project nearly full), tight (the copy doesn't fit), partial (busy files), mismatch, failed, lost: for design work
 const knob = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('backup') ?? ''
 const QUOTA = { full: 1640, tight: 1600 }[knob] ?? summary.destinations[0].quota_gb
 const RESULT = {
   ...result, busy: knob === 'partial' ? result.busy : [], mismatches: knob === 'mismatch' ? 3 : 0,
   failed: knob === 'partial' ? [{ path: 'misc/locked.bin', why: 'No read permission' }] : [],
 }
+const FAILED = {
+  failed: 'The copy stopped. rsync said: No space left on device (28)',
+  lost: `None of the files that the scan found are in ${summary.scratch} now. Files that are not in project: 4. Names: `
+    + 'runs/a.csv, runs/b.csv, runs/c.csv and 1 more. If scratch was emptied, copying again cannot bring them back. '
+    + 'Check scratch again.',
+}[knob]
 const later = <T>(value: () => T, ms = 300) => new Promise<T>((done, fail) => setTimeout(() => {
   try { done(value()) } catch (e) { fail(e) }
 }, ms))
@@ -77,6 +83,10 @@ function copyNow(id: string): Progress {
   const t = (Date.now() - copies[id]) / 1000
   const p = makePlan(id)
   const share = Math.min(t / 9, 1)
+  if (t >= 2 && FAILED) {
+    return { state: 'failed', done_bytes: 0, total_bytes: p.bytes, files_done: 0, files_total: p.files, eta_s: 0,
+      resubmits: 0, detail: FAILED, again: knob !== 'lost' }
+  }
   const state = t < 9 ? 'copying' : t < 11 ? 'verifying' : 'done'
   const done = state === 'copying' ? Math.round(p.bytes * share) : p.bytes
   const left = Math.max(Math.round((9 - t) * 40), 1)
@@ -123,6 +133,16 @@ export const answers: Record<string, unknown> = {
   'backup.result': ({ copy_id }: { copy_id: string }) => later(() => {
     const p = makePlan(copy_id)
     return { ...RESULT, copied_files: p.files, bytes: p.bytes }
+  }),
+  'backup.last_copy': () => later((): LastCopy | object => {
+    const [id] = Object.keys(copies).sort((a, b) => copies[b] - copies[a])
+    if (!id) return {}
+    const p = makePlan(id), progress = copyNow(id), at = Math.round(copies[id] / 1000)
+    const running = !['done', 'failed'].includes(progress.state)
+    return { copy_id: id, started: running ? at : 0, ended: running ? 0 : at + (FAILED ? 2 : 11), running, horizon: 14,
+      everything: false, progress, result: running || FAILED
+        ? { ...RESULT, copied_files: 0, bytes: 0, verified: '', busy: [], failed: [] }
+        : { ...RESULT, copied_files: p.files, bytes: p.bytes } }
   }),
   'backup.cancel': ({ id }: { id: string }) => later(() => {
     const s = scans.find((x) => x.id === id)

@@ -5,15 +5,17 @@ replaced one goes to .hpc-hub-replaced/<date>/ first."""
 import json
 import re
 import shlex
+from dataclasses import asdict
 
 from ..compute import slurm_args
 from ..compute.job_text import duration_text
 from ..core import applog
 from ..core.config import ComputeProfile
 from ..core.text import t
+from .listfilter import LOST
 from .model import Progress, Result
 from .plan import FROM_SCRATCH
-from .scan import _b64, folder, job_cancel_line, job_profile, remote_source
+from .scan import ID, ROOT, _b64, check_id, folder, job_cancel_line, job_profile, remote_source
 
 JOB_PREFIX = "hpc-hub-backup-copy-"
 COPY_MINUTES = 12 * 60
@@ -22,6 +24,8 @@ RESUBMITS = 5
 CHECKSUM_UP_TO = 500 * 1024 ** 3  # above this the check compares size and date instead of every byte
 SPACE_MARGIN = 0.95
 STATES = ("filtering", "trying", "tried", "copying", "verifying", "resubmitted", "done", "failed", "cancelled")
+ENDS = STATES[-3:]
+SETTLE = 60  # seconds in which Slurm may not list a new job yet, or another machine not show what a job wrote last
 
 CHANGES = "--out-format=%i %n"  # what would change, and its name alone (-i adds where a link points)
 DIFFER = ("differ.out", "differ-home.out")
@@ -101,11 +105,13 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         f"HASH={shlex.quote(plan_hash)}",
         'cd "$DIR" || exit 1',
         'state() { echo "$1" > copy.state.tmp && mv -f copy.state.tmp copy.state; }',
-        'fail() { printf %s "$1" > copy.why; state failed; ' + (  # the job's output, for the Jobs page
-            'echo "The copy did not finish. $1 Copy again before you delete anything in scratch."; ' if mode == "copy"
-            else "") + 'exit 1; }',
-        'js() { python3 -I -c \'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))\' '
-        '"$1" "$2"; }',
+        *([_keep(scan_id)] if mode == "copy" else []),
+        'fail() { printf %s "$1" > copy.why; ' + (  # the job's output, for the Jobs page
+            'keep failed "$1"; state failed; case "$1" in '
+            f'*"{LOST}"*) echo "The copy did not finish. $1 Look at what is in project before you delete anything in '
+            'scratch.";; *) echo "The copy did not finish. $1 Copy again before you delete anything in scratch.";; '
+            'esac; ' if mode == "copy" else "state failed; ") + 'exit 1; }',
+        JS,
         ": > list.why",
         'why() { if [ -s list.why ]; then cat list.why; else echo "$1"; fi; }',  # listfilter.py's own reason
         # the destination: a from-scratch folder, never inside scratch
@@ -165,7 +171,7 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         f'> copy.job_id && echo $((N + 1)) > resubmits && state resubmitted; '
         f'else fail "The copy needs more time than {RESUBMITS} jobs. Start it again later."; fi; exit 0; }}',
         "trap resubmit USR1",
-        "trap '[ -n \"$PID\" ] && kill \"$PID\" 2>/dev/null; state cancelled; exit 1' TERM",
+        "trap '[ -n \"$PID\" ] && kill \"$PID\" 2>/dev/null; keep stopped \"\"; state cancelled; exit 1' TERM",
         f"STAMP={stamp}",
         "state copying",
         ": > copy.err",
@@ -232,10 +238,79 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         "  echo",
         '} >> "$DEST/BACKUP-NOTES.md"',
         'echo "$SAID"',
+        'keep done ""',
         "state done",
         "",
     ]
     return "\n".join(lines)
+
+
+JS = ("js() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], \"\"))' "
+      '"$1" "$2"; }')
+
+
+def _keep(scan_id: str) -> str:
+    """keep STATE WHY: what is known of this copy, beside the scans, where a trial run or a new check takes nothing of
+    it away: its id, state (started, done, failed, stopped), time, the plan's horizon and scope, why, its result. The
+    last copy is the one that started last: one that ends later writes nothing over it."""
+    return ('keep() { w=$(head -c 20 ../last-copy 2>/dev/null); [ "$1" = started ] || [ ${#w} -lt 20 ] || '
+            f'[ "$w" = {check_id(scan_id)} ] || return 0; '
+            f'{{ printf "%s\\037" {scan_id} "$1" "$(date +%s)" '
+            '"$(js rules.json horizon 2>/dev/null)" "$(js rules.json scope 2>/dev/null)" '
+            '"$(printf %s "$2" | tr -d "\\036\\037")"; [ "$1" != done ] || cat result.json; } > ../last-copy.$$ && '
+            'mv -f ../last-copy.$$ ../last-copy; }')
+
+
+# in the copy's folder. queued, gone, or unknown: Slurm can't be asked, or the job is so new that it may not list it yet
+ASKED = ("asked() { i=$(cat copy.job_id 2>/dev/null); "
+         "a=$(( $(date +%s) - $(date -r copy.job_id +%s 2>/dev/null || echo 0) )); "
+         'if [ -z "$i" ] || q=$(timeout 10 squeue -h -j "$i" -o %T 2>&1); then '
+         '[ -z "$q" ] || { echo queued; return; }; '
+         'else case "$q" in *"nvalid job id"*) ;; *) echo unknown; return;; esac; fi; '
+         f'[ "$a" -ge {SETTLE} ] && echo gone || echo unknown; }}')
+# the folder's files are the copy's only while no trial run came after it
+IS_COPY = '[ "$(ls -1t copy.job_id dry.job_id 2>/dev/null | head -n 1)" = copy.job_id ]'
+
+
+def last_command() -> str:
+    """The last copy: what was kept of it, whether its job is in the queue, what the job said itself, and its result.
+    A copy of an earlier version, which kept nothing, counts when it started after that."""
+    return (f'cd "$HOME"/{ROOT} 2>/dev/null || exit 0; {JS}; {ASKED}; q=; '
+            'f=$(ls -1t last-copy */copy.sbatch 2>/dev/null | while read -r f; do [ "$f" != last-copy ] || break; '
+            'grep -q last-copy "$f" || { echo "$f"; break; }; done); '
+            'if [ -n "$f" ]; then d=${f%/*}; printf "%s\\037" "$d" started "$(date -r "$f" +%s)" '
+            '"$(js "$d/rules.json" horizon 2>/dev/null)" "$(js "$d/rules.json" scope 2>/dev/null)" ""; '
+            'elif [ -f last-copy ]; then d=$(head -c 20 last-copy); cat last-copy; else exit 0; fi; printf "\\036"; '
+            f'if cd "./$d" 2>/dev/null; then asked; if {IS_COPY}; then '
+            f'printf "\\036"; {PROGRESS_FILES}; printf "\\036"; cat result.json 2>/dev/null; fi; fi; true')
+
+
+def parse_last(text: str) -> dict:
+    """{copy_id, started and ended (seconds since 1970, 0 when not known), running, horizon, everything, progress,
+    result}, or {} when there was no copy. One that ended without a word comes as failed."""
+    if not text.strip():
+        return {}
+    kept, job, said, own = (text.split("\x1e") + ["", "", ""])[:4]
+    parts = kept.split("\x1f", 6)
+    if len(parts) != 7 or not ID.fullmatch(parts[0]) or parts[1] not in ("started", "done", "failed", "stopped"):
+        raise RuntimeError(t("backend.backup.lastUnreadable"))
+    copy_id, state, at, horizon, scope, why, result = parts
+    job, running, ended = job.strip(), False, state in ("done", "failed")
+    if state == "started":  # what the job said, when it could not write it beside the scans
+        p = parse_progress(said)
+        if p.state == "done" and own.strip():
+            result = own
+        elif job in ("queued", "unknown") and p.state not in ENDS:
+            running = True
+        elif p.state not in ("failed", "cancelled"):
+            p = no_word()
+    else:
+        p = Progress(state="cancelled" if state == "stopped" else state)
+        p.detail, p.again = why if state == "failed" else detail(p), LOST not in why
+    when = int(at) if at.isdigit() else 0
+    return {"copy_id": copy_id, "started": 0 if ended else when, "ended": when if ended else 0, "running": running,
+            "horizon": int(horizon) if horizon.isdigit() else 0, "everything": scope == "everything",
+            "progress": asdict(p), "result": asdict(parse_result(result))}
 
 
 def start_command(scan_id: str, mode: str, job: str, rules: str = "") -> str:
@@ -250,28 +325,51 @@ def start_command(scan_id: str, mode: str, job: str, rules: str = "") -> str:
                   "rm -f dry.json"]
     steps += [f"printf %s {shlex.quote(_b64(job))} | base64 -d > {mode}.sbatch",
               "rm -f result.json copy.why resubmits", f"echo {'trying' if mode == 'dry' else 'copying'} > copy.state",
+              *([JS, _keep(scan_id), 'keep started ""'] if mode == "copy" else []),  # not submitted when it can't
               f"sbatch --parsable {mode}.sbatch | tee {'dry' if mode == 'dry' else 'copy'}.job_id"]
+    if mode == "copy":
+        steps.append('{ [ -s copy.job_id ] || { keep failed "The cluster did not take the job."; '
+                     "echo failed > copy.state; false; }; }")
     return " && ".join(steps)
 
 
 def cancel_command(scan_id: str) -> str:
     d = folder(scan_id)
     jobs = "; ".join(job_cancel_line(f"{d}/{mode}.job_id", f"{JOB_PREFIX}{mode}-{scan_id}") for mode in ("copy", "dry"))
-    return f"{jobs}; echo cancelled > {d}/copy.state"
+    return (f'{jobs}; echo cancelled > {d}/copy.state; u=$(printf "\\037"); '
+            f'cd "$HOME"/{ROOT} && r=$(cat last-copy 2>/dev/null) && '
+            f'case "$r" in "{scan_id}${{u}}started${{u}}"*) '
+            f'printf %s "{scan_id}${{u}}stopped${{r#"{scan_id}${{u}}started"}}" > last-copy.$$ && '
+            'mv -f last-copy.$$ last-copy;; esac')
 
 
-def progress_command(scan_id: str) -> str:
-    d = folder(scan_id)
-    return (f"cd {d} 2>/dev/null || exit 0; cat copy.state 2>/dev/null; printf '\\037'; "
-            "tail -c 4000 copy.progress 2>/dev/null; printf '\\037'; cat filter.json 2>/dev/null; printf '\\037'; "
-            "cat resubmits 2>/dev/null; printf '\\037'; cat copy.why 2>/dev/null; true")
+PROGRESS_FILES = ("cat copy.state 2>/dev/null; printf '\\037'; "
+                  "tail -c 4000 copy.progress 2>/dev/null; printf '\\037'; "
+                  "cat filter.json 2>/dev/null; printf '\\037'; "
+                  "cat resubmits 2>/dev/null; printf '\\037'; cat copy.why 2>/dev/null")
+
+
+def progress_command(scan_id: str, ask: bool = False) -> str:
+    """ask: also whether a copy's job is still in the queue, asked before its files are read (see is_gone)."""
+    asks = f"{ASKED}; w=; q=; if {IS_COPY}; then w=$(asked); fi; " if ask else ""
+    return (f"cd {folder(scan_id)} 2>/dev/null || exit 0; {asks}{PROGRESS_FILES}; "
+            + ("printf '\\036%s' \"$w\"; " if ask else "") + "true")
+
+
+def is_gone(text: str) -> bool:
+    """Slurm has the copy's job no more, and the job wrote no end that can be read yet."""
+    return text.rpartition("\x1e")[2].strip() == "gone" and parse_progress(text).state not in ENDS
+
+
+def no_word() -> Progress:
+    return Progress(state="failed", detail=t("backend.backup.noWord"))
 
 
 PROGRESS = re.compile(r"([\d,]+)\s+(\d+)%\s+\S+\s+(\d+):(\d\d):(\d\d)(?:\s+\(xfr#(\d+), (?:ir|to)-chk=(\d+)/(\d+)\))?")
 
 
 def parse_progress(text: str) -> Progress:
-    parts = (text.split("\x1f") + ["", "", "", "", ""])[:5]
+    parts = (text.split("\x1e")[0].split("\x1f") + ["", "", "", "", ""])[:5]
     state = parts[0].strip() or "copying"
     p = Progress(state=state if state in STATES else "failed")
     try:
@@ -290,6 +388,7 @@ def parse_progress(text: str) -> Progress:
         p.done_bytes, p.files_done = p.total_bytes, p.files_total
     p.resubmits = int(parts[3].strip()) if parts[3].strip().isdigit() else 0
     p.detail = parts[4].strip() if p.state == "failed" else detail(p)
+    p.again = LOST not in p.detail
     return p
 
 

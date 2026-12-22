@@ -544,3 +544,61 @@ def test_a_trial_run_does_not_say_that_a_file_that_waited_is_in_project(tmp_path
     with pytest.raises(SystemExit):
         b.make_lists(mode="dry")
     assert "Files that are not in project: 1." in (b.out / "list.why").read_text()
+
+
+def test_a_file_that_the_check_could_not_read_and_that_went_is_missing(tmp_path, monkeypatch):
+    """Project has the same size and date, and nobody could compare the two before the job ended."""
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    put(b.dest / "d/b")
+    b.make_lists(mode="copy")
+    real = os.lstat
+
+    def lstat(path, *a, **k):
+        if str(path) == str(b.scratch / "d/b"):
+            raise PermissionError(13, "Permission denied")
+        return real(path, *a, **k)
+    with monkeypatch.context() as m:
+        m.setattr(listfilter.os, "lstat", lstat)
+        b.check()
+    went(b, "d/b")
+    assert b.job()["gone"] == ["d/b"]
+
+
+def test_a_file_that_changed_since_the_scan_and_went_during_the_second_copy_is_missing(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    put(b.dest / "d/b")  # as the scan saw it, from an earlier backup
+    put(b.scratch / "d/b", "newer text", OLD + 100)
+    b.make_lists(mode="copy")
+    assert b.check() == [["d/b"], []]
+    went(b, "d/b")
+    assert b.result()["gone"] == ["d/b"]
+
+
+def test_a_link_that_became_a_file_and_was_copied_is_there_when_it_goes(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    names = b.out / "files.list0"
+    names.write_bytes(names.read_bytes().replace(b"\x1ff\x1fd/b", b"\x1fl\x1fd/b"))  # the scan saw a link
+    for name in ("d/a", "d/b"):
+        put(b.dest / name)
+    assert b.job()["copied_files"] == 2
+    went(b, "d/b")
+    r = b.job()
+    assert (r["gone"], r["copied_files"]) == ([], 2)
+
+
+@pytest.mark.parametrize("files, said", [
+    (["d/a"], "Files that are not in project: 1. Names: d/a."),
+    (["a", "b\nc", "d", "e", "f"], "Files that are not in project: 5. Names: a, b?c, d and 2 more."),
+    ([os.fsdecode(b"r\xe9s")], "Files that are not in project: 1. Names: r?s.")])
+def test_a_job_that_stops_names_the_first_files_and_says_that_copying_again_is_no_help(tmp_path, files, said):
+    try:
+        b = Backup(tmp_path, {f: "project" for f in files})
+    except OSError:
+        pytest.skip("this disk refuses names that are not UTF-8")
+    went(b, *files)
+    why = b.job()
+    assert said in why and "If scratch was emptied, copying again cannot bring them back." in why
+    b.scratch.rename(tmp_path / "away")  # not mounted: it may come back
+    assert said in b.job() and "again cannot" not in b.job()
