@@ -263,7 +263,23 @@ def verdict(output: str, code: int, who: str, vpn: bool = False) -> Result:
     return Result("unfinished", who, last)
 
 
+def ssh_takes(user: str, host: str) -> bool:
+    """Whether this computer's ssh takes the user name: since October 2026 OpenSSH refuses CAMPUS\\jdoe ("remote
+    username contains invalid characters"), and Ubuntu's older versions do too. ssh -G connects nowhere."""
+    if "\\" not in user:
+        return True
+    try:
+        p = subprocess.run(["ssh", "-G", "-F", "none", "-l", user, "--", host], capture_output=True, text=True,
+                           errors="replace", timeout=10, stdin=subprocess.DEVNULL, env=ssh_bridge.clean_env(),
+                           **no_window())
+    except (OSError, subprocess.TimeoutExpired):  # quiet: no ssh here, which starting it says better
+        return True
+    return p.returncode == 0
+
+
 def test(key: MyKey, user: str, host: str, port: int, who: str, vpn: bool = False, command: str = "true") -> Result:
+    if not ssh_takes(user, host):
+        return Result("no_ssh", who)  # none that can do it: the caller goes on with asyncssh, as Connect does
     try:
         p = subprocess.run(test_argv(key, user, host, port, command), capture_output=True, text=True,
                            errors="replace", timeout=40, stdin=subprocess.DEVNULL, env=ssh_bridge.clean_env(),

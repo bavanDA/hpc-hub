@@ -74,6 +74,8 @@ def save(projects: list[Project], path: Path = PROJECTS_FILE, stamp: bool = True
         lines.append("[[projects]]")
         lines += [f"{k} = {toml_value(v)}" for k, v in asdict(p).items()]
         lines.append("")
+    if not projects:
+        lines.append("projects = []\n")  # none, said: a file with nothing in it is a damaged one
     settings_file.write(path, "\n".join(lines), "projects", list)
 
 

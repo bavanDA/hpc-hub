@@ -202,12 +202,14 @@ def saving(path: Path):
             os.close(fd)
 
 
-def write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str | bytes) -> None:
+    """Save text whole or not at all, byte for byte the same on every system (Windows' text mode adds \\r)."""
+    raw = text if isinstance(text, bytes) else text.encode("utf-8")
     with saving(path):
         tmp = tmp_beside(path)
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(text)
+            with open(tmp, "wb") as f:
+                f.write(raw)
                 f.flush()
                 # on the disk before it takes the old file's place: a power cut right after left a file of NULs
                 os.fsync(f.fileno())

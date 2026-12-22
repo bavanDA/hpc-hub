@@ -139,7 +139,7 @@ def _names() -> dict[str, str]:
         return {k: v for k, v in found.items() if isinstance(v, str)}
     except FileNotFoundError:  # quiet: this computer has a keyring, or nothing is saved yet
         pass
-    except (OSError, ValueError, AttributeError) as e:  # only usernames: you are asked for them again
+    except (ValueError, AttributeError) as e:  # only usernames: you are asked for them again
         applog.note(f"keyring: {path} can't be read: {type(e).__name__}: {e}")
     return {}
 
@@ -157,6 +157,7 @@ def _set_name(attrs: dict, username: str) -> None:
             names[_account(attrs)] = username
         if names != before:
             write_atomic(path, json.dumps(names, indent=1) + "\n")
+            path.chmod(0o600)
 
 
 def save(cluster_id: str, kind: str, login: Login) -> None:

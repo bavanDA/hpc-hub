@@ -12,7 +12,7 @@ from hpc_hub.core import config, settings_file, toml_file
 from hpc_hub.projects import store
 
 DAMAGED = [b"\0" * 50, b"[clusters", b"\xff\xfe", b'a = "x', b"clusters = 3\napp = 3\nprojects = 3\n",
-           b"a=" + b"[" * 5000]
+           b"a=" + b"[" * 5000, b"", b"\n", b"\r\n", b"# only this\n", b"other = 1\n"]
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +50,7 @@ def test_the_last_good_settings_come_back(tmp_path, raw):
     path.write_bytes(raw)
     assert config.load(path)[-1].host == "lab.example.edu"
     assert (tmp_path / "clusters.toml.damaged").read_bytes() == raw
-    assert tomllib.loads(path.read_text())["clusters"]["srv-lab"]["host"] == "lab.example.edu"
+    assert tomllib.loads(path.read_bytes().decode())["clusters"]["srv-lab"]["host"] == "lab.example.edu"
     assert "went back to your last good settings" in setup.notices()[0]
 
 
@@ -61,6 +61,69 @@ def test_a_file_that_was_fine_at_the_start_is_the_good_copy(tmp_path):
     assert config.load_app(path).appearance == "dark"
     path.write_bytes(b"\0" * 9)
     assert config.load_app(path).appearance == "dark"
+
+
+def test_windows_line_ends_stay_as_they_are(tmp_path):
+    """The good copy and the restored file are the same bytes: \\r\\n written in text mode on Windows became \\r\\r\\n,
+    which TOML refuses."""
+    path = tmp_path / "app.toml"
+    raw = b'[app]\r\nappearance = "dark"\r\n'
+    path.write_bytes(raw)
+    config.load_app(path)
+    assert settings_file.good_copy(path).read_bytes() == raw
+    path.write_bytes(b"\0")
+    assert config.load_app(path).appearance == "dark" and path.read_bytes() == raw
+    config.save_app(config.load_app(path), path)
+    assert b"\r" not in path.read_bytes()
+
+
+@pytest.mark.parametrize("raw", [b"", b"\0" * 9, b"# HPC Hub settings.\n"])
+def test_an_empty_or_damaged_file_never_replaces_the_good_copy(tmp_path, raw, monkeypatch):
+    path = tmp_path / "clusters.toml"
+    config.save(with_server(), path)
+    good = settings_file.good_copy(path).read_bytes()
+    monkeypatch.setattr(settings_file, "_copied", set())  # the next start
+    path.write_bytes(raw)
+    config.load(path)
+    assert settings_file.good_copy(path).read_bytes() == good == path.read_bytes()
+
+
+@pytest.mark.parametrize("raw", [b"# HPC Hub projects\n", b"# HPC Hub projects\r\n", None])
+def test_a_list_with_no_projects_in_it_is_no_damage(tmp_path, raw):
+    path = tmp_path / "projects.toml"
+    store.save([store.Project("thesis", "wulver", "/home/jdoe/thesis")], path)
+    if raw is None:
+        store.save([], path)
+    else:  # as an older version saved it
+        path.write_bytes(raw)
+    settings_file._copied.clear()
+    assert store.load(path) == [] and setup.notices() == [] and not list(tmp_path.glob("*.damaged*"))
+
+
+@pytest.mark.parametrize("which", ["the file", "its good copy"])
+def test_what_cant_be_read_just_now_is_never_saved_over(tmp_path, monkeypatch, which):
+    """Read as empty, the next save lost every project (another program had the file open for a moment)."""
+    path = tmp_path / "projects.toml"
+    store.save([store.Project("thesis", "wulver", "/home/jdoe/thesis")], path)
+    held = path if which == "the file" else settings_file.good_copy(path)
+    if held != path:
+        path.write_bytes(b"\0damaged")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    real = type(path).read_bytes
+
+    def busy(self):
+        if self == held:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real(self)
+    monkeypatch.setattr(type(path), "read_bytes", busy)
+    with pytest.raises(OSError, match="can't be read right now: Permission denied"):
+        store.load(path)
+    if held == path:
+        with pytest.raises(OSError, match="can't be read right now"):
+            store.save([], path, stamp=False)
+    monkeypatch.undo()
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+    assert [p.name for p in store.load(path)] == ["thesis"]
 
 
 def test_two_damaged_files_are_both_kept(tmp_path):

@@ -132,7 +132,7 @@ def dumps(clusters: list[ClusterConfig]) -> str:
         data.pop("id")
         table(out, f"clusters.{c.id}", data)
         out.append("")
-    return "\n".join(out)
+    return "\n".join(out if clusters else [*out, "[clusters]", ""])
 
 
 def save(clusters: list[ClusterConfig], path: Path = CONFIG_FILE) -> None:

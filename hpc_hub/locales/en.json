@@ -6883,7 +6883,7 @@
       "defaults": "Your settings file {file} was damaged, so HPC Hub started with its default settings. The damaged file is kept as {kept}.",
       "leftDamagedGood": "Your settings file {file} is damaged and couldn't be repaired. HPC Hub uses your last good settings for now.",
       "leftDamaged": "Your settings file {file} is damaged and couldn't be repaired. HPC Hub uses its default settings for now.",
-      "cantRead": "Your settings file {file} can't be read: {error}. HPC Hub uses your last good settings, or its defaults, for now."
+      "cantRead": "Your settings file {file} can't be read right now: {error}. Nothing in it was changed. Try again."
     },
     "core": {
       "diskFull": "The disk on this computer is full. Free some space, then try again.",
@@ -8033,7 +8033,8 @@
         "title": "Put the key on {host}",
         "added": "Your SSH key is on {host} now. Go back to the Add a server window and press Add server.",
         "there": "Your SSH key was on {host} already. Go back to the Add a server window and press Add server.",
-        "failed": "Your SSH key couldn't be added. The lines above say why."
+        "failed": "Your SSH key couldn't be added. The lines above say why.",
+        "backslash": "The ssh program on this computer doesn't take a user name with a backslash. Put the key on {host} yourself, as shown here."
       }
     },
     "people": {

@@ -1,8 +1,10 @@
 """Add a server (api/methods/servers.py): keys, Check, putting the key there, add and remove, and what a server
 without Slurm leaves out everywhere else. Made-up names only; nothing reaches a real host, ~/.ssh or the keyring."""
 
+import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -24,7 +26,7 @@ from hpc_hub.api.methods import (
 )
 from hpc_hub.connect.session import ClusterSession
 from hpc_hub.connect.state import State
-from hpc_hub.core import config, credentials, my_key
+from hpc_hub.core import config, credentials, my_key, ssh_async
 from hpc_hub.core.text import t
 
 PROBE_OUT = "@os Ubuntu 24.04.1 LTS\n@cores 32\n@mem 131595532\n@gpu NVIDIA A100-SXM4-80GB\n" \
@@ -449,17 +451,59 @@ def test_addresses_that_are_none_are_refused(bad):
         servers._address(bad, 22, "jdoe")
 
 
-@pytest.mark.parametrize("host", ["lab_gpu", "2001:db8::7", "fe80::1%eth0", "lab."])
+CARD = "lo0" if sys.platform == "darwin" else "eth0"  # macOS leaves out a network card it doesn't have
+
+
+@pytest.mark.parametrize("host", ["lab_gpu", "2001:db8::7", f"fe80::1%{CARD}", "lab."])
 @pytest.mark.parametrize("user", ["CAMPUS\\jdoe", "jdoe+lab"])
 def test_openssh_reads_them_as_the_host_and_the_user(host, user, key):
-    """OpenSSH's own reading (ssh -G connects nowhere): what was typed is the host and the user, nothing else."""
+    """OpenSSH's own reading (ssh -G connects nowhere): what was typed is the host and the user, nothing else. A name
+    with a backslash is read so by some versions and refused by others (my_key.ssh_takes)."""
     if not shutil.which("ssh"):
         pytest.skip("no ssh here")
     argv = my_key.test_argv(key, user, *servers._address(host, 22, user)[:2])
     said = subprocess.run(["ssh", "-G", "-F", "none", *argv[1:-1]], capture_output=True, text=True, timeout=20)
+    assert my_key.ssh_takes(user, host) is (said.returncode == 0), said.stderr
+    if "\\" in user and said.returncode:
+        assert "invalid characters" in said.stderr and not said.stdout
+        return
     got = dict(x.split(" ", 1) for x in said.stdout.splitlines() if " " in x)
     assert (got["user"], got["hostname"]) == (user, host), said.stderr
     assert got.get("proxycommand", "none") == "none"
+
+
+def _ssh_that(monkeypatch, tmp_path, refuses: bool) -> None:
+    """An ssh first on the PATH that takes a backslash in a user name, or refuses it as OpenSSH's newer versions do."""
+    ssh = tmp_path / "bin" / "ssh"
+    ssh.parent.mkdir()
+    refused = "echo 'remote username contains invalid characters' >&2; exit 255"
+    ssh.write_text(f"#!/bin/sh\ncase \"$*\" in *\\\\*) {refused if refuses else 'exit 0'};; esac\nexit 0\n")
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{ssh.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in ssh is a shell script")
+def test_check_signs_in_with_a_backslash_where_ssh_refuses_one(h, sshd, key, monkeypatch, tmp_path):
+    """OpenSSH on Ubuntu 24.04 and Fedora 45 refuses CAMPUS\\jdoe: such a server couldn't be added there, and Check
+    only said the sign-in didn't finish. Connecting never used that ssh."""
+    _ssh_that(monkeypatch, tmp_path, refuses=True)
+    sshd.takes_keys = True
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"agent_path": None, "config": []})  # with the key you picked
+    got = servers.check("127.0.0.1", sshd.port, "CAMPUS\\jdoe", key.path)
+    assert got["ok"], got
+    assert set(sshd.users) == {"CAMPUS\\jdoe"} and got["machine"]["cores"] >= 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in ssh is a shell script")
+@pytest.mark.parametrize("refuses", [True, False])
+def test_putting_the_key_there_says_when_ssh_refuses_the_name(h, key, monkeypatch, tmp_path, refuses):
+    _ssh_that(monkeypatch, tmp_path, refuses)
+    if refuses:
+        with pytest.raises(ValueError, match="with a backslash. Put the key on lab.example.edu yourself"):
+            servers.copy_key_terminal("lab.example.edu", 22, "CAMPUS\\jdoe", key.path)
+    else:
+        assert "CAMPUS\\jdoe" in servers.copy_key_terminal("lab.example.edu", 22, "CAMPUS\\jdoe", key.path)["argv"]
+    assert servers.copy_key_terminal("lab.example.edu", 22, "jdoe", key.path)["argv"][0] == "ssh"
 
 
 def test_a_servers_settings_take_the_same_addresses_and_names(h, key):

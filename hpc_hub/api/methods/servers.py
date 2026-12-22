@@ -166,7 +166,8 @@ def _check_json(result: my_key.Result, host: str) -> dict:
 @method("servers.check", slow=True)
 def check(host: str, port: int, user: str, key: str) -> dict:
     """Sign in with only this key and no questions, and read what the server is (core/machine.py PROBE). Where
-    there is no ssh program (the phone), through asyncssh, which answers nothing it is asked."""
+    there is no ssh program (the phone), or it doesn't take the user name, through asyncssh, which answers nothing it
+    is asked."""
     host, port, user = _address(host, port, user)
     k = _key(key)
     result = my_key.test(k, user, host, port, host, command=machine.PROBE)
@@ -210,6 +211,8 @@ def copy_key_terminal(host: str, port: int, user: str, key: str) -> dict:
     """The Terminal tab that puts the key on the server: {argv, title}, for tabs.openCommand. Its argv is told to
     the window (ssh.ON_TERMINAL), which starts only an argv the backend made."""
     host, port, user = _address(host, port, user)
+    if not my_key.ssh_takes(user, host):
+        raise ValueError(t("backend.servers.putKey.backslash", host=host))
     argv = copy_key_argv(host, port, user, _public_line(_key(key)))
     for told in ssh.ON_TERMINAL:
         told(argv)

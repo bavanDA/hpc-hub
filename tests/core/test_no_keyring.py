@@ -100,3 +100,19 @@ def test_a_locked_keyring_is_still_an_error(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="locked"):
         credentials.save("wulver", SSH, Login("jdoe", "pw"))
     assert not (tmp_path / credentials.NAMES).exists()
+
+
+def test_names_that_cant_be_read_just_now_are_never_saved_over(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    names = tmp_path / credentials.NAMES
+    credentials._set_name(credentials._attrs("wulver", "ssh"), "jdoe")
+    before = names.read_bytes()
+    assert names.stat().st_mode & 0o777 == 0o600
+
+    def busy(self, *a, **k):
+        raise PermissionError(13, "Permission denied")
+    with monkeypatch.context() as m:
+        m.setattr(type(names), "read_text", busy)
+        with pytest.raises(OSError):
+            credentials._set_name(credentials._attrs("yale", "ssh"), "jd1")
+    assert names.read_bytes() == before
