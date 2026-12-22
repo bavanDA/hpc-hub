@@ -202,6 +202,10 @@ def body(width: int = 1600, height: int = 900) -> str:
     return f"""set -u
 umask 077
 d="$HOME/{DIR}/$SLURM_JOB_ID"
+if [ "$(printf %s "$d/vnc.sock" | wc -c)" -gt 107 ]; then  # all a Unix socket's path has room for
+  echo "@@error The path of your home folder is too long for the desktop: $HOME"
+  exit 1
+fi
 mkdir -p "$d"
 chmod 700 "$d"  # also when it was there already, or the home folder hands down its own rights
 vnc=""

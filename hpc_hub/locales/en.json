@@ -396,6 +396,7 @@
     },
     "name": "HPC Hub",
     "alreadyOpen": "HPC Hub is already open",
+    "cantStart": "HPC Hub can't start",
     "backendStopped": {
       "title": "HPC Hub stopped working in the background.",
       "text": "Pages can't load or save until it runs again. Your jobs on the clusters keep running.",
@@ -7110,6 +7111,7 @@
       "noVault": "No safe place to keep passwords here (no vault key)",
       "notYourFolder": "{path} is not your own folder. Remove it and start HPC Hub again",
       "anotherOpen": "Another HPC Hub is open. Close it, and this one carries on by itself.",
+      "runtimeTooDeep": "The folder for its sockets has a name that is too long: {path}. Set XDG_RUNTIME_DIR to a shorter folder, or to none, and open HPC Hub again.",
       "saveWaited": "{path} wasn't saved: another HPC Hub was still saving there after {seconds} s. Try again"
     },
     "settings": {

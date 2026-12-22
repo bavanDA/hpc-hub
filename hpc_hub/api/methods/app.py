@@ -23,7 +23,7 @@ def version() -> dict:
     return {"version": app_version(), "fix": running(), "build": built_as()}
 
 
-@method("app.bye")
+@method("app.bye", now=True)
 def bye() -> None:
     """The window is closing (app/src-tauri/src/backend.rs stop): the log says it closed, not that it died."""
     from ...core import applog
@@ -34,7 +34,7 @@ WINDOW = "window: "  # how the window's lines start in the log
 WINDOW_LINE_MAX = 1000  # characters of one window line the log keeps
 
 
-@method("app.log")
+@method("app.log", now=True)
 def log(line: str) -> None:
     """One of the window's error lines (app/src/components/report/diskLog.ts) for HPC Hub's own log, so a tester's
     problems outlive a crash or a restart (2026-12-07). Scrubbed here as well as in the window (core/scrub.py): the
@@ -48,7 +48,7 @@ def log(line: str) -> None:
     flat = " | ".join(part.strip() for part in clean.splitlines() if part.strip())
     if len(flat) > WINDOW_LINE_MAX:
         flat = flat[:WINDOW_LINE_MAX] + " (cut)"
-    applog.note(WINDOW + flat)
+    applog.later(WINDOW + flat)  # never waits: the window's next line is read after this one (server.py NOW)
 
 
 @method("clusters.list")
@@ -60,10 +60,13 @@ def clusters() -> list[dict]:
 
 @method("app.status")
 def status() -> dict:
-    """blocked: another HPC Hub is open, so this one leaves the clusters alone."""
+    """blocked: another HPC Hub is open, so this one leaves the clusters alone. here: no other one, something on this
+    computer keeps it from starting (the message says what)."""
     from ...core import single
     from ..hub import hub
-    return {"blocked": hub().blocked, "message": single.MESSAGE if hub().blocked else ""}
+    h = hub()
+    here = {"here": True} if h.blocked and h.why != single.MESSAGE else {}
+    return {"blocked": h.blocked, "message": h.why if h.blocked else "", **here}
 
 
 @method("app.ready_to_sleep")

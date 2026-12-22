@@ -72,7 +72,7 @@ pub fn backend_stopped(webview: tauri::Webview, backend: State<Backend>) -> Resu
 }
 
 /// The banner's Restart: a new backend in place of the one that stopped. The page loads again after it, so all it
-/// shows comes from the new one. Off the main thread: stopping can take up to 2 s.
+/// shows comes from the new one. Off the main thread: stopping can take up to 4 s.
 #[tauri::command]
 pub async fn backend_restart(webview: tauri::Webview, app: AppHandle) -> Result<(), String> {
     crate::ipc::app_window(&webview)?;
@@ -282,7 +282,11 @@ pub fn stop(app: &AppHandle) {
     end(&backend.now());
 }
 
-/// Stops one backend process as asked (its end is then no crash), killed after 2 s.
+/// What a backend gets to stop by itself: more than it gives its running calls (server.py CLOSE_WAIT, 2 s), or it is
+/// killed as it writes its log's last line and before its unpacked files are removed.
+const STOP_WAIT: Duration = Duration::from_secs(4);
+
+/// Stops one backend process as asked (its end is then no crash), killed after STOP_WAIT.
 fn end(backend: &Process) {
     backend.stopping.store(true, Ordering::SeqCst);
     {
@@ -296,12 +300,15 @@ fn end(backend: &Process) {
         stdin.take();
     }
     let mut child = applog::lock(&backend.child, "the backend process");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + STOP_WAIT;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => return,
             Ok(None) if Instant::now() > deadline => {
-                applog::note("the backend took over 2 s to stop: killed");
+                applog::note(&format!(
+                    "the backend took over {} s to stop: killed",
+                    STOP_WAIT.as_secs()
+                ));
                 if let Err(e) = child.kill() {
                     applog::note(&format!("the backend couldn't be killed: {e}"));
                 }

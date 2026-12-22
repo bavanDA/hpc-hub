@@ -7,7 +7,9 @@
   PATH (brew install coreutils findutils gnu-sed grep gnu-tar util-linux rsync), and are skipped without them.
 """
 
+import getpass
 import os
+import shutil
 import sys
 import tempfile
 import weakref
@@ -22,7 +24,12 @@ for _name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_H
 # The runtime folder too (the VPN's note, SSH sockets, the app's lock): a test that ended the phone's tunnels
 # deleted the real vpn-wulver.json, so the running HPC Hub lost its VPN: it couldn't pick it up or stop it, and
 # signed in to a second one (2026-12-06). A short name: Unix sockets go in it.
-os.environ["XDG_RUNTIME_DIR"] = str(_HOME / "run")
+_OURS: list[Path] = []  # short folders beside the usual ones, which nothing else clears (pytest_unconfigure)
+_RUN = _HOME / "run"
+if sys.platform != "win32" and len(os.fsencode(_RUN / "hpc-hub/askpass-app.sock")) > 103:  # a deep TMPDIR
+    _OURS.append(Path(tempfile.mkdtemp(prefix="hpchub-tests-", dir="/tmp")))
+    _RUN = _OURS[-1] / "run"
+os.environ["XDG_RUNTIME_DIR"] = str(_RUN)
 # And the home folder: a stand-in cluster is the local bash, so its "home" was the person's real one in every test that
 # didn't set HOME. The tests' made-up projects were saved in the real ~/.hpc-hub/projects.json (the list every HPC Hub
 # of yours shares), and a later test read them back (2026-12-22: a run of an earlier test run was listed).
@@ -261,9 +268,41 @@ def _name(path: Path) -> str:
     return path.relative_to(HERE).as_posix() if path.is_relative_to(HERE) else ""
 
 
+def _short_base() -> str | None:
+    """Linux: a short folder for the tests' own ones when pytest's usual one is too deep for a Unix socket, whose path
+    may take 107 characters; None when it fits. 2026-12-22: with a TMPDIR of its own and more than 10 workers it was
+    108, and two tests failed that passed alone."""
+    room = 107 - len("/run/hpc-hub/askpass-app.sock") - len("/") - 33  # a test's own folder: 30 of its name, a number
+    temp = os.environ.get("PYTEST_DEBUG_TEMPROOT") or tempfile.gettempdir()
+    try:
+        user = getpass.getuser()
+    except (KeyError, OSError):  # quiet: a user id without a name, which pytest calls so too
+        user = "unknown"
+    if len(f"{temp}/pytest-of-{user}/pytest-999/popen-gw99") <= room:
+        return None
+    _BASE.append(Path(tempfile.mkdtemp(prefix="hh", dir=temp if len(f"{temp}/hh12345678/popen-gw99") <= room
+                                       else "/tmp")))
+    return str(_BASE[-1])
+
+
+_BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if exitstatus == 0:
+        _OURS.extend(_BASE)
+
+
+def pytest_unconfigure(config):
+    for folder in _OURS:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def pytest_configure(config):
     if MACOS and not config.option.basetemp:  # Unix socket paths may not pass 104 characters
         config.option.basetemp = f"/tmp/hpc-hub-tests-{os.getuid()}"
+    if not WINDOWS and not config.option.basetemp:  # a worker of pytest-xdist has its own already
+        config.option.basetemp = _short_base()
     config.addinivalue_line("markers", "posix: needs a POSIX system (bash, coreutils, Unix sockets)")
     config.addinivalue_line("markers", "gnu: the stand-in cluster needs GNU tools (macOS: Homebrew's, first in PATH)")
     config.addinivalue_line("markers", "keyring_backends: may call credentials' real backend functions "

@@ -14,20 +14,26 @@ import math
 import os
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
-from ..core import text
+from ..core import applog, text
 from . import recent
 
 METHODS: dict[str, Callable] = {}
 SLOW: set[str] = set()  # methods that may wait minutes: they get the slow pool
 
 
-def method(name: str, slow: bool = False, slurm: bool = False):
+NOW: set[str] = set()  # methods that run as their line is read, on no pool
+
+
+def method(name: str, slow: bool = False, slurm: bool = False, now: bool = False):
     """Register a function the UI may call by name, with keyword params. slow: it may wait a long time (a question
     to you, a node from the queue, a long command), so it runs on the slow pool and never holds a quick call up.
+    now: it runs before the next line is read, so it must never wait: what the window says just before it closes
+    (its bye, a line for the log), which behind 16 waiting calls or on a busy computer wasn't done in CLOSE_WAIT.
     slurm: only a cluster with Slurm has it (jobs, usage, backup...): on a server without Slurm it raises
     backend.servers.noSlurm before it runs (hub.needs_slurm); its first parameter is the cluster."""
     def add(fn):
@@ -43,6 +49,7 @@ def method(name: str, slow: bool = False, slurm: bool = False):
             SLOW.add(name)
         else:
             SLOW.discard(name)
+        (NOW.add if now else NOW.discard)(name)
         return run
     return add
 
@@ -122,20 +129,26 @@ class Server:
         self.send({"jsonrpc": "2.0", "method": "event", "params": {"name": name, "data": data}})
 
     def handle(self, line: str) -> None:
+        """One line from the window. Nothing here may wait, on the log neither: the window's next write would, too."""
         try:
             msg = json.loads(line)
         except (ValueError, RecursionError) as e:  # never the line itself in the log: it may hold a password
             # RecursionError: nested deeper than Python's limit; it ended serve(), and the window got no answers
-            sys.stderr.write(f"rpc: a line from the window ({len(line)} characters) isn't JSON: {e}\n")
+            applog.later(f"rpc: a line from the window ({len(line)} characters) isn't JSON: {e}")
             self.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
             return
         if not isinstance(msg, dict) or "method" not in msg:
             self.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}})
             return
-        pool = self.slow_pool if isinstance(msg["method"], str) and msg["method"] in SLOW else self.pool
-        pool.submit(self._call, msg)
+        name = msg["method"] if isinstance(msg["method"], str) else ""
+        if name in NOW:
+            self._call(msg, applog.later)
+            return
+        (self.slow_pool if name in SLOW else self.pool).submit(self._call, msg)
 
-    def _call(self, msg: dict) -> None:
+    def _call(self, msg: dict, say: Callable[[str], object] | None = None) -> None:
+        """say: where an error goes, instead of stderr."""
+        say = say or sys.stderr.write
         rid, name, params = msg.get("id"), msg["method"], msg.get("params") or {}
         fn = METHODS.get(name)
         if fn is None:
@@ -145,7 +158,7 @@ class Server:
                 reply = {"result": fn(**params) if isinstance(params, dict) else fn(*params)}
             except Exception as e:  # noqa: BLE001 - every failure goes back to the UI
                 trace = traceback.format_exc()
-                sys.stderr.write(trace)
+                say(trace)
                 message = text.message(e)  # a Text keeps its key, so the app can say it in its language
                 # ref: the UI keeps it with the error it shows, so a bug report can send this traceback
                 ref = recent.note(name, str(message), trace)
@@ -159,7 +172,7 @@ class Server:
             try:
                 self.send({"jsonrpc": "2.0", "id": rid, **reply})
             except Exception as e:  # noqa: BLE001 - 2026-12-06: on a pool's thread this went nowhere, the UI waited
-                sys.stderr.write(f"rpc: the answer to {name} couldn't be sent:\n{traceback.format_exc()}")
+                say(f"rpc: the answer to {name} couldn't be sent:\n{traceback.format_exc()}")
                 try:  # an answer that can't be put in JSON: the UI gets an error instead of waiting for good
                     self.send({"jsonrpc": "2.0", "id": rid,
                                "error": {"code": -32603, "message": text.t("backend.app.answerNotSent", error=str(e))}})
@@ -171,11 +184,13 @@ class Server:
             if line.strip():
                 self.handle(line)
         # the window closed (stdin ended): let the next HPC Hub take over now, and give what still runs a moment.
-        # The window kills only the launcher of a frozen backend after 2 s, so waiting for every call here kept
-        # the lock, and a new window said "already open" (2026-12-01)
+        # The window kills only the launcher of a frozen backend (backend.rs STOP_WAIT, longer than CLOSE_WAIT), so
+        # waiting for every call here kept the lock, and a new window said "already open" (2026-12-01)
         for fn in self.on_close:
             fn()
         done = threading.Thread(target=lambda: (self.pool.shutdown(wait=True), self.slow_pool.shutdown(wait=True)),
                                 daemon=True)
+        end = time.monotonic() + CLOSE_WAIT
         done.start()
-        done.join(CLOSE_WAIT)
+        applog.written(CLOSE_WAIT)  # the window's last lines
+        done.join(max(0.0, end - time.monotonic()))

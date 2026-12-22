@@ -27,6 +27,7 @@ server.on_close.append(window_gone)  # the last step of a Reset or Uninstall
 hub.start(server.emit)
 health.start()
 server.serve(window)
+applog.let_go_if_stuck()
 atexit._run_exitfuncs()  # what quitting does anyway (vpn_android stops the tunnels it started)
-sys.stderr.flush()
+applog.flush()
 os._exit(0)  # the window is gone: nothing left behind (health checks, reconnects) may sign in after it

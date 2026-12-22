@@ -2,6 +2,7 @@ import ast
 import io
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import threading
@@ -132,6 +133,38 @@ def test_a_quick_call_answers_while_every_slow_worker_waits():
         s.pool.shutdown(wait=True)
         s.slow_pool.shutdown(wait=True)
     assert all(_answers(out)[f"w{i}"]["result"] == "done" for i in range(4))
+
+
+def test_the_windows_last_words_wait_for_no_other_call(monkeypatch):
+    """The window's lines and its bye come just before it closes. Behind calls that wait on a cluster, or on a busy
+    computer, they were never read, and the log said the window crashed."""
+    from hpc_hub.api.methods import app  # noqa: F401 - its methods registered
+    from hpc_hub.core import applog
+    waits, said = threading.Event(), []
+    monkeypatch.setattr(applog, "note", lambda line, at="": said.append(line))
+    monkeypatch.setattr(applog, "bye", lambda: said.append("bye"))
+    method("test.quick_waits")(lambda: waits.wait(60))
+    s = Server(out=io.StringIO(), workers=1, slow_workers=1)
+    try:
+        s.handle('{"jsonrpc":"2.0","method":"test.quick_waits"}')
+        for i in range(20):
+            s.handle(json.dumps({"jsonrpc": "2.0", "method": "app.log", "params": {"line": f"line {i}"}}))
+        s.handle('{"jsonrpc":"2.0","method":"app.bye"}')
+        assert "bye" in said  # done already
+        assert applog.written(60)  # though the other call still waits
+        assert [x for x in said if x != "bye"] == [f"window: line {i}" for i in range(20)]  # in their order
+    finally:
+        waits.set()
+
+
+def test_the_window_waits_longer_than_a_closing_backend_takes():
+    """Both waited 2 s: with a call still running, the window killed the backend as it wrote its log's last line."""
+    from hpc_hub.api import server
+    from hpc_hub.core import applog
+    rust = (pathlib.Path(__file__).parents[2] / "app/src-tauri/src/backend.rs").read_text(encoding="utf-8")
+    window = re.search(r"^const STOP_WAIT: Duration = Duration::from_secs\((\d+)\);", rust, re.M)
+    assert window and int(window[1]) >= server.CLOSE_WAIT + 2
+    assert int(window[1]) > server.CLOSE_WAIT + 3 * applog.END_WAIT  # with a log that hangs, too
 
 
 def test_slow_calls_answer_errors_and_notifications_as_quick_ones_do():
