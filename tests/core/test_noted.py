@@ -580,7 +580,8 @@ def test_a_copy_that_cant_be_stopped_is_not_called_cancelled(two, monkeypatch):
                                                        stdin=subprocess.DEVNULL, start_new_session=True, **kw)
     for on_cluster in (True, False):
         if on_cluster:
-            monkeypatch.setattr(files_copy, "_cp_command", lambda s, d: f"{noted.SH}\nhh_note $$; exec sleep 60")
+            monkeypatch.setattr(files_copy, "_cp_command",
+                                lambda *a: f'{noted.SH}\necho "PID:$(hh_note $$)"; exec sleep 60')
             work = partial(files_copy._on_cluster, ssh=two, src_path="a", dst_dir="b")
         else:
             monkeypatch.setattr(transfer, "rsync_command",
@@ -590,13 +591,14 @@ def test_a_copy_that_cant_be_stopped_is_not_called_cancelled(two, monkeypatch):
         t = files_copy.Transfer("1", "x", "cluster")
         threading.Timer(1, t.progress.cancelled.set).start()
         files_copy._run(t, work)
-        assert "couldn't be stopped" in t.status and t.json()["finished"] and not t.json()["cancelled"]
+        assert "may still go on" in t.status and t.json()["finished"] and not t.json()["cancelled"]
 
 
 def test_the_copies_say_which_program_they_are(two, tmp_path):
     (tmp_path / "a").write_text("x")
+    (tmp_path / "s").mkdir()
     (tmp_path / "d").mkdir()
     first = two.on("login01", files_copy._cp_command(str(tmp_path / "a"), str(tmp_path / "d"))).stdout.splitlines()[0]
-    assert first.split()[0] == "login01" and first.split()[1].isdigit()
-    first = two.on("login01", transfer.rsync_command(str(tmp_path / "a"), str(tmp_path / "d"))).stdout.splitlines()[0]
+    assert first.startswith("PID:login01 ") and len(first.split()) == 3
+    first = two.on("login01", transfer.rsync_command(str(tmp_path / "s"), str(tmp_path / "d"))).stdout.splitlines()[0]
     assert first.startswith("PID:login01 ") and len(first.split()) == 3

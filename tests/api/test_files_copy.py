@@ -113,7 +113,7 @@ def test_globus_copy_polls_until_done(h, monkeypatch):
     last = _wait(h, tid)
     args, kw = client.submitted[0]
     assert args[:4] == ("col-wulver", "/home/jdoe/proj", "col-yale", "/home/jdoe/in/proj") and args[5] is True
-    assert kw == {"sync_level": 2, "skip": ["big"]}
+    assert kw == {"sync_level": 0, "skip": ["big"]}
     assert last["status"] == "Done · 5.0 kB · 4 files" and last["done"] == 4 and not last["error"]
     statuses = [d["status"] for n, d in h.events if n == "transfer"]
     assert "Counting files · 0 bytes" in statuses and "Copying · 2.0 kB · 1 of 4 files · 1.0 kB/s" in statuses
@@ -159,10 +159,10 @@ def test_cancel_a_copy_through_laptop(h, tmp_path, monkeypatch):
     started = threading.Event()
     real = copies.transfer.copy
 
-    def slow(src, s, dst, d, progress, on_update, skip, total):
+    def slow(src, s, dst, d, progress, on_update, *rest):
         started.set()
         progress.cancelled.wait(5)
-        return real(src, s, dst, d, progress, on_update, skip, total)
+        return real(src, s, dst, d, progress, on_update, *rest)
     monkeypatch.setattr(copies.transfer, "copy", slow)
     (tmp_path / "x.txt").write_text("x")
     tid = copies.copy("wulver", str(tmp_path / "x.txt"), "yale", str(tmp_path / "out"), folder=False)["id"]
@@ -208,7 +208,7 @@ def test_copy_on_one_cluster_copies_and_can_be_stopped(tmp_path, monkeypatch):
     assert (tmp_path / "dst" / "src" / "a.txt").read_text() == "hi" and t.status == "Done"
 
     monkeypatch.setattr(copies, "_cp_command",  # a copy that takes long
-                        lambda s, d: f"{noted.SH}\nsleep 30 & hh_note $!; wait $!")
+                        lambda *a: f'{noted.SH}\nsleep 30 & echo "PID:$(hh_note $!)"; wait $!')
     t2 = copies.Transfer("2", "x", "cluster")
     threading.Timer(0.5, t2.progress.cancelled.set).start()
     start = time.time()
@@ -227,6 +227,7 @@ def test_copying_again_picks_up_where_it_stopped(tmp_path):
     line = copies._cp_command(str(src) + "/", str(dst))
     assert subprocess.run(["bash", "-c", line], capture_output=True, text=True).returncode == 0
     (dst / "src" / "sub" / "a").write_text("ONE")  # rsync only sends what changed: same size and time stay
+    line = copies._cp_command(str(src) + "/", str(dst), answer="replace")
     os.utime(dst / "src" / "sub" / "a", (os.path.getatime(src / "sub" / "a"), os.path.getmtime(src / "sub" / "a")))
     (src / "b").write_text("two")
     assert subprocess.run(["bash", "-c", line], capture_output=True, text=True).returncode == 0

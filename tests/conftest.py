@@ -130,7 +130,8 @@ GNU_TOOLS = {
         "test_a_folder_that_closed_is_named_with_its_reason", "test_a_scratch_that_is_not_there_is_no_finished_copy",
         "test_files_that_went_are_counted_and_named", "test_the_counts_are_of_all_files_not_of_the_list",
         "test_a_folder_where_scratch_has_a_file_is_told_and_the_rest_comes", "test_a_full_project_is_said",
-        "test_the_time_limit_is_heard_while_the_copy_is_checked", "test_an_earlier_version_reads_the_new_lists")),
+        "test_the_time_limit_is_heard_while_the_copy_is_checked", "test_an_earlier_version_reads_the_new_lists",
+        "test_a_file_that_changed_during_the_copy_goes_where_its_folder_goes")),
     *(f"api/test_schedules_api.py::{t}" for t in (  # the stand-in Slurm's sed -i, the script's date -d
         "test_a_schedule_an_older_hpc_hub_saved_gets_the_new_script_once",
         "test_an_old_schedule_slurm_refuses_keeps_waiting_says_why_and_is_tried_again",
@@ -291,7 +292,7 @@ def pytest_collection_modifyitems(config, items):
             if WINDOWS:
                 item.add_marker(pytest.mark.skip(reason="posix: the stand-in cluster is the local bash and "
                                                         "Unix tools; runs on Linux"))
-        if MACOS and test in GNU_TOOLS:
+        if MACOS and (test in GNU_TOOLS or item.get_closest_marker("gnu")):
             item.add_marker(pytest.mark.gnu)
             if not GNU_PATH:
                 item.add_marker(pytest.mark.skip(reason="gnu: the stand-in cluster needs GNU tools (brew install "

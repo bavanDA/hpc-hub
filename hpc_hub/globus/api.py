@@ -14,6 +14,9 @@ from .signin import AUTH, REDIRECT
 
 TRANSFER = "https://transfer.api.globus.org/v0.10"
 KEY = ("globus", "tokens")
+# sync_level by the answer for a name that is taken there (files/place.py): 0 only sends files that aren't there, 3
+# those whose content differs (2, "newer here", would leave one that is newer there as it is without a word)
+SYNC = {"": 0, "skip": 0, "replace": 3}
 
 
 class GlobusError(Exception):
@@ -302,7 +305,7 @@ class Globus:
 
     def submit(self, src: str, src_path: str, dst: str, dst_path: str, label: str, recursive: bool,
                sync_level: int | None = None, skip: list[str] | None = None) -> str:
-        """sync_level 2: only files that are new or newer there. skip: folder names left out (at any depth)."""
+        """sync_level: see SYNC. skip: folder names left out (at any depth)."""
         token = self._token()
         sid = _http("GET", f"{TRANSFER}/submission_id", token)["value"]
         safe_label = re.sub(r"[^A-Za-z0-9 ._,\-()]", " ", label).strip()[:128] or "HPC Hub transfer"
@@ -311,7 +314,8 @@ class Globus:
                 "DATA": [{"DATA_TYPE": "transfer_item", "source_path": src_path,
                           "destination_path": dst_path, "recursive": recursive}]}
         if skip:
-            body["filter_rules"] = [{"DATA_TYPE": "filter_rule", "method": "exclude", "type": "dir", "name": n}
+            body["filter_rules"] = [{"DATA_TYPE": "filter_rule", "method": "exclude", "type": "dir",
+                                     "name": re.sub(r"([*?[])", r"[\1]", n)}  # itself, not a pattern
                                     for n in skip]
         return _http("POST", f"{TRANSFER}/transfer", token, body=body)["task_id"]
 

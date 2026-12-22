@@ -5,7 +5,7 @@ import posixpath
 from dataclasses import asdict
 
 from ...core.text import t
-from ...files import remote_fs
+from ...files import place, remote_fs
 from ..hub import hub
 from ..server import method
 
@@ -91,18 +91,36 @@ def delete(cluster: str, path: str) -> None:
 
 
 @method("files.zip", slow=True)
-def make_zip(cluster: str, path: str) -> None:
-    remote_fs.make_zip(hub().connected(cluster).ssh, path)
+def make_zip(cluster: str, path: str) -> str:
+    """An archive of path next to it; its name: a new one when that is taken."""
+    return remote_fs.make_zip(hub().connected(cluster).ssh, path)
 
 
 @method("files.zip_many", slow=True)
-def zip_many(cluster: str, paths: list[str], name: str) -> None:
-    """Several files or folders of one folder into one archive, name.zip in that folder."""
+def zip_many(cluster: str, paths: list[str], name: str) -> str:
+    """Several files or folders of one folder into one archive, name.zip in that folder; the name it got."""
     if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
         raise ValueError("paths: a list of paths")
-    remote_fs.zip_many(hub().connected(cluster).ssh, paths, name)
+    return remote_fs.zip_many(hub().connected(cluster).ssh, paths, name)
+
+
+@method("files.taken")
+def taken(cluster: str, folder: str, names: list[str]) -> list[dict]:
+    """Which of names are in folder already, to ask what to do with them before a copy or an upload."""
+    ssh = hub().connected(cluster).ssh
+    return [asdict(x) for x in place.taken(ssh, remote_fs.expand(ssh, folder), names)]
+
+
+@method("files.taken_inside", slow=True)
+def taken_inside(cluster: str, path: str) -> dict:
+    """The files in an archive that are in its folder already, to ask before unpacking; count: with those past the
+    names given."""
+    names, count = place.taken_inside(hub().connected(cluster).ssh, path)
+    return {"names": names, "count": count}
 
 
 @method("files.extract", slow=True)
-def extract(cluster: str, path: str) -> None:
-    remote_fs.extract(hub().connected(cluster).ssh, path)
+def extract(cluster: str, path: str, answers: dict[str, str] | None = None, others: str = "") -> None:
+    """Unpack an archive where it is. answers: replace, keep or skip for each file that is there already; others: for
+    those not in answers. One without an answer stops it before anything is written."""
+    place.extract(hub().connected(cluster).ssh, path, answers, others)

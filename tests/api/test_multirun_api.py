@@ -180,7 +180,8 @@ def copies(world, monkeypatch):
     """The Projects page's copy, recorded: the data a run's setup leaves to HPC Hub goes through it."""
     done = []
 
-    def copy(id, to, into="~", how="laptop", skip=None, chats=None, size=0):
+    def copy(id, to, into="~", how="laptop", skip=None, chats=None, size=0, exists=""):
+        assert exists == "skip"  # the folder git made is there: only what it left out is added
         if to == "sdsc":
             raise RuntimeError("Globus needs a collection for Expanse")
         done.append((id, to, into, how, skip, chats))
@@ -367,7 +368,8 @@ def agent_copy(world, monkeypatch):
         started.append(kw)
         if kw["how"] in world.broken_routes:
             raise RuntimeError("Globus said no")
-        return {"id": files_copy.start("copy", kw["how"], world.work).id}
+        assert kw["exists"] == "replace"  # what the question says
+        return {"id": files_copy.start("copy", kw["how"], world.work).id, "name": kw["src_path"].split("/")[-1]}
     world.broken_routes, world.work = set(), lambda t: None
     monkeypatch.setattr(files_copy, "copy", fake_copy)
     return SimpleNamespace(world=world, client=client, started=started, files_copy=files_copy)
