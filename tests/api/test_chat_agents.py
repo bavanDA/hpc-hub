@@ -70,7 +70,8 @@ def test_a_new_chat_tells_its_folder_before_its_file_is_there(hub, monkeypatch, 
     assert asked == []
 
 
-SCREEN = {"busy": False, "background": False, "mode": "ask", "ask": None, "ready": True, "box": True, "draft": ""}
+SCREEN = {"busy": False, "background": False, "mode": "ask", "ask": None, "ready": True, "box": True, "draft": "",
+          "at": {"box": "›"}}
 
 
 def test_a_message_to_chatgpt_reads_codexs_screen_and_types_into_codex(hub, monkeypatch):
@@ -92,10 +93,33 @@ def test_chatgpt_is_named_when_a_message_cant_go(hub, monkeypatch):
     assert hub.ran == []
 
 
+def test_an_agent_that_left_only_its_shell_takes_nothing_and_continue_is_offered(hub, monkeypatch):
+    monkeypatch.setattr(chat_view, "screen", lambda *a, **k: {"ended": True, "busy": False, "box": False, "ask": None})
+    for act in (lambda: chat.send("wulver", CLAUDE, "hi"), lambda: chat.mode("wulver", CLAUDE, "plan")):
+        with pytest.raises(RuntimeError, match="Claude has ended here, so nothing was sent. Press Continue"):
+            act()
+    assert chat.stop("wulver", CLAUDE) == {"stopped": False}
+    assert chat.key("wulver", CLAUDE, "escape") == {"pressed": False} == chat.key("wulver", CLAUDE, "mode")
+    assert hub.ran == []
+
+
+def test_keys_go_only_to_a_box_that_shows(hub, monkeypatch):
+    monkeypatch.setattr(chat.time, "sleep", lambda s: None)
+    look = dict(SCREEN, busy=True, box=False)
+    del look["at"]
+    monkeypatch.setattr(chat_view, "screen", lambda *a, **k: look)
+    with pytest.raises(RuntimeError, match="Nothing was sent. Look in the terminal"):
+        chat.send("wulver", CLAUDE, "hi")
+    with pytest.raises(RuntimeError, match="not stopped"):
+        chat.stop("wulver", CLAUDE)
+    assert chat.key("wulver", CLAUDE, "mode") == {"pressed": False} and hub.ran == []
+
+
 def test_stop_and_keys_go_to_codex(hub, monkeypatch):
     question = {"question": "Run this?", "options": [{"key": "move:+1", "label": "Yes"}]}
-    monkeypatch.setattr(chat_codex, "screen", lambda *a, **k: dict(SCREEN, busy=True, ask=question))
+    monkeypatch.setattr(chat_codex, "screen", lambda *a, **k: dict(SCREEN, busy=True))
     assert chat.stop("wulver", CODEX) == {"stopped": True} and hub.ran[-1].endswith("Escape")
+    monkeypatch.setattr(chat_codex, "screen", lambda *a, **k: dict(SCREEN, busy=True, ask=question))
     # a key the question on screen doesn't have is not pressed: it would pick something nobody saw
     assert chat.key("wulver", CODEX, "move:+2", ask=chat_ask.ask_id(question)) == {"pressed": False, "changed": True}
     assert hub.ran[-1].endswith("Escape") and len(hub.ran) == 1
@@ -134,7 +158,8 @@ def test_antigravity_modes_switch_on_its_own_screen(hub, monkeypatch):
 
 
 def test_an_agy_question_is_answered_with_its_number(hub, monkeypatch):
-    question = {"question": "Allow?", "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "No"}]}
+    question = {"question": "Allow?", "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "No"}],
+                "pane": "Allow?"}
     monkeypatch.setattr(chat_agy, "screen", lambda *a, **k: {"ask": question})
     chat.key("wulver", AGY, "2", "n0042", ask=chat_ask.ask_id(question))
     assert hub.ran[-1].startswith("ssh") and hub.ran[-1].endswith(" 2'")

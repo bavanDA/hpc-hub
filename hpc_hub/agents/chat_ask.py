@@ -21,6 +21,7 @@ import unicodedata
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
+from . import chat_live
 
 MARK = re.compile(r"^([\s│|]*)[❯›→▶>](?=\s)")  # the picked choice: where it is says nothing about what is asked
 CHANGED = "hpchub: the screen shows something else"  # what guarded() says when the rows are gone
@@ -134,16 +135,20 @@ def answers(session: str, ask: dict, line: str, node: str = "") -> str:
 
 def guarded(session: str, rows: str, line: str, node: str = "", last: bool = False) -> str:
     """line (keys for the session, without its node) run only while rows still show in the pane (last: as its last
-    ones), one right after the other on the cluster. rows "": always."""
+    ones) and the agent itself is in front there (chat_live), one right after the other on the cluster."""
     if not rows:
-        return tmux.on(node, line)
+        raise ValueError("no rows to look for: nothing may be pressed")
     target = shlex.quote(session + ":")
     want = base64.b64encode(rows.encode()).decode()
     # in a shell of its own: "exit" there never ends the shell kept open on the cluster
     check = (f"( want=$(printf %s {want} | base64 -d); "
              f"now=$(tmux capture-pane -p -t {target} 2>/dev/null | sed 's/\u00a0/ /g; s/[ \t]*$//' | grep -v '^$'); "
              f"case \"$now\" in *\"$want\"{'' if last else '*'}) ;; *) echo '{CHANGED}' >&2; exit 97;; esac ) && ")
-    return tmux.on(node, check + line)
+    return tmux.on(node, check + chat_live.only(session, line))
+
+
+class Ended(RuntimeError):
+    """The agent's program has ended: a shell would have taken the keys."""
 
 
 def press(ssh: SshMaster, line: str) -> bool:
@@ -151,7 +156,9 @@ def press(ssh: SshMaster, line: str) -> bool:
     try:
         tmux.run(ssh, line)
     except RuntimeError as e:
-        if CHANGED in str(e):
+        if chat_live.ENDED in str(e):
+            raise Ended(str(e)) from e
+        if CHANGED in str(e) or chat_live.UNSURE in str(e):
             return False
         raise
     return True

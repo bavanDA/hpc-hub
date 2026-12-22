@@ -85,6 +85,11 @@ def _hints(rows: list[str], needs: str, plan: bool = False) -> bool:
     return known == hints and any(h.lower() == needs for h in hints)
 
 
+def hint_row(row: str) -> bool:
+    """Is this row of hints one under a question of Claude's ("Enter to confirm · Esc to cancel")?"""
+    return _hints([" " + row.strip()], "esc to cancel")
+
+
 def _claude_edge(lines: list[str]) -> int:
     """The lowest line Claude draws from edge to edge, as long as the others; -1 without one."""
     drawn = [i for i, ln in enumerate(lines) if EDGE.match(ln) or DOTS.match(ln)]

@@ -302,6 +302,7 @@ TRUST = "\n".join([
 
 def test_codexs_idle_box_is_ready_and_empty():
     got = chat_codex.parse_screen(IDLE)
+    assert got.pop("at") == {"box": "› Ask Codex to do anything\n  gpt-x high · /home/jdoe/survey\n  ? for shortcuts"}
     assert got == {"busy": False, "background": False, "mode": "ask", "ask": None, "ready": True, "box": True,
                    "draft": "", "using": {"model": "gpt-x", "effort": "high"}}  # the footer's model and level
 

@@ -3,6 +3,7 @@ back, a second press answered the next question ("delete the results?"), and the
 a real tmux and a stand-in Claude that asks one thing after another."""
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import pytest
 
 from hpc_hub.agents import chat_ask, chat_view
 from hpc_hub.api.methods import chat
+from hpc_hub.core import remote
 
 NAME = "hpchub-claude-1700001-ab12cd34"
 
@@ -102,9 +104,12 @@ class Claude:
             act()
         return self.run(line)
 
+    def line(self, plan, agent="agent.py"):
+        """What a tab runs: the agent in a shell that stays when it ends."""
+        return shlex.quote(remote.node_shell(str(self.tmp), f"{sys.executable} {self.tmp}/{agent} {plan} {self.log}"))
+
     def asks(self, *plan):
-        res = self.run(f"tmux -u new-session -d -s {NAME} -x 80 -y 24 "
-                       f"'{sys.executable} {self.tmp}/agent.py {','.join(plan)} {self.log}'")
+        res = self.run(f"tmux -u new-session -d -s {NAME} -x 80 -y 24 {self.line(','.join(plan))}")
         assert res.returncode == 0, res.stderr
         return self.until(lambda s: s.get("ask") or s.get("box"))
 
@@ -170,7 +175,7 @@ def test_a_message_does_not_say_yes_to_a_question_that_just_came_up(claude):
     """The paste and its Enter went into whatever showed by then: Enter takes the marked Yes."""
     claude.asks("box")
     claude.before_keys = lambda: claude.run(
-        f"tmux respawn-pane -k -t {NAME}: '{sys.executable} {claude.tmp}/agent.py one {claude.log}'; sleep 0.7")
+        f"tmux respawn-pane -k -t {NAME}: {claude.line('one')}; sleep 1")
     with pytest.raises(RuntimeError, match="asking something"):
         chat.send("wulver", NAME, "go on")
     assert claude.said(0) == []
@@ -179,7 +184,7 @@ def test_a_message_does_not_say_yes_to_a_question_that_just_came_up(claude):
 def test_a_mode_switch_does_not_answer_a_question_that_just_came_up(claude):
     claude.asks("box")
     claude.before_keys = lambda: claude.run(
-        f"tmux respawn-pane -k -t {NAME}: '{sys.executable} {claude.tmp}/agent.py one {claude.log}'; sleep 0.7")
+        f"tmux respawn-pane -k -t {NAME}: {claude.line('one')}; sleep 1")
     with pytest.raises(RuntimeError, match="question first"):
         chat.mode("wulver", NAME, "edits")
     assert claude.said(0) == []
@@ -244,7 +249,7 @@ def shows(claude, text):
         "import os, sys, tty\ntty.setraw(0)\nos.write(1, b'\\x1b[2J\\x1b[H' + open(sys.argv[1], 'rb').read())\n"
         "while 1:\n    open(sys.argv[2], 'ab', 0).write(os.read(0, 9999) + b'\\n')\n")
     res = claude.run(f"tmux -u new-session -d -s {NAME} -x 80 -y 30 "
-                     f"'{sys.executable} {claude.tmp}/pane.py {claude.tmp}/text {claude.log}'")
+                     + claude.line(f"{claude.tmp}/text", "pane.py"))
     assert res.returncode == 0, res.stderr
     return claude.until(lambda s: s.get("ask"))["ask"]
 
