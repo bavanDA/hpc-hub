@@ -48,13 +48,35 @@ def test_the_folder_is_in_the_prompt_as_it_is(tmp_path, bash):
     assert "$OUT" in PROMPT and (tmp_path / "prompt.md").read_text().strip() == PROMPT.replace("$OUT", str(out)).strip()
 
 
+SWAP = re.compile(r'''\$\{+\w+(?:\[[^]]*\])?//?(?:\\.|\{\w+\}|[^}/"])*/[^}"]*"''')
+
+
+def quoted_twice(line: str) -> bool:
+    """Whether line has a "${x//a/"$b"}": a quoted value put into a text that is in quotes itself. The quotes may be
+    written \\" (in a Python string)."""
+    plain = line.replace('\\"', " ")
+    escaped = line.replace('"', " ").replace("\\ ", '"')
+    return any(text[:m.start()].count('"') % 2 for text in (plain, escaped) for m in SWAP.finditer(text))
+
+
+@pytest.mark.parametrize("line, twice", [
+    (r'echo "${P//\$OUT/"$OUT"}"', True), (r'P=${P//\$OUT/"$OUT"}', False),
+    ('echo "to ${P//a/"$b"}"', True), ('echo "a" to ${P//a/"$b"}', False),
+    ('echo "${P//a/in "$b"}"', True), ('P=${P//a/in "$b"}', False),
+    ('echo "${A[@]//a/"$b"}" "${A[0]/a/"$b"}"', True), ('A=("${A[@]//a/$b}" ${A[0]//a/"$b"})', False),
+    (r"""f'  printf "%s\\n" "${{P//{HERE}/"$OUT"}}" > "$F"',""", True), (r"""f'  P=${{P//{HERE}/"$OUT"}}',""", False),
+    (r'"echo \"${P//a/\"$b\"}\"",', True), (r'"P=${P//a/\"$b\"}",', False),
+    ('echo "${P//a/$b}" "${P#"$b"}"', False)])
+def test_a_value_in_quotes_inside_quotes_is_seen(line, twice):
+    assert quoted_twice(line) is twice
+
+
 @pytest.mark.source_scan
 def test_no_quoted_text_is_put_in_inside_quotes():
     """bash 3.2 keeps the inner quotes of "${x//a/"$b"}": such a line is x=${x//a/"$b"} first."""
-    inside = re.compile(r'''"[^"\s=;]*\$\{+\w+//?(?:\\.|[^}/"])*/"''')
-    assert inside.search(r'echo "${P//\$OUT/"$OUT"}"') and not inside.search(r'P=${P//\$OUT/"$OUT"}')
     top = Path(hpc_hub.__file__).parent
-    found = [f"{p.relative_to(top)}: {line.strip()}" for p in sorted(top.rglob("*"))
-             if p.is_file() and p.suffix in (".py", ".sh", "") and "__pycache__" not in p.parts
-             for line in p.read_text(encoding="utf-8", errors="replace").splitlines() if inside.search(line)]
-    assert not found
+    files = [p for p in sorted(top.rglob("*")) if p.is_file() and p.suffix in (".py", ".sh", "")
+             and "__pycache__" not in p.parts]
+    lines = [(p, line) for p in files for line in p.read_text(encoding="utf-8", errors="replace").splitlines()]
+    assert any(SWAP.search(line) for _, line in lines)
+    assert not [f"{p.relative_to(top)}: {line.strip()}" for p, line in lines if quoted_twice(line)]
