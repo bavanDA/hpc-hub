@@ -244,7 +244,9 @@ def test_a_program_that_got_the_number_of_another_is_left_alone(monkeypatch, sam
     monkeypatch.setattr(remote, "_STOP", remote._STOP.replace("\nleft= n=0", f"\n{known} n=0"))
     try:
         res = subprocess.run(["bash", "-c", remote.stop_script(secrets.token_hex(6))], timeout=60)
-        assert res.returncode == 0 and (other.poll() is not None) == same
+        # without /proc, none of the run was seen: that is not the same as "nothing of it is left"
+        assert res.returncode == (0 if same or os.path.exists("/proc/self/stat") else 1)
+        assert (other.poll() is not None) == same
     finally:
         other.kill()
         other.wait(10)
@@ -281,10 +283,90 @@ def test_a_program_that_left_its_parent_is_stopped_by_its_mark(pids, token):
     assert gone(first) and not gone(other)
 
 
+def without_proc(monkeypatch, adopts="0"):
+    """As on macOS, where ps tells. adopts: which program gets the ones that left their parent (there: 1)."""
+    script = remote._STOP.replace("/proc/self/stat", "/nowhere")
+    if sys.platform != "darwin":
+        assert "$2 == 1 &&" in script
+        script = script.replace("$2 == 1 &&", f"$2 == {adopts} &&")
+    monkeypatch.setattr(remote, "_STOP", script)
+
+
+LEAVES = ("import subprocess, sys; n = subprocess.DEVNULL; print(subprocess.Popen(['sleep', '300'], "
+          "start_new_session=True, stdin=n, stdout=n, stderr=n).pid)")
+
+
+def test_without_a_mark_to_read_a_program_that_left_its_parent_is_not_called_ended(pids, token, monkeypatch):
+    """macOS doesn't show another program's environment: Stop can't tell whose it is, and says that some may be left."""
+    stays = f"echo $$ >> {pids}; {shlex.quote(sys.executable)} -c {shlex.quote(LEAVES)} >> {pids}; sleep 300; :"
+    p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(stays)}", token)])
+    assert until(lambda: len(pids.read_text().split()) == 2)
+    first, left = pids.read_text().split()
+    adopts = subprocess.run(["ps", "-o", "ppid=", "-p", left], capture_output=True, text=True).stdout.strip()
+    without_proc(monkeypatch, adopts)
+    start = time.monotonic()
+    assert stopped(token) == 1 and time.monotonic() - start < 20
+    p.wait(10)
+    assert gone(first) and not gone(left)
+
+
+def test_without_a_mark_to_read_nothing_seen_is_not_called_ended(token, monkeypatch):
+    without_proc(monkeypatch)
+    assert stopped(token) == 1
+
+
+def test_without_a_mark_to_read_hundreds_are_asked_at_once(pids, token, monkeypatch):
+    without_proc(monkeypatch)
+    many = f"echo $$ >> {pids}; for i in $(seq 300); do sleep 300 & echo $! >> {pids}; done; wait"
+    p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(many)}", token)])
+    assert until(lambda: len(pids.read_text().split()) == 301)
+    start = time.monotonic()
+    assert stopped(token) == 0 and time.monotonic() - start < 9
+    p.wait(10)
+    assert all(gone(pid) for pid in pids.read_text().split())
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/comm"), reason="a program's name is set through /proc")
+def test_a_program_with_an_odd_name_is_stopped_with_what_it_started(pids, token):
+    """The name is in the line that says its parent and start: with a line's end, brackets and numbers here."""
+    odd = ("import os, subprocess, time; open('/proc/self/comm', 'w').write('a) S 1 \\n9 (b) Z')\n"
+           f"p = subprocess.Popen(['sleep', '300'], env={{}})\n"
+           f"open({str(pids)!r}, 'a').write(f'{{os.getpid()}} {{p.pid}}\\n')\ntime.sleep(300)")
+    run = f"{shlex.quote(sys.executable)} -c {shlex.quote(odd)}"
+    p = subprocess.Popen(["bash", "-c", remote.stoppable(run, token)])
+    assert until(lambda: len(pids.read_text().split()) == 2)
+    assert stopped(token) == 0
+    p.wait(10)
+    assert all(gone(pid) for pid in pids.read_text().split())
+
+
+@pytest.mark.skipif(not (shutil.which("setsid") and os.path.exists("/proc/self/environ")), reason="needs setsid, /proc")
+def test_what_the_setup_leaves_running_is_not_the_builds(paper, latexmk, monkeypatch, tmp_path):
+    """A tmux server, say, that the person's own setup began; the same from the build ends with it."""
+    latexmk("(setsid sleep 300 >/dev/null 2>&1 & echo $! > left); echo > pid; sleep 300")
+    (paper / "main.tex").write_text("x")
+    h = Hub()
+    h.cfg.latex.setup = (f'export PATH="{os.environ["PATH"]}"; '
+                         f"(setsid sleep 300 >/dev/null 2>&1 </dev/null & echo $! > {tmp_path}/helper)")
+    monkeypatch.setattr(api, "hub", lambda: h)
+    id_ = api.build("c", str(paper / "main.tex"))["id"]
+    assert until((paper / "pid").exists)
+    helper, left = (tmp_path / "helper").read_text().strip(), (paper / "left").read_text().strip()
+    try:
+        api.stop(id_)
+        assert until(lambda: any(e[0] == "latex-build" for e in h.said))
+        assert next(e[1] for e in h.said if e[0] == "latex-build")["stopped"]
+        assert gone(left) and not gone(helper)
+    finally:
+        for pid in (helper, left):
+            if not gone(pid):
+                os.kill(int(pid), 9)
+
+
 @pytest.mark.parametrize("proc", [True, False])
 def test_all_that_a_run_started_in_turn_is_stopped(pids, token, monkeypatch, proc):
-    if not proc:  # macOS: ps tells
-        monkeypatch.setattr(remote, "_STOP", remote._STOP.replace("/proc/self/stat", "/nowhere"))
+    if not proc:
+        without_proc(monkeypatch)
     tree = (f"echo $$ >> {pids}; (trap '' TERM; sleep 300 & echo $! >> {pids}; wait) & "
             f"sleep 300 & echo $! >> {pids}; wait")
     p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(tree)}", token)])
@@ -313,16 +395,55 @@ def test_programs_started_all_the_time_are_stopped(pids, token, monkeypatch):
 def test_a_number_given_again_while_it_is_looked_at_is_left_alone(pids, token, monkeypatch, proc):
     """The programs with the mark are listed, and one of the numbers is another program's than in the table."""
     other = subprocess.Popen(["sleep", "300"])
-    script = remote._STOP.replace("/proc/self/stat", "/proc/self/stat" if proc else "/nowhere")
-    script = script.replace("\nleft= n=0", f"\nmarked() {{ echo {other.pid}; starts[{other.pid}]=1; }}\nleft= n=0")
-    # the table changes in marked's own shell only, so it is changed where it is made as well
-    script = script.replace("more=; table", f"more=; table; starts[{other.pid}]=1")
+    if not proc:
+        without_proc(monkeypatch)
+    script = remote._STOP.replace("\nleft= n=0", f"\nmarked() {{ echo {other.pid} read; }}\n"
+                                  f"table() {{ printf 'all %s 1 1\\n' $$ {other.pid}; }}\nleft= n=0")
+    if not proc:  # there at() reads the table: this one stays the real one
+        script = script.replace("  at() { began=$(table |", "  at() { began=$(ps_table |").replace(
+            "  table() {\n    LC_ALL=C ps", "  ps_table() {\n    LC_ALL=C ps")
+        assert script.count("ps_table") == 2
     monkeypatch.setattr(remote, "_STOP", script)
     try:
         assert stopped(token) == 1 and other.poll() is None
     finally:
         other.kill()
         other.wait(10)
+
+
+def orphans_go_to():
+    """The process that a program gets as its parent when its own has ended."""
+    out = subprocess.run(["bash", "-c", "(setsid sleep 3 >/dev/null 2>&1 & echo $!)"], capture_output=True,
+                         text=True)
+    time.sleep(0.3)
+    out = subprocess.run(["ps", "-o", "ppid=", "-p", out.stdout.strip()], capture_output=True, text=True)
+    return out.stdout.strip()
+
+
+@pytest.mark.parametrize("proc,fails", [
+    (True, "awk"), (True, "cat"), (True, "grep"), (True, "sed"), (False, "awk"), (False, "ps"), (False, "id"),
+    (False, "date")])
+def test_without_a_list_of_programs_none_is_called_ended(pids, token, tmp_path, monkeypatch, proc, fails):
+    if proc and not os.path.exists("/proc/self/stat"):
+        pytest.skip("the list is read from /proc (Linux clusters)")
+    if not proc:
+        without_proc(monkeypatch, orphans_go_to())
+    # with one that left its parent: only its mark tells, or that it is yours
+    p = subprocess.Popen(["bash", "-c", remote.stoppable(
+        f"echo $$ >> {pids}; (setsid sleep 300 & echo $! >> {pids}); sleep 300; true", token)])
+    assert until(lambda: len(pids.read_text().split()) == 2)
+    (tmp_path / "none").mkdir()
+    (tmp_path / "none" / fails).write_text("#!/bin/bash\nexit 127\n")
+    (tmp_path / "none" / fails).chmod(0o755)
+    path = os.environ["PATH"]
+    monkeypatch.setenv("PATH", f"{tmp_path / 'none'}{os.pathsep}{path}")
+    try:
+        assert stopped(token) == 1
+    finally:
+        monkeypatch.setenv("PATH", path)
+        if p.poll() is None:
+            p.kill()
+        p.wait(10)
 
 
 @pytest.mark.parametrize("ends", ["TERM", "KILL"])
@@ -406,7 +527,7 @@ def test_the_papers_own_files_are_copied_first(paper, monkeypatch):
         return res.stdout.split("\0")[:-1], pdfdiff.LEFT_OUT in res.stderr
     files, said = chosen("p/main.tex")
     assert said
-    assert files == ["./p/fig.png", "./-x.dat", "./data/1.dat", "./data/2.dat", "./data/4.dat", "./p q/o'x.png"]
+    assert files == ["./p/fig.png", "./p q/o'x.png", "./-x.dat", "./data/1.dat", "./data/2.dat", "./data/4.dat"]
     assert chosen("p q/main.tex")[0][0] == "./p q/o'x.png"
     monkeypatch.setattr(pdfdiff, "USED_FILE", 5000)
     monkeypatch.setattr(pdfdiff, "USED_ALL", 5000)
@@ -425,6 +546,300 @@ def test_only_so_many_files_are_copied(paper, monkeypatch):
                          text=True)
     assert res.stdout.split("\0")[:-1] == ["./p/1.dat", "./a/1.dat", "./a/2.dat"] and pdfdiff.LEFT_OUT in res.stderr
     assert f"{3000:,} files" in str(pdfdiff.explain(1, pdfdiff.LEFT_OUT + "\n", "c", False))
+
+
+@pytest.mark.parametrize("tex,first", [
+    ("no names", ["./figures/z.png", "./some/a.dat", "./data/1.dat"]),  # figures, then folders with few files
+    ("\\includegraphics{data/7}", ["./data/7.dat", "./figures/z.png", "./some/a.dat"]),
+    ("\\input{ data/7.dat }", ["./data/7.dat", "./figures/z.png", "./some/a.dat"]),
+    ("\\usepackage[x]{a,b}\n\\bibliography{refs,my data}", ["./some/a.dat", "./data/my data.dat", "./figures/z.png"]),
+])
+def test_what_the_paper_names_and_figures_come_before_a_big_folder_of_data(paper, monkeypatch, tex, first):
+    monkeypatch.setattr(pdfdiff, "USED_COUNT", 3)
+    (paper / ".gitignore").write_text("*.dat\n*.png\n")
+    for name in [f"data/{i}.dat" for i in range(1, 10)] + ["data/my data.dat", "figures/z.png", "some/a.dat"]:
+        (paper / name).parent.mkdir(exist_ok=True)
+        (paper / name).write_text("x")
+    (paper / "sections").mkdir()
+    (paper / "sections/one.tex").write_text(tex + "\n")
+    res = subprocess.run(["bash", "-c", pdfdiff.ignored(str(paper), "main.tex", "cat")], capture_output=True, text=True)
+    assert res.stdout.split("\0")[:-1] == first and res.stderr == pdfdiff.LEFT_OUT + "\n"
+
+
+def test_a_pdf_without_some_files_is_not_kept_as_the_whole_one(paper, latexmk, monkeypatch):
+    latexmk("echo PDF > main.pdf")
+    monkeypatch.setattr(pdfdiff, "USED_FILE", 10)
+    (paper / ".gitignore").write_text("*.bib\n")
+    (paper / "main.tex").write_text("x")
+    commit(paper)
+    (paper / "a.bib").write_text("a")
+    whole = pdf(paper)
+    assert whole["note"] == "" and pdf(paper)["cached"]
+    (paper / "b.bib").write_text("more than ten")
+    part = pdf(paper)
+    assert not part["cached"] and part["pdf"] != whole["pdf"] and "were left out of this PDF" in part["note"]
+    again = pdf(paper)
+    assert again["cached"] and again["pdf"] == part["pdf"] and again["note"] == part["note"]  # said each time
+    (paper / "b.bib").write_text("few")
+    assert not pdf(paper)["cached"] and pdf(paper)["note"] == ""
+
+
+@pytest.mark.parametrize("large", [True, False])
+def test_the_app_is_told_what_a_pdf_was_made_without(paper, latexmk, monkeypatch, large):
+    latexmk("echo PDF > main.pdf")
+    monkeypatch.setattr(pdfdiff, "USED_FILE", 10)
+    (paper / ".gitignore").write_text("*.bib\n")
+    (paper / "main.tex").write_text("x")
+    (paper / "a.bib").write_text("x" * (20 if large else 1))
+    commit(paper)
+    h = Hub()
+    h.ssh.run = lambda command, timeout=60, fast=None: LocalShell.run(h.ssh, command, timeout)
+    monkeypatch.setattr(version_pdf, "hub", lambda: h)
+    monkeypatch.setattr(api, "hub", lambda: h)
+
+    def ask():
+        return version_pdf.git_pdf("c", str(paper), str(paper / "main.tex"))
+    id_ = ask()["id"]
+    assert until(lambda: h.said)
+    end = h.said[0][1]
+    assert end["ok"] and end["id"] == id_ and ("left out" in end["note"]) == large
+    kept = ask()
+    assert kept["path"] == end["path"] and kept.get("note", "") == end["note"]
+
+
+def built_after(paper, monkeypatch, change):
+    """The end of a build for which the files were looked at, then changed."""
+    h = Hub()
+    h.ssh.run = lambda command, timeout=60, fast=None: LocalShell.run(h.ssh, command, timeout)
+    monkeypatch.setattr(version_pdf, "hub", lambda: h)
+    monkeypatch.setattr(api, "hub", lambda: h)
+    plan = pdfdiff.plan
+
+    def looks(*args):
+        p = plan(*args)
+        change()
+        return p
+    with monkeypatch.context() as m:
+        m.setattr(pdfdiff, "plan", looks)
+        version_pdf.git_pdf("c", str(paper), str(paper / "main.tex"))
+    assert until(lambda: h.said)
+    return h.said[0][1]
+
+
+@pytest.mark.parametrize("change,note", [
+    ("grows", "were left out of this PDF"), ("another too large", "were left out of this PDF"),
+    ("moved away", "changed while"), ("unreadable", "changed while"), ("folder unreadable", "changed while"),
+    ("half written", "changed while"), ("one more", "changed while")])
+@pytest.mark.parametrize("large", [False, True])  # another one is left out from the start
+def test_a_file_that_changes_before_the_build_is_said_and_that_pdf_is_not_kept(paper, latexmk, monkeypatch, change,
+                                                                                note, large):
+    latexmk("grep -q '^whole$' gen/a.bib 2>/dev/null && [ $(ls gen | wc -l) = 1 ] && echo WHOLE > main.pdf "
+            "|| echo PART > main.pdf; echo TEX > main.synctex.gz")
+    monkeypatch.setattr(pdfdiff, "USED_FILE", 10)
+    (paper / ".gitignore").write_text("*.bib\n")
+    (paper / "main.tex").write_text("x")
+    (paper / "gen").mkdir()
+    a, new = paper / "gen" / "a.bib", paper / "gen" / "b.bib"
+    a.write_text("whole\n")
+    if large:
+        (paper / "large.bib").write_text("more than ten")
+    commit(paper)
+    changes = {"grows": lambda: a.write_text("whole\nmore than ten"), "moved away": lambda: a.rename(paper / "a.old"),
+               "unreadable": lambda: a.chmod(0), "folder unreadable": lambda: a.parent.chmod(0),
+               "half written": lambda: a.write_text("who"), "one more": lambda: new.write_text("x"),
+               "another too large": lambda: new.write_text("more than ten")}
+    end = built_after(paper, monkeypatch, changes[change])
+    a.parent.chmod(0o755)
+    if a.exists():
+        a.chmod(0o644)
+    if large and change == "another too large":  # it was said before, and that PDF lacks the same kind of file
+        return
+    assert end["ok"] and (note if not large else "PDF") in end["note"] and "-part.pdf" in end["path"]
+    assert os.path.basename(end["path"]).startswith("new-") and os.path.exists(end["path"][:-4] + ".synctex.gz")
+    if change != "folder unreadable" and change != "unreadable":
+        assert not pdf(paper)["cached"]
+    if new.exists():
+        new.rename(paper / "b.old")
+    a.write_text("whole\n")
+    whole = pdf(paper)
+    assert not whole["cached"] and bool(whole["note"]) == large and open(whole["pdf"]).read() == "WHOLE\n"
+    assert pdf(paper)["cached"]
+
+
+MISSING = {  # the paper, the files git ignores, what is committed too, whether the paper lacks one
+    "without ending": ("\\includegraphics{figures/plot}", ["figures/plot.pdf"], [], True),
+    "with options": ("\\includegraphics[width=.5\\textwidth, angle={90}]{plot.pdf}", ["plot.pdf"], [], True),
+    "star": ("\\includegraphics*{plot}", ["plot.png"], [], True),
+    "dot in the name": ("\\includegraphics{plot.v2}", ["plot.v2.pdf"], [], True),
+    "another file": ("\\includegraphics{figures/plot}", ["figures/other.pdf"], [], False),
+    "bib": ("\\bibliography{other,refs}", ["refs.bib"], ["other.bib"], True),
+    "biblatex": ("\\addbibresource[label=a]{lib/refs.bib}", ["lib/refs.bib"], [], True),
+    "if it is there": ("\\IfFileExists{gen/a.tex}{\\input{gen/a.tex}}{}", ["gen/a.tex"], [], True),
+    "input without braces": ("\\input gen/a", ["gen/a.tex"], [], True),
+    "accent": ("\\includegraphics{figures/plöt}", ["figures/plöt.pdf"], [], True),
+    "space": ("\\includegraphics{figures/my plot}", ["figures/my plot.pdf"], [], True),
+    "graphicspath": ("\\graphicspath{{old/}{figures/}}\\includegraphics{plot}", ["figures/plot.pdf"], [], True),
+    "graphicspath, there": ("\\graphicspath{{old/}{figures/}}\\includegraphics{plot}", ["figures/plot.pdf"],
+                            ["old/plot.png"], False),
+    "macro": ("\\newcommand\\fig[2][x]{\\includegraphics{figures/#2}}\\fig{plot}", ["figures/plot.pdf"], [], True),
+    "macro nobody uses": ("\\newcommand{\\logo}{\\includegraphics{logo}}", ["logo.pdf"], [], False),
+    "folder in a macro": ("\\def\\figs{figures}\\includegraphics{\\figs/plot}", ["figures/plot.pdf"], [], True),
+    "import": ("\\import{parts/}{one}", ["parts/plot.pdf"], [("parts/one.tex", "\\includegraphics{plot}")], True),
+    "in a chapter": ("\\include{ch/one}", ["plot.pdf"], [("ch/one.tex", "\\includegraphics{plot}")], True),
+    "in a package": ("\\usepackage{a4,own}\\logo", ["logo.pdf"],
+                     [("own.sty", "\\newcommand{\\logo}{\\includegraphics{logo}}")], True),
+    "in a file of another paper": ("x", ["plot.pdf"], [("other.tex", "\\includegraphics{plot}")], False),
+    "class": ("x", ["article.cls"], [], True),
+    "data": ("\\begin{tikzpicture}\\addplot[red] table[x=a] {data/a.csv};\\end{tikzpicture}", ["data/a.csv"], [], True),
+    "listing": ("\\lstinputlisting[language=C]{a.txt}", ["a.txt"], [], True),
+    "after 5\\%": ("5\\% \\includegraphics{figures/plot}", ["figures/plot.pdf"], [], True),
+    "comment": ("x\n%\\includegraphics{figures/plot}\ny", ["figures/plot.pdf"], [], False),
+    "comment after text": ("x \\\\% old: \\includegraphics{figures/plot}\ny", ["figures/plot.pdf"], [], False),
+    "comment environment": ("\\begin{comment}\n\\includegraphics{plot}\n\\end{comment}", ["plot.pdf"], [], False),
+    "iffalse": ("\\iffalse\\includegraphics{plot}\\fi", ["plot.pdf"], [], False),
+    "verbatim": ("\\verb|\\includegraphics{plot}|", ["plot.pdf"], [], False),
+    "prose": ("We plot the results of the test {results}.", ["out/results.csv", "results.csv"], [], False),
+    "label": ("\\label{data}\\ref{data}", ["data.csv"], [], False),
+    "written by the paper itself": ("\\begin{filecontents*}[overwrite]{refs.bib}\n@misc{a}\n\\end{filecontents*}\n"
+                                    "\\bibliography{refs}", ["refs.bib"], [], False),
+    "names nothing": ("Hello", ["figures/plot.pdf"], [], False),
+    "chapter built alone": ("\\include{ch1}", ["ch1.pdf"], ["ch1.tex"], False),
+    "another ending": ("\\includegraphics{figures/plot.png}", ["figures/plot.pdf"], ["figures/plot.png"], False),
+    "another ending, none given": ("\\includegraphics{figures/plot}", ["figures/plot.pdf"],
+                                   ["figures/plot.png"], False),
+    "same name elsewhere": ("\\includegraphics{figures/plot.png}", ["old/plot.png"], ["figures/plot.png"], False),
+    "put together by TeX": ("\\foreach \\i in {1,2}{\\includegraphics{figures/p\\i}}", ["figures/p1.pdf"], [], False),
+}
+
+
+@pytest.mark.parametrize("case", MISSING)
+@pytest.mark.parametrize("folder", ["", "my paper/"])
+def test_a_committed_version_says_when_it_lacks_a_file_that_git_ignores(paper, latexmk, case, folder):
+    tex, ignored, kept, lacks = MISSING[case]
+    latexmk("echo PDF > main.pdf")
+
+    def put(name, text="x"):
+        (paper / folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (paper / folder / name).write_text(text)
+    put("main.tex", DOC % tex)
+    for f in kept:
+        put(*(f if isinstance(f, tuple) else (f,)))
+    (paper / ".gitignore").write_text("".join(f"/{folder}{f}\n" for f in ignored))
+    commit(paper)
+    for f in ignored:
+        put(f)
+    for cached in (False, True):  # said each time it is shown
+        p = pdf(paper, folder + "main.tex", version="HEAD")
+        assert p["cached"] == cached and ("only files that git keeps" in p["note"]) == lacks
+    assert pdf(paper, folder + "main.tex")["note"] == ""
+
+
+def test_what_a_version_lacks_goes_by_that_versions_files(paper, latexmk):
+    latexmk("echo PDF > main.pdf")
+    (paper / ".gitignore").write_text("*.bib\n")
+    (paper / "a.bib").write_text("x")
+    (paper / "main.tex").write_text("\\bibliography{a}")
+    commit(paper)
+    g(paper, "add", "-f", "a.bib")
+    g(paper, "commit", "-qm", "with it")
+    (paper / "main.tex").write_text("no list")
+    commit(paper)
+    now = g(paper, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    g(paper, "checkout", "-q", "HEAD~2")
+    g(paper, "checkout", "-q", "-b", "without")
+    (paper / "a.bib").write_text("x")  # there, and git ignores it here
+    assert [bool(pdf(paper, version=v)["note"]) for v in ("HEAD", f"{now}~1", now)] == [True, False, False]
+
+
+@pytest.mark.parametrize("tex,ignored,said", [
+    ("\\input{gen}", "gen.tex", True), ("\\includegraphics{plot}", "plot.pdf", False), ("x", "gen.tex", False)])
+def test_red_and_blue_says_when_the_older_side_lacks_text(paper, latexmk, monkeypatch, tmp_path, tex, ignored, said):
+    latexmk("echo PDF > hpc-hub-diff.pdf")
+    (tmp_path / "more").mkdir()
+    (tmp_path / "more" / "latexdiff").write_text('#!/bin/bash\ncat "$3"\n')
+    (tmp_path / "more" / "latexdiff").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'more'}{os.pathsep}{os.environ['PATH']}")
+    (paper / ".gitignore").write_text(f"/{ignored}\n")
+    (paper / "main.tex").write_text(DOC % tex)
+    commit(paper)
+    (paper / ignored).write_text("x")
+    for _ in range(2):
+        assert ("shows as new" in pdf(paper, against="HEAD")["note"]) == said
+
+
+def test_the_same_version_can_be_built_twice_at_once(paper, latexmk):
+    """Each waits for the other in the middle of its build; the PDF is there whole, whoever is last."""
+    latexmk("echo > in; for i in $(seq 100); do set -- ../wt-*/in; [ $# -ge 2 ] && break; sleep 0.1; done; "
+            "[ $# -ge 2 ] || exit 5; sleep 1; test -f main.tex && echo PDF$$ > main.pdf")
+    (paper / "main.tex").write_text("x")
+    commit(paper)
+    plans = [pdfdiff.plan(LocalShell(), str(paper), str(paper / "main.tex"), "HEAD", None, LatexSettings())
+             for _ in range(2)]
+    ps = [subprocess.Popen(["bash", "-c", p["script"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          for p in plans]
+    said = [p.communicate(timeout=60)[0] for p in ps]
+    assert [p.returncode for p in ps] == [0, 0], said
+    assert plans[0]["pdf"] == plans[1]["pdf"] and re.fullmatch(r"PDF\d+\n", open(plans[0]["pdf"]).read())
+    assert [p.name for p in (paper / ".git/hpc-hub").iterdir()] == [os.path.basename(os.path.dirname(plans[0]["pdf"]))]
+    assert len(os.listdir(os.path.dirname(plans[0]["pdf"]))) == 1 and g(paper, "worktree", "list").count("\n") == 1
+
+
+def test_a_kept_pdf_gets_its_name_whole(paper, latexmk, tmp_path, monkeypatch):
+    """The copy is made under another name: a PDF that is opened meanwhile stays the one it was."""
+    latexmk("echo NEW > main.pdf; echo TEX > main.synctex.gz")
+    (paper / "main.tex").write_text("x")
+    commit(paper)
+    plan = pdfdiff.plan(LocalShell(), str(paper), str(paper / "main.tex"), "HEAD", None, LatexSettings())
+    with open(plan["pdf"], "w") as f:
+        f.write("OLD")
+    with open(plan["pdf"]) as opened:
+        assert subprocess.run(["bash", "-c", plan["script"]], capture_output=True, timeout=60).returncode == 0
+        assert opened.read() == "OLD"
+    kept = os.path.dirname(plan["pdf"])
+    assert open(plan["pdf"]).read() == "NEW\n" and sorted(os.path.splitext(n)[1] for n in os.listdir(kept)) \
+        == [".gz", ".pdf"]
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or not os.getuid(), reason="root may write anywhere")
+@pytest.mark.parametrize("why", ["file", "file above", "closed", "closed since", "closed while it builds"])
+def test_a_folder_that_cant_be_made_is_said(paper, latexmk, why):
+    latexmk("echo PDF > main.pdf")
+    (paper / "main.tex").write_text("x")
+    commit(paper)
+    top = paper / ".git/hpc-hub"
+    login = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+    if why == "file above":
+        top.write_text("mine")
+    else:
+        top.mkdir()
+    if why == "file":
+        (top / f"pdf-{login}").write_text("mine")
+    if why == "closed since":
+        (top / f"pdf-{login}").mkdir()
+
+    def make():
+        return pdfdiff.plan(LocalShell(), str(paper), str(paper / "main.tex"), "HEAD", None, LatexSettings())
+    try:
+        if why == "closed while it builds":
+            plan = make()
+            top.chmod(0o500)
+            res = subprocess.run(["bash", "-c", plan["script"]], capture_output=True, text=True, timeout=60)
+            out = res.stdout + res.stderr + "srun: error: n0001: task 0: Exited with exit code 8\n"
+            said = str(pdfdiff.explain(res.returncode, out, "c", False))
+            assert "couldn't write this PDF" in said and "wt-" in said and "did not compile" not in said
+            return
+        if "closed" in why:
+            top.chmod(0o500)
+        with pytest.raises(GitError) as e:
+            make()
+        assert {"file": f"{top}/pdf-{login}, but there is a file", "file above": f"{top}, but there is a file",
+                "closed": f"{top}, but you can't write", "closed since": f"{top}, but you can't write"}[why] \
+            in str(e.value)
+    finally:
+        if top.is_dir():
+            top.chmod(0o700)
+    if "file" in why:
+        assert (top if why == "file above" else top / f"pdf-{login}").read_text() == "mine"
 
 
 def mode(path):

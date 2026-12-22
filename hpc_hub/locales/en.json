@@ -7468,6 +7468,13 @@
       },
       "versionPdf": {
         "folderTaken": "HPC Hub keeps your PDFs of versions in {path}, but that folder is somebody else's or a link. Ask its owner to remove it.",
+        "fileInTheWay": "HPC Hub keeps PDFs of versions in the folder {path}, but there is a file with that name. Rename or remove it.",
+        "folderClosed": "HPC Hub builds PDFs of versions in {path}, but you can't write in that folder. Ask its owner to let the project's members write there.",
+        "notWritten": "HPC Hub couldn't write this PDF or its folders in the repository's .git folder: {error}",
+        "madeWithout": "Files that git ignores were left out of this PDF: those over 50 MB, and what goes over 500 MB or 3,000 files together. A figure, a text or a citation can be missing.",
+        "changedMeanwhile": "Files that git ignores changed while this PDF was made, so a figure, a text or a citation can be missing or old. Open it again to make a new one.",
+        "oldOnlyKept": "The older version has only files that git keeps. Text in a file that git ignores shows as new here.",
+        "onlyKept": "This PDF has only files that git keeps. The paper names files that git ignores, so a figure, a text or a citation can be missing.",
         "noLatexdiff": "latexdiff is not on {cluster}. Add it to the build setup (for example module load texlive) or ask your cluster's admins for it.",
         "diffFailed": "The red and blue version did not compile. latexdiff sometimes trips on custom macros.",
         "diffFailedWith": "The red and blue version did not compile. latexdiff sometimes trips on custom macros. First error: {error}",

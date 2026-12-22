@@ -33,8 +33,11 @@ class LatexIssue:
     message: str
 
 
-def with_setup(script: str, setup: str) -> str:
-    """The build setup ("module load ...") first, which needs a login shell."""
+def with_setup(script: str, setup: str, run: str = "") -> str:
+    """The build setup ("module load ...") first, which needs a login shell. run: what remote.stop_script ends, which
+    begins after the setup."""
+    if run:
+        script = f"{remote.mark(run)} && {script}"
     return f"bash -lc {shlex.quote(f'{setup.strip()} && {script}')}" if setup.strip() else script
 
 
@@ -57,10 +60,10 @@ RC_DIRS = RC + ('[ ! -f "$rc" ] || ! command -v latexmk >/dev/null 2>&1 || latex
                 'exit } \\$on = /Normalized aux dir/"')
 
 
-def build_script(main_tex: str, s: LatexSettings, note_made: bool = True) -> str:
+def build_script(main_tex: str, s: LatexSettings, note_made: bool = True, run: str = "") -> str:
     """latexmk if the cluster has it, else pdflatex and bibtex by hand; never the repository's latexmkrc, no shell
     escape, and nothing written outside the paper's folder (box.py). note_made: note the files the build made,
-    which Commit leaves out (built.py)."""
+    which Commit leaves out (built.py). run: for with_setup."""
     folder, name = posixpath.split(main_tex)
     flag, binary = {"xelatex": ("-pdfxe", "xelatex"), "lualatex": ("-pdflua", "lualatex")}.get(
         s.engine, ("-pdf", "pdflatex"))
@@ -75,7 +78,7 @@ def build_script(main_tex: str, s: LatexSettings, note_made: bool = True) -> str
     tool = box.keep_inside(tool, RC_DIRS.replace("NAME", q), s.engine == "lualatex", note_made)
     if note_made:
         tool = built.recorded(main_tex, tool)
-    return with_setup(f"{remote.cd_part(folder or '.')} && export {ENV} && {{ {tool}; }}", s.setup)
+    return with_setup(f"{remote.cd_part(folder or '.')} && export {ENV} && {{ {tool}; }}", s.setup, run)
 
 
 def pdf_path(main_tex: str) -> str:
