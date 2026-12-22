@@ -28,6 +28,21 @@ def home_with(tmp_path, profile: str = "", bashrc: str = "") -> dict:
     return {"HOME": str(home), "PATH": "/usr/bin:/bin", "TERM": "dumb"}
 
 
+def no_slurm_of_this_machine(env: dict) -> dict:
+    """env whose login shell reads the made-up home's profile only. On a cluster /etc/profile puts the real Slurm on
+    every login shell's PATH, so the made-up cluster had one after all."""
+    here = os.path.join(env["HOME"], "bin")
+    os.makedirs(here)
+    bash = os.path.join(here, "bash")
+    with open(bash, "w", encoding="utf-8") as f:
+        f.write(f'''#!/bin/sh
+[ "$1" = -lc ] || exec {shutil.which("bash")} "$@"
+exec {shutil.which("bash")} --norc --noprofile -c '. "$HOME/.bash_profile"; eval "$1"' bash "$2"
+''')
+    os.chmod(bash, 0o755)
+    return {**env, "PATH": f"{here}:{env['PATH']}"}
+
+
 def check(env: dict) -> str:
     return subprocess.run(["bash", "--norc", "--noprofile", "-c", ssh_mod.FIND_SLURM], env=env, capture_output=True,
                           text=True, timeout=30).stdout
@@ -50,7 +65,9 @@ def test_slurm_already_on_the_path_needs_nothing(tmp_path):
 
 @bash
 def test_no_slurm_anywhere_says_nothing(tmp_path):
-    env = home_with(tmp_path)
+    found = no_slurm_of_this_machine(home_with(tmp_path / "with", profile='export PATH="$HOME/slurm/bin:$PATH"\n'))
+    assert "@path=" in check(found)  # the stand-in login shell does find one its profile names
+    env = no_slurm_of_this_machine(home_with(tmp_path / "without"))
     assert "@path=" not in check(env) and "@ok" not in check(env)
 
 
