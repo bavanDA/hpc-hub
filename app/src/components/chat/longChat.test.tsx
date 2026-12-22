@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inView, testPage, type PageElement } from '../../testPage'
 import type { Tab } from '../terminals/tabs'
 import type { ChatEvent } from './model'
+import '../../rpc'
+import '../reader/hits'
 import './ChatView'
+import './useChat'
 
-// ChatView is imported above so its first load, seconds on a busy computer, is in no test's time: a test past its limit
+// The chat view is imported above so its first load, seconds on a busy computer, is in no test's time: a test past its limit
 // goes on, and broke every test after it. Each test still gets the code anew, from memory.
 vi.resetModules()
 

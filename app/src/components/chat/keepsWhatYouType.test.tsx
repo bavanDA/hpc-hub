@@ -9,8 +9,11 @@ import type { Tab } from '../terminals/tabs'
 import type { ChatEvent, Screen } from './model'
 import en from '../../../../hpc_hub/locales/en.json'
 import './ChatView'
+import './draft'
+import './held'
+import './useChat'
 
-// ChatView is imported above so its first load, seconds on a busy computer, is in no test's time: a test past its limit
+// The chat view is imported above so its first load, seconds on a busy computer, is in no test's time: a test past its limit
 // goes on, and broke every test after it. Each test still gets the code anew, from memory.
 vi.resetModules()
 

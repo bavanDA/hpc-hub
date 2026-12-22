@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { en } from '../../i18n'
 
 import tab from '../terminals/makeTab.ts?raw'
+import tauriConf from '../../../src-tauri/tauri.conf.json?raw'
 import view from './ChatView.tsx?raw'
+import pics from './pictures.tsx?raw'
 import chatTitle from './ChatTitle.tsx?raw'
 import terminalView from '../terminals/TerminalView.tsx?raw'
 import code from '../markdown/CodeBlock.tsx?raw'
@@ -79,7 +81,7 @@ describe('your pictures, small, with a click to see them whole', () => {
   })
   it('as data: addresses, the only kind the app shows besides its own files', async () => {
     // 2026-12-06: a blob: address showed only "Pasted picture" in the app (its CSP), though it showed in a browser
-    const conf = JSON.parse((await import('../../../src-tauri/tauri.conf.json?raw')).default) as { app: { security: { csp: string } } }
+    const conf = JSON.parse(tauriConf) as { app: { security: { csp: string } } }
     const img = conf.app.security.csp.split(';').map((x) => x.trim()).find((x) => x.startsWith('img-src')) ?? ''
     expect(img.split(/\s+/)).toContain('data:')
     expect(img).not.toContain('blob:')
@@ -87,7 +89,6 @@ describe('your pictures, small, with a click to see them whole', () => {
     expect(view).not.toContain('createObjectURL')
   })
   it('whole, with nothing but the picture: never its file name (2026-12-06 owner: "why do you show the name")', async () => {
-    const pics = (await import('./pictures.tsx?raw')).default
     expect(pics).toContain('<Whole src={src} onClose={() => setOpen(false)} />')
     expect(pics).not.toMatch(/lastIndexOf\('\/'\)|title=\{name/)
     expect(view).toContain('const { words, paths } = splitPictures(rest)')
