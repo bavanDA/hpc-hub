@@ -3,9 +3,12 @@ the rest is named, and nothing runs in circles."""
 
 import asyncio
 import json
+import multiprocessing
 import os
+import signal
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +16,7 @@ import pytest
 pytest.importorskip("asyncssh")
 
 from hpc_hub.core import file_names, ssh_async, ssh_bridge, ssh_copy  # noqa: E402
-from hpc_hub.core.ssh_copy import MARK, Left, _free, left_of  # noqa: E402
+from hpc_hub.core.ssh_copy import MARK, Left, left_of, take  # noqa: E402
 from tests.core.test_ssh_async import answers, login  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="making links there needs rights of its own")
@@ -115,9 +118,130 @@ def test_names_that_arent_utf8_come_and_go_as_they_are(master, sshd, tmp_path):
 def test_two_names_that_are_one_here_both_stay(tmp_path, monkeypatch):
     """A.txt and a.txt on Windows or macOS, or two names that differ in bytes no text has."""
     monkeypatch.setattr(sys, "platform", "darwin")
-    got = [os.path.basename(_free(str(tmp_path), n, lambda p: open(p, "xb").close()))
-           for n in (b"r\xe9.txt", b"r\xe8.txt")]
-    assert got == ["r\ufffd.txt", "r\ufffd (1).txt"]
+    got = [take(str(tmp_path), ssh_copy._name(n)) for n in (b"r\xe9.txt", b"r\xe8.txt")]
+    assert [os.path.basename(path) for path, _ in got] == ["r\ufffd.txt", "r\ufffd (1).txt"]
+
+
+def test_a_name_that_is_taken(tmp_path):
+    here = str(tmp_path)
+    (tmp_path / "a.txt").write_text("a")
+    (tmp_path / "b").symlink_to("nowhere")
+    for name, path, part in (("a.txt", "a (1).txt", "a (1).txt.part"), ("b", "b (1)", "b (1).part"),
+                             (".rc", ".rc", ".rc.part"), (".rc", ".rc (1)", ".rc (1).part")):
+        assert take(here, name) == (str(tmp_path / path), str(tmp_path / part))
+    assert take(here, "c", {"c.part", "c.1.part"})[1].endswith("/c.2.part")
+    long = "é" * 127
+    path, part = take(here, long)  # the longest name there is still gets a .part beside it
+    asyncio.run(ssh_copy.settle(part, path))
+    assert os.path.basename(path) == long and os.path.exists(path) and not os.path.exists(part)
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("a")) == ["a (1).txt.part", "a.txt"]
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_a_file_gets_its_name_but_never_anothers(tmp_path, monkeypatch, links):
+    if not links:
+        def none(*_a):
+            raise PermissionError(1, "Operation not permitted")
+        monkeypatch.setattr(os, "link", none)
+    path, part = take(str(tmp_path), "a")
+    asyncio.run(ssh_copy.settle(part, path))
+    assert os.listdir(tmp_path) == ["a"]
+    path, part = take(str(tmp_path), "b")
+    (tmp_path / "b").write_text("theirs")
+    with pytest.raises(FileExistsError):
+        asyncio.run(ssh_copy.settle(part, path))
+    assert (tmp_path / "b").read_text() == "theirs" and (tmp_path / "b.part").exists()
+
+
+def test_a_download_with_files_that_are_called_part_themselves(master, sshd, tmp_path):
+    top = sshd.root / "data"
+    top.mkdir()
+    for n in ("x", "x.part", "x.1.part", "y.part"):
+        (top / n).write_text(n)
+    assert _copy(master, ":/data", str(tmp_path / "got"))[0] == 0
+    assert tree(tmp_path / "got") == {n: n for n in ("x", "x.part", "x.1.part", "y.part")}
+
+
+def test_get_fills_what_is_there_already(master, sshd, tmp_path):
+    (sshd.root / "data").mkdir()
+    (sshd.root / "data" / "x").write_text("x")
+    here = tmp_path / "here"
+    (here / "got").mkdir(parents=True)
+    (here / "f.part").touch()
+    for src, dst in ((":/data", "got"), (":/data/x", "f.part")):
+        argv = master.get_argv(src, str(here / dst))
+        subprocess.run(argv, env=ssh_bridge.env_for(argv), check=True, timeout=60)
+    assert tree(here) == {"got": None, "got/x": "x", "f.part": "x"}
+
+
+@pytest.mark.parametrize("fails", [1, 99])
+def test_a_file_whose_name_cant_be_given_stays_whole_and_the_others_come(tmp_path, monkeypatch, fails):
+    """1: a scanner lets it go again."""
+    monkeypatch.setattr(ssh_copy, "WAITS", (0, 0))
+    move, tries = ssh_copy._move, []
+
+    def held(part, path):
+        if path.endswith("f7"):
+            tries.append(path)
+            if len(tries) <= fails:
+                raise PermissionError(13, "in use")
+        move(part, path)
+    monkeypatch.setattr(ssh_copy, "_move", held)
+
+    async def end():
+        pass
+    sftp = _Sftp(end)
+    sftp.slow = False
+    left = asyncio.run(ssh_copy.copy(sftp, "/data", str(tmp_path / "got"), False, None))
+    got = tree(tmp_path / "got")
+    assert len(got) == 200 and set(got.values()) == {"whole"} and ("f7.part" in got) == (fails == 99)
+    assert left.failed == (["f7"] if fails == 99 else []) and ("f7.part" in left.why) == (fails == 99)
+
+
+def test_a_keeper_that_is_killed_leaves_no_half_file_under_a_real_name(tmp_path):
+    async def end():
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    def run():
+        asyncio.run(ssh_copy.copy(_Sftp(end), "/data", str(tmp_path / "got"), False, None))
+    child = multiprocessing.get_context("fork").Process(target=run)
+    child.start()
+    child.join(30)
+    got = tree(tmp_path / "got")
+    assert child.exitcode == -signal.SIGKILL and any(n.endswith(".part") for n in got)
+    assert {v for n, v in got.items() if not n.endswith(".part")} == {"whole"}
+
+
+def test_a_copy_program_that_is_killed_leaves_only_whole_files(master, sshd, tmp_path):
+    (sshd.root / "data").mkdir()
+    for i in range(40):
+        (sshd.root / "data" / str(i)).write_bytes(b"z" * 8_000_000)
+    (tmp_path / "got").mkdir()
+    argv = master.get_argv(":/data", str(tmp_path / "got"))
+    program = subprocess.Popen(argv, env=ssh_bridge.env_for(argv))
+    while len(os.listdir(tmp_path / "got")) < 6:
+        time.sleep(0.01)
+    program.kill()
+    program.wait()
+
+    def sizes():
+        return {p.name: p.stat().st_size for p in (tmp_path / "got").iterdir()}
+    assert {s for n, s in sizes().items() if not n.endswith(".part")} <= {8_000_000}
+    time.sleep(3)
+    assert set(sizes().values()) == {8_000_000} and len(sizes()) < 40
+    assert not any(n.endswith(".part") for n in sizes())
+
+
+def test_a_download_that_breaks_off_still_names_the_links(master, sshd, tmp_path, monkeypatch):
+    (sshd.root / "data").mkdir()
+    (sshd.root / "data" / "broken").symlink_to("nowhere")
+    (sshd.root / "data" / "x").write_text("x")
+
+    def full(*_a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(ssh_copy, "take", full)
+    code, left, err = _copy(master, ":/data", str(tmp_path / "got"))
+    assert code == 1 and left.links == ["broken"] and "No space left" in err
 
 
 def test_what_was_left_out_survives_the_trip():
@@ -132,6 +256,8 @@ def test_what_was_left_out_survives_the_trip():
 
 class _Sftp:
     """A folder of 200 files, each "whole"; the 10th to be read ends the copy as `end` says, half of it written."""
+    slow = True  # those after the 10th take long
+
     def __init__(self, end):
         self.end, self.gets = end, 0
 
@@ -155,7 +281,7 @@ class _Sftp:
             await asyncio.sleep(0)
             if n == 10:
                 await self.end()
-            if n > 10:
+            if n > 10 and self.slow:
                 await asyncio.sleep(30)
             f.write("ole")
 

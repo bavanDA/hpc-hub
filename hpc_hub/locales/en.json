@@ -7077,7 +7077,11 @@
         "one": "Copied {name}, and also what a link in it leads to outside: {links}",
         "other": "Copied {name}, and also what {n} links in it lead to outside: {links}"
       },
-      "brokeOff": "{error}. The copy is not complete. The files that came over whole are in {path}",
+      "brokeOff": "{error}. The copy is not complete. What came over is in {path}. A file there whose name ends in .part is not finished",
+      "wholeAsPart": "All of it came over, but it could not get its name: {error}. It is {path}",
+      "stillPart": "it came over whole, but is still called {part} ({error})",
+      "alsoFollowed": "Also copied what these links lead to outside: {links}",
+      "alsoLeft": "Left out, as they lead nowhere, back into their own folder, or are not files: {links}",
       "someNotRead": {
         "one": "Could not copy {names}: {error}. The rest is in {path}",
         "other": "Could not copy {n}: {names}: {error}. The rest is in {path}"

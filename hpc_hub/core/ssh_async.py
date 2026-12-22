@@ -645,11 +645,15 @@ class AsyncSshMaster(SshMaster):
             return [CHANNEL, self.cfg.id, command or ""]
         return ssh_bridge.argv(self._port, "exec", self.wrap(command) if command else "")
 
-    keeps_whole_files = True  # a download that breaks off leaves only files that are whole (ssh_copy.py)
-
     def copy_argv(self, src: str, dst: str) -> list[str]:
         """Like scp -r src dst (remote paths written as ':path'), over SFTP on this connection."""
         return ssh_bridge.argv(self._port, "copy", src, dst)
+
+    def get_argv(self, src: str, dst: str) -> list[str]:
+        """Download into what is there for it already: an empty folder, or an empty .part file (ssh_copy.copy's made).
+        In a folder every name that doesn't end in .part is then a whole file. A keeper from before an update answers
+        NO_GET."""
+        return ssh_bridge.argv(self._port, "get", src, dst)
 
     def _new_shell(self, **kwargs) -> _SyncShell:
         return _SyncShell(self, **self._launch(kwargs))
@@ -746,6 +750,8 @@ class AsyncSshMaster(SshMaster):
                 rc = await self._bridge_exec(conn, args[0], reader, writer)
             elif op == "copy" and len(args) == 2:
                 rc = await self._bridge_copy(conn, args[0], args[1], reader, writer, self.log)
+            elif op == "get" and len(args) == 2 and args[0].startswith(":") and not args[1].startswith(":"):
+                rc = await self._bridge_copy(conn, args[0], args[1], reader, writer, self.log, made=True)
             else:
                 writer.write(ssh_bridge.frame(b"e", f"Unknown request {op}\n".encode()))
                 rc = 2
@@ -801,7 +807,7 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _bridge_copy(conn, src: str, dst: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
-                           log: Callable[[str], None] = applog.note) -> int:
+                           log: Callable[[str], None] = applog.note, made: bool = False) -> int:
         """scp -r over SFTP (ssh_copy.py: its links, and what it can't take along). An upload where
         no data moved for stall.STALL_LIMIT seconds is stopped (on a dead connection SFTP waits for ever), and so is a
         copy whose local program went away (it was stopped); either way the SFTP channel is closed."""
@@ -811,20 +817,21 @@ class AsyncSshMaster(SshMaster):
 
         upload = dst.startswith(":") and not src.startswith(":")
         name = os.path.basename(src.rstrip("/\\"))
-        watch, sent, opened = stall.Watch(), {}, []
+        watch, sent, opened, left = stall.Watch(), {}, [], ssh_copy.Left()
 
         def moved(srcpath, _dstpath, done: int, _total: int) -> None:
             sent[srcpath] = done
             watch.saw((len(sent), sum(sent.values())))
 
-        async def copy() -> ssh_copy.Left:
+        async def copy() -> None:
             sftp = await conn.start_sftp_client()
             opened.append(sftp)
             if src.startswith(":") and not dst.startswith(":"):
-                return await ssh_copy.copy(sftp, remote(src), dst, False, moved)
-            if upload:
-                return await ssh_copy.copy(sftp, src, remote(dst), True, moved)
-            raise ValueError("copy one local and one remote path")
+                await ssh_copy.copy(sftp, remote(src), dst, False, moved, left, made)
+            elif upload:
+                await ssh_copy.copy(sftp, src, remote(dst), True, moved, left)
+            else:
+                raise ValueError("copy one local and one remote path")
 
         job = asyncio.ensure_future(copy())
         try:
@@ -843,10 +850,11 @@ class AsyncSshMaster(SshMaster):
                         f"{watch.limit:.0f} s; {sum(sent.values())} bytes sent so far")
                     writer.write(ssh_bridge.frame(b"e", f"{stall.message(watch.limit)}\n".encode()))
                     return 1
-            if line := job.result().line():
+            job.result()
+            if line := left.line():
                 writer.write(ssh_bridge.frame(b"e", line.encode()))
         except (OSError, ValueError, asyncssh.Error) as e:
-            writer.write(ssh_bridge.frame(b"e", f"{e}\n".encode()))
+            writer.write(ssh_bridge.frame(b"e", f"{left.line()}{e}\n".encode()))
             return 1
         finally:
             for sftp in opened:  # closes the channel; no wait for the cluster's answer, which may never come

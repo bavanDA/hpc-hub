@@ -1,16 +1,17 @@
 """Upload and download between this computer and a cluster, with scp over the open connection. They show in
 the same transfer list as the copies of files_copy.py."""
 
+import asyncio
+import contextlib
 import os
 import posixpath
 import shutil
-import tempfile
 import time
 from pathlib import Path
 
 from ...core import applog, config, downloads, stall, text
 from ...core.file_names import BAD_IN_NAME, WINDOWS_DEVICES, here, own_name, shown_name  # noqa: F401 - own_name: tests
-from ...core.ssh_copy import Left, left_of
+from ...core.ssh_copy import Left, left_of, settle, take
 from ...files import local_clipboard, place, remote_fs, transfer
 from ...files.status import size_text
 from ..hub import hub
@@ -20,6 +21,7 @@ from .preferences import profiles_on
 
 LOCAL_EVERY = 0.5  # seconds between reads of a download's size on disk
 REMOTE_EVERY = 2.0  # seconds between asks for an upload's size on the cluster
+NO_GET = "Unknown request get"  # an SSH keeper from before an update, which still holds the login
 
 
 def local_size(path: Path) -> int:
@@ -39,16 +41,6 @@ def local_size(path: Path) -> int:
     return total
 
 
-def free_name(folder: Path, name: str) -> Path:
-    """folder/name, or "name (1).ext" and so on when that is taken: a download never overwrites."""
-    target, n = folder / name, 1
-    stem, ext = (name, "") if name.startswith(".") and name.count(".") == 1 else os.path.splitext(name)
-    while target.exists() or target.is_symlink():
-        target, n = folder / f"{stem} ({n}){ext}", n + 1
-    return target
-
-
-
 def safe_name(name: str) -> str:
     """A name asked for, fit to be a file's name on Windows, macOS and Linux: no folder steps, no characters
     Windows refuses, no dots or spaces at either end (hidden, or cut by Windows); "" when nothing is left."""
@@ -58,15 +50,29 @@ def safe_name(name: str) -> str:
     return "" if name.strip("._ ") == "" else name
 
 
-def _remove(folder: Path, seconds: float = 5) -> None:
-    """Take a hidden folder away. A copy that was stopped may still be ending: until it has, look again."""
+def _remove(made: str, seconds: float = 5) -> None:
+    """Take away a file or folder this download made. A copy that was stopped may still be ending: until it has, look
+    again."""
     end = time.monotonic() + seconds
-    while folder.exists():
-        shutil.rmtree(folder, ignore_errors=True)
+    while os.path.lexists(made):
+        if os.path.isdir(made):
+            shutil.rmtree(made, ignore_errors=True)
+        else:
+            with contextlib.suppress(OSError):
+                os.remove(made)
         if time.monotonic() > end:
-            applog.note(f"files: {folder} couldn't be taken away")
+            applog.note(f"files: {made} couldn't be taken away")
             return
         time.sleep(0.1)
+
+
+class BrokeOff(remote_fs.FsError):
+    """A copy program that ended with an error; left: what it had left out until then; whole: every
+    file it brought that doesn't end in .part is whole."""
+
+    def __init__(self, why: str, left: Left):
+        super().__init__(why)
+        self.left, self.whole = left, False
 
 
 def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upload: str = "", log=None) -> Left:
@@ -84,7 +90,7 @@ def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upl
         raise RuntimeError(text.t("backend.files.cancelled"))
     left, err = left_of(err)
     if code:
-        raise remote_fs.FsError(err.strip() or text.t("backend.files.copyFailed"))
+        raise BrokeOff(err.strip() or text.t("backend.files.copyFailed"), left)
     return left
 
 
@@ -98,6 +104,16 @@ def _links(name: str, left: Left) -> str:
         said.append(text.tn("backend.files.leftLinks", left.links_count, name=name,
                             links=place.listed(left.links, left.links_count)))
     return said[0] if len(said) == 1 else ". ".join(said)
+
+
+def _also(error: str, left: Left) -> str:
+    """The error of a folder's download, and what became of the links in it: the page shows only the error."""
+    said = [error]
+    if left.followed_count:
+        said.append(text.t("backend.files.alsoFollowed", links=place.listed(left.followed, left.followed_count)))
+    if left.links_count:
+        said.append(text.t("backend.files.alsoLeft", links=place.listed(left.links, left.links_count)))
+    return ". ".join(said)
 
 
 @method("files.here_folder")
@@ -205,38 +221,61 @@ def download(cluster: str, remote_path: str, local_dir: str, name: str = "") -> 
     name = safe_name(name) or here(posixpath.basename(remote_path.rstrip("/")))
     if not name:
         raise ValueError(text.t("backend.files.pickToDownload"))
-    target = free_name(folder, name)
     ssh = s.ssh
+    # the name is taken now, for this download alone, so the answer is true from here on. Until all of it is there
+    # name.part is too: for a file it is what fills, beside a folder it is empty and says that the folder isn't finished
+    target, part = take(str(folder), name)
+
+    def get(t: Transfer, into: str, is_folder: bool) -> Left:
+        def run(argv: list[str]) -> Left:
+            return _scp(t, argv, lambda: local_size(Path(into)), LOCAL_EVERY)
+        if hasattr(ssh, "get_argv"):
+            try:
+                return run(ssh.get_argv(":" + remote_path, into))
+            except BrokeOff as e:
+                if NO_GET not in str(e):
+                    e.whole = True
+                    raise
+        if is_folder:  # these make the folder themselves, and would put it inside one that is there
+            os.rmdir(into)
+        return run(ssh.copy_argv(":" + remote_path, into))
 
     def work(t: Transfer) -> None:
-        t.progress.total = transfer.total_size(ssh, remote_path)
-        t.status = ""
-        emit(t)
-        # it lands in a hidden folder first: nothing half-made ever has a real name
-        aside = Path(tempfile.mkdtemp(prefix=".hpchub-new-", dir=folder))
-        got = aside / name
-
-        def finish() -> Path:
-            to = free_name(folder, name)
-            os.rename(got, to)
-            return to
+        mine = [part]  # what goes when this ends
         try:
+            t.progress.total = transfer.total_size(ssh, remote_path)
+            is_folder = transfer.kind(ssh, remote_path) == "d"
+            t.status = ""
+            emit(t)
+            if is_folder:
+                os.mkdir(target)
+                mine.append(target)
             try:
-                left = _scp(t, ssh.copy_argv(":" + remote_path, str(got)), lambda: local_size(got), LOCAL_EVERY)
-            except remote_fs.FsError as e:  # it broke off; its whole files are kept: it may be hours of copying
-                if not getattr(ssh, "keeps_whole_files", False) or not got.is_dir() or not local_size(got):
+                left = get(t, target if is_folder else part, is_folder)
+            except BrokeOff as e:  # the whole files are kept: it may be hours of copying
+                if not is_folder or not e.whole or not any(names for _, _, names in os.walk(target)):
                     raise
-                raise remote_fs.FsError(text.t("backend.files.brokeOff", error=e, path=str(finish()))) from e
-            t.progress.done = local_size(got)
-            to = finish()
+                mine.remove(target)
+                raise remote_fs.FsError(_also(text.t("backend.files.brokeOff", error=e, path=target), e.left)) from e
+            t.progress.done = local_size(Path(target if is_folder else part))
+            if is_folder:
+                mine.remove(target)
+            else:
+                try:
+                    asyncio.run(settle(part, target))
+                except OSError as e:
+                    mine.remove(part)
+                    raise remote_fs.FsError(text.t("backend.files.wholeAsPart", path=part, error=e)) from e
         finally:
-            _remove(aside)
+            for made in mine:
+                _remove(made)
         t.note = _links(name, left)
         if left.failed_count:
-            raise remote_fs.FsError(text.tn("backend.files.someNotRead", left.failed_count, error=left.why,
-                                            names=place.listed(left.failed, left.failed_count), path=str(to)))
-        t.status = t.note or text.t("backend.files.doneSizeWhere", size=size_text(t.progress.done), path=str(to))
+            raise remote_fs.FsError(_also(text.tn(
+                "backend.files.someNotRead", left.failed_count, error=left.why,
+                names=place.listed(left.failed, left.failed_count), path=target), left))
+        t.status = t.note or text.t("backend.files.doneSizeWhere", size=size_text(t.progress.done), path=target)
 
     t = start(text.t("backend.files.downloadTitle", name=name, cluster=s.cfg.short_name), "laptop", work, name=name,
               local="download")
-    return {"id": t.id, "path": str(target)}
+    return {"id": t.id, "path": target}

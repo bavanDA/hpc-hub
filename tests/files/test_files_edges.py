@@ -15,6 +15,7 @@ import pytest
 
 from hpc_hub.api.methods import files_local
 from hpc_hub.core import downloads
+from hpc_hub.core.ssh_copy import take
 from hpc_hub.files import remote_fs, status
 from tests.helpers import CASES, GNU_PATH, SHELL_CHARS, LocalShell, on_linux_cluster, random_text
 
@@ -251,7 +252,8 @@ def test_a_cluster_file_name_stays_as_it_is_elsewhere_and_never_leaves_the_folde
     folder.mkdir()
     for i in range(60):
         name = rng.choice(["notes.txt", ".bashrc", "a.tar.gz", "run (1).log", odd_name(rng, 6)])
-        target = files_local.free_name(folder, name)
-        assert target.parent == folder and not target.exists() and not target.is_symlink(), (i, name, target)
-        target.write_text("x")
+        target, part = map(Path, take(str(folder), name))
+        assert target.parent == part.parent == folder and not os.path.lexists(target), (i, name, target)
+        if i % 2:  # finished before the next one starts, or still filling
+            part.rename(target)
     assert len(os.listdir(folder)) == 60
