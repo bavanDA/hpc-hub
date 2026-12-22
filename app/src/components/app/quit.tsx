@@ -4,6 +4,7 @@ import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type { Cluster, Session } from '../../types'
 import type { State } from '../../types/clusters'
+import { keepNow } from '../latex/kept'
 import { noted } from '../report/recent'
 import { AlertDialog } from '../ui/AlertDialog'
 import { Button } from '../ui/Button'
@@ -53,6 +54,7 @@ export function useQuit() {
   const end = useCallback(async () => {
     quitting = true
     if (!inTauri) { setDialog(null); toast(t('app.quit.onlyInApp')); quitting = false; return }
+    await keepNow()
     const { getCurrentWindow } = await import('@tauri-apps/api/window')
     await getCurrentWindow().destroy()
   }, [toast])
@@ -175,7 +177,7 @@ export function useQuit() {
       if (quitting) return
       const list = await busy()
       if (list.length) { e.preventDefault(); askBusy(list) }
-      else quitting = true
+      else { quitting = true; await keepNow() }
     })).then((un) => { if (gone) un(); else stop = un })
     return () => { gone = true; stop?.() }
   }, [askBusy])

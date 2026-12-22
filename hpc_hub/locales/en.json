@@ -4043,6 +4043,7 @@
       "couldNotBuild": "Could not build: {error}"
     },
     "doc": {
+      "back": "{name} has unsaved text from before the app closed.",
       "couldNotSave": "Could not save: {error}"
     },
     "editorPane": {

@@ -1,3 +1,4 @@
+import type { Held } from '../latex/kept'
 import { noted } from '../report/recent'
 import { isDirty, openFiles, subscribe, type OpenFile } from './store'
 
@@ -61,8 +62,20 @@ export async function discardDraft(cluster: string, path: string): Promise<void>
 
 /** Every draft kept, newest first: for "Restore your edits" on the Code tab's start. */
 export async function allDrafts(): Promise<Draft[]> {
-  const all = (await run<Draft[]>('readonly', (s) => s.getAll())) ?? []
-  return all.sort((a, b) => b.at - a.at)
+  const all = (await run<(Draft | PaperDraft)[]>('readonly', (s) => s.getAll())) ?? []
+  return all.filter((d): d is Draft => !('paper' in d)).sort((a, b) => b.at - a.at)
+}
+
+/** Papers keeps its unsaved files here too (latex/kept.ts), apart from Code's. */
+type PaperDraft = { paper: string; held: Held }
+export async function paperDrafts(): Promise<[string, Held][]> {
+  const all = (await run<(Draft | PaperDraft)[]>('readonly', (s) => s.getAll())) ?? []
+  return all.flatMap((d) => 'paper' in d ? [[d.paper, d.held]] : [])
+}
+export async function setPaperDraft(paper: string, held?: Held): Promise<void> {
+  const key = `paper\n${paper}`
+  if (held) await run('readwrite', (s) => s.put({ paper, held }, key))
+  else await run('readwrite', (s) => s.delete(key))
 }
 
 /** Keeps a draft of every open file with unsaved edits, at most once a second each, and drops it once the file
