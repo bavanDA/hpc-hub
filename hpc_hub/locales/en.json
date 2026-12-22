@@ -243,7 +243,7 @@
       "restartsSoon": "Installing. HPC Hub restarts in a moment…",
       "couldNotCheck": "Could not check for updates: {error}",
       "notInstalled": "The update didn't install: {error}.",
-      "notKept": "what you typed in Papers can't be kept on this device, so the restart would lose it. Save it first, then try again",
+      "notKept": "what you typed in Papers can't be kept on this device, so the restart would lose it. Save it first, then try again. If you can't save it, copy the text to another app, quit HPC Hub, open it again and update",
       "notInstalledRestarts": "The update didn't install: {error}. HPC Hub restarts in a few seconds.",
       "noAnswer": "no answer from GitHub",
       "unfinished": "The update didn't finish. Part of HPC Hub is still on {version}. Install again puts it right.",

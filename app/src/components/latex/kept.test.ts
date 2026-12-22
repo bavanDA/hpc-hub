@@ -10,7 +10,7 @@ import './openDoc'
 vi.resetModules()
 
 const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false, wait: 0,
-  full: false, broken: false, unseen: false, slow: 0, writing: 0, old: [] as string[][], kept: [] as boolean[],
+  full: false, broken: false, unseen: false, slow: 0, fails: 0, writing: 0, old: [] as string[][], kept: [] as boolean[],
   clusters: [{ id: 'w' }] }))
 vi.mock('../clusters/store', () => ({ clusterSnapshot: () => ({ clusters: h.clusters }),
   clusterLabel: (id: string) => id.toUpperCase() }))
@@ -39,7 +39,9 @@ vi.mock('../code/drafts', () => ({
   setPaperDraft: async (key: string, held?: object, say = true) => {
     if (h.full) { if (say) h.kept.push(false); return false }
     h.writing++
+    const fails = h.fails-- > 0
     if (h.slow) await new Promise((ok) => setTimeout(ok, h.slow))
+    if (fails) return false
     if (held) h.disk.set(key, JSON.stringify(held))
     else h.disk.delete(key)
     return true
@@ -65,7 +67,7 @@ async function run(folder = '/p') {
 
 beforeEach(() => {
   Object.assign(h, { files: { [A]: 'one', [B]: 'two', '/q/a.tex': 'other' }, lost: false, full: false,
-    broken: false, unseen: false, slow: 0, writing: 0, old: [], kept: [], clusters: [{ id: 'w' }] })
+    broken: false, unseen: false, slow: 0, fails: 0, writing: 0, old: [], kept: [], clusters: [{ id: 'w' }] })
   h.disk.clear()
   back = []
   over = []
@@ -302,6 +304,70 @@ it('closing waits for a copy that is still being written', async () => {
   expect(await first.quit()).toBe(true)
   expect(h.disk.size).toBe(1)
 })
+it('text typed while closing waits is not kept before its own copy is, and closing waits for that one too', async () => {
+  const first = await run()
+  const { keepLast } = await import('./kept')
+  const stored = () => JSON.parse(h.disk.get(`w:${A}`)!).text
+  for (const [close, text, answer] of [[first.quit, 'mine', false], [keepLast, 'mine and more', true]] as const) {
+    h.slow = 300
+    h.writing = 0
+    first.type('mine')
+    const closing = close().then((kept) => [kept, stored()])
+    await vi.waitFor(() => expect(h.writing).toBe(1), 2000)
+    h.slow = 900
+    first.type('mine and more')
+    void first.quit()  // as the timer does, while closing still waits for the first copy
+    expect(await closing).toEqual([answer, text])
+    expect([await first.quit(), stored()]).toEqual([true, 'mine and more'])
+  }
+}, 10_000)
+it('a copy that never ends is no question once newer text, or the same text again, is in the storage', async () => {
+  const first = await run()
+  h.slow = 60_000
+  first.type('mine')
+  expect([await first.quit(), h.kept]).toEqual([false, [false]])
+  h.slow = 0
+  expect([await first.quit(), JSON.parse(h.disk.get(`w:${A}`)!).text]).toEqual([true, 'mine'])  // nothing typed since
+  h.slow = 60_000
+  first.type('newer')
+  expect(await first.quit()).toBe(false)
+  h.slow = 0
+  first.type('newest')
+  expect([await first.quit(), JSON.parse(h.disk.get(`w:${A}`)!).text]).toEqual([true, 'newest'])
+  expect(h.kept).toEqual([false, false])  // said for the two that weren't kept, and not again
+}, 10_000)
+it('a storage slower than closing waits is a question once: the copy that ends meanwhile counts', async () => {
+  const first = await run()
+  h.slow = 1800
+  first.type('mine')
+  expect(await first.quit()).toBe(false)
+  expect([await first.quit(), JSON.parse(h.disk.get(`w:${A}`)!).text]).toEqual([true, 'mine'])
+  first.type('newer')
+  expect(await first.quit()).toBe(false)  // a copy of the text before does not
+}, 10_000)
+it('a copy of another file that never ends is no question about the one you typed in', async () => {
+  const before = await run()
+  before.type('from before')
+  await before.quit()
+  h.slow = 60_000
+  const next = await run('/q')  // the text from before is copied with its days, and that never ends
+  expect(await next.quit()).toBe(true)
+  h.slow = 0
+  next.type('mine')
+  expect([await next.quit(), h.kept]).toEqual([true, []])
+}, 10_000)
+it('an older copy that fails late does not count for newer text that is kept', async () => {
+  const first = await run()
+  h.slow = 700
+  h.fails = 1
+  first.type('mine')
+  await vi.waitFor(() => expect(h.writing).toBe(1), 2000)
+  h.slow = 0
+  first.type('newer')
+  expect(await first.quit()).toBe(true)
+  await new Promise((ok) => setTimeout(ok, 800))
+  expect([await first.quit(), h.writing, JSON.parse(h.disk.get(`w:${A}`)!).text]).toEqual([true, 2, 'newer'])
+}, 10_000)
 it('a storage that never answers is said when you type', async () => {
   const next = await early(60_000)
   expect([h.kept, await next.quit()]).toEqual([[], true])  // nothing to lose
