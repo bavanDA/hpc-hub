@@ -45,6 +45,9 @@ class Progress:
     writing: tuple[str, str] | None = None  # a file that is being written in place, and where its old content is
     half: tuple[str, str, str] | None = None  # one that isn't whole, its old content, and on which computer that is
     end: str = ""  # its very last line (place.account): it has ended, and nothing goes on there
+    spoke: float = 0.0  # when it said anything last
+    heard: bool = False  # it says that it has heard Stop
+    unsent: bool = False  # Stop could not be sent to it the last time
 
 
 def total_size(ssh: SshMaster, path: str) -> int:
@@ -130,7 +133,8 @@ def only_unreadable(err: str) -> bool:
                                    "Exiting with failure status due to previous errors")) for x in err.splitlines())
 
 
-STOP_WAIT = 120.0  # seconds Stop waits for the cluster to say that it has stopped
+STOP_WAIT = 120.0  # seconds without a word from the cluster after which Stop gives up
+STOP_AGAIN = 5.0  # seconds until Stop is asked again, when the script hasn't said that it heard
 PID_WAIT = 30.0  # and for a script that is only starting to say which process it is
 QUIET = 180.0  # seconds without a file done before the row says so
 
@@ -138,7 +142,8 @@ QUIET = 180.0  # seconds without a file done before the row says so
 def hear(p: Progress, line: bytes) -> bool:
     """Take in a line of ASIDE_SH's: PID:number, when it started, "srun"; BEGIN: at its start; AT:placed total replaced
     added; WRITE: and HALF: a file and its old content, in base64; WROTE: that file is whole; TICK:number while it is at
-    work; END: once all is done and cleaned up, with what it did (place.account). False for any other."""
+    work; STOP: it has heard Stop; END: once all is done and cleaned up, with what it did (place.account). False for any
+    other."""
     word, _, rest = line.strip().partition(b":")
     try:
         if word == b"PID":
@@ -162,10 +167,13 @@ def hear(p: Progress, line: bytes) -> bool:
         elif word == b"END":
             _, p.to_place, p.replaced, p.added, *more = map(int, rest.split())
             p.placed, p.end = p.replaced + p.added + sum(more[:-1]), rest.decode()
-        else:
-            return word == b"TICK"
+        elif word == b"STOP":
+            p.heard, p.unsent = True, False
+        elif word != b"TICK":
+            return False
     except ValueError:  # quiet: cut off by a broken connection
         return False
+    p.spoke = time.monotonic()
     return True
 
 
@@ -175,7 +183,7 @@ def _names(b64: bytes) -> list[str]:
 
 # what `failure` tells after Stop besides "Cancelled"
 STOP_TOLD = {f"backend.files.{k}" for k in ("stoppedAfter", "stoppedBut", "placingLost", "endUnknown", "writingLost",
-                                            "halfWritten")}
+                                            "halfWritten", "stopTooLate")}
 
 
 def all_sent(p: Progress) -> None:
@@ -184,6 +192,8 @@ def all_sent(p: Progress) -> None:
 
 def placing_line(p: Progress) -> str:
     """What a copy is doing while files go to their places; "" before that."""
+    if p.unsent:
+        return t("backend.files.stopUnsent")
     if not (p.to_place or p.sent):
         return ""
     line = (t("backend.files.placing", done=p.placed, total=p.to_place) if p.to_place
@@ -193,10 +203,10 @@ def placing_line(p: Progress) -> str:
 
 
 def failure(p: Progress, said: str, other: str) -> str:
-    """"" when the script on the cluster itself said that all is done; else what to tell the person. said: the errors it
-    printed; other: what to say without any."""
+    """"" when the script on the cluster itself said that all is done; else what to tell the person, also when Stop was
+    asked and all is done all the same. said: the errors it printed; other: what to say without any."""
     if place.account(p.end):
-        return ""
+        return t("backend.files.stopTooLate") if p.cancelled.is_set() else ""
     if p.half:
         file, old, host = p.half
         return t("backend.files.halfWritten", file=file, old=old, host=host)
@@ -215,21 +225,36 @@ def failure(p: Progress, said: str, other: str) -> str:
         failed != "0" or trouble != "0") else line
 
 
-def stop_there(ssh: SshMaster, proc: subprocess.Popen, p: Progress) -> bool:
-    """Stop the script on the cluster and wait until it has ended. False when that isn't sure: then nobody knows yet
-    whether it goes on, and `failure` says so."""
+def stop_there(ssh: SshMaster, proc: subprocess.Popen, p: Progress, tell: Callable[[], None] = lambda: None) -> bool:
+    """Stop the script on the cluster and wait until it has ended. It is asked again until it says that it has heard,
+    as a signal can get lost (tell: placing_line has something new to say about that). False when it can't be asked
+    twice, or says nothing for STOP_WAIT: then nobody knows yet whether it goes on, and `failure` says so."""
+    log = getattr(ssh, "log", None) or applog.note
     end = time.monotonic() + PID_WAIT
     while not p.pid and proc.poll() is None and time.monotonic() < end:
         time.sleep(0.1)
+    asked, told, unreached, start = 0, False, 0, time.monotonic()
+    while p.pid and proc.poll() is None and time.monotonic() - max(start, p.spoke) < STOP_WAIT:
+        if not p.heard and time.monotonic() - start < STOP_WAIT:
+            asked += 1
+            try:
+                code = ssh.on_login(cancel_command(p.pid, p.born, p.srun, told), timeout=30).returncode
+                answer = {0: "told", 3: "not told, though it runs"}.get(code, f"failed: exit code {code}")
+            except (OSError, subprocess.SubprocessError) as e:
+                code, answer = -1, f"failed: {type(e).__name__}: {e}"
+            told, unreached = told or not code, 0 if code in (0, 3) else unreached + 1
+            log(f"files: stopping the copy on the cluster (ask {asked}, {p.placed} of {p.to_place} done) {answer}")
+            if bool(code) != p.unsent and not p.heard:
+                p.unsent = bool(code)
+                tell()
+            if unreached > 1 and not told:
+                break
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(STOP_AGAIN)
     if proc.poll() is not None:
+        if not p.heard:
+            log("files: the copy on the cluster ended without a word that it had heard Stop")
         return True
-    try:
-        if p.pid and ssh.on_login(cancel_command(p.pid, p.born, p.srun), timeout=30).returncode == 0:
-            proc.wait(STOP_WAIT)
-            return True
-    except (OSError, subprocess.SubprocessError) as e:
-        (getattr(ssh, "log", None) or applog.note)(
-            f"files: stopping the copy on the cluster failed: {type(e).__name__}: {e}")
     p.begun = True  # it may be at work
     return False
 
@@ -271,7 +296,14 @@ BORN_SH = r"""born() {
 # to the job's node, and that only to this script; TERM and HUP make it kill all there.
 ASIDE_SH = place.PLACE_SH + r"""
 say() { echo "$2: $([ "$1" = taken ] && echo already there || echo could not be put in place)" >&2; }
-trap 'STOPPED=1; [ -z "$child" ] || kill "$child" 2> /dev/null' TERM HUP USR1 PIPE  # PIPE: nobody hears us any more
+# Stop can be asked several times: it is answered once, on a line of its own and on 7, as what runs just then may have
+# its output elsewhere. PIPE: nobody hears us any more
+exec 7>&1
+stop() {
+  [ -n "$STOPPED" ] || { STOPPED=1; printf '\nSTOP:\n' >&7; } 2> /dev/null
+  [ -z "$child" ] || kill "$child" 2> /dev/null
+}
+trap stop TERM HUP USR1 PIPE
 echo BEGIN:
 told= ticker=
 tell() {
@@ -286,7 +318,7 @@ wrote() { echo WROTE:; }
 tick() {
   [ -z "$ticker" ] || kill -9 "$ticker" 2> /dev/null
   ( trap '' TERM HUP USR1 PIPE; i=0
-    while sleep 5 < /dev/null > /dev/null 2>&1; kill -0 $$ 2> /dev/null; do
+    while sleep 5 < /dev/null > /dev/null 2>&1 7>&1; kill -0 $$ 2> /dev/null; do
       i=$((i + 1)); [ -z "$1" ] || touch -c -- "$1"
       echo "TICK:$i" 2> /dev/null || { kill -TERM $$; break; }
     done ) &
@@ -465,14 +497,16 @@ def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: s
             + folder_script(src, dest_dir, name, answer, skip, options))
 
 
-def cancel_command(pid: int, born: str = "", srun: bool = False) -> str:
+def cancel_command(pid: int, born: str = "", srun: bool = False, again: bool = False) -> str:
     """Stop the script pid (hear): it is told first, so it knows why the program it runs ends, then that program (a
     job's script does that itself, SRUN_SH). Only when the process is still the one that started at born. It answers 3
-    when there is such a process and it wasn't told; 0 when it was, or has ended."""
+    when there is such a process and it wasn't told; 0 when it was, or has ended. again: only the script is told, as
+    the program that it runs now may be the one that puts an old text back; with the other signal, in case it is
+    TERM that doesn't reach it."""
     pid = int(pid)
     not_told = f"{{ ! kill -0 {pid} 2>/dev/null || exit 3; }}"
     same = f'{BORN_SH}[ "$(born {pid})" = {shlex.quote(born)} ] || {{ {not_told}; exit 0; }}; ' if born else ""
-    if srun:
+    if srun or again:
         return f"{same}kill -USR1 {pid} 2>/dev/null || {not_told}"
     return f"{same}kill {pid} 2>/dev/null || {not_told}; pkill -P {pid} 2>/dev/null; true"
 
@@ -497,7 +531,7 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
             if progress.cancelled.wait(0.5):
                 # 2026-12-06: when this failed (the connection broke) the thread ended before the kill below, so Stop
                 # did nothing at all
-                if not stop_there(ssh, proc, progress):
+                if not stop_there(ssh, proc, progress, lambda: on_update(progress)):
                     proc.kill()
                 return
     threading.Thread(target=stop_when_asked, daemon=True).start()
@@ -569,7 +603,8 @@ def copy(src_ssh: SshMaster, src: str, dst_ssh: SshMaster, dest_dir: str, progre
             if progress.cancelled.wait(0.5):
                 with one:
                     there = progress.sent
-                if not ended.is_set() and not (there and stop_there(dst_ssh, writer, progress)):
+                if not ended.is_set() and not (
+                        there and stop_there(dst_ssh, writer, progress, lambda: on_update(progress))):
                     stop()
                 return
     threading.Thread(target=stop_when_asked, daemon=True, name="copy-stop").start()

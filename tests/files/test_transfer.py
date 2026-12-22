@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from hpc_hub.files import transfer
@@ -114,7 +116,8 @@ def test_stop_still_stops_when_the_cluster_cant_be_asked(tmp_path, monkeypatch):
     progress.cancelled.set()
     t.join(10)
     assert not t.is_alive() and "may still go on" in out["error"]  # nobody asked it, so nobody knows
-    assert len(lines) == 1 and lines[0].startswith("files: stopping the copy on the cluster failed: TimeoutExpired")
+    assert len(lines) == 2 and all(re.match(
+        r"files: stopping the copy on the cluster \(ask \d, 0 of 0 done\) failed: TimeoutExpired", x) for x in lines)
 
 
 # 2026-12-08: a Claude chat copied while it ran failed with "tar: ./<id>: file changed as we read it". GNU tar

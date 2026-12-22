@@ -7070,6 +7070,8 @@
       "writingLost": "{lost}. {file} was being written then and may not be whole. What it held before is in {old}",
       "halfWritten": "{file} is not whole: writing to it stopped part way. What it held before is in {old} on {host}",
       "stoppedAfter": "Cancelled. Already done before that: {replaced} replaced, {added} added",
+      "stopTooLate": "Everything was copied before Stop could act",
+      "stopUnsent": "Stop could not be sent to the cluster yet. Trying again",
       "placingLost": "The cluster stopped answering while it put files in place ({done} of {total} so far). It may still go on, so look there before you copy again",
       "notPlaced": "Could not write {names}. {error}",
       "folderThere": "{name} is a folder there, so a file can't replace it. Pick Keep both.",

@@ -253,10 +253,14 @@ def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", f
         if transfer.hear(p, line) and p.to_place and now - last > UPDATE_EVERY:
             last, t.status = now, transfer.placing_line(p)
             emit(t)
+
+    def tell() -> None:
+        t.status = transfer.placing_line(p) or text.t("backend.files.cancelling")
+        emit(t)
     hearing, err = transfer.Drain(proc.stdout, heard), transfer.Drain(proc.stderr)
     while proc.poll() is None:
         if p.cancelled.is_set():
-            if not transfer.stop_there(ssh, proc, p):
+            if not transfer.stop_there(ssh, proc, p, tell):
                 proc.kill()
             break
         time.sleep(0.5)

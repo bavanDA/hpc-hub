@@ -193,14 +193,15 @@ def _many(tmp_path, n):
     return src, dst, lambda: sum((dst / str(i)).read_text() == "new" for i in range(n))
 
 
-def _run(road, src, dst, p):
+def _run(road, src, dst, p, ssh=None, said=lambda p: None):
+    ssh = ssh or LocalShell()
     if road == "a paste":
-        files_copy._on_cluster(files_copy.Transfer("1", "res", "cluster", progress=p), LocalShell(), str(src),
+        files_copy._on_cluster(files_copy.Transfer("1", "res", "cluster", progress=p), ssh, str(src),
                                str(dst.parent), "res", True, "replace")
     elif road == "a project":
-        transfer.copy_here(LocalShell(), str(src), str(dst.parent), p, answer="replace")
+        transfer.copy_here(ssh, str(src), str(dst.parent), p, said, answer="replace")
     else:
-        transfer.copy(LocalShell(), str(src), LocalShell(), str(dst.parent), p, answer="replace")
+        transfer.copy(LocalShell(), str(src), ssh, str(dst.parent), p, said, answer="replace")
 
 
 def test_putting_many_files_in_place_is_no_stall(tmp_path, monkeypatch):
@@ -230,6 +231,110 @@ def test_stop_while_files_go_to_their_places_stops_and_says_how_many(tmp_path, r
     assert 20 <= n < 1500 and abs(said - n) <= 1
     time.sleep(1)
     assert new() == n and not list(dst.rglob(".*"))
+
+
+class LosesStop(LocalShell):
+    """The first asks to stop don't reach the script: each answers as answers says (an exit code, or the connection
+    breaks), and nothing is told."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked, self.lines = list(answers), 0, []
+        self.log = self.lines.append
+
+    def on_login(self, command, timeout=60, fast=None):
+        if "kill" not in command:
+            return self.run(command, timeout)
+        self.asked += 1
+        if not self.answers:
+            return self.run(command, timeout)
+        if (code := self.answers.pop(0)) is None:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return subprocess.CompletedProcess(command, code, "", "")
+
+
+def _stop_after(p, n):
+    threading.Thread(target=lambda: (_until(lambda: p.placed >= n or p.finished), p.cancelled.set()),
+                     daemon=True).start()
+
+
+@pytest.mark.parametrize("road", EACH_ROAD)
+def test_stop_is_asked_again_until_the_script_has_heard_it(tmp_path, monkeypatch, road):
+    monkeypatch.setattr(transfer, "STOP_AGAIN", 1)
+    src, dst, new = _many(tmp_path, 300)
+    p, ssh = transfer.Progress(), LosesStop(0, 0)
+    _stop_after(p, 10)
+    with pytest.raises((transfer.TransferError, RuntimeError), match="Cancelled. Already done before that"):
+        _run(road, src, dst, p, ssh)
+    assert ssh.asked == 3 and p.heard and new() < 300 and not list(dst.rglob(".*"))
+    assert [x.rsplit(") ", 1)[1] for x in ssh.lines] == ["told"] * 3
+
+
+@pytest.mark.parametrize("road", EACH_ROAD)
+def test_a_copy_that_ended_whole_before_it_heard_stop_says_so(tmp_path, road):
+    src, dst, new = _many(tmp_path, 60)
+    p = transfer.Progress()
+    _stop_after(p, 10)
+    with pytest.raises((transfer.TransferError, RuntimeError), match="Everything was copied before Stop could act"):
+        _run(road, src, dst, p, LosesStop(*[0] * 200))
+    assert new() == 60
+
+
+@pytest.mark.parametrize("road", EACH_ROAD)
+def test_a_stop_that_cant_be_sent_says_so_and_goes_on_trying(tmp_path, monkeypatch, road):
+    src, dst, new = _many(tmp_path, 300)
+    p, said = transfer.Progress(), []
+    monkeypatch.setattr(transfer, "STOP_AGAIN", 1)
+    monkeypatch.setattr(files_copy, "emit", lambda t: said.append(t.status))
+    _stop_after(p, 10)
+    with pytest.raises((transfer.TransferError, RuntimeError), match="Cancelled. Already done before that"):
+        _run(road, src, dst, p, LosesStop(3, None), lambda p: said.append(transfer.placing_line(p)))
+    assert "Stop could not be sent to the cluster yet. Trying again" in said and new() < 300 and not p.unsent
+
+
+def test_stop_works_where_the_script_cant_hear_the_first_signal_at_all(tmp_path, monkeypatch):
+    """A program started with TERM ignored keeps it so, whatever its trap says."""
+    monkeypatch.setattr(transfer, "STOP_AGAIN", 1)
+    monkeypatch.setattr(LocalShell, "argv", lambda self, command, tty=False: [
+        "bash", "-c", 'trap "" TERM; exec bash -c "$1"', "_", command])
+    monkeypatch.setattr(LocalShell, "node_argv", LocalShell.argv)
+    src, dst, new = _many(tmp_path, 300)
+    p = transfer.Progress()
+    _stop_after(p, 10)
+    with pytest.raises(RuntimeError, match="Cancelled. Already done before that"):
+        _run("a paste", src, dst, p)
+    assert new() < 300
+
+
+def test_a_stop_whose_ssh_fails_twice_gives_up(tmp_path):
+    src, dst, _new = _many(tmp_path, 1500)
+    p, ssh = transfer.Progress(), LosesStop(255, 255)
+    _stop_after(p, 10)
+    with pytest.raises(RuntimeError, match="may still go on"):
+        _run("a paste", src, dst, p, ssh)
+    assert ssh.asked == 2 and all(x.endswith("failed: exit code 255") for x in ssh.lines)
+
+
+def test_stop_asked_many_times_does_no_harm(tmp_path):
+    """While a file itself is written, its old text is put back and the hidden folder is cleaned up."""
+    for i in range(12):
+        src, dst, new = _many(tmp_path / str(i), 40)
+        for n in range(40):  # each has a second name, so it is written itself
+            os.link(dst / str(n), dst.parent / str(n))
+        script = subprocess.Popen(["bash", "-c", files_copy._cp_command(str(src), str(dst.parent), "res", True,
+                                                                        "replace")], stdout=subprocess.PIPE)
+        p = transfer.Progress()
+        for line in script.stdout:
+            transfer.hear(p, line)
+            if p.placed >= 10:
+                break
+        time.sleep(i * 0.007)
+        drain, first = transfer.Drain(script.stdout, lambda line, p=p: transfer.hear(p, line)), True
+        while script.poll() is None:
+            subprocess.run(["bash", "-c", transfer.cancel_command(p.pid, p.born, again=not first)])
+            first = False
+        drain.join(5)
+        assert {(dst / str(n)).read_text() for n in range(40)} == {"new", "old!"}
+        assert p.heard and p.end and not p.half and p.replaced == new() and not list(tmp_path.rglob("*hpchub*"))
 
 
 def _from_here(src, dst, p=None):
@@ -533,7 +638,7 @@ def test_a_file_written_in_place_on_a_jobs_node_ends_whole(tmp_path, srun, close
         _until(lambda: (dst / "f").open("rb").read(1) == b"N")
         p.cancelled.set()
         t.join(60)
-        assert got == [] or got[0].startswith("Cancelled")
+        assert got and got[0].startswith(("Cancelled", "Everything was copied before Stop"))
     raw = (dst / "f").read_bytes()
     assert len(raw) == size and raw.count(raw[:1]) == size
     if got == ["Cancelled"]:

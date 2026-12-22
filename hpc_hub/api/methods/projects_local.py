@@ -101,7 +101,8 @@ def _stream(dst, command: str, write, name: str, receives: transfer.Progress | N
                 raise transfer.TransferError(text.t("backend.files.cancelled")) from e
             raise transfer.TransferError(err.text() or str(e)) from e
         while proc.poll() is None:
-            if there and there.cancelled.is_set() and not transfer.stop_there(dst.ssh, proc, there):
+            if there and there.cancelled.is_set() and not transfer.stop_there(
+                    dst.ssh, proc, there, lambda: update(there)):
                 stall.kill(proc)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(0.2)
