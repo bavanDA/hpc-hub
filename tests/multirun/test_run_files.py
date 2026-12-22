@@ -2,8 +2,11 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -160,16 +163,10 @@ def test_submit_script_refuses_what_slurm_would():
 def test_claudes_agent_edits_and_runs_only_listed_commands_with_no_one_there():
     text = run_files.agent_script("claude", AgentSettings(command="claude", mode="manual", model="opus"))
     checked(text)
-    assert "claude --allowedTools" in text and "--permission-mode acceptEdits" in text and "--model opus" in text
+    assert "--allowedTools" in text and "--permission-mode acceptEdits" in text and "--model opus" in text
     assert " -p " in text and '"$(cat "$1")"' in text and '--add-dir "$OUT"' in text
     assert "dangerously" not in text and "Bash(sbatch" not in text and "Bash(scancel" not in text
     assert 'export PATH="$HOME/.local/bin:$PATH"' in text
-
-
-def test_codex_agent_runs_exec_in_the_folder_sandbox():
-    text = run_files.agent_script("codex", AgentSettings(command="codex"))
-    checked(text)
-    assert "codex --no-daemon exec" in text and "-s workspace-write" in text and '"$(cat "$1")"' in text
 
 
 def test_conf_says_where_the_project_is_and_who_watches(tmp_path):
@@ -224,3 +221,238 @@ def test_the_built_backend_ships_the_scripts():
     spec = (run_files.BIN.parents[2] / "packaging" / "backend.spec").read_text()
     assert '*files(PKG / "multirun" / "bin")' in spec
     assert all((run_files.BIN / name).is_file() for name in run_files.SCRIPTS)
+
+
+def test_the_watcher_jobs_options_stay_whole_with_a_space_in_home():
+    import shlex
+    text = run_files.watch_job_script(RUN, "wulver", PROFILE, 60, "/home/j doe")
+    opts = [w for line in text.splitlines() if line.startswith("#SBATCH")
+            for w in shlex.split(line[len("#SBATCH"):], comments=True)]
+    assert f"--output=/home/j doe/.hpc-hub/runs/{RUN}/logs/watch-%j.out" in opts, opts
+
+
+@pytest.mark.parametrize("where", ["scrontab", "job"])
+def test_a_newline_in_an_option_never_makes_a_line_of_its_own(where):
+    from dataclasses import replace
+    bad = replace(PROFILE, partition="general\n* * * * * date")
+    with pytest.raises(ValueError):
+        if where == "scrontab":
+            run_files.scrontab_entry(RUN, "wulver", bad, "/home/jdoe")
+        else:
+            run_files.watch_job_script(RUN, "wulver", bad, 60, "/home/jdoe")
+
+
+def test_the_watchers_claude_cannot_pull_or_change_git_or_its_own_settings():
+    text = run_files.agent_script("claude", AgentSettings(command="claude"))
+    assert "git pull" not in run_files.CLAUDE_TOOLS and "--disallowedTools" in text
+    for rule in ("Edit(./.git/**)", "Edit(./.claude/**)"):
+        assert rule in text
+
+
+def test_the_watchers_claude_runs_no_command_that_writes_a_file_by_its_options():
+    tools = run_files.CLAUDE_TOOLS.split(",")
+    assert not [x for x in tools if x.startswith(("Bash(git log", "Bash(git diff"))]  # Read and Grep read instead
+
+
+def test_the_watchers_claude_cannot_edit_the_git_file_of_its_copy():
+    denied = run_files.CLAUDE_DENIED.split(",")
+    assert "Edit(./.git)" in denied  # Write too: an Edit rule covers it
+
+
+# what the watcher's agent is given, read from the command agent.sh really runs ------------------------------------
+
+# commands it may run without asking: none of them takes a path to read or write
+WATCHER_COMMANDS = {"scontrol show", "squeue"}
+
+
+def _watcher_claude(tmp_path):
+    """Run agent.sh as watch.sh does (in the agent's copy, OUT its own folder) with a stand-in claude that keeps its
+    arguments: (the arguments, the folder it ran in, the run's folder)."""
+    base = tmp_path / "home" / ".hpc-hub" / "runs" / RUN
+    copy, out, project = base / "fix" / "g00", base / "agent-out", tmp_path / "home" / "genes"
+    for d in (copy, out / "opts", project, base / "sync" / "bin", tmp_path / "bin"):
+        d.mkdir(parents=True)
+    (base / "conf").write_text("PROJECT=~/genes\n")
+    (project / "job.sh").write_text("echo hi\n")
+    (base / "sync" / "bin" / "watch.sh").write_text("echo look\n")
+    (base / "agent.sh").write_text(run_files.agent_script("claude", AgentSettings(command="claude")))
+    (base / "prompt.md").write_text("Job g00 failed.\n")
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\0" "$a"; done > "$ARGS_FILE"; pwd > "$CWD_FILE"\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "HOME": str(tmp_path / "home"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+           "OUT": str(out), "ARGS_FILE": str(tmp_path / "args"), "CWD_FILE": str(tmp_path / "cwd")}
+    res = subprocess.run(["sh", str(base / "agent.sh"), str(base / "prompt.md")], cwd=copy, env=env,
+                         capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    args = (tmp_path / "args").read_text().split("\0")[:-1]
+    return args, Path((tmp_path / "cwd").read_text().strip()), base, project
+
+
+def _after(args, flag):
+    return [args[i + 1] for i, a in enumerate(args) if a == flag]
+
+
+def test_the_watchers_agent_reaches_only_its_copy_and_its_own_folder(tmp_path):
+    args, cwd, base, project = _watcher_claude(tmp_path)
+    # where Claude lets it read and edit on its own: the folder it runs in and each --add-dir
+    roots = [cwd, *[Path(d) for d in _after(args, "--add-dir")]]
+    assert roots == [base / "fix" / "g00", base / "agent-out"]
+    for kept in (base / "conf", base / "agent.sh", project / "job.sh", base / "sync" / "bin" / "watch.sh"):
+        assert not any(kept.is_relative_to(r) for r in roots)
+    # and nothing it may use without asking reaches past them: only commands that take no path
+    [tools] = _after(args, "--allowedTools")
+    for tool in tools.split(","):
+        assert tool.startswith("Bash(") and tool.endswith(":*)") and tool[5:-3] in WATCHER_COMMANDS, tool
+
+
+def test_the_watchers_agent_takes_no_settings_but_hpc_hubs(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    assert _after(args, "--setting-sources") == [""] and "--strict-mcp-config" in args
+
+
+def test_the_watchers_denied_list_has_only_rules_claude_checks(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    [denied] = _after(args, "--disallowedTools")
+    rules = denied.split(",")
+    assert all(r.startswith("Edit(./") for r in rules), rules  # an Edit rule keeps Write out too
+    assert {"Edit(./.git)", "Edit(./.git/**)", "Edit(./.claude/**)"} <= set(rules)
+
+
+def test_the_watchers_agent_cannot_commit_or_add_or_ask_sacct(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    [tools] = _after(args, "--allowedTools")
+    assert not [t for t in tools.split(",") if t.startswith(("Bash(git add", "Bash(git commit", "Bash(sacct"))]
+
+
+def test_the_watchers_agent_cannot_write_any_agents_instructions(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    [denied] = _after(args, "--disallowedTools")
+    for name in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".mcp.json"):
+        assert f"Edit(./{name})" in denied.split(","), name
+
+
+def test_the_watchers_agent_cannot_write_git_files_or_control_files_anywhere(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    [denied] = _after(args, "--disallowedTools")
+    for path in ("**/.git", "**/.git/**", ".github/**", ".gitlab-ci.yml", ".circleci/**"):
+        assert f"Edit(./{path})" in denied.split(","), path
+
+
+def test_what_claude_may_not_write_is_never_proposed_either():
+    text = (run_files.BIN / "watch.sh").read_text()
+    kept_out = " ".join(re.findall(r'^NEVER_PROPOSED="(?:\$NEVER_PROPOSED )?(.*)"$', text, re.M)).split()
+    for path in (*run_files.AGENT_FILES, *run_files.CONTROL_FILES):
+        assert path in kept_out or f"**/{path}" in kept_out, path
+
+
+# the watcher's Codex: a stand-in codex whose sandbox lets a command read outside its folders, or not ---------------
+
+FAKE_CODEX = r"""#!/bin/sh
+printf '%s\n' "$*" >> "$LOG/calls"
+if [ "$1" = sandbox ]; then
+  [ -f "$LOG/no-sandbox" ] && exit 1
+  case " $* " in *" :read-only "*) echo /opt/codex/bin/codex; exit 0 ;; esac
+  if [ -f "$LOG/open" ]; then echo open; else echo closed; fi
+  exit 0
+fi
+for a in "$@"; do printf '%s\0' "$a"; done > "$LOG/exec"
+cat > "$LOG/stdin"
+"""
+
+
+def _watcher_codex(tmp_path, *flags, command="codex", effort=""):
+    base = tmp_path / "home" / ".hpc-hub" / "runs" / RUN
+    copy, out, log, bin_dir = base / "fix" / "g00", base / "agent-out", tmp_path / "log", tmp_path / "bin"
+    for d in (copy, out, log, bin_dir):
+        d.mkdir(parents=True)
+    for f in flags:
+        (log / f).touch()
+    (bin_dir / "codex").write_text(FAKE_CODEX)
+    (bin_dir / "codex").chmod(0o755)
+    text = run_files.agent_script("codex", AgentSettings(command=command, effort=effort))
+    checked(text)
+    (base / "agent.sh").write_text(text)
+    (base / "prompt.md").write_text("Job g00 failed.\n")
+    env = {**os.environ, "HOME": str(tmp_path / "home"), "PATH": f"{bin_dir}:{os.environ['PATH']}",
+           "OUT": str(out), "LOG": str(log)}
+    res = subprocess.run(["sh", str(base / "agent.sh"), str(base / "prompt.md")], cwd=copy, env=env,
+                         capture_output=True, text=True)
+    args = (log / "exec").read_text().split("\0")[:-1] if (log / "exec").exists() else None
+    return res, args, log, out.resolve()
+
+
+def test_the_watchers_codex_reads_and_writes_only_its_copy_and_its_own_folder(tmp_path):
+    res, args, log, out = _watcher_codex(tmp_path, effort="high")
+    assert res.returncode == 0, res.stderr
+    settings = [s for s in _after(args, "-c") if not s.startswith("model_reasoning_effort")]
+    conf = tomllib.loads("\n".join(settings))
+    assert conf["default_permissions"] == "hpchub"
+    profile = conf["permissions"]["hpchub"]
+    assert profile["filesystem"] == {
+        ":minimal": "read", "/opt/codex/bin/codex": "read", str(out): "write",
+        ":workspace_roots": {".": "write", ".git": "read", ".codex": "read"}}  # no / and no /tmp
+    assert profile["network"] == {"enabled": False} and conf["web_search"] == "disabled"
+    assert conf["shell_environment_policy"] == {"inherit": "core", "set": {"OUT": str(out), "TMPDIR": f"{out}/tmp"}}
+    assert "model_reasoning_effort=high" in args and not any(conf["features"].values())
+    # none of your settings or rules, and nothing that would turn the profile off
+    assert "--ignore-user-config" in args and "--ignore-rules" in args
+    assert not {"-s", "--sandbox", "--add-dir", "--dangerously-bypass-approvals-and-sandbox"} & set(args)
+    assert (log / "stdin").read_text() == "Job g00 failed.\n" and args[-1] == "-"
+    look = (log / "calls").read_text().splitlines()[1]  # the sandbox was tried first, with the same profile
+    assert "-P hpchub" in look and settings[0] in look
+
+
+@pytest.mark.parametrize("flag", ["no-sandbox", "open"])
+def test_the_watchers_codex_never_starts_without_its_sandbox(tmp_path, flag):
+    res, args, _, _ = _watcher_codex(tmp_path, flag)
+    assert res.returncode == 1 and args is None and "HPC Hub did not start Codex" in res.stderr
+
+
+@pytest.mark.parametrize("command", [
+    "codex --dangerously-bypass-approvals-and-sandbox", "codex -s danger-full-access", "codex --add-dir / --yolo",
+    "env X=1 codex -s danger-full-access", "X=1 codex", "npx codex", "bash -c 'codex'", "codex 'open quote"])
+def test_nothing_of_the_command_but_its_program_reaches_the_watchers_codex(tmp_path, command):
+    res, args, log, _ = _watcher_codex(tmp_path / "a", command=command)
+    assert res.returncode == 0, res.stderr
+    _, usual, usual_log, _ = _watcher_codex(tmp_path / "b")
+    here = str(tmp_path / "a")
+    assert [a.replace(here, str(tmp_path / "b")) for a in args] == usual
+    assert (log / "calls").read_text().replace(here, str(tmp_path / "b")) == (usual_log / "calls").read_text()
+
+
+def test_the_watchers_program_may_be_anywhere(tmp_path):
+    for command, word in (("'/opt/a b/codex' -s x", "'/opt/a b/codex'"), ("/opt/codex", "/opt/codex"),
+                          ("~/bin/codex-beta", '"$HOME"/bin/codex-beta'),
+                          ("$HOME/bin/codex", '"$HOME"/bin/codex'), ('"${HOME}/a b/codex"', '"$HOME"/\'a b/codex\'')):
+        text = run_files.agent_script("codex", AgentSettings(command=command))
+        assert f"{word} --no-daemon exec" in text and f"$({word} sandbox" in text, command
+        assert ("not its arguments" in text) == ("-s" in command) and "cannot be used" not in text
+
+
+@pytest.mark.parametrize("command", ["module load x && codex", "$TOOLS/codex", "`which codex`", "~jdoe/bin/codex",
+                                     "env X=1 codex", "codex 'open quote"])
+def test_a_command_the_watcher_cannot_use_is_said_in_its_log(tmp_path, command):
+    res, args, _, _ = _watcher_codex(tmp_path, command=command)
+    assert res.returncode == 0 and args and "cannot be used" in res.stderr and command not in res.stderr
+    claude = AgentSettings(command=command.replace("codex", "claude"))
+    assert "cannot be used" in run_files.agent_script("claude", claude)
+
+
+def test_a_plain_command_says_nothing():
+    for command in ("claude", "", "/opt/claude"):
+        assert "in your settings" not in run_files.agent_script("claude", AgentSettings(command=command)), command
+
+
+@pytest.mark.parametrize("extra", ["--dangerously-skip-permissions", "--allowedTools Bash", "--add-dir /",
+                                   "--settings /tmp/x.json", "--mcp-config /tmp/x.json"])
+def test_nothing_of_the_command_but_its_program_reaches_the_watchers_claude(extra):
+    text = run_files.agent_script("claude", AgentSettings(command=f"claude {extra}")).splitlines()
+    [said] = [x for x in text if "not its arguments" in x]  # in the watcher's log
+    text.remove(said)
+    assert text == run_files.agent_script("claude", AgentSettings(command="claude")).splitlines()
+
+
+def test_the_watchers_claude_has_only_the_tools_it_needs(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    assert _after(args, "--tools") == ["Bash,Read,Edit,Write,Glob,Grep"]
