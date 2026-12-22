@@ -56,6 +56,10 @@ A link (symlink) is a small file that points to another file or folder.
 - **Links inside a folder you copy to a cluster**: they stay links. A link to another place in the same folder works in the copy too. When a link leads outside the folder to something the copy does not have, the transfer says which one.
 - **Links inside a folder you upload or download**: HPC Hub follows them and copies what they point to. It leaves out links that point to nothing and links back to a folder they are in, and says which.
 
+A download that is not finished has a name that ends in `.part`. **Cancel** takes away what the download made and leaves your own files alone. If HPC Hub is closed or stopped by force in the middle, the `.part` file stays. You can delete it: the next download starts again.
+
+When you download many files at once, a few run at a time and the others wait.
+
 When something in a download cannot be read, the rest is still copied, and the transfer ends with an error that names what is missing.
 
 **Globus** leaves links out. When HPC Hub is connected to the cluster the folder comes from, it says which.

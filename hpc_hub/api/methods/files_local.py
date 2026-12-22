@@ -5,13 +5,16 @@ import asyncio
 import contextlib
 import os
 import posixpath
+import secrets
 import shutil
+import threading
 import time
+import weakref
 from pathlib import Path
 
 from ...core import applog, config, downloads, stall, text
 from ...core.file_names import BAD_IN_NAME, WINDOWS_DEVICES, here, own_name, shown_name  # noqa: F401 - own_name: tests
-from ...core.ssh_copy import Left, left_of, settle, take
+from ...core.ssh_copy import Left, Mine, left_of, settle, take
 from ...files import local_clipboard, place, remote_fs, transfer
 from ...files.status import size_text
 from ..hub import hub
@@ -51,8 +54,8 @@ def safe_name(name: str) -> str:
 
 
 def _remove(made: str, seconds: float = 5) -> None:
-    """Take away a file or folder this download made. A copy that was stopped may still be ending: until it has, look
-    again."""
+    """Take away a folder of a random name, which only this download knows, or a file. A copy that was stopped may still
+    be ending: until it has, look again."""
     end = time.monotonic() + seconds
     while os.path.lexists(made):
         if os.path.isdir(made):
@@ -66,16 +69,39 @@ def _remove(made: str, seconds: float = 5) -> None:
         time.sleep(0.1)
 
 
+AT_ONCE = 4  # downloads at the same time on one connection: a server allows about ten sessions, and the rest of the app
+# needs some of them
+_turns: "weakref.WeakKeyDictionary[object, threading.Semaphore]" = weakref.WeakKeyDictionary()
+_turns_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def _turn(t: Transfer, ssh):
+    """Wait until fewer than AT_ONCE downloads run on this connection."""
+    with _turns_lock:
+        turns = _turns.setdefault(ssh, threading.Semaphore(AT_ONCE))
+    if not turns.acquire(blocking=False):
+        t.status = text.t("backend.files.waitsForOthers")
+        emit(t)
+        while not turns.acquire(timeout=0.2):
+            if t.progress.cancelled.is_set():
+                raise RuntimeError(text.t("backend.files.cancelled"))
+    try:
+        yield
+    finally:
+        turns.release()
+
+
 class BrokeOff(remote_fs.FsError):
-    """A copy program that ended with an error; left: what it had left out until then; whole: every
-    file it brought that doesn't end in .part is whole."""
+    """A copy program that ended with an error; left: what it had left out until then."""
 
     def __init__(self, why: str, left: Left):
         super().__init__(why)
-        self.left, self.whole = left, False
+        self.left = left
 
 
-def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upload: str = "", log=None) -> Left:
+def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upload: str = "", log=None,
+         ask: bool = False) -> Left:
     """Run one scp; meanwhile done = base + measure(), every few seconds. upload: the name of what is uploaded,
     whose scp is stopped when no data moved for stall.STALL_LIMIT seconds (a dead connection never ends it). What it
     left out comes back."""
@@ -85,7 +111,7 @@ def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upl
         p.done = min(p.total, base + n) if p.total else base + n
         emit(t)
     code, err = stall.run(argv, measure, f"the upload of {upload}", every=every, cancelled=p.cancelled,
-                          on_progress=moved, watch=bool(upload), log=log)
+                          on_progress=moved, watch=bool(upload), log=log, ask=ask)
     if code and p.cancelled.is_set():
         raise RuntimeError(text.t("backend.files.cancelled"))
     left, err = left_of(err)
@@ -225,50 +251,88 @@ def download(cluster: str, remote_path: str, local_dir: str, name: str = "") -> 
     # the name is taken now, for this download alone, so the answer is true from here on. Until all of it is there
     # name.part is too: for a file it is what fills, beside a folder it is empty and says that the folder isn't finished
     target, part = take(str(folder), name)
+    mine = Mine()  # the folder target; the copy itself takes away what it put into that
 
-    def get(t: Transfer, into: str, is_folder: bool) -> Left:
-        def run(argv: list[str]) -> Left:
-            return _scp(t, argv, lambda: local_size(Path(into)), LOCAL_EVERY)
+    def get(t: Transfer, is_folder: bool) -> Left:
+        def run(argv: list[str], into: str, ask: bool = False) -> Left:
+            return _scp(t, argv, lambda: local_size(Path(into)), LOCAL_EVERY, ask=ask)
         if hasattr(ssh, "get_argv"):
+            into = target if is_folder else str(part)
             try:
-                return run(ssh.get_argv(":" + remote_path, into))
+                return run(ssh.get_argv(":" + remote_path, into), into, ask=True)
             except BrokeOff as e:
                 if NO_GET not in str(e):
-                    e.whole = True
                     raise
-        if is_folder:  # these make the folder themselves, and would put it inside one that is there
-            os.rmdir(into)
-        return run(ssh.copy_argv(":" + remote_path, into))
+        if not is_folder:
+            return run(ssh.copy_argv(":" + remote_path, str(part)), part)
+        # these don't tell what they made, and can leave half files: so into a folder of their own first
+        own = str(folder / f"hpchub-{secrets.token_hex(6)}.part")
+        try:
+            left = run(ssh.copy_argv(":" + remote_path, own), own)
+        except BaseException:
+            _remove(own)
+            raise
+        try:
+            os.rmdir(target)
+            os.rename(own, target)
+        except OSError as e:
+            raise remote_fs.FsError(text.t("backend.files.wholeAsPart", path=own, error=e)) from e
+        return left
+
+    def fill(t: Transfer) -> Left:
+        t.progress.total = transfer.total_size(ssh, remote_path)
+        is_folder = transfer.kind(ssh, remote_path) == "d"
+        t.status = ""
+        emit(t)
+        if is_folder:
+            os.mkdir(target)
+            mine.folder(target)
+        else:
+            part.hold()
+        try:
+            left = get(t, is_folder)
+        except BrokeOff as e:  # the whole files are kept: it may be hours of copying
+            if not is_folder or not any(names for _, _, names in os.walk(target)):
+                raise
+            raise remote_fs.FsError(_also(text.t("backend.files.brokeOff", error=e, path=target), e.left)) from e
+        t.progress.done = local_size(Path(target if is_folder else part))
+        if is_folder:
+            mine.folders.clear()  # it stays, also when it is empty
+            return left
+        try:
+            asyncio.run(settle(part, target))
+        except OSError as e:
+            part.kept = True
+            raise remote_fs.FsError(text.t("backend.files.wholeAsPart", path=part, error=e) if part.ours()
+                                    else text.t("backend.files.wholeMoved", path=part)) from e
+        return left
+
+    def clean() -> str:
+        """Take away what is this download's own, once nothing fills it any more. What to say after Cancel when
+        something stays."""
+        what = target if mine.folders else part
+        moved = not (mine.has(target) if mine.folders else part.ours())
+        part.drop()
+        part.close()
+        mine.undo()
+        if moved:
+            return text.t("backend.files.cancelledMoved", path=what)
+        return text.t("backend.files.cancelledKept", path=what) if mine.has(target) else ""
 
     def work(t: Transfer) -> None:
-        mine = [part]  # what goes when this ends
         try:
-            t.progress.total = transfer.total_size(ssh, remote_path)
-            is_folder = transfer.kind(ssh, remote_path) == "d"
-            t.status = ""
-            emit(t)
-            if is_folder:
-                os.mkdir(target)
-                mine.append(target)
-            try:
-                left = get(t, target if is_folder else part, is_folder)
-            except BrokeOff as e:  # the whole files are kept: it may be hours of copying
-                if not is_folder or not e.whole or not any(names for _, _, names in os.walk(target)):
-                    raise
-                mine.remove(target)
-                raise remote_fs.FsError(_also(text.t("backend.files.brokeOff", error=e, path=target), e.left)) from e
-            t.progress.done = local_size(Path(target if is_folder else part))
-            if is_folder:
-                mine.remove(target)
-            else:
-                try:
-                    asyncio.run(settle(part, target))
-                except OSError as e:
-                    mine.remove(part)
-                    raise remote_fs.FsError(text.t("backend.files.wholeAsPart", path=part, error=e)) from e
-        finally:
-            for made in mine:
-                _remove(made)
+            with _turn(t, ssh):
+                left = fill(t)
+        except stall.StillEnding as e:
+            late = e.proc
+            threading.Thread(target=lambda: (late.wait(), clean()), daemon=True, name="download-ending").start()
+            raise RuntimeError(text.t("backend.files.cancelled")) from e
+        except BaseException as e:
+            said = clean()
+            if said and t.progress.cancelled.is_set() and not isinstance(e, remote_fs.FsError):
+                raise RuntimeError(said) from e
+            raise
+        clean()
         t.note = _links(name, left)
         if left.failed_count:
             raise remote_fs.FsError(_also(text.tn(

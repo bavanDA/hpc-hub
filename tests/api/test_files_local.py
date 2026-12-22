@@ -7,7 +7,7 @@ import pytest
 
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.methods import files_copy, files_local
-from hpc_hub.core import file_names, ssh_copy
+from hpc_hub.core import file_names, ssh_copy, stall
 from hpc_hub.core.ssh_copy import Left
 from tests.helpers import LocalShell
 
@@ -160,6 +160,79 @@ exec sleep 30"""  # goes on for a while after its program was stopped
     assert _wait(h, got["id"])["error"] == "Cancelled"
     time.sleep(1)
     assert list((tmp_path / "here").iterdir()) == []
+
+
+def _until(true, seconds=10):
+    end = time.monotonic() + seconds
+    while not true() and time.monotonic() < end:
+        time.sleep(0.02)
+    assert true()
+
+
+def test_the_same_download_again_while_the_first_is_still_ending(h, tmp_path, monkeypatch):
+    """On a slow cluster the old copy took the new one's file away."""
+    monkeypatch.setattr(stall, "ASK_WAIT", 0.2)
+    src, here = tmp_path / "x", tmp_path / "here"
+    src.write_text("whole")
+    slow = 'echo half > "$0"; read -rn1; sleep 1.5; exit 255'
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", slow, b], raising=False)
+    first = files_local.download("wulver", str(src), str(here))
+    _until(lambda: local_text(here / "x.part"))
+    files_copy.cancel_transfer(first["id"])
+    assert _wait(h, first["id"])["error"] == "Cancelled"
+    monkeypatch.delattr(h.s.ssh, "get_argv")
+    again = files_local.download("wulver", str(src), str(here))
+    assert _wait(h, again["id"])["error"] == "" and Path(again["path"]).read_text() == "whole"
+    _until(lambda: [str(p) for p in here.iterdir()] == [again["path"]])  # the old one's half file has gone
+
+
+@pytest.mark.parametrize("what", ["a file in it", "renamed"])
+def test_cancel_leaves_a_persons_own_files(h, tmp_path, monkeypatch, what):
+    (tmp_path / "d").mkdir()
+    d = tmp_path / "here" / "d"
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", 'touch "$0/started"; read -rn1; exit 255', b],
+                        raising=False)
+    got = files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))
+    _until((d / "started").exists)
+    if what == "renamed":
+        d.rename(d.with_name("moved"))
+        d.mkdir()
+    (d / "notes.txt").write_text("mine")
+    files_copy.cancel_transfer(got["id"])
+    t = _wait(h, got["id"])
+    assert (d / "notes.txt").read_text() == "mine" and not d.with_name("d.part").exists()
+    assert str(d) in t["error"] and ("renamed" in t["error"]) == (what == "renamed")
+    assert t["status"] == t["note"] == t["error"]
+
+
+def test_a_part_that_was_renamed_is_not_said_to_be_there(h, tmp_path, monkeypatch):
+    (tmp_path / "x").write_text("x")
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", 'echo all > "$0"; mv "$0" "$0.mine"', b],
+                        raising=False)
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"])
+    assert "was renamed, moved or deleted" in t["error"]
+    assert {p.name: p.read_text() for p in (tmp_path / "here").iterdir()} == {"x.part.mine": "all\n"}
+
+
+def test_many_downloads_take_turns(h, tmp_path, monkeypatch):
+    log, src = tmp_path / "log", tmp_path / "src"
+    src.mkdir()
+    run = 'echo + >> "$1"; sleep 0.3; echo - >> "$1"; echo x > "$0"'
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", run, b, str(log)], raising=False)
+    got = []
+    for i in range(12):
+        (src / str(i)).write_text("x")
+        got.append(files_local.download("wulver", str(src / str(i)), str(tmp_path / "here")))
+    assert any(d["status"] == "Waiting for other downloads" for n, d in h.events if n == "transfer")
+    files_copy.cancel_transfer(got[-1]["id"])
+    ends = [_wait(h, x["id"], 30)["error"] for x in got]
+    assert ends[:-1] == [""] * 11 and ends[-1] in ("", "Cancelled")
+    now = most = 0
+    for line in log.read_text().split():
+        now += 1 if line == "+" else -1
+        most = max(most, now)
+    assert most == files_local.AT_ONCE
+    assert len(list((tmp_path / "here").iterdir())) == 12 - (ends[-1] == "Cancelled")
 
 
 @pytest.mark.parametrize("whole", [True, False])

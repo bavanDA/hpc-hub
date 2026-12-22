@@ -232,6 +232,81 @@ def test_a_copy_program_that_is_killed_leaves_only_whole_files(master, sshd, tmp
     assert not any(n.endswith(".part") for n in sizes())
 
 
+def test_a_download_that_is_asked_to_stop_takes_away_only_its_own(master, sshd, tmp_path):
+    for i in range(40):
+        (sshd.root / "data" / "sub" / str(i)).mkdir(parents=True)
+        (sshd.root / "data" / "sub" / str(i) / "x").write_bytes(b"z" * 4_000_000)
+    got = tmp_path / "got"
+    got.mkdir()
+    argv = master.get_argv(":/data", str(got))
+    program = subprocess.Popen(argv, env=ssh_bridge.env_for(argv), stdin=subprocess.PIPE)
+    while not (got / "sub" / "2").exists() or not (got / "sub" / "0" / "x").exists():
+        time.sleep(0.01)
+    done = sorted((got / "sub").iterdir())[0]
+    (done / "x").write_text("edited")
+    (got / "sub" / "notes").write_text("mine")
+    program.communicate(b"stop", timeout=30)
+    assert program.returncode == 255
+    kept = {"sub": None, "sub/notes": "mine", f"sub/{done.name}": None, f"sub/{done.name}/x": "edited"}
+    assert tree(got) == kept  # when it answers, all is done
+
+
+def test_only_the_very_file_that_was_made_is_taken_away(tmp_path):
+    def other(path):  # a disk gives the number of a deleted file to the next one
+        os.remove(path)
+        path.write_text("another download's")
+    for held in (False, True):
+        _, part = take(str(tmp_path), "x")
+        if held:
+            part.hold()
+        other(tmp_path / "x.part")
+        assert not part.ours()
+        part.drop()
+        with pytest.raises(FileNotFoundError):
+            asyncio.run(ssh_copy.settle(part, str(tmp_path / "x")))
+        part.close()
+        assert tree(tmp_path) == {"x.part": "another download's"}
+        os.remove(tmp_path / "x.part")
+    mine = ssh_copy.Mine()
+    (tmp_path / "d").mkdir()
+    mine.folder(str(tmp_path / "d"))
+    (tmp_path / "d").rename(tmp_path / "moved")
+    (tmp_path / "d").mkdir()
+    assert not mine.has(str(tmp_path / "d"))
+    mine.undo()
+    assert sorted(os.listdir(tmp_path)) == ["d", "moved"]
+
+
+def test_a_folder_that_is_too_deep_is_named_and_the_rest_comes(master, sshd, tmp_path):
+    top = sshd.root / "data"
+    top.mkdir()
+    (top / "top.txt").write_text("t")
+    at = os.open(top, os.O_RDONLY)
+    for _ in range(1100):
+        os.mkdir("d", dir_fd=at)
+        at, old = os.open("d", os.O_RDONLY, dir_fd=at), at
+        os.close(old)
+    os.close(at)
+    code, left, err = _copy(master, ":/data", str(tmp_path / "got"))
+    assert (code, err) == (0, "") and (tmp_path / "got" / "top.txt").read_text() == "t"
+    assert left.failed == ["d/…/d"] and "too many folders" in left.why
+
+
+def test_a_copy_waits_for_a_free_session(master, sshd, tmp_path, monkeypatch):
+    (sshd.root / "x").write_text("x")
+    monkeypatch.setattr(ssh_async, "COPY_WAITS", (0.01,) * 5)
+    start, tries = master._conn.start_sftp_client, []
+
+    async def busy(*a, **kw):
+        tries.append(1)
+        if len(tries) < 4:
+            raise ssh_async.asyncssh.ChannelOpenError(ssh_async.asyncssh.OPEN_RESOURCE_SHORTAGE, "open failed")
+        return await start(*a, **kw)
+    monkeypatch.setattr(master._conn, "start_sftp_client", busy)
+    code, _, err = _copy(master, ":/x", str(tmp_path / "x"))
+    assert (code, err, len(tries)) == (0, "", 4) and (tmp_path / "x").read_text() == "x"
+
+
 def test_a_download_that_breaks_off_still_names_the_links(master, sshd, tmp_path, monkeypatch):
     (sshd.root / "data").mkdir()
     (sshd.root / "data" / "broken").symlink_to("nowhere")

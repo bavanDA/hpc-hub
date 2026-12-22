@@ -76,18 +76,38 @@ def _refused(e: BaseException) -> bool:
         asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, asyncssh.OPEN_RESOURCE_SHORTAGE)
 
 
-async def _process(conn, *args, **kwargs) -> "asyncssh.SSHClientProcess":
-    """conn.create_process, waiting REFUSED_WAITS for a free session while the server refuses one."""
-    for a in args:
-        a.encode()  # one that can't be sent fails here: later the session would already be open, and stay so
-    for pause in REFUSED_WAITS:
+COPY_WAITS = (*REFUSED_WAITS, *(3,) * 200)  # ten minutes: other copies hold their sessions for long
+
+
+async def _session(start: Callable[[], Awaitable], waits: tuple[float, ...] = REFUSED_WAITS):
+    """What start opens on the connection, waiting for a free session while the server refuses one."""
+    for pause in waits:
         try:
-            return await conn.create_process(*args, **kwargs)
+            return await start()
         except asyncssh.ChannelOpenError as e:
             if not _refused(e):
                 raise
         await asyncio.sleep(pause)
-    return await conn.create_process(*args, **kwargs)
+    return await start()
+
+
+async def _process(conn, *args, **kwargs) -> "asyncssh.SSHClientProcess":
+    """conn.create_process, waiting REFUSED_WAITS for a free session while the server refuses one."""
+    for a in args:
+        a.encode()  # one that can't be sent fails here: later the session would already be open, and stay so
+    return await _session(lambda: conn.create_process(*args, **kwargs))
+
+
+async def _stop_asked(reader: asyncio.StreamReader) -> bool:
+    """Waits until the local copy program says stop (any stdin: True) or goes away (False)."""
+    try:
+        while head := await reader.read(1):
+            await reader.readexactly(int.from_bytes(await reader.readexactly(ssh_bridge.HEAD.size - 1), "big"))
+            if head == b"i":
+                return True
+    except (OSError, asyncio.IncompleteReadError):  # quiet: it went away
+        pass
+    return False
 
 
 def _said(what: str, error: BaseException | None) -> str:
@@ -650,9 +670,10 @@ class AsyncSshMaster(SshMaster):
         return ssh_bridge.argv(self._port, "copy", src, dst)
 
     def get_argv(self, src: str, dst: str) -> list[str]:
-        """Download into what is there for it already: an empty folder, or an empty .part file (ssh_copy.copy's made).
-        In a folder every name that doesn't end in .part is then a whole file. A keeper from before an update answers
-        NO_GET."""
+        """Download into what is there for it already: an empty folder, or an empty .part file (ssh_copy.copy's mine).
+        In a folder every name that doesn't end in .part is then a whole file. Anything on its stdin stops it: it ends
+        once nothing is written any more and all it made in the folder is gone (stall.run's ask). A keeper from before
+        an update answers NO_GET."""
         return ssh_bridge.argv(self._port, "get", src, dst)
 
     def _new_shell(self, **kwargs) -> _SyncShell:
@@ -751,7 +772,8 @@ class AsyncSshMaster(SshMaster):
             elif op == "copy" and len(args) == 2:
                 rc = await self._bridge_copy(conn, args[0], args[1], reader, writer, self.log)
             elif op == "get" and len(args) == 2 and args[0].startswith(":") and not args[1].startswith(":"):
-                rc = await self._bridge_copy(conn, args[0], args[1], reader, writer, self.log, made=True)
+                rc = await self._bridge_copy(conn, args[0], args[1], reader, writer, self.log,
+                                             ssh_copy.Mine())
             else:
                 writer.write(ssh_bridge.frame(b"e", f"Unknown request {op}\n".encode()))
                 rc = 2
@@ -807,8 +829,8 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _bridge_copy(conn, src: str, dst: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
-                           log: Callable[[str], None] = applog.note, made: bool = False) -> int:
-        """scp -r over SFTP (ssh_copy.py: its links, and what it can't take along). An upload where
+                           log: Callable[[str], None] = applog.note, mine: "ssh_copy.Mine | None" = None) -> int:
+        """scp -r over SFTP (ssh_copy.py: its links, and what it can't take along; mine: get_argv's). An upload where
         no data moved for stall.STALL_LIMIT seconds is stopped (on a dead connection SFTP waits for ever), and so is a
         copy whose local program went away (it was stopped); either way the SFTP channel is closed."""
         def remote(path: str) -> str:
@@ -824,10 +846,10 @@ class AsyncSshMaster(SshMaster):
             watch.saw((len(sent), sum(sent.values())))
 
         async def copy() -> None:
-            sftp = await conn.start_sftp_client()
+            sftp = await _session(conn.start_sftp_client, COPY_WAITS)
             opened.append(sftp)
             if src.startswith(":") and not dst.startswith(":"):
-                await ssh_copy.copy(sftp, remote(src), dst, False, moved, left, made)
+                await ssh_copy.copy(sftp, remote(src), dst, False, moved, left, mine)
             elif upload:
                 await ssh_copy.copy(sftp, src, remote(dst), True, moved, left)
             else:
@@ -835,15 +857,23 @@ class AsyncSshMaster(SshMaster):
 
         job = asyncio.ensure_future(copy())
         job.add_done_callback(lambda j: j.cancelled() or j.exception())  # a stopped one may end with an error: no news
+        stop = asyncio.ensure_future(_stop_asked(reader))
         try:
             while not job.done():
-                await asyncio.wait({job}, timeout=stall.POLL)
+                await asyncio.wait({job, stop}, timeout=stall.POLL)
                 if job.done():
                     break
-                if reader.at_eof():  # the local program was stopped (cancel, or its own stall guard)
+                if stop.done():  # Cancel, or the local program was stopped (by its own stall guard)
                     job.cancel()
                     await asyncio.wait({job}, timeout=2)  # it takes its unfinished files away
-                    log(f"ssh: a copy of {name} stopped: its local program went away")
+                    if stop.result() and mine:
+                        for sftp in opened:  # it may wait for an answer that comes late
+                            sftp.exit()
+                        await asyncio.wait({job}, timeout=600)
+                        if job.done():
+                            await asyncio.to_thread(mine.undo)
+                    log(f"ssh: a copy of {name} stopped: "
+                        f"{'it was cancelled' if stop.result() else 'its local program went away'}")
                     return 255
                 if upload and watch.stalled():
                     job.cancel()
@@ -855,9 +885,12 @@ class AsyncSshMaster(SshMaster):
             if line := left.line():
                 writer.write(ssh_bridge.frame(b"e", line.encode()))
         except (OSError, ValueError, asyncssh.Error) as e:
+            if mine and not mine.files:  # nothing came, so its folders are of no use
+                mine.undo()
             writer.write(ssh_bridge.frame(b"e", f"{left.line()}{e}\n".encode()))
             return 1
         finally:
+            stop.cancel()
             for sftp in opened:  # closes the channel; no wait for the cluster's answer, which may never come
                 sftp.exit()
         return 0

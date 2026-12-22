@@ -8,9 +8,13 @@ can't be read doesn't stop the others either; it is in `failed`, and the downloa
 
 What comes down fills under a name that ends in .part and gets its own name when it is whole (take, settle), so a name
 without .part is a whole file however the copy ended, a kill included. One that isn't finished when a copy ends in any
-other way is taken away."""
+other way is taken away.
+
+A download takes away only what it made itself (Part, Mine). Names don't tell: a person can put files into the folder,
+rename it, or start the same download again while this one ends. So each file and folder is looked at again first."""
 
 import asyncio
+import contextlib
 import errno
 import hashlib
 import itertools
@@ -29,6 +33,7 @@ from .text import t
 MARK = "HPCHUB-LEFT "  # starts the line on the copy program's stderr that says what stayed behind
 NAMED = 20  # names of each kind that go over; the rest are counted
 AT_ONCE = 4  # files copied at the same time
+DEEP = 200  # folders in folders that are copied; each takes a level of Python's stack, which ends at 1000
 GONE = (asyncssh.SFTPNoConnection, asyncssh.SFTPConnectionLost)  # the connection's end, not one file's trouble
 
 
@@ -76,6 +81,83 @@ def left_of(err: str) -> tuple[Left, str]:
     return left, "\n".join(rest)
 
 
+def _id(st: os.stat_result) -> tuple[int, int]:
+    return st.st_dev, st.st_ino
+
+
+def _stamp(st: os.stat_result) -> tuple[int, ...]:
+    """Which file it is, and that nobody wrote to it since: a disk gives the number of a deleted file to a new one."""
+    return *_id(st), st.st_size, st.st_mtime_ns
+
+
+def _look(path: str, what: Callable) -> tuple[int, ...] | None:
+    try:
+        return what(os.lstat(path))
+    except OSError:  # quiet: it isn't there, so it isn't ours
+        return None
+
+
+class Part(str):
+    """The path of a .part file, made here for one download, that knows the file itself."""
+
+    def __new__(cls, path: str):
+        self = super().__new__(cls, path)
+        open(path, "xb").close()
+        self._made, self._fd, self._held, self.kept = _look(path, _stamp), None, False, False
+        return self
+
+    def hold(self) -> None:
+        """Before it fills. It is kept open, so no new file can get its number. Not on Windows: there numbers aren't
+        given again, and an open file couldn't get its name."""
+        if not self.ours():
+            raise FileNotFoundError(errno.ENOENT, t("backend.files.partGone"), str(self))
+        if os.name != "nt":
+            self._fd = os.open(self, os.O_RDONLY)
+        self._held = True
+
+    def ours(self) -> bool:
+        """Whether that name is still this very file."""
+        return self._made is not None and (_look(self, _id) == self._made[:2] if self._held
+                                           else _look(self, _stamp) == self._made)
+
+    def stamp(self) -> tuple[int, ...] | None:
+        return _look(self, _stamp) if self._fd is None else _stamp(os.fstat(self._fd))
+
+    def drop(self) -> None:
+        if not self.kept and self.ours():
+            _drop(self)
+
+    def close(self) -> None:
+        if self._fd is not None:
+            os.close(self._fd)
+        self._fd = None
+
+
+class Mine:
+    """The whole files and the folders one download made here."""
+
+    def __init__(self):
+        self.files: list[tuple[str, tuple | None]] = []
+        self.folders: list[tuple[str, tuple | None]] = []
+
+    def folder(self, path: str) -> None:
+        self.folders.append((path, _look(path, _id)))
+
+    def has(self, path: str) -> bool:
+        """Whether the folder path is still the one made here."""
+        return any(p == path and made and _look(p, _id) == made for p, made in self.folders)
+
+    def undo(self) -> None:
+        """Take them away, once nothing writes to them any more: files that nobody changed, then empty folders."""
+        for path, made in self.files:
+            if made and _look(path, _stamp) == made:
+                _drop(path)
+        for path, _ in reversed(self.folders):
+            if self.has(path):
+                with contextlib.suppress(OSError):  # something else is in it
+                    os.rmdir(path)
+
+
 KINDS = {constants.FILEXFER_TYPE_DIRECTORY: "d", constants.FILEXFER_TYPE_REGULAR: "f",
          constants.FILEXFER_TYPE_SYMLINK: "l", constants.FILEXFER_TYPE_UNKNOWN: "f"}
 
@@ -121,11 +203,12 @@ class _Here:
 
 
 async def copy(sftp, src: str, dst: str, upload: bool, moved: Callable, left: Left | None = None,
-               made: bool = False) -> Left:
+               mine: Mine | None = None) -> Left:
     """src into dst: with upload a path here into a folder on the cluster (dst ends with /) or to that path, else a path
     there to a path here. moved(source, target, done, total) as asyncssh's progress_handler. left: filled as it goes, so
-    it can be read when the copy breaks off. made: dst is there already, made for this download alone: a folder to fill,
-    or the empty .part file for a file."""
+    it can be read when the copy breaks off. mine: dst is there already, made for this download alone by the caller, who
+    takes it away too: a folder to fill, or the empty .part file for a file. What is made in it is put into mine."""
+    made, mine = mine is not None, mine or Mine()
     source = _Here() if upload else _Cluster(sftp)
     top = src if upload else raw(src)
     if upload:
@@ -143,19 +226,32 @@ async def copy(sftp, src: str, dst: str, upload: bool, moved: Callable, left: Le
             if upload:  # when the cluster takes no more it ends: nothing of an upload is kept
                 await sftp.put(path, posixpath.join(into, raw(entry)), follow_symlinks=True, progress_handler=moved)
                 return
-            to, part = take(into, _name(entry), others)
             try:
-                await sftp.get(path, part, follow_symlinks=True, progress_handler=moved)
+                to, part = take(into, _name(entry), others)
+            except OSError as e:
+                if e.errno != errno.ENAMETOOLONG:
+                    raise
+                left.fail(_short(name), t("backend.files.tooDeep"))
+                return
+            try:
+                part.hold()
+                await sftp.get(path, str(part), follow_symlinks=True, progress_handler=moved)
+                where, whole = str(part), part.stamp()
+                try:
+                    await settle(part, to, WAITS if left.failed_count < NAMED else ())
+                    where = to
+                except OSError as e:  # it stays, whole, as .part
+                    left.fail(name, t("backend.files.stillPart", part=os.path.basename(part), error=e) if part.ours()
+                              else t("backend.files.wholeMoved", path=os.path.basename(part)))
+                finally:
+                    mine.files.append((where, whole))
             except BaseException as e:
-                _drop(part)
+                part.drop()
                 if isinstance(e, GONE) or not isinstance(e, asyncssh.SFTPError):
                     raise
                 left.fail(name, e)
-                return
-            try:
-                await settle(part, to, WAITS if left.failed_count < NAMED else ())
-            except OSError as e:  # it stays, whole, as .part
-                left.fail(name, t("backend.files.stillPart", part=os.path.basename(part), error=e))
+            finally:
+                part.close()
 
     async def folder(path, to, name: str, around: list) -> None:
         """around: the real path of each folder being copied, from the top to this one."""
@@ -186,7 +282,18 @@ async def copy(sftp, src: str, dst: str, upload: bool, moved: Callable, left: Le
                 if kind and not _inside(real, around[0], source.sep):
                     left.follow(shown, real if upload else text(real))
             if kind == "d":
-                await folder(inner, await make_folder(to, entry), shown, [*around, real])
+                try:
+                    inside = await make_folder(to, entry) if len(around) < DEEP else ""
+                except OSError as e:
+                    if upload or e.errno != errno.ENAMETOOLONG:
+                        raise
+                    inside = ""
+                if inside:
+                    await folder(inner, inside, shown, [*around, real])
+                elif upload:
+                    raise ValueError(f"{_short(shown)}: {t('backend.files.tooDeep')}")
+                else:
+                    left.fail(_short(shown), t("backend.files.tooDeep"))
             elif kind == "f":
                 jobs.append((inner, to, entry, shown, others))
             else:
@@ -201,23 +308,37 @@ async def copy(sftp, src: str, dst: str, upload: bool, moved: Callable, left: Le
         for path in _names(into, _name(entry)):
             try:
                 os.mkdir(path)
+                mine.folder(path)
                 return path
             except FileExistsError:  # quiet: the next name is tried
                 pass
 
     if not (os.path.isdir(top) if upload else await source.kind(top) == "d"):
-        new = not upload and (made or not os.path.lexists(target))
+        part = None
+        if not upload and not made:
+            with contextlib.suppress(FileExistsError):  # it is written over, and stays
+                part = Part(target)
+                part.hold()
         try:
             await (sftp.put if upload else sftp.get)(top, target, follow_symlinks=True, progress_handler=moved)
         except BaseException:
-            if new:
-                _drop(target)
+            if part:
+                part.drop()
             raise
+        finally:
+            if part:
+                part.close()
         return left
     if not made:
         await sftp.mkdir(target) if upload else os.mkdir(target)
     await folder(top, target, "", [await source.real(top)])
     return left
+
+
+def _short(name: str) -> str:
+    """A path too deep to be shown whole: its first folder and its own name."""
+    parts = name.split("/")
+    return name if len(parts) < 4 else f"{parts[0]}/…/{parts[-1]}"
 
 
 def _inside(path, folder, sep) -> bool:
@@ -258,29 +379,30 @@ def _part(path: str, others: Collection[str]) -> str:
     return os.path.join(folder, next(name + e for e in ends if (name + e).casefold() not in others))
 
 
-def take(folder: str, name: str, others: Collection[str] = ()) -> tuple[str, str]:
+def take(folder: str, name: str, others: Collection[str] = ()) -> tuple[str, Part]:
     """(path, part): name in folder for one download alone, or "name (1).ext" and so on when it is taken, and the empty
     file path.part, made now. Two names on the cluster can be one here too (A.txt and a.txt on Windows and macOS).
 
     Making the .part file is what takes the name: only one can (O_EXCL), whoever else asks for path meanwhile gets the
     next name, and path itself isn't there before all of it is, so nobody takes it for a finished file."""
     for path in _names(folder, name):
-        part = _part(path, others)
         try:
-            open(part, "xb").close()
+            part = Part(_part(path, others))
         except FileExistsError:  # quiet: another download has this name
             continue
         if not os.path.lexists(path):
             return path, part
-        _drop(part)
+        part.drop()
 
 
 WAITS = (0.1, 0.4, 1, 2)  # seconds between tries to give a whole file its name: on Windows a virus scanner may hold it
 
 
-async def settle(part: str, path: str, waits: tuple[float, ...] | None = None) -> None:
+async def settle(part: Part, path: str, waits: tuple[float, ...] | None = None) -> None:
     """Give the whole file part its name path, never over something there. When that fails the file stays as part."""
     for wait in (*(WAITS if waits is None else waits), None):
+        if not part.ours():
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(part))
         try:
             return _move(part, path)
         except FileExistsError:

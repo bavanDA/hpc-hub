@@ -2,6 +2,7 @@
 a time limit. A slow copy goes on as long as it takes; only one where nothing moved for STALL_LIMIT seconds is
 stopped, with a message that says so (an upload's, or a copy between clusters')."""
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -19,6 +20,17 @@ POLL = 0.2  # seconds between looks
 
 class Stalled(Exception):
     pass
+
+
+ASK_WAIT = 10.0  # seconds a copy that was asked to stop has before `run` goes on without it
+
+
+class StillEnding(Exception):
+    """A copy that was asked to stop (run's ask) is still at it; proc ends when it really has."""
+
+    def __init__(self, proc: subprocess.Popen):
+        super().__init__("the copy is still ending")
+        self.proc = proc
 
 
 def message(limit: float, kind: str = "upload") -> Text:
@@ -127,13 +139,14 @@ def kill(proc: subprocess.Popen) -> None:
 
 def run(argv: list[str], measure: Callable[[], object], name: str, *, every: float,
         cancelled: threading.Event | None = None, on_progress: Callable[[int], None] | None = None,
-        watch: bool = True, log: Callable[[str], None] | None = None) -> tuple[int, str]:
+        watch: bool = True, log: Callable[[str], None] | None = None, ask: bool = False) -> tuple[int, str]:
     """Run a copy program (scp, or the bridge to SFTP on Windows) to its end and answer (exit code, its errors).
     measure() says what has arrived (see Sampler); on_progress(bytes) every `every` seconds. watch: stop it when
     nothing moved for STALL_LIMIT seconds and raise Stalled. When cancelled is set it is stopped and the code says
-    so (not 0)."""
-    proc = popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                 encoding="utf-8", errors="replace")
+    so (not 0). ask: it is asked to stop through its stdin, and has ASK_WAIT seconds for it, else StillEnding is
+    raised."""
+    proc = popen(argv, stdin=subprocess.PIPE if ask else subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     w = Watch() if watch else None
     sampler = Sampler(measure, every, w)
     guard = Guard(w, lambda: kill(proc), name, lambda: sampler.done or 0, log, lambda: sampler.error) if w else None
@@ -147,8 +160,17 @@ def run(argv: list[str], measure: Callable[[], object], name: str, *, every: flo
             except subprocess.TimeoutExpired:  # quiet: still copying, which is the usual case
                 pass
             if cancelled is not None and cancelled.is_set():
-                kill(proc)
-                proc.wait()
+                if ask:
+                    with contextlib.suppress(OSError):  # it has just ended
+                        proc.stdin.write("stop")
+                        proc.stdin.flush()
+                    try:
+                        proc.wait(ASK_WAIT)
+                    except subprocess.TimeoutExpired:
+                        raise StillEnding(proc) from None
+                else:
+                    kill(proc)
+                    proc.wait()
                 break
             done = sampler.done
             if on_progress and done is not None and (done != last_done or time.monotonic() - last >= every):
@@ -159,6 +181,9 @@ def run(argv: list[str], measure: Callable[[], object], name: str, *, every: flo
         sampler.end()
         if guard:
             guard.end()
+        if proc.stdin:
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
     err = proc.stderr.read() if proc.stderr else ""
     if proc.stderr:
         proc.stderr.close()
