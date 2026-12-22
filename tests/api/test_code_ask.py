@@ -58,6 +58,9 @@ def env(monkeypatch):
             self.target(*self.args)
     monkeypatch.setattr(code_ask.threading, "Thread", Now)
     monkeypatch.setattr(code_ask, "_pending", {})
+    ssh.piped = []  # run.sh goes to the cluster on stdin
+    monkeypatch.setattr(code_ask.remote_fs, "pipe", lambda ssh_, script, args, data, timeout=300: ssh.piped.append(
+        (script, data.decode())) or ssh.ran.append(script) or "")
     return ssh, s
 
 
@@ -67,7 +70,8 @@ def test_start_runs_the_agent_in_tmux_on_the_node(env):
     assert asks.ID.match(st["id"]) and st["kind"] == "explain"
     (line,) = [c for c in ssh.ran if "run.sh" in c]
     assert "n0042" in line and asks.SESSION_PREFIX + st["id"] in line  # tmux on the node, its own session
-    run_sh = base64.b64decode(line.split("printf %s ")[2].split(" ")[0]).decode()
+    [(_, run_sh)] = ssh.piped
+    assert "printf %s" not in line.split("meta.json")[1]  # run.sh, with the prompt, is not on the command line
     (p_line,) = [x for x in run_sh.splitlines() if x.startswith("P=$(printf %s ")]
     prompt = base64.b64decode(p_line.split("printf %s ")[1].split(" |")[0]).decode()
     assert "--output-format json" in run_sh and "lines 40 to 58" in prompt  # Claude answers JSON; lines swapped

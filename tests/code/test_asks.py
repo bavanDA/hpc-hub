@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -61,8 +62,8 @@ def repo(tmp_path):
 def run(home, agent_cmd: str, **kw) -> asks.Result:
     a = make_ask(**kw)
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
-    subprocess.run(["bash", "-c", asks.start_command(a, asks.script(a, agent_cmd), asks.run_line(a))],
-                   env=env)  # run.sh exits non-zero when the agent or the folder fails; state says so
+    subprocess.run(["bash", "-c", asks.start_command(a, asks.run_line(a))], input=asks.script(a, agent_cmd),
+                   text=True, env=env)  # run.sh exits non-zero when the agent or the folder fails; state says so
     out = home / asks.ROOT / a.id
     assert json.loads((out / "meta.json").read_text())["kind"] == a.kind
     b64 = subprocess.run(["bash", "-c", asks.fetch_command(a.id)], env=env, capture_output=True, text=True).stdout
@@ -115,7 +116,10 @@ def test_cancel_stops_the_agent_and_puts_files_back(repo):
     a = make_ask(id="20261101-120002-cafe")
     env = {"HOME": str(repo), "PATH": "/usr/bin:/bin"}
     agent = 'printf "lr = 9\\n" > src/train.py; sleep 30'
-    proc = subprocess.Popen(["bash", "-c", asks.start_command(a, asks.script(a, agent), asks.run_line(a))], env=env)
+    proc = subprocess.Popen(["bash", "-c", asks.start_command(a, asks.run_line(a))], stdin=subprocess.PIPE, text=True,
+                            env=env)
+    proc.stdin.write(asks.script(a, agent))
+    proc.stdin.close()
     out = repo / asks.ROOT / a.id
     for _ in range(200):
         if (out / "pid").exists() and (repo / "proj/src/train.py").read_text() == "lr = 9\n":
@@ -128,3 +132,27 @@ def test_cancel_stops_the_agent_and_puts_files_back(repo):
     (st,) = asks.parse_list(subprocess.run(["bash", "-c", asks.list_command(ask_id=a.id)], env=env,
                                            capture_output=True, text=True).stdout)
     assert st.state == "cancelled" and st.detail == "Stopped"
+
+
+def test_git_in_the_run_never_starts_a_file_system_monitor(repo):
+    """The repository's own config can name a program for core.fsmonitor; the run's git commands, and the agent's,
+    never start it."""
+    marker = repo / "monitor-ran"
+    monitor = repo / "proj" / ".git" / "monitor.sh"
+    monitor.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    monitor.chmod(0o700)
+    subprocess.run(["git", "-C", str(repo / "proj"), "config", "core.fsmonitor", str(monitor)], check=True)
+    r = run(repo, 'git status > /dev/null; printf "Fine.\\n" > "$OUT/answer.md"')
+    assert r.state == "done" and not marker.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash and file modes")
+def test_the_hub_folder_is_made_private_before_an_ask_writes_there(tmp_path):
+    (tmp_path / ".hpc-hub").mkdir(mode=0o755)
+    os.chmod(tmp_path / ".hpc-hub", 0o755)  # an older HPC Hub's, made open
+    a = make_ask(kind="fix")
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    subprocess.run(["bash", "-c", "umask 022; " + asks.start_command(a, "true")], input="echo\n", text=True, env=env,
+                   check=True)
+    assert (tmp_path / ".hpc-hub").stat().st_mode & 0o777 == 0o700
+    assert (tmp_path / asks.ROOT / a.id).stat().st_mode & 0o777 == 0o700

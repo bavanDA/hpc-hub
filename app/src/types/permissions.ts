@@ -17,6 +17,7 @@ export type ClaudePermissions = {
   allowed: string[]
   custom: string[]  // allowed commands that are in no group
   trash: boolean
+  own_trash?: boolean  // ~/.local/bin/trash is the person's own and stays; missing from an older backend
   ask: string[]
   accept_edits: boolean
   groups: CommandGroup[]

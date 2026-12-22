@@ -111,6 +111,8 @@ export function Permissions() {
           onChange={(v) => edit({ accept_edits: v })} />
         <ToggleRow label={t('phone.agents.permissions.trash')} sub={t('phone.agents.permissions.trashHint')}
           checked={draft.trash} onChange={(v) => edit({ trash: v })} />
+        {perm.own_trash && draft.trash
+          && <p className="px-5 pb-3 text-sm text-dim">{t('phone.agents.permissions.ownTrash')}</p>}
       </Section>
       <Section title={t('phone.agents.permissions.askFirst')}>
         {perm.asks.map((a) => (
@@ -132,6 +134,7 @@ export function Permissions() {
         onActivity={() => setOpen({ kind: 'activity' })}
         onUnlock={() => lockAction('permissions.lock_reset', t('phone.agents.permissions.unlocked'))} />
       <p className="px-5 pt-5 text-sm text-dim">{t('phone.agents.permissions.othersAsk')}</p>
+      <p className="px-5 pt-3 text-sm text-dim">{t('phone.agents.permissions.unattended')}</p>
     </>
   )
 

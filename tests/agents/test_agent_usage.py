@@ -26,7 +26,7 @@ class LocalHomeSsh:
         # (CURSOR_DATA_DIR and the like) would point the cluster script at a real folder
         env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
         env.update(HOME=self.home, USERPROFILE=self.home)
-        # the cluster's "python3 -c <script> <args>" run by this Python, not through bash: on Windows bash may not
+        # the cluster's "python3 -I -c <script> <args>" run by this Python, not through bash: on Windows bash may not
         # find a python3, or finds one that is not this one
         argv = shlex.split(command)
         assert argv[0] == "python3", command

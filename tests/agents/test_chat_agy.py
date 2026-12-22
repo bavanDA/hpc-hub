@@ -263,7 +263,7 @@ def test_read_goes_through_the_shell_kept_on_the_node(home):
     log(home, CID)
     ssh = FakeSsh(json.dumps(run(home)), node_shell=True)
     got = chat_agy.read(ssh, f"hpchub-agy-1700001-{TAG}", node="n0042")
-    assert ssh.ran == [] and ssh.on_node[0][0] == "n0042" and ssh.on_node[0][1].startswith("python3 -c ")
+    assert ssh.ran == [] and ssh.on_node[0][0] == "n0042" and ssh.on_node[0][1].startswith("python3 -I -c ")
     assert len(got["events"]) == 5
 
 

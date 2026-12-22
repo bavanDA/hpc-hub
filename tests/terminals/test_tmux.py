@@ -1,3 +1,4 @@
+import base64
 import os
 import shlex
 import shutil
@@ -354,6 +355,10 @@ class KeysSsh:
         self.hops.append(command)
         return subprocess.CompletedProcess(command, 0, "", "")
 
+    def fed(self, command, data, timeout=30):
+        self.hops.append((command, data))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
 
 def test_keys_for_a_node_go_through_its_kept_shell():
     line = "tmux send-keys -t 'hpchub-claude-1700001-ab12cd34:' 1"
@@ -365,7 +370,19 @@ def test_keys_for_a_node_go_through_its_kept_shell():
 def test_keys_that_never_reached_the_node_take_the_hop():
     ssh = KeysSsh(None)
     tmux.run(ssh, tmux.on("n0042", "tmux send-keys -t 's:' Enter"))
-    assert ssh.hops == [tmux.on("n0042", "tmux send-keys -t 's:' Enter")]
+    assert ssh.hops == [(f"{tmux.NODE_SSH} n0042 bash -s", "tmux send-keys -t 's:' Enter\n")]
+
+
+@pytest.mark.parametrize("node", ["n0042", ""])
+def test_a_message_never_goes_in_a_command_line_on_the_cluster(node):
+    """What you type to an agent goes on stdin, through the hop to a node too: ps shows command lines to every
+    user of the login node."""
+    text = "Draft the reply to jdoe about grant 7781."
+    ssh = KeysSsh(None)
+    tmux.run(ssh, tmux.send_text("hpchub-claude-1700001-ab12cd34", text, node))
+    secret = base64.b64encode(text.encode()).decode()
+    [(command, data)] = ssh.hops
+    assert secret not in command and secret in data and command.endswith("bash -s")
 
 
 def test_keys_that_may_have_been_typed_are_never_typed_again():

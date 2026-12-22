@@ -99,6 +99,7 @@ export function Permissions() {
           onChange={(v) => edit({ accept_edits: v })} />
         <ToggleRow label={t('app.permissionsPage.trash')} sub={t('app.permissionsPage.trashNote')} checked={draft.trash}
           onChange={(v) => edit({ trash: v })} />
+        {perm.own_trash && draft.trash && <p className="px-5 pb-3 text-sm text-dim">{t('app.permissionsPage.ownTrash')}</p>}
       </Section>
       <Section title={t('app.permissionsPage.askFirst')}>
         {perm.asks.map((a) => (
@@ -114,6 +115,7 @@ export function Permissions() {
         onSetUp={() => setLockDialog('setup')} onOff={() => setLockDialog('off')}
         onUnlock={() => lockAction('permissions.lock_reset', t('app.permissionsPage.unlocked'))} />
       <p className="px-5 pt-5 text-sm text-dim">{t('app.permissionsPage.others')}</p>
+      <p className="px-5 pt-3 text-sm text-dim">{t('app.permissionsPage.unattended')}</p>
     </div>
   )
 

@@ -120,9 +120,6 @@ def good_codex(home: Path) -> Path:
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
-@pytest.mark.xfail(strict=True, reason="chats.SCRIPT runs os.path.getmtime and os.stat on every file glob found "
-                   "outside its try, so one chat that goes away while the list is read (here: a name whose file is "
-                   "gone, as between glob and stat) fails the whole script's net and the picker lists no chats")
 def test_a_chat_that_goes_away_while_the_list_is_read_leaves_the_others_listed(tmp_path, agent):
     """The script's own words: "the chat went away while listed" is skipped (except OSError around open)."""
     if agent == "claude":

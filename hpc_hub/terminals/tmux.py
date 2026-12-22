@@ -316,7 +316,8 @@ def run(ssh: SshMaster, line: str) -> None:
     the Chat view skips the ssh hop from the login node (about 0.5 s on Wulver); never twice, though."""
     node, there = _on_which(line)
     res = ssh.once_on_host(node, there, 30) if node else None
-    if res is None:
-        res = ssh.on_login(line, timeout=30)
+    if res is None:  # the line on stdin (it may hold what you type to an agent), never in a command line there
+        hop = f"{NODE_SSH} {shlex.quote(node)} bash -s" if node else "bash -s"
+        res = ssh.fed(hop, (there if node else line) + "\n", timeout=30)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or t("backend.terminals.tmuxFailed"))

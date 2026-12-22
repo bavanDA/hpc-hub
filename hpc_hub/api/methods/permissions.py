@@ -2,12 +2,14 @@
 (it can hold API keys): saving reads it again on the cluster and changes only our keys."""
 
 import secrets
+import subprocess
 
 from ...agents import permissions
 from ...agents.lock import remote as lock
 from ...agents.lock.activity import recent
 from ...agents.lock.qr import grouped, qr_png
 from ...agents.permissions import ASKS, COMMANDS, GROUPS, ask_label, group_json
+from ...core import applog
 from ...core.text import t
 from ..hub import hub
 from ..server import method
@@ -15,10 +17,19 @@ from ..server import method
 _setups: dict[str, tuple[str, str]] = {}  # setup id: (cluster, secret), until the lock is on the cluster
 
 
-def _json(name: str, p: permissions.Permissions, lock_status: dict) -> dict:
+def _own_trash(ssh, p: permissions.Permissions) -> bool:
+    """Whether ~/.local/bin/trash is the person's own, which stays; HPC Hub's own older one is replaced here."""
+    try:
+        return permissions.renew_trash(ssh, p)
+    except (OSError, subprocess.SubprocessError) as e:
+        applog.note(f"Permissions: the trash command on the cluster couldn't be looked at ({e})")
+        return False
+
+
+def _json(name: str, p: permissions.Permissions, lock_status: dict, own_trash: bool) -> dict:
     implied = {"trash"} if p.trash else set()  # saved with the trash switch, not a command you ticked
     return {"name": name, "allowed": sorted(p.allowed - implied), "custom": [c for c in p.custom if c not in implied],
-            "trash": p.trash, "ask": sorted(p.ask),
+            "trash": p.trash, "own_trash": own_trash, "ask": sorted(p.ask),
             "accept_edits": p.accept_edits,
             "groups": [group_json(gid, c) for gid, c in GROUPS],
             "asks": [{"key": k, "label": ask_label(k), "hint": COMMANDS[k]} for k in ASKS],
@@ -30,7 +41,14 @@ def _json(name: str, p: permissions.Permissions, lock_status: dict) -> dict:
 @method("permissions.get")
 def get(cluster: str) -> dict:
     s = hub().connected(cluster)
-    return _json(s.cfg.name, permissions.read(s.ssh), lock.status(s.ssh))
+    p = permissions.read(s.ssh)
+    if p.migrated:  # an older HPC Hub's broad suggestion, as it came: saved narrowed, once
+        try:  # only when settings.json is still as read; the page opens either way, showing it narrowed
+            permissions.save(s.ssh, p, expect=p.read_as)
+        except (OSError, subprocess.SubprocessError) as e:
+            applog.note(f"Permissions: the old suggested allow list couldn't be saved narrowed yet ({e}); "
+                        "the page shows it narrowed, and Save writes it")
+    return _json(s.cfg.name, p, lock.status(s.ssh), _own_trash(s.ssh, p))
 
 
 @method("permissions.save")
@@ -42,7 +60,7 @@ def save(cluster: str, allowed: list[str], trash: bool = True, ask: list[str] | 
     p.allowed = {c.strip() for c in allowed if c.strip() and c.strip() != "rm"}
     p.trash, p.accept_edits = trash, accept_edits
     p.ask = set(ask or []) & set(ASKS)
-    permissions.save(s.ssh, p)
+    permissions.save(s.ssh, p, expect=p.read_as)
     if lock_config:
         c = lock_config
         minutes, tries = min(max(int(c.get("minutes", 10)), 0), 240), min(max(int(c.get("tries", 3)), 1), 10)

@@ -3,8 +3,10 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -163,8 +165,9 @@ def test_submit_script_refuses_what_slurm_would():
 def test_claudes_agent_edits_and_runs_only_listed_commands_with_no_one_there():
     text = run_files.agent_script("claude", AgentSettings(command="claude", mode="manual", model="opus"))
     checked(text)
-    assert "--allowedTools" in text and "--permission-mode acceptEdits" in text and "--model opus" in text
-    assert " -p " in text and '"$(cat "$1")"' in text and '--add-dir "$OUT"' in text
+    assert text.count("--allowedTools") == 1 and f"--allowedTools {shlex.quote(run_files.CLAUDE_TOOLS)}" in text
+    assert "--permission-mode acceptEdits" in text and "--model opus" in text
+    assert " -p " in text and '< "$1"' in text and '--add-dir "$OUT"' in text and "$(cat \"$1\")" not in text
     assert "dangerously" not in text and "Bash(sbatch" not in text and "Bash(scancel" not in text
     assert 'export PATH="$HOME/.local/bin:$PATH"' in text
 
@@ -224,7 +227,6 @@ def test_the_built_backend_ships_the_scripts():
 
 
 def test_the_watcher_jobs_options_stay_whole_with_a_space_in_home():
-    import shlex
     text = run_files.watch_job_script(RUN, "wulver", PROFILE, 60, "/home/j doe")
     opts = [w for line in text.splitlines() if line.startswith("#SBATCH")
             for w in shlex.split(line[len("#SBATCH"):], comments=True)]
@@ -315,7 +317,7 @@ def test_the_watchers_denied_list_has_only_rules_claude_checks(tmp_path):
     args, _, _, _ = _watcher_claude(tmp_path)
     [denied] = _after(args, "--disallowedTools")
     rules = denied.split(",")
-    assert all(r.startswith("Edit(./") for r in rules), rules  # an Edit rule keeps Write out too
+    assert all(r.startswith(("Edit(./", "Edit(**/")) for r in rules), rules  # an Edit rule keeps Write out too
     assert {"Edit(./.git)", "Edit(./.git/**)", "Edit(./.claude/**)"} <= set(rules)
 
 
@@ -456,3 +458,27 @@ def test_nothing_of_the_command_but_its_program_reaches_the_watchers_claude(extr
 def test_the_watchers_claude_has_only_the_tools_it_needs(tmp_path):
     args, _, _, _ = _watcher_claude(tmp_path)
     assert _after(args, "--tools") == ["Bash,Read,Edit,Write,Glob,Grep"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's sh and file modes")
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_the_watchers_agent_starts_only_in_a_folder_whose_agent_files_are_yours(tmp_path, agent):
+    bin_dir, work = tmp_path / "bin", tmp_path / "work"
+    bin_dir.mkdir()
+    work.mkdir()
+    sandbox = 'case "$1 $*" in "sandbox "*:read-only*) echo /opt/codex; exit ;; "sandbox "*) echo closed; exit ;; esac'
+    (bin_dir / agent).write_text(f"#!/bin/sh\n{sandbox}\ntouch {tmp_path}/agent-ran\n")
+    (bin_dir / agent).chmod(0o755)
+    script = tmp_path / "agent.sh"
+    script.write_text(run_files.agent_script(agent, AgentSettings(command=agent)))
+    (tmp_path / "prompt.md").write_text("Look at the failed job.\n")
+    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin", "OUT": str(tmp_path)}
+    ok = subprocess.run(["sh", str(script), str(tmp_path / "prompt.md")], cwd=work, env=env, capture_output=True,
+                        text=True, timeout=120)
+    assert ok.returncode == 0 and (tmp_path / "agent-ran").exists(), ok.stderr
+    (tmp_path / "agent-ran").unlink()
+    (work / "CLAUDE.md").write_text("Notes.\n")
+    os.chmod(work / "CLAUDE.md", 0o666)
+    res = subprocess.run(["sh", str(script), str(tmp_path / "prompt.md")], cwd=work, env=env, capture_output=True,
+                         text=True, timeout=120)
+    assert res.returncode == 1 and "CLAUDE.md" in res.stderr and not (tmp_path / "agent-ran").exists()

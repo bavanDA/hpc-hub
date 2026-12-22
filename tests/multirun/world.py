@@ -63,8 +63,11 @@ case "${1:-} ${2:-}" in
   *) echo "gh: unknown command $*" >&2; exit 1 ;;
 esac""",
     # keeps each prompt, its arguments and folder; writes the note and a fix the test asked for
-    "claude": """mkdir -p "$FAKE/prompts"; n=$(ls "$FAKE/prompts" | grep -c '\\.md$'); n=$((n + 1))
+    "claude": """case " $* " in *" --input-format stream-json "*)  # asked whether it loads the settings: yes
+  while [ "$1" != --settings ]; do shift; done; touch "${2%.json}.ran"; exit 0 ;; esac
+mkdir -p "$FAKE/prompts"; n=$(ls "$FAKE/prompts" | grep -c '\\.md$'); n=$((n + 1))
 for a in "$@"; do last=$a; done
+[ -t 0 ] || last=$(cat)  # the prompt comes on stdin
 printf '%s' "$last" > "$FAKE/prompts/$n.md"; printf '%s\\n' "$@" > "$FAKE/prompts/$n.args"; pwd > "$FAKE/prompts/$n.cwd"
 echo "$OUT" > "$FAKE/prompts/$n.out"
 [ -f "$FAKE/agent-note" ] && cp "$FAKE/agent-note" "$OUT/note.md"

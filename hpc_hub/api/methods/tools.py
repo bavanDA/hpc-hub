@@ -17,7 +17,7 @@ from ...compute.limits import slurm_time
 from ...compute.slurm import Allocation
 from ...connect import nodes
 from ...connect.session import say
-from ...core import remote
+from ...core import hub_dir, remote
 from ...core.text import t
 from ...files import remote_fs
 from ...terminals import tmux
@@ -163,6 +163,26 @@ def _set_options(a: catalog.Agent, c, options: dict) -> None:
             setattr(c, o.key, value)
 
 
+# A tab's first task, from stdin into ~/.hpc-hub/agent-tasks/<$1>, only yours to read; a month old ones go. Sent
+# on stdin, not as a command-line argument.
+TASK_WRITE = (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p \"$HOME\"/{catalog.TASKS} && "
+              f"{{ find \"$HOME\"/{catalog.TASKS} -name '*.md' -mtime +30 -delete 2>/dev/null; true; }} && "
+              f"cat > \"$HOME\"/{catalog.TASKS}/\"$1\"")
+
+
+def _task_file(s, task: str) -> str:
+    """Puts task in a private file on the cluster; the shell word that names it ("" for no task)."""
+    task = task.strip()
+    if not task:
+        return ""
+    name = f"{secrets.token_hex(8)}.md"
+    try:
+        remote_fs.pipe(s.ssh, TASK_WRITE, [name], task.encode())
+    except remote_fs.FsError as e:
+        raise RuntimeError(t("backend.agents.taskNotSent", error=str(e))) from e
+    return f'"$HOME"/{catalog.TASKS}/{name}'
+
+
 @method("tools.agent_start", slow=True)
 def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", label: str = "", task: str = "",
                 options: dict | None = None, new_node: bool | None = None, remote_control: bool | None = None,
@@ -198,6 +218,8 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
         progress(cluster, f"Requesting a compute node for {a.name}…")
     node = _node(s, picked, f"hpc-hub-{a.id}" if new_node else "")
     notes.prepare(s.ssh)
+    if a is catalog.CLAUDE:
+        permissions.migrate_quietly(s.ssh)  # an older HPC Hub's broad suggestion, narrowed once
     if a.remote_setting:  # remote control comes from the agent's settings, not a flag: set it first
         try:
             permissions.set_remote(s.ssh, a.remote_setting, c.remote)
@@ -211,7 +233,7 @@ def agent_start(cluster: str, agent: str, folder: str = "", chat_id: str = "", l
     while label.strip().startswith(f"{a.name} · "):  # a chat saved under its tab's title: "Claude · Claude · survey"
         label = label.strip().removeprefix(f"{a.name} · ")
     title = f"{a.name} · {label.strip() or posixpath.basename(folder.rstrip('/')) or folder}"
-    line = catalog.command(a, run_as, chat_id, task, session_id, tag if a is catalog.AGY else "")
+    line = catalog.command(a, run_as, chat_id, _task_file(s, task), session_id, tag if a is catalog.AGY else "")
     return _tab(s, node, f"hpchub-{a.id}-{node.job_id}-{tag}", line, folder, title,
                 tmux.AGENT_COLORS.get(a.id, ""))
 
@@ -366,8 +388,18 @@ def ask_start(cluster: str, folder: str, out: str, prompt: str, agents: list[str
     if not s.allocation and _slurm(s):
         progress(cluster, f"Requesting a compute node for Ask all ({(picked or s.cfg.profile).summary()})…")
     node = _node(s, picked)
+    if catalog.CLAUDE in picked_agents:  # nobody watches these runs: an older HPC Hub's broad list narrowed
+        permissions.migrate_quietly(s.ssh)
     ask = ask_all.Ask(folder, out, prompt, [(a, getattr(s.cfg, a.id)) for a in picked_agents], bool(discuss))
-    title = f"Ask all · {prompt.strip().splitlines()[0][:40]}"
-    tab = _tab(s, node, f"hpchub-ask-{node.job_id}-{tmux.stamp()}", ask_all.command(ask), folder, title,
+    # named by its folder, not the prompt's first line: the title is on the tab's command line
+    title = f"Ask all · {posixpath.basename(folder.rstrip('/')) or folder}"
+    try:  # run.sh holds the prompt: on stdin, not on a command line, into a new private folder it names
+        printed = remote_fs.pipe(s.ssh, ask_all.write_command(), [], ask_all.script(ask).encode())
+    except remote_fs.FsError as e:
+        raise RuntimeError(t("backend.agents.taskNotSent", error=str(e))) from e
+    run_dir = ask_all.run_dir_in(printed)
+    if not run_dir:
+        raise RuntimeError(t("backend.agents.taskNotSent", error=printed.strip()[-200:] or "no folder"))
+    tab = _tab(s, node, f"hpchub-ask-{node.job_id}-{tmux.stamp()}", ask_all.command(run_dir), folder, title,
                tmux.AGENT_COLORS["ask"])
     return {**tab, "out": out}

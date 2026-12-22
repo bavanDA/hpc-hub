@@ -185,7 +185,7 @@ def test_a_line_longer_than_line_max_is_left_out_whole(home, monkeypatch):
 def run_shorter(home, more: int, **args) -> subprocess.CompletedProcess:
     """The reader, with the file holding `more` bytes less than its size said (it shrank, or was written anew, between
     the two): a read that comes back empty must end the reading, not spin on the login node."""
-    python, _, script, *argv = shlex.split(chat_view.read_command(SID[:8], **args))
+    python, _, _, script, *argv = shlex.split(chat_view.read_command(SID[:8], **args))
     lie = f"import os, sys; g = os.path.getsize; os.path.getsize = lambda p: g(p) + {more}; exec(sys.argv.pop(1))"
     return subprocess.run([python, "-c", lie, script, *argv], capture_output=True, text=True, timeout=10,
                           env={**os.environ, "HOME": str(home)})

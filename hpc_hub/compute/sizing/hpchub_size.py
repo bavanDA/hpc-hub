@@ -19,6 +19,7 @@ try:
     from . import size_advise as advise
     from . import size_measure as m
 except (ImportError, SystemError):  # quiet: on the cluster, where the files sit next to each other
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves this folder out
     import size_advise as advise
     import size_measure as m
 
