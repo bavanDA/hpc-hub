@@ -534,3 +534,140 @@ def test_an_earlier_version_reads_the_new_lists(cluster):
                       f"--from0 --files-from=copy.list0 {cluster.scratch}/ {dest}/")
     assert res.returncode == 0, res.stderr
     assert copied(cluster) == {"#a.csv", "d/b.csv"}
+
+
+@pytest.mark.parametrize("how", ["missing", "empty", "its disk"])
+@pytest.mark.parametrize("when", ["a follow-up job", "before the check"])
+def test_all_copied_and_then_scratch_was_emptied(cluster, how, when):
+    scan_id, p, _ = tried(cluster, "a.csv", "d/#b.csv")
+    empty = f" && mkdir {cluster.scratch}" if how == "empty" else ""
+    what = cluster.scratch.parent if how == "its disk" else cluster.scratch
+    move = f"mv {what} {cluster.root}/away{empty}"
+    if when == "a follow-up job":
+        assert do(cluster, scan_id, p, "copy")["scratch_empty"] is False
+        result = do(cluster, scan_id, p, "copy", before=lambda: cluster.run(move))
+    else:
+        result = do(cluster, scan_id, p, "copy", lambda j: j.replace("\nstate verifying", f"\n{move}\nstate verifying"))
+    assert (result["scratch_empty"], result["copied_files"], result["by_date_count"]) == (True, 2, 2)
+    assert copied(cluster) == {"a.csv", "d/#b.csv"}
+    notes = (cluster.project / "from-scratch/BACKUP-NOTES.md").read_text()
+    assert "had been copied before" in notes and "size and date only: 2 files" in notes
+
+
+def test_a_scratch_that_closes_before_the_check_is_named(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    close = f"chmod 0 {cluster.scratch}"
+    if os.geteuid() == 0:
+        pytest.skip("root reads everything")
+    try:
+        with pytest.raises(AssertionError) as e:
+            do(cluster, scan_id, p, "copy", lambda j: j.replace("\nstate verifying", f"\n{close}\nstate verifying"))
+    finally:
+        cluster.scratch.chmod(0o755)
+    assert "can not be opened now: Permission denied (13)" in str(e.value)
+
+
+def test_a_check_that_breaks_off_says_what_rsync_said(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    real = (cluster.bin / "rsync").read_text().splitlines()[-1]
+    (cluster.bin / "rsync").write_text(
+        "#!/bin/bash\ncase \"$*\" in *--out-format*) echo 'rsync: it broke' >&2; echo more >&2; exit 12;; esac\n"
+        + real + "\n")
+    assert "Could not check the copy. rsync said: rsync: it broke" in failed_copy(cluster, scan_id, p, lambda: None)
+
+
+def test_a_newer_link_in_project_is_kept_beside_the_file_that_replaces_it(cluster):
+    """rsync's --update spares only newer files: a link there gives way to scratch's file, as in every version."""
+    scan_id, p, _ = tried(cluster, "a.csv")
+    dest = cluster.project / "from-scratch"
+    dest.mkdir(exist_ok=True)
+    put(cluster.root / "elsewhere.csv", b"mine")
+    (dest / "a.csv").symlink_to(cluster.root / "elsewhere.csv")
+    assert do(cluster, scan_id, p, "copy")["mismatches"] == 0
+    [kept] = (dest / ".hpc-hub-replaced").rglob("a.csv")
+    assert os.readlink(kept) == str(cluster.root / "elsewhere.csv")
+    assert (cluster.root / "elsewhere.csv").read_bytes() == b"mine" and (dest / "a.csv").read_bytes() == b"a.csv"
+
+
+def test_the_trial_run_counts_links_that_give_way(cluster):
+    old = time.time() - 50 * 86400
+    names = ("over_link.csv", "older.csv", "new.csv", "same.csv")
+    for name in names:
+        put(cluster.scratch / name, name.encode(), 40)
+    dest = cluster.project / "from-scratch"
+    dest.mkdir()
+    (dest / "over_link.csv").symlink_to("mine")
+    put(dest / "older.csv", b"old", 50)
+    shutil.copy2(cluster.scratch / "same.csv", dest / "same.csv")
+    for name, there in (("link1.csv", "file"), ("link2.csv", "link"), ("link3.csv", "")):
+        os.symlink("to", cluster.scratch / name)
+        os.utime(cluster.scratch / name, (old, old), follow_symlinks=False)
+        if there == "file":
+            put(dest / name, b"file", 50)
+        elif there == "link":
+            (dest / name).symlink_to("another")
+    scan_id, summary = run_scan(cluster)
+    p = make_plan(cluster, summary)
+    dry = do(cluster, scan_id, p, "dry")
+    result = do(cluster, scan_id, p, "copy")
+    kept = {f.name for f in (dest / ".hpc-hub-replaced").rglob("*") if f.is_symlink() or f.is_file()}
+    assert kept == {"over_link.csv", "older.csv", "link1.csv", "link2.csv"} and result["mismatches"] == 0
+    assert (dry["new"], dry["will_replace"]) == (1, len(kept))
+
+
+@pytest.mark.parametrize("all_go", [True, False])
+def test_a_file_that_waited_in_a_job_that_ran_out_of_time_and_then_went_is_named(cluster, all_go):
+    scan_id, p, _ = tried(cluster, "a.csv", "b.csv")
+    assert do(cluster, scan_id, p, "copy")["copied_files"] == 2
+    put(cluster.scratch / "b.csv", b"a newer text of b")
+    out_of_time = "\nstate copying\nexit 1"
+    with pytest.raises(AssertionError):
+        do(cluster, scan_id, p, "copy", lambda j: j.replace("\nstate copying", out_of_time))
+    for name in ("a.csv", "b.csv") if all_go else ("b.csv",):
+        (cluster.scratch / name).unlink()
+    for _ in range(2):  # each later job says it too
+        if all_go:
+            assert "Files that are not in project: 1." in failed_copy(cluster, scan_id, p, lambda: None)
+        else:
+            result = do(cluster, scan_id, p, "copy")
+            assert (result["gone"], result["copied_files"]) == (["b.csv"], 1)
+    notes = (cluster.project / "from-scratch/BACKUP-NOTES.md").read_text()
+    assert ("Not copied: 1 file" in notes) == (not all_go) and "had been copied before" not in notes
+
+
+def test_a_big_backup_says_how_many_files_were_not_compared_with_scratch(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv", "b.csv")
+    p.bytes = copy.CHECKSUM_UP_TO + 1
+    gone = f"\npython3 -c 'import os; os.unlink(\"{cluster.scratch}/b.csv\")'\nstate verifying"
+    script = copy.script("copy", scan_id, str(cluster.scratch), p.dest, "", p.hash, ComputeProfile(),
+                         total_bytes=p.bytes).replace("\nstate verifying", gone)
+    cluster.run(copy.start_command(scan_id, "copy", script))
+    result = json.loads((work(cluster, scan_id) / "result.json").read_text())
+    assert (result["verified"], result["by_date_count"]) == ("quick", 1)
+    assert "Newer here or no longer in scratch at the check: 1" in (
+        cluster.project / "from-scratch/BACKUP-NOTES.md").read_text()
+
+
+@pytest.mark.parametrize("missing, said", [
+    ("none", "All 3 files are in project."), ("some", "Copied 1 of 3 files."), ("all", "The copy did not finish.")])
+def test_the_jobs_own_words_say_done_only_when_every_file_is_in_project(cluster, missing, said):
+    """Its output is what the Jobs page shows of it. Slurm calls the job completed either way."""
+    (cluster.bin / "sbatch").write_text('#!/bin/bash\nbash "${@: -1}" > job.out 2>&1\necho 4242\n')
+    scan_id, p, _ = tried(cluster, "a.csv", "b.csv", "c.csv")
+    if missing == "some":
+        put(cluster.scratch / "b.csv", b"being written")  # waits
+        (cluster.scratch / "c.csv").unlink()
+    elif missing == "all":
+        for name in ("a.csv", "b.csv", "c.csv"):
+            (cluster.scratch / name).unlink()
+    j = copy.script("copy", scan_id, str(cluster.scratch), p.dest, "", p.hash, ComputeProfile(), total_bytes=p.bytes)
+    cluster.run(copy.start_command(scan_id, "copy", j))
+    d, notes = work(cluster, scan_id), cluster.project / "from-scratch/BACKUP-NOTES.md"
+    out = (d / "job.out").read_text()
+    assert said in out and ("before you delete anything in scratch" in out) == (missing != "none")
+    if missing == "all":
+        assert "Files that are not in project: 3." in out and not notes.exists()
+    else:
+        assert (said in notes.read_text()) == (missing == "some")
+    progress = copy.parse_progress(cluster.run(copy.progress_command(scan_id)).stdout)
+    assert (progress.state == "failed") == (missing == "all") and progress.detail != "Done"

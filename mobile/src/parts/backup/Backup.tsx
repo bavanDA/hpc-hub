@@ -65,7 +65,8 @@ function Flow({ id, name }: { id: string; name: string }) {
   switch (b.step) {
     case 'start':
       body = <StartStep name={name} policy={b.policy} last={b.scan} busy={b.busy}
-        onCheck={(everything, agent) => b.startScan(everything, agent)} onLast={() => b.setStep('risk')} />
+        onCheck={(everything, agent) => b.startScan(everything, agent)} onLast={() => b.setStep('risk')}
+        onCopied={b.copied ? b.openCopy : undefined} />
       break
     case 'scanning':
       body = <ScanningStep scan={b.scan} onStop={b.stopScan} onAgain={() => b.startScan()} />
@@ -95,7 +96,7 @@ function Flow({ id, name }: { id: string; name: string }) {
       body = <CopyStep plan={b.plan} progress={b.progress} job={b.job} onStop={b.stopCopy} />
       break
     case 'done':
-      body = <DoneView cluster={id} result={b.result}
+      body = <DoneView cluster={id} result={b.result} progress={b.progress}
         onOpen={() => go('files', { cluster: id, path: (b.result?.notes_path ?? '').replace(/\/[^/]*$/, '') })}
         onWeekly={() => setRemind('on')} onAgain={() => b.setStep('space')} />
       break

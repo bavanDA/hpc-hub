@@ -6,7 +6,7 @@ import type {
 } from '../../types/backup'
 import { notify } from '../app/notify'
 import { noted } from '../report/recent'
-import { notices } from './copy'
+import { ended, hasResult } from './ended'
 import { leaveOutBiggest, planParams, scanRunning, watchedId, type Options } from './flow'
 import { keptFor, useKept } from './useKept'
 
@@ -21,6 +21,7 @@ export function useBackup(cluster: string, at = '') {
   const [plan, setPlan] = useState<Plan | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
   const [result, setResult] = useState<CopyResult | null>(null)
+  const [copied, setCopied] = useState(false)  // the last check has a copy that ended
   const [reminders, setRemindersState] = useState<Reminders | null>(null)
   const [options, setOptionsState] = useState<Options>({ horizon: 14, whole: false, everything: false,
     codeToHome: false })
@@ -47,6 +48,8 @@ export function useBackup(cluster: string, at = '') {
         save({ step: 'plan', scan: last.id })  // a notice or banner about this scratch: straight to its plan
       }
       else if (!ref.current.scan) save({ scan: last.id })
+      call<CopyResult>('backup.result', { cluster, copy_id: last.id }).then((r) => live && setCopied(hasResult(r)))
+        .catch(noted('Backup: could not look for the last copy'))
     }).catch(noted('Backup: could not read the scans'))
     return () => { live = false }
   }, [cluster, save, at])
@@ -76,6 +79,17 @@ export function useBackup(cluster: string, at = '') {
       .then((s) => live && setSummary(s)).catch((e) => live && fail(e))
     return () => { live = false }
   }, [cluster, step, summary?.id])
+
+  // the last copy's end, for one who comes back to it: a notification sends people here
+  useEffect(() => {
+    const copy_id = ref.current.copy
+    if (!cluster || step !== 'done' || result || !copy_id) return
+    let live = true
+    Promise.all([call<Progress>('backup.progress', { cluster, copy_id }),
+      call<CopyResult>('backup.result', { cluster, copy_id })])
+      .then(([p, r]) => { if (live) { setProgress(p); setResult(r) } }).catch((e) => live && fail(e))
+    return () => { live = false }
+  }, [cluster, step, result])
 
   const loadPlan = useCallback(async (changes: Choice[] = [], o: Options = options) => {
     if (!ref.current.scan) return null
@@ -117,9 +131,9 @@ export function useBackup(cluster: string, at = '') {
         if (!live) return
         setResult(r)
         save({ step: 'done' })
-        if (p.state === 'done' && r) notify(notices.done, notices.doneText(r.copied_files),
-          { kind: 'backup_done', page: 'backup', params: { cluster } })
-            .catch(() => {})  // quiet: notify() keeps its own failure
+        const { title, text } = ended(p, r)
+        notify(title, text, { kind: 'backup_done', page: 'backup', params: { cluster } })
+          .catch(() => {})  // quiet: notify() keeps its own failure
       }
     }).catch(noted('Backup: could not follow the copy'))
     look()
@@ -128,7 +142,7 @@ export function useBackup(cluster: string, at = '') {
   }, [cluster, step, watching, loadPlan, save])
 
   return {
-    step, policy, scan, summary, plan, progress, result, reminders, options, error, busy,
+    step, policy, scan, summary, plan, progress, result, reminders, options, error, busy, copied,
     tried: ref.current.tried, job: ref.current.job,
     setStep,
     clearError: () => setError(''),
@@ -191,6 +205,11 @@ export function useBackup(cluster: string, at = '') {
     },
     async setReminders(r: Reminders) {
       try { setRemindersState(await call<Reminders>('backup.set_reminders', { cluster, ...r })) } catch (e) { fail(e) }
+    },
+    openCopy() {
+      if (!scan) return
+      setResult(null); setProgress(null)
+      save({ step: 'done', scan: scan.id, copy: scan.id })
     },
     restart() {
       setSummary(null); setPlan(null); setResult(null); setProgress(null)

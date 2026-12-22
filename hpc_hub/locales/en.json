@@ -1206,7 +1206,8 @@
         "agent": "Let Claude sort unclear folders",
         "agentHint": "Claude only looks. It can't change or run anything.",
         "last": "Last check {when}.",
-        "seeLast": "See the last check"
+        "seeLast": "See the last check",
+        "seeCopy": "See the last copy"
       },
       "scanning": {
         "title": "Checking your scratch",
@@ -1345,12 +1346,23 @@
       "done": {
         "title": "Done. {count} files are safe in project.",
         "checkedChecksum": "Every file was checked against its scratch copy by checksum. Scratch files are unchanged.",
+        "checkedPartly": {
+          "one": "Files were checked against their scratch copies by checksum. {n} file was checked by size and date only, because it is newer in project or was no longer in scratch. Scratch files are unchanged.",
+          "other": "Files were checked against their scratch copies by checksum. {n} files were checked by size and date only, because they are newer in project or were no longer in scratch. Scratch files are unchanged."
+        },
+        "scratchEmpty": "All of these files had been copied before. None of them are in scratch now, so they were checked by size and date against the scan.",
         "checkedSize": "Every file was checked by size and date against its scratch copy. Scratch files are unchanged.",
+        "checkedSizePartly": {
+          "one": "Files were checked by size and date. {n} file is newer in project or was no longer in scratch. Scratch files are unchanged.",
+          "other": "Files were checked by size and date. {n} files are newer in project or were no longer in scratch. Scratch files are unchanged."
+        },
         "notes": "Notes on what was copied and left out:",
         "notesRow": "Notes on what was copied and left out",
         "open": "Open in Files",
         "weekly": "Check again next week",
         "partial": "Copied {copied} of {total} files.",
+        "copyFirst": "Copy again before you delete anything in scratch.",
+        "lookFirst": "Look at the files below before you delete anything in scratch.",
         "busy": {
           "one": "{n} file was still being written by a job. Copy it after the job ends.",
           "other": "{n} files were still being written by a job. Copy them after the job ends."
@@ -1409,7 +1421,19 @@
       "notices": {
         "atRisk": "Scratch on {cluster}",
         "done": "Your backup is done",
-        "doneText": "{count} files are safe in project."
+        "doneText": "{count} files are safe in project.",
+        "part": "Your backup is not complete",
+        "partText": {
+          "one": "Copied {copied} of {n} file. Before you delete anything in scratch, open Backup and copy again.",
+          "other": "Copied {copied} of {n} files. Before you delete anything in scratch, open Backup and copy again."
+        },
+        "goneText": {
+          "one": "Copied {copied} of {n} file. It was no longer in scratch. Look in Backup before you delete anything in scratch.",
+          "other": "Copied {copied} of {n} files. The others were no longer in scratch. Look in Backup before you delete anything in scratch."
+        },
+        "failed": "Your backup did not finish",
+        "failedText": "{why} Before you delete anything in scratch, open Backup and copy again.",
+        "job": "Look in Backup at what was copied before you delete anything in scratch."
       },
       "banner": {
         "files": "Some scratch files go {when}.",
@@ -7402,6 +7426,7 @@
       "gbDoneLeft": "{gb} GB done, about {left} left",
       "verifying": "Checking every file against the one in scratch",
       "resubmitted": "The copy needed more time, so it goes on in a new job",
+      "copyEnded": "The copy has ended",
       "copyStopped": "Stopped. Files copied so far stay in project.",
       "choicesKept": "Couldn't read your backup choices on {cluster}; kept a copy at {path}.",
       "choicesNoCopy": "Couldn't read your backup choices on {cluster} ({path}) or keep a copy of them, so they are left as they are: {error}"

@@ -103,4 +103,6 @@ class Result:
     failed_count: int = 0
     differ_count: int = 0
     gone_count: int = 0
+    by_date_count: int = 0  # compared by size and date alone, also when verified is checksum
+    scratch_empty: bool = False  # all of it had been copied, and scratch has none of it now
     notes_path: str = ""

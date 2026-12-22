@@ -164,6 +164,8 @@ export type CopyResult = {
   gone?: string[]  // found by the scan, no longer in scratch
   busy_count?: number  // of all, where the lists hold the first 500; missing from an older copy
   failed_count?: number
+  by_date_count?: number  // compared by size and date alone, also when verified is checksum
+  scratch_empty?: boolean  // all of it had been copied, and scratch has none of it now
   differ_count?: number
   gone_count?: number
   notes_path: string

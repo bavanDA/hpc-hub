@@ -36,8 +36,8 @@ class Backup:
         for name in ("copy.err", "differ.out", "differ-home.out"):
             (self.out / name).write_text("")
 
-    def make_lists(self, now=OLD + 10_000):
-        listfilter.main(str(self.scratch), str(self.out), now, str(self.dest), str(self.home))
+    def make_lists(self, now=OLD + 10_000, mode=""):
+        listfilter.main(str(self.scratch), str(self.out), now, str(self.dest), str(self.home), mode)
         return json.loads((self.out / "filter.json").read_text())
 
     def check(self):
@@ -47,6 +47,19 @@ class Backup:
     def result(self):
         listfilter.result(str(self.scratch), str(self.out), str(self.dest), str(self.home), "quick")
         return json.loads((self.out / "result.json").read_text())
+
+    def job(self):
+        """A copy job in which rsync has nothing to do: its result, or why it stopped."""
+        for name in ("result.json", "list.why"):
+            (self.out / name).write_text("")
+        try:
+            self.make_lists(mode="copy")
+            for name in ("differ.out", "differ-home.out"):  # the job empties them before its own check
+                (self.out / name).write_text("")
+            self.check()
+            return self.result()
+        except SystemExit:
+            return (self.out / "list.why").read_text()
 
 
 def alike(tmp_path):
@@ -200,8 +213,334 @@ def test_the_trial_run_stops_when_every_file_went(tmp_path):
     assert "None of the files" in (b.out / "list.why").read_text()
 
 
+def went(b, *paths):
+    for path in paths:
+        os.unlink(b.scratch / path)
+
+
+def test_a_follow_up_job_after_scratch_was_emptied_says_it_had_been_copied(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project", "h/b": "home"})
+    put(b.dest / "d/a")
+    put(b.home / "h/b", "newer in home", OLD + 5)
+    went(b, "d/a", "h/b")
+    f = b.make_lists(mode="copy")
+    assert (f["files"], f["gone_count"]) == (0, 2)
+    assert b.check() == [[], []]
+    r = b.result()
+    assert (r["scratch_empty"], r["copied_files"], r["by_date_count"], r["bytes"]) == (True, 2, 2, 2)
+    assert (r["gone"], r["mismatches"]) == ([], 0)
+
+
+@pytest.mark.parametrize("there", ["nothing", "older", "cut", "a folder", "a link", "in the wrong place"])
+@pytest.mark.parametrize("step", ["make_lists", "check"])
+def test_an_emptied_scratch_is_never_done_while_a_file_is_missing(tmp_path, there, step):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    if step == "check":
+        b.make_lists(mode="copy")
+    put(b.dest / "d/a")
+    path = b.dest / "d/b"
+    if there == "older":
+        put(path, "x", OLD - 5)
+    elif there == "cut":
+        put(path, "")
+    elif there == "a folder":
+        path.mkdir()
+    elif there == "a link":
+        path.symlink_to("a")
+    elif there == "in the wrong place":
+        put(b.home / "d/b")
+    went(b, "d/a", "d/b")
+    with pytest.raises(SystemExit):
+        getattr(b, step)(**({"mode": "copy"} if step == "make_lists" else {}))
+    assert "Files that are not in project: 1." in (b.out / "list.why").read_text()
+
+
+def test_a_scratch_that_was_emptied_during_the_second_copy_is_not_done(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    b.make_lists()
+    put(b.dest / "d/a")
+    b.check()
+    went(b, "d/a", "d/b")
+    with pytest.raises(SystemExit):
+        b.result()
+    assert "Files that are not in project: 1." in (b.out / "list.why").read_text()
+
+
+def test_a_waiting_file_that_went_with_all_the_others_is_missing(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.scratch / "d/b", "being written", OLD + 9_000)
+    b.make_lists()
+    put(b.dest / "d/a")
+    went(b, "d/a", "d/b")
+    with pytest.raises(SystemExit):
+        b.check()
+
+
+def test_a_trial_run_of_an_emptied_scratch_says_that_all_is_in_project(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project"})
+    put(b.dest / "d/a")
+    went(b, "d/a")
+    with pytest.raises(SystemExit):
+        b.make_lists(mode="dry")
+    assert "in project already" in (b.out / "list.why").read_text()
+
+
+def test_files_compared_by_date_alone_are_counted(tmp_path):
+    b = Backup(tmp_path, {f"d/{n}": "project" for n in "abcd"})
+    b.make_lists()
+    put(b.dest / "d/a")
+    put(b.dest / "d/b", "my newer text", OLD + 5)
+    put(b.dest / "d/c")
+    went(b, "d/c")
+    assert b.check() == [["d/d"], []]
+    put(b.dest / "d/d")
+    r = b.result()
+    assert (r["copied_files"], r["by_date_count"], r["scratch_empty"], r["gone"]) == (4, 2, False, [])
+
+
+@pytest.mark.parametrize("step", ["make_lists", "check", "result"])
+def test_a_closed_scratch_is_the_reason(tmp_path, monkeypatch, step):
+    b = Backup(tmp_path, {"d/a": "project"})
+    real = os.lstat
+
+    def lstat(path, *a, **k):
+        if str(path).startswith(f"{b.scratch}/"):
+            raise PermissionError(13, "Permission denied")
+        return real(path, *a, **k)
+    for name in ("make_lists", "check", "result"):
+        if name == step:
+            monkeypatch.setattr(listfilter.os, "lstat", lstat)
+            with pytest.raises(SystemExit):
+                getattr(b, name)()
+            assert "can not be opened now: Permission denied (13)" in (b.out / "list.why").read_text()
+            return
+        getattr(b, name)()
+
+
+@pytest.mark.parametrize("step", ["check", "result"])
+def test_a_check_that_rsync_did_not_end_is_no_check(tmp_path, step):
+    b = Backup(tmp_path, {"d/a": "project"})
+    put(b.dest / "d/a")
+    b.make_lists()
+    if step == "result":
+        b.check()
+    (b.out / "check.why").write_text("rsync: something broke\n")
+    with pytest.raises(SystemExit):
+        getattr(b, step)()
+    assert (b.out / "list.why").read_text() == "Could not check the copy. rsync said: rsync: something broke"
+
+
 def test_a_result_without_counts_is_counted_by_its_lists():
     r = copy.parse_result(json.dumps({"copied_files": 3, "busy": ["a", "b"], "failed": [{"path": "c", "why": "w"}]}))
     assert (r.busy_count, r.failed_count, r.differ_count, r.gone, r.gone_count) == (2, 1, 0, [], 0)
     r = copy.parse_result(json.dumps({"busy": ["a"], "busy_count": 700, "of_a_later_version": 1}))
     assert (r.busy_count, len(r.busy)) == (700, 1)
+
+
+def ended(b, step):
+    """An earlier job of the same scan, which ended after this step."""
+    b.make_lists(mode="copy")
+    if step != "make_lists":
+        b.check()
+    if step == "result":
+        b.result()
+
+
+@pytest.mark.parametrize("step", ["make_lists", "check", "result"])
+@pytest.mark.parametrize("all_go", [True, False])
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_a_file_that_an_earlier_job_let_wait_and_that_went_is_missing(tmp_path, step, all_go, jobs):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    put(b.dest / "d/b")  # from an earlier backup, as the scan saw it
+    put(b.scratch / "d/b", "newer text", OLD + 9_000)
+    ended(b, step)
+    went(b, *(("d/a", "d/b") if all_go else ("d/b",)))
+    for _ in range(jobs):
+        r = b.job()
+        if all_go:
+            assert "Files that are not in project: 1." in r
+        else:
+            assert (r["gone"], r["copied_files"], r["scratch_empty"]) == (["d/b"], 1, False)
+
+
+def test_a_file_that_waited_is_missing_though_its_size_and_date_are_the_scans(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    for there in (b.scratch, b.dest):
+        put(there / "d/b")
+    listfilter.main(str(b.scratch), str(b.out), OLD + 60, str(b.dest), str(b.home), "copy")
+    went(b, "d/a", "d/b")
+    assert "Files that are not in project: 2." in b.job()  # both waited, and could change until they went
+
+
+@pytest.mark.parametrize("before", ["copied", "newer"])
+def test_a_file_that_waited_and_was_copied_later_is_there(tmp_path, before):
+    b = Backup(tmp_path, {"d/a": "project"})
+    put(b.dest / "d/a")
+    put(b.scratch / "d/a", "newer text", OLD + 9_000)
+    b.make_lists(mode="copy")
+    b.make_lists(OLD + 20_000, "copy")  # the next job ends after its copy, before the check
+    put(b.dest / "d/a", "newer text", OLD + (9_000 if before == "copied" else 9_500))
+    went(b, "d/a")
+    r = b.job()
+    assert (r["scratch_empty"], r["copied_files"], r["gone"]) == (True, 1, [])
+
+
+def test_a_file_taken_off_the_waiting_list_by_a_job_that_ended_early_is_missing(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project"})
+    put(b.dest / "d/a")
+    put(b.scratch / "d/a", "newer text", OLD + 9_000)
+    b.make_lists(mode="copy")
+    b.make_lists(OLD + 20_000, "copy")
+    went(b, "d/a")
+    assert "Files that are not in project: 1." in b.job()
+
+
+@pytest.mark.parametrize("step", ["make_lists", "check", "result"])
+def test_a_file_that_differed_in_an_earlier_job_and_went_is_missing(tmp_path, step):
+    """The same size and date with other bytes: only rsync's checksum tells."""
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    put(b.dest / "d/b", "y")
+    b.make_lists(mode="copy")
+    (b.out / "differ.out").write_text(">fc........ d/b\n")
+    if step != "make_lists":  # else the job ended after rsync had said so
+        b.check()
+        if step == "result":
+            b.result()
+        (b.out / "differ.out").write_text("")
+    went(b, "d/b")
+    assert b.job()["gone"] == ["d/b"]
+
+
+@pytest.mark.parametrize("mtime", [OLD, OLD + 5])  # the scan's, or newer than that but not than the last text
+def test_a_file_that_differed_and_went_before_the_check_is_missing(tmp_path, mtime):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    put(b.dest / "d/b", "y", mtime)
+    b.make_lists(mode="copy")
+    (b.out / "differ.out").write_text(">fc........ d/b\n")
+    went(b, "d/b")
+    b.check()
+    assert b.result()["gone"] == ["d/b"]
+
+
+def test_a_file_that_differed_and_came_with_the_second_copy_is_there(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    put(b.dest / "d/b", "y")
+    b.make_lists(mode="copy")
+    (b.out / "differ.out").write_text(">fc........ d/b\n")
+    b.check()
+    (b.out / "differ.out").write_text("")
+    put(b.dest / "d/b")
+    b.result()
+    went(b, "d/a", "d/b")
+    assert b.job()["copied_files"] == 2
+
+
+def test_a_check_that_broke_off_takes_no_doubt_away(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    put(b.dest / "d/b", "y")
+    b.make_lists(mode="copy")
+    (b.out / "differ.out").write_text(">fc........ d/b\n")
+    b.check()
+    (b.out / "differ.out").write_text("")
+    (b.out / "check.why").write_text("rsync: it broke\n")
+    with pytest.raises(SystemExit):
+        b.check()
+    (b.out / "check.why").write_text("")
+    went(b, "d/b")
+    assert b.job()["gone"] == ["d/b"]
+
+
+@pytest.mark.parametrize("ends_early", [True, False])
+def test_a_file_that_an_earlier_job_could_not_read_is_missing(tmp_path, monkeypatch, ends_early):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    put(b.dest / "d/b")
+    real = os.lstat
+
+    def lstat(path, *a, **k):
+        if str(path) == str(b.scratch / "d/b"):
+            raise PermissionError(13, "Permission denied")
+        return real(path, *a, **k)
+    with monkeypatch.context() as m:
+        m.setattr(listfilter.os, "lstat", lstat)
+        if ends_early:
+            b.make_lists(mode="copy")
+        else:
+            assert b.job()["failed"]
+    went(b, "d/b")
+    assert b.job()["gone"] == ["d/b"]
+
+
+@pytest.mark.parametrize("all_go", [True, False])
+def test_the_waiting_list_of_an_earlier_version_counts(tmp_path, all_go):
+    b = Backup(tmp_path, {"d/a": "project", "d/b": "project"})
+    put(b.dest / "d/a")
+    put(b.dest / "d/b")
+    (b.out / "busy.list0").write_bytes(b"/d/b\0")
+    went(b, *(("d/a", "d/b") if all_go else ("d/b",)))
+    for _ in range(2):
+        r = b.job()
+        assert "Files that are not in project: 1." in r if all_go else r["gone"] == ["d/b"]
+
+
+def test_files_that_the_second_copy_brought_are_there_when_scratch_goes(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project", "h/b": "home"})
+    b.make_lists(mode="copy")
+    b.check()
+    put(b.dest / "d/a")
+    put(b.home / "h/b")
+    went(b, "d/a", "h/b")
+    r = b.result()
+    assert (r["copied_files"], r["by_date_count"], r["gone"], r["mismatches"]) == (2, 2, [], 0)
+
+
+@pytest.mark.parametrize("scratch, project, new, replaced", [
+    ("file", "", 0, 0), ("file", "file", 0, 0), ("file", "link", 1, 1), ("link", "", 0, 0), ("link", "file", 0, 1),
+    ("link", "link", 0, 0), ("link", "other link", 0, 1), ("file", "folder", 0, 0)])
+def test_the_trial_run_counts_what_gives_way_to_another_kind(tmp_path, scratch, project, new, replaced):
+    """over_link: rsync calls these new; replaces: what its list of changed files leaves out."""
+    b = Backup(tmp_path, {"d/a": "project"})
+
+    def make(path, kind):
+        if kind == "file":
+            put(path)
+        elif kind == "folder":
+            path.mkdir(parents=True)
+        elif kind:
+            path.parent.mkdir(exist_ok=True)
+            path.symlink_to("x" if kind == "link" else "y")
+    if scratch == "link":
+        went(b, "d/a")
+        make(b.scratch / "d/a", "link")
+    make(b.dest / "d/a", project)
+    f = b.make_lists(now=OLD + 10**9, mode="dry")
+    assert (f["over_link"], f["replaces"]) == (new, replaced)
+
+
+def test_a_link_that_gave_way_to_the_file_is_not_taken_for_it(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project"})
+    (b.dest / "d").mkdir()
+    (b.dest / "d/a").symlink_to("y")  # as long as the file, and of the same date
+    os.utime(b.dest / "d/a", (OLD, OLD), follow_symlinks=False)
+    b.make_lists(mode="copy")
+    os.unlink(b.dest / "d/a")
+    put(b.dest / "d/a")
+    went(b, "d/a")
+    assert b.job()["copied_files"] == 1
+
+
+def test_a_trial_run_does_not_say_that_a_file_that_waited_is_in_project(tmp_path):
+    b = Backup(tmp_path, {"d/a": "project"})
+    put(b.dest / "d/a")
+    put(b.scratch / "d/a", "newer text", OLD + 9_000)
+    b.make_lists(mode="copy")
+    went(b, "d/a")
+    with pytest.raises(SystemExit):
+        b.make_lists(mode="dry")
+    assert "Files that are not in project: 1." in (b.out / "list.why").read_text()

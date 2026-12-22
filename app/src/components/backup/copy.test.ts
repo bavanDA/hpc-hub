@@ -40,8 +40,16 @@ describe('space', () => {
 
 describe('done', () => {
   it('names how files were checked', () => {
-    expect(done.checked('checksum')).toMatch(/^Every file was checked against/)
-    expect(done.checked('size')).toMatch(/^Every file was checked by size and date/)
+    expect(done.checked({ verified: 'checksum' })).toMatch(/^Every file was checked against/)
+    expect(done.checked({ verified: 'quick' })).toMatch(/^Every file was checked by size and date/)
+    const big = done.checked({ verified: 'quick', by_date_count: 1200 })
+    expect(big).toMatch(/by size and date.* 1,200 files are newer in project or were no longer in scratch/)
+    expect(big).not.toMatch(/Every file/)
+    expect(done.checked({ verified: 'checksum', by_date_count: 0 })).toMatch(/^Every file/)
+    const partly = done.checked({ verified: 'checksum', by_date_count: 1200 })
+    expect(partly).toMatch(/1,200 files were checked by size and date only/)
+    expect(partly).not.toMatch(/Every file/)
+    expect(done.checked({ verified: 'checksum', by_date_count: 5, scratch_empty: true })).toMatch(/^All of these files had been copied before/)
   })
   it('counts files still being written', () => {
     expect(done.busy(1)).toBe('1 file was still being written by a job. Copy it after the job ends.')
