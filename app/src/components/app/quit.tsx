@@ -104,7 +104,7 @@ export function useQuit() {
   const resetAndQuit = useCallback(async (kind: 'reset' | 'uninstall') => {
     let erase = true
     let open = true  // the question is still up
-    let note = ''  // the permission the reset asks for, once the backend said so
+    let note = ''  // the permission the reset asks for, once the question says so
     const run = async () => {
       open = false
       setDialog(<Dialog title={kind === 'reset' ? t('app.quit.resetting') : t('app.quit.uninstalling')} onClose={() => {}} width={420}>
@@ -116,7 +116,7 @@ export function useQuit() {
       const until = Date.now() + DISCONNECT_MS
       while (list.length && Date.now() < until && (await active()).length) await new Promise((ok) => setTimeout(ok, 500))
       try {
-        await within(call(kind === 'reset' ? 'app.reset' : 'app.uninstall', kind === 'reset' ? {} : { erase }),
+        await within(call(kind === 'reset' ? 'app.reset' : 'app.uninstall', kind === 'reset' ? { asked: !!note } : { erase }),
           RESET_MS + (kind === 'reset' && note ? PERMISSION_MS : 0),
           t('app.quit.noAnswer'))
       } catch (e) {
@@ -161,8 +161,9 @@ export function useQuit() {
     ask(null)
     const info = await within(call<ResetInfo>('app.reset_info'), INFO_MS, 'no answer')
       .catch(noted('Could not read what a reset removes', null))
-    note = info?.note ?? ''
-    if (open && info) ask(info)
+    if (!open || !info) return
+    note = info.note ?? ''
+    ask(info)
   }, [close, end])
 
   // The window's close button (ours, or the system's on macOS) and Alt+F4

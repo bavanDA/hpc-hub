@@ -199,6 +199,7 @@ READ_SECONDS = 60  # macOS: how long reading the helper may take (a few MB from 
 _OSASCRIPT_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
 _elevating = threading.Lock()  # one elevated step, and one prompt, at a time
 _waiting: subprocess.Popen | None = None  # macOS: an osascript still there after ELEVATED_SECONDS (_run_osascript)
+_waiting_windows: int | None = None  # Windows: the process of a step still there then (_run_as_admin_windows)
 # what one run's folder is called, exactly: windows_stage's 16 hex digits, mktemp's 6 letters and digits
 _STAGE_RUN = {True: re.compile(re.escape(STAGE_NAME) + r"\.[0-9a-f]{16}"),
               False: re.compile(re.escape(STAGE_NAME) + r"\.[A-Za-z0-9]{6}")}
@@ -512,7 +513,9 @@ def _run_as_admin_windows(program: str, parameters: str, seconds: int = ELEVATED
     """ShellExecuteEx with "runas" (the UAC prompt) for `program` (Windows' own, windows_elevation), then wait for
     it: its exit code, or CANCELLED if you said No, or Windows' error if it didn't start (admin_result). The prompt
     has been answered when the wait starts; a step not done after `seconds` is left to itself (TIMED_OUT: only an
-    administrator can end it), so it holds up no later one."""
+    administrator can end it). Until it ends, a later call says so at once and starts none: two at a time would replace
+    the same service and folder."""
+    global _waiting_windows
     import ctypes
     from ctypes import wintypes
 
@@ -522,14 +525,19 @@ def _run_as_admin_windows(program: str, parameters: str, seconds: int = ELEVATED
                     ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE),
                     ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
                     ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
+    kernel = ctypes.windll.kernel32
+    if _waiting_windows is not None:
+        if kernel.WaitForSingleObject(_waiting_windows, 0) == 0x102:  # WAIT_TIMEOUT
+            return TIMED_OUT, "TimeoutExpired: an earlier setup still runs"
+        kernel.CloseHandle(_waiting_windows)
+        _waiting_windows = None
     info = Info(cbSize=ctypes.sizeof(Info), fMask=0x40, lpVerb="runas", lpFile=program,  # NOCLOSEPROCESS
                 lpParameters=parameters, nShow=0)
     shell = ctypes.WinDLL("shell32", use_last_error=True)
     if not shell.ShellExecuteExW(ctypes.byref(info)):
         return admin_result(False, ctypes.get_last_error(), 0)  # No at the prompt, or it didn't start
-    kernel = ctypes.windll.kernel32
-    if kernel.WaitForSingleObject(info.hProcess, seconds * 1000) == 0x102:  # WAIT_TIMEOUT
-        kernel.CloseHandle(info.hProcess)
+    if kernel.WaitForSingleObject(info.hProcess, seconds * 1000) == 0x102:
+        _waiting_windows = info.hProcess
         return TIMED_OUT, f"TimeoutExpired: not finished after {seconds} second{'' if seconds == 1 else 's'}"
     code = wintypes.DWORD()
     kernel.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
