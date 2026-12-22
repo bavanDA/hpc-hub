@@ -38,7 +38,7 @@ class World:
         (self.bin / name).chmod(0o755)
 
     def another_disk(self):
-        self.stub("python3", "exit 18\n")
+        self.stub("python3", 'case "$3" in *os.rename*) exit 18 ;; esac; exec /usr/bin/python3 "$@"\n')
 
     def run(self, *args, cwd=None, **env):
         path = os.pathsep.join([str(self.bin), *GNU_PATH, "/usr/bin", "/bin"])
@@ -161,6 +161,51 @@ def test_a_folder_put_in_place_of_the_one_copied_is_not_emptied(world, name):
     world.run(f"data/{name}")
     assert (other / "a.txt").read_text() == "a" and (other / "deep" / "b.txt").read_text() == "b"
     assert os.readlink(other / "deep" / "l") == "b.txt"
+
+
+def test_a_folder_deeper_inside_swapped_for_a_link_is_not_emptied(world):
+    other = world.work / "other"
+    other.mkdir()
+    (other / "b.txt").write_text("b")
+    shutil.copystat(world.real / "deep" / "b.txt", other / "b.txt")
+    world.another_disk()
+    world.stub("diff", f"/bin/mv '{world.real}/deep' '{world.work}/away'; ln -s ../other '{world.real}/deep'; exit 0\n")
+    assert world.run("data").returncode == 1
+    assert (other / "b.txt").read_text() == "b" and (world.work / "away" / "b.txt").exists()
+
+
+def test_a_file_changed_after_the_compare_is_not_removed(world):
+    world.another_disk()
+    world.stub("diff", f"echo longer > '{world.real}/deep/b.txt'; exit 0\n")
+    res = world.run("data")
+    assert res.returncode == 1 and "not everything could be removed" in res.stderr
+    assert (world.real / "deep" / "b.txt").read_text() == "longer\n" and not (world.real / "a.txt").exists()
+
+
+def test_what_is_in_the_trash_stays_where_the_list_finds_it(either):
+    either.run("data/a.txt")
+    listed = either.listed()
+    day = next(iter(listed.values())).parent
+    for name in (day, f"{day}/", either.home / ".trash" / ".bins", *listed.values()):
+        res = either.run("-rf", name)
+        assert res.returncode == 1 and "in the trash already" in res.stderr
+    assert either.listed() == listed and (either.home / ".trash" / ".bins").exists()
+
+
+def test_a_projects_own_folder_named_trash_is_no_trash_of_ours(either):
+    (either.real / "deep" / ".trash").mkdir()
+    (either.real / "deep" / ".trash" / "x").write_text("x")
+    assert either.run("data/deep/.trash/x").returncode == 0 and either.run("data/deep/.trash").returncode == 0
+    assert not (either.real / "deep" / ".trash").exists() and len(either.listed()) == 2
+
+
+@pytest.mark.parametrize("inside", ["data/deep/p", "p"])
+def test_a_pipe_cant_go_to_another_disk_and_the_message_says_so(world, inside):
+    os.mkfifo(world.work / inside)
+    world.another_disk()
+    res = world.run(inside.split("/")[0])
+    assert res.returncode == 1 and "a socket or a pipe" in res.stderr
+    assert world.whole() and (world.work / inside).exists() and not world.listed()
 
 
 def test_a_folder_another_file_system_is_mounted_in_stays(world):

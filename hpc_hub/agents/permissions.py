@@ -13,6 +13,7 @@ from ..core import applog, ssh_bridge
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
+from . import shipped
 
 FILES = Path(__file__).parent / "guard_files"
 SETTINGS = ".claude/settings.json"
@@ -65,6 +66,9 @@ class Permissions:
     ask: set[str] = field(default_factory=lambda: set(ASKS))
     accept_edits: bool = True  # Claude edits files without asking
     settings: dict = field(default_factory=dict)  # the whole settings.json, kept as is apart from our keys
+    guard: dict = field(default_factory=dict)  # guard.json as read: a key we don't know stays
+    noted: bool = False  # trash was on before: CLAUDE.md was told then (and a note taken out stays out)
+    unread: bool = False  # settings.json holds something, but no JSON object: a copy is kept
     migrated: bool = False  # the old suggestion, saved as it came, read as the new one (saving writes it)
     read_as: str = ""  # settings.json's sha256 when read ("" when there was none): save(expect=) checks it
 
@@ -130,6 +134,7 @@ def parse(settings_text: str, guard_text: str) -> Permissions:
     if not isinstance(settings, dict):  # 2026-12-06: valid JSON but no object failed the Permissions page
         applog.note(f"Permissions: ~/{SETTINGS} on the cluster isn't a JSON object: it is read as empty")
         settings = {}
+    unread = bool(settings_text.strip()) and not settings and settings_text.strip() != "{}"
     perm = settings.get("permissions") if isinstance(settings.get("permissions"), dict) else {}
     allowed = {m.group(1) for r in _rules(perm, "allow") if (m := RULE.fullmatch(r))}
     try:
@@ -140,14 +145,15 @@ def parse(settings_text: str, guard_text: str) -> Permissions:
     if guard is not None and not isinstance(guard, dict):
         applog.note(f"Permissions: ~/{GUARD_CONF} on the cluster isn't a JSON object: its defaults are used")
         guard = None
-    has_hook = GUARD.split("/")[-1] in json.dumps(settings.get("hooks", {}))
+    has_hook = GUARD in json.dumps(settings.get("hooks", {}))
     if not has_hook:  # never set up by HPC Hub: start from the suggested list
-        return Permissions(allowed=allowed or defaults(), accept_edits=True, settings=settings)
+        return Permissions(allowed=allowed or defaults(), accept_edits=True, settings=settings, unread=unread)
     migrated = False
     old = next((d for d in PAST_DEFAULTS if d <= allowed), None)
     if not (guard and guard.get("defaults") == DEFAULTS) and old is not None:
         allowed, migrated = (allowed - old) | defaults(), True
-    return Permissions(allowed=allowed, trash=guard.get("trash", True) is not False if guard else True,
+    trash = guard.get("trash", True) is not False if guard else True
+    return Permissions(allowed=allowed, trash=trash, noted=trash, guard=guard or {},
                        ask=_asks(guard.get("ask", [])) if guard else set(ASKS),
                        accept_edits=perm.get("defaultMode") == "acceptEdits", settings=settings, migrated=migrated)
 
@@ -179,17 +185,25 @@ def apply(p: Permissions) -> dict:
     if not isinstance(s["hooks"].get("PreToolUse"), list):
         s["hooks"]["PreToolUse"] = []
     pre = s["hooks"]["PreToolUse"]
-    pre[:] = [h for h in pre if "guard.py" not in json.dumps(h)]
-    pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 -I ~/{GUARD}"}]})
+    at, there = f"~/{GUARD}", False  # ours is renewed where it is; another hook in the same entry, and a timeout, stay
+    for e in pre:
+        for h in e["hooks"] if isinstance(e, dict) and isinstance(e.get("hooks"), list) else []:
+            if isinstance(h, dict) and str(h.get("command")).split() in (["python3", at], ["python3", "-I", at]):
+                h.update(type="command", command=f"python3 -I ~/{GUARD}")
+                there = there or e.get("matcher", "") in ("", "*") or "Bash" in str(e["matcher"]).split("|")
+    if not there:
+        pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 -I ~/{GUARD}"}]})
     return s
 
 
 SET_KEY = """import json, os, sys
-p = os.path.expanduser("~/.claude/settings.json")
+p = os.path.realpath(os.path.expanduser("~/.claude/settings.json"))  # a link (dotfiles) stays one
 try:
-    s = json.load(open(p))
-except (OSError, ValueError):  # quiet: no settings yet: this key starts them
-    s = {}
+    s = json.load(open(p)) if os.path.exists(p) and os.path.getsize(p) else {}
+except ValueError:
+    s = None
+if not isinstance(s, dict):
+    sys.exit("~/.claude/settings.json isn't valid JSON, so nothing was changed in it. Fix it first")
 s[sys.argv[1]] = json.loads(sys.argv[2])
 os.makedirs(os.path.dirname(p), exist_ok=True)
 with open(os.open(p + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
@@ -229,40 +243,14 @@ def read(ssh: SshMaster) -> Permissions:
     return p
 
 
+def _file(name: str) -> str:
+    return (FILES / name).read_text(encoding="utf-8")
+
+
 def _write(path: str, text: str, mode: str = "") -> str:
     data = base64.b64encode(text.encode()).decode()
     line = f"echo {data} | base64 -d > ~/{path}.new && mv ~/{path}.new ~/{path}"
     return line + (f" && chmod {mode} ~/{path}" if mode else "")
-
-
-# sha256 of every guard_files/trash HPC Hub has had, the one here first: only a file that is exactly one of these is
-# HPC Hub's to replace. Change the file, put its new sum first and keep the others (tests/agents/test_own_trash.py)
-TRASH_SUMS = (
-    "ff0a37a2cc43e110338db426f662c96b5c2480f63f303dc20228e8b0fb1f3122",
-    "7af78678b16a942e34cf3eac8351251940d423e811cc215fe0f368f133744ea0",
-    "236a313e352adea773f61a30ddfe1db9f98cde3bcfa3f3ca974d43b1ded86b8c",
-    "d58dac6136722557ae0a492fc477254b1339f856bcc0cf5612ba75b19b8b42d2",
-    "d9b75ca38f00daa5d61c38cdedb4a282366a874fff8893955030b6e7486d4fd1",
-    "b8edb4c35001bea203b7be02627fd673408113bb78fd571b4215a14229a4ece5",
-    "33c99237c874d4be9e8801351d7c923f00a7dea5a61af538dbae39cec1ba0268",
-    "259b0687a974b9a94047effb673aa04ac27cd72e67137577829e91f49f7e0f75",
-    "ee3c967f2e8f83d9440d88831b88c9a8cd92249c34780f8b5f9c6e88ff7d048a",
-    "51c85de3995dcead21a8137c10a2bccde72cbfead9df23306c30e5aa427d5876",
-)
-
-
-def _put_trash(missing: bool) -> str:
-    """Shell: HPC Hub's trash command in place of an older one of its own (and where there is none). A changed one, a
-    link or another program is the person's and stays. Prints @@TRASH ours, own or none."""
-    f = f"~/{TRASH}"
-    write = _write(TRASH, (FILES / "trash").read_text(encoding="utf-8"), "+x")
-    old = "|".join(TRASH_SUMS[1:])
-    put = "old|none" if missing else "old"
-    return ("{ " + f"if [ ! -e {f} ] && [ ! -L {f} ]; then s=none; else "
-            f"case \"$(sha256sum < {f} 2>/dev/null | cut -c1-64)\" in {TRASH_SUMS[0]}) s=ours ;; "
-            f"{old}) s=old; [ ! -L {f} ] || s=own ;; *) s=own ;; esac; fi; "
-            f"case $s in {put}) mkdir -p ~/.local/bin && {write} || exit 1; s=ours ;; esac; "
-            'echo "@@TRASH $s"; }')
 
 
 HASH = f"sha256sum ~/{SETTINGS} 2>/dev/null | cut -c1-64"  # nothing when there is no settings.json
@@ -284,18 +272,20 @@ def save_command(p: Permissions, expect: str | None = None) -> str:
     """Writes the hook files; settings.json itself comes on stdin (it can hold API keys, and a command line
     shows in ps on the shared login node). One save at a time (flock, else a lock folder); expect: only when
     settings.json is still what was read (its sha256, "" for none), so a change made meanwhile is never lost."""
-    guard = {"trash": p.trash, "ask": sorted(p.ask), "defaults": DEFAULTS}
+    guard = {**p.guard, "trash": p.trash, "ask": sorted(p.ask), "defaults": DEFAULTS}
     same = (f'[ "$({HASH})" = {shlex.quote(expect)} ] || {{ echo "settings.json changed meanwhile" >&2; '
             f'exit {CHANGED}; }}') if expect is not None else "true"
     steps = [
         same,
+        # .bak is written at every save: one that couldn't be read gets a copy that stays
+        f'cp ~/{SETTINGS} ~/{SETTINGS}.unread-"$(date +%F-%H%M%S)"' if p.unread else "true",
         f"cp ~/{SETTINGS} ~/{SETTINGS}.bak 2>/dev/null; true",
-        f"cat > ~/{SETTINGS}.new && mv ~/{SETTINGS}.new ~/{SETTINGS}",
-        _write(GUARD, (FILES / "guard.py").read_text(), "+x"),
+        f'f=$(readlink -f ~/{SETTINGS}) && cat > "$f.new" && mv "$f.new" "$f"',  # a link (dotfiles) stays one
+        shipped.put("guard", _file("guard.py"), "+x"),
         _write(GUARD_CONF, json.dumps(guard) + "\n"),
-        _put_trash(missing=True),
+        shipped.put("trash", _file("trash"), "+x"),
     ]
-    if p.trash:  # tell Claude once, in every project
+    if p.trash and not p.noted:  # tell Claude once, in every project
         note = shlex.quote(TRASH_NOTE)
         steps.append(f"grep -qs 'Use `trash' ~/{CLAUDE_MD} || printf '\\n%s' {note} >> ~/{CLAUDE_MD}")
     return ("umask 077 && mkdir -p ~/.claude/hooks ~/.local/bin && "  # settings.json can hold API keys
@@ -310,28 +300,14 @@ def save(ssh: SshMaster, p: Permissions, expect: str | None = None) -> None:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsNotSaved"))
 
 
-_told: set[tuple[str, str]] = set()  # (cluster, user) the log has told of
-
-
-def renew_trash(ssh: SshMaster, p: Permissions) -> bool:
-    """HPC Hub's trash command put in place where an older one of its own is, or none though rm is turned off. Older
-    ones could empty a folder a link leads to (link/ on another disk), so also before a chat starts. True when the
-    person's own is there instead: it stays, the log and the Permissions page say so."""
-    if not p.trash:
-        return False
-    set_up = GUARD.split("/")[-1] in json.dumps(p.settings.get("hooks", {}))
-    line = f"umask 077 && {_put_trash(missing=set_up)}"
-    out = ssh.run(f"[ -d ~/.claude ] || exit 0; {locked(line)}").stdout
-    own = "@@TRASH own" in out.splitlines()
-    key = (str(getattr(getattr(ssh, "cfg", None), "host", "")), str(getattr(ssh, "username", "")))
-    if own and key not in _told:
-        _told.add(key)
-        applog.note(f"Permissions: ~/{TRASH} on {key[0] or 'the cluster'} is your own or was changed, so HPC Hub "
-                    "leaves it as it is and doesn't update it. For HPC Hub's, give yours another name and open the "
-                    "Permissions page. Runs with nobody watching use HPC Hub's own copy")
-    if not own:
-        _told.discard(key)
-    return own
+def renew(ssh: SshMaster, p: Permissions) -> list[tuple[str, str]]:
+    """HPC Hub's trash command and hook put in place where an older one of its own is, or none though the page set them
+    up; also before a chat starts. What is the person's own stays: (which, path) of each (shipped.py)."""
+    set_up = GUARD in json.dumps(p.settings.get("hooks", {}))
+    steps = [shipped.put("trash", _file("trash"), "+x", missing=set_up)] if p.trash else []
+    steps += [shipped.put("guard", _file("guard.py"), "+x")] if set_up else []
+    first = f"[ ! -d ~/.claude ] || {{ {locked('umask 077; ' + '; '.join(steps))}; }}" if steps else "true"
+    return [x for x in shipped.theirs(ssh, first) if p.trash or x[0] != "trash"]
 
 
 def migrate(ssh: SshMaster) -> bool:
@@ -339,7 +315,7 @@ def migrate(ssh: SshMaster) -> bool:
     with the narrow one, once; nothing else in the files changes. True when it was. Run before agents start."""
     p = read(ssh)
     if not p.migrated:
-        renew_trash(ssh, p)
+        renew(ssh, p)
         return False
     save(ssh, p, expect=p.read_as)  # changed meanwhile: not saved (OSError); the next start reads it again
     applog.note("Permissions: the old suggested allow list on the cluster was narrowed (no shells, interpreters or "

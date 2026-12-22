@@ -64,17 +64,19 @@ def _renew(s: ClusterSession, found: list[Status]) -> bool:
         if not st.old or st.schedule.agent not in BY_ID:
             _failed.pop(key, None)
             continue
-        if key not in _failed or time.monotonic() - _failed[key][0] > RETRY:
+        failed = _failed.get(key)  # once: another list may take it away meanwhile
+        if not failed or time.monotonic() - failed[0] > RETRY:
             try:
                 _queue(s, st.schedule)
                 _failed.pop(key, None)
                 done = True
                 continue
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
-                _failed[key] = (time.monotonic(), str(e).strip().splitlines()[-1][:200] if str(e).strip() else "?")
+                why = str(e).strip().splitlines() or ["?"]
+                failed = _failed[key] = (time.monotonic(), why[-1][:200])
                 applog.note(f"Schedules: {st.schedule.name} still has an older HPC Hub's script; it couldn't be saved "
                             f"again: {e}")
-        st.problem = _failed[key][1]
+        st.problem = failed[1]
     return done
 
 

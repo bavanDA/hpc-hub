@@ -44,7 +44,7 @@ def folder(scan_id: str) -> str:
 
 def remote_source(*names: str) -> str:
     """Modules pasted into one script for the cluster, the local-only imports between them dropped."""
-    return "\n".join(LOCAL_IMPORT.sub("", (HERE / f"{n}.py").read_text()) for n in names)
+    return "\n".join(LOCAL_IMPORT.sub("", (HERE / f"{n}.py").read_text(encoding="utf-8")) for n in names)
 
 
 def job_profile(base: ComputeProfile, cluster_id: str, minutes: int = SCAN_MINUTES) -> ComputeProfile:

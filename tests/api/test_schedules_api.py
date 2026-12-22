@@ -263,6 +263,20 @@ def test_a_run_now_job_shows_while_it_runs_and_not_as_the_next_run():
     assert listed(timed, once.format("RUNNING")) == ("6", "RUNNING")
 
 
+def test_two_lists_at_once_may_both_take_a_failure_away(home, monkeypatch):
+    """The other list takes the entry away right after this one saw it."""
+    class Vanishing(dict):
+        def __contains__(self, key):
+            return self.pop(key, None) is not None
+
+        def get(self, key, default=None):
+            return self.pop(key, default)
+    monkeypatch.setattr(m, "_failed", Vanishing({("wulver", "x"): (m.time.monotonic(), "no such partition")}))
+    st = schedules.Status(Schedule("x"), old=True)
+    m._renew(FakeHub().s, [st])
+    assert st.problem == "no such partition"
+
+
 def test_run_now_queues_the_next_run_when_none_waits(home):
     """An older app's Run now may have been the job the timed run took for the next one."""
     m.save("wulver", NEW)

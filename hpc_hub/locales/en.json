@@ -752,7 +752,6 @@
       "acceptEdits": "Edit files without asking",
       "trash": "Move deleted files to the trash",
       "trashNote": "Kept for 7 days",
-      "ownTrash": "The trash command on this cluster (~/.local/bin/trash) is your own or was changed, so HPC Hub leaves it as it is and doesn't update it. Is it a changed copy of an older HPC Hub's? Then trash link/ can empty the folder the link leads to. For HPC Hub's newest one, give yours another name and open this page again. Runs with nobody watching always use HPC Hub's own copy, which leaves your older deleted files alone.",
       "askFirst": "Ask first",
       "unlocked": "Unlocked",
       "others": "ChatGPT and Antigravity ask before running commands.",
@@ -6006,7 +6005,6 @@
         "editWithoutAsking": "Edit files without asking",
         "trash": "Move deleted files to the trash",
         "trashHint": "Kept for 7 days",
-        "ownTrash": "The trash command on this cluster (~/.local/bin/trash) is your own or was changed, so HPC Hub leaves it as it is and doesn't update it. Is it a changed copy of an older HPC Hub's? Then trash link/ can empty the folder the link leads to. For HPC Hub's newest one, give yours another name and open this page again. Runs with nobody watching always use HPC Hub's own copy, which leaves your older deleted files alone.",
         "askFirst": "Ask first",
         "runWithoutAsking": "Run without asking",
         "runWithoutAskingNote": "Anything not allowed here asks you first.",
@@ -7682,6 +7680,15 @@
       "badChatId": "That chat id looks wrong"
     },
     "agents": {
+      "own": {
+        "trash": "Your own or changed, so HPC Hub leaves it as it is. If it is a changed copy of an older HPC Hub's, trash link/ can empty the folder the link leads to. For HPC Hub's, give yours another name and open this page again. Runs with nobody watching always use HPC Hub's own copy, which leaves your older deleted files alone.",
+        "unknown": "HPC Hub can't tell whether this is its own file: this cluster has no sha256sum and no python3. So it stays as it is, and may be an older one.",
+        "guard": "Your own or changed, so HPC Hub leaves it as it is. Once this page has been saved, Claude runs it before each command. With the switches above on, Claude's own rules go on refusing rm and asking before scancel and git push --force; asking before git reset --hard and git clean -f, and before those commands inside a longer line, is up to your file. Runs with nobody watching never run those two. For HPC Hub's, give yours another name and open this page again.",
+        "lock": "Your own or changed, so HPC Hub leaves it as it is. The lock then holds only as your file does. For HPC Hub's, give yours another name and set the lock up again.",
+        "hpchub": "Your own or changed, so HPC Hub leaves it as it is. Agents then reach your other clusters only as your file does. For HPC Hub's, give yours another name and start a chat.",
+        "size": "Your own or changed, so HPC Hub leaves it as it is, and agents get their job sizes from your file. For HPC Hub's, give yours another name and start a chat.",
+        "skill": "Your own or changed, so HPC Hub leaves it as it is, and that agent follows your text about other clusters. For HPC Hub's, give yours another name and start a chat."
+      },
       "couldNotSet": "could not set {setting}",
       "settingsUnread": "could not read the settings",
       "settingsNotSaved": "could not save the settings",

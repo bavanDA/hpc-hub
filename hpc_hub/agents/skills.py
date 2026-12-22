@@ -94,15 +94,22 @@ def browse(ssh: SshMaster, url: str) -> list[Skill]:
     return parse(_scan(ssh, [d]))
 
 
+def _aside(names: list[str]) -> str:
+    """Shell: skill folders already there go to ~/.hpc-hub/old-skills (you may have changed them)."""
+    return (f'{hub_dir.PRIVATE} && old="$HOME/.hpc-hub/old-skills/$(date +%F-%H%M%S)-$$" && '
+            f"for d in {' '.join(names)}; do [ ! -e \"$d\" ] && [ ! -L \"$d\" ] || {{ "
+            'mkdir -p "$old" && mv -- "$d" "$(mktemp -d "$old/XXXX")"; } || exit 1; done')
+
+
 def install_command(skills: list[Skill], targets: list[str]) -> str:
-    """Copy each skill folder into each agent's skills folder (replacing an older copy)."""
+    """Copy each skill folder into each agent's skills folder (an older copy goes to ~/.hpc-hub/old-skills)."""
     steps = []
     for target in targets:
         dest = f'"$HOME"/{TARGETS[target][1]}'
         steps.append(f"mkdir -p {dest}")
         for sk in skills:
             name = shlex.quote(sk.folder)
-            steps.append(f"rm -rf {dest}/{name} && cp -r {shlex.quote(sk.path)} {dest}/{name}")
+            steps.append(f"{_aside([f'{dest}/{name}'])} && cp -r {shlex.quote(sk.path)} {dest}/{name}")
     return " && ".join(steps)
 
 
@@ -136,8 +143,8 @@ def install_local(ssh: SshMaster, picked: list[Skill], targets: list[str]) -> No
             getattr(ssh, "log", applog.note)("Skills: the cluster didn't say where your home folder is")
             raise ValueError(t("backend.skills.couldNotPrepare", folder=f"~/{TARGETS[target][1]}"))
         dest = f"{home}/{TARGETS[target][1]}"
-        names = " ".join(shlex.quote(f"{dest}/{Path(sk.path).name}") for sk in picked)
-        res = ssh.run(f"mkdir -p {shlex.quote(dest)} && rm -rf {names}")
+        names = [shlex.quote(f"{dest}/{Path(sk.path).name}") for sk in picked]
+        res = ssh.run(f"mkdir -p {shlex.quote(dest)} && {_aside(names)}")
         if res.returncode != 0:
             raise ValueError(res.stderr.strip() or t("backend.skills.couldNotPrepare", folder=dest))
         for sk in picked:
