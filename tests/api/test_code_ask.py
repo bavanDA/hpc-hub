@@ -130,7 +130,7 @@ def test_result_gives_answer_and_proposals(env):
 def test_cancel_stops_it_on_its_node(env):
     ssh, _ = env
     meta = {"id": "20261101-120000-abcd", "node": "n0042", "kind": "explain", "agent": "claude", "path": "~/a.py"}
-    ssh.answers += [("meta.json 2>/dev/null", json.dumps(meta)),
+    ssh.answers += [("hh_end", "hh=stopped\n"), ("meta.json 2>/dev/null", json.dumps(meta)),
                     ("asks", f"{json.dumps(meta)}\n{asks.LIST_SEP}cancelled\n\n{asks.LIST_SEP}\n")]
     assert code_ask.ask_cancel("wulver", meta["id"])["state"] == "cancelled"
     assert any("n0042" in c and "kill -TERM" in c for c in ssh.ran)

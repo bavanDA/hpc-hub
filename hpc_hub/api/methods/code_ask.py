@@ -160,7 +160,8 @@ def ask_result(cluster: str, id: str) -> dict:  # noqa: A002
 
 @method("code.ask_cancel")
 def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
-    """Stop it. Files the agent touched are put back before it ends."""
+    """Stop it. Files the agent touched are put back before it ends. An answer means that it is stopped, or had ended;
+    otherwise the error says what became of it."""
     asks.check_id(id)
     with _lock:
         p = _pending.get(id)
@@ -174,11 +175,20 @@ def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
         raise ValueError(t("backend.code.askGone"))
     s = hub().connected(cluster)
     node = _node_of(s, id)
-    got = noted.ask(s.ssh, asks.cancel_command(id), timeout=30, node=node)
+    got = noted.ask(s.ssh, asks.cancel_command(id, there=bool(node)), timeout=30, node=node)
     if got.unreachable:
-        raise RuntimeError(t("backend.code.notReached", node=got.host))
+        there = s.ssh.on_login(noted.job_there_command(got.host), timeout=30).stdout.strip()
+        if there != "jobs=":  # your job is still there, or Slurm didn't say: the agent may run on
+            raise RuntimeError(t("backend.code.notReached", node=got.host))
+        s.ssh.run(asks.give_up_command(id), timeout=30)
+        raise RuntimeError(t("backend.code.nodeGone", node=got.host))
+    if not got.word:
+        raise RuntimeError(t("backend.code.stopNoAnswer"))
     if got.word == noted.OLD:
-        applog.note(f"code: {cluster}: ask {id} was started by an earlier version, so its agent ends by itself")
+        number = next((x[7:] for x in got.out.splitlines() if x.startswith("number=")), "").strip()
+        applog.note(f"code: {cluster}: ask {id} was started by an earlier version, and its agent ({number}) couldn't "
+                    "be told for certain, so it wasn't stopped")
+        raise RuntimeError(t("backend.code.stopByHand", node=node or s.cfg.name, number=number))
     return asdict(_fetch(cluster, id) or st)
 
 

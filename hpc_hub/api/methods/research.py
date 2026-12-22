@@ -113,6 +113,8 @@ def gh_login_cancel(cluster: str) -> dict:
     got = _ask_gh(s, research.gh_login_cancel_script())
     if got.unreachable:
         raise RuntimeError(t("backend.research.signInElsewhere", node=got.host))
+    if not got.word:
+        raise RuntimeError(t("backend.research.signInNoAnswer"))
     if got.word == noted.OLD:  # an earlier version's note: a number only, which could be any program's by now
         applog.note(f"{cluster}: a GitHub sign-in of an earlier version was left to end by itself")
     return {}

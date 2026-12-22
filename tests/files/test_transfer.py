@@ -1,5 +1,6 @@
 import pytest
 
+from hpc_hub.core import noted
 from hpc_hub.files import transfer
 from tests.helpers import LocalShell
 
@@ -66,7 +67,8 @@ def test_copy_here_stops_while_rsync_is_silent(tmp_path, monkeypatch):
     import threading
     import time
     # a "copy" that prints its process id, then nothing for a long time, like rsync listing a big folder
-    monkeypatch.setattr(transfer, "rsync_command", lambda *a, **k: "echo PID:$$ && exec sleep 30")
+    monkeypatch.setattr(transfer, "rsync_command",
+                        lambda *a, **k: f'{noted.SH}\necho "PID:$(hh_note $$)" && exec sleep 30')
     progress, out = transfer.Progress(), {}
 
     def run():
@@ -110,7 +112,7 @@ def test_stop_still_stops_when_the_cluster_cant_be_asked(tmp_path, monkeypatch):
     time.sleep(0.5)
     progress.cancelled.set()
     t.join(10)
-    assert not t.is_alive() and out["error"] == "Cancelled"
+    assert not t.is_alive() and "couldn't be stopped" in out["error"]
     assert len(lines) == 1 and lines[0].startswith("files: stopping the copy on the cluster failed: TimeoutExpired")
 
 

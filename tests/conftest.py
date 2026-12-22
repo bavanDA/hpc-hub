@@ -348,6 +348,14 @@ def _no_ssh_g(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_sign_ins_of_this_computer(monkeypatch):
+    """A VPN sign-in ends the ones an app that quit left waiting. In a test there are none: it never looks at the
+    computer's own programs, which can be yours or another test's (test_vpn_stale.py looks at those it started)."""
+    from hpc_hub.connect import vpn
+    monkeypatch.setattr(vpn, "_sign_ins", lambda: [])
+
+
+@pytest.fixture(autouse=True)
 def _own_cache_folder(tmp_path_factory, monkeypatch):
     """Logs and the chat lists the app keeps go to a temporary folder, never the user's ~/.cache."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("cache")))

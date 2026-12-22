@@ -425,8 +425,9 @@ def _began(pid: int) -> str:
 
 def kill_one(pid: int, sig: int) -> None:
     """os.kill for one process only. kill(2) takes 0 for the caller's own process group and -1 for every process
-    it may signal: a pid read from a note, or a bug, must never get there. OSError like a process that is gone."""
-    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+    it may signal: a pid read from a note, or a bug, must never get there. Nor 1, which is the system's own. OSError
+    like a process that is gone."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
         raise ProcessLookupError(f"not one process: {pid!r}")
     os.kill(pid, sig)
 

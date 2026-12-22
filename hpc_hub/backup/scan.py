@@ -162,11 +162,6 @@ def give_up_command(scan_id: str) -> str:
     return _cancelled_line(scan_id)
 
 
-def job_there_command(host: str) -> str:
-    """Do you still have a job on host? Prints its ids after "jobs="; no such line: Slurm didn't say."""
-    return f'j=$(squeue -h -u "$(id -un)" -w {shlex.quote(host.split(".")[0])} -o %i 2>/dev/null) && echo "jobs="$j'
-
-
 SEP = "\x1e"
 
 

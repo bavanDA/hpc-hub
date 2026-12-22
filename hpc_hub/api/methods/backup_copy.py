@@ -71,7 +71,7 @@ def cancel(cluster: str, id: str) -> dict:
         ssh.run(scan.give_up_command(id), timeout=60)
         raise RuntimeError(t("backend.backup.scanUnknown", minutes=scan.SCAN_MINUTES))
     if got.unreachable:
-        there = ssh.on_login(scan.job_there_command(got.host), timeout=60).stdout.strip()
+        there = ssh.on_login(noted.job_there_command(got.host), timeout=60).stdout.strip()
         if there != "jobs=":  # your job is still there, or Slurm didn't say: it may run on, so it stays a running scan
             raise RuntimeError(t("backend.backup.scanElsewhere", node=got.host))
         ssh.run(scan.give_up_command(id), timeout=60)

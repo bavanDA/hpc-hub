@@ -101,10 +101,21 @@ def run_line(a: Ask) -> str:
     return f'bash "$HOME"/{ROOT}/{a.id}/run.sh'
 
 
-def cancel_command(ask_id: str) -> str:
+def cancel_command(ask_id: str, there: bool = False) -> str:
     """Run where the ask runs (its node): mark it cancelled and stop the agent, if it is still the one its note
-    names (core/noted.py). run.sh then puts back any file the agent touched and ends as cancelled."""
-    out = f'"$HOME"/{ROOT}/{check_id(ask_id)}'
-    return (f"{noted.SH}\n[ -d {out} ] || {{ echo hh=none; exit 0; }}; touch {out}/cancelled; "
-            f"hh_end \"$(cat {out}/pid 2>/dev/null)\"; "
+    names (core/noted.py). run.sh then puts back any file the agent touched and ends as cancelled. An earlier HPC
+    Hub's note is a number only: number= says it when that agent couldn't be told for certain. there: this runs on
+    the ask's own node for sure, so a number that nothing has there is an agent that ended."""
+    name = f"{ROOT}/{check_id(ask_id)}"
+    gone = '[ -n "$(hh_at "$n")" ] || hh_is=gone; [ $hh_is = gone ] || ' if there else ""
+    out = f'"$HOME"/{name}'
+    return (f"{noted.SH}{noted.OLD_SH}\n[ -d {out} ] || {{ echo hh=none; exit 0; }}; touch {out}/cancelled; "
+            f"n=$(cat {out}/pid 2>/dev/null); hh_end \"$n\"; "
+            f"if [ $hh_is = old ]; then {gone}hh_old \"$n\" {name} {out}/pid || echo \"number=$n\"; fi; "
             f"if [ $hh_is = none ]; then printf cancelled > {out}/state; fi; echo \"hh=$hh_is\"")
+
+
+def give_up_command(ask_id: str) -> str:
+    """Mark an ask cancelled whose agent can't be looked at any more. Nothing is stopped."""
+    out = f'"$HOME"/{ROOT}/{check_id(ask_id)}'
+    return f"touch {out}/cancelled; printf cancelled > {out}/state"

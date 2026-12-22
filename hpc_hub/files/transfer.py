@@ -14,6 +14,7 @@ from ..core.ssh import SshMaster
 from ..core.text import message, t
 
 CHUNK = 1024 * 1024
+MAY_RUN = "backend.files.copyMayRun"  # the error of a cancelled copy that couldn't be stopped
 
 
 class TransferError(Exception):
@@ -107,6 +108,18 @@ def cancel_command(note: str) -> str:
             "kill $hh_pid 2>/dev/null; hh_is=stopped; fi; echo \"hh=$hh_is\"")
 
 
+def cancel_noted(ssh: SshMaster, note: str) -> bool:
+    """Stop the copy note names. False: it may go on, as no machine answered that knows it (the log says which)."""
+    try:
+        got = noted.ask(ssh, cancel_command(note), timeout=30, login=True)
+        why = "" if got.word in (noted.STOPPED, noted.GONE) else got.word or "no answer"
+    except (OSError, subprocess.SubprocessError) as e:
+        why = f"{type(e).__name__}: {e}"
+    if why:
+        (getattr(ssh, "log", None) or applog.note)(f"files: stopping the copy on the cluster failed: {why}")
+    return not why
+
+
 PROGRESS2 = re.compile(rb"^\s*([\d,]+)\s+\d+%")
 
 
@@ -119,22 +132,17 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
     argv = ssh.argv(rsync_command(src, dest_dir, skip, job))
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             env=ssh_bridge.env_for(argv), **no_window())
-    note, line, ended = [""], b"", threading.Event()
+    note, line, ended, may_run = [""], b"", threading.Event(), threading.Event()
 
     def stop_when_asked():  # rsync says nothing while it lists the files: Stop can't wait for its next line
         while not ended.is_set():
             if progress.cancelled.wait(0.5):
-                if note[0]:
-                    # 2026-12-06: when this failed (the connection broke) the thread ended before the kill below,
-                    # so Stop did nothing at all
-                    try:
-                        noted.ask(ssh, cancel_command(note[0]), timeout=30, login=True)
-                    except (OSError, subprocess.SubprocessError) as e:
-                        (getattr(ssh, "log", None) or applog.note)(
-                            f"files: stopping the copy on the cluster failed: {type(e).__name__}: {e}")
+                if note[0] and not cancel_noted(ssh, note[0]):
+                    may_run.set()
                 proc.kill()
                 return
-    threading.Thread(target=stop_when_asked, daemon=True).start()
+    stopping = threading.Thread(target=stop_when_asked, daemon=True)
+    stopping.start()
     try:
         while chunk := proc.stdout.read1(4096):
             *done, line = re.split(rb"[\r\n]", line + chunk)
@@ -145,7 +153,8 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
                 progress.done = int(m.group(1).replace(b",", b""))
                 on_update(progress)
         if progress.cancelled.is_set():
-            raise TransferError(t("backend.files.cancelled"))
+            stopping.join(timeout=60)  # rsync can end before the answer that says so
+            raise TransferError(t(MAY_RUN if may_run.is_set() else "backend.files.cancelled"))
         if proc.wait() != 0:
             raise TransferError(proc.stderr.read().decode(errors="replace").strip() or t("backend.files.copyFailed"))
         progress.done = max(progress.done, progress.total)

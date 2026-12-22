@@ -25,9 +25,9 @@ UNREACHABLE = "unreachable"
 # (boot and clock ticks where there is /proc, else ps' time). hh_note: the note. hh_same NOTE [WORDS]: is that
 # program running here, with WORDS in its command line? hh_is says what was found, hh_pid the number. hh_end: the
 # same, then it and its process group are asked to end. A program just started may not have its own command line
-# yet, so that is looked at a few times.
+# yet, so that is looked at a few times. 1 is never a program of HPC Hub's, and to kill, -1 is all you run.
 SH = r'''hh_at() {
-  case ${1:-} in ''|0*|*[!0-9]*) return 0 ;; esac
+  case ${1:-} in ''|0*|1|*[!0-9]*) return 0 ;; esac
   if [ -r /proc/self/stat ]; then
     hh_st=$(cat "/proc/$1/stat" 2>/dev/null); hh_st=${hh_st##*) }
     case $hh_st in ''|Z*|X*) return 0 ;; esac
@@ -67,6 +67,31 @@ hh_end() {
 }
 '''
 
+# After SH. hh_old NUMBER WORDS FILE: end a program that an earlier HPC Hub noted in FILE with its number only, where
+# it is certain that it is that one: yours, started before FILE was written, and WORDS (the path of its own folder)
+# in its command line, in its parent's, or as its OUT= variable. hh_is stays as it was when it isn't.
+OLD_SH = r'''hh_old() {
+  [ -n "$(hh_at "${1:-}")" ] || return 1
+  hh_t=$(ps -o uid= -o ppid= -o etime= -p "$1" 2>/dev/null)
+  hh_up=$(printf '%s\n' "$hh_t" | awk -v me="$(id -u)" '$1 == me { print $2 }')
+  [ -n "$hh_up" ] || return 1
+  hh_t=$(printf '%s\n' "$hh_t" | awk '{ n = split($3, p, /[-:]/); split("1 60 3600 86400", by, " ")
+    for (i = 0; i < n; i++) s += p[n - i] * by[i + 1]; print s + 0 }')
+  hh_w=$(stat -c %Y "$3" 2>/dev/null || stat -f %m "$3" 2>/dev/null) || return 1
+  [ $(($(date +%s) - hh_t)) -le $((hh_w + 5)) ] || return 1
+  hh_t="$(hh_args "$1") $(hh_args "$hh_up")"
+  if [ -r "/proc/$1/environ" ]; then hh_t="$hh_t $(tr '\0' '\n' 2>/dev/null < "/proc/$1/environ" | grep '^OUT=')/"; fi
+  case $hh_t in *"$2"/*) ;; *) return 1 ;; esac
+  kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null || return 1
+  hh_is=stopped
+}
+'''
+
+
+def job_there_command(host: str) -> str:
+    """Do you still have a job on host? Prints its ids after "jobs="; no such line: Slurm didn't say."""
+    return f'j=$(squeue -h -u "$(id -un)" -w {shlex.quote(host.split(".")[0])} -o %i 2>/dev/null) && echo "jobs="$j'
+
 
 def node_line(node: str, command: str) -> str:
     """The login node's line that runs command on node, whatever your login shell there is."""
@@ -94,6 +119,8 @@ def ask(ssh, command: str, timeout: float = 30, node: str = "", login: bool = Fa
     one. It must do nothing where the answer is elsewhere. node: the machine it surely is, tried first and only
     there. login: begin on the login node."""
     def hop(host: str) -> Answer:
+        if not HOST.fullmatch(host):  # from a file: an option, perhaps
+            return Answer(UNREACHABLE, host)
         try:
             res = ssh.on_login(node_line(host, command), timeout=timeout)
         except (OSError, subprocess.SubprocessError) as e:
@@ -116,8 +143,5 @@ def ask(ssh, command: str, timeout: float = 30, node: str = "", login: bool = Fa
         out = res.stdout or ""
         if not word.startswith(ELSEWHERE):
             return Answer(word, "", out)
-    host = word[len(ELSEWHERE):]
-    if not HOST.fullmatch(host):
-        return Answer(UNREACHABLE, host, out)
-    got = hop(host)
+    got = hop(word[len(ELSEWHERE):])
     return got if got.out else Answer(got.word, got.host, out)

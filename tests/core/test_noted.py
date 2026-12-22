@@ -8,6 +8,9 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
+import time
+from functools import partial
 
 import pytest
 
@@ -170,6 +173,46 @@ def test_any_other_program_runs_on(two, change, word, said):
     assert res.stdout == f"hh={said}\n" and runs_on(p)
 
 
+SAYS = 'kill() { echo "KILL $*"; }; pkill() { echo "KILL $*"; }'  # instead of the real ones: nothing is signalled
+
+
+@pytest.mark.parametrize("proc", [True, False])
+def test_the_first_program_and_so_every_program_is_never_signalled(two, proc):
+    """To kill, "-1" is every program you run; the start of number 1 can be read by all."""
+    sh = noted.SH if proc else noted.SH.replace("/proc/self/stat", "/nowhere")
+    if proc and os.path.exists("/proc/1/stat"):
+        with open("/proc/1/stat") as f, open("/proc/sys/kernel/random/boot_id") as b:
+            start = f"{b.read().strip()}-{f.read().rsplit(')', 1)[1].split()[19]}"
+    else:
+        start = "_".join(two.on("n0001", "LC_ALL=C TZ=UTC0 ps -o lstart= -p 1").stdout.split())
+    for note in (f"n0001 1 {start}", f"n0001 01 {start}", "1", "n0001 1", "n0001 -1 x", "n0001 0 x"):
+        for line in (f"hh_end '{note}'", f"hh_old '{note.split()[-1]}' '' /etc/passwd"):
+            res = two.on("n0001", f"{sh}{noted.OLD_SH}\n{SAYS}\n{line}; echo done")
+            assert res.stdout == "done\n", (note, line)
+    assert "KILL" not in two.on("n0001", f"{SAYS}\n{transfer.cancel_command(f'n0001 1 {start}')}").stdout
+
+
+def test_the_program_and_all_it_started_are_asked_to_end(two):
+    p, note = two.start()  # bash, and the sleep it waits for
+    res = two.on("n0001", f"{noted.SH}\n{SAYS}\nhh_end '{note}'; echo hh=$hh_is")
+    assert res.stdout == f"KILL -TERM -- -{p.pid}\nhh=stopped\n" and runs_on(p)
+
+
+def test_a_note_without_a_start_names_no_program(two):
+    p, note = two.start()
+    os.killpg(p.pid, 9)
+    p.wait()
+    res = two.on("n0001", f"{noted.SH}\nhh_same '{note.rsplit(' ', 1)[0]}'; echo hh=$hh_is")
+    assert res.stdout == "hh=gone\n"
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/sys/kernel/random/boot_id"), reason="the boot is told by /proc")
+def test_the_boot_is_in_the_note(two):
+    _, note = two.start()
+    with open("/proc/sys/kernel/random/boot_id") as f:
+        assert note.split()[2].startswith(f.read().strip() + "-")
+
+
 def test_a_program_that_ended_is_gone(two):
     p, note = two.start()
     os.killpg(p.pid, 9)  # not waited for yet: a zombie, whose number and start are still there
@@ -196,9 +239,11 @@ def test_ask_says_that_a_machine_cant_be_reached(two):
 
 def test_a_note_with_no_machine_name_in_it_goes_nowhere(two):
     p, note = two.start()
+    two.up.add("-oProxyCommand=x")  # as ssh takes any word it is given
     before = len(two.ran)
     got = noted.ask(two, end_line(note.replace("n0001", "-oProxyCommand=x")))
-    assert got.unreachable and runs_on(p) and all(not c.startswith(HOP) for _, c in two.ran[before:])
+    assert got.unreachable and runs_on(p) and {m for m, _ in two.ran[before:]} == {"n0001", "login01"}
+    assert noted.ask(two, end_line(note), node="-oProxyCommand=x").unreachable and runs_on(p)
 
 
 # -- the backup's scan -----------------------------------------------------------------------------------------
@@ -307,10 +352,30 @@ def test_the_sign_ins_number_used_again_is_left_alone(two):
     assert runs_on(p) and not path.exists()
 
 
-def test_another_program_with_the_sign_ins_number_is_left_alone(two):
-    p, note = two.start("vim", machine="login01")
+def test_a_gh_that_runs_another_one_is_still_the_sign_in(two):
+    p, note = two.start("/opt/gh/bin/gh-real", machine="login01")
     a_sign_in(two, note)
-    assert research.gh_login_cancel("wulver") == {} and runs_on(p)
+    assert research.gh_login_poll("wulver") == {"state": "waiting"}
+    assert research.gh_login_cancel("wulver") == {} and ended(p)
+
+
+def test_a_sign_ins_cancel_without_an_answer_says_so(two, monkeypatch):
+    p, note = two.start(*gh_words(), machine="login01")
+    a_sign_in(two, note)
+    monkeypatch.setattr(two, "on_login", lambda c, timeout=60, fast=None: subprocess.CompletedProcess(c, 0, "", ""))
+    with pytest.raises(RuntimeError, match="didn't answer"):
+        research.gh_login_cancel("wulver")
+    assert runs_on(p)
+
+
+def test_a_new_sign_in_stops_the_one_that_waits_on_another_machine(two):
+    p, note = two.start(*gh_words(), machine="n0002")
+    a_sign_in(two, note)
+    gh = two.home.parent / "bin" / "gh"
+    gh.write_text("#!/bin/sh\necho 'First copy your one-time code: ABCD-1234'\n"
+                  "echo 'Open this URL: https://github.com/login/device'\n")
+    gh.chmod(0o755)
+    assert research.gh_login_start("wulver")["code"] == "ABCD-1234" and ended(p)
 
 
 def test_a_sign_in_on_a_machine_out_of_reach_says_so(two):
@@ -338,26 +403,107 @@ def meta(node):
     return json.dumps({"id": ASK, "node": node, "kind": "explain", "agent": "claude", "path": "a"})
 
 
-@pytest.mark.parametrize("change,stops", [(lambda n: n, True), (another_start, False), (lambda n: n.split()[1], False)])
+def an_ask(two, note, node="n0002"):
+    d = two.folder(asks.ROOT, ASK)
+    (d / "pid").write_text(note + "\n")
+    (d / "meta.json").write_text(meta(node))
+    (d / "state").write_text("running")
+    return d
+
+
+@pytest.mark.parametrize("change,stops", [(lambda n: n, True), (another_start, False)])
 def test_an_ask_is_stopped_only_as_noted(two, monkeypatch, change, stops):
     p, note = two.start(machine="n0002")
-    d = two.folder(asks.ROOT, ASK)
-    (d / "pid").write_text(change(note) + "\n")
-    (d / "meta.json").write_text(meta("n0002"))
-    (d / "state").write_text("running")
+    d = an_ask(two, change(note))
     code_ask.ask_cancel("wulver", ASK)
     assert (d / "cancelled").exists() and (ended(p) if stops else runs_on(p))
 
 
 def test_an_ask_on_a_node_out_of_reach_says_so(two):
     p, note = two.start(machine="n0009")
-    d = two.folder(asks.ROOT, ASK)
-    (d / "pid").write_text(note + "\n")
-    (d / "meta.json").write_text(meta("n0009"))
-    (d / "state").write_text("running")
+    (two.home / "jobs").write_text("4242\n")
+    an_ask(two, note, "n0009")
     with pytest.raises(RuntimeError, match="n0009, which can't be reached"):
         code_ask.ask_cancel("wulver", ASK)
     assert runs_on(p)
+
+
+def test_an_ask_whose_job_ended_is_marked_as_stopped(two):
+    p, note = two.start(machine="n0009")
+    d = an_ask(two, note, "n0009")
+    with pytest.raises(RuntimeError, match="n0009, where you have no job any more"):
+        code_ask.ask_cancel("wulver", ASK)
+    assert runs_on(p) and (d / "state").read_text() == "cancelled"
+
+
+def test_an_ask_without_an_answer_from_the_cluster_says_so(two, monkeypatch):
+    p, note = two.start(machine="n0002")
+    an_ask(two, note)
+    monkeypatch.setattr(two, "on_login", lambda c, timeout=60, fast=None: subprocess.CompletedProcess(c, 0, "", ""))
+    with pytest.raises(RuntimeError, match="didn't answer, so the agent may still run"):
+        code_ask.ask_cancel("wulver", ASK)
+    assert runs_on(p)
+
+
+@pytest.mark.parametrize("words", [(), (f"{asks.ROOT}/{ASK}/log",)])
+def test_an_earlier_versions_ask_that_isnt_certain_says_how_to_stop_it(two, words):
+    """Another program with the number, and one that began after the number was noted, though it names the folder."""
+    p, note = two.start(*words, machine="n0002")
+    d = an_ask(two, note.split()[1])
+    if words:
+        os.utime(d / "pid", (time.time() - 3600,) * 2)
+    with pytest.raises(RuntimeError, match=f"terminal on n0002 and look at program {p.pid} with ps -fp {p.pid}"):
+        code_ask.ask_cancel("wulver", ASK)
+    assert runs_on(p) and (d / "state").read_text() == "running"
+
+
+@pytest.mark.parametrize("me,stops", [("", True), ("id() { echo 1; }", False)])
+def test_a_number_alone_is_only_ever_your_own_program(two, me, stops):
+    p, note = two.start(f"{asks.ROOT}/{ASK}/log")
+    d = an_ask(two, note.split()[1])
+    res = two.on("n0001", f"{noted.SH}{noted.OLD_SH}\n{me}\nhh_is=old; hh_old {p.pid} {asks.ROOT}/{ASK} "
+                          f"{shlex.quote(str(d / 'pid'))}; echo hh=$hh_is")
+    assert res.stdout == f"hh={'stopped' if stops else 'old'}\n" and (ended(p) if stops else runs_on(p))
+
+
+def test_an_earlier_versions_ask_that_ended_is_no_error(two):
+    p, note = two.start(machine="n0002")
+    os.killpg(p.pid, 9)
+    p.wait()
+    an_ask(two, note.split()[1])
+    assert code_ask.ask_cancel("wulver", ASK)["id"] == ASK
+
+
+@pytest.mark.parametrize("runs", [True, pytest.param(False, marks=pytest.mark.skipif(
+    not os.path.exists("/proc/self/environ"), reason="another program's variables are read from /proc"))])
+def test_an_earlier_versions_ask_is_stopped_where_it_is_certain(two, runs):
+    """run.sh is the agent's parent; when it is gone, the agent's OUT is still the ask's folder."""
+    d = an_ask(two, "")
+    (d / "pid").unlink()
+    (d / "run.sh").write_text(
+        'export OUT="$HOME"/' + f"{asks.ROOT}/{ASK}\nS=; command -v setsid >/dev/null && S=setsid\n"
+        '$S bash -c "exec sleep 60" & echo $! > "$OUT/pid"\n' + ('wait $!; echo "$?" > "$OUT/ended"\n' if runs else ""))
+    run = subprocess.Popen(["bash", str(d / "run.sh")], env=two.env("n0002"), start_new_session=True)
+    two.started.append(run)
+    for _ in range(100):
+        if (d / "pid").exists() and (d / "pid").read_text().strip() and (runs or run.poll() is not None):
+            break
+        time.sleep(0.05)
+    pid = int((d / "pid").read_text())
+    time.sleep(0.3)  # its own command line is there
+    try:
+        code_ask.ask_cancel("wulver", ASK)
+        for _ in range(100):
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+            if state.strip()[:1] in ("", "Z"):
+                break
+            time.sleep(0.05)
+        assert state.strip()[:1] in ("", "Z") and (d / "cancelled").exists()
+        if runs:
+            assert run.wait(10) == 0 and (d / "ended").read_text() == "143\n"
+    finally:
+        if state.strip()[:1] not in ("", "Z"):
+            os.kill(pid, 9)
 
 
 @pytest.mark.parametrize("change,stops", [(lambda n: n, True), (another_start, False), (lambda n: n.split()[1], False)])
@@ -394,6 +540,26 @@ def test_a_copy_on_the_cluster_is_stopped_only_as_noted(two, change, stops):
     p, note = two.start(machine="login01")
     noted.ask(two, transfer.cancel_command(change(note)), login=True)
     assert ended(p) if stops else runs_on(p)
+
+
+def test_a_copy_that_cant_be_stopped_is_not_called_cancelled(two, monkeypatch):
+    """The machine it runs on can't be reached: the local ssh ends, the copy may go on."""
+    monkeypatch.setattr(files_copy, "emit", lambda t: None)
+    two.popen = lambda command, **kw: subprocess.Popen(["bash", "-c", command], env=two.env("n0009"), text=True,
+                                                       stdin=subprocess.DEVNULL, start_new_session=True, **kw)
+    for on_cluster in (True, False):
+        if on_cluster:
+            monkeypatch.setattr(files_copy, "_cp_command", lambda s, d: f"{noted.SH}\nhh_note $$; exec sleep 60")
+            work = partial(files_copy._on_cluster, ssh=two, src_path="a", dst_dir="b")
+        else:
+            monkeypatch.setattr(transfer, "rsync_command",
+                                lambda *a, **k: f'{noted.SH}\necho "PID:$(hh_note $$)"; exec sleep 60')
+            two.argv = lambda command: ["env", "MACHINE=n0009", f"PATH={two.path}", "bash", "-c", command]
+            work = partial(lambda t: transfer.copy_here(two, "a", "b", t.progress, total=1))
+        t = files_copy.Transfer("1", "x", "cluster")
+        threading.Timer(1, t.progress.cancelled.set).start()
+        files_copy._run(t, work)
+        assert "couldn't be stopped" in t.status and t.json()["finished"] and not t.json()["cancelled"]
 
 
 def test_the_copies_say_which_program_they_are(two, tmp_path):

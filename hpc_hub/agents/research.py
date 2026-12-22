@@ -325,7 +325,7 @@ def done_lists(out: str) -> dict:
 
 # -- GitHub CLI ------------------------------------------------------------------------------------------------------
 GH_DIR = "$HOME/.hpc-hub"  # the sign-in's log and note (core/noted.py), private (700)
-GH_LOGIN = "gh auth login"
+GH_LOGIN = "gh auth login"  # not looked for in the command line: your gh can be a script that runs another one
 
 
 def gh_login_start_script() -> str:
@@ -334,7 +334,7 @@ def gh_login_start_script() -> str:
     return PRELUDE + f"""D="{GH_DIR}"; mkdir -p "$D" && chmod 700 "$D"
 command -v gh >/dev/null 2>&1 || {{ echo "error=gh is not installed"; exit 2; }}
 {noted.SH}
-hh_end "$(cat "$D/gh-login.pid" 2>/dev/null)" "{GH_LOGIN}"
+hh_end "$(cat "$D/gh-login.pid" 2>/dev/null)"
 : > "$D/gh-login.log"; chmod 600 "$D/gh-login.log"
 S=""; if command -v setsid >/dev/null 2>&1; then S=setsid; fi
 GH_BROWSER=true BROWSER=true GH_PROMPT_DISABLED=1 nohup $S {GH_LOGIN} -h github.com -p https -w \\
@@ -348,7 +348,7 @@ cat "$D/gh-login.log"
 def gh_login_poll_script() -> str:
     return PRELUDE + f"""D="{GH_DIR}"
 {noted.SH}
-if hh_same "$(cat "$D/gh-login.pid" 2>/dev/null)" "{GH_LOGIN}"; then o running yes; fi
+if hh_same "$(cat "$D/gh-login.pid" 2>/dev/null)"; then o running yes; fi
 echo "hh=$hh_is"
 o user "$(t 10 gh config get user -h github.com 2>/dev/null)"
 if t 10 gh auth token -h github.com >/dev/null 2>&1; then o token yes; fi
@@ -359,7 +359,7 @@ o last "$(tail -n 3 "$D/gh-login.log" 2>/dev/null | grep -v '^$' | tail -n 1)"
 def gh_login_cancel_script() -> str:
     """Stop the sign-in that waits, on the machine it was started on (core/noted.py); elsewhere it only says so."""
     return f"""{noted.SH}
-D="{GH_DIR}"; hh_end "$(cat "$D/gh-login.pid" 2>/dev/null)" "{GH_LOGIN}"
+D="{GH_DIR}"; hh_end "$(cat "$D/gh-login.pid" 2>/dev/null)"
 case $hh_is in elsewhere*) ;; *) rm -f "$D/gh-login.pid" ;; esac; echo "hh=$hh_is"
 """
 
