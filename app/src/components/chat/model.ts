@@ -323,10 +323,13 @@ export const CURSOR_COMMANDS: Command[] = [
 export const opensUsage = (text: string, commands: Command[] = COMMANDS): boolean =>
   commands.some((c) => c.card && c.name === text.trim().split(/\s+/)[0])
 
+/** A slash command, not a path ("/home/me/x.py fails, why?"): that is a message, as Claude takes it. */
+export const isCommand = (text: string) => /^\/[^\s/]*(\s|$)/.test(text.trim())
+
 /** A slash command HPC Hub can't show (it opens a menu in the terminal): the view switches to the terminal. */
 export function needsTerminal(text: string, commands: Command[] = COMMANDS): boolean {
   const cmd = text.trim().split(/\s+/)[0]
-  if (!cmd.startsWith('/')) return false
+  if (!isCommand(text)) return false
   const known = commands.find((c) => c.name === cmd)
   if (!known) return true
   return !known.now && text.trim() === cmd  // /model alone opens its menu; /model opus does not

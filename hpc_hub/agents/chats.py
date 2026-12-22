@@ -7,12 +7,14 @@ from dataclasses import dataclass
 from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
+from .chat_view import OWN
 
 LIMIT = 60
 
 # Runs on the cluster (python3 3.6+). Reads only the head and tail of each chat file.
 SCRIPT = r'''
-import glob, json, os, sys
+import glob, json, os, re, sys
+OWN = re.compile(__OWN__ + "|Caveat:")
 def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
     out = []
     for p in paths:
@@ -25,7 +27,7 @@ CHUNK = 262144
 def chunk(f, size, end):
     if end:
         f.seek(max(0, size - CHUNK))
-    return f.read(CHUNK).decode("utf-8", "replace").splitlines()
+    return f.read(CHUNK).decode("utf-8", "replace").split("\n")  # a message may hold other line separators
 def tree(p):
     total = 0
     for root, _, names in os.walk(p):
@@ -69,7 +71,9 @@ def claude(limit):
                     chat["cwd"] = chat["cwd"] or d.get("cwd", "")
                     if d.get("type") == "user" and not d.get("isMeta") and not chat["first"]:
                         t = text((d.get("message") or {}).get("content"))
-                        if t and not t.startswith(("<", "Caveat:")):
+                        t = re.sub(r"</?pasted_content(?: [^>]*)?>", "", t).strip()
+                        whose = d["origin"].get("kind") if isinstance(d.get("origin"), dict) else ""
+                        if t and (whose == "human" or not (t.startswith("<") if whose else OWN.match(t))):
                             chat["first"] = t[:300]
                 for line in chunk(f, st.st_size, True):
                     if "-title" not in line and "last-prompt" not in line:
@@ -165,7 +169,7 @@ except Exception as e:
     sys.stderr.write("hpc-hub chats: %s: %s\n" % (type(e).__name__, e))
     out = []
 print(json.dumps(out))
-'''
+'''.replace("__OWN__", repr(OWN))
 
 
 @dataclass

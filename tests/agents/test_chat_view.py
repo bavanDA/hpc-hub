@@ -97,15 +97,16 @@ def test_what_you_and_claude_say_is_never_cut(home):
     call = {"command": f"cat > a.txt <<E\n{long}", "description": "Write it"}
     (folder / f"{SID}.jsonl").write_text(
         line(type="user", uuid="u1", message={"role": "user", "content": long})
-        + line(type="user", uuid="u2", message={"role": "user", "content": [{"type": "text", "text": long}]})
+        + line(type="user", uuid="u2", message={"role": "user", "content": [{"type": "text", "text": long + " 2"}]})
         + line(type="user", uuid="u3", message={"role": "user", "content":
-               f'<pasted_content id="b253">\n{long}\n</pasted_content id="b253">'})
+               f'<pasted_content id="b253">\n{long} 3\n</pasted_content id="b253">'})
         + line(type="attachment", uuid="u4", attachment={"type": "queued_command", "prompt": long + "!"})
         + line(type="assistant", uuid="a1", message={"role": "assistant", "content": [
             {"type": "text", "text": long}, {"type": "tool_use", "id": "t1", "name": "Bash", "input": call},
             {"type": "tool_use", "id": "t2", "name": "ExitPlanMode", "input": {"plan": long}}]}))
     got = chat_view.events(run(h)["lines"])
-    assert [e["text"] for e in got if e["kind"] in ("user", "text")] == [long, long + "!", long]
+    assert [e["text"] for e in got if e["kind"] in ("user", "text")] == [
+        long, long + " 2", long + " 3", long + "!", long]
     assert [e["input"] for e in got if e["kind"] == "tool"] == [call, {"plan": long}]
 
 

@@ -107,7 +107,7 @@ export function useChat(tab: Tab, shown: boolean) {
   const send = async (text: string) => {
     await pressed(tab.key, () => call('chat.send', { ...where, text }))
     const commands = chatAgentOf(tab.session)?.commands ?? COMMANDS
-    if (commands.find((c) => c.newChat && text.trim().startsWith(c.name))) {
+    if (commands.find((c) => c.newChat && text.trim().split(/\s/)[0] === c.name)) {
       put({ ...chatState(tab.key), since: Date.now() })
     }
   }

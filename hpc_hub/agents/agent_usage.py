@@ -83,7 +83,7 @@ def tail_lines(path, max_bytes=262144):
             if size > max_bytes:
                 f.seek(size - max_bytes)
                 f.readline()
-            return f.read().decode("utf-8", "replace").splitlines()
+            return f.read().decode("utf-8", "replace").split("\n")  # a message may hold other line separators
     except OSError:
         return []
 

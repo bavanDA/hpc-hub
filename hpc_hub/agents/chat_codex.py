@@ -33,6 +33,7 @@ from . import chat_ask, chat_forms, chat_view, codex_where
 NAME = "ChatGPT"
 MODES = False  # Codex has no Shift+Tab permission modes for chat.mode to switch
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
+LINE_MAX = 16 * READ_MAX  # the longest line read whole; a longer one is left out, so the chat goes on past it
 STRING_MAX = 12_000  # characters kept of any one string
 WORDS_MAX = 400_000  # of what you and the agent say, a plan, a command: read and copied whole (chat_view.py)
 LOOK_EVERY = 5  # seconds between looks for a tab's file while Codex has written none (a look runs sacct)
@@ -41,7 +42,7 @@ TURN_STALE = 30 * 60  # seconds without a write after which a turn that never en
 TURN_FRESH = 15  # seconds a read's answer on working counts for the screen's
 SKIP = ("exec", "wait", "write_stdin", "request_user_input", "request_user_input_async")  # not steps of their own
 
-# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {file, offset, since}. Prints one JSON object.
+# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {file, offset, since, first}. Prints one JSON object.
 SCRIPT = r'''
 import base64, glob, json, os, sys, time
 def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
@@ -53,8 +54,8 @@ def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (o
             pass
     return sorted(out)
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
-READ_MAX, STRING_MAX, WORDS_MAX = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[7])
-TURN_TAIL, TURN_STALE = int(sys.argv[5]), int(sys.argv[6])
+READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
+TURN_TAIL, TURN_STALE, LINE_MAX, WORDS_MAX = [int(x) for x in sys.argv[5:9]]
 SKIP = set(sys.argv[4].split(","))
 root = os.path.realpath(os.path.expanduser("~/.codex/sessions"))
 def ours(p):
@@ -126,14 +127,33 @@ except OSError:  # quiet: not written yet: the app shows "waiting"
     print(json.dumps({"waiting": True}))
     sys.exit(0)
 start, trimmed, reset = offset, False, False
-if offset < 0:  # the first read: only the end of a long chat
-    start = max(0, size - READ_MAX)
+want = READ_MAX
+if offset < 0:  # the first read: only the end of a long chat (first: how much of it, read() says)
+    want = int(a.get("first") or READ_MAX)
+    start = max(0, size - want)
     trimmed = start > 0
 elif offset > size:  # a different file now: from its start
     start, reset = 0, True
 with open(path, "rb") as f:
     f.seek(start)
-    data = f.read(min(READ_MAX, size - start))
+    data = f.read(min(want, size - start))
+    # a line longer than one read (a picture, a very large output) ended in no read, so no read got past it and the
+    # chat stood still: read on to its end, as far as LINE_MAX, and leave out one longer still (as chat_view does)
+    more = b"."
+    while not trimmed and more and b"\n" not in data and start + len(data) < size and len(data) < LINE_MAX:
+        more = f.read(min(READ_MAX, size - start - len(data)))
+        data += more
+    if not trimmed and more and b"\n" not in data and start + len(data) < size:
+        pos, data = start + len(data), b""
+        while pos < size:
+            piece = f.read(READ_MAX)
+            if not piece:
+                break
+            cut = piece.find(b"\n")
+            if cut >= 0:
+                start = pos + cut + 1
+                break
+            pos += len(piece)
 skip = 0
 if trimmed:  # begin at a whole line
     cut = data.find(b"\n")
@@ -186,10 +206,11 @@ print(json.dumps({"file": shown, "offset": start + done, "size": size, "trimmed"
 '''
 
 
-def read_command(file: str, offset: int = -1, since: float = 0) -> str:
-    args = base64.b64encode(json.dumps({"file": file, "offset": offset, "since": since}).encode()).decode()
+def read_command(file: str, offset: int = -1, since: float = 0, first: int = 0) -> str:
+    a = {"file": file, "offset": offset, "since": since, "first": first}
+    args = base64.b64encode(json.dumps(a).encode()).decode()
     return (f"python3 -I -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {','.join(SKIP)} {TURN_TAIL} "
-            f"{TURN_STALE} {WORDS_MAX}")
+            f"{TURN_STALE} {LINE_MAX} {WORDS_MAX}")
 
 
 _looked: dict[str, float] = {}  # tab -> when its file was last looked for and not there
@@ -213,13 +234,18 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
             return {"waiting": True}
         _looked.pop(session, None)
         file = found.path
-    res = ssh.run(read_command(file, offset, since), timeout=60)
-    try:
-        data = json.loads(res.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.unread"))
-    if data.get("waiting"):
-        return {"waiting": True}
+    first = READ_MAX
+    while True:
+        res = ssh.run(read_command(file, offset, since, first), timeout=60)
+        try:
+            data = json.loads(res.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise RuntimeError(res.stderr.strip().splitlines()[-1] if res.stderr.strip() else t("backend.chat.unread"))
+        if data.get("waiting"):
+            return {"waiting": True}
+        if offset >= 0 or not data["trimmed"] or first >= LINE_MAX or events(data.get("lines") or []):
+            break
+        first = min(first * 2, LINE_MAX)  # its end is one very long line: back further, or the chat opens empty
     if isinstance(data.get("working"), bool):
         _turn[session] = (data["working"], time.monotonic())
     _file[session] = (data["file"], data["offset"])
