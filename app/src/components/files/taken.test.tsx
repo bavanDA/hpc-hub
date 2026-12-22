@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Clip } from '../../types/files'
 import { TakenDialog } from './TakenHost'
-import { answered, askTaken, copyInto, extractHere, onQuestion, uploadInto, type Answers, type Question, type There } from './taken'
+import { answered, askTaken, copyInto, extractHere, onQuestion, tooSoon, uploadInto, type Answers, type Question, type There } from './taken'
 
 const rpc = vi.hoisted(() => ({ answers: {} as Record<string, unknown>, calls: [] as [string, Record<string, unknown>][] }))
 vi.mock('../../rpc', () => ({ on: () => () => {}, call: vi.fn(async (method: string, params: Record<string, unknown>) => {
@@ -102,6 +102,9 @@ describe('the question', () => {
     const three = q([file('a'), file('b'), file('c')], 5)
     expect(answered(three, { a: 'keep' }, 1, 'skip', true)).toEqual({ answers: { a: 'keep', b: 'skip', c: 'skip' }, others: 'skip' })
     expect(answered(three, {}, 0, 'keep', false)).toEqual({ answers: { a: 'keep' }, others: '' })
+  })
+  it('a double click answers one name, not the next one too', () => {
+    expect([tooSoon(1000, 1150), tooSoon(1000, 1500), tooSoon(-Infinity, 5)]).toEqual([true, false, false])
   })
   it('waits its turn behind another one', async () => {
     const seen: string[] = []

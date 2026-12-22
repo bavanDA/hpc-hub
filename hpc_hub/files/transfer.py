@@ -80,7 +80,9 @@ def pack_command(src: str, skip: list[str] | None = None) -> str:
     parent, name = posixpath.split(src.rstrip("/"))
     excludes = "".join(f" --exclude={shlex.quote('./' + s)}" for s in skip or [])
     folder = shlex.quote(src.rstrip("/") or "/")
-    return (f"if [ -d {folder} ]; then tar cf - --anchored --no-wildcards{excludes} -C {folder} .; "
+    # not the hidden folder of a copy at work: two clusters can share a disk, and it may be this one's own
+    aside = "--wildcards --exclude='.hpchub-new-??????'"
+    return (f"if [ -d {folder} ]; then tar cf - {aside} --anchored --no-wildcards{excludes} -C {folder} .; "
             f"else tar chf - -C {shlex.quote(parent or '/')} -- {shlex.quote('./' + name)}; fi")
 
 
@@ -95,37 +97,81 @@ def only_changed_while_read(code: int, err: str) -> bool:
     return code == 1 and bool(lines) and all(x.endswith(CHANGED_WHILE_READ) for x in lines)
 
 
-def unpack_command(dest_dir: str) -> str:
-    return f"mkdir -p -- {shlex.quote(dest_dir)} && tar xf - -C {shlex.quote(dest_dir)}"
+def only_unreadable(err: str) -> bool:
+    """tar left out what it may not read (or that changed), and all the rest is whole."""
+    return all(x.strip().endswith((*CHANGED_WHILE_READ, ": Cannot open: Permission denied",
+                                   "Exiting with failure status due to previous errors")) for x in err.splitlines())
 
 
-# $1 folder, $2 the name there, $3 the file's name in the tar, $4 the answer when the name is taken
-RECEIVE_FILE_SH = place.PLACE_SH + r"""
+# Everything that arrives lands in a hidden folder first (place.py). `aside FOLDER NAME ANSWER` makes it, on the same
+# disk as where it goes, and says where that is in INTO: a folder that is there keeps its own mode and stays a link if
+# it is one. Stop lets the file at work finish, or puts its old text back, and places no more.
+ASIDE_SH = place.PLACE_SH + r"""
 say() { echo "$2: $([ "$1" = taken ] && echo already there || echo could not be put in place)" >&2; bad=1; }
-mkdir -p -- "$1" && new_stage "$1" && tar xf - -C "$stage" || exit 1
-OTHERS=$4; put "$stage/$3" "$1/$2" "$2"
-exit ${bad:-0}
+trap STOPPED=1 TERM HUP
+aside() {
+  INTO=$1/$2
+  if [ -z "$3" ] && there "$INTO"; then say taken "$2"; return 1; fi
+  if [ -d "$INTO" ]; then INTO=$INTO/.; new_stage "$INTO" 2> /dev/null && return; fi
+  new_stage "$1"
+}
+"""
+
+WHOLE = b"whole."  # sent after the tar: without it the copy broke off, and nothing is put in place
+
+# $1 folder, $2 the name there, $3 the file's name in the tar ("": all of it, as a folder), $4 the answer when the name
+# is taken
+RECEIVE_SH = ASIDE_SH + rf"""
+mkdir -p -- "$1" && aside "$1" "$2" "$4" && mkdir -- "$stage/in" || exit 1
+end=$({{ tee /dev/fd/4 | {{ tar xf - -C "$stage/in" >&2 && cat > /dev/null; }} || echo failed >&4; }} 4>&1 |
+  tail -c {len(WHOLE)} | tr -d '\0')
+[ "$end" = {WHOLE.decode()} ] || {{ echo "The copy broke off. Nothing was changed" >&2; exit 1; }}
+place "$stage/in${{3:+/$3}}" "$INTO" "$2" "$4"
+exit "${{bad:-${{STOPPED:-0}}}}"
 """
 
 
 def receive_command(dest_dir: str, name: str, folder: bool, answer: str = "", src_name: str = "") -> str:
-    """pack_command's tar into dest_dir as name. answer (place.py): "" makes it new and fails when it is there;
-    replace and skip go into the folder that is there."""
-    dest, target = shlex.quote(dest_dir), shlex.quote(posixpath.join(dest_dir, name))
-    if not folder:
-        args = " ".join(shlex.quote(a) for a in (dest_dir, name, src_name or name, answer))
-        return f"bash -c {shlex.quote(RECEIVE_FILE_SH)} _ {args}"
-    if not answer:  # private until tar gives it the source's mode, at the end
-        return f"mkdir -p -- {dest} && mkdir -m 700 -- {target} && tar xf - -C {target}"
-    # a folder that is there keeps its own mode, and one that is a link stays that link
-    how = "--skip-old-files" if answer == "skip" else "--no-overwrite-dir"
-    return (f"mkdir -p -- {target} && links=$(tar --help | grep -o -m1 -e --keep-directory-symlink); "
-            f"tar xf - {how} $links -C {target}")
+    """pack_command's tar and then WHOLE into dest_dir as name. answer (place.py): "" makes it new and fails when it
+    is there; replace and skip go into the folder that is there."""
+    args = " ".join(shlex.quote(a) for a in (dest_dir, name, "" if folder else src_name or name, answer))
+    return f"bash -c {shlex.quote(RECEIVE_SH)} _ {args}"
 
 
 def rsync_name(name: str) -> str:
     """A name for --exclude that means only itself. rsync takes * ? [ as a pattern, and then a backslash too."""
     return re.sub(r"([*?\[\\])", r"\\\1", name) if re.search(r"[*?\[]", name) else name
+
+
+# A folder on the same cluster. $1 it, $2 the folder it goes to, $3 its name there, $4 the answer, then rsync's options.
+# A new one fills under its own name, for you alone: rsync gives a file its name when it is whole, so a big copy that
+# stopped can go on where it was. Into one that is there, only what differs goes aside and then to its place.
+FOLDER_SH = ASIDE_SH + r"""
+src=$1 dir=$2 name=$3 answer=$4; shift 4
+have_rsync() { command -v rsync > /dev/null || [ $# -gt 0 ]; }
+[ -d "$src" ] || { echo "$src: no such folder" >&2; exit 1; }
+if [ -z "$answer" ] && have_rsync "$@"; then
+  to=$dir/$name; mkdir -m 700 -- "$to" || exit 1
+  rsync -rlt "$@" -- "$src/" "$to/"; code=$?
+else
+  aside "$dir" "$name" "$answer" && to=$stage/in && mkdir -- "$to" || exit 1
+  if have_rsync "$@"; then rsync -rlt "$@" --compare-dest="$dir/$name/" -- "$src/" "$to/"
+  else cp -r --preserve=timestamps -- "$src/." "$to/"; fi
+  code=$?
+fi
+case $code in 0|23|24) ;; *) exit $code;; esac  # 23, 24: some couldn't be read or are gone, the rest is whole
+[ -z "$STOPPED" ] || exit 1
+chmod "$(stat -L -c %a -- "$src")" -- "$to"
+[ -z "$stage" ] || place "$to" "$INTO" "$name" "$answer"
+[ $code != 0 ] || code=${bad:-${STOPPED:-0}}
+exit $code
+"""
+
+
+def folder_script(src: str, dest_dir: str, name: str, answer: str, options: str = "") -> str:
+    """The line that runs FOLDER_SH; options: rsync's, quoted."""
+    args = " ".join(shlex.quote(a) for a in (src.rstrip("/"), dest_dir, name, answer))
+    return f"bash -c {shlex.quote(FOLDER_SH)} _ {args} {options}"
 
 
 def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: str = "", name: str = "",
@@ -137,16 +183,13 @@ def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: s
     process id to stop, for cancel_command."""
     name = name or posixpath.basename(src.rstrip("/"))
     excludes = "".join(f" --exclude={shlex.quote('/' + rsync_name(s))}" for s in skip or [])
-    dest, target = shlex.quote(dest_dir), shlex.quote(posixpath.join(dest_dir, name))
-    source = shlex.quote(src.rstrip("/"))
-    make = f"mkdir -p -- {target}" if answer else f"mkdir -- {target}"
-    # -K: a folder there that is a link to one stays that link. skip changes no mode either, so no -p
-    how = {"": "-rlpt", "replace": "-rlptK", "skip": "-rltK --ignore-existing"}[answer]
+    dest, source = shlex.quote(dest_dir), shlex.quote(src.rstrip("/"))
+    options = f'{"" if answer else "-p "}--chown=":$g" --info=progress2 --no-inc-recursive{excludes}'
     where = f"srun --jobid={int(job)} --overlap --quiet " if job else "nice -n 10 "
     return (f'[ -d {source} ] || {{ echo {shlex.quote(src + ": no such folder")} >&2; exit 1; }}; '
             f'd={dest}; while [ ! -d "$d" ]; do d=$(dirname -- "$d"); done; g=$(stat -c %G -- "$d") && '
-            f'mkdir -p -- {dest} && chgrp -- "$g" {dest} && {make} && echo PID:$$ && exec {where}'
-            f'rsync {how} --chown=":$g" --info=progress2 --no-inc-recursive{excludes} -- {source}/ {target}/')
+            f'mkdir -p -- {dest} && chgrp -- "$g" {dest} && echo PID:$$ && exec {where}'
+            + folder_script(src, dest_dir, name, answer, options))
 
 
 def cancel_command(pid: int) -> str:
@@ -255,14 +298,17 @@ def copy(src_ssh: SshMaster, src: str, dst_ssh: SshMaster, dest_dir: str, progre
             on_update(progress)
         if progress.cancelled.is_set():  # the source ended because Stop killed it
             raise TransferError(t("backend.files.cancelled"))
+        code = reader.wait()
+        unread = reader.stderr.read().decode(errors="replace").strip() if code else ""
+        if code and not (unread and only_unreadable(unread)):
+            raise TransferError(unread or t("backend.files.readingSourceFailed"))
+        writer.stdin.write(WHOLE)
         writer.stdin.close()
-        if (code := reader.wait()) != 0:
-            err = reader.stderr.read().decode(errors="replace").strip()
-            if not only_changed_while_read(code, err):
-                raise TransferError(err or t("backend.files.readingSourceFailed"))
         if writer.wait() != 0:
             err = writer.stderr.read().decode(errors="replace").strip()
             raise TransferError(err or t("backend.files.writingDestinationFailed"))
+        if code and not only_changed_while_read(code, unread):  # the rest is there: say what isn't
+            raise TransferError(unread)
     except (TransferError, OSError) as e:
         for p in (reader, writer):
             if p.poll() is None:

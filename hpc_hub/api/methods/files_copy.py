@@ -196,7 +196,10 @@ if [ -d "$1" ]; then case "$to/" in "${what%/}"/*) echo inside; exit 0;; esac; f
 
 def _where(ssh, src_path: str, dst_dir: str) -> str:
     args = f"{remote_fs.q(src_path.rstrip('/') or '/')} {remote_fs.q(dst_dir)}"
-    return ssh.run(f"bash -c {remote_fs.q(WHERE_SH)} _ {args}", timeout=60).stdout.strip()
+    res = ssh.run(f"bash -c {remote_fs.q(WHERE_SH)} _ {args}", timeout=60)
+    if res.returncode != 0:  # never read as "somewhere else"
+        raise RuntimeError(res.stderr.strip() or text.t("backend.files.commandFailed"))
+    return res.stdout.strip()
 
 
 # $1 target, $2 source file. Stop kills the program at work, not this shell, so what it was writing is put back.
@@ -206,26 +209,29 @@ replace_file "$1" "$2" && touch -r "$2" -- "$1"
 """
 
 
+# $1 source file, $2 folder, $3 its new name there
+NEW_FILE_SH = transfer.ASIDE_SH + r"""
+[ -f "$1" ] || { echo "$1 is not a file" >&2; exit 1; }
+aside "$2" "$3" "" && cp -L --preserve=timestamps -- "$1" "$stage/new" || exit 1
+place "$stage/new" "$INTO" "$3" ""
+exit "${bad:-${STOPPED:-0}}"
+"""
+
+
 def _cp_command(src_path: str, dst_dir: str, name: str = "", folder: bool = True, answer: str = "") -> str:
     """Copy src_path into dst_dir as name. Prints the process id first, so a cancel can stop it. answer (place.py):
     "" makes it new; replace and skip go into what is there. With rsync, copying again (replace) only sends what
-    changed. Half a file never gets the real name (rsync writes aside)."""
-    src = remote_fs.q(src_path.rstrip("/"))
-    dst = remote_fs.q(posixpath.join(dst_dir, name or posixpath.basename(src_path.rstrip("/"))))
-    go = "echo $!; wait $!"
-    if not folder:
-        if answer == "replace":
-            return f"bash -c {remote_fs.q(REPLACE_ONE_SH)} _ {dst} {src} & {go}"
-        return (f"if command -v rsync >/dev/null; then rsync -tL --ignore-existing -- {src} {dst} & "
-                f"else cp -nL --preserve=timestamps -- {src} {dst} & fi; {go}")
-    keep = " --ignore-existing" if answer == "skip" else ""
-    copy_ = (f"if command -v rsync >/dev/null; then rsync -rltK{keep} -- {src}/ {dst}/ & "
-             f"else cp -r{'n' if keep else ''} -- {src}/. {dst}/ & fi; {go}")
-    if answer:
-        return copy_
-    # private while it fills, then as open as the source
-    return (f'[ -d {src} ] || {{ echo "No such folder" >&2; exit 1; }}; mkdir -m 700 -- {dst} && {{ {copy_} && '
-            f'chmod "$(stat -L -c %a -- {src})" -- {dst}; }}')
+    changed. Half a file never gets the real name."""
+    src = src_path.rstrip("/")
+    name = name or posixpath.basename(src)
+    if folder:
+        line = transfer.folder_script(src, dst_dir, name, answer)
+    elif answer == "replace":
+        target = posixpath.join(dst_dir, name)
+        line = f"bash -c {remote_fs.q(REPLACE_ONE_SH)} _ {remote_fs.q(target)} {remote_fs.q(src)}"
+    else:
+        line = f"bash -c {remote_fs.q(NEW_FILE_SH)} _ " + " ".join(remote_fs.q(x) for x in (src, dst_dir, name))
+    return f"echo $$ && exec {line}"
 
 
 def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", folder: bool = True,

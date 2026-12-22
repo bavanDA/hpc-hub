@@ -39,6 +39,9 @@ export function answered(q: Question, got: Record<string, Answer>, at: number, a
   return { answers, others: rest ? a : '' }
 }
 
+/** A second click of a double click, on a question that has just changed to the next name under the pointer. */
+export const tooSoon = (changed: number, now: number) => now - changed < 400
+
 type Into = { cluster: string; dir: string }
 
 async function askFor({ cluster, dir }: Into, names: string[]) {
