@@ -8,6 +8,7 @@
 """
 
 import getpass
+import json
 import os
 import shutil
 import sys
@@ -52,6 +53,7 @@ for _name in ("TMUX", "TMUX_PANE"):
 import pytest  # noqa: E402
 
 from hpc_hub.compute import job_size  # noqa: E402
+from tests import parts  # noqa: E402
 from tests.helpers import GNU_PATH  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -288,9 +290,25 @@ def _short_base() -> str | None:
 _BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into
 
 
+_ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)
+_RAN: list[str] = []
+
+
+def pytest_addoption(parser):
+    parser.addoption("--part", type=parts.which, metavar="2/3", help="run one part of the tests (tests/parts.py)")
+    parser.addoption("--part-record", metavar="FILE", help="write down which tests there are and which ran")
+
+
+def pytest_runtest_logfinish(nodeid, location):
+    _RAN.append(nodeid)
+
+
 def pytest_sessionfinish(session, exitstatus):
     if exitstatus == 0:
         _OURS.extend(_BASE)
+    if file := session.config.option.part_record:
+        part, _ = session.config.option.part or (1, 1)
+        Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN}), encoding="utf-8")
 
 
 def pytest_unconfigure(config):
@@ -336,6 +354,12 @@ def pytest_collection_modifyitems(config, items):
             if not GNU_PATH:
                 item.add_marker(pytest.mark.skip(reason="gnu: the stand-in cluster needs GNU tools (brew install "
                                                         "coreutils findutils gnu-sed grep gnu-tar util-linux rsync)"))
+    _ALL[:] = [item.nodeid for item in items]
+    if config.option.part:
+        part, of = config.option.part
+        mine = parts.split(_ALL, of)
+        config.hook.pytest_deselected(items=[i for i in items if mine[parts.file_of(i.nodeid)] != part])
+        items[:] = [i for i in items if mine[parts.file_of(i.nodeid)] == part]
 
 
 @pytest.fixture
