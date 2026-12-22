@@ -395,6 +395,18 @@ def test_a_run_whose_process_ids_are_not_ours_keeps_its_settings(world, pids):
     assert on.exists()
 
 
+def test_without_proc_a_run_keeps_its_settings_for_days(world, monkeypatch):
+    """A Mac: nothing says whether a process of that run is still on."""
+    monkeypatch.setattr(headless, "pids", lambda: None)
+    monkeypatch.setattr(headless.os, "listdir", lambda _: pytest.fail("there is no /proc"))
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    d = _left(world, host=os.uname().nodename, pid=str(gone.pid))
+    assert headless.in_use(str(d))
+    os.utime(d, (0, 0))
+    assert not headless.in_use(str(d))
+
+
 def test_a_run_on_another_node_keeps_its_settings_while_its_job_is_on(world, tmp_path):
     def stub(name, text):
         (tmp_path / "bin" / name).write_text("#!/bin/bash\n" + text)

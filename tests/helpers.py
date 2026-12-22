@@ -58,7 +58,9 @@ while :; do case $1 in -L) l=-L; shift;; -f) f=$2; shift 2;; --) shift; break;; 
 f=${f//%Mp%Lp/%04a}; exec REAL $l -c "${f//%l/%h}" -- "$@" """,
     "ls": r"""case $1 in -lde) shift; exec REAL -ld "$@";; --*) no "$1";; *) exec REAL "$@";; esac""",
     "cp": r"""for a in "$@"; do case $a in --) break;; --*) no "$a";; esac; done; exec REAL "$@" """,
-    "readlink": r"""case $1 in -m*|--?*) no "$1";; *) exec REAL "$@";; esac""",
+    "readlink": r"""case $1 in -m*|--?*) no "$1";; -f) for a in "$@"; do :; done; [ -e "$a" ] || exit 1;; esac
+exec REAL "$@" """,
+    "realpath": r"""case $1 in -q|[!-]*) exec REAL "$@";; *) no "$1";; esac""",
     "find": r"""for a in "$@"; do [ "$a" != -printf ] || no "$a"; done; exec REAL "$@" """,
     "rsync": r"""for a in "$@"; do case $a in --chown*|--info*|--no-inc*|--from0) no "$a";; esac; done
 exec REAL "$@" """,
@@ -71,6 +73,23 @@ exec REAL "${args[@]:0:2}" --wildcards "${args[@]:2}" """,
     "chmod": r"""case $1 in -*) ;; *) [ "$2" != -- ] || no "$1 --";; esac; exec REAL "$@" """,
 }
 _BSD["chgrp"] = _BSD["chmod"]
+
+
+# what both have, for a PATH of a Mac's tools alone: without flock, timeout, setsid, sha256sum and the like
+_BOTH = ("awk base64 bash cat cmp cut date diff dirname env grep head id mkdir mktemp python3 rm rmdir sed sh "
+         "shasum sleep sort tail touch tr uname wc").split()
+
+
+def mac_alone(folder) -> str:
+    """A PATH that has a Mac's tools and no others; on a Mac what the system came with."""
+    import shutil
+    if sys.platform == "darwin":
+        return "/usr/bin:/bin:/usr/sbin:/sbin"
+    mac_tools(folder)
+    for name in _BOTH:
+        if at := shutil.which(name):
+            (folder / name).symlink_to(at)
+    return str(folder)
 
 
 def mac_tools(folder) -> str:

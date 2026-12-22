@@ -2,6 +2,7 @@
 through a program it starts here (ssh_bridge), so the files go on its stdin and the command stays short."""
 
 import json
+import shlex
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -16,8 +17,10 @@ from hpc_hub.core import ssh, ssh_bridge
 from hpc_hub.core.config import AgentSettings, ClusterConfig, ComputeProfile
 from hpc_hub.files import remote_fs
 from hpc_hub.latex import assist, notes
+from hpc_hub.latex.build import build_script
 
 SHORT = 16_000
+MOST = 28_000  # for one that is longer today, with room below Windows' limit
 PATH = "/project/group/jdoe/" + "a folder with a long name/" * 8 + "main.tex"
 SLURM = ":".join(f"/apps/easybuild/software/slurm/{i}/bin" for i in range(12))
 
@@ -95,6 +98,13 @@ def test_a_save_starts_with_a_short_command(started, monkeypatch, what):
     (length, given), = started
     assert length < SHORT, length
     assert isinstance(given, bytes)  # text would arrive with \r\n on Windows, and the cluster's shell keeps the \r
+
+
+def test_compiling_a_paper_fits():
+    """Its script is the command itself, inside srun's when it compiles on the job's node."""
+    ssh_ = Far()
+    line = f"srun --jobid=1234567 --overlap bash -c {shlex.quote(build_script(PATH, ssh_.cfg.latex))}"
+    assert len(subprocess.list2cmdline(ssh_.argv(line))) < MOST
 
 
 def test_what_is_fed_arrives_byte_for_byte():

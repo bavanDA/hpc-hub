@@ -245,7 +245,8 @@ def _file(name: str) -> str:
     return (FILES / name).read_text(encoding="utf-8")
 
 
-HASH = f"sha256sum ~/{SETTINGS} 2>/dev/null | cut -c1-64"  # nothing when there is no settings.json
+# nothing when there is no settings.json (shasum: a Mac without sha256sum)
+HASH = f"{{ sha256sum ~/{SETTINGS} || shasum -a 256 ~/{SETTINGS}; }} 2>/dev/null | cut -c1-64"
 LOCK = ".claude/.hpchub-settings.lock"  # one save at a time: HPC Hub's and remote-lock's (it flocks it too)
 CHANGED = 3  # save's exit code when settings.json changed since it was read
 
@@ -258,7 +259,7 @@ def locked(line: str, lock: str = LOCK, shell: str = "sh") -> str:
             f"flock -w 30 ~/{lock} {shell} -c {body}; else "
             f"i=0; until mkdir ~/{lock}.d 2>/dev/null; do i=$((i + 1)); "
             f"if [ \"$i\" -ge 30 ]; then rmdir ~/{lock}.d 2>/dev/null; i=0; fi; sleep 1; done; "
-            f"{shell} -c {body}; r=$?; rmdir ~/{lock}.d; exit \"$r\"; fi")
+            f"{shell} -c {body}; r=$?; rmdir ~/{lock}.d; (exit \"$r\"); fi")
 
 
 SENT = ("settings", "guard", "conf", "trash", "note")  # save_input's lines, and save_command's variables for them
@@ -287,8 +288,9 @@ def save_command(p: Permissions, expect: str | None = None) -> str:
         # .bak is written at every save: one that couldn't be read gets a copy that stays
         f'cp ~/{SETTINGS} ~/{SETTINGS}.unread-"$(date +%F-%H%M%S)"' if p.unread else "true",
         f"{{ cp ~/{SETTINGS} ~/{SETTINGS}.bak 2>/dev/null || true; }}",
-        # a link (dotfiles) stays one
-        f'f=$(readlink -f ~/{SETTINGS}) && echo "$settings" | base64 -d > "$f.new" && mv "$f.new" "$f"',
+        # a link (dotfiles) stays one; only for a link: a Mac's readlink -f fails for a file that isn't there yet
+        f'f=~/{SETTINGS} && {{ [ ! -L "$f" ] || f=$(readlink -f "$f"); }} && '
+        'echo "$settings" | base64 -d > "$f.new" && mv "$f.new" "$f"',
         shipped.put("guard", mode="+x", var="guard"),
         f'echo "$conf" | base64 -d > ~/{GUARD_CONF}.new && mv ~/{GUARD_CONF}.new ~/{GUARD_CONF}',
         shipped.put("trash", mode="+x", var="trash"),

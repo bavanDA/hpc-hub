@@ -11,7 +11,7 @@ import pytest
 
 from hpc_hub.agents import permissions
 from hpc_hub.agents.permissions import FILES, Permissions
-from tests.helpers import on_linux_cluster
+from tests.helpers import LocalShell, mac_alone, on_linux_cluster
 
 
 def test_fresh_cluster_gets_the_suggested_list():
@@ -85,12 +85,11 @@ def test_the_files_go_on_stdin_whole():
     assert not any(x in command for x in lines) and "sk-1" not in command
 
 
-def _saved(home, given, path=None):
+def _saved(home, given):
     """The save with given on its stdin; (its exit code, every file in the home folder but the lock)."""
     p = permissions.parse((home / permissions.SETTINGS).read_text(), "")
-    env = {**os.environ, "HOME": str(home), **({"PATH": path} if path else {})}
-    code = subprocess.run([shutil.which("bash"), "-c", permissions.save_command(p)], input=given(p).encode(), env=env,
-                          capture_output=True).returncode
+    code = subprocess.run(["bash", "-c", permissions.save_command(p)], input=given(p).encode(), capture_output=True,
+                          env={**os.environ, "HOME": str(home)}).returncode
     return code, {str(f.relative_to(home)): f.read_bytes() for f in home.rglob("*")
                   if f.is_file() and f.name != Path(permissions.LOCK).name}
 
@@ -118,21 +117,42 @@ def test_a_save_stops_at_the_first_file_it_cant_write(tmp_path):
     assert files == {permissions.SETTINGS: b"not JSON"}
 
 
-def test_a_save_without_flock(tmp_path):
-    """A server without flock (a Mac): a lock folder instead, gone after the save."""
-    home, few = tmp_path / "home", tmp_path / "few"
+@pytest.mark.parametrize("there", [True, False, "a link"])
+def test_a_save_on_a_mac(tmp_path, monkeypatch, there):
+    """Its own tools: no flock (a lock folder instead, gone after the save), and other options."""
+    home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
-    (home / permissions.SETTINGS).write_text('{"theme": "dark"}')
-    few.mkdir()
-    for x in ("sh", "cp", "cut", "sha256sum", "mkdir", "rmdir", "dirname", "mktemp", "base64", "mv", "rm", "chmod",
-              "cat", "grep", "readlink"):
-        (few / x).symlink_to(shutil.which(x))
-    code, files = _saved(home, permissions.save_input, str(few))
-    assert code == 0 and json.loads(files[permissions.SETTINGS])["theme"] == "dark"
-    assert files[permissions.TRASH] == (FILES / "trash").read_bytes()
-    assert files[permissions.GUARD] == (FILES / "guard.py").read_bytes()
-    assert files[permissions.CLAUDE_MD].decode() == "\n" + permissions.TRASH_NOTE
+    at = home / permissions.SETTINGS
+    if there:
+        kept = tmp_path / "dotfiles.json" if there == "a link" else at
+        kept.write_text('{"theme": "dark"}')
+        if there == "a link":
+            at.symlink_to(kept)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", mac_alone(tmp_path / "mac"))
+    ssh = LocalShell()
+    permissions.save(ssh, permissions.read(ssh))
+    assert json.loads(at.read_text()).get("theme") == ("dark" if there else None)
+    assert at.is_symlink() == (there == "a link")
+    assert (home / permissions.TRASH).read_bytes() == (FILES / "trash").read_bytes()
+    assert (home / permissions.GUARD).read_bytes() == (FILES / "guard.py").read_bytes()
+    assert (home / permissions.CLAUDE_MD).read_text() == "\n" + permissions.TRASH_NOTE
     assert not (home / f"{permissions.LOCK}.d").exists()
+    (home / permissions.TRASH).write_text("# mine\n")
+    assert permissions.renew(ssh, permissions.read(ssh)) == [("trash", permissions.TRASH)]
+
+
+def test_a_change_made_meanwhile_is_kept_on_a_mac(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", mac_alone(tmp_path / "mac"))
+    (tmp_path / ".claude").mkdir()
+    at, ssh = tmp_path / permissions.SETTINGS, LocalShell()
+    at.write_text("{}")
+    p = permissions.read(ssh)
+    at.write_text('{"theme": "dark"}')
+    with pytest.raises(OSError, match="changed meanwhile"):
+        permissions.save(ssh, p, expect=p.read_as)
+    assert at.read_text() == '{"theme": "dark"}'
 
 
 def test_trash_script_is_valid_bash():
@@ -221,7 +241,6 @@ def test_trash_keeps_files_on_their_own_disk(own_top):
 
 
 def test_settings_go_on_stdin_not_the_command_line(tmp_path, monkeypatch):
-    from tests.helpers import LocalShell
     monkeypatch.setenv("HOME", str(tmp_path))
     p = permissions.parse(json.dumps({"env": {"ANTHROPIC_API_KEY": "sk-secret"}}), "")
     assert "sk-secret" not in permissions.save_command(p)  # ps on the login node shows command lines
@@ -235,7 +254,6 @@ def test_settings_written_private(tmp_path, monkeypatch):
     import stat
     import subprocess as sp
 
-    from tests.helpers import LocalShell
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".claude").mkdir()
     (tmp_path / permissions.SETTINGS).write_text("{}")
@@ -249,7 +267,6 @@ def test_settings_written_private(tmp_path, monkeypatch):
 def test_remote_off_turns_off_resumed_chats_too(tmp_path, monkeypatch):
     import subprocess as sp
 
-    from tests.helpers import LocalShell
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".claude").mkdir()
     (tmp_path / permissions.SETTINGS).write_text('{"theme": "dark"}')
