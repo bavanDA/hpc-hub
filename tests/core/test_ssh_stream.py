@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from hpc_hub.core import config, ssh
-from tests.core.test_ssh_async import read_to_end, sessions_back, stream_both_ways
+from tests.core.test_ssh_async import close_with_bytes_unread, read_to_end, sessions_back, stream_both_ways
 
 CAT = "import shutil, sys; shutil.copyfileobj(sys.stdin.buffer, sys.stdout.buffer)"
 
@@ -65,3 +65,11 @@ def test_an_openssh_stream_that_cant_start_gives_its_session_back(monkeypatch):
         with pytest.raises(ssh.SshError, match="No such file|cannot find the file"):
             m.open_stream("cat")
     assert sessions_back(m, ssh.PLAIN_SESSIONS) and m._streams.acquire(blocking=False)
+
+
+def test_an_openssh_stream_reset_with_bytes_unread_ends_its_quiet_command_at_once(monkeypatch):
+    m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
+    runs(m, monkeypatch, "import sys; sys.stdout.buffer.write(b'hello'); sys.stdout.flush(); " + CAT)
+    for _ in range(ssh.STREAM_SESSIONS + 1):
+        close_with_bytes_unread(m.open_stream("cat"))
+        assert sessions_back(m, ssh.PLAIN_SESSIONS, 5)

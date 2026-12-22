@@ -1295,8 +1295,8 @@ class KeeperServer:
                     await dst.drain()
                 if dst.can_write_eof():
                     dst.write_eof()
-            except (OSError, RuntimeError):  # quiet: one end went away: the stream's end
-                pass
+            except (OSError, RuntimeError):  # quiet: one end went away (or was reset): the stream's end
+                dst.close()  # the other end must hear of it, or a command that says nothing more stays open
 
         far_writer = up = None
         try:

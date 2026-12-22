@@ -754,7 +754,10 @@ class AsyncSshMaster(SshMaster):
                 while data := await reader.read(65536):
                     proc.stdin.write(data)
                     await proc.stdin.drain()
-                proc.stdin.write_eof()
+            except (OSError, asyncssh.Error):  # quiet: the local end was reset, or the command ended first
+                pass
+            try:
+                proc.stdin.write_eof()  # however the local end went
             except (OSError, asyncssh.Error):  # quiet: the command ended first
                 pass
             await asyncio.sleep(STREAM_ENDS)  # run cancels this when the command ends

@@ -97,6 +97,21 @@ def test_the_relay_imports_nothing_from_the_folder_it_starts_in(desk):
     assert (hello, echo, code) == (b"RFB 003.008\n", b"ping\x00\xff", 0)
 
 
+def test_the_logins_ssh_to_a_node_that_died_ends_by_itself(desk):
+    """Else it stays on the login for as long as TCP waits, and holds one of the login's sessions."""
+    fake = desk / "bin"
+    fake.mkdir()
+    (fake / "ssh").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    (fake / "ssh").chmod(stat.S_IRWXU)
+    env = {**os.environ, "HOME": str(desk), "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+    asked = subprocess.run(["sh", "-c", desktop_job.relay_command("n0042", "777")], env=env, capture_output=True,
+                           text=True, timeout=20).stdout.split("\n")
+    before_node = asked[:asked.index("--")]
+    opts = dict(o.split("=", 1) for o in before_node if "=" in o)
+    # long enough for a busy node, short enough that a dead one is given up within minutes
+    assert 30 <= int(opts.get("ServerAliveInterval", 0)) * int(opts.get("ServerAliveCountMax", 3)) <= 120, opts
+
+
 @pytest.mark.parametrize("node,job", [("-oProxyCommand=x", "777"), ("n0042; id", "777"), ("", "777"),
                                       ("n0042", "7 7"), ("n0042", "../777")])
 def test_the_relay_command_takes_only_a_node_name_and_a_job_number(node, job):

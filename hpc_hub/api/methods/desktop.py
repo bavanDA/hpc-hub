@@ -23,6 +23,15 @@ PROBE_WAITS = (1, 3)  # opening tries the way straight to VNC again after these,
 WAY_SECONDS = 30  # no new try after this long: a node that hangs
 
 
+def _login(s):
+    """The cluster's SSH login. SshError when it is gone: Disconnect, or a drop, can come at any moment, and a viewer
+    even later."""
+    ssh = s.ssh
+    if ssh is None:
+        raise SshError(t("backend.ssh.notConnected"))
+    return ssh
+
+
 class DesktopBridge(vnc_bridge.Bridge):
     """The bridge of one desktop: finds each viewer its way to VNC."""
 
@@ -78,7 +87,7 @@ class DesktopBridge(vnc_bridge.Bridge):
 
     def _try(self) -> tuple[socket.socket | None, bytes, str]:
         try:
-            stream = self.s.ssh.open_stream(self.command)
+            stream = _login(self.s).open_stream(self.command)
         except (SshError, OSError) as e:
             return None, b"", f"{type(e).__name__}: {e}"
         first, why = vnc_bridge.hello(stream)
@@ -94,10 +103,11 @@ class DesktopBridge(vnc_bridge.Bridge):
     def _gate(self, anew: bool = False) -> tuple[int, bytes]:
         with self._gate_lock:
             if anew or not self._gate_at:
-                key = self.s.ssh.run(desktop_job.key_command(self.job), timeout=30).stdout.strip()
+                ssh = _login(self.s)
+                key = ssh.run(desktop_job.key_command(self.job), timeout=30).stdout.strip()
                 if not key:
                     raise RuntimeError(t("backend.desktop.noPassword"))
-                self._gate_at = self.s.ssh.forward(self.node, self.gate_port), key.encode()
+                self._gate_at = ssh.forward(self.node, self.gate_port), key.encode()
             return self._gate_at
 
     def _through_gate(self) -> vnc_bridge.Reached | None:
@@ -159,7 +169,7 @@ def open_(cluster: str, job: str) -> dict:
         raise RuntimeError(got["problem"] or t("backend.desktop.notReady"))
     if not got["port"]:  # no gate: started by an older HPC Hub, its VNC port open to the cluster's other users
         raise RuntimeError(t("backend.desktop.noGate"))
-    password = s.ssh.run(desktop_job.password_command(job), timeout=30).stdout.strip()
+    password = _login(s).run(desktop_job.password_command(job), timeout=30).stdout.strip()
     if not password:
         raise RuntimeError(t("backend.desktop.noPassword"))
     key = f"{cluster}/{job}"
@@ -198,7 +208,7 @@ def stop(cluster: str, job: str) -> None:
     """End the desktop: its job, its private folder, and the bridge here."""
     s = hub().connected(cluster)
     slurm.cancel(s.ssh, _job(job))
-    s.ssh.run(desktop_job.cleanup_command(job), timeout=30)
+    _login(s).run(desktop_job.cleanup_command(job), timeout=30)
     with _lock:
         bridge = _bridges.pop(f"{cluster}/{job}", None)
         _opening.pop(f"{cluster}/{job}", None)

@@ -91,6 +91,7 @@ class Bridge:
                     _join(conn, reached.sock, reply + frame(reached.first))
             finally:
                 reached.done()
+
     def _reach(self) -> "Reached | None":
         """VNC for one viewer; None when it couldn't be reached, said why in HPC Hub's log."""
         try:

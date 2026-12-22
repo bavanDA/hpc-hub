@@ -518,6 +518,34 @@ def test_a_stream_whose_command_hangs_is_closed_after_its_input_ended(master, mo
     assert sessions_back(master, ssh.PLAIN_SESSIONS)
 
 
+def close_with_bytes_unread(stream) -> None:
+    """The far side of the socket sees a reset, not an end: what a viewer that lagged behind leaves when it goes."""
+    stream.settimeout(10)
+    assert stream.recv(1, socket.MSG_PEEK)  # there, and never read
+    stream.close()
+
+
+def test_a_stream_reset_with_bytes_unread_ends_its_quiet_command_at_once(master):
+    """The command says nothing more, so only the end of its input can end it: STREAM_ENDS is for one that hangs."""
+    for _ in range(ssh.STREAM_SESSIONS + 1):
+        close_with_bytes_unread(master.open_stream("echo hello; cat"))
+        assert sessions_back(master, ssh.PLAIN_SESSIONS, 5)
+    assert not any("didn't end" in line for line in master.lines), master.lines
+
+
+def test_streams_closed_while_their_command_talks_leave_the_login_open(master):
+    """A viewer that goes mid-picture ends its own stream only, as on a real cluster."""
+    talks = "for i in $(seq 500); do head -c 20000 /dev/zero || exit; sleep 0.01; done"
+    for _ in range(5):
+        stream = master.open_stream(talks)
+        stream.settimeout(10)
+        assert stream.recv(1000)
+        stream.close()
+        assert sessions_back(master, ssh.PLAIN_SESSIONS, 5)
+    time.sleep(0.5)
+    assert master.alive() and master._run_plain("echo still here", 20).stdout.strip() == "still here"
+
+
 def test_terminal_channel(master):
     assert master.argv("tmux attach -t x", tty=True) == [ssh_async.CHANNEL, "t", "tmux attach -t x"]
     out, ended = bytearray(), threading.Event()

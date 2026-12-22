@@ -183,6 +183,8 @@ def streams(*ways):
 
 VNC = stream_to(b"RFB 003.008\n")
 ENDS = stream_to(b"")
+
+
 def ready(env):
     env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
 
@@ -331,3 +333,46 @@ def test_the_gates_port_is_forwarded_again_when_the_first_one_ended(env):
     env.s.ssh.stream = ENDS
     desktop.open_("wulver", "789")
     assert view(desktop._bridges["wulver/789"]) == b"RFB 003.008\n" and gate.keys == [b"k" * 40]
+
+
+@pytest.mark.parametrize("way", [VNC, ENDS])  # ENDS: the gate's port was forwarded, and ended with the login
+def test_a_viewer_that_comes_while_the_login_is_gone_is_told_and_the_log_says_why(env, monkeypatch, way):
+    ready(env)
+    with socket.create_server(("127.0.0.1", 0)) as srv:
+        ended = srv.getsockname()[1]
+    env.s.ssh.forward = lambda host, port: ended
+    env.s.ssh.stream = way
+    desktop.open_("wulver", "790")
+    bridge, crashed = desktop._bridges["wulver/790"], []
+    monkeypatch.setattr(threading, "excepthook", lambda args: crashed.append(repr(args.exc_value)))
+    login, env.s.ssh = env.s.ssh, None  # Disconnect, or the login dropped
+    env.s.logged.clear()
+    s, head = upgrade(bridge.port, bridge.token)
+    s.close()
+    assert head.startswith(b"HTTP/1.1 502") and not crashed, crashed
+    assert any("790" in line and t("backend.ssh.notConnected") in line for line in env.s.logged), env.s.logged
+    env.s.ssh, login.stream = login, VNC  # signed in again
+    assert view(bridge) == b"RFB 003.008\n"
+
+
+def test_open_says_so_when_the_login_goes_while_the_desktop_is_looked_up(env, monkeypatch):
+    ready(env)
+    real = desktop.status
+
+    def status(cluster, job):
+        got = real(cluster, job)
+        env.s.ssh = None
+        return got
+    monkeypatch.setattr(desktop, "status", status)
+    with pytest.raises(SshError, match=t("backend.ssh.notConnected")):
+        desktop.open_("wulver", "791")
+
+
+def test_stop_says_so_when_the_login_goes_before_the_folder_is_cleaned(env, monkeypatch):
+    ready(env)
+    env.s.ssh.stream = VNC
+    desktop.open_("wulver", "792")
+    monkeypatch.setattr(desktop.slurm, "cancel", lambda ssh, job: setattr(env.s, "ssh", None))
+    with pytest.raises(SshError, match=t("backend.ssh.notConnected")):
+        desktop.stop("wulver", "792")
+    assert "wulver/792" in desktop._bridges, "it can be stopped again"

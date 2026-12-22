@@ -178,6 +178,9 @@ except OSError:
     pass
 os._exit(0)
 """
+# A node that dies under an open viewer: without this the login's ssh to it waits as long as TCP does (for good when
+# the node only hangs) and holds one of the login's sessions, also after HPC Hub closed the stream
+NODE_ALIVE = "-o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 NODE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 
 
@@ -190,7 +193,7 @@ def relay_command(node: str, job_id: str) -> str:
     relay = f"import base64; exec(base64.b64decode('{base64.b64encode(RELAY.encode()).decode()}'))"
     script = ('py=$(command -v python3 || echo /usr/libexec/platform-python); '
               f'exec "$py" -I -c "{relay}" "$HOME/{DIR}/{int(job_id)}/vnc.sock"')
-    return f"exec {NODE_SSH} -- {shlex.quote(node)} {shlex.quote(f'exec sh -c {shlex.quote(script)}')}"
+    return f"exec {NODE_SSH} {NODE_ALIVE} -- {shlex.quote(node)} {shlex.quote(f'exec sh -c {shlex.quote(script)}')}"
 
 
 def body(width: int = 1600, height: int = 900) -> str:

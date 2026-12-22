@@ -20,7 +20,7 @@ asyncssh = pytest.importorskip("asyncssh")
 from hpc_hub.connect import prompts  # noqa: E402
 from hpc_hub.connect import session as session_mod  # noqa: E402
 from hpc_hub.connect.session import ClusterSession, State  # noqa: E402
-from hpc_hub.core import credentials, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
+from hpc_hub.core import credentials, ssh, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
 
@@ -177,6 +177,22 @@ def test_the_keeper_gives_a_stream_to_a_command(sshd, keeper):
     try:
         stream_both_ways(m.open_stream("cat"))
         stream_both_ways(m.open_stream("cat"))  # one per viewer
+    finally:
+        m.stop()
+
+
+def test_the_keeper_ends_a_quiet_command_whose_client_was_reset(sshd, keeper):
+    """The app ended, or its viewer lagged behind and went: the keeper lives on, so what the stream held must come
+    back though its command says nothing more."""
+    from tests.core.test_ssh_async import close_with_bytes_unread, sessions_back
+    server, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        for _ in range(ssh.STREAM_SESSIONS + 1):
+            close_with_bytes_unread(m.open_stream("echo hello; cat"))
+            assert sessions_back(server.masters["t"], ssh.PLAIN_SESSIONS, 5)
     finally:
         m.stop()
 
