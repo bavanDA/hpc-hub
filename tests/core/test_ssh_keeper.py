@@ -181,6 +181,31 @@ def test_the_keeper_gives_a_stream_to_a_command(sshd, keeper):
         m.stop()
 
 
+@pytest.mark.xfail(strict=True, reason="the keeper leaves open a stream it couldn't hand over")
+def test_the_keeper_closes_a_stream_it_could_not_hand_over(sshd, keeper, monkeypatch):
+    server, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        mine, theirs = socket.socketpair()
+        monkeypatch.setattr(server.masters["t"], "open_stream", lambda command: theirs)
+        real = server._send_json
+
+        async def failing(writer, obj):
+            if obj == {"ok": True}:
+                raise ConnectionResetError("the client went away")
+            return await real(writer, obj)
+        monkeypatch.setattr(server, "_send_json", failing)
+        with pytest.raises(ssh_keeper.SshError):
+            m.open_stream("cat")
+        with mine:
+            mine.settimeout(10)
+            assert mine.recv(1) == b"", "the keeper closed its end of the stream"
+    finally:
+        m.stop()
+
+
 def test_lasting_exe_copies_outside_windows_install_dir(tmp_path, monkeypatch):
     inst = tmp_path / "HPC Hub"
     inst.mkdir()

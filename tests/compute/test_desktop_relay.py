@@ -42,8 +42,8 @@ def read_some(out, n: int, seconds: float = 10) -> bytes:
     return got
 
 
-def talk(argv, env=None) -> tuple[bytes, bytes, int]:
-    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+def talk(argv, env=None, cwd=None) -> tuple[bytes, bytes, int]:
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, cwd=cwd)
     hello = read_some(p.stdout, 12)
     p.stdin.write(b"ping\x00\xff")
     p.stdin.flush()
@@ -77,6 +77,24 @@ def test_the_relay_command_reaches_the_socket_through_ssh_to_the_node(desk):
     hello, echo, code = talk(["sh", "-c", desktop_job.relay_command("n0042", "777")], env)
     assert (hello, echo, code) == (b"RFB 003.008\n", b"ping\x00\xff", 0)
     assert (desk / "node-asked").read_text().strip() == "n0042"
+
+
+@pytest.mark.xfail(strict=True, reason="the relay imports from the folder it starts in and from PYTHONPATH")
+def test_the_relay_imports_nothing_from_the_folder_it_starts_in(desk):
+    """ssh starts the node's command in your home: a threading.py or socket.py there (or on a PYTHONPATH your
+    dotfiles set) must never stand in for Python's own."""
+    fake, planted = desk / "bin", desk / "planted"
+    fake.mkdir()
+    planted.mkdir()
+    (fake / "ssh").write_text(FAKE_SSH)
+    (fake / "ssh").chmod(stat.S_IRWXU)
+    for name in ("threading.py", "socket.py", "selectors.py"):
+        for where in (desk, planted):
+            (where / name).write_text("import sys\nsys.stdout.write('planted ')\nsys.exit(3)\n")
+    env = {**os.environ, "HOME": str(desk), "PYTHONPATH": str(planted),
+           "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+    hello, echo, code = talk(["sh", "-c", desktop_job.relay_command("n0042", "777")], env, cwd=desk)
+    assert (hello, echo, code) == (b"RFB 003.008\n", b"ping\x00\xff", 0)
 
 
 @pytest.mark.parametrize("node,job", [("-oProxyCommand=x", "777"), ("n0042; id", "777"), ("", "777"),

@@ -38,7 +38,10 @@ def upgrade(port: int, path: str, protocol: str = "binary") -> tuple[socket.sock
               .encode())
     head = b""
     while b"\r\n\r\n" not in head:
-        head += s.recv(1)
+        byte = s.recv(1)
+        if not byte:  # closed with no answer: the head so far
+            break
+        head += byte
     return s, head
 
 
@@ -186,9 +189,14 @@ def vnc_stream() -> socket.socket:
     return mine
 
 
+XF_REACHED = "the bridge's opener gives a socket, not VNC already reached"
+
+
+@pytest.mark.xfail(strict=True, reason=XF_REACHED)
 def test_the_bridge_reaches_vnc_through_a_stream_it_opens():
-    opened = []
-    bridge = vnc_bridge.Bridge(opener=lambda: opened.append(1) or vnc_stream())
+    opened, done = [], threading.Event()
+    bridge = vnc_bridge.Bridge(opener=lambda: opened.append(1) or vnc_bridge.reach(vnc_stream(), way="a stream",
+                                                                                     done=done.set))
     try:
         s, head = upgrade(bridge.port, bridge.token)
         with s:
@@ -196,6 +204,8 @@ def test_the_bridge_reaches_vnc_through_a_stream_it_opens():
             assert vnc_bridge.read_frame(s) == (2, b"RFB 003.008\n")
             s.sendall(masked(b"hello"))
             assert vnc_bridge.read_frame(s) == (2, b"hello")
+            assert not done.is_set()
+        assert done.wait(10), "the opener is told when its viewer has gone"
     finally:
         bridge.close()
 
@@ -223,17 +233,31 @@ def test_a_gate_that_closes_before_vnc_answers_is_logged_and_the_viewer_told(tmp
         gate.close()
 
 
+@pytest.mark.xfail(strict=True, reason=XF_REACHED)
 def test_a_stream_that_ends_before_vnc_answers_is_logged_and_the_viewer_told(monkeypatch):
     said = notes(monkeypatch)
+    released = []
 
-    def closed() -> socket.socket:
+    def closed():
         a, b = socket.socketpair()
         b.close()
-        return a
+        return vnc_bridge.reach(a, way="a stream", done=lambda: released.append(1))
     bridge = vnc_bridge.Bridge(opener=closed)
     try:
         s, head = upgrade(bridge.port, bridge.token)
         s.close()
         assert head.startswith(b"HTTP/1.1 502") and any("before" in n for n in said), said
+        assert released == [1], "what the opener took is given back when VNC never answered"
+    finally:
+        bridge.close()
+
+
+@pytest.mark.xfail(strict=True, reason=XF_REACHED)
+def test_an_opener_that_finds_no_way_gets_the_viewer_an_error():
+    bridge = vnc_bridge.Bridge(opener=lambda: None)
+    try:
+        s, head = upgrade(bridge.port, bridge.token)
+        s.close()
+        assert head.startswith(b"HTTP/1.1 502")
     finally:
         bridge.close()

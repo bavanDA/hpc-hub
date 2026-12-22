@@ -430,6 +430,76 @@ def test_a_stream_without_a_connection_says_so(master):
         master.open_stream("cat")
 
 
+def read_to_end(stream, seconds: float = 10) -> bytes:
+    with stream:
+        stream.settimeout(seconds)
+        stream.shutdown(socket.SHUT_WR)
+        got = b""
+        while part := stream.recv(65536):
+            got += part
+    return got
+
+
+def free_sessions(master) -> int:
+    """How many of the plain sessions are free now (taken and given back at once)."""
+    taken = 0
+    while master._plain.acquire(blocking=False):
+        taken += 1
+    for _ in range(taken):
+        master._plain.release()
+    return taken
+
+
+def sessions_back(master, want: int, seconds: float = 10) -> bool:
+    end = time.monotonic() + seconds
+    while free_sessions(master) != want and time.monotonic() < end:
+        time.sleep(0.05)
+    return free_sessions(master) == want
+
+
+@pytest.mark.xfail(strict=True, reason="a stream holds a session outside HPC Hub's count of them")
+def test_a_stream_holds_one_of_the_plain_sessions_until_it_ends(master, monkeypatch):
+    monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
+    for _ in range(ssh.PLAIN_SESSIONS - 1):
+        assert master._plain.acquire(timeout=1)
+    try:
+        stream = master.open_stream("cat")  # the last free one
+        assert free_sessions(master) == 0
+        with pytest.raises(ssh.SshError):
+            master.open_stream("cat")  # none left: refused, not one more than the server allows
+        stream_both_ways(stream)
+        assert sessions_back(master, 1), "its session comes back when it ends"
+    finally:
+        for _ in range(ssh.PLAIN_SESSIONS - 1):
+            master._plain.release()
+
+
+@pytest.mark.xfail(strict=True, reason="a stream that can't be set up leaves its command and session open")
+def test_a_stream_that_cant_be_set_up_closes_its_command_and_gives_its_session_back(master, monkeypatch):
+    closed, real = [], master._conn.create_process
+
+    async def create_process(*args, **kwargs):
+        proc = await real(*args, **kwargs)
+        close = proc.close
+        proc.close = lambda: (closed.append(1), close())[1]
+        return proc
+
+    async def broken(*args, **kwargs):
+        raise OSError("no socket here")
+    monkeypatch.setattr(master._conn, "create_process", create_process)
+    monkeypatch.setattr(ssh_async.asyncio, "open_connection", broken)
+    with pytest.raises(ssh.SshError):
+        master.open_stream("cat")
+    assert closed == [1]
+    assert sessions_back(master, ssh.PLAIN_SESSIONS)
+
+
+@pytest.mark.xfail(strict=True, reason="a stream's stderr is read only in part, so a talkative command stalls")
+def test_a_stream_whose_command_says_much_on_stderr_still_ends(master):
+    stream = master.open_stream("head -c 3000000 /dev/zero >&2; echo done")
+    assert read_to_end(stream) == b"done\n"
+
+
 def test_terminal_channel(master):
     assert master.argv("tmux attach -t x", tty=True) == [ssh_async.CHANNEL, "t", "tmux attach -t x"]
     out, ended = bytearray(), threading.Event()

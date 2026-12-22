@@ -1,11 +1,15 @@
 import socket
 import threading
+import time
 
 import pytest
 
 from hpc_hub.api.methods import desktop
-from hpc_hub.compute import desktop_job
+from hpc_hub.compute import desktop_job, vnc_bridge
 from hpc_hub.compute.slurm import Allocation, StopFailed
+from hpc_hub.core.ssh import REFUSED, SshError
+from hpc_hub.core.text import t
+from tests.compute.test_vnc_bridge import upgrade
 
 from .test_tools import FakeHub, FakeSession, FakeSsh
 from .test_vscode import BusySlurm
@@ -50,9 +54,10 @@ def test_open_forwards_the_port_and_gives_the_viewer_its_way_in(env):
 def test_open_forwards_the_gate_and_the_bridge_gives_it_the_key(env):
     """open forwards the gate's port, and the bridge sends the gate its key first."""
     env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
+    gate = gate_at(env)
     got = desktop.open_("wulver", "778")
-    assert env.s.ssh.forwarded == ("n0042", 41234)
-    assert desktop._bridges["wulver/778"].preface == b"k" * 40 and got["password"] == "Ab3dEf9h"
+    assert env.s.ssh.forwarded == ("n0042", 41234) and got["password"] == "Ab3dEf9h"
+    assert view(desktop._bridges["wulver/778"]) == b"RFB 003.008\n" and gate.keys == [b"k" * 40]
 
 
 def test_a_desktop_of_an_older_hpc_hub_is_not_opened(env):
@@ -94,6 +99,59 @@ def test_job_ids_are_checked(env):
             call()
 
 
+class GateStandIn:
+    """The desktop's gate as the forwarded port shows it: takes a 40-byte key, then VNC says hello and echoes."""
+
+    def __init__(self):
+        self.keys: list[bytes] = []
+        self.srv = socket.create_server(("127.0.0.1", 0))
+        self.port = self.srv.getsockname()[1]
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while True:
+            try:
+                conn, _ = self.srv.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._one, args=(conn,), daemon=True).start()
+
+    def _one(self, conn):
+        with conn:
+            key = b""
+            while len(key) < 40 and (part := conn.recv(40 - len(key))):
+                key += part
+            self.keys.append(key)
+            conn.sendall(b"RFB 003.008\n")
+            while data := conn.recv(65536):
+                conn.sendall(data)
+
+
+def gate_at(env) -> GateStandIn:
+    gate = GateStandIn()
+
+    def forward(host, port):
+        env.s.ssh.forwarded = (host, port)
+        return gate.port
+    env.s.ssh.forward = forward
+    return gate
+
+
+def view(bridge, keep: list | None = None) -> bytes:
+    """A viewer's first frame through the bridge (b"" when it was turned away); keep: leave it open there."""
+    s, head = upgrade(bridge.port, bridge.token)
+    if b" 101 " not in head:
+        s.close()
+        return b""
+    s.settimeout(10)
+    first = vnc_bridge.read_frame(s)[1]
+    if keep is None:
+        s.close()
+    else:
+        keep.append(s)
+    return first
+
+
 def stream_to(hello: bytes):
     """A stream that answers as the desktop's VNC (or anything else) would, then echoes."""
     def open_():
@@ -109,21 +167,142 @@ def stream_to(hello: bytes):
     return open_
 
 
-def test_open_goes_straight_to_the_vnc_socket_when_the_node_lets_it(env):
+def streams(*ways):
+    """Each open_stream in turn takes the next of ways: a stream maker, or an error to raise; the last one stays."""
+    left = list(ways)
+
+    def open_():
+        way = left.pop(0) if len(left) > 1 else left[0]
+        if isinstance(way, Exception):
+            raise way
+        return way()
+    return open_
+
+
+VNC = stream_to(b"RFB 003.008\n")
+ENDS = stream_to(b"")
+XF = "a desktop's way to VNC is picked once at open, for every viewer"
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(desktop, "REFUSED_WAITS", (0, 0, 0))
+    monkeypatch.setattr(desktop, "PROBE_WAITS", (0, 0))
+
+
+def ready(env):
     env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
-    env.s.ssh.stream = stream_to(b"RFB 003.008\n")
+
+
+@pytest.mark.xfail(strict=True, reason=XF)
+def test_open_goes_straight_to_the_vnc_socket_when_the_node_lets_it(env, quick):
+    ready(env)
+    env.s.ssh.stream = VNC
     got = desktop.open_("wulver", "780")
     bridge = desktop._bridges["wulver/780"]
-    assert getattr(env.s.ssh, "forwarded", None) is None and bridge.opener and not bridge.preface
-    assert env.s.ssh.streamed == [desktop_job.relay_command("n0042", "780")]
-    assert got["password"] == "Ab3dEf9h" and not any("/key" in r for r in env.s.ssh.ran)
+    assert view(bridge) == b"RFB 003.008\n"
+    assert getattr(env.s.ssh, "forwarded", None) is None and not any("/key" in r for r in env.s.ssh.ran)
+    assert set(env.s.ssh.streamed) == {desktop_job.relay_command("n0042", "780")}
+    assert got["password"] == "Ab3dEf9h" and got["direct"] is True and "note" not in got
 
 
-@pytest.mark.parametrize("hello", [b"", b"ssh: connect to host n0042 port 22: Connection refused\n"])
-def test_open_falls_back_to_the_gate_when_the_way_to_the_socket_gives_no_vnc(env, hello):
-    env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
-    env.s.ssh.stream = stream_to(hello) if hello else None  # None: the cluster refuses the channel
-    desktop.open_("wulver", "781")
-    assert env.s.ssh.forwarded == ("n0042", 41234) and env.s.ssh.streamed
-    assert desktop._bridges["wulver/781"].preface == b"k" * 40
+@pytest.mark.xfail(strict=True, reason=XF)
+@pytest.mark.parametrize("way", [None, ENDS, stream_to(b"ssh: connect to host n0042 port 22: Connection refused\n")])
+def test_open_falls_back_to_the_gate_when_the_way_to_the_socket_gives_no_vnc_and_says_so(env, quick, way):
+    ready(env)
+    gate = gate_at(env)
+    env.s.ssh.stream = way  # None: the cluster refuses the channel
+    got = desktop.open_("wulver", "781")
+    assert env.s.ssh.forwarded == ("n0042", 41234) and len(env.s.ssh.streamed) == 3, "tried, and tried again"
+    assert got["direct"] is False and got["note"] == t("backend.desktop.throughGate")
     assert any("gate" in line for line in env.s.logged), env.s.logged
+    assert view(desktop._bridges["wulver/781"]) == b"RFB 003.008\n" and gate.keys == [b"k" * 40]
+
+
+@pytest.mark.xfail(strict=True, reason=XF)
+def test_open_tries_the_way_to_the_socket_again_before_the_gate(env, quick):
+    ready(env)
+    env.s.ssh.stream = streams(ENDS, SshError("channel open failed"), VNC)
+    got = desktop.open_("wulver", "782")
+    assert got["direct"] is True and len(env.s.ssh.streamed) == 3
+    assert getattr(env.s.ssh, "forwarded", None) is None
+
+
+@pytest.mark.xfail(strict=True, reason=XF)
+def test_each_new_viewer_tries_the_way_to_the_socket_again(env, quick):
+    ready(env)
+    gate = gate_at(env)
+    env.s.ssh.stream = ENDS
+    assert desktop.open_("wulver", "783")["direct"] is False
+    env.s.ssh.stream = VNC  # the node lets it through now
+    assert view(desktop._bridges["wulver/783"]) == b"RFB 003.008\n"
+    assert gate.keys == [], "this viewer went straight to VNC"
+    assert desktop.open_("wulver", "783")["direct"] is True, "and opening again says so"
+
+
+@pytest.mark.xfail(strict=True, reason=XF)
+def test_a_stream_refused_when_a_viewer_comes_is_tried_again(env, quick):
+    ready(env)
+    env.s.ssh.stream = VNC
+    desktop.open_("wulver", "784")
+    before = len(env.s.ssh.streamed)
+    env.s.ssh.stream = streams(SshError(REFUSED), SshError(REFUSED), VNC)
+    assert view(desktop._bridges["wulver/784"]) == b"RFB 003.008\n"
+    assert len(env.s.ssh.streamed) - before == 3 and getattr(env.s.ssh, "forwarded", None) is None
+
+
+@pytest.mark.xfail(strict=True, reason=XF)
+def test_a_stream_still_refused_sends_that_viewer_through_the_gate(env, quick):
+    ready(env)
+    gate = gate_at(env)
+    env.s.ssh.stream = VNC
+    desktop.open_("wulver", "785")
+    before = len(env.s.ssh.streamed)
+    env.s.ssh.stream = streams(SshError(REFUSED))
+    assert view(desktop._bridges["wulver/785"]) == b"RFB 003.008\n" and gate.keys == [b"k" * 40]
+    assert len(env.s.ssh.streamed) - before == len(desktop.REFUSED_WAITS) + 1
+    assert any("gate" in line for line in env.s.logged), env.s.logged
+
+
+@pytest.mark.xfail(strict=True, reason=XF)
+def test_viewers_straight_to_vnc_are_capped_and_the_next_goes_through_the_gate(env, quick):
+    ready(env)
+    gate = gate_at(env)
+    env.s.ssh.stream = VNC
+    desktop.open_("wulver", "786")
+    bridge, kept = desktop._bridges["wulver/786"], []
+    try:
+        for _ in range(desktop.DIRECT_VIEWERS):
+            assert view(bridge, kept) == b"RFB 003.008\n"
+        assert gate.keys == []
+        assert view(bridge, kept) == b"RFB 003.008\n" and gate.keys == [b"k" * 40], "one more: the gate"
+    finally:
+        for s in kept:
+            s.close()
+    straight, end = False, time.monotonic() + 10
+    while not straight and time.monotonic() < end:  # the viewers left: the next goes straight again
+        through_gate = len(gate.keys)
+        assert view(bridge) == b"RFB 003.008\n"
+        straight = len(gate.keys) == through_gate
+        time.sleep(0.1)
+    assert straight
+
+
+@pytest.mark.xfail(strict=True, reason="the way to VNC is looked for while every desktop waits")
+def test_open_looks_for_the_way_in_without_holding_up_the_other_desktops(env, quick):
+    ready(env)
+    go = threading.Event()
+
+    def slow():
+        go.wait(15)
+        return VNC()
+    env.s.ssh.stream = slow
+    opening = threading.Thread(target=desktop.open_, args=("wulver", "787"), daemon=True)
+    opening.start()
+    time.sleep(0.5)
+    try:
+        assert desktop._lock.acquire(timeout=2), "another desktop's open or stop would wait for this one"
+        desktop._lock.release()
+    finally:
+        go.set()
+        opening.join(20)

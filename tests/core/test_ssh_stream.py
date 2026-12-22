@@ -3,8 +3,10 @@ viewer goes over it straight to VNC's socket file on the node (api/methods/deskt
 
 import sys
 
+import pytest
+
 from hpc_hub.core import config, ssh
-from tests.core.test_ssh_async import stream_both_ways
+from tests.core.test_ssh_async import read_to_end, sessions_back, stream_both_ways
 
 CAT = "import shutil, sys; shutil.copyfileobj(sys.stdin.buffer, sys.stdout.buffer)"
 
@@ -15,3 +17,32 @@ def test_openssh_gives_a_stream_to_a_command(monkeypatch):
     monkeypatch.setattr(m, "argv", lambda command=None, tty=False: asked.append(command) or [sys.executable, "-c", CAT])
     stream_both_ways(m.open_stream("cat"))
     assert asked == ["cat"]
+
+
+def runs(m, monkeypatch, code: str) -> None:
+    monkeypatch.setattr(m, "argv", lambda command=None, tty=False: [sys.executable, "-c", code])
+
+
+@pytest.mark.xfail(strict=True, reason="a stream holds a session outside HPC Hub's count of them")
+def test_an_openssh_stream_holds_one_of_the_plain_sessions_until_it_ends(monkeypatch):
+    m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
+    runs(m, monkeypatch, CAT)
+    monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
+    for _ in range(ssh.PLAIN_SESSIONS - 1):
+        assert m._plain.acquire(timeout=1)
+    try:
+        stream = m.open_stream("cat")
+        with pytest.raises(ssh.SshError):
+            m.open_stream("cat")
+        stream_both_ways(stream)
+        assert sessions_back(m, 1)
+    finally:
+        for _ in range(ssh.PLAIN_SESSIONS - 1):
+            m._plain.release()
+
+
+@pytest.mark.xfail(strict=True, reason="a stream's stderr is read only after its output, so a talkative command stalls")
+def test_an_openssh_stream_whose_command_says_much_on_stderr_still_ends(monkeypatch):
+    m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
+    runs(m, monkeypatch, "import sys; sys.stderr.write('x' * 3000000); sys.stderr.flush(); print('done')")
+    assert read_to_end(m.open_stream("talk")) == b"done\n"
