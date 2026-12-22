@@ -194,6 +194,10 @@ jobs:
       - name: VPN helper
         if: runner.os != 'Linux'
         shell: bash
+        env:
+          # the helper is built with the SHA-256 of each file of this folder, and installs only files that match
+          # (app/vpn-helper/build.rs); relative to app/vpn-helper
+          HPCHUB_VPN_BUNDLE: ../src-tauri/vpn/openconnect
         run: |
           cargo build --release --manifest-path app/vpn-helper/Cargo.toml
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
@@ -212,10 +216,12 @@ jobs:
             PATH=/c/Windows/System32:/c/Windows openconnect/openconnect.exe --version
             ./hpc-hub-vpn-helper.exe --version
             ./hpc-hub-vpn-tunnel.exe --version
+            ./hpc-hub-vpn-helper.exe verify --from .  # the files it was built with: what it would install
           else
             openconnect/openconnect --version
             ./hpc-hub-vpn-helper --version
             ./hpc-hub-vpn-tunnel --version
+            ./hpc-hub-vpn-helper verify --from .
           fi
 
       # The VPN without administrator, end to end: the shipped openconnect (patched on Windows) signs in to a
@@ -323,6 +329,14 @@ jobs:
             echo "$(basename "$bin"): $req"
             grep -q 'certificate root = H"' <<< "$req"
           done
+      - name: The VPN helper in the Mac app would install the openconnect beside it
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # signing seals Resources but must not change them: the helper installs only files with the SHA-256 it
+          # was built with
+          app=$(ls -d app/src-tauri/target/release/bundle/macos/*.app)
+          "$app/Contents/Resources/vpn/hpc-hub-vpn-helper" verify --from "$app/Contents/Resources/vpn"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

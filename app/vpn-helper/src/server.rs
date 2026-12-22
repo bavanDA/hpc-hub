@@ -32,8 +32,8 @@ impl Server {
                 let s = self.tunnels.status(&n.name);
                 json!({"ok": true, "state": s.state.name(), "gateway": s.gateway, "error": s.error, "log": s.log})
             }
-            Request::Up(up) => match protocol::check_up(&up, &self.config.gateways) {
-                Ok(host) => match self.tunnels.up(&up.name, &up, host) {
+            Request::Up(up) => match protocol::admit(up, &self.config) {
+                Ok((up, host)) => match self.tunnels.up(&up.name, &up, host) {
                     Ok(()) => ok(),
                     Err(e) => refuse(e),
                 },

@@ -127,9 +127,10 @@ def test_a_new_node_that_breaks_still_answers(monkeypatch):
 
 # -- the VPN from before ---------------------------------------------------------------------------------------
 
-def test_a_vpn_note_that_cant_be_read_says_why_once(capsys):
+def test_a_vpn_note_that_cant_be_read_says_why_once(capsys, monkeypatch):
     """Unread, the VPN from before isn't picked up, and Connect starts a second one: the owner's rule is that HPC
     Hub's VPN outlives the window and is reused. Said once, not at every 30 s check."""
+    monkeypatch.setattr(vpn_android, "_said_note", set())  # nothing said yet, whatever ran before in this process
     note = runtime_dir() / "vpn-garbled.json"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("{not json")
@@ -143,7 +144,8 @@ def test_a_vpn_note_that_cant_be_read_says_why_once(capsys):
     assert "JSONDecodeError" in err
 
 
-def test_a_vpn_note_without_pid_and_port_says_so(capsys):
+def test_a_vpn_note_without_pid_and_port_says_so(capsys, monkeypatch):
+    monkeypatch.setattr(vpn_android, "_said_note", set())  # nothing said yet, whatever ran before in this process
     note = runtime_dir() / "vpn-halfway.json"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(json.dumps(["not", "a", "note"]))

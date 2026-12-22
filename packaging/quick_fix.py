@@ -61,8 +61,9 @@ def new_imports(base_commit: str, package: Path | None = None) -> list[str]:
     what its own code imported when it was built, so a quick fix that needs one never loads: the app runs the
     built-in version instead (2026-12-07: filecmp, and no quick fix loaded on beta 101 after that)."""
     package = package or ROOT / "hpc_hub"
-    listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", base_commit, "hpc_hub"], cwd=ROOT,
-                            check=True, capture_output=True, text=True, encoding="utf-8").stdout.split("\0")
+    # --full-tree: hpc_hub/ at the repository's top even from a copy inside it (mutmut's mutants/)
+    listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", "--name-only", base_commit, "hpc_hub"],
+                            cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout.split("\0")
     # utf-8 everywhere: Windows reads git's output as cp1252, and a source with é or → failed (CI, 2026-12-08)
     before = (subprocess.run(["git", "show", f"{base_commit}:{f}"], cwd=ROOT, check=True, capture_output=True,
                              text=True, encoding="utf-8").stdout for f in listed if f.endswith(".py"))

@@ -5,6 +5,8 @@ can't see those, and a missing one shows only in a built app (2026-12-14: the Ru
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = (ROOT / "packaging" / "backend.spec").read_text(encoding="utf-8")
 
@@ -16,6 +18,7 @@ def test_the_packages_imported_by_name_are_frozen_whole():
         assert f'collect_submodules("{package}")' in hidden, package
 
 
+@pytest.mark.source_scan
 def test_every_import_module_in_the_backend_names_a_frozen_package():
     """importlib.import_module(f"{__package__}.{name}") and the like: the package around it must be collected."""
     found = set()

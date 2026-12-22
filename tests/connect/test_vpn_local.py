@@ -413,7 +413,7 @@ def test_vpn_only_without_an_administrator_says_what_it_needs(windows, monkeypat
         vpn.ensure_profile()
     assert str(e.value) == t("backend.vpn.vpnOnlyNeedsHelperNoAdmin", ways=vpn_helper.NO_ADMIN)
 
-    def refused(hosts):
+    def refused(hosts, **more):
         raise VpnError("Windows said no")
 
     monkeypatch.setattr(vpn_helper, "install", refused)

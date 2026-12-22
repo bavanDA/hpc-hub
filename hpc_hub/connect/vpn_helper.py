@@ -10,25 +10,36 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ..clusters import vpn_gateways
+from ..clusters import vpn_domains, vpn_gateways
 from ..core import applog
 from ..core.config import ClusterConfig
 from ..core.paths import WINDOWS, resources_dir
 from ..core.text import message, t
-from .vpn import Vpn, VpnError, joined, nm_secrets, split_errors
+from .vpn import CERT_PIN, CERT_SERVER, Vpn, VpnError, joined, nm_secrets, split_errors
 
-VERSION = "2"  # the protocol this app speaks (2: a named tunnel per cluster); an older helper is installed again
+# the protocol this app speaks (2: a named tunnel per cluster; 3: DNS suffixes and certificate pins only from the
+# helper's install); an older helper is installed again
+VERSION = "3"
 PIPE = r"\\.\pipe\hpc-hub-vpn"
 SOCKET = "/var/run/hpc-hub-vpn.sock"
 UP_TIMEOUT = 90  # seconds from "up" to the tunnel being there
 # the built-in clusters' gateways (never ones from your settings) are always allowed, so adding one later needs no
 # new prompt
 KNOWN_GATEWAYS = vpn_gateways()
+KNOWN_DOMAINS = vpn_domains()  # the same for split DNS: the built-in clusters' DNS suffixes
 _said: dict[str, str] = {}  # cluster id -> the helper's tunnel error the log last told (each said once)
+# a DNS domain the helper takes (validate.rs is_domain): two labels or more, none empty, none starting or ending
+# with "-". A single label ("edu") would send a whole top-level domain's names to the VPN's DNS servers.
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+DOMAIN = re.compile(rf"{_LABEL}(?:\.{_LABEL})+")
+
+
+def is_domain(d: str) -> bool:
+    return len(d) <= 253 and bool(DOMAIN.fullmatch(d))
 
 
 class HelperMissing(VpnError):
@@ -83,11 +94,18 @@ def _checked(answer: dict) -> dict:
 
 
 UNTRUSTED = re.compile(r"\b([a-z0-9.-]+) is not a gateway this helper was set up for")
+UNTRUSTED_DOMAIN = re.compile(r"\b([A-Za-z0-9.-]+) is not a DNS domain this helper was set up for")
 
 
 def untrusted_server(error: str) -> str:
     """The server named by the helper's "not a gateway this helper was set up for" (validate.rs), else ""."""
     m = UNTRUSTED.search(error)
+    return m.group(1) if m else ""
+
+
+def untrusted_domain(error: str) -> str:
+    """The domain named by the helper's "not a DNS domain this helper was set up for" (protocol.rs), else ""."""
+    m = UNTRUSTED_DOMAIN.search(error)
     return m.group(1) if m else ""
 
 
@@ -129,19 +147,26 @@ def _user_id() -> str:
     return sid
 
 
-def install_args(gateways: list[str], user: str, source: Path) -> list[str]:
+def install_args(gateways: list[str], user: str, source: Path, domains: Iterable[str] = (),
+                 pins: Iterable[tuple[str, str]] = ()) -> list[str]:
+    """The helper takes only what these record: the gateways, the DNS suffixes split DNS may name (the
+    built-in clusters' and `domains`), and certificate pins you accepted for a gateway (`pins`: (host, pin))."""
     args = ["install", "--user", user, "--from", str(source)]
     for g in dict.fromkeys(h.lower() for h in [*KNOWN_GATEWAYS, *gateways] if h):
         args += ["--gateway", g]
+    for d in dict.fromkeys(d.lower() for d in [*KNOWN_DOMAINS, *domains] if is_domain(d)):
+        args += ["--domain", d]
+    for host, pin in dict.fromkeys((h.lower(), p) for h, p in pins):
+        args += ["--pin", f"{host}={pin}"]
     return args
 
 
-def install(gateways: list[str]) -> None:
+def install(gateways: list[str], domains: Iterable[str] = (), pins: Iterable[tuple[str, str]] = ()) -> None:
     """Install (or upgrade) the helper as admin: Windows shows its UAC prompt, macOS asks your password. Blocking."""
     program = helper_program()
     if not program.exists():
         raise VpnError(t("backend.vpn.helperNotShipped", program=str(program)))
-    args = install_args(gateways, _user_id(), bundle())
+    args = install_args(gateways, _user_id(), bundle(), domains, pins)
     said = ""
     if WINDOWS:
         code, said = _run_as_admin_windows(program, args)
@@ -255,13 +280,34 @@ def side_by_side(cfg: ClusterConfig) -> bool:
     return v.split_tunnel and bool(v.routes.split()) and (not needs_helper() or bool(v.domains.split()))
 
 
+def split_domains(cfg: ClusterConfig) -> list[str]:
+    """The DNS domains a split tunnel sends to the VPN's DNS servers (none for a full tunnel)."""
+    return [d.lstrip("~") for d in cfg.vpn.domains.split()] if cfg.vpn.split_tunnel else []
+
+
+def domain_errors(cfg: ClusterConfig) -> list[str]:
+    """The split DNS domains the helper would refuse (validate.rs is_domain), said before it is asked or set up."""
+    return [t("backend.vpn.notDomain", domain=d) for d in split_domains(cfg) if not is_domain(d)]
+
+
+def certificate_to_trust(log: list, url: str, pin: str) -> str:
+    """openconnect in the helper couldn't check `url`'s server certificate by itself (its trust store lacks the root,
+    as at sign-in on Windows: vpn.Vpn._certificate) and said the pin to trust it with. That pin, when it is the
+    sign-in's (`pin`, which the sign-in's checks vouched for); else ""."""
+    lines = [str(line) for line in log or []]
+    server = next((m.group(1) for line in reversed(lines) if (m := CERT_SERVER.search(line))), "")
+    said = next((m.group(1) for line in reversed(lines) if (m := CERT_PIN.search(line))), "")
+    host = urlsplit(url).hostname or ""
+    return said if pin and said == pin and server.lower() == host.lower() else ""
+
+
 def up_request(cfg: ClusterConfig, auth: dict[str, str]) -> dict:
     """What the helper gets for "up": the gateway, the sign-in's cookie and certificate pin, the split routes."""
     v = cfg.vpn
     secrets = nm_secrets(auth, v.gateway)
     url = secrets["gateway"] if "://" in secrets["gateway"] else f"https://{secrets['gateway']}"
     routes = [str(ipaddress.ip_network(n, strict=False)) for n in v.routes.split()] if v.split_tunnel else []
-    domains = [d.lstrip("~") for d in v.domains.split()] if v.split_tunnel else []
+    domains = split_domains(cfg)
     return {"op": "up", "name": tunnel_name(cfg.id), "url": url, "cookie": secrets["cookie"],
             "servercert": secrets["gwcert"], "useragent": v.useragent, "protocol": v.protocol,
             "resolve": secrets["resolve"],
@@ -290,7 +336,7 @@ class HelperVpn(Vpn):
     def ensure_profile(self) -> None:
         if not self.cfg.vpn.gateway:
             raise VpnError(t("backend.vpn.addressEmpty"))
-        errors = split_errors(self.cfg)
+        errors = split_errors(self.cfg) or domain_errors(self.cfg)
         if errors:
             raise VpnError(joined(errors))
         if installed_version(self.address) == VERSION:
@@ -313,7 +359,7 @@ class HelperVpn(Vpn):
             raise VpnError(t("backend.vpn.needsHelper"))
         self.log("Installing the VPN helper")
         try:
-            install([host.hostname or self.cfg.vpn.gateway])
+            install([host.hostname or self.cfg.vpn.gateway], domains=split_domains(self.cfg))
         except VpnError as e:
             if self.vpn_only:
                 raise VpnError(t("backend.vpn.vpnOnlyInstallFailedNoAdmin", error=message(e), ways=NO_ADMIN)
@@ -321,16 +367,40 @@ class HelperVpn(Vpn):
             raise VpnError(t("backend.vpn.installFailedNoAdmin", error=message(e), ways=NO_ADMIN)) if standard else e
         self.log("VPN helper installed")
 
+    def _set_up_again(self, text: str, refused: str, said: str, hosts: tuple[str, ...] = (),
+                      pins: tuple[tuple[str, str], ...] = ()) -> None:
+        """Install the helper again for this cluster (its gateway and DNS suffixes, and `hosts` and `pins`), which
+        asks your permission once more: `text` says why. No: VpnError(refused)."""
+        if not self.confirm(t("backend.vpn.confirmTitle"), text):
+            raise VpnError(refused)
+        self.log(said)
+        host_of = urlsplit(self.cfg.vpn.gateway if "//" in self.cfg.vpn.gateway else "//" + self.cfg.vpn.gateway)
+        gateways = list(dict.fromkeys([host_of.hostname or self.cfg.vpn.gateway, *hosts]))
+        install(gateways, domains=split_domains(self.cfg), pins=pins)
+
     def _trust_again(self, host: str) -> None:
         """The helper was set up before HPC Hub knew the server the gateway handed you to (Yale's vpn3-6): set it up
         again with the servers known now, which asks your permission once more."""
-        text = t("backend.vpn.askAgain", name=self.cfg.short or self.cfg.name, host=host,
-                 system="Windows" if WINDOWS else "macOS")
-        if not self.confirm(t("backend.vpn.confirmTitle"), text):
-            raise VpnError(t("backend.vpn.helperNeedsHost", host=host))
-        self.log(f"Setting the VPN helper up again for {host}")
-        host_of = urlsplit(self.cfg.vpn.gateway if "//" in self.cfg.vpn.gateway else "//" + self.cfg.vpn.gateway)
-        install([host_of.hostname or self.cfg.vpn.gateway, host])
+        self._set_up_again(t("backend.vpn.askAgain", name=self.cfg.short or self.cfg.name, host=host, system=_system()),
+                           t("backend.vpn.helperNeedsHost", host=host), f"Setting the VPN helper up again for {host}",
+                           hosts=(host,))
+
+    def _trust_domain(self, domain: str) -> None:
+        """The helper was set up (for another cluster) without this cluster's DNS suffix: set it up again with them."""
+        self._set_up_again(t("backend.vpn.askAgainDomain", name=self.cfg.short or self.cfg.name, domain=domain,
+                             system=_system()),
+                           t("backend.vpn.helperNeedsDomain", domain=domain),
+                           f"Setting the VPN helper up again for the DNS domain {domain}")
+
+    def _trust_certificate(self, url: str, pin: str) -> None:
+        """The helper's openconnect can't check the gateway's certificate by itself: set the helper up again with the
+        sign-in's pin for it, which an administrator then accepts (the helper takes no pin from a request)."""
+        host = (urlsplit(url).hostname or "").lower()
+        self._set_up_again(t("backend.vpn.askAgainCert", name=self.cfg.short or self.cfg.name, host=host,
+                             system=_system()),
+                           t("backend.vpn.helperNeedsCert", host=host),
+                           "Setting the VPN helper up again to trust the gateway's certificate",
+                           hosts=(host,), pins=((host, pin),))
 
     def _status(self) -> dict:
         return _checked(request({"op": "status", "name": tunnel_name(self.cfg.id)}, address=self.address))
@@ -347,18 +417,35 @@ class HelperVpn(Vpn):
             self.log(f"vpn: the VPN helper says the tunnel is {status.get('state') or 'not up'}: {error}")
         return status.get("state") == "up"
 
+    def _start(self, req: dict) -> None:
+        """Ask the helper for the tunnel. Refused for a server or DNS domain it wasn't set up for: set it up again
+        (asking you) when HPC Hub knows the server, or the domain is this cluster's, and ask once more."""
+        try:
+            _checked(request(req, address=self.address))
+        except VpnError as e:
+            host, domain = untrusted_server(str(e)), untrusted_domain(str(e))
+            if host and host in KNOWN_GATEWAYS:
+                self._trust_again(host)
+            elif domain and domain in req["domains"]:
+                self._trust_domain(domain)
+            else:
+                raise
+            _checked(request(req, address=self.address))
+
     def up(self, auth: dict[str, str], cancelled: Callable[[], bool] = lambda: False) -> None:
         if cancelled():
             raise VpnError(t("backend.vpn.cancelled"))
         req = up_request(self.cfg, auth)
-        try:
-            _checked(request(req, address=self.address))
-        except VpnError as e:
-            host = untrusted_server(str(e))
-            if not host or host not in KNOWN_GATEWAYS:
-                raise
-            self._trust_again(host)
-            _checked(request(req, address=self.address))
+        self._start(req)
+        pin = self._wait_up(req, cancelled)
+        if pin:  # its openconnect couldn't check the certificate: once more with the pin recorded (if you say yes)
+            self._trust_certificate(req["url"], pin)
+            self._start(req)
+            self._wait_up(req, cancelled, trust=False)
+
+    def _wait_up(self, req: dict, cancelled: Callable[[], bool], trust: bool = True) -> str:
+        """Wait for the tunnel to be up: "" then. The pin to set the helper up with, when `trust` and the helper's
+        openconnect couldn't check the sign-in's server certificate by itself (certificate_to_trust)."""
         deadline = time.monotonic() + UP_TIMEOUT
         while time.monotonic() < deadline:
             if cancelled():
@@ -366,10 +453,13 @@ class HelperVpn(Vpn):
                 raise VpnError(t("backend.vpn.cancelled"))
             status = self._status()
             if status.get("state") == "up":
-                return
+                return ""
             if status.get("state") == "down":
                 for line in status.get("log") or []:
                     self.log(f"vpn: {line}")
+                pin = certificate_to_trust(status.get("log") or [], req["url"], req["servercert"]) if trust else ""
+                if pin:
+                    return pin
                 why = str(status.get("error") or "") or t("backend.vpn.openconnectStopped")
                 raise VpnError(t("backend.vpn.tunnelDownWhy", why=why))
             time.sleep(0.5)
@@ -397,3 +487,7 @@ def openconnect_program() -> Path:
 
 def needs_helper() -> bool:
     return WINDOWS or sys.platform == "darwin"
+
+
+def _system() -> str:
+    return "Windows" if WINDOWS else "macOS"
