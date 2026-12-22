@@ -25,7 +25,7 @@ class Menu:
             self.slow -= 1  # the screen shows the old menu for a moment after Enter
         elif self.chose is not None:
             return {"ask": self.after}
-        return {"ask": {"question": "Do you trust this folder?", "detail": "ls", "options": [
+        return {"ask": {"question": "Do you trust this folder?", "detail": "ls", "pane": "ls", "options": [
             {"key": f"move:{i - self.mark:+d}", "label": x} for i, x in enumerate(self.labels)]}}
 
     def press(self, ssh, line):

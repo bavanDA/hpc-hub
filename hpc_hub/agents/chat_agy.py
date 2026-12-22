@@ -313,6 +313,7 @@ HINT = "navigate"
 RULE = re.compile(r"^\s*─{20,}\s*$")
 FOOTER_MODES = (("accept-edits", "edits"), ("plan", "plan"), ("auto", "auto"))
 BUSY = ("esc to cancel", "esc to interrupt")
+FOOTER = re.compile(r"^(?:\? for shortcuts|esc to cancel|esc to interrupt)(?:\s{3,}|$)", re.I)  # under its input box
 # Antigravity's sign-in and first-start onboarding screens: the Chat view switches to the terminal (signIn.ts)
 SIGN_IN = (
     "you are currently not signed in",
@@ -332,14 +333,15 @@ def _signing_in(lines: list[str]) -> bool:
 
 
 def _box(lines: list[str]) -> tuple[int, int] | None:
-    rules = [i for i, ln in enumerate(lines) if RULE.match(ln)]
-    for k in range(len(rules) - 1, 0, -1):
-        top, bottom = rules[k - 1], rules[k]
-        if len(lines) - bottom > 4:
-            break
-        if bottom - top >= 2 and re.match(r"^\s*>(?:\s|$)", lines[top + 1]):
-            return top, bottom
-    return None
+    """agy's input box, its two rules: drawn from the pane's edge, of one length, the prompt right under the first and
+    its own footer under the last."""
+    rules = [i for i, ln in enumerate(lines) if RULE.match(ln) and not ln[0].isspace()]
+    if len(rules) < 2 or not 1 <= len(lines) - 1 - rules[-1] <= 3 or not FOOTER.match(lines[-1]):
+        return None
+    top, bottom = rules[-2:]
+    if bottom - top < 2 or len(lines[top]) != len(lines[bottom]) or not re.match(r"^>(?:\s|$)", lines[top + 1]):
+        return None
+    return top, bottom
 
 
 def parse_screen(text: str) -> dict:
@@ -349,13 +351,13 @@ def parse_screen(text: str) -> dict:
     while lines and not lines[-1].strip():
         lines.pop()
     footer = lines[-1].lower() if lines else ""
-    busy = any(w in footer for w in BUSY)
     left = re.split(r"\s{3,}", footer.strip(), maxsplit=1)
     right = left[-1] if len(left) > 1 else ""
     mode = next((m for word, m in FOOTER_MODES if right.startswith(word + " ")), "ask")
     where = _box(lines)
     up = where is not None
-    signing = not up and not busy and _signing_in(lines)
+    busy = up and footer.startswith(BUSY)
+    signing = not up and _signing_in(lines)
     ask = None
     if form := chat_forms.agy(lines):
         start = form.edge + 1
@@ -382,6 +384,9 @@ def parse_screen(text: str) -> dict:
         draft = "\n".join([re.sub(r"^\s*>\s?", "", rows[0])] + [r[2:] for r in rows[1:]]).strip()
     out = {"busy": busy and not ask, "background": False, "mode": mode, "ask": ask, "ready": up or bool(ask),
            "box": up and not ask, "draft": draft}
+    if up and not ask:  # what keys go to (chat_ask.guarded)
+        out["at"] = {"box": chat_ask.rows_of(lines[top:bottom + 1]), "foot": chat_ask.rows_of(lines[bottom:]),
+                     "busy": chat_ask.rows_of(lines[top:])}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
@@ -389,9 +394,8 @@ def parse_screen(text: str) -> dict:
 
 def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = chat_view.read_screen(ssh, session, node)
-    if res.returncode != 0 and not res.stdout:
-        return {"gone": True, "busy": False, "background": False, "mode": "ask", "ask": None, "ready": False,
-                "box": False, "draft": ""}
+    if nobody := chat_view.over(res, "ask"):
+        return nobody
     got = parse_screen(res.stdout)
     if not got["ready"]:
         got["shape"] = chat_view.shape(res.stdout)

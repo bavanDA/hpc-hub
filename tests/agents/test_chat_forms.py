@@ -63,7 +63,15 @@ def test_the_folder_question_at_any_width(width):
     assert ask["question"].startswith("Quick safety check: Is this a project you created or one you trust?")
 
 
-def test_a_question_in_the_input_boxs_place_takes_no_message():
-    rows = ["─" * 60, "❯ ", "─" * 60, " Would you like to proceed?", "", "   1. Yes", " ❯ 2. No"]
-    got = chat_view.parse_screen("\n".join(rows))
-    assert not got["box"] and got["ask"]["options"] == []
+RULE = "─" * 60
+
+
+@pytest.mark.parametrize("reader, rows", [
+    (chat_view, [RULE, "❯ 1. Yes", "  2. No, press enter", RULE, "  ⏵⏵ accept edits on (shift+tab to cycle)",
+                 "  ○ general-purpose  Explain esc to cancel in menus  12s"]),
+    (chat_codex, ["• Two ways.", "", "› 1. Yes", "  2. No, press enter", "", "  GPT-6 medium · ~/survey"]),
+    (chat_agy, [RULE, "> 1. Yes", "  2. No", RULE, "? for shortcuts"]),
+])
+def test_a_numbered_list_in_the_input_box_is_a_message(reader, rows):
+    got = reader.parse_screen("\n".join(rows))
+    assert got["box"] and not got["ask"] and "1. Yes" in got["at"]["box"]

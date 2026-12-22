@@ -144,7 +144,7 @@ OTHER = COMMAND.replace("ZZFIRST", "another start")
     [call("Bash", {"command": COMMAND}), result()],  # it ran already: another one is asked about
     [call("Bash", {"command": COMMAND}), {"type": "call-started", "toolUseId": "toolu_1"}],  # allowed, and running
     [call("Bash", {"command": COMMAND + "\necho more"})],  # its end is not what the pane shows
-    [call("Bash", {"command": COMMAND}), call("Bash", {"command": OTHER}, "toolu_2")],  # both end that way: which one?
+    [call("Bash", {"command": COMMAND}), call("Bash", {"command": OTHER}, "toolu_2")],
     [call("mcp__x__run", {"command": COMMAND})],  # a tool whose box isn't known
 ], ids=["none", "answered", "running", "other-end", "two", "unknown-tool"])
 def test_text_that_may_not_be_what_is_asked_is_never_shown_as_it(cluster, lines):

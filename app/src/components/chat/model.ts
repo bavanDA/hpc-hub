@@ -32,6 +32,7 @@ export type Ask = { id?: string; question: string; detail: string; permission: b
 export type AgentAtWork = { kind: string; task: string; time: string; tokens: string }
 export type Screen = { busy: boolean; mode: Mode | '';  // '': a question or a notice hides it
   ask: Ask | null; gone?: boolean
+  ended?: boolean  // the agent has ended, and its session goes on with the shell it left
   background?: boolean  // a shell command runs now that Ctrl+B sends to the background
   ready?: boolean  // false while Claude is starting: no input box yet
   box?: boolean  // Claude's input box shows (no question or menu in its place)
@@ -41,7 +42,7 @@ export type Screen = { busy: boolean; mode: Mode | '';  // '': a question or a n
   using?: { model?: string; effort?: string } }  // ChatGPT: the model and reasoning level under its box  // what is in that box, not sent: a message Claude gave back when stopped, or one gone back to
 
 /** Claude is still starting: nothing to answer or switch yet (2026-11-20 report: nothing said so). */
-export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask && !s.gone
+export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask && !s.gone && !s.ended
 /** The agent's screen once its session is over (it ended, or went with its node). The last look stays as it was,
  * and nothing looks again: so it said "working", with Stop, a question to answer or text in its box, for an agent
  * that is no longer there (2026-12-06 report: an ended chat read as a lost connection). Over: at rest. */

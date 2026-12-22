@@ -31,7 +31,7 @@ import shlex
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
-from . import chat_forms, chat_view
+from . import chat_ask, chat_forms, chat_view
 
 NAME = "Cursor"
 MODES = False  # Cursor's Shift+Tab goes Agent, Plan, Debug, Ask: not Claude's modes for chat.mode to switch
@@ -484,8 +484,9 @@ def events(lines: list[dict]) -> list[dict]:
 
 TERMINAL_CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
-TOP = re.compile(r"^\s*▄{20,}\s*$")  # the input box's edges: half blocks across the pane
-BOTTOM = re.compile(r"^\s*▀{20,}\s*$")
+# the input box's edges: half blocks across the pane, set in by one at most (what Cursor says or asks is set in further)
+TOP = re.compile(r"^ ?▄{20,}$")
+BOTTOM = re.compile(r"^ ?▀{20,}$")
 PROMPT = re.compile(r"^\s*→ ?")
 BUSY = "ctrl+c to stop"  # at the right of the box while Cursor works
 # what an empty box shows, dim: told apart by its style, or in plain text by these words
@@ -518,16 +519,26 @@ def _dim_text(raw_row: str) -> bool:
     return dim > plain
 
 
+LINE = re.compile(r"^─{20,}$")
+
+
+def _marked(rows: list[str]) -> bool:
+    return chat_forms.waits(rows) or any(re.match(r"^\s{0,3}Run this command\?", ln) for ln in rows)
+
+
 def _box(lines: list[str]) -> tuple[int, int] | None:
     """Where the input box is (its two edges), or None: the lowest ▄ … ▀ pair with the prompt (→) just inside."""
     bottoms = [i for i, ln in enumerate(lines) if BOTTOM.match(ln)]
     for bottom in reversed(bottoms[-3:]):
         top = next((i for i in range(bottom - 1, max(-1, bottom - 40), -1) if TOP.match(lines[i])), None)
-        if top is not None and bottom - top >= 2 and len(lines) - bottom <= 8:
+        if top is not None and bottom - top >= 2 and len(lines) - bottom <= 8 and len(lines[top]) == len(lines[bottom]):
             # an old frame Cursor left behind can sit above the real first row: the last row with the arrow
             first = max((i for i in range(top + 1, bottom) if PROMPT.match(lines[i])), default=None)
             if first is not None:
-                return first - 1, bottom
+                # over it, down from the last line drawn across the pane: a question, whose text holds what looks like
+                # an input box
+                line = max((i for i in range(top) if LINE.match(lines[i])), default=None)
+                return None if line is not None and _marked(lines[line + 1:top]) else (first - 1, bottom)
     return None
 
 
@@ -571,6 +582,8 @@ def parse_screen(text: str) -> dict:
     mode = "plan" if "plan (shift+tab" in under else "ask"
     out = {"busy": busy, "background": False, "mode": mode, "ask": ask, "ready": up or ask is not None,
            "box": up, "draft": _draft(lines, raw, where) if up and where else ""}
+    if up and where:  # what keys go to (chat_ask.guarded)
+        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1])}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
@@ -597,9 +610,8 @@ def _signing_in(lines: list[str]) -> bool:
 
 def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = chat_view.read_screen(ssh, session, node)
-    if res.returncode != 0 and not res.stdout:
-        return {"gone": True, "busy": False, "background": False, "mode": "ask", "ask": None, "ready": False,
-                "box": False, "draft": ""}
+    if nobody := chat_view.over(res, "ask"):
+        return nobody
     return parse_screen(res.stdout)
 
 
