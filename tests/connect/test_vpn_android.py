@@ -408,3 +408,11 @@ def test_a_pid_that_is_not_one_process_is_never_signalled(monkeypatch, pid):
     with pytest.raises(OSError):
         vpn_android.kill_one(pid, signal.SIGTERM)
     assert sent == []
+
+
+def test_an_openconnect_started_since_on_the_number_is_not_ended(monkeypatch):
+    """The first signal ended it, and its number went to another openconnect while the 5 s ran."""
+    sent, starts = [], iter(["100"])
+    monkeypatch.setattr(vpn_android.os, "kill", lambda pid, sig: sent.append(sig))
+    vpn_android.stop(4242, None, timeout=0.2, running=lambda _pid: True, since=lambda _pid: next(starts, "200"))
+    assert sent == [signal.SIGTERM]

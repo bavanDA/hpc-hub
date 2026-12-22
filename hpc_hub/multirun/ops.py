@@ -676,7 +676,7 @@ def stop_command(run_id: str, cid: str) -> str:
             f"{shlex.quote(cid)}; else squeue -h -u \"${{USER:-$(id -un)}}\" -t PENDING -o '%i|%j|%T' </dev/null | "
             f"while IFS='|' read -r i n st; do case \"$n\" in {prefix}watch) scancel \"$i\" ;; "
             f"{prefix}*) scancel \"$i\" && echo \"cancelled ${{n#{prefix}}} $i\" ;; esac; done; "
-            f"scancel --name={prefix}watch 2>/dev/null; true; fi")
+            f"scancel --name={prefix}watch --user=\"$(id -un)\" 2>/dev/null; true; fi")
 
 
 def stop(sessions: dict[str, Any], run: dict, say: Say) -> dict:

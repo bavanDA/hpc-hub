@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ....agents import catalog
-from ....core import applog, config
+from ....core import applog, config, noted
 from ....core.text import Text, message, t
 from ....files import remote_fs
 from ....latex import assist, history
@@ -150,7 +150,9 @@ def agent_cancel(id: str) -> bool:  # noqa: A002 - the contract's name
         return False
     job.cancelled = True
     try:
-        hub().connected(job.cluster).ssh.run(tmux.on(job.node, assist.cancel_line(id)), timeout=30)
+        got = noted.ask(hub().connected(job.cluster).ssh, assist.cancel_line(id), timeout=30, node=job.node)
+        if got.unreachable:
+            applog.note(f"latex: the writing agent {id} runs on {got.host}, which can't be reached to stop it")
     except Exception as e:  # noqa: BLE001 - the job ends as cancelled anyway; the agent on the node may run on
         applog.note(f"latex: couldn't tell the writing agent {id} on {job.node} to stop: {message(e)}")
     return True

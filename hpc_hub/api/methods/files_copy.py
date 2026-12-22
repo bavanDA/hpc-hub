@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 from functools import partial
 
-from ...core import applog, config, text
+from ...core import applog, config, noted, text
 from ...files import remote_fs, transfer
 from ...files.status import size_text, task_line
 from ...globus import api as globus
@@ -160,20 +160,24 @@ def copy(src_cluster: str, src_path: str, dst_cluster: str, dst_dir: str, skip: 
 
 
 def _cp_command(src_path: str, dst_dir: str) -> str:
-    """Prints the process id first, so a cancel can stop it. With rsync, copying again picks up where it stopped."""
+    """Prints the note of the copy's program first (core/noted.py), so a cancel can stop it. With rsync, copying
+    again picks up where it stopped."""
     src, dst = remote_fs.q(src_path.rstrip("/")), remote_fs.q(dst_dir.rstrip("/") + "/")
-    return (f"if command -v rsync >/dev/null; then rsync -rlt --partial -- {src} {dst} & "
-            f"else cp -r -- {src} {dst} & fi; echo $!; wait $!")
+    return (f"{noted.SH}\nif command -v rsync >/dev/null; then rsync -rlt --partial -- {src} {dst} & "
+            f"else cp -r -- {src} {dst} & fi; hh_note $!; wait $!")
 
 
 def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str) -> None:
     t.status = text.t("backend.files.copyingOnCluster")
     emit(t)
     proc = ssh.popen(_cp_command(src_path, dst_dir), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    pid = (proc.stdout.readline() or "").strip()
+    note = (proc.stdout.readline() or "").strip()
     while proc.poll() is None:
-        if t.progress.cancelled.is_set() and pid.isdigit():
-            ssh.on_login(f"kill {int(pid)}", timeout=30)
+        if t.progress.cancelled.is_set() and note:
+            got = noted.ask(ssh, transfer.cancel_command(note), timeout=30, login=True)
+            if got.word not in (noted.STOPPED, noted.GONE):
+                applog.note(f"files: the copy on the cluster couldn't be stopped ({got.word or 'no answer'})")
+                proc.kill()
             proc.wait(timeout=30)
             raise RuntimeError(text.t(CANCELLED))
         time.sleep(0.5)

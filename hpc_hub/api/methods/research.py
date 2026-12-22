@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from ...agents import newest, research
-from ...core import ssh_bridge
+from ...core import applog, noted, ssh_bridge
 from ...core.paths import no_window
 from ...core.text import t
 from ...terminals import tmux
@@ -20,9 +20,10 @@ from .tools import PATH_LINE, _agent, install_tab, installer_script
 NEWEST_WAIT = 5  # seconds from the start of the check that the newest versions may take at the most
 
 
-def _run(s, script: str, timeout: float = 60) -> str:
-    """A script on the login node, in bash whatever your shell is. Its "error=" line becomes the error."""
-    res = s.ssh.run(f"bash -c {shlex.quote(script)} </dev/null", timeout=timeout)
+def _run(s, script: str, timeout: float = 60, run=None) -> str:
+    """A script on the login node, in bash whatever your shell is. Its "error=" line becomes the error. run: how it
+    gets there, when not s.ssh.run (your node when you have one)."""
+    res = (run or s.ssh.run)(f"bash -c {shlex.quote(script)} </dev/null", timeout=timeout)
     out = res.stdout or ""
     for line in out.splitlines():
         if line.startswith("error="):
@@ -80,7 +81,10 @@ def gh_login_start(cluster: str) -> dict:
     """gh's sign-in in the browser: it runs on the login node and waits there; this answers its one-time code and the
     page to enter it on."""
     s = hub().connected(cluster)
-    out = _run(s, research.gh_login_start_script(), timeout=60)
+    before = _ask_gh(s, research.gh_login_cancel_script())  # one that still waits, also on another login node
+    if before.unreachable:  # its code is another one, and it ends by itself: it doesn't hold up this sign-in
+        applog.note(f"{cluster}: the earlier GitHub sign-in on {before.host} couldn't be stopped")
+    out = _run(s, research.gh_login_start_script(), timeout=60, run=s.ssh.on_login)
     code, url = research.device_code(out)
     if not code:
         last = [x for x in out.splitlines() if x.strip()][-1:]
@@ -92,19 +96,30 @@ def gh_login_start(cluster: str) -> dict:
 def gh_login_poll(cluster: str) -> dict:
     """waiting while gh waits for you on github.com; done with your GitHub user; failed with gh's last words."""
     s = hub().connected(cluster)
-    got = research.parse(_run(s, research.gh_login_poll_script(), timeout=30))
+    answer = _ask_gh(s, research.gh_login_poll_script())
+    got = research.parse(answer.out)
     if got.get("running") == "yes":
         return {"state": "waiting"}
     if got.get("token") == "yes":
         return {"state": "done", "user": got.get("user", "")}
+    if answer.unreachable:
+        return {"state": "failed", "message": t("backend.research.signInElsewhere", node=answer.host)}
     return {"state": "failed", "message": research.clean(got.get("last", "")) or t("backend.research.signInUnfinished")}
 
 
 @method("tools.gh_login_cancel")
 def gh_login_cancel(cluster: str) -> dict:
     s = hub().connected(cluster)
-    _run(s, research.gh_login_cancel_script(), timeout=30)
+    got = _ask_gh(s, research.gh_login_cancel_script())
+    if got.unreachable:
+        raise RuntimeError(t("backend.research.signInElsewhere", node=got.host))
+    if got.word == noted.OLD:  # an earlier version's note: a number only, which could be any program's by now
+        applog.note(f"{cluster}: a GitHub sign-in of an earlier version was left to end by itself")
     return {}
+
+
+def _ask_gh(s, script: str) -> noted.Answer:
+    return noted.ask(s.ssh, f"bash -c {shlex.quote(script)} </dev/null", timeout=30, login=True)
 
 
 @method("tools.gh_token", slow=True)

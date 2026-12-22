@@ -8,6 +8,7 @@ import pytest
 
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.methods import files_copy as copies
+from hpc_hub.core import noted
 from hpc_hub.globus.api import TaskInfo
 from tests.helpers import LocalShell, on_linux_cluster
 
@@ -206,7 +207,8 @@ def test_copy_on_one_cluster_copies_and_can_be_stopped(tmp_path, monkeypatch):
     copies._on_cluster(t, LocalShell(), str(tmp_path / "src"), str(tmp_path / "dst"))
     assert (tmp_path / "dst" / "src" / "a.txt").read_text() == "hi" and t.status == "Done"
 
-    monkeypatch.setattr(copies, "_cp_command", lambda s, d: "sleep 30 & echo $!; wait $!")  # a copy that takes long
+    monkeypatch.setattr(copies, "_cp_command",  # a copy that takes long
+                        lambda s, d: f"{noted.SH}\nsleep 30 & hh_note $!; wait $!")
     t2 = copies.Transfer("2", "x", "cluster")
     threading.Timer(0.5, t2.progress.cancelled.set).start()
     start = time.time()

@@ -187,26 +187,15 @@ def test_measuring_one_vpn_after_a_sleep_failing_doesnt_stop_the_others(monkeypa
 
 # -- outside programs ------------------------------------------------------------------------------------------
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no pkill on Windows: the next test")
-def test_signing_in_without_pkill_goes_on_and_says_why(monkeypatch, capsys):
-    """A Linux without pkill (procps not installed): FileNotFoundError ended the VPN sign-in before it began."""
-    def missing(*a, **k):
-        raise FileNotFoundError(2, "No such file or directory", "pkill")
-
-    monkeypatch.setattr(vpn.subprocess, "run", missing)
+@pytest.mark.skipif(sys.platform == "win32", reason="no sign-in window on Windows: the next test")
+@pytest.mark.parametrize("text", [b"\xff\xfe", None])
+def test_a_sign_ins_note_that_cant_be_read_doesnt_stop_the_next(monkeypatch, capsys, tmp_path, text):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    note = runtime_dir() / f"{vpn.SIGN_IN}4242"
+    note.mkdir() if text is None else note.write_bytes(text)
+    monkeypatch.setattr(vpn.os, "killpg", lambda *a: pytest.fail("nothing is known about it"))
     vpn.end_stale_sign_ins()
-    assert "vpn: sign-ins left waiting couldn't be ended (pkill: FileNotFoundError" in capsys.readouterr().err
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="no pkill on Windows: the next test")
-def test_a_pkill_that_hangs_is_given_up(monkeypatch, capsys):
-    def hangs(argv, **k):
-        assert k.get("timeout")  # before: no timeout, so a hung pkill held the sign-in for good
-        raise subprocess.TimeoutExpired(argv, k["timeout"])
-
-    monkeypatch.setattr(vpn.subprocess, "run", hangs)
-    vpn.end_stale_sign_ins()
-    assert "TimeoutExpired" in capsys.readouterr().err
+    assert "vpn: a sign-in left waiting (sign-in-4242) couldn't be ended" in capsys.readouterr().err
 
 
 def test_windows_whoami_that_hangs_is_a_vpn_error_that_says_why(monkeypatch, capsys):
@@ -295,11 +284,7 @@ def test_vpn_helper_install_that_hangs_on_macos_says_why(monkeypatch, tmp_path, 
 
 
 def test_on_windows_ending_stale_sign_ins_is_skipped_not_a_crash(monkeypatch):
-    """Windows has no os.getuid (and no pkill): it raised AttributeError there (CI, 2026-12-06)."""
-    monkeypatch.delattr(vpn.os, "getuid", raising=False)
-
-    def never(*a, **k):
-        raise AssertionError("pkill isn't run on Windows")
-
-    monkeypatch.setattr(vpn.subprocess, "run", never)
+    """Windows has no process groups to signal (os.killpg), and its sign-in opens no window of HPC Hub's."""
+    monkeypatch.delattr(vpn.os, "killpg", raising=False)
+    monkeypatch.setattr(vpn, "runtime_dir", lambda: pytest.fail("no notes are looked for"))
     vpn.end_stale_sign_ins()

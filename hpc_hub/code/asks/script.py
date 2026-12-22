@@ -5,7 +5,7 @@ import base64
 import json
 import shlex
 
-from ...core import hub_dir
+from ...core import hub_dir, noted
 from .model import ROOT, Ask, check_id
 from .prompt import prompt
 
@@ -52,9 +52,11 @@ def script(a: Ask, agent_cmd: str) -> str:
         '[ -f "$OUT/cancelled" ] && { state cancelled; exit 0; }',
         'state running',
         # its own process group, so cancel stops the agent and everything it started, and this script goes on
-        'S=; command -v setsid > /dev/null && S=setsid',
+        noted.SH + 'S=; command -v setsid > /dev/null && S=setsid',
         f'$S bash -c {shlex.quote(agent_cmd)} > "$OUT/log" 2>&1 < /dev/null &',
-        'echo $! > "$OUT/pid"; wait $!; rc=$?',
+        # cancelled while it was being noted: cancel_command found no note to go by
+        'NOTE=$(hh_note $!); echo "$NOTE" > "$OUT/pid"; [ ! -f "$OUT/cancelled" ] || hh_end "$NOTE"',
+        'wait $!; rc=$?',
         # safety net 1: the asked file was edited in place
         'if [ -f "$OUT/snapshot/$REL" ] && ! cmp -s "$OUT/snapshot/$REL" "$ABS"; then',
         '  if [ ! -e "$OUT/proposed/$REL" ]; then mkdir -p "$OUT/proposed/$(dirname -- "$REL")"; '
@@ -100,9 +102,9 @@ def run_line(a: Ask) -> str:
 
 
 def cancel_command(ask_id: str) -> str:
-    """Run where the ask runs (its node): mark it cancelled and stop the agent. run.sh then puts back any file
-    the agent touched and ends as cancelled."""
+    """Run where the ask runs (its node): mark it cancelled and stop the agent, if it is still the one its note
+    names (core/noted.py). run.sh then puts back any file the agent touched and ends as cancelled."""
     out = f'"$HOME"/{ROOT}/{check_id(ask_id)}'
-    return (f"[ -d {out} ] || exit 0; touch {out}/cancelled; p=$(cat {out}/pid 2>/dev/null); "
-            f"if [ -n \"$p\" ]; then kill -TERM -- -\"$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null; "
-            f"else printf cancelled > {out}/state; fi; true")
+    return (f"{noted.SH}\n[ -d {out} ] || {{ echo hh=none; exit 0; }}; touch {out}/cancelled; "
+            f"hh_end \"$(cat {out}/pid 2>/dev/null)\"; "
+            f"if [ $hh_is = none ]; then printf cancelled > {out}/state; fi; echo \"hh=$hh_is\"")

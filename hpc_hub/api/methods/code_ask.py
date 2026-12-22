@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 
 from ...agents import ask_all, catalog
 from ...code import asks
-from ...core import applog, remote
+from ...core import applog, noted, remote
 from ...core.text import message, t
 from ...terminals import tmux
 from ..hub import hub
@@ -174,7 +174,11 @@ def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
         raise ValueError(t("backend.code.askGone"))
     s = hub().connected(cluster)
     node = _node_of(s, id)
-    s.ssh.run(tmux.on(node, asks.cancel_command(id)), timeout=30)
+    got = noted.ask(s.ssh, asks.cancel_command(id), timeout=30, node=node)
+    if got.unreachable:
+        raise RuntimeError(t("backend.code.notReached", node=got.host))
+    if got.word == noted.OLD:
+        applog.note(f"code: {cluster}: ask {id} was started by an earlier version, so its agent ends by itself")
     return asdict(_fetch(cluster, id) or st)
 
 

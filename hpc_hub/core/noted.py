@@ -1,0 +1,123 @@
+"""Programs HPC Hub starts on a cluster and may have to stop later, from another command or another day.
+
+A process id alone names no program: each machine counts its own, and gives a number again once its program ended.
+So a note holds three things, "machine number start", and a program is only ever signalled where all three are the
+same (and its command line is the one HPC Hub started, where that is known). A cluster's home folder is shared, so
+the note can be read on any machine; ask() goes to the one it names."""
+
+import re
+import shlex
+import subprocess
+from dataclasses import dataclass
+
+from . import applog, remote_shell
+from .ssh import NODE_SSH
+
+HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+WORD = re.compile(r"^hh=(\S*)$", re.M)
+
+STOPPED, RUNNING, GONE, NONE = "stopped", "running", "gone", "none"
+OLD = "old"  # a note with a number only (an earlier HPC Hub's): nothing can be told from it
+ELSEWHERE = "elsewhere:"  # + the machine the note names: this one is another
+UNREACHABLE = "unreachable"
+
+# For sh and bash, with GNU or BSD tools, also under set -u. hh_at: when a program started, "" when it doesn't run
+# (boot and clock ticks where there is /proc, else ps' time). hh_note: the note. hh_same NOTE [WORDS]: is that
+# program running here, with WORDS in its command line? hh_is says what was found, hh_pid the number. hh_end: the
+# same, then it and its process group are asked to end. A program just started may not have its own command line
+# yet, so that is looked at a few times.
+SH = r'''hh_at() {
+  case ${1:-} in ''|0*|*[!0-9]*) return 0 ;; esac
+  if [ -r /proc/self/stat ]; then
+    hh_st=$(cat "/proc/$1/stat" 2>/dev/null); hh_st=${hh_st##*) }
+    case $hh_st in ''|Z*|X*) return 0 ;; esac
+    hh_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+    printf '%s\n' "$hh_st" | { read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hh_t _; echo "$hh_boot-$hh_t"; }
+  else
+    hh_st=$(LC_ALL=C TZ=UTC0 ps -o stat= -o lstart= -p "$1" 2>/dev/null)
+    printf '%s\n' "$hh_st" | { read -r hh_s hh_t; case $hh_s in ''|Z*) ;; *) echo "$hh_t" | tr -s ' ' _ ;; esac; }
+  fi
+}
+hh_args() {
+  if [ -r /proc/self/stat ]; then tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline"
+  else ps -ww -o args= -p "$1" 2>/dev/null; fi
+}
+hh_note() { echo "$(uname -n) $1 $(hh_at "$1")"; }
+hh_same() {
+  hh_is=none; hh_pid=
+  hh_host=$(printf '%s\n' "${1:-}" | { read -r hh_a _; echo "$hh_a"; })
+  hh_num=$(printf '%s\n' "${1:-}" | { read -r _ hh_a _; echo "$hh_a"; })
+  hh_when=$(printf '%s\n' "${1:-}" | { read -r _ _ hh_a _; echo "$hh_a"; })
+  [ -n "$hh_host" ] || return 1
+  if [ -z "$hh_num" ]; then hh_is=old; return 1; fi
+  if [ "$hh_host" != "$(uname -n)" ]; then hh_is=elsewhere:$hh_host; return 1; fi
+  hh_i=0
+  while :; do
+    hh_is=gone
+    [ -n "$hh_when" ] && [ "$(hh_at "$hh_num")" = "$hh_when" ] || return 1
+    case "$(hh_args "$hh_num")" in *"${2:-}"*) hh_is=running; hh_pid=$hh_num; return 0 ;; esac
+    hh_i=$((hh_i + 1)); [ "$hh_i" -lt 5 ] || return 1
+    sleep 0.2
+  done
+}
+hh_end() {
+  hh_same "$@" || return 1
+  if kill -TERM -- "-$hh_pid" 2>/dev/null || kill -TERM "$hh_pid" 2>/dev/null; then hh_is=stopped; return 0; fi
+  hh_is=gone; return 1
+}
+'''
+
+
+def node_line(node: str, command: str) -> str:
+    """The login node's line that runs command on node, whatever your login shell there is."""
+    return f"{NODE_SSH} {shlex.quote(node)} {shlex.quote(remote_shell.line(command))}"
+
+
+@dataclass
+class Answer:
+    word: str = ""  # one of the words above, "" when no machine answered as it should
+    host: str = ""  # the machine it is about, when it couldn't be reached
+    out: str = ""  # what the command printed, on the last machine that answered
+
+    @property
+    def unreachable(self) -> bool:
+        return self.word == UNREACHABLE
+
+
+def _said(res) -> str:
+    found = WORD.findall(res.stdout or "") if res is not None else []
+    return found[-1] if found else ""
+
+
+def ask(ssh, command: str, timeout: float = 30, node: str = "", login: bool = False) -> Answer:
+    """Run command (SH with a last line hh=$hh_is), then again on the machine its note names when that is another
+    one. It must do nothing where the answer is elsewhere. node: the machine it surely is, tried first and only
+    there. login: begin on the login node."""
+    def hop(host: str) -> Answer:
+        try:
+            res = ssh.on_login(node_line(host, command), timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as e:
+            applog.note(f"ssh: {host} couldn't be reached to look after a program there: {type(e).__name__}: {e}")
+            return Answer(UNREACHABLE, host)
+        word = _said(res)
+        if word.startswith(ELSEWHERE) or not word and res.returncode != 0:
+            applog.note(f"ssh: {host} couldn't be reached to look after a program there (exit code "
+                        f"{res.returncode}): {(res.stderr or word).strip()[:200]}")
+            return Answer(UNREACHABLE, host)
+        return Answer(word, host, res.stdout or "")
+
+    if node:
+        return hop(node)
+    out = ""
+    word = ""
+    for run in ([ssh.on_login] if login else [ssh.run, ssh.on_login]):
+        res = run(command, timeout=timeout)
+        word = _said(res)
+        out = res.stdout or ""
+        if not word.startswith(ELSEWHERE):
+            return Answer(word, "", out)
+    host = word[len(ELSEWHERE):]
+    if not HOST.fullmatch(host):
+        return Answer(UNREACHABLE, host, out)
+    got = hop(host)
+    return got if got.out else Answer(got.word, got.host, out)

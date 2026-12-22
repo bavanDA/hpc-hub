@@ -149,6 +149,9 @@ def profile_for(s: Schedule, base: ComputeProfile) -> ComputeProfile:
     return p
 
 
+MINE = '--user="$(id -un)"'  # jobs of this name that are yours
+
+
 def save_command(s: Schedule, settings: AgentSettings, profile: ComputeProfile) -> str:
     """Write the schedule's files, then (re)queue it: cancel the waiting job, submit for the next time."""
     agent = BY_ID[s.agent]
@@ -160,7 +163,7 @@ def save_command(s: Schedule, settings: AgentSettings, profile: ComputeProfile) 
         f"printf %s {shlex.quote(meta)} > {d}/schedule.json",
         f"printf %s {shlex.quote(s.task)} > {d}/task.md",
         f"printf %s {shlex.quote(script(s, agent, settings, profile))} > {d}/run.sbatch",
-        f"scancel --quiet --state=PENDING --name={shlex.quote(s.job_name)} 2>/dev/null; true",
+        f"scancel --quiet --state=PENDING --name={shlex.quote(s.job_name)} {MINE} 2>/dev/null; true",
     ]
     if s.enabled:
         days = " ".join(str(x) for x in (s.days or range(1, 8)))
@@ -177,7 +180,7 @@ def run_now_command(name: str) -> str:
 
 
 def delete_command(s: Schedule) -> str:
-    return f"scancel --quiet --name={shlex.quote(s.job_name)} 2>/dev/null; rm -rf {folder_of(s.name)}"
+    return f"scancel --quiet --name={shlex.quote(s.job_name)} {MINE} 2>/dev/null; rm -rf {folder_of(s.name)}"
 
 
 LIST = (f'for d in "$HOME"/{ROOT}/*/; do [ -f "$d/schedule.json" ] || continue; '
