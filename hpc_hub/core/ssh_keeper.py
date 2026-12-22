@@ -1094,6 +1094,7 @@ class KeeperServer:
             self._busy += 1
             try:
                 await self._dispatch(op, req, reader, writer)
+                await ssh_async._last_words(reader, writer)  # still busy: a draining keeper ends only after them
             finally:
                 self._busy -= 1
                 self._touch()

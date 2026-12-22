@@ -2,6 +2,7 @@
 (tests/fake_sshd.py)."""
 
 import asyncio
+import json
 import shutil
 import socket
 import subprocess
@@ -841,6 +842,76 @@ def test_a_program_of_an_older_hpc_hub_is_told_to_reopen_it(master):
     assert old.returncode != 0 and b"hi" not in old.stdout
     assert b"older HPC Hub" in old.stderr and b"open it again" in old.stderr, old.stderr
     assert any("older HPC Hub" in line for line in master.lines), master.lines
+
+
+# -- the bridge's last words arrive: a program still sending its input when the bridge ends must not be reset ----------
+# On Windows a reset drops what the program had not read yet: once the refusal above never arrived (2026-12-22).
+
+def _ask_bridge(port: int, token: str, op: str, *args: str) -> socket.socket:
+    s = socket.create_connection(("127.0.0.1", port), timeout=20)
+    s.sendall(json.dumps({"token": token, "op": op, "args": args}).encode() + b"\n")
+    return s
+
+
+def _sends_on(s: socket.socket) -> bool:
+    """Input sent after the bridge answered, for a moment: whether the connection takes it, without a reset."""
+    try:
+        for _ in range(10):
+            s.sendall(ssh_bridge.frame(b"i", b"more"))
+            time.sleep(0.02)
+    except OSError:
+        return False
+    return True
+
+
+def _rest(s: socket.socket) -> bytes:
+    got = b""
+    while data := s.recv(65536):
+        got += data
+    return got
+
+
+@pytest.mark.parametrize(("what", "says", "code"), [
+    ("older app", b"open it again", b"255"), ("not connected", b"Not connected", b"255"),
+    ("unknown", b"Unknown request what", b"2"), ("done", b"hi", b"3"), ("refused", ssh.REFUSED.encode(), b"255")])
+def test_the_bridges_last_words_arrive_while_a_program_still_sends(master, monkeypatch, what, says, code):
+    token = ssh_async.TOKEN if what == "older app" else ssh_bridge.one_time(ssh_async.TOKEN)
+    real = master._conn
+    if what == "not connected":
+        monkeypatch.setattr(master, "_conn", None)
+    if what == "refused":
+        async def no(*_a, **_k):
+            raise asyncssh.ChannelOpenError(asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, "open failed")
+        monkeypatch.setattr(ssh_async, "_process", no)
+    with _ask_bridge(master._port, token, *(("what",) if what == "unknown" else ("exec", "echo hi; exit 3"))) as s:
+        first = s.recv(1)  # it answered, so it is about to end
+        time.sleep(0.5)
+        assert _sends_on(s), "the bridge reset the connection"
+        got = first + _rest(s)
+    monkeypatch.setattr(master, "_conn", real)
+    assert says in got and got.endswith(ssh_bridge.frame(b"x", code)), got
+
+
+def test_the_bridge_waits_only_a_while_for_a_program_that_never_ends(master, monkeypatch):
+    monkeypatch.setattr(ssh_async, "LAST_WORDS_S", 0.5)
+    with _ask_bridge(master._port, ssh_bridge.one_time(ssh_async.TOKEN), "what") as s:
+        s.recv(1)
+        began = time.monotonic()
+        while _sends_on(s) and time.monotonic() - began < 15:
+            pass
+        assert time.monotonic() - began < 15
+
+
+def test_a_program_without_a_token_gets_nothing_and_isnt_waited_for(master):
+    with _ask_bridge(master._port, "x" * 64, "exec", "echo hi") as s:
+        began = time.monotonic()
+        try:
+            got = _rest(s)
+        except ConnectionError:  # closed with its request unread
+            got = b""
+        assert got == b"" and time.monotonic() - began < ssh_async.LAST_WORDS_S / 2
+        time.sleep(0.2)
+        assert not _sends_on(s)  # closed, not only its sending side
 
 
 # -- a busy login: the server refuses a session past its MaxSessions (2026-12-21 report) -----------------------------

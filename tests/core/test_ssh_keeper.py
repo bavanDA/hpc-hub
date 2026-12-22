@@ -170,6 +170,51 @@ def test_keeper_bridge_forward_pty_and_sleep_pace(sshd, keeper, tmp_path):
         m.stop()
 
 
+def _ask_keeper(state_path: Path, **req) -> socket.socket:
+    state = ssh_keeper._live_state(state_path)
+    s = socket.create_connection(("127.0.0.1", state["port"]), timeout=20)
+    s.sendall(json.dumps({"token": state["token"], **req}).encode() + b"\n")
+    return s
+
+
+@pytest.mark.parametrize("what", ["the terminal ends", "no such login"])
+def test_a_terminals_last_words_arrive_while_someone_types(sshd, keeper, what):
+    """The connection isn't reset: on Windows that drops what the app had not read yet."""
+    from tests.core.test_ssh_async import _rest, _sends_on
+    _, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        cluster = "t" if what == "the terminal ends" else "other"
+        with _ask_keeper(state_path, op="pty", cluster=cluster, command="tmux attach -t x", cols=90, rows=25) as s:
+            got = s.recv(1)
+            if cluster == "t":
+                while b"pty xterm-256color 90x25" not in got:
+                    got += s.recv(65536)
+                s.sendall(ssh_bridge.frame(b"i", b"exit\n"))
+            time.sleep(0.5)
+            assert _sends_on(s), "the keeper reset the connection"
+            got += _rest(s)
+        assert got.endswith(ssh_bridge.frame(b"x", b"3")) if cluster == "t" else b'"error"' in got, got
+    finally:
+        m.stop()
+
+
+def test_a_program_without_the_keepers_token_gets_nothing_and_isnt_waited_for(keeper):
+    from tests.core.test_ssh_async import _rest, _sends_on
+    _, state_path = keeper
+    began = time.monotonic()
+    with _ask_keeper(state_path, token="x" * 64, op="ping") as s:
+        try:
+            got = _rest(s)
+        except ConnectionError:  # closed with its request unread
+            got = b""
+        assert got == b"" and time.monotonic() - began < ssh_async.LAST_WORDS_S / 2
+        time.sleep(0.2)
+        assert not _sends_on(s)  # closed, not only its sending side
+
+
 def test_the_keeper_gives_a_stream_to_a_command(sshd, keeper):
     from tests.core.test_ssh_async import stream_both_ways
     _, state_path = keeper

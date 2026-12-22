@@ -53,6 +53,7 @@ TOKEN = secrets.token_hex(16)
 LINE_LIMIT = 16 * 1024 * 1024  # a request line: a command can be longer than asyncio's 64 KiB default
 # what a request may send before its token is checked: a program without HPC Hub's token gets no 16 MiB line read
 AUTH_LIMIT = 4096
+LAST_WORDS_S = 10.0  # how long the bridge waits for a program of ours to read its answer to the end
 _TOKEN_HEAD = re.compile(rb'\s*\{\s*"token"\s*:\s*"([^"\\]*)"')  # how json.dumps starts every request of ours
 AUTH = "publickey,keyboard-interactive,password"
 SHELL = "exec bash --norc --noprofile"
@@ -218,6 +219,23 @@ async def read_request(reader: asyncio.StreamReader, token: str | Callable[[byte
         return None
     req = json.loads(head + await reader.readline())
     return req if isinstance(req, dict) else None
+
+
+async def _last_words(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """Before a socket of the bridge or the SSH keeper is closed: ends only our side, then reads on, and drops it,
+    until the program closes its own (it does once it read our exit code), for at most LAST_WORDS_S. A socket closed
+    while the program still sends its input is reset, and on Windows the program then loses what it had not read yet:
+    a refusal, the end of a command's output, its exit code."""
+    await asyncio.sleep(0)  # a task that read here and was cancelled just now lets go of the reader
+
+    async def rest() -> None:
+        writer.write_eof()  # goes after everything written before
+        while await reader.read(65536):
+            pass
+    try:
+        await asyncio.wait_for(rest(), LAST_WORDS_S)
+    except (OSError, TimeoutError):  # quiet: the program went away, or took its time: closed now either way
+        pass
 
 
 def soon(fn: Callable, *args) -> None:
@@ -1022,27 +1040,39 @@ class AsyncSshMaster(SshMaster):
 
     async def _serve_bridge(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
+            if await self._answer_bridge(reader, writer):
+                await _last_words(reader, writer)
+        finally:
+            writer.close()
+
+    async def _answer_bridge(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bool:
+        """Whether the program at the other end had a token of ours, so what it was told must reach it."""
+        ours = []
+        try:
             sock = writer.get_extra_info("socket")
             # its token, too, below; the owner beside the loop (lsof can take seconds)
             if sock is None or not await loopback.sock_yours(sock, "ssh bridge"):
-                return
+                return False
             older = []
 
             def check(got: bytes) -> bool:  # an HPC Hub from before one-time tokens brings this bridge's own token
                 if hmac.compare_digest(got, self._one_time.token.encode()):
                     older.append(True)
+                    ours.append(True)
                     return False
-                return self._one_time(got)
+                if good := self._one_time(got):
+                    ours.append(True)
+                return good
             header = await asyncio.wait_for(read_request(reader, check), 10)
             if header is None and older:  # it has the token, so it is HPC Hub's: it is told, though still refused
                 said = t("backend.ssh.olderApp")
                 self.log(f"ssh: {said}")
                 writer.write(ssh_bridge.frame(b"e", f"{said}\n".encode()) + ssh_bridge.frame(b"x", b"255"))
                 await writer.drain()
-                return
+                return True
             if header is None:
                 self.log("ssh: a local program without HPC Hub's token asked to use the connection: refused")
-                return
+                return False
             op, args, conn = header.get("op"), [str(a) for a in header.get("args") or []], self._conn
             if conn is None:
                 writer.write(ssh_bridge.frame(b"e", b"Not connected to the cluster\n"))
@@ -1063,8 +1093,7 @@ class AsyncSshMaster(SshMaster):
             pass
         except (OSError, ValueError, TimeoutError, asyncssh.Error) as e:
             self.log(f"ssh: a command through the connection broke: {type(e).__name__}: {e}")
-        finally:
-            writer.close()
+        return bool(ours)
 
     @staticmethod
     async def _bridge_exec(conn, command: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> int:
@@ -1114,6 +1143,7 @@ class AsyncSshMaster(SshMaster):
             proc.close()
         finally:
             feeder.cancel()
+            await asyncio.wait({feeder})  # it no longer reads: _last_words does
         return 255 if proc.exit_status is None else proc.exit_status
 
     @staticmethod

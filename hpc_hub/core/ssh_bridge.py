@@ -152,14 +152,22 @@ def main(args: list[str]) -> int:
     with sock:
         sock.settimeout(None)
         header = {"token": os.environ.get(TOKEN_ENV, ""), "op": op, "args": rest}
-        sock.sendall(json.dumps(header).encode() + b"\n")
+        try:
+            sock.sendall(json.dumps(header).encode() + b"\n")
+        except OSError:  # quiet: the backend closed already; what it said, or that it broke, is said below
+            pass
         if op in ("exec", "get"):  # get: anything there stops it
             threading.Thread(target=_pump_stdin, args=(sock,), daemon=True).start()
         out, reader = sys.stdout.buffer, sock.makefile("rb")
-        try:
-            while len(head := reader.read(HEAD.size)) == HEAD.size:
+        while True:
+            try:
+                if len(head := reader.read(HEAD.size)) < HEAD.size:
+                    break
                 kind, size = HEAD.unpack(head)
                 data = reader.read(size)
+            except OSError:  # quiet: the backend went away: said below
+                break
+            try:
                 if kind == b"o":
                     out.write(data)
                     out.flush()
@@ -168,8 +176,8 @@ def main(args: list[str]) -> int:
                     err.flush()
                 elif kind == b"x":
                     return int(data or b"255")
-        except OSError:  # quiet: our reader went away (a closed pipe) or the backend did; 255 says so
-            return 255
+            except OSError:  # quiet: our reader went away (a closed pipe); 255 says so
+                return 255
     err.write(b"connection to the cluster broke\n")
     return 255
 
