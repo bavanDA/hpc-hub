@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, ssh_bridge, stall
-from ..core.file_names import quote, text
+from ..core.file_names import quote, shown_name, text
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import message, t, tn
@@ -107,7 +107,7 @@ def links_out(ssh: SshMaster, src: str, skip: list[str] | None, same_cluster: bo
 def links_note(ssh: SshMaster, src: str, skip: list[str] | None, same_cluster: bool,
                via_globus: bool = False) -> str:
     """What to say after a copy about the links in it that lead to something the copy doesn't have; "" for none."""
-    name = posixpath.basename(src.rstrip("/"))
+    name = shown_name(posixpath.basename(src.rstrip("/")))
     try:
         found = links_out(ssh, src, skip, same_cluster, via_globus)
     except (TransferError, ValueError, OSError, subprocess.SubprocessError) as e:

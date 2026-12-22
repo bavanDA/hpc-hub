@@ -1,10 +1,12 @@
 """Uploads and downloads over SFTP: a file, or a folder with all that is in it (AsyncSshMaster._bridge_copy).
 
 Links: this computer may not know links, and a link to /project/... means nothing here, so a link is followed and what
-it points to is copied, wherever that is. Not copied, but named in what copy() answers, so the page never says all of
-it came over: a link that points to nothing, a link back to a folder it is in (it would never end), and what is no
-file at all (a socket, a pipe). A file on the cluster that can't be read doesn't stop the others either; it is in
-`failed`, and the download ends as an error that says which."""
+it points to is copied, wherever that is. One that led out of the folder is named in what copy() answers, with where it
+led. Not copied, but named too, so the page never says all of it came over: a link that points to nothing, a link back
+to a folder it is in (it would never end), and what is no file at all (a socket, a pipe). A file on the cluster that
+can't be read doesn't stop the others either; it is in `failed`, and the download ends as an error that says which.
+Each file here gets its name when its turn comes, and one that isn't finished when a copy ends is taken away: what is
+here is whole."""
 
 import asyncio
 import json
@@ -30,8 +32,15 @@ class Left:
     links: list[str] = field(default_factory=list)  # to nothing, back to a folder around them, or no file at all
     failed: list[str] = field(default_factory=list)  # couldn't be read
     why: str = ""  # the first failure
+    followed: list[str] = field(default_factory=list)  # "link → where it leads": out of the folder, and copied
     links_count: int = 0
     failed_count: int = 0
+    followed_count: int = 0
+
+    def follow(self, name: str, to: str) -> None:
+        self.followed_count += 1
+        if len(self.followed) < NAMED:
+            self.followed.append(f"{name} → {to}")
 
     def link(self, name: str) -> None:
         self.links_count += 1
@@ -46,7 +55,8 @@ class Left:
 
     def line(self) -> str:
         """For stderr; "" when all came over."""
-        return f"{MARK}{json.dumps(asdict(self))}\n" if self.links_count or self.failed_count else ""
+        return f"{MARK}{json.dumps(asdict(self))}\n" if (self.links_count or self.failed_count
+                                                            or self.followed_count) else ""
 
 
 def left_of(err: str) -> tuple[Left, str]:
@@ -119,17 +129,19 @@ async def copy(sftp, src: str, dst: str, upload: bool, moved: Callable) -> Left:
             target = os.path.join(dst, here(posixpath.basename(src.rstrip("/"))) or "_")
     left, room = Left(), asyncio.Semaphore(AT_ONCE)
 
-    async def one(path, to, name: str) -> None:
+    async def one(path, into, entry, name: str) -> None:
         async with room:
+            if upload:  # when the cluster takes no more it ends: nothing of an upload is kept
+                await sftp.put(path, posixpath.join(into, raw(entry)), follow_symlinks=True, progress_handler=moved)
+                return
+            to = _free(into, entry, lambda p: open(p, "xb").close())
             try:
-                await (sftp.put if upload else sftp.get)(path, to, follow_symlinks=True, progress_handler=moved)
-            except GONE:
-                raise
-            except asyncssh.SFTPError as e:
-                if upload:  # the cluster took no more: nothing of an upload is kept
+                await sftp.get(path, to, follow_symlinks=True, progress_handler=moved)
+            except BaseException as e:
+                _drop(to)
+                if isinstance(e, GONE) or not isinstance(e, asyncssh.SFTPError):
                     raise
                 left.fail(name, e)
-                _drop(to)
 
     async def folder(path, to, name: str, around: list) -> None:
         """around: the real path of each folder being copied, from the top to this one."""
@@ -155,16 +167,17 @@ async def copy(sftp, src: str, dst: str, upload: bool, moved: Callable) -> Left:
                     raise
                 except (asyncssh.SFTPError, OSError):  # quiet: a link to nothing (or in a circle), named in the answer
                     kind = ""
-                if kind == "d" and any((a + source.sep).startswith(real.rstrip(source.sep) + source.sep)
-                                       for a in around):
+                if kind == "d" and any(_inside(a, real, source.sep) for a in around):
                     kind = ""
+                if kind and not _inside(real, around[0], source.sep):
+                    left.follow(shown, real if upload else text(real))
             if kind == "d":
                 await folder(inner, await make_folder(to, entry), shown, [*around, real])
             elif kind == "f":
-                jobs.append(one(inner, new_file(to, entry), shown))
+                jobs.append((inner, to, entry, shown))
             else:
                 left.link(shown)
-        await asyncio.gather(*jobs)
+        await _all([one(*j) for j in jobs])
 
     async def make_folder(into, entry):
         if upload:
@@ -173,15 +186,34 @@ async def copy(sftp, src: str, dst: str, upload: bool, moved: Callable) -> Left:
             return made
         return _free(into, entry, os.mkdir)
 
-    def new_file(into, entry):
-        return posixpath.join(into, raw(entry)) if upload else _free(into, entry, lambda p: open(p, "xb").close())
-
     if not (os.path.isdir(top) if upload else await source.kind(top) == "d"):
-        await (sftp.put if upload else sftp.get)(top, target, follow_symlinks=True, progress_handler=moved)
+        new = not upload and not os.path.lexists(target)
+        try:
+            await (sftp.put if upload else sftp.get)(top, target, follow_symlinks=True, progress_handler=moved)
+        except BaseException:
+            if new:
+                _drop(target)
+            raise
         return left
     await sftp.mkdir(target) if upload else os.mkdir(target)
     await folder(top, target, "", [await source.real(top)])
     return left
+
+
+def _inside(path, folder, sep) -> bool:
+    return (path.rstrip(sep) + sep).startswith(folder.rstrip(sep) + sep)
+
+
+async def _all(jobs: list) -> None:
+    """All of them; at the first error, or when this is stopped, the others are stopped and have ended too."""
+    tasks = [asyncio.ensure_future(j) for j in jobs]
+    try:
+        await asyncio.gather(*tasks)
+    except BaseException:
+        for x in tasks:
+            x.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
 
 
 def _free(into: str, entry: bytes, make: Callable[[str], None]) -> str:
@@ -200,7 +232,7 @@ def _free(into: str, entry: bytes, make: Callable[[str], None]) -> str:
 
 
 def _drop(path: str) -> None:
-    """Take away the empty or half file of one that couldn't be read."""
+    """Take away the empty or half file of one that didn't come over whole."""
     try:
         os.remove(path)
     except OSError:  # quiet: it is said to have failed, whatever is left of it

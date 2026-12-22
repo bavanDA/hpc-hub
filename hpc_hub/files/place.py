@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, ssh_bridge
-from ..core.file_names import quote, text
+from ..core.file_names import quote, shown_name, text
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t, tn
@@ -41,7 +41,7 @@ def answer_ok(answer: str) -> str:
 def listed(names: list[str], count: int = 0) -> str:
     """"a, b, c and 4 more" (count: how many there are when names holds only some)."""
     more = max(count, len(names)) - len(names[:NAMED])
-    shown = ", ".join(names[:NAMED])
+    shown = ", ".join(shown_name(n) for n in names[:NAMED])
     return tn("backend.files.andMore", more, names=shown) if more else shown
 
 

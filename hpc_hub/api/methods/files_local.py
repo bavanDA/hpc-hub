@@ -4,10 +4,12 @@ the same transfer list as the copies of files_copy.py."""
 import os
 import posixpath
 import shutil
+import tempfile
+import time
 from pathlib import Path
 
-from ...core import config, downloads, stall, text
-from ...core.file_names import BAD_IN_NAME, WINDOWS_DEVICES, here, own_name  # noqa: F401 - own_name: tests
+from ...core import applog, config, downloads, stall, text
+from ...core.file_names import BAD_IN_NAME, WINDOWS_DEVICES, here, own_name, shown_name  # noqa: F401 - own_name: tests
 from ...core.ssh_copy import Left, left_of
 from ...files import local_clipboard, place, remote_fs, transfer
 from ...files.status import size_text
@@ -56,11 +58,15 @@ def safe_name(name: str) -> str:
     return "" if name.strip("._ ") == "" else name
 
 
-def _remove(path: Path) -> None:
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path, ignore_errors=True)
-    else:
-        path.unlink(missing_ok=True)
+def _remove(folder: Path, seconds: float = 5) -> None:
+    """Take a hidden folder away. A copy that was stopped may still be ending: until it has, look again."""
+    end = time.monotonic() + seconds
+    while folder.exists():
+        shutil.rmtree(folder, ignore_errors=True)
+        if time.monotonic() > end:
+            applog.note(f"files: {folder} couldn't be taken away")
+            return
+        time.sleep(0.1)
 
 
 def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upload: str = "", log=None) -> Left:
@@ -82,9 +88,16 @@ def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upl
     return left
 
 
-def _left_links(name: str, left: Left) -> str:
-    return text.tn("backend.files.leftLinks", left.links_count, name=name,
-                   links=place.listed(left.links, left.links_count))
+def _links(name: str, left: Left) -> str:
+    """What to say about the links in a copied folder: what they brought along from elsewhere, and what they didn't."""
+    name, said = shown_name(name), []
+    if left.followed_count:
+        said.append(text.tn("backend.files.followedLinks", left.followed_count, name=name,
+                            links=place.listed(left.followed, left.followed_count)))
+    if left.links_count:
+        said.append(text.tn("backend.files.leftLinks", left.links_count, name=name,
+                            links=place.listed(left.links, left.links_count)))
+    return said[0] if len(said) == 1 else ". ".join(said)
 
 
 @method("files.here_folder")
@@ -172,8 +185,8 @@ def upload(cluster: str, local_paths: list[str], remote_dir: str, answers: dict[
                      lambda target=target: transfer.arrived(ssh, target), REMOTE_EVERY, sum(sizes[:i]),
                      upload=path.name, log=getattr(ssh, "log", None))
                 stage.place(path.name, answer)
-                if got.links_count:
-                    t.note = " ".join(x for x in (t.note, _left_links(path.name, got)) if x)
+                if said := _links(path.name, got):
+                    t.note = ". ".join(x for x in (t.note, said) if x)
                 p.done = sum(sizes[:i + 1])
                 emit(t)
         t.status = t.note or text.t("backend.files.doneSize", size=size_text(p.total))
@@ -199,18 +212,30 @@ def download(cluster: str, remote_path: str, local_dir: str, name: str = "") -> 
         t.progress.total = transfer.total_size(ssh, remote_path)
         t.status = ""
         emit(t)
+        # it lands in a hidden folder first: nothing half-made ever has a real name
+        aside = Path(tempfile.mkdtemp(prefix=".hpchub-new-", dir=folder))
+        got = aside / name
+
+        def finish() -> Path:
+            to = free_name(folder, name)
+            os.rename(got, to)
+            return to
         try:
-            left = _scp(t, ssh.copy_argv(":" + remote_path, str(target)), lambda: local_size(target), LOCAL_EVERY)
-        except Exception:
-            if t.progress.cancelled.is_set():  # no half files left behind
-                _remove(target)
-            raise
-        t.progress.done = local_size(target)
-        if left.failed_count:  # the rest is kept: it may be hours of copying
+            try:
+                left = _scp(t, ssh.copy_argv(":" + remote_path, str(got)), lambda: local_size(got), LOCAL_EVERY)
+            except remote_fs.FsError as e:  # it broke off; its whole files are kept: it may be hours of copying
+                if not getattr(ssh, "keeps_whole_files", False) or not got.is_dir() or not local_size(got):
+                    raise
+                raise remote_fs.FsError(text.t("backend.files.brokeOff", error=e, path=str(finish()))) from e
+            t.progress.done = local_size(got)
+            to = finish()
+        finally:
+            _remove(aside)
+        t.note = _links(name, left)
+        if left.failed_count:
             raise remote_fs.FsError(text.tn("backend.files.someNotRead", left.failed_count, error=left.why,
-                                            names=place.listed(left.failed, left.failed_count), path=str(target)))
-        t.note = _left_links(name, left) if left.links_count else ""
-        t.status = t.note or text.t("backend.files.doneSizeWhere", size=size_text(t.progress.done), path=str(target))
+                                            names=place.listed(left.failed, left.failed_count), path=str(to)))
+        t.status = t.note or text.t("backend.files.doneSizeWhere", size=size_text(t.progress.done), path=str(to))
 
     t = start(text.t("backend.files.downloadTitle", name=name, cluster=s.cfg.short_name), "laptop", work, name=name,
               local="download")

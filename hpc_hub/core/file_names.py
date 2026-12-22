@@ -2,6 +2,7 @@
 old Windows archive) are kept in Python's text as surrogates (os.fsdecode does the same), so the name goes back to the
 cluster as it is instead of as another one that isn't there."""
 
+import json
 import re
 import shlex
 import sys
@@ -17,6 +18,18 @@ def text(raw: bytes) -> str:
 
 def raw(name: str) -> bytes:
     return name.encode("utf-8", "surrogateescape")
+
+
+# control characters, and those that turn the direction of the text after them
+UNSEEN = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]")
+
+
+def shown_name(name: str) -> str:
+    """A file's name for a message: as it is, or, when it holds a control or direction character, quoted with that
+    character escaped (a\\nb), so it can't read as another name."""
+    if not UNSEEN.search(name):
+        return name
+    return UNSEEN.sub(lambda m: f"\\u{ord(m[0]):04x}", json.dumps(name, ensure_ascii=False))
 
 
 def quote(path: str) -> str:

@@ -78,6 +78,8 @@ def _refused(e: BaseException) -> bool:
 
 async def _process(conn, *args, **kwargs) -> "asyncssh.SSHClientProcess":
     """conn.create_process, waiting REFUSED_WAITS for a free session while the server refuses one."""
+    for a in args:
+        a.encode()  # one that can't be sent fails here: later the session would already be open, and stay so
     for pause in REFUSED_WAITS:
         try:
             return await conn.create_process(*args, **kwargs)
@@ -643,6 +645,8 @@ class AsyncSshMaster(SshMaster):
             return [CHANNEL, self.cfg.id, command or ""]
         return ssh_bridge.argv(self._port, "exec", self.wrap(command) if command else "")
 
+    keeps_whole_files = True  # a download that breaks off leaves only files that are whole (ssh_copy.py)
+
     def copy_argv(self, src: str, dst: str) -> list[str]:
         """Like scp -r src dst (remote paths written as ':path'), over SFTP on this connection."""
         return ssh_bridge.argv(self._port, "copy", src, dst)
@@ -678,6 +682,7 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _exec(conn, command: str, timeout: float) -> tuple[int, bytes, bytes]:
+        command.encode()  # as in _process
         proc = await conn.create_process(command, encoding=None, stdin=asyncssh.DEVNULL)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
@@ -829,6 +834,7 @@ class AsyncSshMaster(SshMaster):
                     break
                 if reader.at_eof():  # the local program was stopped (cancel, or its own stall guard)
                     job.cancel()
+                    await asyncio.wait({job}, timeout=2)  # it takes its unfinished files away
                     log(f"ssh: a copy of {name} stopped: its local program went away")
                     return 255
                 if upload and watch.stalled():

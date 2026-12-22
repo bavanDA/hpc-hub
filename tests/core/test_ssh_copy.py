@@ -1,16 +1,18 @@
 """Uploads and downloads of folders with links, unreadable files and odd names in them: all that can come over does,
 the rest is named, and nothing runs in circles."""
 
+import asyncio
 import json
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("asyncssh")
 
-from hpc_hub.core import file_names, ssh_bridge  # noqa: E402
+from hpc_hub.core import file_names, ssh_async, ssh_bridge, ssh_copy  # noqa: E402
 from hpc_hub.core.ssh_copy import MARK, Left, _free, left_of  # noqa: E402
 from tests.core.test_ssh_async import answers, login  # noqa: E402
 
@@ -126,6 +128,83 @@ def test_what_was_left_out_survives_the_trip():
     back, rest = left_of("first\n" + left.line() + "last\n")
     assert back == left and back.links_count == 50 and len(back.links) == 20 and rest == "first\nlast"
     assert Left().line() == "" and json.loads(left.line().removeprefix(MARK))["failed_count"] == 1
+
+
+class _Sftp:
+    """A folder of 200 files, each "whole"; the 10th to be read ends the copy as `end` says, half of it written."""
+    def __init__(self, end):
+        self.end, self.gets = end, 0
+
+    async def scandir(self, _path):
+        file = SimpleNamespace(type=ssh_copy.constants.FILEXFER_TYPE_REGULAR)
+        for i in range(200):
+            yield SimpleNamespace(filename=b"f%d" % i, attrs=file)
+
+    async def stat(self, _path):
+        return SimpleNamespace(type=ssh_copy.constants.FILEXFER_TYPE_DIRECTORY)
+
+    async def realpath(self, path):
+        return path
+
+    async def get(self, _path, to, **_kw):
+        self.gets += 1
+        n = self.gets
+        with open(to, "w") as f:
+            f.write("wh")
+            f.flush()
+            await asyncio.sleep(0)
+            if n == 10:
+                await self.end()
+            if n > 10:
+                await asyncio.sleep(30)
+            f.write("ole")
+
+
+@pytest.mark.parametrize("how", ["the connection", "a full disk", "cancel"])
+def test_a_download_that_ends_early_leaves_only_whole_files(tmp_path, how):
+    async def go():
+        async def end():
+            if how == "the connection":
+                raise ssh_copy.GONE[1]("gone")
+            if how == "a full disk":
+                raise OSError(28, "No space left on device")
+            job.cancel()
+            await asyncio.sleep(30)
+        job = asyncio.ensure_future(ssh_copy.copy(_Sftp(end), "/data", str(tmp_path / "got"), False, None))
+        with pytest.raises((Exception, asyncio.CancelledError)):
+            await job
+        return tree(tmp_path / "got")  # at once: nothing goes on behind it
+    got = asyncio.run(go())
+    assert 6 <= len(got) <= 9 and set(got.values()) == {"whole"}
+
+
+def test_a_copy_names_the_links_that_lead_out_of_the_folder(master, sshd, tmp_path):
+    _with_links(sshd.root / "data", sshd.root / "out")
+    down = _copy(master, ":/data", str(tmp_path / "got"))[1]
+    assert (down.followed_count, down.followed) == (1, ["far → /out"])
+    (sshd.root / "in").mkdir()
+    _with_links(tmp_path / "data", tmp_path / "out")
+    up = _copy(master, str(tmp_path / "data"), ":/in/")[1]
+    assert up.followed == [f"far → {os.path.realpath(tmp_path / 'out')}"]
+
+
+def test_a_command_that_cant_be_sent_takes_no_session():
+    class Conn:
+        opened = 0
+
+        async def create_process(self, *_a, **_kw):
+            self.opened += 1
+            raise OSError("opened")
+    conn = Conn()
+    for run in (ssh_async._process(conn, "cd r\udce9"), ssh_async.AsyncSshMaster._exec(conn, "cd r\udce9", 5)):
+        with pytest.raises(UnicodeEncodeError):
+            asyncio.run(run)
+    assert conn.opened == 0
+
+
+def test_a_name_in_a_message_shows_what_it_is():
+    assert file_names.shown_name("a b\"é.txt") == "a b\"é.txt"
+    assert file_names.shown_name("x\u202egnp.exe\n\x1b[31m") == '"x\\u202egnp.exe\\n\\u001b[31m"'
 
 
 def test_quoting_gives_the_shell_the_same_bytes():

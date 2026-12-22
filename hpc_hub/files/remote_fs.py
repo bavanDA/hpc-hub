@@ -1,7 +1,6 @@
 """Files on a cluster, through the SSH master: list, read, write, zip, copy."""
 
 import base64
-import json
 import os
 import posixpath
 import re
@@ -13,7 +12,7 @@ from dataclasses import dataclass
 from typing import BinaryIO
 
 from ..core import applog, ssh_bridge, stall
-from ..core.file_names import quote, text
+from ..core.file_names import quote, shown_name, text
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -358,14 +357,6 @@ def move(ssh: SshMaster, paths: list[str], folder: str) -> list[str]:
     why = {"taken": "backend.files.alreadyThere", "inside": "backend.files.cantGoInside"}
     items = out.split("\0")
     return [t(why[kind], name=shown_name(name)) for kind, name in zip(items[::2], items[1::2]) if kind in why]
-
-
-def shown_name(name: str) -> str:
-    """A file's name for a message: as it is, or, when it holds a control character (a newline, a tab...), quoted
-    with that character escaped (a\\nb), so it can't read as another name."""
-    if not any(c < " " or c == "\x7f" for c in name):
-        return name
-    return json.dumps(name, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def remove(ssh: SshMaster, path: str) -> None:

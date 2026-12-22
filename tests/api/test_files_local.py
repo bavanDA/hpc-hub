@@ -146,6 +146,31 @@ def test_download_a_folder(h, tmp_path):
     assert (tmp_path / "here" / "results" / "x.txt").read_text() == "x"
 
 
+def test_a_cancelled_download_leaves_nothing_while_its_copy_is_still_ending(h, tmp_path, monkeypatch):
+    late = """mkdir "$0"
+setsid bash -c 'for i in {1..40}; do echo x > "$0/$i"; sleep 0.02; done' "$0" > /dev/null 2>&1 &
+exec sleep 30"""  # goes on for a while after its program was stopped
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", late, b], raising=False)
+    (tmp_path / "d").mkdir()
+    got = files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))
+    time.sleep(0.4)
+    files_copy.cancel_transfer(got["id"])
+    assert _wait(h, got["id"])["error"] == "Cancelled"
+    time.sleep(1)
+    assert list((tmp_path / "here").iterdir()) == []
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_download_that_breaks_off_keeps_only_whole_files_and_says_where(h, tmp_path, monkeypatch, whole):
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: [
+        "bash", "-c", 'mkdir "$0"; echo x > "$0/a"; echo gone >&2; exit 1', b], raising=False)
+    monkeypatch.setattr(h.s.ssh, "keeps_whole_files", whole, raising=False)
+    (tmp_path / "d").mkdir()
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))["id"])
+    assert t["error"].startswith("gone") and (str(tmp_path / "here" / "d") in t["error"]) == whole
+    assert [p.name for p in (tmp_path / "here").iterdir()] == (["d"] if whole else [])
+
+
 def test_cancel_stops_the_copy_and_drops_the_half_file(h, tmp_path, monkeypatch):
     src = tmp_path / "big.bin"
     src.write_text("x")
