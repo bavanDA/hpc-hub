@@ -270,3 +270,59 @@ pub fn is_elevated() -> bool {
     };
     ok != 0 && elevation.TokenIsElevated != 0
 }
+
+/// Windows' own System32 folder, from Windows itself. Not `%SystemRoot%`: install runs as admin with the
+/// environment of the user who allowed it, who can set that variable to a folder of their own.
+pub fn system_dir() -> std::path::PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return std::path::PathBuf::from(r"C:\Windows\System32");
+    }
+    std::path::PathBuf::from(OsString::from_wide(&buf[..n]))
+}
+
+/// Windows' own Program Files folder (FOLDERID_ProgramFiles), from Windows itself, not a name typed in here: the
+/// helper's folder is in it, beside the setup's (hpc_hub/connect/vpn_helper.py windows_stage).
+pub fn program_files() -> Result<std::path::PathBuf, String> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
+
+    let mut path: *mut u16 = null_mut();
+    let hr = unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, null_mut(), &mut path) };
+    let found = if hr == 0 && !path.is_null() {
+        let len = (0..).take_while(|&i| unsafe { *path.add(i) } != 0).count();
+        let wide = unsafe { std::slice::from_raw_parts(path, len) };
+        Ok(std::path::PathBuf::from(OsString::from_wide(wide)))
+    } else {
+        Err(format!("Windows didn't say where Program Files is (error {hr:#x})"))
+    };
+    unsafe { CoTaskMemFree(path.cast_const().cast()) };
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn program_files_comes_from_windows() {
+        let dir = super::program_files().unwrap();
+        assert!(dir.is_absolute() && dir.is_dir(), "{}", dir.display());
+        assert!(
+            super::system_dir().starts_with(dir.parent().unwrap()),
+            "{}",
+            dir.display()
+        );
+    }
+
+    #[test]
+    fn the_system_folder_comes_from_windows_and_has_its_programs() {
+        let dir = super::system_dir();
+        assert!(dir.is_absolute(), "{}", dir.display());
+        assert!(dir.join("icacls.exe").is_file(), "{}", dir.display());
+        assert!(dir.join("cmd.exe").is_file(), "{}", dir.display());
+    }
+}

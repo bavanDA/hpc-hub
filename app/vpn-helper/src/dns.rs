@@ -68,8 +68,8 @@ fn forget_rules(name: Option<&str>) {
     use std::process::{Command, Stdio};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let powershell = format!(r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe");
+    // System32 from Windows itself: %SystemRoot% is the environment of whoever allowed the prompt
+    let powershell = crate::windows::system_dir().join(r"WindowsPowerShell\v1.0\powershell.exe");
     let result = Command::new(powershell)
         .args([
             "-NoProfile",

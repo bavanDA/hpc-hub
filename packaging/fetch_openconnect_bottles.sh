@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The Homebrew bottles of a lock (packaging/vpn/openconnect-macos.json, made by packaging/openconnect_pins.py),
 # without Homebrew: each fetched from ghcr.io by its locked SHA-256 (the registry's blobs are content-addressed, so
-# an old bottle stays there), checked again here, and its listing checked to hold only <formula>/<version>/; only
-# when every one passes are they unpacked into CELLAR. Nothing of a bottle runs, and no Homebrew code does.
+# an old bottle stays there), checked again here, and its contents checked to be only <formula>/<version>/ (links
+# too: none points out of it); only when every one passes are they unpacked into CELLAR. Nothing of a bottle runs,
+# and no Homebrew code does.
 # The downloads stay in CELLAR.bottles.
 #
 #     bash packaging/fetch_openconnect_bottles.sh LOCK CELLAR      (fetch_openconnect_macos.sh)
@@ -34,15 +35,8 @@ while read -r name version sha repo; do
 	curl -fsSL --retry 3 -H "Authorization: Bearer QQ==" -o "$file" "$GHCR/$repo/blobs/sha256:$sha" ||
 		die "could not download the locked bottle of $name $version ($GHCR/$repo/blobs/sha256:$sha)"
 	[ "$(sha256 "$file")" = "$sha" ] || die "$name $version: the bottle does not have the locked SHA-256 ($sha)"
-	list=$(tar -tzf "$file") || die "$name $version: the bottle is not a .tar.gz"
-	# (here-strings: a pipe into grep -q fails under pipefail when grep stops reading early)
-	# . and + as themselves in the regexes below
-	f=${name//./\\.} v=${version//./\\.}
-	f=${f//+/\\+} v=${v//+/\\+}
-	grep -Eq "^$f/$v/" <<<"$list" || die "$name's bottle holds no $name/$version"
-	outside=$(grep -Ev "^$f/($v(/|\$)|\$)" <<<"$list" || true)
-	[ -z "$outside" ] || die "$name's bottle has files outside $name/$version: $(echo "$outside" | head -n 3)"
-	! grep -Eq '(^|/)\.\.(/|$)' <<<"$list" || die "$name's bottle has a .. path"
+	# only files, folders and links under <formula>/<version>/, each link pointing inside it, nothing setuid
+	python3 -I "$PINS" check-bottle "$file" "$name" "$version" || die "$name $version: the bottle is not as it should be"
 done <<<"$rows"
 
 mkdir -p "$CELLAR"

@@ -116,6 +116,9 @@ def test_picker_shows_latex_projects_and_saved_papers(h, tmp_path, monkeypatch):
     (home / "notes" / "draft" / "paper.tex").write_text("\\documentclass{article}\n")
     (home / "notes" / "draft" / "part.tex").write_text("no class here\n")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USER", "jdoe")  # on a cluster the search also goes to your own /scratch and /project folders
+    monkeypatch.delenv("SCRATCH", raising=False)
+    monkeypatch.delenv("PROJECT", raising=False)
     found = projects.scan("wulver")
     assert [(p["main"], p["title"], p["others"]) for p in found] == [("paper.tex", "notes / draft", 0)]
     got = projects.picker()

@@ -7,6 +7,8 @@ mod install;
 mod openconnect;
 mod protocol;
 mod server;
+mod sha256;
+mod stage;
 mod tunnel;
 #[cfg(unix)]
 mod unix;
@@ -23,10 +25,18 @@ use tunnel::Tunnels;
 
 /// Where things go on this platform (Linux has no install; tests pass --socket, --config and --dir).
 pub mod paths {
+    use std::path::PathBuf;
+
+    /// The helper's own folder: in Program Files as Windows names it (not always on C:), or macOS's admin-only
+    /// /Library/Application Support.
     #[cfg(windows)]
-    pub const DIR: &str = r"C:\Program Files\HPC Hub VPN";
+    pub fn dir() -> Result<PathBuf, String> {
+        Ok(crate::windows::program_files()?.join("HPC Hub VPN"))
+    }
     #[cfg(not(windows))]
-    pub const DIR: &str = "/Library/Application Support/HPC Hub VPN";
+    pub fn dir() -> Result<PathBuf, String> {
+        Ok(PathBuf::from("/Library/Application Support/HPC Hub VPN"))
+    }
     #[cfg(windows)]
     pub const ENDPOINT: &str = r"\\.\pipe\hpc-hub-vpn";
     #[cfg(not(windows))]
@@ -38,9 +48,11 @@ pub mod paths {
     pub const CONFIG: &str = "config.json";
 }
 
-const USAGE: &str =
-    "usage: hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>...] --from <dir>
+const USAGE: &str = "usage: hpc-hub-vpn-helper install --user <uid|SID> --gateway <host> [--gateway <host>...]
+           [--domain <dns suffix>...] [--pin <host>=pin-sha256:<base64>...] --from <dir>
+       hpc-hub-vpn-helper verify --from <dir>
        hpc-hub-vpn-helper uninstall
+       hpc-hub-vpn-helper clean
        hpc-hub-vpn-helper serve [--socket <path>] [--config <path>] [--dir <install dir>]
        hpc-hub-vpn-helper --version";
 
@@ -62,7 +74,9 @@ fn main() -> ExitCode {
         }
         Some("serve") => serve(rest),
         Some("install") => install::parse(rest).and_then(install::install),
+        Some("verify") => install::verify(rest),
         Some("uninstall") if rest.is_empty() => install::uninstall(),
+        Some("clean") if rest.is_empty() => install::clean(),
         _ => Err(format!("unknown command\n{USAGE}")),
     };
     match result {
@@ -98,7 +112,10 @@ fn serve(args: &[String]) -> Result<(), String> {
             _ => dir = Some(PathBuf::from(value)),
         }
     }
-    let dir = dir.unwrap_or_else(|| PathBuf::from(paths::DIR));
+    let dir = match dir {
+        Some(dir) => dir,
+        None => paths::dir()?,
+    };
     let config = Config::load(&config.unwrap_or_else(|| dir.join(paths::CONFIG)))?;
     let endpoint = socket.unwrap_or_else(|| paths::ENDPOINT.to_string());
     dns::forget(None); // left by a helper that didn't stop cleanly: no tunnel is running yet

@@ -12,6 +12,7 @@ ALONE = ["connect/sso.py", "connect/psl.py", "connect/askpass.py", "pdf/readalou
          "pdf/readaloud/words_worker.py"]
 
 
+@pytest.mark.source_scan
 @pytest.mark.parametrize("name", ALONE)
 def test_runs_without_the_app(name):
     tree = ast.parse((PKG / name).read_text())

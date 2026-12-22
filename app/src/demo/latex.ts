@@ -283,7 +283,7 @@ export const answers: Record<string, unknown> = {
     git.history.unshift({ hash: Math.random().toString(16).slice(2, 9), date: new Date().toISOString().slice(0, 10),
       author: 'Jane Doe', subject: message })
     git.changes = []
-    return `[main ${git.history[0].hash}] ${message}`
+    return { output: `[main ${git.history[0].hash}] ${message}`, left_out: [] }
   },
   'latex.git_pull': async () => { await wait(700); return 'Already up to date.' },
   'latex.git_push': async () => { await wait(900); return 'To github.com:jdoe/sparse-downscaling.git' },
