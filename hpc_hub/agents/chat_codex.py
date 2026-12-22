@@ -24,6 +24,7 @@ import json
 import re
 import shlex
 import time
+import unicodedata
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -181,6 +182,7 @@ def read_command(file: str, offset: int = -1, since: float = 0) -> str:
 
 _looked: dict[str, float] = {}  # tab -> when its file was last looked for and not there
 _turn: dict[str, tuple[bool, float]] = {}  # tab -> (Codex working, when read), from the last read of its file
+_file: dict[str, tuple[str, int]] = {}  # tab -> (its file, how far it was read), for look()
 
 
 def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:
@@ -208,6 +210,7 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
         return {"waiting": True}
     if isinstance(data.get("working"), bool):
         _turn[session] = (data["working"], time.monotonic())
+    _file[session] = (data["file"], data["offset"])
     lines = data.get("lines") or []
     cwd = next((d["payload"]["cwd"] for d in reversed(lines) if d.get("type") in ("session_meta", "turn_context")
                 and d["payload"].get("cwd")), "")
@@ -460,13 +463,80 @@ def events(lines: list[dict]) -> list[dict]:
 TERMINAL_CODES = chat_view.TERMINAL_CODES
 CHOICE = re.compile(r"^\s*(›\s*)?(\d{1,2})\.\s+(\S.*?)\s*$")
 COMPOSER = re.compile(r"^› ?")
+# "• Working (12s • esc to interrupt)", from the pane's first column: your messages and the box start with › or spaces
+STATUS = re.compile(r"[^\s›][^(]*\((?:\d[^()]*)?esc to interrupt\b", re.I)
 # Codex 0.172's own menus say "enter select · esc back" (/model) and "enter continue · esc skip" (its update offer)
 MENU_HINTS = ("enter to confirm", "esc to cancel", "press enter", "enter to continue", "to select", "enter to submit",
-              "enter select", "esc back", "enter default", "enter continue", "esc skip")
+              "enter select", "esc back", "enter default", "enter continue", "esc skip",
+              "esc close", "esc to close", "esc to exit")
 MORE = {"↓", "↑"}  # a list longer than the pane: Codex marks that it scrolls
 # the footer under the box: "GPT-6-Astra medium · ~/survey", the model and reasoning level in use
 USING = re.compile(r"^\s*(\S.*?) (minimal|low|medium|high|extra high|xhigh|max|ultra) · ", re.I)
+# its rows, whole: words like "for agents" in a line of a draft are the draft's
+FOOTER_USING = re.compile(r"\s*\S.* (?:default|minimal|low|medium|high|extra high|xhigh|max|ultra) · [~/].*", re.I)
+FOOTER_HINTS = re.compile(
+    r"\s*(?:(?:← for agents|\? for shortcuts|esc to interrupt|\d+% context left)(?:\s*·\s*|\s{2,}|$))+", re.I)
+OVERLAY_HINTS = ("esc close", "esc to close", "esc to exit", "esc back", "esc to cancel")
+SPLIT_COL_MIN = 20
+SPLIT_EDGES = "│╰└┴╭┌┬├"
 BOTTOM = 40  # rows from the bottom a question or the input box is looked for in
+
+
+def _width(c: str) -> int:
+    """The columns a character takes: two for Chinese, Japanese, Korean and most emoji, none for a loose accent."""
+    if unicodedata.category(c) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(c) in "WF" else 1
+
+
+def _columns(line: str) -> int:
+    return sum(map(_width, line))
+
+
+def _edge(line: str, col: int) -> int | None:
+    """Where in line a panel's border stands at column col, or None."""
+    at = 0
+    for i, c in enumerate(line):
+        if at >= col and _width(c):
+            return i if at == col and c in SPLIT_EDGES else None
+        at += _width(c)
+    return None
+
+
+def _cut_raw(raw_row: str, n: int) -> str:
+    """The prefix of raw_row covering its first n visible characters (ANSI codes kept)."""
+    seen = 0
+    pos = 0
+    for m in TERMINAL_CODES.finditer(raw_row):
+        gap = m.start() - pos
+        if seen + gap >= n:
+            return raw_row[:pos + (n - seen)]
+        seen += gap
+        pos = m.end()
+    return raw_row[:pos + max(0, n - seen)]
+
+
+def _left_pane(lines: list[str], raw: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Strip a right-hand side/preview panel (vertical │ border at the bottom) so it never leaks into the box."""
+    tail = lines[-6:]
+    if len(tail) < 3:
+        return lines, raw, []
+
+    def bars(col: int) -> int:
+        return sum(1 for ln in tail if (i := _edge(ln, col)) is not None and ln[i] == "│")
+    bottom = tail[-1]
+    borders = (_columns(bottom[:i]) for i, c in enumerate(bottom) if c in "│╰└┴")
+    col = next((c for c in borders if c >= SPLIT_COL_MIN and bars(c) >= 3), None)
+    if col is None:
+        return lines, raw, []
+    edges = [_edge(ln, col) for ln in lines]
+    side_panel = [text for ln, i in list(zip(lines, edges))[-6:] if i is not None and (text := ln[i + 1:].strip())]
+    out_lines = [ln if i is None else ln[:i].rstrip() for ln, i in zip(lines, edges)]
+    out_raw = [rln if i is None else _cut_raw(rln, i) for rln, i in zip(raw, edges)]
+    while out_lines and not out_lines[-1].strip():
+        out_lines.pop()
+        out_raw.pop()
+    return out_lines, out_raw, side_panel
 
 
 def _dim(raw_row: str) -> bool:
@@ -521,14 +591,18 @@ def _box(lines: list[str], raw: list[str]) -> tuple[bool, str]:
         j = i + 1
         while j < len(lines) and lines[j].startswith("  ") and lines[j].strip():
             j += 1
+        if j == len(lines):  # no empty row under it: the footer's rows, one of each at most, are the last of these
+            for footer in (FOOTER_HINTS, FOOTER_USING):
+                if j > i + 1 and footer.fullmatch(lines[j - 1]):
+                    j -= 1
         if any(ln.startswith(("• ", "› ")) for ln in lines[j:]):  # history under it: a message of yours
             return False, ""
         if _dim(raw[i]):
             return True, ""
-        width = max(len(ln) for ln in lines)  # about the pane's: Codex wraps a long line short of it
+        width = max(_columns(ln) for ln in lines)  # about the pane's: Codex wraps a long line short of it
         text = COMPOSER.sub("", lines[i], count=1)
         for k in range(i + 1, j):  # a line Codex wrapped goes on with a space, a new line of yours with a break
-            text += (" " if len(lines[k - 1]) >= width - 12 else "\n") + lines[k][2:]
+            text += (" " if _columns(lines[k - 1]) >= width - 12 else "\n") + lines[k][2:]
         return True, text.strip()
     return False, ""
 
@@ -543,8 +617,9 @@ def parse_screen(text: str, working: bool = False) -> dict:
     while lines and not lines[-1].strip():
         lines.pop()
         raw.pop()
-    tail = "\n".join(lines[-12:]).lower()
-    busy = working or "esc to interrupt" in tail
+    lines, raw, side_panel = _left_pane(lines, raw)
+    panel_open = any(h in "\n".join(side_panel).lower() for h in OVERLAY_HINTS)
+    busy = working or any(STATUS.match(ln) for ln in lines[-12:])
     options, first = _choices(lines)
     ask = None
     if options and first is not None:
@@ -558,6 +633,10 @@ def parse_screen(text: str, working: bool = False) -> dict:
         ask = {"question": question, "detail": detail, "options": options,
                "permission": low.startswith(("would you like", "allow", "do you want", "approve"))}
     up, draft = _box(lines, raw) if not ask else (False, "")
+    panel_only = not ask and panel_open  # Codex works on behind it: still busy, with Stop
+    if panel_only:
+        ask = {"question": t("backend.chat.menuOpen", agent="ChatGPT"), "detail": "", "options": [],
+               "permission": False, "menu": True}
     if not up and not busy and _signing_in(lines):
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="ChatGPT"), "detail": "", "options": [],
                           "permission": False, "menu": True}), "signIn": True}
@@ -565,8 +644,9 @@ def parse_screen(text: str, working: bool = False) -> dict:
         # a menu or a screen of Codex's this view can't read: say so, and the terminal answers it
         ask = {"question": t("backend.chat.waitingInTerminal", agent="ChatGPT"), "detail": "", "options": [],
                "permission": False}
-    out = {"busy": busy and not ask, "background": False, "mode": "ask", "ask": ask, "ready": up or bool(ask),
-           "box": up and not ask, "draft": draft if up and not ask else "", "using": _using(lines)}
+    out = {"busy": busy and (not ask or panel_only), "background": False, "mode": "ask", "ask": ask,
+           "ready": up or bool(ask), "box": up and not ask, "draft": draft if up and not ask else "",
+           "using": _using(lines)}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
@@ -601,6 +681,14 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
         return {"gone": True, "busy": False, "background": False, "mode": "ask", "ask": None, "ready": False,
                 "box": False, "draft": ""}
     return parse_screen(res.stdout, working(session))
+
+
+def look(ssh: SshMaster, session: str, node: str = "") -> dict:
+    """screen(), with its file asked again whether it works: the last read can be seconds old, and an Esc on a Codex
+    that has stopped goes back to an earlier message (chat.stop)."""
+    if at := _file.get(session):
+        read(ssh, session, *at)
+    return screen(ssh, session, node)
 
 
 def working(session: str) -> bool:

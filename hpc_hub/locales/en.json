@@ -1776,11 +1776,12 @@
         "time": "Time used",
         "res": "CPUs · memory · GPUs",
         "su": "Hours (SU)",
-        "where": "Node or reason"
+        "where": "Node or estimated start"
       },
       "details": {
         "su": "Hours (SU)",
-        "jobId": "Job ID"
+        "jobId": "Job ID",
+        "reason": "Reason"
       },
       "format": {
         "states": {
@@ -1861,7 +1862,8 @@
         "allFields": "All fields"
       },
       "row": {
-        "pick": "Pick job {id}"
+        "pick": "Pick job {id}",
+        "noEstimate": "Not estimated"
       },
       "footer": {
         "suHelp": "Service units, the cluster's currency. 1 SU is roughly 1 core for 1 hour. Free queues cost nothing.",
@@ -3096,6 +3098,9 @@
         "closeMenu": "Close it (Esc)",
         "openInTerminal": "Open in terminal",
         "signInHere": "{who} needs you to sign in. Its link is here in the terminal; the chat is a click away when you're done.",
+        "loginExpired": "{who} needs you to sign in again. Run /login in the terminal, then come back here.",
+        "loginExpiredPhone": "{who} needs you to sign in again. Open HPC Hub on your computer and run /login in the terminal.",
+        "runLogin": "Sign in (/login)",
         "working": "{who} is working",
         "stop": "Stop",
         "stopWho": "Stop {who}",
