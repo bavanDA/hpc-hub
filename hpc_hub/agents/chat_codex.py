@@ -495,7 +495,9 @@ def _foot(lines: list[str]) -> int:
     over = lines[at - 1] if at else "?"  # an empty row, or the box itself
     if not rows or over.strip() and not COMPOSER.match(over) or any(_hint(ln) for ln in rows):
         return -1
-    if USING.match(rows[0] + " ") and not re.match(r"^  (?:\$|\d+\.) ", rows[0]):
+    # a very narrow pane breaks it before the folder
+    first = rows[0] + (rows[1][1:] if rows[1:] and rows[1].startswith("  · ") else "")
+    if USING.match(first + " ") and not re.match(r"^  (?:\$|\d+\.) ", rows[0]):
         return at
     return at if len(rows) == 1 and UNDER.match(rows[0]) else -1
 
@@ -597,7 +599,7 @@ def parse_screen(text: str, working: bool = False) -> dict:
     if not up and not ask and _lost(lines):
         out["lost"] = True
     if up:  # what a message is typed into (chat_ask.guarded), with the rows under it
-        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:])}
+        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:]), "rows": (where[0], where[1] - 1)}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
@@ -619,8 +621,8 @@ def _signing_in(lines: list[str]) -> bool:
 
 def _using(lines: list[str]) -> dict:
     """The model and reasoning level Codex shows under its box, for the Chat view's top ({} when it shows none)."""
-    for ln in reversed(lines[-8:]):
-        m = USING.match(ln)
+    for ln, under in zip(reversed(lines[-8:]), ["", *reversed(lines[-8:])]):
+        m = USING.match(ln + (under[1:] if under.startswith("  · ") else ""))
         if m:
             return {"model": m.group(1).strip(), "effort": m.group(2).lower()}
     return {}
@@ -630,7 +632,7 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = chat_view.read_screen(ssh, session, node)
     if nobody := chat_view.over(res, "ask"):
         return nobody
-    return parse_screen(res.stdout, working(session))
+    return chat_view.in_box(parse_screen(res.stdout, working(session)), res)
 
 
 def working(session: str) -> bool:

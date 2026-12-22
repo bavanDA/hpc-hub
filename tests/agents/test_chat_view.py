@@ -238,7 +238,7 @@ def test_working_and_the_mode_come_from_the_footer():
     line = "─" * 60
     working = f"● Reading files…\n\n{line}\n> \n{line}\n  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n"
     got = chat_view.parse_screen(working)
-    assert set(got.pop("at")) == {"box", "foot", "busy"}
+    assert set(got.pop("at")) == {"box", "foot", "busy", "rows"}
     assert got == {"busy": True, "background": False, "mode": "edits", "ask": None, "ready": True, "box": True,
                    "draft": "", "agents": []}
     assert chat_view.parse_screen("> \n  ⏸ plan mode on (shift+tab to cycle)\n")["mode"] == "plan"

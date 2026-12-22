@@ -133,17 +133,21 @@ def answers(session: str, ask: dict, line: str, node: str = "") -> str:
     return guarded(session, ask.get("pane") or ask.get("rows", ""), line, node, last=True)
 
 
-def guarded(session: str, rows: str, line: str, node: str = "", last: bool = False) -> str:
+def guarded(session: str, rows: str, line: str, node: str = "", last: bool = False, below: bool = True) -> str:
     """line (keys for the session, without its node) run only while rows still show in the pane (last: as its last
-    ones) and the agent itself is in front there (chat_live): the rows are looked at last, right before the keys."""
+    ones; below: False when a row under them that starts at the pane's edge isn't the agent's) and the agent itself is
+    in front there (chat_live): the rows are looked at last, right before the keys."""
     if not rows:
         raise ValueError("no rows to look for: nothing may be pressed")
     target = shlex.quote(session + ":")
     want = base64.b64encode(rows.encode()).decode()
     # in a shell of its own: "exit" there never ends the shell kept open on the cluster
+    left = "" if below else ("; rest=$(printf %s \"${now##*\"$want\"}\" | sed 1d | grep -c '^[^ ]'); "
+                             f"[ \"$rest\" = 0 ] || {{ echo '{CHANGED}' >&2; exit 97; }}")
     check = (f"( want=$(printf %s {want} | base64 -d); "
              f"now=$(tmux capture-pane -p -t {target} 2>/dev/null | sed 's/\u00a0/ /g; s/[ \t]*$//' | grep -v '^$'); "
-             f"case \"$now\" in *\"$want\"{'' if last else '*'}) ;; *) echo '{CHANGED}' >&2; exit 97;; esac ) && ")
+             f"case \"$now\" in *\"$want\"{'' if last else '*'}) ;; *) echo '{CHANGED}' >&2; exit 97;; esac"
+             f"{left} ) && ")
     return tmux.on(node, chat_live.only(session, check + line))
 
 

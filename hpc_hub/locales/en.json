@@ -7600,7 +7600,7 @@
       "startingSwitch": "{agent} is still starting. Switch once its input box shows",
       "answerFirst": "Answer {agent}'s question first",
       "modeHidden": "{agent}'s screen doesn't say which mode it is in right now. Try again in a moment, or switch it in the terminal (Shift+Tab)",
-      "modeSlow": "{agent} hasn't switched yet. It may do so in a moment. Look at its mode before you switch again",
+      "modeSlow": "{agent} hasn't switched yet. It may do so in a moment. If not, press Shift+Tab in the terminal, or try here again after 2 minutes",
       "modeMoved": "{agent}'s screen changed, so its mode was not switched. Try again",
       "modeNotOffered": "{agent} didn't offer that mode. Some modes are only there when {agent} starts with them",
       "modeLeft": "{agent} didn't offer that mode, and is in another one now. To pick one yourself, press Shift+Tab in the terminal",

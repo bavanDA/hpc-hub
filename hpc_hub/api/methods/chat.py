@@ -98,7 +98,10 @@ def agent_usage_read(cluster: str, fresh: bool = False) -> dict:
 def screen(cluster: str, session: str, node: str = "") -> dict:
     """What waits on you: {busy, mode, ask: {id, question, detail, options: [{key, label}], permission, cut}}. id
     goes back with your answer (chat.key); cut: lines of it that the pane doesn't show (-1: some)."""
-    return chat_ask.for_view(chat_agents.agent(session).module.screen(hub().connected(cluster).ssh, session, node))
+    now = chat_agents.agent(session).module.screen(hub().connected(cluster).ssh, session, node)
+    if now.get("mode") and not _is_held(session, now["mode"]):
+        forget(session)  # it moved on, or you switched it in the terminal
+    return chat_ask.for_view(now)
 
 
 SCREEN_TRIES = 3  # looks at a screen that changes between the look and the keys, before giving up
@@ -125,7 +128,7 @@ def _typed(ssh, a, session: str, node: str, line: str, now: dict, part: str = "b
     to accept edits". No such box: nothing is pressed, whatever else the look says."""
     at = now.get("at") or {}
     rows = now.get("box") and not now.get("ask") and (at.get(part) or at.get("box"))
-    return bool(rows) and _press(ssh, a, chat_ask.guarded(session, rows, line, node))
+    return bool(rows) and _press(ssh, a, chat_ask.guarded(session, rows, line, node, below=a.module is not chat_view))
 
 
 @method("chat.send")
@@ -359,6 +362,11 @@ def _is_held(session: str, shows: str) -> bool:
     return bool(mode) and mode == shows and time.monotonic() - at < MODE_HELD
 
 
+def forget(session: str) -> None:
+    """No press is on its way any more: the mode moved, or the agent was started again."""
+    _held.pop(session, None)
+
+
 def _shift_tab(ssh, a, session: str, node: str, now: dict) -> bool:
     """Press Shift+Tab once, noted before it goes, so that a switch from another page presses none meanwhile."""
     if _is_held(session, now["mode"]):
@@ -366,7 +374,7 @@ def _shift_tab(ssh, a, session: str, node: str, now: dict) -> bool:
     _held[session] = now["mode"], time.monotonic()
     pressed = _typed(ssh, a, session, node, a.module.key_command(session, "mode"), now, "foot")
     if not pressed:
-        _held.pop(session, None)
+        forget(session)
     return pressed
 
 
@@ -421,7 +429,7 @@ def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
         if now.get("mode") == last and not now.get("ask"):
             raise RuntimeError(t("backend.chat.modeSlow", agent=a.name))
         if now.get("mode") or now.get("ask"):  # a notice in the mode's place doesn't tell whether it landed
-            _held.pop(session, None)
+            forget(session)
         before, last = last, now.get("mode") or last
         if shows() == mode and not missing:
             return chat_ask.for_view(now)

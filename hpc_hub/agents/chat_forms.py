@@ -69,6 +69,9 @@ def _list(lines: list[str], at: int, lead: str, mark: str) -> Form | None:
         go_on, i = m.group(2), i + 1
     if len(choices) < 2 or len(marks) != 1:
         return None
+    # "Later      3. No": a text that holds the next number like that may, on another row, be a choice or be none
+    if any(re.search(rf"(?:\s{{2,}}|[{mark}▶❯›→>]\s){n}\. ", c["label"]) for n, c in enumerate(choices, 2)):
+        return None
     return Form("", -1, at, at, i, choices, marks[0], go_on)
 
 

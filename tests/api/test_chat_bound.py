@@ -49,7 +49,7 @@ def draw():
         if now.startswith("cut"):
             rows = rows[3:] + [" \u2191 9 more lines"]
         rows += ["", " tab to amend \u00b7 esc to cancel"]
-    os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(rows)).encode())
+    os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(rows) + ("\x1b[2;3H" if now == "box" else "")).encode())
 def done(said):
     global mark, picked, words
     log.write("%s: %s\n" % (plan.pop(0), said))

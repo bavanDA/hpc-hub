@@ -13,6 +13,7 @@ import json
 import re
 import shlex
 import unicodedata
+from dataclasses import dataclass
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -439,7 +440,19 @@ def _box_top(row: str, bottom: str) -> bool:
     return bool(NAMED.match(row)) and abs(_columns(row) - _columns(bottom)) <= unsure
 
 
+def _left(lines: list[str], bottom: int) -> bool:
+    """Is there a row at the pane's edge under the box? Claude starts none there; what comes after Claude does, such as
+    a shell's prompt, on this computer or on one it was started on by ssh or srun."""
+    return any(ln and not ln[0].isspace() for ln in lines[bottom + 1:])
+
+
 def _box_rows(lines: list[str]) -> tuple[int, int] | None:
+    """Where the input box of a Claude that runs is (its two edges), or None."""
+    where = _box_shape(lines)
+    return None if where and _left(lines, where[1]) else where
+
+
+def _box_shape(lines: list[str]) -> tuple[int, int] | None:
     """Where Claude's input box is (its two edges), or None. Found by its shape alone, never by the words under it: two
     edges of one width from the pane's edge on, with the prompt right under the first. Some Claudes leave nothing
     under the box once text is in it, others list background tasks there (2026-11-23 reports: "Claude is still
@@ -752,10 +765,10 @@ def parse_screen(text: str) -> dict:
     background = busy and not ask and "to run in background" in "\n".join(lines[-40:]).lower()
     out = {"busy": busy and not ask, "background": background, "mode": mode, "ask": ask, "ready": ready, "box": box,
            "draft": _draft(lines, raw) if box else "", "agents": working_agents(lines[where[1] + 1:]) if where else []}
-    if not up and not ask and any(re.match(r"^─{20,}$", ln) for ln in lines[-5:]):
-        out["lost"] = True  # the box's lower edge without the rest: a long text in it, or its shell mode ("!")
+    if not up and not ask and (any(re.match(r"^─{20,}$", ln) for ln in lines[-5:]) or _box_shape(lines)):
+        out["lost"] = True  # its lower edge without the rest: a long text in it, or its shell mode ("!"); or _left
     if where and box:  # what a message, or a switch of the mode, is typed into (chat_ask.guarded)
-        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]),
+        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]), "rows": where,
                      "foot": chat_ask.rows_of(lines[where[1]:where[1] + 2 + row])}
         if working is not None:  # what Esc goes to, to stop it
             out["at"]["busy"] = chat_ask.rows_of(lines[where[0]:working + 1])
@@ -766,12 +779,42 @@ def parse_screen(text: str) -> dict:
 
 def screen_line(session: str) -> str:
     # -e: with its colours, so Claude's dim hint in an empty box isn't taken for something you typed
-    return chat_live.with_look(session, f"tmux capture-pane -p -e -t {shlex.quote(session + ':')} 2>/dev/null")
+    pane = shlex.quote(session + ":")
+    return chat_live.with_look(session, f"tmux capture-pane -p -e -t {pane} ';' display-message -p -t {pane} "
+                                        f"'{CURSOR}#{{cursor_y}} #{{cursor_flag}}' 2>/dev/null")
 
 
-def read_screen(ssh: SshMaster, session: str, node: str = ""):
+CURSOR = "hpchub-cursor "  # the last row of a look: the cursor's row, and 0 when it is hidden
+
+
+@dataclass
+class Look:
+    """A pane as it showed: what the look's line said, and the row its cursor is in (-1: hidden, or not told)."""
+    returncode: int
+    stdout: str
+    stderr: str
+    cursor: int = -1
+
+
+def read_screen(ssh: SshMaster, session: str, node: str = "") -> Look:
     """The pane as it shows now, every agent's; read through the node's kept shell (tmux.read_on)."""
-    return tmux.read_on(ssh, node, screen_line(session))
+    res = tmux.read_on(ssh, node, screen_line(session))
+    text, told, at = res.stdout.rpartition(CURSOR)
+    m = re.match(r"(\d+) ([01])\s*$", at) if told else None
+    if not m:
+        return Look(res.returncode, res.stdout, res.stderr)
+    row = len("".join(f"{r}\n" for r in text.split("\n")[:int(m.group(1))]).splitlines())  # as parse_screen counts them
+    return Look(res.returncode, text, res.stderr, row if m.group(2) == "1" else -1)
+
+
+def in_box(got: dict, look: Look) -> dict:
+    """got, what a reader made of the look, without its input box when the cursor is outside it: the agent keeps it in
+    there as long as it runs, and what comes after the agent has it under its last screen."""
+    rows = (got.get("at") or {}).get("rows")
+    if not got["box"] or not rows or look.cursor < 0 or rows[0] <= look.cursor <= rows[1]:
+        return got
+    return {**{k: v for k, v in got.items() if k != "at"}, "busy": False, "background": False, "ready": False,
+            "box": False, "draft": "", "lost": True}
 
 
 def over(res, mode: str = "") -> dict | None:
@@ -788,7 +831,7 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = read_screen(ssh, session, node)
     if nobody := over(res):
         return nobody
-    got = parse_screen(res.stdout)
+    got = in_box(parse_screen(res.stdout), res)
     if not got["ready"]:
         got["shape"] = shape(res.stdout)
     if (got["ask"] or {}).get("cut"):
