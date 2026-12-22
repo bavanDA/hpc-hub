@@ -21,7 +21,7 @@ from hpc_hub.code import edit
 from hpc_hub.files import remote_fs
 from hpc_hub.files.remote_fs import FsError
 from hpc_hub.latex import notes
-from tests.helpers import LocalShell
+from tests.helpers import LocalShell, only_tools
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the stand-in cluster needs GNU stat and flock; "
                                                                 "clusters run Linux")
@@ -284,6 +284,67 @@ def test_a_save_without_flock_still_checks(folder, tmp_path):
     assert edit.save(Bare(), str(f), "two\n", sha(b"one\n"))["saved"]
     assert not edit.save(Bare(), str(f), "three\n", sha(b"one\n"))["saved"]
     assert listing(folder) == {"main.tex": b"two\n"}
+
+
+FEW = ("base64", "bash", "cat", "chgrp", "chmod", "cmp", "cp", "cut", "dirname", "find", "head", "hostname", "id", "ln",
+       "ls", "mkdir", "mktemp", "mv", "readlink", "rm", "rmdir", "sed", "sleep", "stat", "tail", "uname", "wc")
+
+
+@pytest.mark.parametrize("tool", ["sha256sum", "shasum", "python3"])
+def test_any_tool_to_make_a_sum_will_do(folder, tmp_path, monkeypatch, tool):
+    monkeypatch.setenv("PATH", only_tools(tmp_path / "bin", *FEW, tool, *(["sha1sum"] if tool == "sha256sum" else [])))
+    f, ssh = folder / "main.tex", LocalShell()
+    f.write_bytes(b"one\n")
+    opened = edit.open_file(ssh, str(f))
+    assert opened.sha == sha(b"one\n") == edit.stat(ssh, [str(f)])[0].sha
+    assert edit.save(ssh, str(f), "two\n", opened.sha)["saved"]
+    assert not edit.save(ssh, str(f), "three\n", opened.sha)["saved"] and f.read_bytes() == b"two\n"
+    n = folder / "notes.json"
+    assert notes._write(ssh, str(n), [{"id": "a"}], "")
+    _, first = notes._read(ssh, str(n))
+    assert notes._write(ssh, str(n), [{"id": "b"}], first)
+    assert not notes._write(ssh, str(n), [{"id": "c"}], first) and not notes._write(ssh, str(n), [{"id": "c"}], "")
+    assert notes._read(ssh, str(n))[0] == [{"id": "b"}]
+
+
+def test_with_no_tool_to_make_a_sum_nothing_is_saved_and_it_says_so(folder, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", only_tools(tmp_path / "bin", *FEW))
+    f, n, ssh = folder / "main.tex", folder / "notes.json", LocalShell()
+    f.write_bytes(b"one\n")
+    n.write_text('{"version": 1, "notes": [{"id": "a"}]}')
+    was = listing(folder)
+    for save in (lambda: edit.open_file(ssh, str(f)), lambda: edit.save(ssh, str(f), "two\n", sha(b"one\n")),
+                 lambda: edit.save(ssh, str(f), "two\n", ""), lambda: edit.new_file(ssh, str(folder / "b.tex"), "b"),
+                 lambda: remote_fs.write_bytes(ssh, str(f), b"two\n"),
+                 lambda: notes._write(ssh, str(n), [], notes._read(ssh, str(n))[1])):
+        with pytest.raises(FsError, match="no sha256sum, shasum, python3 or openssl"):
+            save()
+    assert not notes._write(ssh, str(n), [], "")
+    assert listing(folder) == was
+
+
+def test_only_a_sum_of_sha256_and_no_sha1_keeps_notes_written_meanwhile(folder, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", only_tools(tmp_path / "bin", *FEW, "sha256sum"))
+    n, ssh = folder / "notes.json", LocalShell()
+    n.write_text('{"version": 1, "notes": [{"id": "a"}]}')
+    was = n.read_bytes()
+    assert not notes._write(ssh, str(n), [{"id": "b"}], "")
+    with pytest.raises(FsError, match="can't tell whether the notes changed"):
+        notes._write(ssh, str(n), [{"id": "b"}], notes._read(ssh, str(n))[1])
+    assert n.read_bytes() == was
+
+
+def test_an_old_text_is_not_kept_under_no_name(tmp_path, monkeypatch):
+    """A folder of old texts is found by the sum of the file's path: without one there is none to find."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", only_tools(tmp_path / "bin", *FEW))
+    script = remote_fs.CUT_SH + 'cut_place "$1" && exit 5; cut_save "$1"'
+    left = tmp_path / ".hpc-hub/cut-saves/-abcdef"
+    left.mkdir(parents=True)
+    (left / "hpchub-old-1").write_text("old")
+    os.utime(left, (0, 0))
+    res = subprocess.run(["bash", "-c", script, "_", "/x/main.tex"], capture_output=True, text=True)
+    assert (res.returncode, res.stdout) == (0, "") and [p.name for p in left.parent.iterdir()] == ["-abcdef"]
 
 
 def test_a_new_file_keeps_the_usual_mode_and_never_replaces(folder):

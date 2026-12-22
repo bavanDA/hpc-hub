@@ -88,7 +88,12 @@ receive "$1" "$3" "$4" || exit 1
 exec 9>"$1.lock"
 lock_9; [ $? != 75 ] || exit 75
 want=$2
-still() { [ "$( [ -f "$1" ] && sha1sum < "$1" | cut -c1-40 )" = "$want" ]; }  # looked at again before the swap
+still() {  # looked at again before the swap
+  [ -e "$1" ] || { [ -z "$want" ]; return; }
+  now=$(hpchub_sum 1 < "$1")
+  [ -n "$now" ] || { echo "HPC Hub can't tell whether the notes changed meanwhile, so nothing was saved" >&2; exit 1; }
+  [ "$now" = "$want" ]
+}
 still "$1" || exit 75
 put_in_place
 """

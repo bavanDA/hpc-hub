@@ -75,7 +75,8 @@ POSIX_TESTS = {
     *(f"agents/test_permissions.py::{t}" for t in (  # the save and the trash run in the cluster's bash; its file modes
         "test_save_command_is_valid_bash", "test_trash_script_is_valid_bash", "test_set_key_keeps_other_settings",
         "test_a_save_that_was_cut_off_changes_nothing", "test_a_save_on_a_mac",
-        "test_a_change_made_meanwhile_is_kept_on_a_mac",
+        "test_a_change_made_meanwhile_is_kept_on_a_mac", "test_with_any_tool_a_change_made_meanwhile_is_kept",
+        "test_with_no_tool_nothing_is_written_over", "test_settings_that_cant_be_read_are_not_written_over",
         "test_a_save_stops_at_the_first_file_it_cant_write",
         "test_the_trash_tests_skip_where_every_folder_to_write_to_is_yours",  # os.getuid
         "test_trash_keeps_files_on_their_own_disk", "test_trash_keeps_files_private",

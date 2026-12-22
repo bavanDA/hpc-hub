@@ -7,6 +7,7 @@ import sys
 from dataclasses import dataclass
 
 from ..core.ssh import SshMaster
+from ..core.sums import SUM, TOOLS
 from ..core.text import t
 from ..files import remote_fs
 from ..files.remote_fs import FsError, q, q_start
@@ -17,8 +18,7 @@ MAX_FOUND = 5000
 SKIP_DIRS = (".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache",
              ".ipynb_checkpoints", ".tox", "build", "dist")
 
-# from stdin: GNU sha256sum starts its line with a backslash when the file name has one (or a newline)
-SHA = '{ sha256sum < "$1" 2>/dev/null || shasum -a 256 < "$1"; } | cut -d" " -f1'
+SHA = 'hpchub_sum < "$1"'  # after SUM; nothing when it can't be told
 
 # $1 path, $2 limit: "META size mtime writable sha", then the bytes (the end of a big file) as base64. On stderr
 # "CUT path" when a save of the file was killed while it wrote: where the text from before it is
@@ -31,7 +31,9 @@ at=$(readlink -f -- "$1" && printf x) && cut_save "${{at%?x}}" 2> /dev/null | se
 st=$(stat -L -c '%s %Y' -- "$1") || exit 1
 set -- "$1" "$2" $st
 w=0; [ -w "$1" ] && w=1
-echo "META $3 $4 $w $({SHA})"
+sum=$({SHA})
+[ -n "$sum" ] || {{ echo "HPC Hub can't check the file: it can't be read, or there is no {TOOLS} here" >&2; exit 1; }}
+echo "META $3 $4 $w $sum"
 if [ "$3" -gt "$2" ]; then tail -c "$2" -- "$1"; else cat -- "$1"; fi | base64 -w0
 """
 
@@ -40,7 +42,7 @@ if [ "$3" -gt "$2" ]; then tail -c "$2" -- "$1"; else cat -- "$1"; fi | base64 -
 # check last, under the lock: a slow upload would else go over what someone saved meanwhile. SAVED names the bytes
 # sent, not the ones there now: the next save may have come in already.
 SAVE_SH = remote_fs.SAVE_STEPS_SH + rf"""
-state() {{ if [ -e "$1" ]; then echo "$({SHA}) $(stat -L -c %Y -- "$1")"; else echo "- 0"; fi; }}
+state() {{ if [ -e "$1" ]; then sum=$({SHA}); echo "${{sum:-?}} $(stat -L -c %Y -- "$1")"; else echo "- 0"; fi; }}
 want=$2; force=$3; changed=
 receive "$1" "$4" "$5" || exit 1
 lock_file || exit 1
@@ -63,7 +65,7 @@ echo "SAVED $5 $(stat -L -c %Y -- "$at" 2>/dev/null || echo 0)"
 
 # each path, by its place in the arguments (a name can hold a tab or a newline):
 # "index<TAB>exists<TAB>size<TAB>mtime<TAB>sha"
-STAT_SH = rf"""
+STAT_SH = SUM + rf"""
 i=0
 for p in "$@"; do
   set -- "$p"

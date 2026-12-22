@@ -17,6 +17,7 @@ from typing import BinaryIO
 from ..core import applog, hub_dir, ssh_bridge, stall
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
+from ..core.sums import SUM, TOOLS
 from ..core.text import t
 from . import transfer
 
@@ -320,27 +321,31 @@ replace_file() {
 
 # Shell: `whole FILE BYTES [SHA]` puts stdin in FILE, and fails when fewer than BYTES came (a lost connection ends stdin
 # as a finished upload does) or their sha256 is another one. Without SHA more is fine, a log can grow while it is sent.
-WHOLE_SH = r"""
-sha_of() { { sha256sum < "$1" 2>/dev/null || shasum -a 256 < "$1"; } | cut -d" " -f1; }
+WHOLE_SH = SUM + r"""
+sha_of() { hpchub_sum < "$1"; }
+no_sum() { echo "There is no TOOLS here to check the file with, so nothing was saved" >&2; }
 whole() {
   cat > "$1" || return 1
   [ "$(wc -c < "$1")" -ge "$2" ] || { echo "Only part of the file arrived, so nothing was saved" >&2; return 1; }
-  [ -z "${3:-}" ] || [ "$(sha_of "$1")" = "$3" ] ||
-    { echo "The file didn't arrive as it was sent, so nothing was saved" >&2; return 1; }
+  [ -n "${3:-}" ] || return 0
+  hpchub_sum < /dev/null > /dev/null || { no_sum; return 1; }
+  [ "$(sha_of "$1")" = "$3" ] || { echo "The file didn't arrive as it was sent, so nothing was saved" >&2; return 1; }
 }
-"""
+""".replace("TOOLS", TOOLS)
 
 # Shell: `cut_place PATH` makes and prints a folder of your own for the old text of a file that is written itself: a
 # killed save leaves it there, in your home on every node, and `cut_save PATH` finds it when the file is opened.
-CUT_SH = r"""
-cut_key() { printf %s "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16; }
+CUT_SH = SUM + r"""
+cut_key() { printf %s "$1" | hpchub_sum | cut -c1-16; }  # nothing: no file's, so no folder is made or looked for
 cut_place() {
+  key=$(cut_key "$1"); [ -n "$key" ] || return 1
   """ + hub_dir.PRIVATE + r""" && mkdir -p "$HOME/.hpc-hub/cut-saves" &&
-    mktemp -d "$HOME/.hpc-hub/cut-saves/$(cut_key "$1")-XXXXXX"
+    mktemp -d "$HOME/.hpc-hub/cut-saves/$key-XXXXXX"
 }
 # prints where the text of the file $1 from before a cut save is, once. Under a minute old, the save may still run
 cut_save() {
-  for d in "$HOME/.hpc-hub/cut-saves/$(cut_key "$1")"-*; do
+  key=$(cut_key "$1"); [ -n "$key" ] || return 0
+  for d in "$HOME/.hpc-hub/cut-saves/$key"-*; do
     [ -d "$d" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1)" ] || continue
     for f in "$d"/hpchub-old-*; do
       [ -f "$f" ] || continue
