@@ -2,12 +2,15 @@
 (tests/fake_sshd.py)."""
 
 import asyncio
+import os
 import socket
 import subprocess
 import sys
 import threading
 import time
+import types
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -168,8 +171,9 @@ def test_a_known_hosts_that_cant_be_read_when_a_key_is_checked_never_takes_it_as
         return read(self, path, strict, say)
 
     monkeypatch.setattr(ssh_async.AsyncSshMaster, "_read_known", unreadable_when_checking)
-    with pytest.raises(ssh.SshError, match="Host key verification failed"):
+    with pytest.raises(ssh.SshError, match="couldn't be checked") as e:
         login(sshd, answers([]))
+    assert str(ssh_async.KNOWN_HOSTS) in str(e.value) and "Permission denied" in str(e.value)
     assert not ssh_async.KNOWN_HOSTS.exists() or ssh_async.KNOWN_HOSTS.read_text() == ""
 
 
@@ -1075,7 +1079,9 @@ read = m._known_hosts
 m._known_hosts = lambda *a, **k: (read(*a, **k), time.sleep(0.1))[0]  # so that all of them are at it together
 print("ready", flush=True)
 sys.stdin.readline()
-print(m._accept_new("new.example", "", 22, key))
+while not (taken := m._accept_new("new.example", "", 22, key)) and m._busy:
+    time.sleep(0.02)  # as a sign-in, which waits for its turn and asks again
+print(taken)
 """
 
 
@@ -1156,3 +1162,140 @@ def test_a_jump_host_that_isnt_known_is_named(sshd, tmp_path, monkeypatch):
     assert said.startswith("Host key verification failed") and "jump host localhost" in said, said
     assert "is not the server it was before" not in said and "cluster.example" in said
     assert ssh_async.KNOWN_HOSTS.read_text() == ""  # and nothing is taken as new
+
+
+# -- a refused key: the window says the true reason --------------------------------------------------------------------
+
+CHANGED = "is not the server it was before"
+
+
+def _refused(sshd) -> tuple[str, list[str]]:
+    """What the window says of a login that isn't let in, and what it had asked by then."""
+    asked: list[str] = []
+    with pytest.raises(ssh.SshError) as e:
+        login(sshd, answers(asked))
+    return str(e.value), asked
+
+
+@contextmanager
+def _turn_held():
+    """Another HPC Hub is at known_hosts (any other open file of the lock counts as another one)."""
+    fd = os.open(ssh_async.runtime_dir() / ssh_async.KNOWN_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    assert ssh_async.try_lock(fd)
+    try:
+        yield lambda: ssh_async.unlock(fd)
+    finally:
+        os.close(fd)
+
+
+def test_a_turn_that_never_comes_is_said_and_stops_no_other_connection(sshd):
+    longest = [0.0]
+
+    async def watch():
+        last = time.monotonic()
+        while True:
+            await asyncio.sleep(0.01)
+            longest[0], last = max(longest[0], time.monotonic() - last), time.monotonic()
+
+    with _turn_held():
+        watching = asyncio.run_coroutine_threadsafe(watch(), ssh_async.loop())
+        began = time.monotonic()
+        said, asked = _refused(sshd)
+        took = time.monotonic() - began
+        watching.cancel()
+    assert CHANGED not in said and "Host key verification failed" not in said, said
+    assert "Another HPC Hub" in said and "ry again" in said and "127.0.0.1" in said, said
+    assert ssh_async.KNOWN_HOSTS.read_text() == "" and asked == []
+    assert 1.5 < took < 10 and longest[0] < 1, (took, longest)
+
+
+def test_a_turn_that_comes_late_is_waited_for(sshd):
+    asked: list[str] = []
+    with _turn_held() as let_go:
+        threading.Timer(0.8, let_go).start()
+        m = login(sshd, answers(asked))
+    try:
+        assert m.alive() and asked == ["Password: ", fake_sshd.DUO]  # asked once
+        assert ssh_async.KNOWN_HOSTS.read_text() == f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n"
+    finally:
+        m.stop()
+
+
+def _other_key_known(sshd, file: Path, kind: str = "ssh-ed25519") -> None:
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(f"[127.0.0.1]:{sshd.port} {_pub(asyncssh.generate_private_key(kind))}\n")
+
+
+def test_a_changed_key_is_said_to_be_one_whoever_has_the_turn(sshd):
+    _other_key_known(sshd, ssh_async.KNOWN_HOSTS)
+    with _turn_held():
+        said, _ = _refused(sshd)
+    assert CHANGED in said, said
+
+
+@pytest.mark.parametrize("known", ["a folder", "in a file"])
+def test_a_known_hosts_that_cant_be_used_is_named(sshd, known):
+    file = ssh_async.KNOWN_HOSTS
+    if known == "a folder":
+        file.mkdir(parents=True)
+    else:
+        file.parent.write_text("")
+    said, asked = _refused(sshd)
+    assert CHANGED not in said and "Host key verification failed" not in said and "connect to host" not in said, said
+    assert str(file if known == "a folder" else file.parent) in said and asked == [], said
+
+
+def test_a_changed_key_is_said_to_be_one_when_your_known_hosts_cant_be_read(sshd):
+    ssh_async.KNOWN_HOSTS.mkdir(parents=True)
+    _other_key_known(sshd, ssh_async.SYSTEM_KNOWN_HOSTS)
+    said, _ = _refused(sshd)
+    assert CHANGED in said and str(ssh_async.SYSTEM_KNOWN_HOSTS) in said, said
+
+
+@pytest.mark.parametrize("known,shown", [(a, b) for a in KINDS for b in KINDS if a != b])
+def test_a_changed_key_of_another_kind_is_said_to_be_one(sshd, known, shown):
+    sshd.key = asyncssh.generate_private_key(shown)
+    sshd.stop()
+    sshd.start()
+    _other_key_known(sshd, ssh_async.KNOWN_HOSTS, known)
+    text = ssh_async.KNOWN_HOSTS.read_text()
+    said, asked = _refused(sshd)
+    assert said.startswith("Host key verification failed") and CHANGED in said, said
+    assert str(ssh_async.KNOWN_HOSTS) in said and asked == [] and ssh_async.KNOWN_HOSTS.read_text() == text
+
+
+@contextmanager
+def _hangs_up(host_key_algs: bytes):
+    """A server that says which kinds of key it has and hangs up without a word, as OpenSSH's does when none fits."""
+    def names(n: bytes) -> bytes:
+        return len(n).to_bytes(4, "big") + n
+    both = [b"aes128-ctr"] * 2 + [b"hmac-sha2-256"] * 2 + [b"none"] * 2 + [b""] * 2
+    init = b"\x14" + bytes(16) + b"".join(map(names, [b"curve25519-sha256", host_key_algs, *both])) + bytes(5)
+    pad = 8 - (len(init) + 5) % 8 + 8
+    packet = (len(init) + pad + 1).to_bytes(4, "big") + bytes([pad]) + init + bytes(pad)
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                conn.sendall(b"SSH-2.0-OpenSSH_9.9\r\n" + packet)
+                conn.settimeout(10)
+                got = b""
+                while b"ssh-userauth" not in got and b"curve25519" not in got and (more := conn.recv(65536)):
+                    got += more
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        yield types.SimpleNamespace(port=listener.getsockname()[1])
+        thread.join(15)
+
+
+@pytest.mark.parametrize("known,has,changed", [("ssh-ed25519", b"rsa-sha2-512,rsa-sha2-256", True),
+                                               ("ssh-rsa", b"ssh-ed25519", True),
+                                               ("ssh-rsa", b"ssh-rsa", False),  # the known kind, signed the old way
+                                               ("ssh-ed25519", b"rsa-sha2-512,ssh-ed25519", False),
+                                               ("", b"kind-of-tomorrow", False)])
+def test_a_server_that_hangs_up_changed_its_key_only_when_it_has_none_of_the_known_kind(known, has, changed):
+    with _hangs_up(has) as server:
+        if known:
+            _other_key_known(server, ssh_async.KNOWN_HOSTS, known)
+        said, asked = _refused(server)
+    assert (CHANGED in said) is changed and asked == [], said

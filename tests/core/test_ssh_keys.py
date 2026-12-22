@@ -415,9 +415,63 @@ def test_what_isnt_a_lock_of_ours_holds_nothing_up_and_stays(tmp_path, command, 
 def test_a_command_whose_lock_was_taken_leaves_the_new_ones(tmp_path):
     keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
     lock = keys.with_name("authorized_keys.hpchub.lock")
-    taken = f"rm -r {lock}; mkdir -p {lock}/elsewhere.1; exec $REAL/find \"$@\""
-    res = _with(tmp_path, ssh_keys.authorize_command(NEW), _shims(tmp_path, cp=taken.replace("find", "cp")))
-    assert res.returncode == 0 and [p.name for p in lock.iterdir()] == ["elsewhere.1"], res
+    other = f"{os.uname().nodename}.{os.getpid()}"  # still at work
+    before = keys.read_bytes()
+    taken = f"[ -e \"$N\" ] || {{ : > \"$N\"; rmdir {lock}/* {lock}; mkdir -p {lock}/{other}; }}; exec $REAL/cp \"$@\""
+    res = _with(tmp_path, ssh_keys.authorize_command(NEW), _shims(tmp_path, cp=taken))
+    assert res.returncode != 0 and "another" in res.stderr.lower(), res
+    assert keys.read_bytes() == before and [p.name for p in lock.iterdir()] == [other]
+
+
+@posix
+@_both()
+@pytest.mark.parametrize("twin", [False, True], ids=["renamed", "in place"])
+def test_a_command_whose_lock_was_taken_never_undoes_what_the_other_one_wrote(tmp_path, command, twin):
+    """It stood still for over a minute, at any of its looks at the file: the other command took its lock, wrote a
+    file of the same length with another key in it, and was done. Then it goes on."""
+    old, added = "ssh-ed25519 AAAAold hpc-hub-phone\n", MINE.replace("jdoe@laptop7\n", "jdoe@added_7\n")
+    looks = 0
+    for at in range(1, 40):
+        home = tmp_path / str(at)
+        home.mkdir()
+        keys = _keys(home, MINE + old)
+        if twin:
+            os.link(keys, home / "twin")
+        lock = keys.with_name("authorized_keys.hpchub.lock")
+        (home / "other").write_text(added + old)
+        cksum = ("said=$($REAL/cksum); echo >> \"$N\"\n"
+                 f"if [ $(wc -l < \"$N\") -eq {at} ]; then rmdir {lock}/* {lock}; cat {home}/other > \"$K\"; fi\n"
+                 "echo \"$said\"")
+        res = _with(home, command, _shims(home, cksum=cksum))
+        looks = len((home / "cksum.n").read_text())
+        if looks < at:
+            break
+        text = keys.read_text()
+        assert res.returncode == 0 and "jdoe@added_7\n" in text and ssh_keys.OPTIONS in text, (at, res)
+        assert _nothing_left(keys) and (not twin or keys.samefile(home / "twin")), at
+    assert 4 <= looks < 39
+
+
+# the file server's clock runs another way than this computer's: what it says of a file just written is off by $OFF
+CLOCK = ("said=$($REAL/stat \"$@\") || exit; case $said in *[!0-9]*) ;; *) for a; do case $a in "
+         "*.hpchub.lock) ;; *.hpchub.*) said=$((said + OFF)) ;; esac; done ;; esac; echo \"$said\"")
+
+
+@posix
+@pytest.mark.parametrize("off,minutes", [(-300, 5), (300, -2)], ids=["behind", "ahead"])
+def test_a_locks_age_is_told_by_the_file_servers_clock_alone(tmp_path, off, minutes):
+    """Behind: a lock made just now looks five minutes old here, and is still at work. Ahead: one of three minutes
+    ago looks as if made in two minutes, and is left over."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    lock = _lock_of(keys, f"{os.uname().nodename}.{os.getpid()}")
+    _old(lock, minutes)
+    began = time.monotonic()
+    res = _with(tmp_path, ssh_keys.restrict_command(), _shims(tmp_path, stat=CLOCK.replace("OFF", str(off))))
+    if off < 0:
+        assert res.returncode != 0 and "another" in res.stderr.lower() and lock.is_dir(), res
+        assert ssh_keys.OPTIONS not in keys.read_text()
+    else:
+        assert res.returncode == 0 and time.monotonic() - began < 6 and ssh_keys.OPTIONS in keys.read_text(), res
 
 
 @posix
