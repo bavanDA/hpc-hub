@@ -150,7 +150,7 @@ jobs:
   # Fedora (newer Python, OpenSSL and glib than Ubuntu's)
   python-macos:
     runs-on: macos-15
-    timeout-minutes: 40  # the tests alone take 15 to 20 minutes there (2026-12-22)
+    timeout-minutes: 70  # the tests alone take 30 to 40 minutes there (2026-12-22)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
