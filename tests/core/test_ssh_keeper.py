@@ -615,7 +615,7 @@ def test_the_keeper_looks_its_caller_up_off_its_event_loop(keeper, monkeypatch):
     server, state_path = keeper
     port = json.loads(state_path.read_text(encoding="utf-8"))["port"]
     seen = []
-    monkeypatch.setattr(loopback, "owner", lambda peer, local: seen.append(_on_a_loop()) or loopback.me())
+    monkeypatch.setattr(loopback, "owners", lambda ends: seen.append(_on_a_loop()) or [loopback.me()] * len(ends))
     assert ssh_keeper._rpc({"port": port, "token": server.token}, {"op": "ping"}, timeout=5.0)["ok"]
     assert seen == [False]
 

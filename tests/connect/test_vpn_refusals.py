@@ -110,15 +110,15 @@ def test_a_denied_vpn_push_says_duo_said_no(monkeypatch, gateway):
     assert not v.password_refused
 
 
-def test_the_password_asked_again_after_duo_with_no_word_from_duo_is_a_wrong_password(monkeypatch, gateway):
-    """Duo's no is told by Duo's own words: without them, the password asked again may be the password refused (a
-    server that asks Duo even after a wrong one), so it is said as a wrong password and not tried again."""
+def test_the_password_asked_again_after_duo_with_no_word_from_duo_blames_neither(monkeypatch, gateway):
+    """Without Duo's words, the password asked again may be a refused push, or the password refused by a server that
+    asks Duo even after a wrong one: neither is called wrong, the message says both, and nothing is tried again."""
     monkeypatch.setenv("FAKE_OC_MODE", "deny-quiet")
     v, _ = gateway
     with pytest.raises(vpn.VpnError) as e:
         sign_in(v)
-    assert key(e.value) == "backend.vpn.rejectedPassword", e.value
-    assert v.password_refused
+    assert key(e.value) == "backend.vpn.duoOrPassword", e.value
+    assert not v.password_refused
 
 
 def test_a_notice_that_only_names_duo_is_not_answered_as_duo(monkeypatch, gateway):

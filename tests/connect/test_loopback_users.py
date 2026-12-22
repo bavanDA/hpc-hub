@@ -6,7 +6,9 @@ Another user is played by making loopback.me() say someone else: the test's own 
 user". Linux, macOS and Windows each look the owner up their own way (core/loopback.py, tests/core/test_loopback.py)."""
 
 import socket
+import sys
 import threading
+import time
 from urllib.parse import urlsplit
 
 import pytest
@@ -114,7 +116,6 @@ def test_the_viewer_bridge_refuses_another_users_program(someone_else):
 
 
 def test_a_viewer_token_not_used_in_two_minutes_lets_no_one_in(monkeypatch):
-    import time
     port, _ = echo_server()
     bridge = vnc_bridge.Bridge("127.0.0.1", port)
     try:
@@ -130,3 +131,24 @@ def test_a_viewer_token_not_used_in_two_minutes_lets_no_one_in(monkeypatch):
         assert head.startswith(b"HTTP/1.1 101"), head
     finally:
         bridge.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for lsof")
+def test_a_crowd_at_the_key_page_proxy_doesnt_hold_up_the_next_connection(key_page_tunnel, tmp_path, monkeypatch):
+    """Another user on this computer opens many connections, and each lookup is slow (lsof): the proxy still answers
+    a connection that comes after them at once."""
+    lsof = tmp_path / "lsof"
+    lsof.write_text("#!/bin/sh\nsleep 0.3\n")
+    lsof.chmod(0o755)
+    monkeypatch.setattr(loopback, "LSOF", str(lsof))
+    monkeypatch.setattr(loopback.sys, "platform", "darwin")
+    port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+    crowd = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(25)]
+    try:
+        began = time.monotonic()
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as c:
+            assert c.recv(64).startswith(b"HTTP/1.1 403")
+        assert time.monotonic() - began < 4  # one after another they took 25 x 0.3 s and more
+    finally:
+        for s in crowd:
+            s.close()

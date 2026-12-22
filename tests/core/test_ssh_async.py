@@ -600,7 +600,7 @@ def test_a_forward_and_the_bridge_look_their_caller_up_off_the_event_loop(master
     """Looking a connection's owner up can take seconds (lsof on macOS): it runs beside the SSH connection's event
     loop, so every other channel on it goes on meanwhile."""
     seen = []
-    monkeypatch.setattr(loopback, "owner", lambda peer, local: seen.append(_on_a_loop()) or loopback.me())
+    monkeypatch.setattr(loopback, "owners", lambda ends: seen.append(_on_a_loop()) or [loopback.me()] * len(ends))
     with socket.create_server(("127.0.0.1", 0)) as server:
         def echo():
             conn, _ = server.accept()

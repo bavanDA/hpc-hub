@@ -129,9 +129,10 @@ def test_a_wrong_code_then_the_password_again_is_not_a_wrong_password(askpass, m
     assert getattr(s.detail, "key", "") == "backend.connect.codeRefused", s.detail
 
 
-def test_the_password_asked_again_after_duo_with_no_word_from_duo_is_a_wrong_password(askpass, monkeypatch):
-    """Duo's no is told by Duo's own words ("Login request denied."): without them the password asked again may be
-    the password refused (a cluster that asks Duo even after a wrong one), so it is said as wrong and not kept."""
+def test_the_password_asked_again_after_duo_with_no_word_from_duo_blames_neither(askpass, monkeypatch):
+    """pam_duo's words don't always get through (it gives up as "too many tries", which an sshd ends the question on
+    without them). Then the password asked again may be a refused push, or a password refused by a cluster that asks
+    Duo even after a wrong one: neither is called wrong, the message says both, and nothing is tried again."""
     def play(ask, log):
         assert ask("(u@fake) Password: ") == "pw"
         ask("Passcode or option (1-2): ")
@@ -140,8 +141,53 @@ def test_the_password_asked_again_after_duo_with_no_word_from_duo_is_a_wrong_pas
     stand_in(monkeypatch, play)
     s, rec = connect(askpass, [])
     assert s.state == State.ERROR
-    assert s.wrong_password and rec.refused, "\n".join([str(s.detail), *rec.lines])
-    assert getattr(s.detail, "key", "") != "backend.connect.duoDenied", s.detail
+    assert not s.wrong_password and rec.refused == [], "\n".join([str(s.detail), *rec.lines])
+    assert getattr(s.detail, "key", "") == "backend.connect.duoOrPassword", s.detail
+
+
+MENU = "Duo two-factor login for u\n\n 1. Duo Push to XXX-XXX-1234\n\nPasscode or option (1-1): "
+
+
+@pytest.mark.parametrize(("menu", "key"), [
+    ("Login request denied.\n\n" + MENU, "backend.connect.duoDenied"),  # an sshd that puts Duo's words in the question
+    ("Login request timed out.\n\n" + MENU, "backend.connect.duoTooSlow"),
+    (MENU, "backend.connect.duoOrPassword")])
+def test_duos_menu_again_after_a_refused_push_is_not_a_wrong_password(askpass, monkeypatch, menu, key):
+    """pam_duo asks up to three times by itself (its "prompts" setting): the menu again, not the password."""
+    def play(ask, log):
+        assert ask("(u@fake) Password: ") == "pw"
+        assert ask(MENU) == "1"
+        assert ask(menu) is None  # one push only
+
+    stand_in(monkeypatch, play)
+    s, rec = connect(askpass, [])
+    assert not s.wrong_password and rec.refused == [], "\n".join([str(s.detail), *rec.lines])
+    assert getattr(s.detail, "key", "") == key, s.detail
+
+
+def test_a_sign_in_that_ends_after_duo_with_no_word_blames_neither(askpass, monkeypatch):
+    def play(ask, log):
+        assert ask("(u@fake) Password: ") == "pw"
+        ask(MENU)
+
+    stand_in(monkeypatch, play)
+    s, rec = connect(askpass, [])
+    assert not s.wrong_password and rec.refused == []
+    assert getattr(s.detail, "key", "") == "backend.connect.duoOrPassword", s.detail
+
+
+@pytest.mark.parametrize("line", ["Autopushing login request to phone...", "Calling your phone..."])
+def test_an_automatic_push_then_the_password_again_blames_neither(askpass, monkeypatch, line):
+    """pam_duo's autopush asks nothing: it says that it sends a push, and only then may you refuse it."""
+    def play(ask, log):
+        assert ask("(u@fake) Password: ") == "pw"
+        log(line)
+        ask("(u@fake) Password: ")
+
+    stand_in(monkeypatch, play)
+    s, rec = connect(askpass, [])
+    assert not s.wrong_password and rec.refused == [], "\n".join([str(s.detail), *rec.lines])
+    assert getattr(s.detail, "key", "") == "backend.connect.duoOrPassword", s.detail
 
 
 def test_the_password_asked_again_after_duo_said_no_keeps_the_password(askpass, monkeypatch):

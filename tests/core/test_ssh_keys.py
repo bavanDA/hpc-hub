@@ -5,6 +5,8 @@ import shutil
 import stat
 import subprocess
 
+import pytest
+
 from hpc_hub.core import ssh_keys
 
 
@@ -79,3 +81,115 @@ def test_limiting_the_phone_key_leaves_a_file_without_one_alone(tmp_path):
     subprocess.run(["sh", "-c", ssh_keys.restrict_command()], env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
                    check=True)
     assert not (tmp_path / ".ssh").exists()
+
+
+# -- authorized_keys is never left half written ------------------------------------------------------------------------
+
+NEW = "ssh-ed25519 AAAAnew hpc-hub-phone"
+MINE = "".join(f"ssh-ed25519 AAAA{n:060d} jdoe@laptop{n}\n" for n in range(60))  # over 4 KB
+
+
+def _keys(home, text: str):
+    keys = home / ".ssh" / "authorized_keys"
+    keys.parent.mkdir()
+    keys.write_bytes(text.encode())
+    return keys
+
+
+def _run(home, command: str, **kw) -> subprocess.CompletedProcess:
+    return subprocess.run(["sh", "-c", command], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                          capture_output=True, text=True, **kw)
+
+
+def _both():
+    return pytest.mark.parametrize("command", [ssh_keys.restrict_command(), ssh_keys.authorize_command(NEW)],
+                                   ids=["restrict", "authorize"])
+
+
+def _nothing_left(keys) -> bool:
+    return [p.name for p in keys.parent.iterdir()] == [keys.name]
+
+
+@pytest.mark.parametrize("line", ["ssh-ed25519 AAAAold hpc-hub-phone\r\n", "ssh-ed25519 AAAAold hpc-hub-phone\r",
+                                  "ssh-ed25519 AAAAold hpc-hub-phone \t\n", "  ssh-ed25519\tAAAAold  hpc-hub-phone\n"])
+def test_a_phone_key_line_with_a_carriage_return_or_spaces_gets_its_limits(tmp_path, line):
+    """A file edited on Windows ends its lines with CRLF. sshd takes such a line's key all the same."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAmine jdoe@laptop\r\n" + line)
+    assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
+    got = keys.read_bytes().decode()
+    assert got.startswith("ssh-ed25519 AAAAmine jdoe@laptop\r\n" + ssh_keys.OPTIONS + " "), got
+    assert got.rstrip("\n").endswith(line.rstrip("\n")) and got.count(ssh_keys.OPTIONS) == 1
+    assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
+    assert keys.read_bytes().decode() == got  # limited once
+
+
+def test_a_new_phone_key_replaces_one_with_a_carriage_return(tmp_path):
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAmine jdoe@laptop\r\nssh-ed25519 AAAAold hpc-hub-phone\r\n")
+    assert _run(tmp_path, ssh_keys.authorize_command(NEW)).returncode == 0
+    assert keys.read_bytes().decode() == f"ssh-ed25519 AAAAmine jdoe@laptop\r\n{ssh_keys.OPTIONS} {NEW}\n"
+
+
+def test_a_comment_that_isnt_utf8_loses_no_key(tmp_path):
+    keys = _keys(tmp_path, "")
+    keys.write_bytes(b"ssh-ed25519 AAAAmine jos\xe9@laptop\nssh-ed25519 AAAAold hpc-hub-phone\n")
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+    subprocess.run(["sh", "-c", ssh_keys.authorize_command(NEW)], env=env, check=True)
+    assert keys.read_bytes() == b"ssh-ed25519 AAAAmine jos\xe9@laptop\n" + f"{ssh_keys.OPTIONS} {NEW}\n".encode()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a limit on file sizes stands in for a full home folder")
+@_both()
+def test_a_home_with_no_room_keeps_every_key(tmp_path, command):
+    """A write that stops partway, as over quota: the file stays as it was, nothing is left beside it, and it fails."""
+    import resource
+    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    before = keys.read_bytes()
+    res = _run(tmp_path, command, restore_signals=False,  # SIGXFSZ stays ignored: the write fails instead
+               preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024)))
+    assert keys.read_bytes() == before
+    assert res.returncode != 0 and "full" in res.stderr, res
+    assert _nothing_left(keys)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no such modes or inodes")
+@_both()
+def test_the_file_is_replaced_whole_and_keeps_its_mode(tmp_path, command):
+    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    keys.chmod(0o640)
+    before = keys.stat()
+    assert _run(tmp_path, command).returncode == 0
+    after = keys.stat()
+    assert after.st_ino != before.st_ino  # another file, renamed over it: a reader sees the old one or the new one
+    assert stat.S_IMODE(after.st_mode) == stat.S_IMODE(before.st_mode)
+    assert keys.read_text().startswith(MINE) and _nothing_left(keys)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links")
+@_both()
+def test_links_stay_links(tmp_path, command):
+    text = MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n"
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / "dotfiles").mkdir()
+    real = tmp_path / "dotfiles" / "keys"
+    real.write_text(text)
+    keys = tmp_path / ".ssh" / "authorized_keys"
+    keys.symlink_to("../dotfiles/keys")
+    assert _run(tmp_path, command).returncode == 0
+    assert keys.is_symlink() and os.readlink(keys) == "../dotfiles/keys"
+    assert real.read_text().startswith(MINE) and ssh_keys.OPTIONS in real.read_text()
+    assert _nothing_left(keys) and _nothing_left(real)
+
+    twin = tmp_path / "twin"  # a second name for the same file (a hard link)
+    real.write_text(text)
+    os.link(real, twin)
+    assert _run(tmp_path, command).returncode == 0
+    assert twin.samefile(real) and ssh_keys.OPTIONS in twin.read_text() and _nothing_left(real)
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "getuid") or os.getuid() == 0, reason="modes")
+@_both()
+def test_a_read_only_file_is_left_alone(tmp_path, command):
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    keys.chmod(0o400)
+    assert _run(tmp_path, command).returncode != 0
+    assert keys.read_text() == "ssh-ed25519 AAAAold hpc-hub-phone\n" and _nothing_left(keys)
