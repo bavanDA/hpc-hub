@@ -2480,7 +2480,7 @@
     "save": {
       "couldNotSave": "Couldn't save {name}: {error}",
       "compareTitle": "{name}: the cluster's version and yours",
-      "compareNote": "Your edits are green. Reject any you want to discard, then use the result.",
+      "compareNote": "This is the cluster's version with your edits on top, in green. New lines from others stay. A line you both changed is there twice. Reject what you want to leave out.",
       "useThis": "Use this",
       "useThisAndSave": "Use this and save",
       "couldNotRead": "Couldn't read {name}: {error}",
@@ -2491,7 +2491,9 @@
       "changedOn": "{name} changed on {cluster}",
       "compare": "Compare",
       "saveMine": "Save mine",
-      "conflictNote": "The file changed while you were editing. Save mine overwrites the cluster copy."
+      "conflictNote": "The file changed while you were editing. Save mine overwrites the cluster copy.",
+      "goneFrom": "{name} is no longer on {cluster}",
+      "goneNote": "It was deleted or renamed there while you were editing. Save mine puts it back with your text."
     },
     "switcher": {
       "openTitle": "Open a project or a folder",
@@ -7343,6 +7345,8 @@
         "nameWithoutSlash": "Pick a name without /",
         "couldNotList": "Could not list {folder}",
         "notText": "This is not a text file",
+        "oldPage": "Nothing was saved: this page is older than HPC Hub itself. Copy your text, then reload the page or update the app",
+        "notUtf8": "This file isn't UTF-8 text, and saving it here would damage its accents. To edit it, save it as UTF-8 in another editor first",
         "exists": "{name} is there already",
         "insideItself": "A folder can't go inside itself",
         "couldNotRead": "Could not read file",

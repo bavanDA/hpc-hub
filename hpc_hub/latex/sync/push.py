@@ -10,6 +10,7 @@ from ...files import remote_fs
 from .. import github, saved
 from ..git import ENV, GitError, names
 from ..git_shell import g, marks, run
+from ..saved import to_bytes, to_text
 from .record import ASIDE, ORIG, clear, load, save, where
 from .spots import resolve
 from .status import status
@@ -156,8 +157,8 @@ def settle(ssh: SshMaster, folder: str, path: str, picks: list[dict]) -> dict | 
     if path.startswith("/") or ".." in path.split("/"):
         raise GitError(t("backend.latex.badPath"))
     full = posixpath.join(st["root"], path)
-    text = remote_fs.read_bytes(ssh, full).decode("utf-8", "replace")
-    remote_fs.write_bytes(ssh, full, resolve(text, picks).encode())
+    text = to_text(remote_fs.read_bytes(ssh, full))
+    remote_fs.write_bytes(ssh, full, to_bytes(resolve(text, picks)))
     if st["stage"] == "pull":
         run(ssh, f"{g(st['root'])} add -- {shlex.quote(path)}")
     return status(ssh, folder)
