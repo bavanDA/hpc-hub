@@ -441,7 +441,8 @@ def test_whichever_command_fails_the_last_line_says_what_is_on_the_disk(tmp_path
     assert proved, got.stderr
     with ThreadPoolExecutor(8) as pool:
         ends = list(pool.map(go, range(1, len(calls) + 1)))
-    assert len(calls) > 25 and any(not proved for _, proved, _ in ends)
+    ran = {Path(c.split()[0]).name for c in calls}  # how many depends on the machine: getfattr isn't everywhere
+    assert {"stat", "mkdir", "mv", "chmod", "rm"} <= ran and any(not proved for _, proved, _ in ends)
 
 
 FAKE_SRUN = """#!/usr/bin/python3
@@ -668,6 +669,7 @@ def test_a_mac_as_the_cluster_does_the_same(two, tmp_path, monkeypatch, road, an
     src, dst = two
     (src / "to").symlink_to("sub")
     (src / "sub").chmod(0o750)
+    src.chmod(0o700)
     if not answer:
         shutil.rmtree(dst)
     monkeypatch.setenv("PATH", mac_tools(tmp_path / "mac"))
@@ -675,7 +677,7 @@ def test_a_mac_as_the_cluster_does_the_same(two, tmp_path, monkeypatch, road, an
     was = b"old" if answer == "skip" else b"new" * 100_000
     assert (dst / "model.bin").read_bytes() == (dst / "sub" / "k").read_bytes() == was
     assert (dst / "only-new").exists() and os.readlink(dst / "to") == "sub"
-    assert not list(dst.parent.rglob(".*")) and (answer or mode(dst / "sub") == 0o750)
+    assert not list(dst.parent.rglob(".*")) and (answer or (mode(dst), mode(dst / "sub")) == (0o700, 0o750))
 
 
 def test_a_mac_leaves_out_only_the_names_you_skip(tmp_path, monkeypatch):
