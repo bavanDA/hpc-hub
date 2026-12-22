@@ -42,6 +42,21 @@ describe('sortJobs', () => {
   })
 })
 
+describe('sortJobs by node or estimated start', () => {
+  const wait = (job_id: string, estimated_start?: string) => job({ job_id, state: 'PENDING', where: '(Priority)', estimated_start })
+  const jobs = [wait('1'), wait('2', '2026-12-22T21:00:00-05:00'), wait('3', 'soon'), job({ job_id: '4', where: 'n0101' }),
+    wait('5', '2026-12-22T20:30:00-06:00'), wait('6', '')]  // 5 starts after 2, though its text sorts before
+  const ids = (desc: boolean) => sortJobs(jobs, 'where', desc).map((j) => j.job_id)
+  it('puts the soonest start first, after the running jobs', () => expect(ids(false).slice(0, 3)).toEqual(['4', '2', '5']))
+  it('turns round', () => expect(ids(true).slice(0, 3)).toEqual(['5', '2', '4']))
+  it('keeps jobs without an estimate last, up and down', () => {
+    expect(ids(false).slice(3)).toEqual(['6', '3', '1'])
+    expect(ids(true).slice(3)).toEqual(['1', '3', '6'])
+  })
+  it('sorts other columns as before', () =>
+    expect(sortJobs(jobs, 'id', false).map((j) => j.job_id)).toEqual(['1', '2', '3', '4', '5', '6']))
+})
+
 describe('filterJobs', () => {
   const jobs = [job({ job_id: '1', state: 'PENDING', reason: 'Priority' }), job({ job_id: '2', name: 'Thesis run' })]
   it('keeps one state', () => expect(filterJobs(jobs, 'PENDING', '').map((j) => j.job_id)).toEqual(['1']))

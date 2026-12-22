@@ -18,16 +18,23 @@ export const memText = (mem: string) => mem.replace(/^(\d+(?:\.\d+)?)([KMGT])$/i
 
 const idNumber = (j: Job) => parseInt(j.job_id, 10) || 0
 
+/** When Slurm thinks a waiting job starts, in seconds (always as many digits: they sort as text), or NaN. */
+const startsAt = (j: Job) => Date.parse(j.estimated_start || '') / 1000
+
 export type SortKey = 'id' | 'name' | 'user' | 'queue' | 'state' | 'time' | 'res' | 'su' | 'where'
 const SORT: Record<SortKey, (j: Job) => string | number> = {
   id: idNumber, name: (j) => j.name.toLowerCase(), user: (j) => j.user, queue, state: (j) => j.state,
   time: (j) => j.seconds, res: (j) => parseInt(j.cpus, 10) || 0, su: (j) => j.su_spent,
-  where: (j) => (j.state === 'PENDING' ? j.estimated_start || '' : j.where),
+  where: (j) => (j.state === 'PENDING' ? `1 ${startsAt(j)}` : `0 ${j.where}`),  // running jobs' nodes, then start times
 }
 
+/** Waiting jobs without a start time stay last in the order of start times, up or down: there is nothing to order. */
 export function sortJobs(jobs: Job[], key: SortKey, desc: boolean): Job[] {
   const get = SORT[key]
+  const last = (j: Job) => (key === 'where' && j.state === 'PENDING' && Number.isNaN(startsAt(j)) ? 1 : 0)
   return [...jobs].sort((a, b) => {
+    const end = last(a) - last(b)
+    if (end) return end
     const x = get(a), y = get(b)
     const c = x < y ? -1 : x > y ? 1 : idNumber(b) - idNumber(a)
     return desc ? -c : c
