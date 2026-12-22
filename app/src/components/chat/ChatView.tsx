@@ -370,7 +370,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   }, [])
   const wait = starting(screen)  // Claude is still starting: say so, and nothing to switch yet
   const ask = screen?.ask ?? null
-  const loginId = useMemo(() => (over || ask) ? null : needsLoginPrompt(shownItems), [over, ask, shownItems])
+  const loginId = useMemo(() => (over || ask) ? null : needsLoginPrompt(agent.id, shownItems), [over, ask, agent.id, shownItems])
   // Claude's sign-in is done in the terminal: there by itself, once each time it shows (signIn.ts)
   useEffect(() => {
     if (phone || !shown || !goesToSignIn(tab.key, screen ? !!screen.ask?.signIn : null)) return

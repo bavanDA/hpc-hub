@@ -13,15 +13,10 @@ export function goesToSignIn(tab: string, signingIn: boolean | null): boolean {
   return true
 }
 
-const LOGIN_EXPIRED_RE = /\bplease\s+run\s+\/login\b|\blogin\s+reached\s+its\s+time\s+limit\b|\boauth\s+token\s+has\s+expired\b/i
-
-/** Whether the agent's latest reply says its sign-in expired and asks for /login. Returns that item's id, or null. */
-export function needsLoginPrompt(items: readonly { kind: string; id: string; text?: string }[]): string | null {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i]
-    if (it.kind === 'user') continue
-    if ((it.kind === 'text' || it.kind === 'note') && LOGIN_EXPIRED_RE.test(it.text ?? '')) return it.id
-    return null
-  }
-  return null
+/** The id of Claude's latest reply when it is Claude Code's own "sign in again" error (chat_view.py marks it, never
+ * by its words), or null. Yours after it don't count: you may be trying again. */
+export function needsLoginPrompt(agent: string, items: readonly { kind: string; id: string; signIn?: boolean }[]): string | null {
+  if (agent !== 'claude') return null
+  const last = items.findLast((it) => it.kind !== 'user')
+  return last?.signIn ? last.id : null
 }

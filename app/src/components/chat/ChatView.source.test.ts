@@ -313,3 +313,11 @@ describe('terminal limit warnings show in the chat view', () => {
     expect(view).toContain("if (it.kind === 'note' && it.warn) {")
   })
 })
+
+describe('an expired sign-in shows above the message box', () => {
+  it('asks for the agent and its marked reply, and its button sends /login, not on the phone', () => {
+    expect(view).toContain('needsLoginPrompt(agent.id, shownItems)')
+    expect(view).toMatch(/\{!phone && \(\s*<button type="button" onClick=\{\(\) => submit\('\/login'\)\}/)
+    expect(words.loginExpired).toContain('/login')
+  })
+})
