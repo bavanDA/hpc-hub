@@ -235,6 +235,34 @@ def _write(path: str, text: str, mode: str = "") -> str:
     return line + (f" && chmod {mode} ~/{path}" if mode else "")
 
 
+# sha256 of every guard_files/trash HPC Hub has had, the one here first: only a file that is exactly one of these is
+# HPC Hub's to replace. Change the file, put its new sum first and keep the others (tests/agents/test_own_trash.py)
+TRASH_SUMS = (
+    "236a313e352adea773f61a30ddfe1db9f98cde3bcfa3f3ca974d43b1ded86b8c",
+    "d58dac6136722557ae0a492fc477254b1339f856bcc0cf5612ba75b19b8b42d2",
+    "d9b75ca38f00daa5d61c38cdedb4a282366a874fff8893955030b6e7486d4fd1",
+    "b8edb4c35001bea203b7be02627fd673408113bb78fd571b4215a14229a4ece5",
+    "33c99237c874d4be9e8801351d7c923f00a7dea5a61af538dbae39cec1ba0268",
+    "259b0687a974b9a94047effb673aa04ac27cd72e67137577829e91f49f7e0f75",
+    "ee3c967f2e8f83d9440d88831b88c9a8cd92249c34780f8b5f9c6e88ff7d048a",
+    "51c85de3995dcead21a8137c10a2bccde72cbfead9df23306c30e5aa427d5876",
+)
+
+
+def _put_trash(missing: bool) -> str:
+    """Shell: HPC Hub's trash command in place of an older one of its own (and where there is none). A changed one, a
+    link or another program is the person's and stays. Prints @@TRASH ours, own or none."""
+    f = f"~/{TRASH}"
+    write = _write(TRASH, (FILES / "trash").read_text(encoding="utf-8"), "+x")
+    old = "|".join(TRASH_SUMS[1:])
+    put = "old|none" if missing else "old"
+    return ("{ " + f"if [ ! -e {f} ] && [ ! -L {f} ]; then s=none; else "
+            f"case \"$(sha256sum < {f} 2>/dev/null | cut -c1-64)\" in {TRASH_SUMS[0]}) s=ours ;; "
+            f"{old}) s=old; [ ! -L {f} ] || s=own ;; *) s=own ;; esac; fi; "
+            f"case $s in {put}) mkdir -p ~/.local/bin && {write} || exit 1; s=ours ;; esac; "
+            'echo "@@TRASH $s"; }')
+
+
 HASH = f"sha256sum ~/{SETTINGS} 2>/dev/null | cut -c1-64"  # nothing when there is no settings.json
 LOCK = ".claude/.hpchub-settings.lock"  # one save at a time: HPC Hub's and remote-lock's (it flocks it too)
 CHANGED = 3  # save's exit code when settings.json changed since it was read
@@ -263,7 +291,7 @@ def save_command(p: Permissions, expect: str | None = None) -> str:
         f"cat > ~/{SETTINGS}.new && mv ~/{SETTINGS}.new ~/{SETTINGS}",
         _write(GUARD, (FILES / "guard.py").read_text(), "+x"),
         _write(GUARD_CONF, json.dumps(guard) + "\n"),
-        _write(TRASH, (FILES / "trash").read_text(), "+x"),
+        _put_trash(missing=True),
     ]
     if p.trash:  # tell Claude once, in every project
         note = shlex.quote(TRASH_NOTE)
@@ -280,12 +308,28 @@ def save(ssh: SshMaster, p: Permissions, expect: str | None = None) -> None:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsNotSaved"))
 
 
-# An older copy of HPC Hub's own trash command, written again (another program of that name stays): the older ones
-# could empty a folder a link leads to (link/ on another disk), so also before a chat starts
-TRASH_NOW = "hpc-hub trash 2"  # raised in guard_files/trash when the installed ones must go
-NEWER_TRASH = (f"if grep -qs 'trash: like rm, but files go to a .trash folder' ~/{TRASH} && "
-               f"! grep -q '{TRASH_NOW}' ~/{TRASH}; then "
-               + _write(TRASH, (FILES / "trash").read_text(encoding="utf-8"), "+x") + "; fi")
+_told: set[tuple[str, str]] = set()  # (cluster, user) the log has told of
+
+
+def renew_trash(ssh: SshMaster, p: Permissions) -> bool:
+    """HPC Hub's trash command put in place where an older one of its own is, or none though rm is turned off. Older
+    ones could empty a folder a link leads to (link/ on another disk), so also before a chat starts. True when the
+    person's own is there instead: it stays, the log and the Permissions page say so."""
+    if not p.trash:
+        return False
+    set_up = GUARD.split("/")[-1] in json.dumps(p.settings.get("hooks", {}))
+    line = f"umask 077 && {_put_trash(missing=set_up)}"
+    out = ssh.run(f"[ -d ~/.claude ] || exit 0; {locked(line)}").stdout
+    own = "@@TRASH own" in out.splitlines()
+    key = (str(getattr(getattr(ssh, "cfg", None), "host", "")), str(getattr(ssh, "username", "")))
+    if own and key not in _told:
+        _told.add(key)
+        applog.note(f"Permissions: ~/{TRASH} on {key[0] or 'the cluster'} is your own or was changed, so HPC Hub "
+                    "leaves it as it is and doesn't update it. For HPC Hub's, give yours another name and open the "
+                    "Permissions page. Runs with nobody watching use HPC Hub's own copy")
+    if not own:
+        _told.discard(key)
+    return own
 
 
 def migrate(ssh: SshMaster) -> bool:
@@ -293,8 +337,7 @@ def migrate(ssh: SshMaster) -> bool:
     with the narrow one, once; nothing else in the files changes. True when it was. Run before agents start."""
     p = read(ssh)
     if not p.migrated:
-        if p.trash:
-            ssh.run(NEWER_TRASH)
+        renew_trash(ssh, p)
         return False
     save(ssh, p, expect=p.read_as)  # changed meanwhile: not saved (OSError); the next start reads it again
     applog.note("Permissions: the old suggested allow list on the cluster was narrowed (no shells, interpreters or "

@@ -3,7 +3,8 @@
 #   trash [-rf] path...    move to trash (rm-style flags are accepted and ignored)
 #   trash --list           show what is in the trash
 #   trash --empty          delete everything older than 7 days now
-# hpc-hub trash 2 (the number HPC Hub reads to put a newer one in place: agents/permissions.py)
+# Yours to change: HPC Hub puts a newer one here only while this file is exactly as it shipped it, and leaves a
+# changed one, or a link, as it is (agents/permissions.py).
 #
 # A link is moved itself, never what it leads to, also when it is written with a / at its end. Nothing is removed from
 # its place before all of it is in the trash: a move is one rename, or (to another disk) a copy that was compared.
@@ -39,6 +40,9 @@ all_bins() {
 }
 
 purge() {  # only the day folders made below, and never into another file system
+  # HPC Hub's own copy, in a run with nobody watching, deletes nothing where your trash command is another one:
+  # yours may keep files longer
+  [ -z "${HPCHUB_TRASH_ONLY:-}" ] || cmp -s -- "$0" "$HOME/.local/bin/trash" || return 0
   all_bins | while IFS= read -r b; do
     find "$b" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' -mtime +$KEEP_DAYS \
       -exec /bin/rm -rf --one-file-system {} + 2>/dev/null
@@ -91,27 +95,38 @@ except OSError as e:
 
 drop_copy() { [ -L "$1" ] || chmod -R u+rwX "$1" 2>/dev/null; /bin/rm -rf --one-file-system "$1"; }  # ours, just made
 
-copy_over() {  # $1 to $2 on another disk: copied, compared, and only then removed, file by file as in the copy
-  if ! cp -a -- "$1" "$2"; then
-    say "$(shown "$1"): it couldn't be copied to the trash, so it stays where it is"
-    drop_copy "$2"; return 1
+copy_over() (  # $1/$2 to $3 on another disk: copied, compared, and only then removed, file by file as in the copy
+  # a subshell that stays in the folder: another folder put in its place meanwhile is never the one emptied
+  at="${1%/}/$2" dir=""
+  { cd -P -- "$1" && [ "$(pwd -P && echo .)" = "$1$NL." ]; } 2>/dev/null || { say "$(shown "$at"): its folder moved"; return 1; }
+  from=./$2 to=$3
+  if [ -d "$from" ] && [ ! -L "$from" ]; then
+    { cd -P -- "$from" && [ "$(pwd -P && echo .)" = "$at$NL." ]; } 2>/dev/null || { say "$(shown "$at"): it can't be opened"; return 1; }
+    dir=1 from=.
+    mkdir -m 700 -- "$to" || return 1
   fi
-  if ! diff -rq --no-dereference -- "$1" "$2" >/dev/null 2>&1; then
-    say "$(shown "$1"): its copy in the trash isn't the same (is something writing to it?), so it stays where it is"
-    drop_copy "$2"; return 1
+  if ! cp -a -- "$from" "$to"; then
+    say "$(shown "$at"): it couldn't be copied to the trash, so it stays where it is"
+    drop_copy "$to"; return 1
   fi
-  if [ -d "$1" ] && [ ! -L "$1" ]; then
-    (cd -P -- "$2" && find . ! -type d -print0) | (cd -P -- "$1" && xargs -0 /bin/rm -f --)
-    (cd -P -- "$2" && find . -mindepth 1 -depth -type d -print0) | (cd -P -- "$1" && xargs -0 rmdir -- 2>/dev/null)
-    rmdir -- "$1"
+  if ! diff -rq --no-dereference -- "$from" "$to" >/dev/null 2>&1; then
+    say "$(shown "$at"): its copy in the trash isn't the same (is something writing to it?), so it stays where it is"
+    drop_copy "$to"; return 1
+  fi
+  if [ -n "$dir" ]; then
+    (cd -P -- "$to" && find . ! -type d -print0) | xargs -0 /bin/rm -f --
+    (cd -P -- "$to" && find . -mindepth 1 -depth -type d -print0) | xargs -0 rmdir -- 2>/dev/null
+    left=$(ls -A . 2>&1)
+    [ -n "$left" ] || rmdir -- "$at" || left=1
   else
-    /bin/rm -f -- "$1"
+    /bin/rm -f -- "$from"
+    { [ -e "$from" ] || [ -L "$from" ]; } && left=1
   fi
-  if [ -e "$1" ] || [ -L "$1" ]; then
-    say "$(shown "$1"): all of it is in the trash, but not everything could be removed from its place"
+  if [ -n "${left:-}" ]; then
+    say "$(shown "$at"): all of it is in the trash, but not everything could be removed from its place"
     return 2
   fi
-}
+)
 
 case "$1" in
   --list)  # day, where it was, where it is now
@@ -166,7 +181,7 @@ for a in "$@"; do
   dest="$day/$(date +%H%M%S)-$$-$n-$short"
   printf '%s\n' "$p" > "$dest.from" || { status=1; continue; }  # first: what is in the trash is always listed
   rename "$p" "$dest"; moved=$?
-  if [ $moved = 18 ]; then copy_over "$p" "$dest"; moved=$?; fi
+  if [ $moved = 18 ]; then copy_over "$up" "$name" "$dest"; moved=$?; fi
   [ $moved = 0 ] || status=1
   [ $moved = 1 ] && /bin/rm -f -- "$dest.from"
 done

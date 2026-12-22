@@ -99,6 +99,7 @@ export function Permissions() {
           onChange={(v) => edit({ accept_edits: v })} />
         <ToggleRow label={t('app.permissionsPage.trash')} sub={t('app.permissionsPage.trashNote')} checked={draft.trash}
           onChange={(v) => edit({ trash: v })} />
+        {perm.own_trash && draft.trash && <p className="px-5 pb-3 text-sm text-dim">{t('app.permissionsPage.ownTrash')}</p>}
       </Section>
       <Section title={t('app.permissionsPage.askFirst')}>
         {perm.asks.map((a) => (

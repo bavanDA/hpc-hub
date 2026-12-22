@@ -15,8 +15,9 @@ sign-in setting Claude doesn't take: Claude leaves out the whole file for one of
 rules. What only Claude itself can tell, the run asks it before it starts, without asking the API anything
 (ask_all.py): check.json is settings.json with a hook that leaves check.ran, so the file was loaded when that is
 there. control.json has that hook alone: when even that leaves nothing, this Claude can't be asked, and safe.json, with
-only what is checked here, is used. Files, not arguments: settings can hold API keys, and a login node's process
-list is everyone's."""
+only what is checked here, is used; where a hook in it can't be judged here, the file unsafe says which, and the run
+stops. trash is HPC Hub's own trash command, when its switch is on: the one in ~/.local/bin may be yours.
+Files, not arguments: settings can hold API keys, and a login node's process list is everyone's."""
 
 import json
 import os
@@ -33,6 +34,7 @@ RUNS = "~/.hpc-hub/claude-runs"
 # A run takes its folder away as it ends. One that was killed can't: the next run does, once the shell that made it is
 # gone (on this machine), its Slurm job has ended, or, where neither can be told, after so many days
 KEEP_DAYS = 7
+TRASH = ""  # HPC Hub's own trash command, put in by ask_all.py
 GUARD = "~/.claude/hooks/guard.py"
 GUARD_COMMAND = "python3 -I " + GUARD
 SIGN_IN = ("env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "forceLoginMethod",
@@ -196,19 +198,26 @@ def settings_for(cwd):
     return out
 
 
+def within(real, folder):
+    return real.startswith(os.path.realpath(folder).rstrip("/") + "/")
+
+
 def left_out(path, why):
     sys.stderr.write("HPC Hub: %s is not read in this run: %s\n" % (path, why))
 
 
-def read_text(path, inside, depth=0, seen=None):
+def read_text(path, inside, depth=0, seen=None, mine=False):
     """The file's text ("" when there is none), then that of the files it includes with @, each when it really lies in
-    the folder `inside`: a cloned project's CLAUDE.md may be a link to, or name, a private file of yours."""
+    the folder `inside`: a cloned project's CLAUDE.md may be a link to, or name, a private file of yours. mine: a file
+    in your own ~/.claude, which may be a link to anywhere (dotfiles); what it includes lies there or beside it."""
     seen = set() if seen is None else seen
     real = os.path.realpath(path)
     if not os.path.isfile(path) or real in seen:
         return ""
     seen.add(real)
-    if not real.startswith(os.path.realpath(inside).rstrip("/") + "/"):
+    if mine and not within(real, inside):
+        inside = os.path.dirname(real)
+    if not within(real, inside):
         left_out(path, "it is a link out of its folder")
         return ""
     try:
@@ -225,7 +234,7 @@ def read_text(path, inside, depth=0, seen=None):
             p = p.rstrip(".:!?")  # the end of a sentence
             if not os.path.isfile(p):
                 continue  # an @name that is no file
-        if not os.path.realpath(p).startswith(os.path.realpath(inside).rstrip("/") + "/"):
+        if not within(os.path.realpath(p), inside):
             left_out("@" + name, "%s includes it, and it lies outside %s" % (path, inside))
         elif depth + 1 >= DEEPEST:
             left_out("@" + name, "files include files too deep")
@@ -242,7 +251,7 @@ def rule_files(folder):
     return out
 
 
-def instructions(cwd):
+def instructions(cwd, trash=""):
     """The CLAUDE.md files Claude would read as it starts: yours, then from the top folder down to this one."""
     home = config_dir()
     found = [(p, home) for p in [os.path.join(home, "CLAUDE.md")] + rule_files(home)]
@@ -261,29 +270,21 @@ def instructions(cwd):
         found += [(p, d) for p in [os.path.join(d, "CLAUDE.md"), os.path.join(dot, "CLAUDE.md")] + rule_files(dot)
                   + [os.path.join(d, "CLAUDE.local.md")]]
     seen = set()
-    parts = [(p, read_text(p, inside, seen=seen)) for p, inside in found]
+    parts = [(p, read_text(p, inside, seen=seen, mine=inside == home)) for p, inside in found]
     parts = ["Contents of %s:\n\n%s" % (p, text) for p, text in parts if text]
-    if trash_here():
+    if trash:
         parts.append("To delete a file of this folder, run %s <path>: it goes to the trash. No other command may "
-                     "delete here." % trash_here())
+                     "delete here." % trash)
     if not parts:
         return ""
     return "The user's own instructions, for every project and for this folder. Follow them.\n\n" + "\n\n".join(parts) \
         + "\n"
 
 
-def trash_here():
-    """HPC Hub's trash command by its whole path, when the Permissions page's switch is on and this one keeps to the
-    run's folder (HPCHUB_TRASH_ONLY); "" otherwise. ask_all.py allows the same path."""
-    path = os.path.expanduser("~/.local/bin/trash")
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            ours = "hpc-hub trash 2" in f.read()
-        allow = yours().get("permissions", {}).get("allow")
-    except (OSError, AttributeError):  # quiet: none installed, or no permissions
-        return ""
-    on = isinstance(allow, list) and "Bash(trash:*)" in allow
-    return path if ours and on and re.match(r"[\w./-]+$", path) else ""
+def trash_on():
+    """The Permissions page's switch."""
+    perm = yours().get("permissions", {})
+    return bool(TRASH) and "Bash(trash:*)" in perm.get("allow", [])
 
 
 def private(path):
@@ -342,8 +343,35 @@ def in_use(folder):
     return age < KEEP_DAYS * 86400
 
 
+# each key of a hook, and whether its value is one Claude takes
+KNOWN = {"type": lambda v: v in HOOK_TEXTS, "command": lambda v: isinstance(v, str) and v.strip(),
+         "prompt": lambda v: isinstance(v, str) and v.strip(), "timeout": lambda v: v > 0,  # a number: checked()
+         "url": lambda v: isinstance(v, str) and re.match(r"https?://[\w.-]+(:\d+)?(/\S*)?$", v),
+         "async": lambda v: isinstance(v, bool), "statusMessage": lambda v: isinstance(v, str)}
+
+
+def safe(settings):
+    """What can be handed over to a Claude that can't be asked: only shapes known to be fine, as one that isn't costs
+    the whole file, your deny rules too. Stop when a hook or the sign-in has another."""
+    keep = SIGN_IN + ("model", "disableAllHooks", "sandbox")  # Claude ends itself for a bad sandbox
+    out = {k: settings[k] for k in keep if k in settings and k not in ("proxyAuthHelper", "modelOverrides")}
+    if out.get("forceLoginMethod", "console") not in ("console", "claudeai"):
+        raise Stop("forceLoginMethod")
+    if not all(isinstance(v, str) for v in out.get("env", {}).values()):
+        raise Stop("env, where a value isn't text")
+    out["permissions"] = {k: settings["permissions"][k] for k in ("deny", "ask")}
+    out["hooks"] = {}
+    for event, entries in settings["hooks"].items():
+        for e in entries:
+            if set(e) - {"matcher", "hooks"} or not all(
+                    k in KNOWN and KNOWN[k](v) for h in e["hooks"] for k, v in h.items()):
+                raise Stop("a hook in hooks.%s" % event)
+        out["hooks"][event] = entries
+    return out
+
+
 def make(cwd, pid):
-    settings, text = settings_for(cwd), instructions(cwd)
+    settings = settings_for(cwd)
     runs = os.path.expanduser(RUNS)
     private(os.path.dirname(runs))
     private(runs)
@@ -351,6 +379,13 @@ def make(cwd, pid):
         if not in_use(os.path.join(runs, n)):
             shutil.rmtree(os.path.join(runs, n), ignore_errors=True)
     folder = tempfile.mkdtemp(dir=runs)
+    trash = os.path.join(folder, "trash")
+    if trash_on() and re.match(r"[\w./-]+$", trash):  # a rule can't hold another path
+        write(trash, TRASH)
+        os.chmod(trash, 0o500)
+    else:
+        trash = ""
+    text = instructions(cwd, trash)
     put = lambda name, data: write(os.path.join(folder, name), json.dumps(data))  # noqa: E731
     put("owner.json", {"host": socket.gethostname(), "pid": pid, "job": os.environ.get("SLURM_JOB_ID", ""),
                        "cluster": os.environ.get("SLURM_CLUSTER_NAME", "")})
@@ -370,12 +405,10 @@ def make(cwd, pid):
     asked.pop("disableAllHooks", None)
     put("check.json", asked)
     put("control.json", {"hooks": {"SessionStart": [ran("control")]}})
-    keep = SIGN_IN + ("model", "disableAllHooks", "hooks", "sandbox")  # Claude ends itself for a bad sandbox
-    safe = {k: settings[k] for k in keep if k in settings and k not in ("proxyAuthHelper", "modelOverrides")}
-    safe["permissions"] = {k: settings["permissions"][k] for k in ("deny", "ask")}
-    safe["hooks"] = {event: [dict(e, hooks=[h for h in e["hooks"] if h["type"] in HOOK_TEXTS]) for e in entries]
-                     for event, entries in settings["hooks"].items()}
-    put("safe.json", safe)
+    try:
+        put("safe.json", safe(settings))
+    except Stop as e:
+        write(os.path.join(folder, "unsafe"), "%s\n" % e)
     if text:
         write(os.path.join(folder, "instructions.md"), text)
     return folder

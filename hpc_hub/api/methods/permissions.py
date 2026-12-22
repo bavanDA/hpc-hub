@@ -17,10 +17,19 @@ from ..server import method
 _setups: dict[str, tuple[str, str]] = {}  # setup id: (cluster, secret), until the lock is on the cluster
 
 
-def _json(name: str, p: permissions.Permissions, lock_status: dict) -> dict:
+def _own_trash(ssh, p: permissions.Permissions) -> bool:
+    """Whether ~/.local/bin/trash is the person's own, which stays; HPC Hub's own older one is replaced here."""
+    try:
+        return permissions.renew_trash(ssh, p)
+    except (OSError, subprocess.SubprocessError) as e:
+        applog.note(f"Permissions: the trash command on the cluster couldn't be looked at ({e})")
+        return False
+
+
+def _json(name: str, p: permissions.Permissions, lock_status: dict, own_trash: bool) -> dict:
     implied = {"trash"} if p.trash else set()  # saved with the trash switch, not a command you ticked
     return {"name": name, "allowed": sorted(p.allowed - implied), "custom": [c for c in p.custom if c not in implied],
-            "trash": p.trash, "ask": sorted(p.ask),
+            "trash": p.trash, "own_trash": own_trash, "ask": sorted(p.ask),
             "accept_edits": p.accept_edits,
             "groups": [group_json(gid, c) for gid, c in GROUPS],
             "asks": [{"key": k, "label": ask_label(k), "hint": COMMANDS[k]} for k in ASKS],
@@ -39,7 +48,7 @@ def get(cluster: str) -> dict:
         except (OSError, subprocess.SubprocessError) as e:
             applog.note(f"Permissions: the old suggested allow list couldn't be saved narrowed yet ({e}); "
                         "the page shows it narrowed, and Save writes it")
-    return _json(s.cfg.name, p, lock.status(s.ssh))
+    return _json(s.cfg.name, p, lock.status(s.ssh), _own_trash(s.ssh, p))
 
 
 @method("permissions.save")

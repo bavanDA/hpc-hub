@@ -28,10 +28,13 @@ class Ask:
 # run starts the agent only when all of those are yours alone (owner, mode and ACLs), and stops with a message in its
 # log otherwise: guard_files/own_folder.py says exactly what it checks. hpchub_own_folder [folder ...]: run in the
 # agent's folder; each folder given (where answers go) must be yours alone too.
-def _python(file: Path) -> str:
+def _python(file: Path, **put: str) -> str:
     """The shell words that run a file of ours on the cluster, packed: it goes into command lines, which have a limit.
-    -I: nothing in the current folder, nor what PYTHONPATH names, is imported."""
-    packed = base64.b64encode(zlib.compress(file.read_bytes(), 9)).decode()
+    -I: nothing in the current folder, nor what PYTHONPATH names, is imported. put: values for its empty constants."""
+    text = file.read_text(encoding="utf-8")
+    for name, value in put.items():
+        text = text.replace(f'\n{name} = ""', f"\n{name} = {value!r}", 1)
+    packed = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
     return f"python3 -I -c \"import base64,zlib;exec(zlib.decompress(base64.b64decode('{packed}')))\""
 
 
@@ -73,8 +76,8 @@ def pointer(prompt_file: str) -> str:
 # your own subagents (the Permissions page and the run's log say so).
 # What it may run is given here: your list on the Permissions page, narrowed to what HPC Hub suggests (commands that
 # look at things), read on the cluster when it starts; the suggested list when you have none. With the trash switch
-# on, HPC Hub's trash too, by its whole path (no other of that name), for files in the run's folder only
-# (HPCHUB_TRASH_ONLY, which an older trash doesn't know: left out). headless.py tells Claude that path.
+# on, HPC Hub's trash too, for files in the run's folder only (HPCHUB_TRASH_ONLY): a copy headless.py puts in the run's
+# private folder and tells Claude of, allowed by its whole path. The one in ~/.local/bin may be the person's own.
 # No file tool is listed: accept-edits mode reaches only the folder it runs in and --add-dir ones, and it may never
 # change the agent files there that the next agent in that folder would load, or git's own.
 _KEPT = ('import json,os,re,sys\n'
@@ -82,19 +85,20 @@ _KEPT = ('import json,os,re,sys\n'
          'try:\n'
          ' a=json.load(open(os.path.expanduser("~/.claude/settings.json")))["permissions"]["allow"]\n'
          ' ok=[c for c in ok if "Bash(%s:*)"%c in a] if isinstance(a,list) else ok\n'
-         ' p=os.path.expanduser("~/.local/bin/trash")\n'
-         ' if "Bash(trash:*)" in a and "hpc-hub trash 2" in open(p).read() and re.match(r"[\\w./-]+$",p):\n'
-         '  ok.append(p)\n'
          'except Exception:\n'
          ' pass\n'
+         'p=sys.argv[2]\n'
+         'if os.path.isfile(p) and re.match(r"[\\w./-]+$",p):\n'
+         ' ok.append(p)\n'
          'print(",".join("Bash(%s:*)"%c for c in ok))')
-HEADLESS_TOOLS = f'"$(python3 -I -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))})"'
+HEADLESS_TOOLS = (f'"$(python3 -I -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))} '
+                  '"$hpchub_own"/trash)"')
 AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
                ".codex", ".codex/**", ".cursor", ".cursor/**", ".cursorrules", ".agents", ".agents/**", "GEMINI.md",
                ".gemini", ".gemini/**", ".git", ".git/**")
 HEADLESS_DENIED = tuple(f"Edit(./{p})" for p in AGENT_FILES)  # an Edit rule keeps Write out too
 HEADLESS_FILE = OWN_FOLDER_FILE.with_name("headless.py")
-HEADLESS_SETUP = _python(HEADLESS_FILE)
+HEADLESS_SETUP = _python(HEADLESS_FILE, TRASH=(permissions.FILES / "trash").read_text(encoding="utf-8"))
 _OWN = '"$hpchub_own"'  # the private folder headless.py made: settings.json, and instructions.md when there are any
 _NOT_KEPT = ("HPC Hub: Claude runs here with nobody watching: your deny rules, hooks, sign-in and CLAUDE.md "
              "count; your other allow rules, skills, plugins, MCP servers and own subagents are not used.")
@@ -102,6 +106,9 @@ _REJECTED = ("HPC Hub did not start the agent: Claude does not load your ~/.clau
              "and hooks would not hold. Start claude in a terminal to see what it says about the file.")
 _UNSURE = ("HPC Hub: this Claude can not be asked whether it loads your ~/.claude/settings.json, so only your deny "
            "and ask rules, hooks, sandbox, model and sign-in are handed over.")
+_UNSAFE = ("HPC Hub did not start the agent: this Claude can not be asked whether it loads your "
+           "~/.claude/settings.json, and the file has a hook or sign-in setting HPC Hub does not know, for which "
+           "Claude may leave out your deny rules: ")
 
 
 def _start(base: str) -> str:
@@ -113,6 +120,7 @@ def _start(base: str) -> str:
             f'[ ! -f {_OWN}/instructions.md ] || hpchub_text={_OWN}/instructions.md; hpchub_set=settings; '
             f'hpchub_loads() {{ {ask}; [ -e {_OWN}/"$1".ran ]; }}; '
             f"hpchub_loads check || {{ if hpchub_loads control; then echo {shlex.quote(_REJECTED)} >&2; exit 1; fi; "
+            f"if [ ! -f {_OWN}/safe.json ]; then echo {shlex.quote(_UNSAFE)}\"$(cat {_OWN}/unsafe)\" >&2; exit 1; fi; "
             f"echo {shlex.quote(_UNSURE)} >&2; hpchub_set=safe; }}; ")
 
 

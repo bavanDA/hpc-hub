@@ -25,6 +25,7 @@ ROOT = ".hpc-hub/schedules"  # under $HOME
 MARK = "# hpc-hub script 2"  # in run.sbatch; raised when a saved schedule must get the new script (renew)
 LOCK = ".hpc-hub/schedules.lock"  # one save at a time: the phone and the computer may both be open
 JOB_PREFIX = "hpc-hub-sched-"
+ONCE_PREFIX = "hpc-hub-once-"  # Run now: a job that queues no next run, so it must not count as the one that waits
 DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # their words: backend.schedules.day.*
 
 BRANCH_RULES = ("Work on a new git branch named agent/{role}-<today's date> (if the folder is a git repository), "
@@ -70,6 +71,10 @@ class Schedule:
     @property
     def job_name(self) -> str:
         return JOB_PREFIX + self.name
+
+    @property
+    def once_name(self) -> str:
+        return ONCE_PREFIX + self.name
 
     @property
     def when(self) -> str:
@@ -209,11 +214,13 @@ def save(ssh: SshMaster, s: Schedule, settings: AgentSettings, profile: ComputeP
 
 
 def run_now_command(name: str) -> str:
-    return f"cd {folder_of(name)} && sbatch --parsable --export=ALL,HPCHUB_ONCE=1 run.sbatch"
+    return (f"cd {folder_of(name)} && sbatch --parsable --job-name={shlex.quote(ONCE_PREFIX + name)} "
+            "--export=ALL,HPCHUB_ONCE=1 run.sbatch")
 
 
 def delete_command(s: Schedule) -> str:
-    return f"scancel --quiet --name={shlex.quote(s.job_name)} 2>/dev/null; rm -rf {folder_of(s.name)}"
+    names = shlex.quote(f"{s.job_name},{s.once_name}")
+    return f"scancel --quiet --name={names} 2>/dev/null; rm -rf {folder_of(s.name)}"
 
 
 LIST = (f'for d in "$HOME"/{ROOT}/*/; do [ -f "$d/schedule.json" ] || continue; '
@@ -221,7 +228,7 @@ LIST = (f'for d in "$HOME"/{ROOT}/*/; do [ -f "$d/schedule.json" ] || continue; 
         f'grep -qsxF "{MARK}" "$d/run.sbatch" || echo "@@OLD"; '
         'f=$(ls -t "$d"logs/*.md 2>/dev/null | head -1); [ -n "$f" ] && echo "@@LAST $(stat -c %Y "$f") $f"; '
         "done; echo @@JOBS; "
-        f'squeue -h -u "$USER" -o "%j|%i|%T|%S" 2>/dev/null | grep "^{JOB_PREFIX}"; true')
+        f'squeue -h -u "$USER" -o "%j|%i|%T|%S" 2>/dev/null | grep -e "^{JOB_PREFIX}" -e "^{ONCE_PREFIX}"; true')
 
 
 def parse_list(text: str) -> list[Status]:
@@ -258,6 +265,9 @@ def parse_list(text: str) -> list[Status]:
                 jobs[name] = (job_id, state, start)
     for st in out:
         st.job_id, st.state, st.start = jobs.get(st.schedule.job_name, ("", "", ""))
+        once = jobs.get(st.schedule.once_name, ("", "", ""))
+        if once[1] == "RUNNING" and st.state != "RUNNING":
+            st.job_id, st.state, st.start = once  # a waiting Run now is no next run: "Not queued" stays to be seen
     return out
 
 
