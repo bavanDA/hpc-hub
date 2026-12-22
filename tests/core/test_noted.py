@@ -539,9 +539,8 @@ def test_a_cancel_while_the_agent_is_being_noted_still_stops_it(two, tmp_path):
     (two.home / "a.py").write_text("x\n")
     a = asks.Ask(id=ASK, agent="claude", agent_name="Claude", kind="explain", path="~/a.py")
     out = two.home / asks.ROOT / ASK
-    line = asks.start_command(a, asks.script(a, "exec sleep 60"), asks.run_line(a))
-    subprocess.run(["bash", "-c", line], env={**two.env("n0001"), "CANCEL": str(out / "cancelled")}, timeout=30,
-                   check=True)
+    subprocess.run(["bash", "-c", asks.start_command(a, asks.run_line(a))], input=asks.script(a, "exec sleep 60"),
+                   env={**two.env("n0001"), "CANCEL": str(out / "cancelled")}, text=True, timeout=30, check=True)
     assert (out / "state").read_text() == "cancelled"
 
 
@@ -552,7 +551,8 @@ def test_a_cancel_while_the_writing_agent_is_being_noted_still_stops_it(two, tmp
     d = two.home / assist.RUN_ROOT / "abc127"
     env = {**two.env("n0001"), "CANCEL": str(d / "cancelled")}
     run_sh = assist.run_script("abc127", CLAUDE, "claude", assist.Choice(), timeout=60)
-    subprocess.run(["bash", "-c", assist.prepare_script("abc127", run_sh)], input=b"x", env=env, check=True)
+    subprocess.run(["bash", "-c", assist.prepare_script("abc127")], input=assist.prepare_input(run_sh, "x"),
+                   env=env, check=True)
     assert subprocess.run(["bash", str(d / "run.sh")], env=env, timeout=30, capture_output=True).returncode != 0
 
 
