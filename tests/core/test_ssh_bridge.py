@@ -1,6 +1,8 @@
 import io
 import json
+import os
 import socket
+import struct
 import sys
 import threading
 
@@ -48,6 +50,21 @@ def test_a_backend_that_hangs_up_is_a_broken_connection(monkeypatch):
     _, err = _streams(monkeypatch)
     port, _ = _backend([ssh_bridge.frame(b"o", b"partial")])
     assert ssh_bridge.main([str(port), "copy", "a", "b"]) == 255
+    assert b"broke" in err.getvalue()
+
+
+def test_a_backend_that_resets_the_connection_is_a_broken_connection_too(monkeypatch):
+    """It ended with 255 and not a word before."""
+    _, err = _streams(monkeypatch)
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        conn, _ = server.accept()
+        with conn, server:
+            conn.makefile("rb").readline()
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if os.name == "nt" else "ii", 1, 0))
+    threading.Thread(target=serve, daemon=True).start()
+    assert ssh_bridge.main([str(server.getsockname()[1]), "copy", "a", "b"]) == 255
     assert b"broke" in err.getvalue()
 
 
