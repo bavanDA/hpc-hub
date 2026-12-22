@@ -21,6 +21,7 @@ interrupt", the pane's only sign of it, so the view showed nothing while ChatGPT
 
 import base64
 import json
+import posixpath
 import re
 import shlex
 import time
@@ -40,9 +41,9 @@ TURN_STALE = 30 * 60  # seconds without a write after which a turn that never en
 TURN_FRESH = 15  # seconds a read's answer on working counts for the screen's
 SKIP = ("exec", "wait", "write_stdin", "request_user_input", "request_user_input_async")  # not steps of their own
 
-# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {file, offset, since, first}. Prints one JSON object.
+# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {file, offset, first}. Prints one JSON object.
 SCRIPT = r'''
-import base64, glob, json, os, sys, time
+import base64, json, os, sys, time
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
 READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
 TURN_TAIL, TURN_STALE, LINE_MAX = int(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7])
@@ -59,13 +60,6 @@ def shrink(v):
     if isinstance(v, dict):
         return dict((k, shrink(x)) for k, x in v.items())
     return v
-def cwd_of(p):
-    try:
-        with open(p, "rb") as f:
-            d = json.loads(f.readline(8 << 20).decode("utf-8", "replace"))
-        return d["payload"]["cwd"]
-    except (OSError, ValueError, KeyError, TypeError):  # quiet: not a Codex session file: it has no folder
-        return ""
 EVENTS = ("item_completed", "user_message", "agent_message", "agent_reasoning", "turn_aborted", "error", "warning")
 ITEMS = ("function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "local_shell_call",
          "web_search_call")
@@ -102,13 +96,6 @@ if not path or not ours(path):
     print(json.dumps({"waiting": True}))
     sys.exit(0)
 offset = int(a.get("offset", -1))
-if a.get("since"):  # after /new Codex writes a new file, in the same folder
-    here = cwd_of(path)
-    newer = [p for p in glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl"))
-             if p != path and ours(p) and os.path.getmtime(p) >= a["since"] and cwd_of(p) == here]
-    if newer:
-        newer.sort(key=os.path.getmtime)
-        path, offset = newer[-1], 0
 try:
     size = os.path.getsize(path)
 except OSError:  # quiet: not written yet: the app shows "waiting"
@@ -184,7 +171,7 @@ def working():
         if t in ("task_complete", "turn_aborted"):
             return False
     return None
-shown = path  # as ~/.codex/sessions/..., also when home is a link (a newer file is found where it leads)
+shown = path  # as ~/.codex/sessions/..., also when home is a link
 for home in (os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~"))):
     if path.startswith(home + os.sep):
         shown = "~" + path[len(home):]
@@ -194,20 +181,117 @@ print(json.dumps({"file": shown, "offset": start + done, "size": size, "trimmed"
 '''
 
 
-def read_command(file: str, offset: int = -1, since: float = 0, first: int = 0) -> str:
-    a = {"file": file, "offset": offset, "since": since, "first": first}
+def read_command(file: str, offset: int = -1, first: int = 0) -> str:
+    a = {"file": file, "offset": offset, "first": first}
     args = base64.b64encode(json.dumps(a).encode()).decode()
     return (f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {','.join(SKIP)} {TURN_TAIL} "
             f"{TURN_STALE} {LINE_MAX}")
 
 
+# Runs on the cluster. argv: a rollout. Prints a JSON list: the other chats of its folder written later than it, the
+# latest first, each with the last line that has a message of yours.
+OTHERS = r'''
+import glob, json, os, sys
+root = os.path.realpath(os.path.expanduser("~/.codex/sessions"))
+path = os.path.realpath(os.path.expanduser(sys.argv[1]))
+def cwd_of(p):
+    try:
+        with open(p, "rb") as f:
+            return json.loads(f.readline(8 << 20).decode("utf-8", "replace"))["payload"]["cwd"]
+    except (OSError, ValueError, KeyError, TypeError):  # quiet: not a Codex session file: it has no folder
+        return ""
+def aged(p):
+    try:
+        return os.path.getmtime(p)
+    except OSError:  # quiet: gone since it was listed
+        return 0
+later = [p for p in map(os.path.realpath, glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl")))
+         if p.startswith(root + os.sep) and p != path and aged(p) >= aged(path)]
+here, out = cwd_of(path), []
+for p in sorted(later, key=aged, reverse=True)[:60]:
+    if not here or cwd_of(p) != here:
+        continue
+    with open(p, "rb") as f:
+        f.seek(max(0, os.path.getsize(p) - 1000000))
+        rows = f.read().split(b"\n")
+    for raw in reversed(rows):
+        if b'"user_message"' not in raw and b'"UserMessage"' not in raw:
+            continue
+        try:
+            out.append({"file": p, "line": json.loads(raw.decode("utf-8", "replace"))})
+        except ValueError:  # quiet: a line cut off
+            continue
+        break
+print(json.dumps(out))
+'''
+ODD_FOR = 3  # seconds the screen must show another message than the chat's last before the others are looked at
+
+
+_pane: dict[str, tuple[str, float]] = {}  # tab -> your last message on its screen, without spaces, and when seen
+_said: dict[str, tuple[str, str]] = {}  # tab -> its file, and your last message in it, without spaces
+_odd: dict[str, float] = {}  # tab -> since when the two differ
+_moved: dict[str, dict] = {}  # tab -> {file, chat_id, folder} of the chat it went on with (/new, /resume, /fork)
 _looked: dict[str, float] = {}  # tab -> when its file was last looked for and not there
 _turn: dict[str, tuple[bool, float]] = {}  # tab -> (Codex working, when read), from the last read of its file
 
 
-def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:
+def _bare(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _last_said(items: list[dict]) -> str:
+    return next((_bare(e["text"]) for e in reversed(items) if e["kind"] == "user"), "")
+
+
+def _on_pane(text: str) -> str:
+    """Your last message on Codex's screen, without spaces; "" when none shows. Its first row begins with "› " and its
+    others are indented; the last such row on the screen is the input box."""
+    lines = [TERMINAL_CODES.sub("", ln).rstrip() for ln in text.splitlines()]
+    at = [i for i, ln in enumerate(lines) if ln.startswith("› ") or ln == "›"]
+    if len(at) < 2:
+        return ""
+    rows = [lines[at[-2]][1:]]
+    for ln in lines[at[-2] + 1:at[-1]]:
+        if ln.strip() and not ln.startswith("  "):
+            break
+        rows.append(ln)
+    return _bare("\n".join(rows))
+
+
+def moved(session: str) -> dict | None:
+    """The chat this tab went on with, as read() found it: {chat_id, folder}. None: still the one it started with."""
+    got = _moved.get(session)
+    return {k: got[k] for k in ("chat_id", "folder")} if got else None
+
+
+def _goes_on_in(ssh: SshMaster, session: str, file: str) -> str:
+    """The file of the chat the tab's screen shows, when it isn't file: after /new, /resume and /fork Codex writes to
+    another file, and nothing in its files says which tab writes to which (one server of Codex's writes them all).
+    Your last message on the screen does: exactly one other chat of the folder must end in it, and file not."""
+    shown, at = _pane.get(session, ("", 0.0))
+    held, last = _said.get(session, ("", ""))
+    now = time.monotonic()
+    if not shown or held != file or not last or shown == last or now - at > TURN_FRESH:
+        _odd.pop(session, None)
+        return ""
+    if now - _odd.setdefault(session, now) < ODD_FOR:  # a message just sent is on the screen before it is in the file
+        return ""
+    _odd[session] = now  # and then again after as long
+    try:
+        others = json.loads(ssh.run(f"python3 -c {shlex.quote(OTHERS)} {shlex.quote(file)}",
+                                    timeout=60).stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):  # quiet: the chat shown so far stays, and the next look asks again
+        return ""
+    fit = [str(o["file"]) for o in others if _last_said(events([o["line"]])) == shown]
+    return fit[0] if len(fit) == 1 else ""
+
+
+def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, ago: float = 0) -> dict:
     """The tab's chat from offset on (-1: its end), as chat_view.read gives Claude's. {waiting: true} until Codex has
-    written it (your first message), {waiting, unknown} for a tab HPC Hub can't follow."""
+    written it (your first message), {waiting, unknown} for a tab HPC Hub can't follow. ago: not needed here, the
+    tab's screen says when another chat goes on in it (_goes_on_in)."""
+    if not file and session in _moved:  # the app was opened again
+        file = _moved[session]["file"]
     if not file:
         try:
             codex_where.parse_tab(session)
@@ -221,9 +305,13 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
             return {"waiting": True}
         _looked.pop(session, None)
         file = found.path
+    reset, new = False, _goes_on_in(ssh, session, file)
+    if new:  # one begun after it comes after what the view holds; one taken up again takes its place
+        reset = posixpath.basename(new) < posixpath.basename(file)
+        file, offset = new, -1 if reset else 0
     first = READ_MAX
     while True:
-        res = ssh.run(read_command(file, offset, since, first), timeout=60)
+        res = ssh.run(read_command(file, offset, first), timeout=60)
         try:
             data = json.loads(res.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -238,8 +326,16 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
     lines = data.get("lines") or []
     cwd = next((d["payload"]["cwd"] for d in reversed(lines) if d.get("type") in ("session_meta", "turn_context")
                 and d["payload"].get("cwd")), "")
+    items = events(lines)
+    if new:
+        _moved[session] = {"file": data["file"],
+                           "chat_id": posixpath.basename(new)[-len(".jsonl") - 36:-len(".jsonl")], "folder": cwd}
+        _odd.pop(session, None)
+    if new or _said.get(session, ("", ""))[0] != data["file"] or _last_said(items):
+        _said[session] = (data["file"], _last_said(items))
     return {"file": data["file"], "offset": data["offset"], "size": data["size"], "trimmed": data["trimmed"],
-            "reset": data.get("reset", False), "cwd": cwd, "events": events(lines), "links": []}
+            "reset": reset or data.get("reset", False), "cwd": cwd,
+            "events": chat_view.own_ids(items, data["file"]), "links": []}
 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------
@@ -616,6 +712,7 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = chat_view.read_screen(ssh, session, node)
     if nobody := chat_view.over(res, "ask"):
         return nobody
+    _pane[session] = (_on_pane(res.stdout), time.monotonic())
     return parse_screen(res.stdout, working(session))
 
 

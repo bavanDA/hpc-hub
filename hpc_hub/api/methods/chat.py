@@ -17,16 +17,17 @@ MODE_WAIT = 4  # reads of the footer after a press before the next one (a node o
 
 @method("chat.read")
 def read(cluster: str, session: str, file: str = "", offset: int = -1, since: float = 0, node: str = "") -> dict:
-    """The conversation from offset on (-1: the end of it). since: after /clear or /resume, follow a newer file
-    in the same folder. node: where the tab runs, for an agent read there (Antigravity's). {waiting: true} until
+    """The conversation from offset on (-1: the end of it). since: when you sent /clear, by
+    this computer's clock (0: you didn't); the cluster's own may differ, so it is told how long ago. node: where the tab runs, for an agent read there (Antigravity's). {waiting: true} until
     the agent has written its file, with the folder it works in as cwd: Claude writes from your first message on, and
     a file pasted into that message goes to the folder too."""
     a = chat_agents.agent(session)
     ssh = hub().connected(cluster).ssh
+    ago = max(0.1, time.time() - since) if since else 0
     if a.on_node:
-        got = a.module.read(ssh, session, file, offset, since, node=node)
+        got = a.module.read(ssh, session, file, offset, ago, node=node)
     else:
-        got = a.module.read(ssh, session, file, offset, since)
+        got = a.module.read(ssh, session, file, offset, ago)
     if got.get("waiting") and not got.get("unknown") and not file:
         got["cwd"] = tmux.folder_of(ssh, session, node)
     return got
@@ -50,7 +51,7 @@ def where(cluster: str, session: str, title: str = "") -> dict:
     Continue resumes it there (tools.agent_start). title: the tab's, which names a ChatGPT tab's folder."""
     ssh = hub().connected(cluster).ssh
     if session.startswith("hpchub-codex-"):
-        return codex_where.where(ssh, session, title)
+        return chat_codex.moved(session) or codex_where.where(ssh, session, title)
     if session.startswith("hpchub-agy-"):
         return chat_agy.where(ssh, session)
     if session.startswith("hpchub-cursor-"):

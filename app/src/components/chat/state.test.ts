@@ -33,6 +33,18 @@ describe('reads add up', () => {
     expect([stuck.start, stuck.trimmed]).toEqual([0, true])
   })
 
+  it('a chat begun by /clear comes after what the view holds; one taken up again takes its place', () => {
+    const G = F.replace('3f2a9c1e', '9b9b9b9b')
+    const held = { ...merge(empty(), { file: F, offset: 100, events: [{ kind: 'user', id: 'u1', text: 'hi' }] }), since: 5 }
+    const cleared = merge(held, { file: G, offset: 10, start: 0, events: [{ kind: 'user', id: 'u2', text: 'new' }] })
+    expect(cleared.events.map((e) => e.kind + (e.kind === 'user' ? e.text : ''))).toEqual(['userhi', 'note', 'usernew'])
+    expect(cleared.since).toBe(0)  // found: it is looked for no longer
+    const back = merge(cleared, { file: F, offset: 900, start: 700, trimmed: true, reset: true,
+      events: [{ kind: 'user', id: 'u1', text: 'hi' }] })
+    expect(back.events.map((e) => e.id)).toEqual(['u1'])
+    expect([back.start, back.trimmed, back.offset]).toEqual([700, true, 900])
+  })
+
   it('a read back that lands after the chat moved on (a /clear, a file started over, a newer read back) is dropped', () => {
     // the read back takes seconds over ssh; meanwhile the view may hold another file, whose events it must not get
     const s = merge(empty(), { file: F, offset: 1000, start: 500, trimmed: true, events: [{ kind: 'text', id: 'a2', text: 'ok' }] })

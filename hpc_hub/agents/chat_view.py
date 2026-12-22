@@ -9,6 +9,7 @@ What waits on you (a permission question, a menu) isn't in the file: it is read 
 (parse_screen), and answered with keys (KEYS)."""
 
 import base64
+import hashlib
 import json
 import re
 import shlex
@@ -16,7 +17,7 @@ import shlex
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
-from . import chat_ask, chat_forms, chat_live
+from . import chat_ask, chat_follow, chat_forms, chat_live
 
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
@@ -24,11 +25,11 @@ LINE_MAX = 16 * READ_MAX  # the longest line read whole; a longer one is left ou
 FIRST_LINES = 40  # a first read goes back until it holds this many lines and a message of yours (enough())
 TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 
-# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since, first, before}. Prints one JSON
-# object. before > 0: the piece of the file before that byte (the earliest line the view holds), for a scroll to the
+# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, session, file, offset, ago, first, before}. Prints one
+# JSON object. before > 0: the piece of the file before that byte (the earliest line the view holds), for a scroll to the
 # top; first says how big a piece.
-SCRIPT = r'''
-import base64, glob, json, os, sys
+SCRIPT = chat_follow.NOW_IN + r'''
+import base64, sys
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
 READ_MAX, STRING_MAX, LINE_MAX = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
 root = os.path.realpath(os.path.expanduser("~/.claude/projects"))
@@ -52,17 +53,18 @@ if not path and a.get("tag"):
     path = found[-1] if found else ""
 offset = int(a.get("offset", -1))
 before = int(a.get("before") or 0)
-if path and a.get("since"):  # after /clear or /resume Claude writes a new file in the same folder
-    newer = [p for p in glob.glob(os.path.join(os.path.dirname(path), "*.jsonl"))
-             if p != path and ours(p) and os.path.getmtime(p) >= a["since"]]
-    if newer:
-        newer.sort(key=os.path.getmtime)
-        path, offset = newer[-1], 0
+other = False  # another chat goes on in the tab, one that is not the view's own begun anew
+if before <= 0:
+    was, path = path, now_in(a.get("session") or "", path, a.get("ago") or 0)
+    if path != was and a.get("file"):
+        at, left = f_begun(path)
+        other = f_name(was) not in left and not (a.get("ago") and at >= time.time() - a["ago"] - 2)
+        offset = -1 if other else 0  # a chat begun by /clear is read from its start, after what the view holds
 if not path:
     print(json.dumps({"waiting": True}))
     sys.exit(0)
 size = os.path.getsize(path)
-start, trimmed, reset = offset, False, False
+start, trimmed, reset = offset, False, other
 want = READ_MAX  # bytes this read takes
 end_at = size  # where it stops
 if before > 0:  # the piece before the earliest line the view holds (read_before)
@@ -130,10 +132,22 @@ def tag_of(session: str) -> str:
     return m.group(1) if m else ""
 
 
-def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0, first: int = 0, before: int = 0) -> str:
-    a = {"tag": tag, "file": file, "offset": offset, "since": since, "first": first, "before": before}
+def read_command(tag: str, file: str = "", offset: int = -1, ago: float = 0, first: int = 0, before: int = 0,
+                 session: str = "") -> str:
+    a = {"tag": tag, "session": session, "file": file, "offset": offset, "ago": ago, "first": first, "before": before}
     args = base64.b64encode(json.dumps(a).encode()).decode()
     return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {LINE_MAX}"
+
+
+def own_ids(events: list[dict], file: str) -> list[dict]:
+    """events with the chat's own mark on the ids that say where a line starts in its file: two chats of a tab (after
+    /clear) have lines at the same places, and the view takes an id it holds as the same item read again."""
+    chat = hashlib.sha256(file.encode()).hexdigest()[:8]
+    for e in events:
+        for k in ("id", "tool"):
+            if re.match(r"c?\d+(-|$)", str(e.get(k, ""))):
+                e[k] = f"{chat}-{e[k]}"
+    return events
 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------
@@ -323,18 +337,18 @@ def _event(d, out: list[dict]) -> None:
                             "input": b.get("input") if isinstance(b.get("input"), dict) else {}})
 
 
-# Runs on the cluster: the newest conversation file whose name starts with the tag (argv[1]), and the folder Claude
-# ran in, from the first lines that say. Prints {} when there is none.
-WHERE = r'''
-import glob, json, os, sys
+# Runs on the cluster: the chat that goes on in a tab (argv: its tag, its tmux name), and the folder Claude ran in,
+# from the first lines that say. Prints {} when there is none.
+WHERE = chat_follow.NOW_IN + r'''
+import sys
 root = os.path.realpath(os.path.expanduser("~/.claude/projects"))
 found = [p for p in glob.glob(os.path.join(root, "*", sys.argv[1] + "*.jsonl"))
          if os.path.realpath(p).startswith(root + os.sep)]
-if not found:
+found.sort(key=os.path.getmtime)
+path, cwd = now_in(sys.argv[2], found[-1] if found else ""), ""
+if not path:
     print("{}")
     sys.exit(0)
-found.sort(key=os.path.getmtime)
-path, cwd = found[-1], ""
 with open(path, "rb") as f:
     for n, raw in enumerate(f):
         if n >= 400:
@@ -352,11 +366,12 @@ print(json.dumps({"chat_id": os.path.basename(path)[:-len(".jsonl")], "folder": 
 
 def where(ssh: SshMaster, session: str) -> dict:
     """A Claude tab's conversation, also after its session ended: {chat_id, folder} for claude --resume in the same
-    folder. The tab's tmux name ends in the chat id's first 8 characters (catalog.command, tools.agent_start)."""
+    folder. The tab's tmux name ends in the first 8 characters of the chat it started with (catalog.command,
+    tools.agent_start); chat_follow says which goes on there now."""
     tag = tag_of(session)
     if not tag:
         raise ValueError(t("backend.chat.notOurClaudeChat"))
-    res = ssh.run(f"python3 -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
+    res = ssh.run(f"python3 -c {shlex.quote(WHERE)} {shlex.quote(tag)} {shlex.quote(session)}", timeout=60)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -375,13 +390,15 @@ def enough(lines: list[dict]) -> bool:
     return len(lines) >= FIRST_LINES and any(e["kind"] == "user" for e in events(lines))
 
 
-def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:
+def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, ago: float = 0) -> dict:
+    """The tab's chat from offset on (-1: its end). ago: seconds since you sent /clear (0: you didn't). reset: another
+    chat goes on in the tab (/resume), or the file is a new one: it takes the place of what the view holds."""
     tag = tag_of(session)
     if not tag and not file:
         return {"waiting": True, "unknown": True}
     first = READ_MAX
     while True:
-        res = ssh.run(read_command(tag, file, offset, since, first), timeout=60)
+        res = ssh.run(read_command(tag, file, offset, ago, first, session=session), timeout=60)
         try:
             data = json.loads(res.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):

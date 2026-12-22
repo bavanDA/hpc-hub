@@ -20,7 +20,7 @@ const acted = new Map<string, number>()  // tab key -> when you last pressed som
 const looks = new Map<string, number>()  // tab key -> when the look behind the screen shown now began
 const soonUntil = new Map<string, number>()
 const kicks = new Map<string, () => void>()  // tab key -> look now
-const NEW_FILE_MS = 60_000  // after /clear, how long a newer file in the folder is taken as this chat's
+const NEW_FILE_MS = 3_600_000  // after /clear, how long the new chat is looked for: it may begin with your next message
 const reading = new Set<string>()  // tab keys reading back from before their first event, one read at a time
 
 const states = new Map<string, State>()
@@ -105,10 +105,11 @@ export function useChat(tab: Tab, shown: boolean) {
   /** Typed into Claude as one paste, then Enter, as if you typed it in the terminal; what was in Claude's input box
    * is cleared first (chat.send), so your message never runs into it. */
   const send = async (text: string) => {
+    const sent = Date.now()  // the new chat may begin before the answer to this is back
     await pressed(tab.key, () => call('chat.send', { ...where, text }))
     const commands = chatAgentOf(tab.session)?.commands ?? COMMANDS
     if (commands.find((c) => c.newChat && text.trim().split(/\s/)[0] === c.name)) {
-      put({ ...chatState(tab.key), since: Date.now() })
+      put({ ...chatState(tab.key), since: sent })
     }
   }
   /** An answer to the question with this id, refused ({changed}) once another shows. No id: a

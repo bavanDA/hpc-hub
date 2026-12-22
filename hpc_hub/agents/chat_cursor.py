@@ -40,10 +40,10 @@ READ_MAX = 800_000  # bytes read at once; the first read shows this much of a lo
 STRING_MAX = 12_000  # characters kept of any one string
 TAG = re.compile(r"^hpchub-cursor-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 
-# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since}. Prints one JSON object; each
-# line read comes with "_at", where it starts in the file.
+# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, ago, pane}. Prints one JSON object;
+# each line read comes with "_at", where it starts in the file.
 SCRIPT = r'''
-import base64, glob, json, os, sys, time
+import base64, glob, json, os, re, sys, time
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
 READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
 HOLD = float(sys.argv[4]) if len(sys.argv) > 4 else 0
@@ -88,13 +88,32 @@ if not path and a.get("tag"):
     found.sort(key=os.path.getmtime)
     path = found[-1] if found else ""
 offset = int(a.get("offset", -1))
-if path and a.get("since"):  # after /clear Cursor (and Grok Build, /new) writes a new chat in the same folder
-    group = os.path.dirname(os.path.dirname(path))
-    newer = [p for p in (grok_chats(group, "") if is_grok(path) else chats(group, ""))
-             if p != path and os.path.getmtime(p) >= a["since"]]
-    if newer:
-        newer.sort(key=os.path.getmtime)
-        path, offset = newer[-1], 0
+def begun(p):
+    """When a chat began: its folder was last changed as its files were made, and the first of them stays."""
+    folder, at = os.path.dirname(p), []
+    for x in [folder] + glob.glob(os.path.join(folder, "*")):
+        try:
+            at.append(os.path.getmtime(x))
+        except OSError:  # quiet: gone since it was listed
+            pass
+    return min(at) if at else 0
+def on_screen(p):
+    """Does the tab's screen (a["pane"], without spaces) show the chat's first message?"""
+    try:
+        with open(p, "rb") as f:
+            text = "".join(re.findall(r"<user_query>(.*?)</user_query>", f.read(1 << 20).decode("utf-8", "replace"))[:1])
+    except OSError:  # quiet: gone since it was listed
+        return False
+    text = re.sub(r"\s|\\n", "", text)[:60]
+    return len(text) > 7 and text in (a.get("pane") or "")
+if path and a.get("ago"):  # after /clear Cursor (and Grok Build, /new) begins a new chat in the same folder
+    group, since = os.path.dirname(os.path.dirname(path)), time.time() - a["ago"] - 2
+    if begun(path) < since:
+        newer = [p for p in (grok_chats(group, "") if is_grok(path) else chats(group, "")) if begun(p) >= since]
+        # its screen says which; without that, the first one begun in the minute after
+        newer = [p for p in newer if on_screen(p)] or [p for p in newer if begun(p) < since + 62]
+        if newer:
+            path, offset = min(newer, key=begun), 0
 if not path:
     print(json.dumps({"waiting": True}))
     sys.exit(0)
@@ -248,16 +267,26 @@ def models(ssh: SshMaster) -> list[dict]:
     return parsed or DEFAULT_MODELS
 
 
-def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0) -> str:
-    args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset, "since": since}).encode()).decode()
+def read_command(tag: str, file: str = "", offset: int = -1, ago: float = 0, pane: str = "") -> str:
+    a = {"tag": tag, "file": file, "offset": offset, "ago": ago, "pane": pane}
+    args = base64.b64encode(json.dumps(a).encode()).decode()
     return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {READ_HOLD}"
 
 
-def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:
+_pane: dict[str, str] = {}  # tab -> its screen at the last look, without spaces
+
+
+def seen(session: str, text: str) -> None:
+    """Keep what the tab's screen shows, for read() after /clear."""
+    _pane[session] = re.sub(r"\s", "", chat_view.TERMINAL_CODES.sub("", text))[-8000:]
+
+
+def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, ago: float = 0) -> dict:
+    """The tab's chat from offset on (-1: its end). ago: seconds since you sent /clear (0: you didn't)."""
     tag = tag_of(session)
     if not tag and not file:
         return {"waiting": True, "unknown": True}
-    res = ssh.run(read_command(tag, file, offset, since), timeout=60)
+    res = ssh.run(read_command(tag, file, offset, ago, _pane.get(session, "") if ago else ""), timeout=60)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -266,7 +295,8 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
         return {"waiting": True}
     lines = data.get("lines") or []
     return {"file": data["file"], "offset": data["offset"], "size": data["size"], "trimmed": data["trimmed"],
-            "reset": data.get("reset", False), "cwd": _cwd(lines), "events": events(lines), "links": []}
+            "reset": data.get("reset", False), "cwd": _cwd(lines),
+            "events": chat_view.own_ids(events(lines), data["file"]), "links": []}
 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------
@@ -612,6 +642,7 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = chat_view.read_screen(ssh, session, node)
     if nobody := chat_view.over(res, "ask"):
         return nobody
+    seen(session, res.stdout)
     return parse_screen(res.stdout)
 
 

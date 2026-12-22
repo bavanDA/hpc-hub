@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -184,8 +185,9 @@ def test_after_clear_it_follows_the_newer_chat_in_the_folder(home):
     h, folder = home
     (folder / f"{SID}.jsonl").write_text(USER)
     other = folder / "9b9b9b9b-0000-4000-8000-000000000002.jsonl"
-    other.write_text(TOOL)
-    got = run(h, file=f"~/.claude/projects/-home-jdoe-proj/{SID}.jsonl", offset=10, since=1)
+    begun = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    other.write_text(json.dumps({**json.loads(TOOL), "timestamp": begun}) + "\n")
+    got = run(h, file=f"~/.claude/projects/-home-jdoe-proj/{SID}.jsonl", offset=10, ago=30)
     assert got["file"].endswith(other.name) and [d["uuid"] for d in got["lines"]] == ["a1"]
 
 
