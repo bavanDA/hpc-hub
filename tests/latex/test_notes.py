@@ -62,8 +62,8 @@ def test_a_mac_without_the_gnu_tools_keeps_notes(tmp_path, gone):
 def test_a_system_that_cannot_check_what_arrived_says_so(tmp_path):
     path = tmp_path / "notes.json"
     path.write_text('{"version": 1, "notes": []}')
-    sh = Without("sha1sum", "sha256sum", "shasum")
-    with pytest.raises(notes.remote_fs.FsError, match="neither sha256sum nor shasum"):
+    sh = Without("sha256sum", "shasum", "python3", "openssl")
+    with pytest.raises(notes.remote_fs.FsError, match="no sha256sum, shasum, python3 or openssl here"):
         notes._write(sh, str(path), [{"id": "a1", "text": "one"}], notes._read(sh, str(path))[1])
     assert path.read_text() == '{"version": 1, "notes": []}' and list(tmp_path.iterdir()) == [path]
 

@@ -142,8 +142,8 @@ def test_new_file_never_overwrites(sh, tmp_path):
 
 def test_opening_without_a_way_to_check_says_so(tmp_path):
     (tmp_path / "a").write_text("a")
-    with pytest.raises(FsError, match="neither sha256sum nor shasum here .* so it can't be opened"):
-        edit.open_file(Without("sha256sum", "shasum"), str(tmp_path / "a"))
+    with pytest.raises(FsError, match="no sha256sum, shasum, python3 or openssl here"):
+        edit.open_file(Without("sha256sum", "shasum", "python3", "openssl"), str(tmp_path / "a"))
 
 
 def test_find_files_skips_noise(sh, tmp_path):

@@ -7,6 +7,7 @@ import shlex
 
 from ..core import applog
 from ..core.ssh import SshMaster
+from ..core.sums import SUM, TOOLS
 
 PATHS = {"trash": (".local/bin/trash",), "guard": (".claude/hooks/guard.py",), "lock": (".local/bin/remote-lock",),
          "hpchub": (".local/bin/hpchub",), "size": (".local/bin/hpchub-size",),
@@ -85,9 +86,7 @@ SUMS = {
     ),
 }
 # $1 a file, $2 the sum of now, $3 the older ones: s = none, ours, old or own (also when there is nothing to sum with)
-_SUM = "import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"
-STATE = ("hpchub_sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; "
-         f"else python3 -I -c '{_SUM}'; fi; }}; "
+STATE = (SUM +
          'hpchub_state() { s=none; [ -e "$1" ] || [ -L "$1" ] || return 0; s=own; '
          'h=$(hpchub_sum < "$1" 2>/dev/null | cut -c1-64); if [ "$h" = "$2" ]; then s=ours; elif [ ! -L "$1" ]; then '
          'case " $3 " in *" $h "*) s=old ;; esac; fi; }; ')
@@ -126,8 +125,8 @@ def theirs(ssh: SshMaster, first: str = "true") -> list[tuple[str, str]]:
     for which, path in found:
         if (at, path) not in _told:
             _told.add((at, path))
-            applog.note(f"~/{path} on {at} can't be compared with HPC Hub's (no sha256sum or python3 there), so it "
-                        "stays as it is" if which == "unknown" else
+            applog.note(f"~/{path} on {at} can't be compared with HPC Hub's (no {TOOLS} there), "
+                        "so it stays as it is" if which == "unknown" else
                         f"~/{path} on {at} is your own or was changed, so HPC Hub leaves it as it is and doesn't "
                         "update it. The Permissions page says what that means and how to get HPC Hub's")
     return found

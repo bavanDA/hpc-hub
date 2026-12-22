@@ -95,13 +95,37 @@ _BOTH = ("awk base64 bash cat cmp cut date diff dirname env grep head id mkdir m
 
 def mac_alone(folder) -> str:
     """A PATH that has a Mac's tools and no others; on a Mac what the system came with."""
-    import shutil
     if sys.platform == "darwin":
         return "/usr/bin:/bin:/usr/sbin:/sbin"
     mac_tools(folder)
-    for name in _BOTH:
-        if at := shutil.which(name):
-            (folder / name).symlink_to(at)
+    only_tools(folder, *_BOTH)
+    return str(folder)
+
+
+# shasum comes with Perl, which not every Linux has
+_SHASUM = """#!SH
+[ "$1 $2" = "-a 256" ] || [ "$1 $2" = "-a 1" ] || { echo "shasum: $*" >&2; exit 1; }
+exec PYTHON -I -c 'import hashlib, sys
+print(hashlib.new("sha" + sys.argv[1], sys.stdin.buffer.read()).hexdigest() + "  -")' "$2"
+"""
+
+
+def only_tools(folder, *names) -> str:
+    """A PATH with these tools and no others, the same on every machine: where one is missing (shasum, on a Linux
+    without Perl's) a stand-in takes its place, or says on use that this machine doesn't have it."""
+    import shlex
+    import shutil
+    folder.mkdir(exist_ok=True)
+    for name in names:
+        f = folder / name
+        if name == "shasum":
+            f.write_text(_SHASUM.replace("SH", shutil.which("sh"), 1).replace("PYTHON", shlex.quote(sys.executable)))
+        elif at := shutil.which(name):
+            f.symlink_to(at)
+            continue
+        else:
+            f.write_text(f"#!{shutil.which('sh')}\necho 'this machine has no {name}' >&2\nexit 127\n")
+        f.chmod(0o755)
     return str(folder)
 
 

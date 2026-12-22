@@ -102,7 +102,8 @@ def test_a_cluster_without_sha256sum(home, tmp_path, monkeypatch, python):
     assert shipped.theirs(LocalShell()) == ([] if python else [("unknown", install.BIN)])
 
 
-@pytest.mark.parametrize("python, says", [(True, "Your own or changed"), (False, "no sha256sum and no python3")])
+@pytest.mark.parametrize("python, says", [
+    (True, "Your own or changed"), (False, "no sha256sum, shasum, python3 or openssl")])
 def test_setting_up_the_lock_says_what_is_known_of_the_file(home, tmp_path, monkeypatch, python, says):
     bin_ = tmp_path / "few"
     bin_.mkdir()

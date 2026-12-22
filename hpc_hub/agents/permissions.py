@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..core import applog
 from ..core.ssh import SshMaster, feed
+from ..core.sums import SUM, TOOLS
 from ..core.text import t
 from . import shipped
 
@@ -68,7 +69,8 @@ class Permissions:
     noted: bool = False  # trash was on before: CLAUDE.md was told then (and a note taken out stays out)
     unread: bool = False  # settings.json holds something, but no JSON object: a copy is kept
     migrated: bool = False  # the old suggestion, saved as it came, read as the new one (saving writes it)
-    read_as: str = ""  # settings.json's sha256 when read ("" when there was none): save(expect=) checks it
+    # settings.json's sha256 when read ("" when there was none, "?" when it can't be told): save(expect=) checks it
+    read_as: str = ""
 
     @property
     def custom(self) -> list[str]:
@@ -231,7 +233,7 @@ def set_remote(ssh: SshMaster, startup_key: str, on: bool) -> None:
 
 def read(ssh: SshMaster) -> Permissions:
     res = ssh.run(f"cat ~/{SETTINGS} 2>/dev/null; echo; echo @@HPCHUB@@; cat ~/{GUARD_CONF} 2>/dev/null; echo; "
-                  f"echo @@HPCHUB@@; {HASH}; true")
+                  f"echo @@HPCHUB@@; {SUM}{HASH}; true")
     if res.returncode != 0:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsUnread"))
     settings_text, _, rest = res.stdout.partition("@@HPCHUB@@")
@@ -245,8 +247,10 @@ def _file(name: str) -> str:
     return (FILES / name).read_text(encoding="utf-8")
 
 
-# nothing when there is no settings.json (shasum: a Mac without sha256sum)
-HASH = f"{{ sha256sum ~/{SETTINGS} || shasum -a 256 ~/{SETTINGS}; }} 2>/dev/null | cut -c1-64"
+# Shell, after SUM: settings.json's sha256, nothing when there is no settings.json, ? when it can't be told (nothing to
+# make the sum with, or the file can't be read)
+HASH = (f"if [ -e ~/{SETTINGS} ]; then hpchub_h=$({{ hpchub_sum < ~/{SETTINGS}; }} 2>/dev/null); "
+        "echo \"${hpchub_h:-?}\"; fi")
 LOCK = ".claude/.hpchub-settings.lock"  # one save at a time: HPC Hub's and remote-lock's (it flocks it too)
 CHANGED = 3  # save's exit code when settings.json changed since it was read
 
@@ -279,9 +283,12 @@ def save_input(p: Permissions) -> str:
 def save_command(p: Permissions, expect: str | None = None) -> str:
     """Writes the files that come on stdin (save_input), all of them or, when something was cut off, none. One save at
     a time (flock, else a lock folder); expect: only when settings.json is still what was read (its sha256, "" for
-    none), so a change made meanwhile is never lost."""
-    same = (f'[ "$({HASH})" = {shlex.quote(expect)} ] || {{ echo "settings.json changed meanwhile" >&2; '
-            f'exit {CHANGED}; }}') if expect is not None else "true"
+    none, "?" for one that couldn't be told), so a change made meanwhile is never lost."""
+    same = (f'{{ {SUM}now=$({HASH}); was={shlex.quote(expect)}; [ "$now" != "?" ] && [ "$was" != "?" ] || {{ '
+            f'echo "HPC Hub can\'t tell whether settings.json changed meanwhile (it can\'t be read, or there is no '
+            f'{TOOLS}), so nothing was saved" >&2; exit {CHANGED}; }}; '
+            f'[ "$now" = "$was" ] || {{ echo "settings.json changed meanwhile" >&2; exit {CHANGED}; }}; }}'
+            ) if expect is not None else "true"
     steps = [
         "{ " + " && ".join(f"IFS= read -r {x}" for x in (*SENT, "whole")) + f' && [ "$whole" = {WHOLE} ]; }} || exit 1',
         same,

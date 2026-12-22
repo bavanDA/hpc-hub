@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -11,7 +12,7 @@ import pytest
 
 from hpc_hub.agents import permissions
 from hpc_hub.agents.permissions import FILES, Permissions
-from tests.helpers import LocalShell, mac_alone, on_linux_cluster
+from tests.helpers import LocalShell, mac_alone, on_linux_cluster, only_tools
 
 
 def test_fresh_cluster_gets_the_suggested_list():
@@ -152,6 +153,64 @@ def test_a_change_made_meanwhile_is_kept_on_a_mac(tmp_path, monkeypatch):
     at.write_text('{"theme": "dark"}')
     with pytest.raises(OSError, match="changed meanwhile"):
         permissions.save(ssh, p, expect=p.read_as)
+    assert at.read_text() == '{"theme": "dark"}'
+
+
+# What a save needs besides something to make a sum with
+FEW = ("base64", "bash", "cat", "chmod", "cp", "cut", "date", "dirname", "grep", "mkdir", "mktemp", "mv", "readlink",
+       "rm", "rmdir", "sh", "sleep")
+
+
+@pytest.mark.parametrize("tool", ["sha256sum", "shasum", "python3", "openssl"])
+def test_with_any_tool_a_change_made_meanwhile_is_kept(tmp_path, monkeypatch, tool):
+    if tool != "shasum" and not shutil.which(tool):  # shasum has a stand-in
+        pytest.skip(f"no {tool} here")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", only_tools(tmp_path / "few", *FEW, tool))
+    (tmp_path / ".claude").mkdir()
+    at, ssh = tmp_path / permissions.SETTINGS, LocalShell()
+    none = permissions.read(ssh)
+    assert none.read_as == ""
+    at.write_text("{}")
+    p = permissions.read(ssh)
+    assert p.read_as == hashlib.sha256(b"{}").hexdigest()
+    at.write_text('{"theme": "dark"}')
+    for old in (none, p):
+        with pytest.raises(OSError, match=r"settings\.json changed meanwhile"):
+            permissions.save(ssh, old, expect=old.read_as)
+    assert at.read_text() == '{"theme": "dark"}'
+    p = permissions.read(ssh)
+    permissions.save(ssh, p, expect=p.read_as)
+    assert json.loads(at.read_text())["theme"] == "dark" and (tmp_path / permissions.TRASH).exists()
+
+
+def test_with_no_tool_nothing_is_written_over(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", only_tools(tmp_path / "few", *FEW))
+    (tmp_path / ".claude").mkdir()
+    at, ssh = tmp_path / permissions.SETTINGS, LocalShell()
+    none = permissions.read(ssh)
+    at.write_text('{"theme": "dark"}')
+    now = permissions.read(ssh)
+    assert (none.read_as, now.read_as) == ("", "?")
+    for p in (none, now):
+        with pytest.raises(OSError, match="can't tell whether settings.json changed"):
+            permissions.save(ssh, p, expect=p.read_as)
+    assert at.read_text() == '{"theme": "dark"}' and not (tmp_path / permissions.TRASH).exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads every file")
+def test_settings_that_cant_be_read_are_not_written_over(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".claude").mkdir()
+    at, ssh = tmp_path / permissions.SETTINGS, LocalShell()
+    at.write_text('{"theme": "dark"}')
+    at.chmod(0)
+    p = permissions.read(ssh)
+    assert p.read_as == "?"
+    with pytest.raises(OSError, match="can't tell whether settings.json changed"):
+        permissions.save(ssh, p, expect=p.read_as)
+    at.chmod(0o600)
     assert at.read_text() == '{"theme": "dark"}'
 
 
