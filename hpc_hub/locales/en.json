@@ -754,7 +754,7 @@
       "askFirst": "Ask first",
       "unlocked": "Unlocked",
       "others": "ChatGPT and Antigravity ask before running commands.",
-      "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed, and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins and MCP servers, and the project's own settings (apart from what they deny), aren't used.",
+      "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs and commit), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or in ~/.claude for your own.",
       "reload": "Reload from the cluster",
       "lockOffAsk": "Turn off the passcode lock on {name}?",
       "keepLock": "Keep the lock",
@@ -3832,7 +3832,8 @@
         "waiting": "Waiting",
         "next": "Next {when}",
         "notQueued": "Not queued",
-        "notQueuedNote": "Edit it and save to queue it"
+        "notQueuedNote": "Edit it and save to queue it",
+        "notRenewed": "It still runs the way an older HPC Hub set it up, as it couldn't be queued again: {error}. HPC Hub tries again when you open this tab later"
       },
       "log": {
         "title": "Last answer of {name}",
@@ -5953,7 +5954,7 @@
         "runWithoutAskingNote": "Anything not allowed here asks you first.",
         "unlocked": "Unlocked",
         "othersAsk": "ChatGPT and Antigravity ask before running commands.",
-        "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed, and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins and MCP servers, and the project's own settings (apart from what they deny), aren't used.",
+        "unattended": "Scheduled tasks, Ask all, code questions and a run's watcher have nobody to ask. There Claude runs only the suggested commands you allowed (the watcher: a short list of its own, to look at jobs and commit), and your deny rules, hooks, sign-in and CLAUDE.md still count. Your other allow rules, skills, plugins, MCP servers and own subagents aren't used, nor are the project's own settings, apart from what they deny. A file that CLAUDE.md includes with @ is read only when it is in the same project, or in ~/.claude for your own.",
         "reload": "Reload from the cluster",
         "turnOffTitle": "Turn off the passcode lock on {cluster}?",
         "keepLock": "Keep the lock",

@@ -19,9 +19,11 @@ from ..core.ssh import SshMaster
 from ..core.text import t
 from .ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path
 from .catalog import BY_ID, Agent
+from .permissions import locked
 
 ROOT = ".hpc-hub/schedules"  # under $HOME
 MARK = "# hpc-hub script 2"  # in run.sbatch; raised when a saved schedule must get the new script (renew)
+LOCK = ".hpc-hub/schedules.lock"  # one save at a time: the phone and the computer may both be open
 JOB_PREFIX = "hpc-hub-sched-"
 DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # their words: backend.schedules.day.*
 
@@ -88,6 +90,7 @@ class Status:
     last_log: str = ""  # newest answer file in logs/
     last_run: int = 0
     old: bool = False  # its run.sbatch is from an older HPC Hub, without the checks this one makes
+    problem: str = ""  # why it couldn't be given the new one (api/methods/schedules.py)
 
 
 def slug(name: str) -> str:
@@ -121,7 +124,9 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         f"DAYS={shlex.quote(days)}",
         f"TIME={shlex.quote(s.time)}",
         NEXT_RUN,
-        'if [ -z "${HPCHUB_ONCE:-}" ] && [ -f "$DIR/enabled" ]; then',
+        # one waiting job is enough: another one there (two saves at once) queues the next run itself
+        f'WAITING=$(squeue -h -u "$USER" -n {shlex.quote(s.job_name)} -t PENDING -o %i 2>/dev/null)',
+        'if [ -z "${HPCHUB_ONCE:-}" ] && [ -z "$WAITING" ] && [ -f "$DIR/enabled" ]; then',
         '  sbatch --quiet --begin="$(next_run)" "$DIR/run.sbatch"',
         "fi",
         'OUT="$DIR/logs"',
@@ -159,40 +164,44 @@ def profile_for(s: Schedule, base: ComputeProfile) -> ComputeProfile:
     return p
 
 
-def save_input(s: Schedule) -> str:
-    """What save_command reads on stdin: schedule.json and task.md, one base64 line each. They hold the task, which
-    stays off the command line."""
-    return "\n".join(base64.b64encode(x.encode()).decode() for x in (json.dumps(asdict(s)), s.task)) + "\n"
+def save_input(s: Schedule, settings: AgentSettings, profile: ComputeProfile) -> str:
+    """What save_command reads on stdin: schedule.json, task.md and run.sbatch, one base64 line each. They hold the
+    task, which stays off the command line, and the script, which is too long for one."""
+    text = script(s, BY_ID[s.agent], settings, profile_for(s, profile))
+    return "\n".join(base64.b64encode(x.encode()).decode() for x in (json.dumps(asdict(s)), s.task, text)) + "\n"
 
 
-def save_command(s: Schedule, settings: AgentSettings, profile: ComputeProfile) -> str:
-    """Write the schedule's files (schedule.json and task.md from save_input on stdin), then (re)queue it: cancel the
-    waiting job, submit for the next time. The folder is only yours: its task is."""
-    agent = BY_ID[s.agent]
-    profile = profile_for(s, profile)
+def save_command(s: Schedule) -> str:
+    """Write the schedule's files (save_input on stdin) and (re)queue it, one save at a time. The new job is
+    queued first; only when that worked do the new files count and is the old waiting job cancelled, so a schedule that
+    worked goes on as it was when Slurm says no. The folder is only yours: its task is."""
     d = folder_of(s.name)
     steps = [
-        f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {d}/logs && chmod 700 {d}",
-        "{ IFS= read -r meta && IFS= read -r task; }",
-        f'printf %s "$meta" | base64 -d > {d}/schedule.json',
-        f'printf %s "$task" | base64 -d > {d}/task.md',
-        f"printf %s {shlex.quote(script(s, agent, settings, profile))} > {d}/run.sbatch",
-        f"scancel --quiet --state=PENDING --name={shlex.quote(s.job_name)} 2>/dev/null; true",
+        "{ IFS= read -r meta && IFS= read -r task && IFS= read -r run; }",
+        f"cd {d}",
+        "printf %s \"$meta\" | base64 -d > schedule.json.new",
+        "printf %s \"$task\" | base64 -d > task.md.new",
+        "printf %s \"$run\" | base64 -d > run.sbatch.new",
+        f'old=$(squeue -h -u "$USER" -n {shlex.quote(s.job_name)} -t PENDING -o %i)',
     ]
     if s.enabled:
         days = " ".join(str(x) for x in (s.days or range(1, 8)))
-        steps += [f"touch {d}/enabled",
-                  f"cd {d} && DAYS={shlex.quote(days)} TIME={shlex.quote(s.time)} && {NEXT_RUN} && "
-                  f'sbatch --parsable --begin="$(next_run)" run.sbatch']
-    else:
-        steps.append(f"rm -f {d}/enabled")
-    return " && ".join(steps[:5]) + "; " + "; ".join(steps[5:])
+        steps += [f"DAYS={shlex.quote(days)} && TIME={shlex.quote(s.time)}", NEXT_RUN,
+                  'job=$(sbatch --parsable --begin="$(next_run)" run.sbatch.new)']
+    steps += [f"mv -f {x}.new {x}" for x in ("schedule.json", "task.md", "run.sbatch")]
+    steps += ["touch enabled" if s.enabled else "rm -f enabled",
+              # it may have started meanwhile: only one that still waits is a failure
+              '{ [ -z "$old" ] || scancel --quiet $old || '
+              '! squeue -h -j "$(echo $old | tr " " ,)" -t PENDING -o %i 2>/dev/null | grep -q .; }',
+              'printf "%s\\n" "${job:-}"']
+    return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {d}/logs && chmod 700 {d} && "
+            + locked(" && ".join(steps), LOCK, "bash"))
 
 
 def save(ssh: SshMaster, s: Schedule, settings: AgentSettings, profile: ComputeProfile, failed: str) -> str:
     """save_command with save_input on its stdin. Its output (the job id); ValueError with the cluster's words."""
-    argv = ssh.node_argv(save_command(s, settings, profile))
-    res = subprocess.run(argv, input=save_input(s), capture_output=True, text=True, timeout=60,
+    argv = ssh.node_argv(save_command(s))
+    res = subprocess.run(argv, input=save_input(s, settings, profile), capture_output=True, text=True, timeout=60,
                          env=ssh_bridge.env_for(argv), **no_window())
     if res.returncode != 0:
         raise ValueError(res.stderr.strip() or failed)

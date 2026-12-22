@@ -46,6 +46,8 @@ GIT_PROGRAMS = {"sshcommand", "editor", "pager", "askpass", "fsmonitor", "clean"
                 "difffilter"}
 GIT_SECTION = re.compile(r'^\s*\[\s*([\w.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]')
 GIT_KEY = re.compile(r"^\s*([A-Za-z][\w-]*)\s*=\s*(.*?)\s*$")
+SHELL_CUT = re.compile(r"[\s;&|()<>`\"'={},]+")
+INCLUDED = re.compile(r"(?<![\w`@])@((?:\\.|[^\s`,;)\]\"'<>])+)")  # @file in a CLAUDE.md (headless.py reads those in)
 TOML_TEXT = re.compile(r"\"\"\"(.*?)\"\"\"|\'\'\'(.*?)\'\'\'|\"((?:[^\"\\\n]|\\.)*)\"|'([^'\n]*)'", re.S)
 LIMIT, SECONDS = 300000, 120  # entries looked at and time taken; past either the run stops (too big to check)
 
@@ -203,6 +205,8 @@ class Check:
             self.chain(os.path.dirname(real))  # a link elsewhere: the folders it lies in count too
         if stat.S_ISREG(st.st_mode) and (os.path.basename(path) in SETTINGS or path.endswith(".toml")):
             self.programs_in(path)
+        elif stat.S_ISREG(st.st_mode) and path.endswith(".md"):
+            self.included_in(path)
         if not walk or not stat.S_ISDIR(st.st_mode) or real in self.walked:
             return
         self.walked.add(real)
@@ -323,16 +327,47 @@ class Check:
             if "\0" in w:
                 continue
             p = w if os.path.isabs(w) else os.path.join(base, w)
+            if p.startswith("/dev/") and os.path.exists(p) and stat.S_ISCHR(os.stat(p).st_mode):
+                continue  # >/dev/null: a device, not a program
             if os.path.isfile(p) or ("/" in w and not files_only and os.path.lexists(p)):
                 self.entry(p, walk=False)
                 self.links(p)
                 self.chain(os.path.dirname(os.path.realpath(p)))
 
     def words(self, text):
+        """Every word of a shell line that may name a file: as the shell splits it, and also cut at its operators and
+        quotes (tools/h.sh; true, bash -c 'tools/h.sh go', tools/h.sh>out), and after a cd in it."""
         try:
-            return shlex.split(text)
+            whole = shlex.split(text)
         except ValueError:  # quiet: not a whole shell line: its words as they are
-            return text.split()
+            whole = text.split()
+        found = list(whole)
+        pieces = [w for x in [text] + whole for w in SHELL_CUT.split(x) if w]
+        found += pieces
+        pairs = list(zip(whole, whole[1:])) + list(zip(pieces, pieces[1:]))
+        folders = [b for a, b in pairs if a in ("cd", "pushd", "-C")]
+        found += [os.path.join(d, w) for d in folders for w in whole + pieces if not w.startswith(("/", "~", "$", "-"))]
+        return sorted(set(found), key=found.index)
+
+    def included_in(self, path):
+        """The files a CLAUDE.md or a rule includes with @, and theirs."""
+        real = os.path.realpath(path)
+        if real in self.read:
+            return
+        self.read.add(real)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                names = INCLUDED.findall(f.read(200000).replace("\0", " "))
+        except OSError:  # quiet: the agent can't read it either
+            return
+        for n in names:
+            p = os.path.join(os.path.dirname(real), os.path.expanduser(re.sub(r"\\(.)", r"\1", n)))
+            p = p if os.path.isfile(p) else p.rstrip(".:!?")
+            if os.path.isfile(p):
+                self.entry(p, walk=False)
+                self.links(p)
+                self.chain(os.path.dirname(os.path.realpath(p)))
+                self.included_in(p)
 
     def programs_in(self, path):
         """Files that the hooks, MCP servers and helpers in a settings file run: each word of their commands."""
@@ -367,7 +402,7 @@ class Check:
                 for x in v:
                     collect(x, key)
             elif isinstance(v, str) and key in PROGRAM_KEYS:
-                for w in ([v] if key == "args" else self.words(v)):
+                for w in ([v] if key == "args" else []) + self.words(v):
                     self.program(w, bases)
 
         collect(data)

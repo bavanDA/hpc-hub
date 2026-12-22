@@ -200,7 +200,7 @@ os.replace(p + ".new", p)
 
 def set_key_command(key: str, value) -> str:
     """Set one top-level key in Claude's settings.json, keeping the rest. One save at a time, as save_command."""
-    return "umask 077 && mkdir -p ~/.claude && " + _locked(
+    return "umask 077 && mkdir -p ~/.claude && " + locked(
         f"python3 -I -c {shlex.quote(SET_KEY)} {shlex.quote(key)} {shlex.quote(json.dumps(value))}")
 
 
@@ -240,13 +240,14 @@ LOCK = ".claude/.hpchub-settings.lock"  # one save at a time: HPC Hub's and remo
 CHANGED = 3  # save's exit code when settings.json changed since it was read
 
 
-def _locked(line: str) -> str:
-    """The shell line run while no one else saves settings.json (~/.claude is there); its exit code is the line's."""
+def locked(line: str, lock: str = LOCK, shell: str = "sh") -> str:
+    """The shell line run while no one else holds the lock (a file under $HOME, its folder there): settings.json's by
+    default. Its exit code is the line's; stdin is its own."""
     body = shlex.quote(line)
-    return (f"if command -v flock >/dev/null 2>&1; then flock -w 30 ~/{LOCK} sh -c {body}; else "
-            f"i=0; until mkdir ~/{LOCK}.d 2>/dev/null; do i=$((i + 1)); "
-            f"if [ \"$i\" -ge 30 ]; then rmdir ~/{LOCK}.d 2>/dev/null; i=0; fi; sleep 1; done; "
-            f"sh -c {body}; r=$?; rmdir ~/{LOCK}.d; exit \"$r\"; fi")
+    return (f"if command -v flock >/dev/null 2>&1; then flock -w 30 ~/{lock} {shell} -c {body}; else "
+            f"i=0; until mkdir ~/{lock}.d 2>/dev/null; do i=$((i + 1)); "
+            f"if [ \"$i\" -ge 30 ]; then rmdir ~/{lock}.d 2>/dev/null; i=0; fi; sleep 1; done; "
+            f"{shell} -c {body}; r=$?; rmdir ~/{lock}.d; exit \"$r\"; fi")
 
 
 def save_command(p: Permissions, expect: str | None = None) -> str:
@@ -268,7 +269,7 @@ def save_command(p: Permissions, expect: str | None = None) -> str:
         note = shlex.quote(TRASH_NOTE)
         steps.append(f"grep -qs 'Use `trash' ~/{CLAUDE_MD} || printf '\\n%s' {note} >> ~/{CLAUDE_MD}")
     return ("umask 077 && mkdir -p ~/.claude/hooks ~/.local/bin && "  # settings.json can hold API keys
-            + _locked(" && ".join(steps)))
+            + locked(" && ".join(steps)))
 
 
 def save(ssh: SshMaster, p: Permissions, expect: str | None = None) -> None:
@@ -279,9 +280,11 @@ def save(ssh: SshMaster, p: Permissions, expect: str | None = None) -> None:
         raise OSError(res.stderr.strip() or t("backend.agents.settingsNotSaved"))
 
 
-# HPC Hub's own trash command from before it knew HPCHUB_TRASH_ONLY, written again (another program of that name stays)
+# An older copy of HPC Hub's own trash command, written again (another program of that name stays): the older ones
+# could empty a folder a link leads to (link/ on another disk), so also before a chat starts
+TRASH_NOW = "hpc-hub trash 2"  # raised in guard_files/trash when the installed ones must go
 NEWER_TRASH = (f"if grep -qs 'trash: like rm, but files go to a .trash folder' ~/{TRASH} && "
-               f"! grep -q HPCHUB_TRASH_ONLY ~/{TRASH}; then "
+               f"! grep -q '{TRASH_NOW}' ~/{TRASH}; then "
                + _write(TRASH, (FILES / "trash").read_text(encoding="utf-8"), "+x") + "; fi")
 
 

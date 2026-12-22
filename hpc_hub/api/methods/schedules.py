@@ -1,5 +1,6 @@
 import re
 import subprocess
+import time
 from dataclasses import asdict
 
 from ...agents import notes, permissions, schedules
@@ -21,7 +22,7 @@ def _json(st: Status) -> dict:
     agent = BY_ID.get(sc.agent, AGENTS[0])
     return {**asdict(sc), "compute": sc.compute if isinstance(sc.compute, dict) else {}, "agent_name": agent.name,
             "when": sc.when, "job_id": st.job_id, "state": st.state, "start": st.start, "last_run": st.last_run,
-            "last_log": st.last_log}
+            "last_log": st.last_log, "problem": st.problem}
 
 
 def _profile_json(p) -> dict:
@@ -49,19 +50,31 @@ def _queue(s: ClusterSession, sc: Schedule) -> None:
     schedules.save(s.ssh, sc, getattr(s.cfg, sc.agent), s.cfg.profile, t("backend.schedules.notSaved", name=sc.name))
 
 
+RETRY = 600  # seconds before a schedule that couldn't be saved again is tried again
+_failed: dict[tuple[str, str], tuple[float, str]] = {}  # (cluster, schedule): when, and why
+
+
 def _renew(s: ClusterSession, found: list[Status]) -> bool:
     """A schedule an older HPC Hub saved keeps queueing its old script, without the checks before the agent starts: it
-    is saved again as it is (its waiting job is queued anew). True when any was."""
+    is saved again as it is (its waiting job is queued anew). True when any was. One that couldn't be keeps its old
+    script and waiting job, says why on the tab, and is tried again later."""
     done = False
     for st in found:
+        key = (s.cfg.id, st.schedule.name)
         if not st.old or st.schedule.agent not in BY_ID:
+            _failed.pop(key, None)
             continue
-        try:
-            _queue(s, st.schedule)
-            done = True
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
-            applog.note(f"Schedules: {st.schedule.name} still has an older HPC Hub's script; it couldn't be saved "
-                        f"again: {e}")
+        if key not in _failed or time.monotonic() - _failed[key][0] > RETRY:
+            try:
+                _queue(s, st.schedule)
+                _failed.pop(key, None)
+                done = True
+                continue
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+                _failed[key] = (time.monotonic(), str(e).strip().splitlines()[-1][:200] if str(e).strip() else "?")
+                applog.note(f"Schedules: {st.schedule.name} still has an older HPC Hub's script; it couldn't be saved "
+                            f"again: {e}")
+        st.problem = _failed[key][1]
     return done
 
 
@@ -111,7 +124,10 @@ def list_schedules(cluster: str) -> list[dict]:
     s = hub().connected(cluster)
     found = schedules.list_schedules(s.ssh)
     if _renew(s, found):
+        why = {st.schedule.name: st.problem for st in found}
         found = schedules.list_schedules(s.ssh)
+        for st in found:
+            st.problem = why.get(st.schedule.name, "")
     return [_json(st) for st in found]
 
 
