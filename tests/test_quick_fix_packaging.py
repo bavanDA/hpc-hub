@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -64,12 +66,22 @@ def test_imports_finds_top_level_modules_lazy_ones_too_and_leaves_out_the_packag
     assert quick_fix.imports([src, "this is not python ("]) == {"json", "os", "collections", "colorsys"}
 
 
-def test_a_module_the_beta_never_imported_is_named(tmp_path):
-    (tmp_path / "core").mkdir()
-    (tmp_path / "core" / "new.py").write_text("import json\n\ndef same(a, b):\n    import colorsys\n")
-    (tmp_path / "__pycache__").mkdir()
-    (tmp_path / "__pycache__" / "old.py").write_text("import antigravity\n")  # never looked at
-    assert quick_fix.new_imports("HEAD", tmp_path) == ["colorsys"]
+def test_a_module_the_beta_never_imported_is_named(tmp_path, monkeypatch):
+    """The beta's commit is of a repository of the test's own holding this tree's hpc_hub: the mutation job's copy of
+    the tree has no repository."""
+    beta, now = tmp_path / "beta", tmp_path / "now"
+    shutil.copytree(ROOT / "hpc_hub", beta / "hpc_hub", ignore=lambda folder, names: [
+        n for n in names if not n.endswith(".py") and not (Path(folder) / n).is_dir() or n == "__pycache__"])
+    git = ["git", "-C", str(beta), "-c", "user.name=jdoe", "-c", "user.email=jdoe@example.edu", "-c",
+           "core.autocrlf=false", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "beta"]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    monkeypatch.setattr(quick_fix, "ROOT", beta)
+    (now / "core").mkdir(parents=True)
+    (now / "core" / "new.py").write_text("import json\n\ndef same(a, b):\n    import colorsys\n")
+    (now / "__pycache__").mkdir()
+    (now / "__pycache__" / "old.py").write_text("import antigravity\n")  # never looked at
+    assert quick_fix.new_imports("HEAD", now) == ["colorsys"]
 
 
 def test_the_package_doesnt_use_filecmp_which_beta_101s_backend_lacks():
