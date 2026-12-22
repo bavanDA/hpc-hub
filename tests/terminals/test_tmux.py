@@ -222,6 +222,22 @@ def test_a_node_that_does_not_answer_is_not_read():
     assert tmux.list_sessions(NodeSsh("n0006\n"), "", "n0007").read == ["", "n0006", "n0007"]
 
 
+def test_a_node_that_times_out_is_not_read_and_the_list_still_comes():
+    """A busy node took over 20 s to list its sessions: the timeout came out of the listing, so the whole sidebar
+    showed "Command 'ssh ... tmux -u list-sessions ...' timed out after 20 seconds" (2026-12-21 report). That node
+    is left out of Listing.read instead, so its tabs are kept, and the other places still list."""
+    class Slow(NodeSsh):
+        def run(self, command, timeout=60, fast=None):
+            if command != tmux.LIST and "n0042" in command:
+                raise subprocess.TimeoutExpired(command, timeout)
+            return super().run(command, timeout, fast)
+        on_login = run
+
+    got = tmux.list_sessions(Slow("n0042\nn0043\n", kept=False))
+    assert got.read == ["", "n0043"]
+    assert [(t.name, t.node) for t in got.sessions] == [("by-hop", "n0043")]
+
+
 def test_without_a_kept_shell_it_hops_with_ssh():
     ssh = NodeSsh("n0006\n", kept=False)
     assert [(t.name, t.node) for t in tmux.list_sessions(ssh).sessions] == [("by-hop", "n0006")]
