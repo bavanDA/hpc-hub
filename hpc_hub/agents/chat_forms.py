@@ -86,8 +86,8 @@ def _hints(rows: list[str], needs: str, plan: bool = False) -> bool:
 
 
 def hint_row(row: str) -> bool:
-    """Is this row of hints one under a question of Claude's ("Enter to confirm · Esc to cancel")?"""
-    return _hints([" " + row.strip()], "esc to cancel")
+    """Is this row one under a question of Claude's: "Enter to confirm · Esc to cancel", or the last of its themes?"""
+    return _hints([" " + row.strip()], "esc to cancel") or row.startswith("  Syntax theme: ")
 
 
 def _claude_edge(lines: list[str]) -> int:
