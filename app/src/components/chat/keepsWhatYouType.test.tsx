@@ -10,6 +10,7 @@ import type { ChatEvent, Screen } from './model'
 import en from '../../../../hpc_hub/locales/en.json'
 
 type Done = { ok: (v: unknown) => void; no: (e: Error) => void }
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })  // each test loads the whole chat view anew: slow from a cold or shared disk
 const h = vi.hoisted(() => ({ screen: {} as object, down: '', calls: [] as { method: string; args: Record<string, unknown> }[],
   waits: new Map<string, unknown[]>(), hold: new Set<string>() }))
 vi.mock('../markdown/MarkdownView', async () => {

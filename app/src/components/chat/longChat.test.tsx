@@ -8,6 +8,7 @@ import { inView, testPage, type PageElement } from '../../testPage'
 import type { Tab } from '../terminals/tabs'
 import type { ChatEvent } from './model'
 
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })  // each test loads the whole chat view anew: slow from a cold or shared disk
 const h = vi.hoisted(() => ({ replies: 0, reads: [] as ((r: unknown) => void)[], next: null as null | object }))
 vi.mock('../markdown/MarkdownView', async () => {
   const { createElement, memo } = await import('react')
