@@ -486,6 +486,20 @@ def test_strykers_backup_of_app_is_outside_app():
     assert '--tempDirName "$RUNNER_TEMP/stryker-tmp"' in run
 
 
+def test_tests_that_read_a_source_files_text_get_it_without_the_mutants():
+    """Many app tests read a file's text (?raw). Stryker writes its mutants into that same file, so for a pull request
+    that changed ChatView.tsx they failed in its first run and no mutant was tested (PRs #90 and #91)."""
+    run = code(job("typescript"))
+    copy, stryker = run.index('cp -R src "$MUTATION_SOURCES"'), run.index("/stryker run")
+    assert run.index('export MUTATION_SOURCES="$RUNNER_TEMP/app-src"') < copy < stryker  # before any mutant is written
+    assert "stryker run .stryker-ci/stryker.config.json --inPlace" in run
+    folder = Path(__file__).resolve().parents[1] / ".github" / "ci" / "mutation"
+    config = json.loads((folder / "stryker.config.json").read_text(encoding="utf-8"))
+    assert config == {"testRunner": "vitest", "vitest": {"configFile": ".stryker-ci/vitest.config.mjs"}}
+    vitest = (folder / "vitest.config.mjs").read_text(encoding="utf-8")
+    assert "import app from '../vite.config.ts'" in vitest and "query !== 'raw'" in vitest
+
+
 def run_block(text: str, step: str) -> str:
     """The shell of a step's run: | block."""
     lines = text[text.index(f"- name: {step}"):].splitlines()
@@ -505,6 +519,7 @@ def run_block(text: str, step: str) -> str:
 def test_the_stryker_step_keeps_strykers_own_exit_code(tmp_path, exit_code):
     app = tmp_path / "app"
     tool = app / ".stryker-ci" / "node_modules" / ".bin" / "stryker"
+    (app / "src").mkdir(parents=True)
     tool.parent.mkdir(parents=True)
     tool.write_text(f"#!/bin/sh\necho 'Found 1 of 9 file(s) to be mutated'\nexit {exit_code}\n")
     tool.chmod(0o755)
