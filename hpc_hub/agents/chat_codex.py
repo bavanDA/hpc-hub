@@ -24,6 +24,7 @@ import json
 import re
 import shlex
 import time
+import unicodedata
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -467,25 +468,48 @@ MENU_HINTS = ("enter to confirm", "esc to cancel", "press enter", "enter to cont
 MORE = {"↓", "↑"}  # a list longer than the pane: Codex marks that it scrolls
 # the footer under the box: "GPT-6-Astra medium · ~/survey", the model and reasoning level in use
 USING = re.compile(r"^\s*(\S.*?) (minimal|low|medium|high|extra high|xhigh|max|ultra) · ", re.I)
-FOOTER_USING = re.compile(r"^\s*\S.*? (?:default|minimal|low|medium|high|extra high|xhigh|max|ultra) · ", re.I)
-FOOTER_HINTS = ("? for shortcuts", "for agents", "esc close", "esc to interrupt")
+# its rows, whole: words like "for agents" in a line of a draft are the draft's
+FOOTER_USING = re.compile(r"\s*\S.* (?:default|minimal|low|medium|high|extra high|xhigh|max|ultra) · [~/].*", re.I)
+FOOTER_HINTS = re.compile(
+    r"\s*(?:(?:← for agents|\? for shortcuts|esc to interrupt|\d+% context left)(?:\s*·\s*|\s{2,}|$))+", re.I)
 OVERLAY_HINTS = ("esc close", "esc to close", "esc to exit", "esc back", "esc to cancel")
 SPLIT_COL_MIN = 20
 SPLIT_EDGES = "│╰└┴╭┌┬├"
 BOTTOM = 40  # rows from the bottom a question or the input box is looked for in
 
 
-def _cut_raw(raw_row: str, col: int) -> str:
-    """The prefix of raw_row covering its first col visible characters (ANSI codes kept)."""
+def _width(c: str) -> int:
+    """The columns a character takes: two for Chinese, Japanese, Korean and most emoji, none for a loose accent."""
+    if unicodedata.category(c) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(c) in "WF" else 1
+
+
+def _columns(line: str) -> int:
+    return sum(map(_width, line))
+
+
+def _edge(line: str, col: int) -> int | None:
+    """Where in line a panel's border stands at column col, or None."""
+    at = 0
+    for i, c in enumerate(line):
+        if at >= col and _width(c):
+            return i if at == col and c in SPLIT_EDGES else None
+        at += _width(c)
+    return None
+
+
+def _cut_raw(raw_row: str, n: int) -> str:
+    """The prefix of raw_row covering its first n visible characters (ANSI codes kept)."""
     seen = 0
     pos = 0
     for m in TERMINAL_CODES.finditer(raw_row):
         gap = m.start() - pos
-        if seen + gap >= col:
-            return raw_row[:pos + (col - seen)]
+        if seen + gap >= n:
+            return raw_row[:pos + (n - seen)]
         seen += gap
         pos = m.end()
-    return raw_row[:pos + max(0, col - seen)]
+    return raw_row[:pos + max(0, n - seen)]
 
 
 def _left_pane(lines: list[str], raw: list[str]) -> tuple[list[str], list[str], list[str]]:
@@ -493,35 +517,22 @@ def _left_pane(lines: list[str], raw: list[str]) -> tuple[list[str], list[str], 
     tail = lines[-6:]
     if len(tail) < 3:
         return lines, raw, []
+
+    def bars(col: int) -> int:
+        return sum(1 for ln in tail if (i := _edge(ln, col)) is not None and ln[i] == "│")
     bottom = tail[-1]
-    col = next(
-        (c for c in range(SPLIT_COL_MIN, len(bottom))
-         if bottom[c] in "│╰└┴" and sum(1 for ln in tail if len(ln) > c and ln[c] == "│") >= 3),
-        None,
-    )
+    borders = (_columns(bottom[:i]) for i, c in enumerate(bottom) if c in "│╰└┴")
+    col = next((c for c in borders if c >= SPLIT_COL_MIN and bars(c) >= 3), None)
     if col is None:
         return lines, raw, []
-    side_panel = [
-        ln[col + 1:].strip() for ln in tail
-        if len(ln) > col and ln[col] in SPLIT_EDGES and ln[col + 1:].strip()
-    ]
-    out_lines: list[str] = []
-    out_raw: list[str] = []
-    for ln, rln in zip(lines, raw):
-        if len(ln) > col and ln[col] in SPLIT_EDGES:
-            out_lines.append(ln[:col].rstrip())
-            out_raw.append(_cut_raw(rln, col))
-        else:
-            out_lines.append(ln)
-            out_raw.append(rln)
+    edges = [_edge(ln, col) for ln in lines]
+    side_panel = [text for ln, i in list(zip(lines, edges))[-6:] if i is not None and (text := ln[i + 1:].strip())]
+    out_lines = [ln if i is None else ln[:i].rstrip() for ln, i in zip(lines, edges)]
+    out_raw = [rln if i is None else _cut_raw(rln, i) for rln, i in zip(raw, edges)]
     while out_lines and not out_lines[-1].strip():
         out_lines.pop()
         out_raw.pop()
     return out_lines, out_raw, side_panel
-
-
-def _is_footer(line: str) -> bool:
-    return bool(FOOTER_USING.match(line)) or any(h in line.lower() for h in FOOTER_HINTS)
 
 
 def _dim(raw_row: str) -> bool:
@@ -574,16 +585,20 @@ def _box(lines: list[str], raw: list[str]) -> tuple[bool, str]:
         if not COMPOSER.match(lines[i]):
             continue
         j = i + 1
-        while j < len(lines) and lines[j].startswith("  ") and lines[j].strip() and not _is_footer(lines[j]):
+        while j < len(lines) and lines[j].startswith("  ") and lines[j].strip():
             j += 1
+        if j == len(lines):  # no empty row under it: the footer's rows, one of each at most, are the last of these
+            for footer in (FOOTER_HINTS, FOOTER_USING):
+                if j > i + 1 and footer.fullmatch(lines[j - 1]):
+                    j -= 1
         if any(ln.startswith(("• ", "› ")) for ln in lines[j:]):  # history under it: a message of yours
             return False, ""
         if _dim(raw[i]):
             return True, ""
-        width = max(len(ln) for ln in lines)  # about the pane's: Codex wraps a long line short of it
+        width = max(_columns(ln) for ln in lines)  # about the pane's: Codex wraps a long line short of it
         text = COMPOSER.sub("", lines[i], count=1)
         for k in range(i + 1, j):  # a line Codex wrapped goes on with a space, a new line of yours with a break
-            text += (" " if len(lines[k - 1]) >= width - 12 else "\n") + lines[k][2:]
+            text += (" " if _columns(lines[k - 1]) >= width - 12 else "\n") + lines[k][2:]
         return True, text.strip()
     return False, ""
 
@@ -615,7 +630,8 @@ def parse_screen(text: str, working: bool = False) -> dict:
         ask = {"question": question, "detail": detail, "options": options,
                "permission": low.startswith(("would you like", "allow", "do you want", "approve"))}
     up, draft = _box(lines, raw) if not ask else (False, "")
-    if not ask and panel_open:
+    panel_only = not ask and panel_open  # Codex works on behind it: still busy, with Stop
+    if panel_only:
         ask = {"question": t("backend.chat.menuOpen", agent="ChatGPT"), "detail": "", "options": [],
                "permission": False, "menu": True}
     if not up and not busy and _signing_in(lines):
@@ -624,9 +640,10 @@ def parse_screen(text: str, working: bool = False) -> dict:
     if not ask and not up and not busy and any(h in "\n".join(lines[-4:]).lower() for h in MENU_HINTS):
         # a menu or a screen of Codex's this view can't read: say so, and the terminal answers it
         ask = {"question": t("backend.chat.waitingInTerminal", agent="ChatGPT"), "detail": "", "options": [],
-               "permission": False, "menu": True}
-    out = {"busy": busy and not ask, "background": False, "mode": "ask", "ask": ask, "ready": up or bool(ask),
-           "box": up and not ask, "draft": draft if up and not ask else "", "using": _using(lines)}
+               "permission": False}
+    out = {"busy": busy and (not ask or panel_only), "background": False, "mode": "ask", "ask": ask,
+           "ready": up or bool(ask), "box": up and not ask, "draft": draft if up and not ask else "",
+           "using": _using(lines)}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
