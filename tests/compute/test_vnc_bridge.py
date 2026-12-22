@@ -189,10 +189,6 @@ def vnc_stream() -> socket.socket:
     return mine
 
 
-XF_REACHED = "the bridge's opener gives a socket, not VNC already reached"
-
-
-@pytest.mark.xfail(strict=True, reason=XF_REACHED)
 def test_the_bridge_reaches_vnc_through_a_stream_it_opens():
     opened, done = [], threading.Event()
     bridge = vnc_bridge.Bridge(opener=lambda: opened.append(1) or vnc_bridge.reach(vnc_stream(), way="a stream",
@@ -233,7 +229,6 @@ def test_a_gate_that_closes_before_vnc_answers_is_logged_and_the_viewer_told(tmp
         gate.close()
 
 
-@pytest.mark.xfail(strict=True, reason=XF_REACHED)
 def test_a_stream_that_ends_before_vnc_answers_is_logged_and_the_viewer_told(monkeypatch):
     said = notes(monkeypatch)
     released = []
@@ -252,7 +247,6 @@ def test_a_stream_that_ends_before_vnc_answers_is_logged_and_the_viewer_told(mon
         bridge.close()
 
 
-@pytest.mark.xfail(strict=True, reason=XF_REACHED)
 def test_an_opener_that_finds_no_way_gets_the_viewer_an_error():
     bridge = vnc_bridge.Bridge(opener=lambda: None)
     try:

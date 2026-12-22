@@ -457,7 +457,6 @@ def sessions_back(master, want: int, seconds: float = 10) -> bool:
     return free_sessions(master) == want
 
 
-@pytest.mark.xfail(strict=True, reason="a stream holds a session outside HPC Hub's count of them")
 def test_a_stream_holds_one_of_the_plain_sessions_until_it_ends(master, monkeypatch):
     monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
     for _ in range(ssh.PLAIN_SESSIONS - 1):
@@ -474,7 +473,6 @@ def test_a_stream_holds_one_of_the_plain_sessions_until_it_ends(master, monkeypa
             master._plain.release()
 
 
-@pytest.mark.xfail(strict=True, reason="a stream that can't be set up leaves its command and session open")
 def test_a_stream_that_cant_be_set_up_closes_its_command_and_gives_its_session_back(master, monkeypatch):
     closed, real = [], master._conn.create_process
 
@@ -494,13 +492,11 @@ def test_a_stream_that_cant_be_set_up_closes_its_command_and_gives_its_session_b
     assert sessions_back(master, ssh.PLAIN_SESSIONS)
 
 
-@pytest.mark.xfail(strict=True, reason="a stream's stderr is read only in part, so a talkative command stalls")
 def test_a_stream_whose_command_says_much_on_stderr_still_ends(master):
     stream = master.open_stream("head -c 3000000 /dev/zero >&2; echo done")
     assert read_to_end(stream) == b"done\n"
 
 
-@pytest.mark.xfail(strict=True, reason="any number of streams may be open at once")
 def test_streams_never_take_all_the_sessions_for_commands(master, monkeypatch):
     monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
     kept = [master.open_stream("cat") for _ in range(ssh.STREAM_SESSIONS)]
@@ -514,7 +510,6 @@ def test_streams_never_take_all_the_sessions_for_commands(master, monkeypatch):
     assert sessions_back(master, ssh.PLAIN_SESSIONS)
 
 
-@pytest.mark.xfail(strict=True, reason="a stream's command that hangs stays open after its viewer has gone")
 def test_a_stream_whose_command_hangs_is_closed_after_its_input_ended(master, monkeypatch):
     monkeypatch.setattr(ssh_async, "STREAM_ENDS", 0.3, raising=False)
     stream = master.open_stream("sleep 60")

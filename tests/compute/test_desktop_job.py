@@ -63,7 +63,6 @@ def test_the_job_starts_a_private_desktop(node, tmp_path):
     assert f"-rfbauth {d}/passwd" in args and "startxfce4" in (d / "xstartup").read_text()
 
 
-@pytest.mark.xfail(strict=True, reason="a desktop folder that is already there keeps the mode it had")
 @on_linux_cluster
 def test_a_desktop_folder_already_there_is_made_private(node, tmp_path):
     home, bin_ = node

@@ -155,14 +155,14 @@ def view(bridge, keep: list | None = None) -> bytes:
 
 
 def stream_to(hello: bytes):
-    """A stream that answers as the desktop's VNC (or anything else) would, then echoes."""
+    """A stream that answers as the desktop's VNC (or anything else) would, then echoes; b"": it ends at once."""
     def open_():
         mine, theirs = socket.socketpair()
 
         def run():
             with theirs:
                 theirs.sendall(hello)
-                while data := theirs.recv(65536):
+                while hello and (data := theirs.recv(65536)):
                     theirs.sendall(data)
         threading.Thread(target=run, daemon=True).start()
         return mine
@@ -183,14 +183,10 @@ def streams(*ways):
 
 VNC = stream_to(b"RFB 003.008\n")
 ENDS = stream_to(b"")
-XF = "a desktop's way to VNC is picked once at open, for every viewer"
-
-
 def ready(env):
     env.s.ssh.answers.update({"@@display": READY, "/password": "Ab3dEf9h\n", "/key": "k" * 40 + "\n"})
 
 
-@pytest.mark.xfail(strict=True, reason=XF)
 def test_open_goes_straight_to_the_vnc_socket_when_the_node_lets_it(env):
     ready(env)
     env.s.ssh.stream = VNC
@@ -202,7 +198,6 @@ def test_open_goes_straight_to_the_vnc_socket_when_the_node_lets_it(env):
     assert got["password"] == "Ab3dEf9h" and got["direct"] is True and "note" not in got
 
 
-@pytest.mark.xfail(strict=True, reason=XF)
 @pytest.mark.parametrize("way", [None, ENDS, stream_to(b"ssh: connect to host n0042 port 22: Connection refused\n")])
 def test_open_falls_back_to_the_gate_when_the_way_to_the_socket_gives_no_vnc_and_says_so(env, way):
     ready(env)
@@ -215,7 +210,6 @@ def test_open_falls_back_to_the_gate_when_the_way_to_the_socket_gives_no_vnc_and
     assert view(desktop._bridges["wulver/781"]) == b"RFB 003.008\n" and gate.keys == [b"k" * 40]
 
 
-@pytest.mark.xfail(strict=True, reason=XF)
 def test_open_tries_the_way_to_the_socket_again_before_the_gate(env):
     ready(env)
     env.s.ssh.stream = streams(ENDS, SshError("channel open failed"), VNC)
@@ -224,7 +218,6 @@ def test_open_tries_the_way_to_the_socket_again_before_the_gate(env):
     assert getattr(env.s.ssh, "forwarded", None) is None
 
 
-@pytest.mark.xfail(strict=True, reason=XF)
 def test_each_new_viewer_tries_the_way_to_the_socket_again(env):
     ready(env)
     gate = gate_at(env)
@@ -236,7 +229,6 @@ def test_each_new_viewer_tries_the_way_to_the_socket_again(env):
     assert desktop.open_("wulver", "783")["direct"] is True, "and opening again says so"
 
 
-@pytest.mark.xfail(strict=True, reason=XF)
 def test_a_stream_refused_when_a_viewer_comes_is_tried_again(env):
     ready(env)
     env.s.ssh.stream = VNC
@@ -247,7 +239,6 @@ def test_a_stream_refused_when_a_viewer_comes_is_tried_again(env):
     assert len(env.s.ssh.streamed) - before == 3 and getattr(env.s.ssh, "forwarded", None) is None
 
 
-@pytest.mark.xfail(strict=True, reason=XF)
 def test_a_stream_still_refused_sends_that_viewer_through_the_gate(env):
     ready(env)
     gate = gate_at(env)
@@ -260,7 +251,6 @@ def test_a_stream_still_refused_sends_that_viewer_through_the_gate(env):
     assert any("gate" in line for line in env.s.logged), env.s.logged
 
 
-@pytest.mark.xfail(strict=True, reason=XF)
 def test_viewers_straight_to_vnc_are_capped_and_the_next_goes_through_the_gate(env):
     ready(env)
     gate = gate_at(env)
@@ -284,7 +274,6 @@ def test_viewers_straight_to_vnc_are_capped_and_the_next_goes_through_the_gate(e
     assert straight
 
 
-@pytest.mark.xfail(strict=True, reason="the way to VNC is looked for while every desktop waits")
 def test_open_looks_for_the_way_in_without_holding_up_the_other_desktops(env):
     ready(env)
     go = threading.Event()
@@ -304,7 +293,6 @@ def test_open_looks_for_the_way_in_without_holding_up_the_other_desktops(env):
         opening.join(20)
 
 
-@pytest.mark.xfail(strict=True, reason="stop waits for the way to VNC, then open's bridge is closed under it")
 def test_a_desktop_stopped_while_it_opens_leaves_no_bridge(env):
     ready(env)
     go, failed = threading.Event(), []
@@ -333,7 +321,6 @@ def test_a_desktop_stopped_while_it_opens_leaves_no_bridge(env):
     assert failed == [t("backend.desktop.notReady")] and "wulver/788" not in desktop._bridges
 
 
-@pytest.mark.xfail(strict=True, reason="the gate's port is forwarded once, for the bridge's whole life")
 def test_the_gates_port_is_forwarded_again_when_the_first_one_ended(env):
     ready(env)
     gate = gate_at(env)

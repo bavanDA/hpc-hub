@@ -1287,8 +1287,6 @@ class KeeperServer:
         except SshError as e:
             await self._send_json(writer, {"error": str(e)})
             return
-        await self._send_json(writer, {"ok": True})
-        far_reader, far_writer = await asyncio.open_connection(sock=stream)
 
         async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
             try:
@@ -1300,13 +1298,16 @@ class KeeperServer:
             except (OSError, RuntimeError):  # quiet: one end went away: the stream's end
                 pass
 
-        down = asyncio.create_task(pipe(far_reader, writer))
-        up = asyncio.create_task(pipe(reader, far_writer))
+        far_writer = up = None
         try:
-            await down  # the command's output ended (or its end went away)
-        finally:
-            up.cancel()
-            far_writer.close()
+            await self._send_json(writer, {"ok": True})
+            far_reader, far_writer = await asyncio.open_connection(sock=stream)
+            up = asyncio.create_task(pipe(reader, far_writer))
+            await pipe(far_reader, writer)  # until the command's output ended (or its end went away)
+        finally:  # whatever happened, the client gone before the answer included: the command must not stay open
+            if up:
+                up.cancel()
+            (far_writer or stream).close()
 
     async def _op_pty(self, req: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         m = self.masters.get(str(req.get("cluster", "")))

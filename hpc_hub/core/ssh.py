@@ -46,6 +46,9 @@ CHANNEL = "hpc-hub-channel"  # argv(tty=True) of a login no local ssh can ride: 
 REFUSED = "Session open refused by peer"
 REFUSED_WAITS = (0.5, 1.5, 3)
 PLAIN_SESSIONS = 4  # plain ssh commands at once: with the fast shells and terminals, under the server's MaxSessions
+STREAM_SESSIONS = 2  # of those, how many open_stream may hold: each lasts as long as its viewer, and commands need some
+STREAM_WAIT = 2.0  # seconds open_stream waits for a free one, then says REFUSED
+STREAM_ENDS = 15.0  # seconds a stream's command has to end once its input ended; then it is closed (a node that hangs)
 BASH = "exec bash --norc --noprofile"  # a kept shell's launcher
 # Commands over ssh run without a login shell, so they find Slurm only if your ~/.bashrc puts it on the PATH (a new or
 # edited one may not: every squeue failed with 127, and the node form fell back to text boxes). Then a login shell's
@@ -117,6 +120,7 @@ class SshMaster:
         self._shells = 0
         self._shell_lock = threading.Lock()
         self._plain = threading.BoundedSemaphore(PLAIN_SESSIONS)
+        self._streams = threading.BoundedSemaphore(STREAM_SESSIONS)
         self._fast_off_until = 0.0  # after a failed start, use plain ssh for a while
         self.work_node = ""  # the running job's node: read() prefers it
         self._node_off: dict[str, float] = {}  # node -> no shell there until then
@@ -486,16 +490,38 @@ class SshMaster:
             raise SshError(res.stderr.strip() or t("backend.ssh.forwardFailed"))
         return local
 
+    def _stream_session(self) -> Callable[[], None]:
+        """One of the plain sessions for a stream, and what gives it back (more calls do nothing). SshError with
+        REFUSED when none is free within STREAM_WAIT."""
+        end = time.monotonic() + STREAM_WAIT
+        if not self._streams.acquire(timeout=STREAM_WAIT):
+            raise SshError(f"ssh: {REFUSED} ({STREAM_SESSIONS} streams are open already)")
+        if not self._plain.acquire(timeout=max(0.0, end - time.monotonic())):
+            self._streams.release()
+            raise SshError(f"ssh: {REFUSED} (all {PLAIN_SESSIONS} sessions for commands are in use)")
+        given = threading.Lock()
+
+        def give_back() -> None:
+            if given.acquire(blocking=False):
+                self._plain.release()
+                self._streams.release()
+        return give_back
+
     def open_stream(self, command: str) -> socket.socket:
         """command on the cluster, without a terminal, riding the master: what is sent to the socket given back is its
         input, and what it says comes back on it (as AsyncSshMaster.open_stream)."""
         argv = self.argv(command)
+        give_back = self._stream_session()
+        ends: tuple[socket.socket, ...] = ()
         try:
+            ends = mine, theirs = socket.socketpair()
             proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     env=ssh_bridge.env_for(argv), **no_window())
         except OSError as e:
+            for end in ends:
+                end.close()
+            give_back()
             raise SshError(t("backend.ssh.forwardFailedWhy", error=str(e))) from e
-        mine, theirs = socket.socketpair()
 
         def up():
             try:
@@ -508,24 +534,37 @@ class SshMaster:
                 proc.stdin.close()
             except OSError:  # quiet: already gone
                 pass
+            try:
+                proc.wait(STREAM_ENDS)
+            except subprocess.TimeoutExpired:
+                self.log(f"ssh: a stream's command didn't end {STREAM_ENDS:g} s after its input did: closed")
+                proc.kill()
 
         def down():
             try:
                 while data := proc.stdout.read1(65536):
                     theirs.sendall(data)
             except OSError:  # quiet: the local end went away
-                pass
+                proc.kill()
             try:
-                theirs.shutdown(socket.SHUT_RDWR)
+                theirs.shutdown(socket.SHUT_RDWR)  # up ends too, and sees to it that the command does
             except OSError:  # quiet: already shut
                 pass
-            told = proc.stderr.read(2000)
-            if told:
-                self.log(f"ssh: a stream's command said: {told.decode(errors='replace').strip()[:300]}")
             proc.wait()
+            give_back()
+            proc.stdout.close()
             theirs.close()
+
+        def said():  # read to its end, so a command that says much never waits for it
+            with proc.stderr:
+                told = proc.stderr.read(2000)
+                if told:
+                    self.log(f"ssh: a stream's command said: {told.decode(errors='replace').strip()[:300]}")
+                while proc.stderr.read(65536):
+                    pass
         threading.Thread(target=up, daemon=True, name="ssh-stream-in").start()
         threading.Thread(target=down, daemon=True, name="ssh-stream-out").start()
+        threading.Thread(target=said, daemon=True, name="ssh-stream-err").start()
         return mine
 
     def copy_argv(self, src: str, dst: str) -> list[str]:

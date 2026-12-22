@@ -23,7 +23,6 @@ def runs(m, monkeypatch, code: str) -> None:
     monkeypatch.setattr(m, "argv", lambda command=None, tty=False: [sys.executable, "-c", code])
 
 
-@pytest.mark.xfail(strict=True, reason="a stream holds a session outside HPC Hub's count of them")
 def test_an_openssh_stream_holds_one_of_the_plain_sessions_until_it_ends(monkeypatch):
     m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
     runs(m, monkeypatch, CAT)
@@ -41,14 +40,12 @@ def test_an_openssh_stream_holds_one_of_the_plain_sessions_until_it_ends(monkeyp
             m._plain.release()
 
 
-@pytest.mark.xfail(strict=True, reason="a stream's stderr is read only after its output, so a talkative command stalls")
 def test_an_openssh_stream_whose_command_says_much_on_stderr_still_ends(monkeypatch):
     m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
     runs(m, monkeypatch, "import sys; sys.stderr.write('x' * 3000000); sys.stderr.flush(); print('done')")
     assert read_to_end(m.open_stream("talk")) == b"done\n"
 
 
-@pytest.mark.xfail(strict=True, reason="a stream's command that hangs stays open after its viewer has gone")
 def test_an_openssh_stream_whose_command_hangs_is_closed_after_its_input_ended(monkeypatch):
     m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
     monkeypatch.setattr(ssh, "STREAM_ENDS", 0.3, raising=False)
@@ -60,7 +57,6 @@ def test_an_openssh_stream_whose_command_hangs_is_closed_after_its_input_ended(m
     assert sessions_back(m, ssh.PLAIN_SESSIONS) and m._streams.acquire(blocking=False)
 
 
-@pytest.mark.xfail(strict=True, reason="a stream holds a session outside HPC Hub's count of them")
 def test_an_openssh_stream_that_cant_start_gives_its_session_back(monkeypatch):
     m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
     monkeypatch.setattr(m, "argv", lambda command=None, tty=False: ["/no/such/program"])

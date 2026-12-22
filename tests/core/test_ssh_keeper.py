@@ -181,7 +181,6 @@ def test_the_keeper_gives_a_stream_to_a_command(sshd, keeper):
         m.stop()
 
 
-@pytest.mark.xfail(strict=True, reason="the keeper leaves open a stream it couldn't hand over")
 def test_the_keeper_closes_a_stream_it_could_not_hand_over(sshd, keeper, monkeypatch):
     server, state_path = keeper
     cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
@@ -190,10 +189,11 @@ def test_the_keeper_closes_a_stream_it_could_not_hand_over(sshd, keeper, monkeyp
     try:
         mine, theirs = socket.socketpair()
         monkeypatch.setattr(server.masters["t"], "open_stream", lambda command: theirs)
-        real = server._send_json
+        real, failed = server._send_json, []
 
         async def failing(writer, obj):
-            if obj == {"ok": True}:
+            if obj == {"ok": True} and not failed:  # the stream's answer; the ones after it go through
+                failed.append(1)
                 raise ConnectionResetError("the client went away")
             return await real(writer, obj)
         monkeypatch.setattr(server, "_send_json", failing)

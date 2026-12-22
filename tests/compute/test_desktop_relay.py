@@ -80,7 +80,6 @@ def test_the_relay_command_reaches_the_socket_through_ssh_to_the_node(desk):
     assert (desk / "node-asked").read_text().strip() == "n0042"
 
 
-@pytest.mark.xfail(strict=True, reason="the relay imports from the folder it starts in and from PYTHONPATH")
 def test_the_relay_imports_nothing_from_the_folder_it_starts_in(desk):
     """ssh starts the node's command in your home: a threading.py or socket.py there (or on a PYTHONPATH your
     dotfiles set) must never stand in for Python's own."""
@@ -105,7 +104,6 @@ def test_the_relay_command_takes_only_a_node_name_and_a_job_number(node, job):
         desktop_job.relay_command(node, job)
 
 
-@pytest.mark.xfail(strict=True, reason="a csh can't take a quoted text of several lines")
 @pytest.mark.skipif(not shutil.which("tcsh"), reason="no tcsh here")
 def test_the_relay_command_works_when_your_login_shell_is_tcsh(desk):
     fake = desk / "bin"

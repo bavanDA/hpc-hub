@@ -12,6 +12,7 @@ and port they got are kept in ~/.hpc-hub/desktop/<job>/, where only you can read
 
 body(...) is the job's script; status_command(job) / status(job, out) read how far it got."""
 
+import base64
 import re
 import shlex
 
@@ -181,12 +182,15 @@ NODE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 
 
 def relay_command(node: str, job_id: str) -> str:
-    """The command, run on the login, whose input and output are the desktop's VNC (RELAY on node)."""
+    """The command, run on the login, whose input and output are the desktop's VNC (RELAY on node). -I: ssh starts it
+    in your home, and a threading.py there (or on a PYTHONPATH) must not stand in for Python's own. One line, run by
+    sh: a csh login shell can't take a quoted text of several lines."""
     if not NODE_NAME.fullmatch(node or "") or not (job_id or "").isdigit():
         raise ValueError(t("backend.jobs.badIdWords"))
-    on_node = ('py=$(command -v python3 || echo /usr/libexec/platform-python); '
-               f'exec "$py" -c {shlex.quote(RELAY)} "$HOME/{DIR}/{int(job_id)}/vnc.sock"')
-    return f"exec {NODE_SSH} -- {shlex.quote(node)} {shlex.quote(on_node)}"
+    relay = f"import base64; exec(base64.b64decode('{base64.b64encode(RELAY.encode()).decode()}'))"
+    script = ('py=$(command -v python3 || echo /usr/libexec/platform-python); '
+              f'exec "$py" -I -c "{relay}" "$HOME/{DIR}/{int(job_id)}/vnc.sock"')
+    return f"exec {NODE_SSH} -- {shlex.quote(node)} {shlex.quote(f'exec sh -c {shlex.quote(script)}')}"
 
 
 def body(width: int = 1600, height: int = 900) -> str:
@@ -196,6 +200,7 @@ def body(width: int = 1600, height: int = 900) -> str:
 umask 077
 d="$HOME/{DIR}/$SLURM_JOB_ID"
 mkdir -p "$d"
+chmod 700 "$d"  # also when it was there already, or the home folder hands down its own rights
 vnc=""
 for c in {TURBOVNC} "$(command -v vncserver 2>/dev/null)"; do
   [ -n "$c" ] && [ -x "$c" ] && {{ vnc=$c; break; }}
