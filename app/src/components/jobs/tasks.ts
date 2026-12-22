@@ -36,6 +36,19 @@ export function cancelId(j: Pick<Job, 'job_id' | 'state'>): string {
   return part?.whole ? part.job : j.job_id
 }
 
+/** The rows to cancel, each once: a job whose parts all stop is one of them, however many of its parts are ticked. */
+export function once(jobs: Job[]): { rows: Job[]; whole: string[] } {
+  const whole = new Set(jobs.flatMap((j) => { const p = jobPart(j); return p?.whole ? [p.job] : [] }))
+  const seen = new Set<string>()
+  const rows = jobs.filter((j) => {
+    const p = jobPart(j)
+    if (!p || !whole.has(p.job)) return true
+    if (!p.whole || seen.has(p.job)) return false
+    return !!seen.add(p.job)
+  })
+  return { rows, whole: [...whole] }
+}
+
 const SHORT = 24
 
 /** The id for a table or a title: "1802954_[1001,1003,…]" for an array with a long list of tasks. */

@@ -8,6 +8,7 @@ import type { Job } from '../../types/jobs'
 import type { AlertDialog } from '../ui/AlertDialog'
 import { CancelDialog } from './CancelDialog'
 import { CancelManyDialog } from './CancelManyDialog'
+import { PickedBar } from './PickedBar'
 
 vi.mock('../../rpc', () => ({ call: vi.fn(), on: () => () => {} }))
 vi.mock('../useToast', () => ({ useToast: () => () => {} }))
@@ -91,6 +92,15 @@ describe('cancelling a job of several parts, 812345+0 and 812345+1', () => {
       expect(said).toContain('This cancels all parts of job 812345, also those you didn&#x27;t tick.')
       expect(sent()).toEqual(['812345', '812400'])
     }
+  })
+  it('counts them the same in the bar and in the question', () => {
+    const bar = (...jobs: Partial<Job>[]) =>
+      renderToStaticMarkup(<PickedBar chosen={jobs.map(job)} onClear={noop} onCancel={noop} />)
+    const parts = [0, 1, 2].map((k) => ({ job_id: `812345+${k}` }))
+    expect(many(...parts)).toContain('Cancel 1 job?')
+    expect(bar(...parts)).toMatch(/1 job picked[^]*Cancel job<\/button>/)
+    expect(many(...parts, {})).toContain('Cancel 2 jobs?')
+    expect(bar(...parts, {})).toMatch(/2 jobs picked[^]*Cancel 2 jobs<\/button>/)
   })
   it('cancels a waiting part with all of its job, and running later parts alone', () => {
     const said = many({ job_id: '812345+1' }, { job_id: '812400+1', state: 'RUNNING', name: 'fit' },

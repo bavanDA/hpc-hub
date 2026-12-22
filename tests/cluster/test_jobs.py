@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from hpc_hub.compute import job_text, jobs
+from hpc_hub.compute import job_ids, job_text, jobs
 from hpc_hub.compute.slurm import SlurmError
 
 STD = ("-q", "standard", "--mem=500M", "--time=00:10:00")
@@ -145,15 +145,16 @@ def _waiting(cluster, base):
     return {int(x.split()[1]) for x in out if x.startswith(f"{base} ")}
 
 
-@pytest.mark.parametrize("array, listed, part, left", [
-    ("1-6", "1-6", "2,4-5", {1, 3, 6}),
-    ("1-10%2", "1-10%2", "3-9%2", {1, 2, 10}),
-    ("1-9:2", "1-9:2", "1-5:2", {7, 9}),
+@pytest.mark.parametrize("array, tasks, part, left", [
+    ("1-6", {1, 2, 3, 4, 5, 6}, "2,4-5", {1, 3, 6}),
+    ("1-10%2", set(range(1, 11)), "3-9%2", {1, 2, 10}),
+    ("1-9:2", {1, 3, 5, 7, 9}, "1-5:2", {7, 9}),
 ])
-def test_cancel_only_the_listed_tasks_of_a_waiting_array(cluster, sessions, array, listed, part, left):
+def test_cancel_only_the_listed_tasks_of_a_waiting_array(cluster, sessions, array, tasks, part, left):
     base = cluster.sbatch("jdoe", f"--array={array}", "--begin=now+1hour", *STD)
     s, _ = sessions.connect()
-    assert f"{base}_[{listed}]" in listed_ids(s)
+    row, = [i for i in listed_ids(s) if i.startswith(f"{base}_[")]  # Slurm writes [1-9:2] or [1,3,5,7,9]
+    assert {i for a, b in job_ids.parse(row).tasks for i in range(a, b + 1)} == tasks == _waiting(cluster, base), row
     jobs.cancel_job(s.ssh, f"{base}_[{part}]")
     assert jobs.wait_gone(s.ssh, f"{base}_[{part}]")
     assert _waiting(cluster, base) == left
@@ -173,10 +174,10 @@ def test_a_waiting_array_with_a_long_list_of_tasks_is_listed_and_cancelled_whole
     assert jobs.wait_gone(s.ssh, row) and _waiting(cluster, base) == set()
 
 
-def _in_parts(cluster, begin="now"):
-    """A job of three parts (heterogeneous), 1 core each."""
+def _in_parts(cluster, parts, begin="now"):
+    """A job of several parts (heterogeneous), 1 core each."""
     part = f"#SBATCH {' '.join(STD)} --begin={begin}"
-    script = "\n".join(["#!/bin/bash", part, "#SBATCH hetjob", part, "#SBATCH hetjob", part, "sleep 300", ""])
+    script = "\n".join(["#!/bin/bash", "\n#SBATCH hetjob\n".join([part] * parts), "sleep 300", ""])
     return cluster.as_user("jdoe", "cd ~ && cat > parts.sh <<'EOF'\n" + script + "EOF\nsbatch --parsable parts.sh"
                            ).stdout.strip().split(";")[0]
 
@@ -188,7 +189,7 @@ def _parts(cluster, base):
 
 
 def test_a_waiting_job_of_parts_is_cancelled_whole_and_one_part_alone_is_refused_in_words(cluster, sessions):
-    base = _in_parts(cluster, "now+1hour")
+    base = _in_parts(cluster, 3, "now+1hour")
     s, _ = sessions.connect()
     assert {f"{base}+0", f"{base}+1", f"{base}+2"} <= listed_ids(s)
     with pytest.raises(SlurmError, match="only be cancelled together"):
@@ -199,16 +200,17 @@ def test_a_waiting_job_of_parts_is_cancelled_whole_and_one_part_alone_is_refused
 
 
 def test_a_later_part_that_runs_is_cancelled_alone_and_the_first_one_with_all(cluster, sessions):
-    base = _in_parts(cluster)
+    base = _in_parts(cluster, 2)  # Slurm wants a node for each part to start them, and general has two: c1, c2
     s, _ = sessions.connect()
     for _ in range(90):  # only the backfill scheduler starts these
-        if list(_parts(cluster, base).values()) == ["RUNNING"] * 3:
+        if list(_parts(cluster, base).values()) == ["RUNNING"] * 2:
             break
         time.sleep(1)
-    assert _parts(cluster, base) == {f"{base}+{k}": "RUNNING" for k in range(3)}
+    why = cluster.sh("squeue -h -o '%i %T %r %N'; sinfo -h -N -o '%N %T %C'; true").stdout
+    assert _parts(cluster, base) == {f"{base}+0": "RUNNING", f"{base}+1": "RUNNING"}, why
     jobs.cancel_job(s.ssh, f"{base}+1")
     assert jobs.wait_gone(s.ssh, f"{base}+1", seconds=30)
-    assert _parts(cluster, base) == {f"{base}+0": "RUNNING", f"{base}+2": "RUNNING"}
+    assert _parts(cluster, base) == {f"{base}+0": "RUNNING"}
     jobs.cancel_job(s.ssh, f"{base}+0")
     assert jobs.wait_gone(s.ssh, base, seconds=30) and _parts(cluster, base) == {}
 

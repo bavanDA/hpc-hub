@@ -5,7 +5,7 @@ import { AlertDialog } from '../ui/AlertDialog'
 import { useToast } from '../useToast'
 import { nameList } from './format'
 import { hasBegun } from './states'
-import { arrayTasks, cancelId, jobPart, shortId } from './tasks'
+import { arrayTasks, cancelId, jobPart, once, shortId } from './tasks'
 
 const named = (j: Job) => {
   const name = j.name || t('clusters.jobs.cancelMany.jobName', { id: shortId(j.job_id) })
@@ -14,19 +14,6 @@ const named = (j: Job) => {
     : t('clusters.jobs.cancelMany.nameOnePart', { name, id: j.job_id })
   const tasks = arrayTasks(j.job_id)
   return tasks ? tn('clusters.jobs.cancelMany.nameTasks', tasks.count, { name }) : name
-}
-
-/** The rows to cancel, each once: a job whose parts all stop is one of them, however many of its parts are ticked. */
-function once(jobs: Job[]): { rows: Job[]; whole: string[] } {
-  const whole = new Set(jobs.flatMap((j) => { const p = jobPart(j); return p?.whole ? [p.job] : [] }))
-  const seen = new Set<string>()
-  const rows = jobs.filter((j) => {
-    const p = jobPart(j)
-    if (!p || !whole.has(p.job)) return true
-    if (!p.whole || seen.has(p.job)) return false
-    return !!seen.add(p.job)
-  })
-  return { rows, whole: [...whole] }
 }
 
 /** Cancel several of your jobs at once: one question naming them, then one scancel each. */

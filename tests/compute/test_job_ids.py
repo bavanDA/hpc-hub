@@ -182,7 +182,7 @@ def test_a_part_of_a_job_is_cancelled_alone_and_the_first_one_with_all(shell, as
 
 @on_linux_cluster
 def test_a_waiting_part_alone_is_refused_in_plain_words(shell):
-    shell.put("scontrol")
+    shell.put("scontrol", "echo 'SchedulerParameters     = (null)'")
     shell.put("scancel", "echo 'scancel: error: Kill job error on job id 812345+1: Operation not permitted on "
                          "individual component of heterogeneous job' >&2; exit 1")
     with pytest.raises(slurm.SlurmError, match="only be cancelled together") as e:
@@ -191,7 +191,7 @@ def test_a_waiting_part_alone_is_refused_in_plain_words(shell):
 
 
 @on_linux_cluster
-@pytest.mark.parametrize("option", ["whole_hetjob", "bf_interval=5,whole_hetjob,defer", "whole_pack"])
+@pytest.mark.parametrize("option", ["whole_hetjob", "bf_interval=5,Whole_HetJob,defer", "whole_pack"])
 def test_one_part_never_takes_the_others_along_where_slurm_is_set_up_so(shell, option):
     """SchedulerParameters=whole_hetjob: a cancel of one part goes to all of them. The question named one."""
     shell.put("scontrol", f"echo 'SchedulerParameters     = {option}'")
@@ -201,6 +201,23 @@ def test_one_part_never_takes_the_others_along_where_slurm_is_set_up_so(shell, o
     assert [c for c in calls(shell) if c[0] == "scancel"] == []
     jobs.cancel_job(shell, "812345")
     assert calls(shell)[-1] == ["scancel", "812345"]
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("answer", ["echo 'slurm_load_ctl_conf error: Socket timed out' >&2; exit 1", "exit 0"])
+def test_one_part_is_not_cancelled_when_it_cannot_be_told_whether_the_others_would_go_too(shell, answer):
+    shell.put("scontrol", answer)
+    shell.put("scancel")
+    with pytest.raises(slurm.SlurmError, match="nothing was cancelled"):
+        jobs.cancel_job(shell, "812345+1")
+    assert [c for c in calls(shell) if c[0] == "scancel"] == []
+    jobs.cancel_job(shell, "812345+0")  # all parts: nothing to find out first
+    assert calls(shell)[-1] == ["scancel", "812345"]
+
+
+def test_both_ways_slurm_writes_an_array_with_steps_are_the_same_tasks():
+    """Slurm 26.05.4 lists 812345_[1-9:2], 26.05.5 812345_[1,3,5,7,9]."""
+    assert job_ids.parse("812345_[1-9:2]") == job_ids.parse("812345_[1,3,5,7,9]")
 
 
 @on_linux_cluster

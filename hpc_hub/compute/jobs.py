@@ -325,7 +325,8 @@ ENDED = ("invalid job id specified", "already completing or completed")
 
 
 # where this is in slurm.conf's SchedulerParameters, a cancel of one part of a job goes to all its parts
-WHOLE_JOB, WHOLE_IS_SET = "whole_(hetjob|pack)", "HPCHUB_WHOLE"
+WHOLE_JOB = "*whole_hetjob*|*whole_pack*"
+WHOLE_IS_SET, UNREAD = "HPCHUB_WHOLE", "HPCHUB_UNREAD"
 PART_ALONE = "not permitted on individual component"  # scancel's words while the job waits
 
 
@@ -335,11 +336,13 @@ def cancel_job(ssh: SshMaster, job_id: str) -> None:
     job = job_ids.parse(job_id)
     command = f"scancel {shlex.quote(str(job))}"
     if job.part:
-        command = (f"if scontrol show config 2>/dev/null | grep -Eiq '^SchedulerParameters.*{WHOLE_JOB}'; "
-                   f"then echo {WHOLE_IS_SET}; else {command}; fi")
+        command = ("p=$(scontrol show config 2>/dev/null | grep -i '^SchedulerParameters' | tr A-Z a-z); "
+                   f'case "$p" in "") echo {UNREAD};; {WHOLE_JOB}) echo {WHOLE_IS_SET};; *) {command};; esac')
     res = ssh.on_login(command)  # it may be the job this shell lives in
     if job.part and WHOLE_IS_SET in res.stdout:
         raise SlurmError(t("backend.jobs.partsTogether", first=f"{job.base}+0"))
+    if job.part and UNREAD in res.stdout:
+        raise SlurmError(t("backend.jobs.partsUnread"))
     if res.returncode == 0:
         return
     if job.part and PART_ALONE in res.stderr:
