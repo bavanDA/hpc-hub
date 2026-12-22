@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from ...core import config, downloads, stall, text
-from ...files import local_clipboard, remote_fs, transfer
+from ...files import local_clipboard, place, remote_fs, transfer
 from ...files.status import size_text
 from ..hub import hub
 from ..server import method
@@ -138,8 +138,9 @@ def copied_here() -> list[str]:
 
 
 @method("files.upload")
-def upload(cluster: str, local_paths: list[str], remote_dir: str) -> dict:
-    """Copy files or folders from this computer into remote_dir; answers the transfer's id."""
+def upload(cluster: str, local_paths: list[str], remote_dir: str, answers: dict[str, str] | None = None) -> dict:
+    """Copy files or folders from this computer into remote_dir; answers the transfer's id. answers: replace, keep
+    (both) or skip for each name that is there already; one without an answer stops it before anything is sent."""
     s = hub().connected(cluster)
     paths = [Path(p) for p in local_paths]
     if not paths:
@@ -147,7 +148,17 @@ def upload(cluster: str, local_paths: list[str], remote_dir: str) -> dict:
     missing = next((p for p in paths if not p.exists()), None)
     if missing:
         raise FileNotFoundError(text.t("backend.files.notThere", path=str(missing)))
-    sizes = [local_size(p) for p in paths]
+    there = {x.name: x for x in place.taken(s.ssh, remote_fs.expand(s.ssh, remote_dir), [p.name for p in paths])}
+    if open_ := [n for n in there if not (answers or {}).get(n)]:
+        raise place.refused(open_)
+    todo = []  # (path, what to do with what is there)
+    for p in paths:
+        answer = (answers or {}).get(p.name, "") if p.name in there else ""
+        spot = place.decide(p.name, p.is_dir(), answer, there.get(p.name), lambda p=p: p.name)
+        if not spot.skipped:
+            todo.append((p, answer))
+    left = [p.name for p in paths if p not in [q for q, _ in todo]]
+    sizes = [local_size(p) for p, _ in todo]
     what = paths[0].name if len(paths) == 1 else text.tn("backend.files.items", len(paths))
     ssh = s.ssh
 
@@ -156,15 +167,22 @@ def upload(cluster: str, local_paths: list[str], remote_dir: str) -> dict:
         p.total = sum(sizes)
         t.status = ""
         emit(t)
-        for i, path in enumerate(paths):
-            if p.cancelled.is_set():
-                raise RuntimeError(text.t("backend.files.cancelled"))
-            target = posixpath.join(remote_dir, path.name)
-            _scp(t, ssh.copy_argv(str(path), ":" + remote_dir.rstrip("/") + "/"),
-                 lambda target=target: transfer.arrived(ssh, target), REMOTE_EVERY, sum(sizes[:i]), upload=path.name,
-                 log=getattr(ssh, "log", None))
-            p.done = sum(sizes[:i + 1])
-            emit(t)
+        t.note = text.t("backend.files.skipped", name=place.listed(left)) if left else ""
+        if not todo:
+            t.status = t.note
+            return
+        # each lands in a hidden folder first: a broken upload leaves no half file under a real name
+        with place.Stage(ssh, remote_fs.expand(ssh, remote_dir)) as stage:
+            for i, (path, answer) in enumerate(todo):
+                if p.cancelled.is_set():
+                    raise RuntimeError(text.t("backend.files.cancelled"))
+                target = posixpath.join(stage.path, path.name)
+                _scp(t, ssh.copy_argv(str(path), ":" + stage.path + "/"),
+                     lambda target=target: transfer.arrived(ssh, target), REMOTE_EVERY, sum(sizes[:i]),
+                     upload=path.name, log=getattr(ssh, "log", None))
+                stage.place(path.name, answer)
+                p.done = sum(sizes[:i + 1])
+                emit(t)
         t.status = text.t("backend.files.doneSize", size=size_text(p.total))
 
     title = text.t("backend.files.uploadTitle", what=what, cluster=s.cfg.short_name, folder=remote_dir)

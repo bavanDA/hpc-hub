@@ -18,7 +18,8 @@ from ..core import applog, hub_dir, ssh_bridge, stall
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
-from . import transfer
+from . import place, transfer
+from .place import REPLACE_SH, FsError
 
 LIST_FORMAT = r"%Y\t%s\t%T@\t%f\0"  # \0 ends an entry: a file name can hold a newline, never a NUL
 # the same listing where find has no -printf (macOS and the BSDs, which have perl)
@@ -31,10 +32,6 @@ for my $n (readdir $h) {
 }"""
 MAX_READ = 64 * 1024 * 1024
 UPLOAD_CHECK = 2.0  # seconds between asks for an upload's size on the cluster
-
-
-class FsError(Exception):
-    pass
 
 
 @dataclass
@@ -236,76 +233,6 @@ def read_bytes(ssh: SshMaster, path: str, limit: int = MAX_READ) -> bytes:
     return data
 
 
-# Shell: `replace_file PATH [SOURCE]` puts SOURCE (or stdin) in the file PATH points to, through a link (the link stays
-# a link). Nobody gets more access than before, and nobody loses it: the new content goes to a temp file next to it
-# that takes the old one's place, but only when that file provably has the same mode, owner, group and ACL and there is
-# no hard link to keep; checked before the content goes in. Otherwise (a colleague's file, a folder you may not write
-# in, an ACL that can't be copied) the file itself is written, once the new content is on the cluster whole, with a
-# copy of the old content at hand until that worked. A new file gets the usual umask mode.
-# chmod and chgrp take their -- first: macOS and the BSDs take one after the mode for a file's name.
-REPLACE_SH = r"""
-still() { :; }  # a script's own last look at the file $1, right before its content changes; fails to stop that
-# all that decides who may open $1, as text; fails when it can't tell
-access_of() {
-  stat -c '%a %u %g' -- "$1" || return 1
-  if command -v getfattr > /dev/null 2>&1; then
-    getfattr -d -m acl -e hex --absolute-names -- "$1" 2> /dev/null | tail -n +2; return 0
-  fi
-  case $(stat -f -c %T -- "$1") in nfs*) return 1;; esac  # its ACLs don't show in ls
-  case $(LC_ALL=C ls -ld -- "$1") in ??????????+*) return 1;; esac
-}
-# give the still empty file $2 the access of $1; fails when it isn't the same afterwards
-same_access() {
-  chgrp -- "$(stat -c %g -- "$1")" "$2" 2> /dev/null
-  cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null
-  was=$(access_of "$1") && now_is=$(access_of "$2") && [ "$was" = "$now_is" ]
-}
-# write the content of $2 into the file $1 itself; a copy of the old content waits in the folder $3
-write_over() {
-  [ -w "$1" ] || { echo "No permission to write to $1" >&2; return 1; }
-  old=$(mktemp -- "$3/hpchub-old-XXXXXX") || return 1
-  cat -- "$1" > "$old" || { rm -f -- "$old"; return 1; }
-  if cat -- "$2" > "$1"; then rm -f -- "$old"; return 0; fi
-  if cat -- "$old" > "$1"; then
-    rm -f -- "$old"; echo "Could not write to $1. It is as it was before" >&2
-  else
-    echo "Writing to $1 stopped part way. The file as it was before is $old on $(hostname)" >&2
-  fi
-  return 1
-}
-replace_file() {
-  # x after readlink's own newline: $(...) drops trailing newlines, and a name can end in one
-  target=$(readlink -f -- "$1" 2>/dev/null && printf x) && [ "$target" != x ] && target=${target%?x} || target=$1
-  case $target in */*) dir=${target%/*}; base=${target##*/};; *) dir=.; base=$target;; esac
-  from=${2:-/dev/stdin}
-  if [ ! -e "$target" ]; then
-    tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
-    cat -- "$from" > "$tmp" && chmod -- "$(printf %o $((0666 & ~$(umask))))" "$tmp" &&
-      mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
-    return 0
-  fi
-  if [ -O "$target" ] && [ "$(stat -c %h -- "$target")" = 1 ] &&
-      tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX" 2> /dev/null); then
-    exec 8> "$tmp"  # opened now: the file's own mode may not let you write to it
-    if same_access "$target" "$tmp"; then
-      if cat -- "$from" >&8 && exec 8>&- && still "$target" && mv -f -- "$tmp" "$target"; then return 0; fi
-      exec 8>&-; rm -f -- "$tmp"; return 1
-    fi
-    exec 8>&-; rm -f -- "$tmp"
-  fi
-  if [ -n "${2:-}" ]; then
-    still "$target" || return 1
-    aside=$(cut_place "$target" 2> /dev/null) || aside=${TMPDIR:-/tmp}
-    write_over "$target" "$2" "$aside"; code=$?
-    case $aside in */cut-saves/*) rmdir -- "$aside" 2> /dev/null;; esac  # not empty: the old text has to stay
-    return $code
-  fi
-  held=$(mktemp -- "${TMPDIR:-/tmp}/hpchub-new-XXXXXX") || return 1
-  cat > "$held" && write_over "$target" "$held" "${TMPDIR:-/tmp}"; code=$?
-  rm -f -- "$held"; return $code
-}
-"""
-
 # Shell: `whole FILE BYTES [SHA]` puts stdin in FILE, and fails when fewer than BYTES came (a lost connection ends stdin
 # as a finished upload does) or their sha256 is another one. Without SHA more is fine, a log can grow while it is sent.
 WHOLE_SH = r"""
@@ -504,7 +431,7 @@ def rename(ssh: SshMaster, src: str, dst: str) -> None:
 # Shell: move each argument after the first into the folder $1; one whose name is taken there stays put and is
 # printed as "taken", NUL, its name, NUL; one that is the folder itself or holds it as "inside" (NULs: a name can
 # hold any other character)
-MOVE_SH = r"""
+MOVE_SH = place.PORTABLE_SH + r"""
 # names by parameter expansion, and an x after pwd's output: $(...) drops trailing newlines, and a name can end in one
 phys() { p=$(cd -- "$1" && pwd -P && printf x) && p=${p%?x}; }
 say() { printf '%s\0%s\0' "$1" "$2"; }
@@ -519,7 +446,8 @@ for src in "$@"; do
   case "$real/" in "$s"/*) say inside "$name"; continue;; esac
   [ "$p" = "$real" ] && continue
   if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then say taken "$name"; continue; fi
-  mv -- "$src" "$dst/$name" || exit 1
+  move_new "$src" "$dst/$name" || exit 1
+  if [ -e "$src" ] || [ -L "$src" ]; then say taken "$name"; fi  # its name was taken just now
 done
 """
 
@@ -548,49 +476,42 @@ def remove(ssh: SshMaster, path: str) -> None:
     _long(ssh, f"rm -rf -- {q(path)}", timeout=600)
 
 
-def zip_command(path: str) -> str:
-    parent, name = posixpath.split(path.rstrip("/"))
-    name = "./" + name  # a name like "--checkpoint-action=..." must never pass as an option
-    return (f"cd {q(parent or '/')} && if command -v zip >/dev/null; then zip -qry {q(name + '.zip')} {q(name)}; "
-            f"else tar czf {q(name + '.tar.gz')} {q(name)}; fi")
+# $1 folder, $2 the archive's name without its ending, then what goes in. A fresh archive under a free name: zip on an
+# archive that is there adds to it, so files deleted since stayed in it.
+ZIP_SH = place.PLACE_SH + r"""
+cd -- "$1" || exit 1
+base=$2; shift 2
+new_stage . || exit 1
+if command -v zip > /dev/null; then ext=.zip; zip -qry "$stage/new$ext" "$@"
+else ext=.tar.gz; tar czf "$stage/new$ext" "$@"; fi || exit 1
+free_name . "$base$ext"
+while ! mv_new "$stage/new$ext" "./$FREE"; do there "./$FREE" || exit 1; free_name . "$base$ext"; done
+say made "$FREE"
+"""
 
 
-def zip_many_command(paths: list[str], name: str) -> str:
-    """Several files or folders of one folder into one archive, name.zip there (name.tar.gz without zip)."""
-    folders = {posixpath.split(p.rstrip("/"))[0] or "/" for p in paths}
-    if not paths or len(folders) != 1:
+def make_zip(ssh: SshMaster, path: str) -> str:
+    """An archive of path next to it; its name (never one that was taken)."""
+    return _archive(ssh, [path], posixpath.basename(path.rstrip("/")))
+
+
+def zip_many(ssh: SshMaster, paths: list[str], name: str) -> str:
+    """Several files or folders of one folder into one new archive there: name.zip (name.tar.gz without zip), or
+    "name (1).zip" when that is taken. Its name."""
+    if not paths or len({posixpath.split(p.rstrip("/"))[0] for p in paths}) != 1:
         raise FsError(t("backend.files.pickFromOneFolder"))
-    name = name.strip().removesuffix(".zip").removesuffix(".tar.gz")
+    return _archive(ssh, paths, name.strip().removesuffix(".zip").removesuffix(".tar.gz"))
+
+
+def _archive(ssh: SshMaster, paths: list[str], name: str) -> str:
     if not name or "/" in name or name in (".", ".."):
         raise FsError(t("backend.files.zipNameNoSlashes"))
-    items = " ".join(q("./" + posixpath.basename(p.rstrip("/"))) for p in paths)  # never read as options
-    out = "./" + name
-    return (f"cd {q(folders.pop())} && if command -v zip >/dev/null; then zip -qry {q(out + '.zip')} {items}; "
-            f"else tar czf {q(out + '.tar.gz')} {items}; fi")
+    items = ["./" + posixpath.basename(p.rstrip("/")) for p in paths]  # never read as options
+    folder = posixpath.split(paths[0].rstrip("/"))[0] or "/"
+    return place.only_one(place.run(ssh, ZIP_SH, [folder, name, *items]))
 
 
-def unzip_command(path: str) -> str:
-    parent, name = posixpath.split(path)
-    name = "./" + name  # never an option, whatever the file is called
-    if name.endswith(".zip"):
-        extract = f"unzip -oq {q(name)}"
-    elif name.endswith((".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tar.xz")):
-        extract = f"tar xf {q(name)}"
-    else:
-        raise FsError(t("backend.files.notArchive"))
-    return f"cd {q(parent or '/')} && {extract}"
-
-
-def make_zip(ssh: SshMaster, path: str) -> None:
-    _long(ssh, zip_command(path), timeout=3600)
-
-
-def zip_many(ssh: SshMaster, paths: list[str], name: str) -> None:
-    _long(ssh, zip_many_command(paths, name), timeout=3600)
-
-
-def extract(ssh: SshMaster, path: str) -> None:
-    _long(ssh, unzip_command(path), timeout=3600)
+extract = place.extract
 
 
 def upload(ssh: SshMaster, local_path: str, remote_dir: str) -> None:

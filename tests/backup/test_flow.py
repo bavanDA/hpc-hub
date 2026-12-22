@@ -14,7 +14,7 @@ from hpc_hub.backup import copy, plan, scan
 from hpc_hub.backup.model import Destination, Purge
 from hpc_hub.core.config import ComputeProfile
 
-from .conftest import snapshot
+from .conftest import put, snapshot
 
 PURGE = Purge(days=30, basis="mtime")
 
@@ -249,3 +249,33 @@ def test_cancelling_stops_a_scan_on_the_node(cluster):
         time.sleep(0.05)
     raise AssertionError("the scan is still running")
 
+
+
+def test_a_file_that_changed_during_the_copy_goes_where_its_folder_goes(cluster):
+    """Code goes to home here. train.py is edited between the copy and the check: the second copy goes to home too,
+    not to the project folder with home's old one called fine. A file that can't be read counts once."""
+    s = cluster.scratch
+    put(s / "proj" / "src" / "train.py", b"print(1)\n", 40)
+    put(s / "proj" / "results" / "t.csv", b"1\n" * 50, 40)
+    locked = put(s / "proj" / "results" / "locked.csv", b"secret\n", 40)
+    locked.chmod(0)
+    if os.access(locked, os.R_OK):
+        pytest.skip("root reads everything")
+    scan_id, summary = run_scan(cluster)
+    home = cluster.home / "from-scratch"
+    p = plan.build(summary, Destination(path=str(cluster.project), label="Project", used_gb=1, quota_gb=100),
+                   home=Destination(path=str(cluster.home), label="Home", used_gb=1, quota_gb=100), code_to_home=True)
+    for mode in ("dry", "copy"):
+        script = copy.script(mode, scan_id, str(s), p.dest, str(home), p.hash, ComputeProfile(), hardlinks=True,
+                             total_bytes=p.bytes)
+        if mode == "copy":
+            edit = f"printf 'print(2222)\\n' > {s}/proj/src/train.py"
+            assert script.count("\nstate verifying") == 1
+            script = script.replace("\nstate verifying", f"\n{edit}\nstate verifying")
+        res = cluster.run(copy.start_command(scan_id, mode, script, plan.rules_json(p) if mode == "dry" else ""))
+        assert res.returncode == 0, res.stderr
+    assert (home / "proj" / "src" / "train.py").read_bytes() == b"print(2222)\n"
+    assert not list(cluster.project.rglob("train.py"))
+    result = json.loads((work(cluster, scan_id) / "result.json").read_text())
+    assert [(f["path"], f["why"]) for f in result["failed"]] == [(str(locked), "Permission denied (13)")]
+    assert result["copied_files"] == 2

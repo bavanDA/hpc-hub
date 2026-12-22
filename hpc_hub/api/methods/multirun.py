@@ -101,7 +101,7 @@ def _copy(cid: str, run: dict, step: dict) -> dict:
         else:
             try:
                 got = projects_copy.copy(id=pid, to=to, into=step["into"][to], how=step["how"], skip=step["skip"],
-                                         chats=chats)
+                                         chats=chats, exists="skip")  # git made the folder: add what it left out
             except (ValueError, RuntimeError, OSError) as e:
                 why = message(e)
             else:
@@ -159,18 +159,19 @@ def _file_copy(src_cid: str, src_path: str, dst_cid: str, dst_dir: str, *, skip:
     still waits for the answer. fallback: Globus can't start it, so it goes through this computer."""
     note = ""
 
-    def start(route: str) -> str:
+    def start(route: str) -> dict:  # replace: the question you said yes to says so
         return files_copy.copy(src_cluster=src_cid, src_path=src_path, dst_cluster=dst_cid, dst_dir=dst_dir,
-                               skip=skip, how=route, folder=folder)["id"]
+                               skip=skip, how=route, folder=folder, exists="replace")
     try:
-        tid = start(how)
+        started = start(how)
     except Exception as e:  # noqa: BLE001 - "auto": through this computer instead; else hpchub hears why
         if not (how == "globus" and fallback):
             raise
         applog.note(f"hpchub copy: Globus couldn't start it, so it goes through this computer: {e}")
         note = t("backend.multirun.mailbox.globusFellBack", error=message(e))
         how = "laptop"
-        tid = start(how)
+        started = start(how)
+    tid = started["id"]
     with files_copy._lock:
         _agent_copies.add(tid)
     while time.monotonic() < wait_until:
@@ -184,7 +185,7 @@ def _file_copy(src_cid: str, src_path: str, dst_cid: str, dst_dir: str, *, skip:
         snap = tr.json() if tr else {"id": tid, "finished": True, "status": "", "error": "", "done": 0, "total": 0}
     if snap.get("error"):
         raise RuntimeError(str(snap["error"]))
-    dest = posixpath.join(dst_dir.rstrip("/") or "/", posixpath.basename(src_path.rstrip("/")))
+    dest = posixpath.join(dst_dir.rstrip("/") or "/", started["name"])
     return {"id": tid, "how": how, "from": src_cid, "to": dst_cid, "src": src_path, "dst": dest,
             "finished": bool(snap.get("finished")), "status": str(snap.get("status") or ""),
             "done": snap.get("done", 0), "total": snap.get("total", 0), **({"note": note} if note else {})}

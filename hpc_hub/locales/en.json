@@ -2857,7 +2857,7 @@
         "extracting": "Extracting {name}…",
         "extracted": "Extracted {name}",
         "zipping": "Zipping {name} on {cluster}…",
-        "zipped": "Zipped {name}",
+        "zipped": "Zipped {name} as {zip}",
         "copiedPath": "Copied {path}",
         "couldNotStart": "Could not start: {error}",
         "couldNotUpload": "Could not upload: {error}",
@@ -3037,6 +3037,20 @@
           "one": "Downloading {n} item. Progress is below",
           "other": "Downloading {n} items. Progress is below"
         }
+      },
+      "taken": {
+        "title": "{name} is already there",
+        "file": "Replace writes over the file there. Keep both adds yours under a new name. Leave it out keeps only the file there.",
+        "folder": "Replace writes over files with the same names in that folder; its other files stay. Keep both adds a second folder. Add what is missing changes no file there.",
+        "forAll": {
+          "one": "Do the same for {n} more",
+          "other": "Do the same for {n} more"
+        },
+        "replace": "Replace",
+        "keep": "Keep both",
+        "skipFile": "Leave it out",
+        "skipFolder": "Add what is missing",
+        "skippedAll": "Nothing copied. What was there stays."
       }
     }
   },
@@ -5342,7 +5356,7 @@
       "extracting": "Extracting {name}…",
       "extracted": "Extracted {name}",
       "zipping": "Zipping {name} on {cluster}…",
-      "zipped": "Zipped {name}",
+      "zipped": "Zipped {name} as {zip}",
       "moveNotHere": "Moving files is in the desktop app for now. Copy, then delete, works here",
       "copying": "Copying {name}…",
       "sentToGlobus": "Sent to Globus. Progress is in Transfers",
@@ -7144,7 +7158,31 @@
       },
       "installClipboardForFiles": "To paste files copied on this computer, install wl-clipboard (or xclip on X11)",
       "installClipboardForText": "No way to read the clipboard here: install wl-clipboard (or xclip)",
-      "copyTitle": "{name}: {source} → {target}:{folder}"
+      "copyTitle": "{name}: {source} → {target}:{folder}",
+      "taken": {
+        "one": "Already there: {names}. Nothing was replaced.",
+        "other": "{n} are already there: {names}. Nothing was replaced."
+      },
+      "andMore": {
+        "one": "{names} and {n} more",
+        "other": "{names} and {n} more"
+      },
+      "placing": "Putting files in place: {done} of {total}",
+      "placingStarts": "Putting files in place",
+      "placingSlow": {
+        "one": "{line}. No file done for 1 minute",
+        "other": "{line}. No file done for {n} minutes"
+      },
+      "stoppedBut": "{stopped}. {error}",
+      "endUnknown": "The cluster didn't say how the copy ended. It may still go on, so look there before you copy again",
+      "writingLost": "{lost}. {file} was being written then and may not be whole. What it held before is in {old}",
+      "halfWritten": "{file} is not whole: writing to it stopped part way. What it held before is in {old} on {host}",
+      "stoppedAfter": "Cancelled. Already done before that: {replaced} replaced, {added} added",
+      "placingLost": "The cluster stopped answering while it put files in place ({done} of {total} so far). It may still go on, so look there before you copy again",
+      "notPlaced": "Could not write {names}. {error}",
+      "folderThere": "{name} is a folder there, so a file can't replace it. Pick Keep both.",
+      "fileThere": "{name} is a file there, so a folder can't replace it. Pick Keep both.",
+      "skipped": "Left out {name}. What was there stays"
     },
     "projects": {
       "noProject": "No project {id}",
@@ -8042,8 +8080,8 @@
         "setUp": "Set up",
         "data": {
           "none": "not copied",
-          "globus": "copied with Globus",
-          "laptop": "copied from this laptop"
+          "globus": "copied with Globus (files already there stay as they are)",
+          "laptop": "copied from this laptop (files already there stay as they are)"
         },
         "chatsYes": "copied",
         "chatsNo": "not copied",

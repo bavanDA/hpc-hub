@@ -53,7 +53,10 @@ def test_copy_here_into_another_folder_and_again(tmp_path):
     assert (dest / "myproj" / "notes.txt").read_text() == "hi" and not (dest / "myproj" / "skipme").exists()
     assert progress.finished and progress.done >= 2_000_000
     (src / "notes.txt").write_text("changed")
-    transfer.copy_here(LocalShell(), str(src), str(dest), transfer.Progress())
+    with pytest.raises(transfer.TransferError):  # it is there: only over it when that was asked for
+        transfer.copy_here(LocalShell(), str(src), str(dest), transfer.Progress())
+    assert (dest / "myproj" / "notes.txt").read_text() == "hi"
+    transfer.copy_here(LocalShell(), str(src), str(dest), transfer.Progress(), answer="replace")
     assert (dest / "myproj" / "notes.txt").read_text() == "changed"
 
 
@@ -110,7 +113,7 @@ def test_stop_still_stops_when_the_cluster_cant_be_asked(tmp_path, monkeypatch):
     time.sleep(0.5)
     progress.cancelled.set()
     t.join(10)
-    assert not t.is_alive() and out["error"] == "Cancelled"
+    assert not t.is_alive() and "may still go on" in out["error"]  # nobody asked it, so nobody knows
     assert len(lines) == 1 and lines[0].startswith("files: stopping the copy on the cluster failed: TimeoutExpired")
 
 

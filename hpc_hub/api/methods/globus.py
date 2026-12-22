@@ -8,7 +8,7 @@ import time
 
 from ...core import config
 from ...core.text import message, t
-from ...files import remote_fs
+from ...files import place, remote_fs
 from ...globus import api as globus
 from ...globus import personal, signin
 from ..hub import hub
@@ -276,12 +276,52 @@ def mkdir(cluster: str, path: str) -> None:
     client().mkdir(_collection_of(cluster), path)
 
 
+def names_there(c: globus.Globus, collection: str, folder: str) -> dict[str, bool]:
+    """What Globus sees in folder, True for a folder; nothing when folder isn't there yet."""
+    try:
+        return {i.name: i.is_dir for i in c.ls(collection, folder)[1]}
+    except globus.NeedsSignIn:
+        raise
+    except globus.GlobusError as e:
+        if "not found" in str(e).lower() or "no such file" in str(e).lower():  # Globus makes it on the way
+            return {}
+        raise
+
+
+def settle(c: globus.Globus, collection: str, path: str, is_dir: bool, answer: str) -> place.Spot:
+    """place.settle through Globus, for a cluster there is no login to."""
+    folder, name = posixpath.split(path.rstrip("/"))
+    there = names_there(c, collection, folder or "/")
+
+    def free() -> str:
+        stem, ext = (name, "") if is_dir else posixpath.splitext(name)
+        n = 1
+        while f"{stem} ({n}){ext}" in there:
+            n += 1
+        return f"{stem} ({n}){ext}"
+    return place.decide(name, is_dir, answer, place.There(name, there[name]) if name in there else None, free)
+
+
+@method("globus.taken")
+def taken(cluster: str, folder: str, names: list[str]) -> list[dict]:
+    """Which of names are in a collection's folder already, to ask before a transfer (as files.taken)."""
+    there = names_there(client(), _collection_of(cluster), folder)
+    return [{"name": n, "folder": there[n]} for n in names if n in there]
+
+
 @method("globus.transfer")
-def transfer(src_cluster: str, src_path: str, dst_cluster: str, dst_path: str, recursive: bool = False) -> dict:
-    """Hand a copy to Globus; it runs there, so the app or laptop may close."""
+def transfer(src_cluster: str, src_path: str, dst_cluster: str, dst_path: str, recursive: bool = False,
+             exists: str = "") -> dict:
+    """Hand a copy to Globus; it runs there, so the app or laptop may close. exists: replace, keep (both) or skip
+    when dst_path is taken; without one it is refused. task_id is "" when it was skipped."""
     src, dst = _collection_of(src_cluster), _collection_of(dst_cluster)
     name = posixpath.basename(src_path.rstrip("/")) or src_path
-    return {"task_id": client().submit(src, src_path, dst, dst_path, f"HPC Hub {name}", recursive)}
+    spot = settle(client(), dst, dst_path, recursive, exists)
+    if spot.skipped:
+        return {"task_id": ""}
+    to = posixpath.join(posixpath.dirname(dst_path.rstrip("/")), spot.name)
+    return {"task_id": client().submit(src, src_path, dst, to, f"HPC Hub {name}", recursive,
+                                       sync_level=globus.SYNC[spot.answer])}
 
 
 def _task_json(t: dict) -> dict:

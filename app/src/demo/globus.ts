@@ -74,6 +74,7 @@ export const answers: Record<string, unknown> = {
   'globus.set_collection': status,
   'globus.ls': ls,
   'globus.mkdir': null,
+  'globus.taken': [],
   'globus.transfer': { task_id: 't9' },
   'globus.tasks': tasks,
   'globus.cancel': null,
