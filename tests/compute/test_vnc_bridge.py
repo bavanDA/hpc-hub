@@ -12,6 +12,7 @@ import time
 import pytest
 
 from hpc_hub.compute import vnc_bridge
+from tests.helpers import until
 
 
 def echo_server() -> tuple[int, threading.Event]:
@@ -334,7 +335,8 @@ def test_a_crowd_at_the_viewer_bridge_takes_few_threads(monkeypatch):
     try:
         for _ in range(12):
             crowd.append(socket.create_connection(("127.0.0.1", bridge.port), timeout=20))
-        time.sleep(1)
+        assert until(lambda: len(now) >= 4)
+        time.sleep(0.5)  # and no more of them
         assert len(now) == 4
         go.set()
         for s in crowd:  # every one is dealt with in the end
@@ -379,7 +381,12 @@ def test_a_closed_bridge_lets_go_of_its_port_at_once():
     bridge = vnc_bridge.Bridge("127.0.0.1", 1)
     time.sleep(0.2)  # it waits for a viewer
     bridge.close()
-    time.sleep(0.2)
-    with pytest.raises(OSError):
-        socket.create_connection(("127.0.0.1", bridge.port), timeout=5)
+
+    def turned_down():
+        try:
+            socket.create_connection(("127.0.0.1", bridge.port), timeout=5).close()
+        except OSError:
+            return True
+        return False
+    assert until(turned_down, 5)
     bridge.close()  # again: nothing happens

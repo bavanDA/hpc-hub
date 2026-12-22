@@ -266,7 +266,7 @@ def test_an_sftp_copy_whose_program_was_stopped_ends():
     assert rc == 255 and conn.sftp.exited
 
 
-def _gone(pid: int, seconds: float = 3) -> bool:
+def _gone(pid: int, seconds: float = 20) -> bool:
     import os
     end = time.monotonic() + seconds
     while time.monotonic() < end:

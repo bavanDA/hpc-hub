@@ -17,6 +17,7 @@ from hpc_hub.compute import vnc_bridge
 from hpc_hub.connect import key_page_proxy
 from hpc_hub.core import loopback, tunnels
 from tests.compute.test_vnc_bridge import echo_server, upgrade
+from tests.helpers import until
 
 
 @pytest.fixture
@@ -167,7 +168,8 @@ def test_a_crowd_at_the_key_page_proxy_takes_few_threads(key_page_tunnel, monkey
     port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
     crowd = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(20)]
     try:
-        time.sleep(1)
+        assert until(lambda: len(now) >= 4)
+        time.sleep(0.5)  # and no more of them
         assert len(now) == 4
         go.set()
         for s in crowd:  # every one is answered in the end
@@ -248,9 +250,8 @@ def test_another_users_connections_that_keep_sending_take_no_places(key_page_tun
         for _ in range(key_page_proxy.MAX_WAITING + 32):
             crowd.append(socket.create_connection(("127.0.0.1", port), timeout=5))
         threading.Thread(target=drip, daemon=True).start()
-        time.sleep(1)
+        assert until(lambda: not crowd)
         assert owners_wait(port, owner_by_port) < 3
-        assert not crowd
     finally:
         stop.set()
         for s in crowd[:]:

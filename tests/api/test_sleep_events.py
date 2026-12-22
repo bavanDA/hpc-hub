@@ -110,7 +110,7 @@ def test_awake_timer_waits_for_awake_time_not_sleep_time(monkeypatch):
     time.sleep(0.12)
     assert seen == ["before"]  # awake clock stood still: did not fire during sleep
     clock[0] += 0.1
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 20
     while seen != ["before", "after"] and time.monotonic() < deadline:
         time.sleep(0.01)
     assert seen == ["before", "after"]

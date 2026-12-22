@@ -20,6 +20,7 @@ from hpc_hub.connect import prompts  # noqa: E402
 from hpc_hub.core import loopback, remote_shell, ssh, ssh_async, ssh_bridge  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
+from tests.helpers import until, when_all_are_here  # noqa: E402
 
 
 def answers(asked: list[str]):
@@ -322,12 +323,11 @@ def test_commands(master):
     assert master.run("echo again").stdout == "again\n"
 
 
-def test_commands_run_at_the_same_time(master):
+def test_commands_run_at_the_same_time(master, tmp_path):
     master.run("true")  # one shell open, so all three share it
-    start = time.monotonic()
     with ThreadPoolExecutor(3) as pool:
-        got = list(pool.map(lambda i: master.run(f"sleep 0.6; echo {i}").stdout, range(3)))
-    assert got == ["0\n", "1\n", "2\n"] and time.monotonic() - start < 1.5
+        got = list(pool.map(lambda i: master.run(when_all_are_here(tmp_path, 3, i), timeout=20).stdout, range(3)))
+    assert got == ["0\n", "1\n", "2\n"]
     assert len(master._open) == 1  # all in one shell
 
 
@@ -341,12 +341,13 @@ def test_a_timeout_stops_only_that_command(master, tmp_path):
     master.run("true")  # one shell open, so both share it
     mark = tmp_path / "ran"
     with ThreadPoolExecutor(2) as pool:
-        slow = pool.submit(master.run, "sleep 1; echo slow", 10)
+        slow = pool.submit(master.run, "sleep 1; echo slow", 20)
+        end = time.monotonic() + 3.5
         with pytest.raises(subprocess.TimeoutExpired):
-            master.run(f"sleep 1; touch {mark}", timeout=0.3, fast=True)
-        assert slow.result(5).stdout == "slow\n"
+            master.run(f"sleep 3; touch {mark}", timeout=0.3, fast=True)
+        assert slow.result(20).stdout == "slow\n"
     assert len(master._open) == 1 and master.run("echo again").stdout == "again\n"
-    time.sleep(1)
+    time.sleep(max(0.5, end - time.monotonic()))
     assert not mark.exists()
 
 
@@ -918,8 +919,7 @@ def test_a_program_without_a_token_gets_nothing_and_isnt_waited_for(master):
         except ConnectionError:  # closed with its request unread
             got = b""
         assert got == b"" and time.monotonic() - began < ssh_async.LAST_WORDS_S / 2
-        time.sleep(0.2)
-        assert not _sends_on(s)  # closed, not only its sending side
+        assert until(lambda: not _sends_on(s), ssh_async.LAST_WORDS_S / 2)  # closed, not only its sending side
 
 
 # -- a busy login: the server refuses a session past its MaxSessions (2026-12-21 report) -----------------------------
