@@ -50,7 +50,7 @@ export function citedIn(body: string): string[] {
   return out
 }
 
-/** Parses a whole paper.bbl: the compiled bibliography (main.bbl), else .bib files are read for \cite. */
+/** Parses a whole paper. bbl: the compiled bibliography (main.bbl), else .bib files are read for \cite. */
 export async function loadLatex(read: Read, main: string): Promise<Doc> {
   const all = await gather(read, main)
   const begin = all.indexOf('\\begin{document}')

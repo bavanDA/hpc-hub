@@ -1,5 +1,5 @@
 import { dropEnd, replaceBraced, upToLast } from '../../../text'
-import { closing,Src, splitTop } from './scan'
+import { closing, Src, splitTop } from './scan'
 
 export function bibitems(body: string): { key: string; label: string; text: string }[] {
   const [, ...items] = splitTop(body, '\\bibitem')
