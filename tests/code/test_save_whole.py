@@ -2,7 +2,6 @@
 connection lost during the upload, a co-author's save during it, two saves at the same moment, a killed save."""
 
 import base64
-import fcntl
 import hashlib
 import json
 import os
@@ -185,6 +184,7 @@ def test_of_saves_started_together_one_wins(folder, there):
 
 @pytest.mark.skipif(not shutil.which("flock"), reason="needs flock")
 def test_a_killed_save_leaves_no_lock(folder):
+    import fcntl  # not on Windows
     f = folder / "main.tex"
     f.write_bytes(b"one\n")
     holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time\n"
@@ -251,7 +251,7 @@ def test_a_new_file_keeps_the_usual_mode_and_never_replaces(folder):
     assert listing(folder) == {"a.tex": b"a\n", "b.tex": b"b\n"}
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root may write everywhere")
+@pytest.mark.skipif(getattr(os, "geteuid", int)() == 0, reason="root may write everywhere")
 def test_a_file_in_a_folder_you_may_not_write_in(folder):
     """Nothing can be put next to it: it is written itself, once all of the upload is there and the check is done."""
     d = folder / "group"

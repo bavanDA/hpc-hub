@@ -83,7 +83,8 @@ export function openDocs(cluster: string, folder: string,
   /** The version there is a save of yours whose answer was lost: that is no one else's change. */
   async function saveArrived(o: Held): Promise<boolean> {
     if (!o.sent.length) return false
-    const there = await call<OpenedFile>('latex.read', { cluster, path: o.path }).catch(() => null)
+    const there = await call<OpenedFile>('latex.read', { cluster, path: o.path })
+      .catch(() => null)  // quiet: rpc.ts keeps it; then it asks
     const text = there ? arrived(o.sent, o.eol, there) : undefined
     if (!there || text === undefined) return false
     o.saved = text

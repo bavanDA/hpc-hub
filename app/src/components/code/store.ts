@@ -252,7 +252,8 @@ async function saveNow(key: string, over?: string): Promise<SaveOutcome> {
 /** The version there is a save of yours whose answer was lost: that is no one else's change. */
 async function saveArrived(f: OpenFile): Promise<boolean> {
   if (!f.sent?.length) return false
-  const there = await call<OpenedFile>('code.open', { cluster: f.cluster, path: f.path }).catch(() => null)
+  const there = await call<OpenedFile>('code.open', { cluster: f.cluster, path: f.path })
+    .catch(() => null)  // quiet: rpc.ts keeps it; then it asks
   const text = there ? arrived(f.sent, f.eol, there) : undefined
   if (!there || text === undefined || !getFile(f.key)) return false
   patch(f.key, { saved: text, sha: there.sha, mtime: there.mtime, sent: [] })
