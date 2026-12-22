@@ -557,12 +557,20 @@ def test_5_wake_with_the_vpn_and_the_login_kept_goes_on_without_any_duo(world):
     disconnect(s, rec)
 
 
-def test_5_wake_with_the_login_alive_but_slow_to_answer_waits_for_it(world):
+def test_5_wake_with_the_login_alive_but_slow_to_answer_waits_for_it(world, monkeypatch):
     s, rec = connected(world, job="4242")
+    monkeypatch.setattr(session_mod, "RIDE_OUT", 60.0)  # the wait is long enough on any machine: it ends by the answer
+    looks = []
+
+    def look(ssh):  # the Wi-Fi comes back while the login is waited for
+        looks.append(rec.said("no Duo if it does"))
+        world.net = world.net or looks.count(True) == 3
+        return link_works(ssh)
+    link_works = session_mod.link_works
+    monkeypatch.setattr(session_mod, "link_works", look)
     world.net = False
     s.state = State.CONNECTED
     s.mark_lost()
-    threading.Timer(0.05, lambda: setattr(world, "net", True)).start()  # the Wi-Fi comes back a moment later
     rec.done.clear()
     s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"), auto=True)
     wait(s, rec)

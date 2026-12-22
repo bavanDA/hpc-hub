@@ -21,6 +21,7 @@ from ..core import loopback, tunnels
 BUF = 65536
 TIMEOUT = 20  # seconds for the browser's CONNECT header, and to reach the other end
 IDLE = 300  # seconds a relayed connection may carry nothing either way before it is closed
+LAST = 30  # the same once one side has ended: time for the other to send its last bytes, or to end too
 HEAD_MAX = 16384  # bytes of CONNECT header
 MAX_CONNECTIONS = 64  # at once, per proxy
 MAX_WAITING = 64  # connections whose owner isn't known yet, or being turned down; more wait in the system's queue
@@ -62,24 +63,80 @@ def open_upstream(host: str, port: int) -> socket.socket | None:
     return None
 
 
-def _relay(src: socket.socket, dst: socket.socket, last: list[float]) -> None:
-    """src to dst until either closes or both sides were quiet for IDLE (one quiet side alone is a download)."""
-    try:
+class _Relay:
+    """The browser and the far side, each one's bytes to the other. When one ends, the other is told and what it still
+    sends goes on, so the last bytes of a page arrive; it may then be quiet for LAST only."""
+
+    def __init__(self, browser: socket.socket, far: socket.socket):
+        self.browser, self.far = browser, far
+        self.last = time.monotonic()  # when a byte came, either way (one quiet side alone is a download)
+        self.ended = False  # one side has ended
+
+    def run(self, first: bytes) -> None:
+        """Until both directions have ended. first: what the browser sent with its header."""
+        tick = min(IDLE, LAST)
+        self.browser.settimeout(tick)
+        self.far.settimeout(tick)
+        up = threading.Thread(target=self._up, args=(first,), daemon=True)
+        up.start()
+        self._down()
+        up.join()
+
+    def _read(self, src: socket.socket) -> bytes:
+        """The next bytes, b"" at its end; TimeoutError: quiet for too long."""
         while True:
             try:
                 chunk = src.recv(BUF)
             except TimeoutError:
-                if time.monotonic() - last[0] >= IDLE:
-                    return
+                if time.monotonic() - self.last >= (LAST if self.ended else IDLE):
+                    raise
                 continue
-            if not chunk:
-                return
-            last[0] = time.monotonic()
-            dst.sendall(chunk)
-    except OSError:  # quiet: one side closed the tunnel
-        pass
-    finally:
-        for s in (src, dst):
+            self.last = time.monotonic()
+            return chunk
+
+    def _up(self, first: bytes) -> None:
+        until = None  # the far side takes nothing more: until when the browser's bytes are read and dropped
+        try:
+            chunk = first or self._read(self.browser)
+            while chunk and (until is None or time.monotonic() < until):
+                if until is None:
+                    try:
+                        self.far.sendall(chunk)
+                    except OSError:  # quiet: it ended, and what it sent before may still be on its way down
+                        # read on: closing with the browser's bytes unread resets it, which can cost it the last ones
+                        until, self.ended = time.monotonic() + LAST, True
+                chunk = self._read(self.browser)
+        except OSError:  # quiet: the browser went away, or both were quiet
+            self._cut()
+            return
+        self._finish(self.far)
+
+    def _down(self) -> None:
+        try:
+            while True:
+                try:
+                    chunk = self._read(self.far)
+                except TimeoutError:
+                    raise
+                except OSError:  # quiet: it was reset: its end too
+                    chunk = b""
+                if not chunk:
+                    break
+                self.browser.sendall(chunk)
+        except OSError:  # quiet: the browser went away, or both were quiet
+            self._cut()
+            return
+        self._finish(self.browser)
+
+    def _finish(self, dst: socket.socket) -> None:
+        self.ended = True
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:  # quiet: already closed
+            pass
+
+    def _cut(self) -> None:
+        for s in (self.browser, self.far):
             try:
                 s.shutdown(socket.SHUT_RDWR)
             except OSError:  # quiet: already closed
@@ -237,18 +294,7 @@ class _Proxy:
                 _answer(client, status)
                 return
             client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-            if rest:  # the start of the TLS handshake, sent with the header
-                upstream.sendall(rest)
-            last = [time.monotonic()]
-            tick = min(IDLE, 30)
-            client.settimeout(tick)
-            upstream.settimeout(tick)
-            t1 = threading.Thread(target=_relay, args=(client, upstream, last), daemon=True)
-            t2 = threading.Thread(target=_relay, args=(upstream, client, last), daemon=True)
-            t1.start()
-            t2.start()
-            t1.join()
-            t2.join()
+            _Relay(client, upstream).run(rest)  # rest: the start of the TLS handshake, sent with the header
         except OSError:  # quiet: the browser closed the connection, or took too long
             pass
         finally:
