@@ -113,7 +113,7 @@ find "$dir" -maxdepth 1 -type f -mtime +7 -delete 2>/dev/null || true
 umask 077
 file=$(mktemp -- "$dir/paste-$(date +%Y%m%d-%H%M%S)-XXXXXX")
 trap 'rm -f -- "$file"' EXIT
-whole "$file" "$2"
+whole "$file" "$2" "$3"
 mv -f -- "$file" "$file.$1"
 printf '%s' "$file.$1"
 """
@@ -134,7 +134,7 @@ def paste_image(cluster: str, data: str, kind: str) -> str:
         raise ValueError(t("backend.terminals.imageUnread")) from e
     if len(raw) > PASTE_MAX:
         raise ValueError(t("backend.terminals.imageTooBig", mb=PASTE_MAX // 1024 // 1024))
-    return remote_fs.pipe(hub().connected(cluster).ssh, PASTE_SH, [ext, str(len(raw))], raw, timeout=120)
+    return remote_fs.pipe(hub().connected(cluster).ssh, PASTE_SH, [ext, *remote_fs.sizes(raw)], raw, timeout=120)
 
 
 PASTE_FILE_MAX = 500 * 1024 * 1024  # bytes of one copied file

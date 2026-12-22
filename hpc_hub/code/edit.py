@@ -20,11 +20,13 @@ SKIP_DIRS = (".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cach
 # from stdin: GNU sha256sum starts its line with a backslash when the file name has one (or a newline)
 SHA = '{ sha256sum < "$1" 2>/dev/null || shasum -a 256 < "$1"; } | cut -d" " -f1'
 
-# $1 path, $2 limit: "META size mtime writable sha", then the bytes (the end of a big file) as base64
-OPEN_SH = rf"""
+# $1 path, $2 limit: "META size mtime writable sha", then the bytes (the end of a big file) as base64. On stderr
+# "CUT path" when a save of the file was killed while it wrote: where the text from before it is
+OPEN_SH = remote_fs.CUT_SH + rf"""
 set -o pipefail
 [ -e "$1" ] || {{ echo "No such file" >&2; exit 1; }}
 [ -d "$1" ] && {{ echo "That's a folder" >&2; exit 1; }}
+at=$(readlink -f -- "$1" && printf x) && cut_save "${{at%?x}}" 2> /dev/null | sed 's/^/CUT /' >&2
 [ -r "$1" ] || {{ echo "No read permission" >&2; exit 1; }}
 st=$(stat -L -c '%s %Y' -- "$1") || exit 1
 set -- "$1" "$2" $st
@@ -33,27 +35,30 @@ echo "META $3 $4 $w $({SHA})"
 if [ "$3" -gt "$2" ]; then tail -c "$2" -- "$1"; else cat -- "$1"; fi | base64 -w0
 """
 
-# $1 path, $2 base sha ("" = a new file), $3 force (1/0), $4 how many bytes; stdin is the new bytes.
+# $1 path, $2 base sha ("" = a new file), $3 force (1/0), $4 how many bytes, $5 their sha; stdin is the new bytes.
 # "CONFLICT sha mtime" when the file isn't what was opened, else "SAVED sha mtime". The bytes come first and the
 # check last, under the lock: a slow upload would else go over what someone saved meanwhile. SAVED names the bytes
 # sent, not the ones there now: the next save may have come in already.
 SAVE_SH = remote_fs.SAVE_STEPS_SH + rf"""
 state() {{ if [ -e "$1" ]; then echo "$({SHA}) $(stat -L -c %Y -- "$1")"; else echo "- 0"; fi; }}
-receive "$1" "$4" || exit 1
-new=$(state "$sent"); new=${{new%% *}}
+want=$2; force=$3; changed=
+receive "$1" "$4" "$5" || exit 1
 lock_file || exit 1
-if [ "$3" = 1 ]; then put_in_place || exit 1
+# also for a program that doesn't lock, and a disk that can't: once more right before the swap
+still() {{ [ "$force" = 1 ] || [ "$(sha_of "$1")" = "$want" ] || {{ changed=1; return 1; }}; }}
+swap() {{ put_in_place || {{ [ -z "$changed" ] || {{ echo "CONFLICT $(state "$at")"; exit 0; }}; exit 1; }}; }}
+if [ "$3" = 1 ]; then swap
 else
   now=$(state "$at"); sha=${{now%% *}}; [ "$sha" = - ] && sha=
   if [ "$sha" != "$2" ]; then echo "CONFLICT $now"; exit 0; fi
-  if [ -n "$2" ]; then put_in_place || exit 1
+  if [ -n "$2" ]; then swap
   else
     put_if_new; got=$?
     [ $got = 2 ] && {{ echo "CONFLICT $(state "$at")"; exit 0; }}
     [ $got = 0 ] || exit 1
   fi
 fi
-echo "SAVED $new $(stat -L -c %Y -- "$at" 2>/dev/null || echo 0)"
+echo "SAVED $5 $(stat -L -c %Y -- "$at" 2>/dev/null || echo 0)"
 """
 
 # each path, by its place in the arguments (a name can hold a tab or a newline):
@@ -68,11 +73,11 @@ for p in "$@"; do
 done
 """
 
-# $1 path, $2 how many bytes, on stdin
+# $1 path, $2 how many bytes, on stdin, $3 their sha
 NEW_SH = remote_fs.SAVE_STEPS_SH + r"""
 taken() { echo "A file with that name exists" >&2; exit 1; }
 if [ -e "$1" ] || [ -L "$1" ]; then taken; fi
-receive "$1" "$2" || exit 1
+receive "$1" "$2" "$3" || exit 1
 put_if_new; got=$?
 [ $got = 2 ] && taken
 exit $got
@@ -90,6 +95,7 @@ class Opened:
     writable: bool
     readonly_reason: str
     lossy: bool
+    cut: str = ""  # a save of it was killed halfway: where the text from before that save is
 
 
 @dataclass
@@ -147,7 +153,8 @@ def open_file(ssh: SshMaster, path: str, limit: int = LIMIT) -> Opened:
     if size <= limit and hashlib.sha256(data).hexdigest() != sha:
         raise FsError(t("backend.code.changedWhileRead"))
     text, eol, lossy, reason = decode(data, size, limit, can_write)
-    return Opened(path, text, sha, mtime, size, eol, not reason and not lossy, reason, lossy)
+    cut = [line[4:] for line in res.stderr.splitlines() if line.startswith("CUT ")]
+    return Opened(path, text, sha, mtime, size, eol, not reason and not lossy, reason, lossy, "\n".join(cut))
 
 
 def _state(words: list[str]) -> tuple[str, float]:
@@ -158,7 +165,7 @@ def _state(words: list[str]) -> tuple[str, float]:
 def save(ssh: SshMaster, path: str, text: str, base_sha: str, eol: str = "lf", force: bool = False) -> dict:
     """{saved: True, sha, mtime}, or {saved: False, conflict: True, sha, mtime} (sha "" = the file is gone)."""
     data = encode(text, eol)
-    out = remote_fs.pipe(ssh, SAVE_SH, [path, base_sha, "1" if force else "0", str(len(data))], data).split()
+    out = remote_fs.pipe(ssh, SAVE_SH, [path, base_sha, "1" if force else "0", *remote_fs.sizes(data)], data).split()
     if len(out) != 3 or out[0] not in ("SAVED", "CONFLICT"):
         raise FsError(t("backend.code.saveFailed"))
     sha, mtime = _state(out[1:])
@@ -183,7 +190,7 @@ def stat(ssh: SshMaster, paths: list[str]) -> list[FileState]:
 
 def new_file(ssh: SshMaster, path: str, text: str = "") -> None:
     data = text.encode("utf-8")
-    remote_fs.pipe(ssh, NEW_SH, [path, str(len(data))], data)
+    remote_fs.pipe(ssh, NEW_SH, [path, *remote_fs.sizes(data)], data)
 
 
 def _glob(text: str) -> str:

@@ -184,11 +184,11 @@ def test_of_saves_started_together_one_wins(folder, there):
 
 @pytest.mark.skipif(not shutil.which("flock"), reason="needs flock")
 def test_a_killed_save_leaves_no_lock(folder):
-    import fcntl  # not on Windows
+    import fcntl  # not on Windows; a lock of this kind also holds between the nodes of a cluster (GPFS, NFS)
     f = folder / "main.tex"
     f.write_bytes(b"one\n")
     holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time\n"
-                               "f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True)\n"
+                               "f = open(sys.argv[1], 'r+'); fcntl.lockf(f, fcntl.LOCK_EX); print('held', flush=True)\n"
                                "time.sleep(60)", str(f)], stdout=subprocess.PIPE)
     assert holder.stdout.readline() == b"held\n"
     done = []
@@ -200,15 +200,15 @@ def test_a_killed_save_leaves_no_lock(folder):
     holder.wait()
     waits.join(timeout=15)
     assert done and done[0]["saved"] and listing(folder) == {"main.tex": b"mine\n"}
-    with f.open() as again:
-        fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)  # nobody holds it
+    with f.open("r+") as again:
+        fcntl.lockf(again, fcntl.LOCK_EX | fcntl.LOCK_NB)  # nobody holds it
 
 
 def test_a_save_stopped_during_the_upload_leaves_nothing(folder):
     f = folder / "main.tex"
     f.write_bytes(b"one\n")
-    p = subprocess.Popen(["bash", "-c", edit.SAVE_SH, "_", str(f), sha(b"one\n"), "0", "5"], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen(["bash", "-c", edit.SAVE_SH, "_", str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     p.stdin.write(b"mi")
     p.stdin.flush()
     time.sleep(0.5)
@@ -222,7 +222,7 @@ def test_a_save_without_flock_still_checks(folder, tmp_path):
     tools = tmp_path / "bin"
     tools.mkdir()
     for name in ("bash", "cat", "chgrp", "chmod", "cut", "head", "ln", "mktemp", "mv", "readlink", "rm", "sha256sum",
-                 "sleep", "stat", "wc", "cp", "ls", "tail", "hostname"):
+                 "sleep", "stat", "wc", "cp", "ls", "tail", "hostname", "find", "id"):
         (tools / name).symlink_to(shutil.which(name))
 
     class Bare(LocalShell):
@@ -278,3 +278,84 @@ def test_both_names_of_a_file_get_the_save(folder):
         edit.save(cut(3), str(f), "mine\n", sha(b"one\n"))
     assert edit.save(LocalShell(), str(f), "mine\n", sha(b"one\n"))["saved"]
     assert listing(folder) == {"a.tex": b"mine\n", "b.tex": b"mine\n"} and f.stat().st_nlink == 2
+
+
+def run(script: str, args: list[str], data: bytes, **env) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", script, "_", *args], input=data, capture_output=True, timeout=60,
+                          env={**os.environ, **env})
+
+
+def old(path, days=2):
+    then = time.time() - days * 86400
+    os.utime(path, (then, then))
+
+
+@pytest.mark.parametrize("both", [False, True], ids=["a file of its own", "a hard link"])
+def test_a_change_after_the_check_is_a_question(folder, both):
+    """A disk that can't lock, or a program that doesn't: the version is looked at once more right before the swap."""
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    if both:
+        os.link(f, folder / "other.tex")
+    late = "chgrp() { printf 'co-author\\n' > \"$at\"; command chgrp \"$@\"; }\n" if not both else (
+        "stat() { [ \"$2\" != %h ] || printf 'co-author\\n' > \"$at\"; command stat \"$@\"; }\n")
+    r = run(late + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n")
+    assert r.stdout.split()[:2] == [b"CONFLICT", sha(b"co-author\n").encode()]
+    assert set(listing(folder).values()) == {b"co-author\n"}
+
+
+def test_bytes_that_changed_on_the_way_are_not_saved(folder):
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    for write in (lambda ssh: edit.save(ssh, str(f), "mine\n", sha(b"one\n")),
+                  lambda ssh: remote_fs.write_bytes(ssh, str(f), b"mine\n"),
+                  lambda ssh: edit.new_file(ssh, str(folder / "new.tex"), "mine\n")):
+        with pytest.raises(FsError, match="didn't arrive as it was sent"):
+            write(Before("tr i o"))
+    assert listing(folder) == {"main.tex": b"one\n"}
+
+
+KILLED = "cat() { if [ \"$2\" = \"$sent\" ] && [ -n \"$old\" ]; then kill -9 $$; fi; command cat \"$@\"; }\n"
+
+
+def test_the_text_before_a_killed_save_is_kept_and_told_once(folder):
+    f = folder / "it's main.tex"
+    f.write_bytes(b"the old text\n")
+    os.link(f, folder / "other.tex")
+    r = run(KILLED + edit.SAVE_SH, [str(f), sha(b"the old text\n"), "0", "5", sha(b"mine\n")], b"mine\n")
+    assert r.returncode == -signal.SIGKILL and f.read_bytes() == b""
+    assert edit.open_file(LocalShell(), str(f)).cut == ""  # it could be a save that is still running
+    [kept] = (folder.parent / "home/.hpc-hub/cut-saves").iterdir()
+    assert stat.S_IMODE((folder.parent / "home/.hpc-hub").stat().st_mode) == 0o700
+    old(kept)
+    cut_ = edit.open_file(LocalShell(), str(f)).cut
+    with open(cut_, "rb") as before:
+        assert before.read() == b"the old text\n"
+    assert edit.open_file(LocalShell(), str(f)).cut == ""
+    assert edit.open_file(LocalShell(), str(folder / "other.tex")).cut == ""
+
+
+def test_a_copy_of_text_that_is_still_there_is_not_told(folder):
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    os.link(f, folder / "other.tex")
+    run(KILLED + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n")
+    kept = folder.parent / "home/.hpc-hub/cut-saves"
+    f.write_bytes(b"one\nand more\n")
+    [old(d) for d in kept.iterdir()]
+    assert edit.open_file(LocalShell(), str(f)).cut == "" and not list(kept.iterdir())
+
+
+def test_only_old_leftovers_of_this_file_are_cleaned_up(folder):
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    (folder / "d").mkdir()
+    stay = [".main.tex.hpchub-Nw1234", ".other.tex.hpchub-Ab1234", ".main.tex.hpchub-notes", ".main.tex.hpchub-Ab12345"]
+    for name in [*stay, ".main.tex.hpchub-Ab1234"]:
+        (folder / name).write_bytes(b"half")
+        if name != stay[0]:
+            old(folder / name)
+    (folder / ".main.tex.hpchub-Li1234").symlink_to("d")
+    os.utime(folder / ".main.tex.hpchub-Li1234", (0, 0), follow_symlinks=False)
+    assert edit.save(LocalShell(), str(f), "mine\n", sha(b"one\n"))["saved"]
+    assert sorted(p.name for p in folder.iterdir()) == sorted(["main.tex", "d", ".main.tex.hpchub-Li1234", *stay])

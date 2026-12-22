@@ -81,14 +81,15 @@ def _read(ssh: SshMaster, path: str) -> tuple[list[dict], str]:
     return [n for n in notes if isinstance(n, dict) and isinstance(n.get("id"), str) and n["id"]], digest
 
 
-# The $3 bytes of stdin, put in place under a lock, only when the file still has the hash it was read with
+# The $3 bytes of stdin (sha256 $4), put in place under a lock, only when the file still has the hash it was read with
 WRITE_SH = remote_fs.SAVE_STEPS_SH + r"""
 mkdir -p -- "$(dirname -- "$1")" || exit 1
-receive "$1" "$3" || exit 1
+receive "$1" "$3" "$4" || exit 1
 exec 9>"$1.lock"
-command -v flock >/dev/null 2>&1 && { flock -w 20 -E 75 9; [ $? != 75 ] || exit 75; }
-now=$( [ -f "$1" ] && sha1sum < "$1" | cut -c1-40 )
-[ "$now" = "$2" ] || exit 75
+lock_9; [ $? != 75 ] || exit 75
+want=$2
+still() { [ "$( [ -f "$1" ] && sha1sum < "$1" | cut -c1-40 )" = "$want" ]; }  # looked at again before the swap
+still "$1" || exit 75
 put_in_place
 """
 
@@ -97,7 +98,7 @@ def _write(ssh: SshMaster, path: str, notes: list[dict], expect: str) -> bool:
     """False when someone wrote the file since it was read."""
     data = json.dumps({"version": VERSION, "notes": notes}, indent=1).encode()
     try:
-        remote_fs.pipe(ssh, WRITE_SH, [path, expect, str(len(data))], data)
+        remote_fs.pipe(ssh, WRITE_SH, [path, expect, *remote_fs.sizes(data)], data)
     except remote_fs.FsError:
         if _read(ssh, path)[1] != expect:
             return False
