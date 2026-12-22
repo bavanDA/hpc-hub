@@ -26,7 +26,8 @@ SCAN = r"""for base in "$@"; do
     printf '%s\0' "${f%/*}"
     awk 'NR==1 && $0!="---" {bad=1; exit} /^---/ {n++; if (n==2) exit; next}
       /^name:/ {sub(/^name: */, ""); name=$0} /^description:/ {sub(/^description: */, ""); desc=$0}
-      END {if (!bad) {gsub(/^"|"$/, "", desc); print name; print desc}}' "$f"
+      END {if (!bad) {gsub(/^"|"$/, "", desc); print name; print desc}}' "$f" |
+      tr -d '\000'  # a file's own text never begins another entry
     printf '\0'
   done
 done"""
@@ -88,6 +89,13 @@ def browse(ssh: SshMaster, url: str) -> list[Skill]:
     return parse(_scan(ssh, [d]))
 
 
+def own_folder(name: str) -> str:
+    """name, when it is a folder in an agent's skills folder, and not that folder itself or the one around it."""
+    if name in ("", ".", "..") or "/" in name:
+        raise ValueError(t("backend.skills.noSkill", folder=name or "/"))
+    return name
+
+
 def install_command(skills: list[Skill], targets: list[str]) -> str:
     """Copy each skill folder into each agent's skills folder (replacing an older copy)."""
     steps = []
@@ -95,7 +103,7 @@ def install_command(skills: list[Skill], targets: list[str]) -> str:
         dest = f'"$HOME"/{TARGETS[target][1]}'
         steps.append(f"mkdir -p {dest}")
         for sk in skills:
-            name = quote(sk.folder)
+            name = quote(own_folder(sk.folder))
             steps.append(f"rm -rf {dest}/{name} && cp -r {quote(sk.path)} {dest}/{name}")
     return " && ".join(steps)
 
@@ -130,7 +138,7 @@ def install_local(ssh: SshMaster, picked: list[Skill], targets: list[str]) -> No
             getattr(ssh, "log", applog.note)("Skills: the cluster didn't say where your home folder is")
             raise ValueError(t("backend.skills.couldNotPrepare", folder=f"~/{TARGETS[target][1]}"))
         dest = f"{home}/{TARGETS[target][1]}"
-        names = " ".join(shlex.quote(f"{dest}/{Path(sk.path).name}") for sk in picked)
+        names = " ".join(shlex.quote(f"{dest}/{own_folder(Path(sk.path).name)}") for sk in picked)
         res = ssh.run(f"mkdir -p {shlex.quote(dest)} && rm -rf {names}")
         if res.returncode != 0:
             raise ValueError(res.stderr.strip() or t("backend.skills.couldNotPrepare", folder=dest))
@@ -141,4 +149,4 @@ def install_local(ssh: SshMaster, picked: list[Skill], targets: list[str]) -> No
 def remove_command(skill: Skill) -> str:
     if skill.managed or not skill.target:
         raise ValueError(t("backend.skills.managedByAgent", name=skill.name))
-    return f'rm -rf "$HOME"/{TARGETS[skill.target][1]}/{quote(skill.folder)}'
+    return f'rm -rf "$HOME"/{TARGETS[skill.target][1]}/{quote(own_folder(skill.folder))}'
