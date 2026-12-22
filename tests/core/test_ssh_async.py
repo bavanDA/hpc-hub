@@ -500,6 +500,29 @@ def test_a_stream_whose_command_says_much_on_stderr_still_ends(master):
     assert read_to_end(stream) == b"done\n"
 
 
+@pytest.mark.xfail(strict=True, reason="any number of streams may be open at once")
+def test_streams_never_take_all_the_sessions_for_commands(master, monkeypatch):
+    monkeypatch.setattr(ssh, "STREAM_WAIT", 0.2, raising=False)
+    kept = [master.open_stream("cat") for _ in range(ssh.STREAM_SESSIONS)]
+    try:
+        with pytest.raises(ssh.SshError, match=ssh.REFUSED):
+            master.open_stream("cat")
+        assert free_sessions(master) == ssh.PLAIN_SESSIONS - ssh.STREAM_SESSIONS > 0
+    finally:
+        for stream in kept:
+            stream.close()
+    assert sessions_back(master, ssh.PLAIN_SESSIONS)
+
+
+@pytest.mark.xfail(strict=True, reason="a stream's command that hangs stays open after its viewer has gone")
+def test_a_stream_whose_command_hangs_is_closed_after_its_input_ended(master, monkeypatch):
+    monkeypatch.setattr(ssh_async, "STREAM_ENDS", 0.3, raising=False)
+    stream = master.open_stream("sleep 60")
+    assert free_sessions(master) == ssh.PLAIN_SESSIONS - 1
+    stream.close()
+    assert sessions_back(master, ssh.PLAIN_SESSIONS)
+
+
 def test_terminal_channel(master):
     assert master.argv("tmux attach -t x", tty=True) == [ssh_async.CHANNEL, "t", "tmux attach -t x"]
     out, ended = bytearray(), threading.Event()

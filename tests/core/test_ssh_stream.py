@@ -46,3 +46,25 @@ def test_an_openssh_stream_whose_command_says_much_on_stderr_still_ends(monkeypa
     m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
     runs(m, monkeypatch, "import sys; sys.stderr.write('x' * 3000000); sys.stderr.flush(); print('done')")
     assert read_to_end(m.open_stream("talk")) == b"done\n"
+
+
+@pytest.mark.xfail(strict=True, reason="a stream's command that hangs stays open after its viewer has gone")
+def test_an_openssh_stream_whose_command_hangs_is_closed_after_its_input_ended(monkeypatch):
+    m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
+    monkeypatch.setattr(ssh, "STREAM_ENDS", 0.3, raising=False)
+    runs(m, monkeypatch, "import time; time.sleep(60)")
+    stream = m.open_stream("hangs")
+    assert m._plain.acquire(timeout=1)
+    m._plain.release()
+    stream.close()
+    assert sessions_back(m, ssh.PLAIN_SESSIONS) and m._streams.acquire(blocking=False)
+
+
+@pytest.mark.xfail(strict=True, reason="a stream holds a session outside HPC Hub's count of them")
+def test_an_openssh_stream_that_cant_start_gives_its_session_back(monkeypatch):
+    m = ssh.SshMaster(config.default_clusters()[0], "jdoe", {}, lambda _: None)
+    monkeypatch.setattr(m, "argv", lambda command=None, tty=False: ["/no/such/program"])
+    for _ in range(ssh.PLAIN_SESSIONS + 1):
+        with pytest.raises(ssh.SshError, match="/no/such/program"):
+            m.open_stream("cat")
+    assert sessions_back(m, ssh.PLAIN_SESSIONS) and m._streams.acquire(blocking=False)

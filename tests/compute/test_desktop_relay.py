@@ -3,6 +3,7 @@ ssh from the login to the node, and there a small relay that joins the command's
 port on the node: only you can open the socket file."""
 
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -102,3 +103,15 @@ def test_the_relay_imports_nothing_from_the_folder_it_starts_in(desk):
 def test_the_relay_command_takes_only_a_node_name_and_a_job_number(node, job):
     with pytest.raises(ValueError):
         desktop_job.relay_command(node, job)
+
+
+@pytest.mark.xfail(strict=True, reason="a csh can't take a quoted text of several lines")
+@pytest.mark.skipif(not shutil.which("tcsh"), reason="no tcsh here")
+def test_the_relay_command_works_when_your_login_shell_is_tcsh(desk):
+    fake = desk / "bin"
+    fake.mkdir()
+    (fake / "ssh").write_text(FAKE_SSH.replace("exec sh -c", "exec tcsh -f -c"))
+    (fake / "ssh").chmod(stat.S_IRWXU)
+    env = {**os.environ, "HOME": str(desk), "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+    hello, echo, code = talk(["tcsh", "-f", "-c", desktop_job.relay_command("n0042", "777")], env)
+    assert (hello, echo, code) == (b"RFB 003.008\n", b"ping\x00\xff", 0)
