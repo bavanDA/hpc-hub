@@ -744,8 +744,7 @@ class AsyncSshMaster(SshMaster):
 
             async def yours(orig_host: str, orig_port: int) -> bool:  # not another user's program
                 # beside the loop: the lookup can take seconds (lsof), and every channel of the connection is on it
-                return await asyncio.to_thread(loopback.from_you, (orig_host, orig_port), ("127.0.0.1", port[0]),
-                                               "SSH port forward")
+                return await loopback.yours((orig_host, orig_port), ("127.0.0.1", port[0]), "SSH port forward")
 
             listener = call(conn.forward_local_port("127.0.0.1", 0, remote_host, int(remote_port),
                                                     accept_handler=yours), 30)
@@ -789,7 +788,7 @@ class AsyncSshMaster(SshMaster):
         try:
             sock = writer.get_extra_info("socket")
             # its token, too, below; the owner beside the loop (lsof can take seconds)
-            if sock is None or not await asyncio.to_thread(loopback.sock_from_you, sock, "ssh bridge"):
+            if sock is None or not await loopback.sock_yours(sock, "ssh bridge"):
                 return
             older = []
 

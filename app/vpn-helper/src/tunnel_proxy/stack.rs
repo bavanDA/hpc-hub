@@ -131,13 +131,16 @@ impl Conn {
     }
 }
 
+/// Which of these connections may use the forwarded ports, in their order.
+pub type Allow = fn(&[TcpStream]) -> Vec<bool>;
+
 /// Runs until the tunnel goes away. listeners[i] serves forwards[i]; a connection allow turns down is closed.
 pub fn run(
     link: Arc<dyn Link>,
     settings: Settings,
     forwards: Vec<Forward>,
     listeners: Vec<TcpListener>,
-    allow: fn(&TcpStream) -> bool,
+    allow: Allow,
 ) -> io::Result<()> {
     let (events, inbox) = mpsc::channel::<Event>();
     {
@@ -161,16 +164,18 @@ pub fn run(
             }
         });
     }
-    for (i, listener) in listeners.into_iter().enumerate() {
+    let (accepted, unchecked) = mpsc::channel::<(TcpStream, usize)>();
+    {
         let events = events.clone();
+        thread::spawn(move || check(unchecked, allow, events));
+    }
+    for (i, listener) in listeners.into_iter().enumerate() {
+        let accepted = accepted.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
                 match stream {
-                    // one owner lookup per connection, here and not in the stack's loop; a refused one is dropped:
-                    // closed before anything is forwarded
-                    Ok(s) if !allow(&s) => drop(s),
                     Ok(s) => {
-                        if events.send(Event::Accepted(s, i)).is_err() {
+                        if accepted.send((s, i)).is_err() {
                             return;
                         }
                     }
@@ -262,6 +267,21 @@ pub fn run(
             )
         });
         iface.poll(now(), &mut device, &mut sockets);
+    }
+}
+
+/// Passes on the connections allow lets through; a refused one is dropped: closed before anything is forwarded.
+/// One question answers for every connection waiting then, so someone opening many connections doesn't keep yours
+/// waiting: it waits for the lookup under way at most, then for its own.
+fn check(unchecked: Receiver<(TcpStream, usize)>, allow: Allow, events: Sender<Event>) {
+    while let Ok(first) = unchecked.recv() {
+        let (streams, targets): (Vec<_>, Vec<_>) = std::iter::once(first).chain(unchecked.try_iter()).unzip();
+        let allowed = allow(&streams);
+        for ((stream, i), yes) in streams.into_iter().zip(targets).zip(allowed) {
+            if yes && events.send(Event::Accepted(stream, i)).is_err() {
+                return;
+            }
+        }
     }
 }
 

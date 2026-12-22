@@ -384,6 +384,14 @@ fn proc_row(n: usize, ours: &str, theirs: &str, state: &str, uid: u32) -> String
 const PROC_HEADER: &str =
     "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
 
+fn uid_in_table(table: &str, peer: std::net::SocketAddr, local: std::net::SocketAddr) -> Option<u32> {
+    owner::uids_in_tables(&[table], &[(peer, local)])[0]
+}
+
+fn uid_in_lsof(out: &str, peer: std::net::SocketAddr, local: std::net::SocketAddr) -> Option<u32> {
+    owner::uids_in_lsof(out, &[(peer, local)])[0]
+}
+
 #[test]
 fn the_proc_table_gives_the_owner_of_the_connecting_end() {
     let (peer, local) = (addr("127.0.0.1:50000"), addr("127.0.0.1:52011"));
@@ -395,16 +403,16 @@ fn the_proc_table_gives_the_owner_of_the_connecting_end() {
         proc_row(3, "127.0.0.1:50000", "127.0.0.1:52011", "01", 1001), // the connecting end
     ]
     .join("\n");
-    assert_eq!(owner::uid_in_table(&table, peer, local), Some(1001));
+    assert_eq!(uid_in_table(&table, peer, local), Some(1001));
     // both ends must match, and only established connections count
-    assert_eq!(owner::uid_in_table(&table, peer, addr("127.0.0.1:52012")), None);
-    assert_eq!(owner::uid_in_table(&table, addr("127.0.0.1:50001"), local), None);
+    assert_eq!(uid_in_table(&table, peer, addr("127.0.0.1:52012")), None);
+    assert_eq!(uid_in_table(&table, addr("127.0.0.1:50001"), local), None);
     let old_only = [
         PROC_HEADER.to_string(),
         proc_row(0, "127.0.0.1:50000", "127.0.0.1:52011", "06", 0),
     ]
     .join("\n");
-    assert_eq!(owner::uid_in_table(&old_only, peer, local), None);
+    assert_eq!(uid_in_table(&old_only, peer, local), None);
 }
 
 #[test]
@@ -416,11 +424,11 @@ fn the_proc_table_reads_ipv6_and_ipv4_written_as_ipv6() {
     ]
     .join("\n");
     assert_eq!(
-        owner::uid_in_table(&table, addr("[::1]:50000"), addr("[::1]:52011")),
+        uid_in_table(&table, addr("[::1]:50000"), addr("[::1]:52011")),
         Some(1002)
     );
     assert_eq!(
-        owner::uid_in_table(&table, addr("127.0.0.1:50001"), addr("127.0.0.1:52011")),
+        uid_in_table(&table, addr("127.0.0.1:50001"), addr("127.0.0.1:52011")),
         Some(1003)
     );
 }
@@ -436,18 +444,51 @@ fn the_proc_table_passes_over_lines_it_cannot_read() {
         proc_row(2, "127.0.0.1:50000", "127.0.0.1:52011", "01", 1004),
     ]
     .join("\n");
-    assert_eq!(owner::uid_in_table(&table, peer, local), Some(1004));
-    assert_eq!(owner::uid_in_table("", peer, local), None);
-    assert_eq!(owner::uid_in_table(PROC_HEADER, peer, local), None);
+    assert_eq!(uid_in_table(&table, peer, local), Some(1004));
+    assert_eq!(uid_in_table("", peer, local), None);
+    assert_eq!(uid_in_table(PROC_HEADER, peer, local), None);
 }
 
 #[test]
-fn lsof_is_asked_about_the_connecting_end() {
+fn lsof_is_asked_once_about_all_the_connecting_ends() {
+    let v4 = |port: u16| (addr(&format!("127.0.0.1:{port}")), addr("127.0.0.1:52011"));
+    let mapped = (addr("[::ffff:127.0.0.1]:50002"), addr("[::ffff:127.0.0.1]:52011"));
+    let v6 = (addr("[::1]:50000"), addr("[::1]:52011"));
     assert_eq!(
-        owner::lsof_args(addr("127.0.0.1:50000")),
-        ["-nP", "-a", "-iTCP@127.0.0.1:50000", "-sTCP:ESTABLISHED", "-Fun"]
+        owner::lsof_args(&[v4(50000), v4(50001), mapped]),
+        ["-nP", "-a", "-iTCP@127.0.0.1", "-sTCP:ESTABLISHED", "-Fun"]
     );
-    assert_eq!(owner::lsof_args(addr("[::1]:50000"))[2], "-iTCP@[::1]:50000");
+    assert_eq!(
+        owner::lsof_args(&[v6, v4(50000)]),
+        [
+            "-nP",
+            "-a",
+            "-iTCP@127.0.0.1",
+            "-iTCP@[::1]",
+            "-sTCP:ESTABLISHED",
+            "-Fun"
+        ]
+    );
+}
+
+#[test]
+fn one_lookup_tells_each_connection_its_owner() {
+    let local = addr("127.0.0.1:52011");
+    let ends = [50000, 50001, 50002].map(|p| (addr(&format!("127.0.0.1:{p}")), local));
+    let v4 = [
+        PROC_HEADER.to_string(),
+        proc_row(0, "127.0.0.1:50002", "127.0.0.1:52011", "01", 1002),
+    ]
+    .join("\n");
+    let v6 = [
+        PROC_HEADER.to_string(),
+        proc_row(0, "[::ffff:127.0.0.1]:50000", "[::ffff:127.0.0.1]:52011", "01", 1000),
+    ]
+    .join("\n");
+    assert_eq!(owner::uids_in_tables(&[v4, v6], &ends), [Some(1000), None, Some(1002)]);
+    let out = "p1\nu502\nf5\nn127.0.0.1:50002->127.0.0.1:52011\nf6\nn127.0.0.1:50000->127.0.0.1:52011\n";
+    assert_eq!(owner::uids_in_lsof(out, &ends), [Some(502), None, Some(502)]);
+    assert!(owner::owners(&[]).is_empty());
 }
 
 #[test]
@@ -456,16 +497,13 @@ fn lsof_output_gives_the_owner_of_the_connecting_end() {
                p200\nu502\nf5\nn127.0.0.1:50000->127.0.0.1:52011\n\
                p300\nu503\nf7\nn[::1]:50001->[::1]:52011\n";
     let local = addr("127.0.0.1:52011");
-    assert_eq!(owner::uid_in_lsof(out, addr("127.0.0.1:50000"), local), Some(502));
-    assert_eq!(
-        owner::uid_in_lsof(out, addr("[::1]:50001"), addr("[::1]:52011")),
-        Some(503)
-    );
-    assert_eq!(owner::uid_in_lsof(out, addr("127.0.0.1:50002"), local), None);
-    assert_eq!(owner::uid_in_lsof("", addr("127.0.0.1:50000"), local), None);
+    assert_eq!(uid_in_lsof(out, addr("127.0.0.1:50000"), local), Some(502));
+    assert_eq!(uid_in_lsof(out, addr("[::1]:50001"), addr("[::1]:52011")), Some(503));
+    assert_eq!(uid_in_lsof(out, addr("127.0.0.1:50002"), local), None);
+    assert_eq!(uid_in_lsof("", addr("127.0.0.1:50000"), local), None);
     // a user line that isn't a number belongs to no one
     let odd = "p200\nu+502\nf5\nn127.0.0.1:50000->127.0.0.1:52011\n";
-    assert_eq!(owner::uid_in_lsof(odd, addr("127.0.0.1:50000"), local), None);
+    assert_eq!(uid_in_lsof(odd, addr("127.0.0.1:50000"), local), None);
 }
 
 #[cfg(unix)]
@@ -508,10 +546,10 @@ fn a_connection_from_this_program_is_yours() {
         let (accepted, _) = listener.accept().unwrap();
         let (peer, local) = (accepted.peer_addr().unwrap(), accepted.local_addr().unwrap());
         assert_eq!(peer, client.local_addr().unwrap());
-        let who = owner::owner(peer, local);
+        let who = owner::owners(&[(peer, local)]).remove(0);
         assert!(who.is_some(), "{host}: no owner found");
         assert_eq!(who, owner::me(), "{host}");
-        assert!(owner::from_you(&accepted), "{host}");
+        assert_eq!(owner::from_you(&[accepted]), [true], "{host}");
     }
 }
 
@@ -545,7 +583,7 @@ fn a_connection_that_is_not_yours_is_closed_at_once() {
     };
     let link: Arc<dyn link::Link> = Arc::new(link::Datagram::new(ours.try_clone().unwrap()));
     let (stopped, stack) = std::sync::mpsc::channel();
-    let nobody: fn(&std::net::TcpStream) -> bool = |_| false;
+    let nobody: stack::Allow = |streams| vec![false; streams.len()];
     std::thread::spawn(move || stopped.send(stack::run(link, s, vec![forward], vec![listener], nobody)));
 
     let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -557,6 +595,74 @@ fn a_connection_that_is_not_yours_is_closed_at_once() {
         "the refused connection was forwarded: {:?}",
         String::from_utf8_lossy(&got)
     );
+
+    stop.store(true, Ordering::SeqCst);
+    far.join().unwrap();
+    if !cfg!(target_os = "macos") {
+        ours.shutdown(std::net::Shutdown::Both).unwrap();
+    }
+    assert!(
+        stack
+            .recv_timeout(Duration::from_secs(10))
+            .expect("stack went on")
+            .is_ok()
+    );
+}
+
+/// Someone opens many connections and each lookup is slow (lsof): yours, the last one, still gets through at once,
+/// and only yours.
+#[cfg(unix)]
+#[test]
+fn a_crowd_of_connections_doesnt_hold_yours_up() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixDatagram;
+    use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+    use std::time::{Duration, Instant};
+
+    static YOURS: AtomicU16 = AtomicU16::new(0);
+    let slow: stack::Allow = |streams| {
+        std::thread::sleep(Duration::from_millis(300));
+        let yours = YOURS.load(Ordering::SeqCst);
+        streams
+            .iter()
+            .map(|s| s.peer_addr().is_ok_and(|p| p.port() == yours))
+            .collect()
+    };
+    let (ours, theirs) = UnixDatagram::pair().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let far = {
+        let stop = stop.clone();
+        std::thread::spawn(move || far_side::run(&far_side::Datagram::new(theirs), stop))
+    };
+    let (listener, port) = bound();
+    let forward = Forward {
+        local: port,
+        host: "login".into(),
+        port: 22,
+    };
+    let s = Settings {
+        address: Ipv4Addr::new(10, 9, 0, 10),
+        mtu: 1300,
+        dns: vec![Ipv4Addr::new(10, 9, 0, 53)],
+        domains: vec!["example.edu".into()],
+        keepalive: Some(30),
+    };
+    let link: Arc<dyn link::Link> = Arc::new(link::Datagram::new(ours.try_clone().unwrap()));
+    let (stopped, stack) = std::sync::mpsc::channel();
+    std::thread::spawn(move || stopped.send(stack::run(link, s, vec![forward], vec![listener], slow)));
+
+    let crowd: Vec<_> = (0..30)
+        .map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap())
+        .collect();
+    let began = Instant::now();
+    let c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    YOURS.store(c.local_addr().unwrap().port(), Ordering::SeqCst);
+    c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut line = String::new();
+    BufReader::new(c).read_line(&mut line).unwrap();
+    assert_eq!(line, "SSH-2.0-far-side\r\n");
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed()); // one by one: 30 x 0.3 s first
+    drop(crowd);
 
     stop.store(true, Ordering::SeqCst);
     far.join().unwrap();

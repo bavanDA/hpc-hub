@@ -123,15 +123,21 @@ class _Proxy:
             if self._closed:
                 client.close()
                 return
-            if not loopback.sock_from_you(client, "key page proxy"):
-                _answer(client, b"403 Forbidden")
+            # its owner is looked up, and it is answered, beside this loop: the next connection doesn't wait for it
+            try:
+                threading.Thread(target=self._take, args=(client,), daemon=True).start()
+            except RuntimeError:  # quiet: no thread to be had; the browser sees it closed and tries again
                 client.close()
-                continue
-            if not self._slots.acquire(blocking=False):
-                _answer(client, b"503 Service Unavailable")
-                client.close()
-                continue
-            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    def _take(self, client: socket.socket) -> None:
+        if not loopback.sock_from_you(client, "key page proxy"):
+            _answer(client, b"403 Forbidden")
+            client.close()
+        elif not self._slots.acquire(blocking=False):
+            _answer(client, b"503 Service Unavailable")
+            client.close()
+        else:
+            self._handle(client)
 
     def _head(self, client: socket.socket) -> tuple[bytes, bytes] | None:
         """The CONNECT header and whatever the browser sent after it, within TIMEOUT and HEAD_MAX; None: it
