@@ -16,6 +16,7 @@ const LINE = 24
  * on its row when the real height comes (keepPlace.ts). */
 export function guess(it: Item): number {
   if (it.kind === 'tool') return ROW_GAP + (it.todos ? 46 + it.todos.length * 24 : 42) + (it.plan ? textual(it.plan, 100) + 25 : 0)
+  if (it.kind === 'note' && it.text.includes('\n')) return ROW_GAP + 22 + it.text.split('\n').length * 19.5  // Printed.tsx's
   if (it.kind === 'command' || it.kind === 'note') return ROW_GAP + 20
   return ROW_GAP + (it.kind === 'user' ? textual(it.text, 75) + 22 : textual(it.text, 100))
 }

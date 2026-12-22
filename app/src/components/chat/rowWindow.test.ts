@@ -38,3 +38,13 @@ describe('a row never drawn yet', () => {
     expect(it('note', 'x')).toBeLessThan(it('user', 'x'))
   })
 })
+
+describe('the guess for what a / command printed', () => {
+  it('grows with its rows, as Printed.tsx draws them: 60 rows of /context were taken for one', () => {
+    const note = (text: string) => guess({ kind: 'note', id: 'n', text })
+    const rows = (n: number) => Array.from({ length: n }, (_, i) => `row ${i}`).join('\n')
+    expect(note('Set model to opus')).toBe(ROW_GAP + 20)
+    expect(note(rows(60))).toBe(ROW_GAP + 22 + 60 * 19.5)
+    expect(note(rows(60)) - note(rows(10))).toBe(50 * 19.5)
+  })
+})
