@@ -5,15 +5,18 @@ import { paperDrafts, setPaperDraft } from '../code/drafts'
 
 export type Held = { path: string; text: string; saved: string; sha: string; eol: OpenedFile['eol']; readOnly: string
   sent: string[] }  // texts whose save got no answer: one of them may be on the cluster
+/** As it is stored: older are texts of earlier runs that weren't shown yet. */
+export type Stored = Held & { older?: Held[] }
 
 const EVERY = 500  // ms between two copies to the storage while you type
 const WAIT = 1500  // a storage that doesn't answer never keeps a paper, or the closing window, waiting
 
 const all = new Map<string, Held>()
 const changed = new Set<string>()
-const back = new Set<string>()  // from before the app was closed, and not shown yet
+const back = new Map<string, Held[]>()  // from before the app was closed, and not shown yet: newest first
 let timer: ReturnType<typeof setTimeout> | undefined
 let found: Promise<unknown> | undefined
+let waited: Promise<unknown> | undefined
 
 const soon = (p: Promise<unknown>) => Promise.race([p, new Promise((ok) => setTimeout(ok, WAIT))])
 const touch = (key: string) => {
@@ -25,28 +28,50 @@ const touch = (key: string) => {
 export async function keepNow(): Promise<void> {
   clearTimeout(timer)
   timer = undefined
-  const keys = [...changed]
-  changed.clear()
-  await soon(Promise.all(keys.map((key) => setPaperDraft(key, all.get(key)))))
+  await soon((found ??= find()).then(() => {  // never over text in the storage that wasn't read yet
+    const keys = [...changed]
+    changed.clear()
+    return Promise.all(keys.map((key) => {
+      const [first, ...older] = [all.get(key) ?? [], back.get(key) ?? []].flat()
+      return setPaperDraft(key, first && { ...first, older })
+    }))
+  }))
 }
 
 /** Text of an earlier run of the app, once. Its last save may have arrived without an answer, so it counts as sent. */
 const find = async () => {
-  for (const [key, o] of await paperDrafts()) {
-    if (all.has(key) || changed.has(key)) continue
-    all.set(key, { ...o, sent: [...o.sent.slice(-4), o.text] })
-    back.add(key)
+  for (const [key, { older = [], ...o }] of await paperDrafts()) {
+    back.set(key, [o, ...older].map((x) => ({ ...x, sent: [...x.sent.slice(-4), x.text] })))
   }
 }
 
 export const kept = {
   get: (key: string) => all.get(key),
-  entries: () => [...all.entries()],
+  /** Every file with unsaved text, also from before. */
+  paths: () => [...all, ...[...back].map(([key, [o]]) => [key, o!] as const)],
   set: (key: string, o: Held) => { all.set(key, o); touch(key) },
-  delete: (key: string) => { back.delete(key); if (all.delete(key)) touch(key) },
-  ready: () => soon(found ??= find()),
-  /** Whether to say that this file's text is from before: true once. */
-  isBack: (key: string) => back.delete(key),
+  delete: (key: string) => { if (all.delete(key)) touch(key) },
+  /** Resolves once the text from before is here, or the storage takes too long: then that text waits in back. */
+  ready: () => waited ??= soon(found ??= find()),
+  /** The text from before, to show now, if the file has no newer text that isn't saved. */
+  takeBack: (key: string): Held | undefined => {
+    const [o, ...older] = back.get(key) ?? []
+    if (!o || all.has(key)) return undefined
+    all.set(key, o)
+    if (older.length) back.set(key, older)
+    else back.delete(key)
+    return o
+  },
+  /** The file was deleted: none of its texts is needed any more. */
+  forget: (key: string) => { if (back.delete(key)) touch(key); kept.delete(key) },
+  /** The file has a new path. */
+  rename: (from: string, to: string, path: string) => {
+    const older = back.get(from)
+    kept.forget(from)
+    if (!older) return
+    back.set(to, [...older.map((o) => ({ ...o, path })), ...back.get(to) ?? []])
+    touch(to)
+  },
 }
 // a phone may end the app any time once it is out of sight
 if (typeof document !== 'undefined') {

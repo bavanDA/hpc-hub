@@ -119,12 +119,14 @@ export function openDocs(cluster: string, folder: string,
 
   async function read(n: number, path: string, line?: number, given?: string): Promise<string> {
     const fresh = given !== undefined
+    await kept.ready()
     await queues.get(keyOf(folder))
     if (n !== asked) return ''
+    const before = fresh ? undefined : kept.takeBack(keyOf(path))
     const mine = kept.get(keyOf(path))
     if (mine && !fresh) {
       show(mine, line)
-      if (kept.isBack(keyOf(path))) failed.back?.(path, mine.text)
+      if (before) failed.back?.(path, before.text)
       return ''
     }
     if (state.error) set({ error: '' })
@@ -170,7 +172,7 @@ export function openDocs(cluster: string, folder: string,
       const n = ++asked
       await kept.ready()
       if (n !== asked) return ''  // you left, or opened a file meanwhile
-      const left = kept.entries().find(([key, o]) => key === keyOf(o.path) && under(o.path, folder))
+      const left = kept.paths().find(([key, o]) => key === keyOf(o.path) && under(o.path, folder))
       return load(left ? left[1].path : first)
     },
     /** The editor's text now. of: the version it shows, so an editor that is being replaced can't change the next file. */
@@ -191,7 +193,7 @@ export function openDocs(cluster: string, folder: string,
     renamed: (path: string) => {
       if (!open) return
       const again = reading?.path === open.path ? reading : null
-      kept.delete(keyOf(open.path))
+      kept.rename(keyOf(open.path), keyOf(path), path)
       open.path = path
       show(open)
       note(open)
@@ -199,7 +201,7 @@ export function openDocs(cluster: string, folder: string,
     },
     /** The open file was deleted, with what you typed in it. */
     deleted: () => {
-      if (open) kept.delete(keyOf(open.path))
+      if (open) kept.forget(keyOf(open.path))
       open = null
       asked += 1
       set({ doc: null, dirty: false, conflict: null })

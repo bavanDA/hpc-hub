@@ -1,4 +1,4 @@
-import type { Held } from '../latex/kept'
+import type { Stored } from '../latex/kept'
 import { noted } from '../report/recent'
 import { isDirty, openFiles, subscribe, type OpenFile } from './store'
 
@@ -67,12 +67,12 @@ export async function allDrafts(): Promise<Draft[]> {
 }
 
 /** Papers keeps its unsaved files here too (latex/kept.ts), apart from Code's. */
-type PaperDraft = { paper: string; held: Held }
-export async function paperDrafts(): Promise<[string, Held][]> {
+type PaperDraft = { paper: string; held: Stored }
+export async function paperDrafts(): Promise<[string, Stored][]> {
   const all = (await run<(Draft | PaperDraft)[]>('readonly', (s) => s.getAll())) ?? []
   return all.flatMap((d) => 'paper' in d ? [[d.paper, d.held]] : [])
 }
-export async function setPaperDraft(paper: string, held?: Held): Promise<void> {
+export async function setPaperDraft(paper: string, held?: Stored): Promise<void> {
   const key = `paper\n${paper}`
   if (held) await run('readwrite', (s) => s.put({ paper, held }, key))
   else await run('readwrite', (s) => s.delete(key))

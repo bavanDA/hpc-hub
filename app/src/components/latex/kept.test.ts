@@ -1,8 +1,8 @@
 // The app is closed with unsaved text in a paper: the text is back in the next run, and saving it still asks when the
 // file changed meanwhile.
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false }))
+const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false, wait: 0 }))
 vi.mock('../../rpc', () => ({
   on: () => () => {},
   call: vi.fn(async (m: string, a: { path: string; text: string; base_sha: string }) => {
@@ -15,7 +15,11 @@ vi.mock('../../rpc', () => ({
   }),
 }))
 vi.mock('../code/drafts', () => ({
-  paperDrafts: async () => [...h.disk].map(([key, held]) => [key, JSON.parse(held)]),
+  paperDrafts: async () => {
+    const found = [...h.disk].map(([key, held]) => [key, JSON.parse(held)])
+    if (h.wait) await new Promise((ok) => setTimeout(ok, h.wait))
+    return found
+  },
   setPaperDraft: async (key: string, held?: object) => { if (held) h.disk.set(key, JSON.stringify(held)); else h.disk.delete(key) },
 }))
 
@@ -24,6 +28,7 @@ let back: string[] = []
 /** A new run of the app: nothing is left in memory. */
 async function run(folder = '/p') {
   vi.resetModules()
+  h.wait = 0
   const { openDocs } = await import('./openDoc')
   const { keepNow } = await import('./kept')
   const docs = openDocs('w', folder, { save: () => {}, read: () => {}, back: (path) => back.push(path) })
@@ -31,6 +36,7 @@ async function run(folder = '/p') {
   return { docs, quit: keepNow, type: (text: string) => docs.edit(text, docs.state().doc!.version) }
 }
 
+beforeAll(async () => { await import('./openDoc') }, 60_000)  // the first import can take seconds on a busy computer
 beforeEach(() => {
   Object.assign(h, { files: { [A]: 'one', [B]: 'two', '/q/a.tex': 'other' }, lost: false })
   h.disk.clear()
@@ -71,6 +77,44 @@ it('a save whose answer was lost is no question in the next run', async () => {
   expect(await next.docs.save()).toBe(true)
   expect(next.docs.state().dirty).toBe(false)
 })
+/** The next run, whose storage answers after ms. The file is opened from the list before that. */
+async function early(ms: number) {
+  vi.resetModules()
+  h.wait = ms
+  const { openDocs } = await import('./openDoc')
+  const { keepNow } = await import('./kept')
+  const docs = openDocs('w', '/p', { save: () => {}, read: () => {}, back: (path) => back.push(path) })
+  void docs.start(A)
+  await docs.load(A)
+  return { docs, quit: keepNow, type: (text: string) => docs.edit(text, docs.state().doc!.version) }
+}
+it('a file opened before the storage has answered still shows the text from before', async () => {
+  const first = await run()
+  first.type('mine')
+  await first.quit()
+  const next = await early(100)
+  expect([next.docs.text(), back]).toEqual(['mine', [A]])
+})
+it('text from before that comes too late waits for its turn, and what you typed instead stays too', async () => {
+  const first = await run()
+  first.type('mine')
+  await first.quit()
+  const next = await early(2000)
+  expect(next.docs.text()).toBe('one')
+  next.type('newer')
+  await next.quit()
+  const third = await run()
+  expect(third.docs.text()).toBe('newer')
+  expect(await third.docs.save()).toBe(true)
+  await third.quit()
+  back = []
+  await third.docs.load(A)
+  expect([third.docs.text(), back]).toEqual(['mine', [A]])
+  expect(await third.docs.save()).toBe(false)  // older than what is there now: a question
+  await third.docs.theirs()
+  await third.quit()
+  expect([third.docs.text(), h.disk.size]).toEqual(['newer', 0])
+}, 10_000)
 it('text that was given up, and a deleted file, do not come back', async () => {
   const first = await run()
   first.type('mine')
