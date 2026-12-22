@@ -492,6 +492,19 @@ def test_files_cut_off_on_their_way_leave_the_ones_that_are_there(lab, what):
     assert "--again" in (base / "job.sh").read_text()
 
 
+def test_two_clusters_with_one_home_folder_go_one_after_another_and_both_get_the_jobs(lab):
+    """The run's files are in the home folder: side by side, one cluster's jobs would go with the other's settings."""
+    assert lab.setup()["ok"]
+    lab.sessions["bouchet"].ssh.env = {**lab.sessions["bouchet"].ssh.env, "HOME": str(lab.home("expanse"))}
+    lab.sessions["bouchet"].cfg.profile = ComputeProfile(account="cd34", partition="day")
+    lab.run["clusters"][2]["folder"] = "~/work/genes"
+    out = lab.submit()
+    assert [len(out[c]["jobs"]) for c in ("expanse", "bouchet")] == [3, 3], out
+    for cid, account in (("expanse", "ab12"), ("bouchet", "cd34")):
+        log = lab.log(cid, "sbatch.log").splitlines()
+        assert len(log) == 3 and all(f"--account={account}" in line for line in log)
+
+
 def test_a_setup_cut_off_leaves_the_runs_files_as_they_were(lab):
     assert lab.setup()["ok"]
     ssh = lab.sessions["wulver"].ssh

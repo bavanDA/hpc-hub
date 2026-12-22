@@ -3,6 +3,7 @@ in the app (and while hpchub still waits), and every failure becomes an error an
 here (tests/multirun/test_end_to_end.py runs the real ones); its plan and run files are real."""
 
 import posixpath
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -57,8 +58,9 @@ class World:
                 return world.set_up(run, data, copy_chats)
 
             @staticmethod
-            def submit(sessions, run, say):
+            def submit(sessions, run, say, until=0.0):
                 world.calls.append(("submit", sorted(sessions), run["id"]))
+                world.until, world.visited = until, dict(visits.load())
                 return {"wulver": {"jobs": {"g07": "101"}, "watcher": "scrontab"}}
 
             @staticmethod
@@ -268,6 +270,15 @@ def test_submit_finds_the_run_in_the_project_and_says_its_size(world):
     assert "The run's agent: Claude on Wulver." in text
     assert world.did("submit") == [("submit", ["wulver", "yale"], "r3fa91c")]
     assert world.did("sent") == [("sent",)]  # its clusters without the agent are visited from now on
+
+
+def test_submit_ends_before_hpchub_gives_up_and_its_clusters_are_visited_already(world):
+    """The minutes you took to say yes count too. HPC Hub closed while it sends: the next one goes on with the rest."""
+    req = Request("a1", "submit", {"run": "r3fa91c"}, "/home/jdoe/proj", 1700000000.0, home="/home/jdoe")
+    req.since = time.monotonic() - 300
+    assert handlers.handle(req, "wulver", world.ctx)["ok"]
+    assert 200 < world.until - time.monotonic() <= 240
+    assert world.visited["r3fa91c"]["clusters"] == ["yale"]
 
 
 def test_submit_counts_only_the_copies_that_fit(world):

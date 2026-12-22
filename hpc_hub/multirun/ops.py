@@ -9,7 +9,9 @@ import posixpath
 import re
 import shlex
 import subprocess
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from ..agents.ask_all import shell_path
@@ -50,13 +52,20 @@ def _run(s: Any, cmd: str, timeout: float = TIMEOUT) -> subprocess.CompletedProc
     return s.ssh.run(cmd, timeout=timeout)
 
 
-def _feed(s: Any, script: str, files: dict[str, str] | bytes) -> subprocess.CompletedProcess:
-    """_run for a script that takes files from its stdin (run_files.RECEIVE_SH), or other data: the command itself is
-    one argument on the cluster, at most 128 KiB."""
-    data = files if isinstance(files, bytes) else run_files.packed(files)
-    res = remote_fs.fed(s.ssh, script, [str(len(data))], data, TIMEOUT)
+def _feed(s: Any, script: str, files: dict[str, str], timeout: float = TIMEOUT) -> subprocess.CompletedProcess:
+    """_run for a script that takes files from its stdin (run_files.RECEIVE_SH): the command itself is one argument on
+    the cluster, at most 128 KiB."""
+    data = run_files.packed(files)
+    res = remote_fs.fed(s.ssh, script, [str(len(data))], data, timeout)
     return subprocess.CompletedProcess(res.args, res.returncode, res.stdout.decode("utf-8", "replace"),
                                        res.stderr.decode("utf-8", "replace"))
+
+
+def _why(e: BaseException) -> str:
+    """message(e), but a time limit's own words show the whole command."""
+    if isinstance(e, subprocess.TimeoutExpired):
+        return t("backend.multirun.noAnswer", seconds=round(e.timeout))
+    return message(e)
 
 
 def _cluster(run: dict, cid: str) -> dict:
@@ -240,7 +249,7 @@ def setup(sessions: dict[str, Any], run: dict, source: str, data: str, copy_chat
         res = _feed(s, source_script(run, src_c["folder"]), run_files.repo_files(run, plan))
     except (OSError, subprocess.SubprocessError) as e:
         out["clusters"][source] = {"ok": False, "text": t("backend.multirun.unreachable", cluster=name,
-                                                          error=message(e))}
+                                                          error=_why(e))}
         return out
     kv = _kv(res.stdout)
     out.update(big_files=kv.get("big", []), ignored=kv.get("ignored", []), branch=_one(kv, "branch"),
@@ -270,7 +279,7 @@ def _clone_one(s: Any, c: dict, url: str, say: Say) -> dict:
     try:
         res = _run(s, clone_script(c["folder"], url))
     except (OSError, subprocess.SubprocessError) as e:
-        return {"ok": False, "text": t("backend.multirun.unreachable", cluster=name, error=message(e))}
+        return {"ok": False, "text": t("backend.multirun.unreachable", cluster=name, error=_why(e))}
     kv = _kv(res.stdout)
     if _one(kv, "ok") != "yes":
         if not _one(kv, "error"):
@@ -306,8 +315,19 @@ def prepare_script(run: dict, cid: str) -> str:
         'url=$(git -C "$F" remote get-url origin 2>/dev/null) || fail no-project',
         'out=$(git -C "$F" pull -q --ff-only 2>&1) || echo "pull=$(printf \'%s\' "$out" | tr \'\\n\' \' \')"',
         PRIVATE_HOME + ' && mkdir -p "$B/logs"',
-        'if [ -d "$S/.git" ]; then out=$(git -C "$S" pull -q --rebase 2>&1) || fail sync "$out"',
-        f'else out=$(git clone -q --single-branch -b {run_files.BRANCH} "$url" "$S" 2>&1) || fail sync "$out"; fi',
+        f'R="$S/{run_files.folder(rid)}"',
+        # through the run's own scripts when they are there: other scripts of the run may be at work in the clone (then
+        # they bring it up to date), and one that was cut off may have left lines to commit
+        'if [ -f "$R/bin/common.sh" ]; then',
+        f"  out=$( (RUN={rid}; CL={shlex.quote(cid)}; BASE=$B; HPCHUB_LOCK_WAIT=20",
+        '    . "$R/bin/common.sh"; trap unlock EXIT; trap "exit 1" HUP INT TERM',
+        '    if lock; then pull || g pull -q --rebase; fi) 2>&1) || fail sync "$out"',
+        'elif [ -d "$S/.git" ]; then out=$(git -C "$S" pull -q --rebase 2>&1) || fail sync "$out"',
+        # it takes its place whole: another window may submit the same run now, or this one be cut off
+        'else n="$B/.sync-$$"',
+        '  find "$B" -maxdepth 1 -type d -name ".sync-*" -mmin +1440 -exec rm -rf {} + 2>/dev/null',
+        f'  out=$(git clone -q --single-branch -b {run_files.BRANCH} "$url" "$n" 2>&1) || fail sync "$out"',
+        '  out=$(mv -T "$n" "$S" 2>&1) || { rm -rf "$n"; [ -d "$S/.git" ] || fail sync "$out"; }; fi',
         f'[ -f "$S/{run_files.folder(rid)}/run.json" ] || fail no-run',
         # scrontab -l: 0 with entries, an error naming no crontab when there are none, or it is off here
         'if command -v scrontab >/dev/null 2>&1; then s=$(scrontab -l 2>&1 </dev/null); rc=$?; '
@@ -359,22 +379,64 @@ def install_scrontab_command(run_id: str, entry: str) -> str:
             f"echo scrontab > {b}/watcher && echo watcher=scrontab")
 
 
-def submit(sessions: dict[str, Any], run: dict, say: Say) -> dict:
+def watch_job_command(run_id: str) -> str:
+    """The watcher as a job, unless this run's is in the queue already (the run was submitted before)."""
+    b, name = run_files.base(run_id), run_files.watcher_name(run_id)
+    return (f"cd {b} && q=$(squeue -h -u \"${{USER:-$(id -un)}}\" -o '%i|%j|%T' </dev/null) && "
+            f"id=$(printf '%s\\n' \"$q\" | awk -F'|' -v n={name} '$2 == n {{print $1; exit}}') && "
+            '{ [ -n "$id" ] || id=$(sbatch --parsable watch-job.sh </dev/null); } && id=${id%%;*} && '
+            'echo "job:$id" > watcher && echo "watcher=job:$id"')
+
+
+SUBMIT_TIME = 540.0  # seconds for a whole submit: hpchub waits 600 (hpchub WAIT) for its answer
+SEND_TIME = 200  # seconds of sbatch on one cluster; what is left goes in the next rounds of bin/tidy.sh
+SEND_LEAST = 20  # also when the time for the whole submit is nearly over
+END_TIME = 60  # seconds kept for what follows the last sbatch: the push to GitHub, the watcher, the answer
+SENT = "@@sent"  # the send command came to its end
+# a number of the home folder's own, made the first time: clusters that share a home folder share the run's files too
+HOME_ID = (PRIVATE_HOME + ' && cd "$HOME/.hpc-hub" && { [ -s home-id ] || { n=$(mktemp home-id-XXXXXX) && '
+           "od -An -N16 -tx1 /dev/urandom | tr -d ' \\n' > \"$n\" && { ln \"$n\" home-id 2>/dev/null; "
+           'rm -f "$n"; }; }; }; echo "home_id=$(cat home-id)"')
+
+
+def submit(sessions: dict[str, Any], run: dict, say: Say, until: float = 0.0) -> dict:
     """sbatch every job on every cluster of the run, in its order and with its nice, then start the watcher on the
-    agent's cluster. Returns {cluster id: {"jobs": {job: slurm id}, "later": [jobs the queue didn't take: they go
-    when there is room (bin/tidy.sh)], "watcher": "scrontab" | "job:<id>" | "" (the agent is elsewhere),
-    "error": ""}}."""
+    agent's cluster. The clusters go side by side, within one time limit for all of them (until, in time.monotonic's
+    seconds). Returns {cluster id: {"jobs": {job: slurm id}, "later": [jobs that didn't go yet, for a full queue or for
+    the time: they go in bin/tidy.sh's rounds], "watcher": "scrontab" | "job:<id>" | "" (the agent is elsewhere),
+    "error": ""}}. Again for the same run: it goes on from there, and no job goes twice."""
     run = run_files.normalized(run)
     plan = run_files.plan_of(run)
-    out = {}
-    for entry in plan["clusters"]:
-        # Jobs here off: no job goes there, but it gets the sync clone, and the watcher where the agent is
-        if entry["eligible"] or entry.get("jobs") is False:
-            out[entry["id"]] = _submit_one(sessions.get(entry["id"]), run, plan, entry, say)
-    return out
+    until = until or time.monotonic() + SUBMIT_TIME
+    # Jobs here off: no job goes there, but it gets the sync clone, and the watcher where the agent is
+    entries = [e for e in plan["clusters"] if e["eligible"] or e.get("jobs") is False]
+    if not entries:
+        return {}
+
+    def home(entry: dict) -> str:
+        s = sessions.get(entry["id"])
+        try:
+            return _one(_kv(_run(s, HOME_ID, _left(until, 60)).stdout), "home_id") if s else ""
+        except (OSError, subprocess.SubprocessError):  # quiet: it doesn't answer, and _submit_one says so
+            return ""
+
+    with ThreadPoolExecutor(len(entries), thread_name_prefix="multirun-submit") as pool:
+        groups: dict[str, list[dict]] = {}
+        for entry, found in zip(entries, pool.map(home, entries), strict=True):
+            groups.setdefault(found or f"cluster {entry['id']}", []).append(entry)
+
+        def send(group: list[dict]) -> dict:  # one home folder: one after another, as each writes the same files
+            return {e["id"]: _submit_one(sessions.get(e["id"]), run, plan, e, say, until) for e in group}
+        done = {cid: r for part in pool.map(send, groups.values()) for cid, r in part.items()}
+    return {e["id"]: done[e["id"]] for e in entries}
 
 
-def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
+def _left(until: float, most: float = TIMEOUT) -> float:
+    """The time limit of one command of a submit: what is left of the whole, but never so little that it can't run."""
+    return min(most, max(30.0, until - time.monotonic()))
+
+
+def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say, until: float) -> dict:
     cid, rid = entry["id"], run["id"]
     c = _cluster(run, cid)
     name = _name(s, c)
@@ -385,7 +447,7 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
         return res_out
     say(t("backend.multirun.submit.cluster", cluster=name))
     try:
-        kv = _kv(_run(s, prepare_script(run, cid)).stdout)
+        kv = _kv(_run(s, prepare_script(run, cid), _left(until)).stdout)
         if _one(kv, "ok") != "yes":
             res_out["error"] = _error(kv, name, c["folder"], run=rid)
             return res_out
@@ -397,51 +459,103 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
         small = run_files.watch_profile(run, cid, s.cfg.profile, _whole_nodes(cid, profile.partition))
         if watched and not scron:
             files["watch-job.sh"] = run_files.watch_job_script(rid, cid, small, _longest_minutes(cid, small), home)
-        put = _feed(s, f'{run_files.RECEIVE_SH}receive_files "$1" && put_files {run_files.base(rid)}', files)
+        put = _feed(s, f'{run_files.RECEIVE_SH}receive_files "$1" && put_files {run_files.base(rid)}', files,
+                    _left(until))
         if put.returncode != 0:
             res_out["error"] = t("backend.multirun.error.writeFailed", cluster=name,
                                  error=_tail(put.stderr) or f"exit {put.returncode}")
             return res_out
-        if entry["order"]:  # none with Jobs here off: send.sh never runs there
-            _send(s, rid, cid, name, entry["order"], res_out, say)
-        if not watched:
-            return res_out
-        if scron:
-            w = _kv(_run(s, install_scrontab_command(rid, run_files.scrontab_entry(rid, cid, small, home))).stdout)
-            res_out["watcher"] = _one(w, "watcher")
-        else:
-            b = run_files.base(rid)
-            w = _run(s, f'cd {b} && id=$(sbatch --parsable watch-job.sh </dev/null) && id=${{id%%;*}} && '
-                        f'echo "job:$id" > watcher && echo "watcher=job:$id"')
-            res_out["watcher"] = _one(_kv(w.stdout), "watcher")
-            if not res_out["watcher"]:
-                res_out["error"] = res_out["error"] or t("backend.multirun.error.watcherFailed", cluster=name,
-                                                         error=_tail(w.stderr) or f"exit {w.returncode}")
-        if not res_out["watcher"] and not res_out["error"]:
-            res_out["error"] = t("backend.multirun.error.watcherFailed", cluster=name, error="scrontab")
+        watcher = "" if not watched else install_scrontab_command(
+            rid, run_files.scrontab_entry(rid, cid, small, home)) if scron else watch_job_command(rid)
+        _send(s, rid, cid, name, entry["order"], watcher, res_out, say, until)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
-        res_out["error"] = t("backend.multirun.unreachable", cluster=name, error=message(e))
+        res_out["error"] = t("backend.multirun.unreachable", cluster=name, error=_why(e))
     return res_out
 
 
-def _send(s: Any, rid: str, cid: str, name: str, order: list[str], res_out: dict, say: Say) -> None:
-    """The cluster's jobs into its queue (bin/send.sh): res_out's "jobs", "later" and "error"."""
-    send = f"set -f; sh {run_files.sync_bin(rid)}/send.sh {rid} {shlex.quote(cid)} $(cat)"  # names hold no space
-    sent = _feed(s, send, "\n".join(order).encode())
-    why = ""
-    for line in sent.stdout.splitlines():
-        parts = line.split(" ", 2)
-        if parts[0] == "ok" and len(parts) == 3:
-            res_out["jobs"][parts[1]] = parts[2].strip()
-        elif parts[0] == "fail" and len(parts) >= 2:
-            why = parts[2].strip() if len(parts) == 3 else ""
-    res_out["later"] = [j for j in order if j not in res_out["jobs"]]
-    if not res_out["jobs"]:
+def send_command(run_id: str, cid: str, seconds: int) -> str:
+    """bin/send.sh for all of the cluster's jobs, no sbatch after these seconds. The scripts of a run that an older HPC
+    Hub set up want the names, and send again what is in the queue: those are left out here."""
+    b, d = run_files.sync_bin(run_id), run_files.base(run_id)
+    order = f"{d}/sync/{run_files.folder(run_id)}/order/{shlex.quote(cid)}"
+    return "\n".join([
+        "trap : PIPE",  # nobody reads the answer any more: what comes next is still done
+        f"export HPCHUB_SEND_UNTIL=$(( $(date +%s) + {int(seconds)} ))",
+        f"if grep -q HPCHUB_SEND_UNTIL {b}/send.sh; then",
+        f"  sh {b}/send.sh {run_id} {shlex.quote(cid)} </dev/null; code=$?",
+        "elif q=$(squeue -h -u \"${USER:-$(id -un)}\" -o '%i|%j|%T' </dev/null); then",
+        f"  printf '%s\\n' \"$q\" | awk -F'|' -v p={run_files.JOB_PREFIX}{run_id}- "
+        "'index($2, p) == 1 {print \"ok\", substr($2, length(p) + 1), $1}' | grep -v '^ok watch '",
+        f"  set -f; set -- $(printf '%s\\n' \"$q\" | awk -F'|' -v p={run_files.JOB_PREFIX}{run_id}- "
+        "'f == 1 {there[$2] = 1; next} {split($0, a, \" \"); if (a[1] != \"\" && !((p a[1]) in there)) print a[1]}' "
+        f"f=1 - f=2 {order})",
+        f"  code=0; [ $# -eq 0 ] || {{ sh {b}/send.sh {run_id} {shlex.quote(cid)} \"$@\" </dev/null; code=$?; }}",
+        "else code=1; fi",
+        "unset HPCHUB_SEND_UNTIL",
+        f"echo {SENT}",
+    ])
+
+
+def _sent_so_far(s: Any, rid: str) -> dict[str, str] | None:
+    """{job: slurm id} of what the cluster has, after a send that broke off (None: it doesn't answer)."""
+    try:
+        res = _run(s, f"cd {run_files.base(rid)} && grep -r '' sent </dev/null; echo {SENT}", timeout=20)
+    except (OSError, subprocess.SubprocessError):  # quiet: the send's own error is shown
+        return None
+    lines = res.stdout.splitlines()
+    if SENT not in lines:
+        return None
+    found = (line.removeprefix("sent/").partition(":") for line in lines if line.startswith("sent/"))
+    return {job: sid.strip() for job, _, sid in found}
+
+
+def _send(s: Any, rid: str, cid: str, name: str, order: list[str], watcher: str, res_out: dict, say: Say,
+          until: float) -> None:
+    """The cluster's jobs into its queue (bin/send.sh), then its watcher, in one command: with the connection or HPC Hub
+    gone, the cluster still does both. Fills in res_out."""
+    code, broke, out, err = 0, "", "", ""
+    if order or watcher:  # neither with Jobs here off and the agent elsewhere
+        seconds = int(max(SEND_LEAST, min(SEND_TIME, until - time.monotonic() - END_TIME)))
+        send = send_command(rid, cid, seconds) if order else f"code=0; echo {SENT}"
+        try:
+            res = _run(s, f"{send}\n{watcher or ':'}\nexit $code", max(seconds + 30.0, _left(until)))
+            code, out, err = res.returncode, res.stdout, res.stderr
+            broke = "" if SENT in out.splitlines() else _tail(err) or f"exit {code}"
+        except (OSError, subprocess.SubprocessError) as e:
+            broke = _why(e)
+    why, busy, off = "", False, set()
+    for line in out.splitlines():
+        word, _, rest = line.partition(" ")
+        job, _, text = rest.partition(" ")
+        if word == "ok" and text:
+            res_out["jobs"][job] = text.strip()
+        elif word == "off":  # another cluster has it, or it is done
+            off.add(job)
+        elif word in ("fail", "wait"):
+            why = text.strip()
+        busy = busy or line == "busy"
+    if broke:
+        so_far = _sent_so_far(s, rid) or {}
+        res_out["jobs"].update({j: so_far[j] for j in order if j in so_far})
+    n = len(res_out["jobs"])
+    res_out["later"] = [j for j in order if j not in res_out["jobs"] and j not in off]
+    rest_n = len(res_out["later"])
+    if broke:
+        res_out["error"] = t("backend.multirun.submit.brokeOff", cluster=name, error=broke, n=n)
+        return
+    if busy:
+        res_out["error"] = t("backend.multirun.submit.busy", cluster=name, n=n)
+    elif rest_n and not n:  # the watcher still starts, and they go when the queue takes them
         res_out["error"] = t("backend.multirun.submit.noneSent", cluster=name,
-                             error=why or _tail(sent.stderr) or f"exit {sent.returncode}")
-        # the watcher still starts, and they go when the queue takes them
-    elif res_out["later"]:
-        say(t("backend.multirun.submit.queueFull", cluster=name, n=len(res_out["jobs"]), rest=len(res_out["later"])))
+                             error=why or _tail(err) or f"exit {code}")
+    elif rest_n:
+        key = "queueFull" if why else "timeUp"
+        say(t(f"backend.multirun.submit.{key}", cluster=name, n=n, rest=rest_n))
+    if watcher:
+        res_out["watcher"] = _one(_kv(out), "watcher")
+        if not res_out["watcher"] and not res_out["error"]:
+            res_out["error"] = t("backend.multirun.error.watcherFailed", cluster=name,
+                                 error=_tail(err) or "scrontab")
 
 
 # ---------------------------------------------------------------- status
@@ -601,7 +715,7 @@ def status(sessions: dict[str, Any], run_id: str, folder_by_cluster: dict[str, s
             looks[cid] = parse_status(_run(s, status_script(run_id, folder, cid), timeout=60).stdout)
             answered[cid] = {"answered": True, "error": ""}
         except (OSError, subprocess.SubprocessError) as e:
-            why = t("backend.multirun.unreachable", cluster=_name(s, {"id": cid}), error=message(e))
+            why = t("backend.multirun.unreachable", cluster=_name(s, {"id": cid}), error=_why(e))
             answered[cid] = {"answered": False, "error": why}
     shared = next((x for x in looks.values() if x["run"]), None) or {"run": None, "claims": {}, "order": {},
                                                                       "caps": {}, "notes": ""}
@@ -675,7 +789,9 @@ def set_cap(s: Any, run: dict, cid: str, cap: int | None) -> dict:
 def tidy(s: Any, run_id: str, cid: str) -> str:
     """One round of bin/tidy.sh on a cluster without the agent: "open", "done", "stopped", or "" when it didn't say
     (no run there, or the cluster didn't answer as it should)."""
-    res = _run(s, f"sh {run_files.sync_bin(run_id)}/tidy.sh {run_id} {shlex.quote(cid)} </dev/null", timeout=180)
+    # it stops sending in time to push and answer; thousands of jobs go over several rounds
+    res = _run(s, f"HPCHUB_SEND_UNTIL=$(( $(date +%s) + 110 )) sh {run_files.sync_bin(run_id)}/tidy.sh {run_id} "
+                  f"{shlex.quote(cid)} </dev/null", timeout=180)
     return _one(_kv(res.stdout), "state")
 
 
@@ -707,7 +823,7 @@ def stop(sessions: dict[str, Any], run: dict, say: Say) -> dict:
             res = _run(s, stop_command(run["id"], cid), timeout=120)
         except (OSError, subprocess.SubprocessError) as e:
             out[cid] = {"ok": False, "cancelled": {},
-                        "error": t("backend.multirun.unreachable", cluster=name, error=message(e))}
+                        "error": t("backend.multirun.unreachable", cluster=name, error=_why(e))}
             continue
         cancelled = {p[1]: p[2] for line in res.stdout.splitlines()
                      if len(p := line.split()) == 3 and p[0] == "cancelled"}

@@ -11,7 +11,10 @@ R=$(cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 1
 BASE=${HPCHUB_BASE:-$HOME/.hpc-hub/runs/$RUN}
 PREFIX="hpc-hub-run-$RUN-"
 mkdir -p "$BASE"
-touch "$BASE/stopped"
+touch "$BASE/stopped"  # a send still at work ends at its next job (submit.sh)
+trap 'unlock' EXIT
+trap 'exit 1' HUP INT TERM
+trap ':' PIPE
 locked=0
 if lock; then locked=1; pull || say "git pull failed"; fi
 code=0
@@ -30,7 +33,7 @@ while IFS= read -r line; do
     if scancel "$id" </dev/null; then
       echo "cancelled $job $id"
       [ "$locked" = 1 ] && event cancelled "$job" "job $id: stopped"
-      rm -f "$BASE/ids/$job"
+      rm -f "$BASE/ids/$job" "$BASE/sent/$job"  # submitted again, it goes again
     else
       code=1
     fi

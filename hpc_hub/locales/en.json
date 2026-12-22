@@ -7975,6 +7975,7 @@
       "reportsReadme": "When a job fails, HPC Hub saves the last 80 lines of its output here, one file for each failure. It does this because the repository was private when the run was set up.",
       "notConnected": "{cluster} isn't connected",
       "unreachable": "{cluster} didn't answer: {error}",
+      "noAnswer": "no answer in {seconds} seconds",
       "setup": {
         "repo": "Putting the project on GitHub from {cluster}",
         "clone": "Getting the project on {cluster}",
@@ -7984,6 +7985,9 @@
       "submit": {
         "cluster": "Sending the jobs on {cluster}",
         "queueFull": "{cluster} took {n} jobs now. The other {rest} go when there is room",
+        "timeUp": "{cluster} has {n} jobs in its queue so far. The other {rest} follow over the next minutes",
+        "busy": "{cluster} is still working on an earlier step of this run. It has {n} jobs in its queue so far, and the others follow over the next minutes",
+        "brokeOff": "{cluster} didn't answer to the end: {error}. It has {n} jobs in its queue so far. Submit the run again to go on from there: no job is sent twice",
         "noneSent": "{cluster} took no jobs yet: {error}. HPC Hub tries again every few minutes while it is open"
       },
       "stop": {

@@ -8,14 +8,16 @@ import re
 import shlex
 import subprocess
 import threading
+import time
 import weakref
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import BinaryIO
 
 from ..core import applog, ssh_bridge, stall
 from ..core.paths import no_window
-from ..core.ssh import SshMaster
+from ..core.ssh import REFUSED, REFUSED_WAITS, SshMaster
 from ..core.text import t
 from . import transfer
 
@@ -363,11 +365,18 @@ def _piped(code: int, out: bytes, err: bytes) -> str:
 
 def fed(ssh: SshMaster, script: str, args: list[str], data: bytes, timeout: float = 300
         ) -> subprocess.CompletedProcess[bytes]:
-    """Run a bash script on the cluster with args, data on its stdin."""
+    """Run a bash script on the cluster with args, data on its stdin. As SshMaster.run does, it waits for one of the
+    login's free sessions, and tries again when the server has none left (nothing ran then)."""
     cmd = f"bash -c {q(script)} _ " + " ".join(q(a) for a in args)
-    argv = ssh.node_argv(cmd)
-    return subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=ssh_bridge.env_for(argv),
-                          **no_window())
+    for wait in (*REFUSED_WAITS, None):
+        argv = ssh.node_argv(cmd)
+        with getattr(ssh, "_plain", None) or nullcontext():
+            res = subprocess.run(argv, input=data, capture_output=True, timeout=timeout,
+                                 env=ssh_bridge.env_for(argv), **no_window())
+        if wait is None or REFUSED.encode() not in res.stderr:
+            break
+        time.sleep(wait)
+    return res
 
 
 def pipe(ssh: SshMaster, script: str, args: list[str], data: bytes, timeout: float = 300) -> str:

@@ -48,6 +48,9 @@ lock() {  # every job of this run on this cluster shares the sync clone: one git
     sleep 0.5
   done
   LOCKED=1
+  # a git that was killed leaves its own lock, and only the holder of ours runs git here
+  if [ -f "$TOP/.git/index.lock" ]; then find "$TOP/.git/index.lock" -mmin +10 -exec rm -f {} + 2>/dev/null; fi
+  return 0
 }
 
 unlock() {
@@ -76,7 +79,9 @@ HOOKS
   timeout "${HPCHUB_GIT_TIME:-120}" git -C "$dir" -c core.hooksPath=/dev/null "$@"
 )
 
-g() {  # git in the sync clone; your own name on its commits when git knows it, else HPC Hub's
+g() {  # git in the sync clone; your own name on its commits when git knows it, else HPC Hub's. It keeps the lock's time
+  # up to date, so a script still at work is never taken for one that died
+  if [ "${LOCKED:-}" = 1 ]; then touch -c "$LOCK" 2>/dev/null; fi
   no_hooks "$TOP" "$@"
 }
 
@@ -107,6 +112,12 @@ pull() {  # the others' claims, events and notes. 1 when git didn't answer
       fi
       return 0
     fi
+  elif [ -n "$(g status --porcelain 2>/dev/null)" ]; then
+    # a script that was cut off left lines it didn't commit, and git pulls into a clean folder only. A claim is pushed
+    # at once or dropped, so one left like that is dropped
+    g checkout -q HEAD -- "$R/claims" 2>/dev/null
+    g clean -fdq -- "$R/claims" 2>/dev/null
+    commit "left over on $CL" >/dev/null && [ -z "$(g status --porcelain 2>/dev/null)" ] && pull && return 0
   fi
   return 1
 }
@@ -129,7 +140,7 @@ push_or_drop() {  # the last commit (a claim) goes out now, or it is taken back:
 }
 
 fixes() {  # fixes <job>: how many times it was fixed, which is its round
-  grep -F " fixed $1 " "$R/events.log" 2>/dev/null | sort -u | wc -l | tr -dc 0-9
+  awk -v j="$1" '$3 == "fixed" && $4 "" == j "" && !seen[$0]++ {n++} END {print n + 0}' "$R/events.log" 2>/dev/null
 }
 
 owner() {  # owner <job>: the cluster that has it, "" when none does or the job was fixed since
@@ -207,28 +218,79 @@ capped() {  # 0 when this cluster reached its SU cap: no new job starts here. Wo
   [ "$CAPPED" = yes ]
 }
 
-send() {  # send <kind> <job...>: sbatch each through this cluster's submit.sh (made by HPC Hub), in order, and log
-  # <kind> (submitted, resubmitted). Prints "ok <job> <id>" or "fail <job> <why>"; stops at the first that Slurm
-  # turns down (a full queue: tidy.sh sends the rest later), or "capped <job>" for the first when this cluster reached
-  # its SU cap (2: none went). A job not in order/<cluster> never goes: none there with Jobs here off. The caller
-  # holds the lock and commits.
+settle() {  # what an earlier send that was cut off didn't note: noted now, when Slurm took the job. The caller holds the
+  # lock
+  if [ -n "$(ls "$BASE/sending/$CL" 2>/dev/null)" ]; then sh "$BASE/submit.sh" settle </dev/null; fi
+}
+
+times_sent() { (cd "$BASE" && grep -rc '' known 2>/dev/null); }
+
+queue() {  # your queue on this cluster into Q, "<id>|<name>|<state>" a line; 1 when Slurm didn't answer. First how
+  # often each job was sent by now, for send: before the look that finds which are missing, not after it
+  TIMES=$(times_sent)
+  Q=$(squeue -h -u "${USER:-$(id -un)}" -o '%i|%j|%T' </dev/null 2>/dev/null)
+}
+
+copies() {  # after queue: how each job of this cluster stands, in its order, all read at once (a run may have
+  # thousands): "<job> <round> <over 0|1> <owner> <id> <id sent> <round sent> <state in the queue> <same options 0|1>
+  # <noclaims>", "-" for none. The same answers as fixes, settled, owner and same_opts give for one job
+  { sed 's/^/O /' "$R/order/$CL"
+    sed 's/^/E /' "$R/events.log"
+    (cd "$R" && grep -r '' claims opts) | sed 's/^/F /'
+    (cd "$BASE" && grep -r '' ids sent round known opts-sent) | sed 's/^/F /'
+    printf '%s\n' "$Q" | sed 's/^/Q /'
+  } 2>/dev/null | awk -v cl="$CL" '
+    function or_none(x) {return x == "" ? "-" : x}
+    $1 == "O" {if (NF > 1) job[++n] = $2; next}
+    $1 == "E" {
+      if ($4 == "fixed" && !seen[$0]++) fixed[$5]++
+      if ($4 == "finished" || ($4 == "failed" && $6 == "gave" && $7 == "up")) over[$5] = 1
+      if ($4 == "noclaim" && $3 == cl) noclaim[$5]++
+      next}
+    $1 == "Q" {split(substr($0, 3), q, "|"); state[q[1]] = q[3]; next}
+    {s = substr($0, 3); p = index(s, ":"); v = substr(s, p + 1); s = substr(s, 1, p - 1)
+     p = index(s, "/"); d = substr(s, 1, p - 1); j = substr(s, p + 1)
+     if (d == "known") last[j] = v
+     else if (d == "opts" || d == "opts-sent") opts[d, j] = opts[d, j] v "\n"
+     else if (!((d, j) in val)) val[d, j] = v}
+    END {
+      for (i = 1; i <= n; i++) {
+        j = job[i]; r = fixed[j] + 0
+        split(val["claims", j], c, " "); own = c[1]
+        if ((c[4] ~ /[^0-9]/ ? 0 : c[4] + 0) < r) own = ""
+        id = val["ids", j]; was = val["sent", j]
+        split(last[j], k, " "); if (k[2] != "" && k[2] != cl) id = was = ""  # of a cluster with the same home folder
+        a = opts["opts", j]; b = opts["opts-sent", j]; sub(/\n+$/, "", a); sub(/\n+$/, "", b)
+        print j, r, over[j] + 0, or_none(own), or_none(id), or_none(was), val["round", j] + 0, \
+              or_none(state[id != "" ? id : was]), (a == b) + 0, noclaim[j] + 0
+      }}'
+}
+
+send() {  # send <kind> <job...>: sbatch each through this cluster's submit.sh (made by HPC Hub), in this cluster's
+  # order. It logs <kind> (submitted, resubmitted; auto: resubmitted when the job was fixed), and sends none twice
+  # wherever an earlier try was cut off. Prints "ok <job> <id>" for each, or "wait <job> <why>" when Slurm doesn't say
+  # yet whether it took an earlier try. It ends at the first with "fail <job> <why>" (a full queue: tidy.sh sends the
+  # rest later), "later <job>" (HPCHUB_SEND_UNTIL is past, or the run was stopped), or "capped <job>" when this cluster
+  # reached its SU cap (2: none went). A job not in order/<cluster> never goes: none there with Jobs here off. The
+  # caller holds the lock and commits.
   kind=$1
   shift
   if capped; then echo "capped $1"; return 2; fi
-  for j in "$@"; do
-    if ! awk -v j="$j" '$1 == j {f = 1} END {exit !f}' "$R/order/$CL" 2>/dev/null; then
-      echo "fail $j not a job of $CL in this run"
-      return 1
-    fi
-    if out=$(sh "$BASE/submit.sh" "$j" </dev/null 2>&1); then
-      event "$kind" "$j" "job $out"
-      mkdir -p "$BASE/round" && fixes "$j" > "$BASE/round/$j"
-      echo "ok $j $out"
-    else
-      echo "fail $j $(printf '%s' "$out" | tr '\n' ' ')"
-      return 1
-    fi
-  done
+  if [ ! -f "$R/order/$CL" ]; then echo "fail $1 not a job of $CL in this run"; return 1; fi
+  touch "$R/events.log"
+  # with how often each had been sent when it was looked at (queue): submit.sh sends none that went since, by another
+  # script that took the lock over
+  { printf '%s\n' "${TIMES-$(times_sent)}"; echo @@; printf '%s\n' "$@"; } | awk -v kind="$kind" '
+    f == 1 {if (NF) {job[++n] = $1; here[$1] = 1}; next}
+    f == 2 {if ($3 == "fixed" && !seen[$0]++) fixed[$4]++; next}
+    $0 == "@@" {jobs = 1; next}
+    !jobs {p = index($0, ":"); times[substr($0, 7, p - 7)] = substr($0, p + 1); next}
+    {go[$1] = 1; if (!($1 in here)) other[++m] = $1}
+    END {
+      for (i = 1; i <= n; i++) if ((j = job[i]) in go)
+        print j, fixed[j] + 0, (kind != "auto" ? kind : fixed[j] ? "resubmitted" : "submitted"), times[j] + 0
+      for (i = 1; i <= m; i++) print other[i], "none", kind, 0
+    }' f=1 "$R/order/$CL" f=2 "$R/events.log" f=3 - | sh "$BASE/submit.sh" -
 }
 
 unschedule() {  # take this run's watcher out of scrontab

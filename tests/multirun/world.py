@@ -28,14 +28,18 @@ if [ -f "$FAKE/sbatch-max" ] && [ "$n" -ge "$(cat "$FAKE/sbatch-max")" ]; then
 fi
 n=$(cat "$FAKE/next-id" 2>/dev/null || echo 500); echo $((n + 1)) > "$FAKE/next-id"
 name=""; for a in "$@"; do case "$a" in --job-name=*) name=${a#--job-name=} ;; esac; done
-echo "$n|$name|PENDING" >> "$FAKE/squeue.txt"
+echo "$n|$name|PENDING" >> "$FAKE/squeue.txt"; echo "$n|$name" >> "$FAKE/taken.txt"
 echo "$n" """,
     "scancel": """echo "$*" >> "$FAKE/scancel.log"
 for a in "$@"; do case "$a" in -*) ;; *) grep -v "^$a|" "$FAKE/squeue.txt" > "$FAKE/q.new"; mv "$FAKE/q.new" \
 "$FAKE/squeue.txt" ;; esac; done""",
-    # with -j: how that job ended (sacct/<id>); without: the jobs since -S (usage.txt), as the SU count asks
+    # with -j: how that job ended (sacct/<id>); by name: every job sbatch took, waiting unless sacct/<id> says how it
+    # ended; else the jobs since -S (usage.txt), as the SU count asks
     "sacct": """echo "$*" >> "$FAKE/sacct.log"
 [ -f "$FAKE/sacct-fails" ] && { echo "sacct: error: slurmdbd not responding" >&2; exit 1; }
+case "$*" in *JobIDRaw,JobName,State*) [ -f "$FAKE/taken.txt" ] || exit 0
+  while IFS='|' read -r i n; do st=PENDING; [ ! -f "$FAKE/sacct/$i" ] || read -r st < "$FAKE/sacct/$i"; echo "$i|$n|$st"
+  done < "$FAKE/taken.txt"; exit 0 ;; esac
 id=""; while [ $# -gt 0 ]; do [ "$1" = -j ] && id=$2; shift; done
 if [ -n "$id" ]; then cat "$FAKE/sacct/$id" 2>/dev/null; else cat "$FAKE/usage.txt" 2>/dev/null; fi; exit 0""",
     "sacctmgr": """cat "$FAKE/qos.txt" 2>/dev/null; exit 0""",

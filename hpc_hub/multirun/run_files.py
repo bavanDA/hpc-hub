@@ -23,10 +23,11 @@ On each cluster, ~/.hpc-hub/runs/<run>/ (that cluster's own):
     sync/               a clone of that branch only, which only the scripts change (never your working folder)
     conf                PROJECT, AGENT and WATCHER (scrontab, job, or none: the agent is elsewhere) for the scripts
     job.sh              the batch script: job-wrap.sh, then your script, in the project folder
-    submit.sh           sbatch of one job with its size, nice and the cluster's account and queue
+    submit.sh           sbatch of a job, once, with its size, nice and the cluster's account and queue
     agent.sh            the agent (Claude or Codex) on one prompt, non-interactive; on its cluster only
     watch-job.sh        its watcher as a 1-core job, where scrontab is off
-    ids/, sent/, round/, opts-sent/, handled/, opts/, logs/, last-look, stopped: the scripts' own state"""
+    ids/, sent/, round/, known/, sending/, opts-sent/, handled/, opts/, logs/, last-look, stopped: the scripts' own
+                        state (known: every Slurm id a job had; sending: marks of an sbatch that may be at work)"""
 
 import io
 import json
@@ -259,36 +260,191 @@ def job_profile(job: dict, profile: ComputeProfile) -> ComputeProfile:
                    time=str(job.get("time") or profile.time), gpus=0, gpu_type="")
 
 
+# submit.sh, after the lines that name the run. A job is marked in sending/ before sbatch starts, and the mark goes only
+# once its id is kept: whatever is cut off in between (a time limit, the connection, HPC Hub, the login node), the next
+# try finds the mark and asks Slurm for the job, whose name no other job has, before it sends it again.
+SUBMIT_SH = r"""
+UNTIL=${HPCHUB_SEND_UNTIL:-}
+unset HPCHUB_SEND_UNTIL
+# a job sends jobs too (bin/job-wrap.sh): its own size must not reach theirs, nor when this sending ends
+for v in $(env | sed -n 's/^\(SLURM_[A-Z0-9_]*\)=.*/\1/p'); do case "$v" in SLURM_CONF) ;; *) unset "$v" ;; esac; done
+ME=${USER:-$(id -un)}
+MOST=${HPCHUB_SBATCH_TIME:-120}  # seconds one sbatch may take
+mkdir -p "$BASE/ids" "$BASE/sent" "$BASE/round" "$BASE/known" "$BASE/opts-sent" "$BASE/logs" "$BASE/sending/$CL"
+cut=""
+trap 'cut=1' HUP INT TERM  # the job being sent is noted first
+trap ':' PIPE  # nobody reads what this prints any more: what is sent is noted all the same
+LINE='
+'
+
+known() {  # the ids this job had: how many ($n) and the last ($last)
+  n=0
+  last=""
+  [ -f "$BASE/known/$JOB" ] || return 0
+  while read -r k_id _; do n=$((n + 1)); last=$k_id; done < "$BASE/known/$JOB"
+}
+
+note() {  # note <round> <kind> <options> <time> [again]: Slurm has the job as $id. sent/ and the mark come last: a job
+  # is in sent/ only when all the rest is noted
+  if [ "$last" != "$id" ]; then echo "$id $CL" >> "$BASE/known/$JOB" || return 1; fi
+  echo "$id" > "$BASE/ids/$JOB" && echo "$3" > "$BASE/opts-sent/$JOB" || return 1
+  if [ "$1" != - ]; then echo "$1" > "$BASE/round/$JOB" || return 1; fi
+  if [ "$2" != - ] && ! { [ -n "${5:-}" ] && grep -q " $CL $2 $JOB job $id\$" "$R/events.log"; }; then
+    printf '%s %s %s %s job %s\n' "${HPCHUB_NOW:-$4}" "$CL" "$2" "$JOB" "$id" >> "$R/events.log" || return 1
+  fi
+  echo "$id" > "$BASE/sent/$JOB" && rm -f "$mark"
+}
+
+unwritten() { echo "hpc-hub: Slurm has $JOB as $id, but that could not be written in $BASE" >&2; }
+
+asked() {  # asked <since>: "<id>|<name>|<state>" of your jobs, as Slurm knows them now. 1 when it didn't answer
+  if command -v sacct >/dev/null 2>&1; then
+    timeout 60 sacct -n -X -P -u "$ME" -S "$1" -o JobIDRaw,JobName,State </dev/null 2>"$BASE/sacct.err" ||
+      grep -qi "storage is disabled" "$BASE/sacct.err" || return 1
+  fi
+  timeout 60 squeue -h -t all -u "$ME" -o '%i|%j|%T' </dev/null 2>/dev/null
+}
+
+taken() {  # an earlier try to send this job was cut off. 0: Slurm took it, as $id. 1: it didn't. 2: not known yet, $why
+  t_opts=""
+  t_end=""
+  if [ ! -s "$mark" ]; then sleep 1; fi  # one that is being written this moment
+  { IFS= read -r t_opts; read -r t_at t_n t_round t_kind t_end; } < "$mark"
+  if [ "$t_end" != sbatch ]; then rm -f "$mark"; return 1; fi  # cut off before sbatch was started
+  known
+  t_since=$(date -d "@$((t_at - 600))" +%Y-%m-%dT%H:%M:%S 2>/dev/null) || t_since=now-2days
+  if ! t_all=$(asked "$t_since"); then why="Slurm does not say whether it took an earlier try"; return 2; fi
+  if [ "$n" -gt "$t_n" ]; then
+    id=$last
+    if [ "$(cat "$BASE/sent/$JOB" 2>/dev/null)" = "$id" ]; then rm -f "$mark"; return 1; fi  # only the mark was left
+    t_state=$(printf '%s\n' "$t_all" | sed -n "s/^$id|[^|]*|//p" | tail -n 1)
+  else  # the one with this name that nothing here knows
+    t_old=$({ cat "$BASE/known/$JOB" "$BASE/sent/$JOB" "$BASE/ids/$JOB" 2>/dev/null
+              sed -n "s/^[0-9]* $CL [a-z]*submitted $JOB job \([0-9]*\)\$/\1/p" "$R/events.log" 2>/dev/null
+            } | sed 's/ .*//' | tr '\n' ' ')
+    t_new=$(printf '%s\n' "$t_all" | awk -F'|' -v name=@PREFIX@"$JOB" -v old=" $t_old" '
+      $2 == name && index(old, " " $1 " ") == 0 {i = $1; s = $3} END {print i "|" s}')
+    id=${t_new%%|*}
+    t_state=${t_new#*|}
+  fi
+  if [ -n "$id" ]; then
+    case "$t_state" in CANCELLED*) rm -f "$mark"; return 1 ;; esac
+    note "$t_round" "$t_kind" "$t_opts" "$t_at" again || unwritten
+    return 0
+  fi
+  if [ $(( $(date +%s) - t_at )) -lt $((MOST + MOST / 2)) ]; then  # its sbatch may still be at work
+    why="an earlier try was cut off a moment ago: HPC Hub looks again before it sends it"
+    return 2
+  fi
+  rm -f "$mark"
+  return 1
+}
+
+one() {  # one <job> <round> <kind> [<times sent>]: 0 when Slurm has it, as $id. Else $why, and 3 when nobody knows yet
+  # whether it does
+  JOB=$1
+  ROUND=${2:--}
+  KIND=${3:--}
+  sent_before=${4:-}  # how often, when this job was found to be missing
+  id=""
+  why=""
+  case "$JOB" in
+@SIZES@  *) why="no job $JOB in this run on this cluster"; return 1 ;;
+  esac
+  mark="$BASE/sending/$CL/$JOB"
+  if [ -e "$mark" ]; then
+    taken
+    case $? in 0) return 0 ;; 2) return 3 ;; esac
+  fi
+  opts=""  # what the agent changed: later options win
+  if [ -f "$R/opts/$JOB" ]; then opts=$(cat "$R/opts/$JOB"); fi
+  known
+  sent_before=${sent_before:-$n}
+  at=$(date +%s)
+  if ! (set -C; printf '%s\n%s\n' "${opts%%"$LINE"*}" "$at $n $ROUND $KIND sbatch" > "$mark") 2>/dev/null; then
+    if [ -s "$mark" ]; then why="another script of the run is sending it"; return 3; fi
+    why="could not write in $BASE"
+    return 1
+  fi
+  known
+  if [ "$n" -gt "$sent_before" ]; then id=$last; return 0; fi  # another script sent it since (settle clears the mark)
+  # shellcheck disable=SC2086
+  out=$(timeout "$MOST" sbatch --parsable --job-name=@PREFIX@"$JOB" --output="$BASE/logs/$JOB-%j.out" "$@" $opts \
+        "$BASE/job.sh" "$JOB" </dev/null 2>"$BASE/sbatch.err")
+  code=$?
+  id=${out%%;*}
+  case "$id" in
+    ""|*[!0-9]*) id="" ;;
+    *) note "$ROUND" "$KIND" "$opts" "$at" || unwritten
+       return 0 ;;
+  esac
+  why=$({ cat "$BASE/sbatch.err"; echo "$out"; } | tr '\n' ' ')
+  # no answer is not a no: Slurm may have the job. Then the mark stays, and the next try asks for it
+  lost='timed out|zero bytes|communication|receive failure|unexpected message|connection (reset|closed|shut)'
+  if [ "$code" -eq 0 ] || [ "$code" -eq 124 ] || [ "$code" -ge 128 ] || printf '%s' "$why" | grep -qiE "$lost"; then
+    why="Slurm did not say whether it took it: $why"
+  else
+    rm -f "$mark"
+  fi
+  return 1
+}
+
+if ! command -v sbatch >/dev/null 2>&1; then echo "sbatch: command not found" >&2; exit 127; fi
+if [ "${1:-}" = settle ]; then
+  ls "$BASE/sending/$CL" | while read -r JOB; do
+    mark="$BASE/sending/$CL/$JOB"
+    id=""
+    taken || :
+  done
+  exit 0
+fi
+if [ "${1:-}" != - ]; then
+  if [ -n "$UNTIL" ] && [ "$(date +%s)" -ge "$UNTIL" ]; then echo "the time for this round is up" >&2; exit 1; fi
+  if one "${1:-}" "" ""; then echo "$id"; exit 0; fi
+  echo "$why" >&2
+  exit 1
+fi
+end=0
+fresh=0
+while read -r j round kind times; do
+  t=$(date +%s)
+  if [ -f "$BASE/stopped" ] || [ -n "$cut" ] || { [ -n "$UNTIL" ] && [ "$t" -ge "$UNTIL" ]; }; then
+    echo "later $j"
+    exit 1
+  fi
+  # the lock's time: whoever holds it is still at work
+  if [ $((t - fresh)) -ge 30 ]; then touch -c "$BASE/sync/.git/hpchub.lock" 2>/dev/null; fresh=$t; fi
+  if [ "$round" = none ]; then echo "fail $j not a job of $CL in this run"; exit 1; fi
+  one "$j" "$round" "$kind" "$times"
+  case $? in
+    0) echo "ok $j $id" ;;
+    3) echo "wait $j $why"; end=1 ;;
+    *) echo "fail $j $why"; exit 1 ;;
+  esac
+done
+exit "$end"
+"""
+
+
 def submit_script(run: dict, plan: dict, cluster_id: str, profile: ComputeProfile) -> str:
-    """submit.sh <job>: sbatch one copy, keep its id in ids/ and sent/, print it. Raises ValueError for a size
-    Slurm would refuse."""
+    """submit.sh <job>: sbatch one copy, keep its id in ids/ and sent/, print it. submit.sh -: those on its input, one
+    "<job> <round> <kind> <times sent>" a line, for send in bin/common.sh, which says what it prints. submit.sh settle:
+    sends none, and notes what Slurm took of the tries that were cut off. Raises ValueError for a size Slurm would
+    refuse."""
     rid = run["id"]
     entry = next(c for c in plan["clusters"] if c["id"] == cluster_id)
-    lines = ["#!/bin/sh", f"# HPC Hub: sends one job of run {rid} on {cluster_id} (submit.sh <job>), prints its id.",
-             "set -u", "set -f", f"BASE={base(rid)}", f'R="$BASE/sync/{folder(rid)}"', 'JOB=${1:-}',
-             # a job sends jobs too (bin/job-wrap.sh): its own size must not reach theirs
-             "for v in $(env | sed -n 's/^\\(SLURM_[A-Z0-9_]*\\)=.*/\\1/p'); do "
-             'case "$v" in SLURM_CONF) ;; *) unset "$v" ;; esac; done',
-             'case "$JOB" in']
+    head = ["#!/bin/sh", f"# HPC Hub: sends jobs of run {rid} on {cluster_id}, each once (submit.sh <job>, or - and a "
+            "list on its input).", "set -u", "set -f", f"BASE={base(rid)}", f'R="$BASE/sync/{folder(rid)}"',
+            f"CL={shlex.quote(cluster_id)}"]
     by_name = {j["name"]: j for j in run["jobs"]}
+    sizes = ""
     for name in entry["order"]:
         p = job_profile(by_name[name], profile)
         if errors := slurm_args.validate(p):
             raise ValueError("; ".join(errors))
         args = [f"--nice={entry['nice'][name]}", *slurm_args.resource_args(p)]
-        lines.append(f"  {name}) set -- {' '.join(shlex.quote(a) for a in args)} ;;")
-    lines += [
-        '  *) echo "no job $JOB in this run on this cluster" >&2; exit 2 ;;', "esac",
-        'opts=$(cat "$R/opts/$JOB" 2>/dev/null) || opts=""  # what the agent changed: later options win',
-        'mkdir -p "$BASE/ids" "$BASE/sent" "$BASE/opts-sent" "$BASE/logs"',
-        "# shellcheck disable=SC2086",
-        f'out=$(sbatch --parsable --job-name={JOB_PREFIX}{rid}-"$JOB" --output="$BASE/logs/$JOB-%j.out" "$@" $opts '
-        '"$BASE/job.sh" "$JOB" </dev/null 2>"$BASE/sbatch.err")',
-        'id=${out%%;*}',
-        'case "$id" in ""|*[!0-9]*) cat "$BASE/sbatch.err" >&2; echo "$out" >&2; exit 1 ;; esac',
-        'echo "$id" > "$BASE/ids/$JOB"', 'echo "$id" > "$BASE/sent/$JOB"', 'echo "$opts" > "$BASE/opts-sent/$JOB"',
-        'echo "$id"', ""]
-    return "\n".join(lines)
+        sizes += f"  {name}) set -- {' '.join(shlex.quote(a) for a in args)} ;;\n"
+    return "\n".join(head) + SUBMIT_SH.replace("@PREFIX@", f"{JOB_PREFIX}{rid}-").replace("@SIZES@", sizes)
 
 
 AGENT_HEAD = ("#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
@@ -432,6 +588,8 @@ got=
 trap '[ -z "$got" ] || rm -f -- "$got"' EXIT
 trap 'exit 1' HUP INT TERM
 receive_files() {
+  # what one that was killed left there, a day ago or more
+  find "$HOME/.hpc-hub" -maxdepth 1 -type f -name 'files-??????' -mmin +1440 -exec rm -f -- {} + 2>/dev/null
   @PRIVATE_HOME@ && got=$(mktemp "$HOME/.hpc-hub/files-XXXXXX") && whole "$got" "$1" || return 1
   exec < /dev/null  # nothing after this reads what is left
 }
@@ -439,10 +597,13 @@ put_files() (
   new=
   trap '[ -z "$new" ] || rm -rf -- "$new"' EXIT
   trap 'exit 1' HUP INT TERM
+  find "$1" -maxdepth 1 -type d -name '.files-??????' -mmin +1440 -exec rm -rf -- {} + 2>/dev/null
   mkdir -p -- "$1" && new=$(mktemp -d "$1/.files-XXXXXX") && mkdir "$new/all" &&
     tar -xzmf "$got" -C "$new/all" && (cd "$new/all" && find . -type f) > "$new/names" || exit 1
   trap '' HUP INT TERM
   while IFS= read -r f; do
+    # who may read or change a file, as you set it by hand, stays
+    [ ! -f "$1/$f" ] || cp --attributes-only --preserve=mode -- "$1/$f" "$new/all/$f" 2>/dev/null
     mkdir -p -- "$1/${f%/*}" && mv -f -- "$new/all/$f" "$1/$f" || exit 1
   done < "$new/names"
 )

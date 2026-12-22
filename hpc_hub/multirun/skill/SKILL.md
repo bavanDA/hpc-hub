@@ -40,8 +40,9 @@ How a run works:
   sandbox: on a cluster where that does not work it does not start, the job gives up, and its log says why (pick
   Claude there). An opened job goes into the queue on the agent's cluster at once, and on the others when HPC Hub visits them
   (every 5 minutes while it is open) or when a job of the run starts or ends there.
-- When a cluster's queue is full, submit sends what fits and lists the rest under `"later"`: they go when there is
-  room.
+- When a cluster's queue is full, or there are more jobs than fit in the time submit has, submit sends what it can and
+  lists the rest under `"later"`: they go by themselves, when there is room and over the next minutes. When a submit
+  broke off, run it again for the same run: it goes on from there, and no job is sent twice.
 - The compute nodes must reach GitHub to claim jobs. A copy that can't reach it for 10 minutes does not run, and goes
   again later, at most 3 times there.
 

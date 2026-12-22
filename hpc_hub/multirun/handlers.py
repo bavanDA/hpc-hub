@@ -351,7 +351,10 @@ def submit(req: Request, cid: str, ctx: Context) -> dict:
     _asked(req, cid, ctx, t("backend.multirun.mailbox.submitTitle"), text, t("backend.multirun.mailbox.submit"))
     if _digest(_run(req, cid, ctx)) != seen:
         raise RuntimeError(t("backend.multirun.mailbox.runChanged", run=run["id"]))
-    done = _a("ops").submit(sessions, run, lambda line: ctx.say(cid, line))
+    # visited from now on, not only once it is all sent: with HPC Hub closed in the middle, the next one goes on
+    visits.add(run, sessions)
+    done = _a("ops").submit(sessions, run, lambda line: ctx.say(cid, line),
+                            (req.since or time.monotonic()) + COPY_WAIT)
     visits.add(run, done)
     ctx.sent()
     return done
