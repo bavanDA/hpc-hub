@@ -58,13 +58,21 @@ describe('usage numbers', () => {
     expect(part('agy')).toEqual({ card: null, read: true, busy: 0, failed: '' })
   })
 
-  it('after a new sign-in the numbers from before it go, though nothing newer came', async () => {
+  it('a sign-in written since then never brings older numbers, and is kept with them', async () => {
     void readUsage('c', 'codex', true); h.asks[0].give({ agents: [card('codex', 200, 10)] }); await settle()
-    void readUsage('c', 'codex', false); h.asks[1].give({ agents: [{ ...card('codex', 100, 90), since: 150 }] }); await settle()
-    expect(part('codex').card?.as_of).toBe(200)  // signed in before that number: still this account's
-    void readUsage('c', 'codex', true)
-    h.asks[2].give({ agents: [{ ...card('codex', 0, 0, true), since: 300, windows: [] }] }); await settle()
-    expect(part('codex')).toMatchObject({ failed: 'now', card: { as_of: 0, windows: [] } })
+    void readUsage('c', 'codex', false); h.asks[1].give({ agents: [{ ...card('codex', 100, 90), since: 300 }] }); await settle()
+    expect(part('codex')).toMatchObject({ failed: '', card: { as_of: 200, since: 300, windows: [{ left: 10 }] } })
+    void readUsage('c', 'codex', true); h.asks[2].give({ agents: [{ ...card('codex', 400, 80), since: 300 }] }); await settle()
+    expect(part('codex').card?.windows[0].left).toBe(80)
+  })
+
+  it('"no plan limits" replaces known numbers only after a new sign-in', async () => {
+    const none = { ...card('claude', 200, 0), windows: [], no_limits: true }
+    void readUsage('c', 'claude', true); h.asks[0].give({ agents: [card('claude', 100, 60)] }); await settle()
+    void readUsage('c', 'claude', true); h.asks[1].give({ agents: [none] }); await settle()
+    expect(part('claude').card?.windows[0].left).toBe(60)
+    void readUsage('c', 'claude', true); h.asks[2].give({ agents: [{ ...none, since: 150 }] }); await settle()
+    expect(part('claude').card).toMatchObject({ no_limits: true, windows: [] })
   })
 
   it('each cluster has its own numbers', async () => {

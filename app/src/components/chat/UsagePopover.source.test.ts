@@ -14,7 +14,8 @@ describe('the Usage card', () => {
     expect(pill).toContain('const show = useCallback(() => { setOpen(true); refresh() }, [refresh])')
     expect(pill).toContain('onClick={() => { if (open) close(); else show() }}')
     expect(pill).toContain('onClick={refresh} disabled={loading}')
-    expect(chat).toContain('if (tab.cluster && opensUsage(msg, agent.commands)) { setUsageAsked((n) => n + 1);')
+    expect(chat).toContain('if (tab.cluster && opensUsage(msg, agent.commands)) {')
+    expect(chat).toContain("if (mine && !/\\s/.test(msg)) setDraft('')")  // words after it are never lost
   })
 
   it('/usage opens the card for the agents it can read, with words after it too', () => {

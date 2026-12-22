@@ -652,24 +652,59 @@ def test_a_click_asks_antigravity_before_its_saved_file(tmp_path):
     assert left == [90, 25]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agents are POSIX scripts")
-@pytest.mark.parametrize("source,known", [("ANTHROPIC_API_KEY", True), ("none", False)])
-def test_an_api_key_has_no_plan_limits(tmp_path, source, known):
-    """The saved numbers are then an earlier plan's. Without a key an empty answer says nothing, and they stay."""
-    (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": _claude_cached(40)}))
-    _fake_claude(tmp_path, f"print(json.dumps({{'type': 'system', 'apiKeySource': {source!r}}}))\n"
-                           "print(json.dumps({'usage_report': {'session': {}, 'rate_limits': None}}))")
-    card = agent_usage.read(BinSsh(tmp_path), fresh=True, agent="claude")["agents"][0]
-    assert (card["no_limits"], card["stale"], len(card["windows"])) == (known, not known, not known)
+class KeySsh(BinSsh):
+    """An API key (made up) set in the shell the script runs in."""
+
+    def _exec(self, command: str):
+        env = {k: v for k, v in os.environ.items() if k not in AGENT_FOLDERS}
+        env.update(HOME=self.home, PATH=os.path.join(self.home, ".local", "bin"), ANTHROPIC_API_KEY="made-up")
+        return subprocess.run([sys.executable, *shlex.split(command)[1:]], capture_output=True, text=True, env=env,
+                              timeout=20)
 
 
-@pytest.mark.parametrize("why,known", [("chatgpt authentication required to read rate limits", True),
-                                       ("failed to fetch codex rate limits", False)])
-def test_codex_with_an_api_key_has_no_plan_limits(tmp_path, why, known):
+# as Claude Code does: with the key in the shell it answers for the key, which has no limits; else for the plan
+BY_KEY_OR_PLAN = """import os
+key = os.environ.get("ANTHROPIC_API_KEY")
+print(json.dumps({"type": "system", "apiKeySource": "ANTHROPIC_API_KEY" if key else "none"}))
+limits = None if key or PLAN_SILENT else {"limits": [{"group": "session", "percent": 30}]}
+print(json.dumps({"usage_report": {"session": {}, "rate_limits": limits}}))"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is a POSIX script")
+@pytest.mark.parametrize("sign_in,saved,silent,want", [
+    # (no_limits, stale, what is left)
+    (True, True, False, (False, False, [70])),  # both a plan and a key: the plan's numbers, asked now
+    (True, True, True, (False, True, [60])),  # no answer for the plan: its last numbers stay
+    (True, False, True, (False, True, [])),
+    (False, True, False, (False, True, [60])),
+    (False, False, False, (True, False, [])),  # only a key
+])
+def test_an_api_key_beside_a_plan_never_takes_the_plans_numbers(tmp_path, sign_in, saved, silent, want):
+    (tmp_path / ".claude").mkdir()
+    if sign_in:
+        (tmp_path / ".claude" / ".credentials.json").write_text("made up, never read")
+    if saved:
+        (tmp_path / ".claude.json").write_text(json.dumps({"cachedUsageUtilization": _claude_cached(40)}))
+    _fake_claude(tmp_path, BY_KEY_OR_PLAN.replace("PLAN_SILENT", str(silent)))
+    card = agent_usage.read(KeySsh(tmp_path), fresh=True, agent="claude")["agents"][0]
+    assert (card["no_limits"], card["stale"], [w["left"] for w in card["windows"]]) == want
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is a POSIX script")
+@pytest.mark.parametrize("why,signed,want", [
+    ("chatgpt authentication required to read rate limits", "after", (True, False, [])),
+    ("chatgpt authentication required to read rate limits", "before", (False, True, [65])),
+    ("failed to fetch codex rate limits", "after", (False, True, [65])),
+])
+def test_codex_with_an_api_key_has_no_plan_limits(tmp_path, why, signed, want):
     _codex_record(tmp_path, used=35.0)
+    rollout = next((tmp_path / ".codex").rglob("*.jsonl"))
+    row = json.loads(rollout.read_text().splitlines()[0])
+    rollout.write_text(json.dumps({**row, "timestamp": 1_790_000_000}) + "\n")
     auth = tmp_path / ".codex" / "auth.json"
-    auth.write_text('{"stand": "in"}')
-    os.utime(auth, (1_790_000_000, 1_790_000_000))
+    auth.write_text("made up, never read")
+    at = 1_790_000_000 + (100 if signed == "after" else -100)
+    os.utime(auth, (at, at))
     _fake_codex(tmp_path, f"""
 import json, sys
 for raw in sys.stdin:
@@ -680,5 +715,4 @@ for raw in sys.stdin:
         print(json.dumps({{"id": 2, "error": {{"code": -32600, "message": {why!r}}}}}), flush=True)
 """)
     card = agent_usage.read(BinSsh(tmp_path), fresh=True, agent="codex")["agents"][0]
-    assert (card["no_limits"], card["stale"], len(card["windows"])) == (known, not known, not known)
-    assert card["since"] == 1_790_000_000
+    assert (card["no_limits"], card["stale"], [w["left"] for w in card["windows"]], card["since"]) == (*want, at)

@@ -244,23 +244,28 @@ def claude_bin():
             return p
     return None
 
-def claude_now(windows, seen_labels):
+def claude_now(windows, seen_labels, plan_sign_in):
     """Claude Code's /usage, asked now by a separate `claude -p /usage`: a local command (no model, no tokens) in
     its own process, never typed into the running chat, without the person's settings, hooks or MCP servers.
-    Claude Code also writes the answer to its config json, so later reads see it too. Its time, or 0."""
+    Claude Code also writes the answer to its config json, so later reads see it too. Its time, or 0.
+    plan_sign_in: asked without an API key from the shell. This way of asking always takes the key, but a chat goes
+    on with the plan when the person said no to the key."""
     exe = claude_bin()
     secs = time_for(20)  # 4 to 6 s on a busy login node
     if not exe or secs < 3:
         return 0
+    env = dict(os.environ, DISABLE_AUTOUPDATER="1")
+    if plan_sign_in:
+        env.pop("ANTHROPIC_API_KEY", None)
     got = run_bounded([exe, "-p", "/usage", "--output-format", "stream-json", "--verbose",
                        "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
-                      secs, dict(os.environ, DISABLE_AUTOUPDATER="1"))
+                      secs, env)
     if not got or got[0] != 0:
         return 0
     by_key = False
     for raw in got[1].splitlines():
         if '"apiKeySource"' in raw:
-            by_key = re.search(r'"apiKeySource"\s*:\s*"(?!none")[^"]', raw) is not None
+            by_key = re.search(r'"apiKeySource"\s*:\s*"(?!none"|oauth")[^"]', raw) is not None
         if '"usage_report"' not in raw:
             continue
         try:
@@ -274,7 +279,6 @@ def claude_now(windows, seen_labels):
             return int(time.time())
         if by_key and isinstance(rep, dict):
             no_limits.add("claude")
-            return int(time.time())
     return 0
 
 # 1. Claude Code (~/.claude.json + ~/.claude)
@@ -287,17 +291,18 @@ def read_claude():
     as_of = 0
     plan = ""
     seen_labels = set()
+    signed = file_nonempty(os.path.join(claude_dir, ".credentials.json"))
     if FRESH:
-        as_of = claude_now(windows, seen_labels)
-    live = bool(windows) or "claude" in no_limits
-    if not live:
+        as_of = claude_now(windows, seen_labels, signed)
+    live = bool(windows)
+    if not windows:
         # both may be there (CLAUDE_CONFIG_DIR set in one shell, not in another): the one fetched last is current
         for jp in claude_jsons:
             got_w, got_seen = [], set()
             got_ts = add_claude_cached(jp, got_w, got_seen)
             if got_ts > as_of:
                 as_of, windows, seen_labels = got_ts, got_w, got_seen
-    if not windows and not live and os.path.isdir(claude_dir):
+    if not windows and os.path.isdir(claude_dir):
         files = sorted(glob.glob(os.path.join(claude_dir, "projects", "*", "*.jsonl")),
                        key=os.path.getmtime, reverse=True)[:16]
         for path in files:
@@ -370,8 +375,11 @@ def read_claude():
                             as_of = max(as_of, mtime)
             if windows:
                 break
-    signed_in = (bool(os.environ.get("ANTHROPIC_API_KEY"))
-                 or file_nonempty(os.path.join(claude_dir, ".credentials.json")))
+    if windows or signed:
+        no_limits.discard("claude")  # a plan is known here: its last numbers stay, as old ones
+    elif "claude" in no_limits:
+        live, as_of = True, int(time.time())
+    signed_in = bool(os.environ.get("ANTHROPIC_API_KEY")) or signed
     if not windows and not signed_in and not live:
         return
     agents.append({"id": "claude", "no_limits": "claude" in no_limits,
@@ -468,7 +476,7 @@ def codex_now():
         ans = read_id(2)
         if isinstance(ans, dict) and "chatgpt authentication required" in str(ans.get("error")).lower():
             no_limits.add("codex")
-            return [], "", int(time.time())
+            return [], "", 0
         res = ans.get("result") if isinstance(ans, dict) else None
         if not isinstance(res, dict):
             return [], "", 0
@@ -503,11 +511,11 @@ def read_codex():
     plan = ""
     if FRESH:
         windows, plan, as_of = codex_now()
-    live = bool(windows) or "codex" in no_limits
+    live = bool(windows)
     # bounded on NFS/GPFS: about 200 folder entries listed, the 3 newest files' tails, 8 MiB read in all
     fallback = None
     candidates = []
-    if not live:
+    if not windows:
         for sub in ("sessions", "archived_sessions"):
             candidates += newest_files(os.path.join(codex_dir, sub), ".jsonl", 100)
         candidates.sort(reverse=True)
@@ -552,12 +560,17 @@ def read_codex():
             break
     if not windows and fallback is not None:
         windows, plan, as_of = fallback
+    since = signed_at(os.path.join(codex_dir, "auth.json"))
+    if windows and as_of >= since:
+        no_limits.discard("codex")  # its last numbers stay, as old ones
+    elif "codex" in no_limits:
+        live, windows, plan, as_of = True, [], "", int(time.time())  # those are from before the key
     signed_in = (bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"))
                  or file_nonempty(os.path.join(codex_dir, "auth.json")))
     if not windows and not signed_in:
         return
     agents.append({"id": "codex", "no_limits": "codex" in no_limits,
-                   "since": signed_at(os.path.join(codex_dir, "auth.json")), "plan": plan,
+                   "since": since, "plan": plan,
                    "as_of": as_of, "stale": FRESH and not live,
                    "windows": windows, "untouched": []})
 

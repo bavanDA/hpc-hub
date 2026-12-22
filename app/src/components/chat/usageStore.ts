@@ -37,9 +37,10 @@ function change(cluster: string, id: string, next: (p: Part) => Part) {
 }
 
 /** Numbers read later replace earlier ones, never the other way round (a saved copy can be older than what is shown).
- *  Only a new sign-in since then drops them: they may be another account's. */
+ *  A sign-in written since then goes with them (a renewed token or another account: the card says so if asking fails). */
 const newer = (old: AgentUsage | null, got: AgentUsage | null) =>
-  old && got && got.as_of < old.as_of && (got.since ?? 0) <= old.as_of ? old : got
+  old && got && (got.as_of < old.as_of || (got.no_limits && !got.windows.length && old.windows.length > 0
+    && (got.since ?? 0) <= old.as_of)) ? { ...old, since: got.since } : got
 
 /** Read one agent's part. fresh: its own program is asked now. The same read never runs twice at once. */
 export function readUsage(cluster: string, id: string, fresh: boolean): Promise<void> {

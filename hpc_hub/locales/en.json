@@ -3056,6 +3056,7 @@
         "checking": "Checking usage…",
         "checkingMore": "Looking for other agents…",
         "failed": "Couldn't read {name}'s usage now. Refresh tries again.",
+        "failedBefore": "Couldn't get new numbers from {name} now. These are from before its sign-in was last renewed, so they may be another account's.",
         "noLimits": "{name} is signed in with an API key, so there are no plan limits to show.",
         "failedAll": "Couldn't read usage on this cluster now. Refresh tries again.",
         "failedOld": "Couldn't get new numbers from {name} now. These are the last known ones.",

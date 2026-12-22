@@ -639,7 +639,11 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     const said = withPics ? withPictures(text, pics.map((x) => x.path ?? '')) : text.trim()
     const msg = withOther ? withFiles(said, files.map((x) => x.path ?? '')) : said
     if (!msg) return
-    if (tab.cluster && opensUsage(msg, agent.commands)) { setUsageAsked((n) => n + 1); if (mine) setDraft(''); return }
+    if (tab.cluster && opensUsage(msg, agent.commands)) {  // more than the command itself stays in the box
+      setUsageAsked((n) => n + 1)
+      if (mine && !/\s/.test(msg)) setDraft('')
+      return
+    }
     if (phone && needsTerminal(msg, agent.commands)) {  // its menu needs the terminal, which the phone doesn't have
       toast(t('terminals.chat.view.phoneMenu', { command: msg.split(/\s/)[0] }))
       return

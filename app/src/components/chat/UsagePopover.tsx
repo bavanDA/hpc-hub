@@ -53,7 +53,11 @@ export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, sh
   useEffect(() => {
     if (!open || !shown) return
     let last = Date.now()
-    const use = () => { last = Date.now() }
+    const use = () => {
+      const back = !inUse(last)
+      last = Date.now()
+      if (back) refresh()  // at once, not at the next step
+    }
     const uses = ['pointermove', 'keydown', 'touchstart', 'focus']
     uses.forEach((e) => window.addEventListener(e, use, { capture: true, passive: true }))
     const again = setInterval(() => { if (!document.hidden && inUse(last)) refresh() }, OPEN_EVERY)
@@ -135,7 +139,7 @@ export function UsagePopover({ cluster, agentId, agentName, phone, asked = 0, sh
               </div>
               {part.failed && !part.busy && (
                 <p className="mt-1 text-xs text-warn">
-                  {t(windows.length ? 'terminals.chat.usage.failedOld' : 'terminals.chat.usage.failed', { name: part.name })}</p>
+                  {t(windows.length ? (a?.since ?? 0) > (a?.as_of ?? 0) ? 'terminals.chat.usage.failedBefore' : 'terminals.chat.usage.failedOld' : 'terminals.chat.usage.failed', { name: part.name })}</p>
               )}
               {windows.length > 0 ? (
                 <div className="mt-2 flex flex-col gap-2.5">
