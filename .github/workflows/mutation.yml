@@ -88,7 +88,9 @@ jobs:
           cat setup.cfg
           mapfile -t globs < <(python .github/ci/mutation.py shard-globs)
           # stopped (SIGINT, as Ctrl-C, then SIGKILL) well before the job's own limit, so the summary still says what
-          # was tested. The tests run without this step's settings: the workflow's own tests would read them
+          # was tested. The tests run without this step's settings: the workflow's own tests would read them.
+          # timeout also gives mutmut a process group of its own (so no --foreground): a mutant that signals its group
+          # (kill 0) ends mutmut, which the summary says, not the runner's worker beside this step
           limit=$((SECONDS + 75 * 60))
           mutate() {
             env -u FILES -u TESTS -u SHARD timeout --signal=INT --kill-after=2m "$((limit - SECONDS))s" \
@@ -144,17 +146,20 @@ jobs:
           FILES: ${{ needs.targets.outputs.ts }}
         working-directory: app
         run: |
+          set -o pipefail  # Stryker's exit code, not tee's (a run: block's bash has no pipefail)
           # tests that read a source file's text get it from this copy, not with the mutants in it (vitest.config.mjs)
           export MUTATION_SOURCES="$RUNNER_TEMP/app-src"
           cp -R src "$MUTATION_SOURCES"
           code=0
+          # its log too: with no mutant, it tells files that hold none from a --mutate that matched nothing
           .stryker-ci/node_modules/.bin/stryker run .stryker-ci/stryker.config.json --inPlace --mutate "$FILES" \
-            --tempDirName "$RUNNER_TEMP/stryker-tmp" --reporters clear-text,json --concurrency 2 || code=$?
+            --tempDirName "$RUNNER_TEMP/stryker-tmp" --reporters clear-text,json --concurrency 2 \
+            2>&1 | tee "$RUNNER_TEMP/stryker.log" || code=$?
           echo "$code" > "$RUNNER_TEMP/stryker-exit"  # the summary tells a finished run from one that wasn't
       - if: always()
         env:
           LEFT: ${{ needs.targets.outputs.ts_left }}
-        run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" >> "$GITHUB_STEP_SUMMARY"
+        run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" "$RUNNER_TEMP/stryker.log" >> "$GITHUB_STEP_SUMMARY"
 
   rust:
     name: mutation-rust
@@ -193,6 +198,11 @@ jobs:
             mkdir -p "$RUNNER_TEMP/mutants/$name"
             lib=""
             if [ "$name" = src-tauri ]; then lib=--cargo-test-arg=--lib; fi  # as test.yml runs it
+            # the diff's mutants first: with none, cargo-mutants writes no mutants.out, and the summary must tell that
+            # from output that went missing
+            listed=0
+            (cd "$crate" && cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --list > "$RUNNER_TEMP/mutants/$name/listed") || listed=$?
+            echo "$listed" > "$RUNNER_TEMP/mutants/$name/listed-exit"
             # --in-place: the checkout is thrown away anyway, and the cached build is reused
             code=0
             (cd "$crate" && cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --in-place --cargo-arg=--locked $lib \

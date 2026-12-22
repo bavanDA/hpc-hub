@@ -6,10 +6,15 @@ command lines through it, since a frozen app has no python to start that file wi
 A quick fix (hpc_hub/core/quickfix.py) runs from its signed zip: every process started here (the backend, each bridge,
 the keeper) checks <number>/fix.zip again and imports the fix's hpc_hub from the bytes it checked, not from the
 unpacked py/ folder (hpc_hub/core/fixload.py). If the fix doesn't check out or doesn't import, the built-in package
-runs."""
+runs. What the build pinned (backend_pins, beside this file, frozen into this program's archive) is imported first,
+so no fix can stand in for it."""
 
 import os
 import sys
+
+# before any quick fix goes on the path: the pins frozen into this program are the ones in sys.modules from now on,
+# and hpc_hub reads them only from there (connect/vpn_helper.py built_in_sha256)
+import backend_pins  # noqa: F401
 
 FIX = None
 if os.environ.get("HPC_HUB_QUICKFIX_PY"):

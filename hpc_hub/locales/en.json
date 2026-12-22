@@ -4355,6 +4355,10 @@
           "one": "Made {n} commit",
           "other": "Made {n} commits"
         },
+        "leftOut": {
+          "one": "{files} was made during a build, so it stayed out. If you want it in the repository, run git add on it in a terminal",
+          "other": "{n} files were made during a build, so they stayed out: {files}. If you want one in the repository, run git add on it in a terminal"
+        },
         "nowOn": "Now on {branch}",
         "backupOn": "Saved versions go to origin too, as {ref}"
       },
@@ -6658,6 +6662,8 @@
       "rejectedPassword": "VPN rejected the password",
       "loginFailed": "VPN login failed: {reason}",
       "loginFailedPlain": "VPN login failed",
+      "noCaList": "The list of certificate authorities that comes with HPC Hub's openconnect is missing ({path}). Reinstall HPC Hub.",
+      "noServerPin": "The VPN sign-in gave no certificate pin for the server, so the tunnel can't check it. Sign in again.",
       "cantReachServer": "Can't reach VPN server {server} or {host}. Check your network.",
       "startingTunnel": "Starting tunnel",
       "startingAgain": "Starting the VPN again",
@@ -6701,6 +6707,10 @@
       "installFailedNoAdmin": "{error}. {ways}",
       "askAgain": "{name}'s VPN sent you on to {host}, which the VPN helper wasn't set up for. {system} asks for your permission once more to add it.",
       "helperNeedsHost": "The VPN helper can't connect to {host} until it is set up again. Connect again to do it.",
+      "askAgainDomain": "{name}'s VPN answers names in {domain}, which the VPN helper wasn't set up for. {system} asks for your permission once more to add it.",
+      "helperNeedsDomain": "The VPN helper can't send names in {domain} to the VPN until it is set up again. Connect again to do it.",
+      "askAgainCert": "The VPN helper can't check the certificate of {name}'s VPN server {host} by itself (HPC Hub checked it when you signed in). {system} asks for your permission once more to trust it.",
+      "helperNeedsCert": "The VPN helper can't connect to {host} until it is set up again to trust its certificate. Connect again to do it.",
       "cannotReachServer": "Cannot reach VPN server: {error}",
       "signInRefused": "VPN server did not accept the sign-in",
       "cannotCheckCertificate": "Cannot check VPN server certificate: {error}",
@@ -6712,6 +6722,15 @@
       "redirectElsewhere": "The VPN server {gateway} sent the sign-in on to {host}, which is another site, so it was stopped.",
       "helperDeclined": "You declined permission, so the VPN helper was not installed",
       "helperFailed": "The VPN helper could not be installed: {why}",
+      "helperNoSha": "This HPC Hub was built without its VPN helper's checksum, so it can't set the helper up. Install HPC Hub from its releases page.",
+      "helperNotOurs": "The VPN helper in HPC Hub's folder is not the one this HPC Hub was built with, so it was not installed. Install HPC Hub again.",
+      "helperNotStaged": "You gave permission, but the VPN helper couldn't be copied into a folder only administrators can change, so it was not installed. Connect again to try once more.",
+      "helperTimedOut": "The VPN helper's setup didn't finish within 5 minutes, so HPC Hub stopped waiting for it. If a password prompt is still open, choose Cancel in it, then connect again.",
+      "helperTooLong": "HPC Hub can't set up the VPN helper: this many VPN gateways and certificate pins don't fit in one Windows command. Remove clusters you don't use, then connect again.",
+      "helperPathOdd": "HPC Hub can't set up the VPN helper from {path}: it is on a network share, or a % or a quote in it would change the command Windows runs. Install HPC Hub in another folder on this computer.",
+      "helperValueOdd": "HPC Hub can't pass “{value}” to the VPN helper: a % or a quote in it would change the command Windows runs. Check the VPN gateway and certificate pin in the cluster's settings.",
+      "promptWindows": "Windows then asks whether to let “Windows Command Processor” make changes, from the verified publisher Microsoft Windows. That is HPC Hub's setup, which installs only the VPN helper this HPC Hub was built with. If the prompt names another program, or says “Unknown publisher”, choose No. To check, choose “Show more details”: the program's line starts with Windows' cmd.exe and names a folder in Program Files that starts with “HPC Hub VPN setup”.",
+      "promptMac": "macOS then asks for your password for “osascript”, Apple's own script runner. That is HPC Hub's setup, which installs only the VPN helper this HPC Hub was built with.",
       "exitCode": "exit code {code}",
       "certUnchecked": "HPC Hub couldn't verify the security certificate of {server}, so it didn't connect to the {who} VPN."
     },
@@ -6746,7 +6765,9 @@
     },
     "reset": {
       "keptKeys": "Your SSH keys and known hosts ({path})",
-      "keptFiles": "Your files and jobs on the clusters"
+      "keptFiles": "Your files and jobs on the clusters",
+      "setupsWindows": "A VPN setup that was stopped left files only an administrator can remove. Windows asks whether to let “Windows Command Processor”, from the verified publisher Microsoft Windows, make changes. That is HPC Hub removing them. Choose No to leave them.",
+      "setupsMac": "A VPN setup that was stopped left files only an administrator can remove. macOS asks for your password for “osascript”, Apple's own script runner. That is HPC Hub removing them. Choose Cancel to leave them."
     },
     "connect": {
       "cancelled": "You cancelled the sign-in.",

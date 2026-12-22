@@ -87,6 +87,25 @@ def test_a_module_the_beta_never_imported_is_named(tmp_path, monkeypatch):
     assert quick_fix.new_imports("HEAD", now) == ["colorsys"]
 
 
+def test_new_imports_reads_the_betas_commit_from_a_copy_inside_the_repository(tmp_path, monkeypatch):
+    """The mutation job runs the tests in mutmut's copy (mutants/, inside the checkout): the beta's files are still
+    the repository's hpc_hub/, not the copy's."""
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=jdoe", "-c", "user.email=jdoe@example.edu", *args], cwd=tmp_path,
+                       check=True, capture_output=True)
+    (tmp_path / "hpc_hub").mkdir()
+    (tmp_path / "hpc_hub" / "a.py").write_text("import json\n")
+    git("init", "-q")
+    git("add", "hpc_hub")
+    git("commit", "-q", "-m", "beta")
+    copy = tmp_path / "mutants"
+    (copy / "hpc_hub").mkdir(parents=True)
+    (copy / "hpc_hub" / "a.py").write_text("import json\nimport colorsys\n")
+    monkeypatch.setattr(quick_fix, "ROOT", copy)
+    assert quick_fix.new_imports("HEAD") == ["colorsys"]
+
+
+@pytest.mark.source_scan
 def test_the_package_doesnt_use_filecmp_which_beta_101s_backend_lacks():
     sources = [f.read_text(encoding="utf-8") for f in (ROOT / "hpc_hub").rglob("*.py")]
     assert "filecmp" not in quick_fix.imports(sources)

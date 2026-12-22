@@ -191,6 +191,7 @@ def _waits_long_in(path: pathlib.Path) -> dict[str, bool]:
     return {name: slow for fn, (name, slow) in marked.items() if waits_long(fn, set())}
 
 
+@pytest.mark.source_scan
 def test_methods_that_ask_you_or_wait_for_a_node_are_slow():
     from hpc_hub.api import methods
     found = {}

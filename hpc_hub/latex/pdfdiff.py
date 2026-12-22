@@ -56,7 +56,7 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
         prep = (f"{{ command -v latexdiff >/dev/null 2>&1 || exit {NO_LATEXDIFF}; }} && "
                 f"git -C {root} worktree add -f --detach -q {shlex.quote(old_wt)} {shlex.quote(old_commit)} && "
                 f"latexdiff --flatten {shlex.quote(old_main)} {shlex.quote(new_main)} > {tex} && ")
-    build = latex.build_script(posixpath.join(new_wt, main_dir, tex), plain)  # cd there && latexmk ...
+    build = latex.build_script(posixpath.join(new_wt, main_dir, tex), plain, note_made=False)  # cd there && ...
     work = posixpath.join(new_wt, main_dir)
     clean = (f"cd / ; git -C {root} worktree remove --force {shlex.quote(new_wt)} >/dev/null 2>&1; "
              f"git -C {root} worktree remove --force {shlex.quote(old_wt)} >/dev/null 2>&1; "

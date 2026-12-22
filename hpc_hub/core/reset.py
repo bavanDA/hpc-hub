@@ -17,7 +17,7 @@ from . import applog, credentials, ssh_bridge
 from .config import CONFIG_DIR
 from .paths import WINDOW_ID as IDENTIFIER
 from .paths import WINDOWS, log_dir, resources_dir, web_dir
-from .text import t
+from .text import message, t
 
 OURS = {"hpc-hub", "HPC Hub", IDENTIFIER}  # the only folder names this removes
 MAC = sys.platform == "darwin"
@@ -123,20 +123,44 @@ def remove_vpn_helper(log) -> None:
     """The VPN helper (Windows and macOS) runs as a system service: removing it asks for permission, like setting
     it up did. Refused or failed, the rest still goes ahead."""
     from ..connect import vpn_helper
-    if not vpn_helper.needs_helper() or vpn_helper.installed_version() is None:
+    from ..connect.vpn import VpnError
+    if not vpn_helper.needs_helper():
         return
-    program = vpn_helper.helper_program()
+    if vpn_helper.installed_version() is None:
+        remove_vpn_setups(log)
+        return
+    try:  # the shipped helper's "uninstall", run as admin only from a checked copy (vpn_helper.run_elevated)
+        code, said = vpn_helper.run_elevated(["uninstall"])
+    except VpnError as e:  # not a refusal: say what it was (2026-12-06)
+        log(f"The VPN helper was left in place: {message(e)}")
+        return
+    if code == 0:
+        log("VPN helper removed")
+    elif vpn_helper.declined(code, said):
+        log("The VPN helper was left in place (permission was not given)")
+    else:  # the last line says why, so a Reset's summary shows it
+        log(f"The VPN helper was left in place (exit code {code})" + (f": {said}" if said else ""))
+
+
+def remove_vpn_setups(log) -> None:
+    """The admin-only folders of VPN setups that were stopped part way (vpn_helper.setups_left), which only an
+    administrator can remove: asks for permission, only when there is one. The helper, if set up, stays."""
+    from ..connect import vpn_helper
+    from ..connect.vpn import VpnError
+    if not vpn_helper.needs_helper() or not vpn_helper.setups_left():
+        return
+    left = "Files left by a stopped VPN setup were left in place"
     try:
-        if WINDOWS:
-            code = vpn_helper._run_as_admin_windows(program, ["uninstall"])
-        else:
-            line = shlex.join([str(program), "uninstall"])
-            script = f'do shell script "{vpn_helper._applescript(line)}" with administrator privileges'
-            code = subprocess.run(["osascript", "-e", script], capture_output=True, timeout=300).returncode
-    except (OSError, subprocess.SubprocessError) as e:  # not a refusal: say what it was (2026-12-06)
-        log(f"Removing the VPN helper failed: {type(e).__name__}: {e}")
-        code = 1
-    log("VPN helper removed" if code == 0 else "The VPN helper was left in place (permission was not given)")
+        code, said = vpn_helper.run_elevated(["clean"])
+    except VpnError as e:
+        log(f"{left}: {message(e)}")
+        return
+    if code == 0:
+        log("Files left by a stopped VPN setup removed")
+    elif vpn_helper.declined(code, said):
+        log(f"{left} (permission was not given)")
+    else:
+        log(f"{left} (exit code {code})" + (f": {said}" if said else ""))
 
 
 # -- after the app quits --------------------------------------------------------------------------------
