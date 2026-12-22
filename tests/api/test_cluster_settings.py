@@ -30,7 +30,7 @@ def test_get_has_the_settings_and_agent_options(hub):
     got = cs.get("wulver")
     assert got["cluster"]["vpn"]["gateway"] == "vpn.njit.edu" and "browsers" not in got  # no Chrome profiles
     claude = next(a for a in got["agents"] if a["id"] == "claude")
-    assert ["opus", "Opus 5.5"] in next(o for o in claude["options"] if o["key"] == "model")["choices"]
+    assert ["opus", "Opus 5.6"] in next(o for o in claude["options"] if o["key"] == "model")["choices"]
     assert "anyconnect" in got["protocols"]
 
 

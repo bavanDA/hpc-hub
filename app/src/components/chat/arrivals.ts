@@ -8,8 +8,8 @@ export type Arrivals = { old: ReadonlySet<string>; shown: boolean; at: unknown; 
 
 const join = (old: ReadonlySet<string>, ids: string[]) => new Set([...old, ...ids])
 
-/** The view drawn again. ids: its items now; read: what changes with every read of Claude's file (null while
- * nothing is read yet). Called on every draw, so the same call twice changes nothing. */
+/** The view drawn again. ids: its items now; read: what changes as the first read since it was shown lands (null
+ * while nothing is read yet). Called on every draw, so the same call twice changes nothing. */
 export function arrive(a: Arrivals | undefined, ids: string[], shown: boolean, read: unknown): Arrivals {
   if (!a) return { old: new Set(ids), shown, at: read, quiet: true }
   if (!shown) return a.shown ? { ...a, shown: false } : a

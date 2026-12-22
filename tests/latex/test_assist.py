@@ -32,7 +32,7 @@ def test_default_and_labels():
     for model in ("opus", "sonnet", "haiku", ""):
         for effort in ("", "low", "medium", "high", "xhigh", "max"):
             assert assist.check("claude", model, effort) == assist.Choice("claude", model, effort)
-    assert assist.label(assist.Choice("claude", "opus", "xhigh")) == "Claude Opus 5.5, Extra high"
+    assert assist.label(assist.Choice("claude", "opus", "xhigh")) == "Claude Opus 5.6, Extra high"
     assert assist.label(assist.Choice("claude", "haiku", "max")) == "Claude Haiku 5.5, Max"
 
 
