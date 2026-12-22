@@ -1,6 +1,7 @@
 """Tests for Yale's no-admin VPN key-page forwarding, loopback CONNECT proxy, and LocalVpn selection."""
 
 import socket
+import sys
 import threading
 import time
 from pathlib import Path
@@ -225,13 +226,123 @@ def test_key_page_proxy_forwards_bytes_sent_with_the_header():
         proxy_port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
         with socket.create_connection(("127.0.0.1", proxy_port), timeout=5) as c:
             c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\nHELLO")
-            assert b"200" in c.recv(512)
-            assert c.recv(16) == b"ok"
+            time.sleep(0.1)  # the answer and the far side's bytes may come in one read
+            assert _page(c) == b"ok"
         assert got == [b"HELLO"]
     finally:
         tunnels.drop("keys.example.edu", 443)
         key_page_proxy.close("keys.example.edu", 443)
         tunnel.close()
+
+
+def _rest(c: socket.socket) -> bytes:
+    got = b""
+    while chunk := c.recv(65536):
+        got += chunk
+    return got
+
+
+def _page(c: socket.socket) -> bytes:
+    """What came after the proxy's 200, to the end."""
+    status, page = _rest(c).split(b"\r\n\r\n", 1)
+    assert b" 200 " in status
+    return page
+
+
+def _end_after_200(c: socket.socket) -> None:
+    """The browser ends its sending side, once the proxy has taken it (the far side has said nothing yet)."""
+    assert b" 200 " in c.recv(512)
+    c.shutdown(socket.SHUT_WR)
+
+
+class _Slow:
+    """A socket that waits before one of its steps."""
+
+    def __init__(self, sock, step: str):
+        self.sock, self.step = sock, step
+
+    def __getattr__(self, name):
+        if name == self.step:
+            time.sleep(0.3)
+        return getattr(self.sock, name)
+
+
+@pytest.fixture
+def relayed(monkeypatch):
+    """relayed(far, slow, step): a browser's socket whose CONNECT and HELLO are sent; far(conn) is the far side, and
+    the proxy waits before each step ("recv", "sendall", "shutdown") on its "browser" or "far" socket."""
+    listeners, clients = [], []
+
+    def start(far, slow="", step=""):
+        tunnel = _listener_socket()
+        listeners.append(tunnel)
+        closed = start.closed = threading.Event()
+
+        def serve():
+            conn, _ = tunnel.accept()
+            with conn:
+                conn.settimeout(5)
+                assert conn.recv(5) == b"HELLO"
+                far(conn)
+            closed.set()
+        threading.Thread(target=serve, daemon=True).start()
+        relay = key_page_proxy._Relay
+        monkeypatch.setattr(key_page_proxy, "_Relay", lambda browser, other: relay(
+            _Slow(browser, step if slow == "browser" else ""), _Slow(other, step if slow == "far" else "")))
+        tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
+        port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+        c = socket.create_connection(("127.0.0.1", port), timeout=10)
+        clients.append(c)
+        c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\nHELLO")
+        return c
+    yield start
+    tunnels.drop("keys.example.edu", 443)
+    key_page_proxy.close("keys.example.edu", 443)
+    for s in (*listeners, *clients):
+        s.close()
+
+
+SLOW = [("", ""), *((side, step) for side in ("browser", "far") for step in ("recv", "sendall", "shutdown"))]
+
+
+@pytest.mark.parametrize("slow,step", SLOW)
+def test_the_last_bytes_arrive_when_the_browser_ends_its_side_first(relayed, slow, step):
+    def far(conn):
+        while conn.recv(64):  # it answers once it has heard the end
+            pass
+        conn.sendall(b"ok")
+    c = relayed(far, slow, step)
+    _end_after_200(c)
+    assert _rest(c) == b"ok"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="elsewhere the system itself may drop what a closed far side sent")
+@pytest.mark.parametrize("slow,step", SLOW)
+def test_the_last_bytes_arrive_while_the_browser_still_sends(relayed, slow, step):
+    c = relayed(lambda conn: conn.sendall(b"ok"), slow, step)
+    assert relayed.closed.wait(10)
+    for _ in range(8):
+        time.sleep(0.05)
+        try:
+            c.sendall(b"more")
+        except OSError:
+            break
+    assert _page(c) == b"ok"
+
+
+def test_both_sides_are_let_go_when_one_ends_and_the_other_stays_quiet(relayed, monkeypatch):
+    monkeypatch.setattr(key_page_proxy, "LAST", 0.3)
+    over = threading.Event()
+
+    def far(conn):
+        assert conn.recv(64) == b""  # told that the browser ended
+        assert conn.recv(64) == b""
+        over.wait(10)  # and stays open, saying nothing
+    c = relayed(far)
+    _end_after_200(c)
+    began = time.monotonic()
+    assert _rest(c) == b"" and time.monotonic() - began < 8  # long before IDLE
+    over.set()
 
 
 def test_key_page_proxy_limits_header_and_connections(monkeypatch):
