@@ -109,7 +109,8 @@ def tmp_beside(path: Path) -> Path:
     return path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
 
 
-def _try_lock(fd: int) -> bool:
+def try_lock(fd: int) -> bool:
+    """Whether this open file has its lock now (one holder among all processes and threads)."""
     if os.name == "nt":
         import msvcrt
         os.lseek(fd, 0, os.SEEK_SET)
@@ -129,13 +130,13 @@ def _try_lock(fd: int) -> bool:
 def _lock(fd: int, path: Path) -> None:
     import time
     deadline = time.monotonic() + LOCK_WAIT
-    while not _try_lock(fd):
+    while not try_lock(fd):
         if time.monotonic() > deadline:
             raise TimeoutError(str(t("backend.core.saveWaited", path=str(path), seconds=LOCK_WAIT)))
         time.sleep(0.05)
 
 
-def _unlock(fd: int) -> None:
+def unlock(fd: int) -> None:
     if os.name == "nt":
         import msvcrt
         os.lseek(fd, 0, os.SEEK_SET)
@@ -197,7 +198,7 @@ def saving(path: Path):
                 yield
             finally:
                 _held.depth = 0
-                _unlock(fd)
+                unlock(fd)
         finally:
             os.close(fd)
 

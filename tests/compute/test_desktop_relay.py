@@ -7,7 +7,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
@@ -54,13 +56,15 @@ def talk(argv, env=None, cwd=None) -> tuple[bytes, bytes, int]:
 
 
 @pytest.fixture
-def desk(tmp_path):
-    """A home with the desktop's folder for job 777 and a stand-in VNC on its socket file."""
-    d = tmp_path / desktop_job.DIR / "777"
-    d.mkdir(parents=True)
-    stop = vnc_on_socket(d)
-    yield tmp_path
-    stop.set()
+def desk():
+    """A home with the desktop's folder for job 777 and a stand-in VNC on its socket file. A short path of its own:
+    a socket file's may have about 100 characters, and pytest's folders can be longer."""
+    with tempfile.TemporaryDirectory(prefix="hh", dir="/tmp") as home:
+        d = Path(home) / desktop_job.DIR / "777"
+        d.mkdir(parents=True)
+        stop = vnc_on_socket(d)
+        yield Path(home)
+        stop.set()
 
 
 def test_the_relay_joins_its_input_and_output_to_the_vnc_socket(desk):

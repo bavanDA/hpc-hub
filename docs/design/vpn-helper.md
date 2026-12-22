@@ -37,7 +37,7 @@ How it works:
   127.0.0.1:port to the cluster's SSH port, and looks names up with the VPN's DNS. HPC Hub's SSH dials that port
   (core/tunnels.py; OpenSSH with HostName=127.0.0.1 and the cluster's HostKeyAlias), so terminals, files, jobs
   and agents all work. Only your own programs may use those ports: each connection's owner is looked up once
-  when it is accepted (Linux: /proc/net/tcp; macOS: lsof, at most 5 seconds; Windows: GetExtendedTcpTable and
+  when it is accepted (Linux: /proc/net/tcp; macOS: lsof, at most 2 seconds; Windows: GetExtendedTcpTable and
   the process's user), the same check as core/loopback.py, and anyone else's, or one whose owner can't be
   found, is closed before anything is forwarded (src/tunnel_proxy/owner.rs).
 - Linux uses it too (2026-12-01): NetworkManager's VPN signs out whenever the laptop sleeps, so every
