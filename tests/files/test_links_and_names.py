@@ -15,7 +15,7 @@ from tests.files.test_taken_names import _wait, h  # noqa: F401 - the fixture
 from tests.helpers import LocalShell, on_linux_cluster
 
 pytestmark = on_linux_cluster
-ODD = os.fsdecode(b"r\xe9sum\xe9.txt")
+ODD = "r\udce9sum\udce9.txt"  # the bytes r\xe9sum\xe9.txt, as Linux names them; Windows can't make it with fsdecode
 
 
 @pytest.fixture
