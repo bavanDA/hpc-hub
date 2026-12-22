@@ -23,8 +23,11 @@ CHECKSUM_UP_TO = 500 * 1024 ** 3  # above this the check compares size and date 
 SPACE_MARGIN = 0.95
 STATES = ("filtering", "trying", "tried", "copying", "verifying", "resubmitted", "done", "failed", "cancelled")
 
+CHANGES = "--out-format=%i %n"  # what would change, and its name alone (-i adds where a link points)
+DIFFER = ("differ.out", "differ-home.out")
+
 ALLOWED = {"-r", "-l", "-p", "-t", "-n", "-i", "-H", "--sparse", "--update", "--backup", "--partial", "--from0",
-           "--stats", "--itemize-changes", "--checksum", "--info=progress2,stats2"}
+           "--stats", "--itemize-changes", "--checksum", "--info=progress2,stats2", CHANGES}
 ALLOWED_PREFIX = ("--backup-dir=", "--partial-dir=", "--files-from=", "--log-file=")
 FORBIDDEN = ("--delete", "--del", "--remove-source-files", "--remove-sent-files", "-L", "--copy-links",
              "--copy-dirlinks", "-k", "--copy-unsafe-links", "--inplace", "--append", "-a", "--archive",
@@ -56,7 +59,7 @@ def rsync_argv(kind: str, list_file: str, src: str, dest: str, *, hardlinks: boo
         if checksum:
             argv.append("--checksum")
     elif kind == "check":  # --update: a newer file in project is yours, not a difference
-        argv = base + ["-n", "-i", "--update"] + (["--checksum"] if checksum else [])
+        argv = base + ["-n", CHANGES, "--update"] + (["--checksum"] if checksum else [])
     else:
         raise ValueError(kind)
     return check_flags(argv + [f"{src}/", f"{dest}/"])
@@ -68,6 +71,12 @@ def _words(argv: list[str]) -> str:
     for a in argv:
         out.append(a if '"$' in a else shlex.quote(a))
     return " ".join(out)
+
+
+def _differ(check: list[str], to: str) -> str:
+    """The job's lines that put what rsync would still send into the file to."""
+    return (f'  run {_words(check[:-2])} $NOATIME {_words(check[-2:])} > {to} 2>/dev/null\n'
+            '  case $? in 0|23|24) ;; *) fail "Could not check the copy.";; esac')
 
 
 def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, plan_hash: str, profile: ComputeProfile,
@@ -94,6 +103,8 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         'fail() { printf %s "$1" > copy.why; state failed; exit 1; }',
         'js() { python3 -I -c \'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))\' '
         '"$1" "$2"; }',
+        ": > list.why",
+        'why() { if [ -s list.why ]; then cat list.why; else echo "$1"; fi; }',  # listfilter.py's own reason
         # the destination: a from-scratch folder, never inside scratch
         f'case "$DEST" in */{FROM_SCRATCH}) ;; *) fail "Copies only go to a from-scratch folder."; esac',
         f'[ -z "$HOME_DEST" ] || case "$HOME_DEST" in */{FROM_SCRATCH}) ;; *) fail "Copies only go to a '
@@ -104,7 +115,8 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         *(['[ -f dry.json ] && [ "$(js dry.json hash)" = "$HASH" ] || fail "Try it first."'] if mode == "copy"
           else []),
         "state filtering",
-        'python3 -I listfilter.py "$S" "$DIR" "$(date +%s)" || fail "Could not make the file list."',
+        'python3 -I listfilter.py "$S" "$DIR" "$(date +%s)" "$DEST" "$HOME_DEST" || '
+        'fail "$(why "Could not make the file list.")"',
         '[ "$(js filter.json hash)" = "$HASH" ] || fail "The plan changed. Try it first again."',
         'NEED=$(js filter.json bytes)',
         'free_bytes() { df -Pk "$1" | awk \'NR == 2 {print $4 * 1024}\'; }',
@@ -121,7 +133,8 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         for lst, d in lists:
             argv = rsync_argv("dry", lst, '"$S"', d, hardlinks=hardlinks)
             lines.append(f'[ -s {lst} ] && [ -n {d} ] && {{ {_words(argv[:-2])} $NOATIME {_words(argv[-2:])} '
-                         '>> dry.out 2>> dry.err || fail "The trial run did not finish."; }')
+                         '>> dry.out 2>> dry.err; case $? in 0|23|24) ;; '  # 23, 24: filter.json tells which files
+                         '*) fail "The trial run did not finish.";; esac; }')
         lines += [
             'python3 -I -c \'import json, sys, re\n'
             'out = open("dry.out", errors="replace").read()\n'
@@ -129,7 +142,9 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
             'changed = sum(1 for l in out.splitlines() if l.startswith(">f") and not l.startswith(">f+"))\n'
             'f = json.load(open("filter.json"))\n'
             'json.dump({"hash": sys.argv[1], "files": f["files"], "bytes": f["bytes"], "new": new, '
-            '"will_replace": changed, "busy": f["busy"], "busy_count": f["busy_count"]}, open("dry.json", "w"))\' '
+            '"will_replace": changed, "busy": f["busy"], "busy_count": f["busy_count"], '
+            '"first_time": f["first_time"], "gone_count": f["gone_count"], "unread": f["unread"], '
+            '"unread_count": f["unread_count"]}, open("dry.json", "w"))\' '
             '"$HASH"',
             "state tried",
             "",
@@ -139,6 +154,8 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
     lines += [
         'N=${HPCHUB_RESUBMIT:-0}',
         'PID=""',
+        # bash hears a signal while it waits, not while a program runs in front
+        'run() { "$@" & PID=$!; wait "$PID"; local rc=$?; PID=""; return $rc; }',
         f'resubmit() {{ [ -n "$PID" ] && kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; '
         f'if [ "$N" -lt {RESUBMITS} ]; then sbatch --parsable --export=ALL,HPCHUB_RESUBMIT=$((N + 1)) copy.sbatch '
         f'> copy.job_id && echo $((N + 1)) > resubmits && state resubmitted; '
@@ -154,42 +171,40 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         argv = [a.replace("$STAMP", '"$STAMP"') if a.startswith("--backup-dir=") else a for a in argv]
         lines += [
             f'if [ -s {lst} ] && [ -n {d} ]; then',
-            f'  {_words(argv[:-2])} $NOATIME {_words(argv[-2:])} > copy.progress 2>> copy.err & PID=$!',
-            '  wait "$PID"; RC=$?; PID=""',
-            '  case $RC in 0|23|24) ;; *) fail "The copy stopped. rsync said: $(tail -n 3 copy.err)";; esac',
+            f'  run {_words(argv[:-2])} $NOATIME {_words(argv[-2:])} > copy.progress 2>> copy.err',
+            '  case $? in 0|23|24) ;; *) fail "The copy stopped. rsync said: $(grep -m 1 -iE '
+            '"No space left|quota exceeded" copy.err || tail -n 3 copy.err)";; esac',
             "fi",
         ]
-    lines += ["state verifying", ": > mismatch.list0"]
-    for lst, d in lists:
+    lines += ["state verifying"]
+    for i, (lst, d) in enumerate(lists):  # each list has its own destination, also the second time
         check = rsync_argv("check", lst, '"$S"', d, hardlinks=hardlinks, checksum=checksum)
-        lines.append(f'[ -s {lst} ] && [ -n {d} ] && {_words(check[:-2])} $NOATIME {_words(check[-2:])} 2>/dev/null '
-                     f'| awk \'/^(>f|<f|cL|>L)/ {{sub(/^[^ ]+ /, ""); printf "%s\\0", $0}}\' '
-                     f'>> mismatch.list0')
-    again = rsync_argv("copy", "mismatch.list0", '"$S"', '"$DEST"', hardlinks=hardlinks, checksum=True,
-                       stamp="$STAMP")
-    again = [a.replace("$STAMP", '"$STAMP"') if a.startswith("--backup-dir=") else a for a in again]
-    recheck = rsync_argv("check", "mismatch.list0", '"$S"', '"$DEST"', hardlinks=hardlinks, checksum=True)
+        lines += [f": > {DIFFER[i]}", f'if [ -s {lst} ] && [ -n {d} ]; then', _differ(check, DIFFER[i]), "fi"]
+    lines.append('run python3 -I listfilter.py check "$S" "$DIR" "$DEST" "$HOME_DEST" || '
+                 'fail "$(why "Could not check the copy.")"')
+    for i, (lst, d) in enumerate(lists):
+        differs = lst.replace("copy", "mismatch", 1)
+        again = rsync_argv("copy", differs, '"$S"', d, hardlinks=hardlinks, checksum=True, stamp="$STAMP")
+        again = [a.replace("$STAMP", '"$STAMP"') if a.startswith("--backup-dir=") else a for a in again]
+        recheck = rsync_argv("check", differs, '"$S"', d, hardlinks=hardlinks, checksum=True)
+        lines += [
+            f": > {DIFFER[i]}",
+            f"if [ -s {differs} ] && [ -n {d} ]; then",
+            f'  run {_words(again[:-2])} $NOATIME {_words(again[-2:])} > /dev/null 2>> copy.err',
+            _differ(recheck, DIFFER[i]),
+            "fi",
+        ]
     lines += [
-        "if [ -s mismatch.list0 ]; then",
-        f'  {_words(again[:-2])} $NOATIME {_words(again[-2:])} > /dev/null 2>> copy.err',
-        f'  {_words(recheck[:-2])} $NOATIME {_words(recheck[-2:])} 2>/dev/null | '
-        "awk '/^(>f|<f|cL|>L)/ {n++} END {print n + 0}' > mismatches",
-        "else echo 0 > mismatches; fi",
         f'VERIFIED={"checksum" if checksum else "quick"}',
-        'python3 -I -c \'import json, re, sys\n'
-        'f = json.load(open("filter.json"))\n'
-        'err = open("copy.err", errors="replace").read().splitlines()\n'
-        'failed = [{"path": m.group(1), "why": m.group(2)} for m in (re.search(r"\\"(.+?)\\".*?: (.+)$", l) '
-        'for l in err if "failed" in l) if m][:500]\n'
-        'res = {"copied_files": f["files"] - len(failed), "bytes": f["bytes"], "verified": sys.argv[1], '
-        '"mismatches": int(open("mismatches").read().strip() or 0), "busy": f["busy"], "failed": failed, '
-        '"notes_path": sys.argv[2] + "/BACKUP-NOTES.md"}\n'
-        'json.dump(res, open("result.json", "w"))\' "$VERIFIED" "$DEST"',
+        'run python3 -I listfilter.py result "$S" "$DIR" "$DEST" "$HOME_DEST" "$VERIFIED" || '
+        'fail "$(why "Could not check the copy.")"',
+        'FIRST=$(js filter.json first_time)',
         "{",
         '  echo "## $(date "+%F %H:%M") from $S"',
         '  echo',
         '  echo "Copied $(js result.json copied_files) files, $(( $(js filter.json bytes) / 1048576 )) MB, from '
         'scratch by HPC Hub. Checked: $VERIFIED. Nothing in scratch was changed or deleted."',
+        '  [ "${FIRST:-0}" = 0 ] || echo "First copied now: $FIRST files whose names begin with # or ;"',
         "  python3 -I -c 'import json\n"
         "for r in json.load(open(\"rules.json\"))[\"rules\"]:\n"
         "    if not r[\"keep\"]:\n"
@@ -203,13 +218,14 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
 
 
 def start_command(scan_id: str, mode: str, job: str, rules: str = "") -> str:
-    """Write the job (and for the trial run the rules and the filter) into the scan's folder, then submit it."""
+    """Write the job and its filter (and for the trial run the rules) into the scan's folder, then submit it. The copy
+    gets the filter too: the trial run may be one of an earlier version."""
     d = folder(scan_id)
     # HPC Hub makes no links or pipes in there; in an older one's scan the agent could, under a name written to below
-    steps = [f"cd {d}", r"find . -mindepth 1 -maxdepth 1 \( -type l -o -type p -o -type f -links +1 \) -delete"]
+    steps = [f"cd {d}", r"find . -mindepth 1 -maxdepth 1 \( -type l -o -type p -o -type f -links +1 \) -delete",
+             f"printf %s {shlex.quote(_b64(remote_source('listfilter')))} | base64 -d > listfilter.py"]
     if mode == "dry":
         steps += [f"printf %s {shlex.quote(_b64(rules))} | base64 -d > rules.json",
-                  f"printf %s {shlex.quote(_b64(remote_source('listfilter')))} | base64 -d > listfilter.py",
                   "rm -f dry.json"]
     steps += [f"printf %s {shlex.quote(_b64(job))} | base64 -d > {mode}.sbatch",
               "rm -f result.json copy.why resubmits", f"echo {'trying' if mode == 'dry' else 'copying'} > copy.state",
@@ -289,5 +305,8 @@ def parse_result(text: str) -> Result:
     if not isinstance(d, dict):  # 2026-12-06: anything but an object raised AttributeError here
         applog.note(f"backup: the copy's result.json isn't an object but {type(d).__name__}")
         return Result()
-    return Result(**{k: v for k, v in d.items() if k in Result.__dataclass_fields__})
+    r = Result(**{k: v for k, v in d.items() if k in Result.__dataclass_fields__})
+    for kind in ("busy", "failed", "differ", "gone"):  # an older job wrote no counts
+        setattr(r, f"{kind}_count", max(getattr(r, f"{kind}_count") or 0, len(getattr(r, kind) or [])))
+    return r
 

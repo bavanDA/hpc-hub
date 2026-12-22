@@ -10,7 +10,7 @@ import { Row } from '../e/Row'
 import { Section } from '../e/Section'
 import { Spinner } from '../ui/Spinner'
 import { Actions } from './Actions'
-import { done as copy } from './copy'
+import { done as copy, missing } from './copy'
 import { count, gb } from './format'
 import { helpFor } from './help'
 
@@ -20,8 +20,7 @@ export function DoneView({ cluster, result, onOpen, onWeekly, onAgain }: {
   const { clusters } = useClusters()
   const helpEmail = clusters?.find((c) => c.id === cluster)?.help_email
   if (!result) return <div className="grid h-40 place-items-center"><Spinner size={20} /></div>
-  const busy = result.busy.length
-  const failed = result.failed.length
+  const { busy, failed, differ, gone, rows, more } = missing(result)
   const bad = result.mismatches > 0
   const partial = busy + failed > 0
   return (
@@ -35,6 +34,7 @@ export function DoneView({ cluster, result, onOpen, onWeekly, onAgain }: {
         <p className="text-md text-dim">{bad ? copy.mismatchHelp(helpFor(helpEmail)) : copy.checked(result.verified)}</p>
         {busy > 0 && <p className="text-md text-dim">{copy.busy(busy)}</p>}
         {failed > 0 && <p className="text-md text-dim">{copy.failed(failed)}</p>}
+        {gone > 0 && <p className="text-md text-dim">{copy.gone(gone)}</p>}
         <p className="text-sm text-dim tabular-nums">{t('clusters.backup.done.summary', { count: count(result.copied_files), size: gb(result.bytes) })}</p>
       </div>
       <div className="pt-5"><List>
@@ -42,12 +42,12 @@ export function DoneView({ cluster, result, onOpen, onWeekly, onAgain }: {
           sub={<span className="font-mono break-all">{result.notes_path.split('/').slice(-2).join('/')}</span>} />}
         <ItemRow icon={BellRing} label={copy.weekly} onPress={onWeekly} />
       </List></div>
-      {partial && <Section title={t('clusters.backup.done.notCopied')}>
-        {[...result.busy.map((p) => [p, t('clusters.backup.done.jobWriting')]),
-          ...result.failed.map((x) => [x.path, x.why])].map(([p, why]) => (
+      {partial || differ + gone > 0 ? <Section title={t('clusters.backup.done.notCopied')}>
+        {rows.map(([p, why]) => (
           <Row key={p} label={<span className="font-mono text-sm break-all">{p}</span>} sub={why} />
         ))}
-      </Section>}
+        {more > 0 && <Row label={copy.more(more)} />}
+      </Section> : null}
       <Actions>
         {bad ? <EButton kind="primary" onClick={onAgain}>{copy.again}</EButton>
           : <EButton kind="primary" onClick={onOpen}>{copy.open}</EButton>}

@@ -97,4 +97,10 @@ class Result:
     mismatches: int = 0
     busy: list = field(default_factory=list)  # paths that changed in the last 30 minutes, left for later
     failed: list = field(default_factory=list)  # [{path, why}]
+    differ: list = field(default_factory=list)  # paths that aren't in project as in scratch, for no known reason
+    gone: list = field(default_factory=list)  # paths that the scan found and that are no longer in scratch
+    busy_count: int = 0  # of all, where the lists hold the first 500
+    failed_count: int = 0
+    differ_count: int = 0
+    gone_count: int = 0
     notes_path: str = ""

@@ -1300,9 +1300,21 @@
         "ready": "Ready: {count} files, {size}.",
         "replaced": "{count} files in project are older than their scratch copies. Backup replaces them and keeps the old versions in {folder}.",
         "replacedNone": "Nothing in project gets replaced.",
+        "firstTime": {
+          "one": "{n} file whose name begins with # or ; is copied for the first time. Earlier versions of HPC Hub left such names out.",
+          "other": "{n} files whose names begin with # or ; are copied for the first time. Earlier versions of HPC Hub left such names out."
+        },
         "busy": {
           "one": "{n} file is busy and will be copied next time.",
           "other": "{n} files are busy and will be copied next time."
+        },
+        "gone": {
+          "one": "{n} file that the scan found is no longer in scratch.",
+          "other": "{n} files that the scan found are no longer in scratch."
+        },
+        "unread": {
+          "one": "{n} file can't be read now. The copy tries it again and says so if it can't.",
+          "other": "{n} files can't be read now. The copy tries them again and says so if it can't."
         },
         "copy": "Copy {size} to project",
         "back": "Back to the plan",
@@ -1343,8 +1355,8 @@
           "other": "{n} files were still being written by a job. Copy them after the job ends."
         },
         "failed": {
-          "one": "{n} file could not be read.",
-          "other": "{n} files could not be read."
+          "one": "{n} file could not be copied.",
+          "other": "{n} files could not be copied."
         },
         "mismatch": {
           "one": "{n} file does not match the one in scratch.",
@@ -1356,7 +1368,17 @@
         "newCheck": "Check scratch again",
         "summary": "{count} files, {size}",
         "notCopied": "Not copied",
-        "jobWriting": "A job was still writing it"
+        "jobWriting": "A job was still writing it",
+        "differs": "Not in project as it is in scratch",
+        "noLonger": "No longer in scratch",
+        "gone": {
+          "one": "{n} file was no longer in scratch.",
+          "other": "{n} files were no longer in scratch."
+        },
+        "more": {
+          "one": "and {n} more file",
+          "other": "and {n} more files"
+        }
       },
       "reminders": {
         "title": "Reminders",

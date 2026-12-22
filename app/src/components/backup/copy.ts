@@ -1,7 +1,7 @@
 // The backup flow's words, read from the text file (clusters.backup.*) each time they are used, so they follow the
 // language; the getters keep the old shape (start.check, risk.headline(n, d)) for the desktop and the phone.
 import { t, tn, type TextKey } from '../../i18n'
-import type { Purge } from '../../types/backup'
+import type { CopyResult, Purge } from '../../types/backup'
 import { count, gb, when } from './format'
 
 export const start = {
@@ -89,6 +89,9 @@ export const space = {
     ? t('clusters.backup.space.replaced', { count: count(n), folder: '.hpc-hub-replaced' })
     : t('clusters.backup.space.replacedNone'),
   busy: (n: number) => tn('clusters.backup.space.busy', n),
+  gone: (n: number) => tn('clusters.backup.space.gone', n),
+  unread: (n: number) => tn('clusters.backup.space.unread', n),
+  firstTime: (n: number) => tn('clusters.backup.space.firstTime', n),
   copy: (bytes: string) => t('clusters.backup.space.copy', { size: bytes }),
   get back() { return t('clusters.backup.space.back') },
 }
@@ -103,6 +106,20 @@ export const copying = {
   get verifying() { return t('clusters.backup.copying.verifying') },
 }
 
+/** The files of a copy that aren't in project: how many of each kind there are, the names that came along, and how many
+    names didn't. A job of an older version gives no counts. */
+export function missing(r: CopyResult) {
+  const kinds = [
+    { names: r.busy.map((p) => [p, t('clusters.backup.done.jobWriting')]), count: r.busy_count },
+    { names: r.failed.map((x) => [x.path, x.why]), count: r.failed_count },
+    { names: (r.differ ?? []).map((p) => [p, t('clusters.backup.done.differs')]), count: r.differ_count },
+    { names: (r.gone ?? []).map((p) => [p, t('clusters.backup.done.noLonger')]), count: r.gone_count },
+  ]
+  const [busy, failed, differ, gone] = kinds.map((k) => Math.max(k.count ?? 0, k.names.length))
+  const rows = kinds.flatMap((k) => k.names)
+  return { busy, failed, differ, gone, rows, more: busy + failed + differ + gone - rows.length }
+}
+
 export const done = {
   title: (files: number) => t('clusters.backup.done.title', { count: count(files) }),
   checked: (how: string) =>
@@ -114,6 +131,8 @@ export const done = {
     t('clusters.backup.done.partial', { copied: count(copied), total: count(total) }),
   busy: (n: number) => tn('clusters.backup.done.busy', n),
   failed: (n: number) => tn('clusters.backup.done.failed', n),
+  gone: (n: number) => tn('clusters.backup.done.gone', n),
+  more: (n: number) => tn('clusters.backup.done.more', n),
   mismatch: (n: number) => tn('clusters.backup.done.mismatch', n),
   mismatchHelp: (help: string) => t('clusters.backup.done.mismatchHelp', { help }),
   get again() { return t('clusters.backup.done.again') },

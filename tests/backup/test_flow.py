@@ -3,6 +3,7 @@ it went in, and only the planned files may land in project."""
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -14,7 +15,7 @@ from hpc_hub.backup import copy, plan, scan
 from hpc_hub.backup.model import Destination, Purge
 from hpc_hub.core.config import ComputeProfile
 
-from .conftest import snapshot
+from .conftest import put, snapshot
 
 PURGE = Purge(days=30, basis="mtime")
 
@@ -249,3 +250,287 @@ def test_cancelling_stops_a_scan_on_the_node(cluster):
         time.sleep(0.05)
     raise AssertionError("the scan is still running")
 
+
+def test_a_file_that_changed_during_the_copy_goes_where_its_folder_goes(cluster):
+    """Code goes to home here. train.py is edited between the copy and the check: the second copy goes to home too,
+    not to the project folder with home's old one called fine. A file that can't be read counts once."""
+    s = cluster.scratch
+    put(s / "proj" / "src" / "train.py", b"print(1)\n", 40)
+    put(s / "proj" / "results" / "t.csv", b"1\n" * 50, 40)
+    locked = put(s / "proj" / "results" / "locked.csv", b"secret\n", 40)
+    locked.chmod(0)
+    if os.access(locked, os.R_OK):
+        pytest.skip("root reads everything")
+    scan_id, summary = run_scan(cluster)
+    home = cluster.home / "from-scratch"
+    p = plan.build(summary, Destination(path=str(cluster.project), label="Project", used_gb=1, quota_gb=100),
+                   home=Destination(path=str(cluster.home), label="Home", used_gb=1, quota_gb=100), code_to_home=True)
+    for mode in ("dry", "copy"):
+        script = copy.script(mode, scan_id, str(s), p.dest, str(home), p.hash, ComputeProfile(), hardlinks=True,
+                             total_bytes=p.bytes)
+        if mode == "copy":
+            edit = f"printf 'print(2222)\\n' > {s}/proj/src/train.py"
+            assert script.count("\nstate verifying") == 1
+            script = script.replace("\nstate verifying", f"\n{edit}\nstate verifying")
+        res = cluster.run(copy.start_command(scan_id, mode, script, plan.rules_json(p) if mode == "dry" else ""))
+        assert res.returncode == 0, res.stderr
+    assert (home / "proj" / "src" / "train.py").read_bytes() == b"print(2222)\n"
+    assert not list(cluster.project.rglob("train.py"))
+    result = json.loads((work(cluster, scan_id) / "result.json").read_text())
+    assert [(f["path"], f["why"]) for f in result["failed"]] == [(str(locked), "Permission denied (13)")]
+    assert result["copied_files"] == 2
+
+
+# names that rsync, a shell or a pattern could take for something else, at the top of scratch and deeper
+NAMES = ["#notes.csv", ";old.csv", "#dir/a.csv", ";dir/deep/b.csv", "# x.csv", "-n.csv", " space.csv", "run[1].csv",
+         "new\nline.csv", "a -> b.csv", "\\#101.csv", 'say "hi": x.csv', "*.csv", "proj/#notes.csv", "proj/;x/c.csv",
+         "proj/# y/run[2].csv", "proj/-f.csv", "plain.csv"]
+
+
+def released_list(cluster, scan_id):
+    """The list of an earlier version: bare names."""
+    path = work(cluster, scan_id) / "listfilter.py"
+    path.write_text(path.read_text().replace('fh.write(b"/" + os.fsencode(name)', "fh.write(os.fsencode(name)"))
+
+
+def do(cluster, scan_id, p, mode, change=lambda script: script, before=lambda: None, home=""):
+    """A trial run or a copy whose job script is changed first; before runs once its files are written."""
+    script = change(copy.script(mode, scan_id, str(cluster.scratch), p.dest, home, p.hash, ComputeProfile(),
+                                hardlinks=True, total_bytes=p.bytes))
+    line = copy.start_command(scan_id, mode, script, plan.rules_json(p) if mode == "dry" else "")
+    write, submit = line.rsplit(" && ", 1)
+    assert cluster.run(write).returncode == 0
+    before()
+    assert cluster.run(f"cd {work(cluster, scan_id)} && {submit}").returncode == 0
+    d = work(cluster, scan_id)
+    why = (d / "copy.why").read_text() if (d / "copy.why").exists() else ""
+    assert (d / "copy.state").read_text().strip() == ("tried" if mode == "dry" else "done"), why
+    return json.loads((d / ("dry.json" if mode == "dry" else "result.json")).read_text())
+
+
+def test_every_name_arrives(cluster):
+    for name in NAMES:
+        put(cluster.scratch / name, name.encode(), 40)
+    os.symlink("plain.csv", cluster.scratch / "#link")
+    os.link(cluster.scratch / "#notes.csv", cluster.scratch / ";hard.csv")
+    t = time.time() - 40 * 86400
+    os.utime(cluster.scratch / "#link", (t, t), follow_symlinks=False)
+    before = snapshot(cluster.scratch)
+    scan_id, summary = run_scan(cluster)
+    p = make_plan(cluster, summary)
+    dry = do(cluster, scan_id, p, "dry")
+    assert dry["files"] == len(NAMES) + 2 and not dry.get("first_time")
+    result = do(cluster, scan_id, p, "copy")
+    dest = cluster.project / "from-scratch"
+    assert copied(cluster) == {*NAMES, "#link", ";hard.csv"}
+    assert all((dest / name).read_bytes() == name.encode() for name in NAMES)
+    assert (dest / "#notes.csv").samefile(dest / ";hard.csv")
+    assert (result["copied_files"], result["mismatches"], result["failed"], result.get("differ", [])) == \
+        (len(NAMES) + 2, 0, [], [])
+    assert snapshot(cluster.scratch) == before
+
+
+def test_a_name_that_the_copy_passed_over_comes_the_second_time(cluster):
+    """The check goes by what the scan found, not by the list that rsync got."""
+    for name in NAMES:
+        put(cluster.scratch / name, name.encode(), 40)
+    scan_id, summary = run_scan(cluster)
+    p = make_plan(cluster, summary)
+    do(cluster, scan_id, p, "dry")
+    shorter = "python3 -I -c 'open(\"copy.list0\", \"wb\").write(b\"/plain.csv\\0\")'"
+    result = do(cluster, scan_id, p, "copy", lambda j: j.replace("\nstate copying", f"\n{shorter}\nstate copying"))
+    assert copied(cluster) == set(NAMES) and (result["copied_files"], result["mismatches"]) == (len(NAMES), 0)
+
+
+def test_a_file_that_never_arrives_is_counted_and_named(cluster):
+    for name in NAMES:
+        put(cluster.scratch / name, name.encode(), 40)
+    scan_id, summary = run_scan(cluster)
+    p = make_plan(cluster, summary)
+    do(cluster, scan_id, p, "dry")
+    result = do(cluster, scan_id, p, "copy", before=lambda: released_list(cluster, scan_id))
+    gone = {n for n in NAMES if n[0] in "#;"}
+    assert copied(cluster) == set(NAMES) - gone and set(result["differ"]) == gone
+    assert (result["copied_files"], result["mismatches"]) == (len(NAMES) - len(gone), len(gone))
+    assert f"Copied {len(NAMES) - len(gone)} files" in (cluster.project / "from-scratch/BACKUP-NOTES.md").read_text()
+
+
+def test_the_next_copy_brings_what_an_earlier_version_left_out_and_says_so(cluster):
+    for name in NAMES:
+        put(cluster.scratch / name, name.encode(), 40)
+    scan_id, summary = run_scan(cluster)
+    p = make_plan(cluster, summary)
+    dest = cluster.project / "from-scratch"
+    gone = {n for n in NAMES if n[0] in "#;"}
+    for name in set(NAMES) - gone:
+        put(dest / name, name.encode())
+        shutil.copystat(cluster.scratch / name, dest / name)
+    (dest / "BACKUP-NOTES.md").write_text(f"## 2026-12-01 10:00 from {cluster.scratch}\n\nCopied 18 files, 0 MB\n")
+    assert do(cluster, scan_id, p, "dry")["first_time"] == len(gone)
+    released_list(cluster, scan_id)  # as when the trial run was an earlier version's
+    result = do(cluster, scan_id, p, "copy")
+    assert copied(cluster) == set(NAMES) and (result["copied_files"], result["mismatches"]) == (len(NAMES), 0)
+    assert f"First copied now: {len(gone)} files" in (dest / "BACKUP-NOTES.md").read_text()
+    assert do(cluster, scan_id, p, "dry")["first_time"] == 0
+
+
+def test_a_file_changed_in_the_copy_is_found_by_its_own_name(cluster):
+    """Also where rsync prints a name another way, and in a link: what it points to isn't a part of its name."""
+    odd = [n for n in NAMES if n != "plain.csv"]
+    for name in NAMES:
+        put(cluster.scratch / name, name.encode(), 40)
+    os.symlink("a.csv", cluster.scratch / "#link")
+    t = time.time() - 40 * 86400
+    os.utime(cluster.scratch / "#link", (t, t), follow_symlinks=False)
+    scan_id, summary = run_scan(cluster)
+    p = make_plan(cluster, summary)
+    do(cluster, scan_id, p, "dry")
+    dest = cluster.project / "from-scratch"
+
+    def spoil(j):  # the same size and time, so only the checksum tells
+        lines = "import os\n" + "".join(
+            f"s = os.stat({str(dest / n)!r}); open({str(dest / n)!r}, 'r+b').write(b'?'); "
+            f"os.utime({str(dest / n)!r}, ns=(s.st_atime_ns, s.st_mtime_ns))\n" for n in odd)
+        lines += f"os.remove({str(dest / '#link')!r}); os.symlink('b.csv', {str(dest / '#link')!r})\n"
+        (cluster.root / "spoil.py").write_text(lines)
+        return j.replace("\nstate verifying", f"\npython3 {cluster.root}/spoil.py\nstate verifying")
+    result = do(cluster, scan_id, p, "copy", spoil)
+    assert all((dest / n).read_bytes() == n.encode() for n in NAMES) and os.readlink(dest / "#link") == "a.csv"
+    assert (result["copied_files"], result["mismatches"]) == (len(NAMES) + 1, 0)
+    listed = (work(cluster, scan_id) / "mismatch.list0").read_bytes().split(b"\0")
+    assert sorted(listed) == sorted([b"", b"/#link", *(b"/" + n.encode() for n in odd)])
+
+
+def tried(cluster, *files):
+    """files in scratch, 40 days old, scanned and tried: (scan id, plan, what the trial run found)."""
+    for name in files:
+        put(cluster.scratch / name, name.encode(), 40)
+    scan_id, summary = run_scan(cluster)
+    p = make_plan(cluster, summary)
+    return scan_id, p, do(cluster, scan_id, p, "dry")
+
+
+def failed_copy(cluster, scan_id, p, before):
+    with pytest.raises(AssertionError) as e:
+        do(cluster, scan_id, p, "copy", before=before)
+    assert (work(cluster, scan_id) / "copy.state").read_text().strip() == "failed"
+    return str(e.value)
+
+
+def test_the_from_scratch_folder_keeps_its_own_mode(cluster):
+    cluster.scratch.chmod(0o777)
+    dest = cluster.project / "from-scratch"
+    dest.mkdir()
+    dest.chmod(0o2750)
+    scan_id, p, _ = tried(cluster, "#a.csv", "d/b.csv")
+    do(cluster, scan_id, p, "copy")
+    assert copied(cluster) == {"#a.csv", "d/b.csv"} and oct(dest.stat().st_mode)[-4:] == "2750"
+
+
+def test_a_folder_that_closed_is_named_with_its_reason(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv", "d/b.csv", "d/c.csv")
+    closed = cluster.scratch / "d"
+    closed.chmod(0)
+    if os.access(closed, os.X_OK):
+        pytest.skip("root reads everything")
+    try:
+        dry = do(cluster, scan_id, p, "dry")
+        result = do(cluster, scan_id, p, "copy")
+    finally:
+        closed.chmod(0o755)
+    assert (dry["unread_count"], dry["gone_count"]) == (2, 0)
+    assert dry["unread"][0] == {"path": "d/b.csv", "why": "Permission denied (13)"}
+    assert (result["copied_files"], result["mismatches"], result["gone_count"]) == (1, 2, 0)
+    assert result["failed"] == [{"path": str(closed / n), "why": "Permission denied (13)"} for n in ("b.csv", "c.csv")]
+    assert do(cluster, scan_id, p, "copy")["copied_files"] == 3  # open again
+
+
+@pytest.mark.parametrize("how", ["missing", "empty"])
+@pytest.mark.parametrize("when", ["before", "during"])
+def test_a_scratch_that_is_not_there_is_no_finished_copy(cluster, how, when):
+    scan_id, p, _ = tried(cluster, "a.csv", "d/b.csv")
+    away = cluster.root / "away"
+    empty = f" && mkdir {cluster.scratch}" if how == "empty" else ""
+    move = f"mv {cluster.scratch} {away}{empty}"
+    if when == "before":
+        why = failed_copy(cluster, scan_id, p, lambda: cluster.run(move))
+    else:  # nothing had arrived yet
+        with pytest.raises(AssertionError) as e:
+            do(cluster, scan_id, p, "copy", lambda j: j.replace("\nstate copying", f"\n{move}\nstate copying"))
+        why = str(e.value)
+    said = "None of the files" if how == "empty" else "can not be opened now" if when == "before" else "change_dir"
+    assert said in why
+    assert not (cluster.project / "from-scratch/BACKUP-NOTES.md").exists()
+
+
+def test_files_that_went_are_counted_and_named(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv", "#b.csv", "c.csv", "d.csv")
+
+    def two_go():
+        for name in ("#b.csv", "c.csv"):
+            (cluster.scratch / name).unlink()
+    late = f"\npython3 -c 'import os; os.unlink(\"{cluster.scratch}/d.csv\")'\nstate verifying"
+    result = do(cluster, scan_id, p, "copy", lambda j: j.replace("\nstate verifying", late), before=two_go)
+    assert (sorted(result["gone"]), result["gone_count"]) == (["#b.csv", "c.csv"], 2)
+    assert (result["copied_files"], result["mismatches"]) == (2, 0)  # d.csv went after it was copied
+    assert do(cluster, scan_id, p, "dry")["gone_count"] == 3
+
+
+def test_the_counts_are_of_all_files_not_of_the_list(cluster):
+    names = [f"f{i:03}.csv" for i in range(620)]
+    scan_id, p, _ = tried(cluster, "keep.csv", "gone0.csv", *names)
+    now = time.time()
+    for name in names:
+        os.utime(cluster.scratch / name, (now, now))
+    dry = do(cluster, scan_id, p, "dry")
+    result = do(cluster, scan_id, p, "copy")
+    assert (dry["busy_count"], len(dry["busy"]), result["busy_count"], len(result["busy"])) == (620, 500, 620, 500)
+    assert result["copied_files"] == 2
+    for name in names:
+        (cluster.scratch / name).unlink()
+    result = do(cluster, scan_id, p, "copy")
+    assert (result["gone_count"], len(result["gone"]), result["busy_count"]) == (620, 500, 0)
+
+
+def test_a_folder_where_scratch_has_a_file_is_told_and_the_rest_comes(cluster):
+    put(cluster.project / "from-scratch/x.csv/mine", b"mine")
+    scan_id, p, _ = tried(cluster, "x.csv", "y.csv")
+    result = do(cluster, scan_id, p, "copy")
+    named = [f["path"].rsplit("/", 1)[-1] for f in result["failed"]] + result["differ"]
+    assert named == ["x.csv"] and result["copied_files"] == 1 and (cluster.project / "from-scratch/y.csv").exists()
+    assert (cluster.project / "from-scratch/x.csv/mine").read_bytes() == b"mine"
+
+
+def test_a_full_project_is_said(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    (cluster.bin / "rsync").write_text(
+        "#!/bin/bash\necho 'rsync: [receiver] write failed on \"/p/a.csv\": No space left on device (28)' >&2\n"
+        "for i in 1 2 3 4; do echo later line $i >&2; done\nexit 11\n")
+    assert "No space left on device" in failed_copy(cluster, scan_id, p, lambda: None)
+
+
+def test_the_time_limit_is_heard_while_the_copy_is_checked(cluster):
+    scan_id, p, _ = tried(cluster, "a.csv")
+    d = work(cluster, scan_id)
+    script = copy.script("copy", scan_id, str(cluster.scratch), p.dest, "", p.hash, ComputeProfile(),
+                         total_bytes=p.bytes)
+    slow = script.replace("run python3 -I listfilter.py check", "run sleep 60; run python3 -I listfilter.py check")
+    assert slow != script
+    (d / "copy.sbatch").write_text(slow)
+    proc = subprocess.Popen(["bash", "copy.sbatch"], cwd=d, env=cluster.env, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    assert wait_for(d / "copy.state", "verifying")
+    time.sleep(0.5)
+    proc.send_signal(signal.SIGUSR1)
+    assert proc.wait(timeout=20) == 0 and (d / "copy.state").read_text().strip() == "resubmitted"
+
+
+def test_an_earlier_version_reads_the_new_lists(cluster):
+    """The trial run is this version's, the copy an earlier app's: it calls the filter with three words and gives the
+    list to rsync."""
+    scan_id, _, _ = tried(cluster, "#a.csv", "d/b.csv")
+    d, dest = work(cluster, scan_id), cluster.project / "from-scratch"
+    res = cluster.run(f"cd {d} && python3 -I listfilter.py {cluster.scratch} {d} $(date +%s) && rsync -r -l -p -t "
+                      f"--from0 --files-from=copy.list0 {cluster.scratch}/ {dest}/")
+    assert res.returncode == 0, res.stderr
+    assert copied(cluster) == {"#a.csv", "d/b.csv"}

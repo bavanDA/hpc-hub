@@ -35,6 +35,7 @@ export function SpaceView({ plan, policy, options, tried, progress, busy, onLeav
   const s = f.s
   const ready = plan.exact && tried === 'yes'
   const trying = tried === 'running'
+  const waiting = plan.busy_count ?? plan.busy?.length ?? 0
   const shared = f.dest?.shared_with ?? 0
   return (
     <>
@@ -69,7 +70,10 @@ export function SpaceView({ plan, policy, options, tried, progress, busy, onLeav
           <p className="flex items-center gap-2 font-semibold"><CircleCheck size={18} className="shrink-0" />
             {copy.ready(plan.files, gb(plan.bytes))}</p>
           <p className="text-sm text-dim">{copy.replaced(plan.will_replace ?? 0)}</p>
-          {(plan.busy?.length ?? 0) > 0 && <p className="text-sm text-dim">{copy.busy(plan.busy!.length)}</p>}
+          {(plan.first_time ?? 0) > 0 && <p className="text-sm text-dim">{copy.firstTime(plan.first_time!)}</p>}
+          {waiting > 0 && <p className="text-sm text-dim">{copy.busy(waiting)}</p>}
+          {(plan.unread_count ?? 0) > 0 && <p className="text-sm text-dim">{copy.unread(plan.unread_count!)}</p>}
+          {(plan.gone_count ?? 0) > 0 && <p className="text-sm text-dim">{copy.gone(plan.gone_count!)}</p>}
         </div>
       ) : trying ? (
         <p className="flex items-center gap-2 px-5 pt-5 text-dim"><Spinner />{progress?.detail || copy.trying}</p>

@@ -37,6 +37,8 @@ To stop a copy, select **Stop copy**. Files that were already copied stay in you
 
 HPC Hub compares the copy with scratch. Smaller backups are compared by checksum. Larger backups are compared by size and time.
 
+Files that are not in your project folder are counted and listed with the reason. For example, a job was still writing a file, or the file was no longer in scratch.
+
 !!! note
 
     Nothing in scratch is changed or deleted.

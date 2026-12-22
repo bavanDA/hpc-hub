@@ -97,6 +97,10 @@ def make_plan(cluster: str, id: str, horizon_days: int | None = None, scope: str
     out = plan.to_dict(p)
     out["will_replace"] = dry.get("will_replace", 0) if p.exact else 0
     out["busy"] = dry.get("busy", []) if p.exact else []
+    out["busy_count"] = max(dry.get("busy_count", 0), len(out["busy"])) if p.exact else 0
+    for key in ("gone_count", "unread_count"):
+        out[key] = dry.get(key, 0) if p.exact else 0
+    out["first_time"] = dry.get("first_time", 0) if p.exact else 0
     return out
 
 

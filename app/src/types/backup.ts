@@ -129,7 +129,11 @@ export type Plan = {
   rules: Rule[]
   hash: string  // backup.start's confirm
   will_replace?: number
-  busy?: string[]
+  first_time?: number  // names that begin with # or ;, not in project yet though an earlier copy is
+  busy?: string[]  // the first 500
+  busy_count?: number  // these three are missing from an older HPC Hub
+  gone_count?: number  // found by the scan, no longer in scratch
+  unread_count?: number  // can't be looked at now
 }
 
 /** One change from you: a folder (no class) or one kind of file in it. */
@@ -156,6 +160,12 @@ export type CopyResult = {
   mismatches: number
   busy: string[]  // changed in the last 30 minutes, left for the next copy
   failed: { path: string; why: string }[]
+  differ?: string[]  // not in project as in scratch, for no known reason; missing from an older copy
+  gone?: string[]  // found by the scan, no longer in scratch
+  busy_count?: number  // of all, where the lists hold the first 500; missing from an older copy
+  failed_count?: number
+  differ_count?: number
+  gone_count?: number
   notes_path: string
 }
 
