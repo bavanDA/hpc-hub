@@ -19,8 +19,11 @@ protocol = sys.stdout
 sys.stdout = sys.stderr  # a stray print must never land in the protocol stream
 window = server_input()  # and no program started here may share the window's pipe
 methods.load_all()
+from .methods.reset import window_gone  # noqa: E402
+
 server = Server(out=protocol)
 server.on_close.append(single.release)
+server.on_close.append(window_gone)  # the last step of a Reset or Uninstall
 hub.start(server.emit)
 health.start()
 server.serve(window)

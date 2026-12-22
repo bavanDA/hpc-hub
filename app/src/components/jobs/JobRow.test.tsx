@@ -33,17 +33,27 @@ describe('a job row', () => {
   it('names them on the phone too', () => {
     expect(phoneRow).toContain('{j.gpu && ')
   })
-  it('shows the estimated start time for a pending job when Slurm provides one', () => {
-    const soon = new Date(Date.now() + 12 * 60_000).toISOString()
-    const pendingWithEst = { ...job(''), state: 'PENDING', elapsed: '0:00', elapsed_text: '', where: '(Resources)',
-      reason: 'Waiting: not enough free nodes yet', estimated_start: soon }
-    const out = renderToStaticMarkup(<table><tbody><JobRow job={pendingWithEst} cols={COLUMNS}
-      anyCancel={false} picked={false} onPick={noop} onOpen={noop} onCancel={noop} /></tbody></table>)
-    expect(out).toMatch(/Starts ~1[12] min/)
+  const waiting = (over: Partial<Job>) => renderToStaticMarkup(<table><tbody><JobRow cols={COLUMNS}
+    job={{ ...job(''), state: 'PENDING', elapsed: '0:00', elapsed_text: '', where: '(Resources)',
+      reason: 'Waiting: not enough free nodes yet', ...over }}
+    anyCancel={false} picked={false} onPick={noop} onOpen={noop} onCancel={noop} /></tbody></table>)
+
+  it('shows when a waiting job may start, with why it waits under it', () => {
+    expect(en.clusters.jobs.columns.where).toBe('Node or estimated start')
+    const out = waiting({ estimated_start: new Date(Date.now() + 12 * 60_000).toISOString() })
+    expect(out).toMatch(/In about 1[12] min.*Not enough free nodes yet/)
     expect(out).toContain('Estimated start:')
-    const pendingWithoutEst = { ...pendingWithEst, estimated_start: '' }
-    const fallback = renderToStaticMarkup(<table><tbody><JobRow job={pendingWithoutEst} cols={COLUMNS}
-      anyCancel={false} picked={false} onPick={noop} onOpen={noop} onCancel={noop} /></tbody></table>)
-    expect(fallback).toContain('not started')
+    expect(out).toContain('not started')
+  })
+  it('keeps the reason of a waiting job without an estimate: a held one, or one that can never start', () => {
+    expect(waiting({ estimated_start: '' })).toMatch(/Not estimated.*Not enough free nodes yet/)
+    expect(waiting({ reason: "Won't start: longer than this queue allows" })).toContain('Won&#x27;t start: longer than this queue allows')
+  })
+  it('says nothing about a reason Slurm did not give', () => {
+    expect(waiting({ reason: '' })).toMatch(/Not estimated<\/span><\/td>/)
+  })
+  it('shows a running job\'s node', () => {
+    expect(html('')).toContain('n0042')
+    expect(html('')).not.toContain('Not estimated')
   })
 })

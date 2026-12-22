@@ -32,6 +32,8 @@ from hpc_hub.core.config import ClusterConfig
 from hpc_hub.core.credentials import Login
 from hpc_hub.core.text import t
 
+PIN = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="  # a server pin as openconnect gives it
+
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ".exe" if sys.platform == "win32" else ""
 COOKIE = "abc123-not-a-real-cookie"
@@ -924,3 +926,123 @@ def test_the_vpn_outlives_the_apps_folder_and_the_next_window_takes_it_up(server
         assert server.seen == ["tunnel"]  # one sign-in, no second
     finally:
         nxt.down()  # by its note, as Disconnect in the next window does
+
+
+# -- a copy is checked again before it runs (the keeper's copy always was: ssh_keeper._copy_ok) ----------------
+
+def test_a_copy_changed_after_it_was_made_is_made_again(tmp_path, monkeypatch):
+    res, oc, tunnel = _app(tmp_path, monkeypatch)
+    oc2, tunnel2 = vpn_local.lasting(oc, tunnel)
+    oc2.write_bytes(b"something else")
+    assert vpn_local.lasting(oc, tunnel) == (oc2, tunnel2) and oc2.read_bytes() == b"openconnect v1"
+    vpn_local._made.clear()  # HPC Hub started again
+    (oc2.parent / "lib" / "libgnutls.dylib").write_bytes(b"another library")
+    assert vpn_local.lasting(oc, tunnel) == (oc2, tunnel2)
+    assert (oc2.parent / "lib" / "libgnutls.dylib").read_bytes() == b"lib v1"
+
+
+def test_a_changed_copy_is_not_the_last_copy_that_runs(tmp_path, monkeypatch):
+    res, oc, tunnel = _windows_app(tmp_path, monkeypatch)
+    copy = vpn_local.lasting(oc, tunnel)
+    shutil.rmtree(oc.parent)
+    vpn_local._made.clear()
+    copy[0].write_bytes(b"something else")
+    assert vpn_local.programs() is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a script stands in for openconnect")
+def test_the_copy_is_checked_again_right_before_openconnect_runs(tmp_path, monkeypatch):
+    from hpc_hub.connect import vpn as vpn_mod
+    res, oc, tunnel = _app(tmp_path, monkeypatch)
+    cfg = ClusterConfig(id="t", name="Test", host="fake")
+    cfg.vpn.gateway = "vpn.example.edu"
+    v = vpn_local.LocalVpn(cfg, lambda line: None)
+    assert res not in Path(v.openconnect).parents
+    Path(v.openconnect).write_bytes(b"something else")  # after the window started
+    ran = []
+    monkeypatch.setattr(vpn_mod, "run_interactive", lambda argv, *a, **k: (ran.append(Path(argv[0]).read_bytes()),
+                                                                           (1, [], []))[1])
+    with pytest.raises(vpn_mod.VpnError):
+        v.authenticate("jdoe", "pw", ask=lambda p: None, on_duo=lambda: None)
+    assert ran == [b"openconnect v1"]
+    Path(v.ocproxy).write_bytes(b"another forwarder")
+    spawned = []
+    monkeypatch.setattr(vpn_local.LocalVpn, "_spawn", lambda self, argv: spawned.append(argv) or (_ for _ in ()).throw(
+        vpn_mod.VpnError("stop here")))
+    with pytest.raises(vpn_mod.VpnError, match="stop here"):
+        v.up({"COOKIE": "c", "HOST": "vpn.example.edu", "FINGERPRINT": PIN})
+    assert Path(v.ocproxy).read_bytes() == b"tunnel v1"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a script stands in for openconnect")
+def test_a_changed_copy_without_its_done_mark_is_still_made_again(tmp_path, monkeypatch):
+    """Whether a folder is one of HPC Hub's copies is said by where it is (in the copies folder), not by the mark
+    inside it: a copy changed and its mark taken away is made again too, before openconnect runs."""
+    from hpc_hub.connect import vpn as vpn_mod
+    res, oc, tunnel = _app(tmp_path, monkeypatch)
+    cfg = ClusterConfig(id="t", name="Test", host="fake")
+    cfg.vpn.gateway = "vpn.example.edu"
+    v = vpn_local.LocalVpn(cfg, lambda line: None)
+    home = Path(v.openconnect).parent.parent
+    assert home.parent == vpn_local._copies()
+    Path(v.openconnect).write_bytes(b"something else")
+    (home / vpn_local.DONE).unlink()
+    ran = []
+    monkeypatch.setattr(vpn_mod, "run_interactive", lambda argv, *a, **k: (ran.append(Path(argv[0]).read_bytes()),
+                                                                           (1, [], []))[1])
+    with pytest.raises(vpn_mod.VpnError):
+        v.authenticate("jdoe", "pw", ask=lambda p: None, on_duo=lambda: None)
+    assert ran == [b"openconnect v1"]
+    Path(v.ocproxy).write_bytes(b"another forwarder")
+    (Path(v.ocproxy).parent / vpn_local.DONE).unlink()
+    monkeypatch.setattr(vpn_local.LocalVpn, "_spawn", lambda self, argv: (_ for _ in ()).throw(
+        vpn_mod.VpnError("stop here")))
+    with pytest.raises(vpn_mod.VpnError, match="stop here"):
+        v.up({"COOKIE": "c", "HOST": "vpn.example.edu", "FINGERPRINT": PIN})
+    assert Path(v.ocproxy).read_bytes() == b"tunnel v1"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a script stands in for openconnect")
+def test_the_list_of_certificate_authorities_is_the_one_beside_the_openconnect_that_runs(tmp_path, monkeypatch):
+    """A changed copy that can't be made again isn't used: the app's own programs run, with the app's own list, not
+    the one in the changed copy."""
+    from hpc_hub.connect import vpn as vpn_mod
+    res, oc, tunnel = _app(tmp_path, monkeypatch)
+    cfg = ClusterConfig(id="t", name="Test", host="fake")
+    cfg.vpn.gateway = "vpn.example.edu"
+    v = vpn_local.LocalVpn(cfg, lambda line: None)
+    copied = Path(v.openconnect)
+    assert res not in copied.parents
+    copied.with_name("cert.pem").write_bytes(b"another list")
+
+    def full(files, tag):
+        raise OSError("no space left")
+    monkeypatch.setattr(vpn_local, "_copy", full)
+    ran = []
+    monkeypatch.setattr(vpn_mod, "run_interactive", lambda argv, *a, **k: (ran.append(argv), (1, [], []))[1])
+    with pytest.raises(vpn_mod.VpnError):
+        v.authenticate("jdoe", "pw", ask=lambda p: None, on_duo=lambda: None)
+    argv, = ran
+    assert argv[0] == str(oc) and argv[argv.index("--cafile") + 1] == str(oc.with_name("cert.pem"))
+    assert argv.count("--cafile") == 1 and argv[argv.index("--reconnect-timeout") + 1] == str(vpn_local.RECONNECT)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="user ids and modes: %LOCALAPPDATA% is private to you")
+def test_copies_under_a_folder_others_may_change_are_not_used(tmp_path, monkeypatch):
+    """Whoever can change a folder above the copies can rename them and put others in their place, as with the
+    keeper's copy: the programs then run from the app's folder, and the log says which folder and why."""
+    res, oc, tunnel = _app(tmp_path, monkeypatch)
+    copied = vpn_local.lasting(oc, tunnel)
+    assert copied != (oc, tunnel)
+    data = tmp_path / "data"
+    said: list[str] = []
+    data.chmod(0o777)
+    try:
+        vpn_local._made.clear()
+        assert vpn_local.lasting(oc, tunnel, said.append) == (oc, tunnel)
+        assert any(str(data) in line and "others" in line for line in said), said
+        data.chmod(0o1777)  # sticky, as /tmp: no one else can rename what is yours in it
+        vpn_local._made.clear()
+        assert vpn_local.lasting(oc, tunnel) == copied
+    finally:
+        data.chmod(0o700)

@@ -19,6 +19,9 @@ from ..core import applog
 from ..core.text import message, t
 
 FOLDER = ".hpc-hub/mailbox"
+# ~/.hpc-hub holds job logs, a desktop's password and VS Code's device code: whichever writer makes it first makes it
+# yours only, and closes it again if it was made open before
+PRIVATE_HOME = 'mkdir -p -m 700 "$HOME/.hpc-hub" && chmod 700 "$HOME/.hpc-hub"'
 MARK = "@@hpchub-req "
 ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 FAST, SLOW = 3.0, 30.0  # seconds between reads: a chat is open there, or not
@@ -43,12 +46,13 @@ def list_command() -> str:
     """The cluster's clock, then every waiting request: its file name after MARK, then its JSON. Only yours: the
     mailbox and the folder it is in are made yours only (as workspace.py does), a mailbox that is a link or someone
     else's is not read, and neither is a request that isn't a plain file of yours, so nobody else on the cluster can
-    put one there (their umask of 002 and a shared group, a link in an open folder)."""
+    put one there (their umask of 002 and a shared group, a link in an open folder). Each request's text comes in
+    base64, which has no '@': a request that mentions MARK (an agent's prompt, a folder) is never split at it."""
     top = FOLDER.split("/")[0]
     return (f'date +%s; h="$HOME"/{top}; d="$HOME"/{FOLDER}; [ -d "$d" ] || exit 0; '
             '[ -O "$h" ] && [ ! -L "$d" ] && [ -O "$d" ] && chmod 700 "$h" "$d" && cd "$d" || exit 0; '
             'for f in req-*.json; do [ -f "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || continue; '
-            f'printf "%s%s\\n" {shlex.quote(MARK)} "$f"; head -c {BIGGEST} "$f"; echo; done')
+            f'printf "%s%s\\n" {shlex.quote(MARK)} "$f"; head -c {BIGGEST} "$f" | base64 | tr -d "\\n"; echo; done')
 
 
 def parse(text: str) -> tuple[float, list[Request]]:
@@ -66,8 +70,8 @@ def parse(text: str) -> tuple[float, list[Request]]:
         if not ID.fullmatch(rid):
             continue  # not hpchub's: an answer could not be named after it
         try:
-            got = json.loads(body)
-        except ValueError:
+            got = json.loads(base64.b64decode(body.strip(), validate=True))
+        except ValueError:  # binascii.Error, JSON's and UTF-8's errors are ValueErrors
             out.append(Request(rid, error=t("backend.multirun.mailbox.unreadable")))
             continue
         if not isinstance(got, dict):
@@ -88,7 +92,8 @@ def answer_command(rid: str, answer: dict) -> str:
     if not ID.fullmatch(rid):
         raise ValueError(f"Not a request id: {rid!r}")
     data = base64.b64encode(json.dumps({"id": rid, **answer}, default=str).encode()).decode()
-    return (f'd="$HOME"/{FOLDER}; mkdir -p "$d" && cd "$d" && echo {data} | base64 -d > .res-{rid}.$$.tmp && '
+    return (f'{PRIVATE_HOME} && d="$HOME"/{FOLDER} && mkdir -p "$d" && cd "$d" && '
+            f'echo {data} | base64 -d > .res-{rid}.$$.tmp && '
             f'chmod 600 .res-{rid}.$$.tmp && mv -f .res-{rid}.$$.tmp res-{rid}.json && rm -f req-{rid}.json')
 
 

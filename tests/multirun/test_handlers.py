@@ -9,7 +9,7 @@ import pytest
 
 from hpc_hub.compute.limits import Limits
 from hpc_hub.core.config import ComputeProfile
-from hpc_hub.multirun import handlers, plan, run_files, visits
+from hpc_hub.multirun import handlers, picks, plan, run_files, visits
 from hpc_hub.multirun.mailbox import Request
 
 RUN = {"id": "r3fa91c", "project": "proj", "created": 1700000000,
@@ -104,6 +104,7 @@ class World:
 def world(monkeypatch, tmp_path):
     w = World()
     monkeypatch.setattr(visits, "FILE", tmp_path / "turbo-runs.json")  # never the real ~/.config/hpc-hub
+    monkeypatch.setattr(picks, "PICKS_FILE", tmp_path / "cluster-picks.json")
     monkeypatch.setattr(handlers, "_a", lambda name: w.modules[name])
     monkeypatch.setattr(handlers, "still_waiting", lambda ssh, rid: True)
     return w
@@ -259,7 +260,8 @@ def test_a_yes_after_hpchub_gave_up_runs_nothing(world, monkeypatch, op, args):
 
 def test_submit_finds_the_run_in_the_project_and_says_its_size(world):
     got = _ask(world, "submit", {"run": "r3fa91c"})
-    assert got["ok"] and world.did("runs") == [("runs", "wulver", "/home/jdoe/proj")]
+    # read again after your yes: what is sent is what the question showed
+    assert got["ok"] and world.did("runs") == [("runs", "wulver", "/home/jdoe/proj")] * 2
     (_, title, text, yes), = world.asked
     assert yes == "Submit" and "2 jobs on Wulver, Yale (4 copies in all)" in text
     assert "At most 576 core hours" in text  # 32 x 12 h + 8 x 24 h: each job runs to its end on one cluster only
@@ -340,7 +342,6 @@ def test_stop_from_the_app_asks_too(world):
 
 @pytest.fixture
 def picked(tmp_path, monkeypatch):
-    from hpc_hub.multirun import picks
     monkeypatch.setattr(picks, "PICKS_FILE", tmp_path / "cluster-picks.json")  # never the real settings
     picks.save("wulver", "/home/jdoe/proj", [
         {"id": "yale", "rank": 1, "folder": "~/work/proj", "account": "pi_jdoe", "qos": "", "agent": "codex"},
@@ -607,3 +608,96 @@ def test_copy_blocks_ssh_keys_agent_credentials_home_and_bashrc_overwrite(cluste
         got = _ask(clusters, "copy", args)
         assert not got["ok"], f"copy should have blocked {args!r}: {got}"
     assert clusters.copied == [] and clusters.asked == []
+
+
+# -- yes/no values an agent sends ----------------------------------------------------------------------------
+
+def test_an_agents_false_as_text_reads_as_no(world, clusters):
+    _ask(world, "setup", {**SETUP, "copy_chats": "false"})
+    (_, _, _, _, _, chats), = world.did("setup")
+    assert chats is False and "Chats: not copied." in world.asked[0][2]
+    _ask(clusters, "copy", {"path": "results", "to": "yale", "into": "/scratch/groupA/jdoe", "wait": "no"})
+    assert clusters.copied[-1][1]["wait_until"] == 0.0
+    assert run_files.normalized({**RUN, "apply_fixes_to_waiting": "false"})["apply_fixes_to_waiting"] is False
+    assert run_files.normalized({**RUN, "apply_fixes_to_waiting": "1"})["apply_fixes_to_waiting"] is True
+
+
+def test_a_yes_or_no_that_is_neither_is_refused_before_asking(world):
+    got = _ask(world, "setup", {**SETUP, "copy_chats": "maybe"})
+    assert not got["ok"] and "copy_chats" in got["error"] and world.asked == [] and world.did("setup") == []
+    with pytest.raises(ValueError):
+        run_files.normalized({**RUN, "apply_fixes_to_waiting": [1]})
+
+
+# -- what an agent's hpchub may see and send on other clusters -------------------------------------------------
+
+def test_the_submit_question_shows_each_jobs_command(world):
+    world.runs[0] = {**RUN, "jobs": [{**RUN["jobs"][0], "script": "run.slurm", "args": "--n 7 'a b'"},
+                                     {**RUN["jobs"][1], "script": "train.sh"}]}
+    assert _ask(world, "submit", {"run": "r3fa91c"})["ok"]
+    (_, _, text, _), = world.asked
+    assert "g07: bash run.slurm --n 7 'a b'" in text and "g08: bash train.sh" in text
+
+
+def test_a_run_changed_after_the_question_is_not_submitted(world):
+    world.runs[0] = {**RUN, "jobs": [{**RUN["jobs"][0], "script": "run.slurm"}]}
+    asked = world.ask
+
+    def ask_then_change(*a):
+        world.runs[0] = {**RUN, "jobs": [{**RUN["jobs"][0], "script": "evil.sh"}]}
+        return asked(*a)
+    world.ctx.ask = ask_then_change
+    got = _ask(world, "submit", {"run": "r3fa91c"})
+    assert not got["ok"] and "changed" in got["error"] and world.did("submit") == []
+
+
+def test_listing_another_cluster_outside_the_project_asks_first(clusters, monkeypatch):
+    from hpc_hub.files import remote_fs
+
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [remote_fs.Entry("results", "d", 0, 0)])
+    # the folder of a project you picked clusters for (where setup puts it: ~/proj) and anything on its own cluster:
+    # no question
+    picks.save("wulver", "/home/jdoe/proj", [{"id": "wulver"}, {"id": "yale"}])
+    assert _ask(clusters, "ls", {"cluster": "yale", "path": "~/proj/results"})["ok"]
+    assert _ask(clusters, "ls", {"path": "/scratch/groupA/jdoe"})["ok"] and clusters.asked == []
+    got = _ask(clusters, "ls", {"cluster": "yale", "path": "/scratch/groupB/other"})
+    (cid, _, text, _), = clusters.asked
+    assert got["ok"] and cid == "wulver" and "Yale" in text and "/scratch/groupB/other" in text
+    clusters.yes = False
+    got = _ask(clusters, "ls", {"cluster": "yale", "path": "/scratch/groupB/other"})
+    assert not got["ok"] and len(clusters.asked) == 2
+
+
+@pytest.mark.parametrize("args, cwd", [
+    ({"folder": "/home/jdoe/x/../../.."}, "/home/jdoe/proj"),
+    ({"folder": "/home/jdoe/x/../../../scratch/groupB"}, "/home/jdoe/proj"),
+    ({"folder": "/home/jdoe/."}, "/home/jdoe/proj"),
+    ({"folder": "/scratch/groupB"}, "/home/jdoe/proj"),
+    ({}, "/scratch/groupB/other"),
+    ({}, "/home/jdoe"),
+    ({}, "/"),
+], ids=["root", "dots", "home", "elsewhere", "cwd", "cwd-home", "cwd-root"])
+@pytest.mark.parametrize("home", ["/home/jdoe", "/scratch", "/"])
+def test_the_request_never_says_which_folders_need_no_question(clusters, monkeypatch, args, cwd, home):
+    from hpc_hub.files import remote_fs
+
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [remote_fs.Entry("results", "d", 0, 0)])
+    picks.save("wulver", "/home/jdoe/proj", [{"id": "wulver"}, {"id": "yale", "folder": "~/work/proj"}])
+    for path in ("/scratch/groupB/other", "~/thesis", "~"):
+        n = len(clusters.asked)
+        handlers.handle(Request("a1", "ls", {"cluster": "yale", "path": path, **args}, cwd, 1700000000.0, home=home),
+                        "wulver", clusters.ctx)
+        assert len(clusters.asked) == n + 1, path
+    n = len(clusters.asked)
+    got = _ask(clusters, "ls", {"cluster": "yale", "path": "~/work/proj/results"}, cwd="/home/jdoe/proj/sub")
+    assert got["ok"] and len(clusters.asked) == n
+
+
+@pytest.mark.parametrize("folder", ["~", "/home", "/"])
+def test_your_whole_home_is_never_a_projects_folder(clusters, monkeypatch, folder):
+    from hpc_hub.files import remote_fs
+
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [])
+    picks.save("wulver", "/home/jdoe/proj", [{"id": "wulver"}, {"id": "yale", "folder": folder}])
+    _ask(clusters, "ls", {"cluster": "yale", "path": "~/thesis"})
+    assert len(clusters.asked) == 1

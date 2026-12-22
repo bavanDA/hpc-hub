@@ -54,13 +54,30 @@ unlock() {
   if [ "${LOCKED:-}" = 1 ]; then rmdir "$LOCK" 2>/dev/null; LOCKED=""; fi
 }
 
-g() {  # git in the sync clone; your own name on its commits when git knows it, else HPC Hub's
-  # a node that can't reach GitHub must not hang a job for good
-  if git -C "$TOP" config user.email >/dev/null 2>&1; then
-    timeout "${HPCHUB_GIT_TIME:-120}" git -C "$TOP" "$@"
-  else
-    timeout "${HPCHUB_GIT_TIME:-120}" git -C "$TOP" -c user.name="HPC Hub" -c user.email="hpc-hub@localhost" "$@"
+no_hooks() (  # no_hooks <folder> <git's arguments>: git there with your settings but no hook of yours. They are for
+  # your work: one that fails or asks would stop the run, and one can run a file of the project. core.hooksPath turns
+  # off those in a folder; those named in git's settings (git 2.54 and later) are turned off by name, in the
+  # environment of this git alone (the ( ) of this function). A node that can't reach GitHub must not hang a job
+  dir=$1
+  shift
+  n=${GIT_CONFIG_COUNT:-0}
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    k="${k%.*}.enabled"
+    export "GIT_CONFIG_KEY_$n=$k" "GIT_CONFIG_VALUE_$n=false"
+    n=$((n + 1))
+  done <<HOOKS
+$(git -C "$dir" config --name-only --get-regexp '^hook\..*\.(command|event)$' 2>/dev/null)
+HOOKS
+  if [ "$n" -gt 0 ]; then export GIT_CONFIG_COUNT="$n"; fi
+  if ! git -C "$dir" config user.email >/dev/null 2>&1; then
+    set -- -c user.name="HPC Hub" -c user.email="hpc-hub@localhost" "$@"
   fi
+  timeout "${HPCHUB_GIT_TIME:-120}" git -C "$dir" -c core.hooksPath=/dev/null "$@"
+)
+
+g() {  # git in the sync clone; your own name on its commits when git knows it, else HPC Hub's
+  no_hooks "$TOP" "$@"
 }
 
 event() {  # event <kind> <job> <text>: one line in events.log (committed with the next commit)
@@ -70,7 +87,7 @@ event() {  # event <kind> <job> <text>: one line in events.log (committed with t
 commit() {  # commit <message>: what changed in the run's folder; nothing changed is fine
   g add -A -- "$R" || return 1
   g diff --cached --quiet && return 0
-  g commit -q -m "$1"
+  g -c commit.gpgsign=false commit -q --no-verify -m "$1"  # nobody is there to unlock a signing key
 }
 
 pull() {  # the others' claims, events and notes. 1 when git didn't answer
@@ -98,7 +115,7 @@ sync_push() {  # push this clone's commits, pulling first when someone else push
   i=0
   while [ "$i" -lt 5 ]; do
     i=$((i + 1))
-    g push -q >/dev/null 2>&1 && return 0
+    g push -q --no-verify >/dev/null 2>&1 && return 0
     pull || return 1
     pause
   done
@@ -106,7 +123,7 @@ sync_push() {  # push this clone's commits, pulling first when someone else push
 }
 
 push_or_drop() {  # the last commit (a claim) goes out now, or it is taken back: 0 pushed, 1 taken back
-  g push -q >/dev/null 2>&1 && return 0
+  g push -q --no-verify >/dev/null 2>&1 && return 0
   g reset -q --hard HEAD~1
   return 1
 }

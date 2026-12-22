@@ -95,7 +95,7 @@ Browse, preview and edit files on each cluster, and copy them anywhere.
 See what your jobs are doing and what your group has left.
 
 - Your jobs, your group's, your history or everyone's, with search and filters.
-- Why a job waits, in plain words, its output files, and cancel jobs. A notification tells you when a job ends.
+- When a waiting job should start and why it waits, in plain words, its output files, and cancel jobs. A notification tells you when a job ends.
 - Every finished job is measured: its details say how much memory and how many cores it used of what it asked for.
   Before you submit a script that asks for much more than its earlier runs used, Code says so, with a one-click fix
   like **Use 46 GB**. You can always submit as it is.
@@ -158,7 +158,7 @@ curl -fsSL https://github.com/bavanDA/hpc-hub/releases/latest/download/install.s
 Off until you turn them on in Settings, under Experimental. They may change.
 
 - **Papers:** a LaTeX editor for a project on the cluster, built with latexmk (your own latexmkrc, never the
-  repository's; no shell escape), with git history. Pull and push to
+  repository's; no shell escape; builds write only in the paper's folder), with git history. Pull and push to
   GitHub sign in with GitHub's own gh when it is signed in; when GitHub turns a sign-in down, the paper says why and
   signs you in with gh in a terminal (installing gh in your home folder first, no root needed). **Download PDF**
   saves the built PDF on your computer, named after the paper (thesis.pdf), in Downloads/HPC Hub.

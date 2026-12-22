@@ -1,44 +1,85 @@
 """The Desktop's viewer (noVNC, in the app) speaks WebSocket; a VNC server speaks plain TCP. This bridge, on this
-computer only, turns one into the other: the VNC port is already forwarded here over SSH, and the viewer connects to
-ws://127.0.0.1:<port>/<token>. The token is a one-time secret in the path, so a web page open in a browser on this
-computer can't reach the desktop through it. Standard library only (RFC 6455, binary frames)."""
+computer only, turns one into the other. It reaches VNC through a stream the SSH login opens for each viewer (to
+VNC's socket file on the node), or else through a port forwarded here over SSH (the desktop's gate), and the viewer
+connects to ws://127.0.0.1:<port>/<token>. The token is a one-time secret in the path, so a web page open in a
+browser on this computer can't reach the desktop through it: each URL lets in one viewer, and opening the Desktop
+again gets a new one. On Linux another user's program is refused even with a token (core/loopback.py). Standard
+library only (RFC 6455, binary frames)."""
 
 import base64
 import hashlib
+import hmac
 import secrets
 import socket
 import struct
 import threading
+import time
+from collections.abc import Callable
+from typing import NamedTuple
 
-from ..core import applog
+from ..core import applog, loopback
+from ..core.ssh import SshError
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B85"
 MAX_HEADER = 16384
 CHUNK = 65536
+_now = time.monotonic
+TOKEN_S = 120  # a viewer's token not used by then lets no one in (opening the Desktop again gets a new one)
 # The longest frame a viewer may send: noVNC's own messages are a few bytes, a clipboard paste the biggest (a few MB).
 # The length comes from the viewer, up to 2**64: never read more than this into memory
 MAX_FRAME = 16 * 1024 * 1024
+MAX_WAITING = 64  # connections whose owner isn't known yet; more wait in the system's queue
+ACCEPT_PAUSE = 0.1  # seconds before accept is tried again after it failed (no file descriptor left just then)
+ACCEPT_SAID = 60  # seconds before the log says again that it failed
+
+FIRST_WAIT = 20  # seconds for VNC to say hello once reached (it speaks first); else the viewer is told it failed
 
 
 class Bridge:
-    """Listens on 127.0.0.1; each viewer that knows the token gets its own connection to target."""
+    """Listens on 127.0.0.1; each viewer that knows the token gets its own connection to VNC."""
 
-    def __init__(self, target_host: str, target_port: int, preface: bytes = b""):
-        """preface: sent to target first, before the viewer's bytes: the desktop job's gate takes its key so
+    def __init__(self, target_host: str = "", target_port: int = 0, preface: bytes = b"",
+                 opener: "Callable[[], Reached | None] | None" = None):
+        """opener: reaches VNC for each viewer (None: it couldn't, and said why); else target_host:target_port.
+        preface: sent to it first, before the viewer's bytes: the desktop job's gate takes its key so
         (desktop_job.GATE)."""
         self.target = (target_host, target_port)
         self.preface = preface
-        self.token = secrets.token_urlsafe(24)
+        self.opener = opener
+        self._lock = threading.Lock()
+        self._tokens: dict[str, float] = {}  # handed out and not used yet: each lets in one viewer, until then
+        self.token = self._new_token()
+        self._waiting = threading.BoundedSemaphore(MAX_WAITING)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("127.0.0.1", 0))
-        self.sock.listen(4)
+        self.sock.listen(32)
         self.port = self.sock.getsockname()[1]
         self.closed = False
         threading.Thread(target=self._accept, daemon=True, name="vnc-bridge").start()
 
+    def _new_token(self) -> str:
+        token = secrets.token_urlsafe(24)
+        with self._lock:
+            now = _now()
+            self._tokens = {t: until for t, until in self._tokens.items() if until > now}
+            self._tokens[token] = now + TOKEN_S
+        return token
+
     @property
     def url(self) -> str:
+        """The viewer's address, with a new one-time token each time it is asked for (desktop.open)."""
+        self.token = self._new_token()
         return f"ws://127.0.0.1:{self.port}/{self.token}"
+
+    def _take(self, head: bytes) -> bytes | None:
+        """The 101 answer for a request with a token not used yet, which it uses up; None for anything else."""
+        with self._lock:
+            now = _now()
+            for token, until in list(self._tokens.items()):
+                if until > now and (reply := handshake(head, token)) is not None:
+                    del self._tokens[token]
+                    return reply
+        return None
 
     def close(self) -> None:
         self.closed = True
@@ -48,51 +89,121 @@ class Bridge:
             pass
 
     def _accept(self) -> None:
+        said = None  # when the log last said that accept failed
         while not self.closed:
             try:
                 conn, _ = self.sock.accept()
             except OSError as e:
-                if not self.closed:  # closed: its end, as asked; else the Desktop takes no more viewers
-                    applog.note(f"Desktop: the viewer bridge stopped taking connections: {type(e).__name__}: {e}")
+                if not self.closed:  # closed: its end, as asked; else one may be free in a moment
+                    if said is None or time.monotonic() - said >= ACCEPT_SAID:
+                        said = time.monotonic()
+                        applog.note(f"Desktop: the viewer bridge couldn't take a connection, trying again: "
+                                    f"{type(e).__name__}: {e}")
+                    time.sleep(ACCEPT_PAUSE)
+                continue
+            while not self.closed and not self._waiting.acquire(timeout=1):
+                pass
+            if self.closed:
+                conn.close()
                 return
-            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+            try:
+                threading.Thread(target=self._take_in, args=(conn,), daemon=True).start()
+            except RuntimeError:  # quiet: no thread to be had; the viewer sees it closed
+                conn.close()
+                self._waiting.release()
+
+    def _take_in(self, conn: socket.socket) -> None:
+        """Serves a connection of yours. Another user's is closed at once, nothing read from it or said to it: its
+        place among the waiting goes to the next one however slow it is, and it uses up no token."""
+        try:
+            mine = loopback.sock_from_you(conn, "Desktop viewer bridge")  # says in the log when it isn't
+            if not mine:
+                conn.close()
+        finally:
+            self._waiting.release()
+        if mine:
+            self._serve(conn)
 
     def _serve(self, conn: socket.socket) -> None:
         with conn:
             conn.settimeout(10)
             head = _read_head(conn)
-            reply = handshake(head, self.token) if head is not None else None
+            reply = self._take(head) if head is not None else None
             if reply is None:
-                applog.note("Desktop: the viewer bridge refused a connection without its token")
+                applog.note("Desktop: the viewer bridge refused a connection without a token it handed out")
                 try:
                     conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                 except OSError:  # quiet: that viewer has gone already
                     pass
                 return
-            try:
-                vnc = socket.create_connection(self.target, timeout=10)
-            except OSError as e:  # the forwarded VNC port: the desktop's server or its tunnel is gone
-                applog.note(f"Desktop: the desktop's VNC port {self.target[1]} didn't answer: {type(e).__name__}: {e}")
+            reached = self._reach()
+            if not reached:
                 try:
                     conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 except OSError:  # quiet: that viewer has gone already
                     pass
                 return
             try:
-                if self.preface:
-                    vnc.sendall(self.preface)
-            except OSError as e:  # the gate went away as it was reached
-                applog.note(f"Desktop: the desktop's gate didn't take its key: {type(e).__name__}: {e}")
-                vnc.close()
-                return
-            conn.sendall(reply)
-            conn.settimeout(None)
-            vnc.settimeout(None)
-            with vnc:
-                done = threading.Event()
-                threading.Thread(target=_to_viewer, args=(vnc, conn, done), daemon=True).start()
-                _to_vnc(conn, vnc, done)
-                done.wait(5)
+                with reached.sock:
+                    _join(conn, reached.sock, reply + frame(reached.first))
+            finally:
+                reached.done()
+
+    def _reach(self) -> "Reached | None":
+        """VNC for one viewer; None when it couldn't be reached, said why in HPC Hub's log."""
+        try:
+            if self.opener:
+                return self.opener()
+            return connect(*self.target, preface=self.preface)
+        except (OSError, SshError) as e:  # the desktop's server, the way to it, or the SSH login is gone
+            way = "the way to the desktop's VNC" if self.opener else f"the desktop's VNC port {self.target[1]}"
+            applog.note(f"Desktop: {way} didn't answer: {type(e).__name__}: {e}")
+            return None
+
+
+class Reached(NamedTuple):
+    """VNC, reached for one viewer: it has said hello."""
+    sock: socket.socket
+    first: bytes  # what it said so far, the viewer's first frame
+    done: Callable[[], None] = lambda: None  # called once, when the viewer has gone
+
+
+def connect(host: str, port: int, preface: bytes = b"") -> Reached | None:
+    """VNC behind a port (the desktop's gate, forwarded here: preface is its key). OSError when nothing listens."""
+    return reach(socket.create_connection((host, port), timeout=10), f"the desktop's VNC port {port}", preface)
+
+
+def reach(vnc: socket.socket, way: str, preface: bytes = b"", done: Callable[[], None] = lambda: None
+          ) -> Reached | None:
+    """vnc once it said hello; None when it didn't: closed, done called, and HPC Hub's log says why."""
+    first, why = hello(vnc, preface)
+    if first:
+        return Reached(vnc, first, done)
+    if preface:  # the gate closes a connection whose key came too late or wrong, or when it is full
+        applog.note(f"Desktop: the desktop's gate closed the connection before VNC answered ({why}): its key was "
+                    "refused or came too late, or many connections were waiting there")
+    else:
+        applog.note(f"Desktop: {way} ended before VNC answered ({why})")
+    vnc.close()
+    done()
+    return None
+
+
+def hello(vnc: socket.socket, preface: bytes = b"") -> tuple[bytes, str]:
+    """(the first bytes VNC says, after preface is sent to it; why there are fewer than 4)."""
+    first = b""
+    try:
+        vnc.settimeout(FIRST_WAIT)
+        if preface:
+            vnc.sendall(preface)
+        while len(first) < 4:  # "RFB ", then its version
+            part = vnc.recv(CHUNK)
+            if not part:
+                return first, "it closed"
+            first += part
+    except OSError as e:
+        return first, f"{type(e).__name__}: {e}"
+    return first, ""
 
 
 def _read_head(conn: socket.socket) -> bytes | None:
@@ -115,7 +226,9 @@ def handshake(head: bytes, token: str) -> bytes | None:
     except UnicodeDecodeError:  # quiet: not a request, refused
         return None
     parts = lines[0].split(" ")
-    if len(parts) != 3 or parts[0] != "GET" or parts[1].lstrip("/").split("?")[0] != token:
+    if len(parts) != 3 or parts[0] != "GET":
+        return None
+    if not hmac.compare_digest(parts[1].lstrip("/").split("?")[0].encode(), token.encode()):  # constant time
         return None
     fields = {}
     for line in lines[1:]:
@@ -169,6 +282,20 @@ def read_frame(conn: socket.socket) -> tuple[int, bytes]:
     if mask:
         data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
     return opcode, data
+
+
+def _join(viewer: socket.socket, vnc: socket.socket, first: bytes) -> None:
+    """first to the viewer, then both ways until either side ends."""
+    try:
+        viewer.sendall(first)
+    except OSError:  # quiet: that viewer has gone already
+        return
+    viewer.settimeout(None)
+    vnc.settimeout(None)
+    done = threading.Event()
+    threading.Thread(target=_to_viewer, args=(vnc, viewer, done), daemon=True).start()
+    _to_vnc(viewer, vnc, done)
+    done.wait(5)
 
 
 def _to_vnc(viewer: socket.socket, vnc: socket.socket, done: threading.Event) -> None:

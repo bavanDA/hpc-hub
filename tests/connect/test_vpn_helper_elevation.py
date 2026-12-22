@@ -529,9 +529,9 @@ def test_windows_stops_waiting_for_a_step_that_doesnt_end():
     code, said = vpn_helper._run_as_admin_windows(sys32 + "\\ping.exe", "-n 9 127.0.0.1", seconds=1)
     assert code == vpn_helper.TIMED_OUT and "1 second" in said and time.monotonic() - started < 7
     # until it ends, another one isn't started beside it
-    assert vpn_helper._run_as_admin_windows(sys32 + "\\cmd.exe", "/d /c exit 7")[0] == vpn_helper.TIMED_OUT
+    assert vpn_helper._run_as_admin_windows(sys32 + "\\cmd.exe", "/d /c exit 7")[0] == vpn_helper.STILL_RUNS
     while (ended := vpn_helper._run_as_admin_windows(sys32 + "\\cmd.exe", "/d /c exit 7")) != (7, ""):
-        assert ended[0] == vpn_helper.TIMED_OUT and time.monotonic() - started < 60
+        assert ended[0] == vpn_helper.STILL_RUNS and time.monotonic() - started < 60
         time.sleep(0.5)
 
 
@@ -607,13 +607,10 @@ def test_reset_says_it_asks_for_permission_before_it_does(monkeypatch):
     assert "osascript" in methods.info()["note"]
     calls = []
     monkeypatch.setattr(reset, "remove_vpn_setups", lambda log: calls.append("setups"))
-    monkeypatch.setattr(reset, "forget_logins", lambda ids: calls.append("logins") or 3)
-    monkeypatch.setattr(reset, "after_quit", lambda *a, **k: calls.append("quit"))
-    assert methods.reset_app(asked=True) == {"logins": 3}
-    assert calls == ["setups", "logins", "quit"]
-    calls.clear()
-    assert methods.reset_app() == {"logins": 3}  # the question came without the note: no prompt out of nowhere
-    assert calls == ["logins", "quit"]
+    methods.reset_app(asked=True)
+    assert calls == ["setups"]
+    methods.reset_app()  # the question came without the note: no prompt out of nowhere
+    assert calls == ["setups"]
 
 
 # -- before any prompt ----------------------------------------------------------------------------------------
@@ -759,11 +756,22 @@ def test_windows_waits_only_so_long_and_starts_no_second_step_beside_the_first(m
     assert waits == [(77, vpn_helper.ELEVATED_SECONDS * 1000)]
     assert code == vpn_helper.TIMED_OUT and "300 seconds" in said
     code, said = vpn_helper._run_as_admin_windows("cmd.exe", "/c")
-    assert code == vpn_helper.TIMED_OUT and "still runs" in said
+    assert code == vpn_helper.STILL_RUNS and "still runs" in said
     assert len(started) == 1 and waits[-1] == (77, 0), "no second prompt, and no second wait"
     running.clear()
     assert vpn_helper._run_as_admin_windows("cmd.exe", "/c") == (0, "")
     assert len(started) == 2 and closed == [77, 78]
+
+
+def test_an_earlier_setup_that_still_runs_is_said_as_that(shipped, monkeypatch):
+    """The answer comes at once and no prompt is open: not "didn't finish within 5 minutes". Restarting only HPC Hub
+    would make it forget the earlier one, so the text names the computer."""
+    monkeypatch.setattr(vpn_helper, "_run_as_admin_windows", lambda p, a: (vpn_helper.STILL_RUNS, "still runs"))
+    with pytest.raises(VpnError) as e:
+        vpn_helper.install(["vpn.example.edu"])
+    said = str(e.value)
+    assert "still running" in said and "a few minutes" in said and "restart the computer" in said
+    assert "password prompt" not in said and "5 minutes" not in said
 
 
 def test_the_built_in_sha256_is_empty_in_the_source_and_written_by_the_build():
@@ -804,7 +812,8 @@ def test_removing_the_helper_runs_the_checked_copy_too(monkeypatch):
     reset.remove_vpn_helper(notes.append)
     assert ran == [["uninstall"]] and notes == ["VPN helper removed"]
     monkeypatch.setattr(vpn_helper, "run_elevated", lambda args: (vpn_helper.CANCELLED, ""))
-    reset.remove_vpn_helper(notes.append)
+    with pytest.raises(reset.ResetError):  # No: the uninstall stops there
+        reset.remove_vpn_helper(notes.append)
     assert notes[-1] == "The VPN helper was left in place (permission was not given)"
 
     def refused(args):
@@ -817,7 +826,8 @@ def test_removing_the_helper_runs_the_checked_copy_too(monkeypatch):
     reset.remove_vpn_helper(notes.append)
     assert notes[-1] == "The VPN helper was left in place (exit code 1): launchctl bootout failed"
     monkeypatch.setattr(vpn_helper, "run_elevated", lambda args: (1, "0:1: execution error: User canceled. (-128)"))
-    reset.remove_vpn_helper(notes.append)
+    with pytest.raises(reset.ResetError):
+        reset.remove_vpn_helper(notes.append)
     assert notes[-1] == "The VPN helper was left in place (permission was not given)"
 
 

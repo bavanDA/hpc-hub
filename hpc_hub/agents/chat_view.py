@@ -265,7 +265,10 @@ def _event(d, out: list[dict]) -> None:
             if not isinstance(b, dict):
                 continue
             if b.get("type") == "text" and b.get("text", "").strip():
-                out.append({"kind": "text", "id": f"{uid}-{i}", "text": b["text"].strip()})
+                # Claude Code marks its own errors: signIn is this one, never a reply that only has its words
+                expired = d.get("isApiErrorMessage") is True and d.get("error") == "authentication_failed"
+                out.append({"kind": "text", "id": f"{uid}-{i}", "text": b["text"].strip(),
+                            **({"signIn": True} if expired else {})})
             elif b.get("type") == "tool_use":
                 out.append({"kind": "tool", "id": b.get("id") or f"{uid}-{i}", "name": b.get("name", ""),
                             "input": b.get("input") if isinstance(b.get("input"), dict) else {}})

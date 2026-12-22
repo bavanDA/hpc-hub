@@ -36,7 +36,10 @@ How it works:
 - `hpc-hub-vpn-tunnel` (app/vpn-helper/src/tunnel_proxy) is a TCP/IP stack of its own (smoltcp). It forwards
   127.0.0.1:port to the cluster's SSH port, and looks names up with the VPN's DNS. HPC Hub's SSH dials that port
   (core/tunnels.py; OpenSSH with HostName=127.0.0.1 and the cluster's HostKeyAlias), so terminals, files, jobs
-  and agents all work.
+  and agents all work. Only your own programs may use those ports: each connection's owner is looked up once
+  when it is accepted (Linux: /proc/net/tcp; macOS: lsof, at most 5 seconds; Windows: GetExtendedTcpTable and
+  the process's user), the same check as core/loopback.py, and anyone else's, or one whose owner can't be
+  found, is closed before anything is forwarded (src/tunnel_proxy/owner.rs).
 - Linux uses it too (2026-12-01): NetworkManager's VPN signs out whenever the laptop sleeps, so every
   wake meant Duo. This one stays: openconnect gets back in with its sign-in (`--reconnect-timeout` 1 hour), the
   SSH login through it goes on, and closing HPC Hub leaves it up for the next one. Only the tunnel ships with the
@@ -84,6 +87,7 @@ The helper program itself is in the same folder, so the elevated step never runs
   outlive it): until it ends, by your password or Cancel, another setup says that one is still open and starts none.
   (HPC Hub knows only of the prompts it opened since it started.) On Windows the wait starts once the prompt is
   answered; a step that takes longer is left to itself, and until it ends another setup says so and starts none.
+  A No, or no answer in that time, also stops an uninstall of HPC Hub: nothing else is removed or forgotten.
 - **As admin, it copies the helper into an admin-only folder, checks the copy, and runs only the copy.** Windows:
   `md "<Program Files>\HPC Hub VPN setup.<16 random hex digits>"`, new for each run (it stops if the folder is
   there; Program Files from `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`, not a typed `C:\`), then at once `icacls

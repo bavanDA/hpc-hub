@@ -11,6 +11,7 @@ import { installTextWrap } from './components/app/textWrap'
 import { fileWindow, tabWindow } from './components/app/windowNumber'
 import { FileWindowPage } from './components/chat/FileWindowPage'
 import { installCatchers } from './components/report/catchers'
+import { SettingsNotice } from './components/app/SettingsNotice'
 import { PageBoundary } from './components/report/PageBoundary'
 import { PartBoundary } from './components/report/PartBoundary'
 import { TabWindow } from './components/terminals/window/TabWindowPage'
@@ -32,6 +33,7 @@ createRoot(document.getElementById('root')!).render(
     {/* over every screen, and outside the app's own boundary: it must show even when the app's screens fail */}
     <PartBoundary name="backend stopped banner" className="fixed inset-x-0 top-0 z-[100] bg-bad-bg p-2">
       <BackendStopped /></PartBoundary>
+    {!fileWindow && !tabWindow && <PartBoundary name="settings notice" quiet><SettingsNotice /></PartBoundary>}
     {inWebDemo && <DemoBar />}
   </StrictMode>,
 )

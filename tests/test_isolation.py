@@ -9,7 +9,10 @@ import pytest
 
 from hpc_hub.api.methods import projects
 from hpc_hub.core import config, paths
+from hpc_hub.files import remote_fs
 from tests.helpers import LocalShell, on_linux_cluster
+
+LOGIN = LocalShell()  # a sign-in that outlives a test
 
 
 def your_home() -> Path:
@@ -46,5 +49,6 @@ def test_a_stand_in_clusters_home_is_the_test_runs_own():
 
 @pytest.mark.parametrize("turn", ["first", "second"])
 def test_the_home_of_an_earlier_tests_cluster_is_not_kept(turn):
-    assert projects._homes == {} and projects._synced == {}
-    projects._homes["wulver"], projects._synced["wulver"] = f"/home/{turn}", 1.0
+    assert LOGIN not in remote_fs._homes and projects._synced == {}
+    remote_fs._homes[LOGIN], projects._synced["wulver"] = f"/home/{turn}", 1.0
+    assert projects.remote_fs.home(LOGIN) == f"/home/{turn}"  # what the projects API asks

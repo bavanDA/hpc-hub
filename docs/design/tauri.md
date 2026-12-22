@@ -136,19 +136,27 @@ ControlMaster did. Nothing on disk leads to it:
   keeps in the system's keyring (Keychain, Secret Service, Credential Manager), never in a file, an argument or the
   environment. `ssh-keeper.json` holds only its pid and port.
 - Commands HPC Hub starts as local programs (`ssh.argv()`, `copy_argv()`: saves, uploads, downloads, transfers,
-  salloc, the CPU monitor) go through `core/ssh_bridge.py` with a separate bridge token, put only in that bridge
-  process's environment (`ssh_bridge.env_for`). Every other program HPC Hub starts gets `clean_env()`.
+  salloc, the CPU monitor) go through `core/ssh_bridge.py`. Each bridge process gets a token of its own in its
+  environment (`ssh_bridge.env_for`, `one_time`): made with the bridge's token, good for one connection within two
+  minutes. Every other program HPC Hub starts
+  gets `clean_env()`.
 - Terminals are PTY channels the backend streams (`terminals.open_channel`), not a local ssh. Port forwards
-  (VS Code and desktop links) are asyncssh's, on 127.0.0.1, as OpenSSH's `-O forward` was.
+  (VS Code and desktop links) are asyncssh's, on 127.0.0.1, as OpenSSH's `-O forward` was. On Linux they, the key
+  page's proxy, the Desktop's viewer bridge, the keeper and the bridge refuse other users' programs
+  (`core/loopback.py` looks up the connection's owner).
 - At start the backend ends the ControlMasters an older HPC Hub left running and removes their sockets
   (`ssh.close_old_masters`): you sign in once more after the update.
 
 What it doesn't stop: a program running as you that sets out to steal the login can still read the keeper's token
 from an unlocked Secret Service or Credential Manager (macOS's Keychain asks you before another program reads it),
-read a bridge process's environment while one runs, or attach a debugger to HPC Hub. That takes an attack aimed at
-HPC Hub; before, one `ssh -S` did it. Forwarded ports on 127.0.0.1 are open to local programs, as before.
+or attach a debugger to HPC Hub. That takes an attack aimed at HPC Hub; before, one `ssh -S` did it. Forwarded ports
+on 127.0.0.1 are open to your own programs only: Linux reads the connection's owner in /proc/net/tcp, macOS asks
+lsof, Windows GetExtendedTcpTable and the process's token (`core/loopback.py`).
 
 Differences from OpenSSH that remain: asyncssh reads `~/.ssh/config` but ignores the options it doesn't know
 (`ControlMaster`, `ControlPath`, `UseKeychain`, ...); it checks `~/.ssh/known_hosts` and the computer's
-`/etc/ssh/ssh_known_hosts` (not the `known_hosts2` files; a new host is added to yours, `accept-new`); and a key
-with a passphrase that isn't in your SSH agent is skipped instead of asked for.
+`/etc/ssh/ssh_known_hosts` (not the `known_hosts2` files; a new host is added to yours, `accept-new`), then the
+supported clusters' own keys HPC Hub comes with (`clusters/host_keys.py`: one of those hosts showing another key is
+refused, never trusted on first use; Yale's Bouchet still is, until its keys are added); and a key with a passphrase
+that isn't in your SSH agent is skipped instead of asked for. The phone's key goes into `authorized_keys` with
+`restrict,pty,port-forwarding` (`core/ssh_keys.py`).

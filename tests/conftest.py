@@ -10,6 +10,7 @@
 import os
 import sys
 import tempfile
+import weakref
 from pathlib import Path
 
 # Before anything imports hpc_hub: its settings, caches and data go to a folder of the test run's own, never the
@@ -59,7 +60,8 @@ POSIX = {
     "connect/test_session_asyncssh.py", "core/test_paths.py", "core/test_remote.py",
     "files/test_remote_fs.py", "files/test_transfer.py", "latex/test_latex_git.py",
     "projects/test_projects.py", "terminals/test_tmux.py", "terminals/test_history.py",
-    "multirun/test_claim.py", "multirun/test_watch.py", "multirun/test_run_files.py", "multirun/test_ops.py",
+    "multirun/test_claim.py", "multirun/test_watch.py", "multirun/test_watch_rules.py",
+    "multirun/test_run_files.py", "multirun/test_ops.py",
     "packaging/test_pr_notes.py", "core/test_shell_quoting_props.py",
 }
 # single posix tests in files that otherwise run on Windows
@@ -316,11 +318,22 @@ def _no_mailbox_reader_left():
 
 @pytest.fixture(autouse=True)
 def _no_cluster_home_kept(monkeypatch):
-    """The projects API keeps each cluster's home folder by the cluster's id for as long as it runs. The next test's
-    "wulver" is another folder: with the last one's kept, its shared list was read and written there."""
+    """files/remote_fs.py keeps each sign-in's home folder, and the projects API when each cluster's shared list was
+    read. The next test's "wulver" is another folder: with the last one's kept, its shared list was read and written
+    there."""
+    if fs := sys.modules.get("hpc_hub.files.remote_fs"):
+        monkeypatch.setattr(fs, "_homes", weakref.WeakKeyDictionary())
     if api := sys.modules.get("hpc_hub.api.methods.projects"):
-        monkeypatch.setattr(api, "_homes", {})
         monkeypatch.setattr(api, "_synced", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_ssh_g(monkeypatch):
+    """OpenSSH's own known_hosts files, which ssh -G says for a cluster HPC Hub has keys for, are its defaults in a
+    test: no test runs the computer's ssh for them (tests that count the commands a login runs saw it)."""
+    from hpc_hub.core import ssh, ssh_async
+    known = str(ssh_async.SYSTEM_KNOWN_HOSTS)
+    monkeypatch.setattr(ssh, "_global_known_files", lambda host, port: [known, known + "2"])
 
 
 @pytest.fixture(autouse=True)

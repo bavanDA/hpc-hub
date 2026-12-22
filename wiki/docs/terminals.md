@@ -75,6 +75,12 @@ A Claude chat opens at its end, with your latest messages. Scroll to the top and
 in above, as far back as the conversation goes; a note at the top says when more is coming. While you read further
 up, a button at the bottom takes you back to the end, and says when new messages came in the meantime.
 
+## When Claude's sign-in expires
+
+When Claude answers that its sign-in has expired, the **Chat** view says so above the message box. Select
+**Sign in (/login)**: the terminal opens with Claude's sign-in. Come back to **Chat** when you're done. On the phone,
+the note asks you to do this on your computer.
+
 ## Pasting an image
 
 Agents such as Claude and Codex run on the cluster, so they can't see your computer's clipboard. When you paste an
