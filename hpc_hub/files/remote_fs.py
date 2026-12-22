@@ -20,6 +20,14 @@ from ..core.text import t
 from . import transfer
 
 LIST_FORMAT = r"%Y\t%s\t%T@\t%f\0"  # \0 ends an entry: a file name can hold a newline, never a NUL
+# the same listing where find has no -printf (macOS and the BSDs, which have perl)
+LIST_PERL = r"""my $d = shift; opendir(my $h, $d) or die "$d: $!\n";
+for my $n (readdir $h) {
+  next if $n eq "." or $n eq "..";
+  my @l = lstat "$d/$n" or next;
+  my $k = !stat("$d/$n") ? "N" : -d _ ? "d" : -f _ ? "f" : -p _ ? "p" : -S _ ? "s" : -b _ ? "b" : "c";
+  printf "%s\t%d\t%d\t%s\0", $k, $l[7], $l[9], $n;
+}"""
 MAX_READ = 64 * 1024 * 1024
 UPLOAD_CHECK = 2.0  # seconds between asks for an upload's size on the cluster
 
@@ -134,8 +142,9 @@ def expand(ssh: SshMaster, path: str) -> str:
 def list_dir(ssh: SshMaster, path: str) -> list[Entry]:
     # -H: if path is a link to a folder (Yale's ~/project_pi_xyz), list the folder it points to. base64: the
     # listing comes back as bytes, so a CR or newline in a name isn't turned into a line end on the way
-    raw = _run(ssh, f"set -o pipefail; find -H {q_start(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)} "
-                    "| base64 -w0", timeout=60)
+    gnu = f"find -H {q_start(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)}"
+    raw = _run(ssh, f"set -o pipefail; case ${{OSTYPE-}} in darwin*|*bsd*) perl -e {q(LIST_PERL)} -- {q(path)};; "
+                    f"*) {gnu};; esac | base64 -w0", timeout=60)
     return parse_listing(base64.b64decode(raw.strip()).decode("utf-8", "replace"))
 
 
@@ -237,9 +246,10 @@ replace_file() {
   tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
   if ! cat > "$tmp"; then rm -f -- "$tmp"; return 1; fi
   if [ -e "$target" ]; then
-    chmod "$(stat -c %a -- "$target")" -- "$tmp" && { chgrp "$(stat -c %g -- "$target")" -- "$tmp" 2>/dev/null; :; }
+    # -- first: macOS takes one after the mode for a file's name
+    chmod -- "$(stat -c %a -- "$target")" "$tmp" && { chgrp -- "$(stat -c %g -- "$target")" "$tmp" 2>/dev/null; :; }
   else
-    chmod "$(printf %o $((0666 & ~$(umask))))" -- "$tmp"
+    chmod -- "$(printf %o $((0666 & ~$(umask))))" "$tmp"
   fi || { rm -f -- "$tmp"; return 1; }
   mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
 }

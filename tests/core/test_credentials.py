@@ -78,7 +78,9 @@ class SecretServiceNotAvailableException(Exception):
     """secretstorage's, by name: the module itself is on Linux only."""
 
 
-def _no_secret_service(monkeypatch):
+def _no_secret_service(monkeypatch, tmp_path):
+    monkeypatch.setattr(credentials.config, "CONFIG_DIR", tmp_path)  # usernames.json, kept where there is no keyring
+
     def dbus_init():
         raise SecretServiceNotAvailableException("Could not connect to D-Bus: org.freedesktop.secrets was not provided")
     stand_in = types.ModuleType("secretstorage")
@@ -90,24 +92,26 @@ def _no_secret_service(monkeypatch):
     credentials._forget({})
 
 
-def test_no_secret_service_is_no_saved_login_and_said_once(monkeypatch, capsys):
-    _no_secret_service(monkeypatch)
+def test_no_secret_service_is_no_saved_login_and_said_once(monkeypatch, tmp_path, capsys):
+    _no_secret_service(monkeypatch, tmp_path)
     assert credentials.load("c1", credentials.SSH) is None
     assert credentials.load("c2", credentials.VPN) is None
     err = capsys.readouterr().err
-    assert err.count("Secret Service") == 1 and "Traceback" not in err, err
+    assert err.count("keyring: none on this computer") == 1 and "Traceback" not in err, err
 
 
-def test_saving_with_no_secret_service_still_says_why(monkeypatch):
-    _no_secret_service(monkeypatch)
+def test_saving_with_no_secret_service_still_says_why(monkeypatch, tmp_path):
+    """All but a cluster's login, which is kept until HPC Hub quits (test_no_keyring.py)."""
+    from hpc_hub.globus.api import KEY
+    _no_secret_service(monkeypatch, tmp_path)
     with pytest.raises(Exception, match="org.freedesktop.secrets"):
-        credentials.save("c1", credentials.SSH, credentials.Login("jdoe", "pw"))
-    assert credentials.load("c1", credentials.SSH) is None  # and loading doesn't raise after that either
+        credentials.save(*KEY, credentials.Login("jdoe", "pw"))
+    assert credentials.load(*KEY) is None  # and loading doesn't raise after that either
 
 
-def test_the_hubs_start_logs_no_traceback_without_a_secret_service(monkeypatch, capsys):
+def test_the_hubs_start_logs_no_traceback_without_a_secret_service(monkeypatch, tmp_path, capsys):
     from hpc_hub.api import hub as hub_mod
-    _no_secret_service(monkeypatch)
+    _no_secret_service(monkeypatch, tmp_path)
     picked = []
     fake = types.SimpleNamespace(cfg=types.SimpleNamespace(id="c1", is_server=False, host="login.example.edu"),
                                  adopt=picked.append)
@@ -119,7 +123,7 @@ def test_the_hubs_start_logs_no_traceback_without_a_secret_service(monkeypatch, 
     assert "Traceback" not in capsys.readouterr().err
 
 
-def test_clearing_with_no_secret_service_is_done_already(monkeypatch, capsys):
-    _no_secret_service(monkeypatch)
+def test_clearing_with_no_secret_service_is_done_already(monkeypatch, tmp_path, capsys):
+    _no_secret_service(monkeypatch, tmp_path)
     credentials.clear("c1", credentials.SSH)
     assert "Traceback" not in capsys.readouterr().err

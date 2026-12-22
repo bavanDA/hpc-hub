@@ -104,7 +104,9 @@ SLURM_MISSING = re.compile(rf"\b(?:{SLURM_TOOLS}): (?:command )?not found")
 KEY_ONLY = ["-o", "PreferredAuthentications=publickey", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
             "-o", "NumberOfPasswordPrompts=0"]
 FIND_SLURM = ("command -v sinfo >/dev/null 2>&1 && echo @ok || "
-              "bash -lc 'command -v sinfo >/dev/null 2>&1 && printf \"@path=%s\\n\" \"$PATH\"' </dev/null 2>/dev/null")
+              "bash -lc 'if command -v sinfo >/dev/null 2>&1; then printf \"@path=%s\\n\" \"$PATH\"; "
+              "else echo @none; fi' </dev/null 2>/dev/null")
+FOUND_SLURM = re.compile(r"^@(?:ok|none|path=.*\S.*)$", re.M)  # an answer; anything else is a check that failed
 
 
 class SshError(Exception):
@@ -198,8 +200,8 @@ class SshMaster:
                 res = self._run_plain(FIND_SLURM, 30)
             except (subprocess.SubprocessError, OSError) as e:
                 res, why = None, f"{type(e).__name__}: {e}"
-            if res is not None and res.returncode in (0, 1):  # 1: no Slurm on either PATH, an answer too
-                self.has_slurm = res.returncode == 0
+            if res is not None and FOUND_SLURM.search(res.stdout):
+                self.has_slurm = "@none" not in res.stdout.splitlines()
                 for line in res.stdout.splitlines():
                     if line.startswith("@path=") and line[len("@path="):].strip():
                         self.slurm_path = line[len("@path="):].strip()

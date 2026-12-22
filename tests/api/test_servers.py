@@ -1,7 +1,10 @@
 """Add a server (api/methods/servers.py): keys, Check, putting the key there, add and remove, and what a server
 without Slurm leaves out everywhere else. Made-up names only; nothing reaches a real host, ~/.ssh or the keyring."""
 
+import os
+import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -23,7 +26,7 @@ from hpc_hub.api.methods import (
 )
 from hpc_hub.connect.session import ClusterSession
 from hpc_hub.connect.state import State
-from hpc_hub.core import config, credentials, my_key
+from hpc_hub.core import config, credentials, my_key, ssh_async
 from hpc_hub.core.text import t
 
 PROBE_OUT = "@os Ubuntu 24.04.1 LTS\n@cores 32\n@mem 131595532\n@gpu NVIDIA A100-SXM4-80GB\n" \
@@ -410,3 +413,153 @@ def test_a_server_added_after_skip_is_the_one_shown_and_removing_it_leaves_none(
     servers.remove("srv-lab-server")
     assert h.clusters == [] and config.load_app(config.APP_FILE).clusters == config.NO_CLUSTERS
     assert config.chosen(config.load(config.CONFIG_FILE), config.load_app(config.APP_FILE)) == []
+
+
+# -- addresses and user names ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("typed, kept", [
+    ("lab_gpu", "lab_gpu"), ("lab.example.edu.", "lab.example.edu."), ("192.0.2.7", "192.0.2.7"), ("::1", "::1"),
+    ("[2001:DB8:0:0::7]", "2001:db8::7"), ("fe80::1%eth0", "fe80::1%eth0"), ("jdoe@2001:db8::7", "2001:db8::7")])
+def test_addresses_ssh_takes_are_taken(typed, kept):
+    assert servers._address(typed, 22, "jdoe")[0] == kept
+
+
+@pytest.mark.parametrize("user", ["CAMPUS\\jdoe", "jdoe+lab", "jdoe@example.edu", "j.doe_1-x"])
+def test_user_names_ssh_takes_are_taken(user):
+    assert servers._address("lab", 22, user)[2] == user
+
+
+BAD = ["-oProxyCommand=id", "-", "a b", "a;id", "a$(id)", "a`id`", "a|b", "a&b", "a>b", "a'b", 'a"b', "a*", "a?", "~a",
+       "a\\", "\\a", "a\\\\b", "a\\b\\c", "a\nb", "a\0b", "#a", "a!b", "{a}", "a/b", "a,b", "a=b", "é"]
+
+
+@pytest.mark.parametrize("bad", BAD)
+def test_nothing_a_shell_or_ssh_reads_gets_in(bad):
+    with pytest.raises(ValueError):
+        servers._address("lab", 22, bad)
+    with pytest.raises(ValueError):
+        servers._address(bad, 22, "jdoe")
+
+
+@pytest.mark.parametrize("bad", ["a..b", ".a", "a-", "a.-b", "%h", "::1;id", "::1%a b", "::1%$(id)", "::1%-o", "[::1",
+                                 "::1]", "1:2", "lab:22", ":", "[lab]", "a+b", "x" * 254])
+def test_addresses_that_are_none_are_refused(bad):
+    if bad == "::1%-o":  # a zone never starts the address, so it is no option
+        assert servers._address(bad, 22, "jdoe")[0] == bad
+        return
+    with pytest.raises(ValueError):
+        servers._address(bad, 22, "jdoe")
+
+
+CARD = "lo0" if sys.platform == "darwin" else "eth0"  # macOS leaves out a network card it doesn't have
+
+
+@pytest.mark.parametrize("host", ["lab_gpu", "2001:db8::7", f"fe80::1%{CARD}", "lab."])
+@pytest.mark.parametrize("user", ["CAMPUS\\jdoe", "jdoe+lab"])
+def test_openssh_reads_them_as_the_host_and_the_user(host, user, key):
+    """OpenSSH's own reading (ssh -G connects nowhere): what was typed is the host and the user, nothing else. A name
+    with a backslash is read so by some versions and refused by others (my_key.ssh_takes)."""
+    if not shutil.which("ssh"):
+        pytest.skip("no ssh here")
+    argv = my_key.test_argv(key, user, *servers._address(host, 22, user)[:2])
+    said = subprocess.run(["ssh", "-G", "-F", "none", *argv[1:-1]], capture_output=True, text=True, timeout=20)
+    assert my_key.ssh_takes(user, host) is (said.returncode == 0), said.stderr
+    if "\\" in user and said.returncode:
+        assert "invalid characters" in said.stderr and not said.stdout
+        return
+    got = dict(x.split(" ", 1) for x in said.stdout.splitlines() if " " in x)
+    assert (got["user"], got["hostname"]) == (user, host), said.stderr
+    assert got.get("proxycommand", "none") == "none"
+
+
+def _ssh_that(monkeypatch, tmp_path, refuses: bool) -> None:
+    """An ssh first on the PATH that takes a backslash in a user name, or refuses it as OpenSSH's newer versions do."""
+    ssh = tmp_path / "bin" / "ssh"
+    ssh.parent.mkdir()
+    refused = "echo 'remote username contains invalid characters' >&2; exit 255"
+    ssh.write_text(f"#!/bin/sh\ncase \"$*\" in *\\\\*) {refused if refuses else 'exit 0'};; esac\nexit 0\n")
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{ssh.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in ssh is a shell script")
+def test_check_signs_in_with_a_backslash_where_ssh_refuses_one(h, sshd, key, monkeypatch, tmp_path):
+    """OpenSSH on Ubuntu 24.04 and Fedora 45 refuses CAMPUS\\jdoe: such a server couldn't be added there, and Check
+    only said the sign-in didn't finish. Connecting never used that ssh."""
+    _ssh_that(monkeypatch, tmp_path, refuses=True)
+    sshd.takes_keys = True
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"agent_path": None, "config": []})  # with the key you picked
+    got = servers.check("127.0.0.1", sshd.port, "CAMPUS\\jdoe", key.path)
+    assert got["ok"], got
+    assert set(sshd.users) == {"CAMPUS\\jdoe"} and got["machine"]["cores"] >= 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in ssh is a shell script")
+@pytest.mark.parametrize("refuses", [True, False])
+def test_putting_the_key_there_says_when_ssh_refuses_the_name(h, key, monkeypatch, tmp_path, refuses):
+    _ssh_that(monkeypatch, tmp_path, refuses)
+    if refuses:
+        with pytest.raises(ValueError, match="with a backslash. Put the key on lab.example.edu yourself"):
+            servers.copy_key_terminal("lab.example.edu", 22, "CAMPUS\\jdoe", key.path)
+    else:
+        assert "CAMPUS\\jdoe" in servers.copy_key_terminal("lab.example.edu", 22, "CAMPUS\\jdoe", key.path)["argv"]
+    assert servers.copy_key_terminal("lab.example.edu", 22, "jdoe", key.path)["argv"][0] == "ssh"
+
+
+def test_a_servers_settings_take_the_same_addresses_and_names(h, key):
+    made = _add(key)
+    cluster_settings.save(made["id"], {"host": "2001:DB8::7"})
+    assert h.session(made["id"]).cfg.host == "2001:db8::7"
+    for bad in ("-oProxyCommand=id", "a;b", ""):
+        with pytest.raises(ValueError):
+            cluster_settings.save(made["id"], {"host": bad})
+    with pytest.raises(ValueError, match="can't have"):
+        logins.set_login(made["id"], "ssh", "-oProxyCommand=id")
+
+
+# -- a full disk ------------------------------------------------------------------------------------------------------
+
+def _full(*_a):
+    import errno
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_a_full_disk_leaves_no_half_key_and_the_next_try_works(h, tmp_path, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(my_key.os, "fsync", _full)
+        with pytest.raises(OSError) as e:
+            servers.make_key()
+        from hpc_hub.core.text import message
+        assert message(e.value) == "The disk on this computer is full. Free some space, then try again."
+    assert list((tmp_path / "home" / ".ssh").iterdir()) == []
+    assert servers.make_key()["file"] == "hpchub_ed25519"
+
+
+def test_no_public_half_means_no_private_one_either(h, tmp_path, monkeypatch):
+    whole = my_key._write_new
+    with monkeypatch.context() as m:
+        m.setattr(my_key, "_write_new", lambda p, d, mode=0o600: _full() if p.suffix == ".pub" else whole(p, d, mode))
+        with pytest.raises(OSError):
+            servers.make_key()
+    assert list((tmp_path / "home" / ".ssh").iterdir()) == []
+
+
+@pytest.mark.parametrize("pub", [None, b""])
+def test_an_empty_key_file_left_by_a_full_disk_is_no_key(h, tmp_path, pub):
+    d = tmp_path / "home" / ".ssh"
+    d.mkdir()
+    (d / servers.NEW_KEY).write_bytes(b"")
+    if pub is not None:
+        (d / f"{servers.NEW_KEY}.pub").write_bytes(pub)
+    assert not servers.keys()["new_exists"]
+    assert servers.make_key()["public"].startswith("ssh-ed25519 ")
+
+
+@pytest.mark.parametrize("name", ["hpchub_ed25519", "hpchub_ed25519.pub"])
+def test_a_file_with_something_in_it_is_never_replaced(h, tmp_path, name):
+    d = tmp_path / "home" / ".ssh"
+    d.mkdir()
+    (d / name).write_bytes(b"mine")
+    with pytest.raises(ValueError):
+        servers.make_key()
+    assert {p.name: p.read_bytes() for p in d.iterdir()} == {name: b"mine"}

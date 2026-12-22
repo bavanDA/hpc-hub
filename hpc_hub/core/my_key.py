@@ -143,6 +143,22 @@ def comment() -> str:
     return f"{user}@{socket.gethostname().split('.')[0]} (HPC Hub)"
 
 
+def _write_new(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """data as a new file, whole or not at all: a full disk left an empty key, which was then taken for yours.
+    FileExistsError when something is there already, which stays as it is (an empty file isn't a key: it goes)."""
+    if path.is_file() and not path.is_symlink() and path.stat().st_size == 0:
+        path.unlink()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        path.unlink()  # O_EXCL: made here
+        raise
+
+
 def create(name: str = "id_ed25519") -> MyKey:
     """An Ed25519 key in ~/.ssh/<name>. FileExistsError if one is there: yours is never replaced."""
     from cryptography.hazmat.primitives import serialization as s
@@ -153,14 +169,16 @@ def create(name: str = "id_ed25519") -> MyKey:
     folder = ssh_dir()
     folder.mkdir(mode=0o700, exist_ok=True)
     key, pub = folder / name, folder / f"{name}.pub"
-    if pub.exists():
+    if pub.exists() and pub.stat().st_size:
         raise FileExistsError(t("backend.keys.thereAlready", file=str(pub)))
     made = Ed25519PrivateKey.generate()
-    fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # fails if a private key is there
-    with os.fdopen(fd, "wb") as f:
-        f.write(made.private_bytes(s.Encoding.PEM, s.PrivateFormat.OpenSSH, s.NoEncryption()))
     line = made.public_key().public_bytes(s.Encoding.OpenSSH, s.PublicFormat.OpenSSH).decode() + " " + comment()
-    pub.write_text(line + "\n")
+    _write_new(key, made.private_bytes(s.Encoding.PEM, s.PrivateFormat.OpenSSH, s.NoEncryption()))
+    try:
+        _write_new(pub, f"{line}\n".encode(), 0o644)
+    except OSError:
+        key.unlink()  # made just above, and nobody has it: the next try makes a whole pair
+        raise
     return MyKey(str(key), "ed25519", line, key.stat().st_mtime)
 
 
@@ -174,9 +192,7 @@ def adopt(path: str | Path) -> Path:
     target, n = folder / source.name, 1
     while target.exists() or target.with_name(target.name + ".pub").exists():
         target, n = folder / f"{source.name}-{n}", n + 1
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(source.read_bytes())
+    _write_new(target, source.read_bytes())
     source.unlink(missing_ok=True)
     return target
 
@@ -247,7 +263,23 @@ def verdict(output: str, code: int, who: str, vpn: bool = False) -> Result:
     return Result("unfinished", who, last)
 
 
+def ssh_takes(user: str, host: str) -> bool:
+    """Whether this computer's ssh takes the user name: since October 2026 OpenSSH refuses CAMPUS\\jdoe ("remote
+    username contains invalid characters"), and Ubuntu's older versions do too. ssh -G connects nowhere."""
+    if "\\" not in user:
+        return True
+    try:
+        p = subprocess.run(["ssh", "-G", "-F", "none", "-l", user, "--", host], capture_output=True, text=True,
+                           errors="replace", timeout=10, stdin=subprocess.DEVNULL, env=ssh_bridge.clean_env(),
+                           **no_window())
+    except (OSError, subprocess.TimeoutExpired):  # quiet: no ssh here, which starting it says better
+        return True
+    return p.returncode == 0
+
+
 def test(key: MyKey, user: str, host: str, port: int, who: str, vpn: bool = False, command: str = "true") -> Result:
+    if not ssh_takes(user, host):
+        return Result("no_ssh", who)  # none that can do it: the caller goes on with asyncssh, as Connect does
     try:
         p = subprocess.run(test_argv(key, user, host, port, command), capture_output=True, text=True,
                            errors="replace", timeout=40, stdin=subprocess.DEVNULL, env=ssh_bridge.clean_env(),

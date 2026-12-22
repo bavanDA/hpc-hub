@@ -31,7 +31,7 @@ from pathlib import Path
 import asyncssh
 
 from ..clusters import host_keys
-from . import applog, loopback, ssh_bridge, stall, tunnels
+from . import applog, loopback, remote_shell, ssh_bridge, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, STREAM_ENDS, SshError, SshMaster
@@ -293,7 +293,8 @@ class _Shell:
     async def open(cls, conn: asyncssh.SSHClientConnection, timeout: float, launcher: str,
                    slots: int = SLOTS) -> "_Shell":
         ready = f"HPCHUB_READY_{uuid.uuid4().hex}"
-        shell = cls(await conn.create_process(f"{launcher} -s {ready}", encoding=None, stderr=asyncssh.DEVNULL), slots)
+        shell = cls(await conn.create_process(remote_shell.line(f"{launcher} -s {ready}"), encoding=None,
+                                              stderr=asyncssh.DEVNULL), slots)
         try:
             shell.proc.stdin.write(START.encode())
             await asyncio.wait_for(shell._line_with(ready.encode()), timeout)
@@ -728,11 +729,13 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _exec(conn, command: str, timeout: float) -> tuple[int, bytes, bytes]:
-        proc = await conn.create_process(command, encoding=None, stdin=asyncssh.DEVNULL)
+        mark = remote_shell.new_mark()
+        proc = await conn.create_process(remote_shell.line(command, mark), encoding=None, stdin=asyncssh.DEVNULL)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
         finally:
             proc.close()
+        out, err = (remote_shell.Output(mark).whole(x) for x in (out, err))
         return (255 if proc.exit_status is None else proc.exit_status), out, err
 
     def forward(self, remote_host: str, remote_port: int) -> int:
@@ -779,10 +782,10 @@ class AsyncSshMaster(SshMaster):
         return mine
 
     @staticmethod
-    async def _stream_process(conn, command: str) -> "asyncssh.SSHClientProcess":
+    async def _stream_process(conn, command: str, mark: str) -> "asyncssh.SSHClientProcess":
         """conn.create_process; when this is cancelled while the server hasn't answered, a session it opens later is
         closed at once."""
-        opening = asyncio.ensure_future(conn.create_process(command, encoding=None))
+        opening = asyncio.ensure_future(conn.create_process(remote_shell.line(command, mark), encoding=None))
 
         def close_late(done: asyncio.Future) -> None:
             if not done.cancelled() and done.exception() is None:
@@ -796,9 +799,9 @@ class AsyncSshMaster(SshMaster):
     @staticmethod
     async def _stream(conn, command: str, sock: socket.socket, log: Callable[[str], None],
                       give_back: Callable[[], None]) -> None:
-        proc = None
+        proc, mark = None, remote_shell.new_mark()  # what a start file prints is never part of the stream
         try:
-            proc = await AsyncSshMaster._stream_process(conn, command)
+            proc = await AsyncSshMaster._stream_process(conn, command, mark)
             reader, writer = await asyncio.open_connection(sock=sock)
         except BaseException:  # cancelled too (open_stream's timeout): nothing may stay open on the cluster
             if proc:
@@ -822,18 +825,24 @@ class AsyncSshMaster(SshMaster):
             proc.close()
 
         async def down():
+            out = remote_shell.Output(mark)
             try:
                 while data := await proc.stdout.read(65536):
-                    writer.write(data)
+                    if data := out.feed(data):
+                        writer.write(data)
+                        await writer.drain()
+                if left := out.end():
+                    writer.write(left)
                     await writer.drain()
             except (OSError, asyncssh.Error):  # quiet: the local end or the connection went away
                 proc.close()
             writer.close()
 
         async def said():  # read to its end, so a command that says much never waits for it
-            told = b""
+            told, err = b"", remote_shell.Output(mark)
             while part := await proc.stderr.read(65536):
-                told += part[:2000 - len(told)]
+                told += err.feed(part)[:2000 - len(told)]
+            told += err.end()[:2000 - len(told)]
             if told:
                 log(f"ssh: a stream's command said: {told.decode(errors='replace').strip()[:300]}")
 
@@ -858,7 +867,8 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _open_channel(conn, command, cols, rows, on_data, on_exit) -> Channel:
-        proc = await _process(conn, *([command] if command else []), encoding=None, stderr=asyncssh.STDOUT,
+        sent = [remote_shell.line(command)] if command else []
+        proc = await _process(conn, *sent, encoding=None, stderr=asyncssh.STDOUT,
                               term_type="xterm-256color", term_size=(max(1, cols), max(1, rows)))
 
         async def pump():
@@ -922,8 +932,9 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _bridge_exec(conn, command: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> int:
+        mark = remote_shell.new_mark()
         try:
-            proc = await _process(conn, *([command] if command else []), encoding=None)
+            proc = await _process(conn, *([remote_shell.line(command, mark)] if command else []), encoding=None)
         except (OSError, asyncssh.Error) as e:
             # REFUSED, as OpenSSH says it: callers that wait for a free session (chat_copy) know it
             why = f"ssh: {REFUSED} ({_why(e)})" if _refused(e) else f"connection to the cluster broke: {e}"
@@ -947,8 +958,13 @@ class AsyncSshMaster(SshMaster):
                 proc.close()
 
         async def pump(stream, kind: bytes):
+            said = remote_shell.Output(mark) if command else None
             while data := await stream.read(65536):
-                writer.write(ssh_bridge.frame(kind, data))
+                if data := said.feed(data) if said else data:
+                    writer.write(ssh_bridge.frame(kind, data))
+                    await writer.drain()
+            if said and (left := said.end()):
+                writer.write(ssh_bridge.frame(kind, left))
                 await writer.drain()
 
         feeder = _logged(asyncio.get_running_loop().create_task(feed()), "a bridged command's input")

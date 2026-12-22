@@ -2,8 +2,10 @@
 (tests/fake_sshd.py)."""
 
 import asyncio
+import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +16,7 @@ import pytest
 asyncssh = pytest.importorskip("asyncssh")
 
 from hpc_hub.connect import prompts  # noqa: E402
-from hpc_hub.core import loopback, ssh, ssh_async, ssh_bridge  # noqa: E402
+from hpc_hub.core import loopback, remote_shell, ssh, ssh_async, ssh_bridge  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
 
@@ -451,6 +453,13 @@ def free_sessions(master) -> int:
     return taken
 
 
+def wait_until(ready, seconds: float = 10) -> bool:
+    end = time.monotonic() + seconds
+    while not ready() and time.monotonic() < end:
+        time.sleep(0.05)
+    return bool(ready())
+
+
 def sessions_back(master, want: int, seconds: float = 10) -> bool:
     end = time.monotonic() + seconds
     while free_sessions(master) != want and time.monotonic() < end:
@@ -590,7 +599,7 @@ def test_terminal_channel(master):
             time.sleep(0.02)
         assert text in out, bytes(out)
 
-    wait_for(b"pty xterm-256color 100x30 tmux attach -t x")
+    wait_for(f"pty xterm-256color 100x30 {remote_shell.line('tmux attach -t x')}".encode())
     ch.resize(120, 40)
     wait_for(b"size 120x40")
     ch.write("héllo\n")
@@ -952,3 +961,48 @@ def test_a_terminal_waits_for_a_free_session(busy):
     ended = threading.Event()
     busy.open_channel("", 80, 24, lambda _data: None, lambda _code: ended.set())
     assert ended.wait(10) and busy._conn.tries == 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the login shells of a server")
+@pytest.mark.parametrize("shell", ["bash", "tcsh", "zsh"])
+def test_a_login_shell_that_greets_or_isnt_bash_changes_nothing(sshd, tmp_path, shell):
+    """What the shell's start file prints isn't the command's output, and bash reads the command."""
+    if not shutil.which(shell):
+        pytest.skip(f"no {shell} here")
+    greets = tmp_path / "greets"
+    options = "-f -c" if shell != "bash" else "-c"
+    greets.write_text(f"#!/bin/sh\necho 'Welcome to the lab!'\necho noise >&2\nexec {shell} {options} \"$1\"\n")
+    greets.chmod(0o755)
+    sshd.login_shell = [str(greets)]
+    command = "x=(a 'b!'); if [[ ${x[1]} == b* ]]; then\n printf '%s\\n' \"${x[1]}\"\nfi; echo bad >&2; exit 5"
+    m = login(sshd, answers([]))
+    try:
+        for fast in (True, False):
+            res = m.on_login(command, fast=fast)
+            assert (res.returncode, res.stdout) == (5, "b!\n") and res.stderr.strip() == "bad", res
+        res = _bridged(m.argv("cat; echo bad >&2; exit 5"), input=b"\0data\xff", capture_output=True)
+        assert (res.returncode, res.stdout, res.stderr.strip()) == (5, b"\0data\xff", b"bad")
+        (tmp_path / "f.bin").write_bytes(b"\0\xff\r\n" * 50_000)
+        res = _bridged(m.argv(f"cat {tmp_path}/f.bin"), capture_output=True)
+        assert res.stdout == (tmp_path / "f.bin").read_bytes()
+        stream_both_ways(m.open_stream("cat"))  # the desktop's: only VNC's own bytes, from the first one
+        m.lines.clear()
+        assert read_to_end(m.open_stream("x=(a 'b!'); printf %s \"${x[1]}\"; echo bad >&2")) == b"b!"
+        assert wait_until(lambda: any("command said: bad" in line for line in m.lines)), m.lines
+        assert not any("noise" in line for line in m.lines), m.lines
+    finally:
+        m.stop()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the login shells of a server")
+def test_a_stream_whose_shell_never_starts_the_command_gives_what_it_said(sshd, tmp_path):
+    """No mark came, so what the login shell printed is the only reason there is."""
+    closed = tmp_path / "closed"
+    closed.write_text("#!/bin/sh\necho 'This account is closed'\nexit 1\n")
+    closed.chmod(0o755)
+    sshd.login_shell = [str(closed)]
+    m = login(sshd, answers([]))
+    try:
+        assert read_to_end(m.open_stream("cat")) == b"This account is closed\n"
+    finally:
+        m.stop()
