@@ -18,13 +18,16 @@ MANAGED = ("/synced/", "/.system/")
 REPOS = ".hpc-hub/skill-repos"
 DEFAULT_REPO = "https://github.com/mattpocock/skills.git"
 
-# prints: path|name|description for every SKILL.md under the given folders
+# prints for every SKILL.md under the given folders: its folder, NUL, its name and description on a line each, NUL
 SCAN = r"""for base in "$@"; do
   [ -d "$base" ] || continue
-  find -L "$base" -maxdepth 6 -name SKILL.md -not -path '*/.git/*' 2>/dev/null | sort | while IFS= read -r f; do
-    awk -v path="$(dirname "$f")" 'NR==1 && $0!="---" {bad=1; exit} /^---/ {n++; if (n==2) exit; next}
+  find -L "$base" -maxdepth 6 -name SKILL.md -not -path '*/.git/*' -print0 2>/dev/null |
+  while LC_ALL=C IFS= read -r -d '' f; do
+    printf '%s\0' "${f%/*}"
+    awk 'NR==1 && $0!="---" {bad=1; exit} /^---/ {n++; if (n==2) exit; next}
       /^name:/ {sub(/^name: */, ""); name=$0} /^description:/ {sub(/^description: */, ""); desc=$0}
-      END {if (!bad) {gsub(/^"|"$/, "", desc); print path "|" name "|" desc}}' "$f"
+      END {if (!bad) {gsub(/^"|"$/, "", desc); print name; print desc}}' "$f"
+    printf '\0'
   done
 done"""
 
@@ -43,11 +46,10 @@ class Skill:
 
 
 def parse(text: str, target: str = "") -> list[Skill]:
-    out = []
-    for line in text.splitlines():
-        parts = line.split("|", 2)
-        if len(parts) == 3 and parts[0].startswith("/"):
-            path, name, desc = parts
+    out, parts = [], text.split("\0")
+    for path, said in sorted(zip(parts[::2], parts[1::2])):
+        name, line_end, desc = said.partition("\n")
+        if line_end and path.startswith("/"):  # nothing is said of a file that doesn't begin as a skill
             out.append(Skill(path, name or path.rsplit("/", 1)[-1], desc.strip(), target,
                              any(m in path + "/" for m in MANAGED)))
     return out

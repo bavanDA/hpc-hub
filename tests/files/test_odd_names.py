@@ -5,6 +5,7 @@ import base64
 import errno
 import io
 import os
+import shutil
 import subprocess
 import tarfile
 
@@ -68,6 +69,46 @@ def test_a_folder_left_out_is_not_copied(both, tmp_path):
     transfer.copy_here(LocalShell(), str(both), str(tmp_path / "near"), transfer.Progress(), skip=[left])
     for to in ("far", "near"):
         assert set(os.listdir(tmp_path / to / "data")) == set(sizes) - {ODD}
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh"])
+def test_sizes_are_read_behind_what_a_login_prints(both, tmp_path, monkeypatch, shell):
+    if not shutil.which(shell):
+        pytest.skip(f"no {shell} here")
+    (tmp_path / "home").mkdir()
+    for rc in (".bashrc", ".zshenv"):
+        (tmp_path / "home" / rc).write_text("echo Welcome; printf 'Bye '\n")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ZDOTDIR", str(tmp_path / "home"))
+
+    class Greets(Cluster):
+        def argv(self, command, tty=False):
+            return [shell, "-c", (". ~/.bashrc; " if shell == "bash" else "") + command]
+    assert {n for n, _ in transfer.subfolder_sizes(Greets(), str(both))} == {ODD, TWIN, f"{ODD}.tex", f"{TWIN}.tex"}
+
+
+def test_sizes_need_no_file_for_each_pattern(both):
+    """zsh stops at a pattern that matches nothing: bash is what gets them."""
+    asked = []
+
+    class Strict(Cluster):
+        def argv(self, command, tty=False):
+            asked.append(command)
+            return ["bash", "-O", "failglob", "-c", command]
+    assert len(transfer.subfolder_sizes(Strict(), str(both))) == 4 and len(asked) == 1
+
+
+def test_what_is_missing_comes_whatever_its_name_begins_with(tmp_path):
+    names = [";a", "#b", "#dir/;x", "-c", "plain", " d"]
+    for name in names:
+        (tmp_path / "data" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "data" / name).write_text(name)
+    (tmp_path / "to/data").mkdir(parents=True)
+    (tmp_path / "to/data/plain").write_text("mine")
+    transfer.copy_here(LocalShell(), str(tmp_path / "data"), str(tmp_path / "to"), transfer.Progress(), answer="skip")
+    got = tmp_path / "to/data"
+    assert {str(f.relative_to(got)): f.read_text() for f in got.rglob("*") if f.is_file()} \
+        == {n: "mine" if n == "plain" else n for n in names}
 
 
 def test_globus_does_not_start_when_it_cant_leave_a_folder_out(monkeypatch):

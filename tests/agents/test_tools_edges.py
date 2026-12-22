@@ -139,16 +139,16 @@ def test_installing_a_skill_with_an_odd_folder_name_copies_it_there(tmp_path, fo
 
 
 @posix
-@pytest.mark.parametrize("neighbour, folder", [("notes", "notes|old"), ("backslash", "back\\slash")])
-@pytest.mark.xfail(strict=True, reason="skills.SCAN hands the folder to awk -v, which reads backslash escapes "
-                   "('back\\slash' becomes 'backslash'), and prints path|name|description, which parse splits on the "
-                   "first | ('notes|old' becomes 'notes'): the folder is listed as its neighbour, so Remove on it "
-                   "deletes the neighbour, and the real folder is never listed")
-def test_a_skill_folder_with_a_bar_or_backslash_lists_as_itself(tmp_path, neighbour, folder):
+@pytest.mark.parametrize("neighbour, folder", [("notes", "notes|old"), ("backslash", "back\\slash"),
+                                               ("two", "two\nlines")])
+def test_a_skill_folder_with_a_bar_backslash_or_line_end_lists_as_itself(tmp_path, neighbour, folder):
     skill(tmp_path, neighbour)
     skill(tmp_path, folder)
     assert sorted(s.path for s in scan(tmp_path)) == sorted(str(tmp_path / ".claude" / "skills" / f)
                                                             for f in (neighbour, folder))
+    found = next(s for s in scan(tmp_path) if s.folder == folder)
+    subprocess.run(["bash", "-c", skills.remove_command(found)], env={**os.environ, "HOME": str(tmp_path)}, check=True)
+    assert [s.folder for s in scan(tmp_path)] == [neighbour]
 
 
 @posix

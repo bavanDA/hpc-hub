@@ -105,6 +105,9 @@ def _kind(t: Transfer, ssh, path: str) -> str:
         except transfer.TransferError as e:
             if REFUSED not in str(e) or time.monotonic() > end:
                 raise
+        if t.status != (waits := text.t("backend.files.waitsForSession")):
+            t.status = waits
+            emit(t)
         if t.progress.cancelled.wait(3):
             raise RuntimeError(text.t("backend.files.cancelled"))
 
