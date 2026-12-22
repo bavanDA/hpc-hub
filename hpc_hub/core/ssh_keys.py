@@ -104,7 +104,7 @@ lock() {
   mkdir "$f.hpchub.lock/$me" 2>/dev/null || { rmdir "$f.hpchub.lock"; return 1; }
   l=$f.hpchub.lock
 }
-i=0
+i=0; since=$(date +%s 2>/dev/null)
 until lock; do
   h=$(ls "$f.hpchub.lock" 2>/dev/null); at=
   if [ -n "$host" ] && [ -n "$h" ] && [ "${h%.*}" = "$host" ]; then
@@ -118,6 +118,9 @@ until lock; do
     break
   fi
   if sleep 0.1 2>/dev/null; then i=$((i+1)); else sleep 1; i=$((i+10)); fi
+  # by the clock too: on a busy computer a hundred rounds take longer than a sign-in waits
+  now=$(date +%s 2>/dev/null)
+  if [ $i -ge 10 ] && [ $((${now:-0}-${since:-0})) -ge 10 ]; then i=100; fi
 done
 n=0
 while [ $n -lt 5 ]; do
