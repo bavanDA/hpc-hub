@@ -6,6 +6,7 @@ import secrets
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 
@@ -33,6 +34,7 @@ class Transfer:
     name: str = ""  # what is copied (a file or folder's name, "3 items"), for the app's "Copied x"
     local: str = ""  # upload or download: between this computer and a cluster ("" for a copy between clusters)
     note: str = ""  # what a finished copy left out, for the app to say instead of "Copied x"
+    after: Callable[[], str] | None = None  # once a copy is shown as done: what else to say about it ("" for nothing)
 
     def json(self) -> dict:
         """cancelling: a cancel is asked and the copy still runs; cancelled: it ended by a cancel (not one that may
@@ -84,6 +86,12 @@ def _run(t: Transfer, work) -> None:
             t.status = text.t("backend.files.failed", error=t.progress.error)
     t.progress.finished = True
     emit(t)
+    if t.after and not t.progress.error and (note := t.after()):
+        with _lock:
+            if t.id not in _transfers:  # taken off the list meanwhile
+                return
+        t.status = t.note = note
+        emit(t)
 
 
 def _signed_in_globus() -> globus.Globus | None:
@@ -296,15 +304,17 @@ def _globus(t: Transfer, client: globus.Globus, a: str, src_path: str, b: str, d
             folder: bool, skip, src_cluster: str = "", dst_cluster: str = "", answer: str = "", ssh=None) -> None:
     t.status = text.t("backend.files.sendingToGlobus")
     emit(t)
-    t.task = client.submit(a, globus_methods.named_path(client, src_cluster, a, src_path), b,
+    source = globus_methods.named_path(client, src_cluster, a, src_path)
+    t.task = client.submit(a, source, b,
                            globus_methods.named_path(client, dst_cluster, b, dst_path), label, folder,
                            sync_level=globus.SYNC[answer], skip=skip)
     if t.progress.cancelled.is_set():  # cancelled while it was being sent
         client.cancel(t.task)
     _watch(t, client)
-    if folder and ssh and not t.progress.error:
-        t.note = transfer.links_note(ssh, src_path, skip, False, via_globus=True)
+    if folder and not t.progress.error:
+        t.note = transfer.links_note(ssh, src_path, skip, False, via_globus=True) if ssh else ""
         t.status = t.note or t.status
+        t.after = partial(globus_methods.more_note, t.note, client, a, source, skip)
 
 
 def _watch(t: Transfer, client: globus.Globus) -> None:

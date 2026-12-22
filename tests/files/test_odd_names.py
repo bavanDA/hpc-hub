@@ -114,7 +114,9 @@ def test_what_is_missing_comes_whatever_its_name_begins_with(tmp_path):
 def test_globus_does_not_start_when_it_cant_leave_a_folder_out(monkeypatch):
     sent = []
     monkeypatch.setattr(globus.Globus, "_token", lambda self: "t")
-    monkeypatch.setattr(globus, "_http", lambda *a, **k: sent.append(a) or {"value": "s", "task_id": "t"})
+    listed = [{"name": n, "type": "dir"} for n in ("ok", "other")]
+    monkeypatch.setattr(globus, "_http", lambda *a, **k: sent.append(a) or {"value": "s", "task_id": "t",
+                                                                           "DATA": listed})
     with pytest.raises(globus.GlobusError, match="through this laptop") as e:
         globus.Globus("cid").submit("a", "/x", "b", "/y", "x", True, skip=["ok", ODD])
     assert not sent and str(e.value).encode()  # a message can be shown

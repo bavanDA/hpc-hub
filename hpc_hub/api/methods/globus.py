@@ -6,8 +6,8 @@ import secrets
 import threading
 import time
 
-from ...core import config
-from ...core.text import message, t
+from ...core import applog, config
+from ...core.text import message, t, tn
 from ...files import place, remote_fs
 from ...globus import api as globus
 from ...globus import personal, signin
@@ -54,6 +54,53 @@ def named_path(gc: globus.Globus, cluster_id: str, collection: str, path: str) -
         if cluster_id:
             note_want(cluster_id, e)
         raise
+
+
+NAMED = 5  # how many names the note lists; the rest are counted
+NOTE_SECONDS = 20.0  # for the whole look, however slowly Globus answers
+
+
+def left_note(gc: globus.Globus, collection: str, path: str, skip: list[str] | None = None) -> str:
+    """What to say after a copy of the folder path (the collection's name for it) about the links, pipes and the like
+    directly in it, which Globus doesn't copy; "" for none. The copy is done: nothing here raises, and it takes no
+    longer than NOTE_SECONDS."""
+    name = remote_fs.shown_name(posixpath.basename(path.rstrip("/")))
+    got: list[tuple[list[str], list[str]]] = []
+    why = [f"no answer in {NOTE_SECONDS:g} seconds"]
+
+    def look() -> None:
+        try:
+            got.append(gc.not_copied(collection, path, skip))
+        except Exception as e:  # noqa: BLE001 - only the note is missing then, and the log says why
+            why[0] = message(e)
+    looking = threading.Thread(target=look, daemon=True, name="globus-note")
+    looking.start()
+    looking.join(NOTE_SECONDS)
+    if not got:
+        applog.note(f"globus: the copy of {path!r} is done, but what stayed behind couldn't be listed: {why[0]}")
+        return t("backend.files.linksNotChecked", name=name)
+    links, others = got[0]
+    left = links + others
+    if not left:
+        return ""
+    shown = ", ".join(remote_fs.shown_name(n) for n in left[:NAMED])
+    if len(left) > NAMED:
+        shown = tn("backend.files.andMore", len(left) - NAMED, names=shown)
+    return tn("backend.files.globusOthers" if others else "backend.files.globusLinks", len(left), name=name,
+              links=shown)
+
+
+def more_note(links: str, gc: globus.Globus, collection: str, source: str, skip: list[str] | None) -> str:
+    """What to say instead of links once Globus has listed the copied folder (source: the collection's name for it);
+    "" when links stays as it is. links: what the cluster's own look said already, which finds them at any depth; Globus
+    lists only what is directly inside, also the pipes and the like."""
+    left = left_note(gc, collection, source, skip)
+    unknown, found = "backend.files.linksNotChecked", "backend.files.globusLinks"
+    if not (links and left):
+        return left
+    if left.key == unknown or (links.key, left.key) == (found, found):
+        return ""  # it says as much, or more
+    return t("backend.files.bothNotes", first=links, second=left)
 
 
 def _cluster(cid: str) -> config.ClusterConfig:

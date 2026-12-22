@@ -202,7 +202,8 @@ def _globus(client: globus.Globus, src: config.ClusterConfig, path: str, dst: co
     def work(p: transfer.Progress, report: _Report):
         report(text.t("backend.projects.sendingToGlobus"))
         a, b = src.globus.collection_id, dst.globus.collection_id
-        task = client.submit(a, globus_methods.named_path(client, src.id, a, path), b,
+        source = globus_methods.named_path(client, src.id, a, path)
+        task = client.submit(a, source, b,
                              globus_methods.named_path(client, dst.id, b, dest),
                              f"{posixpath.basename(path.rstrip('/'))} to {dst.name}", True,
                              sync_level=globus.SYNC[answer], skip=skip)
@@ -222,9 +223,14 @@ def _globus(client: globus.Globus, src: config.ClusterConfig, path: str, dst: co
                 fails = 0
                 p.done, p.total, p.finished = info.files_done, info.files, info.finished
                 line = text.t("backend.projects.cancelling") if asked and not p.finished else task_line(info)
+                links = ""
                 if info.status == "SUCCEEDED" and ssh:
-                    line = transfer.links_note(ssh, path, skip, False, via_globus=True) or line
+                    links = transfer.links_note(ssh, path, skip, False, via_globus=True)
+                    line = links or line
                 report(line, error=line if info.status == "FAILED" else "")
+                if info.status == "SUCCEEDED" and (
+                        note := globus_methods.more_note(links, client, a, source, skip)):
+                    report(note)
             if not p.finished:
                 p.cancelled.wait(GLOBUS_POLL)  # wakes at once on cancel
     return work

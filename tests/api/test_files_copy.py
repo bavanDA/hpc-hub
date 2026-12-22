@@ -8,7 +8,9 @@ import pytest
 
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.methods import files_copy as copies
+from hpc_hub.api.methods import globus as globus_methods
 from hpc_hub.core import noted
+from hpc_hub.files import transfer
 from hpc_hub.globus.api import TaskInfo
 from tests.helpers import LocalShell, on_linux_cluster
 
@@ -90,8 +92,14 @@ class FakeGlobus:
         self.steps, self.submitted, self.cancelled = list(steps), [], []
         self.logged_in = True
 
+    left = ([], [])  # links, and other things that are no file or folder
+
     def path_for(self, collection, real):
         return real
+
+    def not_copied(self, collection, folder, skip=None):
+        self.looked = (collection, folder, skip)
+        return self.left
 
     def submit(self, *args, **kw):
         self.submitted.append((args, kw))
@@ -119,6 +127,97 @@ def test_globus_copy_polls_until_done(h, monkeypatch):
     assert "Counting files · 0 bytes" in statuses and "Copying · 2.0 kB · 1 of 4 files · 1.0 kB/s" in statuses
 
 
+def _noted(h, tid, seconds=10):
+    """The copy as it is shown once something was added after it was done."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        done = [d for n, d in h.events if n == "transfer" and d["id"] == tid and d["finished"]]
+        if len(done) > 1:
+            return done[-1]
+        time.sleep(0.01)
+    raise AssertionError(f"nothing was added to {tid}")
+
+
+@pytest.mark.parametrize(("links", "others", "said"), [
+    (["now"], [], "Copied proj, but Globus leaves links out: now"),
+    (["a", "b\nc"], [], 'Copied proj, but Globus leaves links out (2): a, "b\\nc"'),
+    (["a"], ["pipe"], "Copied proj, but Globus leaves out what is not a file or folder (2): a, pipe"),
+    (list("abcdefg"), [], "Copied proj, but Globus leaves links out (7): a, b, c, d, e and 2 more")])
+def test_a_globus_copy_says_what_globus_left_behind(h, monkeypatch, links, others, said):
+    client = FakeGlobus([TaskInfo("SUCCEEDED", 5000, 4, 4, 0, "")])
+    client.left = (links, others)
+    monkeypatch.setattr(copies, "_globus_client", lambda: client)
+    tid = copies.copy("wulver", "/home/jdoe/proj", "yale", "/home/jdoe/in", skip=["big"], how="globus")["id"]
+    last = _noted(h, tid)
+    assert last["status"] == said and last["finished"] and not last["error"]
+    done = [d["status"] for n, d in h.events if n == "transfer" and d["id"] == tid and d["finished"]]
+    assert done == ["Done · 5.0 kB · 4 files", said]
+    assert client.looked == ("col-wulver", "/home/jdoe/proj", ["big"])
+
+
+@pytest.mark.parametrize(("deep", "links", "others", "said"), [
+    (["a", "sub/b"], ["a"], [], ["Copied proj, but Globus leaves links out (2): a, sub/b"]),
+    ([], [], ["pipe"], ["", "Copied proj, but Globus leaves out what is not a file or folder: pipe"]),
+    (["a"], ["a"], ["pipe"], [
+        "Copied proj, but Globus leaves links out: a", "Copied proj, but Globus leaves links out: a. "
+        "Copied proj, but Globus leaves out what is not a file or folder (2): a, pipe"]),
+    ([], [], [], [""])])
+def test_the_links_the_cluster_finds_come_first_then_what_globus_lists(h, monkeypatch, deep, links, others, said):
+    monkeypatch.setattr(transfer, "links_out", lambda *a: deep)
+    client = FakeGlobus([TaskInfo("SUCCEEDED", 5000, 4, 4, 0, "")])
+    client.left = (links, others)
+    monkeypatch.setattr(copies, "_globus_client", lambda: client)
+    tid = copies.copy("wulver", "/home/jdoe/proj", "yale", "/home/jdoe/in", how="globus")["id"]
+    _wait(h, tid)
+    for th in threading.enumerate():
+        if th.name == f"copy-{tid}":
+            th.join(10)
+    done = [d for n, d in h.events if n == "transfer" and d["id"] == tid and d["finished"]]
+    assert [d["note"] for d in done] == said
+    assert [d["status"] for d in done] == [note or "Done \u00b7 5.0 kB \u00b7 4 files" for note in said]
+
+
+def test_a_globus_copy_is_done_too_when_what_stayed_behind_cant_be_listed(h, monkeypatch):
+    from hpc_hub.globus import api as globus
+
+    def no(*a):
+        raise globus.GlobusError("no answer")
+    client = FakeGlobus([TaskInfo("SUCCEEDED", 5000, 4, 4, 0, "")])
+    client.not_copied = no
+    monkeypatch.setattr(copies, "_globus_client", lambda: client)
+    last = _noted(h, copies.copy("wulver", "/home/jdoe/proj", "yale", "/home/jdoe/in", how="globus")["id"])
+    assert "links could not be checked" in last["status"] and not last["error"]
+
+
+def test_a_globus_copy_is_done_while_globus_is_slow_to_list(h, monkeypatch):
+    monkeypatch.setattr(globus_methods, "NOTE_SECONDS", 0.5)
+    noted, hold = [], threading.Event()
+    monkeypatch.setattr(globus_methods.applog, "note", noted.append)
+    client = FakeGlobus([TaskInfo("SUCCEEDED", 5000, 4, 4, 0, "")])
+    client.not_copied = lambda *a: hold.wait(20) and ([], [])
+    monkeypatch.setattr(copies, "_globus_client", lambda: client)
+    tid = copies.copy("wulver", "/home/jdoe/proj", "yale", "/home/jdoe/in", how="globus")["id"]
+    assert _wait(h, tid)["status"] == "Done · 5.0 kB · 4 files"
+    assert "links could not be checked" in _noted(h, tid)["status"]
+    assert "is done" in noted[-1] and "nothing was copied" not in noted[-1]
+    hold.set()
+
+
+def test_a_copy_taken_off_the_list_does_not_come_back_with_a_note(h, monkeypatch):
+    hold = threading.Event()
+    client = FakeGlobus([TaskInfo("SUCCEEDED", 5000, 4, 4, 0, "")])
+    client.not_copied = lambda *a: hold.wait(10) and (["now"], [])
+    monkeypatch.setattr(copies, "_globus_client", lambda: client)
+    tid = copies.copy("wulver", "/home/jdoe/proj", "yale", "/home/jdoe/in", how="globus")["id"]
+    _wait(h, tid)
+    copies.cancel_transfer(tid)
+    hold.set()
+    for th in threading.enumerate():
+        if th.name == f"copy-{tid}":
+            th.join(10)
+    assert copies.transfers() == [] and sum(d["finished"] for n, d in h.events if n == "transfer") == 1
+
+
 def test_globus_cancel_and_missing_collection(h, monkeypatch):
     monkeypatch.setattr(copies, "GLOBUS_POLL", 0.01)
     client = FakeGlobus([TaskInfo("ACTIVE", 0, 0, 3, 0, "")])
@@ -139,7 +238,6 @@ def test_globus_cancel_and_missing_collection(h, monkeypatch):
 def test_globus_sign_in_need_is_kept_for_the_cluster_that_wants_it(h, monkeypatch, wants, named):
     """A sign-in the destination's collection wants was kept for the source cluster, so signing in asked for the
     wrong one."""
-    from hpc_hub.api.methods import globus as globus_methods
     from hpc_hub.globus import api as globus
 
     class Wants(FakeGlobus):

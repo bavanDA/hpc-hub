@@ -200,8 +200,14 @@ class FakeGlobus:
     def __init__(self):
         self.asked, self.submitted = 0, None
 
+    left = ([], [])
+
     def path_for(self, collection, real):
         return real
+
+    def not_copied(self, collection, folder, skip=None):
+        self.looked = (collection, folder, skip)
+        return self.left
 
     def submit(self, *args, **kw):
         self.submitted = (args, kw)
@@ -229,6 +235,17 @@ def test_globus_sync_is_polled_into_transfer_events(hub, tmp_path, monkeypatch):
     assert args[:4] == ("a", str(src), "b", "/dest/proj") and kw == {"sync_level": 0, "skip": ["data"]}
     assert last["status"] == "Done · 2.0 kB · 2 files" and last["done"] == 2 and not last["error"]
     assert any(d["status"].startswith("Copying") for n, d in hub.events if d.get("id") == got["id"])
+
+
+def test_a_project_copied_with_globus_says_which_links_stayed(hub, tmp_path, monkeypatch):
+    src = _project(tmp_path)
+    client = FakeGlobus()
+    client.left = (["latest"], [])
+    _globus_ready(hub, monkeypatch, client)
+    monkeypatch.setattr(copies, "GLOBUS_POLL", 0.01)
+    last = _finished(hub, copies.copy("proj", "yale", "/dest", how="globus", skip=["data"])["id"])
+    assert last["status"] == "Copied proj, but Globus leaves links out: latest" and not last["error"]
+    assert client.looked == ("c-wulver", str(src), ["data"])
 
 
 def test_cancel_stops_a_running_copy(hub, monkeypatch):

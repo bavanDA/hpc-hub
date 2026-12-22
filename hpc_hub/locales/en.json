@@ -7241,7 +7241,12 @@
         "one": "Copied {name}, but Globus leaves links out: {links}",
         "other": "Copied {name}, but Globus leaves links out ({n}): {links}"
       },
+      "globusOthers": {
+        "one": "Copied {name}, but Globus leaves out what is not a file or folder: {links}",
+        "other": "Copied {name}, but Globus leaves out what is not a file or folder ({n}): {links}"
+      },
       "linksNotChecked": "Copied {name}, but its links could not be checked. Some may lead to things that were not copied",
+      "bothNotes": "{first}. {second}",
       "leftLinks": {
         "one": "Copied {name}, but left out {links}: it leads nowhere, back into its own folder, or is not a file",
         "other": "Copied {name}, but left out {n}: {links}. They lead nowhere, back into their own folder, or are not files"
@@ -7323,6 +7328,10 @@
       "cannotReach": "Cannot reach Globus: {reason}",
       "cantLeaveOut": "Globus can't leave out {name}, as its name has letters that aren't UTF-8. Copy it through this laptop instead, or rename it first",
       "noToken": "Globus did not return a transfer token",
+      "notInList": "Globus doesn't list \"{name}\" in the folder, so it can't leave it out for sure and nothing was copied. Look at the folder again, or copy through this computer instead",
+      "nothingLeft": "Besides what is left out, the folder has nothing that Globus copies",
+      "notListed": "Globus did not list all of {path}, so nothing was copied",
+      "notAllListed": "Globus did not list all of {path}",
       "signInFirst": "Sign in to Globus first",
       "setUpFirst": "Set up Globus first",
       "noCluster": "No cluster {id}",

@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import posixpath
 import re
 import time
 import urllib.error
@@ -239,6 +240,15 @@ def check_collections(client: "Globus", clusters) -> dict[str, Collection | None
     return out
 
 
+def _is_link(d: dict) -> bool:
+    return bool(d.get("link_target")) or "symlink" in str(d.get("type"))
+
+
+def _copies(d: dict) -> bool:
+    """Globus copies what d lists, when it is inside a folder that is copied."""
+    return d.get("type") in ("dir", "file") and not _is_link(d)
+
+
 class Globus:
     def __init__(self, client_id: str):
         self.client_id = client_id
@@ -307,22 +317,62 @@ class Globus:
 
     def submit(self, src: str, src_path: str, dst: str, dst_path: str, label: str, recursive: bool,
                sync_level: int | None = None, skip: list[str] | None = None) -> str:
-        """sync_level: see SYNC. skip: folder names left out (at any depth)."""
+        """sync_level: see SYNC. skip: names directly inside the folder left out, files and folders
+        (_rest)."""
         odd = next((n for n in skip or [] if not is_text(n)), None)
         if odd is not None:  # Globus takes names as text, so it would copy this one all the same
             raise GlobusError(text.t("backend.globus.cantLeaveOut", name=raw(odd).decode("utf-8", "replace")))
         token = self._token()
+        items = [(src_path, dst_path, recursive)]
+        if recursive and skip:
+            items = [(posixpath.join(src_path, name), posixpath.join(dst_path, name), is_dir)
+                     for name, is_dir in self._rest(src, src_path, skip)]
         sid = _http("GET", f"{TRANSFER}/submission_id", token)["value"]
         safe_label = re.sub(r"[^A-Za-z0-9 ._,\-()]", " ", label).strip()[:128] or "HPC Hub transfer"
         body = {"DATA_TYPE": "transfer", "submission_id": sid, "source_endpoint": src,
                 "destination_endpoint": dst, "label": safe_label, "sync_level": sync_level,
-                "DATA": [{"DATA_TYPE": "transfer_item", "source_path": src_path,
-                          "destination_path": dst_path, "recursive": recursive}]}
-        if skip:
-            body["filter_rules"] = [{"DATA_TYPE": "filter_rule", "method": "exclude", "type": "dir",
-                                     "name": re.sub(r"([*?[])", r"[\1]", n)}  # itself, not a pattern
-                                    for n in skip]
+                "DATA": [{"DATA_TYPE": "transfer_item", "source_path": a, "destination_path": b, "recursive": is_dir}
+                         for a, b, is_dir in items]}
         return _http("POST", f"{TRANSFER}/transfer", token, body=body)["task_id"]
+
+    def _rest(self, collection: str, folder: str, skip: list[str]) -> list[tuple[str, bool]]:
+        """What to ask Globus for so that skip stays behind: (name, is a folder) of all else directly inside folder.
+        Not Globus's filter rules: those are patterns that go by a name at any depth, so the same name further down
+        would stay behind too, and * or [ in a name can't be written. Links are left out, as Globus does with those
+        inside a folder: one that is asked for by name it follows. Raises GlobusError when it isn't sure that what
+        you left out stays behind."""
+        found = self._listed(collection, folder)
+        out = set(skip)
+        # not in the list: gone since you chose it, or there in another spelling (accents, not UTF-8). Nobody can tell
+        if lost := sorted(out - {d["name"] for d in found}):
+            shown = lost[0].encode("utf-8", "replace").decode()
+            raise GlobusError(text.t("backend.globus.notInList", name=shown))
+        rest = [(d["name"], d["type"] == "dir") for d in found if d["name"] not in out and _copies(d)]
+        if not rest:
+            raise GlobusError(text.t("backend.globus.nothingLeft"))
+        return rest
+
+    def not_copied(self, collection: str, folder: str, skip: list[str] | None = None) -> tuple[list[str], list[str]]:
+        """What is directly inside folder that Globus doesn't copy, besides skip: (links, pipes and other things that
+        are no file or folder)."""
+        out = set(skip or [])
+        found = self._listed(collection, folder, "backend.globus.notAllListed")
+        left = [d for d in found if not _copies(d) and d["name"] not in out]
+        links = sorted(d["name"] for d in left if _is_link(d))
+        return links, sorted(d["name"] for d in left if not _is_link(d))
+
+    def _listed(self, collection: str, folder: str, unsure: str = "backend.globus.notListed") -> list[dict]:
+        """All that is directly inside folder, as Globus lists it. Raises GlobusError when that isn't sure, with the
+        text unsure."""
+        q = urllib.parse.urlencode({"path": folder})
+        # all of it, hidden names too: over 100,000 names is an error at Globus, never a part of them
+        answer = _http("GET", f"{TRANSFER}/operation/endpoint/{collection}/ls?{q}", self._token())
+        found, total = answer.get("DATA"), answer.get("total")
+        if (not isinstance(found, list) or (isinstance(total, int) and total > len(found))
+                or not all(isinstance(d, dict) and isinstance(d.get("name"), str) and "/" not in d["name"]
+                           and d["name"] not in ("", ".", "..") for d in found)):
+            raise GlobusError(text.t(unsure, path=folder))
+        return found
 
     def ls(self, collection: str, path: str) -> tuple[str, list[Item]]:
         q = urllib.parse.urlencode({"path": path or "/~/"})
