@@ -16,9 +16,7 @@ describe('a scroll to the top reads what came before; a button leads back to the
   // 2026-12-15: "if the user scrolls up, it should fetch the previous chats" and "there should be a button for get
   // to the bottom"
   it('asks for the earlier messages near the top, once at a time, and keeps its place as they come in above', () => {
-    expect(view).toContain("if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before")
-    expect(view).toContain('place.current = content.current && placeOf(el, content.current)')
-    expect(view).toContain('const by = kept(at, body)')  // by the row's own move, not the list's growth (keepPlace.ts)
+    expect(view).toContain("if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) void earlier()  // at the top: what came before")
     expect(view).toContain('{state.trimmed && <div data-earlier ')  // the note stays at the top: never the row kept
     expect(view).toContain('overscroll-contain [overflow-anchor:none]')  // the web view must not adjust as well
     expect(view).toContain('seen.current = history(seen.current, state.older)')  // read back: no rise
@@ -51,7 +49,7 @@ describe('the chat view can be read, copied and followed', () => {
   })
   // 2026-11-29 reports: a path in a reply opens in Code, on the chat's cluster and from its folder
   it('a path in a reply is a link that opens it in Code', () => {
-    expect(view).toContain('<MarkdownView text={text} look="chat" find={q} phone={phone} onSpot={open} />')
+    expect(view).toContain('<MarkdownView text={text} look="chat" find={mayHold(text, q) ? q : \'\'} phone={phone} onSpot={open} />')
     expect(page).toContain('onClick={go(() => onSpot(s))}')
     expect(view).toContain('opening.current = { cluster: tab.cluster, cwd: state.cwd, go, toast }')
     expect(view).toContain('openSpot(o.cluster, o.cwd, s, o.go')
@@ -220,7 +218,7 @@ describe('the chat feels live', () => {
     expect(view).toContain('seen.current = arrive(seen.current,')
     expect(view).toContain("state.waiting ? null : landed)")
     expect(view).toContain("rises(seen.current!, id) && !swapped.current.has(id) ? ' chat-in' : ''")
-    expect(view).toContain('<Row key={it.id} it={it} rise={rise(it.id)} />')
+    expect(view).toContain("<Row it={it} rise={still ? '' : rise(it.id)} />")
     expect(view).toContain('<ToolCard t={it} rise={rise} />')
     expect(view).toContain('<Prose text={it.text} rise={rise} />')
     expect(view).toContain('${rise(askId)}')
@@ -235,7 +233,7 @@ describe('a long chat stays quick', () => {
   it('each row is drawn again only when its item changed or it starts to rise', () => {
     expect(view).toContain('const Row = memo(function Row(')
     expect(view).toContain('}, (a, b) => a.rise === b.rise && sameItem(a.it, b.it))')
-    expect(view).toContain('{shownItems.map((it) => <Row key={it.id} it={it} rise={rise(it.id)} />)}')
+    expect(view).toContain('<Rows ref={rows} items={shownItems}')  // only those near the screen (longChat.test.tsx)
   })
   it('a reply is drawn again only when it changed', () => {
     expect(view).toContain('const Prose = memo(function Prose(')

@@ -3130,6 +3130,8 @@
         "menuOpen": "{who} has a menu open that only the terminal can handle. Your message sends once it is closed.",
         "closeMenu": "Close it (Esc)",
         "openInTerminal": "Open in terminal",
+        "findLoaded": "Searching the messages read so far.",
+        "findEarlier": "Read earlier ones",
         "signInHere": "{who} needs you to sign in. Its link is here in the terminal; the chat is a click away when you're done.",
         "loginExpired": "{who} needs you to sign in again. Run /login in the terminal, then come back here.",
         "loginExpiredPhone": "{who} needs you to sign in again. Open HPC Hub on your computer and run /login in the terminal.",
