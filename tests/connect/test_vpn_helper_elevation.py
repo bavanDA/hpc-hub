@@ -434,7 +434,7 @@ def test_windows_install_elevates_cmd_with_the_builds_sha256(shipped):
     assert exe == SYS32 + "\\cmd.exe"
     from pathlib import PureWindowsPath
     folder = PureWindowsPath(program).parent
-    stage = re.search(r'md "(D:\\Programs\\HPC Hub VPN setup\.[0-9a-f]{16})" && ', params)
+    stage = re.search(r'md "(D:\\Programs\\HPC Hub VPN setup\.[0-9a-f]{16})" 2>nul \|\| ', params)
     assert stage, params  # the computer's own Program Files
     assert f'robocopy.exe" "{folder}" "{stage[1]}" "{program.name}" ' in params
     assert f'robocopy.exe" "{folder}" "{stage[1]}\\files" /E /XJ' in params

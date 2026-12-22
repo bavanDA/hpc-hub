@@ -88,6 +88,23 @@ pub fn read_verified(from: &Path, list: &[(&str, &str, bool)]) -> Result<Vec<Ver
     read_at_most(from, list, MAX_FILE)
 }
 
+/// Open `path` to read it, only if it is a file: a pipe or a device in its place would never end. Opened without
+/// waiting (a pipe waits for its writer), then asked what it is, so it can't change in between.
+fn open_file(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "it is not a file"));
+    }
+    Ok(file)
+}
+
 /// `read_verified` with files of at most `max` bytes.
 fn read_at_most(from: &Path, list: &[(&str, &str, bool)], max: u64) -> Result<Vec<Verified>, String> {
     if list.is_empty() {
@@ -104,7 +121,7 @@ fn read_at_most(from: &Path, list: &[(&str, &str, bool)], max: u64) -> Result<Ve
         let path = plain_path(rel)?;
         let src = from.join(&path);
         let mut bytes = Vec::new();
-        File::open(&src)
+        open_file(&src)
             .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
             .map_err(|e| format!("Can't read {}: {e}", src.display()))?;
         if bytes.len() as u64 > max || !sha256::hex(&bytes).eq_ignore_ascii_case(sha) {
@@ -681,7 +698,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("it waited on the pipe")
             .expect("refused");
-        assert!(err.contains("libx.dylib") && err.contains("not a file"), "{err}");
+        assert!(err.contains("libx.dylib") && err.contains("it is not a file"), "{err}");
     }
 
     #[test]

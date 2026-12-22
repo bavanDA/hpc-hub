@@ -2,6 +2,7 @@
 
     python packaging/pin_vpn_helper.py <helper>            write the helper's SHA-256 into the backend's code
     python packaging/pin_vpn_helper.py --check <helper>    exit 1 unless <helper> has the SHA-256 written there
+                                                          (2: it couldn't be checked)
     --module <file> first: a copy of backend_pins.py instead (the PR tests pin and check one: test.yml)
 
 The release build runs the first after building the helper and before freezing the backend, and the second on the
@@ -29,7 +30,7 @@ def sha256(path: Path) -> str:
 def pinned(module: Path = MODULE) -> str:
     m = LINE.search(module.read_text(encoding="utf-8"))
     if not m:
-        raise SystemExit(f"{module} has no VPN_HELPER_SHA256 line")
+        raise ValueError(f"{module} has no VPN_HELPER_SHA256 line")
     return m.group(0).split('"')[1]
 
 
@@ -38,7 +39,7 @@ def pin(helper: Path, module: Path = MODULE) -> str:
     digest = sha256(helper)
     text = module.read_text(encoding="utf-8")
     if not LINE.search(text):
-        raise SystemExit(f"{module} has no VPN_HELPER_SHA256 line")
+        raise ValueError(f"{module} has no VPN_HELPER_SHA256 line")
     module.write_text(LINE.sub(f'VPN_HELPER_SHA256 = "{digest}"', text, count=1), encoding="utf-8", newline="\n")
     return digest
 
@@ -49,6 +50,14 @@ def check(helper: Path, module: Path = MODULE) -> bool:
 
 
 def main(argv: list[str]) -> int:
+    try:
+        return run(argv)
+    except (OSError, ValueError) as e:  # never 1, which says the helper was read and is another one
+        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+
+
+def run(argv: list[str]) -> int:
     module = MODULE
     if len(argv) >= 2 and argv[0] == "--module":
         module, argv = Path(argv[1]), argv[2:]

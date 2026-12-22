@@ -262,13 +262,15 @@ jobs:
           cp packaging/backend_pins.py "$pins"
           python packaging/pin_vpn_helper.py --module "$pins" "$helper"
           python packaging/pin_vpn_helper.py --module "$pins" --check "$helper"
-          # (bash -e ignores a failure under !, so each refusal is checked with if)
-          if python packaging/pin_vpn_helper.py --check "$helper"; then exit 1; fi  # the repository's stays empty
+          # each refusal must be the script's own (exit code 1), not an error; bash -e ignores a failure under ! or
+          # before the last && of a list, so every check is a command of its own
+          rc=0; python packaging/pin_vpn_helper.py --check "$helper" || rc=$?; [ "$rc" = 1 ]  # empty there
           changed="$RUNNER_TEMP/changed-helper$exe"
-          cp "$helper" "$changed" && printf x >> "$changed"
-          if python packaging/pin_vpn_helper.py --module "$pins" --check "$changed"; then exit 1; fi
+          cp "$helper" "$changed"
+          printf x >> "$changed"
+          rc=0; python packaging/pin_vpn_helper.py --module "$pins" --check "$changed" || rc=$?; [ "$rc" = 1 ]
           if [ "$RUNNER_OS" = Windows ]; then
-            python packaging/pe_imports.py --no-vc-runtime "$helper" "$CARGO_TARGET_DIR/release/hpc-hub-vpn-tunnel.exe"
+            python packaging/pe_imports.py --system-only "$helper" "$CARGO_TARGET_DIR/release/hpc-hub-vpn-tunnel.exe"
           fi
 
   # the phone app shares the desktop's screens (@shared): a change there must not break it unseen

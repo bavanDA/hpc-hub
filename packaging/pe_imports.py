@@ -1,11 +1,11 @@
 """The DLLs a Windows program imports, read from its PE headers (standard library only, so it runs on any system).
 
-The release build checks the VPN helper and tunnel with --no-vc-runtime: they run as administrator, and a program
-that imports Visual C++'s runtime (VCRUNTIME140.dll, MSVCP140.dll) looks for it beside itself and on the PATH, which
-need not be admin-only folders. Built with +crt-static (.github/workflows/build.yml), they carry it inside.
+The release build checks the VPN helper and tunnel with --system-only: the helper runs as administrator, and a DLL
+that isn't Windows' own (Visual C++'s VCRUNTIME140.dll, a library's) is looked for beside the program and on the PATH,
+which need not be admin-only folders. Built with +crt-static (.github/workflows/build.yml), they carry the runtime.
 
-    python packaging/pe_imports.py <program.exe>...                   the DLLs each imports
-    python packaging/pe_imports.py --no-vc-runtime <program.exe>...   exit 1 if any imports Visual C++'s runtime
+    python packaging/pe_imports.py <program.exe>...                 the DLLs each imports
+    python packaging/pe_imports.py --system-only <program.exe>...   exit 1 if any imports a DLL not on SYSTEM
 """
 
 import re
@@ -13,12 +13,16 @@ import struct
 import sys
 from pathlib import Path
 
-VC_RUNTIME = re.compile(r"(vcruntime|msvcp|vccorlib|concrt)\d", re.I)
+API_SET = re.compile(r"(api|ext)-ms-win-[a-z0-9-]+\.dll", re.I)  # Windows' own names, resolved by its loader
+# DLLs every supported Windows keeps in System32. A new import fails until it is added here: only one that is there.
+SYSTEM = frozenset(f"{name}.dll" for name in (
+    "advapi32", "bcrypt", "bcryptprimitives", "combase", "crypt32", "iphlpapi", "kernel32", "kernelbase", "ntdll",
+    "ole32", "oleaut32", "rpcrt4", "sechost", "secur32", "shell32", "user32", "userenv", "ws2_32"))
 
 
-def vc_runtime(names) -> list[str]:
-    """The names that are Visual C++'s runtime DLLs (not the system's api-ms-win-crt-* sets)."""
-    return [n for n in names if VC_RUNTIME.match(n)]
+def not_system(names) -> list[str]:
+    """The names that are neither one of Windows' API sets nor one of the SYSTEM DLLs."""
+    return [n for n in names if not API_SET.fullmatch(n) and n.lower() not in SYSTEM]
 
 
 def _u16(data: bytes, at: int) -> int:
@@ -79,7 +83,7 @@ def imports(data: bytes) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    check = argv[:1] == ["--no-vc-runtime"]
+    check = argv[:1] == ["--system-only"]
     programs = argv[1:] if check else argv
     if not programs:
         print(__doc__.strip().splitlines()[-2:][0].strip(), file=sys.stderr)
@@ -88,10 +92,10 @@ def main(argv: list[str]) -> int:
     for program in programs:
         names = imports(Path(program).read_bytes())
         print(f"{program}: {', '.join(names) or '(none)'}")
-        found = vc_runtime(names)
+        found = not_system(names)
         if check and found:
-            print(f"{program} imports Visual C++'s runtime ({', '.join(found)}): build it with +crt-static",
-                  file=sys.stderr)
+            print(f"{program} imports DLLs that are not Windows' own ({', '.join(found)}): build Visual C++'s runtime"
+                  " in with +crt-static, and link other libraries statically", file=sys.stderr)
             bad = 1
     return bad
 

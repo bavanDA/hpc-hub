@@ -176,11 +176,11 @@ jobs:
           cp "app/vpn-helper/target/release/hpc-hub-vpn-helper$exe" app/src-tauri/vpn/
           # the VPN without administrator (hpc_hub/connect/vpn_local.py) too
           cp "app/vpn-helper/target/release/hpc-hub-vpn-tunnel$exe" app/src-tauri/vpn/
-      - name: The VPN helper imports no Visual C++ runtime DLL
+      - name: The VPN helper imports only Windows' own DLLs
         if: runner.os == 'Windows'
         shell: bash
         run: >-
-          python packaging/pe_imports.py --no-vc-runtime app/src-tauri/vpn/hpc-hub-vpn-helper.exe
+          python packaging/pe_imports.py --system-only app/src-tauri/vpn/hpc-hub-vpn-helper.exe
           app/src-tauri/vpn/hpc-hub-vpn-tunnel.exe
       - name: Bundled openconnect and VPN helper start
         if: runner.os != 'Linux'

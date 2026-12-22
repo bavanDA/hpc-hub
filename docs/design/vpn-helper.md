@@ -79,17 +79,22 @@ The helper program itself is in the same folder, so the elevated step never runs
   prompt shows "Windows Command Processor", verified publisher Microsoft Windows; the app says so before it asks,
   and tells you to say No to anything else (a prompt saying "Unknown publisher" is not HPC Hub's). macOS:
   `/usr/bin/osascript` `do shell script ... with administrator privileges`, running `/usr/bin/env -i /bin/sh -c`.
+  One elevated step runs at a time, so HPC Hub never shows two prompts at once.
 - **As admin, it copies the helper into an admin-only folder, checks the copy, and runs only the copy.** Windows:
-  `md "<Program Files>\HPC Hub VPN setup"` (Program Files from `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`, not
-  a typed `C:\`), then at once, in the same `&&` chain, `icacls ... /inheritance:r /grant:r` Administrators and
-  SYSTEM only (by SID), so no other account can even read it; `robocopy ... /MAX:67108864` copies the helper in only
-  if it is at most 64 MB; `certutil -hashfile ... SHA256` into a file there, `findstr /x` for the expected SHA-256,
+  `md "<Program Files>\HPC Hub VPN setup.<16 random hex digits>"`, new for each run (it stops if the folder is
+  there; Program Files from `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`, not a typed `C:\`), then at once `icacls
+  ... /inheritance:r /grant:r` Administrators and SYSTEM only (by SID), so no other account can even read it;
+  `robocopy ... /MAX:67108864` copies the helper in only if it is at most 64 MB, and `robocopy ... /E /XJ` the files
+  it installs into the folder's own `files` (never beside the helper, which would look there for its DLLs), which
+  `--from` then names; `certutil -hashfile ... SHA256` into a file there, `findstr /x` for the expected SHA-256,
   then that copy with the arguments, then the folder is deleted. A source on a network share or a device path
-  (starting `\\`) is refused. macOS: `mktemp -d` under `/Library/Application Support` (root's, 0700),
-  `head -c 67108864` of the helper into it, `shasum -a 256`, compare, `chmod 0700`, run, and a trap deletes the
-  folder on exit (a bigger file is cut short, so its SHA-256 differs).
-  The bytes checked are the bytes run: only an administrator can change the copy between the check and the start.
-  A different copy exits 90 and nothing runs; the app then says the helper isn't the one it was built with.
+  (starting `\\`) is refused. macOS: `mktemp -d` under `/Library/Application Support` (root's, 0700), `head -c
+  67108864` of the helper into it, `shasum -a 256`, compare, `chmod 0700`, run, and a trap deletes the folder on
+  exit (a bigger file is cut short, so its SHA-256 differs). A helper that isn't a file is not read, and reading it
+  stops after a minute; the helper refuses to install from anything that isn't a file too. The bytes checked are the
+  bytes run: only an administrator can change the copy between the check and the start. A different copy exits 90
+  and nothing runs; the app then says the helper isn't the one it was built with. 91: the copy couldn't be made. The
+  app says which it was: you said No, the copy failed, the setup failed, or (macOS) it didn't finish in 5 minutes.
 - **The expected SHA-256 is part of the backend, outside what a quick fix replaces.** The release build writes the
   helper's SHA-256 into `packaging/backend_pins.py` (`packaging/pin_vpn_helper.py`) after building the helper and
   before freezing the backend, and checks the helper in the finished app (`--check`). It is a top-level module
@@ -102,13 +107,15 @@ The helper program itself is in the same folder, so the elevated step never runs
   file list either). The app checks the shipped copy first too, so a changed one fails before any prompt.
 - **Nothing the user's environment names is used.** cmd.exe runs with `/d` (no AutoRun), `/v:off`, no `%` (a path
   with `%` or `"` is refused) and no pipe (a pipe starts `%COMSPEC%`); every program is a cmd built-in or a full
-  System32 path. On macOS, `env -i` empties the environment before anything runs as root. The helper itself takes
+  System32 path. On macOS, osascript is started with a fixed environment (`PATH` only), so the root shell it starts
+  reads nothing of the user's, and `env -i` empties the rest before the script runs. The helper itself takes
   `icacls.exe` and PowerShell (for the DNS rules) from `GetSystemDirectoryW` too, and its own folder from
   `FOLDERID_ProgramFiles`. It is built with `+crt-static`, so the admin copy loads no `VCRUNTIME140.dll` from a
-  folder on the PATH; the build checks its imports (`packaging/pe_imports.py --no-vc-runtime`).
+  folder on the PATH; the build checks its imports against a list of Windows' own (`packaging/pe_imports.py
+  --system-only`).
 - **Uninstalling HPC Hub** (the NSIS hook) runs only Windows' programs as admin: `cmd.exe /d` with `sc.exe stop`,
   `sc.exe delete HpcHubVpn` and `rd /s /q "$PROGRAMFILES64\HPC Hub VPN"`, and a leftover
-  `HPC Hub VPN setup` folder too.
+  `HPC Hub VPN setup.<run>` folder too.
 - Once set up, the service and the daemon run only the copy in the admin-only install folder; nothing from the
   app's folder runs as admin again until the next setup, which goes through the same check.
 

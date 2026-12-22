@@ -95,7 +95,7 @@ HPC Hub connects through its own VPN, which needs no administrator and nothing i
 1. Select **Set up**.
 2. Approve the system prompt.
 
-On Windows, the prompt asks about "Windows Command Processor" from the verified publisher Microsoft Windows. On macOS, it asks for your password for "osascript". If the prompt names another program, or says "Unknown publisher", select No. To check on Windows, select **Show more details**: the program's line starts with Windows' `cmd.exe` and names the `HPC Hub VPN setup` folder in Program Files.
+On Windows, the prompt asks about "Windows Command Processor" from the verified publisher Microsoft Windows. On macOS, it asks for your password for "osascript". If the prompt names another program, or says "Unknown publisher", select No. To check on Windows, select **Show more details**: the program's line starts with Windows' `cmd.exe` and names a folder in Program Files that starts with `HPC Hub VPN setup`.
 
 HPC Hub copies its helper into a folder only an administrator can change, checks that it is the helper this HPC Hub was built with, and only then runs it.
 
