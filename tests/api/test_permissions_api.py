@@ -112,11 +112,13 @@ def test_narrowing_never_overwrites_a_change_made_meanwhile(home):
 
 
 def test_the_page_is_told_of_a_trash_command_that_is_your_own(home):
-    assert m.save("wulver", ["git"])["own_trash"] is False
+    assert m.save("wulver", ["git"])["own_files"] == []
     trash = home / ".local" / "bin" / "trash"
     trash.write_text(trash.read_text().replace("KEEP_DAYS=7", "KEEP_DAYS=60"))
-    assert m.get("wulver")["own_trash"] is True and m.save("wulver", ["git"])["own_trash"] is True
+    for said in (m.get("wulver"), m.save("wulver", ["git"])):
+        assert [f["file"] for f in said["own_files"]] == ["~/.local/bin/trash"]
+        assert "another name" in said["own_files"][0]["note"]
     assert "KEEP_DAYS=60" in trash.read_text()
     trash.rename(trash.with_name("my-trash"))  # what the page tells you to do for HPC Hub's own
-    assert m.get("wulver")["own_trash"] is False and "KEEP_DAYS=7\n" in trash.read_text()
-    assert m.save("wulver", ["git"], trash=False)["own_trash"] is False
+    assert m.get("wulver")["own_files"] == [] and "KEEP_DAYS=7\n" in trash.read_text()
+    assert m.save("wulver", ["git"], trash=False)["own_files"] == []

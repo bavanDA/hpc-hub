@@ -261,3 +261,17 @@ def test_a_run_now_job_shows_while_it_runs_and_not_as_the_next_run():
     timed, once = "hpc-hub-sched-clean|5|PENDING|2026-10-20T02:00:00", "hpc-hub-once-clean|6|{}|N/A"
     assert listed(once.format("PENDING")) == ("", "") and listed(timed, once.format("PENDING")) == ("5", "PENDING")
     assert listed(timed, once.format("RUNNING")) == ("6", "RUNNING")
+
+
+def test_two_lists_at_once_may_both_take_a_failure_away(home, monkeypatch):
+    """The other list takes the entry away right after this one saw it."""
+    class Vanishing(dict):
+        def __contains__(self, key):
+            return self.pop(key, None) is not None
+
+        def get(self, key, default=None):
+            return self.pop(key, default)
+    monkeypatch.setattr(m, "_failed", Vanishing({("wulver", "x"): (m.time.monotonic(), "no such partition")}))
+    st = schedules.Status(Schedule("x"), old=True)
+    m._renew(FakeHub().s, [st])
+    assert st.problem == "no such partition"

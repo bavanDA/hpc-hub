@@ -17,6 +17,7 @@ import pytest
 import hpc_hub
 from hpc_hub.agents import ask_all, permissions, schedules
 from hpc_hub.agents.catalog import CLAUDE
+from hpc_hub.agents.guard_files import headless
 from hpc_hub.api.methods import code_ask
 from hpc_hub.backup import agent as backup_agent
 from hpc_hub.code import asks
@@ -325,9 +326,20 @@ def test_the_settings_of_a_run_that_was_killed_go_with_the_next_run(world):
     here = os.uname().nodename
     gone = subprocess.Popen(["true"])
     gone.wait()
-    dead, on = _left(world, host=here, pid=str(gone.pid)), _left(world, host=here, pid=str(os.getpid()))
+    dead = _left(world, host=here, pid=str(gone.pid), pids=headless.pids())
+    on = _left(world, host=here, pid=str(os.getpid()), pids=headless.pids())
     world.given()
     assert not dead.exists() and on.exists()
+
+
+@pytest.mark.parametrize("pids", ["another boot pid:[1]", None])
+def test_a_run_whose_process_ids_are_not_ours_keeps_its_settings(world, pids):
+    """In a container, or on another cluster's machine of the same name: its process id says nothing here."""
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    on = _left(world, host=os.uname().nodename, pid=str(gone.pid), **({"pids": pids} if pids else {}))
+    world.given()
+    assert on.exists()
 
 
 def test_a_run_on_another_node_keeps_its_settings_while_its_job_is_on(world, tmp_path):
