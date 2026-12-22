@@ -586,13 +586,22 @@ def test_a_module_in_the_project_folder_is_never_run(world, name, shared):
         assert started == (not shared), res.stderr
 
 
+# python by its name, in $py or from $(python), then a script or any option but -I. Between the two: spaces, line
+# breaks, and the quotes, commas and f of Python code that puts the command together
+NOT_ALONE = re.compile(r"""(?:\bpython3?(?:\.\d+)?|\$\{?py\}?)\)?(?:[\s\\"',]|\bf(?=["']))+(?:-(?!I\b)|\$|~/)""")
+
+
+def not_alone(text: str) -> list[int]:
+    """The lines where a python starts without -I as its first option. Whole lines of comment don't count."""
+    code = "\n".join("" if re.match(r"\s*#", x) else x for x in text.splitlines())
+    return [code.count("\n", 0, m.start()) + 1 for m in NOT_ALONE.finditer(code)]
+
+
 def test_every_python_started_on_the_cluster_leaves_the_current_folder_out():
     """python3 -c puts the current folder first on its import path, and PYTHONPATH may name it: always -I."""
     found = []
     for f in Path(hpc_hub.__file__).parent.rglob("*"):
-        if f.is_file() and f.suffix in (".py", ".sh", ""):
-            for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                if re.search(r"""(\bpython3?|"\$py"|platform-python) +(-c|-m|\\?"\$|~/|\$HOME)""", line) \
-                        and not re.match(r'\s*(#|""")', line) and "python -m hpc_hub.api" not in line:
-                    found.append(f"{f.name}:{n}: {line.strip()[:100]}")
+        if f.is_file() and f.suffix in (".py", ".sh", ".yaml", ""):
+            text = f.read_text(encoding="utf-8", errors="replace").replace("python -m hpc_hub.api", "")  # the app's own
+            found += [f"{f.name}:{n}: {text.splitlines()[n - 1].strip()[:100]}" for n in not_alone(text)]
     assert found == [], found

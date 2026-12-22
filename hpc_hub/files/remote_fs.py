@@ -372,7 +372,7 @@ receive() {
 # lock_9 locks the open file 9, for 20 seconds at most (then 75). An fcntl lock is seen on every node of the cluster; on
 # GPFS flock only counts on its own node. Taken for the open file (37: F_OFD_SETLK), it stays when python ends.
 lock_9() {
-  python3 -ES -c '
+  python3 -I -S -c '
 import fcntl, struct, sys, time
 end = time.time() + 20
 while sys.platform.startswith("linux"):
