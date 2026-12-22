@@ -6896,6 +6896,7 @@
       "forwardFailedWhy": "Port forward failed: {error}",
       "permissionDenied": "{who}: Permission denied ({how}).",
       "hostKeyChanged": "Host key verification failed: {host} is not the server it was before (its key differs from {where}). If {host}'s staff say its key changed, add the new key to {known}, or update HPC Hub; until then, don't sign in there",
+      "jumpHostKey": "Host key verification failed: the jump host {jump}, which your SSH settings (.ssh/config) use to reach {host}, isn't known on this computer or has another key than before. Sign in to {jump} once with ssh in a terminal, check the key it shows, then connect again",
       "keyInFile": "the one in {file}",
       "keyShipped": "the one HPC Hub came with",
       "olderApp": "A program of an older HPC Hub than the one signed in now asked to use the connection, and was refused. Quit HPC Hub and open it again, so that both are the same version.",

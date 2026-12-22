@@ -26,6 +26,7 @@ import uuid
 import weakref
 from collections.abc import Awaitable, Callable
 from concurrent.futures import wait
+from contextlib import contextmanager
 from pathlib import Path
 
 import asyncssh
@@ -34,8 +35,10 @@ from ..clusters import host_keys
 from . import applog, loopback, ssh_bridge, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
+from .paths import runtime_dir
 from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, STREAM_ENDS, SshError, SshMaster
 from .text import t
+from .toml_file import try_lock, unlock
 
 KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"  # OpenSSH's own file, on every system
 # the computer's own list, which an administrator keeps (OpenSSH's GlobalKnownHostsFile): a cluster key pinned there
@@ -203,6 +206,43 @@ def pinned_keys(host: str, port: int) -> list:
     return list(asyncssh.import_known_hosts(host_keys.KNOWN).match(host, "", None if port == 22 else port)[0])
 
 
+KNOWN_LOCK = "known-hosts.lock"  # in the runtime folder (yours only)
+KNOWN_WAIT = 2.0  # seconds: looking a key up and adding it takes a moment
+
+
+@contextmanager
+def _known_hosts_turn():
+    """One new key at a time among HPC Hub's processes, so that two first connections to a host can't both find it new
+    and each take another key. TimeoutError when another one holds it too long. Where no lock can be had (a runtime
+    folder that can't be used) it goes on without one."""
+    fd = -1
+    try:
+        fd = os.open(runtime_dir() / KNOWN_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+        locked = try_lock(fd)
+    except (OSError, RuntimeError) as e:
+        applog.note(f"ssh: no lock for adding a host key ({type(e).__name__}: {e})")
+        locked = None
+    try:
+        until = time.monotonic() + KNOWN_WAIT
+        while locked is False:
+            if time.monotonic() > until:
+                raise TimeoutError("another HPC Hub is adding a key")
+            time.sleep(0.02)
+            locked = try_lock(fd)
+        yield
+    finally:
+        if fd >= 0:
+            if locked:
+                unlock(fd)
+            os.close(fd)
+
+
+def jump_host_message(host: str, reason: str) -> str:
+    """The jump host your ssh_config leads through to host wasn't let through; reason: asyncssh's, which names it."""
+    named = re.search(r" for host (\S+)", reason)
+    return t("backend.ssh.jumpHostKey", jump=named[1] if named else "", host=host)
+
+
 def changed_key_message(host: str, where: Path | None) -> str:
     """A changed host key: whose key it differs from, and how to go on when the cluster really changed it."""
     said = t("backend.ssh.keyShipped") if where is None else t("backend.ssh.keyInFile", file=str(where))
@@ -240,6 +280,7 @@ class _Client(asyncssh.SSHClient):
 
     def connection_made(self, conn: asyncssh.SSHClientConnection) -> None:
         self.conn = conn
+        self.m._reached = True
 
     def connection_lost(self, exc: Exception | None) -> None:
         self.m._lost = True
@@ -475,6 +516,7 @@ class AsyncSshMaster(SshMaster):
         self.ask = ask
         self._conn: asyncssh.SSHClientConnection | None = None
         self._lost = False
+        self._reached = False  # this login got as far as the cluster itself, past any jump host
         self._bridge: asyncio.Server | None = None
         self._port = 0
         self._listeners: list = []
@@ -495,7 +537,9 @@ class AsyncSshMaster(SshMaster):
         except asyncssh.PermissionDenied:
             raise self._error(t("backend.ssh.permissionDenied", who=f"{self.username}@{self.cfg.host}",
                                 how=self._auth))
-        except asyncssh.HostKeyNotVerifiable:
+        except asyncssh.HostKeyNotVerifiable as e:
+            if not self._reached:
+                raise self._error(jump_host_message(self.cfg.host, e.reason))
             raise self._error(changed_key_message(self.cfg.host, self._pinned_in()))
         except asyncssh.Error as e:
             raise self._error(e.reason or str(e) or t("backend.ssh.loginFailed"))
@@ -520,7 +564,7 @@ class AsyncSshMaster(SshMaster):
     async def _connect(self, timeout: float) -> None:
         KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
         KNOWN_HOSTS.touch(exist_ok=True)
-        self._lost = False
+        self._lost = self._reached = False
         keys = {"client_keys": [self.cfg.ssh_key]} if self.cfg.ssh_key else {}  # the key you picked
         if keys and not Path(self.cfg.ssh_key).is_file():  # moved or deleted since: sign in as if none was picked
             self.log(f"ssh: The key you picked, {self.cfg.ssh_key}, isn't there any more. Using your usual keys.")
@@ -648,15 +692,26 @@ class AsyncSshMaster(SshMaster):
 
     def _accept_new(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
         """OpenSSH's StrictHostKeyChecking=accept-new: a new host is remembered (in your known_hosts only), a changed
-        key refused, whether your file or the computer's knew the host."""
+        key refused, whether your file or the computer's knew the host. A key that is known for this host by now
+        (another first connection added it since this one began) is taken."""
+        try:
+            with _known_hosts_turn():
+                return self._accept_in_turn(host, addr, port, key)
+        except TimeoutError as e:
+            self.log(f"ssh: {host}'s key isn't accepted: {e}")
+            return False
+
+    def _accept_in_turn(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
         try:
             known = self._known_hosts(strict=True, say=False).match(host, addr, None if port == 22 else port)
         except (OSError, ValueError, asyncssh.Error) as e:  # fail closed: a key whose file couldn't be read isn't new
             self.log(f"ssh: the known hosts couldn't be read ({type(e).__name__}: {e}), so {host}'s key isn't "
                      "accepted")
             return False
-        if known[0] or known[1] or key in known[2]:  # asyncssh refuses a revoked key before asking; refused here too
+        if key in known[2]:  # asyncssh refuses a revoked key before asking; refused here too
             return False
+        if known[0] or known[1]:
+            return key in known[0]
         entry = host if port == 22 else f"[{host}]:{port}"
         kind, data = key.export_public_key().decode().split()[:2]
         try:

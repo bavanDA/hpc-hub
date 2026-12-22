@@ -3,8 +3,8 @@ computer only, turns one into the other. It reaches VNC through a stream the SSH
 VNC's socket file on the node), or else through a port forwarded here over SSH (the desktop's gate), and the viewer
 connects to ws://127.0.0.1:<port>/<token>. The token is a one-time secret in the path, so a web page open in a
 browser on this computer can't reach the desktop through it: each URL lets in one viewer, and opening the Desktop
-again gets a new one. On Linux another user's program is refused even with a token (core/loopback.py). Standard
-library only (RFC 6455, binary frames)."""
+again gets a new one. Another user's program is refused even with a token (core/loopback.py). Standard library only
+(RFC 6455, binary frames)."""
 
 import base64
 import hashlib
@@ -83,6 +83,10 @@ class Bridge:
 
     def close(self) -> None:
         self.closed = True
+        try:  # wakes the accept() in _accept (close alone leaves the port listening on Linux while it waits)
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:  # quiet: not listening any more, or Windows, where close is enough
+            pass
         try:
             self.sock.close()
         except OSError:  # quiet: closing a socket that is already gone

@@ -141,7 +141,7 @@ ControlMaster did. Nothing on disk leads to it:
   minutes. Every other program HPC Hub starts
   gets `clean_env()`.
 - Terminals are PTY channels the backend streams (`terminals.open_channel`), not a local ssh. Port forwards
-  (VS Code and desktop links) are asyncssh's, on 127.0.0.1, as OpenSSH's `-O forward` was. On Linux they, the key
+  (VS Code and desktop links) are asyncssh's, on 127.0.0.1, as OpenSSH's `-O forward` was. They, the key
   page's proxy, the Desktop's viewer bridge, the keeper and the bridge refuse other users' programs
   (`core/loopback.py` looks up the connection's owner).
 - At start the backend ends the ControlMasters an older HPC Hub left running and removes their sockets
