@@ -182,6 +182,7 @@ def read_command(file: str, offset: int = -1, since: float = 0) -> str:
 
 _looked: dict[str, float] = {}  # tab -> when its file was last looked for and not there
 _turn: dict[str, tuple[bool, float]] = {}  # tab -> (Codex working, when read), from the last read of its file
+_file: dict[str, tuple[str, int]] = {}  # tab -> (its file, how far it was read), for look()
 
 
 def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:
@@ -209,6 +210,7 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
         return {"waiting": True}
     if isinstance(data.get("working"), bool):
         _turn[session] = (data["working"], time.monotonic())
+    _file[session] = (data["file"], data["offset"])
     lines = data.get("lines") or []
     cwd = next((d["payload"]["cwd"] for d in reversed(lines) if d.get("type") in ("session_meta", "turn_context")
                 and d["payload"].get("cwd")), "")
@@ -461,6 +463,8 @@ def events(lines: list[dict]) -> list[dict]:
 TERMINAL_CODES = chat_view.TERMINAL_CODES
 CHOICE = re.compile(r"^\s*(›\s*)?(\d{1,2})\.\s+(\S.*?)\s*$")
 COMPOSER = re.compile(r"^› ?")
+# "• Working (12s • esc to interrupt)", from the pane's first column: your messages and the box start with › or spaces
+STATUS = re.compile(r"[^\s›][^(]*\((?:\d[^()]*)?esc to interrupt\b", re.I)
 # Codex 0.172's own menus say "enter select · esc back" (/model) and "enter continue · esc skip" (its update offer)
 MENU_HINTS = ("enter to confirm", "esc to cancel", "press enter", "enter to continue", "to select", "enter to submit",
               "enter select", "esc back", "enter default", "enter continue", "esc skip",
@@ -615,8 +619,7 @@ def parse_screen(text: str, working: bool = False) -> dict:
         raw.pop()
     lines, raw, side_panel = _left_pane(lines, raw)
     panel_open = any(h in "\n".join(side_panel).lower() for h in OVERLAY_HINTS)
-    tail = "\n".join(lines[-12:]).lower()
-    busy = working or "esc to interrupt" in tail
+    busy = working or any(STATUS.match(ln) for ln in lines[-12:])
     options, first = _choices(lines)
     ask = None
     if options and first is not None:
@@ -678,6 +681,14 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
         return {"gone": True, "busy": False, "background": False, "mode": "ask", "ask": None, "ready": False,
                 "box": False, "draft": ""}
     return parse_screen(res.stdout, working(session))
+
+
+def look(ssh: SshMaster, session: str, node: str = "") -> dict:
+    """screen(), with its file asked again whether it works: the last read can be seconds old, and an Esc on a Codex
+    that has stopped goes back to an earlier message (chat.stop)."""
+    if at := _file.get(session):
+        read(ssh, session, *at)
+    return screen(ssh, session, node)
 
 
 def working(session: str) -> bool:

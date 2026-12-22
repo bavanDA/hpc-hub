@@ -95,12 +95,68 @@ def test_chatgpt_is_named_when_a_message_cant_go(hub, monkeypatch):
 def test_stop_and_keys_go_to_codex(hub, monkeypatch):
     question = {"question": "Run this?", "options": [{"key": "move:+1", "label": "Yes"}]}
     monkeypatch.setattr(chat_codex, "screen", lambda *a, **k: dict(SCREEN, busy=True, ask=question))
-    assert chat.stop("wulver", CODEX) == {"stopped": True} and hub.ran[-1].endswith("Escape")
     chat.key("wulver", CODEX, "move:+2")  # a key the question on screen doesn't have: pressed as it is
     assert hub.ran[-1].endswith("Down Down Enter")
     with pytest.raises(ValueError):
         chat.key("wulver", CODEX, "mode")  # Shift+Tab is Claude's
     assert chat.background("wulver", CODEX) == {"moved": False}
+
+
+PANEL = {"question": "ChatGPT has a menu open", "detail": "", "options": [], "permission": False, "menu": True}
+WORKING, IDLE = dict(SCREEN, busy=True), dict(SCREEN)
+BEHIND = dict(SCREEN, busy=True, box=False, ask=PANEL)  # it works on behind its side panel
+
+
+def codex(monkeypatch, hub, react):
+    """A Codex whose screen after n Escs is react(n); looks: how often it was looked at."""
+    looks = []
+
+    def look(ssh, session, node=""):
+        looks.append(len(hub.ran))
+        return react(len(hub.ran))
+    monkeypatch.setattr(chat_codex, "look", look)
+    monkeypatch.setattr(chat.time, "sleep", lambda s: None)
+    return looks
+
+
+def test_stop_sends_esc_again_when_the_side_panel_took_the_first(hub, monkeypatch):
+    codex(monkeypatch, hub, lambda n: [BEHIND, WORKING, IDLE][n])
+    assert chat.stop("wulver", CODEX) == {"stopped": True}
+    assert len(hub.ran) == 2 and all(line.endswith("Escape") for line in hub.ran)
+
+
+def test_stop_sends_no_second_esc_once_it_stopped(hub, monkeypatch):
+    for after in (IDLE, dict(SCREEN, box=False, ask=PANEL)):  # with the panel gone, or still open
+        hub.ran.clear()
+        codex(monkeypatch, hub, lambda n: after if n else BEHIND)
+        assert chat.stop("wulver", CODEX) == {"stopped": True} and len(hub.ran) == 1
+
+
+def test_stop_gives_up_after_a_few_escs_and_says_it_goes_on(hub, monkeypatch):
+    codex(monkeypatch, hub, lambda n: BEHIND)
+    assert chat.stop("wulver", CODEX) == {"stopped": False} and len(hub.ran) == chat.STOP_TRIES
+
+
+def test_stop_waits_for_the_screen_to_show_it(hub, monkeypatch):
+    looks = codex(monkeypatch, hub, lambda n: IDLE if len(looks) > 3 else WORKING)
+    assert chat.stop("wulver", CODEX) == {"stopped": True} and len(hub.ran) == 1
+
+
+def test_with_no_panel_esc_reached_the_agent_and_is_not_sent_again(hub, monkeypatch):
+    looks = codex(monkeypatch, hub, lambda n: WORKING)
+    assert chat.stop("wulver", CODEX) == {"stopped": False} and len(hub.ran) == 1
+    assert len(looks) == 1 + chat.STOP_LOOKS
+
+
+def test_a_question_that_came_up_gets_no_esc_and_is_not_called_stopped(hub, monkeypatch):
+    ask = dict(SCREEN, ask={"question": "Run this?", "options": [{"key": "move:+0", "label": "Yes"}]})
+    codex(monkeypatch, hub, lambda n: ask if n else BEHIND)
+    assert chat.stop("wulver", CODEX) == {"stopped": False} and len(hub.ran) == 1
+
+
+def test_stop_does_nothing_to_an_idle_codex(hub, monkeypatch):
+    codex(monkeypatch, hub, lambda n: IDLE)
+    assert chat.stop("wulver", CODEX) == {"stopped": False} and hub.ran == []
 
 
 def test_chatgpt_has_no_modes_to_switch(hub):

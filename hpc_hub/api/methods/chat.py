@@ -139,17 +139,38 @@ def close_menu(cluster: str, session: str, node: str = "") -> dict:
     return {"closed": True}
 
 
-@method("chat.stop")
+STOP_TRIES = 3  # Escs at most, while a panel of the agent's own takes them
+STOP_LOOKS = 5  # looks at the screen after each, STOP_WAIT seconds apart
+STOP_WAIT = 0.35
+
+
+@method("chat.stop", slow=True)
 def stop(cluster: str, session: str, node: str = "") -> dict:
     """Stop the agent (Esc) while it works. Nothing when it has already stopped: a second Esc on an idle Claude
-    opens its rewind menu (Codex's goes back to an earlier message), which the view can't show."""
+    opens its rewind menu (Codex's goes back to an earlier message), which the view can't show. A side panel open over
+    a working Codex may take the Esc for itself: still working after that, it gets another. stopped: the screen
+    shows it."""
     ssh = hub().connected(cluster).ssh
     m = chat_agents.agent(session).module
-    now = m.screen(ssh, session, node)
-    if now.get("busy"):
+    look = getattr(m, "look", m.screen)
+    now = look(ssh, session, node)
+    for _ in range(STOP_TRIES):
+        if not now.get("busy"):
+            break
+        panel = _menu(now)
         tmux.run(ssh, m.key_command(session, "escape", node))
-        return {"stopped": True}
+        for _look in range(STOP_LOOKS):
+            time.sleep(STOP_WAIT)
+            now = look(ssh, session, node)
+            if not now.get("busy"):
+                return {"stopped": not now.get("ask") or _menu(now)}  # a question that came up waits: not stopped
+        if not panel:  # the agent itself got the Esc
+            break
     return {"stopped": False}
+
+
+def _menu(now: dict) -> bool:
+    return bool((now.get("ask") or {}).get("menu"))
 
 
 @method("chat.background")

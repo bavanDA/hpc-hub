@@ -427,6 +427,36 @@ def test_the_screen_is_busy_while_the_file_says_codex_works(home, monkeypatch):
     assert not chat_codex.screen(Pane(), session)["busy"]
 
 
+def test_a_look_reads_the_file_again_so_a_turn_that_ended_is_seen(home):
+    h, day = home
+    session = "hpchub-codex-1700001-143003"
+
+    class Tab(Remote):
+        def on_login(self, cmd, timeout=20):
+            return subprocess.CompletedProcess(cmd, 0, IDLE, "")
+    tab = Tab(h)
+    assert not chat_codex.look(tab, session)["busy"] and tab.ran == []  # no file known yet: the pane alone
+    turn_file(day, "task_started")
+    chat_codex.read(tab, session, SHOWN)
+    turn_file(day, "task_started", "turn_aborted")
+    assert chat_codex.screen(tab, session)["busy"]  # as the last read said
+    assert not chat_codex.look(tab, session)["busy"]
+    turn_file(day, "task_complete", "task_started")
+    assert chat_codex.look(tab, session)["busy"]
+
+
+@pytest.mark.parametrize("text", ["esc to interrupt", "press esc to interrupt", "(3s • esc to interrupt)",
+                                  "• Working (12s • esc to interrupt)"])
+def test_words_about_interrupting_are_not_a_working_codex(text):
+    footer = "\n\n  GPT-6-Astra medium · ~/survey\n  ? for shortcuts"
+    for screen in (f"› {text}{footer}", f"› fix the docs\n  {text}{footer}",
+                   f"› fix the docs\n  {text}\n  then rest{footer}",
+                   f"› fix the docs\n  {text}\n  GPT-6-Astra medium · ~/survey",
+                   f"› fix the docs\n  {text}\n\n• Done.\n\n› \x1b[2mAsk Codex\x1b[0m{footer}"):
+        assert not chat_codex.parse_screen(screen)["busy"], screen
+        assert chat_codex.parse_screen(f"• Working (1m 02s • esc to interrupt)\n\n{screen}")["busy"], screen
+
+
 def test_a_question_is_not_hidden_by_working():
     got = chat_codex.parse_screen(APPROVAL, working=True)
     assert got["ask"] and not got["busy"]
