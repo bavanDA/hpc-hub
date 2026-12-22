@@ -4044,6 +4044,7 @@
     },
     "doc": {
       "back": "{name} has unsaved text from before the app closed.",
+      "old": "Unsaved text from over 30 days ago: {files}. It goes in a week, unless you open the paper.",
       "notKept": "Your unsaved text can't be kept on this device, its storage may be full. Save before you close HPC Hub.",
       "couldNotSave": "Could not save: {error}"
     },

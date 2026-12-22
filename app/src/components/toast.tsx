@@ -5,7 +5,7 @@ import { useEvent } from '../hooks'
 import { t } from '../i18n'
 import { setDemoLinkNote } from './app/openLink'
 import { inWebDemo } from './app/platform'
-import { setNotKept } from './code/drafts'
+import { setDraftNews } from './code/draftNews'
 import { errorReport, openReport, type ReportStart } from './report/open'
 import { failureFor } from './report/recent'
 import { ToastContext, type ToastOptions } from './useToast'
@@ -39,8 +39,9 @@ export function ToastProvider({ children, news = true }: { children: ReactNode; 
   })
   useEffect(() => {
     if (!news) return
-    setNotKept(() => toast(t('latex.doc.notKept'), { stay: true }))
-    return () => setNotKept(null)
+    setDraftNews((said) => toast(said.kind === 'old' ? t('latex.doc.old', { files: said.files.join(', ') })
+      : t('latex.doc.notKept'), { stay: true }))
+    return () => setDraftNews(null)
   }, [news, toast])
   useEffect(() => {  // a plain browser (design work): ?toast=error shows one
     if ('__TAURI_INTERNALS__' in window || new URLSearchParams(location.search).get('toast') !== 'error') return

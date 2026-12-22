@@ -405,6 +405,39 @@ def test_a_full_home_folder_uses_the_other_place(folder):
     assert not list((folder.parent / "home/.hpc-hub/cut-saves").iterdir())
 
 
+@pytest.mark.parametrize("still_there", [False, True])
+def test_a_save_killed_with_a_full_home_folder_is_told_too(folder, tmp_path, still_there):
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    os.link(f, folder / "other.tex")
+    other = tmp_path / "other place"
+    other.mkdir()
+    full = KILLED.replace("cat() {", "cat() { case $old in */cut-saves/*) return 1;; esac;")
+    r = run(full + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n", TMPDIR=str(other))
+    assert r.returncode == -signal.SIGKILL and f.read_bytes() == b""
+    if still_there:
+        f.write_bytes(b"one\nand more\n")
+    kept = folder.parent / "home/.hpc-hub/cut-saves"
+    [old(d) for d in kept.iterdir()]
+    cut_ = edit.open_file(LocalShell(), str(f)).cut
+    if still_there:
+        assert cut_ == "" and not list(kept.iterdir())
+        assert not list(other.glob("hpchub-old-*"))
+    else:
+        assert Path(cut_).read_bytes() == b"one\n"
+
+
+def test_a_file_opens_when_what_was_told_cannot_be_marked(folder, monkeypatch):
+    from hpc_hub.api.methods import code
+    said = []
+    monkeypatch.setattr(code, "hub", lambda: SimpleNamespace(emit=lambda *a: said.append(a)))
+
+    def lost(*_a, **_k):
+        raise subprocess.TimeoutExpired("touch", 30)
+    code.tell_cut("w", SimpleNamespace(run=lost), SimpleNamespace(cut="/home/me/old", path="/p/main.tex"))
+    assert len(said) == 1
+
+
 @pytest.mark.skipif(not (shutil.which("flock") and shutil.which("timeout")), reason="needs flock and timeout")
 @pytest.mark.parametrize("python", ["echo hello", "exit 127", "sleep 100"])
 def test_an_odd_python_neither_fails_nor_holds_a_save(folder, tmp_path, python):
@@ -424,7 +457,16 @@ def test_an_odd_python_neither_fails_nor_holds_a_save(folder, tmp_path, python):
                 PATH=f"{tools}:{os.environ['PATH']}")
         go.join()
     assert r.stdout.split()[:2] == [b"SAVED", sha(b"mine\n").encode()]
-    assert 1 <= time.time() - began < 25  # it waited for the other save, with flock
+    assert 1 <= time.time() - began < 7  # it waited for the other save, with flock
+
+
+def test_a_mac_is_not_asked_for_python(folder):
+    """macOS without its developer tools answers python3 with a window that offers to install them."""
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    mac = 'uname() { echo Darwin; }\npython3() { : > "$HOME/asked"; }\n'
+    r = run(mac + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n")
+    assert r.stdout.startswith(b"SAVED") and not (folder.parent / "home/asked").exists()
 
 
 def test_a_struct_py_of_your_own_is_not_run(folder, monkeypatch):

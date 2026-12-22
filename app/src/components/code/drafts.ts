@@ -1,5 +1,6 @@
 import type { Stored } from '../latex/kept'
 import { noted } from '../report/recent'
+import { noteKept } from './draftNews'
 import { isDirty, openFiles, subscribe, type OpenFile } from './store'
 
 /** Unsaved edits kept in IndexedDB, with the sha they started from. Without storage there are simply none. */
@@ -46,11 +47,6 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   })
 }
 
-let kept = true
-let notKept: (() => void) | null = null
-/** What to do when text can't be kept, for example in a full storage: once, until it works again. */
-export const setNotKept = (fn: (() => void) | null) => { notKept = fn }
-
 /** True once it is in the storage: a full one only says no when the whole step ends. */
 async function put(value: Draft | PaperDraft, key: string): Promise<boolean> {
   const d = await open()
@@ -65,8 +61,7 @@ async function put(value: Draft | PaperDraft, key: string): Promise<boolean> {
       resolve(false)
     }
   })
-  if (!ok && kept) notKept?.()
-  kept = ok
+  noteKept(ok)
   return ok
 }
 
@@ -92,16 +87,22 @@ export async function allDrafts(): Promise<Draft[]> {
 
 /** Papers keeps its unsaved files here too (latex/kept.ts), apart from Code's. */
 type PaperDraft = { paper: string; held: Stored }
+/** Fails when they can't be read: that is not the same as none. */
 export async function paperDrafts(): Promise<[string, Stored][]> {
-  const all = (await run<(Draft | PaperDraft)[]>('readonly', (s) => s.getAll())) ?? []
+  const all = await run<(Draft | PaperDraft)[]>('readonly', (s) => s.getAll())
+  if (!all) {
+    if (!await db) db = null  // open it again the next time
+    throw new Error('The browser storage could not be read')
+  }
   return all.flatMap((d) => 'paper' in d ? [[d.paper, d.held]] : [])
 }
 /** False when it couldn't be kept. */
 export async function setPaperDraft(paper: string, held?: Stored): Promise<boolean> {
   const key = `paper\n${paper}`
   if (held) return put({ paper, held }, key)
-  await run('readwrite', (s) => s.delete(key))
-  return true
+  const gone = await run('readwrite', (s) => s.delete(key)) !== null
+  if (gone) noteKept(true)
+  return gone
 }
 
 /** Keeps a draft of every open file with unsaved edits, at most once a second each, and drops it once the file

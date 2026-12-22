@@ -260,9 +260,12 @@ write_over() {
     rm -f -- "$old"; old=
   done
   [ -n "$old" ] || return 1
-  if cat -- "$2" > "$1"; then rm -f -- "$old"; return 0; fi
+  link=
+  # not in the folder of cut saves: a link there, so that a killed save is found on this node all the same
+  case $3 in "${old%/*}") ;; */cut-saves/*) ln -s -- "$old" "$3/${old##*/}" 2> /dev/null && link=$3/${old##*/};; esac
+  if cat -- "$2" > "$1"; then rm -f -- "$old" ${link:+"$link"}; return 0; fi
   if cat -- "$old" > "$1"; then
-    rm -f -- "$old"; echo "Could not write to $1. It is as it was before" >&2
+    rm -f -- "$old" ${link:+"$link"}; echo "Could not write to $1. It is as it was before" >&2
   else
     echo "Writing to $1 stopped part way. The file as it was before is $old on $(hostname)" >&2
   fi
@@ -321,15 +324,14 @@ LOCK_SH = r"""
 limit() { if command -v timeout > /dev/null 2>&1; then timeout -k 1 "$@"; else shift; "$@"; fi; }
 lock_9() {
   until=$((SECONDS + ${1:-20}))
-  while :; do
-    said=$(limit 8 python3 -I -S -c '
-import fcntl, struct, sys
-if sys.platform.startswith("linux"):
-    try:
-        fcntl.fcntl(9, 37, struct.pack("hhqqi4x", fcntl.F_WRLCK, 0, 0, 0, 0))
-        print("hub:locked")
-    except OSError as e:
-        if e.errno in (11, 13): print("hub:busy")' 2> /dev/null)
+  while [ "$(uname)" = Linux ]; do  # a Mac without python3 opens a window that offers to install it
+    said=$(limit 3 python3 -I -S -c '
+import fcntl, struct
+try:
+    fcntl.fcntl(9, 37, struct.pack("hhqqi4x", fcntl.F_WRLCK, 0, 0, 0, 0))
+    print("hub:locked")
+except OSError as e:
+    if e.errno in (11, 13): print("hub:busy")' 2> /dev/null)
     case $said in
       *hub:locked*) return 0;;
       *hub:busy*) [ $SECONDS -lt $until ] || return 75; sleep 0.1;;
@@ -361,9 +363,12 @@ cut_save() {
     [ -d "$d" ] && [ ! -e "$d/told" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1)" ] || continue
     no_save_runs "$1" "$d" || continue
     for f in "$d"/hpchub-old-*; do
-      [ -f "$f" ] || continue
+      [ -f "$f" ] && [ -O "$f" ] || continue
       # all of it is in the file still: stopped before or after the writing
-      if head -c "$(wc -c < "$f")" -- "$1" | cmp -s - "$f"; then rm -f -- "$f"; else printf '%s\n' "$f"; fi
+      if head -c "$(wc -c < "$f")" -- "$1" | cmp -s - "$f"; then
+        [ ! -L "$f" ] || rm -f -- "$(readlink -- "$f")"
+        rm -f -- "$f"
+      else printf '%s\n' "$f"; fi
     done
     rmdir -- "$d" 2> /dev/null
   done

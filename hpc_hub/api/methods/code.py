@@ -1,6 +1,7 @@
 from dataclasses import asdict
 
 from ...code import edit
+from ...core import applog
 from ...core.text import t
 from ...files import remote_fs
 from ..hub import hub
@@ -21,7 +22,10 @@ def tell_cut(cluster: str, ssh, opened: edit.Opened) -> None:
         _told.add(about)
         hub().emit("notice", {"about": about, "message": t(
             "backend.code.cutSave", name=opened.path.rsplit("/", 1)[-1], path=opened.cut)})
-        edit.told(ssh, opened.cut)
+        try:
+            edit.told(ssh, opened.cut)
+        except Exception as e:  # the file is open all the same: the next open says it again
+            applog.note(f"A stopped save could not be marked as told ({type(e).__name__}: {e})")
 
 
 def saved_whole(cluster: str, path: str) -> None:
