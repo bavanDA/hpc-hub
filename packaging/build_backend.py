@@ -29,8 +29,15 @@ def main() -> None:
                     str(ROOT / "packaging" / "backend.spec")], check=True)
     exe = ".exe" if sys.platform == "win32" else ""
     BINARIES.mkdir(parents=True, exist_ok=True)
+    built = WORK / "dist" / f"hpc-hub-backend{exe}"
     dest = BINARIES / f"hpc-hub-backend-{target()}{exe}"
-    shutil.copy2(WORK / "dist" / f"hpc-hub-backend{exe}", dest)
+    shutil.copy2(built, dest)
+    # Keep any existing local cargo target sidecars in sync too: a plain `tauri build` without
+    # packaging/tauri.release.json does not recopy externalBin, which otherwise leaves a stale backend next to the exe.
+    for profile in ("release", "debug"):
+        side = ROOT / "app" / "src-tauri" / "target" / profile / f"hpc-hub-backend{exe}"
+        if side.exists():
+            shutil.copy2(built, side)
     print(dest)
 
 
