@@ -4,14 +4,24 @@ the module that reads it, comes from its tmux name (agents/chat_agents.py says h
 
 import time
 
-from ...agents import agent_usage, chat_agents, chat_agy, chat_ask, chat_codex, chat_cursor, chat_view, codex_where
+from ...agents import (
+    agent_usage,
+    chat_agents,
+    chat_agy,
+    chat_ask,
+    chat_codex,
+    chat_cursor,
+    chat_mode,
+    chat_view,
+    codex_where,
+)
 from ...core.text import t
 from ...terminals import tmux
 from ..hub import hub
 from ..server import method
 
-MODE_TRIES = 6  # Shift+Tab presses at most when switching the permission mode
-CYCLE = ("ask", "edits", "plan", "auto")  # Shift+Tab's order; auto (or bypass) only when Claude offers it
+MODE_TRIES = 8  # times Shift+Tab is pressed at most when switching the permission mode, back to the first included
+CYCLE = ("ask", "edits", "plan", "auto")  # Shift+Tab's order; auto only when Claude offers it
 MODE_WAIT = 4  # reads of the footer after a press before the next one (a node over ssh draws later)
 
 
@@ -318,7 +328,8 @@ def _write(ssh, a, session: str, node: str, ask: dict, at: int, words: str) -> b
 @method("chat.mode", slow=True)
 def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
     """Switch Claude's permission mode (ask, edits, plan, auto) as Shift+Tab does, checking the footer after each
-    press. Some modes exist only when Claude was started with them; then it says so. Only Claude has these."""
+    press. Some modes exist only when Claude was started with them; then it says so, in the mode it was in. Never
+    through Bypass (agents/chat_mode.py). Only Claude has these."""
     if mode not in ("ask", "edits", "plan", "auto"):
         raise ValueError(t("backend.chat.unknownMode", mode=mode))
     a = chat_agents.agent(session)
@@ -329,24 +340,50 @@ def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
     now = m.screen(ssh, session, node)
     if not now.get("ready", True) and not now.get("ask") and not now.get("gone"):
         raise RuntimeError(t("backend.chat.startingSwitch", agent=a.name))
-    ahead = forward(now.get("mode", ""), mode)
-    if ahead > 1 and not now.get("ask") and not now.get("gone"):  # one trip over ssh for every press needed
-        before = now.get("mode")
-        _typed(ssh, a, session, node, m.key_command(session, f"mode:{ahead}"), now, "foot")
-        now = _changed(ssh, session, node, before, m)
-    for _ in range(MODE_TRIES):
-        if now.get("mode") == mode:
-            return chat_ask.for_view(now)
+    first = now.get("mode", "")
+
+    def shows() -> str:
+        if last == "bypass" != first and (now.get("ask") or not now.get("mode")):
+            raise RuntimeError(t("backend.chat.bypassNow", agent=a.name))
         if now.get("ask") or now.get("gone"):
             raise RuntimeError(t("backend.chat.answerFirst", agent=a.name))
         if not now.get("mode"):  # pressing on without seeing it could end in any mode
             raise RuntimeError(t("backend.chat.modeHidden", agent=a.name))
-        before = now.get("mode")
-        _typed(ssh, a, session, node, m.key_command(session, "mode"), now, "foot")
-        now = _changed(ssh, session, node, before, m)
-    if now.get("mode") == mode:
+        return now["mode"]
+    last = first
+    if first == mode and not now.get("ask"):
         return chat_ask.for_view(now)
-    raise RuntimeError(t("backend.chat.modeNotOffered", agent=a.name))
+    shows()
+    risky = False  # can a press after Edits land in Bypass?
+    if m is chat_view:
+        there = "yes" if first == "bypass" else chat_mode.bypass_there(ssh, session, node) \
+            if chat_mode.past_edits(first, mode) else ""
+        risky = there != "no"
+        if risky and chat_mode.past_edits(first, mode):
+            raise RuntimeError(t("backend.chat.pastBypass" if there == "yes" else "backend.chat.maybeBypass",
+                                 agent=a.name))
+    ahead = 0 if risky else forward(first, mode)
+    missing = False
+    for i in range(MODE_TRIES):
+        several = i == 0 and ahead > 1  # one trip over ssh for every press needed
+        _typed(ssh, a, session, node, m.key_command(session, f"mode:{ahead}" if several else "mode"), now, "foot")
+        now = _changed(ssh, session, node, last, m)
+        before, last = last, now.get("mode") or last
+        if shows() == mode and not missing:
+            return chat_ask.for_view(now)
+        if last == "bypass":
+            risky = True
+            continue  # never to stay there
+        missing = missing or chat_mode.skipped(before, last, mode)
+        if missing and last == first:
+            break  # once round, back in the mode it was in
+        if missing and (risky or first not in CYCLE):
+            raise RuntimeError(t("backend.chat.modeLeft", agent=a.name))
+        if risky and chat_mode.past_edits(last, mode):
+            raise RuntimeError(t("backend.chat.pastBypass", agent=a.name))
+    if last == "bypass":
+        raise RuntimeError(t("backend.chat.bypassNow", agent=a.name))
+    raise RuntimeError(t("backend.chat.modeNotOffered" if last == first else "backend.chat.modeLeft", agent=a.name))
 
 
 def forward(now: str, want: str) -> int:

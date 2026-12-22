@@ -34,10 +34,10 @@ export function merge(s: State, r: ReadAnswer): State {
   return (Object.keys(next) as (keyof State)[]).every((k) => next[k] === s[k]) ? s : next
 }
 
-/** The screen as it was when the new look says the same, so the view has nothing to draw. A question or a notice
- * hides the mode: the last one seen stays. */
+/** The screen as it was when the new look says the same, so the view has nothing to draw. A question hides
+ * the mode: the last one seen stays until it is answered. Without a question none is shown when Claude names none. */
 export const sameScreen = (was: Screen | null, seen: Screen): Screen => {
-  const now = was && !seen.mode ? { ...seen, mode: was.mode } : seen
+  const now = was && !seen.mode && seen.ask ? { ...seen, mode: was.mode } : seen
   return was && JSON.stringify(was) === JSON.stringify(now) ? was : now
 }
 

@@ -3185,6 +3185,14 @@
         "auto": {
           "label": "Auto",
           "note": "Goes ahead; asks only when a step looks risky"
+        },
+        "bypass": {
+          "label": "Bypass: asks nothing",
+          "note": "{who} edits files and runs commands without asking you first"
+        },
+        "dontAsk": {
+          "label": "Don't ask",
+          "note": "{who} refuses what isn't allowed yet, without asking you"
         }
       },
       "command": {
@@ -7588,6 +7596,10 @@
       "answerFirst": "Answer {agent}'s question first",
       "modeHidden": "{agent}'s screen doesn't say which mode it is in right now. Try again in a moment, or switch it in the terminal (Shift+Tab)",
       "modeNotOffered": "{agent} didn't offer that mode. Some modes are only there when {agent} starts with them",
+      "modeLeft": "{agent} didn't offer that mode, and is in another one now. To pick one yourself, press Shift+Tab in the terminal",
+      "pastBypass": "On the way to that mode, {agent} would go through Bypass, where it asks nothing before it acts. Switch it in the terminal with Shift+Tab",
+      "maybeBypass": "HPC Hub can't tell how {agent} was started. On the way to that mode it could go through Bypass, where it asks nothing before it acts. Switch it in the terminal with Shift+Tab",
+      "bypassNow": "{agent} is in Bypass now, where it asks nothing before it acts. Leave it in the terminal with Shift+Tab",
       "connectionLost": "The connection to {cluster} was lost. Reconnect it, then copy again.",
       "failedExit": "{what} (exit {code})",
       "restartNotOurs": "HPC Hub didn't start an agent in this tab",

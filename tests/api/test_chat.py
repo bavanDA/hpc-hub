@@ -24,6 +24,7 @@ def fake(monkeypatch):
         monkeypatch.setattr(chat.chat_view, "screen", f.screen)
         monkeypatch.setattr(chat.tmux, "run", f.press)
         monkeypatch.setattr(chat.time, "sleep", lambda s: None)
+        monkeypatch.setattr(chat.chat_mode, "bypass_there", lambda *a: "yes" if "bypass" in cycle else "no")
         monkeypatch.setattr(chat, "hub", lambda: type("H", (), {"connected": lambda self, c: type("S", (), {
             "ssh": None})()})())
         return f
@@ -45,7 +46,65 @@ def test_a_mode_claude_does_not_offer_is_said_not_faked(fake):
     f = fake(["ask", "edits", "plan"])
     with pytest.raises(RuntimeError, match="didn't offer that mode"):
         chat.mode("wulver", "s", "auto")
-    assert len(f.keys) == 1 + chat.MODE_TRIES  # three at once, then one at a time, then it says so
+    assert len(f.keys) == 1 + 3 and f.cycle[f.at % 3] == "ask"  # three at once, then once round one at a time
+
+
+def test_a_refused_mode_leaves_claude_in_the_one_it_was_in(fake):
+    for first in range(3):
+        f = fake(["ask", "edits", "plan"])
+        f.at = first
+        with pytest.raises(RuntimeError, match="didn't offer that mode. Some"):
+            chat.mode("wulver", "s", "auto")
+        assert f.at % 3 == first
+
+
+ALL = ["ask", "edits", "plan", "bypass", "auto"]
+
+
+@pytest.mark.parametrize("cycle", [ALL, ALL[:4], ["ask", "edits", "bypass", "auto"], ["ask", "edits", "bypass"]])
+@pytest.mark.parametrize("first", ALL + ["dontAsk"])
+@pytest.mark.parametrize("want", ["ask", "edits", "plan", "auto"])
+def test_no_switch_goes_through_bypass(fake, monkeypatch, cycle, first, want):
+    if first not in [*cycle, "dontAsk"]:
+        return
+    f = fake(cycle)
+
+    def screen(*a, **k):
+        now = first if first == "dontAsk" and not f.keys else cycle[f.at % len(cycle)]
+        return {"mode": now, "ask": None}
+    monkeypatch.setattr(chat.chat_view, "screen", screen)
+    f.at = cycle.index(first) if first in cycle else len(cycle) - 1
+    began = f.at
+    try:
+        assert chat.mode("wulver", "s", want)["mode"] == want
+    except RuntimeError as e:
+        assert "Bypass" in str(e) or "is in another one now" in str(e)
+    assert "bypass" not in [cycle[i % len(cycle)] for i in range(began + 1, f.at + 1)]
+    if (first, want) in [("ask", "edits"), ("auto", "ask"), ("auto", "edits"), ("bypass", "ask"), ("bypass", "edits")]:
+        assert screen()["mode"] == want  # these ways never pass it
+
+
+@pytest.mark.parametrize("first,want", [("ask", "auto"), ("edits", "auto"), ("plan", "auto"), ("plan", "ask")])
+def test_a_bypass_nobody_knew_of_is_left_at_once(fake, monkeypatch, first, want):
+    f = fake(ALL)
+    monkeypatch.setattr(chat.chat_mode, "bypass_there", lambda *a: "no")
+    f.at = ALL.index(first)
+    assert chat.mode("wulver", "s", want)["mode"] == want
+    f = fake(ALL[:4])  # and with no Auto after it
+    monkeypatch.setattr(chat.chat_mode, "bypass_there", lambda *a: "no")
+    f.at = ALL.index(first)
+    if want == "auto":
+        with pytest.raises(RuntimeError):
+            chat.mode("wulver", "s", want)
+        assert ALL[f.at % 4] != "bypass"
+
+
+def test_a_claude_whose_start_cannot_be_read_is_switched_in_the_terminal(fake, monkeypatch):
+    f = fake(["ask", "edits", "plan", "auto"])
+    monkeypatch.setattr(chat.chat_mode, "bypass_there", lambda *a: "unknown")
+    with pytest.raises(RuntimeError, match="can't tell how Claude was started"):
+        chat.mode("wulver", "s", "auto")
+    assert f.keys == [] and chat.mode("wulver", "s", "edits")["mode"] == "edits"
 
 
 def test_already_there_presses_nothing(fake):
