@@ -6,6 +6,7 @@ import base64
 import re
 import secrets
 import shlex
+import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -277,7 +278,12 @@ def save_buffer(node: str) -> str:
 
 def _on_node(ssh: SshMaster, node: str) -> str:
     line = f"{_LS}; echo {READ_MARK}"  # printed on the node, so only when it was reached
-    res = ssh.run_on_host(node, line) or ssh.on_login(on(node, line), timeout=20)
+    try:
+        res = ssh.run_on_host(node, line) or ssh.on_login(on(node, line), timeout=20)
+    except subprocess.TimeoutExpired:
+        # quiet: a busy node didn't answer in time; left out of Listing.read, so its tabs stay as they were and the
+        # rest still lists (2026-12-21 report: the whole sidebar showed the timeout)
+        return f"{NODE_MARK}{node}\n"
     return f"{NODE_MARK}{node}\n{res.stdout}"
 
 
