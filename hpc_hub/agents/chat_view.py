@@ -13,6 +13,7 @@ import json
 import re
 import shlex
 import unicodedata
+from bisect import bisect_left
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -175,12 +176,19 @@ def _text(content) -> str:
     return ""
 
 
-COMMAND = re.compile(r"<command-name>(.*?)</command-name>", re.S)
+def _tagged(text: str, tag: str, cut: bool = False) -> str | None:
+    """What the first <tag>…</tag> in text holds, or None. Not a pattern: that looks for the end again from every
+    opening tag, minutes for a long text that repeats one without an end (_unpasted and _blocked likewise).
+    cut: all of the rest when there is no end, which a very long text lost on the way (shrink())."""
+    start = text.find(f"<{tag}>") + len(tag) + 2
+    if start <= len(tag) + 1:
+        return None
+    end = text.find(f"</{tag}>", start)
+    return text[start:end] if end >= 0 else text[start:] if cut else None
+
+
 # what Claude writes as your message when you stop it (Esc, the view's Stop): a note, not something you said
 INTERRUPTED = re.compile(r"^\[Request interrupted by user[^\]]*\]$")
-ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
-# (these may have no end: a very long text is cut on the way, shrink())
-STDOUT = re.compile(r"<local-command-stdout>(.*?)(?:</local-command-stdout>|\Z)", re.S)
 SHELL = re.compile(r"^<bash-input>(.*?)(?:</bash-input>)?$", re.S)  # your "!ls"
 SHELL_SAID = re.compile(r"<bash-std(?:out|err)>(.*?)(?:</bash-std(?:out|err)>|\Z)", re.S)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -188,12 +196,30 @@ ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # <pasted_content id="b253">…</pasted_content id="b253">
 # The view's own sends are one paste, so a long message was all tags: it started with "<" (Claude's own notes do) and
 # was left out, and its "Sending…" copy never went (2026-12-05: "when she sends long text, it gets stuck").
-PASTED = re.compile(r'<pasted_content id="([^"]*)">\n?(.*?)\n?</pasted_content(?: id="\1")?>', re.S)
+# The end has the same id, or none.
+PASTE = re.compile(r'<pasted_content id="([^"]*)">')
+PASTE_END = re.compile(r'</pasted_content(?=(?: id="([^"]*)")?>)')
 
 
 def _unpasted(text: str) -> str:
     """Your message as you wrote it: a paste's tags taken off, its text kept where it was."""
-    return PASTED.sub(lambda m: m.group(2), text).strip() if "<pasted_content" in text else text.strip()
+    if "<pasted_content" not in text:
+        return text.strip()
+    ends: dict[str | None, list[int]] = {}  # by id, in order
+    for m in PASTE_END.finditer(text):
+        ends.setdefault(m[1], []).append(m.start())
+    out, at = [], 0
+    for m in PASTE.finditer(text):
+        if m.start() < at:  # inside the paste before it
+            continue
+        after = [(e[i], key) for key in (m[1], None)
+                 if (e := ends.get(key)) and (i := bisect_left(e, m.end())) < len(e)]
+        if not after:
+            continue
+        end, key = min(after, key=lambda a: a[0])
+        out += [text[at:m.start()], text[m.end():end].removeprefix("\n").removesuffix("\n")]
+        at = text.index(">", end) + 1 if key is None else end + len(f'</pasted_content id="{key}">')
+    return "".join([*out, text[at:]]).strip()
 
 
 def events(lines: list[dict]) -> list[dict]:
@@ -235,7 +261,7 @@ def _prompt(p) -> str:
     return _text(p) if isinstance(p, list) else ""
 
 
-HOOK_BLOCK = re.compile(r"^(\w+) operation blocked by hook:\s*(.*?)\s*(?:\n\s*Original prompt:.*)?$", re.S)
+HOOK_BLOCK = re.compile(r"(\w+) operation blocked by hook:")
 BLOCKED = "backend.chat.hookBlockedMessage"  # model.ts HOOK_NOTE says it in English
 
 
@@ -243,10 +269,18 @@ def _blocked(content: str) -> str:
     """A hook's refusal (Claude's "UserPromptSubmit operation blocked by hook: <why>") as a note, or "". Claude puts
     your message back in its box and writes this only as a system line, which the view left out (2026-11-30 report:
     an authenticator lock refused a message three times, and the chat showed only the text sitting in the box)."""
-    m = HOOK_BLOCK.match(content.strip())
+    content = content.strip()
+    m = HOOK_BLOCK.match(content)
     if not m:
         return ""
-    why = m.group(2).strip()
+    why = content[m.end():].strip()
+    at = 0
+    for part in why.split("Original prompt:")[:-1]:  # your message follows, on a line of its own
+        at += len(part)
+        if "\n" in part[len(part.rstrip()):]:
+            why = why[:at].rstrip()
+            break
+        at += len("Original prompt:")
     head = t(BLOCKED) if m.group(1) == "UserPromptSubmit" else t("backend.chat.hookBlocked", what=m.group(1))
     return t("backend.chat.hookWhy", head=head, why=why) if why else head
 
@@ -264,13 +298,13 @@ def _said_back(content) -> str:
 
 def _local(d: dict, text: str, uid: str, out: list[dict]) -> bool:
     """A / command, a ! shell line, or what one of them said, added to out; False for anything else."""
-    if text.startswith("<command-") and (m := COMMAND.search(text)):
-        args = ARGS.search(text)
-        said = " ".join(x for x in (m.group(1), args.group(1) if args else "") if x.strip())
+    if text.startswith("<command-") and (name := _tagged(text, "command-name")) is not None:
+        said = " ".join(x for x in (name, _tagged(text, "command-args") or "") if x.strip())
         out.append({"kind": "command", "id": uid, "text": said.strip()})
-    elif text.startswith("<local-command-stdout") and (m := STDOUT.search(text)):
+    elif text.startswith("<local-command-stdout") and (
+            printed := _tagged(text, "local-command-stdout", cut=True)) is not None:
         # its rows keep their places: /context draws in columns
-        said = re.sub(r"\A(?:[ \t]*\n)+", "", ANSI.sub("", m.group(1))).rstrip()
+        said = re.sub(r"\A(?:[ \t]*\n)+", "", ANSI.sub("", printed)).rstrip()
         if said:
             out.append({"kind": "note", "id": uid, "text": said if "\n" in said else said.strip()})
     elif m := SHELL.match(text):
