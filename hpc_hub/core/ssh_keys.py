@@ -44,20 +44,41 @@ def save(seed: bytes) -> None:
     key.with_name(key.name + ".pub").write_text(public_line(seed) + "\n")
 
 
+# a phone key's line with no options in front. Spaces, a tab or a carriage return (a file edited on Windows) around its
+# parts change nothing for sshd, so they don't here either.
+_S = "[[:space:]]"
+_BARE = f"^{_S}*ssh-ed25519{_S}{_S}*[A-Za-z0-9+/=]*{_S}{_S}*{COMMENT}{_S}*$"
+_ANY = f"{_S}{COMMENT}{_S}*$"  # a phone key's line, with options or without
+
+
+def _rewrite(new: str) -> str:
+    """Shell for the cluster: authorized_keys ($f) becomes what new (a command) prints. The new file is written beside
+    it, brought to the disk, read back and only then renamed over it, so a full home folder or a dropped connection
+    leaves every key as it was. A link stays a link (the file it leads to is replaced) and the file keeps its
+    permissions. A file with a second name (a hard link) or another owner is written in place, or it would lose them;
+    the new file is then kept, and named, when that write fails."""
+    return (f"new() {{ {new}; }}; umask 077; "
+            "f=$(readlink -f \"$f\") && [ -f \"$f\" ] && [ -w \"$f\" ] || "
+            "{ echo \"~/.ssh/authorized_keys can't be written\" >&2; exit 1; }; "
+            "t=$(mktemp \"$f.hpchub.XXXXXX\") || exit 1; trap 'rm -f \"$t\"' EXIT; "
+            "cp -p \"$f\" \"$t\" && new > \"$t\" && sync \"$t\" && [ \"$(new | cksum)\" = \"$(cksum < \"$t\")\" ] || "
+            "{ echo \"~/.ssh/authorized_keys was left as it was: the new one couldn't be written "
+            "(is your home folder full?)\" >&2; exit 1; }; "
+            "if [ -n \"$(find \"$f\" -links 1 -user \"$(id -u)\")\" ]; then mv -f \"$t\" \"$f\"; "
+            "elif cat \"$t\" > \"$f\" && sync \"$f\"; then :; "
+            "else echo \"$f wasn't written whole (is your home folder full?): all of its keys are in $t\" >&2; "
+            "t=; exit 1; fi")
+
+
 def restrict_command() -> str:
     """Shell for the cluster: a phone key added without OPTIONS (by an HPC Hub before them) gets them; no other line
-    changes, and a file without such a key isn't written. Written back in place, so the file keeps its permissions."""
-    bare = f"^ssh-ed25519 [A-Za-z0-9+/=]* {COMMENT}$"
-    return (f"f=~/.ssh/authorized_keys; t=$f.hpchub; [ -f \"$f\" ] || exit 0; grep -q '{bare}' \"$f\" || exit 0; "
-            f"umask 077; sed 's|{bare.replace('$', '')}$|{OPTIONS} &|' \"$f\" > \"$t\" && cat \"$t\" > \"$f\" && "
-            f"rm -f \"$t\"")
+    changes, and a file without such a key isn't written."""
+    return (f"export LC_ALL=C; f=~/.ssh/authorized_keys; [ -f \"$f\" ] || exit 0; grep -q '{_BARE}' \"$f\" || exit 0; "
+            + _rewrite(f"sed 's|{_BARE}|{OPTIONS} &|' \"$f\""))
 
 
 def authorize_command(line: str) -> str:
-    """Shell for the cluster: drop the last phone key from authorized_keys, add this one with OPTIONS. Written back
-    in place, so the file keeps its permissions."""
-    line = f"{OPTIONS} {line}"
-    return (f"umask 077; mkdir -p ~/.ssh; f=~/.ssh/authorized_keys; t=$f.hpchub; touch \"$f\"; "
-            f"grep -v ' {COMMENT}$' \"$f\" > \"$t\"; "
-            f"[ -s \"$t\" ] && [ -n \"$(tail -c1 \"$t\")\" ] && echo >> \"$t\"; "
-            f"echo {shlex.quote(line)} >> \"$t\" && cat \"$t\" > \"$f\" && rm -f \"$t\"")
+    """Shell for the cluster: drop the last phone key from authorized_keys, add this one with OPTIONS."""
+    whole = f"[ -z \"$(tail -c1 \"$f\")\" ] || tail -n1 \"$f\" | grep -q '{_ANY}' || echo"  # the last line's end
+    return ("export LC_ALL=C; umask 077; mkdir -p ~/.ssh; f=~/.ssh/authorized_keys; [ -e \"$f\" ] || : >> \"$f\"; "
+            + _rewrite(f"sed '/{_ANY}/d' \"$f\" && {{ {whole}; }} && echo {shlex.quote(f'{OPTIONS} {line}')}"))

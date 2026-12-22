@@ -193,3 +193,21 @@ def test_a_read_only_file_is_left_alone(tmp_path, command):
     keys.chmod(0o400)
     assert _run(tmp_path, command).returncode != 0
     assert keys.read_text() == "ssh-ed25519 AAAAold hpc-hub-phone\n" and _nothing_left(keys)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links")
+@_both()
+def test_a_file_with_two_names_that_cant_be_written_whole_names_the_copy_that_is(tmp_path, command):
+    """Renaming would part a hard link's names, so that file is written in place: when that stops partway, the whole
+    new file stays beside it and the message says where."""
+    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    os.link(keys, tmp_path / "twin")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "cat").write_text('#!/bin/sh\nhead -c 100 "$1"\nexit 1\n')  # room for 100 bytes only
+    (bin_ / "cat").chmod(0o755)
+    res = subprocess.run(["sh", "-c", command], env={"HOME": str(tmp_path), "PATH": f"{bin_}:/usr/bin:/bin"},
+                         capture_output=True, text=True)
+    copy, = [p for p in keys.parent.iterdir() if p != keys]
+    assert res.returncode != 0 and copy.name in res.stderr, res
+    assert copy.read_text().startswith(MINE) and ssh_keys.OPTIONS in copy.read_text()
