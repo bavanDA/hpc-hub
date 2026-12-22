@@ -137,6 +137,16 @@ GNU_TOOLS = {
         "test_a_shared_list_that_cant_be_read_is_kept_before_the_sync_writes_over_it",
         "test_a_second_bad_list_never_writes_over_the_first_copy")),
     "latex/test_notes.py::test_damaged_notes_are_kept_before_the_next_note_writes_over_them",  # sha1sum, stat -c
+    *(f"latex/test_papers_save.py::{t}" for t in (  # stat -c, base64 -w0
+        "test_a_save_over_a_file_someone_else_changed_is_refused",
+        "test_a_save_needs_the_version_it_started_from",
+        "test_a_file_that_was_deleted_is_not_made_again_without_a_question",
+        "test_a_latin1_file_opens_read_only_with_its_letters",
+        "test_a_file_without_write_permission_opens_read_only",
+        "test_a_windows_file_keeps_its_line_ends",
+        "test_putting_back_a_line_keeps_the_files_other_bytes",
+        "test_a_file_with_the_replacement_sign_of_its_own_can_be_put_back",
+        "test_settling_a_spot_keeps_the_files_other_bytes")),
     *(f"latex/test_latex_edges.py::{t}" for t in (
         "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # sha1sum, stat -c
         "test_an_empty_notes_file_takes_a_new_note",

@@ -106,7 +106,7 @@ lock() {
   l=$f.hpchub.lock
 }
 old() { [ -n "$(find "$f.hpchub.lock" -prune -mmin +1 2>/dev/null)" ]; }
-i=0
+i=0; since=$(date +%s 2>/dev/null)
 until lock; do
 # not a folder, so no lock of ours, and nothing would ever take it away: go on without one
   if [ -h "$f.hpchub.lock" ] || { [ -e "$f.hpchub.lock" ] && [ ! -d "$f.hpchub.lock" ]; }; then break; fi
@@ -123,6 +123,9 @@ until lock; do
     break
   fi
   if sleep 0.1 2>/dev/null; then i=$((i+1)); else sleep 1; i=$((i+10)); fi
+  # by the clock too: on a busy computer a hundred rounds take longer than a sign-in waits
+  now=$(date +%s 2>/dev/null)
+  if [ $i -ge 10 ] && [ $((${now:-0}-${since:-0})) -ge 10 ]; then i=100; fi
 done
 n=0
 while [ $n -lt 5 ]; do

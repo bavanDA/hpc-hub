@@ -460,6 +460,18 @@ def test_a_lock_left_behind_holds_nothing_up_for_long(tmp_path):
 
 
 @posix
+def test_a_lock_left_behind_holds_nothing_up_on_a_slow_computer(tmp_path):
+    """Each round takes longer there: 21 s in all on GitHub's Macs (2026-12-22)."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    keys.with_name("authorized_keys.hpchub.lock").mkdir()
+    path = _shims(tmp_path, sleep="exec $REAL/sleep 0.4")
+    began = time.monotonic()
+    assert _with(tmp_path, ssh_keys.restrict_command(), path).returncode == 0
+    assert 8 < time.monotonic() - began < 15
+    assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
+
+
+@posix
 @pytest.mark.parametrize("missing", ["cksum", "tail", "rmdir"])
 def test_a_cluster_without_a_program_it_needs_is_left_alone(tmp_path, missing):
     keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAlast jdoe@desk")
