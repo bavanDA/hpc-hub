@@ -51,8 +51,9 @@ def test_the_folder_is_in_the_prompt_as_it_is(tmp_path, bash):
 @pytest.mark.source_scan
 def test_no_quoted_text_is_put_in_inside_quotes():
     """bash 3.2 keeps the inner quotes of "${x//a/"$b"}": such a line is x=${x//a/"$b"} first."""
-    inside = re.compile(r'''"[^"\s=;]*\$\{+\w+//?(?:\\.|[^}/"])*/"''')
+    inside = re.compile(r'''"[^"\s=;]*\$\{+\w+//?(?:\\.|[^}/"\\])*/"''')
     assert inside.search(r'echo "${P//\$OUT/"$OUT"}"') and not inside.search(r'P=${P//\$OUT/"$OUT"}')
+    assert inside.search(r'echo "${P//\/a\}\"/"$OUT"}"') and not inside.search('"${0/' + r"\!" * 5000)  # and at once
     top = Path(hpc_hub.__file__).parent
     found = [f"{p.relative_to(top)}: {line.strip()}" for p in sorted(top.rglob("*"))
              if p.is_file() and p.suffix in (".py", ".sh", "") and "__pycache__" not in p.parts
