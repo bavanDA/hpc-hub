@@ -166,6 +166,7 @@ def test_a_private_folder_stays_private_in_its_copy(h, tmp_path, to):
     assert stat.S_IMODE((dst / "keys").stat().st_mode) == 0o700
 
 
+@pytest.mark.gnu
 def test_a_part_left_out_is_that_name_and_no_pattern(h, tmp_path):
     """Leaving out run[1] took run[1] along and left run1 behind."""
     src = tmp_path / "sk"
@@ -208,8 +209,12 @@ def test_an_upload_that_breaks_leaves_the_old_file_and_nothing_else(h, two, monk
 def test_stopping_a_replace_leaves_the_old_file(h, tmp_path, monkeypatch):
     src, dst = tmp_path / "pipe", tmp_path / "dst"
     dst.mkdir()
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "cat").write_text("#!/bin/bash\nexec sleep 30\n")  # the copy waits in the middle
+    (tmp_path / "bin" / "cat").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
     (dst / "pipe").write_text("old")
-    os.mkfifo(src)  # a source that never gives anything: the copy waits in the middle
+    src.write_text("new")
     t = files_copy.Transfer("1", "x", "cluster")
     threading.Timer(1, t.progress.cancelled.set).start()
     with pytest.raises(RuntimeError, match="Cancelled"):
@@ -334,6 +339,7 @@ def test_not_being_able_to_look_is_no_free_name(h, tmp_path):
 
 # a project
 
+@pytest.mark.gnu
 @pytest.mark.parametrize("name", ["my project", "plain"])
 def test_a_project_never_goes_into_itself_through_a_link(tmp_path, name):
     real = tmp_path / name

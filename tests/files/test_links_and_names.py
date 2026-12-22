@@ -1,6 +1,7 @@
 """Copies on and between clusters with links in them say which don't lead to the same files any more, names that aren't
 UTF-8 work like any other, and rename, New folder and search say and find what is there."""
 
+import errno
 import os
 import subprocess
 
@@ -79,8 +80,14 @@ def test_a_download_that_left_something_out_never_says_done(h, tmp_path, monkeyp
     assert last["note"].startswith(note) and not last["status"].startswith("Done")
 
 
+@pytest.mark.gnu
 def test_a_name_that_isnt_utf8_opens_renames_copies_and_goes(h, tmp_path):  # noqa: F811
-    (tmp_path / ODD).write_text("cv")
+    try:
+        (tmp_path / ODD).write_text("cv")
+    except OSError as e:
+        if e.errno != errno.EILSEQ:
+            raise
+        pytest.skip("this disk (macOS's) takes no such name")
     (tmp_path / "to").mkdir()
     name = next(e["name"] for e in files.list_dir("a", str(tmp_path))["entries"] if e["kind"] == "f")
     path = f"{tmp_path}/{name}"

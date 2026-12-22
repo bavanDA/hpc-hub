@@ -1,10 +1,12 @@
 """Copy files between clusters directly: tar | ssh | tar, streamed through the laptop."""
 
 import base64
+import contextlib
 import posixpath
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -31,11 +33,18 @@ class Progress:
     cancelled: threading.Event = field(default_factory=threading.Event)
     # what the script on the cluster says while it puts files in their places (hear)
     pid: int = 0
+    born: str = ""  # when that process started: a number is used again
+    srun: bool = False  # it is srun, and the script runs on the job's node
+    begun: bool = False
+    sent: bool = False  # all is there, and the script goes on by itself
+    moved: float = 0.0  # when the last name was done, or all was sent
     placed: int = 0
     to_place: int = 0
     replaced: int = 0
     added: int = 0
-    over: bool = False  # it has ended, and nothing goes on there
+    writing: tuple[str, str] | None = None  # a file that is being written in place, and where its old content is
+    half: tuple[str, str, str] | None = None  # one that isn't whole, its old content, and on which computer that is
+    end: str = ""  # its very last line (place.account): it has ended, and nothing goes on there
 
 
 def total_size(ssh: SshMaster, path: str) -> int:
@@ -82,8 +91,17 @@ def kind(ssh: SshMaster, path: str) -> str:
     return res.stdout.strip()
 
 
-# $1 folder: what each link in it is: kind it points to (N: nothing), NUL, its path, NUL, where it points, NUL
-LINKS_SH = r"""find -H "$1" -mindepth 1 -type l -printf '%Y\0%P\0%l\0' | base64 -w0"""
+# $1 folder: what each link in it is: kind it points to (N: nothing), NUL, its path, NUL, where it points, NUL. A Mac's
+# or BSD server's find has no -printf
+LINKS_SH = r"""
+if find / -maxdepth 0 -printf '' 2> /dev/null; then find -H "$1" -mindepth 1 -type l -printf '%Y\0%P\0%l\0'
+else
+  find -H "$1" -mindepth 1 -type l -print0 | while IFS= read -r -d '' p; do
+    kind=N; [ ! -e "$p" ] || kind=f
+    to=$(readlink -n -- "$p" && printf x) || exit 1
+    p=${p#"$1"}; printf '%s\0%s\0%s\0' "$kind" "${p#/}" "${to%x}"
+  done
+fi | base64 | tr -d '\n'"""
 
 
 def links_out(ssh: SshMaster, src: str, skip: list[str] | None, same_cluster: bool,
@@ -124,15 +142,22 @@ def links_note(ssh: SshMaster, src: str, skip: list[str] | None, same_cluster: b
     return tn(key, len(found), name=name, links=place.listed(found)) if found else ""
 
 
+FILLING = ".hpchub-filling-" + "?" * 12  # in a new folder that isn't whole yet (ASIDE_SH's open_up)
+
+
 def pack_command(src: str, skip: list[str] | None = None) -> str:
     """tar of what is in the folder src (./x), or of the file src (./name); src itself may be a link to it. skip:
     names directly inside src to leave out, each as it is written: run[1] is no pattern for run1."""
     parent, name = posixpath.split(src.rstrip("/"))
     excludes = "".join(f" --exclude={quote('./' + s)}" for s in skip or [])
+    # macOS's and BSD's tar takes every name as a pattern, and ^ for its start
+    patterns = "".join(f" --exclude={quote('^./' + re.sub(r'([*?[\\$])', r'\\\1', s))}" for s in skip or [])
     folder = quote(src.rstrip("/") or "/")
     # not the hidden folder of a copy at work: two clusters can share a disk, and it may be this one's own
-    aside = "--wildcards --exclude='.hpchub-new-??????'"
-    return (f"if [ -d {folder} ]; then tar cf - {aside} --anchored --no-wildcards{excludes} -C {folder} .; "
+    aside = f"--exclude='{place.HIDDEN}' --exclude='{FILLING}'"
+    return (f"if [ -d {folder} ]; then if tar --version 2>/dev/null | grep -q GNU; "
+            f"then tar cf - --wildcards {aside} --anchored --no-wildcards{excludes} -C {folder} .; "
+            f"else tar cf - {aside}{patterns} -C {folder} .; fi; "
             f"else tar chf - -C {quote(parent or '/')} -- {quote('./' + name)}; fi")
 
 
@@ -154,19 +179,37 @@ def only_unreadable(err: str) -> bool:
 
 
 STOP_WAIT = 120.0  # seconds Stop waits for the cluster to say that it has stopped
+PID_WAIT = 30.0  # and for a script that is only starting to say which process it is
+QUIET = 180.0  # seconds without a file done before the row says so
 
 
 def hear(p: Progress, line: bytes) -> bool:
-    """Take in a line of ASIDE_SH's: PID:number, AT:placed total replaced added, TICK:number while it is at work,
-    END: once all is done and cleaned up. False for any other."""
+    """Take in a line of ASIDE_SH's: PID:number, when it started, "srun"; BEGIN: at its start; AT:placed total replaced
+    added; WRITE: and HALF: a file and its old content, in base64; WROTE: that file is whole; TICK:number while it is at
+    work; END: once all is done and cleaned up, with what it did (place.account). False for any other."""
     word, _, rest = line.strip().partition(b":")
     try:
         if word == b"PID":
-            p.pid = int(rest)
+            pid, p.born, srun, *_ = [*rest.decode().split(), "", "", ""]
+            p.pid, p.srun = int(pid), srun == "srun"
+        elif word == b"BEGIN":
+            p.begun = True
         elif word == b"AT":
+            placed = p.placed
             p.placed, p.to_place, p.replaced, p.added = map(int, rest.split())
+            if p.placed != placed:
+                p.moved = time.monotonic()
+        elif word == b"WRITE":
+            file, old = _names(rest)
+            p.writing = file, old
+        elif word == b"HALF":
+            file, old, host = _names(rest)
+            p.half = file, old, host
+        elif word == b"WROTE":
+            p.writing = None
         elif word == b"END":
-            p.over = True
+            _, p.to_place, p.replaced, p.added, *more = map(int, rest.split())
+            p.placed, p.end = p.replaced + p.added + sum(more[:-1]), rest.decode()
         else:
             return word == b"TICK"
     except ValueError:  # quiet: cut off by a broken connection
@@ -174,30 +217,68 @@ def hear(p: Progress, line: bytes) -> bool:
     return True
 
 
+def _names(b64: bytes) -> list[str]:
+    return base64.b64decode(b64).decode("utf-8", "replace").split("\0")[:-1]
+
+
+# what `failure` tells after Stop besides "Cancelled"
+STOP_TOLD = {f"backend.files.{k}" for k in ("stoppedAfter", "stoppedBut", "placingLost", "endUnknown", "writingLost",
+                                            "halfWritten", "cancelledKept", "cancelledMoved")}
+
+
+def all_sent(p: Progress) -> None:
+    p.sent, p.moved = True, time.monotonic()
+
+
 def placing_line(p: Progress) -> str:
     """What a copy is doing while files go to their places; "" before that."""
-    return t("backend.files.placing", done=p.placed, total=p.to_place) if p.to_place else ""
+    if not (p.to_place or p.sent):
+        return ""
+    line = (t("backend.files.placing", done=p.placed, total=p.to_place) if p.to_place
+            else t("backend.files.placingStarts"))
+    quiet = time.monotonic() - p.moved if p.moved else 0
+    return tn("backend.files.placingSlow", int(quiet / 60), line=line) if quiet >= QUIET else line
 
 
-def stopped_line(p: Progress, sent: bool = False) -> str:
-    """How a copy that didn't end well stands on the cluster: stopped there, or not known. sent: all had arrived there,
-    so it could go on by itself."""
-    if (p.to_place or sent) and not p.over:
-        return t("backend.files.placingLost", done=p.placed, total=p.to_place or "?")
-    if p.replaced or p.added:
-        return t("backend.files.stoppedAfter", replaced=p.replaced, added=p.added)
-    return t("backend.files.cancelled")
+def failure(p: Progress, said: str, other: str) -> str:
+    """"" when the script on the cluster itself said that all is done; else what to tell the person. said: the errors it
+    printed; other: what to say without any."""
+    if place.account(p.end):
+        return ""
+    if p.half:
+        file, old, host = p.half
+        return t("backend.files.halfWritten", file=file, old=old, host=host)
+    if not p.end:
+        if not (p.begun or p.to_place or p.sent) and (said or p.cancelled.is_set()):
+            return t("backend.files.cancelled") if p.cancelled.is_set() else said  # it never started
+        line = (t("backend.files.placingLost", done=p.placed, total=p.to_place) if p.to_place
+                else t("backend.files.endUnknown"))
+        return t("backend.files.writingLost", lost=line, file=p.writing[0], old=p.writing[1]) if p.writing else line
+    if not p.cancelled.is_set():
+        return said or other
+    line = (t("backend.files.stoppedAfter", replaced=p.replaced, added=p.added) if p.replaced or p.added
+            else t("backend.files.cancelled"))
+    failed, trouble = p.end.split()[-2:]
+    return t("backend.files.stoppedBut", stopped=line, error=said.splitlines()[-1]) if said and (
+        failed != "0" or trouble != "0") else line
 
 
 def stop_there(ssh: SshMaster, proc: subprocess.Popen, p: Progress) -> bool:
-    """Stop the script on the cluster and wait until it has ended. False when that isn't sure."""
+    """Stop the script on the cluster and wait until it has ended. False when that isn't sure: then nobody knows yet
+    whether it goes on, and `failure` says so."""
+    end = time.monotonic() + PID_WAIT
+    while not p.pid and proc.poll() is None and time.monotonic() < end:
+        time.sleep(0.1)
+    if proc.poll() is not None:
+        return True
     try:
-        if ssh.on_login(cancel_command(p.pid), timeout=30).returncode == 0:
+        if p.pid and ssh.on_login(cancel_command(p.pid, p.born, p.srun), timeout=30).returncode == 0:
             proc.wait(STOP_WAIT)
             return True
     except (OSError, subprocess.SubprocessError) as e:
         (getattr(ssh, "log", None) or applog.note)(
             f"files: stopping the copy on the cluster failed: {type(e).__name__}: {e}")
+    p.begun = True  # it may be at work
     return False
 
 
@@ -225,36 +306,74 @@ class Drain(threading.Thread):
         return b"".join(self.lines).decode(errors="replace").strip()
 
 
+# when the process $1 started, in words that never change while it runs
+BORN_SH = r"""born() {
+  if [ -r "/proc/$1/stat" ]; then sed 's/.*) //' "/proc/$1/stat" | cut -d ' ' -f 20
+  else ps -o lstart= -p "$1" | tr -s ' ' _; fi
+}
+"""
+
 # Everything that arrives lands in a hidden folder first (place.py). `aside FOLDER NAME ANSWER` makes it, on the same
 # disk as where it goes, and says where that is in INTO: a folder that is there keeps its own mode and stays a link if
-# it is one. Stop lets the file at work finish, or puts its old text back, and places no more.
+# it is one. Stop lets the file at work finish, or puts its old text back, and places no more. srun hands only USR1 on
+# to the job's node, and that only to this script; TERM and HUP make it kill all there.
 ASIDE_SH = place.PLACE_SH + r"""
-say() { echo "$2: $([ "$1" = taken ] && echo already there || echo could not be put in place)" >&2; bad=1; }
-trap STOPPED=1 TERM HUP
-told=
+say() { echo "$2: $([ "$1" = taken ] && echo already there || echo could not be put in place)" >&2; }
+trap 'STOPPED=1; [ -z "$child" ] || kill "$child" 2> /dev/null' TERM HUP USR1 PIPE  # PIPE: nobody hears us any more
+echo BEGIN:
+told= ticker=
 tell() {
   [ $((DONE % 10)) = 0 ] || [ "$SECONDS" != "$told" ] || return 0
   told=$SECONDS; echo "AT:$DONE $TOTAL $REPLACED $ADDED"
 }
-# a sign of life while one big file or the cleaning takes long; ends with this script, however that ends
-( i=0; while sleep 5 < /dev/null > /dev/null 2>&1 && kill -0 $$ 2> /dev/null; do i=$((i + 1)); echo "TICK:$i"; done ) &
-ticker=$!; disown
-over() {
-  kill "$ticker" 2> /dev/null
-  { [ "$TOTAL" = 0 ] || echo "AT:$DONE $TOTAL $REPLACED $ADDED"; echo END:; } 2> /dev/null
+names() { printf '%s\0' "$@" | base64 | tr -d '\n'; }
+writing() { echo "WRITE:$(names "$1" "$2")"; }
+wrote() { echo WROTE:; }
+# a sign of life while one big file or the cleaning takes long; ends with this script, however that ends. It also
+# notices when nobody listens any more. $1: a hidden folder to keep fresh meanwhile
+tick() {
+  [ -z "$ticker" ] || kill -9 "$ticker" 2> /dev/null
+  ( trap '' TERM HUP USR1 PIPE; i=0
+    while sleep 5 < /dev/null > /dev/null 2>&1; kill -0 $$ 2> /dev/null; do
+      i=$((i + 1)); [ -z "$1" ] || touch -c -- "$1"
+      echo "TICK:$i" 2> /dev/null || { kill -TERM $$; break; }
+    done ) &
+  ticker=$!; disown
 }
-trap over EXIT
-MARK=.hpchub-new-folder  # in a new folder that is still filling; pack_command's pattern leaves it out too
+tick
+over() {
+  kill -9 "$ticker" 2> /dev/null
+  # on a line of their own: rsync may have been stopped in the middle of its own
+  { echo
+    [ -z "$HALF" ] || echo "HALF:$(names "$HALF_OF" "$HALF" "$(hostname)")"
+    echo "END:$1 $(account)"; } 2> /dev/null
+}
+trap 'finish $?' EXIT
 aside() {
   INTO=$1/$2
   if [ -z "$3" ] && there "$INTO"; then say taken "$2"; return 1; fi
   if [ -d "$INTO" ]; then INTO=$INTO/.; new_stage "$INTO" 2> /dev/null && return; fi
   new_stage "$1"
 }
-# INTO is a new folder that an earlier copy was stopped in, and this one completed it: now it opens as its source, $1
+# whether the hidden folder $1 belongs to a copy at work: it, or something in it, changed within a minute
+fresh() { [ -n "$(find "$1" -maxdepth 1 -mmin -1 2> /dev/null)" ]; }
+# A new folder that is still filling holds a file .hpchub-filling-…, which names the hidden folder of the copy that made
+# it. When this copy has completed what an earlier one was stopped in, the folder opens as its source, $1, and what a
+# copy that was killed left behind goes.
 open_up() {
-  [ -f "$INTO/$MARK" ] && [ -z "${bad:-$LEFT}" ] || return 0
-  chmod "$1" -- "$INTO" && rm -f -- "$INTO/$MARK"
+  local m of i
+  all_done || return 0
+  for m in "$INTO"/.hpchub-filling-????????????; do
+    [ -f "$m" ] && [ ! -L "$m" ] && [ -O "$m" ] || continue
+    read -r of < "$m"
+    case $of in .hpchub-new-????????????) of=$INTO/$of;; *) continue;; esac
+    if [ "$of" != "$stage" ] && isdir "$of" && [ -O "$of" ]; then
+      for ((i = 0; i < 15; i++)); do fresh "$of" || break; sleep 5; done
+      ! fresh "$of" || continue  # that copy is still at work, and opens the folder itself
+      rm -rf -- "$of" || trouble "$of" "this hidden folder could not be removed"
+    fi
+    chmod -- "$1" "$INTO" && rm -f -- "$m" || trouble "$INTO" "who may open it could not be set"
+  done
 }
 """
 
@@ -262,16 +381,16 @@ WHOLE = b"whole."  # sent after the tar: without it the copy broke off, and noth
 
 # $1 folder, $2 the name there, $3 the file's name in the tar ("": all of it, as a folder), $4 the answer when the name
 # is taken
-RECEIVE_SH = ASIDE_SH + rf"""
-echo "PID:$$"
+RECEIVE_SH = BORN_SH + ASIDE_SH + rf"""
+echo "PID:$$ $(born $$)"
 mkdir -p -- "$1" && aside "$1" "$2" "$4" && mkdir -- "$stage/in" || exit 1
 end=$({{ tee /dev/fd/4 | {{ tar xf - -C "$stage/in" >&2 && cat > /dev/null; }} || echo failed >&4; }} 4>&1 |
   tail -c {len(WHOLE)} | tr -d '\0')
 [ "$end" = {WHOLE.decode()} ] || {{ echo "The copy broke off. Nothing was changed" >&2; exit 1; }}
-mode=$(stat -c %a -- "$stage/in")
+mode=$(mode_of "$stage/in") || trouble "$2" "who may open it could not be read"
 place "$stage/in${{3:+/$3}}" "$INTO" "$2" "$4"
 [ -n "$3" ] || open_up "$mode"
-exit "${{bad:-${{LEFT:-0}}}}"
+all_done
 """
 
 
@@ -293,41 +412,72 @@ def rsync_name(name: str) -> str:
 # stopped can go on where it was. Into one that is there, only what differs goes aside and then to its place.
 FOLDER_SH = ASIDE_SH + r"""
 src=$1 dir=$2 name=$3 answer=$4 n=$5; shift 5
-declare -A OUT=(); while [ "$n" -gt 0 ]; do OUT["x$1"]=1; n=$((n - 1)); shift; done
+OUT=/; while [ "$n" -gt 0 ]; do OUT=$OUT$1/; n=$((n - 1)); shift; done
 case " $*" in *" --chown="*) OWN_GROUP=;; esac  # the files get the group that names
-set -- "$@" --exclude='.hpchub-new-??????'
+set -- "$@" --exclude='HIDDEN' --exclude='FILLING'
 # what $src has and the folder $1 doesn't, into $stage/list as rsync's --files-from takes it; FOUND: 0 when all of $src
 # could be read
 missing() {
   local p
-  find "$src/" -mindepth 1 -name '.hpchub-new-??????' -prune -o -mindepth 1 -printf '%P\0' > "$stage/all"; FOUND=$?
+  find "$src/" -mindepth 1 \( -name 'HIDDEN' -o -name 'FILLING' \) -prune -o -mindepth 1 -printf '%P\0' \
+    > "$stage/all"; FOUND=$?
   while IFS= read -r -d '' p; do
-    [ -n "${OUT["x${p%%/*}"]-}" ] || there "$1/$p" || printf '%s\0' "$p"
+    case $OUT in *"/${p%%/*}/"*) continue;; esac
+    there "$1/$p" || printf '%s\0' "$p"
   done < "$stage/all" > "$stage/list"
 }
-have_rsync() { command -v rsync > /dev/null || [ $# -gt 1 ]; }
+have_rsync() { command -v rsync > /dev/null || [ $# -gt 2 ]; }
 [ -d "$src" ] || { echo "$src: no such folder" >&2; exit 1; }
-if [ -z "$answer" ] && have_rsync "$@"; then
-  to=$dir/$name; INTO=$to; mkdir -m 700 -- "$to" && : > "$to/$MARK" || exit 1
-  rsync -rlt "$@" -- "$src/" "$to/"; code=$?
+if [ -z "$answer" ] && [ -n "$GNU" ] && have_rsync "$@"; then
+  to=$dir/$name INTO=$dir/$name TOTAL=1 new=1
+  mkdir -m 700 -- "$to" && new_stage "$to" && random &&
+    echo "${stage##*/}" > "$to/.hpchub-filling-$R" || exit 1
+  tick "$stage"
+  # its half files go to the hidden folder, so none stays in $to however rsync ends
+  go rsync -rlt "$@" --temp-dir="$stage" -- "$src/" "$to/"; code=$?
 else
+  new=
   aside "$dir" "$name" "$answer" && to=$stage/in && mkdir -- "$to" || exit 1
-  if have_rsync "$@" && [ "$answer" = skip ] && [ -d "$dir/$name" ]; then
+  if [ -n "$GNU" ] && have_rsync "$@" && [ "$answer" = skip ] && [ -d "$dir/$name" ]; then
     missing "$dir/$name"
-    rsync -lt "$@" --from0 --files-from="$stage/list" -- "$src/" "$to/"; code=$?
+    go rsync -lt "$@" --from0 --files-from="$stage/list" -- "$src/" "$to/"; code=$?
     [ $code != 0 ] || [ $FOUND = 0 ] || code=23
     (exit $code)
-  elif have_rsync "$@"; then rsync -rlt "$@" --compare-dest="$dir/$name/" -- "$src/" "$to/"
-  else cp -r --preserve=timestamps -- "$src/." "$to/"; fi
+  elif have_rsync "$@"; then
+    go rsync -rlt "$@" --compare-dest="$dir/$name/" -- "$src/" "$to/"; code=$?
+    # a Mac's own rsync may not know an option: 1, 2, 4
+    if [ -z "$GNU$STOPPED" ]; then case $code in 1|2|4) go "${COPY_ALL[@]}" -- "$src/." "$to/"; code=$?;; esac; fi
+    (exit $code)
+  else go "${COPY_ALL[@]}" -- "$src/." "$to/"; fi
   code=$?
 fi
 case $code in 0|23|24) ;; *) exit $code;; esac  # 23, 24: some couldn't be read or are gone, the rest is whole
-[ -z "$STOPPED" ] || exit 1
-mode=$(stat -L -c %a -- "$src")
-if [ -n "$stage" ]; then chmod "$mode" -- "$to"; place "$to" "$INTO" "$name" "$answer"; fi
+[ -z "$STOPPED" ] || [ "$new$code" = 10 ] || exit 1
+mode=$(mode_of "$src" -L) || trouble "$name" "who may open it could not be read"
+if [ -n "$new" ]; then did ADDED
+else
+  chmod -- "$mode" "$to" || trouble "$name" "who may open it could not be set"
+  place "$to" "$INTO" "$name" "$answer"
+fi
 open_up "$mode"
-[ $code != 0 ] || code=${bad:-${LEFT:-0}}
+[ $code != 0 ] || all_done || code=1
 exit $code
+""".replace("HIDDEN", place.HIDDEN).replace("FILLING", FILLING)
+
+# $1 a job, then a command: runs it on that job's node. srun ends its programs with KILL when it is asked to end or
+# can't write any more (the app was closed), so it isn't asked: this stays between, and hands both on as USR1.
+SRUN_SH = BORN_SH + r"""
+job=$1; shift
+d=$(mktemp -d) && mkfifo -- "$d/out" "$d/err" || exit 1
+srun --jobid="$job" --overlap --quiet "$@" < /dev/null > "$d/out" 2> "$d/err" &
+s=$!
+exec 3< "$d/out" 4< "$d/err"
+rm -f -- "$d/out" "$d/err"; rmdir -- "$d"
+echo "PID:$s $(born "$s") srun"
+{ cat <&4 >&2 || cat <&4 > /dev/null; } 2> /dev/null &
+cat <&3 2> /dev/null || { kill -USR1 "$s"; cat <&3 > /dev/null; }
+wait "$s"; code=$?
+wait; exit $code
 """
 
 
@@ -350,16 +500,22 @@ def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: s
     excludes = "".join(f" --exclude={quote('/' + rsync_name(s))}" for s in skip or [])
     dest, source = quote(dest_dir), quote(src.rstrip("/"))
     options = f'{"" if answer else "-p "}--chown=":$g" --info=progress2 --no-inc-recursive{excludes}'
-    where = f"srun --jobid={int(job)} --overlap --quiet " if job else "nice -n 10 "
-    return (f'[ -d {source} ] || {{ echo {quote(src + ": no such folder")} >&2; exit 1; }}; '
+    where = (f"exec bash -c {quote(SRUN_SH)} _ {int(job)} " if job
+             else f'{BORN_SH}echo "PID:$$ $(born $$)" && exec nice -n 10 ')
+    return (f'{place.NEEDS_GNU_SH}[ -d {source} ] || {{ echo {quote(src + ": no such folder")} >&2; exit 1; }}; '
             f'd={dest}; while [ ! -d "$d" ]; do d=$(dirname -- "$d"); done; g=$(stat -c %G -- "$d") && '
-            f'mkdir -p -- {dest} && chgrp -- "$g" {dest} && echo PID:$$ && exec {where}'
+            f'mkdir -p -- {dest} && chgrp -- "$g" {dest} || exit 1; {where}'
             + folder_script(src, dest_dir, name, answer, skip, options))
 
 
-def cancel_command(pid: int) -> str:
-    """Stop the copy and the helpers rsync started (they would end by themselves, a little later)."""
-    return f"pkill -P {int(pid)} 2>/dev/null; kill {int(pid)} 2>/dev/null; true"
+def cancel_command(pid: int, born: str = "", srun: bool = False) -> str:
+    """Stop the script pid (hear): it is told first, so it knows why the program it runs ends, then that program (a
+    job's script does that itself, SRUN_SH). Only when the process is still the one that started at born."""
+    pid = int(pid)
+    same = f'{BORN_SH}[ "$(born {pid})" = {quote(born)} ] || exit 0; ' if born else ""
+    if srun:
+        return f"{same}kill -USR1 {pid} 2>/dev/null; true"
+    return f"{same}kill {pid} 2>/dev/null; pkill -P {pid} 2>/dev/null; true"
 
 
 PROGRESS2 = re.compile(rb"^\s*([\d,]+)\s+\d+%")
@@ -382,7 +538,7 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
             if progress.cancelled.wait(0.5):
                 # 2026-12-06: when this failed (the connection broke) the thread ended before the kill below, so Stop
                 # did nothing at all
-                if not progress.pid or not stop_there(ssh, proc, progress):
+                if not stop_there(ssh, proc, progress):
                     proc.kill()
                 return
     threading.Thread(target=stop_when_asked, daemon=True).start()
@@ -394,10 +550,10 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
             if m := next((PROGRESS2.match(x) for x in reversed(done) if PROGRESS2.match(x)), None):
                 progress.done = int(m.group(1).replace(b",", b""))
                 on_update(progress)
-        if proc.wait() != 0:
-            if progress.cancelled.is_set() or (progress.to_place and not progress.over):
-                raise TransferError(stopped_line(progress))
-            raise TransferError(said.text() or t("backend.files.copyFailed"))
+        hear(progress, line)
+        proc.wait()
+        if why := failure(progress, said.text(), t("backend.files.copyFailed")):
+            raise TransferError(why)
         progress.done = max(progress.done, progress.total)
     except (TransferError, OSError) as e:
         if proc.poll() is None:
@@ -434,10 +590,10 @@ def copy(src_ssh: SshMaster, src: str, dst_ssh: SshMaster, dest_dir: str, progre
     watch = stall.Watch()
     # sent: all is there, and the cluster puts it in place by itself: from then on it is asked to stop, and what it says
     # is what moves
-    sent, one = threading.Event(), threading.Lock()
+    one = threading.Lock()
 
     def heard(line: bytes) -> None:
-        if hear(progress, line) and sent.is_set():
+        if hear(progress, line) and progress.sent:
             watch.saw(line)
             on_update(progress)
     hearing, read_err, write_err = Drain(writer.stdout, heard), Drain(reader.stderr), Drain(writer.stderr)
@@ -453,7 +609,7 @@ def copy(src_ssh: SshMaster, src: str, dst_ssh: SshMaster, dest_dir: str, progre
         while not ended.is_set():
             if progress.cancelled.wait(0.5):
                 with one:
-                    there = sent.is_set() and progress.pid
+                    there = progress.sent
                 if not ended.is_set() and not (there and stop_there(dst_ssh, writer, progress)):
                     stop()
                 return
@@ -475,25 +631,25 @@ def copy(src_ssh: SshMaster, src: str, dst_ssh: SshMaster, dest_dir: str, progre
         with one:
             if progress.cancelled.is_set():
                 raise TransferError(t("backend.files.cancelled"))
-            sent.set()
-        writer.stdin.write(WHOLE)
-        writer.stdin.close()
-        if writer.wait() != 0:
-            hearing.join(5)
-            raise TransferError(write_err.text() or t("backend.files.writingDestinationFailed"))
+            all_sent(progress)
+        with contextlib.suppress(OSError):  # it has ended already, and what it said is told below
+            writer.stdin.write(WHOLE)
+            writer.stdin.close()
+        writer.wait()
+        hearing.join(5)
+        if why := failure(progress, write_err.text(), t("backend.files.writingDestinationFailed")):
+            raise TransferError(why)
         if code and not only_changed_while_read(code, unread):  # the rest is there: say what isn't
             raise TransferError(unread)
     except (TransferError, OSError) as e:
         for p in (reader, writer):
             if p.poll() is None:
                 p.kill()
-        hearing.join(5)
-        progress.error = (stopped_line(progress, sent=True) if sent.is_set() and progress.pid
-                          and (progress.cancelled.is_set() or not progress.over)
+        progress.error = (message(e) if progress.sent
                           else stall.message(watch.limit, "copy") if guard.fired.is_set()
                           else t("backend.files.cancelled") if progress.cancelled.is_set()
                           else message(e) if not isinstance(e, BrokenPipeError)
-                          else t("backend.files.destinationClosed"))
+                          else write_err.text() or t("backend.files.destinationClosed"))
         raise TransferError(progress.error) from e
     finally:
         ended.set()

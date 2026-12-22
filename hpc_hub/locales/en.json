@@ -7060,6 +7060,15 @@
         "other": "{names} and {n} more"
       },
       "placing": "Putting files in place: {done} of {total}",
+      "placingStarts": "Putting files in place",
+      "placingSlow": {
+        "one": "{line}. No file done for 1 minute",
+        "other": "{line}. No file done for {n} minutes"
+      },
+      "stoppedBut": "{stopped}. {error}",
+      "endUnknown": "The cluster didn't say how the copy ended. It may still go on, so look there before you copy again",
+      "writingLost": "{lost}. {file} was being written then and may not be whole. What it held before is in {old}",
+      "halfWritten": "{file} is not whole: writing to it stopped part way. What it held before is in {old} on {host}",
       "stoppedAfter": "Cancelled. Already done before that: {replaced} replaced, {added} added",
       "placingLost": "The cluster stopped answering while it put files in place ({done} of {total} so far). It may still go on, so look there before you copy again",
       "notPlaced": "Could not write {names}. {error}",

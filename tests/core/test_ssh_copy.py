@@ -2,6 +2,7 @@
 the rest is named, and nothing runs in circles."""
 
 import asyncio
+import contextlib
 import json
 import multiprocessing
 import os
@@ -225,7 +226,11 @@ def test_a_copy_program_that_is_killed_leaves_only_whole_files(master, sshd, tmp
     program.wait()
 
     def sizes():
-        return {p.name: p.stat().st_size for p in (tmp_path / "got").iterdir()}
+        found = {}
+        for p in (tmp_path / "got").iterdir():
+            with contextlib.suppress(FileNotFoundError):  # a .part goes, or gets its name, while this looks
+                found[p.name] = p.stat().st_size
+        return found
     assert {s for n, s in sizes().items() if not n.endswith(".part")} <= {8_000_000}
     time.sleep(3)
     assert set(sizes().values()) == {8_000_000} and len(sizes()) < 40
@@ -275,6 +280,20 @@ def test_only_the_very_file_that_was_made_is_taken_away(tmp_path):
     assert not mine.has(str(tmp_path / "d"))
     mine.undo()
     assert sorted(os.listdir(tmp_path)) == ["d", "moved"]
+
+
+def test_a_file_is_never_made_in_a_folder_that_took_the_name(master, sshd, tmp_path, monkeypatch):
+    (sshd.root / "data" / "sub").mkdir(parents=True)
+    (sshd.root / "data" / "sub" / "x").write_text("x")
+    hold = ssh_copy.Part.hold
+
+    def then_renamed(part):
+        hold(part)
+        (tmp_path / "got" / "sub").rename(tmp_path / "moved")
+        (tmp_path / "got" / "sub").mkdir()
+    monkeypatch.setattr(ssh_copy.Part, "hold", then_renamed)
+    _copy(master, ":/data", str(tmp_path / "got"))
+    assert tree(tmp_path / "got") == {"sub": None}
 
 
 def test_a_folder_that_is_too_deep_is_named_and_the_rest_comes(master, sshd, tmp_path):

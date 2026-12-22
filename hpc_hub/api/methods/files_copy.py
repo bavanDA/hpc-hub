@@ -75,7 +75,7 @@ def _run(t: Transfer, work) -> None:
         applog.note(f"files: copy {t.id} ({t.how}) stopped: {type(e).__name__}: {e}")
         t.progress.error = t.progress.error or text.message(e)
         if t.progress.cancelled.is_set():
-            told = getattr(t.progress.error, "key", "") in ("backend.files.stoppedAfter", "backend.files.placingLost")
+            told = getattr(t.progress.error, "key", "") in transfer.STOP_TOLD
             t.note = t.progress.error if told else ""  # what it had done already, to say instead of "Cancelled"
             t.status = t.note or text.t(CANCELLED)
         else:
@@ -206,19 +206,20 @@ def _where(ssh, src_path: str, dst_dir: str) -> str:
     return res.stdout.strip()
 
 
-# $1 target, $2 source file. Stop kills the program at work, not this shell, so what it was writing is put back.
-REPLACE_ONE_SH = place.REPLACE_SH + r"""
-trap : TERM
-replace_file "$1" "$2" && touch -r "$2" -- "$1"
+# $1 source file, $2 the file it replaces, $3 its name for people
+REPLACE_ONE_SH = transfer.ASIDE_SH + r"""
+[ -f "$1" ] || { echo "$1 is not a file" >&2; exit 1; }
+OLD_IN=${2%/*} TOTAL=1; put_file "$1" "$2" "$3"
+all_done
 """
 
 
 # $1 source file, $2 folder, $3 its new name there
 NEW_FILE_SH = transfer.ASIDE_SH + r"""
 [ -f "$1" ] || { echo "$1 is not a file" >&2; exit 1; }
-aside "$2" "$3" "" && cp -L --preserve=timestamps -- "$1" "$stage/new" || exit 1
+aside "$2" "$3" "" && go "${COPY_FILE[@]}" -- "$1" "$stage/new" || exit 1
 place "$stage/new" "$INTO" "$3" ""
-exit "${bad:-${LEFT:-0}}"
+all_done
 """
 
 
@@ -232,10 +233,10 @@ def _cp_command(src_path: str, dst_dir: str, name: str = "", folder: bool = True
         line = transfer.folder_script(src, dst_dir, name, answer)
     elif answer == "replace":
         target = posixpath.join(dst_dir, name)
-        line = f"bash -c {remote_fs.q(REPLACE_ONE_SH)} _ {remote_fs.q(target)} {remote_fs.q(src)}"
+        line = f"bash -c {remote_fs.q(REPLACE_ONE_SH)} _ {remote_fs.q(src)} {remote_fs.q(target)} {remote_fs.q(name)}"
     else:
         line = f"bash -c {remote_fs.q(NEW_FILE_SH)} _ " + " ".join(remote_fs.q(x) for x in (src, dst_dir, name))
-    return f"echo PID:$$ && exec {line}"
+    return f'{transfer.BORN_SH}echo "PID:$$ $(born $$)" && exec {line}'
 
 
 def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", folder: bool = True,
@@ -254,18 +255,16 @@ def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", f
             emit(t)
     hearing, err = transfer.Drain(proc.stdout, heard), transfer.Drain(proc.stderr)
     while proc.poll() is None:
-        if p.cancelled.is_set() and p.pid:
+        if p.cancelled.is_set():
             if not transfer.stop_there(ssh, proc, p):
                 proc.kill()
             break
         time.sleep(0.5)
-    code = proc.wait()
+    proc.wait()
     hearing.join(5)
-    if code != 0:
-        if p.cancelled.is_set() or (p.to_place and not p.over):
-            raise RuntimeError(transfer.stopped_line(p))
-        said = err.text()
-        raise RuntimeError(said.splitlines()[-1] if said else text.t("backend.files.copyFailed"))
+    said = err.text().splitlines()
+    if why := transfer.failure(p, said[-1] if said else "", text.t("backend.files.copyFailed")):
+        raise RuntimeError(why)
     t.note = transfer.links_note(ssh, src_path, None, True) if folder else ""
     t.status = t.note or text.t("backend.files.done")
 

@@ -112,8 +112,14 @@ class Part(str):
         if not self.ours():
             raise FileNotFoundError(errno.ENOENT, t("backend.files.partGone"), str(self))
         if os.name != "nt":
-            self._fd = os.open(self, os.O_RDONLY)
+            self._fd = os.open(self, os.O_RDWR)
         self._held = True
+
+    def open_as(self) -> str:
+        """The path to write it by: the open file itself, so nothing is made anew under its name when a person renamed
+        the folder it is in."""
+        path = f"/dev/fd/{self._fd}"
+        return path if self._fd is not None and os.path.exists(path) else str(self)
 
     def ours(self) -> bool:
         """Whether that name is still this very file."""
@@ -235,7 +241,7 @@ async def copy(sftp, src: str, dst: str, upload: bool, moved: Callable, left: Le
                 return
             try:
                 part.hold()
-                await sftp.get(path, str(part), follow_symlinks=True, progress_handler=moved)
+                await sftp.get(path, part.open_as(), follow_symlinks=True, progress_handler=moved)
                 where, whole = str(part), part.stamp()
                 try:
                     await settle(part, to, WAITS if left.failed_count < NAMED else ())

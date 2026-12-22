@@ -113,7 +113,7 @@ def test_stop_still_stops_when_the_cluster_cant_be_asked(tmp_path, monkeypatch):
     time.sleep(0.5)
     progress.cancelled.set()
     t.join(10)
-    assert not t.is_alive() and out["error"] == "Cancelled"
+    assert not t.is_alive() and "may still go on" in out["error"]  # nobody asked it, so nobody knows
     assert len(lines) == 1 and lines[0].startswith("files: stopping the copy on the cluster failed: TimeoutExpired")
 
 

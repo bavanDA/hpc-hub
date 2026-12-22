@@ -7,7 +7,6 @@ import os
 import posixpath
 import shlex
 import subprocess
-import threading
 
 from ...agents import chat_copy
 from ...core import stall, text
@@ -69,16 +68,20 @@ class _Sent:
         return len(view)
 
 
-def _stream(dst, command: str, write, name: str, cancelled: threading.Event | None = None) -> None:
+def _stream(dst, command: str, write, name: str, receives: transfer.Progress | None = None,
+            update=lambda p: None) -> None:
     """Run command on the cluster with write(stdin) feeding it; a failure on either side raises, and so does no data
-    moving for stall.STALL_LIMIT seconds (a dead connection would leave it waiting for ever). Once all is sent, a
-    command that says how far it is (transfer.receive_command) is no stall while it says so, and cancelled stops it."""
+    moving for stall.STALL_LIMIT seconds (a dead connection would leave it waiting for ever). receives: command is
+    transfer.receive_command, which goes on by itself once all is sent. It is no stall while it says how far it is
+    (update), receives.cancelled stops it, and only its own word that all is done counts."""
     proc = stall.popen(dst.ssh.argv(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    watch, sent, there = stall.Watch(), threading.Event(), transfer.Progress(cancelled=cancelled or threading.Event())
+    watch = stall.Watch()
+    there = transfer.Progress(cancelled=receives.cancelled) if receives else None
 
     def heard(line: bytes) -> None:
-        if transfer.hear(there, line) and sent.is_set():
+        if there and transfer.hear(there, line) and there.sent:
             watch.saw(line)
+            update(there)
     hearing, err = transfer.Drain(proc.stdout, heard), transfer.Drain(proc.stderr)
     out = _Sent(proc.stdin, watch)
     guard = stall.Guard(watch, lambda: stall.kill(proc), f"the upload of {name}", lambda: out.n,
@@ -86,7 +89,8 @@ def _stream(dst, command: str, write, name: str, cancelled: threading.Event | No
     try:
         try:
             write(out)
-            sent.set()
+            if there:
+                transfer.all_sent(there)
             proc.stdin.close()
         except (OSError, InterruptedError) as e:
             stall.kill(proc)
@@ -97,14 +101,15 @@ def _stream(dst, command: str, write, name: str, cancelled: threading.Event | No
                 raise transfer.TransferError(text.t("backend.files.cancelled")) from e
             raise transfer.TransferError(err.text() or str(e)) from e
         while proc.poll() is None:
-            if there.pid and there.cancelled.is_set() and not transfer.stop_there(dst.ssh, proc, there):
+            if there and there.cancelled.is_set() and not transfer.stop_there(dst.ssh, proc, there):
                 stall.kill(proc)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(0.2)
-        if proc.returncode != 0:
+        if there:
             hearing.join(5)
-            if there.pid and (there.cancelled.is_set() or not there.over):
-                raise transfer.TransferError(transfer.stopped_line(there, sent=True))
+            if why := transfer.failure(there, err.text(), text.t("backend.projects.writingFailed")):
+                raise transfer.TransferError(why)
+        elif proc.returncode != 0:
             if guard.fired.is_set():
                 raise transfer.TransferError(stall.message(watch.limit))
             raise transfer.TransferError(err.text() or text.t("backend.projects.writingFailed"))
@@ -125,7 +130,7 @@ def _files(path: str, dst, parent: str, dest: str, skip: list[str], size: int):
         def send(out):
             from_laptop.pack(path, out, skip, counted, p.cancelled.is_set)
             out.write(transfer.WHOLE)
-        _stream(dst, transfer.receive_command(parent, name, False), send, name, p.cancelled)
+        _stream(dst, transfer.receive_command(parent, name, False), send, name, p, update)
         p.finished = True
         try:
             _add(Project(os.path.basename(path), dst.cfg.id, dest, kind="code"))
@@ -168,7 +173,7 @@ def _chats(path: str, picked: list[str], dst, dest: str):
                         from_laptop.pack_paths([(extra, ".")], out, counted, p.cancelled.is_set)
                         out.write(transfer.WHOLE)
                     _stream(dst, transfer.receive_command(into, c.id, True, "replace"), send, f"chat {c.id}'s files",
-                            p.cancelled)
+                            p, _copying(report))
         p.finished = True
         report(text.tn("backend.projects.copiedChats", len(found), cluster=dst.cfg.name))
     return work
