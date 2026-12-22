@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from functools import partial
 
 from ...core import applog, config, text
-from ...files import remote_fs, transfer
+from ...files import place, remote_fs, transfer
 from ...files.status import size_text, task_line
 from ...globus import api as globus
 from ..hub import hub
@@ -32,13 +32,14 @@ class Transfer:
     progress: transfer.Progress = field(default_factory=transfer.Progress)
     name: str = ""  # what is copied (a file or folder's name, "3 items"), for the app's "Copied x"
     local: str = ""  # upload or download: between this computer and a cluster ("" for a copy between clusters)
+    note: str = ""  # what a finished copy left out, for the app to say instead of "Copied x"
 
     def json(self) -> dict:
         """cancelling: a cancel is asked and the copy still runs; cancelled: it ended by a cancel. The app goes by
         these, not by the words, which come in your language."""
         p = self.progress
         stopped = p.cancelled.is_set() or getattr(p.error, "key", "") == CANCELLED
-        return {"id": self.id, "title": self.title, "name": self.name, "local": self.local, "how": self.how,
+        return {"id": self.id, "title": self.title, "name": self.name, "local": self.local, "how": self.how, "note": self.note,
                 "done": p.done,
                 "total": p.total,
                 "status": self.status, "finished": p.finished, "error": p.error,
@@ -134,46 +135,108 @@ def transfers() -> list[dict]:
 
 @method("files.copy")
 def copy(src_cluster: str, src_path: str, dst_cluster: str, dst_dir: str, skip: list[str] | None = None,
-         how: str = "laptop", folder: bool = True, total: int = 0) -> dict:
-    """Start a copy of src_path into dst_dir; answers its id."""
+         how: str = "laptop", folder: bool = True, total: int = 0, exists: str = "") -> dict:
+    """Start a copy of src_path into dst_dir; answers its id and its name there. exists: replace, keep (both) or
+    skip when its name is taken there; without one a taken name is refused. A copy into its own folder always keeps both."""
     h = hub()
     src, dst = h.session(src_cluster), h.session(dst_cluster)
     name = posixpath.basename(src_path.rstrip("/"))
+    if src_cluster == dst_cluster:
+        where = _where(h.connected(src_cluster).ssh, src_path, dst_dir)
+        if where == "inside":
+            raise ValueError(text.t("backend.files.cantGoInside", name=name))
+        if where == "same" and exists != "skip":
+            exists = "keep"
+    if how == "globus" and src_cluster != dst_cluster:
+        for c in (src, dst):
+            if not c.cfg.globus.collection_id:
+                raise RuntimeError(text.t("backend.globus.pickCollectionOf", cluster=c.cfg.name))
+    else:
+        folder = {"d": True, "f": False}.get(transfer.kind(h.connected(src_cluster).ssh, src_path), folder)
+    if how == "globus" and not dst.connected:
+        client, b = _globus_client(), dst.cfg.globus.collection_id
+        spot = globus_methods.settle(client, b, posixpath.join(
+            globus_methods.named_path(client, dst_cluster, b, dst_dir), name), folder, exists)
+    else:
+        spot = place.settle(h.connected(dst_cluster).ssh, dst_dir, name, folder, exists)
     title = text.t("backend.files.copyTitle", name=name, source=src.cfg.short_name, target=dst.cfg.short_name,
                    folder=dst_dir)
     if src_cluster == dst_cluster:
         how = "cluster"
-        work = partial(_on_cluster, ssh=h.connected(src_cluster).ssh, src_path=src_path, dst_dir=dst_dir)
+        work = partial(_on_cluster, ssh=h.connected(src_cluster).ssh, src_path=src_path, dst_dir=dst_dir,
+                       name=spot.name, folder=folder, answer=spot.answer)
     elif how == "globus":
-        for c in (src, dst):
-            if not c.cfg.globus.collection_id:
-                raise RuntimeError(text.t("backend.globus.pickCollectionOf", cluster=c.cfg.name))
         title = text.t("backend.files.globusTitle", title=title)
         work = partial(_globus, client=_globus_client(), a=src.cfg.globus.collection_id, src_path=src_path,
-                       b=dst.cfg.globus.collection_id, dst_path=posixpath.join(dst_dir, name),
+                       b=dst.cfg.globus.collection_id, dst_path=posixpath.join(dst_dir, spot.name),
                        label=f"{name} to {dst.cfg.name}", folder=folder, skip=skip, src_cluster=src_cluster,
-                       dst_cluster=dst_cluster)
+                       dst_cluster=dst_cluster, answer=spot.answer)
     else:
         work = partial(_laptop, src=h.connected(src_cluster).ssh, src_path=src_path,
-                       dst=h.connected(dst_cluster).ssh, dst_dir=dst_dir, skip=skip, total=total)
-    return {"id": start(title, how, work, name=name).id}
+                       dst=h.connected(dst_cluster).ssh, dst_dir=dst_dir, skip=skip, total=total,
+                       name=spot.name, answer=spot.answer)
+    if spot.skipped:
+        work = _skipped
+    return {"id": start(title, how, work, name=name).id, "name": spot.name}
 
 
-def _cp_command(src_path: str, dst_dir: str) -> str:
-    """Prints the process id first, so a cancel can stop it. With rsync, copying again picks up where it stopped."""
-    src, dst = remote_fs.q(src_path.rstrip("/")), remote_fs.q(dst_dir.rstrip("/") + "/")
-    return (f"if command -v rsync >/dev/null; then rsync -rlt --partial -- {src} {dst} & "
-            f"else cp -r -- {src} {dst} & fi; echo $!; wait $!")
+def _skipped(t: Transfer) -> None:
+    t.status = t.note = text.t("backend.files.skipped", name=t.name)
 
 
-def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str) -> None:
+# $1 source, $2 folder: "same" when the source is in that folder, "inside" when the folder is the source or in it
+WHERE_SH = r"""
+[ -d "$2" ] || exit 0
+to=$(readlink -f -- "$2"); what=$(readlink -f -- "$1")
+if [ -d "$1" ]; then case "$to/" in "${what%/}"/*) echo inside; exit 0;; esac; fi
+[ "$(readlink -f -- "$(dirname -- "$1")")" != "$to" ] || echo same
+"""
+
+
+def _where(ssh, src_path: str, dst_dir: str) -> str:
+    args = f"{remote_fs.q(src_path.rstrip('/') or '/')} {remote_fs.q(dst_dir)}"
+    return ssh.run(f"bash -c {remote_fs.q(WHERE_SH)} _ {args}", timeout=60).stdout.strip()
+
+
+# $1 target, $2 source file. Stop kills the program at work, not this shell, so what it was writing is put back.
+REPLACE_ONE_SH = place.REPLACE_SH + r"""
+trap : TERM
+replace_file "$1" "$2" && touch -r "$2" -- "$1"
+"""
+
+
+def _cp_command(src_path: str, dst_dir: str, name: str = "", folder: bool = True, answer: str = "") -> str:
+    """Copy src_path into dst_dir as name. Prints the process id first, so a cancel can stop it. answer (place.py):
+    "" makes it new; replace and skip go into what is there. With rsync, copying again (replace) only sends what
+    changed. Half a file never gets the real name (rsync writes aside)."""
+    src = remote_fs.q(src_path.rstrip("/"))
+    dst = remote_fs.q(posixpath.join(dst_dir, name or posixpath.basename(src_path.rstrip("/"))))
+    go = "echo $!; wait $!"
+    if not folder:
+        if answer == "replace":
+            return f"bash -c {remote_fs.q(REPLACE_ONE_SH)} _ {dst} {src} & {go}"
+        return (f"if command -v rsync >/dev/null; then rsync -tL --ignore-existing -- {src} {dst} & "
+                f"else cp -nL --preserve=timestamps -- {src} {dst} & fi; {go}")
+    keep = " --ignore-existing" if answer == "skip" else ""
+    copy_ = (f"if command -v rsync >/dev/null; then rsync -rltK{keep} -- {src}/ {dst}/ & "
+             f"else cp -r{'n' if keep else ''} -- {src}/. {dst}/ & fi; {go}")
+    if answer:
+        return copy_
+    # private while it fills, then as open as the source
+    return (f'[ -d {src} ] || {{ echo "No such folder" >&2; exit 1; }}; mkdir -m 700 -- {dst} && {{ {copy_} && '
+            f'chmod "$(stat -L -c %a -- {src})" -- {dst}; }}')
+
+
+def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", folder: bool = True,
+                answer: str = "") -> None:
     t.status = text.t("backend.files.copyingOnCluster")
     emit(t)
-    proc = ssh.popen(_cp_command(src_path, dst_dir), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = ssh.popen(_cp_command(src_path, dst_dir, name, folder, answer),
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     pid = (proc.stdout.readline() or "").strip()
     while proc.poll() is None:
         if t.progress.cancelled.is_set() and pid.isdigit():
-            ssh.on_login(f"kill {int(pid)}", timeout=30)
+            ssh.on_login(transfer.cancel_command(int(pid)), timeout=30)
             proc.wait(timeout=30)
             raise RuntimeError(text.t(CANCELLED))
         time.sleep(0.5)
@@ -183,7 +246,8 @@ def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str) -> None:
     t.status = text.t("backend.files.done")
 
 
-def _laptop(t: Transfer, src, src_path: str, dst, dst_dir: str, skip, total: int) -> None:
+def _laptop(t: Transfer, src, src_path: str, dst, dst_dir: str, skip, total: int, name: str = "",
+            answer: str = "") -> None:
     last = 0.0
 
     def update(p: transfer.Progress) -> None:
@@ -193,17 +257,17 @@ def _laptop(t: Transfer, src, src_path: str, dst, dst_dir: str, skip, total: int
             last = now
             t.status = ""  # the UI shows "x of y"
             emit(t)
-    transfer.copy(src, src_path, dst, dst_dir, t.progress, update, skip, total)
+    transfer.copy(src, src_path, dst, dst_dir, t.progress, update, skip, total, name, answer)
     t.status = text.t("backend.files.doneSize", size=size_text(t.progress.done))
 
 
 def _globus(t: Transfer, client: globus.Globus, a: str, src_path: str, b: str, dst_path: str, label: str,
-            folder: bool, skip, src_cluster: str = "", dst_cluster: str = "") -> None:
+            folder: bool, skip, src_cluster: str = "", dst_cluster: str = "", answer: str = "") -> None:
     t.status = text.t("backend.files.sendingToGlobus")
     emit(t)
     t.task = client.submit(a, globus_methods.named_path(client, src_cluster, a, src_path), b,
                            globus_methods.named_path(client, dst_cluster, b, dst_path), label, folder,
-                           sync_level=2, skip=skip)
+                           sync_level=globus.SYNC[answer], skip=skip)
     if t.progress.cancelled.is_set():  # cancelled while it was being sent
         client.cancel(t.task)
     _watch(t, client)

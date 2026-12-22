@@ -102,8 +102,8 @@ def test_a_slow_upload_that_moves_finishes(h, tmp_path, monkeypatch):
     (tmp_path / "slow.bin").write_bytes(b"x" * 8)
     remote = tmp_path / "remote"
     remote.mkdir()
-    slow = f"for i in 1 2 3 4 5 6 7 8; do printf x >> {remote}/slow.bin; sleep 0.2; done"  # 1.6 s > the 0.5 s limit
-    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", slow], raising=False)
+    slow = "for i in 1 2 3 4 5 6 7 8; do printf x >> \"$0\"slow.bin; sleep 0.2; done"  # 1.6 s > the 0.5 s limit
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", slow, b.lstrip(":")], raising=False)
     t = _wait(h, files_local.upload("wulver", [str(tmp_path / "slow.bin")], str(remote))["id"])
     assert t["error"] == ""
     assert (remote / "slow.bin").read_bytes() == b"x" * 8

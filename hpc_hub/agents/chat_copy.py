@@ -120,5 +120,5 @@ def copy(src: SshMaster, chat: Chat, dst: SshMaster, dest_folder: str, progress:
         def update(p, base=base):
             progress.done = base + p.done
             on_update(progress)
-        transfer.copy(src, path, dst, into, part, update)
+        transfer.copy(src, path, dst, into, part, update, answer="replace")  # a chat copied before: brought up to date
     return folder

@@ -16,6 +16,7 @@ import { keyAction } from '../components/files/keys'
 import { memory } from '../components/files/memory'
 import { menuFor } from '../components/files/menu'
 import { NameDialog } from '../components/files/NameDialog'
+import { extractHere } from '../components/files/taken'
 import { PathBar } from '../components/files/PathBar'
 import { Preview } from '../components/files/Preview'
 import { Transfers } from '../components/files/Transfers'
@@ -167,10 +168,11 @@ export function Files() {
     const p = join(path, e.name)
     if (kind(e) === 'archive') {
       toast(t('code.files.ops.extracting', { name: e.name }))
-      call('files.extract', { cluster, path: p }).then(done(t('code.files.ops.extracted', { name: e.name }))).catch(failed)
+      extractHere(cluster, p).then((went) => went && done(t('code.files.ops.extracted', { name: e.name }))()).catch(failed)
     } else {
       toast(t('code.files.ops.zipping', { name: e.name, cluster: here }))
-      call('files.zip', { cluster, path: p }).then(done(t('code.files.ops.zipped', { name: e.name }))).catch(failed)
+      call<string>('files.zip', { cluster, path: p })
+        .then((zip) => done(t('code.files.ops.zipped', { name: e.name, zip }))()).catch(failed)
     }
   }
   const copyPath = (e: Entry | null) => {

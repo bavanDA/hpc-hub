@@ -1,9 +1,12 @@
 import subprocess
+import sys
+import tarfile
+import zipfile
 
 import pytest
 
 from hpc_hub.files import remote_fs
-from tests.helpers import LocalShell
+from tests.helpers import LocalShell, on_linux_cluster
 
 
 def test_parse_listing():
@@ -12,16 +15,10 @@ def test_parse_listing():
     assert names == ["adir", "Zdir", "b.txt"]
 
 
-def test_zip_commands():
-    assert remote_fs.zip_command("/home/u/my proj/") == (
-        "cd /home/u && if command -v zip >/dev/null; then zip -qry './my proj.zip' './my proj'; "
-        "else tar czf './my proj.tar.gz' './my proj'; fi")
-    assert remote_fs.unzip_command("/x/a.zip") == "cd /x && unzip -oq ./a.zip"
-    assert remote_fs.unzip_command("/x/a.tar.gz") == "cd /x && tar xf ./a.tar.gz"
-    cmd = remote_fs.zip_command("/x/--checkpoint-action=exec=sh")
-    assert " ./--checkpoint-action=exec=sh" in cmd and " --checkpoint" not in cmd
-    with pytest.raises(remote_fs.FsError):
-        remote_fs.unzip_command("/x/a.txt")
+def test_only_archives_are_unpacked(tmp_path):
+    (tmp_path / "a.txt").write_text("x")
+    with pytest.raises(remote_fs.FsError, match="Not a zip or tar archive"):
+        remote_fs.extract(LocalShell(), str(tmp_path / "a.txt"))
 
 
 def test_remove_guard():
@@ -31,6 +28,7 @@ def test_remove_guard():
         remote_fs.remove(None, "/home")
 
 
+@on_linux_cluster
 def test_roundtrip_on_local_shell(tmp_path):
     sh, d = LocalShell(), tmp_path / "proj dir"
     remote_fs.mkdir(sh, str(d / "sub"))
@@ -186,6 +184,10 @@ def test_long_work_stays_on_the_login_node_so_it_outlasts_the_job():
             self.login.append(command)
             return subprocess.CompletedProcess(command, 0, "", "")
 
+        def argv(self, command):  # the login node, as on_login; node_argv is the job's
+            self.login.append(command)
+            return [sys.executable, "-c", r"import sys; sys.stdout.write('made\0data.zip\0')"]
+
         def run(self, command, timeout=60, fast=None):
             self.node.append(command)
             return subprocess.CompletedProcess(command, 0, "", "")
@@ -221,31 +223,39 @@ def test_move(tmp_path):
 
 # several items at once (2026-12-01: "I can't select multiple files ... or create a zip from them")
 
-def test_zip_many_puts_one_folders_items_in_one_archive():
-    cmd = remote_fs.zip_many_command(["/home/jdoe/draft/figures", "/home/jdoe/draft/main.tex"], "draft-files")
-    assert cmd.startswith("cd /home/jdoe/draft && ")
-    assert "zip -qry ./draft-files.zip ./figures ./main.tex" in cmd and "tar czf ./draft-files.tar.gz" in cmd
-    assert "./draft-files.zip" in remote_fs.zip_many_command(["/a/x"], "draft-files.zip")  # no .zip.zip
+def _inside(archive) -> set[str]:
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            return {n.removeprefix("./") for n in z.namelist()}
+    with tarfile.open(archive) as t:
+        return {n.removeprefix("./") for n in t.getnames()}
+
+
+@on_linux_cluster
+def test_zip_many_puts_one_folders_items_in_one_archive(tmp_path):
+    (tmp_path / "figures").mkdir()
+    (tmp_path / "figures" / "a.png").write_text("a")
+    (tmp_path / "main.tex").write_text("m")
+    (tmp_path / "other").write_text("o")
+    made = remote_fs.zip_many(LocalShell(), [str(tmp_path / "figures"), str(tmp_path / "main.tex")], "draft.zip")
+    assert made in ("draft.zip", "draft.tar.gz")  # no .zip.zip
+    names = _inside(tmp_path / made)
+    assert {"figures/a.png", "main.tex"} <= names and "other" not in names
 
 
 @pytest.mark.parametrize("paths, name", [([], "x"), (["/a/x", "/b/y"], "x"), (["/a/x"], ""), (["/a/x"], "../up"),
                                          (["/a/x"], "..")])
 def test_zip_many_refuses_mixed_folders_and_bad_names(paths, name):
     with pytest.raises(remote_fs.FsError):
-        remote_fs.zip_many_command(paths, name)
+        remote_fs.zip_many(LocalShell(), paths, name)
 
 
+@on_linux_cluster
 def test_zip_many_never_takes_a_name_as_an_option(tmp_path):
-    import shutil
-    import subprocess
-    import sys
-    if sys.platform == "win32" or not shutil.which("tar") or not shutil.which("bash"):
-        pytest.skip("the archive is made on the cluster: needs a Unix bash and tar")
     (tmp_path / "--checkpoint-action=exec=touch hacked").write_text("x")
     (tmp_path / "b.txt").write_text("y")
-    cmd = remote_fs.zip_many_command([str(tmp_path / "--checkpoint-action=exec=touch hacked"),
+    remote_fs.zip_many(LocalShell(), [str(tmp_path / "--checkpoint-action=exec=touch hacked"),
                                       str(tmp_path / "b.txt")], "both")
-    subprocess.run([shutil.which("bash"), "-c", cmd], check=True, capture_output=True)
     assert not (tmp_path / "hacked").exists()
     assert (tmp_path / "both.zip").exists() or (tmp_path / "both.tar.gz").exists()
 

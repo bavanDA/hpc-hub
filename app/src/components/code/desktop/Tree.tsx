@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { t, tn, tx } from '../../../i18n'
 import { call } from '../../../rpc'
 import { inTauri, isMac } from '../../app/platform'
+import { uploadInto } from '../../files/taken'
 import { Transfers } from '../../files/Transfers'
 import { useTransfers } from '../../files/useTransfers'
 import { noted } from '../../report/recent'
@@ -95,7 +96,7 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
     if (x.error) {
       toast(x.cancelled ? t(s.copy ? 'code.tree.copyCancelled' : 'code.tree.uploadCancelled')
         : t(s.copy ? 'code.tree.copyFailed' : 'code.tree.uploadFailed', { error: x.error }))
-    } else { toast(t(s.copy ? 'code.tree.copiedTo' : 'code.tree.uploadedTo', { dir: basename(s.dir) })); load(s.dir) }
+    } else { toast(x.note || t(s.copy ? 'code.tree.copiedTo' : 'code.tree.uploadedTo', { dir: basename(s.dir) })); load(s.dir) }
   }, [toast, load])
   const flushEarly = useCallback((id: string) => {
     const done = early.current.get(id)
@@ -114,8 +115,12 @@ export function Tree({ cluster, root, home, head, current, onOpen, onOther, onBr
   const drop = useRef({ cluster, carrying: false, upload: (_paths: string[], _dir: string) => {} })
   drop.current.cluster = cluster
   drop.current.upload = (paths, dir) => {
-    call<{ id: string }>('files.upload', { cluster, local_paths: paths, remote_dir: dir })
-      .then(({ id }) => { sent.current.set(id, { dir, copy: false }); flushEarly(id); toast(uploading(paths, dir)) })
+    uploadInto({ cluster, dir }, paths)
+      .then((id) => {
+        if (id === '') toast(t('code.files.taken.skippedAll'))
+        if (!id) return
+        sent.current.set(id, { dir, copy: false }); flushEarly(id); toast(uploading(paths, dir))
+      })
       .catch((e: Error) => toast(t('code.files.ops.couldNotUpload', { error: e.message })))
   }
   useEffect(() => {

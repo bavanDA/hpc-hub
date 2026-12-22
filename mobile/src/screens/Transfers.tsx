@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { shortName } from '@shared/components/clusters/loginCopy'
 import { join } from '@shared/components/files/format'
+import { askTaken, type There } from '@shared/components/files/taken'
 import { useTransfers } from '@shared/components/files/useTransfers'
 import { CollectionPicker } from '@shared/components/globus/CollectionPicker'
 import { SettingsDialog } from '@shared/components/globus/SettingsDialog'
@@ -34,7 +35,7 @@ const TITLE = 'text-xs font-semibold tracking-wide text-dim uppercase'
 function PhoneCopies() {
   const toast = useToast()
   const transfers = useTransfers((x) => {
-    if (!x.error && !x.title.includes('this computer')) toast(t('phone.files.copyDone', { name: x.title.split(':')[0] }))
+    if (!x.error && !x.title.includes('this computer')) toast(x.note || t('phone.files.copyDone', { name: x.title.split(':')[0] }))
   })
   const [stopCopy, stopDialog] = useStopCopy(transfers.x)
   const items = transfers.items.filter((x) => x.how !== 'globus')
@@ -60,9 +61,16 @@ function Board({ status, left, right, tasks, tasksError, loadTasks, check, onSet
     const it = src.selected
     if (!it) return
     if (!dst.path) { toast(t('phone.transfers.openOtherFirst')); return }
-    call('globus.transfer', { src_cluster: src.cluster, src_path: join(src.path, it.name),
-      dst_cluster: dst.cluster, dst_path: join(dst.path, it.name), recursive: it.is_dir })
-      .then(() => { toast(t('phone.transfers.sent', { name: it.name })); loadTasks() })
+    const send = (exists: string) => call<{ task_id: string }>('globus.transfer', { src_cluster: src.cluster,
+      src_path: join(src.path, it.name), dst_cluster: dst.cluster, dst_path: join(dst.path, it.name),
+      recursive: it.is_dir, exists })
+    call<There[]>('globus.taken', { cluster: dst.cluster, folder: dst.path, names: [it.name] }).then(askTaken)
+      .then(async (got) => {
+        if (!got) return  // closed without an answer
+        const { task_id } = await send(got.answers[it.name] ?? '')
+        if (!task_id) { toast(t('code.files.taken.skippedAll')); return }
+        toast(t('phone.transfers.sent', { name: it.name })); loadTasks()
+      })
       .catch((e: Error) => { toast(t('phone.transfers.failed', { error: e.message })); check() })
   }
   const stop = (id: string) => call('globus.cancel', { task_id: id })

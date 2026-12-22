@@ -2,6 +2,7 @@
 // files.upload sends them. Download: files.download into the cache, then, once the copy is done, into
 // Downloads/HPC Hub, or opened or shared from there. Progress shows with the other copies (`transfer` events);
 // the finish is watched here, outside React, so leaving the Files screen doesn't lose it.
+import { uploadInto } from '@shared/components/files/taken'
 import { t, tn } from '@shared/i18n'
 import { call, on } from '@shared/rpc'
 import type { Transfer } from '@shared/types/files'
@@ -62,7 +63,9 @@ export async function upload(cluster: string, dir: string) {
   try {
     const picked = await pickFiles({ multiple: true })
     if (!picked.length) return
-    await call('files.upload', { cluster, local_paths: picked.map((p) => p.path), remote_dir: dir })
+    const id = await uploadInto({ cluster, dir }, picked.map((p) => p.path))
+    if (id === '') notify(t('code.files.taken.skippedAll'))
+    if (!id) return
     notify(picked.length === 1 ? t('phone.files.local.uploading', { name: picked[0].name })
       : tn('phone.files.local.uploadingCount', picked.length))
   } catch (e) {

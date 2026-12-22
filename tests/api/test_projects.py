@@ -227,7 +227,7 @@ def test_globus_sync_is_polled_into_transfer_events(hub, tmp_path, monkeypatch):
     got = copies.copy("proj", "yale", "/dest", how="globus", skip=["data"])
     last = _finished(hub, got["id"])
     args, kw = client.submitted
-    assert args[:4] == ("a", str(src), "b", "/dest/proj") and kw == {"sync_level": 2, "skip": ["data"]}
+    assert args[:4] == ("a", str(src), "b", "/dest/proj") and kw == {"sync_level": 0, "skip": ["data"]}
     assert last["status"] == "Done · 2.0 kB · 2 files" and last["done"] == 2 and not last["error"]
     assert any(d["status"].startswith("Copying") for n, d in hub.events if d.get("id") == got["id"])
 
@@ -278,7 +278,8 @@ def test_copy_into_another_group_on_the_same_cluster(hub, tmp_path, monkeypatch)
     plain = transfer.rsync_command
     ran_on = []
     monkeypatch.setattr(transfer, "rsync_command",  # no Slurm here: run it as the node would
-                        lambda src, dest, skip=None, job="": ran_on.append(job) or plain(src, dest, skip))
+                        lambda src, dest, skip=None, job="", *rest: ran_on.append(job)
+                        or plain(src, dest, skip, "", *rest))
     got = copies.copy("proj", "wulver", str(tmp_path / "groupB"), skip=["data"])
     last = _finished(hub, got["id"])
     assert not last["error"] and last["status"].startswith("Done")

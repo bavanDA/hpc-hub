@@ -159,30 +159,46 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
             '  case $RC in 0|23|24) ;; *) fail "The copy stopped. rsync said: $(tail -n 3 copy.err)";; esac',
             "fi",
         ]
-    lines += ["state verifying", ": > mismatch.list0"]
-    for lst, d in lists:
+    lines += ["state verifying", "cp -f copy.err first.err", ": > again.err", "echo 0 > mismatches"]
+    for lst, d in lists:  # each list has its own destination, also the second time
+        differs = lst.replace("copy", "mismatch", 1)
         check = rsync_argv("check", lst, '"$S"', d, hardlinks=hardlinks, checksum=checksum)
-        lines.append(f'[ -s {lst} ] && [ -n {d} ] && {_words(check[:-2])} $NOATIME {_words(check[-2:])} 2>/dev/null '
-                     f'| awk \'/^(>f|<f|cL|>L)/ {{sub(/^[^ ]+ /, ""); printf "%s\\0", $0}}\' '
-                     f'>> mismatch.list0')
-    again = rsync_argv("copy", "mismatch.list0", '"$S"', '"$DEST"', hardlinks=hardlinks, checksum=True,
-                       stamp="$STAMP")
-    again = [a.replace("$STAMP", '"$STAMP"') if a.startswith("--backup-dir=") else a for a in again]
-    recheck = rsync_argv("check", "mismatch.list0", '"$S"', '"$DEST"', hardlinks=hardlinks, checksum=True)
+        again = rsync_argv("copy", differs, '"$S"', d, hardlinks=hardlinks, checksum=True, stamp="$STAMP")
+        again = [a.replace("$STAMP", '"$STAMP"') if a.startswith("--backup-dir=") else a for a in again]
+        recheck = rsync_argv("check", differs, '"$S"', d, hardlinks=hardlinks, checksum=True)
+        lines += [
+            f": > {differs}",
+            f'[ -s {lst} ] && [ -n {d} ] && {_words(check[:-2])} $NOATIME {_words(check[-2:])} 2>/dev/null '
+            f'| awk \'/^(>f|<f|cL|>L)/ {{sub(/^[^ ]+ /, ""); printf "%s\\0", $0}}\' > {differs}',
+            f"if [ -s {differs} ]; then",
+            f'  {_words(again[:-2])} $NOATIME {_words(again[-2:])} > /dev/null 2>> again.err',
+            f'  {_words(recheck[:-2])} $NOATIME {_words(recheck[-2:])} 2>/dev/null | '
+            "awk '/^(>f|<f|cL|>L)/ {n++} END {print n + 0}' >> mismatches",
+            "fi",
+        ]
     lines += [
-        "if [ -s mismatch.list0 ]; then",
-        f'  {_words(again[:-2])} $NOATIME {_words(again[-2:])} > /dev/null 2>> copy.err',
-        f'  {_words(recheck[:-2])} $NOATIME {_words(recheck[-2:])} 2>/dev/null | '
-        "awk '/^(>f|<f|cL|>L)/ {n++} END {print n + 0}' > mismatches",
-        "else echo 0 > mismatches; fi",
+        "cat again.err >> copy.err",
         f'VERIFIED={"checksum" if checksum else "quick"}',
         'python3 -I -c \'import json, re, sys\n'
         'f = json.load(open("filter.json"))\n'
-        'err = open("copy.err", errors="replace").read().splitlines()\n'
-        'failed = [{"path": m.group(1), "why": m.group(2)} for m in (re.search(r"\\"(.+?)\\".*?: (.+)$", l) '
-        'for l in err if "failed" in l) if m][:500]\n'
-        'res = {"copied_files": f["files"] - len(failed), "bytes": f["bytes"], "verified": sys.argv[1], '
-        '"mismatches": int(open("mismatches").read().strip() or 0), "busy": f["busy"], "failed": failed, '
+        'def failures(name):\n'  # by path: rsync says a file it can't read again on the second try
+        '    found = {}\n'
+        '    for l in open(name, errors="replace").read().splitlines():\n'
+        '        m = re.search(r"\\"(.+?)\\".*?: (.+)$", l) if "failed" in l else None\n'
+        '        if m:\n'
+        '            p = re.sub(r"/\\.([^/]+)\\.[A-Za-z0-9]{6}$", r"/\\1", m[1]) if "mkstemp" in l else m[1]\n'
+        '            found.setdefault(p, m[2])\n'
+        '    return found\n'
+        'def tried(name):\n'
+        '    return {p for p in open(name, "rb").read().decode(errors="replace").split("\\0") if p}\n'
+        'again = tried("mismatch.list0") | tried("mismatch-home.list0")\n'
+        'found = failures("again.err")\n'
+        'for p, why in failures("first.err").items():\n'  # one that came over the second time didn't fail
+        '    if p not in found and not any(c == "/" and p[i + 1:] in again for i, c in enumerate(p)):\n'
+        '        found[p] = why\n'
+        'failed = [{"path": p, "why": w} for p, w in found.items()]\n'
+        'res = {"copied_files": max(0, f["files"] - len(failed)), "bytes": f["bytes"], "verified": sys.argv[1], '
+        '"mismatches": sum(map(int, open("mismatches").read().split())), "busy": f["busy"], "failed": failed[:500], '
         '"notes_path": sys.argv[2] + "/BACKUP-NOTES.md"}\n'
         'json.dump(res, open("result.json", "w"))\' "$VERIFIED" "$DEST"',
         "{",

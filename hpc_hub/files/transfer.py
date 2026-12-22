@@ -12,6 +12,7 @@ from ..core import applog, ssh_bridge, stall
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import message, t
+from . import place
 
 CHUNK = 1024 * 1024
 
@@ -30,7 +31,7 @@ class Progress:
 
 
 def total_size(ssh: SshMaster, path: str) -> int:
-    res = ssh.run(f"du -sb -- {shlex.quote(path)} 2>/dev/null | cut -f1", timeout=300)
+    res = ssh.run(f"du -sbD -- {shlex.quote(path)} 2>/dev/null | cut -f1", timeout=300)
     try:
         return int(res.stdout.strip() or 0)
     except ValueError:  # quiet: the size is only for the progress bar, which then counts without a total
@@ -64,11 +65,23 @@ def subfolder_sizes(ssh: SshMaster, path: str) -> list[tuple[str, int]]:
     return sorted(out, key=lambda x: -x[1])
 
 
+def kind(ssh: SshMaster, path: str) -> str:
+    """d for a folder (or a link to one, as the Files page shows it), f for anything else that is there, else ""."""
+    p = shlex.quote(path)
+    res = ssh.run(f"if [ -d {p} ]; then echo d; elif [ -e {p} ]; then echo f; fi", timeout=60)
+    if res.returncode != 0:
+        raise TransferError(res.stderr.strip() or f"exit code {res.returncode}")
+    return res.stdout.strip()
+
+
 def pack_command(src: str, skip: list[str] | None = None) -> str:
-    """tar of src; skip: names directly inside src to leave out."""
+    """tar of what is in the folder src (./x), or of the file src (./name); src itself may be a link to it. skip:
+    names directly inside src to leave out, each as it is written: run[1] is no pattern for run1."""
     parent, name = posixpath.split(src.rstrip("/"))
-    excludes = "".join(f" --exclude={shlex.quote('./' + name + '/' + s)}" for s in skip or [])
-    return f"tar cf -{excludes} -C {shlex.quote(parent or '/')} -- {shlex.quote('./' + name)}"
+    excludes = "".join(f" --exclude={shlex.quote('./' + s)}" for s in skip or [])
+    folder = shlex.quote(src.rstrip("/") or "/")
+    return (f"if [ -d {folder} ]; then tar cf - --anchored --no-wildcards{excludes} -C {folder} .; "
+            f"else tar chf - -C {shlex.quote(parent or '/')} -- {shlex.quote('./' + name)}; fi")
 
 
 # GNU tar's exit 1 ("some files differ") when a file only changed while it was read: the archive is whole, each file
@@ -86,19 +99,54 @@ def unpack_command(dest_dir: str) -> str:
     return f"mkdir -p -- {shlex.quote(dest_dir)} && tar xf - -C {shlex.quote(dest_dir)}"
 
 
-def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: str = "") -> str:
-    """rsync of src into dest_dir on the same cluster (another group's folder), reporting bytes as it goes. Files
-    get the group of the folder they land in (its nearest existing one), not the one they came from, so they count
-    for that group. job: run it on that job's compute node instead of the login node. The first line is the process
-    id to stop, for cancel_command."""
-    name = posixpath.basename(src.rstrip("/"))
-    excludes = "".join(f" --exclude={shlex.quote('/' + name + '/' + s)}" for s in skip or [])
-    dest = shlex.quote(dest_dir)
+# $1 folder, $2 the name there, $3 the file's name in the tar, $4 the answer when the name is taken
+RECEIVE_FILE_SH = place.PLACE_SH + r"""
+say() { echo "$2: $([ "$1" = taken ] && echo already there || echo could not be put in place)" >&2; bad=1; }
+mkdir -p -- "$1" && new_stage "$1" && tar xf - -C "$stage" || exit 1
+OTHERS=$4; put "$stage/$3" "$1/$2" "$2"
+exit ${bad:-0}
+"""
+
+
+def receive_command(dest_dir: str, name: str, folder: bool, answer: str = "", src_name: str = "") -> str:
+    """pack_command's tar into dest_dir as name. answer (place.py): "" makes it new and fails when it is there;
+    replace and skip go into the folder that is there."""
+    dest, target = shlex.quote(dest_dir), shlex.quote(posixpath.join(dest_dir, name))
+    if not folder:
+        args = " ".join(shlex.quote(a) for a in (dest_dir, name, src_name or name, answer))
+        return f"bash -c {shlex.quote(RECEIVE_FILE_SH)} _ {args}"
+    if not answer:  # private until tar gives it the source's mode, at the end
+        return f"mkdir -p -- {dest} && mkdir -m 700 -- {target} && tar xf - -C {target}"
+    # a folder that is there keeps its own mode, and one that is a link stays that link
+    how = "--skip-old-files" if answer == "skip" else "--no-overwrite-dir"
+    return (f"mkdir -p -- {target} && links=$(tar --help | grep -o -m1 -e --keep-directory-symlink); "
+            f"tar xf - {how} $links -C {target}")
+
+
+def rsync_name(name: str) -> str:
+    """A name for --exclude that means only itself. rsync takes * ? [ as a pattern, and then a backslash too."""
+    return re.sub(r"([*?\[\\])", r"\\\1", name) if re.search(r"[*?\[]", name) else name
+
+
+def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: str = "", name: str = "",
+                  answer: str = "") -> str:
+    """rsync of the folder src into dest_dir on the same cluster (another group's folder) as name (its own unless
+    given), reporting bytes as it goes. Files get the group of the folder they land in (its nearest existing one),
+    not the one they came from, so they count for that group. job: run it on that job's compute node instead of the
+    login node. answer (place.py): "" makes the folder new and fails when it is there. The first line is the
+    process id to stop, for cancel_command."""
+    name = name or posixpath.basename(src.rstrip("/"))
+    excludes = "".join(f" --exclude={shlex.quote('/' + rsync_name(s))}" for s in skip or [])
+    dest, target = shlex.quote(dest_dir), shlex.quote(posixpath.join(dest_dir, name))
+    source = shlex.quote(src.rstrip("/"))
+    make = f"mkdir -p -- {target}" if answer else f"mkdir -- {target}"
+    # -K: a folder there that is a link to one stays that link. skip changes no mode either, so no -p
+    how = {"": "-rlpt", "replace": "-rlptK", "skip": "-rltK --ignore-existing"}[answer]
     where = f"srun --jobid={int(job)} --overlap --quiet " if job else "nice -n 10 "
-    return (f'd={dest}; while [ ! -d "$d" ]; do d=$(dirname -- "$d"); done; g=$(stat -c %G -- "$d") && '
-            f'mkdir -p -- {dest} && chgrp -- "$g" {dest} && echo PID:$$ && exec {where}'
-            f'rsync -rlpt --chown=":$g" --info=progress2 --no-inc-recursive{excludes} -- '
-            f"{shlex.quote(src.rstrip('/'))} {shlex.quote(dest_dir.rstrip('/') + '/')}")
+    return (f'[ -d {source} ] || {{ echo {shlex.quote(src + ": no such folder")} >&2; exit 1; }}; '
+            f'd={dest}; while [ ! -d "$d" ]; do d=$(dirname -- "$d"); done; g=$(stat -c %G -- "$d") && '
+            f'mkdir -p -- {dest} && chgrp -- "$g" {dest} && {make} && echo PID:$$ && exec {where}'
+            f'rsync {how} --chown=":$g" --info=progress2 --no-inc-recursive{excludes} -- {source}/ {target}/')
 
 
 def cancel_command(pid: int) -> str:
@@ -111,11 +159,12 @@ PROGRESS2 = re.compile(rb"^\s*([\d,]+)\s+\d+%")
 
 def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
               on_update: Callable[[Progress], None] = lambda p: None, skip: list[str] | None = None,
-              total: int = 0, job: str = "") -> None:
-    """Blocking. Copies src into dest_dir on the same cluster with rsync on the cluster itself (nothing passes
-    through the laptop), on job's compute node when there is one. Copying again only sends what changed."""
+              total: int = 0, job: str = "", name: str = "", answer: str = "") -> None:
+    """Blocking. Copies the folder src into dest_dir (as name) on the same cluster with rsync on the cluster itself
+    (nothing passes through the laptop), on job's compute node when there is one. Copying again (answer replace)
+    only sends what changed."""
     progress.total = total or total_size(ssh, src)
-    argv = ssh.argv(rsync_command(src, dest_dir, skip, job))
+    argv = ssh.argv(rsync_command(src, dest_dir, skip, job, name, answer))
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             env=ssh_bridge.env_for(argv), **no_window())
     pid, line, ended = [0], b"", threading.Event()
@@ -161,13 +210,24 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
 
 def copy(src_ssh: SshMaster, src: str, dst_ssh: SshMaster, dest_dir: str, progress: Progress,
          on_update: Callable[[Progress], None] = lambda p: None, skip: list[str] | None = None,
-         total: int = 0) -> None:
-    """Blocking. Copies src (file or folder) into dest_dir on the other cluster, leaving out skip. Stopped when no
+         total: int = 0, name: str = "", answer: str = "") -> None:
+    """Blocking. Copies src (file or folder) into dest_dir on the other cluster as name (its own unless given),
+    leaving out skip. answer: what to do when it is there already (place.py); without one it fails. Stopped when no
     data moved for stall.STALL_LIMIT seconds: on a dead connection either side would wait for ever."""
-    progress.total = total or total_size(src_ssh, src)
+    own = posixpath.basename(src.rstrip("/"))
+    try:
+        what = kind(src_ssh, src)
+        if not what:
+            raise TransferError(t("backend.files.notThere", path=src))
+        progress.total = total or total_size(src_ssh, src)
+    except (TransferError, OSError, subprocess.SubprocessError) as e:
+        progress.error, progress.finished = message(e), True
+        on_update(progress)
+        raise TransferError(progress.error) from e
     reader = stall.popen(src_ssh.argv(pack_command(src, skip)), stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    writer = stall.popen(dst_ssh.argv(unpack_command(dest_dir)), stdin=subprocess.PIPE,
+    receive = receive_command(dest_dir, name or own, what == "d", answer, own)
+    writer = stall.popen(dst_ssh.argv(receive), stdin=subprocess.PIPE,
                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     watch = stall.Watch()
 

@@ -26,6 +26,7 @@ import { DemoCrash, PageBoundary } from './components/report/PageBoundary'
 import { PartBoundary } from './components/report/PartBoundary'
 import { noted } from './components/report/recent'
 import { ReportHost } from './components/report/ReportHost'
+import { TakenHost } from './components/files/TakenHost'
 import { Sidebar } from './components/Sidebar'
 import { startWorkspace } from './components/terminals/workspace/watch'
 import { ToastProvider } from './components/toast'
@@ -220,6 +221,7 @@ export default function App() {
       <PartBoundary name="update checker" quiet><UpdateChecker /></PartBoundary>
       <PartBoundary name="link picker" quiet><LinkPicker /></PartBoundary>
       <PartBoundary name="report window" quiet><ReportHost /></PartBoundary>
+      <PartBoundary name="taken names"><TakenHost /></PartBoundary>
     </ToastProvider>
     </NavContext.Provider>
   )

@@ -1,7 +1,6 @@
 import { useRef } from 'react'
 
 import { t } from '../../i18n'
-import { call } from '../../rpc'
 import type { Clip, Entry, Transfer } from '../../types/files'
 import { useToast } from '../useToast'
 import { join } from './format'
@@ -9,6 +8,7 @@ import { useLocalFiles } from './local'
 import { memory } from './memory'
 import { finishedMessage, startedMessage } from './messages'
 import type { How } from './PasteDialog'
+import { copyInto } from './taken'
 import { useTransfers } from './useTransfers'
 
 /** Copies in and out of the folder: uploads, downloads and pastes, refreshing it when one lands here. */
@@ -39,12 +39,14 @@ export function useCopies({ cluster, here, path, connected, refresh }: {
     if (!x.error && d && d.cluster === memory.cluster && d.dir === memory.paths[d.cluster]) refresh()
   })
 
-  const start = (c: Clip, skip: string[], how: How, total: number) => {
+  /** False when the question about a taken name was closed: nothing was copied. */
+  const start = (clips: Clip[], skip: string[], how: How, total: number) => {
     const into = { cluster, dir: path }
-    call<{ id: string }>('files.copy', { src_cluster: c.cluster, src_path: c.path, dst_cluster: cluster,
-      dst_dir: path, skip, how, folder: c.folder, total })
-      .then(({ id }) => { dests.current.set(id, into); toast(startedMessage(c.cluster === cluster, how, c.name)) })
-      .catch((e: Error) => toast(t('code.files.ops.couldNotStart', { error: e.message })))
+    return copyInto(into, clips, { skip, how, total }, {
+      started: (id, c) => { dests.current.set(id, into); toast(startedMessage(c.cluster === cluster, how, c.name)) },
+      failed: (e) => toast(t('code.files.ops.couldNotStart', { error: e.message })),
+      none: toast,
+    })
   }
 
   return { local, upload, uploadPaths, download, transfers, start }

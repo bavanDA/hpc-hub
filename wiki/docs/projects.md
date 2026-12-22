@@ -59,6 +59,8 @@ The **⋮** menu on a project has **Edit**, **Copy path**, and **Remove from the
 4. Under **What to take**, untick large outputs you can make again.
 5. Select **Copy** or **Sync**.
 
+If the folder is already there, HPC Hub asks what to do with it first. See [When a name is already there](files.md#when-a-name-is-already-there).
+
 Progress shows under **Copies**. Select **Stop copy** there to stop it.
 
 ### Claude chats

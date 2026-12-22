@@ -53,7 +53,10 @@ def test_copy_here_into_another_folder_and_again(tmp_path):
     assert (dest / "myproj" / "notes.txt").read_text() == "hi" and not (dest / "myproj" / "skipme").exists()
     assert progress.finished and progress.done >= 2_000_000
     (src / "notes.txt").write_text("changed")
-    transfer.copy_here(LocalShell(), str(src), str(dest), transfer.Progress())
+    with pytest.raises(transfer.TransferError):  # it is there: only over it when that was asked for
+        transfer.copy_here(LocalShell(), str(src), str(dest), transfer.Progress())
+    assert (dest / "myproj" / "notes.txt").read_text() == "hi"
+    transfer.copy_here(LocalShell(), str(src), str(dest), transfer.Progress(), answer="replace")
     assert (dest / "myproj" / "notes.txt").read_text() == "changed"
 
 

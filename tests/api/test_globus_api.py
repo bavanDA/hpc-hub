@@ -7,6 +7,7 @@ from hpc_hub.api import hub as hub_mod
 from hpc_hub.api.methods import globus as m
 from hpc_hub.core import config
 from hpc_hub.core.config import ClusterConfig
+from hpc_hub.files.place import FsError
 from hpc_hub.globus import api as globus
 from hpc_hub.globus import signin
 
@@ -68,8 +69,8 @@ class FakeGlobus:
     def mkdir(self, cid, path):
         self.made.append((cid, path))
 
-    def submit(self, *args):
-        self.submitted.append(args)
+    def submit(self, *args, **kw):
+        self.submitted.append((*args, kw))
         return "task-1"
 
     def tasks(self):
@@ -191,11 +192,26 @@ def test_ls_states(h):
     assert [c["personal"] for c in m.status()["clusters"]] == [False, True]
 
 
-def test_transfer_tasks_cancel(h):
+def test_transfer_tasks_cancel(h, monkeypatch):
     signed_in()
     h.clusters[1].globus.collection_id = "c2"
+    there = [globus.Item("old", True, 0, ""), globus.Item("a.txt", False, 5, "")]
+    monkeypatch.setattr(m.client(), "ls", lambda cid, path: (path, there), raising=False)
     assert m.transfer("wulver", "/home/jdoe/data", "sdsc", "/expanse/jdoe/data", True) == {"task_id": "task-1"}
-    assert m.client().submitted == [("c1", "/home/jdoe/data", "c2", "/expanse/jdoe/data", "HPC Hub data", True)]
+    assert m.client().submitted == [("c1", "/home/jdoe/data", "c2", "/expanse/jdoe/data", "HPC Hub data", True,
+                                       {"sync_level": 0})]
+    # a name that is there already is asked about, and nothing is sent without an answer
+    assert m.taken("sdsc", "/expanse/jdoe", ["data", "old", "a.txt"]) == [{"name": "old", "folder": True},
+                                                                          {"name": "a.txt", "folder": False}]
+    with pytest.raises(FsError, match="Already there: a.txt"):
+        m.transfer("wulver", "/home/jdoe/a.txt", "sdsc", "/expanse/jdoe/a.txt")
+    assert len(m.client().submitted) == 1
+    for answer, to, level in (("replace", "a.txt", 3), ("keep", "a (1).txt", 0)):
+        m.transfer("wulver", "/home/jdoe/a.txt", "sdsc", "/expanse/jdoe/a.txt", exists=answer)
+        assert m.client().submitted[-1][3] == f"/expanse/jdoe/{to}"
+        assert m.client().submitted[-1][-1] == {"sync_level": level}
+    assert m.transfer("wulver", "/home/jdoe/a.txt", "sdsc", "/expanse/jdoe/a.txt", exists="skip") == {"task_id": ""}
+    assert len(m.client().submitted) == 3
     t = m.tasks()[0]
     assert t["active"] and t["files_done"] == 2 and t["files"] == 4 and t["request_time"] == "2026-01-02 10:00"
     m.cancel("task-1")
