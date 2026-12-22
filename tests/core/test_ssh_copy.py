@@ -244,10 +244,11 @@ def test_a_download_that_is_asked_to_stop_takes_away_only_its_own(master, sshd, 
     got = tmp_path / "got"
     got.mkdir()
     argv = master.get_argv(":/data", str(got))
+    first, second = [e.name for e in os.scandir(sshd.root / "data" / "sub")][:2]  # it copies in the disk's order
     program = subprocess.Popen(argv, env=ssh_bridge.env_for(argv), stdin=subprocess.PIPE)
-    while not (got / "sub" / "2").exists() or not (got / "sub" / "0" / "x").exists():
+    while not (got / "sub" / second).exists() or not (got / "sub" / first / "x").exists():
         time.sleep(0.01)
-    done = sorted((got / "sub").iterdir())[0]
+    done = got / "sub" / first
     (done / "x").write_text("edited")
     (got / "sub" / "notes").write_text("mine")
     program.communicate(b"stop", timeout=30)
@@ -434,3 +435,28 @@ def test_quoting_gives_the_shell_the_same_bytes():
         line = file_names.quote(file_names.text(raw))
         line.encode()  # a command goes over as UTF-8
         assert subprocess.run(["/bin/bash", "-c", "printf %s " + line], capture_output=True).stdout == raw
+
+
+def test_a_file_put_at_the_part_name_while_it_gets_its_own_stays(tmp_path, monkeypatch):
+    path, part = take(str(tmp_path), "x")
+    part.hold()
+    link = os.link
+
+    def then_another(a, b):
+        link(a, b)
+        os.remove(a)
+        (tmp_path / "x.part").write_text("mine")
+    monkeypatch.setattr(os, "link", then_another)
+    asyncio.run(ssh_copy.settle(part, path))
+    part.close()
+    assert tree(tmp_path) == {"x": "", "x.part": "mine"}
+
+
+def test_a_disk_that_numbers_a_file_anew_once_it_fills(tmp_path):
+    path, part = take(str(tmp_path), "x")
+    part.hold()
+    part._made = (0, 0, *part._made[2:])  # what such a disk said of the empty file
+    assert part.ours()
+    asyncio.run(ssh_copy.settle(part, path))
+    part.close()
+    assert tree(tmp_path) == {"x": ""}

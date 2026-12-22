@@ -1,7 +1,6 @@
-import base64
 import posixpath
-import shlex
 
+from ....core.file_names import quote, unpack
 from ....core.text import t
 from ....files import remote_fs
 from ....latex import build as latexmk
@@ -38,7 +37,7 @@ def _name(name: str) -> str:
 
 def stat(ssh, path: str) -> tuple[int, str] | None:
     """(size, mtime) or None when there is no such file."""
-    res = ssh.run(f"stat -L -c '%s %Y' -- {shlex.quote(path)}", timeout=30)
+    res = ssh.run(f"stat -L -c '%s %Y' -- {quote(path)}", timeout=30)
     parts = res.stdout.split()
     return (int(parts[0]), parts[1]) if res.returncode == 0 and len(parts) == 2 else None
 
@@ -47,7 +46,7 @@ def stamp(ssh, path: str) -> tuple[int, int, str] | None:
     """(size, mtime in seconds, version) or None when there is no such file. version is the exact mtime (%y has its
     fraction, which GNU stat on every Linux cluster prints) and the inode, so a file written again within the same
     second at the same size reads as changed."""
-    res = ssh.run(f"stat -L -c '%s %Y %i %y' -- {shlex.quote(path)}", timeout=30)
+    res = ssh.run(f"stat -L -c '%s %Y %i %y' -- {quote(path)}", timeout=30)
     parts = res.stdout.split()
     if res.returncode != 0 or len(parts) < 5 or not (parts[0].isdigit() and parts[1].isdigit()):
         return None
@@ -57,10 +56,10 @@ def stamp(ssh, path: str) -> tuple[int, int, str] | None:
 
 @method("latex.tree")
 def tree(cluster: str, folder: str) -> list[dict]:
-    res = hub().connected(cluster).ssh.run(f"cd {shlex.quote(folder)} && {TREE}", timeout=60)
+    res = hub().connected(cluster).ssh.run(f"cd {quote(folder)} && {TREE}", timeout=60)
     if res.returncode != 0:
         raise remote_fs.FsError(res.stderr.strip() or t("backend.latex.files.couldNotList", folder=folder))
-    entries = base64.b64decode(res.stdout.strip()).decode("utf-8", "replace").split("\0")
+    entries = unpack(res.stdout).split("\0")
     return [{"kind": e[0], "path": e[2:]} for e in entries if len(e) > 2 and e[1] == " " and e[0] in "df"]
 
 
@@ -82,7 +81,7 @@ def write(cluster: str, path: str, text: str) -> None:
 @method("latex.new_file")
 def new_file(cluster: str, folder: str, into: str, name: str) -> str:
     target = inside(folder, posixpath.join(into or folder, _name(name)))
-    q = shlex.quote(target)
+    q = quote(target)
     if hub().connected(cluster).ssh.run(f"test ! -e {q} && : > {q}", timeout=30).returncode != 0:
         raise FileExistsError(t("backend.latex.files.exists", name=name))
     return target
@@ -135,7 +134,7 @@ def pdf(cluster: str, main: str) -> dict | None:
 def chunk(cluster: str, path: str, offset: int = 0, length: int = CHUNK) -> dict:
     """Part of any file as base64, so big PDFs come in pieces, and its whole size."""
     offset, length = max(0, int(offset)), max(1, min(int(length), CHUNK))
-    q = shlex.quote(path)
+    q = quote(path)
     # head stops once it has enough, and tail may then die of SIGPIPE (141): that's fine, not a read error
     res = hub().connected(cluster).ssh.run(f"set -o pipefail; stat -L -c %s -- {q} && "
                             f"{{ tail -c +{offset + 1} -- {q} || [ $? -eq 141 ]; }} "

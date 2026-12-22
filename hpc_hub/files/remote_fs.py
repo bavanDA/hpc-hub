@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import BinaryIO
 
 from ..core import applog, ssh_bridge, stall
-from ..core.file_names import quote, shown_name, text
+from ..core.file_names import quote, shown_name, text, unpack
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -148,7 +148,7 @@ for p in /scratch/$USER /scratch/*/$USER /mmfs1/scratch/*/$USER /project/*/$USER
   d=$(dirname "$p"); emit "$(basename "$(dirname "$d")")/$(basename "$d")" "$p"
 done 2>/dev/null
 find "$HOME" -mindepth 1 -maxdepth 1 -type l -xtype d -printf '%f\0' 2>/dev/null | sort -z |
-  while IFS= read -r -d '' n; do case $n in *$'\n'*|*$'\t'*) continue;; esac; emit "$n" "$HOME/$n"; done
+  while LC_ALL=C IFS= read -r -d '' n; do case $n in *$'\n'*|*$'\t'*) continue;; esac; emit "$n" "$HOME/$n"; done
 """
 
 
@@ -188,7 +188,7 @@ def parse_places(text: str) -> list[Place]:
 
 
 def places(ssh: SshMaster) -> list[Place]:
-    return parse_places(ssh.run(f"bash -c {q(PLACES)}", timeout=30).stdout)
+    return parse_places(unpack(ssh.run(f"bash -c {q(PLACES)} | base64", timeout=30).stdout))
 
 
 def storage(found: list[Place]) -> list[Place]:

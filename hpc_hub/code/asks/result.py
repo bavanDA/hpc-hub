@@ -9,6 +9,7 @@ import re
 import tarfile
 from dataclasses import dataclass
 
+from ...core import file_names
 from .model import ROOT, check_id
 
 MAX_RESULT = 20 * 1024 * 1024  # bytes of results fetched back
@@ -68,7 +69,7 @@ def parse_result(ask_id: str, b64: str) -> Result:
                 f = tar.extractfile(m)
                 if f:
                     files[posixpath.normpath(m.name).lstrip("./")] = f.read()
-    root = (_text(files.get("root", b"")) or "").strip()
+    root = file_names.text(files.get("root", b"")).strip()
     log = _text(files.get("log", b"")) or ""
     chat_id, result_text = chat_id_from_log(log)
     answer = (_text(files.get("answer.md", b"")) or "").strip()
@@ -89,6 +90,6 @@ def parse_result(ask_id: str, b64: str) -> Result:
         proposed.append(Proposed(posixpath.join(root, rel) if root else rel,
                                  hashlib.sha256(base).hexdigest() if base is not None else "",
                                  old, new_text, base is None))
-    put_back = [x for x in (_text(files.get("put_back", b"")) or "").splitlines() if x]
+    put_back = [x for x in file_names.text(files.get("put_back", b"")).splitlines() if x]
     state = (_text(files.get("state", b"")) or "").strip()
     return Result(check_id(ask_id), answer, proposed, chat_id, put_back, state)

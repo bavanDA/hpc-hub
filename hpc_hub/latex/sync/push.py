@@ -4,6 +4,7 @@ import posixpath
 import shlex
 from collections.abc import Callable
 
+from ...core.file_names import quote
 from ...core.ssh import SshMaster
 from ...core.text import t, tn
 from ...files import remote_fs
@@ -61,7 +62,7 @@ def start(ssh: SshMaster, folder: str, push: bool, step: Step) -> dict:
 
 def _marked(ssh: SshMaster, root: str, files: list[str]) -> list[str]:
     """The files that still have a spot marked in them."""
-    return [f for f in files if ssh.run(f"grep -q '^<<<<<<< ' {shlex.quote(posixpath.join(root, f))}",
+    return [f for f in files if ssh.run(f"grep -q '^<<<<<<< ' {quote(posixpath.join(root, f))}",
                                         timeout=30).returncode == 0]
 
 
@@ -159,7 +160,7 @@ def settle(ssh: SshMaster, folder: str, path: str, picks: list[dict]) -> dict | 
     text = remote_fs.read_bytes(ssh, full).decode("utf-8", "replace")
     remote_fs.write_bytes(ssh, full, resolve(text, picks).encode())
     if st["stage"] == "pull":
-        run(ssh, f"{g(st['root'])} add -- {shlex.quote(path)}")
+        run(ssh, f"{g(st['root'])} add -- {quote(path)}")
     return status(ssh, folder)
 
 

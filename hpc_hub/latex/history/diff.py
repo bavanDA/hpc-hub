@@ -2,6 +2,7 @@
 
 import shlex
 
+from ...core.file_names import unpack
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ..git import ENV, GitError
@@ -29,9 +30,9 @@ def changes(ssh: SshMaster, folder: str, frm: str = "", to: str = "", context: i
         q = shlex.quote(folder)
         # new files are not in git yet: each one as a diff against nothing, without touching the index
         new = (f"cd {q} && {ENV} git ls-files -z -o --exclude-standard -- . {SKIP} | head -z -n 100 | "
-               f"while IFS= read -r -d '' f; do "
+               f"while LC_ALL=C IFS= read -r -d '' f; do "
                f"{ENV} git diff --no-color --no-ext-diff --no-index -- /dev/null \"$f\"; done")
-        script = (f"{G} rev-parse --show-prefix; echo {m.sep}; "
+        script = (f"{G} rev-parse --show-prefix | base64; echo {m.sep}; "
                   f"{G} diff --no-color --no-ext-diff -M -U{int(context)} {shlex.quote(frm)} -- . {SKIP} "
                   f"| head -c {DIFF_LIMIT}; echo {m.sep}; {new} | head -c {DIFF_LIMIT}")
     res = ssh.run(script, timeout=180)
@@ -44,7 +45,7 @@ def changes(ssh: SshMaster, folder: str, frm: str = "", to: str = "", context: i
         prefix, tracked, untracked = m.parts(res.stdout, 3)
         files = parse_diff(tracked)
         for f in parse_diff(untracked):  # named from the project folder: from the top, like the rest
-            f.update(path=prefix.strip() + f["path"], old_path="", status="A")
+            f.update(path=unpack(prefix).strip() + f["path"], old_path="", status="A")
             files.append(f)
         size = max(len(tracked), len(untracked))
     for f in files:

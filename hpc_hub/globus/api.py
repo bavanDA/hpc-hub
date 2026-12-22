@@ -10,6 +10,8 @@ import urllib.request
 from dataclasses import dataclass
 
 from ..core import applog, credentials, text
+from ..core.file_names import raw
+from ..core.toml_file import is_text
 from .signin import AUTH, REDIRECT
 
 TRANSFER = "https://transfer.api.globus.org/v0.10"
@@ -306,6 +308,9 @@ class Globus:
     def submit(self, src: str, src_path: str, dst: str, dst_path: str, label: str, recursive: bool,
                sync_level: int | None = None, skip: list[str] | None = None) -> str:
         """sync_level: see SYNC. skip: folder names left out (at any depth)."""
+        odd = next((n for n in skip or [] if not is_text(n)), None)
+        if odd is not None:  # Globus takes names as text, so it would copy this one all the same
+            raise GlobusError(text.t("backend.globus.cantLeaveOut", name=raw(odd).decode("utf-8", "replace")))
         token = self._token()
         sid = _http("GET", f"{TRANSFER}/submission_id", token)["value"]
         safe_label = re.sub(r"[^A-Za-z0-9 ._,\-()]", " ", label).strip()[:128] or "HPC Hub transfer"

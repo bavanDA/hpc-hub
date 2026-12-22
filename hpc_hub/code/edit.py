@@ -6,6 +6,7 @@ import re
 import sys
 from dataclasses import dataclass
 
+from ..core.file_names import unpack
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..files import remote_fs
@@ -172,14 +173,15 @@ def find_command(root: str, query: str, cap: int = MAX_FOUND) -> str:
     prune = " -o ".join(f"-name {q(d)}" for d in SKIP_DIRS)
     name = f"-iname {q('*' + _glob(query.strip()) + '*')} " if query.strip() else ""
     # -H and -mindepth: the open folder itself may be a link, or be called build
-    return (f"timeout 30 find -H {q_start(root)} -mindepth 1 -type d \\( {prune} \\) -prune -o -type f {name}-print "
-            f"2>/dev/null | head -n {int(cap)}")
+    return (f"timeout 30 find -H {q_start(root)} -mindepth 1 -type d \\( {prune} \\) -prune -o -type f {name}-print0 "
+            # NUL and newline change places for head, which counts lines (a Mac's has no -z)
+            f"2>/dev/null | tr '\\0\\n' '\\n\\0' | head -n {int(cap)} | tr '\\0\\n' '\\n\\0' | base64")
 
 
 def find_files(ssh: SshMaster, root: str, query: str = "", cap: int = MAX_FOUND) -> list[dict]:
     """Files under root whose name has query in it (any case), shortest names first."""
-    lines = ssh.read(find_command(root, query, cap), timeout=60).stdout.splitlines()
-    found = [{"path": p, "name": p.rsplit("/", 1)[-1]} for p in lines if p]
+    paths = unpack(ssh.read(find_command(root, query, cap), timeout=60).stdout).split("\0")
+    found = [{"path": p, "name": p.rsplit("/", 1)[-1]} for p in paths if p]
     return sorted(found, key=lambda f: (len(f["name"]), f["path"]))
 
 

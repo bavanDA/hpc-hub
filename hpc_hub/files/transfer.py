@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, ssh_bridge, stall
-from ..core.file_names import quote, shown_name, text
+from ..core.file_names import quote, shown_name, text, unpack
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import message, t, tn
@@ -76,9 +76,9 @@ def arrived(ssh: SshMaster, path: str) -> tuple[int, str]:
 
 def subfolder_sizes(ssh: SshMaster, path: str) -> list[tuple[str, int]]:
     """(name, bytes) of what is directly inside path, biggest first."""
-    res = ssh.run(f"cd {quote(path)} && du -sb -- * .[!.]* 2>/dev/null", timeout=600)
+    res = ssh.run(f"cd {quote(path)} && du -0 -sb -- * .[!.]* ..?* 2>/dev/null | base64", timeout=600)
     out = []
-    for line in res.stdout.splitlines():
+    for line in unpack(res.stdout).split("\0"):
         size, _, name = line.partition("\t")
         if size.isdigit() and name:
             out.append((name, int(size)))
@@ -99,7 +99,7 @@ def kind(ssh: SshMaster, path: str) -> str:
 LINKS_SH = r"""
 if find / -maxdepth 0 -printf '' 2> /dev/null; then find -H "$1" -mindepth 1 -type l -printf '%Y\0%P\0%l\0'
 else
-  find -H "$1" -mindepth 1 -type l -print0 | while IFS= read -r -d '' p; do
+  find -H "$1" -mindepth 1 -type l -print0 | while LC_ALL=C IFS= read -r -d '' p; do
     kind=N; [ ! -e "$p" ] || kind=f
     to=$(readlink -n -- "$p" && printf x) || exit 1
     p=${p#"$1"}; printf '%s\0%s\0%s\0' "$kind" "${p#/}" "${to%x}"
@@ -451,8 +451,8 @@ def rsync_name(name: str) -> str:
 # A new one fills under its own name, for you alone: rsync gives a file its name when it is whole, so a big copy that
 # stopped can go on where it was. Into one that is there, only what differs goes aside and then to its place.
 FOLDER_SH = ASIDE_SH + r"""
-src=$1 dir=$2 name=$3 answer=$4 n=$5; shift 5
-OUT=/; while [ "$n" -gt 0 ]; do OUT=$OUT$1/; n=$((n - 1)); shift; done
+src=$1 dir=$2 name=$3 answer=$4 N_OUT=$5; shift 5
+OUT=/ n=$N_OUT; while [ "$n" -gt 0 ]; do OUT=$OUT$1/; n=$((n - 1)); shift; done
 case " $*" in *" --chown="*) OWN_GROUP=;; esac  # the files get the group that names
 set -- "$@" --exclude='HIDDEN' --exclude='FILLING'
 # what $src has and the folder $1 doesn't, into $stage/list as rsync's --files-from takes it; FOUND: 0 when all of $src
@@ -461,12 +461,28 @@ missing() {
   local p
   find "$src/" -mindepth 1 \( -name 'HIDDEN' -o -name 'FILLING' \) -prune -o -mindepth 1 -printf '%P\0' \
     > "$stage/all"; FOUND=$?
-  while IFS= read -r -d '' p; do
+  # LC_ALL=C wherever names are read: else bash 5 takes the NUL after a name ending in \xe9 for a part of that letter
+  while LC_ALL=C IFS= read -r -d '' p; do
     case $OUT in *"/${p%%/*}/"*) continue;; esac
     there "$1/$p" || printf '%s\0' "$p"
   done < "$stage/all" > "$stage/list"
 }
-have_rsync() { command -v rsync > /dev/null || [ $# -gt 2 ]; }
+# not a Mac's own rsync with names to leave out: whether it reads them as this one does isn't known
+have_rsync() {
+  [ -n "$GNU" ] || [ "$N_OUT" = 0 ] || return 1
+  command -v rsync > /dev/null || [ $# -gt $((2 + N_OUT)) ]
+}
+# without rsync: all of $src into $to, but for the names that stay out
+copy_all() {
+  local e list=() LC_ALL=C
+  if [ "$N_OUT" = 0 ]; then go "${COPY_ALL[@]}" -- "$src/." "$to/"; return; fi
+  [ -r "$src" ] && [ -x "$src" ] || { echo "$src: could not be read" >&2; return 1; }
+  for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    there "$e" || continue
+    case $OUT in *"/${e##*/}/"*) ;; *) list+=("$e");; esac
+  done
+  [ ${#list[@]} = 0 ] || go "${COPY_ALL[@]}" -- "${list[@]}" "$to/"
+}
 [ -d "$src" ] || { echo "$src: no such folder" >&2; exit 1; }
 if [ -z "$answer" ] && [ -n "$GNU" ] && have_rsync "$@"; then
   to=$dir/$name INTO=$dir/$name TOTAL=1 new=1
@@ -486,9 +502,9 @@ else
   elif have_rsync "$@"; then
     go rsync -rlt "$@" --compare-dest="$dir/$name/" -- "$src/" "$to/"; code=$?
     # a Mac's own rsync may not know an option: 1, 2, 4
-    if [ -z "$GNU$STOPPED" ]; then case $code in 1|2|4) go "${COPY_ALL[@]}" -- "$src/." "$to/"; code=$?;; esac; fi
+    if [ -z "$GNU$STOPPED" ]; then case $code in 1|2|4) copy_all; code=$?;; esac; fi
     (exit $code)
-  else go "${COPY_ALL[@]}" -- "$src/." "$to/"; fi
+  else copy_all; fi
   code=$?
 fi
 case $code in 0|23|24) ;; *) exit $code;; esac  # 23, 24: some couldn't be read or are gone, the rest is whole
@@ -523,10 +539,12 @@ wait; exit $code
 
 def folder_script(src: str, dest_dir: str, name: str, answer: str, skip: list[str] | None = None,
                   options: str = "") -> str:
-    """The line that runs FOLDER_SH; options: rsync's, quoted."""
+    """The line that runs FOLDER_SH; skip: names directly inside src to leave out, each as it is written; options:
+    rsync's, quoted."""
     skip = skip or []
     args = " ".join(quote(a) for a in (src.rstrip("/"), dest_dir, name, answer, str(len(skip)), *skip))
-    return f"bash -c {quote(FOLDER_SH)} _ {args} {options}"
+    excludes = "".join(f" --exclude={quote('/' + rsync_name(s))}" for s in skip)
+    return f"bash -c {quote(FOLDER_SH)} _ {args} {options}{excludes}"
 
 
 def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: str = "", name: str = "",
@@ -537,9 +555,8 @@ def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: s
     login node. answer (place.py): "" makes the folder new and fails when it is there. The first line is the
     process id to stop, for cancel_command."""
     name = name or posixpath.basename(src.rstrip("/"))
-    excludes = "".join(f" --exclude={quote('/' + rsync_name(s))}" for s in skip or [])
     dest, source = quote(dest_dir), quote(src.rstrip("/"))
-    options = f'{"" if answer else "-p "}--chown=":$g" --info=progress2 --no-inc-recursive{excludes}'
+    options = f'{"" if answer else "-p "}--chown=":$g" --info=progress2 --no-inc-recursive'
     where = (f"exec bash -c {quote(SRUN_SH)} _ {int(job)} " if job
              else f'{BORN_SH}echo "PID:$$ $(born $$)" && exec nice -n 10 ')
     return (f'{place.NEEDS_GNU_SH}[ -d {source} ] || {{ echo {quote(src + ": no such folder")} >&2; exit 1; }}; '

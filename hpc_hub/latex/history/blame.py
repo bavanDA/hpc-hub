@@ -2,9 +2,10 @@
 
 import shlex
 
+from ...core.file_names import quote
 from ...core.ssh import SshMaster
 from ...core.text import t
-from ..git import ENV, GitError
+from ..git import ENV, GitError, unquote
 from ..git_shell import g, rev, run
 from .commits import commit
 from .diff import changes
@@ -35,10 +36,10 @@ def parse_blame(text: str) -> dict:
             elif key == "summary":
                 c["summary"] = value
             elif key == "filename":
-                c["path"] = value
+                c["path"] = unquote(value)
             elif key == "previous":
                 h, _, p = value.partition(" ")
-                c["previous"] = {"hash": h, "path": p}
+                c["previous"] = {"hash": h, "path": unquote(p)}
     return {"commits": commits, "lines": lines}
 
 
@@ -59,9 +60,9 @@ def blame(ssh: SshMaster, folder: str, path: str, at: str = "", lines: tuple[int
         if path.startswith("/") or ".." in path.split("/"):
             raise GitError(t("backend.latex.badPath"))
         cmd = (f"cd {shlex.quote(folder)} && cd \"$(git rev-parse --show-toplevel)\" && {ENV} git blame --porcelain -w "
-               f"{span} {shlex.quote(rev(at))} -- {shlex.quote(path)}")
+               f"{span} {shlex.quote(rev(at))} -- {quote(path)}")
     else:
-        cmd = f"{g(folder)} blame --porcelain -w {span} -- {shlex.quote(relpath(folder, path))}"
+        cmd = f"{g(folder)} blame --porcelain -w {span} -- {quote(relpath(folder, path))}"
     return parse_blame(run(ssh, cmd, timeout=120))
 
 

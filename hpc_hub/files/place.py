@@ -550,7 +550,7 @@ def extract_script(name: str) -> str:
     archive can't be unpacked whole, what came out only goes to free names, and it fails."""
     return PLACE_SH + rf"""
 cd -- "$2" || exit 1
-while IFS= read -r -d '' k && IFS= read -r -d '' v; do set_answer "$k" "$v"; done
+while LC_ALL=C IFS= read -r -d '' k && IFS= read -r -d '' v; do set_answer "$k" "$v"; done
 OTHERS=$3
 new_stage . || exit 1
 BROKE= UNANSWERED=
@@ -594,7 +594,7 @@ names() {
   esac
 }
 n=0; most=$3
-while IFS= read -r p; do
+while LC_ALL=C IFS= read -r p; do
   while case $p in ./*) true;; *) false;; esac; do p=${p#./}; done
   case $p in '') continue;; */) p=${p%/}; up=$p;; */*) up=${p%/*};; *) up=;; esac
   [ "$up" = "$p" ] || ! there "./$p" || found "$p"
