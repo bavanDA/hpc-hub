@@ -9,7 +9,8 @@ import { kept, type Held } from './kept'
 /** What the editor shows. A new version starts a new editor; typing doesn't change it. */
 export type Doc = { path: string; text: string; version: number; line?: number; readOnly: string }  // why, or ''
 /** The file changed on the cluster since it was opened. sha: of the cluster's version now, '' when it is gone. */
-export type Conflict = { path: string; sha: string }
+export type Conflict = { path: string; sha: string
+  discard?: boolean }  // only asks whether to throw your text away
 
 type State = { doc: Doc | null; error: string; dirty: boolean; saving: boolean; conflict: Conflict | null }
 
@@ -24,18 +25,21 @@ export type Docs = ReturnType<typeof openDocs>
 
 export function openDocs(cluster: string, folder: string,
   failed: { save: (e: Error) => void; read: (e: Error, path: string) => void
-    back?: (path: string, text: string) => void }) {
+    back?: (path: string) => (() => void) | void }) {  // says so; answers how to take that away
   let state: State = { doc: null, error: '', dirty: false, saving: false, conflict: null }
   let open: Held | null = null
   let version = 0
   let asked = 0
   let reading: { path: string; line?: number; given?: string } | null = null  // what the last load asked for
   let moved: { n: number; then: Promise<string> } | null = null  // load n goes on under the file's new name
+  let said: { path: string; over: () => void } | null = null  // the message that text from before is back
   const listeners = new Set<() => void>()
   const keyOf = (path: string) => `${cluster}:${path}`
 
+  const quiet = () => { said?.over(); said = null }
   const set = (next: Partial<State>) => {
     state = { ...state, ...next }
+    if (said && (state.doc?.path !== said.path || !state.dirty)) quiet()
     listeners.forEach((fn) => fn())
   }
   const note = (o: Held) => {
@@ -126,7 +130,8 @@ export function openDocs(cluster: string, folder: string,
     const mine = kept.get(keyOf(path))
     if (mine && !fresh) {
       show(mine, line)
-      if (before) failed.back?.(path, before.text)
+      const over = before && failed.back?.(path)
+      if (over) said = { path, over }
       return ''
     }
     if (state.error) set({ error: '' })
@@ -188,6 +193,7 @@ export function openDocs(cluster: string, folder: string,
     stop: () => {
       asked += 1
       reading = null
+      quiet()
     },
     /** The open file has a new path. */
     renamed: (path: string) => {
@@ -206,6 +212,9 @@ export function openDocs(cluster: string, folder: string,
       asked += 1
       set({ doc: null, dirty: false, conflict: null })
     },
+
+    /** Asks before the open file's text is thrown away for the cluster's version. */
+    discard: () => { if (open && unsaved(open)) set({ conflict: { path: open.path, sha: open.sha, discard: true } }) },
 
     // -- after a conflict
     keepEditing: () => set({ conflict: null }),

@@ -4,10 +4,12 @@ import type { OpenedFile } from '../../types/code'
 import { paperDrafts, setPaperDraft } from '../code/drafts'
 
 export type Held = { path: string; text: string; saved: string; sha: string; eol: OpenedFile['eol']; readOnly: string
-  sent: string[] }  // texts whose save got no answer: one of them may be on the cluster
+  sent: string[]  // texts whose save got no answer: one of them may be on the cluster
+  at?: number }  // when it was typed, or last shown
 /** As it is stored: older are texts of earlier runs that weren't shown yet. */
 export type Stored = Held & { older?: Held[] }
 
+const DAYS = 30  // text of a paper you never open again goes after that
 const EVERY = 500  // ms between two copies to the storage while you type
 const WAIT = 1500  // a storage that doesn't answer never keeps a paper, or the closing window, waiting
 
@@ -31,17 +33,20 @@ export async function keepNow(): Promise<void> {
   await soon((found ??= find()).then(() => {  // never over text in the storage that wasn't read yet
     const keys = [...changed]
     changed.clear()
-    return Promise.all(keys.map((key) => {
+    return Promise.all(keys.map(async (key) => {
       const [first, ...older] = [all.get(key) ?? [], back.get(key) ?? []].flat()
-      return setPaperDraft(key, first && { ...first, older })
+      if (await setPaperDraft(key, first && { ...first, older }) === false) changed.add(key)  // again with the next one
     }))
   }))
 }
 
 /** Text of an earlier run of the app, once. Its last save may have arrived without an answer, so it counts as sent. */
 const find = async () => {
+  const now = Date.now()
   for (const [key, { older = [], ...o }] of await paperDrafts()) {
-    back.set(key, [o, ...older].map((x) => ({ ...x, sent: [...x.sent.slice(-4), x.text] })))
+    const list = [o, ...older], stay = list.filter((x) => now - (x.at ?? now) < DAYS * 24 * 3600_000)
+    if (stay.length < list.length) touch(key)
+    if (stay.length) back.set(key, stay.map((x) => ({ ...x, sent: [...x.sent.slice(-4), x.text] })))
   }
 }
 
@@ -49,7 +54,7 @@ export const kept = {
   get: (key: string) => all.get(key),
   /** Every file with unsaved text, also from before. */
   paths: () => [...all, ...[...back].map(([key, [o]]) => [key, o!] as const)],
-  set: (key: string, o: Held) => { all.set(key, o); touch(key) },
+  set: (key: string, o: Held) => { o.at = Date.now(); all.set(key, o); touch(key) },
   delete: (key: string) => { if (all.delete(key)) touch(key) },
   /** Resolves once the text from before is here, or the storage takes too long: then that text waits in back. */
   ready: () => waited ??= soon(found ??= find()),
@@ -57,7 +62,7 @@ export const kept = {
   takeBack: (key: string): Held | undefined => {
     const [o, ...older] = back.get(key) ?? []
     if (!o || all.has(key)) return undefined
-    all.set(key, o)
+    kept.set(key, o)
     if (older.length) back.set(key, older)
     else back.delete(key)
     return o

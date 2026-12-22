@@ -1,10 +1,11 @@
 import { CircleAlert, X } from 'lucide-react'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { useEvent } from '../hooks'
 import { t } from '../i18n'
 import { setDemoLinkNote } from './app/openLink'
 import { inWebDemo } from './app/platform'
+import { setNotKept } from './code/drafts'
 import { errorReport, openReport, type ReportStart } from './report/open'
 import { failureFor } from './report/recent'
 import { ToastContext, type ToastOptions } from './useToast'
@@ -13,7 +14,8 @@ type Toast = { id: number; text: string; reportWith?: ReportStart } & ToastOptio
 
 const SHOWN_MS = 4000
 
-export function ToastProvider({ children }: { children: ReactNode }) {
+/** news: shows what the backend and the storage have to say. A tab's own window doesn't, the main one does. */
+export function ToastProvider({ children, news = true }: { children: ReactNode; news?: boolean }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const drop = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), [])
   const toast = useCallback((text: string, options: ToastOptions = {}) => {
@@ -27,7 +29,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }
     return () => drop(id)
   }, [drop])
-  useEvent<{ message: string }>('notice', ({ message }) => { toast(message, { stay: true }) })  // the backend has news
+  const notices = useRef(new Map<string, () => void>())
+  useEvent<{ message: string; about: string }>('notice', ({ message, about }) => {
+    if (news) notices.current.set(about, toast(message, { stay: true }))
+  })
+  useEvent<{ about: string }>('notice-over', ({ about }) => {  // it isn't true any more
+    notices.current.get(about)?.()
+    notices.current.delete(about)
+  })
+  useEffect(() => {
+    if (!news) return
+    setNotKept(() => toast(t('latex.doc.notKept'), { stay: true }))
+    return () => setNotKept(null)
+  }, [news, toast])
   useEffect(() => {  // a plain browser (design work): ?toast=error shows one
     if ('__TAURI_INTERNALS__' in window || new URLSearchParams(location.search).get('toast') !== 'error') return
     toast('Could not connect: the sign-in was refused.',

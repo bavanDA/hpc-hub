@@ -2,7 +2,8 @@
 // file changed meanwhile.
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false, wait: 0 }))
+const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false, wait: 0,
+  full: false }))
 vi.mock('../../rpc', () => ({
   on: () => () => {},
   call: vi.fn(async (m: string, a: { path: string; text: string; base_sha: string }) => {
@@ -20,27 +21,34 @@ vi.mock('../code/drafts', () => ({
     if (h.wait) await new Promise((ok) => setTimeout(ok, h.wait))
     return found
   },
-  setPaperDraft: async (key: string, held?: object) => { if (held) h.disk.set(key, JSON.stringify(held)); else h.disk.delete(key) },
+  setPaperDraft: async (key: string, held?: object) => {
+    if (h.full) return false
+    if (held) h.disk.set(key, JSON.stringify(held))
+    else h.disk.delete(key)
+    return true
+  },
 }))
 
 const A = '/p/a.tex', B = '/p/b.tex'
-let back: string[] = []
+let back: string[] = [], over: string[] = []
+const say = (path: string) => { back.push(path); return () => over.push(path) }
 /** A new run of the app: nothing is left in memory. */
 async function run(folder = '/p') {
   vi.resetModules()
   h.wait = 0
   const { openDocs } = await import('./openDoc')
   const { keepNow } = await import('./kept')
-  const docs = openDocs('w', folder, { save: () => {}, read: () => {}, back: (path) => back.push(path) })
+  const docs = openDocs('w', folder, { save: () => {}, read: () => {}, back: say })
   await docs.start(`${folder}/a.tex`)
   return { docs, quit: keepNow, type: (text: string) => docs.edit(text, docs.state().doc!.version) }
 }
 
 beforeAll(async () => { await import('./openDoc') }, 60_000)  // the first import can take seconds on a busy computer
 beforeEach(() => {
-  Object.assign(h, { files: { [A]: 'one', [B]: 'two', '/q/a.tex': 'other' }, lost: false })
+  Object.assign(h, { files: { [A]: 'one', [B]: 'two', '/q/a.tex': 'other' }, lost: false, full: false })
   h.disk.clear()
   back = []
+  over = []
 })
 
 it('text that was not saved is back in the next run, in its own paper, and saves', async () => {
@@ -83,7 +91,7 @@ async function early(ms: number) {
   h.wait = ms
   const { openDocs } = await import('./openDoc')
   const { keepNow } = await import('./kept')
-  const docs = openDocs('w', '/p', { save: () => {}, read: () => {}, back: (path) => back.push(path) })
+  const docs = openDocs('w', '/p', { save: () => {}, read: () => {}, back: say })
   void docs.start(A)
   await docs.load(A)
   return { docs, quit: keepNow, type: (text: string) => docs.edit(text, docs.state().doc!.version) }
@@ -115,6 +123,46 @@ it('text from before that comes too late waits for its turn, and what you typed 
   await third.quit()
   expect([third.docs.text(), h.disk.size]).toEqual(['newer', 0])
 }, 10_000)
+it('the message goes once it is no longer true, and Discard asks first', async () => {
+  const first = await run()
+  first.type('mine')
+  await first.quit()
+  const next = await run()
+  expect(over).toEqual([])
+  next.docs.discard()
+  expect([next.docs.state().conflict, next.docs.text(), over]).toEqual([{ path: A, sha: 'sha:one', discard: true }, 'mine', []])
+  next.docs.keepEditing()
+  expect([next.docs.text(), await next.docs.save(), over]).toEqual(['mine', true, [A]])
+})
+it('text nobody opened for 30 days goes, and opening it starts the 30 days again', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const first = await run()
+    first.type('mine')
+    await first.quit()
+    const later = (days: number) => vi.setSystemTime(Date.now() + days * 24 * 3600_000)
+    later(29)
+    const second = await run()
+    expect(second.docs.text()).toBe('mine')
+    await second.quit()
+    later(29)
+    await run('/q').then((other) => other.quit())  // another paper: this one isn't opened
+    expect(h.disk.size).toBe(1)
+    later(2)
+    const last = await run()
+    await last.quit()
+    expect([last.docs.text(), h.disk.size]).toEqual(['one', 0])
+  } finally { vi.useRealTimers() }
+})
+it('text a full storage did not take is tried again', async () => {
+  const first = await run()
+  h.full = true
+  first.type('mine')
+  await first.quit()
+  h.full = false
+  await first.quit()
+  expect((await run()).docs.text()).toBe('mine')
+})
 it('text that was given up, and a deleted file, do not come back', async () => {
   const first = await run()
   first.type('mine')

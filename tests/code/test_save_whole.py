@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -331,8 +332,76 @@ def test_the_text_before_a_killed_save_is_kept_and_told_once(folder):
     cut_ = edit.open_file(LocalShell(), str(f)).cut
     with open(cut_, "rb") as before:
         assert before.read() == b"the old text\n"
+    assert edit.open_file(LocalShell(), str(f)).cut == cut_  # nobody has heard it yet: the answer may have been lost
+    edit.told(LocalShell(), cut_)
     assert edit.open_file(LocalShell(), str(f)).cut == ""
     assert edit.open_file(LocalShell(), str(folder / "other.tex")).cut == ""
+    assert Path(cut_).exists()
+
+
+def test_a_long_save_keeps_its_copy(folder):
+    """Opened while a save has been writing into the file itself for over a minute."""
+    f = folder / "main.tex"
+    f.write_bytes(b"the old text\n")
+    os.link(f, folder / "other.tex")
+    waits = ": > \"$HOME/writes\"; while [ ! -e \"$HOME/go\" ]; do sleep 0.05; done; return 1"
+    slow = KILLED.replace("kill -9 $$", waits)
+    home = folder.parent / "home"
+    p = subprocess.Popen(["bash", "-c", slow + edit.SAVE_SH, "_", str(f), sha(b"the old text\n"), "0", "5",
+                          sha(b"mine\n")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p.stdin.write(b"mine\n")
+    p.stdin.close()
+    end = time.time() + 20
+    while not (home / "writes").exists() and time.time() < end:
+        time.sleep(0.05)
+    [kept] = (home / ".hpc-hub/cut-saves").iterdir()
+    old(kept)
+    assert edit.open_file(LocalShell(), str(f)).cut == ""
+    assert [c.read_bytes() for c in kept.iterdir()] == [b"the old text\n"]
+    (home / "go").touch()  # the write fails: the copy goes back into the file
+    assert p.wait(20) == 1 and f.read_bytes() == b"the old text\n"
+    p.stdout.close()
+    p.stderr.close()
+
+
+def test_a_full_home_folder_uses_the_other_place(folder):
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    os.link(f, folder / "other.tex")
+    full = "cat() { case $old in */cut-saves/*) echo 'No space left' >&2; return 1;; esac; command cat \"$@\"; }\n"
+    r = run(full + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n")
+    assert r.stdout.startswith(b"SAVED") and listing(folder) == {"main.tex": b"mine\n", "other.tex": b"mine\n"}
+    assert not list((folder.parent / "home/.hpc-hub/cut-saves").iterdir())
+
+
+@pytest.mark.skipif(not (shutil.which("flock") and shutil.which("timeout")), reason="needs flock and timeout")
+@pytest.mark.parametrize("python", ["echo hello", "exit 127", "sleep 100"])
+def test_an_odd_python_neither_fails_nor_holds_a_save(folder, tmp_path, python):
+    import fcntl  # not on Windows
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "python3").write_text(f"#!/bin/bash\n{python}\n")
+    (tools / "python3").chmod(0o755)
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    began = time.time()
+    with f.open("r+") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        go = threading.Timer(1, lambda: fcntl.flock(other, fcntl.LOCK_UN))
+        go.start()
+        r = run(edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n",
+                PATH=f"{tools}:{os.environ['PATH']}")
+        go.join()
+    assert r.stdout.split()[:2] == [b"SAVED", sha(b"mine\n").encode()]
+    assert 1 <= time.time() - began < 25  # it waited for the other save, with flock
+
+
+def test_a_struct_py_of_your_own_is_not_run(folder, monkeypatch):
+    (folder / "struct.py").write_text("open('ran', 'w'); print('mine')\n")
+    monkeypatch.chdir(folder)
+    f = folder / "main.tex"
+    f.write_bytes(b"one\n")
+    assert edit.save(LocalShell(), str(f), "mine\n", sha(b"one\n"))["saved"] and not (folder / "ran").exists()
 
 
 def test_a_copy_of_text_that_is_still_there_is_not_told(folder):

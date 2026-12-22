@@ -4044,6 +4044,7 @@
     },
     "doc": {
       "back": "{name} has unsaved text from before the app closed.",
+      "notKept": "Your unsaved text can't be kept on this device, its storage may be full. Save before you close HPC Hub.",
       "couldNotSave": "Could not save: {error}"
     },
     "editorPane": {
@@ -7819,7 +7820,7 @@
       "noWrite": "No write permission",
       "openFailed": "Could not open the file",
       "changedWhileRead": "The file changed while it was read. Open it again",
-      "cutSave": "The last save of {name} was stopped halfway, so check the file. Its text from before that save is in {path}",
+      "cutSave": "A save of {name} was stopped halfway. If you haven't saved it since, check the file. Its text from before is in {path}",
       "saveFailed": "Could not save the file"
     },
     "sessions": {

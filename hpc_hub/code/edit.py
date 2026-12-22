@@ -22,7 +22,7 @@ SHA = '{ sha256sum < "$1" 2>/dev/null || shasum -a 256 < "$1"; } | cut -d" " -f1
 
 # $1 path, $2 limit: "META size mtime writable sha", then the bytes (the end of a big file) as base64. On stderr
 # "CUT path" when a save of the file was killed while it wrote: where the text from before it is
-OPEN_SH = remote_fs.CUT_SH + rf"""
+OPEN_SH = remote_fs.LOCK_SH + remote_fs.CUT_SH + rf"""
 set -o pipefail
 [ -e "$1" ] || {{ echo "No such file" >&2; exit 1; }}
 [ -d "$1" ] && {{ echo "That's a folder" >&2; exit 1; }}
@@ -155,6 +155,12 @@ def open_file(ssh: SshMaster, path: str, limit: int = LIMIT) -> Opened:
     text, eol, lossy, reason = decode(data, size, limit, can_write)
     cut = [line[4:] for line in res.stderr.splitlines() if line.startswith("CUT ")]
     return Opened(path, text, sha, mtime, size, eol, not reason and not lossy, reason, lossy, "\n".join(cut))
+
+
+def told(ssh: SshMaster, cut: str) -> None:
+    """The person knows where the texts of Opened.cut are: the next open doesn't say it again."""
+    places = " ".join(q(f.rsplit("/", 1)[0] + "/told") for f in cut.split("\n"))
+    ssh.run(f"touch -- {places}", timeout=30)
 
 
 def _state(words: list[str]) -> tuple[str, float]:
