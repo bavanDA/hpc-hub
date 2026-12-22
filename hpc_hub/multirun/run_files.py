@@ -293,23 +293,32 @@ AGENT_HEAD = ("#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (ag
               'export PATH="$HOME/.local/bin:$PATH"')
 
 
-def _program(command: str, agent: Agent) -> str:
-    """The agent's program from the command in its settings, a shell word. Only the program: an argument there (a
-    sandbox flag, more allowed tools) is for the chats you watch, and could undo what holds the watcher's agent. When
-    it isn't the agent's own program (env, npx, a shell), the agent's usual name."""
+def _program(command: str, agent: Agent) -> tuple[str, list[str]]:
+    """The agent's program from the command in its settings, a shell word, and the line of agent.sh that says in the
+    watcher's log what of the command is not used. Only the program: an argument there (a sandbox flag, more allowed
+    tools) is for the chats you watch, and could undo what holds the watcher's agent. When it isn't the agent's own
+    program by its name or path (env, npx, a shell, a variable other than $HOME), the agent's usual name."""
     try:
-        first = (shlex.split(command) or [""])[0]
-    except ValueError:  # quiet: a quote left open: no program can be read from it
-        first = ""
-    if "=" in first or agent.id not in first.rpartition("/")[2]:
-        return agent.id
-    return shell_path(first) if first.startswith("~/") else shlex.quote(first)
+        words = shlex.split(command) or [agent.id]
+    except ValueError:  # quiet: a quote left open: no program can be read from it (said in the log)
+        words = [""]
+    first = re.sub(r"^\$(HOME|\{HOME\})/", "~/", words[0])
+    if re.search(r"[=$`]|^~(?!/)", first) or agent.id not in first.rpartition("/")[2]:
+        return agent.id, _said(f"the {agent.name} command in your settings cannot be used by the watcher of a run "
+                               f"(it is not the name or path of {agent.id}): it starts {agent.id}")
+    word = shell_path(first) if first.startswith("~/") else shlex.quote(first)
+    return word, _said(f"the watcher of a run uses the program of the {agent.name} command in your settings, "
+                       "not its arguments") if len(words) > 1 else []
+
+
+def _said(text: str) -> list[str]:
+    return [f"echo {shlex.quote(f'HPC Hub: {text}')} >&2"]
 
 
 def _watcher_codex(s: AgentSettings) -> str:
     """Codex on the prompt in "$1" (on its stdin), in CODEX_SANDBOX. Not ask_all.headless: that one works in your
     folders with your settings, and its -s workspace-write would turn the profile off."""
-    base = _program(s.command, CODEX)
+    base, said = _program(s.command, CODEX)
     args = [base, "--no-daemon", "exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", '"$@"',
             "-c", shlex.quote('web_search="disabled"')]
     for name in CODEX_OFF:
@@ -317,7 +326,7 @@ def _watcher_codex(s: AgentSettings) -> str:
     if s.effort:
         args += ["-c", shlex.quote(f"model_reasoning_effort={s.effort}")]
     line = " ".join([*args, *CODEX_NOTE, "-", '< "$prompt"'])
-    return CODEX_SANDBOX.replace("@CODEX@", base) + "\n" + CODEX_NOTE_SET + line
+    return "\n".join([*said, CODEX_SANDBOX.replace("@CODEX@", base), CODEX_NOTE_SET + line])
 
 
 def agent_script(agent_id: str, settings: AgentSettings) -> str:
@@ -330,11 +339,11 @@ def agent_script(agent_id: str, settings: AgentSettings) -> str:
         agent = CLAUDE
     if agent is CODEX:
         return "\n".join([*AGENT_HEAD, _watcher_codex(settings), ""])
-    s = replace(settings, mode="acceptEdits") if agent is CLAUDE else settings
-    if agent is CLAUDE:
-        s = replace(s, command=f"{_program(s.command, CLAUDE)} {CLAUDE_ALONE} --allowedTools "
-                               f"{shlex.quote(CLAUDE_TOOLS)} --disallowedTools {shlex.quote(CLAUDE_DENIED)}")
-    return "\n".join([*AGENT_HEAD, headless(agent, s, '"$1"'), ""])
+    base, said = _program(settings.command, CLAUDE)
+    s = replace(settings, mode="acceptEdits",
+                command=f"{base} {CLAUDE_ALONE} --allowedTools {shlex.quote(CLAUDE_TOOLS)} "
+                        f"--disallowedTools {shlex.quote(CLAUDE_DENIED)}")
+    return "\n".join([*AGENT_HEAD, *said, headless(agent, s, '"$1"'), ""])
 
 
 def conf(run: dict, cluster_id: str, watcher: str) -> str:

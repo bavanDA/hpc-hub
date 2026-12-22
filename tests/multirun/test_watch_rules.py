@@ -363,3 +363,190 @@ def test_a_hook_of_yours_that_fails_does_not_stop_the_runs_own_notes(w):
     agent_does(w, agent_fixes="")
     watch(w)
     assert "fix.txt" in files_proposed(w) and [e[3] for e in w.events("proposed")] == ["g00"]
+
+
+# what is left out is said, and a job is only sent again with all of its fix or as the agent left it ----------------
+
+def looks(w: World, n: int, **env) -> None:
+    for _ in range(n):
+        watch(w, **env)
+
+
+@pytest.mark.parametrize("does, said", [
+    ("echo mem=2 > new.cfg\n", "new.cfg"),
+    ("mkdir -p .github/workflows; echo x > .github/workflows/a.yml\n", ".github/workflows/a.yml"),
+    ("echo --partition=bigmem > $OUT/opts/g00\n", "sbatch-options"),
+], ids=["ignored", "control", "options"])
+def test_a_fix_that_is_all_left_out_is_not_called_fixed(w, does, said):
+    you_push(w, {".gitignore": "*.cfg\n"})
+    script(w, does)
+    fails_on(w, "bouchet")
+    looks(w, 2)
+    assert said in gave_up(w) and len(w.prompts("wulver")) == 1
+    assert (w.base("wulver") / "fix" / "g00").exists()  # what it did is not lost
+
+
+def test_what_is_left_out_of_a_proposal_is_said(w):
+    you_push(w, {".gitignore": "*.cfg\n"})
+    script(w, "echo x > 'a b;.cfg'; for i in 1 2 3 4 5 6; do echo x > $i.cfg; done\n")
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w)
+    [event] = w.events("proposed")
+    assert "left out: 1.cfg, 2.cfg" in event[4] and "and 2 more" in event[4]
+    assert "left out: 1.cfg" in (w.base("wulver") / "pr-body.md").read_text()
+
+
+def test_a_key_in_the_name_of_a_file_that_is_left_out_is_not_said(w):
+    key = "ghp_" + "a" * 36
+    you_push(w, {".gitignore": "*.cfg\n"})
+    script(w, f"echo x > {key}.cfg\n")
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w)
+    assert key not in w.events("proposed")[0][4] + (w.base("wulver") / "pr-body.md").read_text()
+
+
+def test_a_fix_of_the_size_goes_out_and_says_what_was_left_out(w):
+    you_push(w, {".gitignore": "*.pyc\n"})
+    script(w, "echo x > a.pyc\n")
+    fails_on(w, "bouchet")
+    agent_does(w, agent_opts="--mem=600G\n")
+    watch(w)
+    assert w.shared("opts/g00") == "--mem=600G" and "left out: a.pyc" in w.events("fixed")[0][4]
+
+
+def test_an_agent_that_changed_nothing_says_so(w):
+    fails_on(w, "bouchet")
+    watch(w)
+    assert "nothing was changed" in w.events("fixed")[0][4]
+
+
+@pytest.mark.parametrize("how", ["too-big", "copy-fails", "link"])
+def test_sizes_that_cannot_be_read_are_not_called_fixed(w, how):
+    fails_on(w, "bouchet")
+    agent_does(w, agent_opts="--mem=600G\n")
+    if how == "too-big":
+        script(w, "head -c 90000 /dev/zero | tr '\\0' '#' >> $OUT/opts/g00\n")
+    elif how == "link":
+        script(w, "cp -R $OUT/opts $OUT/o; find $OUT/opts -delete; ln -s o $OUT/opts\n")
+    else:
+        cp = w.fake("wulver") / "bin" / "cp"
+        cp.write_text(f'#!/bin/sh\ncase "$*" in *taken*opts*) exit 1 ;; esac\nexec {shutil.which("cp")} "$@"\n')
+        cp.chmod(0o755)
+    watch(w)
+    assert "sizes" in gave_up(w) and w.shared("opts/g00") == ""
+
+
+def test_sizes_that_cannot_be_written_to_the_runs_files_are_not_called_fixed(w):
+    fails_on(w, "bouchet")
+    agent_does(w, agent_opts="--mem=600G\n")
+    cp = w.fake("wulver") / "bin" / "cp"
+    cp.write_text(f'#!/bin/sh\ncase "$*" in *.hpchub/runs/*/opts/g00) exit 1 ;; esac\nexec {shutil.which("cp")} "$@"\n')
+    cp.chmod(0o755)
+    watch(w)
+    assert "sizes" in gave_up(w)
+
+
+def test_a_merged_proposal_whose_record_cannot_go_is_not_sent_again_and_again(w):
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w)
+    git("--git-dir", str(w.hub), "update-ref", "refs/heads/main", f"refs/heads/{FIX}")
+    (w.fake("wulver") / "pr-state").write_text("MERGED\n")
+    records = w.base("wulver") / "proposed"
+    records.chmod(0o500)
+    try:
+        looks(w, 3)
+    finally:
+        records.chmod(0o700)
+    assert w.events("fixed") == [] and w.log("wulver", "sbatch.log") == ""
+    looks(w, 2)
+    assert len(w.events("fixed")) == 1 and len(w.log("wulver", "sbatch.log").splitlines()) == 1
+
+
+@pytest.mark.parametrize("busy", [False, True], ids=["free", "busy"])
+@pytest.mark.parametrize("fix", ["sizes", "code"])
+def test_an_agent_whose_answer_cannot_be_noted_is_asked_once(w, fix, busy):
+    fails_on(w, "bouchet")
+    agent_does(w, **({"agent_opts": "--mem=600G\n"} if fix == "sizes" else {"agent_fixes": ""}))
+    handled, lock = w.base("wulver") / "handled", w.sync("wulver") / ".git" / "hpchub.lock"
+    script(w, f"chmod 500 {handled}\n" + (f"mkdir {lock}\n" if busy else ""))
+    try:
+        for _ in range(4):
+            watch(w, HPCHUB_LOCK_WAIT=2)
+            if lock.exists():
+                lock.rmdir()
+    finally:
+        handled.chmod(0o700)
+    assert len(w.prompts("wulver")) == 1 and w.events("fixed") == [] and w.log("wulver", "sbatch.log") == ""
+    if fix == "code":  # it went out before that: it waits for you, and is not made again
+        watch(w)
+        assert len(w.prompts("wulver")) == 1 and w.events("proposed")
+    elif not busy:
+        assert "could not be noted" in gave_up(w)
+
+
+def submodule(w: World, name: str) -> None:
+    you = w.tmp / "you"
+    w.push_project("echo\n")
+    (you / name).mkdir(parents=True)
+    git("init", "-q", cwd=you / name)
+    (you / name / "a").write_text("a\n")
+    git("add", "a", cwd=you / name)
+    git("commit", "-qm", "s", cwd=you / name)
+    git("add", name, cwd=you)
+    git("commit", "-qm", "sm", cwd=you)
+    git("push", "-q", cwd=you)
+
+
+def test_no_folder_is_made_through_a_link_in_place_of_a_submodules_parent(w):
+    submodule(w, "ext/sub")
+    out = w.fake("wulver") / "outside"
+    out.mkdir()
+    script(w, f"rmdir ext/sub ext; ln -s {out} ext; echo f > fix2.txt\n")
+    fails_on(w, "bouchet")
+    watch(w)
+    assert list(out.iterdir()) == [] and "submodule" in gave_up(w)
+
+
+def test_a_fix_in_a_submodule_whose_name_git_quotes_is_said_too(w):
+    submodule(w, 's"b\u00e9')
+    script(w, "echo fix > 's\"b\u00e9/a'\n")
+    fails_on(w, "bouchet")
+    watch(w)
+    assert "submodule" in gave_up(w)
+
+
+def test_a_key_in_the_name_of_an_empty_file_is_seen(w):
+    script(w, f"mkdir d; : > d/ghp_{'a' * 36}; echo x > ok\n")
+    fails_on(w, "bouchet")
+    watch(w)
+    assert "key" in gave_up(w) and not on_github(w, FIX, "ok")
+
+
+def test_your_project_is_updated_without_your_hooks_and_with_a_time_limit(w):
+    ran = w.fake("wulver") / "ran"
+    fails_on(w, "bouchet")  # it pushed a change: this cluster's project is behind
+    hook = w.project("wulver") / ".git" / "hooks" / "post-merge"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
+    hook.chmod(0o755)
+    watch(w)
+    assert not ran.exists() and "exit 9" in (w.project("wulver") / "run.slurm").read_text()
+    # every pull of your project in the scripts goes through the wrapper, which has the time limit
+    for name in run_files.SCRIPTS:
+        text = (run_files.BIN / name).read_text(encoding="utf-8")
+        assert not re.search(r"\bgit (-C \S+ )?pull ", re.sub(r"(?m)#.*$|git pull failed", "", text)), name
+
+
+def test_a_job_updates_your_project_without_your_hooks(w):
+    ran = w.fake("bouchet") / "ran"
+    w.push_project("echo new\n")
+    w.change("events.log", "1500 wulver fixed g01 try 1\n")
+    hook = w.project("bouchet") / ".git" / "hooks" / "post-merge"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\ntouch {ran}\n")
+    hook.chmod(0o755)
+    w.mine("bouchet", "g00", "900")
+    assert "new" in w.job("bouchet", "g00", "900").stdout and not ran.exists()

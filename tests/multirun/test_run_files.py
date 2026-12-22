@@ -423,16 +423,34 @@ def test_nothing_of_the_command_but_its_program_reaches_the_watchers_codex(tmp_p
 
 def test_the_watchers_program_may_be_anywhere(tmp_path):
     for command, word in (("'/opt/a b/codex' -s x", "'/opt/a b/codex'"), ("/opt/codex", "/opt/codex"),
-                          ("~/bin/codex-beta", '"$HOME"/bin/codex-beta')):
+                          ("~/bin/codex-beta", '"$HOME"/bin/codex-beta'),
+                          ("$HOME/bin/codex", '"$HOME"/bin/codex'), ('"${HOME}/a b/codex"', '"$HOME"/\'a b/codex\'')):
         text = run_files.agent_script("codex", AgentSettings(command=command))
         assert f"{word} --no-daemon exec" in text and f"$({word} sandbox" in text, command
+        assert ("not its arguments" in text) == ("-s" in command) and "cannot be used" not in text
+
+
+@pytest.mark.parametrize("command", ["module load x && codex", "$TOOLS/codex", "`which codex`", "~jdoe/bin/codex",
+                                     "env X=1 codex", "codex 'open quote"])
+def test_a_command_the_watcher_cannot_use_is_said_in_its_log(tmp_path, command):
+    res, args, _, _ = _watcher_codex(tmp_path, command=command)
+    assert res.returncode == 0 and args and "cannot be used" in res.stderr and command not in res.stderr
+    claude = AgentSettings(command=command.replace("codex", "claude"))
+    assert "cannot be used" in run_files.agent_script("claude", claude)
+
+
+def test_a_plain_command_says_nothing():
+    for command in ("claude", "", "/opt/claude"):
+        assert "in your settings" not in run_files.agent_script("claude", AgentSettings(command=command)), command
 
 
 @pytest.mark.parametrize("extra", ["--dangerously-skip-permissions", "--allowedTools Bash", "--add-dir /",
                                    "--settings /tmp/x.json", "--mcp-config /tmp/x.json"])
 def test_nothing_of_the_command_but_its_program_reaches_the_watchers_claude(extra):
-    assert run_files.agent_script("claude", AgentSettings(command=f"claude {extra}")) == run_files.agent_script(
-        "claude", AgentSettings(command="claude"))
+    text = run_files.agent_script("claude", AgentSettings(command=f"claude {extra}")).splitlines()
+    [said] = [x for x in text if "not its arguments" in x]  # in the watcher's log
+    text.remove(said)
+    assert text == run_files.agent_script("claude", AgentSettings(command="claude")).splitlines()
 
 
 def test_the_watchers_claude_has_only_the_tools_it_needs(tmp_path):

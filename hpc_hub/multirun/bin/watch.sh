@@ -69,7 +69,8 @@ take() {  # take <name in $OUTD> <file> <KB>: a plain file of the agent's, small
   timeout 60 cp -RP "$OUTD/$1" "$2" 2>/dev/null && [ -f "$2" ] && [ ! -L "$2" ]
 }
 
-take_all() {  # take_all: the agent's note and sizes for $JOB, once, into $taken. Nothing reads $OUTD after this
+take_all() {  # take_all: the agent's note and sizes for $JOB, once, into $taken (sizes in opts/, only what SIZES
+  # allows; what is left out of them is named in left). Nothing reads $OUTD after this. 1 when sizes can't be read
   rm -rf "$taken"
   mkdir -p "$taken/opts" || return 1
   if take note.md "$taken/note.md" 200; then
@@ -82,10 +83,32 @@ take_all() {  # take_all: the agent's note and sizes for $JOB, once, into $taken
       echo "(The agent's note is left out: it is not a plain file, or too big.)" > "$taken/note.md"
     fi
   fi
-  if [ -L "$OUTD/opts" ]; then return 0; fi
+  if [ -L "$OUTD/opts" ]; then echo "the-sizes-it-asked-for" >> "$taken/left"; return; fi  # never read through a link
   for j in $JOBS; do
-    take "opts/$j" "$taken/opts/$j" 64 || rm -rf "$taken/opts/$j"
+    if [ "$j" != "$JOB" ] && [ "$APPLY" != true ]; then continue; fi
+    if [ ! -e "$OUTD/opts/$j" ] && [ ! -L "$OUTD/opts/$j" ]; then continue; fi
+    take "opts/$j" "$taken/opts.got" 64 && tr -s ' \t\n' '\n' < "$taken/opts.got" > "$taken/opts.words" || return 1
+    grep -E "$SIZES" "$taken/opts.words" | tr '\n' ' ' | sed 's/ $//' > "$taken/opts/$j" || return 1
+    if grep -vE "$SIZES" "$taken/opts.words" | grep -q .; then echo "other-sbatch-options-of-$j" >> "$taken/left"; fi
   done
+}
+
+left_out() {  # left_out <before>: "<before>left out: <names>" when something the agent left is not in what goes out.
+  # Names on one line, in plain letters (they go into events.log and the pull request), and never a key
+  [ -s "$taken/left" ] || return 0
+  if grep -qaE -e "$KEYS" "$taken/left"; then
+    echo "$1left out: files with what looks like a key in their names"
+    return
+  fi
+  l_n=$(wc -l < "$taken/left" | tr -dc 0-9)
+  l_names=$(head -n 5 "$taken/left" | LC_ALL=C tr -c 'A-Za-z0-9._/\n-' '?' | cut -c1-100 | tr '\n' ' ' |
+    sed 's/ $//; s/ /, /g')
+  if [ "$l_n" -gt 5 ]; then l_names="$l_names and $((l_n - 5)) more"; fi
+  echo "$1left out: $l_names"
+}
+
+can_note() {  # can_note <folder>: files can be written there and taken away again. In ( ): a : that can't write ends sh
+  ( : > "$1/.try" ) 2>/dev/null && rm -f "$1/.try" 2>/dev/null
 }
 
 note_in() {  # the agent's note into the shared notes, under the lock
@@ -96,15 +119,14 @@ note_in() {  # the agent's note into the shared notes, under the lock
 }
 
 opts_in() {  # opts_in <job> <folder>: the sizes the agent wrote in folder for the job (and for the others, when fixes
-  # go to waiting jobs) into the run's files, where every cluster's submit.sh reads them
-  mkdir -p "$R/opts"
+  # go to waiting jobs) into the run's files, where every cluster's submit.sh reads them. 1 when they can't be written
+  mkdir -p "$R/opts" || return 1
   for j in $JOBS; do
     if [ ! -f "$2/$j" ] || [ -L "$2/$j" ] || [ ! -s "$2/$j" ]; then continue; fi  # a plain file, not a link
     if [ "$j" != "$1" ]; then
       if [ "$APPLY" != true ] || [ -n "$(owner "$j")" ] || settled "$j"; then continue; fi
     fi
-    tr -s ' \t\n' '\n' < "$2/$j" | grep -E "$SIZES" | tr '\n' ' ' | sed 's/ $//' > "$BASE/opts.new"
-    if [ -s "$BASE/opts.new" ]; then cp "$BASE/opts.new" "$R/opts/$j"; fi
+    cp "$2/$j" "$R/opts/$j" || return 1
   done
 }
 
@@ -200,13 +222,22 @@ left_in_copy() {  # left_in_copy <start>: what the agent left in $wt, committed 
   # needs (a .nojekyll): Claude leaves some (named 2, or a number) at its start
   no_repositories_in_copy || return 1
   start_=$1
-  cg ls-tree -r "$start_" > "$wtg/tree" 2>/dev/null || return 1
-  sed -n 's/^160000 commit [0-9a-f]*	//p' "$wtg/tree" > "$wtg/submodules"
+  # names as they are (-z), one a line: a line's end inside a name becomes the character 1, and such a submodule can't
+  # be looked at
+  cg ls-tree -r -z "$start_" > "$wtg/tree" 2>/dev/null || return 1
+  tr '\n\000' '\001\n' < "$wtg/tree" | sed -n 's/^160000 commit [0-9a-f]*	//p' > "$wtg/submodules" || return 1
+  if grep -q "$(printf '\001')" "$wtg/submodules"; then return 1; fi
   while IFS= read -r f; do  # empty here: a file in one is not part of this project
+    d=$f
+    while [ "$d" != "${d%/*}" ]; do  # a link in place of a folder above it: nothing is looked at or made through it
+      d=${d%/*}
+      if [ -L "$wt/$d" ]; then return 4; fi
+    done
     if [ -L "$wt/$f" ] || [ -f "$wt/$f" ] || [ -n "$(ls -A "$wt/$f" 2>/dev/null)" ]; then return 4; fi
     mkdir -p "$wt/$f" || return 1
   done < "$wtg/submodules"
   cg add -A >/dev/null 2>&1 || return 1
+  cg ls-files -o -i --exclude-standard --directory -z > "$wtg/ignored" 2>/dev/null || return 1
   set +f  # globbed here only, for the files at the top
   for f in "$wt"/* "$wt"/.[!.]*; do
     if [ ! -f "$f" ] || [ -L "$f" ] || [ -s "$f" ]; then continue; fi
@@ -220,6 +251,8 @@ left_in_copy() {  # left_in_copy <start>: what the agent left in $wt, committed 
     set -- "$@" ":(glob,icase)$n"
     case "$n" in */'**') set -- "$@" ":(glob,icase)${n%/??}" ;; esac
   done
+  cg diff --cached --name-only --no-renames -z "$start_" -- "$@" > "$wtg/control" 2>/dev/null || return 1
+  cat "$wtg/ignored" "$wtg/control" | tr '\n\000' '?\n' >> "$taken/left" || return 1
   cg reset -q "$start_" -- "$@" >/dev/null 2>&1 || return 1
   cg diff --cached --quiet "$start_" -- "$@" >/dev/null 2>&1 || return 1
   cg diff --cached --quiet "$start_" >/dev/null 2>&1
@@ -228,6 +261,9 @@ left_in_copy() {  # left_in_copy <start>: what the agent left in $wt, committed 
     return 1
   if [ -n "$(find "$wtg/change" -size "+$((BIGGEST * 1024))k")" ]; then return 3; fi
   sed -n '/^+/p' "$wtg/change" > "$wtg/added" || return 1
+  # and the names: an empty file has no line of its own there
+  cg diff --cached --name-only --no-renames --diff-filter=d -z "$start_" > "$wtg/names" 2>/dev/null || return 1
+  tr '\000' '\n' < "$wtg/names" >> "$wtg/added" || return 1
   grep -qaE -e "$KEYS" "$wtg/added"
   case $? in 0) return 2 ;; 1) ;; *) return 1 ;; esac
   cg commit -q -m "The fix of $JOB (HPC Hub)" >/dev/null 2>&1
@@ -267,6 +303,8 @@ propose() {  # propose <job> <branch> <your branch> <commit>: the fix branch on 
       echo "It was written from the job's output: read it before you merge. Nothing of it runs on any cluster of"
       echo "the run until you do. The automatic checks this repository has (GitHub Actions, for example) may already"
       echo "run on this branch; the change leaves their own files as they were."
+      p_left=$(left_out "")
+      if [ -n "$p_left" ]; then echo; echo "Not in this change, $p_left"; fi
       if [ -s "$taken/note.md" ]; then
         # as a code block: nobody it names is told, and nothing it links is loaded
         printf "\nThe agent's note:\n\n"
@@ -309,6 +347,10 @@ for JOB in $JOBS; do
   read -r p_branch p_sha p_base p_url < "$BASE/proposed/$JOB" || continue
   p_state=$(answered "$p_branch" "$p_sha" "$p_base" "${p_url:-}")
   [ "$p_state" = OPEN ] && continue
+  if ! can_note "$BASE/proposed"; then  # its record could not be taken away: the same answer would count at each look
+    say "nothing can be written in $BASE/proposed: what you answered to the fix of $JOB waits"
+    continue
+  fi
   if [ "$p_state" = MERGED ]; then
     pg pull -q --ff-only >/dev/null 2>&1 || say "could not update $PROJECT with the fix of $JOB"
   fi
@@ -316,7 +358,11 @@ for JOB in $JOBS; do
   pull || say "git pull failed: going by what this clone has"
   tries=$(fixes "$JOB")
   if [ "$p_state" = MERGED ]; then
-    opts_in "$JOB" "$BASE/proposed/$JOB.opts"
+    if ! opts_in "$JOB" "$BASE/proposed/$JOB.opts"; then
+      say "the sizes of the fix of $JOB could not be written: next time"
+      unlock
+      continue
+    fi
     event fixed "$JOB" "try $((tries + 1)): you merged ${p_url:-$p_branch}"
     if grep -q "^$JOB " "$R/order/$CL" 2>/dev/null; then
       send resubmitted "$JOB" >/dev/null || say "could not send $JOB again: next time"
@@ -360,7 +406,12 @@ for JOB in $todo; do
   wt="$BASE/fix/$JOB"
   wtg="$BASE/fix-git/$JOB"
   taken="$BASE/taken/$JOB"
-  if [ ! -f "$BASE/handled/$at-$id" ]; then
+  if ! can_note "$BASE/handled"; then  # the agent would be asked again at each look
+    say "nothing can be written in $BASE/handled: the failure of $JOB waits"
+    continue
+  fi
+  # a proposal of an earlier look that could not note it in handled/ is there: it is not made again
+  if [ ! -f "$BASE/handled/$at-$id" ] && [ ! -f "$BASE/proposed/$JOB" ]; then
     if [ "$tries" -ge "$FIX_TRIES" ]; then
       lock || continue
       event failed "$JOB" "gave up after $tries fixes"
@@ -369,7 +420,7 @@ for JOB in $todo; do
       unlock
       continue
     fi
-    git -C "$PROJECT" pull -q --ff-only </dev/null >/dev/null 2>&1 || say "could not update $PROJECT"
+    pg pull -q --ff-only >/dev/null 2>&1 || say "could not update $PROJECT"
     yours=$(git -C "$PROJECT" rev-parse --abbrev-ref HEAD 2>/dev/null)
     start=$(git -C "$PROJECT" rev-parse HEAD 2>/dev/null)
     fixb="hpc-hub-fix/$RUN-$JOB-$((tries + 1))"
@@ -392,7 +443,8 @@ for JOB in $todo; do
       echo "  and it runs only once they accept it. Do not push, and make no repository here. Changes to the repository's"
       echo "  automatic checks (.github and the like) or to files for agents are left out. Submodules are empty here and"
       echo "  can't be changed: say so in your note when the fix belongs in one. Files that git-lfs or another git filter"
-      echo "  keeps are here as git stores them: leave those as they are."
+      echo "  keeps are here as git stores them: leave those as they are. New files that .gitignore covers, and new"
+      echo "  empty files at the top, are left out too."
       echo "- If it needs more memory, time or cores, write them as sbatch options on one line (for example"
       echo "  --mem=600G --time=24:00:00) to $OUTD/opts/$JOB. Only --mem, --mem-per-cpu, --time, --cpus-per-task,"
       echo "  --ntasks, --nodes and --tmp count: the queue, account and priority are each cluster's own."
@@ -419,7 +471,7 @@ for JOB in $todo; do
     } > "$p"
     agent "$p" "agent-$JOB-$at-$id" "$wt"
     code=$?
-    take_all || code="kept what it left could not be read"
+    take_all || code="kept the sizes it asked for could not be read"
     if [ "$code" = 0 ]; then
       # what it changed is the proposal, from a branch of its own, never in your folder. When that does not work the
       # copy is kept for you, and the job doesn't go again as it was
@@ -436,15 +488,19 @@ for JOB in $todo; do
           *) code="kept its branch $fixb could not be pushed" ;;
         esac
         [ "$code" = proposed ] || say "$JOB: ${code#kept }"
+      elif [ -s "$taken/left" ] && [ ! -s "$taken/opts/$JOB" ]; then
+        code="kept nothing of its change can go out$(left_out ", ")"
       fi
+    fi
+    if ! { echo "$code" > "$BASE/handled/$at-$id"; } 2>/dev/null && [ "$code" = 0 ]; then
+      code="kept how it ended could not be noted in $BASE/handled"
     fi
     case "$code" in
       "kept "*) ;;
       *) drop_copy ;;
     esac
-    echo "$code" > "$BASE/handled/$at-$id"
   else
-    code=$(cat "$BASE/handled/$at-$id" 2>/dev/null)
+    code=$(cat "$BASE/handled/$at-$id" 2>/dev/null || echo proposed)
   fi
   lock || continue  # the fix stays handled: it goes out next time
   pull || say "git pull failed: going by what this clone has"
@@ -453,12 +509,17 @@ for JOB in $todo; do
     proposed)
       # still there: it waits for you. Gone: you answered it before this could be logged, and 4. logged that
       if read -r p_branch _ _ p_url < "$BASE/proposed/$JOB" 2>/dev/null; then
-        event proposed "$JOB" "try $((tries + 1)) waits for you: ${p_url:-branch $p_branch}"
+        event proposed "$JOB" "try $((tries + 1)) waits for you: ${p_url:-branch $p_branch}$(left_out "; ")"
       fi ;;
     0)
-      opts_in "$JOB" "$taken/opts"
-      event fixed "$JOB" "try $((tries + 1))"
-      if grep -q "^$JOB " "$R/order/$CL" 2>/dev/null; then
+      as_was=""
+      if [ ! -s "$taken/opts/$JOB" ]; then as_was=": nothing was changed for it, it goes again as it was"; fi
+      if ! opts_in "$JOB" "$taken/opts"; then
+        event failed "$JOB" "gave up: the sizes it asked for could not be written to the run's files"
+      else
+        event fixed "$JOB" "try $((tries + 1))$as_was$(left_out "; ")"
+      fi
+      if ! settled "$JOB" && grep -q "^$JOB " "$R/order/$CL" 2>/dev/null; then
         send resubmitted "$JOB" >/dev/null || say "could not send $JOB again: next time"
       fi ;;
     "kept "*) event failed "$JOB" "gave up: ${code#kept }. It is in $wt on $CL" ;;
