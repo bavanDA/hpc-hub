@@ -39,13 +39,8 @@ KEEP_DAYS = 7
 TRASH = ""  # HPC Hub's own trash command, put in by ask_all.py
 GUARD = "~/.claude/hooks/guard.py"
 GUARD_COMMAND = "python3 -I " + GUARD
-# in your home folder: what runs, or says what may run, without anyone being asked; and names that count once made
+# in your home folder: what runs, or says what may run, without anyone being asked
 KEPT = (".hpc-hub", ".local/bin", ".claude", ".codex", ".ssh", ".config/autostart", ".config/systemd", ".config/git")
-DOTS = [".config", ".local", ".ssh", ".claude", ".codex", ".cursor", ".gemini", ".agents", ".gitconfig", ".profile",
-        ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".zshrc", ".zshenv", ".zprofile",
-        ".zlogin", ".cshrc", ".tcshrc", ".login", ".vimrc", ".emacs", ".tmux.conf", ".condarc", ".Rprofile"]
-HUB = ["agent-tasks", "agents", "ask-runs", "asks", "backup", "claude-runs", "desktop", "mailbox", "paper-agent",
-       "projects.json", "runs", "schedules", "size", "skill-repos", "workspace.json"]  # in ~/.hpc-hub
 SIGN_IN = ("env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "forceLoginMethod",
            "forceLoginOrgUUID", "proxyAuthHelper", "modelOverrides")
 # what lets Claude do more or loads what these runs leave out: the mode and the allow list come on the command line,
@@ -202,7 +197,12 @@ def settings_for(cwd):
     out["permissions"] = kept
     out["hooks"] = with_guard(hooks_of(mine))
     answers = os.environ.get("OUT")  # exported only where the agent is told to write its answer there
-    kept["deny"] += home_rules(cwd, answers and os.path.realpath(answers), out)
+    kept["deny"] += home_rules(cwd, answers, out)
+    here = os.environ.get("PWD", cwd)
+    links = [os.path.realpath(answers)] if answers and os.path.realpath(answers) != os.path.abspath(answers) else []
+    links += [here] if here != cwd and os.path.realpath(here) == cwd else []
+    if links:  # Claude wants the path behind a link too, and the folder's as you write it (a linked home)
+        kept["additionalDirectories"] = links
     sandbox = sandbox_of(mine.get("sandbox"), root)
     if sandbox is not None:
         out["sandbox"] = sandbox
@@ -239,27 +239,60 @@ def spelled(path):
     return "/" + re.sub(r"([\\*?\[\]!#])", r"\\\1", path.rstrip("/"))
 
 
+def other(char):
+    """The one character of a pattern that is any but this one, in either case (rules ignore case) and but /."""
+    spans, start = [], ord(" ")
+    for c in sorted({"/", char.lower(), char.upper()}) + ["\U00010000"]:
+        if start < ord(c):
+            spans.append((start, ord(c) - 1))
+        start = ord(c) + 1
+    return "[%s]" % "".join("-".join(chr(x) if chr(x).isalnum() or x > 127 else "\\" + chr(x) for x in span)
+                            for span in spans)
+
+
+def all_but(folder, name, dots=False):
+    """What rules call everything in the folder but that one name, dots: of the names that start with a dot. No rule
+    can leave a name out (Claude reads ! and ^ as characters), so: what differs from it in the first character, or in
+    the second, ..., what ends sooner, and what goes on."""
+    start = 1 if dots else 0
+    at = [spelled(folder) + spelled("/" + name[:i])[1:] if i else spelled(folder) + "/" for i in range(len(name) + 1)]
+    longer = at[-1] + other("/") + "*"
+    return [at[i] + other(name[i]) + "*" for i in range(start, len(name))] + at[start + 1:-1] + [longer]
+
+
 def home_rules(cwd, out, settings):
     """Deny rules for what is run later, or says what may run, without anyone being asked, where the run's folder
     holds it: in a run in your home folder everything there whose name starts with a dot. out: the folder for the
     answers, which may lie in one of those. It stays open, but for what HPC Hub has put in it."""
     home = os.path.realpath(os.path.expanduser("~"))
-    way = os.path.relpath(out, home).split("/") if out and within(out, home) else []
-    way = way if way and way[0].startswith(".") else []
-    above, paths, at = cwd == home or within(home, cwd), set(), home
-    for name in way if above else []:  # no rule can leave one folder out: its neighbours are named instead
-        names = [n for n in names_in(at) if n[0] == "."] + DOTS if at == home else names_in(at) + HUB
-        paths.update(os.path.join(at, n) for n in names if n != name)
-        at = os.path.join(at, name)
+    given = os.path.abspath(out) if out else ""  # by its own path: a folder on the way may be a link to another disk
+    real = os.path.realpath(out) if out else ""
+    own = os.path.abspath(os.path.expanduser("~"))
+    way = next((os.path.relpath(p, h) for p, h in ((given, own), (given, home), (real, home))
+                if p.startswith(h.rstrip("/") + "/.")), "")
+    above, paths, open_ = cwd == home or within(home, cwd), set(), [(home, way)] if way else []
     if not above:
+        open_ = []
         paths.update(p for p in (os.path.join(home, n) for n in KEPT) if cwd == p or within(p, cwd))
-    if way and way[0] == ".hpc-hub":
-        paths.update(os.path.join(out, n) for n in names_in(out) if n not in ("proposed", "opts"))
-    paths.update(p for p in programs(settings) if within(p, cwd) and not (out and (p == out or within(out, p))))
+        paths.update([cwd] if any(within(cwd, os.path.join(home, n)) for n in KEPT[1:]) else [])
+    if way.split("/")[0] == ".hpc-hub":
+        paths.update(os.path.join(p, n) for p in (os.path.join(home, way), real) for n in names_in(p)
+                     if n not in ("proposed", "opts"))
+    for p in programs(settings):
+        if (p == cwd or within(p, cwd)) and p != real:
+            if real and within(real, p):
+                open_.append((p, os.path.relpath(real, p)))
+            else:
+                paths.add(p)
+    rules = [spelled(p) for p in sorted(paths)] + ([] if way or not above else ["~/.*"])
+    for at, rest in open_:
+        for name in rest.split("/"):
+            rules += all_but(at, name, dots=at == home)
+            at = os.path.join(at, name)
     # rules ignore case, and claude.md is Claude's answer in Ask all: only then not CLAUDE.md in every folder below
-    texts = [spelled(cwd) + "/CLAUDE.md"] + ([] if out and within(out, cwd) else [spelled(cwd) + "/**/CLAUDE.md"])
-    return ["Edit(%s)" % p for p in (["~/.*/**"] if above and not way else [])
-            + ["%s/**" % spelled(p) for p in sorted(paths) if "\n" not in p] + (texts if "\n" not in cwd else [])]
+    inside = real and (within(real, cwd) or within(given, cwd))
+    texts = [spelled(cwd) + "/CLAUDE.md"] + ([] if inside else [spelled(cwd) + "/**/CLAUDE.md"])
+    return ["Edit(%s)" % p for p in [r + "/**" for r in rules] + texts if "\n" not in p]
 
 
 def within(real, folder):
@@ -363,9 +396,10 @@ def write(path, text):
 
 
 def lines_of(command):
+    """Its exit code and what it says, not from the run's folder: git would read that one's settings."""
     try:
         res = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
-                             timeout=20)
+                             timeout=20, cwd="/")
     except (OSError, subprocess.SubprocessError):  # quiet: can't be asked here
         return None
     return (res.returncode, res.stdout + res.stderr)
