@@ -218,7 +218,7 @@ describe('the chat feels live', () => {
 
   it('what arrives while you watch rises in; the history never does', () => {
     expect(view).toContain('seen.current = arrive(seen.current,')
-    expect(view).toContain("state.waiting ? null : state.events)")
+    expect(view).toContain("state.waiting ? null : landed)")
     expect(view).toContain("rises(seen.current!, id) && !swapped.current.has(id) ? ' chat-in' : ''")
     expect(view).toContain('<Row key={it.id} it={it} rise={rise(it.id)} />')
     expect(view).toContain('<ToolCard t={it} rise={rise} />')
