@@ -187,7 +187,7 @@ def restore(ssh: SshMaster, folder: str, version: str) -> dict:
         prefix = ""
     else:
         prefix = run(ssh, f"{G} rev-parse --show-prefix").removesuffix("\n")
-    there = feed(ssh, files_now.THERE, [root, version])
+    there = files_now.said(feed(ssh, files_now.THERE, [root, version]))[1:]
     if also or there:
         before = files_now.keep(ssh, root, "Before restoring", also + there)
     else:

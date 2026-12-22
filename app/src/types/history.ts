@@ -90,7 +90,8 @@ export type GitJob = { id: string; cluster: string; folder: string; kind: 'switc
 export type SwitchDone = { branch: string; from: string; brought: number; kept: number; back: '' | 'back' | 'kept' }
 export type SyncDone = { done: true; push: boolean; branch: string; pulled: number; pulled_by: string
   pushed: number; back: number
-  kept: number; version: string }  // changes that are only in a saved version, and its name
+  kept: number; version: string  // changes that are only in a saved version, and its name
+  written: string }  // other text of yours that is in no file now: the names of its saved versions, or ""
 
 export type Who = { hash: string; subject: string; author: string }
 /** What one side has of a file that is settled as a whole: it was deleted there, or it isn't lines of text. */

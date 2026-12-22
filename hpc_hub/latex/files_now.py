@@ -42,6 +42,19 @@ inway() {
   done
 }
 
+# A git repository of its own (a clone, a submodule) that the file $1 would go in, or take the place of: its folder in
+# $tmp/repo. git puts nothing of it in a tree, so no version can hold its files and none may be touched.
+nested() {
+  p=$1
+  while case $p in */*) p=${p%/*} ;; *) false ;; esac; do
+    if [ -e "$p/.git" ]; then printf '%s\0' "$p" > "$tmp/repo"; return 0; fi
+  done
+  if [ -d "$1" ] && [ ! -L "$1" ] && [ -n "$(find "./$1" -name .git -print -quit | tr '\n' ' ')" ]; then
+    printf '%s\0' "$1" > "$tmp/repo"
+  fi
+}
+repo() { [ ! -s "$tmp/repo" ] || { printf 'repo\0'; cat -- "$tmp/repo"; exit 0; }; }
+
 # The trees of the files now. $tmp/cand: the names git is about to write that it doesn't have now. Sets $now (the
 # files git has), $mine (those, and what is in the way, listed in $tmp/way) and $all (new files too). The index is a
 # copy with its own times (cp -p: git trusts a file older than the index), your index stays as it is. It fails when a
@@ -59,11 +72,15 @@ trees() {
   if [ -s "$tmp/unseen" ]; then git update-index -z --no-assume-unchanged --stdin < "$tmp/unseen" || return 1; fi
   git -c core.safecrlf=false add -u || return 1
   now=$(git write-tree) || return 1
-  while IFS= read -r -d '' c; do [ -z "$c" ] || inway "$c"; done < "$tmp/cand" | sort -zu > "$tmp/way"
+  while IFS= read -r -d '' c; do [ -z "$c" ] || { nested "$c"; inway "$c"; }; done < "$tmp/cand" | sort -zu > "$tmp/way"
+  repo
   if [ -s "$tmp/way" ]; then
     size=$(xargs -0 stat -c %s -- < "$tmp/way" | awk '{ s += $1 } END { printf "%.0f", s }')
     [ "$size" -le WAY_MOST ] || { IFS= read -r -d '' f < "$tmp/way"; printf 'big\0%s\0' "$f"; exit 0; }
     xargs -0 git --literal-pathspecs -c core.safecrlf=false add -f -- < "$tmp/way" || return 1
+    # git adds some files without a word that it didn't: what the tree doesn't hold is never taken off the disk
+    xargs -0 git --literal-pathspecs ls-files -z -- < "$tmp/way" | sort -zu | cmp -s -- - "$tmp/way" ||
+      { echo "git could not keep a copy of every file in the way" >&2; return 1; }
   fi
   mine=$(git write-tree) || return 1
   git ls-files -z -o --exclude-standard -- . SKIP | xargs -0 -r sh -c \
@@ -91,26 +108,46 @@ keep() {
     git update-ref -m "$2" "$ref" "$kept"
 }
 
+# staged NAME BRANCH: text that is only staged, in no file (staged, then changed again or deleted), as a version of its
+# own; its id in $held
+staged() {
+  held=
+  if [ -n "$({ git diff-index -z --cached --no-renames --name-only HEAD; git diff-files -z --no-renames --name-only
+      } | sort -z | uniq -zd | tr '\0' '\n')" ] && s=$(git write-tree 2> /dev/null); then
+    keep "$s" "$1 (staged)" "$2" "$(git rev-parse HEAD)" && held=$kept
+  fi
+}
+
 up_empty() {
   d=$1
   while case $d in */*) d=${d%/*} ;; *) false ;; esac; do rmdir -- "$d" 2> /dev/null || return 0; done
 }
 
-# The files in $tmp/way off the disk, once a tree holds them, with the folders that leaves empty
+# The files in $tmp/way off the disk, once a tree holds them, with the folders that leaves empty. One that is a folder
+# by now (git made it, going back) isn't the file any more.
 clear_way() {
   while IFS= read -r -d '' f; do
+    [ ! -d "$f" ] || [ -L "$f" ] || continue
     rm -f -- "$f" || return 1
     up_empty "$f"
   done < "$tmp/way"
 }
 
-# A lock left by a git that was killed blocks every later one: gone when it is old, "busy" when it may be in use
+# A lock left by a git that was killed blocks every later one. It goes only when that git is surely gone: it was yours,
+# the disk is this computer's own (on a shared one another computer's git may hold it), and no git of yours runs here
+# (one that waits for its editor holds the lock for hours). Otherwise "busy", with the lock's name.
 unlock() {
   l=$gd/index.lock
   [ -e "$l" ] || return 0
-  [ $(($(date +%s) - $(stat -c %Y -- "$l"))) -gt 120 ] || { printf 'busy\0'; exit 0; }
-  rm -f -- "$l"
+  if [ -O "$l" ] && [ $(($(date +%s) - $(stat -c %Y -- "$l"))) -gt 120 ] && own_disk && no_git; then
+    rm -f -- "$l"
+  else printf 'busy\0%s\0' "$l"; exit 0; fi
 }
+own_disk() {
+  case $(stat -f -c %T -- "$gd") in ext2/ext3 | ext4 | xfs | btrfs | tmpfs | zfs | f2fs) ;; *) return 1 ;; esac
+  case $(ps -p 1 -o comm= 2> /dev/null) in systemd | init) ;; *) return 1 ;; esac  # a container sees only its own
+}
+no_git() { runs=$(ps -u "$(id -u)" -o comm= 2> /dev/null) && [ -n "$runs" ] && ! grep -Eq '(^|/)git' <<< "$runs"; }
 """.replace("WAY_MOST", str(WAY_MOST)).replace("SKIP", SKIP).replace("BIG", BIG).replace("BUILD", BUILD)
 
 HEAD = START + NOW + IDENTITY + "\n"
@@ -123,10 +160,12 @@ printf 'kept\0%s\0' "$kept"
 """.replace("BRANCH", BRANCH)
 
 # Files on the disk where a version has one that git doesn't have now, and that an automatic version leaves out
-# (ignored, a build file, too big): the version of the files now must hold them. Arg: the version
+# (ignored, a build file, too big): the version of the files now must hold them. "files", then each. Arg: the version
 THERE = HEAD + r"""
 git diff -z --no-renames --name-only --diff-filter=A HEAD "$1" > "$tmp/new" || exit 1
-while IFS= read -r -d '' f; do inway "$f"; done < "$tmp/new" | sort -zu > "$tmp/way"
+while IFS= read -r -d '' f; do nested "$f"; inway "$f"; done < "$tmp/new" | sort -zu > "$tmp/way"
+repo
+printf 'files\0'
 export GIT_INDEX_FILE="$tmp/index"  # an automatic version starts from the last commit, not from what is staged
 git read-tree HEAD || exit 1
 while IFS= read -r -d '' f; do
@@ -153,9 +192,28 @@ printf 'restored\0'
 """.replace("SKIP", SKIP)
 
 
+class Refused(GitError):
+    """A script looked, and stopped before it touched a file or git."""
+
+
+class Moved(Refused):
+    """The branch, its commits or a rebase are no longer what the sync made of them."""
+
+
+def said(out: list[str]) -> list[str]:
+    """What a script answered, or why it stopped before it touched anything."""
+    what = out[0] if out else ""
+    if what == "busy":
+        raise Refused(t("backend.latex.sync.gitBusy", file=out[1]))
+    if what == "big":
+        raise Refused(t("backend.latex.sync.inTheWay", file=out[1]))
+    if what == "repo":
+        raise Refused(t("backend.latex.sync.nestedRepo", folder=out[1]))
+    if what == "moved":
+        raise Moved(t("backend.latex.sync.movedOnClean"))
+    return out
+
+
 def keep(ssh: SshMaster, root: str, kind: str, also: list[str]) -> str:
     """A saved version of the files now, with the files `also` in it whatever git ignores. Its id."""
-    said = feed(ssh, KEEP, [root, kind], also)
-    if said[0] == "big":
-        raise GitError(t("backend.latex.sync.inTheWay", file=said[1]))
-    return said[1]
+    return said(feed(ssh, KEEP, [root, kind], also))[1]

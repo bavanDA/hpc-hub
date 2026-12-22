@@ -4298,6 +4298,7 @@
           "one": "{done}, your {n} change is back",
           "other": "{done}, your {n} changes are back"
         },
+        "alsoWritten": "{done}. Text of yours that is in no file now is in Saved versions, as \"{version}\".",
         "changesKept": {
           "one": "{done}. {n} of your changes could not go back in the files. It is in Saved versions, as \"{version}\".",
           "other": "{done}. {n} of your changes could not go back in the files. They are in Saved versions, as \"{version}\"."
@@ -4341,7 +4342,7 @@
         "didNotWork": "It did not work",
         "stoppedKept": "Stopped. Your changes are in Saved versions.",
         "stopped": "Stopped. Everything is back as it was.",
-        "stoppedWritten": "Stopped. What you wrote meanwhile is in Saved versions, as \"{version}\"."
+        "stoppedWritten": "Stopped. Text of yours that is in no file now is in Saved versions, as \"{version}\"."
       },
       "historyTab": {
         "selectedText": "the selected text in {file}",
@@ -4867,7 +4868,7 @@
         "theyDeleted": "{theirs} deleted this file.",
         "notText": "Not a text file ({kb} KB).",
         "link": "A link to another place.",
-        "wholeTip": "Pick one: the file can't be mixed..",
+        "wholeTip": "Pick one: the file can't be mixed.",
         "lineWillRead": "Line {line} will read",
         "linesWillRead": "Lines {from} to {to} will read",
         "cameWith": "{theirs}'s change came in with \"{subject}\"."
@@ -7293,7 +7294,12 @@
         "lost": "The connection broke. Your changes are safe. Press Try again to finish, or Stop to put everything back.",
         "stillChanging": "Something keeps changing your files. Try again when it is done.",
         "inTheWay": "{file} is in the way of a file with that name that comes in, and too big to put aside. Move or rename it first.",
-        "gitBusy": "git is still busy with this paper, or was just cut off. Try again in 2 minutes.",
+        "nestedRepo": "A file would go in {folder}, which is a git repository of its own, so nothing was changed. Move or rename that folder first.",
+        "movedOn": "The branch or its commits changed outside HPC Hub since this began, so HPC Hub left everything as it is now. Your changes from before are in Saved versions of {branch}, as \"{version}\".",
+        "movedOnClean": "The branch or its commits changed outside HPC Hub since this began, so HPC Hub left everything as it is now.",
+        "alsoKept": "Text of yours that is in no file now is in Saved versions, as \"{version}\". {error}",
+        "changedNow": "{file} changed just now. Look at it again, then choose.",
+        "gitBusy": "git is at work in this paper, or was cut off here: {file} is there. Try again when it is done. If no git runs here any more, delete that file in a terminal first.",
         "wroteSince": "{file} changed while this was open. Press Stop: what you wrote is kept in Saved versions.",
         "noCommitYet": "This paper has no commit yet. Commit first.",
         "pushWhere": "Your branch {branch} follows {target} on GitHub. Where should your commits go?",

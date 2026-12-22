@@ -15,6 +15,11 @@ export function switchedText(target: string, r: SwitchDone): string {
 }
 
 export function syncedText(r: SyncDone): string {
+  const said = cameText(r)
+  return r.written ? t('latex.history.jobText.alsoWritten', { done: said.replace(/\.$/, ''), version: r.written }) : said
+}
+
+function cameText(r: SyncDone): string {
   const done = r.push ? (r.pushed ? tn('latex.history.jobText.pushed', r.pushed) : t('latex.history.jobText.nothingToPush'))
     : (r.pulled ? tn('latex.history.jobText.got', r.pulled) : t('latex.history.jobText.upToDate'))
   if (r.kept) return tn('latex.history.jobText.changesKept', r.kept, { done, version: r.version })

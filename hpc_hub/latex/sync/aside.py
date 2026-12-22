@@ -2,12 +2,62 @@
 holds all of them first, and nothing written since is written over: a file that can't take its change stays as it is,
 and the change stays in the saved version."""
 
+import hashlib
+
 from ...core.ssh import SshMaster
-from ...core.text import t
-from ..files_now import HEAD
-from ..git import GitError
+from ...files.remote_fs import REPLACE_SH
+from ..files_now import HEAD, said
 from ..git_shell import feed
 from .record import ASIDE, ORIG
+
+BY = "pull (HPC Hub)"  # who moved a branch, in git's own log of it: what the app did is told from what you did
+
+# stands COMMIT BRANCH IN: how git stands next to what the sync made of it, in $is, and the branch's last commit in
+# $tip. COMMIT: the one the branch was on when the sync began; IN: the one that came in ("" when not known).
+# ours: on the branch, and only the sync moved it; rebase: in the sync's own rebase; added: as either of them, with
+# commits the sync didn't make; other: another branch, or another rebase or merge. Only from the first two can the
+# branch go back to COMMIT without losing a commit.
+STANDS = r"""
+export GIT_REFLOG_ACTION="BY"
+by_us() { case $(git log -g -1 --format=%gs "$1" -- 2> /dev/null) in "BY"*) ;; *) return 1 ;; esac; }
+stands() {
+  is=other ref=refs/heads/$2 going=
+  tip=$(git rev-parse -q --verify "$ref") || return 0
+  kept_tip=
+  if [ "$tip" = "$1" ] || { by_us "$ref" && [ "$(git rev-parse -q --verify "$ref@{1}")" = "$1" ]; }; then
+    kept_tip=yes
+  fi
+  on=$(git symbolic-ref -q HEAD)
+  head=$(git rev-parse -q --verify HEAD)
+  for d in "$gd/rebase-merge" "$gd/rebase-apply"; do [ ! -d "$d" ] || going=$d; done
+  if [ -n "$going" ]; then
+    if [ -s "$going/head-name" ]; then  # not there yet when git was killed as it began
+      [ "$(cat "$going/head-name")" = "$ref" ] || return 0
+      [ ! -s "$going/orig-head" ] || [ "$(cat "$going/orig-head")" = "$1" ] || return 0
+      [ -z "$3" ] || [ ! -s "$going/onto" ] || [ "$(cat "$going/onto")" = "$3" ] || return 0
+    fi
+    is=added
+    if [ -n "$kept_tip" ] && { [ "$on" = "$ref" ] || [ "$head" = "$1" ] || [ "$head" = "$3" ] || by_us HEAD; }; then
+      is=rebase
+    fi
+    return 0
+  fi
+  for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do [ ! -e "$gd/$f" ] || return 0; done
+  if [ "$on" != "$ref" ]; then  # on no branch: only where the sync's own rebase was cut off as it ended
+    [ -n "$on" ] || [ -z "$kept_tip" ] || ! by_us HEAD || is=ours
+    return 0
+  fi
+  is=added
+  [ -z "$kept_tip" ] || is=ours
+}
+moved() { printf 'moved\0'; exit 0; }
+""".replace("BY", BY)
+
+# How git stands, and the branch's last commit. Args: as stands
+LOOK = HEAD + STANDS + r"""
+stands "$@"
+printf '%s\0%s\0' "$is" "$tip"
+"""
 
 # The names git may write that it doesn't have now: files that are new in what comes in, files your own commits had
 # for a while, and files you took out of git or replaced by a folder. $1: the commit you are on, $2: what comes in
@@ -18,31 +68,40 @@ COMING = r"""
 } > "$tmp/cand" && trees || exit 1
 """
 
+# Still where the sync began: on the branch $1, on the commit $2, with no other git at work
+STILL = r"""
+unlock
+[ "$(git symbolic-ref -q HEAD)" = "refs/heads/$1" ] && [ "$(git rev-parse HEAD)" = "$2" ] || moved
+"""
+
 # Args: the commit you are on, the ref with what comes in, the version's name, your branch
-PUT = HEAD + COMING + r"""
-if [ "$mine" = "$(git rev-parse "$1^{tree}")" ]; then printf 'clean\0'; exit 0; fi
-# text only staged, in no file (staged, then changed again or deleted): a version of its own
-if [ -n "$({ git diff-index -z --cached --no-renames --name-only "$1"; git diff-files -z --no-renames --name-only
-    } | sort -z | uniq -zd | tr '\0' '\n')" ] && staged=$(git write-tree 2> /dev/null); then
-  keep "$staged" "$3 (staged)" "$4" "$1" || exit 1
-fi
+PUT = HEAD + STANDS + STILL.replace("$1", "$4").replace("$2", "$1") + COMING + r"""
+staged "$3" "$4" || exit 1
+if [ "$mine" = "$(git rev-parse "$1^{tree}")" ] && [ -z "$held" ]; then printf 'clean\0'; exit 0; fi
 keep "$all" "$3" "$4" "$1" || exit 1
 aside=$(git commit-tree "$mine" -p "$1" -m "Put aside") &&
   git update-ref ORIG "$1" && git update-ref ASIDE "$aside" || exit 1
-printf 'put\0%s\0%s\0' "$aside" "$(git diff -z --no-renames --name-only "$1" "$aside" | tr -dc '\0' | wc -c)"
+n=$(git diff -z --no-renames --name-only "$1" "$aside" | tr -dc '\0' | wc -c)
+printf 'put\0%s\0%s\0%s\0' "$aside" "$n" "$held"
 """.replace("ORIG", ORIG).replace("ASIDE", ASIDE)
 
 # The files as the last commit has them, if they still are what was put aside. Args: the commit you are on, the ref
-# with what comes in, what was put aside
-CLEAR = HEAD + COMING + r"""
+# with what comes in, what was put aside, your branch
+CLEAR = HEAD + STANDS + STILL.replace("$1", "$4").replace("$2", "$1") + COMING + r"""
 [ "$mine" = "$(git rev-parse "$3^{tree}")" ] || { printf 'changed\0'; exit 0; }
 git reset -q  # unstaged first: a file only staged stays, as a new file
 clear_way && git reset -q --hard || exit 1
 printf 'clear\0'
 """
 
-LIST = HEAD + r"""
+# What is to come back, next to what came in. First the version with text only staged since, or "". Args: the commit
+# you were on, what was put aside, your branch, the version's name
+LIST = HEAD + STANDS + r"""
 unlock
+stands "$1" "$3" ""
+[ "$is" = ours ] || [ "$is" = added ] || moved
+staged "$4" "$3" || exit 1
+printf '%s\0' "$held"
 git reset -q
 git diff-tree -r -z --no-renames --no-abbrev "$1" "$2" || exit 1
 printf '\0'
@@ -105,28 +164,36 @@ done
 """
 
 # Everything back as it was before the pull. What was written since is kept as a version first. Args: the commit you
-# were on, your branch, what was put aside ("" for none), the tree of the files when it paused ("" if it didn't)
-UNDO = HEAD + r"""
+# were on, your branch, what was put aside ("" for none), the tree of the files when it paused ("" if it didn't), the
+# commit that came in
+UNDO = HEAD + STANDS + r"""
 unlock
+going_back() { stands "$1" "$2" "$5"; [ "$is" = ours ] || [ "$is" = rebase ] || moved; }
+going_back "$@"
 git diff -z --no-renames --name-only --diff-filter=A HEAD "$1" > "$tmp/cand" && trees || exit 1
 kept= put=
 if [ -n "$3" ]; then put=$(git rev-parse "$3^{tree}") || exit 1; fi
-if [ "$mine" != "$put" ] && { [ -s "$tmp/way" ] || { [ "$now" != "$put" ] && [ "$now" != "$4" ] &&
+if [ "$mine" != "$put" ] && { [ "$mine" != "$now" ] || { [ "$now" != "$put" ] && [ "$now" != "$4" ] &&
     [ "$now" != "$(git rev-parse "HEAD^{tree}")" ]; }; }; then
   keep "$all" "Before stopping" "$2" "$1" || exit 1
 fi
+wrote=$kept
+staged "Before stopping" "$2" || exit 1
+going_back "$@"  # a commit made just now
 if [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]; then
   git rebase --abort > /dev/null 2>&1 || git rebase --quit > /dev/null 2>&1
 fi
 [ -z "$2" ] || [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$2" ] || git symbolic-ref HEAD "refs/heads/$2" || exit 1
 clear_way && git reset -q --hard "$1" || exit 1
-printf 'undone\0%s\0' "$kept"
+printf 'undone\0%s\0%s\0' "$wrote" "$held"
 """
 
 # Stop once the pull is done: the files with a spot (the names given) as they came in, what was written since kept as
-# a version first. Args: your branch, the tree of the files when it paused
-LEAVE = HEAD + r"""
+# a version first. Args: your branch, the tree of the files when it paused, the commit you were on
+LEAVE = HEAD + STANDS + r"""
 unlock
+stands "$3" "$1" ""
+[ "$is" = ours ] || [ "$is" = added ] || moved
 : > "$tmp/cand"
 trees || exit 1
 kept=
@@ -143,6 +210,7 @@ trees && printf '%s\0' "$now"
 # One file as one side has it: FILE MODE BLOB ("" for none), with $1 "git" also in git's index (a pull's clash). Then
 # the other side's MODE BLOB and your branch: a file that is neither (you wrote in it since) is kept as a version.
 SETTLE = HEAD + WRITE + r"""
+kept=
 one "$5" "$6" "$2" || exit 1
 if exists "$2" && ! as_one "$2"; then
   one "$3" "$4" "$2" || exit 1
@@ -155,6 +223,17 @@ if [ "$1" = git ]; then
   git update-index --force-remove -- "$2" || exit 1
   [ -z "$4" ] || git update-index --add --cacheinfo "$3" "$4" "$2" || exit 1
 fi
+printf 'settled\0%s\0' "$kept"
+"""
+
+# A file with new text (the one field given), when it still is the one the text was made from. Args: the file, the
+# sha256 of that one, "git" to put it in git's index too
+TEXT = HEAD + REPLACE_SH + r"""
+IFS= read -r -d '' new <&3 || { echo "Only part of the text arrived" >&2; exit 1; }
+[ "$(sha256sum < "$1")" = "$2  -" ] || { printf 'changed\0'; exit 0; }
+printf %s "$new" | replace_file "$1" || exit 1
+[ "$3" != git ] || lit add -f -- "$1" || exit 1
+printf 'written\0'
 """
 
 # For each blob given: "binary" or "text", its size, and the start of a text
@@ -173,28 +252,26 @@ LINK, REPOSITORY = "120000", "160000"
 Entry = tuple[str, str] | None  # a file in a commit: its mode and blob
 
 
-def said(out: list[str]) -> list[str]:
-    """What a script answered; the error for a lock another git holds, or for too much in the way."""
-    if out and out[0] == "busy":
-        raise GitError(t("backend.latex.sync.gitBusy"))
-    if out and out[0] == "big":
-        raise GitError(t("backend.latex.sync.inTheWay", file=out[1]))
-    return out
+def look(ssh: SshMaster, st: dict) -> tuple[str, str]:
+    """How git stands (see STANDS), and the last commit of the sync's branch."""
+    how, tip = feed(ssh, LOOK, [st["root"], st["orig"], st["branch"], st.get("came", "")])
+    return how, tip
 
 
 def put(ssh: SshMaster, st: dict) -> int:
-    """Keep the changes as a saved version and in st["aside"]; no file is touched yet. How many there are."""
-    st.update(aside="", changes=0)
+    """Keep the changes as a saved version and in st["aside"]; no file is touched yet. How many there are. st["held"]:
+    the version with text that was only staged, or ""."""
+    st.update(aside="", changes=0, held="")
     out = said(feed(ssh, PUT, [st["root"], st["orig"], st["up"], st["version"], st["branch"]]))
     if out[0] == "clean":
         return 0
-    st.update(aside=out[1], changes=int(out[2]))
+    st.update(aside=out[1], changes=int(out[2]), held=out[3])
     return st["changes"]
 
 
 def clear(ssh: SshMaster, st: dict) -> bool:
     """Take the changes put aside out of the files; False when the files changed since."""
-    return said(feed(ssh, CLEAR, [st["root"], st["orig"], st["up"], st["aside"]]))[0] == "clear"
+    return said(feed(ssh, CLEAR, [st["root"], st["orig"], st["up"], st["aside"], st["branch"]]))[0] == "clear"
 
 
 def tree(ssh: SshMaster, st: dict) -> str:
@@ -213,8 +290,9 @@ def _raw(fields: list[str]) -> dict[str, tuple[Entry, Entry]]:
 def bring(ssh: SshMaster, st: dict, plain: bool = False) -> dict:
     """Your changes back in the files, on top of what came in. {files: the ones with spots to settle, whole: [{path,
     mine, theirs}] to settle as a whole (deleted on one side, or not text), kept: the ones that stay in the saved
-    version only}. It can run again after it was cut off. plain: nothing is left to settle, it is kept instead."""
-    got = said(feed(ssh, LIST, [st["root"], st["orig"], st["aside"]]))
+    version only, held: a version with text only staged since}. It can run again after it was cut off. plain: nothing
+    is left to settle, it is kept instead."""
+    held, *got = said(feed(ssh, LIST, [st["root"], st["orig"], st["aside"], st["branch"], st["version"]]))
     first = got.index("")
     second = got.index("", first + 1)
     mine, came, moved = _raw(got[:first]), _raw(got[first + 1:second]), got[second + 1:]
@@ -255,24 +333,34 @@ def bring(ssh: SshMaster, st: dict, plain: bool = False) -> dict:
             (files if how == "spots" else kept).append(path)
     if plain:
         whole, kept = [], kept + [w["path"] for w in whole]
-    return {"files": files, "whole": whole, "kept": kept}
+    return {"files": files, "whole": whole, "kept": kept, "held": held}
 
 
 def undo(ssh: SshMaster, st: dict) -> dict:
-    """Your commits and your changes as they were. {written: the version with what was written since, or "";
+    """Your commits and your changes as they were. {written: the names of the versions with text that is in no file now;
     kept: files whose change is only in the saved version}."""
-    out = said(feed(ssh, UNDO, [st["root"], st["orig"], st.get("branch", ""), st["aside"], st.get("left", "")]))
-    return {"written": out[1], "kept": bring(ssh, st, plain=True)["kept"] if st["aside"] else []}
+    out = said(feed(ssh, UNDO, [st["root"], st["orig"], st["branch"], st["aside"], st.get("left", ""),
+                                st.get("came", "")]))
+    written = [name for name, made in (("Before stopping", out[1]), ("Before stopping (staged)", out[2])) if made]
+    return {"written": written, "kept": bring(ssh, st, plain=True)["kept"] if st["aside"] else []}
 
 
 def leave(ssh: SshMaster, st: dict) -> str:
     """The files with spots as they came in; the version with what was written since the pause, or ""."""
-    return said(feed(ssh, LEAVE, [st["root"], st["branch"], st.get("left", "")], st.get("files", [])))[1]
+    return said(feed(ssh, LEAVE, [st["root"], st["branch"], st.get("left", ""), st["orig"]],
+                     st.get("files", [])))[1]
 
 
-def settle(ssh: SshMaster, st: dict, path: str, side: Entry, other: Entry, staged: bool) -> None:
-    feed(ssh, SETTLE, [st["root"], "git" if staged else "", path, *(side or ("", "")), *(other or ("", "")),
-                       st["branch"]])
+def settle(ssh: SshMaster, st: dict, path: str, side: Entry, other: Entry, staged: bool) -> bool:
+    """The file as one side has it. True when it held text of neither, now in a version "Before settling"."""
+    return bool(said(feed(ssh, SETTLE, [st["root"], "git" if staged else "", path, *(side or ("", "")),
+                                        *(other or ("", "")), st["branch"]]))[1])
+
+
+def write(ssh: SshMaster, st: dict, path: str, was: bytes, new: bytes, staged: bool) -> bool:
+    """The file with new text; False, and nothing written, when it is no longer what was read."""
+    return feed(ssh, TEXT, [st["root"], path, hashlib.sha256(was).hexdigest(), "git" if staged else ""],
+                [new.decode("utf-8", "surrogateescape")])[0] == "written"
 
 
 def peek(ssh: SshMaster, root: str, sides: list[Entry]) -> list[dict]:

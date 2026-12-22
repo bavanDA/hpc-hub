@@ -3,20 +3,22 @@
 import posixpath
 import shlex
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from ...core import applog
 from ...core.ssh import SshMaster
 from ...core.text import Text, message, t, tn
 from ...files import remote_fs
 from .. import github
+from ..files_now import Moved, Refused
 from ..git import ENV, GitError
 from ..git_shell import LostConnection, feed, g, marks, run
 from . import aside
 from .record import clear, load, save, where
 from .spots import resolve
 from .status import status, unmerged, why
-from .stop import stop
+from .stop import listed, release
 
 Step = Callable[[str], None]
 
@@ -39,9 +41,42 @@ def start(ssh: SshMaster, folder: str, push: bool, step: Step, to: str = "") -> 
             return status(ssh, folder) or {}
         if st["stage"] in ("push", "back"):
             return go_on(ssh, folder, step)
-        stop(ssh, folder)  # the last one was cut off in the pull: everything back, then again
-    st = _look(ssh, folder, push, to)
-    return _pull(ssh, st, step)
+        with _minding(ssh, st):  # the last one was cut off in the pull: everything back, then again
+            _undo(ssh, st)
+    written = st["written"] if st else []
+    with _minding(ssh, {"written": written}):
+        st = {**_look(ssh, folder, push, to), "written": written}
+    with _minding(ssh, st):
+        return _pull(ssh, st, step)
+
+
+def _one_line(e: Exception) -> str:
+    """What an error says, git's own words cut to the reason."""
+    said = message(e)
+    return said if isinstance(said, Text) else why(said)
+
+
+@contextmanager
+def _minding(ssh: SshMaster, st: dict) -> Iterator[None]:
+    """An error says where text is that is in no file any more. A sync whose branch or commits changed outside the
+    app ends here, with everything as it is."""
+    try:
+        yield
+    except Moved as e:
+        raise GitError(release(ssh, st)) from e
+    except GitError as e:
+        if isinstance(e, LostConnection) and st.get("aside"):
+            e.args = (t("backend.latex.sync.lost"),)
+        if st["written"] and getattr(message(e), "key", "") != "backend.latex.sync.alsoKept":
+            e.args = (t("backend.latex.sync.alsoKept", error=_one_line(e), version=listed(st["written"])),)
+        raise
+
+
+def _undo(ssh: SshMaster, st: dict) -> None:
+    """Everything as it was before the pull, and the sync is over; st["written"] names what is not in the files."""
+    end = aside.undo(ssh, st)
+    st["written"] = [*st["written"], *([st["version"]] if end["kept"] else []), *end["written"]]
+    clear(ssh, st)
 
 
 def _look(ssh: SshMaster, folder: str, push: bool, to: str) -> dict:
@@ -80,8 +115,9 @@ def _look(ssh: SshMaster, folder: str, push: bool, to: str) -> dict:
         up = f"refs/remotes/{remote}/{branch}"
     return {"push": push, "root": root, "git_dir": gitdir, "branch": branch, "remote": remote, "up": up,
             "upstream": up.removeprefix("refs/remotes/"), "into": into, "tracking": tracking, "orig": head,
-            "aside": "", "stage": "aside", "paused": False, "changes": 0, "pulled": 0, "pulled_by": "",
-            "pulled_at": 0, "pushed": 0, "said": "", "files": [], "whole": [], "kept": [], "left": "",
+            "aside": "", "stage": "aside", "paused": False, "changes": 0, "tip": "", "came": "",
+            "written": [], "pulled": 0, "pulled_by": "", "pulled_at": 0, "pushed": 0, "said": "",
+            "files": [], "whole": [], "kept": [], "left": "",
             "remember": to == "upstream" and into != own,
             "version": "Before push" if push else "Before getting the latest"}
 
@@ -95,6 +131,10 @@ def _run(ssh: SshMaster, command: str) -> subprocess.CompletedProcess:
     if res.returncode == 255:
         raise LostConnection(res.stderr.strip() or t("backend.latex.sync.noAnswer"))
     return res
+
+
+def _has(ssh: SshMaster, st: dict, ref: str) -> bool:
+    return _run(ssh, f"{g(st['root'])} rev-parse -q --verify {shlex.quote(ref)}").returncode == 0
 
 
 def _pull(ssh: SshMaster, st: dict, step: Step) -> dict:
@@ -111,14 +151,16 @@ def _pull(ssh: SshMaster, st: dict, step: Step) -> dict:
         def reach(error):
             return t("backend.latex.sync.couldNotReach", remote=st["remote"], error=error)
         raise github.explain(ssh, st["root"], st["remote"], said, reach) or GitError(reach(error))
-    if ssh.run(f"{G} rev-parse -q --verify {up}", timeout=30).returncode != 0:  # a new branch: nothing to pull
+    if not _has(ssh, st, st["up"]):  # a new branch: nothing to pull
         return _push(ssh, st, step)
     m = marks()
     p = m.parts(run(ssh, f"{G} rev-list --count HEAD..{up}; echo {m.sep}; {G} rev-list --count {up}..HEAD; "
-                         f"echo {m.sep}; {G} log -1 --format={shlex.quote(m.fmt('%an{FS}%ct'))} {up}"), 3)
+                         f"echo {m.sep}; {G} log -1 --format={shlex.quote(m.fmt('%an{FS}%ct{FS}%H'))} {up}"), 3)
     incoming, ahead = int(p[0].strip() or 0), int(p[1].strip() or 0)
     who = p[2].strip("\n").split(m.fs)
-    st.update(pulled=incoming, pulled_by=who[0] if len(who) == 2 else "", pulled_at=int(who[1]) if len(who) == 2 else 0)
+    if len(who) == 3:
+        st.update(pulled_by=who[0], pulled_at=int(who[1]), came=who[2])
+    st["pulled"] = incoming
     if not incoming:
         return _push(ssh, st, step)  # your changes stay where they are
     try:
@@ -132,7 +174,12 @@ def _pull(ssh: SshMaster, st: dict, step: Step) -> dict:
             if res.returncode != 0:
                 raise GitError(t("backend.latex.sync.notIn", error=why(res.stderr)))
     except LostConnection as e:
+        if st["stage"] == "aside":  # no file was touched yet: nothing to finish or to put back
+            clear(ssh, st)
         raise GitError(t("backend.latex.sync.lost")) from e
+    except Refused:  # no file was touched, so what is in them stays
+        clear(ssh, st)
+        raise
     except Exception as e:
         _put_back(ssh, st, e)
         raise
@@ -140,27 +187,35 @@ def _pull(ssh: SshMaster, st: dict, step: Step) -> dict:
 
 
 def _put_aside(ssh: SshMaster, st: dict, step: Step) -> None:
-    for _ in range(3):
-        n = aside.put(ssh, st)
-        if n:
-            step(tn("backend.latex.sync.putAside", n))
-        st["stage"] = "pull"
-        save(ssh, st)
-        if not n or aside.clear(ssh, st):
-            return
-        st["stage"] = "aside"  # something wrote in the files just now: a new copy
-    raise GitError(t("backend.latex.sync.stillChanging"))
+    written = st["written"]
+    try:
+        for _ in range(3):
+            n = aside.put(ssh, st)
+            if n:
+                step(tn("backend.latex.sync.putAside", n))
+            # noted before the files are touched, so that a later try says it too
+            st.update(stage="pull", written=[*written, *([f"{st['version']} (staged)"] if st["held"] else [])])
+            save(ssh, st)
+            if not st["aside"] or aside.clear(ssh, st):
+                return
+            st["stage"] = "aside"  # something wrote in the files just now: a new copy
+        raise Refused(t("backend.latex.sync.stillChanging"))
+    except Refused:
+        st["written"] = written  # nothing was taken out
+        raise
 
 
 def _put_back(ssh: SshMaster, st: dict, error: Exception) -> None:
     """Everything as it was, after an error in the pull."""
     try:
         if load(ssh, st["root"]):
-            aside.undo(ssh, st)
+            _undo(ssh, st)
         clear(ssh, st)
+    except Moved:
+        raise
     except Exception as e:  # noqa: BLE001 (the first error is the one to say, with where the changes are)
         getattr(ssh, "log", applog.note)(f"Sync: putting everything back in {st['root']} failed: {message(e)}")
-        raise GitError(_waiting(st, message(error))) from error
+        raise GitError(_waiting(st, _one_line(error))) from error
 
 
 def _waiting(st: dict, error: str | Text) -> Text:
@@ -168,9 +223,18 @@ def _waiting(st: dict, error: str | Text) -> Text:
         else t("backend.latex.sync.notBackClean", error=error)
 
 
+def _note(ssh: SshMaster, st: dict) -> None:
+    """Note where the sync stands once your changes are out of the files."""
+    try:
+        save(ssh, st)
+    except GitError as e:
+        raise GitError(_waiting(st, _one_line(e))) from e
+
+
 def _git(st: dict, args: str) -> str:
-    return (f"cd {shlex.quote(st['root'])} && LC_ALL=C {ENV} GIT_EDITOR=true GIT_REFLOG_ACTION='pull (HPC Hub)' "
-            f"git -c merge.conflictStyle=diff3 {args}")
+    # with git's own log of the branch on: aside.STANDS reads in it who moved the branch
+    return (f"cd {shlex.quote(st['root'])} && LC_ALL=C {ENV} GIT_EDITOR=true GIT_REFLOG_ACTION='{aside.BY}' "
+            f"git -c core.logAllRefUpdates=true -c merge.conflictStyle=diff3 {args}")
 
 
 WHERE = aside.HEAD + r"""
@@ -199,7 +263,7 @@ def _replay(ssh: SshMaster, st: dict, args: str) -> bool:
 
 def _pause(ssh: SshMaster, st: dict) -> dict:
     st.update(paused=True, left=aside.tree(ssh, st))
-    save(ssh, st)
+    _note(ssh, st)
     return status(ssh, st["root"]) or {}
 
 
@@ -207,23 +271,28 @@ def _push(ssh: SshMaster, st: dict, step: Step) -> dict:
     G, up, remote = g(st["root"]), shlex.quote(st["up"]), shlex.quote(st["remote"])
     if not st["push"]:
         return _back(ssh, st, step)
-    known = ssh.run(f"{G} rev-parse -q --verify {up}", timeout=30).returncode == 0
-    count = f"{up}..HEAD" if known else f"HEAD --not --remotes={remote}"
+    if not st["tip"]:  # the commit to push: the branch may be another one, or have more of them, by the next try
+        st["tip"] = aside.look(ssh, st)[1]
+    tip = shlex.quote(st["tip"])
+    known = _has(ssh, st, st["up"])
+    count = f"{up}..{tip}" if known else f"{tip} --not --remotes={remote}"
     ahead = int(run(ssh, f"{G} rev-list --count {count}").strip() or 0) or (0 if known else 1)
     if ahead:
         if st["aside"]:
             st["stage"] = "push"
-            save(ssh, st)
+            _note(ssh, st)
         step(tn("backend.latex.sync.pushYour", ahead))
-        track = "" if st["tracking"] else "-u"
         try:
-            res = _run(ssh, github.net(st["root"], f"push -q {track} {remote} HEAD:{shlex.quote(st['into'])}"))
+            res = _run(ssh, github.net(st["root"], f"push -q {remote} {tip}:{shlex.quote(st['into'])}"))
         except LostConnection as e:
             raise GitError(t("backend.latex.sync.lost")) from e
         if res.returncode != 0:
             st["said"] = res.stderr.strip() or t("backend.latex.sync.pushFailed")
         else:
             st["pushed"] = ahead
+            if not st["tracking"]:  # what push -u does for a branch
+                key = shlex.quote("branch." + st["branch"])
+                run(ssh, f"{G} config {key}.remote {remote} && {G} config {key}.merge {shlex.quote(st['into'])}")
             if st["remember"]:
                 ssh.run(f"{G} config {shlex.quote('branch.' + st['branch'] + '.hpcHubPush')} upstream", timeout=30)
     return _back(ssh, st, step)
@@ -233,13 +302,16 @@ def _back(ssh: SshMaster, st: dict, step: Step) -> dict:
     if st["aside"]:
         step(t("backend.latex.sync.bringBack"))
         st.update(stage="back", paused=False)
-        save(ssh, st)
+        _note(ssh, st)
         try:
             st.update(aside.bring(ssh, st))
-            if st["files"] or st["whole"]:
-                return _pause(ssh, st)
+        except Moved:
+            raise
         except GitError as e:
-            raise GitError(_waiting(st, message(e))) from e
+            raise GitError(_waiting(st, _one_line(e))) from e
+        st["written"] += [f"{st['version']} (staged)"] if st["held"] else []
+        if st["files"] or st["whole"]:
+            return _pause(ssh, st)
     return _end(ssh, st)
 
 
@@ -260,7 +332,7 @@ def _end(ssh: SshMaster, st: dict) -> dict:
                        else t("backend.latex.sync.nothingPushed", error=error))
     return {"done": True, "push": st["push"], "branch": st["branch"], "pulled": st["pulled"],
             "pulled_by": st["pulled_by"], "pushed": st["pushed"], "back": st["changes"] - kept, "kept": kept,
-            "version": st["version"] if kept else ""}
+            "version": st["version"] if kept else "", "written": listed(st["written"])}
 
 
 def settle(ssh: SshMaster, folder: str, path: str, picks: list[dict]) -> dict | None:
@@ -270,6 +342,13 @@ def settle(ssh: SshMaster, folder: str, path: str, picks: list[dict]) -> dict | 
         raise GitError(t("backend.latex.sync.nothingToSettle"))
     if path.startswith("/") or ".." in path.split("/"):
         raise GitError(t("backend.latex.badPath"))
+    with _minding(ssh, st):
+        if aside.look(ssh, st)[0] == "other":
+            raise Moved(t("backend.latex.sync.movedOnClean"))
+        return _settle(ssh, folder, st, path, picks)
+
+
+def _settle(ssh: SshMaster, folder: str, st: dict, path: str, picks: list[dict]) -> dict | None:
     pull = st["stage"] == "pull"
     now = [s for s in (status(ssh, folder) or {}).get("spots", []) if s["path"] == path]
     if now and "whole" in now[0]:
@@ -277,16 +356,16 @@ def settle(ssh: SshMaster, folder: str, path: str, picks: list[dict]) -> dict | 
         if take not in ("mine", "theirs"):
             raise GitError(t("backend.latex.sync.pickEverySpot"))
         sides = unmerged(ssh, st)[path] if pull else next(w for w in st["whole"] if w["path"] == path)
-        aside.settle(ssh, st, path, sides[take], sides["theirs" if take == "mine" else "mine"], pull)
+        if aside.settle(ssh, st, path, sides[take], sides["theirs" if take == "mine" else "mine"], pull):
+            st["written"].append("Before settling")
         st["whole"] = [w for w in st["whole"] if w["path"] != path]
         save(ssh, st)
         return status(ssh, folder)
-    full = posixpath.join(st["root"], path)
+    was = remote_fs.read_bytes(ssh, posixpath.join(st["root"], path))
     # bytes that aren't UTF-8 go back as they were
-    text = remote_fs.read_bytes(ssh, full).decode("utf-8", "surrogateescape")
-    remote_fs.write_bytes(ssh, full, resolve(text, picks).encode("utf-8", "surrogateescape"))
-    if pull:
-        run(ssh, f"{g(st['root'])} add -- {shlex.quote(':(top,literal)' + path)}")
+    new = resolve(was.decode("utf-8", "surrogateescape"), picks).encode("utf-8", "surrogateescape")
+    if not aside.write(ssh, st, path, was, new, pull):
+        raise GitError(t("backend.latex.sync.changedNow", file=path))
     return status(ssh, folder)
 
 
@@ -307,9 +386,24 @@ def go_on(ssh: SshMaster, folder: str, step: Step) -> dict:
     st = load(ssh, folder)
     if not st:
         raise GitError(t("backend.latex.sync.nothingToContinue"))
+    if not st.get("paused") and st["stage"] in ("aside", "pull"):
+        return _again(ssh, folder, st, step)
+    with _minding(ssh, st):
+        how, tip = aside.look(ssh, st)
+        pushed_on = st["tip"] and ssh.run(f"{g(st['root'])} merge-base --is-ancestor "
+                                          f"{shlex.quote(st['tip'])} {shlex.quote(tip)}",
+                                          timeout=30).returncode == 0
+        if how == "other" or (st["stage"] != "pull" and (how == "rebase" or (st["tip"] and not pushed_on))):
+            raise Moved(t("backend.latex.sync.movedOnClean"))
+        return _go_on(ssh, folder, st, step)
+
+
+def _again(ssh: SshMaster, folder: str, st: dict, step: Step) -> dict:
+    return start(ssh, folder, st["push"], step, "upstream" if st["tracking"] else "own")
+
+
+def _go_on(ssh: SshMaster, folder: str, st: dict, step: Step) -> dict:
     if not st.get("paused"):
-        if st["stage"] in ("aside", "pull"):
-            return start(ssh, folder, st["push"], step, "upstream" if st["tracking"] else "own")
         return _push(ssh, st, step) if st["stage"] == "push" else _back(ssh, st, step)
     if (status(ssh, folder) or {}).get("spots"):
         raise GitError(t("backend.latex.sync.settleFirst"))
@@ -327,6 +421,6 @@ def go_on(ssh: SshMaster, folder: str, step: Step) -> dict:
     elif ssh.run(f"{g(st['root'])} merge-base --is-ancestor {shlex.quote(st['up'])} HEAD", timeout=30).returncode != 0:
         st["paused"] = False  # someone ended git's rebase in a terminal, without what came in: again from the start
         save(ssh, st)
-        return go_on(ssh, folder, step)
+        return _again(ssh, folder, st, step)
     st["paused"] = False
     return _push(ssh, st, step)

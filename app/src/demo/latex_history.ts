@@ -508,7 +508,7 @@ export const answers: Record<string, unknown> = {
       const pushed = push ? ahead : 0
       if (push) ahead = 0
       fetched = now()
-      return { ok: true, result: { done: true, push, branch, pulled: 0, pulled_by: '', pushed, back: 0, kept: 0, version: '' } }
+      return { ok: true, result: { done: true, push, branch, pulled: 0, pulled_by: '', pushed, back: 0, kept: 0, version: '', written: '' } }
     })
   },
   'latex.git_sync_state': () => paused,
@@ -518,9 +518,9 @@ export const answers: Record<string, unknown> = {
     paused = null
     return job('push', [['Push your 1 commit', 900], ...(n ? [['Bring your changes back', 200]] as [string, number][] : [])],
       async () => { const pushed = ahead; ahead = 0; fetched = now()
-        return { ok: true, result: { done: true, push: true, branch, pulled: 1, pulled_by: 'asmith', pushed, back: n, kept: 0, version: '' } } })
+        return { ok: true, result: { done: true, push: true, branch, pulled: 1, pulled_by: 'asmith', pushed, back: n, kept: 0, version: '', written: '' } } })
   },
-  'latex.git_sync_stop': () => { paused = null; return { stopped: true, kept: false, written: '' } },
+  'latex.git_sync_stop': () => { paused = null; return { stopped: true, kept: false, written: '', said: '' } },
   'latex.git_saved': async () => { await setup(); return savedVersions },
   'latex.git_saved_setting': ({ mode }: { mode: GitState['saved'] }) => (savedSetting = mode),
   'latex.git_restore': async ({ version }: { version: string }) => {

@@ -115,8 +115,8 @@ export function useSync({ where, commits, onSave, onPause, onFiles, refresh, set
   const stop = async () => {
     setSettling(true)
     try {
-      const r = await git<{ stopped: boolean; kept: boolean; written: string }>('sync_stop', where)
-      toast(r.written ? t('latex.history.sync.stoppedWritten', { version: r.written }) : r.kept ? t('latex.history.sync.stoppedKept') : t('latex.history.sync.stopped'))
+      const r = await git<{ stopped: boolean; kept: boolean; written: string; said: string }>('sync_stop', where)
+      toast(r.said ? r.said : r.written ? t('latex.history.sync.stoppedWritten', { version: r.written }) : r.kept ? t('latex.history.sync.stoppedKept') : t('latex.history.sync.stopped'))
     } catch (e) {
       toast(lastLine((e as Error).message), { kind: 'error' })
     } finally {

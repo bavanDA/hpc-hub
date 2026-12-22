@@ -5,7 +5,7 @@ import { busyLabel, switchedText, switchSteps, syncedText } from './jobText'
 
 const done = (r: Partial<SwitchDone>): SwitchDone => ({ branch: 'main', from: 'draft', brought: 0, kept: 0, back: '', ...r })
 const synced = (r: Partial<SyncDone>): SyncDone =>
-  ({ done: true, push: true, branch: 'main', pulled: 0, pulled_by: '', pushed: 0, back: 0, kept: 0, version: '', ...r })
+  ({ done: true, push: true, branch: 'main', pulled: 0, pulled_by: '', pushed: 0, back: 0, kept: 0, version: '', written: '', ...r })
 
 describe('switchSteps', () => {
   it('lists the safe copy and the fetch only when they happen', () => {
@@ -44,6 +44,10 @@ describe('syncedText with changes that stayed out', () => {
   it('names the saved version they are in, and never says they are back', () => {
     expect(syncedText(synced({ push: false, pulled: 1, back: 2, kept: 1, version: 'Before getting the latest' })))
       .toBe('Got 1 new commit. 1 of your changes could not go back in the files. It is in Saved versions, as "Before getting the latest".')
+  })
+  it('names the versions with text that is in no file any more', () => {
+    expect(syncedText(synced({ push: false, pulled: 1, back: 1, written: 'Before stopping' })))
+      .toBe('Got 1 new commit, your 1 change is back. Text of yours that is in no file now is in Saved versions, as "Before stopping".')
   })
 })
 

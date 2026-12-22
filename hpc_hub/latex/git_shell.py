@@ -31,7 +31,8 @@ def g(folder: str) -> str:
 def run(ssh: SshMaster, script: str, timeout: float = 120) -> str:
     res = ssh.run(script, timeout=timeout)
     if res.returncode != 0:
-        raise GitError(res.stderr.strip() or res.stdout.strip() or t("backend.latex.gitFailed"))
+        said = res.stderr.strip() or res.stdout.strip() or t("backend.latex.gitFailed")
+        raise LostConnection(said) if res.returncode == 255 else GitError(said)
     return res.stdout
 
 
