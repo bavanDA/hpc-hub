@@ -647,7 +647,7 @@ def test_a_terminal_waits_for_a_free_session(busy):
 @pytest.mark.skipif(sys.platform == "win32", reason="the login shells of a server")
 @pytest.mark.parametrize("shell", ["bash", "tcsh", "zsh"])
 def test_a_login_shell_that_greets_or_isnt_bash_changes_nothing(sshd, tmp_path, shell):
-    """What the shell's start file prints isn't the command's output, on stdout or stderr, and bash reads the command."""
+    """What the shell's start file prints isn't the command's output, and bash reads the command."""
     if not shutil.which(shell):
         pytest.skip(f"no {shell} here")
     greets = tmp_path / "greets"

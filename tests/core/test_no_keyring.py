@@ -33,8 +33,8 @@ def none_here(request, tmp_path, monkeypatch):
             pytest.skip("no dbus-daemon here")
         conf = tmp_path / "bus.conf"  # a bus of the test's own that can start no service
         conf.write_text('<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>'
-                        '<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/>'
-                        '<allow own="*"/>'
+                        '<policy context="default"><allow send_destination="*" eavesdrop="true"/>'
+                        '<allow eavesdrop="true"/><allow own="*"/>'
                         '</policy></busconfig>')
         bus = subprocess.Popen(["dbus-daemon", f"--config-file={conf}", "--nofork", "--print-address=1"],
                                stdout=subprocess.PIPE, text=True)

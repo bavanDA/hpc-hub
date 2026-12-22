@@ -555,7 +555,8 @@ def test_a_restarted_backend_finds_the_keeper_with_a_stale_cached_token(keeper, 
     assert live is not None and live["token"] == server.token
 
 
-@pytest.mark.parametrize("why, said", [(errno.ENOSPC, "backend.core.diskFull"), (errno.EACCES, "backend.ssh.keeperSlow")])
+@pytest.mark.parametrize("why, said", [(errno.ENOSPC, "backend.core.diskFull"),
+                                       (errno.EACCES, "backend.ssh.keeperSlow")])
 def test_a_helper_that_cant_start_on_a_full_disk_says_the_disk_is_full(tmp_path, monkeypatch, why, said):
     """It ends at once when it can't write its state; that read "took too long to start"."""
     def write(fd):
