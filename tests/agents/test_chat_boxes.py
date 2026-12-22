@@ -61,3 +61,11 @@ def test_a_question_under_a_real_chat_is_not_a_box(name):
         got = seen(name, "\n".join([*rows[:top], "› do it", "", *QUESTION[:end]]) + "\n")
         assert not got["box"], end
     assert got["ask"]
+
+
+def test_a_box_drawn_in_claudes_themes_is_not_its_box():
+    rows = (Path(__file__).with_name("screens") / "claude-theme.txt").read_text(encoding="utf-8").rstrip().split("\n")
+    last = max(i for i, ln in enumerate(rows) if ln.startswith("  Syntax theme: "))
+    box = ["\u2500" * 80, "\u276f next", "\u2500" * 80, "  \u23f8 plan mode on (shift+tab to cycle)"]
+    got = chat_view.parse_screen("\n".join([*rows[:last], *box, *rows[last:]]) + "\n")
+    assert not got["box"] and not got.get("at") and not got["busy"]
