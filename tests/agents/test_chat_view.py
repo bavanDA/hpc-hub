@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hpc_hub.agents import chat_view
+from hpc_hub.agents import chat_ask, chat_view
 from hpc_hub.core.text import t
 
 SID = "3f2a9c1e-0000-4000-8000-000000000001"
@@ -471,7 +471,7 @@ def test_claudes_sign_in_page_is_a_sign_in_the_view_sends_to_the_terminal():
                         " Paste code here if prompted >"])
     s = chat_view.parse_screen(screen)
     assert s["ask"] == {"question": "Claude needs you to sign in", "detail": "", "options": [], "permission": False,
-                        "menu": True, "signIn": True}
+                        "menu": True, "signIn": True, "pane": chat_ask.rows_of(screen.split("\n"))}
     assert not s["box"] and not s["busy"]
 
 

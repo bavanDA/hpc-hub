@@ -126,6 +126,21 @@ def test_stop_and_keys_go_to_codex(hub, monkeypatch):
     assert chat.background("wulver", CODEX) == {"moved": False}
 
 
+@pytest.mark.parametrize("tab, page", [
+    (CLAUDE, " Use the url below to sign in (c to copy)\n\nhttps://claude.com/x\n\n Paste code here if prompted >"),
+    (CODEX, "Follow these steps to sign in with ChatGPT using device code authorization:\n\n   3WOO-LO095"),
+    ("hpchub-agy-1700001-143000", "Open the URL below in your browser:\nhttps://example.com/x\nauthorization code..."),
+    ("hpchub-cursor-1700001-143000", "Authenticating with Cursor...\nWaiting for browser authentication...")])
+def test_a_sign_in_page_can_be_closed(hub, monkeypatch, tab, page):
+    module = chat_agents.agent(tab).module
+    monkeypatch.setattr(module, "screen", lambda *a, **k: module.parse_screen(page))
+    ask = module.parse_screen(page)["ask"]
+    assert ask["signIn"] and ask["pane"] == chat_ask.rows_of(page.split("\n"))  # Esc goes to this page only
+    assert chat.close_menu("wulver", tab) == {"closed": True}
+    assert chat.key("wulver", tab, "escape") == {"pressed": True}
+    assert len(hub.ran) == 2 and all(line.endswith("Escape") for line in hub.ran)
+
+
 PANEL = {"question": "ChatGPT has a menu open", "detail": "", "options": [], "permission": False, "menu": True,
          "pane": "› \n esc close"}
 WORKING, IDLE = dict(SCREEN, busy=True), dict(SCREEN)

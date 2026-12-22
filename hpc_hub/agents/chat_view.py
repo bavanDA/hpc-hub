@@ -676,6 +676,12 @@ def waiting(agent: str, lines: list[str]) -> dict:
             "permission": False, "menu": True, "pane": chat_ask.rows_of(lines[-30:])}  # Esc goes to these rows only
 
 
+def sign_in(agent: str, lines: list[str], ask: dict | None) -> dict:
+    """The agent's sign-in, which only the terminal can work (ask: what was read of it, if anything)."""
+    said = {**waiting(agent, lines), "question": t("backend.chat.signIn", agent=agent)}
+    return {**(ask or said), "signIn": True}
+
+
 def _terminal_menu(lines: list[str]) -> dict | None:
     """Something in the input box's place the view has no form for: no choices, and in the view's own words, so it
     says that it is open and offers the terminal or Esc (2026-11-30 report: /auto-mode-setup was open, and sending
@@ -869,8 +875,7 @@ def parse_screen(text: str) -> dict:
     if ask is None and not up:
         ask = _terminal_menu(lines)
     if not up and _signing_in(lines):  # the view goes to the terminal, where the sign-in is done
-        ask = {**(ask or {"question": t("backend.chat.signIn", agent="Claude"), "detail": "", "options": [],
-                          "permission": False, "menu": True}), "signIn": True}
+        ask = sign_in("Claude", lines, ask)
     box = ready = up and not ask
     # a shell command Claude runs now can go on in the background (Ctrl+B), as Claude says under it
     background = busy and not ask and "to run in background" in "\n".join(lines[-40:]).lower()

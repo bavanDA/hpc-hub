@@ -709,8 +709,7 @@ def parse_screen(text: str, working: bool = False) -> dict:
         ask = {**chat_view.waiting("ChatGPT", whole), "question": t("backend.chat.menuOpen", agent="ChatGPT")}
     up = where is not None and not ask
     if not up and _signing_in(lines):
-        ask = {**(ask or {"question": t("backend.chat.signIn", agent="ChatGPT"), "detail": "", "options": [],
-                          "permission": False, "menu": True}), "signIn": True}
+        ask = chat_view.sign_in("ChatGPT", whole, ask)
     out = {"busy": busy, "background": False, "mode": "ask", "ask": ask, "ready": up or bool(ask), "box": up,
            "draft": _draft(lines, raw, where) if up else "", "using": _using(lines)}
     if not up and not ask and _lost(lines):

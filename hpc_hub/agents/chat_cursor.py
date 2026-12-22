@@ -597,8 +597,7 @@ def parse_screen(text: str) -> dict:
         ask = chat_view.waiting("Cursor", lines)
     up = where is not None and ask is None
     if not up and _signing_in(lines):
-        ask = {**(ask or {"question": t("backend.chat.signIn", agent="Cursor"), "detail": "", "options": [],
-                          "permission": False, "menu": True}), "signIn": True}
+        ask = chat_view.sign_in("Cursor", lines, ask)
     inside = "\n".join(lines[where[0] + 1:where[1]]).lower() if where else ""
     under = "\n".join(lines[where[1] + 1:where[1] + 4]).lower() if where else ""
     busy = up and BUSY in inside

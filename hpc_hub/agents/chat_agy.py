@@ -386,8 +386,7 @@ def parse_screen(text: str) -> dict:
     elif not up and (chat_forms.waits(lines[-30:]) or any(HINT in ln.lower() and "↑" in ln for ln in lines[-8:])):
         ask = chat_view.waiting("Antigravity", lines)
     if signing:  # sign-in or first-start onboarding: Chat view switches to the terminal
-        ask = {**(ask or {"question": t("backend.chat.signIn", agent="Antigravity"), "detail": "", "options": [],
-                          "permission": False, "menu": True}), "signIn": True}
+        ask = chat_view.sign_in("Antigravity", lines, ask)
     draft = ""
     if up and not ask:
         top, bottom = where
