@@ -178,6 +178,9 @@ class World:
         agent = next(x["agent"] for x in self.run["clusters"] if x["id"] == c)
         git("clone", "-q", str(self.hub), str(self.home(c) / "genes"))
         git("clone", "-q", "--single-branch", "-b", run_files.BRANCH, str(self.hub), str(self.sync(c)))
+        # GitHub reads none of your settings; a remote that is a folder does, and runs the hooks they name
+        for clone in (self.home(c) / "genes", self.sync(c)):
+            git("config", "remote.origin.receivepack", "env GIT_CONFIG_GLOBAL=/dev/null git-receive-pack", cwd=clone)
         make_fakes(self.fake(c))
         files = run_files.cluster_files(self.run, self.plan, c, ComputeProfile(account="ab12", partition="general"),
                                         AgentSettings(command="claude"), "scrontab" if agent else "none")

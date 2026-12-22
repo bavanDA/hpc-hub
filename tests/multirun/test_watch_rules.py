@@ -356,7 +356,7 @@ def test_a_project_cloned_in_part_gets_its_fix_proposed(w, kind):
 def test_a_hook_of_yours_that_fails_does_not_stop_the_runs_own_notes(w):
     hooks = w.tmp / "your-hooks"
     hooks.mkdir()
-    for name in ("pre-commit", "commit-msg", "pre-push", "pre-rebase"):
+    for name in ("pre-commit", "commit-msg", "pre-push", "pre-rebase", "reference-transaction"):
         (hooks / name).write_text("#!/bin/sh\nexit 1\n")
         (hooks / name).chmod(0o755)
     fails_on(w, "bouchet")
