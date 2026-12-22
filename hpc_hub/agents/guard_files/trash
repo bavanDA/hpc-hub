@@ -18,7 +18,12 @@ say() { printf 'trash: %s\n' "$*" >&2; }
 STAT=(stat -c %d); stat -c %d / >/dev/null 2>&1 || STAT=(stat -f %d)
 ONE_DISK=--one-file-system; [[ $(/bin/rm --help 2>&1) == *"$ONE_DISK"* ]] || ONE_DISK=-x
 
-real() { (cd -P -- "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }  # the folder $1 without links in its path
+real() {  # the folder $1 without links in its path, and with one / at its start (bash keeps two)
+  local d
+  d=$(cd -P -- "$1" 2>/dev/null && pwd -P) || d=$1
+  while [[ $d == //* ]]; do d=${d#/}; done
+  printf '%s\n' "$d"
+}
 
 bin_for() {  # sets bin: a .trash on the same disk as the path $1 (moving is instant), in the highest folder you own there
   local d dev top=""
@@ -81,21 +86,23 @@ has_mount() {  # a file system is mounted at $1 or inside it: emptying the trash
 
 # A run with nobody watching may only move files of its own folder (HPC Hub sets HPCHUB_TRASH_ONLY to it), and none
 # that an agent or git loads: without your settings the next run would have fewer limits
-may_go() {
-  local top name found home
-  local -a any=()
+may_go() (  # a subshell, for its shopt
+  any=()
   [ -n "${HPCHUB_TRASH_ONLY:-}" ] || return 0
   top=$(real "$HPCHUB_TRASH_ONLY")
   case "$1" in "$top"/*) ;; *) return 1 ;; esac
-  home=$(real "$HOME")  # what starts with a dot there is run or read by programs of yours
-  case "$1" in "$home"/.*) case "$top" in "$home"/.*) ;; *) return 1 ;; esac ;; esac
+  home=$(real "$HOME") in_dots=
+  case "$top" in "$home"/.*) in_dots=1 ;; esac
+  shopt -s nocasematch  # from here on only what is refused: a Mac's disk takes .GIT for .git
+  # what starts with a dot in your home is run or read by programs of yours
+  case "$1" in "$home"/.*) [ -n "$in_dots" ] || return 1 ;; esac
   for name in .claude .mcp.json CLAUDE.md CLAUDE.local.md AGENTS.md AGENTS.override.md .codex .cursor .cursorrules \
               .agents .agent GEMINI.md .gemini .git .hpc-hub; do
     case "${1#"$top"}/" in */"$name"/*) return 1 ;; esac
-    any+=(${any[0]+-o} -name "$name")
+    any+=(${any[0]+-o} -iname "$name")
   done
   found=$(find "$1" \( "${any[@]}" \) -print -quit 2>&1) && [ -z "$found" ]  # inside a folder too; a link isn't entered
-}
+)
 
 python() { command -v python3 || command -v /usr/libexec/platform-python; }
 
@@ -205,6 +212,7 @@ for a in "$@"; do
   case "$a" in /*) up=${a%/*}/ ;; */*) up=./${a%/*} ;; esac  # ./: no option, and CDPATH stays out
   up=$(cd -P -- "$up" 2>/dev/null && pwd -P && echo .) || { say "$(shown "$given"): its folder can't be opened"; status=1; continue; }
   up=${up%"$NL".}  # $( ) would take line ends off a name
+  while [[ $up == //* ]]; do up=${up#/}; done
   p=${up%/}/$name  # where it really is
   if ! may_go "$p"; then
     say "$(shown "$given"): a run with nobody watching may only move files in its own folder, and no agent or git files"

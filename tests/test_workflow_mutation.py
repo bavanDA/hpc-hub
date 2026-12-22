@@ -443,7 +443,7 @@ def test_no_other_workflow_has_a_check_named_like_a_required_one():
         same = {n for n in names if n in REQUIRED or n.split(" (")[0] in {r.split(" (")[0] for r in REQUIRED}}
         assert not same, f"{wf.name}: {same} share a required check's name"
     assert {"mutation-targets", "mutation-python", "mutation-typescript", "mutation-rust"} == {
-        n.split(" (")[0] for n in check_names(WORKFLOW)}  # the python job's shards: "mutation-python (shard 0)"
+        n.split(" (")[0] for n in check_names(WORKFLOW)}  # a job's shards: "mutation-python (shard 0)"
 
 
 def test_the_mutmut_parser_fails_closed_on_what_it_does_not_know(tmp_path, capsys):
@@ -544,7 +544,7 @@ def test_a_run_with_no_mutant_shows_how_it_knows():
     # Stryker's log says whether --mutate found the files; cargo-mutants lists the mutants of the diff first
     ts = code(job("typescript"))
     assert '2>&1 | tee "$RUNNER_TEMP/stryker.log"' in ts
-    assert ('summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" '
+    assert ('summary stryker "$RUNNER_TEMP/stryker.json" "$RUNNER_TEMP/stryker-exit" '
             '"$RUNNER_TEMP/stryker.log"') in ts
     rs = code(job("rust"))
     listing = 'cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --list > "$RUNNER_TEMP/mutants/$name/listed"'
@@ -569,7 +569,8 @@ def test_tests_that_read_a_source_files_text_get_it_without_the_mutants():
     assert "stryker run .stryker-ci/stryker.config.json --inPlace" in run
     folder = Path(__file__).resolve().parents[1] / ".github" / "ci" / "mutation"
     config = json.loads((folder / "stryker.config.json").read_text(encoding="utf-8"))
-    assert config == {"testRunner": "vitest", "vitest": {"configFile": ".stryker-ci/vitest.config.mjs"}}
+    assert config == {"testRunner": "vitest", "vitest": {"configFile": ".stryker-ci/vitest.config.mjs"},
+                      "plugins": ["@stryker-mutator/*", "./.stryker-ci/shard.mjs"], "checkers": ["shard"]}
     vitest = (folder / "vitest.config.mjs").read_text(encoding="utf-8")
     assert "import app from '../vite.config.ts'" in vitest and "asCheckedOut(id, copy, SRC)" in vitest
     # app/mutation.test.ts calls it: the same file, copied into app/.stryker-ci with the config
@@ -848,3 +849,136 @@ def test_a_mutant_that_signals_its_process_group_ends_only_mutmut(tmp_path):
                          start_new_session=True)  # a step without its own session for mutmut would end here
     assert res.returncode == 0, res.stderr
     assert (temp / "mutmut-exit").read_text().strip() not in ("", "0")
+
+
+def test_the_typescript_shards_are_the_ones_strykers_checker_works_out():
+    # the same mutants and numbers as in app/mutation.test.ts, which asks shard.mjs
+    mutants = [("src/a.ts", "StringLiteral", (1, 1, 1, 5)), ("src/a.ts", "BlockStatement", (3, 10, 9, 2)),
+               ("src/components/x/View.tsx", "EqualityOperator", (12, 7, 12, 20))]
+    assert [mutation.ts_shard_of(f, ts_mutant(kind, place), 8) for f, kind, place in mutants] == [6, 7, 4]
+
+
+@pytest.mark.parametrize("said", ["8/8", "-1/8", "0/0", "a/8", "0/8/1", " 0/8", "3"])
+def test_a_typescript_shard_is_read_only_in_its_exact_form(said):
+    assert mutation.ts_shard("") is None and mutation.ts_shard("7/8") == (7, 8)
+    with pytest.raises(ValueError):
+        mutation.ts_shard(said)
+
+
+def ts_mutant(kind: str, place: tuple[int, int, int, int], **more) -> dict:
+    a, b, c, d = place
+    return {"mutatorName": kind, "location": {"start": {"line": a, "column": b}, "end": {"line": c, "column": d}},
+            **more}
+
+
+def ts_run(tmp_path, monkeypatch, shard, lines, code=0, tested="Killed", made=None, reported=None, count=8):
+    """What Stryker left behind in SHARD (None: in one job that tests them all): a mutant on each of LINES, the first
+    REPORTED of them in its report; its log says it made MADE. Returns the summary's arguments."""
+    mutants = []
+    for n in lines:
+        m = ts_mutant("StringLiteral", (n, 1, n, 9), id=str(n), status=tested)
+        if shard is not None and (k := mutation.ts_shard_of("src/a.ts", m, count)) != shard:
+            m |= {"status": "CompileError", "statusReason": f"shard {k}"}
+        mutants.append(m)
+    report, ended, log = tmp_path / "stryker.json", tmp_path / "stryker-exit", tmp_path / "stryker.log"
+    report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": mutants[:reported]}} if mutants else {}}))
+    ended.write_text(f"{code}\n")
+    log.write_text("INFO ProjectReader Found 1 of 412 file(s) to be mutated.\nINFO Instrumenter Instrumented 1 source "
+                   f"file(s) with {len(mutants) if made is None else made} mutant(s)\n")
+    monkeypatch.setenv("SHARD", f"{shard or 0}/{count}")
+    return "stryker", report, ended, log
+
+
+def test_the_typescript_shards_add_up_to_every_mutant(tmp_path, monkeypatch, capsys):
+    lines = range(1, 201)
+    tested = []
+    for k in range(8):
+        code, text = run_summary(capsys, *ts_run(tmp_path, monkeypatch, k, lines))
+        n = int(re.search(r"Counts: (\d+) of (\d+) mutants tested", text)[1])
+        assert code == 0 and f"shard {k + 1} of 8" in text and f"All {n} mutants were caught" in text, text
+        assert f"{n} of {n} mutants tested" in text and "not tested" not in text, text
+        tested.append(n)
+    assert sum(tested) == 200 and all(tested)
+
+
+def test_a_typescript_shard_with_a_mutant_lost_or_in_two_shards_fails(tmp_path, monkeypatch, capsys):
+    lines = range(1, 41)
+    code, text = run_summary(capsys, *ts_run(tmp_path, monkeypatch, 3, lines, made=41))  # one is not in the report
+    assert code != 0 and "1 mutants were made but never tested" in text, text
+    code, text = run_summary(capsys, *ts_run(tmp_path, monkeypatch, 3, lines, made=39))
+    assert code != 0 and "Stryker made 39 mutants, but its report has 40" in text, text
+    run = ts_run(tmp_path, monkeypatch, 3, lines)
+    whole = json.loads(run[1].read_text())
+    for theirs, said in ((True, {"status": "Killed", "statusReason": None}),  # another shard tests it too
+                         (True, {"status": "CompileError", "statusReason": "shard 3"}),  # left to the wrong one
+                         (False, {"status": "CompileError", "statusReason": "shard 5"})):  # no shard tests it
+        report = json.loads(json.dumps(whole))
+        m = next(m for m in report["files"]["src/a.ts"]["mutants"] if (m["status"] == "CompileError") is theirs)
+        m |= said
+        run[1].write_text(json.dumps(report))
+        code, text = run_summary(capsys, *run)
+        assert code != 0 and f"mutant {m['id']} is shard" in text, text
+    run[1].write_text(json.dumps(whole))
+    run[3].write_text("INFO ProjectReader Found 1 of 412 file(s) to be mutated.\n")
+    code, text = run_summary(capsys, *run)
+    assert code != 0 and "doesn't say how many mutants" in text, text
+    run[1].write_text(json.dumps({"files": {"src/a.ts": {"mutants": [{"status": "Killed"}]}}}))  # no place
+    code, text = run_summary(capsys, *run)
+    assert code != 0 and "did not finish" in text, text
+
+
+def test_a_typescript_shard_the_time_limit_stopped_says_how_many_it_tested(tmp_path, monkeypatch, capsys):
+    run = ts_run(tmp_path, monkeypatch, 3, range(1, 101), code=124)
+    report = json.loads(run[1].read_text())  # Stryker's partial report: the others' mutants, and those it got to
+    mutants = report["files"]["src/a.ts"]["mutants"]
+    mine = [m for m in mutants if m["status"] == "Killed"]
+    report["files"]["src/a.ts"]["mutants"] = [m for m in mutants if m not in mine[2:]]
+    run[1].write_text(json.dumps(report))
+    code, text = run_summary(capsys, *run)
+    assert code != 0 and "time limit stopped Stryker" in text and f"2 of {len(mine)} mutants tested" in text, text
+    assert mutation.main(["ts-shard-empty", str(run[1]), str(run[3])]) == 1
+    run[1].unlink()  # stopped before the first mutant: no report
+    code, text = run_summary(capsys, *run)
+    assert code != 0 and "did not finish" in text
+
+
+def test_a_typescript_shard_with_no_mutant_of_its_own_tests_them_all(tmp_path, monkeypatch, capsys):
+    k = next(k for k in range(8) if k not in {
+        mutation.ts_shard_of("src/a.ts", ts_mutant("StringLiteral", (n, 1, n, 9)), 8) for n in (1, 2, 3)})
+    run = ts_run(tmp_path, monkeypatch, k, (1, 2, 3))
+    empty = ["ts-shard-empty", str(run[1]), str(run[3])]
+    assert mutation.main(empty) == 0
+    code, text = run_summary(capsys, *run)  # it did not go on to test them
+    assert code != 0 and "Nothing to mutate" not in text and "None of the 3 mutants is this shard's" in text, text
+    run = ts_run(tmp_path, monkeypatch, None, (1, 2, 3), tested="Survived")
+    monkeypatch.setenv("SHARD", f"{k}/8")
+    code, text = run_summary(capsys, *run)
+    assert code == 0 and "so it tested all of them" in text and "3 of 3 mutants tested, 0 caught" in text, text
+    assert mutation.main(empty) == 1  # done already
+    ts_run(tmp_path, monkeypatch, k, ())
+    assert mutation.main(empty) == 1  # there are none at all: every shard says so
+    code, text = run_summary(capsys, *run)
+    assert code == 0 and "Nothing to mutate" in text
+    run[2].write_text("124\n")
+    code, text = run_summary(capsys, *run)
+    assert code != 0 and "Nothing to mutate" not in text
+
+
+def test_the_typescript_job_goes_on_to_all_of_them_when_none_is_the_shards():
+    step = code(job("typescript"))
+    again = step[step.index("ts-shard-empty"):]
+    assert re.match(r'ts-shard-empty "\$report" "\$RUNNER_TEMP/stryker.log"; then\n\s+mv "\$report" \S+\n'
+                    r"\s+SHARD=0/1 mutate \|\| code=\$\?\n\s+fi\n", again)
+    assert step.index("\n          mutate || code=$?") < step.index("ts-shard-empty") < step.index("stryker-exit")
+
+
+def test_the_typescript_job_runs_its_mutants_in_shards_within_a_time_limit():
+    ts = job("typescript")
+    assert f"shard: {list(range(mutation.TS_SHARDS))}" in ts and "fail-fast: false" in ts
+    assert ts.count(f'SHARD: "${{{{ matrix.shard }}}}/{mutation.TS_SHARDS}"') == 2  # Stryker's step, the summary's
+    run = code(ts)
+    assert run.count("stryker run") == 1 and '--incremental --incrementalFile "$report"' in run
+    limit = int(re.search(r"limit=\$\(\(SECONDS \+ (\d+) \* 60\)\)", run)[1])
+    kill = int(re.search(r'timeout --foreground --signal=INT --kill-after=(\d+)m "\$\(\(limit - SECONDS\)\)s"',
+                         run)[1])
+    assert limit + kill + 10 <= int(re.search(r"timeout-minutes: (\d+)", ts)[1])  # the summary still runs

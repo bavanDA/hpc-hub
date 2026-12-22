@@ -6,6 +6,7 @@ of python3), and once by /dev/shm."""
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -275,6 +276,68 @@ def test_with_nobody_watching_a_link_out_of_the_folder_is_no_way_out(either):
     for name in ("out/a.txt", "out/deep", "../data", "out/deep/"):
         assert either.run(name, cwd=run, HPCHUB_TRASH_ONLY=str(run)).returncode == 1, name
     assert either.whole()
+
+
+SLASHES = [{"home": "/"}, {"only": "/"}, {"path": "/"}, {"home": "//"}, {"only": "//"}, {"home": "/", "only": "/"},
+           {"home": "/", "only": "/", "path": "/"}, {"home": "//", "only": "/", "path": "//"}]
+
+
+@pytest.mark.parametrize("more", SLASHES, ids=str)
+def test_more_slashes_at_the_start_name_the_same_place(either, more):
+    """bash keeps two of them in the name of a folder. The run's folder is your home here, or one in it."""
+    home, path = more.get("home", "") + str(either.home), more.get("path", "") + str(either.home)
+    (either.home / ".ssh").mkdir()
+    (either.home / "run" / "sub").mkdir(parents=True)
+    for f in (".bashrc", ".ssh/id", "own.txt", "run/plain.txt", "run/more.txt"):
+        (either.home / f).write_text("x")
+
+    def trash(name, only, cwd):
+        return either.run(name, cwd=cwd, HOME=home, HPCHUB_TRASH_ONLY=more.get("only", "") + str(only),
+                          PWD=more.get("path", "") + str(cwd)).returncode
+    run = either.home / "run"
+    for name, only, cwd in ((".bashrc", either.home, either.home), (f"{path}/.bashrc", either.home, run),
+                            ("../.ssh/id", either.home, run), (f"{path}/.ssh", either.home, run),
+                            (path, either.home, run), (path, either.home.parent, run), ("../own.txt", run, run),
+                            (f"{path}/own.txt", run, run), (f"{path}/run", run, run), ("../run", run, run)):
+        assert trash(name, only, cwd) == 1, (name, only)
+    for f in (".bashrc", ".ssh/id", "own.txt", "run/plain.txt"):
+        assert (either.home / f).read_text() == "x"
+    assert trash("plain.txt", run, run) == 0 and trash(f"{path}/run/more.txt", run, run) == 0
+    assert not (run / "plain.txt").exists() and not (run / "more.txt").exists()
+    assert trash(f"{path}/.trash", either.home.parent, run) == 1  # the trash itself
+
+
+def test_a_trash_folder_written_with_more_slashes_is_known(either):
+    assert either.run("data/a.txt", HOME=f"//{either.home}").returncode == 0
+    [now] = either.listed().values()
+    assert either.run(now, HOME=f"//{either.home}").returncode == 1 and now.exists()
+    assert either.run(f"//{now}").returncode == 1 and now.exists()
+
+
+@pytest.mark.parametrize("name", [".GIT", ".Claude", "claude.MD", "sub/.Git/config", "x/AGENTS.MD"])
+def test_with_nobody_watching_the_kept_names_count_in_any_case(either, name):
+    f = either.work / name
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("x")
+    for what in {name, name.split("/")[0]}:
+        assert either.run(what, HPCHUB_TRASH_ONLY=str(either.work)).returncode == 1 and f.exists(), what
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="a Mac's disk takes both names for one folder")
+def test_with_nobody_watching_another_case_is_another_folder(either):
+    """The run's own folder is told by its exact name, whatever the disk."""
+    other = either.work / "RUN"
+    other.mkdir()
+    (other / "a.txt").write_text("x")
+    assert either.run(other / "a.txt", HPCHUB_TRASH_ONLY=str(either.work / "run")).returncode == 1
+    assert (other / "a.txt").exists()
+
+
+def test_with_nobody_watching_a_run_in_a_folder_with_a_dot_may_move_its_files(either):
+    dots = either.home / ".Work"
+    dots.mkdir()
+    (dots / "a.txt").write_text("x")
+    assert either.run(dots / "a.txt", HPCHUB_TRASH_ONLY=str(dots)).returncode == 0
 
 
 def test_with_nobody_watching_your_trash_folder_keeps_its_mode_and_the_day_is_private(world):
