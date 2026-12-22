@@ -16,8 +16,10 @@ const nothing = async () => null
 const card = (ask: Ask, more: { looked?: boolean; phone?: boolean } = {}) => renderToStaticMarkup(
   <><AskDetail ask={ask} phone={!!more.phone} /><AskAnswers ask={ask} tabKey="t" who="Claude" phone={!!more.phone}
     looked={!!more.looked} press={nothing} write={nothing} fail={() => {}} /></>)
+// what stands between the tags
+const textOf = (inner: string) => [...`>${inner}<`.matchAll(/>([^<]*)</g)].map((m) => m[1]).join('')
 const buttons = (html: string) => [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)]
-  .map(([, attrs, inner]) => ({ text: inner.replace(/<[^>]+>/g, ''), off: / disabled=""/.test(attrs), attrs }))
+  .map(([, attrs, inner]) => ({ text: textOf(inner), off: / disabled=""/.test(attrs), attrs }))
 
 describe('a question whose start is missing', () => {
   it('says how much is missing, and Yes waits until you looked; No does not', () => {
@@ -48,6 +50,7 @@ it('several choices are boxes to check, with a button that sends them', () => {
   expect(all[0].attrs).toContain('role="checkbox" aria-checked="true"')
   expect(all[1].attrs).toContain('aria-checked="false"')
   expect(all[2]).toMatchObject({ text: 'Submit', off: false })
+  expect(all.map((b) => b.text)).toEqual(['☑Apple', '☐Pear', 'Submit'])
 })
 
 it('the mode last seen stays while a question or a notice hides it', () => {
