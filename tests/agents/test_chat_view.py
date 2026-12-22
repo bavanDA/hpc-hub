@@ -475,3 +475,18 @@ def test_the_latest_answer_says_which_model_and_effort_claude_uses():
     assert chat_view.using(lines) == {"model": "fable", "effort": "max"}
     assert chat_view.using(lines[:1]) == {"model": "claude-opus-5-5", "effort": "high"}
     assert chat_view.using([{"type": "user"}]) == {}
+
+
+@pytest.mark.parametrize("newer", [False, True])
+def test_what_a_command_printed_keeps_its_columns(newer):
+    def line(uid, text):
+        return ({"type": "system", "subtype": "local_command", "content": text, "uuid": uid} if newer
+                else {"type": "user", "uuid": uid, "message": {"role": "user", "content": text}})
+
+    got = chat_view.events([
+        line("a", "<command-name>/context</command-name>\n<command-args></command-args>"),
+        line("b", "<local-command-stdout>\n   \x1b[1mContext\x1b[22m   40k\n   Messages  12k  \n"
+                  "</local-command-stdout>"),
+        line("c", "<local-command-stdout>  Set model to opus </local-command-stdout>")])
+    assert [(e["kind"], e["text"]) for e in got] == [
+        ("command", "/context"), ("note", "   Context   40k\n   Messages  12k"), ("note", "Set model to opus")]

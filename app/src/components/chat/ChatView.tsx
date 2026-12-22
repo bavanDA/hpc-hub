@@ -35,7 +35,7 @@ import { arrive, history, rises, type Arrivals } from './arrivals'
 import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft, type Sent } from './draft'
 import { kept, placeOf, type Place } from './keepPlace'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
-import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
+import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
 import { previewable } from './fileKind'
@@ -47,6 +47,7 @@ import { FileChip } from './FileChip'
 import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
 import { resolve, type Spot } from './paths'
+import { Printed } from './Printed'
 import { offersRestart } from './restart'
 import { RestartButton } from './RestartButton'
 import { UsagePopover } from './UsagePopover'
@@ -230,6 +231,7 @@ const Row = memo(function Row({ it, rise }: { it: Item; rise: string }) {
     return <div role="status" className={`flex items-start gap-2 rounded-xl border border-warn/50 bg-warn-bg px-3.5 py-2.5 text-sm whitespace-pre-wrap${rise}`}>
       <TriangleAlert size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden /><span><Hl text={it.text} /></span></div>
   }
+  if (it.kind === 'note' && it.text.includes('\n')) return <Printed className={rise}><Hl text={it.text} /></Printed>
   if (it.kind === 'note') return <div className={`text-center text-xs whitespace-pre-wrap text-dim${rise}`}><Hl text={it.text} /></div>
   return <Prose text={it.text} rise={rise} />
 }, (a, b) => a.rise === b.rise && sameItem(a.it, b.it))
@@ -624,6 +626,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     void openSpot(o.cluster, o.cwd, s, o.go, (text) => o.toast(text), previewable(s.path) && !s.line ? setViewing : undefined)
   }, [setViewing])
   const drop = (p: Pending) => setPending((ps) => ps.filter((x) => x.id !== p.id))
+  const [usageAsked, setUsageAsked] = useState(0)  // /usage opens the Usage card
   const submit = (text = draft) => {
     const mine = text === draft  // a command from the / menu leaves what you typed in the box, and its pictures
     const withPics = mine && pics.length > 0
@@ -636,6 +639,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
     const said = withPics ? withPictures(text, pics.map((x) => x.path ?? '')) : text.trim()
     const msg = withOther ? withFiles(said, files.map((x) => x.path ?? '')) : said
     if (!msg) return
+    if (tab.cluster && opensUsage(msg, agent.commands)) { setUsageAsked((n) => n + 1); if (mine) setDraft(''); return }
     if (phone && needsTerminal(msg, agent.commands)) {  // its menu needs the terminal, which the phone doesn't have
       toast(t('terminals.chat.view.phoneMenu', { command: msg.split(/\s/)[0] }))
       return
@@ -801,7 +805,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   )
   // start the agent again in this session, same chat; not once the session is over (its card offers Continue)
   const restart = offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} />
-  const usage = tab.cluster && <UsagePopover cluster={tab.cluster} agentId={agent.id} agentName={who} phone={phone} />
+  const usage = tab.cluster && <UsagePopover cluster={tab.cluster} agentId={agent.id} agentName={who} phone={phone}
+    asked={usageAsked} shown={shown} useBack={useBack} />
   // Turbo (owner, 2026-12-08): the clusters this project's runs use, picked in a window; the picks go into the chat
   const { clusters } = useClusters()
   const [turbo, setTurbo] = useState(false)
@@ -847,9 +852,9 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           {toggle}
           {promptNav}
           {controls
-            ? <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-3 [scrollbar-width:none]">{controls}{limits}{restart}</div>
+            ? <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-3 [scrollbar-width:none]">{controls}{limits}{usage}{restart}</div>
             : <><div className={`min-w-0 flex-1${limits || restart ? '' : ' pr-3'}`}>{title}</div>
-              {(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{restart}</div>}</>}
+              {(limits || restart) && <div className="flex shrink-0 gap-2 pr-3">{limits}{usage}{restart}</div>}</>}
         </div>
       ) : (
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
