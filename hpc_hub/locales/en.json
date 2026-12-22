@@ -7913,6 +7913,7 @@
       "noWrite": "No write permission",
       "openFailed": "Could not open the file",
       "changedWhileRead": "The file changed while it was read. Open it again",
+      "cutSave": "The last save of {name} was stopped halfway, so check the file. Its text from before that save is in {path}",
       "saveFailed": "Could not save the file"
     },
     "sessions": {

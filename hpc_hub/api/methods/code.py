@@ -1,6 +1,7 @@
 from dataclasses import asdict
 
 from ...code import edit
+from ...core.text import t
 from ...files import remote_fs
 from ..hub import hub
 from ..server import method
@@ -10,11 +11,19 @@ def _path(ssh, path: str) -> str:
     return remote_fs.expand(ssh, path.strip())
 
 
+def tell_cut(opened: edit.Opened) -> None:
+    """A save of the file was killed while it wrote: say once where the text from before it is."""
+    if opened.cut:
+        hub().emit("notice", {"message": t("backend.code.cutSave", name=opened.path.rsplit("/", 1)[-1],
+                                           path=opened.cut)})
+
+
 @method("code.open")
 def open_file(cluster: str, path: str) -> dict:
     """The text and what saving it back needs (sha, line endings); read-only when it isn't UTF-8 or is too big."""
     ssh = hub().connected(cluster).ssh
     opened = edit.open_file(ssh, _path(ssh, path))
+    tell_cut(opened)
     return {**asdict(opened), "path": path}
 
 
