@@ -135,7 +135,7 @@ def answers(session: str, ask: dict, line: str, node: str = "") -> str:
 
 def guarded(session: str, rows: str, line: str, node: str = "", last: bool = False) -> str:
     """line (keys for the session, without its node) run only while rows still show in the pane (last: as its last
-    ones) and the agent itself is in front there (chat_live), one right after the other on the cluster."""
+    ones) and the agent itself is in front there (chat_live): the rows are looked at last, right before the keys."""
     if not rows:
         raise ValueError("no rows to look for: nothing may be pressed")
     target = shlex.quote(session + ":")
@@ -144,7 +144,7 @@ def guarded(session: str, rows: str, line: str, node: str = "", last: bool = Fal
     check = (f"( want=$(printf %s {want} | base64 -d); "
              f"now=$(tmux capture-pane -p -t {target} 2>/dev/null | sed 's/\u00a0/ /g; s/[ \t]*$//' | grep -v '^$'); "
              f"case \"$now\" in *\"$want\"{'' if last else '*'}) ;; *) echo '{CHANGED}' >&2; exit 97;; esac ) && ")
-    return tmux.on(node, check + chat_live.only(session, line))
+    return tmux.on(node, chat_live.only(session, check + line))
 
 
 class Ended(RuntimeError):
