@@ -18,6 +18,7 @@ from ...server import method
 LOG_LIMIT = 2 * 1024 * 1024
 LOG_EVERY = 0.25  # seconds between log events while a build runs
 BUILD_SECONDS = 900
+STOP_SECONDS = 45  # remote.stop_script takes up to 17, longer on a busy login node
 
 _lock = threading.Lock()
 _builds: dict[str, "Build"] = {}
@@ -32,7 +33,9 @@ class Build:
     log: deque[str] = field(default_factory=deque)
     warned: list[str] = field(default_factory=list)  # HPC Hub's own warnings, from the part of the log that is cut
     proc: subprocess.Popen | None = None
-    stopped: bool = False
+    stopped: bool = False  # asked to stop
+    left: bool = False  # something of it may still run on the cluster
+    ended: threading.Event = field(default_factory=threading.Event)  # set when the stop is done
 
 
 def settings(cluster: str) -> dict:
@@ -101,6 +104,8 @@ def _watch(b: Build) -> None:
     timer.start()
     try:
         code = _stream_log(b)
+        if b.stopped:  # its first program ended, the others may take longer
+            b.left = not b.ended.wait(STOP_SECONDS + 10) or b.left
     finally:
         timer.cancel()
         with _lock:
@@ -112,20 +117,29 @@ def _watch(b: Build) -> None:
         except Exception as e:  # noqa: BLE001 - not connected any more: no version, no error on screen
             applog.note(f"latex: the compiled version of {b.main} couldn't be saved: {e}")
     log = "".join([*b.warned, *b.log])
+    found = latexmk.issues(log)
+    if b.left:
+        found.insert(0, {"file": "", "line": 0, "message": t("backend.latex.build.mayRun"), "level": "error"})
     h.emit("latex-build", {"id": b.id, "cluster": b.cluster, "main": b.main, "ok": ok, "code": code,
-                           "stopped": b.stopped, "seconds": round(time.monotonic() - b.started, 1),
-                           "issues": latexmk.issues(log), "log": log[-200_000:]})
+                           "stopped": b.stopped and not b.left, "seconds": round(time.monotonic() - b.started, 1),
+                           "issues": found, "log": log[-200_000:]})
 
 
 def _kill(b: Build) -> None:
-    """Ends the build on the cluster (ending only the local ssh leaves it running there), then the local ssh."""
+    """Ends the build on the cluster (ending only the local ssh leaves it running there), then the local ssh. On the
+    login node, where build() started it (through srun when it runs on your node): ssh.run would go to your node."""
     b.stopped = True
     try:
         if b.proc and b.proc.poll() is None:
-            hub().connected(b.cluster).ssh.run(remote.stop_script(b.id), timeout=30)
+            res = hub().connected(b.cluster).ssh.on_login(remote.stop_script(b.id), timeout=STOP_SECONDS)
+            if res.returncode:
+                raise RuntimeError(res.stderr.strip() or f"exit code {res.returncode}")
             b.proc.wait(5)
     except Exception as e:  # noqa: BLE001 - not connected any more, or it didn't end in time
+        b.left = True
         applog.note(f"latex: the build of {b.main} may still run on the cluster: {e}")
+    finally:
+        b.ended.set()
     if b.proc and b.proc.poll() is None:
         b.proc.terminate()
 

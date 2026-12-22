@@ -7243,6 +7243,8 @@
         "diffFailed": "The red and blue version did not compile. latexdiff sometimes trips on custom macros.",
         "diffFailedWith": "The red and blue version did not compile. latexdiff sometimes trips on custom macros. First error: {error}",
         "diffFailedAt": "The red and blue version did not compile. latexdiff sometimes trips on custom macros. First error: {file} line {line}, {error}",
+        "leftOut": "{error} Files that git ignores were left out: those over 50 MB, and what goes over 500 MB together.",
+        "tooLong": "The PDF was not ready after {minutes} minutes, the most a build may take.",
         "versionFailed": "That version did not compile.",
         "versionFailedWith": "That version did not compile. First error: {error}",
         "versionFailedAt": "That version did not compile. First error: {file} line {line}, {error}"
@@ -7321,6 +7323,7 @@
         "noEngine": "No engine {engine}",
         "buildingAlready": "It is building already",
         "buildOnce": "Build once to link the PDF and the source",
+        "mayRun": "HPC Hub couldn't make sure that the build ended: it may still run on the cluster.",
         "noEnd": "The file ended before \\end{document}: that line is missing, or something before it is not closed.",
         "linkToGit": "The paper was not built: the link {link} leads into git's own folder ({target}). Remove that link: no paper needs it.",
         "linkToHidden": "The paper was not built: the link {link} leads to a hidden file that isn't there ({target}). Remove that link, or point it at a file whose name doesn't start with a dot.",
