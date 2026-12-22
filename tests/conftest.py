@@ -306,6 +306,14 @@ def _gnu_tools_for_the_stand_in_cluster(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _saves_end_soon(monkeypatch):
+    """A save that never ends is a failed test with a name after 30 seconds, not a run that stands still: the app
+    itself waits 5 minutes for a slow cluster."""
+    from hpc_hub.files import remote_fs
+    monkeypatch.setattr(remote_fs.pipe, "__defaults__", (30,))
+
+
+@pytest.fixture(autouse=True)
 def _no_mailbox_reader_left():
     """A mailbox reader a test starts (multirun's api.poller(), started by a cluster coming up) stops with the test.
     Left running, it read the next test's stand-in clusters too and answered a request that test's own reader was
