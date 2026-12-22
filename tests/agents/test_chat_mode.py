@@ -13,7 +13,8 @@ RULE = "─" * 100
 FOOT = {"ask": "  ⏸ manual mode on · ? for shortcuts",
         "edits": "  ⏵⏵ accept edits on (shift+tab to cycle)", "plan": "  ⏸ plan mode on (shift+tab to cycle)",
         "auto": "  ⏵⏵ auto mode on (shift+tab to cycle)",
-        "bypass": "  ⏵⏵ bypass permissions on (shift+tab to cycle)", "dontAsk": "  ⏵⏵ don't ask on (shift+tab to cycle)"}
+        "bypass": "  ⏵⏵ bypass permissions on (shift+tab to cycle)",
+        "dontAsk": "  ⏵⏵ don't ask on (shift+tab to cycle)"}
 
 
 def screen(*under, box="❯\u00a0"):

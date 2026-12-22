@@ -927,6 +927,12 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               </div>
             </div>
           )}
+          {screen?.ended && !over && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t('terminals.chat.view.agentEnded', { who })}</span>
+              {offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} label={t('common.continue')} />}
+            </div>
+          )}
           {state.trimmed && <div data-earlier className="text-center text-xs text-dim">
             {state.start > 0 ? t(readingBack ? 'terminals.chat.view.earlierReading' : 'terminals.chat.view.earlierScroll')
               : t('terminals.chat.view.earlier')}</div>}

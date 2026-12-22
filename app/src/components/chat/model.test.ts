@@ -66,6 +66,7 @@ describe('starting', () => {
   it('only while Claude has no input box and nothing waits on you', () => {
     expect(starting(s({ ready: false }))).toBe(true)
     expect(starting(s({ ready: true }))).toBe(false)
+    expect(starting(s({ ready: false, ended: true }))).toBe(false)  // its card says so, with Continue
     expect(starting(s({}))).toBe(false)  // an older backend that doesn't say: never stuck on "starting"
     expect(starting(s({ ready: false, ask: { id: 'q', question: 'Trust this folder?', detail: '', options: [], permission: false } })))
       .toBe(false)  // the trust question comes first: answer it

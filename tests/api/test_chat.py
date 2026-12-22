@@ -4,13 +4,15 @@ import pytest
 
 from hpc_hub.api.methods import chat
 
+BOX = {"ready": True, "box": True, "at": {"box": "❯", "foot": "a mode"}}  # Claude's input box shows
+
 
 class Fake:
     def __init__(self, cycle):
         self.cycle, self.at, self.keys = cycle, 0, []
 
     def screen(self, ssh, session, node=""):
-        return {"busy": False, "mode": self.cycle[self.at % len(self.cycle)], "ask": None}
+        return {**BOX, "busy": False, "mode": self.cycle[self.at % len(self.cycle)], "ask": None}
 
     def press(self, ssh, line):
         self.keys.append(line)
@@ -71,7 +73,7 @@ def test_no_switch_goes_through_bypass(fake, monkeypatch, cycle, first, want):
 
     def screen(*a, **k):
         now = first if first == "dontAsk" and not f.keys else cycle[f.at % len(cycle)]
-        return {"mode": now, "ask": None}
+        return {**BOX, "mode": now, "ask": None}
     monkeypatch.setattr(chat.chat_view, "screen", screen)
     f.at = cycle.index(first) if first in cycle else len(cycle) - 1
     began = f.at
@@ -121,7 +123,7 @@ class Slow(Fake):
 
     def screen(self, ssh, session, node=""):
         self.reads += 1
-        out = {"busy": False, "mode": self.cycle[self.shown % len(self.cycle)], "ask": None}
+        out = {**BOX, "busy": False, "mode": self.cycle[self.shown % len(self.cycle)], "ask": None}
         self.shown = self.at  # the press shows up from the next read on
         return out
 
@@ -152,7 +154,7 @@ def test_back_to_ask_from_auto_goes_round_once(slow):
 
 def test_a_question_that_appears_after_a_press_stops_the_presses(monkeypatch, fake):
     f = fake(["ask", "edits"])
-    reads = iter([{"mode": "ask", "ask": None}, {"mode": "ask", "ask": {"question": "Do you want?"}}])
+    reads = iter([{**BOX, "mode": "ask", "ask": None}, {"mode": "ask", "ask": {"question": "Do you want?"}}])
     monkeypatch.setattr(chat.chat_view, "screen", lambda *a, **k: next(reads))
     with pytest.raises(RuntimeError, match="Answer Claude's question first"):
         chat.mode("wulver", "s", "plan")
@@ -215,7 +217,8 @@ def boxed(monkeypatch):
         "ssh": None})()})())
 
     def screen(draft, box=True):
-        shown = {"busy": False, "mode": "ask", "ask": None, "ready": True, "box": box, "draft": draft}
+        shown = {"busy": False, "mode": "ask", "ask": None, "ready": True, "box": box, "draft": draft,
+                 "at": BOX["at"]}
         for m in (chat.chat_view, chat.chat_agents.chat_codex, chat.chat_agents.chat_cursor):
             monkeypatch.setattr(m, "screen", lambda *a, **k: shown)
     return ran, screen

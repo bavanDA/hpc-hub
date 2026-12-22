@@ -184,7 +184,8 @@ def test_a_menu_of_claudes_own_is_named_and_left_to_the_terminal():
 
 
 def test_a_working_claude_or_an_open_box_is_no_menu():
-    assert chat_view.parse_screen(MENU + "· esc to interrupt")["ask"] is None
+    working = HANDED_BACK.replace("(shift+tab to cycle)", "(shift+tab to cycle) · esc to interrupt")
+    assert working != HANDED_BACK and chat_view.parse_screen(working)["ask"] is None
     assert not chat_view.parse_screen(HANDED_BACK)["ask"]
 
 

@@ -103,10 +103,28 @@ def screen(cluster: str, session: str, node: str = "") -> dict:
 SCREEN_TRIES = 3  # looks at a screen that changes between the look and the keys, before giving up
 
 
+def _press(ssh, a, line: str) -> bool:
+    try:
+        return chat_ask.press(ssh, line)
+    except chat_ask.Ended:
+        raise RuntimeError(t("backend.chat.programEnded", agent=a.name)) from None
+
+
+def _there(now: dict, a) -> None:
+    """Raises when nobody is there to take a key: the session is gone, or the agent left only its shell."""
+    if now.get("gone"):
+        raise RuntimeError(t("backend.chat.ended", agent=a.name))
+    if now.get("ended"):
+        raise RuntimeError(t("backend.chat.programEnded", agent=a.name))
+
+
 def _typed(ssh, a, session: str, node: str, line: str, now: dict, part: str = "box") -> bool:
-    """Run keys for the agent's input box only while that box still shows: a permission question that came up since
-    the look would take a message's Enter as its Yes, and Shift+Tab as "switch to accept edits"."""
-    return chat_ask.press(ssh, chat_ask.guarded(session, (now.get("at") or {}).get(part, ""), line, node))
+    """Run keys for the agent's input box only while that box, seen in a form its reader knows, still shows: a
+    permission question that came up since the look would take a message's Enter as its Yes, and Shift+Tab as "switch
+    to accept edits". No such box: nothing is pressed, whatever else the look says."""
+    at = now.get("at") or {}
+    rows = now.get("box") and not now.get("ask") and (at.get(part) or at.get("box"))
+    return bool(rows) and _press(ssh, a, chat_ask.guarded(session, rows, line, node))
 
 
 @method("chat.send")
@@ -121,16 +139,14 @@ def send(cluster: str, session: str, text: str, node: str = "") -> dict:
     a = chat_agents.agent(session)
     for _ in range(SCREEN_TRIES):
         now = a.module.screen(ssh, session, node)
-        if now.get("gone"):
-            raise RuntimeError(t("backend.chat.ended", agent=a.name))
+        _there(now, a)
         if not now.get("box"):
             if (now.get("ask") or {}).get("menu"):
                 raise RuntimeError(t("backend.chat.menuOpenSend", agent=a.name, menu=now["ask"]["question"]))
             if now.get("ask"):
                 raise RuntimeError(t("backend.chat.askingSomething", agent=a.name))
-            if not now.get("ready"):
-                hub().log(s, f"Chat: no input box on {a.name}'s screen ({now.get('shape', '')})")
-                raise RuntimeError(t("backend.chat.stillStarting", agent=a.name))
+            hub().log(s, f"Chat: no input box on {a.name}'s screen ({now.get('shape', '')})")
+            raise RuntimeError(t("backend.chat.stillStarting", agent=a.name))
         line = a.module.send_command(session, chat_ask.typed(text), now.get("draft", ""))
         if _typed(ssh, a, session, node, line, now):
             return {"replaced": bool(now.get("draft"))}
@@ -154,11 +170,11 @@ def close_menu(cluster: str, session: str, node: str = "") -> dict:
     """Esc on a menu of the agent's own the view can't answer (/auto-mode-setup, /config...), only while it shows:
     on an idle Claude a second Esc opens its rewind menu."""
     ssh = hub().connected(cluster).ssh
-    m = chat_agents.agent(session).module
-    ask = m.screen(ssh, session, node).get("ask") or {}
+    a = chat_agents.agent(session)
+    ask = a.module.screen(ssh, session, node).get("ask") or {}
     if not ask.get("menu"):
         return {"closed": False}
-    return {"closed": chat_ask.press(ssh, chat_ask.answers(session, ask, m.key_command(session, "escape"), node))}
+    return {"closed": _press(ssh, a, chat_ask.answers(session, ask, a.module.key_command(session, "escape"), node))}
 
 
 @method("chat.stop")
@@ -166,12 +182,14 @@ def stop(cluster: str, session: str, node: str = "") -> dict:
     """Stop the agent (Esc) while it works. Nothing when it has already stopped: a second Esc on an idle Claude
     opens its rewind menu (Codex's goes back to an earlier message), which the view can't show."""
     ssh = hub().connected(cluster).ssh
-    m = chat_agents.agent(session).module
-    now = m.screen(ssh, session, node)
-    if now.get("busy"):
-        tmux.run(ssh, m.key_command(session, "escape", node))
-        return {"stopped": True}
-    return {"stopped": False}
+    a = chat_agents.agent(session)
+    for _ in range(SCREEN_TRIES):
+        now = a.module.screen(ssh, session, node)
+        if not now.get("busy"):
+            return {"stopped": False}
+        if _typed(ssh, a, session, node, a.module.key_command(session, "escape"), now, "busy"):
+            return {"stopped": True}
+    raise RuntimeError(t("backend.chat.notStopped", agent=a.name))
 
 
 @method("chat.background")
@@ -179,12 +197,11 @@ def background(cluster: str, session: str, node: str = "") -> dict:
     """The shell command Claude runs now goes on in the background (Ctrl+B), so Claude can go on. Only while Claude
     offers it: at other times Ctrl+B means something else to Claude. Other agents' screens never offer it."""
     ssh = hub().connected(cluster).ssh
-    m = chat_agents.agent(session).module
-    now = m.screen(ssh, session, node)
-    if now.get("background"):
-        tmux.run(ssh, m.key_command(session, "background", node))
-        return {"moved": True}
-    return {"moved": False}
+    a = chat_agents.agent(session)
+    now = a.module.screen(ssh, session, node)
+    if not now.get("background"):
+        return {"moved": False}
+    return {"moved": _typed(ssh, a, session, node, a.module.key_command(session, "background"), now, "busy")}
 
 
 def _asked(ssh, a, session: str, node: str, key: str, ask: str, looked: bool) -> dict | None:
@@ -212,9 +229,14 @@ def key(cluster: str, session: str, key: str, node: str = "", ask: str = "", loo
     the agent's box (2026-12-01: "111" there). looked: you saw all of a question that chat.screen gave as cut."""
     ssh = hub().connected(cluster).ssh
     a = chat_agents.agent(session)
-    if key in ("escape", "mode"):
-        tmux.run(ssh, a.module.key_command(session, key, node))
-        return {"pressed": True}
+    if key in ("escape", "mode"):  # Esc: while it works, or no to what it asks; at rest a second Esc goes back in time
+        now = a.module.screen(ssh, session, node)
+        line = a.module.key_command(session, key)
+        if key == "escape" and now.get("ask"):
+            return {"pressed": _press(ssh, a, chat_ask.answers(session, now["ask"], line, node))}
+        if key == "escape" and not now.get("busy"):
+            return {"pressed": False}
+        return {"pressed": _typed(ssh, a, session, node, line, now, "foot" if key == "mode" else "busy")}
     for _ in range(SCREEN_TRIES):
         now = _asked(ssh, a, session, node, key, ask, looked)
         if now is None:
@@ -229,7 +251,7 @@ def key(cluster: str, session: str, key: str, node: str = "", ask: str = "", loo
                 raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
             return {"pressed": True}
         line = a.module.key_command(session, key)
-        if chat_ask.press(ssh, chat_ask.answers(session, now, line, node)):
+        if _press(ssh, a, chat_ask.answers(session, now, line, node)):
             return {"pressed": True}
     return {"pressed": False, "changed": True}
 
@@ -275,7 +297,7 @@ def _choose(ssh, a, session: str, node: str, ask: dict, key: str) -> bool | None
             return False  # its choices are others now: pressing on could take the wrong one
         enter = mine["key"] == "move:+0"
         press = "enter" if enter else "go:" + mine["key"][len("move:"):]
-        went = chat_ask.press(ssh, chat_ask.answers(session, now, a.module.key_command(session, press),
+        went = _press(ssh, a, chat_ask.answers(session, now, a.module.key_command(session, press),
                                                     node))
         for _look in range(CHOOSE_LOOKS):
             time.sleep(CHOOSE_WAIT)
@@ -292,7 +314,7 @@ def _write(ssh, a, session: str, node: str, ask: dict, at: int, words: str) -> b
     """Your own words into choice at: the mark to it, what was written there cleared, the words pasted, and Enter
     once they show (not where several may be picked). False when a step doesn't show on the screen."""
     def press(line: str, now: dict) -> bool:
-        return chat_ask.press(ssh, chat_ask.answers(session, now, line, node))
+        return _press(ssh, a, chat_ask.answers(session, now, line, node))
 
     def seen(ok) -> dict | None:
         for _ in range(CHOOSE_LOOKS * 2):
@@ -338,14 +360,16 @@ def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
     m = a.module  # Claude's, or an agent whose Shift+Tab goes through the same modes (Antigravity's)
     ssh = hub().connected(cluster).ssh
     now = m.screen(ssh, session, node)
+    _there(now, a)
     if not now.get("ready", True) and not now.get("ask") and not now.get("gone"):
         raise RuntimeError(t("backend.chat.startingSwitch", agent=a.name))
     first = now.get("mode", "")
 
     def shows() -> str:
+        _there(now, a)
         if last == "bypass" != first and (now.get("ask") or not now.get("mode")):
             raise RuntimeError(t("backend.chat.bypassNow", agent=a.name))
-        if now.get("ask") or now.get("gone"):
+        if now.get("ask"):
             raise RuntimeError(t("backend.chat.answerFirst", agent=a.name))
         if not now.get("mode"):  # pressing on without seeing it could end in any mode
             raise RuntimeError(t("backend.chat.modeHidden", agent=a.name))

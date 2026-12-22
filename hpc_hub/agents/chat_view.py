@@ -16,7 +16,7 @@ import shlex
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
-from . import chat_ask, chat_forms, chat_mode
+from . import chat_ask, chat_forms, chat_live, chat_mode
 
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
@@ -420,20 +420,19 @@ BOX_REACH = 30  # rows under the box at most: Claude may list its background tas
 
 
 def _box_rows(lines: list[str]) -> tuple[int, int] | None:
-    """Where Claude's input box is (its two edges), or None. Found by the words under it, or else by its shape: two
-    edges with the prompt right under the first. Some Claudes leave nothing under the box once text is in it, others
-    list background tasks there (2026-11-23 reports: "Claude is still starting" hours after it started)."""
+    """Where Claude's input box is (its two edges), or None. Found by its shape alone, never by the words under it: two
+    edges of one length from the pane's edge on, with the prompt right under the first. Some Claudes leave nothing
+    under the box once text is in it, others list background tasks there (2026-11-23 reports: "Claude is still
+    starting" hours after it started)."""
     edges = _edges(lines)
     under = lines[edges[-1] + 1:] if edges else []
-    if chat_forms.waits(under) or any(map(chat_forms.DOTS.match, under)) or "esc to cancel" in "\n".join(under).lower():
+    if chat_forms.waits(under) or any(chat_forms.DOTS.match(ln) or chat_forms.hint_row(ln) for ln in under):
         return None  # a question stands under it, in its place
-    if len(edges) >= 2 and _status_line(lines) is not None:
-        return edges[-2], edges[-1]
     for k in range(len(edges) - 1, 0, -1):  # the lowest pair of edges around the prompt
         top, bottom = edges[k - 1], edges[k]
         if len(lines) - bottom > BOX_REACH:
             break
-        if bottom - top >= 2 and BOX_PROMPT.match(lines[top + 1]):
+        if bottom - top >= 2 and len(lines[top]) == len(lines[bottom]) and BOX_PROMPT.match(lines[top + 1]):
             return top, bottom
     return None
 
@@ -704,10 +703,13 @@ def parse_screen(text: str) -> dict:
     where = _box_rows(lines)
     # the mode is in a row under the box: around it may be your own status line, tasks, agents, notices
     under = lines[-1:] if where is None else lines[where[1] + 1:]
-    busy = "esc to interrupt" in tail
+    # only the rows under the box say so: anywhere else the words may be the agent's, or a question's
+    working = next((i for i in range(where[1] + 1, len(lines)) if "esc to interrupt" in lines[i].lower()), None) \
+        if where else None
+    busy = working is not None
     ask = None
     # Claude's transcript (Ctrl+O) over the chat, maybe with a question waiting under it: nothing here is a menu
-    transcript = "showing detailed transcript" in tail
+    transcript = where is None and "showing detailed transcript" in tail
     form = None if transcript else chat_forms.claude([ln.replace("\u00a0", " ") for ln in lines])
     if form:
         ask = _question(lines, form)
@@ -718,13 +720,12 @@ def parse_screen(text: str) -> dict:
                "permission": False, "menu": True, "pane": chat_ask.rows_of(lines[-30:])}
     # ready: Claude's input box is up (it has started); until then the window says it is starting
     up = where is not None
-    if ask is None and not up and not busy:
+    if ask is None and not up:
         ask = _terminal_menu(lines)
-    if not up and not busy and _signing_in(lines):  # the view goes to the terminal, where the sign-in is done
+    if not up and _signing_in(lines):  # the view goes to the terminal, where the sign-in is done
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="Claude"), "detail": "", "options": [],
                           "permission": False, "menu": True}), "signIn": True}
-    ready = up or "shift+tab" in tail or "for shortcuts" in tail
-    box = up and not ask
+    box = ready = up and not ask
     # a shell command Claude runs now can go on in the background (Ctrl+B), as Claude says under it
     background = busy and not ask and "to run in background" in "\n".join(lines[-40:]).lower()
     out = {"busy": busy and not ask, "background": background, "mode": mode, "ask": ask, "ready": ready, "box": box,
@@ -732,6 +733,8 @@ def parse_screen(text: str) -> dict:
     if where and box:  # what a message, or a switch of the mode, is typed into (chat_ask.guarded)
         out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]),
                      "foot": chat_ask.rows_of(lines[where[1]:where[1] + 2 + row])}
+        if working is not None:  # what Esc goes to, to stop it
+            out["at"]["busy"] = chat_ask.rows_of(lines[where[0]:working + 1])
     if warn := limit_warning(lines):
         out["warning"] = warn
     return out
@@ -739,7 +742,7 @@ def parse_screen(text: str) -> dict:
 
 def screen_line(session: str) -> str:
     # -e: with its colours, so Claude's dim hint in an empty box isn't taken for something you typed
-    return f"tmux capture-pane -p -e -t {shlex.quote(session + ':')} 2>/dev/null"
+    return chat_live.with_look(session, f"tmux capture-pane -p -e -t {shlex.quote(session + ':')} 2>/dev/null")
 
 
 def read_screen(ssh: SshMaster, session: str, node: str = ""):
@@ -747,11 +750,20 @@ def read_screen(ssh: SshMaster, session: str, node: str = ""):
     return tmux.read_on(ssh, node, screen_line(session))
 
 
+def over(res, mode: str = "") -> dict | None:
+    """What screen() says when nobody is there: gone: the session itself; ended: only the agent, whose last screen may
+    still show (any agent's). None while it runs."""
+    gone = res.returncode != 0 and not res.stdout
+    if not gone and not chat_live.ended(res):
+        return None
+    return {"gone" if gone else "ended": True, "busy": False, "background": False, "mode": mode, "ask": None,
+            "ready": False, "box": False, "draft": ""}
+
+
 def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = read_screen(ssh, session, node)
-    if res.returncode != 0 and not res.stdout:
-        return {"gone": True, "busy": False, "background": False, "mode": "", "ask": None, "ready": False,
-                "box": False, "draft": ""}
+    if nobody := over(res):
+        return nobody
     got = parse_screen(res.stdout)
     if not got["ready"]:
         got["shape"] = shape(res.stdout)

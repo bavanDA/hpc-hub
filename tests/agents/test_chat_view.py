@@ -235,9 +235,11 @@ def test_a_permission_question_is_read_with_its_own_choices():
 
 
 def test_working_and_the_mode_come_from_the_footer():
-    working = "● Reading files…\n\n> \n  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n"
+    line = "─" * 60
+    working = f"● Reading files…\n\n{line}\n> \n{line}\n  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n"
     got = chat_view.parse_screen(working)
-    assert got == {"busy": True, "background": False, "mode": "edits", "ask": None, "ready": True, "box": False,
+    assert set(got.pop("at")) == {"box", "foot", "busy"}
+    assert got == {"busy": True, "background": False, "mode": "edits", "ask": None, "ready": True, "box": True,
                    "draft": "", "agents": []}
     assert chat_view.parse_screen("> \n  ⏸ plan mode on (shift+tab to cycle)\n")["mode"] == "plan"
     assert chat_view.parse_screen("> \n  ? for shortcuts\n")["mode"] == "ask"
