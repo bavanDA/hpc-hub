@@ -118,11 +118,20 @@ def test_toggle_run_now_log_and_delete(home):
     assert json.loads((home / ".hpc-hub/schedules/clean-thesis/schedule.json").read_text())["enabled"] is False
     assert m.run_now("wulver", "clean-thesis") == {"job": "4242"} and "HPCHUB_ONCE=1" in slurm(home)
     assert m.log("wulver", "clean-thesis")["path"] == ""
-    logs = home / ".hpc-hub/schedules/clean-thesis/logs"
-    (logs / "2026-10-24-0200.md").write_text("  Done. Two files changed.\n")
+    older, runs = (home / ".hpc-hub/schedules/clean-thesis" / d for d in ("logs", "runs"))
+    older.mkdir()  # where an older HPC Hub kept the answers
+    (older / "2026-10-23-0200.md").write_text("Nothing to do.\n")
+    os.utime(older / "2026-10-23-0200.md", (1000, 1000))
     got = m.log("wulver", "clean-thesis")
-    assert got["path"].endswith("2026-10-24-0200.md") and got["text"] == "  Done. Two files changed.\n"
-    assert m.list_schedules("wulver")[0]["last_log"].endswith(".md")
+    assert got["text"] == "Nothing to do.\n" and got["folder"].endswith("/logs")
+    assert m.list_schedules("wulver")[0]["last_log"].endswith("logs/2026-10-23-0200.md")
+    (runs / "2026-10-24-0200.md").write_text("  Done. Two files changed.\n")
+    (older / "2026-10-25-0200.md").symlink_to(home / "elsewhere.md")  # a link isn't an answer
+    (home / "elsewhere.md").write_text("another file\n")
+    got = m.log("wulver", "clean-thesis")
+    assert got["path"].endswith("runs/2026-10-24-0200.md") and got["text"] == "  Done. Two files changed.\n"
+    assert got["folder"].endswith("/runs")
+    assert m.list_schedules("wulver")[0]["last_log"].endswith("runs/2026-10-24-0200.md")
     with pytest.raises(ValueError, match="No schedule"):
         m.run_now("wulver", "other")
     m.delete("wulver", "clean-thesis")

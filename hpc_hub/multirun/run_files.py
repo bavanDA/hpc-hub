@@ -26,6 +26,7 @@ On each cluster, ~/.hpc-hub/runs/<run>/ (that cluster's own):
     submit.sh           sbatch of one job with its size, nice and the cluster's account and queue
     agent.sh            the agent (Claude or Codex) on one prompt, non-interactive; on its cluster only
     watch-job.sh        its watcher as a 1-core job, where scrontab is off
+    agent.??????/       for each fix a new folder, the only one in here its agent may write in (note.md, opts/)
     ids/, sent/, round/, opts-sent/, handled/, opts/, logs/, last-look, stopped: the scripts' own state"""
 
 import base64
@@ -37,7 +38,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from ..agents.ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path
+from ..agents.ask_all import ANSWERS_FILE, NO_FSMONITOR, OWN_FOLDER, headless, shell_path, whole
 from ..agents.catalog import BY_ID, CLAUDE, CODEX
 from ..compute import limits, slurm_args
 from ..core.config import AgentSettings, ComputeProfile
@@ -159,6 +160,7 @@ def repo_files(run: dict, plan: dict) -> dict[str, str]:
             files[f"{d}/caps/{c['id']}"] = f"{c['su_cap']}\n"
     for name in SCRIPTS:
         files[f"{d}/bin/{name}"] = (BIN / name).read_text(encoding="utf-8")
+    files[f"{d}/bin/answers.py"] = ANSWERS_FILE.read_text(encoding="utf-8")  # watch.sh: what its agent wrote
     return files
 
 
@@ -239,16 +241,17 @@ def submit_script(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
 
 def agent_script(agent_id: str, settings: AgentSettings) -> str:
     """agent.sh <prompt file>: the agent answers one prompt with no one there (as a schedule's agent does,
-    agents/schedules.py), in the folder it is started in, and may write in $OUT (the run's folder here). Claude
+    agents/schedules.py), in the folder it is started in, and may write in $OUT (watch.sh makes it for each fix). Claude
     edits files on its own and runs only the commands listed; Codex writes in the folder only."""
     agent = BY_ID.get(agent_id, CLAUDE)
     if agent not in (CLAUDE, CODEX):
         agent = CLAUDE
     s = replace(settings, mode="acceptEdits") if agent is CLAUDE else settings
-    return "\n".join(["#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
-                      'export PATH="$HOME/.local/bin:$PATH"', NO_FSMONITOR, OWN_FOLDER,
-                      "hpchub_own_folder ${OUT:+\"$OUT\"} || exit 1  # what it would load, and its folder: only yours",
-                      headless(agent, s, '"$1"', tools=CLAUDE_TOOLS if agent is CLAUDE else None), ""])
+    head = "#!/bin/sh\n# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).\n"
+    return head + whole("\n".join([
+        'export PATH="$HOME/.local/bin:$PATH"', NO_FSMONITOR, OWN_FOLDER,
+        "hpchub_own_folder ${OUT:+\"$OUT\"} || exit 1  # what it would load, and its folder: only yours",
+        headless(agent, s, '"$1"', tools=CLAUDE_TOOLS if agent is CLAUDE else None)]))
 
 
 def conf(run: dict, cluster_id: str, watcher: str) -> str:

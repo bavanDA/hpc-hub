@@ -63,8 +63,9 @@ def test_repo_files_hold_the_run_its_order_and_scripts():
     run = a_run()
     files = run_files.repo_files(run, plan_of(run, {"expanse": {"max_node_mem_gb": 32}}))
     d = f".hpchub/runs/{RUN}"
-    assert set(files) == {f"{d}/{n}" for n in ("run.json", ".gitattributes", "notes.md", "events.log", "minutes",
-                                               "order/wulver")} | {f"{d}/bin/{s}" for s in run_files.SCRIPTS}
+    programs = {f"{d}/bin/{s}" for s in (*run_files.SCRIPTS, "answers.py")}
+    assert set(files) == programs | {f"{d}/{n}" for n in ("run.json", ".gitattributes", "notes.md", "events.log",
+                                                          "minutes", "order/wulver")}
     assert files[f"{d}/order/wulver"] == "g00 0\ng01 1\ng02 2\n"  # expanse can't take them: no order
     assert files[f"{d}/minutes"] == "g00 720\ng01 720\ng02 720\n"  # when a job elsewhere is silent for too long
     assert not any("/reports" in f for f in files)  # setup makes it, once GitHub says the repo is private

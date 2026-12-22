@@ -1,3 +1,4 @@
+import posixpath
 import re
 import subprocess
 import time
@@ -178,10 +179,10 @@ def delete(cluster: str, name: str) -> None:
 def log(cluster: str, name: str) -> dict:
     """The newest answer of a schedule (its end, when long). Empty path: it has not run yet."""
     s = hub().connected(cluster)
-    logs = f"{schedules.folder_of(schedules.slug(name))}/logs"
-    res = s.ssh.run(f'f=$(ls -t {logs}/*.md 2>/dev/null | head -1); [ -n "$f" ] || exit 0; '
+    res = s.ssh.run(f'd={schedules.folder_of(schedules.slug(name))}; {schedules.NEWEST}; [ -n "$f" ] || exit 0; '
                     f'echo "$f"; tail -c {LOG_TAIL} "$f"', timeout=60)
     if res.returncode != 0:
         raise ValueError(res.stderr.strip() or t("backend.schedules.logUnread"))
     path, _, text = res.stdout.partition("\n")
-    return {"path": path, "text": text, "folder": f"~/{schedules.ROOT}/{schedules.slug(name)}/logs"}
+    kept = "logs" if posixpath.basename(posixpath.dirname(path)) == "logs" else "runs"  # logs: an older HPC Hub's
+    return {"path": path, "text": text, "folder": f"~/{schedules.ROOT}/{schedules.slug(name)}/{kept}"}

@@ -38,9 +38,10 @@ def _agent(agent: str) -> catalog.Agent:
 
 def agent_command(a: catalog.Agent, settings) -> str:
     """The agent once, headless, with the prompt run.sh wrote. Claude answers JSON, which carries its chat id."""
-    line = ask_all.headless(a, settings, '"$OUT/prompt.md"')
-    if a is catalog.CLAUDE:
-        line = line.replace(" -p ", " -p --output-format json ", 1)
+    line = ask_all.headless(a, settings, asks.PROMPT)
+    if a is catalog.CLAUDE:  # the run itself, which comes after the question whether it loads your settings
+        head, _, end = line.rpartition(" -p --setting-sources ")
+        line = f"{head} -p --output-format json --setting-sources {end}"
     return line
 
 

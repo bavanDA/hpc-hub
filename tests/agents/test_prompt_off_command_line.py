@@ -47,7 +47,7 @@ def agents(tmp_path):
 @on_linux_cluster
 @pytest.mark.parametrize("agent, command", [(CLAUDE, "claude"), (CODEX, "codex"), (AGY, "agy"),
                                             (CURSOR, "cursor-agent")])
-def test_a_headless_agent_gets_its_prompt_off_the_command_line(agents, agent, command):
+def test_a_headless_agent_gets_its_prompt_off_the_command_line(agents, agent, command, tmp_path):
     home, env = agents
     line = ask_all.headless(agent, AgentSettings(command=command), '"$OUT/prompt.md"')
     res = subprocess.run(["bash", "-c", f"bash -c {shlex.quote(line)} </dev/null"], env=env, capture_output=True,
@@ -57,8 +57,9 @@ def test_a_headless_agent_gets_its_prompt_off_the_command_line(agents, agent, co
     assert not any(SECRET in a for a in args), args
     if agent in (CLAUDE, CODEX):  # on stdin
         assert (home / "stdin").read_text() == SECRET
-    else:  # the file, named
-        assert f"{env['OUT']}/prompt.md" in args[-1]
+    else:  # a copy in its own folder, named
+        assert f"{env['OUT']}/request.md" in args[-1]
+        assert (tmp_path / "out" / "request.md").read_text() == SECRET
 
 
 def test_latex_assist_agents_get_the_prompt_off_the_command_line():

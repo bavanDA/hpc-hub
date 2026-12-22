@@ -1,5 +1,5 @@
 """The scan job: one gentle walk of scratch's metadata, summed up by summarize.py into ~/.hpc-hub/backup/<id>/.
-Nothing in scratch is written, moved or opened."""
+Nothing in scratch is written, moved or opened. The agent, when there is one, writes in agent/ in there only."""
 
 import json
 import re
@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .. import clusters
+from ..agents.ask_all import ANSWERS, whole
 from ..compute import limits, slurm_args
 from ..core import applog, hub_dir
 from ..core.config import ComputeProfile
@@ -21,6 +22,7 @@ JOB_PREFIX = "hpc-hub-backup-scan-"
 ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 STATES = ("starting", "waiting_for_node", "scanning", "thinking", "done", "failed", "cancelled")
 SCAN_MINUTES = 90
+MAX_PLAN = 4 * 1024 * 1024  # bytes of the agent's answer
 LFS_CANDIDATES = 3_000_000  # more files than this on Lustre: lfs find picks candidates instead of a full walk
 # the link's target and the path each end in NUL: either can hold \037, never a NUL (summarize.py pairs them)
 FIELDS = r"%A@\037%T@\037%C@\037%B@\037%s\037%b\037%n\037%y\037%l\000%P\000"
@@ -75,11 +77,12 @@ def walk_command(scratch: str, group: bool, purge: Purge, horizon: int, expected
 
 def script(scan_id: str, scratch: str, purge: Purge, horizon: int, profile: ComputeProfile, *, group: bool = False,
            expected: int = 0, agent_cmd: str = "") -> str:
-    """The batch script. agent_cmd: the agent once, headless, run in context/ (agent.py builds both)."""
+    """The batch script. agent_cmd: the agent once, headless, run in agent/context/ (agent.py builds both)."""
     head = ["#!/bin/bash -l", f"#SBATCH --job-name={JOB_PREFIX}{scan_id}", "#SBATCH --output=slurm.out",
-            *slurm_args.sbatch_lines(profile), "", f"ID={shlex.quote(check_id(scan_id))}",
-            f"DIR={folder(scan_id)}"]
-    return "\n".join(head + body(scratch, purge, horizon, group=group, expected=expected, agent_cmd=agent_cmd))
+            *slurm_args.sbatch_lines(profile), ""]
+    return "\n".join(head) + "\n" + whole("\n".join([
+        f"ID={shlex.quote(check_id(scan_id))}", f"DIR={folder(scan_id)}",
+        *body(scratch, purge, horizon, group=group, expected=expected, agent_cmd=agent_cmd)]))
 
 
 def body(scratch: str, purge: Purge, horizon: int, *, group: bool = False, expected: int = 0,
@@ -104,10 +107,15 @@ def body(scratch: str, purge: Purge, horizon: int, *, group: bool = False, expec
         lines += [
             "state thinking",
             f'printf %s {shlex.quote(_b64(remote_source("context")))} | base64 -d > "$DIR/context.py"',
-            f'printf %s {shlex.quote(_b64(PROMPT))} | base64 -d > "$DIR/prompt.md"',
             'python3 -I "$DIR/context.py" "$S" "$DIR" > "$DIR/context.log" 2>&1',
-            'OUT="$DIR"',
-            f'(cd "$DIR/context" && {agent_cmd}) > "$DIR/agent.log" 2>&1',
+            # the agent works on a copy, in the one folder it may write in; its plan is taken from there
+            ANSWERS,
+            'export OUT="$DIR/agent"',
+            'mkdir "$OUT" && cp -r "$DIR/context" "$OUT/context"',
+            f'P=$(printf %s {shlex.quote(_b64(PROMPT))} | base64 -d)',
+            r'printf "%s\n" "${P//\$OUT/"$OUT"}" > "$DIR/prompt.md"',
+            f'(cd "$OUT/context" && {agent_cmd}) > "$DIR/agent.log" 2>&1',
+            f'hpchub_answers take "$OUT" plan.agent.json "$DIR/plan.agent.json" {MAX_PLAN} 2>> "$DIR/agent.log"',
         ]
     return lines + ["state done", ""]
 
@@ -138,7 +146,7 @@ def cancel_command(scan_id: str) -> str:
     d = folder(scan_id)
     return (f'[ -f {d}/job_id ] && scancel "$(cat {d}/job_id)" 2>/dev/null; '
             f'[ -f {d}/pid ] && kill -TERM -- -"$(cat {d}/pid)" 2>/dev/null; '
-            f'echo cancelled > {d}/state.tmp && mv -f {d}/state.tmp {d}/state')
+            f'[ ! -d {d}/state ] && n=$(mktemp {d}/state.XXXXXX) && echo cancelled > "$n" && mv -f "$n" {d}/state')
 
 
 SEP = "\x1e"
@@ -146,11 +154,13 @@ SEP = "\x1e"
 
 def list_command(limit: int = 10) -> str:
     """The newest scans: meta, state, progress, each record ended by SEP."""
+    # plain files only: in an older HPC Hub's scan the agent could leave a link or a pipe under these names
     return (f'cd "$HOME"/{ROOT} 2>/dev/null || exit 0; '
+            'show() { if [ -f "$1" ] && [ ! -L "$1" ]; then cat "$1"; fi; }; '
             f"for d in $(ls -1d */ 2>/dev/null | sort -r | head -n {int(limit)}); do "
             f'[ -f "$d/meta.json" ] && [ -f "$d/scan.sbatch" ] || continue; '
-            "cat \"$d/meta.json\"; printf '\\037'; cat \"$d/state\" 2>/dev/null; printf '\\037'; "
-            "cat \"$d/progress.json\" 2>/dev/null; printf '\\037'; cat \"$d/find.rc\" 2>/dev/null; "
+            "show \"$d/meta.json\"; printf '\\037'; show \"$d/state\"; printf '\\037'; "
+            "show \"$d/progress.json\"; printf '\\037'; show \"$d/find.rc\"; "
             f"printf '{SEP}'; done")
 
 
@@ -195,4 +205,4 @@ def fetch_command(scan_id: str, name: str) -> str:
     if name not in ("summary.json", "plan.agent.json", "progress.json", "context/index.json", "dry.json",
                     "result.json", "copy.state"):
         raise ValueError(f"No file {name}")
-    return f"cat {folder(scan_id)}/{name} 2>/dev/null"
+    return f'f={folder(scan_id)}/{name}; [ -f "$f" ] && [ ! -L "$f" ] && cat "$f" 2>/dev/null'

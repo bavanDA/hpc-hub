@@ -6,6 +6,7 @@
 #  3. a job that failed, here or elsewhere: the agent reads the end of its output and fixes it (fix_tries at most for
 #     each job). The fix opens the job again on every cluster, and goes into the queue here at once
 #  4. every job finished, or out of fixes: the agent's watcher stops itself
+{  # read whole before it starts
 set -u
 if [ $# -ne 2 ]; then echo "usage: watch.sh <run> <cluster>" >&2; exit 2; fi
 RUN=$1
@@ -35,11 +36,32 @@ sh "$R/bin/tidy.sh" "$RUN" "$CL" >/dev/null
 JOBS=$(cat "$R/order/"* 2>/dev/null | sed 's/ .*//' | sort -u)  # the jobs of every cluster
 set -f  # opts and lists are split on spaces, never globbed
 
-agent() {  # agent <prompt file> <log name>: run the agent in the project folder, with a time limit
+agent() {  # agent <prompt file> <log name>: run the agent in the project folder, with a time limit. It writes in $OWN,
+  # a new folder; its note and sizes are taken from there, plain files only (answers.py), into this run's own
   rm -rf "$BASE/note.md" "$BASE/opts"
   mkdir -p "$BASE/opts"
-  ( cd "$PROJECT" && OUT=$BASE && export OUT &&
+  ( cd "$PROJECT" && OUT=$OWN && export OUT &&
     timeout "${HPCHUB_AGENT_TIME:-3600}" sh "$BASE/agent.sh" "$1" ) </dev/null > "$BASE/logs/$2.log" 2>&1
+  a_code=$?
+  took "$2" note.md 100000
+  for j in $JOBS; do
+    if [ -e "$OWN/opts/$j" ] || [ -L "$OWN/opts/$j" ]; then took "$2" "opts/$j" 4096; fi
+  done
+  return "$a_code"
+}
+
+took() {  # took <log name> <file> <bytes at most>: the agent's file into this run's folder
+  python3 -I "$R/bin/answers.py" take "$OWN" "$2" "$BASE/$2" "$3" </dev/null 2>> "$BASE/logs/$1.log"
+}
+
+git_settings() {  # one sum of what git goes by in the project, and of the programs (hooks) it runs there
+  { git -C "$PROJECT" config --list
+    ( cd "$PROJECT" && h=$(git rev-parse --git-path hooks) && find -L "$h" -type f -exec cksum {} + | sort ); } \
+    2>/dev/null | cksum
+}
+
+git_as_before() {  # no: a fix changed them, and they are still like that. git isn't run by them until you did
+  [ ! -s "$BASE/git-changed" ] || [ "$(git_settings)" != "$(cat "$BASE/git-changed")" ]
 }
 
 note_in() {  # the agent's note (note.md) into the shared notes, under the lock
@@ -112,8 +134,12 @@ for JOB in $todo; do
       unlock
       continue
     fi
-    git -C "$PROJECT" pull -q --ff-only </dev/null >/dev/null 2>&1 || say "could not update $PROJECT"
+    git_as_before && git -C "$PROJECT" pull -q --ff-only </dev/null >/dev/null 2>&1 || say "could not update $PROJECT"
     p="$BASE/prompt-$JOB.md"
+    if ! OWN=$(mktemp -d "$BASE/agent.XXXXXX") || ! mkdir "$OWN/opts"; then
+      say "no folder for the agent: next time"
+      continue
+    fi
     {
       echo "You are the agent of HPC Hub's run $RUN, on the cluster $CL. The same jobs wait on several clusters and each"
       echo "job runs once, where it starts first. Job $JOB failed on $at (Slurm job $id, $why). Fix try $((tries + 1)) of $FIX_TRIES."
@@ -124,10 +150,10 @@ for JOB in $todo; do
       echo "- Find why it failed. Change the job's script or code in the project folder so it runs on every cluster,"
       echo "  and commit the change with git. Do not push: HPC Hub pushes it after you finish."
       echo "- If it needs more memory, time or cores, write them as sbatch options on one line (for example"
-      echo "  --mem=600G --time=24:00:00) to $BASE/opts/$JOB. Only --mem, --mem-per-cpu, --time, --cpus-per-task,"
+      echo "  --mem=600G --time=24:00:00) to $OWN/opts/$JOB. Only --mem, --mem-per-cpu, --time, --cpus-per-task,"
       echo "  --ntasks, --nodes and --tmp count: the queue, account and priority are each cluster's own."
-      [ "$APPLY" = true ] && echo "- If other jobs of the run will fail the same way, write theirs to $BASE/opts/<job> too."
-      echo "- Write a short note for the user to $BASE/note.md: what failed and what you changed."
+      [ "$APPLY" = true ] && echo "- If other jobs of the run will fail the same way, write theirs to $OWN/opts/<job> too."
+      echo "- Write a short note for the user to $OWN/note.md: what failed and what you changed."
       echo "- Do not submit, cancel or change any Slurm job: HPC Hub sends the job again after you finish."
       echo
       echo "The run (run.json):"
@@ -141,10 +167,15 @@ for JOB in $todo; do
       echo "The run's notes so far:"
       cat "$R/notes.md"
     } > "$p"
+    settings=$(git_settings)
     agent "$p" "agent-$JOB-$at-$id"
     code=$?
     echo "$code" > "$BASE/handled/$at-$id"
-    if [ "$code" -eq 0 ]; then
+    now=$(git_settings)
+    [ "$settings" = "$now" ] || echo "$now" > "$BASE/git-changed"
+    if ! git_as_before; then
+      say "git's settings or hooks in $PROJECT changed during a fix: look at them, then push the fix of $JOB yourself"
+    elif [ "$code" -eq 0 ]; then
       { git -C "$PROJECT" pull -q --rebase --autostash && git -C "$PROJECT" push -q; } </dev/null >/dev/null 2>&1 ||
         say "could not push the fix of $JOB from $PROJECT"
     fi
@@ -183,3 +214,4 @@ if [ -n "$JOBS" ] && [ "$all" = 1 ] && lock; then
   say "every job is done: the watcher stops"
 fi
 exit 0
+}

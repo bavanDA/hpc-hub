@@ -76,8 +76,7 @@ def test_a_project_folder_is_as_it_was(world):
 
 @pytest.mark.parametrize("shell", ["bash", "sh"])
 def test_in_the_home_folder_codex_writes_its_answers_only(world, shell):
-    (world.out / "run.sh").write_text("x")
-    (world.out / "proposed").mkdir()
+    temporary = os.path.realpath("/var/tmp")  # on a Mac /var is a link
     for cwd in (world.home, world.home.parent):
         res = world.run(cwd, shell=shell, s=AgentSettings(command="codex", effort="high"))
         assert res.returncode == 0, res.stderr
@@ -85,8 +84,8 @@ def test_in_the_home_folder_codex_writes_its_answers_only(world, shell):
         name, profile, conf = world.profile()
         files = {k: v for k, v in profile["filesystem"].items()  # the stand-ins' folder is in PATH too, in /tmp
                  if not k.startswith(":slash") and not f"{world.bin}/".startswith(k + "/")}
-        assert files == {":root": "read", str(world.out): "write", "/var/tmp": "write",
-                         f"{world.out}/prompt.md": "read", f"{world.out}/run.sh": "read"}
+        assert files == {":root": "read", str(world.out): "write", temporary: "write"}
+        assert "network" in res.stderr and "MCP servers" in res.stderr and "rules" in res.stderr  # what is off, said
         assert profile["network"] == {"enabled": False} and conf["default_permissions"] == name
         assert conf["approval_policy"] == "never" and not any(conf["features"].values())
         args = world.args()
@@ -153,7 +152,6 @@ def test_a_home_that_is_a_link(world, tmp_path):
     assert world.run(link, HOME=str(link), OUT=str(out)).returncode == 0
     files = world.profile()[1]["filesystem"]
     assert files[str(world.out)] == files[str(out)] == "write" and ":workspace_roots" not in files
-    assert files[f"{world.out}/prompt.md"] == files[f"{out}/prompt.md"] == "read"
 
 
 def test_without_an_answers_folder_nothing_but_temporary_files(world):
@@ -162,7 +160,36 @@ def test_without_an_answers_folder_nothing_but_temporary_files(world):
     del env["OUT"]
     assert subprocess.run(["bash", "-c", line], cwd=world.home, env=env, timeout=60).returncode == 0
     files = world.profile()[1]["filesystem"]
-    assert {k for k, v in files.items() if v == "write"} <= {":slash_tmp", "/var/tmp"}
+    assert {k for k, v in files.items() if v == "write"} <= {":slash_tmp", os.path.realpath("/var/tmp")}
+
+
+@pytest.mark.parametrize("agent", [CODEX, AGY])
+def test_in_hpc_hubs_own_folder_only_the_agents_part_is_a_project(world, agent):
+    """The backup scan's agent works in its own folder there; anything else there counts as the home folder."""
+    own = world.out / "agent"
+    (own / "context").mkdir(parents=True)
+    (world.out / "other").mkdir()
+    prompt = own / "prompt.md"
+    prompt.write_text("Why?\n")
+    for cwd, open_ in ((own / "context", True), (own, True), (world.out, False), (world.out / "other", False)):
+        for f in world.log.iterdir():
+            f.unlink()
+        res = world.run(cwd, agent, OUT=str(own))
+        if agent is AGY:
+            assert (res.returncode == 0) == open_, (cwd, res.stderr)
+        elif open_:
+            assert "workspace-write" in world.args(), cwd
+        else:
+            assert ":workspace_roots" not in world.profile()[1]["filesystem"], cwd
+
+
+@pytest.mark.parametrize("name", ["a[b]", "a*b", "a?b"])
+def test_a_folder_whose_name_codex_reads_as_a_pattern_is_said(world, name):
+    out = world.home / ".hpc-hub" / name
+    out.mkdir()
+    (out / "prompt.md").write_text("Why?\n")
+    res = world.run(world.home, OUT=str(out))
+    assert res.returncode == 1 and world.args() is None and "pattern" in res.stderr and name in res.stderr
 
 
 def test_a_temporary_folder_in_the_home_folder_is_not_used(world):

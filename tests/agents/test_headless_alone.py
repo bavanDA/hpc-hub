@@ -33,7 +33,7 @@ def _with_p(text: str) -> str:
 
 def _ask_all() -> str:
     ask = ask_all.Ask("~/proj", "~/proj/.hpc-hub/ask/1", "Why?", [(CLAUDE, CLAUDE_ON), (CODEX, AgentSettings())], True)
-    lines = [shlex.split(x)[2] for x in ask_all.script(ask).splitlines() if x.startswith("run claude")]
+    lines = [shlex.split(x)[3] for x in ask_all.script(ask).splitlines() if x.startswith("run claude")]
     assert len(lines) == 2  # both rounds
     return lines[1]
 

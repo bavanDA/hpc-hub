@@ -273,8 +273,8 @@ def all_but(folder, name, dots=False):
 
 def home_rules(cwd, out, settings):
     """Deny rules for what is run later, or says what may run, without anyone being asked, where the run's folder
-    holds it: in a run in your home folder everything there whose name starts with a dot. out: the folder for the
-    answers, which may lie in one of those. It stays open, but for what HPC Hub has put in it."""
+    holds it: in a run in your home folder everything there whose name starts with a dot. out: the agent's own folder,
+    which may lie in one of those. It stays open: nothing of HPC Hub's is in it."""
     home = os.path.realpath(os.path.expanduser("~"))
     given = os.path.abspath(out) if out else ""  # by its own path: a folder on the way may be a link to another disk
     real = os.path.realpath(out) if out else ""
@@ -282,32 +282,34 @@ def home_rules(cwd, out, settings):
     way = next((os.path.relpath(p, h) for p, h in ((given, own), (given, home), (real, home))
                 if p.startswith(h.rstrip("/") + "/.")), "")
     above, paths, open_ = cwd == home or within(home, cwd), set(), [(home, way)] if way else []
+    shut = [p for p in programs(settings) if (p == cwd or within(p, cwd)) and p != real]
     if not above:
         open_ = []
-        paths.update(p for p in (os.path.join(home, n) for n in KEPT) if cwd == p or within(p, cwd))
-        paths.update([cwd] if any(within(cwd, os.path.join(home, n)) for n in KEPT[1:]) else [])
-    if way.split("/")[0] == ".hpc-hub":
-        paths.update(os.path.join(p, n) for p in (os.path.join(home, way), real) for n in names_in(p)
-                     if n not in ("proposed", "opts"))
-    for p in programs(settings):
-        if (p == cwd or within(p, cwd)) and p != real:
-            if real and within(real, p):
-                open_.append((p, os.path.relpath(real, p)))
-            else:
-                paths.add(p)
+        shut += [p for p in (os.path.join(home, n) for n in KEPT) if cwd == p or within(p, cwd)]
+        if not in_own(cwd, real) and any(within(cwd, os.path.join(home, n)) for n in KEPT):
+            shut.append(cwd)
+    for p in shut:
+        at = next((x for x in (real, given) if x.startswith(p + "/")), "")
+        if at:
+            open_.append((p, os.path.relpath(at, p)))
+        else:
+            paths.add(p)
     rules = [spelled(p) for p in sorted(paths)] + ([] if way or not above else ["~/.*"])
     for at, rest in open_:
         for name in rest.split("/"):
             rules += all_but(at, name, dots=at == home)
             at = os.path.join(at, name)
-    # rules ignore case, and claude.md is Claude's answer in Ask all: only then not CLAUDE.md in every folder below
-    inside = real and (within(real, cwd) or within(given, cwd))
-    texts = [spelled(cwd) + "/CLAUDE.md"] + ([] if inside else [spelled(cwd) + "/**/CLAUDE.md"])
+    texts = [spelled(cwd) + "/CLAUDE.md", spelled(cwd) + "/**/CLAUDE.md"]
     return ["Edit(%s)" % p for p in [r + "/**" for r in rules] + texts if "\n" not in p]
 
 
 def within(real, folder):
     return real.startswith(os.path.realpath(folder).rstrip("/") + "/")
+
+
+def in_own(cwd, out):
+    """Whether the run works in the agent's own folder (the backup scan), which lies below ~/.hpc-hub."""
+    return bool(out) and (cwd == out or within(cwd, out))
 
 
 def codex_text(name):
@@ -330,8 +332,9 @@ def held(cwd):
         settings = {"hooks": {}}
     run = programs(settings, codex_text("config.toml") + " " + codex_text("hooks.json"))
     kept = [q for n in KEPT for p in [os.path.join(home, n)] for q in (p, os.path.realpath(p))]
+    own = in_own(cwd, os.path.realpath(os.environ["OUT"]) if os.environ.get("OUT") else "")
     whole = cwd == home or within(home, cwd) or cwd in run or any(
-        cwd == p or within(p, cwd) or within(cwd, p) and i > 1 for i, p in enumerate(kept))  # not in KEPT[0]: its runs
+        cwd == p or within(p, cwd) or within(cwd, p) and not own for p in kept)
     return whole, sorted(set(run))
 
 
@@ -387,12 +390,12 @@ def codex(cwd, command, more):
     run = sorted({os.path.join(at, os.path.relpath(p, at).split("/")[0]) for p, at in ways if at})
     if not whole:
         files[":workspace_roots"] = {".": "write"}
-    if out:
-        files.update({p: "write" for p in outs})
-        hubs = [os.path.join(h, ".hpc-hub/") for h in (home, os.path.abspath(os.path.expanduser("~")))]
-        if any(p.startswith(h) for p in outs for h in hubs):  # what HPC Hub has put there
-            run += [os.path.join(p, n) for p in outs for n in names_in(p) if n not in ("proposed", "opts")]
+    files.update({p: "write" for p in outs})
     files.update({p: "read" for p in run})
+    odd = sorted(p for p in files if re.search(r"[*?\[\]{}]", p))
+    if odd:
+        raise pick("Codex takes a character in the name of %s as a pattern, so its sandbox can't be told to keep it or "
+                   "to open it" % odd[0])
     text = lambda v: json.dumps(v, ensure_ascii=False)  # noqa: E731 - TOML takes JSON's strings
     table = lambda d: "{%s}" % ",".join(  # noqa: E731
         "%s=%s" % (text(k), table(v) if isinstance(v, dict) else text(v)) for k, v in d.items())
@@ -412,7 +415,8 @@ def codex(cwd, command, more):
         raise pick("the sandbox of this Codex does not keep %s as it is on this node (%s)" % (cwd, why))
     where = " and ".join(([out] if out else []) + ["the temporary folder"] + ([] if whole else [cwd]))
     sys.stderr.write("HPC Hub: %s holds what later runs read or run, and nobody watches this one. So Codex changes "
-                     "files only in %s%s, and of your Codex settings only the model counts.%s\n" % (
+                     "files only in %s%s, and of your Codex settings only the model counts: its commands have no "
+                     "network, and your MCP servers, rules and hooks are off.%s\n" % (
                          cwd, where, "" if whole else ", but not in " + ", ".join(p for p in run if within(p, cwd)),
                          " To let it change your files, pick a project folder." if whole else ""))
     sys.stderr.flush()

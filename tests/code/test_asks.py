@@ -72,7 +72,8 @@ def run(home, agent_cmd: str, **kw) -> asks.Result:
 
 def test_a_good_agent_proposes(repo):
     agent = ('mkdir -p "$OUT/proposed/src" && printf "lr = 0.01\\n" > "$OUT/proposed/src/train.py" && '
-             'printf "Lowered the learning rate.\\n" > "$OUT/answer.md" && grep -q "src/train.py" "$OUT/prompt.md"')
+             'printf "Lowered the learning rate.\\n" > "$OUT/answer.md" && '
+             'grep -q "src/train.py" "$HPCHUB_RUN/prompt.md"')
     r = run(repo, agent, kind="fix")
     assert r.state == "done" and r.answer == "Lowered the learning rate."
     (f,) = r.files

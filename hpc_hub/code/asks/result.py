@@ -12,13 +12,14 @@ from dataclasses import dataclass
 from .model import ROOT, check_id
 
 MAX_RESULT = 20 * 1024 * 1024  # bytes of results fetched back
+KEPT = ("state", "root", "log", "answer.md", "put_back", "notes", "snapshot", "proposed")  # as an older ask's too
 
 
 def fetch_command(ask_id: str) -> str:
-    """Everything an answer needs, as a base64 tar of the ask's folder (no run.sh, no git lists)."""
+    """Everything an answer needs, as a base64 tar of what HPC Hub keeps of the ask (not the agent's own folder)."""
     out = f'"$HOME"/{ROOT}/{check_id(ask_id)}'
-    return (f"cd {out} && tar -cz --exclude=run.sh --exclude=.before --exclude=.after --exclude=.b "
-            f"--exclude=state.tmp . 2>/dev/null | head -c {MAX_RESULT} | base64 | tr -d '\\n'")
+    return (f"cd {out} && set -- && for f in {' '.join(KEPT)}; do [ ! -e $f ] || set -- \"$@\" $f; done && "
+            f"tar -cz \"$@\" 2>/dev/null | head -c {MAX_RESULT} | base64 | tr -d '\\n'")
 
 
 @dataclass
@@ -74,6 +75,9 @@ def parse_result(ask_id: str, b64: str) -> Result:
     answer = (_text(files.get("answer.md", b"")) or "").strip()
     if result_text and (not answer or log.strip().endswith(answer)):
         answer = result_text.strip()  # Claude printed JSON and wrote no answer.md: its result is the answer
+    notes = [f"- {x}" for x in files.get("notes", b"").decode(errors="replace").splitlines() if x]
+    if notes:  # what HPC Hub left out, or could not put back
+        answer = "\n\n".join(x for x in (answer, "---", "\n".join(notes)) if x)
     proposed = []
     for name, data in sorted(files.items()):
         if not name.startswith("proposed/"):

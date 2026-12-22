@@ -4,7 +4,7 @@ import base64
 import re
 import shlex
 
-from ...agents.ask_all import HEADLESS_SETUP, pointer
+from ...agents.ask_all import HEADLESS_SETUP, pointer, whole
 from ...agents.catalog import AGY, CLAUDE, CODEX, CURSOR, Agent
 from ...core import hub_dir
 from ...core.text import t
@@ -39,7 +39,7 @@ def agent_line(agent: Agent, command: str, c: Choice, plain: bool = False) -> st
     Cursor and Antigravity get a line that names the file (it is in their folder)."""
     base = command.strip() or agent.id
     opts = [a for key in ("model", "effort") if (o := option(agent, key)) for a in o.args(getattr(c, key))]
-    prompt = pointer('"$D/prompt.md"')
+    prompt = pointer('"$D/agent/prompt.md"')
     if agent is CLAUDE:
         if plain:
             return " ".join([base, "-p", *option(agent, "model").args(c.model), '< "$D/prompt.md"'])
@@ -58,15 +58,18 @@ def agent_line(agent: Agent, command: str, c: Choice, plain: bool = False) -> st
 
 
 def run_script(job_id: str, agent: Agent, command: str, c: Choice, timeout: int = TIMEOUT) -> str:
-    """run.sh: the agent in its own empty folder (no project files, nothing to load), its pid kept for Cancel,
-    the answer printed after MARK, then the folder removed."""
+    """run.sh: the agent in its own folder, agent/ (no project files, nothing to load), its pid kept for Cancel, the
+    answer printed after MARK, then all of it removed. HPC Hub's own files lie above agent/, out of the agent's way."""
     warm = ""
     if agent is CLAUDE:  # read the ~300 MB program in one go, not in small pieces (catalog.claude_start)
         exe = shlex.quote(shlex.split(command)[0]) if command.strip() else "claude"
         warm = f'{{ cat "$(readlink -f "$(type -P {exe})")" >/dev/null 2>&1 || true; }}'
     go = (f"go() {{ timeout {int(timeout)} bash -c \"$1\" > \"$D/out\" 2> \"$D/err\" & echo $! > \"$D/pid\"; "
           "wait $!; }")
-    lines = [f"D={run_dir(job_id)}", "export D", 'cd "$D" || exit 1', go, warm,
+    own = 'mkdir "$D/agent" && cd "$D/agent"'
+    if agent not in (CLAUDE, CODEX):  # these read the file, not stdin
+        own += ' && cp "$D/prompt.md" prompt.md'
+    lines = [f"D={run_dir(job_id)}", "export D", f"{own} || exit 1", go, warm,
              '[ -e "$D/cancelled" ] && { cd / && rm -rf "$D"; exit 130; }',
              f"go {shlex.quote(agent_line(agent, command, c))}", "rc=$?"]
     plain = agent_line(agent, command, c, plain=True)
@@ -75,7 +78,7 @@ def run_script(job_id: str, agent: Agent, command: str, c: Choice, timeout: int 
                   f"  go {shlex.quote(plain)}; rc=$?", "fi"]
     lines += [f"echo {MARK}", 'cat "$D/out"', '[ $rc -eq 0 ] || tail -n 20 "$D/err" >&2', 'cd / && rm -rf "$D"',
               "exit $rc"]
-    return "\n".join(x for x in lines if x) + "\n"
+    return whole("\n".join(x for x in lines if x))
 
 
 def prepare_script(job_id: str, run_sh: str) -> str:

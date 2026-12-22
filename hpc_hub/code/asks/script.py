@@ -1,14 +1,21 @@
 """run.sh and the shell lines that start and cancel an ask. It runs in its own tmux session, so it outlives
-the app; files the agent edits anyway are put back."""
+the app; files the agent edits anyway are put back.
+
+In the ask's folder ($HPCHUB_RUN) lie HPC Hub's own files: meta.json, run.sh, prompt.md, state, log, pid, cancelled, the
+files as they were (before.json, snapshot/) and, once the agent ended, answer.md, proposed/, put_back and notes. The
+agent writes in its agent/ only ($OUT: answer.md, proposed/); guard_files/answers.py takes them from there. In an
+older HPC Hub's ask both were one folder: its files have the same names, so it reads as before."""
 
 import base64
 import json
 import shlex
 
-from ...agents.ask_all import NO_FSMONITOR, OWN_FOLDER
+from ...agents.ask_all import ANSWERS, NO_FSMONITOR, OWN_FOLDER, whole
 from ...core import hub_dir
 from .model import ROOT, Ask, check_id
 from .prompt import prompt
+
+PROMPT = '"$HPCHUB_RUN/prompt.md"'  # a shell word: what the agent is asked
 
 
 def _b64(text: str) -> str:
@@ -26,67 +33,45 @@ def _path_word(path: str) -> str:
 
 
 def script(a: Ask, agent_cmd: str) -> str:
-    """The bash script run.sh. agent_cmd runs the agent once with the prompt in "$OUT/prompt.md"
-    (ask_all.headless with that file); it may use $OUT."""
-    out = f'"$HOME"/{ROOT}/{a.id}'
-    return "\n".join([
+    """The bash script run.sh. agent_cmd runs the agent once with the prompt in PROMPT (ask_all.headless with that
+    file); it may use $OUT, the agent's own folder."""
+    return whole("\n".join([
         "set -u",
         NO_FSMONITOR,
-        f"OUT={out}",
-        'mkdir -p "$OUT/proposed" "$OUT/snapshot"',
-        'state() { printf %s "$1" > "$OUT/state.tmp" && mv -f "$OUT/state.tmp" "$OUT/state"; }',
+        ANSWERS,
+        f'HPCHUB_RUN="$HOME"/{ROOT}/{a.id}',
+        'OUT=$HPCHUB_RUN/agent',
+        'state() { printf %s "$1" > "$HPCHUB_RUN/state.tmp" && mv -f "$HPCHUB_RUN/state.tmp" "$HPCHUB_RUN/state"; }',
         f"FILE={_path_word(a.path)}",
         'DIR=$(dirname -- "$FILE")',
         'ROOT=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || ROOT=$(cd -- "$DIR" 2>/dev/null && pwd -P)',
-        'if [ -z "$ROOT" ]; then echo "Folder not found: $DIR" > "$OUT/log"; state failed; exit 1; fi',
+        'if [ -z "$ROOT" ]; then echo "Folder not found: $DIR" > "$HPCHUB_RUN/log"; state failed; exit 1; fi',
         'ABS=$(cd -- "$DIR" && pwd -P)/$(basename -- "$FILE")',
         'REL=${ABS#"$ROOT"/}',
-        'export OUT ROOT REL',
-        'printf %s "$ROOT" > "$OUT/root"',
+        'export HPCHUB_RUN OUT ROOT REL',
+        'printf %s "$ROOT" > "$HPCHUB_RUN/root"',
         'cd "$ROOT" || { state failed; exit 1; }',
         OWN_FOLDER,  # its agent files are yours alone: the log says why not
-        'hpchub_own_folder > "$OUT/log" 2>&1 || { state failed; exit 1; }',
-        # the file as it was: the base for the proposal, and what the safety net puts back
-        '[ -f "$ABS" ] && mkdir -p "$OUT/snapshot/$(dirname -- "$REL")" && cp -p -- "$ABS" "$OUT/snapshot/$REL"',
-        'GIT=0; git rev-parse --is-inside-work-tree >/dev/null 2>&1 && GIT=1',
-        'if [ $GIT = 1 ]; then git status --porcelain --untracked-files=all -z > "$OUT/.before"; fi',
+        'hpchub_own_folder > "$HPCHUB_RUN/log" 2>&1 || { state failed; exit 1; }',
+        'mkdir "$OUT" "$OUT/proposed" 2> "$HPCHUB_RUN/log" || { state failed; exit 1; }',  # new: only this run's
+        # the file as it was: the base for the proposal, and what is put back; and what git says of the others
+        'hpchub_answers before "$HPCHUB_RUN" "$ROOT" "$ABS" "$REL" 2> "$HPCHUB_RUN/log" || { state failed; exit 1; }',
         f'P=$(printf %s {_b64(prompt(a))} | base64 -d)',
-        r'P=${P//\$OUT/$OUT}; P=${P//\$ROOT/$ROOT}; P=${P//\$REL/$REL}',
-        'printf "%s\\n" "$P" > "$OUT/prompt.md"',
-        '[ -f "$OUT/cancelled" ] && { state cancelled; exit 0; }',
+        r'P=${P//\$OUT/"$OUT"}; P=${P//\$ROOT/"$ROOT"}; P=${P//\$REL/"$REL"}',
+        f'printf "%s\\n" "$P" > {PROMPT}',
+        '[ -f "$HPCHUB_RUN/cancelled" ] && { state cancelled; exit 0; }',
         'state running',
         # its own process group, so cancel stops the agent and everything it started, and this script goes on
         'S=; command -v setsid > /dev/null && S=setsid',
-        f'$S bash -c {shlex.quote(agent_cmd)} > "$OUT/log" 2>&1 < /dev/null &',
-        'echo $! > "$OUT/pid"; wait $!; rc=$?',
-        # safety net 1: the asked file was edited in place
-        'if [ -f "$OUT/snapshot/$REL" ] && ! cmp -s "$OUT/snapshot/$REL" "$ABS"; then',
-        '  if [ ! -e "$OUT/proposed/$REL" ]; then mkdir -p "$OUT/proposed/$(dirname -- "$REL")"; '
-        'cp -p -- "$ABS" "$OUT/proposed/$REL"; fi',
-        '  cp -p -- "$OUT/snapshot/$REL" "$ABS"; echo "$REL" >> "$OUT/put_back"',
-        'fi',
-        # safety net 2: other files in a git repository, only ones that were clean before (so HEAD is what they were)
-        'if [ $GIT = 1 ]; then',
-        '  git status --porcelain --untracked-files=all -z > "$OUT/.after"',
-        '  tr "\\0" "\\n" < "$OUT/.before" | cut -c4- | sort -u > "$OUT/.b"',
-        '  tr "\\0" "\\n" < "$OUT/.after" | sort -u | while IFS= read -r line; do',
-        '    [ -n "$line" ] || continue; code=${line:0:2}; f=${line:3}',
-        '    [ "$f" = "$REL" ] && continue',
-        '    grep -Fxq -- "$f" "$OUT/.b" && continue',
-        '    case "$f" in .hpc-hub/*) continue ;; esac',
-        '    mkdir -p "$OUT/proposed/$(dirname -- "$f")"',
-        '    [ -e "$OUT/proposed/$f" ] || cp -p -- "$f" "$OUT/proposed/$f" 2>/dev/null',
-        '    if [ "$code" = "??" ]; then rm -f -- "$f"',
-        '    else mkdir -p "$OUT/snapshot/$(dirname -- "$f")"; git show "HEAD:$f" > "$OUT/snapshot/$f" 2>/dev/null '
-        '&& cp -- "$OUT/snapshot/$f" "$f"; fi',
-        '    echo "$f" >> "$OUT/put_back"',
-        '  done',
-        'fi',
-        '[ -s "$OUT/answer.md" ] || tail -c 20000 "$OUT/log" > "$OUT/answer.md"',
-        '[ -f "$OUT/cancelled" ] && { state cancelled; exit 0; }',
+        f'$S bash -c {shlex.quote(agent_cmd)} > "$HPCHUB_RUN/log" 2>&1 < /dev/null &',
+        'echo $! > "$HPCHUB_RUN/pid"; wait $!; rc=$?',
+        # its answer and proposals; files it changed in place anyway: the asked one, and in a git repository those
+        # that were clean before (so HEAD is what they were)
+        'hpchub_answers after "$HPCHUB_RUN" "$OUT" 2> "$HPCHUB_RUN/after.log"',
+        '[ -s "$HPCHUB_RUN/answer.md" ] || tail -c 20000 "$HPCHUB_RUN/log" > "$HPCHUB_RUN/answer.md"',
+        '[ -f "$HPCHUB_RUN/cancelled" ] && { state cancelled; exit 0; }',
         'if [ $rc = 0 ]; then state done; else state failed; fi',
-        "",
-    ])
+    ]))
 
 
 def start_command(a: Ask, tmux_line: str) -> str:
@@ -107,6 +92,9 @@ def cancel_command(ask_id: str) -> str:
     """Run where the ask runs (its node): mark it cancelled and stop the agent. run.sh then puts back any file
     the agent touched and ends as cancelled."""
     out = f'"$HOME"/{ROOT}/{check_id(ask_id)}'
-    return (f"[ -d {out} ] || exit 0; touch {out}/cancelled; p=$(cat {out}/pid 2>/dev/null); "
+    # an older HPC Hub's ask: its agent could leave a link or a pipe under these names
+    return (f"[ -d {out} ] || exit 0; [ -e {out}/cancelled ] || [ -L {out}/cancelled ] || touch {out}/cancelled; p=; "
+            f"[ -L {out}/pid ] || [ ! -f {out}/pid ] || p=$(cat {out}/pid 2>/dev/null); "
             f"if [ -n \"$p\" ]; then kill -TERM -- -\"$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null; "
-            f"else printf cancelled > {out}/state; fi; true")
+            f"elif [ ! -d {out}/state ]; then n=$(mktemp {out}/state.XXXXXX) && printf cancelled > \"$n\" && "
+            f"mv -f \"$n\" {out}/state; fi; true")

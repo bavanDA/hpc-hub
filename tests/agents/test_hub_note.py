@@ -147,7 +147,8 @@ def _headless_env(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     (out / "prompt.md").write_text("Say hi.")
-    return home, {**env, "OUT": str(out), "DIR": str(out)}  # the backup scan reads $DIR/prompt.md
+    # the backup scan reads $DIR/prompt.md, a code ask $HPCHUB_RUN/prompt.md
+    return home, {**env, "OUT": str(out), "DIR": str(out), "HPCHUB_RUN": str(out)}
 
 
 def test_headless_claude_and_codex_get_the_note_as_each_caller_runs_them(tmp_path):

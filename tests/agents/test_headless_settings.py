@@ -72,6 +72,7 @@ class World:
         fake.chmod(0o755)
         (self.home / "prompt.md").write_text("Why is the loss flat?\n")
         self.env = {"HOME": str(self.home), "OUT": str(self.home), "DIR": str(self.home), "D": str(self.home),
+                    "HPCHUB_RUN": str(self.home),
                     "PATH": os.pathsep.join([str(tmp_path / "bin"), *GNU_PATH, "/usr/bin", "/bin"])}
 
     def yours(self, settings):
@@ -109,15 +110,15 @@ def test_your_deny_and_ask_rules_still_count(world):
     assert perm["deny"] == ["Read(~/.ssh/**)", "Bash(rm:*)"] and perm["ask"] == ["Bash(scancel:*)"]
 
 
-def test_the_folders_claude_md_stays_as_it_is_and_an_answer_may_be_claude_md(world):
-    """Claude reads a rule without regard to case."""
+def test_the_folders_claude_md_files_stay_as_they_are(world):
+    """Wherever the agent's own folder is: no answer has that name."""
     def denied(out):
         assert world.run(OUT=str(out)).returncode == 0
         return json.loads((world.home / "settings-given").read_text())["permissions"]["deny"]
     (world.project / "out").mkdir()
     (world.project / "out" / "prompt.md").write_text("x")
     top, below = f"Edit(/{world.project}/CLAUDE.md)", f"Edit(/{world.project}/**/CLAUDE.md)"
-    assert denied(world.home) == [top, below] and denied(world.project / "out") == [top]
+    assert denied(world.home) == [top, below] and denied(world.project / "out") == [top, below]
 
 
 def fits(rule, path):
@@ -552,6 +553,7 @@ def _whole_runs(world):
     (world.home / ".hpc-hub" / "schedules" / "nightly" / "task.md").write_text("hi")
     a = asks.Ask(id="20261219-101500-ab12", agent="claude", agent_name="Claude", kind="free",
                  path=str(world.project / "main.py"), question="go")
+    (world.home / asks.ROOT / a.id).mkdir(parents=True)  # start_command makes it
     return {"Ask all": ask_all.script(ask),
             "a schedule": "export HPCHUB_ONCE=1\n" + schedules.script(s, CLAUDE, ON, ComputeProfile()),
             "a code ask": asks.script(a, code_ask.agent_command(CLAUDE, ON)),
