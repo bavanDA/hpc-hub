@@ -4,6 +4,8 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
+import time
 
 import pytest
 
@@ -200,19 +202,138 @@ def test_a_read_only_file_is_left_alone(tmp_path, command):
     assert keys.read_text() == "ssh-ed25519 AAAAold hpc-hub-phone\n" and _nothing_left(keys)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="links")
-@_both()
-def test_a_file_with_two_names_that_cant_be_written_whole_names_the_copy_that_is(tmp_path, command):
-    """Renaming would part a hard link's names, so that file is written in place: when that stops partway, the whole
-    new file stays beside it and the message says where."""
-    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
-    os.link(keys, tmp_path / "twin")
+
+def _shims(tmp_path, **scripts: str) -> str:
+    """A PATH where these programs are scripts of the test ($REAL: the real one's folder)."""
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    (bin_ / "cat").write_text('#!/bin/sh\nhead -c 100 "$1"\nexit 1\n')  # room for 100 bytes only
-    (bin_ / "cat").chmod(0o755)
-    res = subprocess.run(["sh", "-c", command], env={"HOME": str(tmp_path), "PATH": f"{bin_}:/usr/bin:/bin"},
-                         capture_output=True, text=True)
+    for name, body in scripts.items():
+        real = os.path.dirname(shutil.which(name, path="/usr/bin:/bin") or "/usr/bin/x")
+        (bin_ / name).write_text(f"#!/bin/sh\nREAL={real}\nK={tmp_path}/.ssh/authorized_keys\nN={tmp_path}/{name}.n\n{body}\n")
+        (bin_ / name).chmod(0o755)
+    return f"{bin_}:/usr/bin:/bin"
+
+
+def _with(home, command: str, path: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["/bin/sh", "-c", command], env={"HOME": str(home), "PATH": path}, capture_output=True,
+                          text=True, timeout=60)
+
+
+PARTLY = "head -c 100 \"$from\" > \"$K\"; exit 1"  # room for 100 bytes only
+# both ways to write a file in place; the write that $STOP lets through goes to the real program
+CAT = "from=$1; case $1 in *.hpchub.*) " + PARTLY + ";; esac; exec $REAL/cat \"$@\""
+DD = ("from=; to=; for a; do case $a in if=*) from=${a#if=};; of=*) to=${a#of=};; esac; done; "
+      "case $to in *.hpchub.*) exec $REAL/dd \"$@\";; esac; echo >> \"$N\"; "
+      "if [ $(wc -l < \"$N\") -le %d ]; then " + PARTLY + "; fi; exec $REAL/dd \"$@\"")
+posix = pytest.mark.skipif(os.name == "nt", reason="scripts stand in for the cluster's programs")
+
+
+@posix
+@_both()
+def test_a_file_with_two_names_that_cant_be_written_whole_is_put_back(tmp_path, command):
+    """Renaming would part a hard link's names, so that file is written in place: when that stops partway, the file
+    gets its own lines back."""
+    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    before = keys.read_bytes()
+    os.link(keys, tmp_path / "twin")
+    res = _with(tmp_path, command, _shims(tmp_path, cat=CAT, dd=DD % 1))
+    assert keys.read_bytes() == before and keys.samefile(tmp_path / "twin")
+    assert res.returncode != 0 and "left as it was" in res.stderr and _nothing_left(keys), res
+
+
+@posix
+@_both()
+def test_a_file_that_cant_be_put_back_either_names_the_copy_that_is_whole(tmp_path, command):
+    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    os.link(keys, tmp_path / "twin")
+    res = _with(tmp_path, command, _shims(tmp_path, cat=CAT, dd=DD % 99))
     copy, = [p for p in keys.parent.iterdir() if p != keys]
-    assert res.returncode != 0 and copy.name in res.stderr, res
     assert copy.read_text().startswith(MINE) and ssh_keys.OPTIONS in copy.read_text()
+    assert res.returncode != 0 and res.stderr.startswith(str(copy)), res  # first, so no cut takes it off
+
+
+@posix
+@_both()
+@pytest.mark.parametrize("times", [1, 99])
+def test_a_key_added_meanwhile_is_kept(tmp_path, command, times):
+    """ssh-copy-id adds a key just before the new file takes the old one's place: it starts over with that key too,
+    and gives up, changing nothing, when that goes on."""
+    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    add = (f"echo >> \"$N\"; [ $(wc -l < \"$N\") -gt {times} ] || echo ssh-ed25519 AAAAadded$(wc -l < \"$N\") x@y >> "
+           "\"$K\"; exec $REAL/find \"$@\"")
+    res = _with(tmp_path, command, _shims(tmp_path, find=add))
+    got = keys.read_text()
+    assert got.startswith(MINE) and "AAAAadded1 x@y\n" in got and _nothing_left(keys)
+    assert (res.returncode == 0) == (times == 1) == (ssh_keys.OPTIONS in got), res
+
+
+@posix
+@pytest.mark.parametrize("times", [1, 99])
+def test_a_phone_key_another_computer_wrote_over_is_added_again_or_said(tmp_path, times):
+    """Another computer's sign-in can put its own version of the file there right after ours: the key is looked for
+    before it is said to be there."""
+    keys = _keys(tmp_path, MINE)
+    over = (f"$REAL/mv \"$@\"; echo >> \"$N\"; [ $(wc -l < \"$N\") -gt {times} ] || "
+            f"$REAL/cp {tmp_path}/theirs \"$K\"")
+    (tmp_path / "theirs").write_text(MINE)
+    res = _with(tmp_path, ssh_keys.authorize_command(NEW), _shims(tmp_path, mv=over))
+    assert keys.read_text().startswith(MINE)
+    assert (res.returncode == 0) == (times == 1) == (NEW in keys.read_text()), res
+
+
+@posix
+@_both()
+def test_one_command_waits_for_another(tmp_path, command):
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    lock = keys.with_name("authorized_keys.hpchub.lock")  # another one of ours is at it
+    lock.mkdir()
+    with subprocess.Popen(["sh", "-c", command], env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}) as p:
+        time.sleep(1)
+        assert p.poll() is None and ssh_keys.OPTIONS not in keys.read_text()
+        lock.rmdir()
+        assert p.wait(20) == 0
+    assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
+
+
+@posix
+def test_a_lock_left_behind_holds_nothing_up_for_long(tmp_path):
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    keys.with_name("authorized_keys.hpchub.lock").mkdir()  # its command was killed
+    began = time.monotonic()
+    assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
+    assert time.monotonic() - began < 15  # a sign-in gives it 20 s
+    assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
+
+
+@posix
+@pytest.mark.parametrize("missing", ["cksum", "tail"])
+def test_a_cluster_without_a_program_it_needs_is_left_alone(tmp_path, missing):
+    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAlast jdoe@desk")
+    before = keys.read_bytes()
+    bin_ = tmp_path / "few"
+    bin_.mkdir()
+    for folder in ("/bin", "/usr/bin"):
+        for name in os.listdir(folder):
+            if name != missing and not (bin_ / name).is_symlink():
+                (bin_ / name).symlink_to(f"{folder}/{name}")
+    res = _with(tmp_path, ssh_keys.authorize_command(NEW), str(bin_))
+    assert res.returncode != 0 and missing in res.stderr, res
+    assert keys.read_bytes() == before and _nothing_left(keys)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="GNU dd")
+def test_only_the_new_file_is_brought_to_the_disk(tmp_path):
+    """An old coreutils' sync takes no file: it writes out every disk of a busy login node."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    res = _with(tmp_path, ssh_keys.restrict_command(), _shims(tmp_path, sync='echo "$*" >> "$N"'))
+    assert res.returncode == 0 and ssh_keys.OPTIONS in keys.read_text()
+    assert not (tmp_path / "sync.n").exists()
+
+
+@posix
+def test_the_new_file_takes_the_old_ones_label(tmp_path):
+    """SELinux: a file outside ~/.ssh that a link leads to was labelled by hand, or sshd couldn't read it."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    res = _with(tmp_path, ssh_keys.restrict_command(), _shims(tmp_path, chcon='echo "$1" >> "$N"; exit 1'))
+    assert res.returncode == 0 and ssh_keys.OPTIONS in keys.read_text()
+    assert (tmp_path / "chcon.n").read_text().split() == [f"--reference={os.path.realpath(keys)}"]

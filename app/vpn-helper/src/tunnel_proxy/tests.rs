@@ -676,3 +676,55 @@ fn a_crowd_of_connections_doesnt_hold_yours_up() {
             .is_ok()
     );
 }
+
+/// Connections past the limit wait in the system's queue, not in this program: each one here takes a file descriptor.
+#[cfg(unix)]
+#[test]
+fn few_connections_wait_for_their_lookup_here() {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    static LOOKS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    let slow: stack::Allow = |streams| {
+        LOOKS.lock().unwrap().push(streams.len());
+        std::thread::sleep(Duration::from_millis(300));
+        vec![false; streams.len()]
+    };
+    let (listener, port) = bound();
+    let (events, _inbox) = std::sync::mpsc::channel();
+    stack::take_connections(vec![listener], slow, events);
+    let mut crowd: Vec<_> = (0..120)
+        .map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap())
+        .collect();
+    for c in &mut crowd {
+        use std::io::Read;
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        assert!(!matches!(c.read(&mut [0; 8]), Ok(n) if n > 0)); // each one is closed in the end
+    }
+    let looks = LOOKS.lock().unwrap();
+    assert_eq!(looks.iter().sum::<usize>(), 120);
+    assert!(looks.iter().all(|&n| n <= stack::WAITING), "{looks:?}");
+}
+
+#[test]
+fn accept_that_fails_is_tried_again_after_a_pause_and_said_once() {
+    use std::io::{Error, ErrorKind};
+    use std::time::{Duration, Instant};
+
+    let full = || Err(Error::other("Too many open files"));
+    // that one left: the next one isn't held up
+    let gone = || Err::<u8, _>(Error::from(ErrorKind::ConnectionAborted));
+    let (mut taken, mut said) = (vec![], vec![]);
+    let began = Instant::now();
+    let steps = [full(), full(), full(), Ok(1), full(), Ok(2)];
+    stack::accept_each(steps.into_iter(), |e| said.push(e.to_string()), |n| {
+        taken.push(n);
+        true
+    });
+    assert_eq!((taken, said.len()), (vec![1, 2], 1));
+    assert!(began.elapsed() >= stack::ACCEPT_PAUSE * 4, "{:?}", began.elapsed());
+
+    let began = Instant::now();
+    stack::accept_each((0..50).map(|_| gone()), |e| panic!("{e}"), |_| true);
+    assert!(began.elapsed() < Duration::from_secs(1));
+}

@@ -291,3 +291,18 @@ def test_duos_menu_is_logged_without_the_phones_last_digits(line):
     kept = said_by_server(line)
     assert kept and ("Duo Push" in kept or "Phone call" in kept)
     assert not any(d in kept for d in ("1234", "9876")), kept
+
+
+def test_why_the_phones_key_couldnt_be_limited_is_logged_whole(askpass):
+    """A login's own greetings come first: the command's last line, with a file's name in it, is what counts."""
+    import subprocess
+    last = "/home/u/.ssh/authorized_keys.hpchub.AbC123 has all of the keys: " + "x" * 150 + " the end"
+
+    class Ssh:
+        def run(self, command, timeout):
+            return subprocess.CompletedProcess(command, 1, "", "Welcome to the cluster. " * 30 + "\n" + last + "\n")
+    rec = Recorder()
+    s = ClusterSession(ClusterConfig(id="t", name="Test", host="fake"), askpass, rec)
+    s.ssh = Ssh()
+    s._limit_phone_key()
+    assert any(line.endswith(last) for line in rec.lines), rec.lines

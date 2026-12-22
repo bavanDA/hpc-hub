@@ -152,3 +152,53 @@ def test_a_crowd_at_the_key_page_proxy_doesnt_hold_up_the_next_connection(key_pa
     finally:
         for s in crowd:
             s.close()
+
+
+def test_a_crowd_at_the_key_page_proxy_takes_few_threads(key_page_tunnel, monkeypatch):
+    """Connections past the limit wait in the system's queue until one before them is done with."""
+    monkeypatch.setattr(key_page_proxy, "MAX_WAITING", 4, raising=False)
+    go, lock, now = threading.Event(), threading.Lock(), []
+
+    def slow(conn, what=""):
+        with lock:
+            now.append(conn)
+        return go.wait(20) and False
+    monkeypatch.setattr(loopback, "sock_from_you", slow)
+    port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+    crowd = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(20)]
+    try:
+        time.sleep(1)
+        assert len(now) == 4
+        go.set()
+        for s in crowd:  # every one is answered in the end
+            s.settimeout(20)
+            assert s.recv(64).startswith(b"HTTP/1.1 403")
+    finally:
+        go.set()
+        for s in crowd:
+            s.close()
+
+
+def test_the_key_page_proxy_goes_on_after_accept_failed(key_page_tunnel, monkeypatch):
+    """No file descriptor left just then (someone opened too many connections): it waits a moment and goes on."""
+    import errno
+    assert b"200 Connection Established" in through_proxy()
+    proxy, = key_page_proxy._proxies.values()
+
+    class Full:
+        failed = 0
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def accept(self):
+            if self.failed < 3:
+                self.failed += 1
+                raise OSError(errno.EMFILE, "Too many open files")
+            return real.accept()
+    real, full = proxy._sock, Full()
+    proxy._sock = full
+    through_proxy()  # the accept that was waiting already
+    began = time.monotonic()
+    assert b"200 Connection Established" in through_proxy()
+    assert full.failed == 3 and time.monotonic() - began < 5
