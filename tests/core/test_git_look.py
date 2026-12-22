@@ -185,6 +185,7 @@ LFS = {"clean": "git-lfs clean -- %f", "smudge": "git-lfs smudge -- %f", "proces
 @pytest.fixture
 def lfs(plain, monkeypatch):
     """Git LFS set up as it does itself, with a stand-in for its program."""
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")  # a machine with Git LFS has its settings for everybody too
     for k, v in LFS.items():
         git(plain, "config", f"filter.lfs.{k}", v)
     (plain / ".gitattributes").write_text("*.nb filter=lfs\n")
