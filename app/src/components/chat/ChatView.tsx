@@ -32,11 +32,12 @@ import { toBase64 } from '../terminals/imageData'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf, CHAT_AGENTS } from './agents'
 import { change, landed as pasted, newId, useHeld, type Held } from './held'
+import { pickedNow } from './model'
 import { arrive, history, rises, type Arrivals } from './arrivals'
 import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft } from './draft'
 import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
-import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, pickedNow, sameItem, starting, toolHolds, type Item, type Mode } from './model'
+import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
 import { previewable } from './fileKind'
@@ -78,6 +79,8 @@ const Over = createContext(false)  // the session is over: a command with no res
 /** Android's Back closes what is open (the phone's useBackLayer). */
 export type UseBack = (onBack: () => void, active: boolean) => void
 const noBack: UseBack = () => {}
+const BAR_WORDS = 1480  // the top bar's width that has room for all its words in one row
+const BAR_TITLE = 620  // and for the chat's name and folder beside its buttons (the tab above has the name too)
 const Back = createContext<UseBack>(noBack)
 
 /** Text with what you look for marked. */
@@ -318,8 +321,6 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
   )
 }
 
-const BAR_WORDS = 1480  // the top bar's width that has room for all its words in one row
-const BAR_TITLE = 620  // and for the chat's name and folder beside its buttons (the tab above has the name too)
 const ANSWER_SHOWS_MS = 6000  // a pick still on Claude's screen after this: its buttons come back
 
 /** phone: the Android app's layout; useBack: Android's Back closes the Model and Effort panels there; over: the
@@ -441,7 +442,6 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   // what arrives while you watch comes in with a short rise; never the history, on opening or coming back
   const seen = useRef<Arrivals | undefined>(undefined)
   const askId = ask ? `ask:${ask.question}` : ''
-  useEffect(() => { if (askId) { setModel(''); setEffort('') } }, [askId])  // "Switch model?": not on yet, and you may say no
   // your pick shows at once, and the buttons can't be pressed again (a second press would answer the next question);
   // the card goes when Claude's screen moves on, or comes back after a while if it didn't
   const [answered, setAnswered] = useState<{ id: string; label: string } | null>(null)
@@ -458,6 +458,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
     state.waiting ? null : landed)
+  useEffect(() => { if (askId) { setModel(''); setEffort('') } }, [askId])  // "Switch model?": not on yet, and you may say no
   const live = useRef(false)
   live.current = !seen.current.quiet
   const rise = (id: string) => rises(seen.current!, id) && !swapped.current.has(id) ? ' chat-in' : ''
