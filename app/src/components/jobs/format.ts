@@ -6,7 +6,7 @@ import type { Account } from '../../types/usage'
 const WORDS: Record<string, TextKey> = {
   PENDING: 'clusters.jobs.format.states.pending', TIMEOUT: 'clusters.jobs.format.states.timeout',
   OUT_OF_MEMORY: 'clusters.jobs.format.states.outOfMemory', NODE_FAIL: 'clusters.jobs.format.states.nodeFail',
-  PREEMPTED: 'clusters.jobs.format.states.preempted',
+  PREEMPTED: 'clusters.jobs.format.states.preempted', CONFIGURING: 'clusters.jobs.format.states.configuring',
 }
 export const stateName = (s: string) =>
   WORDS[s] ? t(WORDS[s]) : s.charAt(0) + s.slice(1).toLowerCase().replaceAll('_', ' ')

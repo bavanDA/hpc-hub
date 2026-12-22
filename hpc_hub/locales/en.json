@@ -1788,7 +1788,8 @@
           "timeout": "Out of time",
           "outOfMemory": "Out of memory",
           "nodeFail": "Node failed",
-          "preempted": "Stopped for another job"
+          "preempted": "Stopped for another job",
+          "configuring": "Starting"
         },
         "leftFirst": "{account}: {left} hours left (SU) of {quota}, you used {mine}",
         "left": "{account}: {left} hours left of {quota}, you used {mine}",
@@ -1822,6 +1823,15 @@
         "cancelJob": "Cancel job",
         "hasRun": "It has run {time}. Its output so far stays in your folder.",
         "stillWaiting": "It's still waiting in the queue. Nothing has started yet.",
+        "nodeStarting": "Its node is starting up. Nothing has run yet.",
+        "tasks": {
+          "one": "This cancels 1 task of the array: {list}.",
+          "other": "This cancels {n} tasks of the array: {list}."
+        },
+        "cancelTasks": {
+          "one": "Cancel 1 task",
+          "other": "Cancel {n} tasks"
+        },
         "terminalsStop": "Your terminals on this node stop too.",
         "checking": "Checking what runs in it…"
       },
@@ -1845,6 +1855,10 @@
           "other": "Cancel {n} jobs"
         },
         "jobName": "job {id}",
+        "nameTasks": {
+          "one": "{name} (1 task)",
+          "other": "{name} ({n} tasks)"
+        },
         "allWaiting": "They're still waiting in the queue. Nothing has started yet.",
         "allRunning": "They stop now. Their output so far stays in your folders.",
         "some": "The running ones stop now and keep their output so far. The waiting ones leave the queue.",
@@ -7383,6 +7397,8 @@
         "heldByYou": "On hold by you",
         "heldByAdmins": "On hold by the admins",
         "heldAfterFailedStart": "Held after a failed start",
+        "requeuedHeld": "On hold: it went back into the queue",
+        "arrayLimit": "Waiting: its array runs only so many tasks at once",
         "maintenance": "Waiting: maintenance has to finish first",
         "nodesNotAvailable": "Waiting: its nodes are down or reserved",
         "reservation": "Waiting for its reservation",
@@ -7416,6 +7432,7 @@
         "suspended": "Paused",
         "requeued": "Back in the queue",
         "bootFail": "The node didn't start",
+        "configuring": "Its node is starting up",
         "deadline": "Missed its deadline"
       },
       "priorityHigh": "High ({group})",
@@ -7468,6 +7485,8 @@
       "listFailed": "Could not list jobs",
       "queueUnread": "Slurm didn't answer, so HPC Hub can't tell which jobs you have. Try again soon. ({why})",
       "badId": "Bad job id",
+      "cutId": "Slurm cut this job's list of tasks short, so HPC Hub can't tell which tasks it means. Refresh the list and try again.",
+      "tooManyTasks": "These are {n} tasks, more than Slurm cancels at once. To cancel the whole array, run scancel {job} in a terminal.",
       "noNode": "Job {job} has no node",
       "openScript": "Open a job script first",
       "sizeFailed": "Could not check the job size",

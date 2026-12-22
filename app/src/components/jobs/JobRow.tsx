@@ -6,6 +6,7 @@ import { StatusPill } from '../ui/StatusPill'
 import { type Column, NUMBERS } from './columns'
 import { memText, reasonText, stateName } from './format'
 import { RowMenu } from './RowMenu'
+import { shortId } from './tasks'
 import { Tick } from './Tick'
 import { TimeUsed } from './TimeUsed'
 
@@ -16,7 +17,7 @@ export function JobRow({ job: j, cols, anyCancel, picked, onPick, onOpen, onCanc
   const [menu, setMenu] = useState(false)
   const cell = (c: Column): React.ReactNode => {
     switch (c.key) {
-      case 'id': return <span className="text-dim">{j.job_id}</span>
+      case 'id': return <span className="text-dim" title={j.job_id}>{shortId(j.job_id)}</span>
       case 'name': return (
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <span className="min-w-0 [overflow-wrap:anywhere]">{j.name}</span>

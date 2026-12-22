@@ -83,7 +83,8 @@ def test_refresh_adds_new_jobs_once_and_looks_from_the_last_time():
             return 0, "n0042|8\nn0043|128\nn0044|128\n"
         if argv[-1].endswith("SubmitLine"):
             return 1, ""  # old Slurm: no SubmitLine
-        return 0, SACCT
+        sep = next(a for a in argv if a.startswith("--delimiter=")).partition("=")[2]
+        return 0, "".join(x.rpartition("|")[0].replace("|", sep) + sep + "\n" for x in SACCT.splitlines())
 
     data = {"since": 0, "kinds": {}}
     assert m.refresh(data, now=1_800_000_000, run=run, user="jdoe")

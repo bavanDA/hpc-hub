@@ -80,6 +80,8 @@ Cancel a job to stop it. HPC Hub asks you to confirm first.
 
 To cancel several jobs, tick them and use the bar that appears.
 
+The waiting tasks of a job array are one row, for example `123456_[1,3,7]`. Before it cancels them, HPC Hub names the tasks. Tasks of the array that already run have rows of their own and go on.
+
 ## Notifications
 
 While a cluster is connected, HPC Hub checks your jobs about once a minute and tells you when one ends. Select the notification to open **Jobs**.

@@ -2,7 +2,7 @@
 # tidy.sh <run> <cluster>: one round of housekeeping of a run on this cluster (HPC Hub). No agent, a few seconds. The
 # jobs call it as they end, HPC Hub calls it over SSH while it is open, and watch.sh calls it on the agent's cluster:
 #  1. cancel this cluster's waiting copies of jobs another cluster has, or that are done
-#  2. a copy that failed without a word (out of time, its node died): log it and keep the end of its output
+#  2. a copy that failed without a word (out of time, its node died, stopped for another job): log it and keep the end of its output
 #  3. send the jobs that never went here (the queue was full) and the ones the agent fixed, while nobody has them
 # Once this cluster reached its SU cap (caps/<cluster>), its waiting copies are cancelled and none go; running ones
 # finish. A cap raised later lets them go again.
@@ -73,7 +73,7 @@ while read -r JOB _ <&3; do
     else
       end=$(ended "$id")
       case "$end" in
-        FAILED|OUT_OF_MEMORY|TIMEOUT|NODE_FAIL|BOOT_FAIL|DEADLINE)
+        FAILED|OUT_OF_MEMORY|TIMEOUT|NODE_FAIL|BOOT_FAIL|DEADLINE|PREEMPTED)
           # a copy of an earlier round, or of a job another cluster has: nobody needs to look at it
           if [ "$over" = 0 ] && { [ -z "$who" ] || [ "$who" = "$CL" ]; } && [ "$(round "$JOB")" -ge "$(fixes "$JOB")" ] &&
              ! grep -qF " $CL failed $JOB job $id " "$R/events.log"; then

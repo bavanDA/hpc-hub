@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 from ..core.ssh import SshMaster
 from ..core.text import t
+from . import job_ids
+from .sizing.size_measure import records
 from .slurm import SlurmError, normalize_start
 
 MINE, HISTORY, ALL, GROUP = "mine", "history", "all", "group"
@@ -16,6 +18,8 @@ SCOPES = (MINE, GROUP, HISTORY, ALL)
 SQUEUE_FORMAT = "%i|%j|%u|%P|%T|%M|%l|%C|%m|%R|%q|%A|%S"
 SACCT_FIELDS = "JobID,JobName,User,Partition,State,Elapsed,Timelimit,AllocCPUS,ReqMem,NodeList,QOS,AllocTRES"
 MAX_ROWS = 5000
+# squeue and sacct cut an array's list of waiting tasks at 64 characters; 0: all of it (squeue(1), Environment)
+WHOLE_IDS = "SLURM_BITSTR_LEN=0"
 BILLING, QOS_LIST, TZ_MARK = "HPCHUB_BILLING", "HPCHUB_QOS", "HPCHUB_TZ"
 # squeue or sacct failed: the parts after it still run, so the exit code is theirs (Slurm busy after a wake)
 FAILED = "HPCHUB_FAILED"
@@ -87,6 +91,11 @@ def _marked(tag: str) -> tuple[str, str, str, str]:
     return failed, billing, qos_list, tz_mark
 
 
+def _between(tag: str) -> str:
+    """sacct's --delimiter: a job name or command can hold any character, | and newlines too, but not this."""
+    return f"@{tag}@"
+
+
 def _queued(who: str, tag: str = "") -> str:
     """The queued jobs of who (squeue's options), then what Slurm counts for each: its billing and its GPUs, which
     squeue -o has no field for. For the same jobs: yours only left the GPU jobs of your group without their GPUs.
@@ -94,7 +103,7 @@ def _queued(who: str, tag: str = "") -> str:
     failed, billing, qos_list, tz_mark = _marked(tag)
     fmt = f"{tag}|{SQUEUE_FORMAT}" if tag else SQUEUE_FORMAT
     qos = QOS_PART.replace(QOS_LIST, qos_list, 1)
-    return (f"{{ squeue -h{who} -o {shlex.quote(fmt)} || echo {failed}; }} | head -n {MAX_ROWS}; "
+    return (f"{{ {WHOLE_IDS} squeue -h{who} -o {shlex.quote(fmt)} || echo {failed}; }} | head -n {MAX_ROWS}; "
             f"echo {billing}; "
             f"squeue -h{who} -O 'JobID:|,tres-alloc:|' 2>/dev/null | head -n {MAX_ROWS}; {qos}; "
             f"echo {tz_mark}; date +%z 2>/dev/null")
@@ -102,9 +111,10 @@ def _queued(who: str, tag: str = "") -> str:
 
 def jobs_command(scope: str, days: int = 7, account: str = "", tag: str = "") -> str:
     """account: with the group scope, only that group's jobs. tag: see _marked (parse_jobs needs the same one)."""
-    if scope == HISTORY:  # your own jobs only: their lines carry no tag (sacct can't write one), its markers do
+    if scope == HISTORY:  # sacct can't start a line with the tag: it goes between the fields, and ends each row
         failed, _, qos_list, _ = _marked(tag)
-        return (f'{{ sacct -n -P -X -u "$USER" -S now-{int(days)}days '
+        fields = f"-p --delimiter={_between(tag)}" if tag else "-P"
+        return (f'{{ {WHOLE_IDS} sacct -n {fields} -X -u "$USER" -S now-{int(days)}days '
                 f"-o {SACCT_FIELDS} || echo {failed}; }} | tail -n {MAX_ROWS}; "
                 f"{QOS_PART.replace(QOS_LIST, qos_list, 1)}")
     if scope == GROUP and account:
@@ -138,16 +148,28 @@ def _whole_name(parts: list[str]) -> list[str]:
 
 def _tagged(text: str, tag: str, rows: bool) -> list[str]:
     """jobs_command's output with a tag, as the lines parse_jobs reads without one: its markers plain and, where
-    rows (not the history, yours only), each job's line without the tag, and the rest of a name with a newline joined
-    back to its line with a space. No other line before the first marker is a row or a marker of its own."""
+    rows (squeue's), each job's line without the tag, and the rest of a name with a newline joined back to its line
+    with a space. The history's rows (sacct's) have the tag between their fields instead. No other line before the
+    first marker is a row or a marker of its own."""
     marks = dict(zip(_marked(tag), (FAILED, BILLING, QOS_LIST, TZ_MARK)))
     out: list[str] = []
     in_rows, open_row = rows, False
+    history: list[str] | None = None if rows else []
+
+    def end_history() -> None:
+        nonlocal history
+        for cells in records("\n".join(history or []), _between(tag), len(SACCT_FIELDS.split(","))):
+            out.append("|".join(" ".join(c.split()) for c in cells))
+        history = None
+
     for line in text.splitlines():
         plain = marks.get(line.strip())
         if plain:
+            end_history()
             out.append(plain)
             in_rows = open_row = False
+        elif history is not None:
+            history.append(line)
         elif not in_rows:
             out.append(line)
         elif line.startswith(f"{tag}|"):
@@ -155,12 +177,13 @@ def _tagged(text: str, tag: str, rows: bool) -> list[str]:
             open_row = True
         elif open_row:
             out[-1] += " " + line
+    end_history()
     return out
 
 
 def parse_jobs(text: str, per_su: int = 1, tag: str = "", rows_tagged: bool = True) -> list[JobInfo]:
     """per_su: Slurm's billing number for 1 SU an hour on this cluster. tag: the one jobs_command was given;
-    rows_tagged: False for the history, whose rows carry none."""
+    rows_tagged: False for the history, which has it between the fields."""
     jobs, tres, ids, factors, part, tz = [], {}, {}, {}, "", ""
     for line in _tagged(text, tag, rows_tagged) if tag else text.splitlines():
         line = line.strip()
@@ -218,49 +241,92 @@ def _id_key(job_id: str) -> tuple[int, str]:
     return (int(head.group()) if head else 0, job_id)
 
 
-def _check_id(job_id: str) -> None:
-    if not re.fullmatch(r"[\d_\[\]-]+", job_id):
-        raise SlurmError(t("backend.jobs.badId"))
-
-
 def job_details(ssh: SshMaster, job_id: str) -> str:
-    _check_id(job_id)
-    res = ssh.read(f"scontrol show job {job_id} 2>/dev/null || sacct -P -j {job_id} -o ALL", timeout=30)
+    """scontrol show job, or for a job Slurm forgot what sacct has of it: a Key=Value line for each field. Of a list
+    of waiting tasks, the last one: they are alike, and the others may have started since."""
+    one, sep = shlex.quote(job_ids.parse(job_id).last), _between(new_tag())
+    sacct = f"sacct -p --delimiter={sep} -j {one} -o ALL"
+    # --expand-patterns: the output file's name, not slurm-%j.out. An older sacct doesn't know it
+    res = ssh.read(f"scontrol show job {one} 2>/dev/null || {sacct} --expand-patterns 2>/dev/null || {sacct}",
+                   timeout=30)
+    if sep in res.stdout:
+        return _accounted(res.stdout, sep)
     return res.stdout.strip() or res.stderr.strip()
 
 
+def _accounted(text: str, sep: str) -> str:
+    """The first job of sacct -p with a header, a line for each field it has; "" when there is only the header."""
+    names = text.split("\n", 1)[0].split(sep)[:-1]
+    first = records(text.partition("\n")[2], sep, len(names))[:1]
+    return "\n".join(f"{k}={' '.join(v.split())}" for row in first for k, v in zip(names, row) if v.strip())
+
+
 FIELD_RE = re.compile(r"([\w/:]+)=(.*?)(?=\s+[\w/:]+=|$)")
+# what a person typed, or a path: scontrol prints each to the end of its line, with whatever looks like a field in it
+FREE_TEXT = {"JobName", "Command", "SubmitLine", "WorkDir", "StdErr", "StdIn", "StdOut", "Comment", "AdminComment",
+             "SystemComment", "Extra"}
+NAME_RE = re.compile(r"(.*?\s)JobName=(.*)")
 
 
 def parse_details(text: str) -> dict[str, str]:
-    """scontrol show job (Key=Value ...) or sacct -P (header row, value row) into one dict."""
-    lines = [x for x in text.splitlines() if x.strip()]
-    if len(lines) >= 2 and "|" in lines[0] and "=" not in lines[0]:
-        return dict(zip(lines[0].split("|"), lines[1].split("|")))
-    out = {}
-    for line in lines:
-        for key, value in FIELD_RE.findall(line.strip()):
+    """job_details as a dict. scontrol's lines are "   Key=Value Key=Value", sacct's (_accounted) one field each."""
+    out: dict[str, str] = {}
+    lines = [x for x in text.split("\n") if x.strip()]
+    if lines and re.match(r"(?!JobId=)\w+=", lines[0]):
+        return {k: v.strip() for k, eq, v in (x.partition("=") for x in lines) if eq}
+    typed = False  # past Command=, the first of them: a field in it isn't one of the job's
+    for i, line in enumerate(lines):
+        named = NAME_RE.fullmatch(line) if i == 0 else None
+        if named:
+            line, out["JobName"] = named.group(1), named.group(2).strip()
+        elif i and not line.startswith("   "):  # the rest of a name or a command with a newline
+            continue
+        key, eq, value = line.strip().partition("=")
+        if eq and key in FREE_TEXT:
             out[key] = value.strip()
+            typed = True
+            continue
+        for key, value in FIELD_RE.findall(line.strip()):
+            if not typed or key not in out:
+                out[key] = value.strip()
     return out
 
 
 def wait_gone(ssh: SshMaster, job_id: str, seconds: float = 15) -> bool:
-    """After scancel: True once the job no longer runs or waits."""
+    """After scancel: True once the job no longer runs or waits; for tasks of an array, once none of them does."""
+    job = job_ids.parse(job_id)
+    # squeue -j takes no list of tasks: the whole array, a line for each task (-r), and here only those asked about
+    asked = f"-r -j {job.base} -o '%K|%T'" if job.tasks else f"-j {shlex.quote(str(job))} -o '|%T'"
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        res = ssh.run(f"squeue -h -j {shlex.quote(job_id)} -o %T")
-        state = res.stdout.strip()
+        res = ssh.run(f"squeue -h {asked}")
         if res.returncode != 0:  # gone, or Slurm busy (Socket timed out): that one isn't gone yet
             if "invalid job id" in res.stderr.lower():
                 return True
-        elif state in ("", "CANCELLED", "COMPLETED"):
+        elif not any(_still(line, job) for line in res.stdout.splitlines()):
             return True
         time.sleep(1.5)
     return False
 
 
+def _still(line: str, job: job_ids.JobId) -> bool:
+    """Whether squeue's "task|state" is of a job asked about that hasn't left yet."""
+    task, _, state = line.strip().rpartition("|")
+    if state in ("", "CANCELLED", "COMPLETED"):
+        return False
+    return not job.tasks or not task.isdecimal() or any(a <= int(task) <= b for a, b in job.tasks)
+
+
+# scancel's words for a job or task that has ended. Not "Invalid job id 7_[1": an id it couldn't read, nothing done
+ENDED = ("invalid job id specified", "already completing or completed")
+
+
 def cancel_job(ssh: SshMaster, job_id: str) -> None:
-    _check_id(job_id)
-    res = ssh.on_login(f"scancel {job_id}")  # it may be the job this shell lives in
-    if res.returncode != 0:
-        raise SlurmError(res.stderr.strip() or t("backend.compute.commandFailed", command="scancel"))
+    """scancel this job, or exactly these tasks of an array."""
+    res = ssh.on_login(f"scancel {shlex.quote(str(job_ids.parse(job_id)))}")  # it may be the job this shell lives in
+    if res.returncode == 0:
+        return
+    said = [x for x in res.stderr.splitlines() if x.strip()]
+    if said and all(any(e in x.lower() for e in ENDED) for x in said):  # it, or some of the tasks, ended meanwhile
+        return
+    raise SlurmError(res.stderr.strip() or t("backend.compute.commandFailed", command="scancel"))
