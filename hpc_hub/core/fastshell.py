@@ -15,7 +15,8 @@ from .remote_shell import TOOLS
 
 SLOTS = 4  # commands one shell runs at once on the login node, which allows little CPU; more wait their turn
 NODE_SLOTS = 16  # the same on a compute node: most of these wait on the disk or Slurm, not the CPU
-START = (TOOLS + '; T=$(mktemp -d /dev/shm/hpchub.XXXXXX 2>/dev/null || mktemp -d); trap \'rm -rf "$T"\' EXIT; '
+START = (TOOLS + '; T=$(mktemp -d /dev/shm/hpchub.XXXXXX 2>/dev/null || mktemp -d); '
+         'chmod 700 "$T" || exit 1; trap \'rm -rf "$T"\' EXIT; '  # what every command prints goes in it
          'stop() { for c in $(pgrep -P "$1"); do stop "$c"; done; kill "$1" 2>/dev/null; }; '
          'echo "$1"\n')
 

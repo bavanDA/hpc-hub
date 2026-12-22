@@ -34,7 +34,8 @@ def fetch_command() -> str:
     # never a folder of a name known before (2026-12-16: /tmp/hpchub-limits-<pid> when mktemp failed, as it does with
     # a TMPDIR that isn't there): in the shared /tmp another user could have made it first, with links in it to your
     # files, which the answers below would then write over
-    start = ['d=$(mktemp -d 2>/dev/null || mktemp -d "$HOME/.hpc-hub-limits.XXXXXX") || exit 1']
+    # chmod: a folder made where another one hands down its access (GPFS) is open to others
+    start = ['d=$(mktemp -d 2>/dev/null || mktemp -d "$HOME/.hpc-hub-limits.XXXXXX") && chmod 700 "$d" || exit 1']
     start += [f'( {cmd} ) > "$d/{i}" 2>/dev/null &' for i, (_, cmd) in enumerate(QUESTIONS)]
     out = ["wait"]
     for i, (marker, _) in enumerate(QUESTIONS):

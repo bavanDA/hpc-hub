@@ -67,6 +67,13 @@ def _same(a, b):
         return x.read() == y.read()
 
 
+def _empty(path):
+    """The file made empty and closed to others before anything goes in it: a create mode alone does nothing where the
+    folder hands down its own access, and copy and open leave a new file open to others until a chmod at the end."""
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+    os.chmod(path, 0o600)
+
+
 def keep_bad_copy(path):
     """A copy of a file that can't be read, next to it (<name>.bad, taken: .bad2, ...), before it is written over;
     where it is. One the same already is reused, so a file that stays bad is copied once. OSError when it can't be
@@ -77,6 +84,7 @@ def keep_bad_copy(path):
             return kept
         n += 1
         kept = "%s.bad%d" % (path, n)
+    _empty(kept)
     shutil.copy2(path, kept)
     return kept
 
@@ -385,12 +393,14 @@ def _edit_settings(path, change):
     try:
         with open(path) as f:
             settings = json.load(f)
+        _empty(path + ".bak")
         shutil.copy(path, path + ".bak")
     except FileNotFoundError:  # quiet: no settings yet: they start here
         settings = {}
     except ValueError:
         sys.exit("%s is not valid JSON; fix it first" % path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    _empty(path + ".new")
     with open(path + ".new", "w") as f:
         json.dump(change(settings), f, indent=2)
         f.write("\n")

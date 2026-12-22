@@ -93,8 +93,9 @@ def answer_command(rid: str, answer: dict) -> str:
         raise ValueError(f"Not a request id: {rid!r}")
     data = base64.b64encode(json.dumps({"id": rid, **answer}, default=str).encode()).decode()
     return (f'{PRIVATE_HOME} && d="$HOME"/{FOLDER} && mkdir -p "$d" && cd "$d" && '
+            f': > .res-{rid}.$$.tmp && chmod 600 .res-{rid}.$$.tmp && '
             f'echo {data} | base64 -d > .res-{rid}.$$.tmp && '
-            f'chmod 600 .res-{rid}.$$.tmp && mv -f .res-{rid}.$$.tmp res-{rid}.json && rm -f req-{rid}.json')
+            f'mv -f .res-{rid}.$$.tmp res-{rid}.json && rm -f req-{rid}.json')
 
 
 def waiting_command(rid: str) -> str:

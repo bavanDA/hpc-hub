@@ -272,10 +272,38 @@ same_access() {
   else chmod -- "$(mode_of "$1")" "$2" 2> /dev/null; fi
   was=$(access_of "$1") && now_is=$(access_of "$2") && [ "$was" = "$now_is" ]
 }
+# make and print the empty file $1xxxxxx, closed to everyone but you before anything is in it: where a folder hands
+# down its access (GPFS), mktemp's file is 644. Fails when it stays open: chmod failed, or an access list names more
+# people, whom chmod leaves in (NFSv4; a POSIX list is closed by its mask). $2 = listed: such a list is fine, as the
+# file this one becomes gets it too
+closed_file() {
+  local new open=
+  new=$(mktemp -- "$1XXXXXX") || return 1
+  chmod -- 600 "$new" 2> /dev/null
+  case $(LC_ALL=C ls -ld -- "$new") in
+    -rw-------+*)
+      [ "${2:-}" = listed ] ||
+        getfattr --absolute-names -n system.posix_acl_access -- "$new" > /dev/null 2>&1 || open=1;;
+    -rw-------*) ;;
+    *) open=1;;
+  esac
+  [ -n "$open" ] || { printf %s "$new"; return 0; }
+  rm -f -- "$new"
+  echo "Could not make a temporary file that only you can read in ${new%/*}, so nothing was written" >&2
+  return 1
+}
+# the same for text of the file $2: where a list lets more people in, the new file may be as open as that file, not more
+closed_for() {
+  local made
+  closed_file "$1" 2> /dev/null && return 0
+  made=$(closed_file "$1" listed) || return 1
+  if same_access "$2" "$made" && chmod -- u+w "$made"; then printf %s "$made"; return 0; fi
+  rm -f -- "$made"; return 1
+}
 # write the content of $2 into the file $1 itself; a copy of the old content waits in the folder $3
 write_over() {
   [ -w "$1" ] || { echo "No permission to write to $1" >&2; return 1; }
-  old=$(mktemp -- "$3/hpchub-old-XXXXXX") || return 1
+  old=$(closed_for "$3/hpchub-old-" "$1" 2> /dev/null) || old=$(closed_file "${TMPDIR:-/tmp}/hpchub-old-") || return 1
   cat -- "$1" > "$old" || { rm -f -- "$old"; return 1; }
   if cat -- "$2" > "$1"; then rm -f -- "$old"; return 0; fi
   if cat -- "$old" > "$1"; then
@@ -291,7 +319,7 @@ replace_file() {
   case $target in */*) dir=${target%/*}; base=${target##*/};; *) dir=.; base=$target;; esac
   from=${2:-/dev/stdin}
   if [ ! -e "$target" ]; then
-    tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
+    tmp=$(closed_file "${dir:-/}/.$base.hpchub-" listed) || return 1
     cat -- "$from" > "$tmp" && chmod -- "$(printf %o $((0666 & ~$(umask))))" "$tmp" &&
       mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
     return 0
@@ -312,7 +340,7 @@ replace_file() {
     case $aside in */cut-saves/*) rmdir -- "$aside" 2> /dev/null;; esac  # not empty: the old text has to stay
     return $code
   fi
-  held=$(mktemp -- "${TMPDIR:-/tmp}/hpchub-new-XXXXXX") || return 1
+  held=$(closed_file "${TMPDIR:-/tmp}/hpchub-new-") || return 1
   cat > "$held" && write_over "$target" "$held" "${TMPDIR:-/tmp}"; code=$?
   rm -f -- "$held"; return $code
 }
@@ -335,8 +363,11 @@ whole() {
 CUT_SH = r"""
 cut_key() { printf %s "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16; }
 cut_place() {
+  local place
   """ + hub_dir.PRIVATE + r""" && mkdir -p "$HOME/.hpc-hub/cut-saves" &&
-    mktemp -d "$HOME/.hpc-hub/cut-saves/$(cut_key "$1")-XXXXXX"
+    place=$(mktemp -d "$HOME/.hpc-hub/cut-saves/$(cut_key "$1")-XXXXXX") || return 1
+  chmod 700 "$place" || { rmdir "$place"; return 1; }
+  printf '%s\n' "$place"
 }
 # prints where the text of the file $1 from before a cut save is, once. Under a minute old, the save may still run
 cut_save() {
@@ -371,10 +402,13 @@ receive() {
     [ -f "$left" ] && [ ! -L "$left" ] && [ -O "$left" ] && [ -n "$(find "$left" -maxdepth 0 -mmin +1440)" ] &&
       rm -f -- "$left"
   done
-  if ! sent=$(mktemp -- "$near.hpchub-XXXXXX" 2> /dev/null); then
-    # a file of yours in a folder you may not write in
-    if [ -e "$at" ]; then sent=$(mktemp -- "${TMPDIR:-/tmp}/hpchub-new-XXXXXX") || return 1
-    else sent=$(mktemp -- "$near.hpchub-XXXXXX") || return 1; fi
+  if [ ! -e "$at" ]; then sent=$(closed_file "$near.hpchub-" listed) || return 1
+  else
+    # elsewhere: a file of yours in a folder you may not write in, or one whose access list may let in more people
+    # than the file does
+    sent=$(closed_for "$near.hpchub-" "$at" 2> /dev/null) ||
+      sent=$(closed_file "${TMPDIR:-/tmp}/hpchub-new-" 2> /dev/null) ||
+      sent=$(""" + hub_dir.PRIVATE + r""" && closed_file "$HOME/.hpc-hub/new-") || return 1
   fi
   whole "$sent" "$2" "$3"
 }
@@ -495,6 +529,7 @@ while [ -e "$b" ] || [ -L "$b" ]; do
   if cmp -s -- "$f" "$b"; then printf %s "$b"; exit 0; fi
   n=$((n + 1)); b=$f.bad$n
 done
+: > "$b" && chmod 600 "$b" || exit 1  # closed while the copy is made; cp then gives it the file's own mode
 cp -p -- "$f" "$b" && printf %s "$b"
 """
 

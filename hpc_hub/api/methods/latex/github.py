@@ -30,7 +30,7 @@ def install_gh() -> str:
         'g="$HOME/.local/bin/gh"; if [ -L "$g" ] || { [ -e "$g" ] && ! head -c 4 "$g" | grep -q ELF; }; then',
         'echo "~/.local/bin/gh is a link or a script of your own, so it stays as it is."; false;',
         'elif [ -z "$a" ]; then echo "gh has no build for $(uname -m) here."; false; else',
-        'echo "  $u/$f.tar.gz"; t=$(mktemp -d) &&',
+        'echo "  $u/$f.tar.gz"; t=$(mktemp -d) && chmod 700 "$t" &&',
         'curl -fsSL -o "$t/$f.tar.gz" "$u/$f.tar.gz" && curl -fsSL -o "$t/sums" "$u/gh_${v}_checksums.txt" &&',
         '( cd "$t" && grep " $f.tar.gz$" sums | sha256sum -c --quiet - ) && tar -xzf "$t/$f.tar.gz" -C "$t" &&',
         'mkdir -p "$HOME/.local/bin" && cp "$t/$f/bin/gh" "$HOME/.local/bin/gh" && chmod 755 "$HOME/.local/bin/gh";',

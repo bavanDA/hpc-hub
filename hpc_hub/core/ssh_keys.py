@@ -73,7 +73,7 @@ _REWRITE = r"""
 same='~/.ssh/authorized_keys was left as it was'
 kept='your keys in ~/.ssh/authorized_keys are as they were'
 fail() { echo "$1" >&2; exit 1; }
-for c in cat cksum cp dd find grep id ls mkdir mktemp mv readlink rm rmdir sed tail wc; do
+for c in cat chmod cksum cp dd find grep id ls mkdir mktemp mv readlink rm rmdir sed tail wc; do
   command -v "$c" >/dev/null 2>&1 || fail "$same: there is no $c here"
 done
 umask 077
@@ -83,7 +83,8 @@ host=$(uname -n 2>/dev/null) || host=
 me=${host:-unknown}.$$
 trap 'rm -f "$t" "$o" "$q"; [ -z "$l" ] || { rmdir "$l/$me" && rmdir "$l"; } 2>/dev/null' EXIT
 trap 'exit 1' HUP INT TERM
-t=$(mktemp "$f.hpchub.XXXXXX") || exit 1
+# each copy is closed before anything is in it: where a folder hands down its access, mktemp's file is open to others
+t=$(mktemp "$f.hpchub.XXXXXX") && chmod 600 "$t" || exit 1
 # one file to the disk: an old sync takes no file and writes out every disk, so only where dd can't do it
 if dd if=/dev/null of="$t" conv=notrunc,fsync 2>/dev/null
 then flush() { dd if=/dev/null of="$1" conv=notrunc,fsync 2>/dev/null; }
@@ -133,7 +134,7 @@ while [ $n -lt 5 ]; do
   p=$(find "$f" -links 1 -user "$(id -u)")
   s=$(sum "$f")
   if [ -z "$p" ]; then
-    [ -n "$q" ] || { o=$(mktemp "$f.hpchub.XXXXXX") && q=$(mktemp "$f.hpchub.XXXXXX"); } ||
+    [ -n "$q" ] || { o=$(mktemp "$f.hpchub.XXXXXX") && q=$(mktemp "$f.hpchub.XXXXXX") && chmod 600 "$o" "$q"; } ||
       fail "$same: no room for a copy of it (is your home folder full?)"
     cat "$f" > "$o"; trimmed "$o" > "$q"; b=$q
     [ "$(sum "$f")" = "$s" ] || continue

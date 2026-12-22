@@ -235,7 +235,7 @@ def write_command() -> str:
     return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {runs} && chmod 700 {runs} && "
             f"{{ find {runs} -mindepth 2 -maxdepth 2 -type f -mtime +30 -delete 2>/dev/null; "
             f"find {runs} -mindepth 1 -maxdepth 1 -type d -empty -mmin +60 -delete 2>/dev/null; true; }} && "
-            f'D=$(mktemp -d {runs}/XXXXXXXXXX) && cat > "$D/run.sh" && printf "%s\\n" "$D"')
+            f'D=$(mktemp -d {runs}/XXXXXXXXXX) && chmod 700 "$D" && cat > "$D/run.sh" && printf "%s\\n" "$D"')
 
 
 def command(run_dir: str) -> str:

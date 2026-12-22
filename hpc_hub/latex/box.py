@@ -194,7 +194,7 @@ space() { # can there be a namespace? One that could not start or was ended is t
   tried=1; return 1
 }
 own() { # a new temporary folder in tmp; only a folder that has this name is ever deleted
-  d=$(mktemp -d "${TMPDIR:-/tmp}/hpc-hub-build.XXXXXX" 2>/dev/null) && [ -n "$d" ] || return 1
+  d=$(mktemp -d "${TMPDIR:-/tmp}/hpc-hub-build.XXXXXX" 2>/dev/null) && [ -n "$d" ] && chmod 700 "$d" || return 1
   d=$(cd -- "$d" && pwd -P) || return 1
   case $d in "$p"|"$p"/) return 1;; */hpc-hub-build.??????) tmp=$d;; *) return 1;; esac
 }
