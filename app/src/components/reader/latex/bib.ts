@@ -1,4 +1,5 @@
-import { closing, Src, splitTop } from './scan'
+import { dropEnd, replaceBraced, upToLast } from '../../../text'
+import { closing,Src, splitTop } from './scan'
 
 export function bibitems(body: string): { key: string; label: string; text: string }[] {
   const [, ...items] = splitTop(body, '\\bibitem')
@@ -6,8 +7,11 @@ export function bibitems(body: string): { key: string; label: string; text: stri
     const S = new Src(raw)
     const opt = S.opt()
     const key = (S.group() ?? '').trim()
-    const text = S.s.slice(S.i).replace(/\\newblock\b/g, ' ').replace(/\\bibinfo\s*\{[^}]*\}/g, '')
-      .replace(/\\bibfield\s*\{[^}]*\}/g, '').replace(/\\(BibitemOpen|BibitemShut\s*\{[^}]*\}|urlprefix|doiprefix)/g, '')
+    const noInfo = replaceBraced(S.s.slice(S.i).replace(/\\newblock\b/g, ' '), /\\bibinfo\s*\{[^}]*\}/g, '')
+    const plain = replaceBraced(noInfo, /\\bibfield\s*\{[^}]*\}/g, '')
+    const braced = upToLast(plain, '}')
+    const text = (braced.replace(/\\(BibitemOpen|BibitemShut\s*\{[^}]*\}|urlprefix|doiprefix)/g, '')
+      + plain.slice(braced.length).replace(/\\(BibitemOpen|urlprefix|doiprefix)/g, ''))
       .replace(/\\providecommand.*$/gm, '')
     // natbib's [Doe et al.(2023)Doe, Lee]: Doe et al. (2023)
     const label = opt ? opt.replace(/\)([^)]*)$/, ')').replace(/\(/, ' (').replace(/\s+/g, ' ').trim() : String(k + 1)
@@ -31,7 +35,7 @@ export function fromBib(bibs: string[], cited: string[]): { key: string; label: 
       const fields: Record<string, string> = {}
       const S = new Src(body.slice(comma + 1))
       while (!S.done) {
-        const m = /\s*,?\s*([A-Za-z_-]+)\s*=\s*/y
+        const m = /\s*(?:,\s*)?([A-Za-z_-]+)\s*=\s*/y
         m.lastIndex = S.i
         const hit = m.exec(S.s)
         if (!hit) break
@@ -51,7 +55,7 @@ export function fromBib(bibs: string[], cited: string[]): { key: string; label: 
     const who = names.length > 2 ? `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}` : names.join(' and ')
     const where = f.journal ?? f.booktitle ?? f.publisher ?? f.school ?? f.institution ?? f.howpublished ?? ''
     const text = [who, f.title, [where, f.year].filter(Boolean).join(', ')].filter(Boolean)
-      .map((x) => x.replace(/[.\s]+$/, '')).join('. ') + '.'
+      .map((x) => dropEnd(x, /[.\s]/)).join('. ') + '.'
     return { key, label: String(k + 1), text: text.replace(/[{}]/g, '') }
   })
 }

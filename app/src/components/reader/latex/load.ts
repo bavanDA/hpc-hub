@@ -1,3 +1,4 @@
+import { nextOf, upToLast } from '../../../text'
 import type { Doc } from '../model'
 import { bibitems, fromBib } from './bib'
 import { Paper } from './paper'
@@ -15,7 +16,7 @@ async function gather(read: Read, main: string): Promise<string> {
     if (depth > 6) return clean
     const parts: string[] = []
     let last = 0
-    for (const m of clean.matchAll(/\\(input|include|subfile)\s*\{([^}]+)\}/g)) {
+    for (const m of upToLast(clean, '}').matchAll(/\\(input|include|subfile)\s*\{([^}]+)\}/g)) {
       parts.push(clean.slice(last, m.index))
       last = m.index! + m[0].length
       const name = m[2].trim()
@@ -29,7 +30,27 @@ async function gather(read: Read, main: string): Promise<string> {
   return expand(await read(main), 0)
 }
 
-/** Parses a whole paper. bbl: the compiled bibliography (main.bbl), else .bib files are read for \cite. */
+/** What stands in the braces of each \cite, after its one or two [notes]. */
+export function citedIn(body: string): string[] {
+  const out: string[] = []
+  const cite = /\\(?:cite[a-z]*|parencite|textcite|autocite)\*?\s*/g
+  const notes = [0, 1].map(() => ({ end: nextOf(body, ']'), after: nextOf(body, /\S/) })), shut = nextOf(body, '}')
+  for (let m = cite.exec(body); m; m = cite.exec(body)) {
+    let at = cite.lastIndex
+    for (const note of notes) {
+      const end = body[at] === '[' ? note.end(at + 1) : -1
+      if (end >= 0) at = note.after(end + 1)
+    }
+    const end = body[at] === '{' ? shut(at + 1) : -1
+    if (end > at + 1) {
+      out.push(body.slice(at + 1, end))
+      cite.lastIndex = end + 1
+    } else cite.lastIndex = m.index + 1
+  }
+  return out
+}
+
+/** Parses a whole paper.bbl: the compiled bibliography (main.bbl), else .bib files are read for \cite. */
 export async function loadLatex(read: Read, main: string): Promise<Doc> {
   const all = await gather(read, main)
   const begin = all.indexOf('\\begin{document}')
@@ -40,18 +61,19 @@ export async function loadLatex(read: Read, main: string): Promise<Doc> {
   p.chapters = /\\chapter\*?\s*[[{]/.test(body)
   try {
     const bbl = await read(main.replace(/\.tex$/, '') + '.bbl')
-    const env = bbl.match(/\\begin\{thebibliography\}\s*\{[^}]*\}([\s\S]*?)\\end\{thebibliography\}/)
+    const env = upToLast(bbl, '\\end{thebibliography}').match(/\\begin\{thebibliography\}\s*\{[^}]*\}([\s\S]*?)\\end\{thebibliography\}/)
     if (env) p.bib = bibitems(env[1])
   } catch { /* quiet: not built yet, or no bibliography */ }
-  const names = [...body.matchAll(/\\(?:bibliography|addbibresource)\s*\{([^}]+)\}/g), ...pre.matchAll(/\\addbibresource\s*\{([^}]+)\}/g)]
+  const names = [...upToLast(body, '}').matchAll(/\\(?:bibliography|addbibresource)\s*\{([^}]+)\}/g),
+    ...upToLast(pre, '}').matchAll(/\\addbibresource\s*\{([^}]+)\}/g)]
     .flatMap((m) => m[1].split(',')).map((n) => n.trim()).filter(Boolean)
   let bibs: string[] = []
   if (!p.bib.length && names.length) {
     bibs = await Promise.all(names.map((n) => read(dir(main) + (n.endsWith('.bib') ? n : `${n}.bib`))
       .catch(() => '')))  // quiet: a missing file reads as nothing
     // the keys cited come from a first look at the text, so the list is in citing order
-    for (const m of body.matchAll(/\\(?:cite[a-z]*|parencite|textcite|autocite)\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^}]+)\}/g)) {
-      for (const k of m[1].split(',').map((x) => x.trim())) if (k && !p.cited.includes(k)) p.cited.push(k)
+    for (const keys of citedIn(body)) {
+      for (const k of keys.split(',').map((x) => x.trim())) if (k && !p.cited.includes(k)) p.cited.push(k)
     }
     p.bib = fromBib(bibs, p.cited)
   }

@@ -5,30 +5,81 @@
 //   $…$      only as Pandoc reads it, so "$5 and $10" and "echo $HOME" stay text: every other $ is escaped
 // Code (fenced, indented four spaces, and `spans`) is never touched.
 
+import { nextOf } from '../../text'
+
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const ITEM = /^ {0,3}([-*+]|\d{1,9}[.)])(\s|$)/
 
-// the pieces of a run of prose, the first that fits wins: a code span, display math, inline math, $$…$$, an
-// escaped $, Pandoc's $…$ (no space inside next to the $, no digit or $ right after it), any other $
-const PIECE = new RegExp([
-  /(`+)[^`][\s\S]*?(?<!`)\1(?!`)/.source,
-  /\\\[([\s\S]+?)\\\]/.source,
-  /\\\((.+?)\\\)/.source,
-  /\$\$[\s\S]+?\$\$/.source,
-  /\\\$/.source,
-  /(?<![\\$\w])\$(?=[^\s$])[^$\n]*?[^\s\\$]\$(?![\w$])/.source,
-  /\$/.source,
-].join('|'), 'g')
+/** Where runs of ` start, by how many there are in the run, from the first to the last. */
+function tickRuns(text: string): Map<number, number[]> {
+  const runs = new Map<number, number[]>()
+  for (const m of text.matchAll(/`+/g)) {
+    const same = runs.get(m[0].length)
+    if (same) same.push(m.index)
+    else runs.set(m[0].length, [m.index])
+  }
+  return runs
+}
 
+/** Where a code span ends that opens with n ticks before a place, or -1. The places asked for only go up. */
+function spans(text: string): (n: number, from: number) => number {
+  const runs = tickRuns(text), seen = new Map<number, number>()  // seen: the runs of n ticks already behind
+  return (n, from) => {
+    const starts = runs.get(n) ?? []
+    let k = seen.get(n) ?? 0
+    while (k < starts.length && starts[k] <= from) k++
+    seen.set(n, k)
+    return k < starts.length ? starts[k] + n : -1
+  }
+}
+
+type Next = (from: number) => number
+
+/** Where Pandoc's $…$ ends that opens at i, or -1: no space inside next to the $, no digit or $ right after it. */
+function dollarEnd(text: string, i: number, dollar: Next, newline: Next): number {
+  if (!text[i + 1] || /[\s$]/.test(text[i + 1]) || (i > 0 && /[\\$\w]/.test(text[i - 1]))) return -1
+  const shut = dollar(i + 2), line = newline(i + 1)
+  if (shut < 0 || (line >= 0 && line < shut) || /[\s\\]/.test(text[shut - 1])) return -1
+  return /[\w$]/.test(text[shut + 1] ?? '') ? -1 : shut + 1
+}
+
+/** A run of prose with its math in $ and $$. At each place the first that fits wins: a code span, display math, inline
+ *  math, $$…$$, an escaped $, Pandoc's $…$, any other $. It goes over the text once: a \[ or a ` with no end doesn't
+ *  look through all of the rest each time. */
 function prose(text: string): string {
-  return text.replace(PIECE, (all: string, ticks: string | undefined, display: string | undefined,
-    inline: string | undefined) => {
-    if (ticks) return all
-    if (display !== undefined) return display.trim() ? `$$${display}$$` : all
-    if (inline !== undefined) return inline.trim() ? `$${inline.trim()}$` : all
-    if (all === '$') return '\\$'
-    return all  // $$…$$, \$ and $…$ stay as they are
-  })
+  const display = nextOf(text, '\\]'), inline = nextOf(text, '\\)'), line = nextOf(text, /[\n\r\u2028\u2029]/)
+  const dollars = nextOf(text, '$$'), dollar = nextOf(text, '$'), newline = nextOf(text, '\n')
+  const span = spans(text)
+  let out = '', done = 0, ticks = 0  // ticks: where the run of ` at hand ends
+  /** by takes the place of the piece from i to end. */
+  const put = (i: number, end: number, by: string) => {
+    out += text.slice(done, i) + by
+    done = end
+    return end
+  }
+  for (let i = 0; i < text.length;) {
+    const two = text.slice(i, i + 2)
+    if (two[0] === '`') {
+      if (i >= ticks) for (ticks = i + 1; text[ticks] === '`';) ticks++
+      const end = ticks < text.length ? span(ticks - i, ticks) : -1
+      i = end < 0 ? i + 1 : end
+    } else if (two === '\\[') {
+      const end = display(i + 3), inside = end < 0 ? '' : text.slice(i + 2, end)
+      if (end < 0) i++
+      else i = inside.trim() ? put(i, end + 2, `$$${inside}$$`) : end + 2
+    } else if (two === '\\(') {
+      const end = inline(i + 3), cut = line(i + 2)  // on one line
+      const inside = end < 0 || (cut >= 0 && cut < end) ? null : text.slice(i + 2, end).trim()
+      if (inside === null) i++
+      else i = inside ? put(i, end + 2, `$${inside}$`) : end + 2
+    } else if (two === '\\$') i += 2
+    else if (two[0] === '$') {
+      const shut = two === '$$' ? dollars(i + 3) : -1
+      const end = shut < 0 ? dollarEnd(text, i, dollar, newline) : shut + 2
+      i = end < 0 ? put(i, i + 1, '\\$') : end  // $$…$$ and $…$ stay as they are
+    } else i++
+  }
+  return out + text.slice(done)
 }
 
 const indent = (line: string) => /^[ \t]*/.exec(line)![0].replace(/\t/g, '    ').length

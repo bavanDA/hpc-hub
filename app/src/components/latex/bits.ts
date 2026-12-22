@@ -1,6 +1,7 @@
 import { locale, t, tn } from '../../i18n'
+import { dropEnd } from '../../text'
 
-export const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p
+export const basename = (p: string) => dropEnd(p, /\//).split('/').pop() || p
 export const dirname = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/'))) || '/'
 export const rel = (folder: string, p: string) => p.startsWith(folder + '/') ? p.slice(folder.length + 1) : p
 export const inFolder = (folder: string, r: string) => r ? `${folder}/${r}` : folder

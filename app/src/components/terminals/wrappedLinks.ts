@@ -7,11 +7,13 @@
 //   " thorize?code=true&...". The row below is then nothing but link characters, so a line of text is never glued on.
 // Either way the whole link is one link, on every row it covers.
 
+import { dropEnd } from '../../text'
+
 /** One link: its address and where it is, as 1-based columns and 0-based buffer rows (end inclusive). */
 export type Found = { url: string; start: { x: number; y: number }; end: { x: number; y: number } }
 
 const URL = /https?:\/\/[^\s"'<>`]+/g
-const TRAILING = /[.,;:!?'")\]}>]+$/  // sentence punctuation after a link is not part of it
+const TRAILING = /[.,;:!?'")\]}>]/  // sentence punctuation after a link is not part of it
 const LINK_CHAR = /[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]/
 const ALL_LINK = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/
 const NEW_LINK = /^https?:\/\//
@@ -62,7 +64,7 @@ function joinedAt(row: (i: number) => string | undefined, cols: number, y: numbe
 function urls(joined: string): { url: string; at: number; to: number }[] {
   const out: { url: string; at: number; to: number }[] = []
   for (const m of joined.matchAll(URL)) {
-    const url = m[0].replace(TRAILING, '')
+    const url = dropEnd(m[0], TRAILING)
     if (url.length > 'https://'.length) out.push({ url, at: m.index!, to: m.index! + url.length })
   }
   return out
@@ -88,7 +90,7 @@ const PART = /^[\w.+@%~-]+$/
 
 /** text as a file path, or null: a full stop after it is the sentence's, never two slashes in a row. */
 export function asPath(text: string): string | null {
-  const path = text.replace(/\.+$/, '')
+  const path = dropEnd(text, /\./)
   const parts = path.split('/')
   const home = parts[0] === '~'
   if (!home && parts[0] !== '') return null

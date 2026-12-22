@@ -1,3 +1,5 @@
+import { nextOf } from '../../../text'
+
 export const LETTER = /[A-Za-z@]/
 
 /** The text without its comments. A % starts one unless an odd number of backslashes come right before it: \% is a
@@ -23,9 +25,10 @@ export function closing(s: string, i: number, open = '{', shut = '}'): number {
 export function envSpan(s: string, i: number, name: string): [number, number, number] {
   const open = `\\begin{${name}}`, shut = `\\end{${name}}`
   const start = i + open.length
+  const opens = nextOf(s, open), shuts = nextOf(s, shut)
   let depth = 1, j = start
   while (j < s.length) {
-    const a = s.indexOf(open, j), b = s.indexOf(shut, j)
+    const a = opens(j), b = shuts(j)
     if (b < 0) return [start, s.length, s.length]
     if (a >= 0 && a < b) { depth++; j = a + open.length; continue }
     if (--depth === 0) return [start, b, b + shut.length]
