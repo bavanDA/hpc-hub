@@ -16,7 +16,7 @@ from hpc_hub.latex import history, saved
 from hpc_hub.multirun import ops
 from tests.helpers import LocalShell, on_linux_cluster
 
-pytestmark = [on_linux_cluster, pytest.mark.skipif(not shutil.which("git"), reason="needs git")]
+pytestmark = [on_linux_cluster, pytest.mark.gnu, pytest.mark.skipif(not shutil.which("git"), reason="needs git")]
 
 
 def git(repo, *args):

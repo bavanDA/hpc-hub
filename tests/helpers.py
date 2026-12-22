@@ -1,5 +1,6 @@
 """Shared test helpers."""
 
+import errno
 import os
 import sys
 
@@ -60,6 +61,25 @@ SHELL_CHARS = " \t'\"$`\\;&|<>(){}[]*?!#~=%^,.:@+-_\naZ09\u00e9\u4e2d\U0001f642"
 
 def random_text(rng, most: int = 20, chars: str = SHELL_CHARS, least: int = 1) -> str:
     return "".join(rng.choice(chars) for _ in range(rng.randint(least, most)))
+
+
+def names_on(folder, names) -> list[str]:
+    """Those of names that the disk holds beside each other, each as it is written, in their order. It is tried in
+    folder, made here: a Mac's disk refuses bytes that are no UTF-8 and takes B for b, Windows' refuses a*."""
+    folder.mkdir()
+    made = []
+    for name in names:
+        try:
+            (folder / name).mkdir()
+        except FileExistsError:
+            continue
+        except OSError as e:
+            if e.errno in (errno.EILSEQ, errno.EINVAL, errno.ENOENT):  # the last two are Windows'
+                continue
+            raise
+        made.append(name)
+    there = set(os.listdir(folder))
+    return [name for name in made if name in there]
 
 
 # macOS's own tools, for the local bash as a Mac: they refuse GNU's options and know the BSD ones that HPC Hub uses

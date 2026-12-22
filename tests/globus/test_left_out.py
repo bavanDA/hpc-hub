@@ -15,7 +15,7 @@ import pytest
 from hpc_hub.core.text import t
 from hpc_hub.files import transfer
 from hpc_hub.globus import api as globus
-from tests.helpers import LocalShell, on_linux_cluster
+from tests.helpers import LocalShell, names_on, on_linux_cluster
 
 
 class Service:
@@ -114,12 +114,17 @@ def test_the_same_name_deeper_down_is_copied(service, tmp_path):
 
 @pytest.mark.parametrize("name", ["a*", "a?", "a[1]", "[!a]", "[", "a\\*", "a\\", "a b", "Ä", "-a", "#a", "a\nb"])
 def test_a_name_is_never_taken_for_a_pattern(service, tmp_path, name):
-    others = {"a", "a1", "ab", "b", "x", "A1"}
+    held = names_on(tmp_path / "names", [name, "a", "a1", "ab", "b", "x", "A1"])
+    if name not in held:
+        pytest.skip("this disk has no such name")
+    others = {*held} - {name}
     tree(tmp_path / "proj", name, *others)
     assert send(tmp_path, [name]) == others
 
 
 def test_small_and_capital_letters_are_different_names(service, tmp_path):
+    if len(names_on(tmp_path / "names", ["Data", "data"])) < 2:
+        pytest.skip("this disk takes them for the same")
     tree(tmp_path / "proj", "Data/x", "data/y")
     assert send(tmp_path, ["Data"]) == {"data/y"}
 
@@ -129,6 +134,7 @@ def test_more_than_twenty_can_be_left_out(service, tmp_path):
     assert send(tmp_path, [f"f{i}" for i in range(29)]) == {"f29"}
 
 
+@on_linux_cluster
 def test_links_and_pipes_are_not_followed_as_in_a_whole_folder(service, tmp_path):
     outside = tree(tmp_path / "outside", "private.txt")
     proj = tree(tmp_path / "proj", "run.py", "data/x")
@@ -143,8 +149,9 @@ def test_links_and_pipes_are_not_followed_as_in_a_whole_folder(service, tmp_path
 @pytest.mark.gnu
 def test_each_row_of_the_dialog_unticked_stays_behind(service, tmp_path):
     """From the list the dialog shows to what Globus is asked for."""
-    names = ["new\nline", "new", "a\rb", "a\fb", "a\u0085b", "a\u2028b", "a\x1cb", "tab\tin", " two  spaces ", "end\n",
-             ".hidden", "..two", "a*", "a[1]", "-n", "caf\u00e9", "cafe\u0301", "Data", "data"]
+    names = names_on(tmp_path / "names", [
+        "new\nline", "new", "a\rb", "a\fb", "a\u0085b", "a\u2028b", "a\x1cb", "tab\tin", " two  spaces ",
+        "end\n", ".hidden", "..two", "a*", "a[1]", "-n", "caf\u00e9", "cafe\u0301", "Data", "data"])
     proj = tree(tmp_path / "proj", *names, "code/new\nline")
     rows = [name for name, _ in transfer.subfolder_sizes(LocalShell(), str(proj))]
     assert sorted(rows) == sorted([*names, "code"])
@@ -178,6 +185,7 @@ def test_a_list_with_a_name_that_is_a_path_is_not_followed(service, tmp_path, od
     assert not service.sent
 
 
+@on_linux_cluster
 def test_the_links_and_pipes_that_stay_behind_are_known(service, tmp_path):
     proj = tree(tmp_path / "proj", "run.py", "code/x", "gone")
     for name, to in (("latest", "code"), ("broken", "nowhere"), ("out", "run.py")):

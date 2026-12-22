@@ -375,6 +375,7 @@ def test_the_pdf_of_the_files_now_has_files_git_ignores(paper, name):
     assert not pdf(paper)["cached"]
 
 
+@pytest.mark.gnu
 def test_only_you_can_enter_the_folder_a_version_is_built_in(paper, latexmk):
     latexmk("cd ../..; perl -e 'printf qq(mode=%o\\n), (stat)[2] & 0777 for @ARGV' "
             ". notes/key.txt notes/open.txt; exit 1")
@@ -537,6 +538,7 @@ def test_a_version_that_fails_without_a_line_says_the_error():
     assert "\\end{document}" in said and "line 0" not in said
 
 
+@pytest.mark.gnu
 def test_compare_says_when_new_files_are_left_out(paper):
     (paper / "main.tex").write_text("x\n")
     commit(paper)
