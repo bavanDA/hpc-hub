@@ -7,12 +7,11 @@ vi.mock('../../rpc', () => ({
   call: (_m: string, a: { agent: string; fresh: boolean }) =>
     new Promise((give, no) => h.asks.push({ agent: a.agent, fresh: a.fresh, give, fail: () => no(new Error('no answer')) })),
 }))
-vi.mock('react', async (real) => ({ ...await real<object>(), useSyncExternalStore: (_: unknown, get: () => unknown) => get() }))
 
-const { forgetUsage, partOf, readAll, readUsage, useUsage } = await import('./usageStore')
+const { forgetUsage, partOf, readAll, readUsage, usageOf } = await import('./usageStore')
 const card = (id: string, as_of: number, left: number, stale = false) => ({ id, name: id, plan: '', as_of, stale,
   windows: [{ label: 'Weekly', left, resets_at: 0, reset_since: false }], untouched: [] })
-const part = (id: string, cluster = 'c') => partOf(useUsage(cluster), id)
+const part = (id: string, cluster = 'c') => partOf(usageOf(cluster), id)
 const ask = (agent: string, fresh: boolean) => h.asks.filter((a) => a.agent === agent && a.fresh === fresh).at(-1)!
 const settle = () => new Promise((r) => setTimeout(r))
 

@@ -64,9 +64,11 @@ export function readAll(cluster: string, ids: string[]) {
   }
 }
 
+export const usageOf = (cluster: string): Parts => all.get(cluster) ?? EMPTY
+
 export function useUsage(cluster: string): Parts {
   return useSyncExternalStore((fn) => { listeners.add(fn); return () => { listeners.delete(fn) } },
-    () => all.get(cluster) ?? EMPTY, () => all.get(cluster) ?? EMPTY)
+    () => usageOf(cluster), () => usageOf(cluster))
 }
 
 /** For tests: nothing read yet. */
