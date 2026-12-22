@@ -9,6 +9,7 @@ import { between, guess, holds, joined, topsOf, type Run } from './rowWindow'
 
 const NEAR_VIEWS = 8  // a jump up to this many views away draws the rows on its way, so it can be a smooth scroll
 const FALLBACK_VIEW = 900  // before the list has a height
+const ROUNDS = 20  // draws in one go at most, each for what the one before measured; the rest waits for the next frame
 
 export type RowsHandle = {
   /** Your messages, with where each begins in what scrolls, drawn or not. */
@@ -40,6 +41,7 @@ export function Rows({ ref, items, shown, follows, gliding, more, draw, onMoved,
   const onWay = useRef<Run | null>(null)  // the rows to a jump's goal, drawn once to be measured
   const aim = useRef<string | null>(null)  // where the last jump went: stays drawn until the next one
   const still = useRef(new Set<string>())  // came in or went while out of the page: no rise when it is drawn (again)
+  const rounds = useRef(0)  // draws since there was enough in the page
   const last = useRef<{ items: Item[]; scrollTop: number; shown: boolean }>({ items: [], scrollTop: 0, shown })
 
   const index = useMemo(() => new Map(items.map((it, i) => [it.id, i])), [items])
@@ -116,7 +118,11 @@ export function Rows({ ref, items, shown, follows, gliding, more, draw, onMoved,
     } else {
       const by = kept(place.current, index, tops(), above())
       if (Math.abs(by) >= 1) {
-        el.scrollTop += by
+        // rows that turned out shorter: the web view has cut the view to the new end already, and by would count that
+        // twice. Only then, else a scroll of yours that no event told of yet would be taken back
+        const end = el.scrollHeight - el.clientHeight, cut = by < 0 && el.scrollTop >= end - 1
+        if (!cut) el.scrollTop += by
+        else if (!follows.current && el.scrollTop < last.current.scrollTop) el.scrollTop = last.current.scrollTop + by
         place.current = { ...place.current, at: place.current.at + by }
         onMoved(by)
       }
@@ -129,7 +135,9 @@ export function Rows({ ref, items, shown, follows, gliding, more, draw, onMoved,
       const row = (Array.from(here.children) as HTMLElement[]).find((x) => x.dataset.row === to.id)
       if (row) to.then(row, to.near)
     }
-    if (items.length && !covered(viewHeight() / 2)) again()
+    if (!items.length || covered(viewHeight() / 2)) rounds.current = 0
+    else if (++rounds.current <= ROUNDS) again()
+    else requestAnimationFrame(() => { rounds.current = 0; again() })
     onDrawn()
   }
   const scrolled = () => {
@@ -142,7 +150,9 @@ export function Rows({ ref, items, shown, follows, gliding, more, draw, onMoved,
   }
   const now = useRef({ settle, scrolled })
 
-  const runs = joined([...wanted(viewHeight()), ...pinned()], items.length)
+  // guesses far too tall: by their numbers one more row is enough each time, so it takes twice as many instead
+  const pad = rounds.current > 2 ? 2 ** (rounds.current - 2) : 0
+  const runs = joined([...wanted(viewHeight()).map((r) => ({ from: r.from - pad, to: r.to + pad })), ...pinned()], items.length)
   useLayoutEffect(() => {
     list.current ??= box.current!.closest<HTMLElement>('[data-list]')
     now.current = { settle, scrolled }

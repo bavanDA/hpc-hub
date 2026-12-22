@@ -100,7 +100,10 @@ export class PageElement extends PageNode {
   get hidden(): boolean { return (this.attributes.get('class') ?? '').split(' ').includes('hidden') || !!(this.parentElement instanceof PageElement && this.parentElement.hidden) }
   get clientHeight() { return sizes?.isList(this) && !this.hidden ? sizes.height : 0 }
   get scrollHeight() { return this.rows?.size ?? 0 }
-  get scrollTop() { return this.at }
+  get scrollTop() {  // what scrolls got shorter: a browser cuts it to the new end, before anyone can ask
+    if (this.clientHeight) this.at = Math.max(0, Math.min(this.at, this.scrollHeight - this.clientHeight))
+    return this.at
+  }
   set scrollTop(v: number) { this.at = Math.max(0, Math.min(v, this.scrollHeight - this.clientHeight)) }
   getBoundingClientRect() {
     const list = this.list, box = list?.rows

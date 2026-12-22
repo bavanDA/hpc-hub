@@ -24,7 +24,8 @@ vi.mock('../../rpc', () => ({ on: () => () => {}, call: vi.fn((method: string) =
 }) }))
 vi.mock('../app/platform', () => ({ inTauri: false, isMac: false }))
 
-const VIEW = 600, SIZES = [120, 600, 7201]
+let VIEW = 600
+const SIZES = [120, 600, 7201]
 /** A chat of n rows: yours, a reply, a tool card, over and over. */
 const chat = (n: number, from = 0): ChatEvent[] => Array.from({ length: n }, (_, j) => j + from).flatMap((i): ChatEvent[] => i % 3 === 2
   ? [{ kind: 'tool', id: `e${i}`, name: 'Bash', input: { command: `echo ${i}` } }, { kind: 'result', id: `r${i}`, tool: `e${i}`, text: 'ok', error: false }]
@@ -36,8 +37,9 @@ let taller: (id: string) => number
 beforeEach(() => {
   vi.useFakeTimers()
   taller = () => 0
+  VIEW = 600
   // heights the guess can't know, so what is measured later moves
-  page = testPage({ height: VIEW, isList: (e) => (e.getAttribute('class') ?? '').includes('select-text'),
+  page = testPage({ get height() { return VIEW }, isList: (e) => (e.getAttribute('class') ?? '').includes('select-text'),
     row: (id) => 60 + (Number(id.slice(1)) * 37) % 90 + taller(id) })
   for (const [k, v] of Object.entries(page.globals)) vi.stubGlobal(k, v)
   roots = []
@@ -210,6 +212,60 @@ describe('the view stays on what you read', () => {
       taller = (id) => id === over.at(-1) ? 250 : 0
       await c.put({ file: 'f', offset: 10, events: [{ kind: 'text', id: 'e600', text: 'New' }] })
     })
+  })
+})
+
+describe('rows above that are much shorter than guessed', () => {
+  const blank = (n: number, lines: number): ChatEvent[] => Array.from({ length: n }, (_, i) => ({ kind: 'text', id: `e${i}`, text: `a${'\n'.repeat(lines)}b` }))
+  const fromEnd = (c: Chat) => c.list().scrollHeight - c.list().clientHeight - c.list().scrollTop
+  /** Told where it scrolled to, as the browser tells it a moment later. */
+  const settled = (c: Chat) => act(async () => { props(c.list()).onScroll({ currentTarget: c.list() }); c.list().fire('scroll') })
+
+  it('a chat at its end stays there when the window gets taller, and follows the next reply', async () => {
+    for (const [k, lines] of [3, 8, 20, 60].entries()) {
+      VIEW = 600
+      const c = await open(blank(200, lines), { key: `b${k}` })
+      await settled(c)
+      expect(fromEnd(c)).toBeLessThan(1)
+      VIEW = 1130
+      await wait()
+      await settled(c)
+      expect(fromEnd(c)).toBeLessThan(1)
+      await c.put({ file: 'f', offset: 10, events: [{ kind: 'text', id: 'e200', text: 'New' }] })
+      expect(fromEnd(c)).toBeLessThan(1)
+      expect(inView(c.list()).seen.at(-1)?.id).toBe('e200')
+      expect(inView(c.list()).empty).toBe(0)
+      await c.show(false)
+    }
+  })
+  it('a chat of them opens, however far off the guesses are', async () => {
+    taller = () => -50
+    for (const lines of [200, 400, 4000]) {
+      VIEW = 600
+      const c = await open(blank(200, lines), { key: `o${lines}` })
+      await settled(c)
+      VIEW = 2400
+      await wait(500)
+      await settled(c)
+      expect(inView(c.list()).empty).toBe(0)
+      expect(inView(c.list()).seen.at(-1)?.id).toBe('e199')
+      expect(fromEnd(c)).toBeLessThan(1)
+      await c.show(false)
+    }
+  })
+  it('a scroll of yours is not taken back when a row above changes before the page heard of it', async () => {
+    const c = await open(chat(600))
+    await c.scroll(9000)
+    const at = c.list().scrollTop, top = Number(inView(c.list()).seen[0].id.slice(1))
+    for (const by of [70, -40]) {
+      const was = c.list().scrollTop
+      c.list().scrollTop = was - 100  // the wheel: its event comes later
+      const before = taller
+      taller = (id) => before(id) + (Number(id.slice(1)) === top - 2 ? by : 0)
+      await wait()
+      expect(c.list().scrollTop).toBeCloseTo(was - 100 + by, 0)
+    }
+    expect(at).toBeGreaterThan(1000)
   })
 })
 
