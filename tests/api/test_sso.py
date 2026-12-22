@@ -259,6 +259,7 @@ def test_the_saved_password_is_never_left_to_be_seen():
     assert js.count("%s") == 4  # the four values, filled in by each copy's caller
     assert "setTimeout(wipe, 3000)" in js  # 1: out of the box after Sign in, even if the page stays
     assert "if (ours(el) && el.type !== 'password') clear(el);" in js  # 2: shown as text: emptied
+    assert "if (v === p && el.type !== 'password') return;" in js  # ... and never typed back in while shown
     assert "e.isTrusted" in js and "window.hpchubYours = true;" in js  # 3: your own click or key in that box
     assert "const ours = el => filled.has(el) && el.value === p;" in js  # ... only what the app typed
     assert "if (window.hpchubYours) return 'off';" in js  # ... and the filling in stops

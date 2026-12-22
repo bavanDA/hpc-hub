@@ -2,8 +2,13 @@
 summary of the planted bugs (mutants) no test noticed. Step 6 of the test plan: mutmut for Python, StrykerJS for
 TypeScript, cargo-mutants --in-diff for Rust, on changed code only, reporting and never failing the pull request.
 
-    python .github/ci/mutation.py targets BASE      lines for $GITHUB_OUTPUT: python, python_tests, ts, rust
+    python .github/ci/mutation.py targets BASE      lines for $GITHUB_OUTPUT: python, python_tests, ts, rust, and
+                                                    python_left and ts_left (changed files over the limit, MOST)
     python .github/ci/mutation.py mutmut-config     setup.cfg for mutmut, from $FILES and $TESTS
+    python .github/ci/mutation.py shard-globs       mutmut run's globs for the python job's shard, $SHARD (k/n)
+    python .github/ci/mutation.py shard-empty MUTANTS
+                                                    exits 0 when mutmut made mutants of $FILES and none is $SHARD's:
+                                                    the job then tests all of them, so it never passes on nothing
     python .github/ci/mutation.py summary TOOL PATH [EXIT [MUTANTS]]
                                                     Markdown for $GITHUB_STEP_SUMMARY: mutmut's results, Stryker's
                                                     JSON report, or the folder of cargo-mutants' outputs; EXIT is
@@ -12,6 +17,7 @@ TypeScript, cargo-mutants --in-diff for Rust, on changed code only, reporting an
                                                     Exits 1 when the run tested no mutant, stopped part way, the
                                                     tool failed, or a status is unknown: a run that proves nothing
                                                     must not look like a clean one. Nothing to mutate passes.
+                                                    $LEFT: how many changed files were over the limit (said there)
     python .github/ci/mutation.py lock              .github/ci/mutation/locks/mutmut-linux.txt from requirements.in:
                                                     exact versions with their hashes (needs uv)
 
@@ -19,6 +25,8 @@ The tools are pinned with hashes: mutmut and pytest in .github/ci/mutation/locks
 .github/ci/mutation/package-lock.json (npm install --package-lock-only in that folder after a change).
 """
 
+import ast
+import functools
 import hashlib
 import json
 import os
@@ -72,15 +80,119 @@ def python_files(paths: list[str]) -> list[str]:
     return [p for p in paths if p.startswith("hpc_hub/") and p.endswith(".py") and not p.startswith("hpc_hub/vendor/")]
 
 
-def python_tests(files: list[str], root: Path = ROOT) -> list[str]:
+DOTTED = re.compile(r"hpc_hub(?:\.\w+)+")  # a module's name as monkeypatch.setattr("hpc_hub.core.x.f", ...) takes it
+
+
+def _module(path: str) -> str:
+    """hpc_hub/core/x.py as hpc_hub.core.x; a package's __init__.py as the package."""
+    return ".".join(Path(path).with_suffix("").parts).removesuffix(".__init__")
+
+
+def _parsed(path: Path) -> ast.Module:
+    try:
+        return ast.parse(path.read_text(encoding="utf-8"), str(path))
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):  # quiet: a file that isn't Python imports nothing
+        return ast.Module(body=[], type_ignores=[])
+
+
+def _imports(path: Path, module: str) -> set[str]:
+    """The dotted names the file of MODULE imports: each module, and each name it takes from one as module.name
+    (relative imports read from its own package), and strings that are such a name. Empty when it can't be read."""
+    tree = _parsed(path)
+    package = module.split(".") if path.name == "__init__.py" else module.split(".")[:-1]
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = ".".join((package[:len(package) - node.level + 1] if node.level else [])
+                            + ([node.module] if node.module else []))
+            names.add(base)
+            names.update(f"{base}.{a.name}" for a in node.names)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and DOTTED.fullmatch(node.value):
+            names.add(node.value)
+    return names
+
+
+def _folder_tests(f: str, root: Path) -> str:
     """Each module's tests are in the folder of the same name under tests/ (CONTRIBUTING.md, Code layout); the RPC
     methods' are in tests/api. A module outside a feature folder gets the whole of tests/."""
-    found = set()
+    parts = Path(f).parts
+    folder = Path("tests", parts[1]) if len(parts) > 2 else Path("tests")
+    return f"{folder.as_posix()}/" if (root / folder).is_dir() else "tests/"
+
+
+@functools.lru_cache(maxsize=4)
+def _importers(root: Path) -> dict[str, frozenset[Path]]:
+    """A module's name -> the files of hpc_hub/ and tests/ that import it (or a name in it), read once per tree."""
+    by_name: dict[str, set[Path]] = {}
+    for top in ("hpc_hub", "tests"):
+        for p in sorted((root / top).rglob("*.py")) if (root / top).is_dir() else []:
+            for n in _imports(p, _module(p.relative_to(root).as_posix())):
+                parts = n.split(".")
+                for i in range(1, len(parts) + 1):
+                    by_name.setdefault(".".join(parts[:i]), set()).add(p)
+    return {k: frozenset(v) for k, v in by_name.items()}
+
+
+def _is_fixture(d: ast.expr) -> bool:
+    d = d.func if isinstance(d, ast.Call) else d
+    return (d.attr if isinstance(d, ast.Attribute) else getattr(d, "id", "")) == "fixture"
+
+
+def _fixtures(conftest: Path) -> tuple[set[str], bool]:
+    """The names of a conftest.py's fixtures that a test asks for, and whether it has one every test there gets
+    (autouse)."""
+    names, every = set(), False
+    for node in _parsed(conftest).body:
+        for d in getattr(node, "decorator_list", []):
+            if _is_fixture(d):
+                kw = {k.arg: getattr(k.value, "value", None) for k in d.keywords} if isinstance(d, ast.Call) else {}
+                every = every or bool(kw.get("autouse"))
+                if not kw.get("autouse"):
+                    names.add(str(kw.get("name") or node.name))
+    return names, every
+
+
+@functools.lru_cache(maxsize=4)
+def _words(root: Path) -> dict[Path, frozenset[str]]:
+    """Each file of tests/ -> its functions' arguments and its strings: a fixture is asked for as either."""
+    return {p: frozenset(n.arg if isinstance(n, ast.arg) else n.value for n in ast.walk(_parsed(p))
+                         if isinstance(n, ast.arg) or (isinstance(n, ast.Constant) and isinstance(n.value, str)))
+            for p in sorted((root / "tests").rglob("*.py"))}
+
+
+def _through_conftest(conftest: Path, root: Path) -> set[Path]:
+    """The files that reach a module through this conftest.py, which nothing imports: those below its folder that ask
+    for one of its fixtures, or all of them when it has an autouse one. tests/conftest.py's autouse fixtures are left
+    out: they run for the tests of the module's own folder too, which are always selected."""
+    names, every = _fixtures(conftest)
+    every = every and conftest.parent != root / "tests"
+    return {p for p, words in _words(root).items()
+            if p != conftest and conftest.parent in p.parents and (every or words & names)}
+
+
+def python_tests(files: list[str], root: Path = ROOT) -> list[str]:
+    """The tests that run against each module's mutants: its own folder of tests (_folder_tests), and every test file
+    that reaches it through imports, by way of other modules of hpc_hub/ and helpers of tests/ (importing a module
+    runs its package's __init__, so that counts too) or through a conftest.py's fixtures (_through_conftest). Never
+    fewer than the folder alone; tests/ when that's its folder."""
+    by_name = _importers(root)
+    folders, found = set(), set()
     for f in files:
-        parts = Path(f).parts
-        folder = Path("tests", parts[1]) if len(parts) > 2 else Path("tests")
-        found.add(f"{folder.as_posix()}/" if (root / folder).is_dir() else "tests/")
-    return ["tests/"] if "tests/" in found else sorted(found)
+        folders.add(_folder_tests(f, root))
+        seen, todo = {_module(f)}, [_module(f)]
+        while todo:  # and whatever imports those, in hpc_hub/ or tests/
+            m = todo.pop()
+            fixtures = root.joinpath(*m.split(".")).with_suffix(".py") if m.endswith(".conftest") else None
+            for p in by_name.get(m, frozenset()) | (_through_conftest(fixtures, root) if fixtures else set()):
+                found |= {p.relative_to(root).as_posix()} if p.name.startswith("test_") else set()
+                if (m := _module(p.relative_to(root).as_posix())) not in seen:
+                    seen.add(m)
+                    todo.append(m)
+    if "tests/" in folders:
+        return ["tests/"]
+    return sorted(folders | {t for t in found if not any(t.startswith(d) for d in folders)})
 
 
 def ts_files(paths: list[str]) -> list[str]:
@@ -91,14 +203,25 @@ def rust_crates(paths: list[str]) -> list[str]:
     return [c for c in CRATES if any(p.startswith(f"{c}/src/") and p.endswith(".rs") for p in paths)]
 
 
+def spaced(names: list[str], sep: str = " ") -> str:
+    """The names as one value of $GITHUB_OUTPUT. One holding a separator, a space or a line break would be read as
+    two files, or as another output: the job fails, naming it."""
+    if bad := [n for n in names if re.search(r"[\s\x00-\x1f]", n) or sep in n]:
+        raise SystemExit(f"A file name with a space, a line break or {sep!r} can't be handed to the jobs: {bad!r}")
+    return sep.join(names)
+
+
 def targets(base: str) -> str:
     paths = changed(base)
-    py, ts = python_files(paths)[:MOST], ts_files(paths)[:MOST]
+    all_py, all_ts = python_files(paths), ts_files(paths)
+    py, ts = all_py[:MOST], all_ts[:MOST]
     lines = {
-        "python": " ".join(py),
-        "python_tests": " ".join(python_tests(py)),
+        "python": spaced(py),
+        "python_tests": spaced(python_tests(py)),
+        "python_left": str(len(all_py) - len(py)),
         # Stryker's --mutate takes a comma-separated list, relative to app/
-        "ts": ",".join(p.removeprefix("app/") for p in ts),
+        "ts": spaced([p.removeprefix("app/") for p in ts], ","),
+        "ts_left": str(len(all_ts) - len(ts)),
         "rust": " ".join(rust_crates(paths)),
     }
     return "".join(f"{k}={v}\n" for k, v in lines.items())
@@ -127,7 +250,13 @@ def mutmut_config(files: list[str], tests: list[str], also: list[str] | None = N
     return ("[mutmut]\nsource_paths=hpc_hub/\n" + block("only_mutate", files)
             + block("pytest_add_cli_args_test_selection", tests)
             + block("also_copy", copied(tracked()) if also is None else also)
-            + block("pytest_add_cli_args", ["-q", "-p", "no:cacheprovider", "-m", "not source_scan"]))
+            + block("pytest_add_cli_args", ["-q", "-p", "no:cacheprovider", "-m", "not source_scan"])
+            # mutmut's default (fork) runs the stats and clean runs in its own process and forks each mutant from
+            # it, so a mutant run inherits what those left in memory (a module's "said once" set, a thread): a test
+            # could fail, or a mutant be caught, for the run before it. forkserver forks every run, stats and clean
+            # ones too, from a process that never ran a test. Those children ignore SIGINT: a test that needs it
+            # would fail in the stats run, which stops the job (red), and is never counted as a catch.
+            + "process_isolation=forkserver\n")
 
 
 # Each status a tool gives a mutant (mutmut 3.10's stats.py; Stryker's mutation-testing-report-schema): tested and
@@ -166,27 +295,83 @@ def _count(kinds: dict[str, set[str]], items: list[tuple[str, str]]) -> Outcome:
     return Outcome(found, total, stopped, left, tuple(unknown[:5]))
 
 
-def mutmut_outcomes(text: str) -> Outcome:
-    """`mutmut results --all true`: every mutant, as `    name: status`; any other line is not understood."""
+def mutmut_outcomes(text: str, part: tuple[int, int] | None = None) -> Outcome:
+    """`mutmut results --all true`: every mutant, as `    name: status`; any other line is not understood, nor is a
+    mutant without a number (no shard would count it). Only the shard's mutants count (the others are the other
+    jobs')."""
     items = []
     for line in text.splitlines():
         if not line.strip():
             continue
         m = MUTMUT_LINE.fullmatch(line.rstrip())
+        if m and not NUMBERED.search(m[1]):
+            items.append((f"`{m[1]}`", "(no mutant number)"))
+            continue
+        if m and not in_shard(m[1], part):
+            continue
         items.append((f"`{m[1]}`", m[2]) if m else (f"line {line.strip()[:80]!r}", "(not a mutant)"))
     return _count(MUTMUT, items)
 
 
-def mutmut_made(mutants: Path, files: list[str]) -> int | None:
-    """How many mutants mutmut made of FILES (from mutants/<file>.meta), or None when one of them has no record:
-    mutmut stopped before making them."""
-    made = 0
+# The python job's mutants are split between SHARDS jobs by their number's last digit (x_f__mutmut_<n>), which
+# mutmut run takes as globs: each job tests a fifth of them, so a big module finishes in the job's time.
+SHARDS = 5
+SHARD = re.compile(r"(\d+)/(\d+)")
+NUMBERED = re.compile(r"__mutmut_(\d+)$")
+
+
+def shard(said: str) -> tuple[int, int] | None:
+    """$SHARD, "<k>/<n>": this job's part of the mutants (0 <= k < n, n dividing 10). None when not split."""
+    if not said:
+        return None
+    m = SHARD.fullmatch(said)
+    if not m or int(m[2]) not in (1, 2, 5, 10) or int(m[1]) >= int(m[2]):
+        raise ValueError(f"SHARD must be <k>/<n> with k < n and n one of 1, 2, 5, 10, not {said!r}")
+    return int(m[1]), int(m[2])
+
+
+def in_shard(name: str, part: tuple[int, int] | None) -> bool:
+    """Is the mutant NAME this shard's: its number's remainder by n is k."""
+    if part is None:
+        return True
+    m = NUMBERED.search(name)
+    return bool(m) and int(m[1]) % part[1] == part[0]
+
+
+def shard_globs(part: tuple[int, int] | None) -> list[str]:
+    """mutmut run's arguments for the shard: one glob per last digit (n divides 10, so the last digit says the
+    remainder). None when not split: all of them."""
+    if part is None:
+        return []
+    return [f"*__mutmut_*{d}" for d in range(10) if d % part[1] == part[0]]
+
+
+class Made(NamedTuple):
+    mine: int  # the shard's mutants
+    all: int  # every shard's
+    unread: tuple[str, ...] = ()  # files with no record, or one not understood: mutmut stopped before making theirs
+
+
+def mutmut_made(mutants: Path, files: list[str], part: tuple[int, int] | None = None) -> Made:
+    """How many mutants mutmut made of FILES (from mutants/<file>.meta). A name without a number is no shard's, so
+    the file's record is not understood."""
+    mine, total, unread = 0, 0, []
     for f in files:
         try:
-            made += len(json.loads((mutants / f"{f}.meta").read_text(encoding="utf-8"))["exit_code_by_key"])
+            keys = list(json.loads((mutants / f"{f}.meta").read_text(encoding="utf-8"))["exit_code_by_key"])
         except (OSError, ValueError, KeyError, TypeError):
-            return None
-    return made if files else None
+            unread.append(f)
+            continue
+        if not all(NUMBERED.search(k) for k in keys):
+            unread.append(f)
+        mine += sum(in_shard(k, part) for k in keys)
+        total += len(keys)
+    return Made(mine, total, tuple(unread))
+
+
+def shard_empty(made: Made) -> bool:
+    """Mutants were made and none is this shard's (no function has that many): it tests all of them instead."""
+    return made.all > 0 and made.mine == 0 and not made.unread
 
 
 def stryker_outcomes(report: dict) -> Outcome:
@@ -242,12 +427,21 @@ FAILS = ("\nThis fails the step (the job still never blocks the pull request): a
          "look like one where every mutant was caught.\n")
 
 
-def report(tool: str, path: Path, ended: Path | None = None, made: int | None = None) -> tuple[str, bool]:
+def report(tool: str, path: Path, ended: Path | None = None, made: Made | None = None,
+           part: tuple[int, int] | None = None, left_out: int = 0) -> tuple[str, bool]:
     """The summary's Markdown, and whether the run counts: it tested at least one mutant, ran to the end, the tool
     exited 0 (ENDED, the file holding its exit code: mutmut and Stryker need it; cargo keeps one per crate), and
     every status was understood. A run that made no mutant at all is neutral: it passes, saying so. MADE is how many
-    mutants mutmut made (mutmut_made), as mutmut stops with exit 1 when there are none."""
-    title = f"### {TITLES[tool]}\n\n"
+    mutants mutmut made (mutmut_made), as mutmut stops with exit 1 when there are none: each of them must be in the
+    results. PART: the python job's shard, whose mutants alone count, or all of them when it has none
+    (shard_empty). LEFT_OUT: the changed files over the limit, which no job mutates."""
+    title = f"### {TITLES[tool]}" + (f", shard {part[0] + 1} of {part[1]}" if part else "") + "\n\n"
+    if left_out:
+        title += (f"Only the first {MOST} changed files are mutated: {left_out} more "
+                  f"{'was' if left_out == 1 else 'were'} left out.\n\n")
+    if part and made and shard_empty(made):
+        title += f"None of the {made.all} mutants has a number of this shard's, so it tested all of them.\n\n"
+        made, part = made._replace(mine=made.all), None
     unfinished = f"{title}No results: the run did not finish. See the job's log.\n{FAILS}"
     nothing = (f"{title}Nothing to mutate: the changed code holds no mutant, so there is nothing to test here.\n")
     code = 0
@@ -256,8 +450,6 @@ def report(tool: str, path: Path, ended: Path | None = None, made: int | None = 
         if not EXIT.fullmatch(said):
             return unfinished, False
         code = int(said)
-    if tool == "mutmut" and made == 0:
-        return nothing, True
     if tool == "cargo":
         outcome = cargo_outcomes(path) if path.is_dir() else None
     elif not path.is_file():
@@ -268,20 +460,28 @@ def report(tool: str, path: Path, ended: Path | None = None, made: int | None = 
         except ValueError:
             outcome = None
     else:
-        outcome = mutmut_outcomes(path.read_text(encoding="utf-8", errors="replace"))
+        outcome = mutmut_outcomes(path.read_text(encoding="utf-8", errors="replace"), part)
     if outcome is None:
         return unfinished, False
     found, total, stopped, left, crates = outcome
-    if not (total or stopped or left or crates or code) and (tool == "stryker" or (tool == "cargo" and path.is_dir())):
-        return nothing, True
+    if not (total or stopped or left or crates):
+        if tool == "mutmut" and made == Made(0, 0) and code in (0, 1):  # it stops with 1 when it has none to test
+            return nothing, True
+        if not code and tool != "mutmut":
+            return nothing, True
     notes = [*crates]
+    if made and made.unread:
+        notes.append(f"mutmut's record of its mutants is missing or not understood for {', '.join(made.unread)}")
+    if made and made.mine != total + stopped + left:
+        notes.append(f"mutmut made {made.mine} mutants, but its results tell of {total + stopped + left}")
     if code:
         notes.insert(0, f"{tool} ended with exit {code}, so it did not finish (a test that fails before any mutant, "
                         "such as one reading a file the tool's copy lacks, stops it)")
     if stopped:
         notes.append(f"The run stopped part way: {stopped} mutants were made but never tested")
     untested = f", {stopped + left} not tested" if stopped + left else ""
-    counts = f"\nCounts: {total} mutants tested, {total - len(found)} caught, {len(found)} not caught{untested}.\n"
+    tested = f"{total} of {made.mine} mutants tested" if made else f"{total} mutants tested"
+    counts = f"\nCounts: {tested}, {total - len(found)} caught, {len(found)} not caught{untested}.\n"
     ok = bool(total) and not notes
     text = "".join(f"\n{n}.\n" for n in notes) + counts + ("" if ok else FAILS)
     if not total:
@@ -308,9 +508,16 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(mutmut_config(os.environ.get("FILES", "").split(), os.environ.get("TESTS", "").split()))
     elif argv == ["lock"]:
         lock()
+    elif argv == ["shard-globs"]:
+        sys.stdout.write("".join(f"{g}\n" for g in shard_globs(shard(os.environ.get("SHARD", "")))))
+    elif argv[:1] == ["shard-empty"] and len(argv) == 2:
+        part = shard(os.environ.get("SHARD", ""))
+        return 0 if shard_empty(mutmut_made(Path(argv[1]), os.environ.get("FILES", "").split(), part)) else 1
     elif argv[:1] == ["summary"] and len(argv) in (3, 4, 5) and argv[1] in TITLES:
-        made = mutmut_made(Path(argv[4]), os.environ.get("FILES", "").split()) if len(argv) == 5 else None
-        text, ok = report(argv[1], Path(argv[2]), Path(argv[3]) if len(argv) >= 4 else None, made)
+        part = shard(os.environ.get("SHARD", "")) if argv[1] == "mutmut" else None
+        made = mutmut_made(Path(argv[4]), os.environ.get("FILES", "").split(), part) if len(argv) == 5 else None
+        left_out = int(os.environ.get("LEFT") or 0)
+        text, ok = report(argv[1], Path(argv[2]), Path(argv[3]) if len(argv) >= 4 else None, made, part, left_out)
         sys.stdout.write(text)
         if not ok:
             sys.stderr.write(f"{argv[1]}: no mutant was tested, or the run did not finish (see the summary)\n")

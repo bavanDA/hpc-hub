@@ -7,7 +7,7 @@ import { chatRead } from '../terminals/pageBar'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf } from './agents'
 import { COMMANDS, type BeforeAnswer, type Mode, type ReadAnswer, type Screen } from './model'
-import { empty, merge, older, type State } from './state'
+import { empty, merge, older, sameScreen, type State } from './state'
 
 const EVERY_MS = 1500
 // after you press something (an answer, Esc, a message) the screen changes within a moment: look again at once and
@@ -32,6 +32,9 @@ export const chatState = (key: string) => {
 export function useChat(tab: Tab, shown: boolean) {
   const [state, setState] = useState<State>(() => chatState(tab.key))
   const put = useCallback((next: State) => { states.set(tab.key, next); setState(next) }, [tab.key])
+  // goes up once each time the chat is shown, as its first read lands: what comes after that arrives while you
+  // watch (arrivals.ts). The state can't tell: a read that found nothing new leaves it as it was
+  const [landed, setLanded] = useState(0)
   const where = { cluster: tab.cluster, session: tab.session, node: tab.node }
 
   useEffect(() => {
@@ -40,6 +43,7 @@ export function useChat(tab: Tab, shown: boolean) {
     let timer: ReturnType<typeof setTimeout>
     let busy = false
     let again = false
+    let first = true
     const tick = async () => {
       if (busy) { again = true; return }  // one look at a time; a press during one asks for another right after
       busy = true
@@ -56,7 +60,9 @@ export function useChat(tab: Tab, shown: boolean) {
         const stale = began < (acted.get(tab.key) ?? 0)  // the screen from before your press: not that one
         const now = chatState(tab.key)
         const next = merge(now, r)
-        put({ ...next, screen: stale ? now.screen : screen })
+        const shows = stale ? now.screen : sameScreen(now.screen, screen)
+        put(shows === next.screen ? next : { ...next, screen: shows })  // the same state: nothing is drawn again
+        if (first) { first = false; setLanded((n) => n + 1) }
         chatRead(tab, now.events, next.events, next.cwd)  // a page it just wrote or named: the page bar
       } catch (e) {
         if (!stop) put({ ...chatState(tab.key), error: e instanceof Error ? e.message : String(e) })
@@ -114,7 +120,7 @@ export function useChat(tab: Tab, shown: boolean) {
     }
   }
 
-  return { state, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack }
+  return { state, landed, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack }
 }
 
 /** A press in the session: looks that began before it landed are stale, and the chat looks again at once and then
