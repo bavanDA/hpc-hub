@@ -202,3 +202,81 @@ def test_the_key_page_proxy_goes_on_after_accept_failed(key_page_tunnel, monkeyp
     began = time.monotonic()
     assert b"200 Connection Established" in through_proxy()
     assert full.failed == 3 and time.monotonic() - began < 5
+
+
+@pytest.fixture
+def owner_by_port(monkeypatch):
+    """The ports of your own connections; every other one is another user's. The real lookup runs all the same."""
+    mine, real = set(), loopback.sock_from_you
+
+    def told(conn, what=""):
+        real(conn, what)
+        try:
+            return conn.getpeername()[1] in mine
+        except OSError:
+            return False
+    monkeypatch.setattr(loopback, "sock_from_you", told)
+    return mine
+
+
+def owners_wait(port: int, mine: set, limit: float = 10) -> float:
+    """Seconds until the proxy answers a connection of yours."""
+    began = time.monotonic()
+    with socket.socket() as c:
+        c.settimeout(limit)
+        c.bind(("127.0.0.1", 0))
+        mine.add(c.getsockname()[1])
+        c.connect(("127.0.0.1", port))
+        c.sendall(b"CONNECT other.example:1 HTTP/1.1\r\n\r\n")
+        assert c.recv(64).startswith(b"HTTP/1.1 403")
+    return time.monotonic() - began
+
+
+def test_another_users_connections_that_keep_sending_take_no_places(key_page_tunnel, owner_by_port):
+    """More of them than may wait, each sending a byte now and then: they are closed at once, so you are answered."""
+    port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+    stop, crowd = threading.Event(), []
+
+    def drip():
+        while not stop.wait(0.1):
+            for s in crowd[:]:
+                try:
+                    s.send(b"x")
+                except OSError:
+                    crowd.remove(s)
+    try:
+        for _ in range(key_page_proxy.MAX_WAITING + 32):
+            crowd.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+        threading.Thread(target=drip, daemon=True).start()
+        time.sleep(1)
+        assert owners_wait(port, owner_by_port) < 3
+        assert not crowd
+    finally:
+        stop.set()
+        for s in crowd[:]:
+            s.close()
+
+
+def test_what_is_read_before_closing_has_one_limit(monkeypatch):
+    monkeypatch.setattr(key_page_proxy, "DRAIN_S", 0.5)
+    ours, theirs = socket.socketpair()
+    stop = threading.Event()
+
+    def drip():
+        while not stop.wait(0.1):
+            try:
+                theirs.send(b"x")
+            except OSError:
+                return
+    threading.Thread(target=drip, daemon=True).start()
+    timer = threading.Timer(5, stop.set)
+    timer.start()
+    try:
+        began = time.monotonic()
+        key_page_proxy._answer(ours, b"503 Service Unavailable")
+        assert time.monotonic() - began < 2
+    finally:
+        timer.cancel()
+        stop.set()
+        ours.close()
+        theirs.close()

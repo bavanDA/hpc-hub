@@ -235,13 +235,50 @@ posix = pytest.mark.skipif(os.name == "nt", reason="scripts stand in for the clu
 @_both()
 def test_a_file_with_two_names_that_cant_be_written_whole_is_put_back(tmp_path, command):
     """Renaming would part a hard link's names, so that file is written in place: when that stops partway, the file
-    gets its own lines back."""
+    gets its own lines back (blank ones may follow them)."""
     keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
     before = keys.read_bytes()
     os.link(keys, tmp_path / "twin")
     res = _with(tmp_path, command, _shims(tmp_path, cat=CAT, dd=DD % 1))
-    assert keys.read_bytes() == before and keys.samefile(tmp_path / "twin")
-    assert res.returncode != 0 and "left as it was" in res.stderr and _nothing_left(keys), res
+    assert keys.read_bytes().rstrip(b"\n") + b"\n" == before and keys.samefile(tmp_path / "twin")
+    assert res.returncode != 0 and "as they were" in res.stderr and _nothing_left(keys), res
+
+
+ADDED = "ssh-ed25519 AAAAadded x@y\n"
+
+
+@posix
+@_both()
+@pytest.mark.parametrize("when", ["before", "after", "partly"])
+def test_a_key_added_while_a_file_with_two_names_is_written_is_kept(tmp_path, command, when):
+    """partly: the write stops halfway too, so the old lines are put back. The added key stays, and it isn't said that
+    the file is as it was."""
+    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    os.link(keys, tmp_path / "twin")
+    add = f"echo {ADDED.strip()} >> \"$K\""
+    write = {"before": f"{add}; exec $REAL/dd \"$@\"", "after": f"$REAL/dd \"$@\"; {add}; exit 0",
+             "partly": f"$REAL/dd \"$@\" bs=100 count=1; {add}; exit 1"}[when]
+    dd = ("from=; to=; for a; do case $a in if=*) from=${a#if=};; of=*) to=${a#of=};; esac; done; "
+          "case $from:$to in *.hpchub.*:*.hpchub.*|/dev/null:*) exec $REAL/dd \"$@\";; *.hpchub.*:*) ;; "
+          "*) exec $REAL/dd \"$@\";; esac; "
+          f"echo >> \"$N\"; [ $(wc -l < \"$N\") -gt 1 ] || {{ {write}; }}; exec $REAL/dd \"$@\"")
+    res = _with(tmp_path, command, _shims(tmp_path, dd=dd))
+    got = keys.read_text()
+    assert got.startswith(MINE) and got.count(ADDED) == 1 and keys.samefile(tmp_path / "twin"), (got[-300:], res)
+    assert _nothing_left(keys) and (res.returncode == 0) == (when != "partly") == (ssh_keys.OPTIONS in got), res
+    assert "left as it was" not in res.stderr
+
+
+@posix
+def test_a_file_with_two_names_gets_no_more_blank_lines_each_time(tmp_path):
+    keys = _keys(tmp_path, MINE)
+    os.link(keys, tmp_path / "twin")
+    for n in range(4):
+        assert _run(tmp_path, ssh_keys.authorize_command(f"ssh-ed25519 AAAAnew{n} hpc-hub-phone")).returncode == 0
+    lines = keys.read_text().splitlines()
+    assert [line for line in lines if line] == [*MINE.splitlines(),
+                                                f"{ssh_keys.OPTIONS} ssh-ed25519 AAAAnew3 hpc-hub-phone"]
+    assert lines.count("") <= 1
 
 
 @posix
@@ -259,12 +296,12 @@ def test_a_file_that_cant_be_put_back_either_names_the_copy_that_is_whole(tmp_pa
 @_both()
 @pytest.mark.parametrize("times", [1, 99])
 def test_a_key_added_meanwhile_is_kept(tmp_path, command, times):
-    """ssh-copy-id adds a key just before the new file takes the old one's place: it starts over with that key too,
+    """ssh-copy-id adds a key while the new file is being made: it starts over with that key too,
     and gives up, changing nothing, when that goes on."""
     keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
     add = (f"echo >> \"$N\"; [ $(wc -l < \"$N\") -gt {times} ] || "
-           "echo ssh-ed25519 AAAAadded$(($(wc -l < \"$N\"))) x@y >> \"$K\"; exec $REAL/find \"$@\"")
-    res = _with(tmp_path, command, _shims(tmp_path, find=add))
+           "echo ssh-ed25519 AAAAadded$(($(wc -l < \"$N\"))) x@y >> \"$K\"; exec $REAL/cp \"$@\"")
+    res = _with(tmp_path, command, _shims(tmp_path, cp=add))
     got = keys.read_text()
     assert got.startswith(MINE) and "AAAAadded1 x@y\n" in got and _nothing_left(keys)
     assert (res.returncode == 0) == (times == 1) == (ssh_keys.OPTIONS in got), res
@@ -298,6 +335,73 @@ def test_one_command_waits_for_another(tmp_path, command):
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
+def _lock_of(keys, holder: str):
+    lock = keys.with_name("authorized_keys.hpchub.lock")
+    (lock / holder).mkdir(parents=True)
+    return lock
+
+
+@posix
+def test_the_lock_of_a_command_still_at_work_is_never_taken(tmp_path):
+    """A slow one (a home folder that hangs): the other one waits, then says so."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    before = keys.read_bytes()
+    lock = _lock_of(keys, f"{os.uname().nodename}.{os.getpid()}")
+    res = _run(tmp_path, ssh_keys.restrict_command(), timeout=60)
+    assert res.returncode != 0 and "another" in res.stderr.lower(), res
+    assert keys.read_bytes() == before and [p.name for p in lock.iterdir()] == [f"{os.uname().nodename}.{os.getpid()}"]
+
+
+@posix
+def test_the_lock_of_a_command_that_was_killed_is_taken_at_once(tmp_path):
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    with subprocess.Popen(["sh", "-c", ":"]) as gone:
+        gone.wait()
+    _lock_of(keys, f"{os.uname().nodename}.{gone.pid}")
+    began = time.monotonic()
+    assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
+    assert time.monotonic() - began < 3
+    assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
+
+
+@posix
+def test_a_command_whose_lock_was_taken_leaves_the_new_ones(tmp_path):
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    lock = keys.with_name("authorized_keys.hpchub.lock")
+    taken = f"rm -r {lock}; mkdir -p {lock}/elsewhere.1; exec $REAL/find \"$@\""
+    res = _with(tmp_path, ssh_keys.authorize_command(NEW), _shims(tmp_path, cp=taken.replace("find", "cp")))
+    assert res.returncode == 0 and [p.name for p in lock.iterdir()] == ["elsewhere.1"], res
+
+
+@posix
+@_both()
+def test_old_copies_that_hold_nothing_more_are_cleaned_up(tmp_path, command):
+    """A command killed outright leaves its copy. The next one removes it, only when every line of it is in the file,
+    and only an old plain file of ours with exactly such a name."""
+    keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    old = time.time() - 3 * 86400
+    stay, go = {}, ["authorized_keys.hpchub.aB3dE6", "authorized_keys.hpchub.empty1"]
+    texts = {go[0]: MINE, go[1]: "", "authorized_keys.hpchub.more11": MINE + "ssh-ed25519 AAAAonlyhere x@y\n",
+             "authorized_keys.hpchub.cut111": MINE[:-20], "authorized_keys.hpchub.new111": MINE,
+             "authorized_keys.hpchub.backup1": MINE, "authorized_keys.hpchub.a-b_c1": MINE,
+             "authorized_keys.bak": MINE, "other.hpchub.aB3dE6": MINE}
+    for name, text in texts.items():
+        (keys.parent / name).write_text(text)
+        if "new111" not in name:
+            os.utime(keys.parent / name, (old, old))
+    (keys.parent / "authorized_keys.hpchub.link11").symlink_to(tmp_path / "elsewhere")
+    (tmp_path / "elsewhere").write_text(MINE)
+    (keys.parent / "authorized_keys.hpchub.folder").mkdir()
+    stay = {*texts, "authorized_keys.hpchub.link11", "authorized_keys.hpchub.folder", keys.name} - set(go)
+    assert _run(tmp_path, command).returncode == 0
+    assert {p.name for p in keys.parent.iterdir()} == stay
+    # with nothing to limit it cleans up as well
+    (keys.parent / go[0]).write_text(MINE)
+    os.utime(keys.parent / go[0], (old, old))
+    assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
+    assert {p.name for p in keys.parent.iterdir()} == stay
+
+
 @posix
 def test_a_lock_left_behind_holds_nothing_up_for_long(tmp_path):
     keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
@@ -309,7 +413,7 @@ def test_a_lock_left_behind_holds_nothing_up_for_long(tmp_path):
 
 
 @posix
-@pytest.mark.parametrize("missing", ["cksum", "tail"])
+@pytest.mark.parametrize("missing", ["cksum", "tail", "rmdir"])
 def test_a_cluster_without_a_program_it_needs_is_left_alone(tmp_path, missing):
     keys = _keys(tmp_path, MINE + "ssh-ed25519 AAAAlast jdoe@desk")
     before = keys.read_bytes()
