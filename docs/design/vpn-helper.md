@@ -83,7 +83,7 @@ from the same folder; only code-signing the Windows and macOS builds closes that
 Everything the helper trusts is written here at install time, as admin; a request can only
 pick among it. The app installs with the built-in clusters' gateways and DNS suffixes plus the connecting
 cluster's own. A config.json without `domains` or `pins` (an older helper's) allows no split DNS and no pins,
-never everything; the app installs the helper again anyway, as protocol 3 differs from the 2 an older one answers.
+never everything; the app installs the helper again anyway, as an older one answers another protocol version.
 
 ## Command line
 
@@ -108,16 +108,18 @@ Every answer has `"ok": true|false`, and `"error": "<text>"` when false.
 
 | Request | Answer |
 |---|---|
-| `{"op": "version"}` | `{"ok": true, "version": "3"}` |
+| `{"op": "version"}` | `{"ok": true, "version": "4"}` |
 | `{"op": "status", "name": "<tunnel>"}` | `{"ok": true, "state": "down"\|"connecting"\|"up", "gateway": "<host>", "error": "<last failure>", "log": ["<last 30 lines>"]}` |
 | `{"op": "up", "name": "<tunnel>", ...}` | `{"ok": true}` once openconnect is started; poll `status` until `up`, or `down` with an error |
 | `{"op": "down", "name": "<tunnel>"}` | `{"ok": true}` once that tunnel's openconnect has stopped |
 
 Version 2 runs several tunnels side by side, one per `name` (the app sends the cluster's id): 1 to 32 of
 `a-z 0-9 -`, not starting with `-`. A name never started is `down`. At most 8 run at once. Version 3 takes DNS
-suffixes and certificate pins only from config.json (below).
+suffixes and certificate pins only from config.json (below). Version 4 refuses an `up` without the server's whole
+certificate pin, whether or not config.json has it.
 
-`up` fields: `name`, `url` (the gateway, `https://host[/path]`), `cookie`, `servercert` (`pin-sha256:...`), `useragent`,
+`up` fields: `name`, `url` (the gateway, `https://host[/path]`), `cookie`, `servercert` (`pin-sha256:...`, never
+empty: the sign-in's pin, used as described below), `useragent`,
 `protocol` (`anyconnect`, `gp`, `nc`, `pulse`, `f5`, `fortinet`, `array`), `resolve` (`host:ip`, may be empty),
 `routes` (list of CIDRs; empty: the routes the server pushes) and `domains` (list of DNS domains for split DNS).
 

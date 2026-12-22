@@ -5,14 +5,16 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 use crate::validate::{
-    check_resolve, check_str, check_url, is_cidr, is_domain, is_protocol, is_tunnel_name, is_whole_internet,
+    check_resolve, check_str, check_url, is_cidr, is_domain, is_protocol, is_server_pin, is_tunnel_name,
+    is_whole_internet,
 };
 
 /// The protocol version `{"op": "version"}` answers; the app installs the helper again when it differs.
 /// 2: several tunnels side by side, each with a name (up, status and down carry it).
 /// 3: DNS suffixes and certificate pins come from config.json, written at install time; a helper set up
 ///    by an older app has neither, so the app sets it up again.
-pub const VERSION: &str = "3";
+/// 4: up needs the server's whole certificate pin, also when config.json has none to compare it with.
+pub const VERSION: &str = "4";
 
 /// Longest request line the helper reads, in bytes.
 pub const MAX_LINE: u64 = 256 * 1024;
@@ -78,6 +80,9 @@ pub fn check_up(up: &Up, config: &Config) -> Result<String, String> {
     let host = check_url(&up.url, &config.gateways)?;
     if up.cookie.is_empty() {
         return Err("No cookie".into());
+    }
+    if !is_server_pin(&up.servercert) {
+        return Err("No server certificate pin".into());
     }
     if !is_protocol(&up.protocol) {
         return Err(format!("Unknown protocol {}", up.protocol));
@@ -184,7 +189,7 @@ mod tests {
 
     #[test]
     fn up_defaults() {
-        let line = r#"{"op":"up","name":"x","url":"https://vpn.example.edu","cookie":"c","servercert":"","useragent":"","protocol":"gp"}"#;
+        let line = r#"{"op":"up","name":"x","url":"https://vpn.example.edu","cookie":"c","servercert":"pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=","useragent":"","protocol":"gp"}"#;
         let Ok(Request::Up(u)) = parse(line) else {
             panic!("not up")
         };
@@ -312,6 +317,32 @@ mod tests {
         let mut u = up();
         u.servercert = "pin\0".into();
         assert!(check_up(&u, &gw).is_err());
+        // up needs the sign-in's whole pin, recorded or not: none, or not a pin, is refused
+        for bad in [
+            "",
+            " ",
+            "pin-sha256:",
+            "abc",
+            "pin-sha256:a b",
+            "--cafile=/tmp/x",
+            "pin-sha256:xyz=",
+            "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
+            "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=A",
+            "sha1:0123456789abcdef0123456789abcdef01234567",
+            "sha256:0f0e0d0c0b0a09080706050403020100ffeeddccbbaa9988776655443322110",
+        ] {
+            let mut u = up();
+            u.servercert = bad.into();
+            assert!(check_up(&u, &gw).is_err(), "{bad:?}");
+        }
+        for good in [
+            "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+            "sha256:0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100",
+        ] {
+            let mut u = up();
+            u.servercert = good.into();
+            assert!(check_up(&u, &gw).is_ok(), "{good:?}");
+        }
         let mut u = up();
         u.protocol = "openvpn".into();
         assert!(check_up(&u, &gw).is_err());

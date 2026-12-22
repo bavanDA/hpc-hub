@@ -4355,6 +4355,10 @@
           "one": "Made {n} commit",
           "other": "Made {n} commits"
         },
+        "leftOut": {
+          "one": "{files} was made during a build, so it stayed out. If you want it in the repository, run git add on it in a terminal",
+          "other": "{n} files were made during a build, so they stayed out: {files}. If you want one in the repository, run git add on it in a terminal"
+        },
         "nowOn": "Now on {branch}",
         "backupOn": "Saved versions go to origin too, as {ref}"
       },
@@ -6658,6 +6662,8 @@
       "rejectedPassword": "VPN rejected the password",
       "loginFailed": "VPN login failed: {reason}",
       "loginFailedPlain": "VPN login failed",
+      "noCaList": "The list of certificate authorities that comes with HPC Hub's openconnect is missing ({path}). Reinstall HPC Hub.",
+      "noServerPin": "The VPN sign-in gave no certificate pin for the server, so the tunnel can't check it. Sign in again.",
       "cantReachServer": "Can't reach VPN server {server} or {host}. Check your network.",
       "startingTunnel": "Starting tunnel",
       "startingAgain": "Starting the VPN again",

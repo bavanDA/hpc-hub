@@ -29,6 +29,8 @@ from hpc_hub.core.credentials import Login
 from hpc_hub.core.ssh import SshError
 from hpc_hub.core.text import t
 
+PIN = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="  # a server pin as openconnect gives it
+
 HOST, GATEWAY = "login.example.edu", "vpn.example.edu"
 DUO = "Duo two-factor login for jdoe\n\n 1. Duo Push to XXX-XXX-0042\n 2. Phone call\n\nPasscode or option (1-2): "
 FIRST_PID = 9_000_000  # never a real process: Linux's pids end at 4194304
@@ -286,7 +288,7 @@ def world(request, tmp_path, monkeypatch):
         w.signed += 1
         cookie = f"cookie-{w.signed}"
         w.valid.add(cookie)
-        return {"COOKIE": cookie, "HOST": GATEWAY, "FINGERPRINT": "pin-sha256:made-up"}
+        return {"COOKIE": cookie, "HOST": GATEWAY, "FINGERPRINT": PIN}
 
     monkeypatch.setattr(vpn_android, "free_port", free_port)
     monkeypatch.setattr(vpn_android, "tunnel_argv", lambda cfg, auth, oc, script, extra: [oc, "--script", script])
@@ -1188,7 +1190,7 @@ def test_14_the_vpns_sign_in_window_is_started_again_when_hpc_hub_can_fill_it_in
         while not cancelled():
             if world.vpn_duo == "approve":
                 world.valid.add("cookie-w")
-                return {"COOKIE": "cookie-w", "HOST": GATEWAY, "FINGERPRINT": "pin-sha256:made-up"}
+                return {"COOKIE": "cookie-w", "HOST": GATEWAY, "FINGERPRINT": PIN}
             time.sleep(0.01)
         raise VpnError(t("backend.vpn.cancelled"))
 
@@ -1223,7 +1225,7 @@ def test_14_a_new_push_in_the_vpns_window_leaves_the_next_question_to_be_asked(w
         while not cancelled():
             if world.vpn_duo == "approve":
                 world.valid.add("cookie-w")
-                return {"COOKIE": "cookie-w", "HOST": GATEWAY, "FINGERPRINT": "pin-sha256:made-up"}
+                return {"COOKIE": "cookie-w", "HOST": GATEWAY, "FINGERPRINT": PIN}
             time.sleep(0.01)
         raise VpnError(t("backend.vpn.cancelled"))
 

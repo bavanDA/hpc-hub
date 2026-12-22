@@ -19,11 +19,11 @@ from ..core import applog
 from ..core.config import ClusterConfig
 from ..core.paths import WINDOWS, resources_dir
 from ..core.text import message, t
-from .vpn import CERT_PIN, CERT_SERVER, Vpn, VpnError, joined, nm_secrets, split_errors
+from .vpn import CERT_PIN, CERT_SERVER, Vpn, VpnError, is_server_pin, joined, nm_secrets, shipped_ca, split_errors
 
 # the protocol this app speaks (2: a named tunnel per cluster; 3: DNS suffixes and certificate pins only from the
-# helper's install); an older helper is installed again
-VERSION = "3"
+# helper's install; 4: up needs the server's whole certificate pin); an older helper is installed again
+VERSION = "4"
 PIPE = r"\\.\pipe\hpc-hub-vpn"
 SOCKET = "/var/run/hpc-hub-vpn.sock"
 UP_TIMEOUT = 90  # seconds from "up" to the tunnel being there
@@ -305,6 +305,10 @@ def up_request(cfg: ClusterConfig, auth: dict[str, str]) -> dict:
     """What the helper gets for "up": the gateway, the sign-in's cookie and certificate pin, the split routes."""
     v = cfg.vpn
     secrets = nm_secrets(auth, v.gateway)
+    # the helper refuses an up without a whole pin. It gives openconnect the pin only when an administrator recorded it
+    # (config.json); otherwise openconnect checks the certificate against the certificate authorities
+    if not is_server_pin(secrets["gwcert"]):
+        raise VpnError(t("backend.vpn.noServerPin"))
     url = secrets["gateway"] if "://" in secrets["gateway"] else f"https://{secrets['gateway']}"
     routes = [str(ipaddress.ip_network(n, strict=False)) for n in v.routes.split()] if v.split_tunnel else []
     domains = split_domains(cfg)
@@ -329,9 +333,8 @@ class HelperVpn(Vpn):
         self.address = address  # tests: a socket of their own
         self.openconnect = str(openconnect_program())
         self.external_browser = ""  # SAML gateways use the in-app sign-in (vpn_sso), not an external browser
-        cafile = Path(self.openconnect).with_name("cert.pem")
-        if cafile.exists():  # macOS: the shipped openconnect knows no system certificates, so it gets a list
-            self.extra_args = ["--cafile", str(cafile)]
+        # macOS: the shipped openconnect knows no system certificates, so it gets the list beside it
+        self.extra_args = shipped_ca(self.openconnect)
 
     def ensure_profile(self) -> None:
         if not self.cfg.vpn.gateway:

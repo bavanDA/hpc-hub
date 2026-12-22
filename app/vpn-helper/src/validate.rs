@@ -172,6 +172,21 @@ pub fn is_sid(s: &str) -> bool {
         })
 }
 
+/// `--servercert`: the certificate pin the sign-in gave, as openconnect writes it (`pin-sha256:` and the SHA-256 in
+/// base64: 43 characters and `=`), or a whole SHA-256 in hex (`sha256:`). Nothing shorter, which openconnect would
+/// match as a prefix (hpc_hub/connect/vpn.py SERVER_PIN too). Every `up` needs one; protocol::admit decides if it is
+/// used.
+pub fn is_server_pin(s: &str) -> bool {
+    if let Some(b64) = s.strip_prefix("pin-sha256:") {
+        let b = b64.as_bytes();
+        b.len() == 44 && b[43] == b'=' && b[..43].iter().all(|c| c.is_ascii_alphanumeric() || b"+/".contains(c))
+    } else if let Some(h) = s.strip_prefix("sha256:") {
+        h.len() == 64 && h.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    } else {
+        false
+    }
+}
+
 /// Who may be in config `users` on this platform.
 pub fn is_user_id(s: &str) -> bool {
     if cfg!(windows) { is_sid(s) } else { is_uid(s) }

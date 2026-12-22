@@ -6,6 +6,7 @@ import configparser
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -254,6 +255,8 @@ def test_the_summary_never_says_all_caught_when_nothing_ran(tmp_path):
     tauri = cargo / "src-tauri"
     tauri.mkdir()
     (tauri / "exit").write_text("0\n")  # finished, and wrote no outcomes: nothing in the changed lines to mutate
+    (tauri / "listed").write_text("")
+    (tauri / "listed-exit").write_text("0\n")
     text = mutation.summary("cargo", cargo)
     assert "No mutants were tested" in text and "vpn-helper: did not finish (the tests fail before any mutant)" in text
     (tauri / "mutants.out").mkdir()
@@ -357,8 +360,17 @@ def test_a_stryker_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
     report, ended = tmp_path / "mutation.json", tmp_path / "exit"
     ended.write_text("0\n")
     report.write_text(json.dumps({"files": {}}))
-    code, text = run_summary(capsys, "stryker", report, ended)  # it made no mutant: nothing to mutate, not a failure
+    code, text = run_summary(capsys, "stryker", report, ended)  # no mutant, and nothing says the files were found
+    assert code != 0 and "Nothing to mutate" not in text
+    log = tmp_path / "stryker.log"
+    log.write_text("INFO ProjectReader Found 1 of 412 file(s) to be mutated.\n")
+    code, text = run_summary(capsys, "stryker", report, ended, log)  # the files were there and hold no mutant
     assert code == 0 and "Nothing to mutate" in text
+    log.write_text("WARN ProjectReader Warning: No files found for mutation with the given glob expressions.\n")
+    code, text = run_summary(capsys, "stryker", report, ended, log)  # --mutate matched nothing: a broken run
+    assert code != 0 and "Nothing to mutate" not in text and "no file to mutate" in text
+    code, text = run_summary(capsys, "stryker", report, ended, tmp_path / "no-log")
+    assert code != 0 and "Nothing to mutate" not in text
     report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": [{"status": "Ignored"}, {"status": "Pending"},
                                                                      {"status": "CompileError"}]}}}))
     code, text = run_summary(capsys, "stryker", report, ended)
@@ -387,7 +399,9 @@ def test_a_cargo_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
     (tauri / "mutants.out" / "missed.txt").write_text("src/links.rs:9:1: replace g -> u8 with 0\n")
     code, text = run_summary(capsys, "cargo", cargo)  # one crate tested, the other never started: not a pass
     assert code != 0 and "1 of 1 mutants were not caught" in text and "vpn-helper: did not finish" in text
-    (cargo / "vpn-helper" / "exit").write_text("0\n")
+    (cargo / "vpn-helper" / "exit").write_text("0\n")  # finished: no mutant in its changed lines
+    (cargo / "vpn-helper" / "listed").write_text("")
+    (cargo / "vpn-helper" / "listed-exit").write_text("0\n")
     code, text = run_summary(capsys, "cargo", cargo)
     assert code == 0 and "1 of 1 mutants were not caught" in text
     (tauri / "mutants.out" / "missed.txt").write_text("")
@@ -400,7 +414,7 @@ def test_a_cargo_run_that_tested_nothing_fails_the_step(tmp_path, capsys):
 def test_each_run_keeps_its_exit_code_for_the_summary(name, tool):
     j = code(job(name))
     assert f'echo "$code" > "$RUNNER_TEMP/{tool}-exit"' in j and "|| code=$?" in j
-    assert re.search(rf'summary {tool} \S+ "\$RUNNER_TEMP/{tool}-exit"( mutants)? >> "\$GITHUB_STEP_SUMMARY"', j)
+    assert re.search(rf'summary {tool} \S+ "\$RUNNER_TEMP/{tool}-exit"( \S+)? >> "\$GITHUB_STEP_SUMMARY"', j)
     assert "ended with" not in j  # a failed run is not swallowed by an echo
 
 
@@ -449,6 +463,9 @@ def test_the_mutmut_parser_fails_closed_on_what_it_does_not_know(tmp_path, capsy
         report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": [{"status": "Killed"}, {"status": status}]}}}))
         code, text = run_summary(capsys, "stryker", report, ended)
         assert code != 0 and str(status) in text
+        report.write_text(json.dumps({"files": {"src/a.ts": {"mutants": [{"status": status}]}}}))
+        code, text = run_summary(capsys, "stryker", report, ended)  # the only mutant: not "nothing to mutate" either
+        assert code != 0 and str(status) in text and "Nothing to mutate" not in text
     for broken in ([], {"files": []}, {"files": {"a.ts": {"mutants": "x"}}}, {"files": {"a.ts": [1]}}):
         report.write_text(json.dumps(broken))
         code, text = run_summary(capsys, "stryker", report, ended)  # not a report: no traceback, and not "nothing"
@@ -495,9 +512,20 @@ def test_nothing_to_mutate_is_neutral_not_a_failure(tmp_path, capsys, monkeypatc
     assert code != 0
     cargo = tmp_path / "cargo" / "src-tauri"
     cargo.mkdir(parents=True)
-    (cargo / "exit").write_text("0\n")  # finished, and no mutant in the changed lines
+    (cargo / "exit").write_text("0\n")  # finished with no mutants.out: no mutant, or output gone elsewhere
+    code, text = run_summary(capsys, "cargo", cargo.parent)
+    assert code != 0 and "Nothing to mutate" not in text
+    (cargo / "listed").write_text("")  # cargo mutants --in-diff --list: no mutant in the changed lines
+    (cargo / "listed-exit").write_text("0\n")
     code, text = run_summary(capsys, "cargo", cargo.parent)
     assert code == 0 and "Nothing to mutate" in text
+    (cargo / "listed").write_text("src/pty.rs:12:5: replace f -> bool with true\n")  # there were mutants
+    code, text = run_summary(capsys, "cargo", cargo.parent)
+    assert code != 0 and "mutants.out" in text
+    (cargo / "listed").write_text("")
+    (cargo / "listed-exit").write_text("1\n")  # the list itself failed
+    code, text = run_summary(capsys, "cargo", cargo.parent)
+    assert code != 0
 
 
 def test_mutants_cannot_reach_the_checkout_and_the_summary_is_not_theirs():
@@ -510,6 +538,18 @@ def test_mutants_cannot_reach_the_checkout_and_the_summary_is_not_theirs():
     assert script.index('cp .github/ci/mutation.py "$RUNNER_TEMP/mutation.py"') < script.index("mutmut run")
     summary = job[job.index("summary mutmut") - 200:job.index("summary mutmut")]
     assert summary.rstrip().endswith('run: python "$RUNNER_TEMP/mutation.py"')
+
+
+def test_a_run_with_no_mutant_shows_how_it_knows():
+    # Stryker's log says whether --mutate found the files; cargo-mutants lists the mutants of the diff first
+    ts = code(job("typescript"))
+    assert '2>&1 | tee "$RUNNER_TEMP/stryker.log"' in ts
+    assert ('summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" '
+            '"$RUNNER_TEMP/stryker.log"') in ts
+    rs = code(job("rust"))
+    listing = 'cargo mutants --in-diff "$RUNNER_TEMP/$name.diff" --list > "$RUNNER_TEMP/mutants/$name/listed"'
+    assert listing in rs and rs.index(listing) < rs.index("--output")
+    assert 'echo "$listed" > "$RUNNER_TEMP/mutants/$name/listed-exit"' in rs
 
 
 def test_strykers_backup_of_app_is_outside_app():
@@ -752,3 +792,59 @@ def test_a_test_that_reaches_a_module_through_a_conftest_is_selected(tmp_path):
     assert mutation.python_tests(["hpc_hub/core/a.py"], tmp_path) == [
         "tests/all/test_all.py", "tests/api/test_asks.py", "tests/api/test_marked.py", "tests/api/test_named.py",
         "tests/core/", "tests/lab/test_lab.py"]
+
+
+def run_block(text: str, step: str) -> str:
+    """The shell of a step's run: | block."""
+    lines = text[text.index(f"- name: {step}"):].splitlines()
+    at = next(i for i, line in enumerate(lines) if line.strip() == "run: |")
+    body = lines[at + 1:]
+    indent = len(body[0]) - len(body[0].lstrip())
+    block = []
+    for line in body:
+        if line.strip() and len(line) - len(line.lstrip()) < indent:
+            break
+        block.append(line[indent:])
+    return "\n".join(block)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the step's bash")
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_the_stryker_step_keeps_strykers_own_exit_code(tmp_path, exit_code):
+    app = tmp_path / "app"
+    tool = app / ".stryker-ci" / "node_modules" / ".bin" / "stryker"
+    (app / "src").mkdir(parents=True)
+    tool.parent.mkdir(parents=True)
+    tool.write_text(f"#!/bin/sh\necho 'Found 1 of 9 file(s) to be mutated'\nexit {exit_code}\n")
+    tool.chmod(0o755)
+    temp = tmp_path / "runner"
+    temp.mkdir()
+    script = run_block(job("typescript"), "Mutants of the changed files")
+    # as GitHub runs a run: block with no shell: set (bash -e {0})
+    res = subprocess.run(["bash", "-e", "-c", script], cwd=app, capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "RUNNER_TEMP": str(temp), "FILES": "src/a.ts"})
+    assert res.returncode == 0, res.stderr
+    assert (temp / "stryker-exit").read_text().strip() == str(exit_code)
+    assert "Found 1 of 9" in (temp / "stryker.log").read_text()
+
+
+@pytest.mark.skipif(shutil.which("setsid") is None, reason="the mutation job runs on Linux")
+def test_a_mutant_that_signals_its_process_group_ends_only_mutmut(tmp_path):
+    # kill(0) reaches every process in the caller's group: on a hosted runner the step's, with the runner's worker
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "mutmut").write_text('#!/bin/sh\n[ "$1" = run ] && { kill -TERM 0; sleep 5; }\nexit 0\n')
+    (bin_ / "python").write_text("#!/bin/sh\nexit 0\n")
+    for tool in bin_.iterdir():
+        tool.chmod(0o755)
+    work = tmp_path / "work"
+    (work / ".github" / "ci").mkdir(parents=True)
+    (work / ".github" / "ci" / "mutation.py").write_text("")
+    temp = tmp_path / "runner"
+    temp.mkdir()
+    script = run_block(job("python"), "Mutants of the changed modules")
+    env = {**os.environ, "RUNNER_TEMP": str(temp), "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
+    res = subprocess.run(["bash", "-e", "-c", script], cwd=work, capture_output=True, text=True, timeout=60, env=env,
+                         start_new_session=True)  # a step without its own session for mutmut would end here
+    assert res.returncode == 0, res.stderr
+    assert (temp / "mutmut-exit").read_text().strip() not in ("", "0")

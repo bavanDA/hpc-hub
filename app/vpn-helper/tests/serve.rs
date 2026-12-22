@@ -124,7 +124,7 @@ fn version_status_up_down() {
     let dir = temp_dir("main");
     let h = start(&dir, &[my_uid().to_string()]);
 
-    assert_eq!(ask(&h, &json!({"op": "version"})), json!({"ok": true, "version": "3"}));
+    assert_eq!(ask(&h, &json!({"op": "version"})), json!({"ok": true, "version": "4"}));
     let s = status(&h, "wulver");
     assert_eq!(s["state"], "down");
     assert_eq!(s["log"], json!([]));

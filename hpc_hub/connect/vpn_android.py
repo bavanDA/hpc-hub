@@ -20,7 +20,7 @@ from ..core.config import ClusterConfig
 from ..core.paths import runtime_dir
 from ..core.text import message, t
 from . import network
-from .vpn import Vpn, VpnError, nm_secrets
+from .vpn import Vpn, VpnError, check_ca, is_server_pin, nm_secrets
 
 OPENCONNECT = "libhpchub_openconnect.so"
 OCPROXY = "libhpchub_ocproxy.so"
@@ -142,10 +142,11 @@ def tunnel_argv(cfg: ClusterConfig, auth: dict[str, str], openconnect: str, scri
     v = cfg.vpn
     secrets = nm_secrets(auth, v.gateway)
     url = secrets["gateway"] if "://" in secrets["gateway"] else f"https://{secrets['gateway']}"
+    if not is_server_pin(secrets["gwcert"]):  # the tunnel checks the server against the sign-in's pin, always
+        raise VpnError(t("backend.vpn.noServerPin"))
     argv = [openconnect, "--protocol", v.protocol, "--cookie-on-stdin", "--non-inter", "--script-tun",
-            "--script", script, *extra]
-    if secrets["gwcert"]:
-        argv += ["--servercert", secrets["gwcert"]]
+            "--script", script, *extra, "--servercert", secrets["gwcert"]]
+    check_ca(argv)
     if secrets["resolve"]:
         argv += ["--resolve", secrets["resolve"]]
     if v.useragent:
@@ -192,7 +193,7 @@ class AndroidVpn(Vpn):
     def _drop(self, pid: int, proc: subprocess.Popen | None) -> None:
         """End openconnect without logging out, so its sign-in still works for the next one (resume)."""
         try:
-            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # Windows: SIGTERM is TerminateProcess
+            kill_one(pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # Windows: SIGTERM is TerminateProcess
         except OSError:  # quiet: ended already
             pass
         if proc:
@@ -378,7 +379,7 @@ def reconnect(cluster_id: str) -> bool:
     if proc is None or proc.poll() is not None:
         return False
     try:
-        os.kill(proc.pid, signal.SIGUSR2)
+        kill_one(proc.pid, signal.SIGUSR2)
         return True
     except (OSError, AttributeError):  # quiet: gone meanwhile; Windows has no SIGUSR2
         return False
@@ -394,11 +395,19 @@ def network_changed() -> int:
     told = 0
     for proc in procs:
         try:
-            os.kill(proc.pid, signal.SIGUSR2)
+            kill_one(proc.pid, signal.SIGUSR2)
             told += 1
         except (OSError, AttributeError):  # quiet: gone meanwhile; Windows has no SIGUSR2
             pass
     return told
+
+
+def kill_one(pid: int, sig: int) -> None:
+    """os.kill for one process only. kill(2) takes 0 for the caller's own process group and -1 for every process
+    it may signal: a pid read from a note, or a bug, must never get there. OSError like a process that is gone."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        raise ProcessLookupError(f"not one process: {pid!r}")
+    os.kill(pid, sig)
 
 
 def stop(pid: int, proc: subprocess.Popen | None = None, timeout: float = 5,
@@ -410,7 +419,7 @@ def stop(pid: int, proc: subprocess.Popen | None = None, timeout: float = 5,
         return proc.poll() is not None if proc else not running(pid)
 
     try:
-        os.kill(pid, signal.SIGTERM)
+        kill_one(pid, signal.SIGTERM)
     except OSError:  # quiet: ended meanwhile (the callers checked it ran just before)
         return
     deadline = time.monotonic() + timeout
@@ -419,7 +428,7 @@ def stop(pid: int, proc: subprocess.Popen | None = None, timeout: float = 5,
             return
         time.sleep(0.1)
     try:
-        os.kill(pid, signal.SIGKILL)
+        kill_one(pid, signal.SIGKILL)
     except ProcessLookupError:  # quiet: it did end, just late
         pass
     except OSError as e:  # still running: the VPN stays up
