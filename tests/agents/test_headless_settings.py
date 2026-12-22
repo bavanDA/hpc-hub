@@ -374,6 +374,7 @@ def _left(world, **owner):
     return d
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="no /proc on a Mac")
 def test_the_settings_of_a_run_that_was_killed_go_with_the_next_run(world):
     here = os.uname().nodename
     gone = subprocess.Popen(["true"])

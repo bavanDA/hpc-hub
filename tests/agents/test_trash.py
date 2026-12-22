@@ -6,6 +6,7 @@ of python3), and once by /dev/shm."""
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -176,6 +177,7 @@ def test_the_folder_the_trash_is_in_stays(world):
     assert world.home.exists() and res.returncode == 1
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="the cleanup needs GNU tools")
 def test_the_cleanup_removes_only_its_own_old_day_folders(world):
     world.run("data/a.txt")
     bins = [Path(b) for b in (world.home / ".trash" / ".bins").read_text().splitlines()]
