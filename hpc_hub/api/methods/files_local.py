@@ -3,12 +3,12 @@ the same transfer list as the copies of files_copy.py."""
 
 import os
 import posixpath
-import re
 import shutil
-import sys
 from pathlib import Path
 
 from ...core import config, downloads, stall, text
+from ...core.file_names import BAD_IN_NAME, WINDOWS_DEVICES, here, own_name  # noqa: F401 - own_name: tests
+from ...core.ssh_copy import Left, left_of
 from ...files import local_clipboard, place, remote_fs, transfer
 from ...files.status import size_text
 from ..hub import hub
@@ -17,7 +17,6 @@ from .files_copy import Transfer, emit, start
 from .preferences import profiles_on
 
 LOCAL_EVERY = 0.5  # seconds between reads of a download's size on disk
-WINDOWS = sys.platform == "win32"
 REMOTE_EVERY = 2.0  # seconds between asks for an upload's size on the cluster
 
 
@@ -47,9 +46,6 @@ def free_name(folder: Path, name: str) -> Path:
     return target
 
 
-BAD_IN_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')  # not allowed in a file name on Windows, or a folder step
-WINDOWS_DEVICES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
-
 
 def safe_name(name: str) -> str:
     """A name asked for, fit to be a file's name on Windows, macOS and Linux: no folder steps, no characters
@@ -60,19 +56,6 @@ def safe_name(name: str) -> str:
     return "" if name.strip("._ ") == "" else name
 
 
-def own_name(name: str, windows: bool | None = None) -> str:
-    """A file's name on the cluster as its name here, "" when it can't be one. On Windows a backslash, a colon or a
-    device name in it would make the name a path out of the folder ("..\\..\\Startup\\x.bat", "C:x.bat"): anyone who
-    can name a file in a shared folder chooses it, so there they become "_" (as safe_name does). Elsewhere a name
-    from the cluster has no "/" and stays as it is (run_12:30.log), but never "." or ".."."""
-    if WINDOWS if windows is None else windows:
-        name = BAD_IN_NAME.sub("_", name).rstrip(". ")  # Windows cuts dots and spaces at the end itself
-        if name.split(".")[0].upper() in WINDOWS_DEVICES:
-            name = "_" + name
-        return "" if name.strip(". ") == "" else name
-    return "" if name in ("", ".", "..") or "/" in name or "\0" in name else name
-
-
 def _remove(path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path, ignore_errors=True)
@@ -80,9 +63,10 @@ def _remove(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upload: str = "", log=None) -> None:
+def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upload: str = "", log=None) -> Left:
     """Run one scp; meanwhile done = base + measure(), every few seconds. upload: the name of what is uploaded,
-    whose scp is stopped when no data moved for stall.STALL_LIMIT seconds (a dead connection never ends it)."""
+    whose scp is stopped when no data moved for stall.STALL_LIMIT seconds (a dead connection never ends it). What it
+    left out comes back."""
     p = t.progress
 
     def moved(n: int) -> None:
@@ -92,8 +76,15 @@ def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upl
                           on_progress=moved, watch=bool(upload), log=log)
     if code and p.cancelled.is_set():
         raise RuntimeError(text.t("backend.files.cancelled"))
+    left, err = left_of(err)
     if code:
         raise remote_fs.FsError(err.strip() or text.t("backend.files.copyFailed"))
+    return left
+
+
+def _left_links(name: str, left: Left) -> str:
+    return text.tn("backend.files.leftLinks", left.links_count, name=name,
+                   links=place.listed(left.links, left.links_count))
 
 
 @method("files.here_folder")
@@ -177,13 +168,15 @@ def upload(cluster: str, local_paths: list[str], remote_dir: str, answers: dict[
                 if p.cancelled.is_set():
                     raise RuntimeError(text.t("backend.files.cancelled"))
                 target = posixpath.join(stage.path, path.name)
-                _scp(t, ssh.copy_argv(str(path), ":" + stage.path + "/"),
+                got = _scp(t, ssh.copy_argv(str(path), ":" + stage.path + "/"),
                      lambda target=target: transfer.arrived(ssh, target), REMOTE_EVERY, sum(sizes[:i]),
                      upload=path.name, log=getattr(ssh, "log", None))
                 stage.place(path.name, answer)
+                if got.links_count:
+                    t.note = " ".join(x for x in (t.note, _left_links(path.name, got)) if x)
                 p.done = sum(sizes[:i + 1])
                 emit(t)
-        t.status = text.t("backend.files.doneSize", size=size_text(p.total))
+        t.status = t.note or text.t("backend.files.doneSize", size=size_text(p.total))
 
     title = text.t("backend.files.uploadTitle", what=what, cluster=s.cfg.short_name, folder=remote_dir)
     return {"id": start(title, "laptop", work, name=what, local="upload").id}
@@ -196,7 +189,7 @@ def download(cluster: str, remote_path: str, local_dir: str, name: str = "") -> 
     s = hub().connected(cluster)
     folder = Path(local_dir).expanduser()
     folder.mkdir(parents=True, exist_ok=True)
-    name = safe_name(name) or own_name(posixpath.basename(remote_path.rstrip("/")))
+    name = safe_name(name) or here(posixpath.basename(remote_path.rstrip("/")))
     if not name:
         raise ValueError(text.t("backend.files.pickToDownload"))
     target = free_name(folder, name)
@@ -207,13 +200,17 @@ def download(cluster: str, remote_path: str, local_dir: str, name: str = "") -> 
         t.status = ""
         emit(t)
         try:
-            _scp(t, ssh.copy_argv(":" + remote_path, str(target)), lambda: local_size(target), LOCAL_EVERY)
+            left = _scp(t, ssh.copy_argv(":" + remote_path, str(target)), lambda: local_size(target), LOCAL_EVERY)
         except Exception:
             if t.progress.cancelled.is_set():  # no half files left behind
                 _remove(target)
             raise
         t.progress.done = local_size(target)
-        t.status = text.t("backend.files.doneSizeWhere", size=size_text(t.progress.done), path=str(target))
+        if left.failed_count:  # the rest is kept: it may be hours of copying
+            raise remote_fs.FsError(text.tn("backend.files.someNotRead", left.failed_count, error=left.why,
+                                            names=place.listed(left.failed, left.failed_count), path=str(target)))
+        t.note = _left_links(name, left) if left.links_count else ""
+        t.status = t.note or text.t("backend.files.doneSizeWhere", size=size_text(t.progress.done), path=str(target))
 
     t = start(text.t("backend.files.downloadTitle", name=name, cluster=s.cfg.short_name), "laptop", work, name=name,
               local="download")

@@ -63,7 +63,7 @@ export function useLocalFiles(cluster: string, clusterName: string) {
         .then((how) => { const said = openedWords(how, m.path ?? ''); if (said) toast(said) })
         .catch((e: Error) => toast(t('code.files.local.savedCouldNotOpen', { path: m.path ?? '', error: e.message ?? String(e) })))
     } else {
-      toast(t('code.files.local.saved', { path: m.path ?? '' }))
+      toast(x.note || t('code.files.local.saved', { path: m.path ?? '' }))
     }
   }, [toast])
 

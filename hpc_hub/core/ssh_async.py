@@ -29,7 +29,7 @@ from pathlib import Path
 
 import asyncssh
 
-from . import applog, ssh_bridge, stall, tunnels
+from . import applog, ssh_bridge, ssh_copy, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
 from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, SshError, SshMaster
@@ -797,12 +797,12 @@ class AsyncSshMaster(SshMaster):
     @staticmethod
     async def _bridge_copy(conn, src: str, dst: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
                            log: Callable[[str], None] = applog.note) -> int:
-        """scp -r over SFTP. An upload where no data moved for stall.STALL_LIMIT seconds is stopped (on a dead
-        connection SFTP waits for ever), and so is a copy whose local program went away (it was stopped); either way
-        the SFTP channel is closed."""
+        """scp -r over SFTP (ssh_copy.py: its links, and what it can't take along). An upload where
+        no data moved for stall.STALL_LIMIT seconds is stopped (on a dead connection SFTP waits for ever), and so is a
+        copy whose local program went away (it was stopped); either way the SFTP channel is closed."""
         def remote(path: str) -> str:
             path = path[1:]
-            return "." if path in ("", "~") else path[2:] if path.startswith("~/") else path
+            return "." if path in ("", "~", "~/") else path[2:] if path.startswith("~/") else path
 
         upload = dst.startswith(":") and not src.startswith(":")
         name = os.path.basename(src.rstrip("/\\"))
@@ -812,15 +812,14 @@ class AsyncSshMaster(SshMaster):
             sent[srcpath] = done
             watch.saw((len(sent), sum(sent.values())))
 
-        async def copy() -> None:
+        async def copy() -> ssh_copy.Left:
             sftp = await conn.start_sftp_client()
             opened.append(sftp)
             if src.startswith(":") and not dst.startswith(":"):
-                await sftp.get(remote(src), dst, recurse=True, follow_symlinks=True, progress_handler=moved)
-            elif upload:
-                await sftp.put(src, remote(dst), recurse=True, follow_symlinks=True, progress_handler=moved)
-            else:
-                raise ValueError("copy one local and one remote path")
+                return await ssh_copy.copy(sftp, remote(src), dst, False, moved)
+            if upload:
+                return await ssh_copy.copy(sftp, src, remote(dst), True, moved)
+            raise ValueError("copy one local and one remote path")
 
         job = asyncio.ensure_future(copy())
         try:
@@ -838,7 +837,8 @@ class AsyncSshMaster(SshMaster):
                         f"{watch.limit:.0f} s; {sum(sent.values())} bytes sent so far")
                     writer.write(ssh_bridge.frame(b"e", f"{stall.message(watch.limit)}\n".encode()))
                     return 1
-            job.result()
+            if line := job.result().line():
+                writer.write(ssh_bridge.frame(b"e", line.encode()))
         except (OSError, ValueError, asyncssh.Error) as e:
             writer.write(ssh_bridge.frame(b"e", f"{e}\n".encode()))
             return 1

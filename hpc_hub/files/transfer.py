@@ -1,17 +1,18 @@
 """Copy files between clusters directly: tar | ssh | tar, streamed through the laptop."""
 
+import base64
 import posixpath
 import re
-import shlex
 import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, ssh_bridge, stall
+from ..core.file_names import quote, text
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
-from ..core.text import message, t
+from ..core.text import message, t, tn
 from . import place
 
 CHUNK = 1024 * 1024
@@ -31,7 +32,7 @@ class Progress:
 
 
 def total_size(ssh: SshMaster, path: str) -> int:
-    res = ssh.run(f"du -sbD -- {shlex.quote(path)} 2>/dev/null | cut -f1", timeout=300)
+    res = ssh.run(f"du -sbD -- {quote(path)} 2>/dev/null | cut -f1", timeout=300)
     try:
         return int(res.stdout.strip() or 0)
     except ValueError:  # quiet: the size is only for the progress bar, which then counts without a total
@@ -43,7 +44,7 @@ def arrived(ssh: SshMaster, path: str) -> tuple[int, str]:
     (the time moves even while an overwritten file keeps its size). (0, "") when it isn't there yet; raises when the
     cluster can't be asked, which counts as nothing moved. Asked every few seconds, so through a kept shell: the job's
     node's when there is one, else the login node's, never a new ssh session and du on the busy login node each time."""
-    p = shlex.quote(path)
+    p = quote(path)
     res = ssh.run(f"{{ du -sb --time --time-style=+%s.%N -- {p} || du -sb -- {p}; }} 2>/dev/null; true", timeout=120,
                   fast=True)
     if res.returncode != 0:
@@ -56,7 +57,7 @@ def arrived(ssh: SshMaster, path: str) -> tuple[int, str]:
 
 def subfolder_sizes(ssh: SshMaster, path: str) -> list[tuple[str, int]]:
     """(name, bytes) of what is directly inside path, biggest first."""
-    res = ssh.run(f"cd {shlex.quote(path)} && du -sb -- * .[!.]* 2>/dev/null", timeout=600)
+    res = ssh.run(f"cd {quote(path)} && du -sb -- * .[!.]* 2>/dev/null", timeout=600)
     out = []
     for line in res.stdout.splitlines():
         size, _, name = line.partition("\t")
@@ -67,21 +68,62 @@ def subfolder_sizes(ssh: SshMaster, path: str) -> list[tuple[str, int]]:
 
 def kind(ssh: SshMaster, path: str) -> str:
     """d for a folder (or a link to one, as the Files page shows it), f for anything else that is there, else ""."""
-    p = shlex.quote(path)
+    p = quote(path)
     res = ssh.run(f"if [ -d {p} ]; then echo d; elif [ -e {p} ]; then echo f; fi", timeout=60)
     if res.returncode != 0:
         raise TransferError(res.stderr.strip() or f"exit code {res.returncode}")
     return res.stdout.strip()
 
 
+# $1 folder: what each link in it is: kind it points to (N: nothing), NUL, its path, NUL, where it points, NUL
+LINKS_SH = r"""find -H "$1" -mindepth 1 -type l -printf '%Y\0%P\0%l\0' | base64 -w0"""
+
+
+def links_out(ssh: SshMaster, src: str, skip: list[str] | None, same_cluster: bool,
+              via_globus: bool = False) -> list[str]:
+    """Links in the folder src that don't lead to the same file from its copy. A link is copied as a link: one to
+    another place in the folder works in the copy too. One that leads out of it doesn't, unless it is a full path and
+    the copy is on the same cluster. One that points to nothing here is copied as it is and not named. Globus takes no
+    link along at all, so there every one that points to something counts."""
+    res = ssh.run(f"set -o pipefail; bash -c {quote(LINKS_SH)} _ {quote(src)}", timeout=600)
+    if res.returncode != 0:
+        raise TransferError(res.stderr.strip() or f"exit code {res.returncode}")
+    parts = text(base64.b64decode(res.stdout.strip())).split("\0")
+    out = []
+    for kind_, path, to in zip(parts[::3], parts[1::3], parts[2::3]):
+        if kind_ in "NL?" or path.split("/")[0] in (skip or []):
+            continue
+        if via_globus:
+            leaves = True
+        elif to.startswith("/"):
+            leaves = not same_cluster
+        else:
+            leaves = posixpath.normpath(posixpath.join(posixpath.dirname(path), to)).split("/")[0] == ".."
+        if leaves:
+            out.append(path)
+    return sorted(out)
+
+
+def links_note(ssh: SshMaster, src: str, skip: list[str] | None, same_cluster: bool,
+               via_globus: bool = False) -> str:
+    """What to say after a copy about the links in it that lead to something the copy doesn't have; "" for none."""
+    name = posixpath.basename(src.rstrip("/"))
+    try:
+        found = links_out(ssh, src, skip, same_cluster, via_globus)
+    except (TransferError, ValueError, OSError, subprocess.SubprocessError) as e:
+        applog.note(f"files: the links in {src!r} couldn't be checked: {message(e)}")
+        return t("backend.files.linksNotChecked", name=name)
+    return tn("backend.files.globusLinks" if via_globus else "backend.files.linksOut", len(found), name=name, links=place.listed(found)) if found else ""
+
+
 def pack_command(src: str, skip: list[str] | None = None) -> str:
     """tar of what is in the folder src (./x), or of the file src (./name); src itself may be a link to it. skip:
     names directly inside src to leave out, each as it is written: run[1] is no pattern for run1."""
     parent, name = posixpath.split(src.rstrip("/"))
-    excludes = "".join(f" --exclude={shlex.quote('./' + s)}" for s in skip or [])
-    folder = shlex.quote(src.rstrip("/") or "/")
+    excludes = "".join(f" --exclude={quote('./' + s)}" for s in skip or [])
+    folder = quote(src.rstrip("/") or "/")
     return (f"if [ -d {folder} ]; then tar cf - --anchored --no-wildcards{excludes} -C {folder} .; "
-            f"else tar chf - -C {shlex.quote(parent or '/')} -- {shlex.quote('./' + name)}; fi")
+            f"else tar chf - -C {quote(parent or '/')} -- {quote('./' + name)}; fi")
 
 
 # GNU tar's exit 1 ("some files differ") when a file only changed while it was read: the archive is whole, each file
@@ -96,7 +138,7 @@ def only_changed_while_read(code: int, err: str) -> bool:
 
 
 def unpack_command(dest_dir: str) -> str:
-    return f"mkdir -p -- {shlex.quote(dest_dir)} && tar xf - -C {shlex.quote(dest_dir)}"
+    return f"mkdir -p -- {quote(dest_dir)} && tar xf - -C {quote(dest_dir)}"
 
 
 # $1 folder, $2 the name there, $3 the file's name in the tar, $4 the answer when the name is taken
@@ -111,10 +153,10 @@ exit ${bad:-0}
 def receive_command(dest_dir: str, name: str, folder: bool, answer: str = "", src_name: str = "") -> str:
     """pack_command's tar into dest_dir as name. answer (place.py): "" makes it new and fails when it is there;
     replace and skip go into the folder that is there."""
-    dest, target = shlex.quote(dest_dir), shlex.quote(posixpath.join(dest_dir, name))
+    dest, target = quote(dest_dir), quote(posixpath.join(dest_dir, name))
     if not folder:
-        args = " ".join(shlex.quote(a) for a in (dest_dir, name, src_name or name, answer))
-        return f"bash -c {shlex.quote(RECEIVE_FILE_SH)} _ {args}"
+        args = " ".join(quote(a) for a in (dest_dir, name, src_name or name, answer))
+        return f"bash -c {quote(RECEIVE_FILE_SH)} _ {args}"
     if not answer:  # private until tar gives it the source's mode, at the end
         return f"mkdir -p -- {dest} && mkdir -m 700 -- {target} && tar xf - -C {target}"
     # a folder that is there keeps its own mode, and one that is a link stays that link
@@ -136,14 +178,14 @@ def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: s
     login node. answer (place.py): "" makes the folder new and fails when it is there. The first line is the
     process id to stop, for cancel_command."""
     name = name or posixpath.basename(src.rstrip("/"))
-    excludes = "".join(f" --exclude={shlex.quote('/' + rsync_name(s))}" for s in skip or [])
-    dest, target = shlex.quote(dest_dir), shlex.quote(posixpath.join(dest_dir, name))
-    source = shlex.quote(src.rstrip("/"))
+    excludes = "".join(f" --exclude={quote('/' + rsync_name(s))}" for s in skip or [])
+    dest, target = quote(dest_dir), quote(posixpath.join(dest_dir, name))
+    source = quote(src.rstrip("/"))
     make = f"mkdir -p -- {target}" if answer else f"mkdir -- {target}"
     # -K: a folder there that is a link to one stays that link. skip changes no mode either, so no -p
     how = {"": "-rlpt", "replace": "-rlptK", "skip": "-rltK --ignore-existing"}[answer]
     where = f"srun --jobid={int(job)} --overlap --quiet " if job else "nice -n 10 "
-    return (f'[ -d {source} ] || {{ echo {shlex.quote(src + ": no such folder")} >&2; exit 1; }}; '
+    return (f'[ -d {source} ] || {{ echo {quote(src + ": no such folder")} >&2; exit 1; }}; '
             f'd={dest}; while [ ! -d "$d" ]; do d=$(dirname -- "$d"); done; g=$(stat -c %G -- "$d") && '
             f'mkdir -p -- {dest} && chgrp -- "$g" {dest} && {make} && echo PID:$$ && exec {where}'
             f'rsync {how} --chown=":$g" --info=progress2 --no-inc-recursive{excludes} -- {source}/ {target}/')

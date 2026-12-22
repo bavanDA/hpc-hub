@@ -48,6 +48,18 @@ A copy pasted into its own folder always becomes a second one. **Make a zip** al
 
 Saving a file in **Code** keeps who can open it: its owner, group, permissions, and access list stay the same.
 
+## Links in a folder
+
+A link (symlink) is a small file that points to another file or folder.
+
+- **You copy a link itself**: you get what it points to, under the link's name. A link that points to nothing is not copied, and HPC Hub says so.
+- **Links inside a folder you copy to a cluster**: they stay links. A link to another place in the same folder works in the copy too. When a link leads outside the folder to something the copy does not have, the transfer says which one.
+- **Links inside a folder you upload or download**: HPC Hub follows them and copies what they point to. It leaves out links that point to nothing and links back to a folder they are in, and says which.
+
+When something in a download cannot be read, the rest is still copied, and the transfer ends with an error that names what is missing.
+
+**Globus** leaves links out. When HPC Hub is connected to the cluster the folder comes from, it says which.
+
 ## Follow a transfer
 
 The **Transfers** tab lists copies through this laptop and Globus transfers. It shows progress for each one. You can select **Cancel transfer** or **Open in Globus**.

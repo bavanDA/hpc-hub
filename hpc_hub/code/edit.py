@@ -171,8 +171,9 @@ def _glob(text: str) -> str:
 def find_command(root: str, query: str, cap: int = MAX_FOUND) -> str:
     prune = " -o ".join(f"-name {q(d)}" for d in SKIP_DIRS)
     name = f"-iname {q('*' + _glob(query.strip()) + '*')} " if query.strip() else ""
-    return (f"timeout 30 find {q_start(root)} -type d \\( {prune} \\) -prune -o -type f {name}-print 2>/dev/null"
-            f" | head -n {int(cap)}")
+    # -H and -mindepth: the open folder itself may be a link, or be called build
+    return (f"timeout 30 find -H {q_start(root)} -mindepth 1 -type d \\( {prune} \\) -prune -o -type f {name}-print "
+            f"2>/dev/null | head -n {int(cap)}")
 
 
 def find_files(ssh: SshMaster, root: str, query: str = "", cap: int = MAX_FOUND) -> list[dict]:

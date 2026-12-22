@@ -35,4 +35,4 @@ def browse(cluster: str, path: str = "~") -> dict:
 
 @method("projects.mkdir")
 def mkdir(cluster: str, path: str) -> None:
-    remote_fs.mkdir(hub().connected(cluster).ssh, path)
+    remote_fs.make_folder(hub().connected(cluster).ssh, path)

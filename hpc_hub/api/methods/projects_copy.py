@@ -182,19 +182,21 @@ def _copying(report: _Report):
 def _laptop(src, path: str, dst, parent: str, skip: list[str], size: int, spot: place.Spot):
     def work(p: transfer.Progress, report: _Report):
         transfer.copy(src.ssh, path, dst.ssh, parent, p, _copying(report), skip, size, spot.name, spot.answer)
-        report(text.t("backend.files.doneSize", size=size_text(p.done)))
+        report(transfer.links_note(src.ssh, path, skip, False)
+               or text.t("backend.files.doneSize", size=size_text(p.done)))
     return work
 
 
 def _here(s, path: str, parent: str, skip: list[str], size: int, job: str, spot: place.Spot):
     def work(p: transfer.Progress, report: _Report):
         transfer.copy_here(s.ssh, path, parent, p, _copying(report), skip, size, job, spot.name, spot.answer)
-        report(text.t("backend.files.doneSize", size=size_text(p.done)))
+        report(transfer.links_note(s.ssh, path, skip, True)
+               or text.t("backend.files.doneSize", size=size_text(p.done)))
     return work
 
 
 def _globus(client: globus.Globus, src: config.ClusterConfig, path: str, dst: config.ClusterConfig, dest: str,
-            skip: list[str], answer: str = ""):
+            skip: list[str], answer: str = "", ssh=None):
     def work(p: transfer.Progress, report: _Report):
         report(text.t("backend.projects.sendingToGlobus"))
         a, b = src.globus.collection_id, dst.globus.collection_id
@@ -218,6 +220,8 @@ def _globus(client: globus.Globus, src: config.ClusterConfig, path: str, dst: co
                 fails = 0
                 p.done, p.total, p.finished = info.files_done, info.files, info.finished
                 line = text.t("backend.projects.cancelling") if asked and not p.finished else task_line(info)
+                if info.status == "SUCCEEDED" and ssh:
+                    line = transfer.links_note(ssh, path, skip, False, via_globus=True) or line
                 report(line, error=line if info.status == "FAILED" else "")
             if not p.finished:
                 p.cancelled.wait(GLOBUS_POLL)  # wakes at once on cancel
@@ -308,7 +312,7 @@ def copy(id: str, to: str, into: str = "~", how: str = "laptop", skip: list[str]
         files = _start(f"{p.name} → {dest}", _here(src, p.path, parent, skip, size, job, spot))
     elif client:
         files = _start(text.t("backend.files.globusTitle", title=title),
-                       _globus(client, src.cfg, p.path, dst.cfg, dest, skip, spot.answer))
+                       _globus(client, src.cfg, p.path, dst.cfg, dest, skip, spot.answer, src.ssh))
     else:
         files = _start(title, _laptop(src, p.path, dst, parent, skip, size, spot))
     talk = _start(text.tn("backend.projects.chatsTitle", len(chats), name=p.name, cluster=dst.cfg.short_name),

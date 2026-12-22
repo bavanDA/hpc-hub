@@ -91,7 +91,7 @@ def new_file(cluster: str, folder: str, into: str, name: str) -> str:
 @method("latex.mkdir")
 def mkdir(cluster: str, folder: str, into: str, name: str) -> str:
     target = inside(folder, posixpath.join(into or folder, _name(name)))
-    remote_fs.mkdir(hub().connected(cluster).ssh, target)
+    remote_fs.make_folder(hub().connected(cluster).ssh, target)
     return target
 
 

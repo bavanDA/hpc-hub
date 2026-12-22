@@ -132,7 +132,8 @@ def run(argv: list[str], measure: Callable[[], object], name: str, *, every: flo
     measure() says what has arrived (see Sampler); on_progress(bytes) every `every` seconds. watch: stop it when
     nothing moved for STALL_LIMIT seconds and raise Stalled. When cancelled is set it is stopped and the code says
     so (not 0)."""
-    proc = popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    proc = popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                 encoding="utf-8", errors="replace")
     w = Watch() if watch else None
     sampler = Sampler(measure, every, w)
     guard = Guard(w, lambda: kill(proc), name, lambda: sampler.done or 0, log, lambda: sampler.error) if w else None

@@ -6,6 +6,7 @@ import pytest
 
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.methods import files_copy, files_local
+from hpc_hub.core import file_names
 from tests.helpers import LocalShell
 
 
@@ -112,7 +113,7 @@ def test_a_cluster_file_name_never_leads_out_of_the_folder_on_windows(h, tmp_pat
     """Anyone in a shared group folder names its files: on Windows "..\\..\\Startup\\run.bat" (a fine name on Linux)
     or "C:run.bat" saved as is would land outside the folder Download was given (Startup: it runs at sign-in)."""
     from pathlib import PureWindowsPath
-    monkeypatch.setattr(files_local, "WINDOWS", True, raising=False)
+    monkeypatch.setattr(file_names, "WINDOWS", True)
     remote = tmp_path / "scratch" / "groupA"
     remote.mkdir(parents=True)
     local = tmp_path / "Downloads" / "HPC Hub" / "wulver"

@@ -170,11 +170,11 @@ def copy(src_cluster: str, src_path: str, dst_cluster: str, dst_dir: str, skip: 
         work = partial(_globus, client=_globus_client(), a=src.cfg.globus.collection_id, src_path=src_path,
                        b=dst.cfg.globus.collection_id, dst_path=posixpath.join(dst_dir, spot.name),
                        label=f"{name} to {dst.cfg.name}", folder=folder, skip=skip, src_cluster=src_cluster,
-                       dst_cluster=dst_cluster, answer=spot.answer)
+                       dst_cluster=dst_cluster, answer=spot.answer, ssh=src.ssh if src.connected else None)
     else:
         work = partial(_laptop, src=h.connected(src_cluster).ssh, src_path=src_path,
                        dst=h.connected(dst_cluster).ssh, dst_dir=dst_dir, skip=skip, total=total,
-                       name=spot.name, answer=spot.answer)
+                       name=spot.name, answer=spot.answer, folder=folder)
     if spot.skipped:
         work = _skipped
     return {"id": start(title, how, work, name=name).id, "name": spot.name}
@@ -243,11 +243,12 @@ def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", f
     if proc.returncode != 0:
         err = proc.stderr.read().strip()
         raise RuntimeError(err.splitlines()[-1] if err else text.t("backend.files.copyFailed"))
-    t.status = text.t("backend.files.done")
+    t.note = transfer.links_note(ssh, src_path, None, True) if folder else ""
+    t.status = t.note or text.t("backend.files.done")
 
 
 def _laptop(t: Transfer, src, src_path: str, dst, dst_dir: str, skip, total: int, name: str = "",
-            answer: str = "") -> None:
+            answer: str = "", folder: bool = True) -> None:
     last = 0.0
 
     def update(p: transfer.Progress) -> None:
@@ -258,11 +259,12 @@ def _laptop(t: Transfer, src, src_path: str, dst, dst_dir: str, skip, total: int
             t.status = ""  # the UI shows "x of y"
             emit(t)
     transfer.copy(src, src_path, dst, dst_dir, t.progress, update, skip, total, name, answer)
-    t.status = text.t("backend.files.doneSize", size=size_text(t.progress.done))
+    t.note = transfer.links_note(src, src_path, skip, False) if folder else ""
+    t.status = t.note or text.t("backend.files.doneSize", size=size_text(t.progress.done))
 
 
 def _globus(t: Transfer, client: globus.Globus, a: str, src_path: str, b: str, dst_path: str, label: str,
-            folder: bool, skip, src_cluster: str = "", dst_cluster: str = "", answer: str = "") -> None:
+            folder: bool, skip, src_cluster: str = "", dst_cluster: str = "", answer: str = "", ssh=None) -> None:
     t.status = text.t("backend.files.sendingToGlobus")
     emit(t)
     t.task = client.submit(a, globus_methods.named_path(client, src_cluster, a, src_path), b,
@@ -271,6 +273,9 @@ def _globus(t: Transfer, client: globus.Globus, a: str, src_path: str, b: str, d
     if t.progress.cancelled.is_set():  # cancelled while it was being sent
         client.cancel(t.task)
     _watch(t, client)
+    if folder and ssh and not t.progress.error:
+        t.note = transfer.links_note(ssh, src_path, skip, False, via_globus=True)
+        t.status = t.note or t.status
 
 
 def _watch(t: Transfer, client: globus.Globus) -> None:

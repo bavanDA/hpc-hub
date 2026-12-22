@@ -7060,6 +7060,23 @@
         "other": "{names} and {n} more"
       },
       "notPlaced": "Could not write {names}. {error}",
+      "linksOut": {
+        "one": "Copied {name}, but a link in it leads to something outside that was not copied: {links}",
+        "other": "Copied {name}, but {n} links in it lead to things outside that were not copied: {links}"
+      },
+      "globusLinks": {
+        "one": "Copied {name}, but Globus leaves links out: {links}",
+        "other": "Copied {name}, but Globus leaves links out ({n}): {links}"
+      },
+      "linksNotChecked": "Copied {name}, but its links could not be checked. Some may lead to things that were not copied",
+      "leftLinks": {
+        "one": "Copied {name}, but left out {links}: it leads nowhere, back into its own folder, or is not a file",
+        "other": "Copied {name}, but left out {n}: {links}. They lead nowhere, back into their own folder, or are not files"
+      },
+      "someNotRead": {
+        "one": "Could not copy {names}: {error}. The rest is in {path}",
+        "other": "Could not copy {n}: {names}: {error}. The rest is in {path}"
+      },
       "folderThere": "{name} is a folder there, so a file can't replace it. Pick Keep both.",
       "fileThere": "{name} is a file there, so a folder can't replace it. Pick Keep both.",
       "skipped": "Left out {name}. What was there stays"
