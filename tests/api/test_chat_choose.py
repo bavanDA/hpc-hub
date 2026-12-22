@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from hpc_hub.agents import chat_agents, chat_codex, chat_cursor, chat_view
+from hpc_hub.agents import chat_agents, chat_ask, chat_codex, chat_cursor, chat_view
 from hpc_hub.api.methods import chat
 
 CLAUDE, CODEX = "hpchub-claude-1-ab12cd34", "hpchub-codex-1-143000"
@@ -25,7 +25,7 @@ class Menu:
             self.slow -= 1  # the screen shows the old menu for a moment after Enter
         elif self.chose is not None:
             return {"ask": self.after}
-        return {"ask": {"question": "Do you trust this folder?", "detail": "ls", "options": [
+        return {"ask": {"question": "Do you trust this folder?", "detail": "ls", "pane": "ls", "options": [
             {"key": f"move:{i - self.mark:+d}", "label": x} for i, x in enumerate(self.labels)]}}
 
     def press(self, ssh, line):
@@ -39,6 +39,11 @@ class Menu:
                     self.chose = self.labels[self.mark]
                 else:
                     self.mark = (self.mark + (1 if k == "Down" else -1)) % len(self.labels)
+
+
+def press(menu, session, key, node=""):
+    """Press an answer of the question that shows now, as the view does: with its id."""
+    return chat.key("wulver", session, key, node, ask=chat_ask.ask_id(menu.screen("ssh", session)["ask"]))
 
 
 @pytest.fixture
@@ -56,29 +61,29 @@ def show(monkeypatch):
 @pytest.mark.parametrize("drops", range(4))
 def test_yes_is_taken_however_many_keys_claude_drops_and_no_never_is(show, drops):
     menu = show(Menu(TRUST, drops=drops))
-    assert chat.key("wulver", CLAUDE, "move:+1") == {"pressed": True}
+    assert press(menu, CLAUDE, "move:+1") == {"pressed": True}
     assert menu.chose == "Yes, I trust this folder"
 
 
 def test_enter_goes_only_once_the_mark_is_on_the_choice(show):
     menu = show(Menu(TRUST, drops=1))
-    chat.key("wulver", CLAUDE, "move:+1")
+    press(menu, CLAUDE, "move:+1")
     assert menu.sent == [["Down"], ["Down"], ["Enter"]]
 
 
 def test_the_marked_choice_and_those_above_it(show):
     menu = show(Menu(["a", "b", "c", "d"], mark=3, drops=1))
-    chat.key("wulver", CLAUDE, "move:-2")
+    press(menu, CLAUDE, "move:-2")
     assert menu.chose == "b"
     menu = show(Menu(TRUST))
-    chat.key("wulver", CLAUDE, "move:+0")
+    press(menu, CLAUDE, "move:+0")
     assert menu.chose == "No, exit" and menu.sent == [["Enter"]]
 
 
 def test_a_slow_screen_never_gets_a_second_enter(show):
     """It would answer whatever comes next."""
     menu = show(Menu(TRUST, slow=4))
-    chat.key("wulver", CLAUDE, "move:+1")
+    press(menu, CLAUDE, "move:+1")
     assert menu.sent == [["Down"], ["Enter"]]
 
 
@@ -88,20 +93,20 @@ def test_the_next_question_is_left_alone(show):
                       {"key": "move:+0", "label": "No, exit"},
                       {"key": "move:+1", "label": "Yes, I trust this folder"}]}):
         menu = show(Menu(TRUST, after=after))
-        chat.key("wulver", CLAUDE, "move:+1")
+        press(menu, CLAUDE, "move:+1")
         assert menu.chose == "Yes, I trust this folder" and menu.sent == [["Down"], ["Enter"]]
 
 
 def test_an_agent_that_takes_nothing_is_said(show):
     menu = show(Menu(TRUST, drops=99))
     with pytest.raises(RuntimeError, match="Claude did not take the answer"):
-        chat.key("wulver", CLAUDE, "move:+1")
+        press(menu, CLAUDE, "move:+1")
     assert menu.chose is None and all(k == ["Down"] for k in menu.sent)
 
 
 def test_chatgpts_menus_are_answered_the_same_way(show):
     menu = show(Menu(["Yes, proceed", "Yes, and don't ask again", "No"], drops=2), CODEX)
-    chat.key("wulver", CODEX, "move:+2", "n0042")
+    press(menu, CODEX, "move:+2", "n0042")
     assert menu.chose == "No"
 
 

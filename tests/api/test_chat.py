@@ -4,13 +4,15 @@ import pytest
 
 from hpc_hub.api.methods import chat
 
+BOX = {"ready": True, "box": True, "at": {"box": "❯", "foot": "a mode"}}  # Claude's input box shows
+
 
 class Fake:
     def __init__(self, cycle):
         self.cycle, self.at, self.keys = cycle, 0, []
 
     def screen(self, ssh, session, node=""):
-        return {"busy": False, "mode": self.cycle[self.at % len(self.cycle)], "ask": None}
+        return {**BOX, "busy": False, "mode": self.cycle[self.at % len(self.cycle)], "ask": None}
 
     def press(self, ssh, line):
         self.keys.append(line)
@@ -62,7 +64,7 @@ class Slow(Fake):
 
     def screen(self, ssh, session, node=""):
         self.reads += 1
-        out = {"busy": False, "mode": self.cycle[self.shown % len(self.cycle)], "ask": None}
+        out = {**BOX, "busy": False, "mode": self.cycle[self.shown % len(self.cycle)], "ask": None}
         self.shown = self.at  # the press shows up from the next read on
         return out
 
@@ -93,12 +95,24 @@ def test_back_to_ask_from_auto_goes_round_once(slow):
 
 def test_a_question_that_appears_after_a_press_stops_the_presses(monkeypatch, fake):
     f = fake(["ask", "edits"])
-    reads = iter([{"mode": "ask", "ask": None}, {"mode": "ask", "ask": {"question": "Do you want?"}}])
+    reads = iter([{**BOX, "mode": "ask", "ask": None}, {"mode": "ask", "ask": {"question": "Do you want?"}}])
     monkeypatch.setattr(chat.chat_view, "screen", lambda *a, **k: next(reads))
     with pytest.raises(RuntimeError, match="Answer Claude's question first"):
         chat.mode("wulver", "s", "plan")
     assert len(f.keys) == 1
 
+
+
+def test_a_mode_that_does_not_show_is_not_switched_blindly(monkeypatch):
+    """A notice in the mode's place ("14 new features"): Shift+Tab pressed on and on ended in some mode or other."""
+    ran = []
+    monkeypatch.setattr(chat, "hub", lambda: type("H", (), {
+        "connected": lambda _, c: type("S", (), {"ssh": "ssh"})()})())
+    monkeypatch.setattr(chat.tmux, "run", lambda ssh, line: ran.append(line))
+    monkeypatch.setattr(chat.chat_view, "screen", lambda *a, **k: {"mode": "", "ask": None, "ready": True, "box": True})
+    with pytest.raises(RuntimeError, match="doesn't say which mode"):
+        chat.mode("wulver", "s", "plan")
+    assert ran == []
 
 
 # 2026-11-20 report (Linux): switching modes was slow and still failed now and then; and while Claude was starting
@@ -144,7 +158,8 @@ def boxed(monkeypatch):
         "ssh": None})()})())
 
     def screen(draft, box=True):
-        shown = {"busy": False, "mode": "ask", "ask": None, "ready": True, "box": box, "draft": draft}
+        shown = {"busy": False, "mode": "ask", "ask": None, "ready": True, "box": box, "draft": draft,
+                 "at": BOX["at"]}
         for m in (chat.chat_view, chat.chat_agents.chat_codex, chat.chat_agents.chat_cursor):
             monkeypatch.setattr(m, "screen", lambda *a, **k: shown)
     return ran, screen

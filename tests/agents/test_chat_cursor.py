@@ -231,18 +231,15 @@ def test_still_starting_is_not_ready():
     assert (got["ready"], got["box"], got["ask"]) == (False, False, None)
 
 
-def test_a_command_waiting_for_approval_with_cursors_keys():
+def test_a_command_waiting_for_approval_is_left_to_the_terminal():
     text = screen("  Run the tests, then say DONE.", "  $ pytest -q Waiting for approval...", "─" * W,
                   " $  pytest -q in .", " Run this command?", " Shell allowlist is empty",
                   "  → Run (once) (y)", "    Add Shell(pytest) to allowlist? (tab)", "    Run Everything (shift+tab)",
                   "    Skip & tell the agent what to do instead (esc or n)")
     got = chat_cursor.parse_screen(text)
-    assert got["ask"] == {"question": "Run this command?", "detail": "$  pytest -q in .\nShell allowlist is empty",
-                          "options": [{"key": "y", "label": "Run (once)"},
-                                      {"key": "tab", "label": "Add Shell(pytest) to allowlist?"},
-                                      {"key": "btab", "label": "Run Everything"},
-                                      {"key": "n", "label": "Skip & tell the agent what to do instead"}],
-                          "permission": True}
+    assert got["ask"].pop("pane").endswith("(esc or n)")
+    assert got["ask"] == {"question": "Cursor is waiting for you in the terminal", "detail": "", "options": [],
+                          "permission": False, "menu": True}
     assert got["ready"] and not got["box"] and not got["busy"]
 
 
@@ -252,9 +249,8 @@ def test_the_workspace_trust_question():
             "  │  ▶ [a] Trust this workspace   │", "  │    [q] Quit   │",
             "  │  Use arrow keys to navigate, Enter to select   │", "  ╰" + "─" * W + "╯"]
     got = chat_cursor.parse_screen(screen(*rows))
-    assert got["ask"]["question"] == "Do you trust the contents of this directory?"
-    assert got["ask"]["options"] == [{"key": "a", "label": "Trust this workspace"}, {"key": "q", "label": "Quit"}]
-    assert not got["ask"]["permission"]
+    assert got["ask"]["question"] == "Cursor is waiting for you in the terminal"
+    assert got["ask"]["options"] == [] and not got["ask"]["permission"] and not got["box"]
 
 
 def test_a_numbered_list_in_an_answer_is_no_question():

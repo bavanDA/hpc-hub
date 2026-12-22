@@ -19,14 +19,24 @@ export type ReadAnswer = { waiting?: boolean; unknown?: boolean; file?: string; 
 /** chat.read_before: the piece before the earliest line the view holds, for a scroll to its top. */
 export type BeforeAnswer = { start: number; trimmed: boolean; events: ChatEvent[]; links: [string, string][] }
 
-export type Ask = { question: string; detail: string; options: { key: string; label: string }[]; permission: boolean
+export type Ask = { id?: string; question: string; detail: string; permission: boolean  // id: goes back with the
+  // answer (none from a backend of before)
+  options: { key: string; label: string
+    checked?: boolean  // several may be picked: is this one?
+    done?: boolean  // sends what is picked (Submit, Next)
+    type?: boolean  // takes words of your own
+    look?: boolean }[]  // a Yes to something that isn't all here (cut): the terminal first
+  cut?: number  // lines of it that are missing here (-1: some)
   menu?: boolean; signIn?: boolean }  // menu: one of the agent's own (/auto-mode-setup, /config) only the terminal
 // can work; signIn: Claude's sign-in, done in the terminal (signIn.ts)
 /** One of Claude's own agents at work, as listed under its box (chat_view.working_agents). */
 export type AgentAtWork = { kind: string; task: string; time: string; tokens: string }
-export type Screen = { busy: boolean; mode: Mode; ask: Ask | null; gone?: boolean
+export type Screen = { busy: boolean; mode: Mode | '';  // '': a question or a notice hides it
+  ask: Ask | null; gone?: boolean
+  ended?: boolean  // the agent has ended, and its session goes on with the shell it left
   background?: boolean  // a shell command runs now that Ctrl+B sends to the background
   ready?: boolean  // false while Claude is starting: no input box yet
+  lost?: boolean  // it runs, but its input box can't be told on its screen: only the terminal shows it
   box?: boolean  // Claude's input box shows (no question or menu in its place)
   agents?: AgentAtWork[]
   draft?: string
@@ -34,7 +44,7 @@ export type Screen = { busy: boolean; mode: Mode; ask: Ask | null; gone?: boolea
   using?: { model?: string; effort?: string } }  // ChatGPT: the model and reasoning level under its box  // what is in that box, not sent: a message Claude gave back when stopped, or one gone back to
 
 /** Claude is still starting: nothing to answer or switch yet (2026-11-20 report: nothing said so). */
-export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask && !s.gone
+export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask && !s.gone && !s.ended
 /** The agent's screen once its session is over (it ended, or went with its node). The last look stays as it was,
  * and nothing looks again: so it said "working", with Stop, a question to answer or text in its box, for an agent
  * that is no longer there (2026-12-06 report: an ended chat read as a lost connection). Over: at rest. */

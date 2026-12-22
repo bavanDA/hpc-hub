@@ -36,6 +36,7 @@ import { change, during, held, landed as pasted, newId, useHeld, type Held } fro
 import { pickedNow } from './model'
 import { arrive, history, rises, type Arrivals } from './arrivals'
 import { DRAFTS_CLEARED, isEcho } from './draft'
+import { looked } from './looked'
 import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, toolHolds, type Item, type Mode } from './model'
@@ -46,6 +47,7 @@ import { openSpot } from './openSpot'
 import { mayHoldPicture, picturesIn, splitPictures, withPictures } from './pasteImage'
 import { copiedFiles, filesIn, maybeCopied, nameOf, splitFiles, typeInto, withFiles } from './pasteFile'
 import { AgentsAtWork } from './AgentsAtWork'
+import { AskAnswers, AskDetail } from './AskAnswers'
 import { FileChip } from './FileChip'
 import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
@@ -344,8 +346,6 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
 /** A key of the input method's (Chinese, Japanese): WebKit says so only by 229 on the one that ends the composing. */
 const composing = (e: KeyPress) => e.nativeEvent.isComposing || e.keyCode === 229
 
-const ANSWER_SHOWS_MS = 6000  // a pick still on Claude's screen after this: its buttons come back
-
 /** phone: the Android app's layout; useBack: Android's Back closes the Model and Effort panels there; over: the
  * session is not running any more (it ended, or went with its node), so nothing here is still on its way. */
 type ChatProps = { tab: Tab; shown: boolean; title: ReactNode; toggle: ReactNode; onTerminal: () => void
@@ -363,7 +363,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, landed, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
+  const { state, landed, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
@@ -467,20 +467,7 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
 
   // what arrives while you watch comes in with a short rise; never the history, on opening or coming back
   const seen = useRef<Arrivals | undefined>(undefined)
-  const askId = ask ? `ask:${ask.question}` : ''
-  // your pick shows at once, and the buttons can't be pressed again (a second press would answer the next question);
-  // the card goes when Claude's screen moves on, or comes back after a while if it didn't
-  const [answered, setAnswered] = useState<{ id: string; label: string } | null>(null)
-  useEffect(() => {
-    if (!answered) return
-    if (answered.id !== askId) { setAnswered(null); return }
-    const timer = setTimeout(() => setAnswered(null), ANSWER_SHOWS_MS)
-    return () => clearTimeout(timer)
-  }, [answered, askId])
-  const pick = (o: { key: string; label: string }) => {
-    setAnswered({ id: askId, label: o.label })
-    key(o.key).catch((e) => { setAnswered(null); fail(e) })
-  }
+  const askId = ask ? `ask:${(ask.id ?? ask.question).split('.')[0]}` : ''  // after the dot: what is checked in it so far
   if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
     state.waiting ? null : landed)
@@ -1074,12 +1061,23 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
           )}
           {state.waiting && !state.unknown && !ask && !left.length && <div className="py-10 text-center text-sm text-dim">
             {screen?.box && agent.ready ? agent.ready : agent.waiting}</div>}
-          {!state.waiting && wait && (
+          {!state.waiting && wait && (screen?.lost ? (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t('terminals.chat.view.lost', { who })}</span>
+              {!phone && <button onClick={onTerminal} className={`${small} rounded-lg border border-line-strong hover:bg-hover`}>{t('terminals.chat.view.openTheTerminal')}</button>}
+            </div>
+          ) : (
             <div className="chat-fade flex justify-center py-4">
               <div className="inline-flex items-center gap-2.5 rounded-full border border-line bg-card px-4 py-1.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
                 <span className="dot-pulse size-2 rounded-full bg-[var(--color-orange)] text-[var(--color-orange)]" />
                 <span className="chat-shimmer">{t('terminals.chat.view.starting', { who })}</span>
               </div>
+            </div>
+          ))}
+          {screen?.ended && !over && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t('terminals.chat.view.agentEnded', { who })}</span>
+              {offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} label={t('common.continue')} />}
             </div>
           )}
           {state.trimmed && <div data-earlier className="text-center text-xs text-dim">
@@ -1100,19 +1098,8 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
           {ask && (
             <div key={askId} className={`flex flex-col gap-2.5 rounded-xl border p-3.5 ${ask.permission ? 'border-warn/50 bg-warn-bg' : 'border-accent/40 bg-accent-soft'}${rise(askId)}`}>
               <div className="font-semibold">{ask.question}</div>
-              {ask.detail && <pre className={`m-0 max-h-40 overflow-auto rounded-lg bg-inset px-3 py-2 font-mono text-[12.5px]${phone ? ' whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>{ask.detail}</pre>}
-              {answered?.id === askId ? (
-                <div className={`flex items-center gap-2 text-sm text-dim${phone ? ' min-h-12' : ''}`} role="status">
-                  <span className="size-2 animate-pulse rounded-full bg-[var(--color-orange)]" />{t('terminals.chat.view.sent', { answer: answered.label })}
-                </div>
-              ) : <div className={`flex flex-col ${phone ? 'gap-2' : 'gap-1.5'}`}>
-                {ask.options.map((o) => (
-                  <button key={o.key} onClick={() => pick(o)}
-                    className={`rounded-lg border border-line-strong bg-window px-3 text-left hover:bg-hover ${phone
-                      ? 'min-h-12 py-2.5 active:bg-pressed' : 'py-2 text-sm'}`}>
-                    {/^\d$/.test(o.key) && <span className="mr-2 text-dim">{o.key}</span>}{o.label}</button>
-                ))}
-              </div>}
+              <AskDetail ask={ask} phone={phone} />
+              <AskAnswers ask={ask} tabKey={tab.key} who={who} phone={phone} looked={looked(tab.key, ask.id)} press={key} write={answer} fail={fail} />
               {ask.menu && phone ? (
                 <div className="flex flex-col gap-2">
                   <p className="m-0 text-sm text-dim">{t('terminals.chat.view.menuOpenPhone', { who })}</p>

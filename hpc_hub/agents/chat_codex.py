@@ -28,7 +28,7 @@ import unicodedata
 
 from ..core.ssh import SshMaster
 from ..core.text import t
-from . import chat_view, codex_where
+from . import chat_ask, chat_forms, chat_view, codex_where
 
 NAME = "ChatGPT"
 MODES = False  # Codex has no Shift+Tab permission modes for chat.mode to switch
@@ -473,25 +473,16 @@ def events(lines: list[dict]) -> list[dict]:
 # › on the picked choice, and "Press enter to confirm or esc to cancel" under it.
 
 TERMINAL_CODES = chat_view.TERMINAL_CODES
-CHOICE = re.compile(r"^\s*(›\s*)?(\d{1,2})\.\s+(\S.*?)\s*$")
 COMPOSER = re.compile(r"^› ?")
-# "• Working (12s • esc to interrupt)", from the pane's first column: your messages and the box start with › or spaces
-STATUS = re.compile(r"[^\s›][^(]*\((?:\d[^()]*)?esc to interrupt\b", re.I)
 # Codex 0.172's own menus say "enter select · esc back" (/model) and "enter continue · esc skip" (its update offer)
 MENU_HINTS = ("enter to confirm", "esc to cancel", "press enter", "enter to continue", "to select", "enter to submit",
               "enter select", "esc back", "enter default", "enter continue", "esc skip",
               "esc close", "esc to close", "esc to exit")
-MORE = {"↓", "↑"}  # a list longer than the pane: Codex marks that it scrolls
 # the footer under the box: "GPT-6-Astra medium · ~/survey", the model and reasoning level in use
-USING = re.compile(r"^\s*(\S.*?) (minimal|low|medium|high|extra high|xhigh|max|ultra) · ", re.I)
-# its rows, whole: words like "for agents" in a line of a draft are the draft's
-FOOTER_USING = re.compile(r"\s*\S.* (?:default|minimal|low|medium|high|extra high|xhigh|max|ultra) · [~/].*", re.I)
-FOOTER_HINTS = re.compile(
-    r"\s*(?:(?:← for agents|\? for shortcuts|esc to interrupt|\d+% context left)(?:\s*·\s*|\s{2,}|$))+", re.I)
+USING = re.compile(r"^\s*(\S.*?) (minimal|low|medium|high|extra high|xhigh|max|ultra|default) · ", re.I)
 OVERLAY_HINTS = ("esc close", "esc to close", "esc to exit", "esc back", "esc to cancel")
 SPLIT_COL_MIN = 20
 SPLIT_EDGES = "│╰└┴╭┌┬├"
-BOTTOM = 40  # rows from the bottom a question or the input box is looked for in
 
 
 def _width(c: str) -> int:
@@ -560,63 +551,108 @@ def _dim(raw_row: str) -> bool:
     return "2" in params or "90" in params
 
 
-def _choices(lines: list[str]) -> tuple[list[dict], int | None]:
-    """A numbered list near the bottom with › on one choice and a hint under it (enter to confirm, esc to cancel),
-    as {key: move:+N, label}: N rows down (or up) from the picked one, then Enter. Your own message in the history
-    ("› 1. fix the plot") has no hint under it."""
-    start = max(0, len(lines) - BOTTOM)
-    rows = lines[start:]
-    for i in range(len(rows) - 1, -1, -1):
-        m = CHOICE.match(rows[i])
-        if not m or m.group(2) != "1":
-            continue
-        found, picked, j = [], None, i
-        while j < len(rows):
-            m = CHOICE.match(rows[j])
-            if m and int(m.group(2)) == len(found) + 1:
-                if m.group(1):
-                    picked = len(found)
-                found.append(m.group(3))
-            elif rows[j].startswith("    ") and found and rows[j].strip():  # a choice's text going on
-                found[-1] += " " + rows[j].strip()
-            elif rows[j].strip() in MORE:  # more choices below or above: the hint is under this
-                pass
-            elif rows[j].strip():
-                break
-            j += 1
-        under = " ".join(rows[j:j + 3]).lower()
-        if len(found) < 2 or picked is None or not any(h in under for h in MENU_HINTS):
-            continue
-        # "GPT-6.2-Sol            Fast, go-to model ..." (a name and its note in columns): "GPT-6.2-Sol · Fast, ..."
-        options = [{"key": f"move:{n - picked:+d}", "label": re.sub(r"\s{2,}", " · ", label)}
-                   for n, label in enumerate(found)]
-        return options, start + i
-    return [], None
+# the last row under the box: "? for shortcuts" while it is empty, "tab to queue message" with text in it at work, none
+# with text otherwise. A notice may stand at its right
+UNDER = re.compile(r"^  (?:← for agents · \? for shortcuts|← for agents|\? for shortcuts|tab to queue message)"
+                   r"(?: {3,}⚠ .*)?$")
+MODE_ROW = re.compile(r"^ {3,}\S+ mode \(shift\+tab to cycle\)$")  # at the right, under the others on a narrow pane
+# the footer's rows, whole, where no empty row stands over them: words like "for agents" in a draft are the draft's
+FOOTER_USING = re.compile(r"  \S.* (?:default|minimal|low|medium|high|extra high|xhigh|max|ultra) · [~/].*", re.I)
+FOOTER_HINTS = re.compile(
+    r"  (?:(?:← for agents|\? for shortcuts|esc to interrupt|\d+% context left)(?:\s*·\s*|\s{2,}|$))+", re.I)
+FOOT_REACH = 8  # rows the footer takes at most: on a narrow pane the folder and the chat's name go on over several
 
 
-def _box(lines: list[str], raw: list[str]) -> tuple[bool, str]:
-    """Is Codex's input box up, and what is in it (not sent; "" when it shows only its hint)? The box is the last
-    › row near the bottom with nothing but its own lines and the footer under it."""
-    for i in range(len(lines) - 1, max(-1, len(lines) - 15), -1):
-        if not COMPOSER.match(lines[i]):
-            continue
-        j = i + 1
-        while j < len(lines) and lines[j].startswith("  ") and lines[j].strip():
-            j += 1
-        if j == len(lines):  # no empty row under it: the footer's rows, one of each at most, are the last of these
-            for footer in (FOOTER_HINTS, FOOTER_USING):
-                if j > i + 1 and footer.fullmatch(lines[j - 1]):
-                    j -= 1
-        if any(ln.startswith(("• ", "› ")) for ln in lines[j:]):  # history under it: a message of yours
-            return False, ""
-        if _dim(raw[i]):
-            return True, ""
-        width = max(_columns(ln) for ln in lines)  # about the pane's: Codex wraps a long line short of it
-        text = COMPOSER.sub("", lines[i], count=1)
-        for k in range(i + 1, j):  # a line Codex wrapped goes on with a space, a new line of yours with a break
-            text += (" " if _columns(lines[k - 1]) >= width - 12 else "\n") + lines[k][2:]
-        return True, text.strip()
-    return False, ""
+def _compact(lines: list[str]) -> int:
+    """Where the footer starts right under the box, with no empty row between: its model's row, and one of hints at
+    most. -1 when the pane ends in something else."""
+    at = len(lines) - (1 if lines and FOOTER_HINTS.fullmatch(lines[-1]) else 0) - 1
+    return at if at > 0 and FOOTER_USING.fullmatch(lines[at]) and lines[at - 1].strip() else -1
+
+
+def _foot(lines: list[str]) -> int:
+    """Where the rows under Codex's input box start: an empty row over them, its model, level, folder and the chat's
+    name (as many rows as they need), and a row of hints, which stands alone while Codex starts. -1 when the pane ends
+    in something else."""
+    at = len(lines)
+    while at and len(lines) - at < FOOT_REACH and (
+            re.match(r"^  \S", lines[at - 1]) or MODE_ROW.match(lines[at - 1])):
+        at -= 1
+    rows = lines[at:]
+    over = lines[at - 1] if at else "?"  # an empty row, or the box itself
+    if not rows or over.strip() and not COMPOSER.match(over) or any(_hint(ln) for ln in rows):
+        return -1
+    if USING.match(rows[0] + " ") and not re.match(r"^  (?:\$|\d+\.) ", rows[0]):
+        return at
+    return at if len(rows) == 1 and UNDER.match(rows[0]) else -1
+
+
+def _lost(lines: list[str]) -> bool:
+    """Is the pane full of a text whose first row is above it, as a long one in the box is? Not Codex's first page."""
+    rows = [ln for ln in lines[-12:] if ln.strip()]
+    return len(rows) > 7 and all(ln.startswith("  ") for ln in rows) and not any("OpenAI Codex" in ln for ln in rows)
+
+
+def _hint(row: str) -> bool:
+    """Is this the row of hints under a question or a menu ("Press enter to confirm or esc to cancel")?"""
+    return bool(re.match(r"^  ?(?:press )?(?:enter|esc|space|tab|↑/↓|y/n)\b", row, re.I)) and not UNDER.match(row) \
+        and any(h in row.lower() for h in MENU_HINTS)
+
+
+def _asks(lines: list[str]) -> bool:
+    """Does the pane end in a question or a menu of Codex's, in a form the view can't read? Its hints say so, or its
+    choices, one of them marked. A pane that shows neither may be a long message in the box: that is not a question."""
+    if any(_hint(ln) for ln in lines[-4:]):
+        return True
+    rows = [i for i in range(max(0, len(lines) - 30), len(lines)) if re.match(r"^[› ] ?\d+\. \S", lines[i])]
+    marked = [i for i in rows if lines[i].startswith("›")]
+    return bool(marked) and len(rows) > 1 and not any(ln.startswith("› ") for ln in lines[marked[-1] + 1:])
+
+
+def _choices(lines: list[str], top: int, end: int) -> bool:
+    """Is this › row the marked choice of a question of Codex's, and no list you typed? Its choices name their keys
+    ("1. Yes, proceed (y)"), or what it asks stands over them."""
+    if not re.match(r"^›\s*\d+\. ", lines[top]):
+        return False
+    asked = next((i for i in range(top - 1, -1, -1) if re.match(r"^[•›] ", lines[i])), -1)
+    return any(re.search(r"\((?:[a-z]|esc)\)$", ln) for ln in lines[top:end]) or any(
+        re.match(r"^  Would you like to ", ln) for ln in lines[asked + 1:top])
+
+
+def _box(lines: list[str]) -> tuple[int, int] | None:
+    """Codex's input box, its first row and the one after its last, or None: the › row over the rows that stand under
+    the box, with only its own lines between them."""
+    end = _compact(lines)
+    end = _foot(lines) if end < 0 else end
+    for i in range(end - 1, max(-1, end - 60), -1):
+        if re.match(r"^  (?:Would you like to |Do you want to )", lines[i]):
+            return None  # it may be a question that is still being drawn
+        if COMPOSER.match(lines[i]):
+            return None if _choices(lines, i, end) else (i, end)
+        if lines[i].strip() and not lines[i].startswith("  "):
+            return None
+    return None
+
+
+def _draft(lines: list[str], raw: list[str], where: tuple[int, int]) -> str:
+    """What is in the box, not sent; "" when it shows only its hint."""
+    top, end = where
+    if _dim(raw[top]):
+        return ""
+    width = max(_columns(ln) for ln in lines)  # about the pane's: Codex wraps a long line short of it
+    text = COMPOSER.sub("", lines[top], count=1)
+    for k in range(top + 1, end):  # a line Codex wrapped goes on with a space, a new line of yours with a break
+        text += (" " if _columns(lines[k - 1]) >= width - 12 else "\n") + lines[k][2:]
+    return text.strip()
+
+
+def _at_work(lines: list[str], top: int) -> bool:
+    """Does the row over the box say "• Working (12s • esc to interrupt)"? A narrow pane cuts it short. Messages that
+    wait may stand between."""
+    for ln in reversed(lines[max(0, top - 12):top]):
+        if ln.strip() and not ln.startswith(("  ", "• Queued ")):
+            return bool(re.match(r"^[•◦] [^(•]*\([^()]* • (?:esc to interrupt\)$|[esc to interup]*…$)", ln))
+    return False
 
 
 def parse_screen(text: str, working: bool = False) -> dict:
@@ -629,36 +665,32 @@ def parse_screen(text: str, working: bool = False) -> dict:
     while lines and not lines[-1].strip():
         lines.pop()
         raw.pop()
+    whole = lines  # with a panel at the right, as the pane has the rows: what the keys are checked against
     lines, raw, side_panel = _left_pane(lines, raw)
     panel_open = any(h in "\n".join(side_panel).lower() for h in OVERLAY_HINTS)
-    busy = working or any(STATUS.match(ln) for ln in lines[-12:])
-    options, first = _choices(lines)
+    where = _box(lines)
     ask = None
-    if options and first is not None:
-        above = [ln.strip() for ln in lines[max(0, first - 15):first]]
-        above = [ln for ln in above if ln]
-        q = next((k for k in range(len(above) - 1, -1, -1) if above[k].endswith("?")), None)
-        fallback = t("backend.chat.waitingChoice", agent="ChatGPT")
-        question = above[q] if q is not None else (above[-1] if above else fallback)
-        detail = "\n".join(above[q + 1:] if q is not None else above[:-1])[-1500:]
-        low = question.lower()
-        ask = {"question": question, "detail": detail, "options": options,
-               "permission": low.startswith(("would you like", "allow", "do you want", "approve"))}
-    up, draft = _box(lines, raw) if not ask else (False, "")
-    panel_only = not ask and panel_open  # Codex works on behind it: still busy, with Stop
-    if panel_only:
-        ask = {"question": t("backend.chat.menuOpen", agent="ChatGPT"), "detail": "", "options": [],
-               "permission": False, "menu": True}
-    if not up and not busy and _signing_in(lines):
+    if form := chat_forms.codex(whole):
+        # "GPT-6.2-Sol            Fast, go-to model ..." (a name and its note in columns): "GPT-6.2-Sol · Fast, ..."
+        options = [{**o, "label": re.sub(r"\s{2,}", " · ", o["label"])} for o in form.options(numbered=False)]
+        ask = {"question": whole[form.asked].strip(), "detail": "", "options": options, "permission": False,
+               "rows": chat_ask.rows_of(whole[form.asked:form.end]), "pane": chat_ask.rows_of(whole[form.asked:])}
+    elif not where and _asks(lines):
+        # a menu or a screen of Codex's this view can't read: say so, and the terminal answers it
+        ask = chat_view.waiting("ChatGPT", whole)
+    busy = not ask and (working or _at_work(lines, where[0] if where else len(lines)))
+    if not ask and panel_open:  # Codex works on behind it: still busy, with Stop
+        ask = {**chat_view.waiting("ChatGPT", whole), "question": t("backend.chat.menuOpen", agent="ChatGPT")}
+    up = where is not None and not ask
+    if not up and _signing_in(lines):
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="ChatGPT"), "detail": "", "options": [],
                           "permission": False, "menu": True}), "signIn": True}
-    if not ask and not up and not busy and any(h in "\n".join(lines[-4:]).lower() for h in MENU_HINTS):
-        # a menu or a screen of Codex's this view can't read: say so, and the terminal answers it
-        ask = {"question": t("backend.chat.waitingInTerminal", agent="ChatGPT"), "detail": "", "options": [],
-               "permission": False}
-    out = {"busy": busy and (not ask or panel_only), "background": False, "mode": "ask", "ask": ask,
-           "ready": up or bool(ask), "box": up and not ask, "draft": draft if up and not ask else "",
-           "using": _using(lines)}
+    out = {"busy": busy, "background": False, "mode": "ask", "ask": ask, "ready": up or bool(ask), "box": up,
+           "draft": _draft(lines, raw, where) if up else "", "using": _using(lines)}
+    if not up and not ask and _lost(lines):
+        out["lost"] = True
+    if up:  # what a message is typed into (chat_ask.guarded), with the rows under it
+        out["at"] = {"box": chat_ask.rows_of(whole[where[0]:])}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
@@ -689,9 +721,8 @@ def _using(lines: list[str]) -> dict:
 
 def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = chat_view.read_screen(ssh, session, node)
-    if res.returncode != 0 and not res.stdout:
-        return {"gone": True, "busy": False, "background": False, "mode": "ask", "ask": None, "ready": False,
-                "box": False, "draft": ""}
+    if nobody := chat_view.over(res, "ask"):
+        return nobody
     return parse_screen(res.stdout, working(session))
 
 

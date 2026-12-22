@@ -10,7 +10,9 @@ import { ConfirmDialog } from '../e/ConfirmDialog'
 import { useToast } from '../useToast'
 import { restartAgent, type Where } from './restart'
 
-export function RestartButton({ tab, who, phone = false }: { tab: Where; who: string; phone?: boolean }) {
+/** label: its words, where they aren't Restart. */
+export function RestartButton({ tab, who, phone = false, label = t('terminals.chat.restart.button') }: { tab: Where; who: string; phone?: boolean
+  label?: string }) {
   const toast = useToast()
   const [asking, setAsking] = useState(false)
   const [going, setGoing] = useState(false)
@@ -30,7 +32,7 @@ export function RestartButton({ tab, who, phone = false }: { tab: Where; who: st
     <button type="button" disabled={going} onClick={() => void restart(false)} title={t('terminals.chat.restart.tip', { who })}
       className={`flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-sm text-dim
         hover:bg-hover hover:text-text disabled:opacity-60 ${phone ? 'h-9 whitespace-nowrap active:bg-pressed' : 'h-8'}`}>
-      <RotateCw size={14} aria-hidden className={going ? 'animate-spin' : ''} /><span className="group-data-narrow/bar:sr-only">{t('terminals.chat.restart.button')}</span>
+      <RotateCw size={14} aria-hidden className={going ? 'animate-spin' : ''} /><span className="group-data-narrow/bar:sr-only">{label}</span>
     </button>
     {asking && <ConfirmDialog title={t('terminals.chat.restart.confirmTitle', { who })}
       text={t('terminals.chat.restart.confirmText')} keep={t('common.cancel')} confirm={t('terminals.chat.restart.button')}

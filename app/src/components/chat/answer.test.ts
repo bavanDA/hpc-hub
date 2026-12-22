@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { en } from '../../i18n'
 import { pressed } from './useChat'
+import { backAgain } from './AskAnswers'
+import card from './AskAnswers.tsx?raw'
 import hook from './useChat.ts?raw'
 import view from './ChatView.tsx?raw'
 
@@ -12,15 +14,24 @@ vi.mock('../../rpc', () => ({ call: vi.fn(), on: () => () => {} }))
 
 describe('picking an answer', () => {
   it('shows the pick at once, with no buttons to press again', () => {
-    expect(view).toContain('onClick={() => pick(o)}')
-    expect(view).toContain("t('terminals.chat.view.sent', { answer: answered.label })")
+    expect(card).toContain('onClick={() => pick(o)}')
+    expect(card).toContain("t('terminals.chat.view.sent', { answer: answered.label })")
     expect(en.terminals.chat.view.sent).toBe('Sent: {answer}')
-    expect(view).toMatch(/answered\?\.id === askId \? \(/)
-    expect(view).toContain('ANSWER_SHOWS_MS')  // a pick Claude never took: the buttons come back
+    expect(card).toContain('if (answered) return (')
+    expect(view).toContain('<div key={askId}')  // the next question: a card of its own, with its buttons
+  })
+
+  // on a slow link the buttons came back 6 s after the press, before it had even landed, and a second press
+  // answered the next question
+  it('gives the buttons back only when the pick landed and a later look still shows the question', async () => {
+    expect(backAgain(0, Date.now())).toBe(false)  // still on its way
+    expect(backAgain(10_000, 9_000)).toBe(false)  // the last look began before it landed
+    expect(backAgain(10_000, 11_000)).toBe(false)  // the agent may still be drawing
+    expect(backAgain(10_000, 13_000)).toBe(true)
   })
 
   it('makes the chat look again at once, then often, and never shows a screen from before the press', () => {
-    expect(hook).toContain("pressed(tab.key, () => call('chat.key'")
+    expect(hook).toContain("call<Pressed>('chat.key'")
     expect(hook).toContain('const stale = began < (acted.get(tab.key) ?? 0)')
     expect(hook).toContain('stale ? now.screen : sameScreen(now.screen, screen)')
     expect(hook).toMatch(/SOON_MS = \d+/)

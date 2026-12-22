@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from hpc_hub.agents import chat_agents, chat_agy, chat_codex, chat_view
+from hpc_hub.agents import chat_agents, chat_agy, chat_ask, chat_codex, chat_view
 from hpc_hub.api.methods import chat
 
 CLAUDE = "hpchub-claude-1700001-3f2a9c1e"
@@ -70,7 +70,8 @@ def test_a_new_chat_tells_its_folder_before_its_file_is_there(hub, monkeypatch, 
     assert asked == []
 
 
-SCREEN = {"busy": False, "background": False, "mode": "ask", "ask": None, "ready": True, "box": True, "draft": ""}
+SCREEN = {"busy": False, "background": False, "mode": "ask", "ask": None, "ready": True, "box": True, "draft": "",
+          "at": {"box": "›"}}
 
 
 def test_a_message_to_chatgpt_reads_codexs_screen_and_types_into_codex(hub, monkeypatch):
@@ -92,17 +93,41 @@ def test_chatgpt_is_named_when_a_message_cant_go(hub, monkeypatch):
     assert hub.ran == []
 
 
+def test_an_agent_that_left_only_its_shell_takes_nothing_and_continue_is_offered(hub, monkeypatch):
+    monkeypatch.setattr(chat_view, "screen", lambda *a, **k: {"ended": True, "busy": False, "box": False, "ask": None})
+    for act in (lambda: chat.send("wulver", CLAUDE, "hi"), lambda: chat.mode("wulver", CLAUDE, "plan")):
+        with pytest.raises(RuntimeError, match="Claude has ended here, so nothing was sent. Press Continue"):
+            act()
+    assert chat.stop("wulver", CLAUDE) == {"stopped": False}
+    assert chat.key("wulver", CLAUDE, "escape") == {"pressed": False} == chat.key("wulver", CLAUDE, "mode")
+    assert hub.ran == []
+
+
+def test_keys_go_only_to_a_box_that_shows(hub, monkeypatch):
+    monkeypatch.setattr(chat.time, "sleep", lambda s: None)
+    look = dict(SCREEN, busy=True, box=False)
+    del look["at"]
+    monkeypatch.setattr(chat_view, "screen", lambda *a, **k: look)
+    with pytest.raises(RuntimeError, match="Nothing was sent. Look in the terminal"):
+        chat.send("wulver", CLAUDE, "hi")
+    with pytest.raises(RuntimeError, match="not stopped"):
+        chat.stop("wulver", CLAUDE)
+    assert chat.key("wulver", CLAUDE, "mode") == {"pressed": False} and hub.ran == []
+
+
 def test_stop_and_keys_go_to_codex(hub, monkeypatch):
     question = {"question": "Run this?", "options": [{"key": "move:+1", "label": "Yes"}]}
     monkeypatch.setattr(chat_codex, "screen", lambda *a, **k: dict(SCREEN, busy=True, ask=question))
-    chat.key("wulver", CODEX, "move:+2")  # a key the question on screen doesn't have: pressed as it is
-    assert hub.ran[-1].endswith("Down Down Enter")
+    # a key the question on screen doesn't have is not pressed: it would pick something nobody saw
+    assert chat.key("wulver", CODEX, "move:+2", ask=chat_ask.ask_id(question)) == {"pressed": False, "changed": True}
+    assert hub.ran == []
     with pytest.raises(ValueError):
         chat.key("wulver", CODEX, "mode")  # Shift+Tab is Claude's
     assert chat.background("wulver", CODEX) == {"moved": False}
 
 
-PANEL = {"question": "ChatGPT has a menu open", "detail": "", "options": [], "permission": False, "menu": True}
+PANEL = {"question": "ChatGPT has a menu open", "detail": "", "options": [], "permission": False, "menu": True,
+         "pane": "› \n esc close"}
 WORKING, IDLE = dict(SCREEN, busy=True), dict(SCREEN)
 BEHIND = dict(SCREEN, busy=True, box=False, ask=PANEL)  # it works on behind its side panel
 
@@ -130,6 +155,13 @@ def test_stop_sends_no_second_esc_once_it_stopped(hub, monkeypatch):
         hub.ran.clear()
         codex(monkeypatch, hub, lambda n: after if n else BEHIND)
         assert chat.stop("wulver", CODEX) == {"stopped": True} and len(hub.ran) == 1
+
+
+def test_stop_presses_nothing_on_a_screen_that_keeps_changing(hub, monkeypatch):
+    codex(monkeypatch, hub, lambda n: BEHIND)
+    monkeypatch.setattr(chat_ask, "press", lambda ssh, line: False)
+    with pytest.raises(RuntimeError, match="not stopped"):
+        chat.stop("wulver", CODEX)
 
 
 def test_stop_gives_up_after_a_few_escs_and_says_it_goes_on(hub, monkeypatch):
@@ -189,6 +221,21 @@ def test_antigravity_modes_switch_on_its_own_screen(hub, monkeypatch):
 
 
 def test_an_agy_question_is_answered_with_its_number(hub, monkeypatch):
-    monkeypatch.setattr(chat_agy, "screen", lambda *a, **k: {"ask": {"question": "Allow?", "options": []}})
-    chat.key("wulver", AGY, "2", "n0042")
+    question = {"question": "Allow?", "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "No"}],
+                "pane": "Allow?"}
+    monkeypatch.setattr(chat_agy, "screen", lambda *a, **k: {"ask": question})
+    chat.key("wulver", AGY, "2", "n0042", ask=chat_ask.ask_id(question))
     assert hub.ran[-1].startswith("ssh") and hub.ran[-1].endswith(" 2'")
+
+
+def test_a_yes_to_a_question_whose_whole_text_was_found_since_asks_to_read_it_first(hub, monkeypatch):
+    part = {"question": "Do you want to proceed?", "rows": "Do you want to proceed?\n1. Yes\n2. No", "permission": True,
+            "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "No"}]}
+    whole = {**part, "call": "echo first\necho last"}
+    monkeypatch.setattr(chat_agy, "screen", lambda *a, **k: {"ask": whole})
+    with pytest.raises(RuntimeError, match="More of this question shows now"):
+        chat.key("wulver", AGY, "1", ask=chat_ask.ask_id(part))
+    assert hub.ran == []
+    other = {**part, "rows": "Do you want to go on?\n1. Yes\n2. No"}
+    assert chat.key("wulver", AGY, "1", ask=chat_ask.ask_id(other)) == {"pressed": False, "changed": True}
+    assert chat.key("wulver", AGY, "2", ask=chat_ask.ask_id(part)) == {"pressed": True}

@@ -12,10 +12,12 @@ import base64
 import json
 import re
 import shlex
+import unicodedata
 
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
+from . import chat_ask, chat_forms, chat_live
 
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
@@ -422,51 +424,16 @@ def using(lines: list[dict]) -> dict:
 
 # -- what waits on you, from the screen -----------------------------------------------------------------
 
-OPTION = re.compile(r"^[\s│|]*([❯›]\s*)?(\d)\.\s+(.+?)\s*[│|]?\s*$")
 BOX = " │|─╭╮╰╯╌┄┈"  # frames and dividers around Claude's questions, never part of what they say
-POINTED = re.compile(r"^(\s*)❯ +(?:✔ +)?(\S.*)$")  # "❯ ✔ Auto", and "❯   Light mode" (room kept for the ✔)
-CHECKED = re.compile(r"^(\s*)✔ ")  # the setting in use now, on a row the cursor isn't on
-TITLE = re.compile(r"^(choose|select|pick)\b", re.I)
-
-
-def _arrow_menu(lines: list[str], boxless: bool = False) -> tuple[list[dict], int | None]:
-    """A menu without numbers ("❯ No, exit / Yes, I trust this folder"): its choices in a column, ❯ on the picked
-    one, and "Enter to confirm" under them. Each choice's key moves to it and presses Enter (move:+1, move:-2).
-    Your own message echoed in the history ("❯ fix the plot") has neither neighbours nor that line.
-    Claude's first start asks for a text style with no such line ("❯ ✔ Auto (match terminal)", a preview under it;
-    2026-12-01 report: the Chat view showed nothing): with no input box on screen, a ✔ on the setting in use or a
-    "Choose ..." title above makes it a menu too."""
-    bottom = [CHECKED.sub(lambda c: c.group(1) + "  ", ln) for ln in lines[-40:]]
-    start = len(lines) - len(bottom)
-    for i, ln in enumerate(bottom):
-        m = POINTED.match(ln)
-        if not m:
-            continue
-        indent = m.start(2)
-        top = i
-        while top > 0 and bottom[top - 1].startswith(" " * indent) and bottom[top - 1].strip() \
-                and not bottom[top - 1].startswith(" " * (indent + 1)):
-            top -= 1
-        end = i + 1
-        while end < len(bottom) and bottom[end].startswith(" " * indent) and bottom[end].strip() \
-                and not bottom[end].startswith(" " * (indent + 1)):
-            end += 1
-        below = " ".join(bottom[end:end + 3]).lower()
-        if end - top < 2:
-            continue
-        if "enter to confirm" not in below:
-            checked = any("✔" in lines[start + j] for j in range(top, end))
-            titled = any(TITLE.match(t.strip()) for t in bottom[max(0, top - 4):top])
-            if not (boxless and (checked or titled)):
-                continue
-        options = [{"key": f"move:{j - i:+d}", "label": ("".join(bottom[j][indent:]) if j != i else m.group(2)).strip()}
-                   for j in range(top, end)]
-        return options, start + top
-    return [], None
 # the input box's edges: a rule across the pane, or the rounded box of older Claudes ("╰────╯")
 # Recent Claudes write the session's name into the top one ("───── Claude · Kpath ─"; 2026-11-23, the owner's
 # laptop: with it, the box wasn't found and sending said Claude was still starting)
 EDGE = re.compile(r"^\s*[╭┌╰└]?─{20,}[╮┐╯┘]?\s*$|^\s*[╭┌]?─{10,} [^─]{1,60} ─+[╮┐]?\s*$")
+
+
+def _edges(lines: list[str]) -> list[int]:
+    """The rows drawn from the pane's edge."""
+    return [i for i, ln in enumerate(lines) if EDGE.match(ln) and not ln[0].isspace()]
 
 
 STATUS_WORDS = ("shift+tab", "for shortcuts", "mode on", "accept edits", "bypass permissions", "esc to interrupt")
@@ -475,7 +442,7 @@ STATUS_WORDS = ("shift+tab", "for shortcuts", "mode on", "accept edits", "bypass
 def _status_line(lines: list[str]) -> str | None:
     """The rows under Claude's input box, where it says its mode; None while there is no input box (Claude is
     still starting, or a question takes its place). Only these rows: the answer above may mention "plan mode"."""
-    edges = [i for i, ln in enumerate(lines) if EDGE.match(ln)]
+    edges = _edges(lines)
     if len(edges) < 2 or len(lines) - edges[-1] > 5:
         return None
     below = "\n".join(lines[edges[-1] + 1:]).lower()
@@ -491,19 +458,42 @@ BOX_PROMPT = re.compile(r"^\s*│?\s*[❯>](?:[ \u00a0]|$)")  # also inside the 
 BOX_REACH = 30  # rows under the box at most: Claude may list its background tasks or agents there
 
 
+def _columns(row: str) -> int:
+    """The columns a row takes on the pane: two for a wide sign, none for a mark, a joiner or a direction."""
+    return sum(0 if unicodedata.category(c) in ("Mn", "Me", "Cf") else 2 if unicodedata.east_asian_width(c) in "WF"
+               else 1 for c in row)
+
+
+# the box's upper edge with the chat's name in it: "──────── Fix the parser ─". A long name leaves no line before it
+NAMED = re.compile(r"^(?:─+ | )\S.* ─$")
+
+
+def _box_top(row: str, bottom: str) -> bool:
+    """Is row the upper edge of the box whose lower one is bottom? As wide as it, a name in it or not. The terminal and
+    Claude count some emoji (joined ones, "❤️") differently, so for each of those it may be off by two."""
+    if row == bottom or len(row) == len(bottom) and EDGE.match(row):
+        return True
+    unsure = 2 * (row.count("\ufe0f") + row.count("\u200d"))
+    return bool(NAMED.match(row)) and abs(_columns(row) - _columns(bottom)) <= unsure
+
+
 def _box_rows(lines: list[str]) -> tuple[int, int] | None:
-    """Where Claude's input box is (its two edges), or None. Found by the words under it, or else by its shape: two
-    edges with the prompt right under the first. Some Claudes leave nothing under the box once text is in it, others
-    list background tasks there (2026-11-23 reports: "Claude is still starting" hours after it started)."""
-    edges = [i for i, ln in enumerate(lines) if EDGE.match(ln)]
-    if len(edges) >= 2 and _status_line(lines) is not None:
-        return edges[-2], edges[-1]
-    for k in range(len(edges) - 1, 0, -1):  # the lowest pair of edges around the prompt
-        top, bottom = edges[k - 1], edges[k]
+    """Where Claude's input box is (its two edges), or None. Found by its shape: two
+    edges of one width from the pane's edge on, with the prompt right under the first. Some Claudes leave nothing
+    under the box once text is in it, others list background tasks there (2026-11-23 reports: "Claude is still
+    starting" hours after it started)."""
+    edges = _edges(lines)
+    under = lines[edges[-1] + 1:] if edges else []
+    if chat_forms.waits(under) or any(chat_forms.DOTS.match(ln) or chat_forms.hint_row(ln) for ln in under):
+        return None  # a question stands under it, in its place
+    for bottom in reversed(edges):  # the lowest pair of edges around the prompt
         if len(lines) - bottom > BOX_REACH:
             break
-        if bottom - top >= 2 and BOX_PROMPT.match(lines[top + 1]):
-            return top, bottom
+        for top in range(bottom - 1, -1, -1):
+            if top < bottom - 1 and BOX_PROMPT.match(lines[top + 1]) and _box_top(lines[top], lines[bottom]):
+                return top, bottom
+            if top in edges:
+                break
     return None
 
 
@@ -600,39 +590,25 @@ def _draft(lines: list[str], raw: list[str]) -> str:
 
 # the hints under a menu of Claude's own (/auto-mode-setup, /config, /permissions...) that has no numbered choices
 MENU_HINTS = ("esc to cancel", "to navigate", "space to toggle", "esc to close", "esc to exit", "enter to select",
-              "enter to confirm", "esc to go back")
+              "enter to confirm", "esc to go back", "enter to continue")
+
+
+def waiting(agent: str, lines: list[str]) -> dict:
+    """An agent asks something in a form the view doesn't know: no choices, the terminal answers it."""
+    return {"question": t("backend.chat.waitingInTerminal", agent=agent), "detail": "", "options": [],
+            "permission": False, "menu": True, "pane": chat_ask.rows_of(lines[-30:])}  # Esc goes to these rows only
 
 
 def _terminal_menu(lines: list[str]) -> dict | None:
-    """A menu the view can't answer for you, taking the input box's place: its title, and no choices, so the view
-    says it is open and offers the terminal or Esc (2026-11-30 report: /auto-mode-setup was open, and sending
+    """Something in the input box's place the view has no form for: no choices, and in the view's own words, so it
+    says that it is open and offers the terminal or Esc (2026-11-30 report: /auto-mode-setup was open, and sending
     said only "Claude is still starting or has a menu open")."""
-    bottom = lines[-30:]
-    hint = next((i for i in range(len(bottom) - 1, max(-1, len(bottom) - 6), -1)
-                 if any(h in bottom[i].lower() for h in MENU_HINTS)), None)
-    if hint is None:
-        return None
-    rule = max((i for i in range(hint) if EDGE.match(bottom[i])), default=-1)
-    above = [ln.strip(BOX) for ln in bottom[rule + 1:hint]]
-    above = [ln for ln in above if ln]
-    title = next((ln for ln in above if ln.endswith("?")), above[0] if above else "")
-    return {"question": title or t("backend.chat.menuOpen", agent="Claude"), "detail": "", "options": [],
-            "permission": False, "menu": True}
-
-
-def _press_enter(lines: list[str]) -> dict | None:
-    """A page of Claude's first start that waits for Enter ("Security notes: ... Press Enter to continue"): one
-    choice, Continue, so the Chat view isn't stuck on "starting"."""
-    bottom = [ln.strip(BOX) for ln in lines[-30:]]
-    hint = next((i for i in range(len(bottom) - 1, max(-1, len(bottom) - 6), -1)
-                 if "press enter to continue" in bottom[i].lower()), None)
-    if hint is None:
-        return None
-    rule = max((i for i in range(hint) if EDGE.match(lines[len(lines) - len(bottom) + i])), default=-1)
-    said = [ln.strip() for ln in bottom[rule + 1:hint] if ln.strip()]
-    title = said[0] if said else t("backend.chat.waiting", agent="Claude")
-    return {"question": title, "detail": "\n".join(said[1:])[-1500:],
-            "options": [{"key": "enter", "label": t("backend.chat.continue")}], "permission": False}
+    if any(h in ln.lower() for ln in lines[-6:] for h in MENU_HINTS):
+        title = lines[max((i for i, ln in enumerate(lines) if chat_forms.EDGE.match(ln)), default=-2) + 1:][:1]
+        named = title and chat_forms.CLAUDE_MENUS.match(title[0])
+        return {**waiting("Claude", lines), "question": named.group(1) if named else
+                t("backend.chat.menuOpen", agent="Claude")}
+    return waiting("Claude", lines) if chat_forms.waits(lines[-30:]) else None
 
 
 # Claude's sign-in pages (first start, or /login): its link and a box for the code, which only the terminal can work
@@ -645,6 +621,62 @@ def _signing_in(lines: list[str]) -> bool:
     switch from chat to terminal": the view said only that Claude was still starting)."""
     bottom = "\n".join(lines[-30:]).lower()
     return any(words in bottom for words in SIGN_IN)
+
+
+def _unframed(ln: str) -> str:
+    """A row of a question without Claude's frame around it, its own indent kept."""
+    return ln.strip(BOX) if ln.startswith("│") else re.sub(r"^ ?(?:│ ?)?", "", ln).rstrip()
+
+
+def _question(lines: list[str], form: chat_forms.Form) -> dict:
+    """What a form asks, all of it that the pane shows: {question, detail, options, permission, rows, pane} and, with
+    rows missing, cut (how many; -1: some) and what chat_ask needs to find them."""
+    start, cut, opened = form.edge + 1, 0, 0
+    if form.kind in ("permission", "plan"):
+        # the line it starts under, as wide as the one under what Claude wants to do (a plan has a third one)
+        width = len(lines[form.edge])
+        above = [i for i in range(form.edge) if len(lines[i]) == width]
+        rule = max((i for i in above if chat_forms.EDGE.match(lines[i])), default=-1)
+        start, cut = (0, form.more) if form.more else (rule + 1, 0) if rule >= 0 else (0, -1)
+        opened = next((i + 1 for i in above if i >= start and chat_forms.DOTS.match(lines[i])), start)
+    options = form.options(form.kind not in ("trust", "theme"))
+    if form.write_in:
+        options[-2 if form.go_on else -1]["type"] = True
+    said = [i for i in range(start, form.first) if lines[i].strip(BOX)]
+    if form.kind in ("ask", "send"):
+        said = said[1:]  # its title
+    if form.kind == "send":
+        question, detail = t("backend.chat.sendAnswers"), "\n".join(lines[i].strip() for i in said)
+    elif form.kind == "ask":
+        question, detail = " ".join(lines[i].strip() for i in said), ""
+    else:
+        end = form.first if form.kind == "permission" else form.asked + 1
+        if form.kind == "trust":  # its question ends in the row with the question mark
+            end = next(i for i in range(form.asked, form.first) if "?" in lines[i]) + 1
+        asked = [i for i in said if form.asked <= i < end]
+        question = " ".join(lines[i].strip() for i in asked)
+        detail = "\n".join(_unframed(lines[i]) for i in said
+                           if i not in asked and (form.kind != "trust" or i < form.asked))
+    ask = {"question": question, "detail": detail, "options": options, "marked": form.marked,
+           "permission": form.kind in ("permission", "plan"), "pane": chat_ask.rows_of(lines[start:]),
+           "rows": chat_ask.rows_of(lines[start:form.end] if cut <= 0 else lines[start:])}
+    if cut:
+        end = next((i for i in range(form.edge, start, -1) if chat_forms.DOTS.match(lines[i])), form.edge)
+        plan = re.search(r"([\w-]+\.md) · ", "\n".join(lines[form.end:]))
+        ask.update(cut=cut, body=lines[opened if opened <= end else start:end], width=len(lines[form.edge]),
+                   under=[_unframed(ln) for ln in lines[end:form.asked] if ln.strip(BOX)],
+                   planFile=plan.group(1) if plan else "")
+    return ask
+
+
+def _mode(status: str) -> str:
+    """The permission mode the row under the box names; "" when it names none (a notice takes its place now and then:
+    "! 14 new features"): the view then says none, never a wrong one."""
+    words = status.lower()
+    if re.search(r"\bon\b", words) and (named := next((m for w, m in MODES if w in words), "")):
+        return named
+    plain = "manual mode" in words or "for shortcuts" in words or words.strip().startswith("esc to interrupt")
+    return "ask" if plain else ""
 
 
 MODES = (("accept edits", "edits"), ("plan mode", "plan"), ("auto mode", "auto"), ("bypass permissions", "auto"),
@@ -753,62 +785,41 @@ def parse_screen(text: str) -> dict:
     tail = "\n".join(lines[-6:]).lower()
     where = _box_rows(lines)
     # the mode is in the row under the box (more rows may follow: tasks, agents, notices)
-    status = _status_line(lines) if where is None else "\n".join(lines[where[1] + 1:where[1] + 3]).lower()
-    words_from = status if status is not None else tail  # no input box: the old guess from the last rows
-    mode = next((m for words, m in MODES if words in words_from and "on" in words_from), "ask")
-    busy = "esc to interrupt" in tail
+    status = _status_line(lines) if where is None else "\n".join(lines[where[1] + 1:where[1] + 3])
+    # the rows under the box say so
+    working = next((i for i in range(where[1] + 1, len(lines)) if "esc to interrupt" in lines[i].lower()), None) \
+        if where else None
+    busy = working is not None
     ask = None
-    options: list[dict] = []
-    first, marked = None, False
-    for i, ln in enumerate(lines[-40:]):  # a menu sits at the bottom of the screen
-        i += max(0, len(lines) - 40)
-        m = OPTION.match(ln)
-        if m and int(m.group(2)) == len(options) + 1:
-            if not options:
-                first = i
-            options.append({"key": m.group(2), "label": m.group(3).strip()})
-            marked = marked or bool(m.group(1))
-        elif m and m.group(2) == "1":  # a new list starts
-            first, marked = i, bool(m.group(1))
-            options = [{"key": "1", "label": m.group(3).strip()}]
-        elif options and ln.strip(" │|─╭╮╰╯") and not ln.startswith(("   ", "│  ")):
-            if len(options) >= 2 and marked:
-                break
-            options, first, marked = [], None, False
-        elif options and ln.strip(" │|─╭╮╰╯"):  # a choice's text going on to the next line
-            options[-1]["label"] += " " + ln.strip(" │|")
-    # only a real menu: Claude marks the picked choice with ❯ (a numbered list in its answer has no mark)
-    if not (len(options) >= 2 and marked and first is not None):
-        options, first = _arrow_menu(lines, boxless=where is None and not busy)
-    if len(options) >= 2 and first is not None:
-        above = [ln.strip(BOX) for ln in lines[max(0, first - 12):first]]
-        above = [ln for ln in above if ln]
-        q = next((i for i in range(len(above) - 1, -1, -1) if above[i].endswith("?")), None)
-        if q is None:  # "Is this a project you trust? (Like your own code…)": the question sits inside the line
-            q = next((i for i in range(len(above) - 1, -1, -1) if "?" in above[i]), None)
-        titled = None
-        if q is None:  # "Choose the text style that looks best with your terminal" (Claude's first start)
-            q = titled = next((i for i in range(len(above) - 1, -1, -1) if TITLE.match(above[i].strip())), None)
-        fallback = t("backend.chat.waitingChoice", agent="Claude")
-        question = above[q] if q is not None else (above[-1] if above else fallback)
-        # a "Choose ..." title says more under it ("To change this later, run /theme"); above it is the welcome art
-        said = above[q + 1:] if titled is not None else above[:q] if q is not None else above[:-1]
-        detail = "\n".join(ln for ln in said if ln.strip(BOX))[-1500:]
-        ask = {"question": question, "detail": detail, "options": options,
-               "permission": question.lower().startswith("do you want")}
+    # Claude's transcript (Ctrl+O) over the chat, maybe with a question waiting under it: nothing here is a menu
+    transcript = where is None and "showing detailed transcript" in tail
+    form = None if transcript else chat_forms.claude([ln.replace("\u00a0", " ") for ln in lines])
+    if form:
+        ask = _question(lines, form)
+    # a question says nothing of the mode ("switch to accept edits" is one of its choices)
+    mode = "" if ask or transcript else _mode(status if status is not None else tail)
+    if transcript:
+        ask = {"question": t("backend.chat.menuOpen", agent="Claude"), "detail": "", "options": [],
+               "permission": False, "menu": True, "pane": chat_ask.rows_of(lines[-30:])}
     # ready: Claude's input box is up (it has started); until then the window says it is starting
     up = where is not None
-    if ask is None and not up and not busy:
-        ask = _press_enter(lines) or _terminal_menu(lines)
-    if not up and not busy and _signing_in(lines):  # the view goes to the terminal, where the sign-in is done
+    if ask is None and not up:
+        ask = _terminal_menu(lines)
+    if not up and _signing_in(lines):  # the view goes to the terminal, where the sign-in is done
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="Claude"), "detail": "", "options": [],
                           "permission": False, "menu": True}), "signIn": True}
-    ready = up or "shift+tab" in tail or "for shortcuts" in tail
-    box = up and not ask
+    box = ready = up and not ask
     # a shell command Claude runs now can go on in the background (Ctrl+B), as Claude says under it
     background = busy and not ask and "to run in background" in "\n".join(lines[-40:]).lower()
     out = {"busy": busy and not ask, "background": background, "mode": mode, "ask": ask, "ready": ready, "box": box,
            "draft": _draft(lines, raw) if box else "", "agents": working_agents(lines[where[1] + 1:]) if where else []}
+    if not up and not ask and any(re.match(r"^─{20,}$", ln) for ln in lines[-5:]):
+        out["lost"] = True  # the box's lower edge without the rest: a long text in it, or its shell mode ("!")
+    if where and box:  # what a message, or a switch of the mode, is typed into (chat_ask.guarded)
+        out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]),
+                     "foot": chat_ask.rows_of(lines[where[1]:where[1] + 2])}
+        if working is not None:  # what Esc goes to, to stop it
+            out["at"]["busy"] = chat_ask.rows_of(lines[where[0]:working + 1])
     if warn := limit_warning(lines):
         out["warning"] = warn
     return out
@@ -816,7 +827,7 @@ def parse_screen(text: str) -> dict:
 
 def screen_line(session: str) -> str:
     # -e: with its colours, so Claude's dim hint in an empty box isn't taken for something you typed
-    return f"tmux capture-pane -p -e -t {shlex.quote(session + ':')} 2>/dev/null"
+    return chat_live.with_look(session, f"tmux capture-pane -p -e -t {shlex.quote(session + ':')} 2>/dev/null")
 
 
 def read_screen(ssh: SshMaster, session: str, node: str = ""):
@@ -824,22 +835,34 @@ def read_screen(ssh: SshMaster, session: str, node: str = ""):
     return tmux.read_on(ssh, node, screen_line(session))
 
 
+def over(res, mode: str = "") -> dict | None:
+    """What screen() says when nobody is there: gone: the session itself; ended: only the agent, whose last screen may
+    still show (any agent's). None while it runs."""
+    gone = res.returncode != 0 and not res.stdout
+    if not gone and not chat_live.ended(res):
+        return None
+    return {"gone" if gone else "ended": True, "busy": False, "background": False, "mode": mode, "ask": None,
+            "ready": False, "box": False, "draft": ""}
+
+
 def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = read_screen(ssh, session, node)
-    if res.returncode != 0 and not res.stdout:
-        return {"gone": True, "busy": False, "background": False, "mode": "ask", "ask": None, "ready": False,
-                "box": False, "draft": ""}
+    if nobody := over(res):
+        return nobody
     got = parse_screen(res.stdout)
     if not got["ready"]:
         got["shape"] = shape(res.stdout)
+    if (got["ask"] or {}).get("cut"):
+        got["ask"] = chat_ask.complete(ssh, session, tag_of(session), got["ask"])
     return got
 
 
 # keys the view may press: an answer's number, Escape (stop Claude, or say no), Enter, Shift+Tab (next mode)
+# empty: what is written in a choice goes
 # background: Ctrl+B, a running shell command goes on in the background (Claude asks twice in tmux, for tmux eats
 # the first; sent straight to the pane, once is enough)
 KEYS = {**{str(n): str(n) for n in range(1, 10)}, "escape": "Escape", "enter": "Enter", "mode": "BTab",
-        "background": "C-b",
+        "background": "C-b", "empty": "C-e C-u",
         **{f"mode:{n}": " ".join(["BTab"] * n) for n in range(1, 4)}}  # several presses at once
 
 

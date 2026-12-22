@@ -54,6 +54,13 @@ describe('where Restart is offered', () => {
     expect(out).toContain('>Restart</span></button>')
     expect(out).toContain('title="Restart ChatGPT here and continue this chat"')
   })
+
+  it('says Continue where the agent has ended and its session goes on', () => {
+    expect(renderToStaticMarkup(<RestartButton tab={TAB} who="Claude" label="Continue" />)).toContain('>Continue</span></button>')
+    expect(view).toContain("{offersRestart(tab, over) && <RestartButton tab={tab} who={who} phone={phone} label={t('common.continue')} />}")
+    expect(view).toContain('{screen?.ended && !over && (')
+    expect(en.terminals.chat.view.agentEnded).toBe('{who} has ended here. Your chat is kept.')
+  })
 })
 
 describe('a press', () => {

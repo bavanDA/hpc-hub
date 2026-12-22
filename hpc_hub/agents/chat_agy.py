@@ -19,7 +19,7 @@ import shlex
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
-from . import chat_view
+from . import chat_ask, chat_forms, chat_view
 
 NAME = "Antigravity"
 MODES = True  # Shift+Tab goes through its modes in Claude's order: default, accept-edits, plan (and auto)
@@ -320,13 +320,11 @@ def events(lines: list[dict], cid: str = "") -> list[dict]:
 
 # -- what waits on you, from the screen -----------------------------------------------------------------
 
-# a choice in agy's menus: "> 1. Yes, run command" (the picked one), "  2. ..."; or without numbers ("> Yes, I trust
-# this folder"), with "↑/↓ Navigate · enter ..." under them
-CHOICE = re.compile(r"^(\s*)(>\s)?\s*(?:(\d)\.\s+)?(\S.*?)\s*$")
 HINT = "navigate"
 RULE = re.compile(r"^\s*─{20,}\s*$")
 FOOTER_MODES = (("accept-edits", "edits"), ("plan", "plan"), ("auto", "auto"))
 BUSY = ("esc to cancel", "esc to interrupt")
+FOOTER = re.compile(r"^(?:\? for shortcuts|esc to cancel|esc to interrupt)(?:\s{3,}|$)", re.I)  # under its input box
 # Antigravity's sign-in and first-start onboarding screens: the Chat view switches to the terminal (signIn.ts)
 SIGN_IN = (
     "you are currently not signed in",
@@ -345,45 +343,16 @@ def _signing_in(lines: list[str]) -> bool:
     return any(words in bottom for words in SIGN_IN)
 
 
-def _menu(lines: list[str], use_move: bool = False) -> tuple[list[dict], int | None]:
-    """The menu at the bottom: its choices (keys: the number, or move:+N for one without numbers or sign-in menus
-    where agy requires Enter instead of digit shortcuts) and its first row."""
-    hint = next((i for i in range(len(lines) - 1, max(-1, len(lines) - 8), -1) if HINT in lines[i].lower()
-                 and "↑" in lines[i]), None)
-    if hint is None:
-        return [], None
-    end = hint
-    while end > 0 and not lines[end - 1].strip():
-        end -= 1
-    top = end
-    while top > 0 and lines[top - 1].strip() and CHOICE.match(lines[top - 1]) \
-            and (lines[top - 1].startswith("  ") or lines[top - 1].lstrip().startswith(">")):
-        top -= 1
-    rows = [m for m in (CHOICE.match(ln) for ln in lines[top:end]) if m]
-    numbered = any(m.group(3) for m in rows)
-    choices: list[list] = []  # [label, picked]
-    for m in rows:
-        if numbered and not m.group(3) and choices:  # a long choice going on to the next row
-            choices[-1][0] += " " + m.group(4)
-        else:
-            choices.append([m.group(4), bool(m.group(2))])
-    marked = next((k for k, c in enumerate(choices) if c[1]), None)
-    if len(choices) < 2 or marked is None:
-        return [], None
-    # numbers pick a choice at once in agy's chat prompts; sign-in & unnumbered menus need arrows + Enter
-    return [{"key": str(k + 1) if (numbered and not use_move) else f"move:{k - marked:+d}", "label": c[0]}
-            for k, c in enumerate(choices)], top
-
-
 def _box(lines: list[str]) -> tuple[int, int] | None:
-    rules = [i for i, ln in enumerate(lines) if RULE.match(ln)]
-    for k in range(len(rules) - 1, 0, -1):
-        top, bottom = rules[k - 1], rules[k]
-        if len(lines) - bottom > 4:
-            break
-        if bottom - top >= 2 and re.match(r"^\s*>(?:\s|$)", lines[top + 1]):
-            return top, bottom
-    return None
+    """agy's input box, its two rules: drawn from the pane's edge, of one length, the prompt right under the first and
+    its own footer under the last."""
+    rules = [i for i, ln in enumerate(lines) if RULE.match(ln) and not ln[0].isspace()]
+    if len(rules) < 2 or not 1 <= len(lines) - 1 - rules[-1] <= 3 or not FOOTER.match(lines[-1]):
+        return None
+    top, bottom = rules[-2:]
+    if bottom - top < 2 or len(lines[top]) != len(lines[bottom]) or not re.match(r"^>(?:\s|$)", lines[top + 1]):
+        return None
+    return top, bottom
 
 
 def parse_screen(text: str) -> dict:
@@ -393,27 +362,29 @@ def parse_screen(text: str) -> dict:
     while lines and not lines[-1].strip():
         lines.pop()
     footer = lines[-1].lower() if lines else ""
-    busy = any(w in footer for w in BUSY)
     left = re.split(r"\s{3,}", footer.strip(), maxsplit=1)
     right = left[-1] if len(left) > 1 else ""
     mode = next((m for word, m in FOOTER_MODES if right.startswith(word + " ")), "ask")
     where = _box(lines)
     up = where is not None
-    signing = not up and not busy and _signing_in(lines)
+    busy = up and footer.startswith(BUSY)
+    signing = not up and _signing_in(lines)
     ask = None
-    options, first = _menu(lines, use_move=signing)
-    if options and first is not None:
-        # what it asks starts under the rule of its panel ("Command", "Question"); a menu without one, 10 rows up
-        panel = next((k for k in range(first - 1, max(-1, first - 30), -1) if RULE.match(lines[k])), None)
-        above = [ln.strip() for ln in lines[panel + 1 if panel is not None else max(0, first - 10):first]]
-        above = [ln for ln in above if ln and ln != "Accessing workspace:"]
-        q = next((k for k in range(len(above) - 1, -1, -1) if above[k].endswith("?")), None)
-        fallback = t("backend.chat.waitingChoice", agent="Antigravity")
-        question = above[q] if q is not None else (above[-1] if above else fallback)
-        question = re.sub(r"^Question \d+/\d+:\s*", "", question)
-        detail = "\n".join(above[:q] if q is not None else above[:-1])
-        permission = "permission" in detail.lower() or question.lower().startswith(("run this", "allow", "do you"))
-        ask = {"question": question, "detail": detail[-1500:], "options": options, "permission": permission}
+    if form := chat_forms.agy(lines):
+        start = form.edge + 1
+        said = [i for i in range(start, form.first) if lines[i].strip()]
+        asked = [i for i in said if i >= form.asked] if form.kind != "trust" else [form.asked]
+        question = re.sub(r"^Question \d+/\d+:\s*", "", " ".join(lines[i].strip() for i in asked))
+        # (a folder's question says more after it, about Antigravity)
+        said = [i for i in said if i < form.asked]
+        detail = "\n".join(lines[i].strip() for i in said)
+        ask = {"question": question, "detail": detail, "options": form.options(form.kind != "trust"),
+               "permission": form.kind != "question", "rows": chat_ask.rows_of(lines[start:form.end]),
+               "pane": chat_ask.rows_of(lines[start:])}
+        if ask["permission"] and chat_ask.trimmed(detail):
+            ask["cut"] = -1  # agy left some out (Ctrl+G there shows it)
+    elif not up and (chat_forms.waits(lines[-30:]) or any(HINT in ln.lower() and "↑" in ln for ln in lines[-8:])):
+        ask = chat_view.waiting("Antigravity", lines)
     if signing:  # sign-in or first-start onboarding: Chat view switches to the terminal
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="Antigravity"), "detail": "", "options": [],
                           "permission": False, "menu": True}), "signIn": True}
@@ -424,6 +395,9 @@ def parse_screen(text: str) -> dict:
         draft = "\n".join([re.sub(r"^\s*>\s?", "", rows[0])] + [r[2:] for r in rows[1:]]).strip()
     out = {"busy": busy and not ask, "background": False, "mode": mode, "ask": ask, "ready": up or bool(ask),
            "box": up and not ask, "draft": draft}
+    if up and not ask:  # what keys go to (chat_ask.guarded)
+        out["at"] = {"box": chat_ask.rows_of(lines[top:bottom + 1]), "foot": chat_ask.rows_of(lines[bottom:]),
+                     "busy": chat_ask.rows_of(lines[top:])}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
     return out
@@ -431,9 +405,8 @@ def parse_screen(text: str) -> dict:
 
 def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = chat_view.read_screen(ssh, session, node)
-    if res.returncode != 0 and not res.stdout:
-        return {"gone": True, "busy": False, "background": False, "mode": "ask", "ask": None, "ready": False,
-                "box": False, "draft": ""}
+    if nobody := chat_view.over(res, "ask"):
+        return nobody
     got = parse_screen(res.stdout)
     if not got["ready"]:
         got["shape"] = chat_view.shape(res.stdout)

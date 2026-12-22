@@ -6,6 +6,7 @@ import { call } from '../../rpc'
 import { chatRead } from '../terminals/pageBar'
 import type { Tab } from '../terminals/tabs'
 import { chatAgentOf } from './agents'
+import type { Pressed } from './AskAnswers'
 import { COMMANDS, type BeforeAnswer, type Mode, type ReadAnswer, type Screen } from './model'
 import { empty, merge, older, sameScreen, type State } from './state'
 
@@ -16,12 +17,15 @@ const EVERY_MS = 1500
 const SOON_MS = 250
 const SOON_FOR_MS = 4000
 const acted = new Map<string, number>()  // tab key -> when you last pressed something
+const looks = new Map<string, number>()  // tab key -> when the look behind the screen shown now began
 const soonUntil = new Map<string, number>()
 const kicks = new Map<string, () => void>()  // tab key -> look now
 const NEW_FILE_MS = 60_000  // after /clear, how long a newer file in the folder is taken as this chat's
 const reading = new Set<string>()  // tab keys reading back from before their first event, one read at a time
 
 const states = new Map<string, State>()
+
+export const lookBegan = (key: string) => looks.get(key) ?? 0
 
 export const chatState = (key: string) => {
   let s = states.get(key)
@@ -44,26 +48,45 @@ export function useChat(tab: Tab, shown: boolean) {
     let busy = false
     let again = false
     let first = true
+    let looking = false
+    let lookAgain = false
+    // the screen and the conversation each show as they land: a long read never holds back what waits on you
+    const look = async () => {
+      if (looking) { lookAgain = true; return }
+      looking = true
+      try {
+        do {
+          lookAgain = false
+          const began = Date.now()
+          const screen = await call<Screen>('chat.screen', { cluster: tab.cluster, session: tab.session, node: tab.node })
+          if (stop) return
+          const stale = began < (acted.get(tab.key) ?? 0)  // the screen from before your press: not that one
+          const now = chatState(tab.key)
+          const shows = stale ? now.screen : sameScreen(now.screen, screen)
+          if (!stale) looks.set(tab.key, began)
+          if (shows !== now.screen) put({ ...now, screen: shows })
+        } while (lookAgain)
+      } finally { looking = false }
+    }
     const tick = async () => {
-      if (busy) { again = true; return }  // one look at a time; a press during one asks for another right after
+      if (busy) { again = true; void look().catch(() => {}); return }  // quiet: the next look says it; a press during a read: the screen at once
       busy = true
-      const began = Date.now()
       const s = chatState(tab.key)
       const since = s.since && Date.now() - s.since < NEW_FILE_MS ? s.since / 1000 : 0
       try {
-        const [r, screen] = await Promise.all([
-          call<ReadAnswer>('chat.read', { cluster: tab.cluster, session: tab.session, file: s.file,
-            offset: s.offset, since, node: tab.node }),  // node: Antigravity's chat is read where it runs
-          call<Screen>('chat.screen', { cluster: tab.cluster, session: tab.session, node: tab.node }),
-        ])
+        const read = async () => {
+          const r = await call<ReadAnswer>('chat.read', { cluster: tab.cluster, session: tab.session, file: s.file,
+            offset: s.offset, since, node: tab.node })  // node: Antigravity's chat is read where it runs
+          if (stop) return
+          const now = chatState(tab.key)
+          const next = merge(now, r)
+          if (next !== now) put(next)  // the same state: nothing is drawn again
+          if (first) { first = false; setLanded((n) => n + 1) }
+          chatRead(tab, now.events, next.events, next.cwd)  // a page it just wrote or named: the page bar
+        }
+        const failed = (await Promise.allSettled([look(), read()])).find((x) => x.status === 'rejected')
+        if (failed) throw failed.reason
         if (stop) return
-        const stale = began < (acted.get(tab.key) ?? 0)  // the screen from before your press: not that one
-        const now = chatState(tab.key)
-        const next = merge(now, r)
-        const shows = stale ? now.screen : sameScreen(now.screen, screen)
-        put(shows === next.screen ? next : { ...next, screen: shows })  // the same state: nothing is drawn again
-        if (first) { first = false; setLanded((n) => n + 1) }
-        chatRead(tab, now.events, next.events, next.cwd)  // a page it just wrote or named: the page bar
       } catch (e) {
         if (!stop) put({ ...chatState(tab.key), error: e instanceof Error ? e.message : String(e) })
       }
@@ -88,7 +111,14 @@ export function useChat(tab: Tab, shown: boolean) {
       put({ ...chatState(tab.key), since: Date.now() })
     }
   }
-  const key = (k: string) => pressed(tab.key, () => call('chat.key', { ...where, key: k }))
+  /** An answer to the question with this id, refused ({changed}) once another shows. No id: a
+   * backend from before it gave one, which knows neither that nor looked. */
+  const key = (k: string, ask: string | undefined, looked: boolean) =>
+    pressed(tab.key, () => call<Pressed>('chat.key', ask === undefined ? { ...where, key: k }
+      : { ...where, key: k, ask, looked }))
+  /** An answer in your own words, for a choice that takes them (chat.answer). */
+  const answer = (k: string, text: string, ask = '') =>
+    pressed(tab.key, () => call<Pressed>('chat.answer', { ...where, key: k, text, ask }))
   /** Empties the agent's input box, sending nothing (chat.clear). */
   const clear = () => pressed(tab.key, () => call('chat.clear', where))
   /** Esc on a menu of the agent's own, only while it still shows (chat.close_menu). */
@@ -98,7 +128,7 @@ export function useChat(tab: Tab, shown: boolean) {
   const background = () => pressed(tab.key, () => call('chat.background', where))
   const mode = async (m: Mode) => {
     const screen = await call<Screen>('chat.mode', { ...where, mode: m })
-    put({ ...chatState(tab.key), screen })
+    put({ ...chatState(tab.key), screen: sameScreen(chatState(tab.key).screen, screen) })
   }
   /** What came before the earliest message shown, when you scroll to the top (2026-12-15: "if the user scrolls
    * up, it should fetch the previous chats"). One read at a time; nothing once the file's start is held. */
@@ -120,7 +150,7 @@ export function useChat(tab: Tab, shown: boolean) {
     }
   }
 
-  return { state, landed, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack }
+  return { state, landed, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack }
 }
 
 /** A press in the session: looks that began before it landed are stale, and the chat looks again at once and then

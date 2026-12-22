@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hpc_hub.agents import chat_view
+from hpc_hub.agents import chat_ask, chat_view
 from hpc_hub.api.methods import chat
 
 HERE = Path(__file__).parent
@@ -177,13 +177,15 @@ MENU = "\n".join([
 
 def test_a_menu_of_claudes_own_is_named_and_left_to_the_terminal():
     got = chat_view.parse_screen(MENU)
+    assert got["ask"].pop("pane").endswith("Esc to cancel")
     assert got["ask"] == {"question": "Teach auto mode about your environment?", "detail": "", "options": [],
                           "permission": False, "menu": True}
     assert not got["box"] and not got["busy"]
 
 
 def test_a_working_claude_or_an_open_box_is_no_menu():
-    assert chat_view.parse_screen(MENU + "· esc to interrupt")["ask"] is None
+    working = HANDED_BACK.replace("(shift+tab to cycle)", "(shift+tab to cycle) · esc to interrupt")
+    assert working != HANDED_BACK and chat_view.parse_screen(working)["ask"] is None
     assert not chat_view.parse_screen(HANDED_BACK)["ask"]
 
 
@@ -198,12 +200,14 @@ def test_close_menu_presses_esc_only_while_the_menu_shows(session):
 
 def test_an_answer_is_pressed_only_while_its_question_shows(session):
     session.screen = ASKING
-    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1") == {"pressed": True}
+    seen = chat_ask.ask_id(chat_view.parse_screen(ASKING)["ask"])
+    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1", ask=seen) == {"pressed": True}
     assert session.ran[-1].endswith(" 1")
     session.ran.clear()
+    gone = {"pressed": False, "changed": True}
     session.screen = HANDED_BACK  # answered already: a second press would type "1" into Claude's box
-    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1") == {"pressed": False} and session.ran == []
-    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "move:+2") == {"pressed": False} and session.ran == []
+    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1", ask=seen) == gone and session.ran == []
+    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "move:+2", ask=seen) == gone and session.ran == []
     assert chat.key("demo", "hpchub-claude-1-ab12cd34", "mode") == {"pressed": True}  # not an answer: as before
 
 

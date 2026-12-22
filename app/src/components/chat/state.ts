@@ -34,9 +34,12 @@ export function merge(s: State, r: ReadAnswer): State {
   return (Object.keys(next) as (keyof State)[]).every((k) => next[k] === s[k]) ? s : next
 }
 
-/** The screen as it was when the new look says the same, so the view has nothing to draw. */
-export const sameScreen = (was: Screen | null, now: Screen): Screen =>
-  was && JSON.stringify(was) === JSON.stringify(now) ? was : now
+/** The screen as it was when the new look says the same, so the view has nothing to draw. A question or a notice
+ * hides the mode: the last one seen stays. */
+export const sameScreen = (was: Screen | null, seen: Screen): Screen => {
+  const now = was && !seen.mode ? { ...seen, mode: was.mode } : seen
+  return was && JSON.stringify(was) === JSON.stringify(now) ? was : now
+}
 
 /** What came before the earliest event held, read on a scroll to the top: in front of the rest. Nothing read and
  * no way further back (a line too long to read): start 0, so the view asks no more, and the note stays. asked: the
