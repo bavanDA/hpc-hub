@@ -397,12 +397,15 @@ class LocalVpn(vpn_android.AndroidVpn):
         # waited for nothing (2026-12-08 owner: "why I can't connect", stuck at Connecting VPN). It gets HPC Hub's
         # sign-in window, as the NetworkManager way (vpn.py) always did. Windows and macOS: the app's sign-in page.
         self.external_browser = str(SSO_BIN) if LINUX and SSO_BIN.is_file() else ""
+        self.extra_args = self._extra_args()
+
+    def _extra_args(self) -> list[str]:
+        """What openconnect gets besides, for the one that runs now (_checked can change which that is)."""
         # macOS: the shipped openconnect knows no system certificates, so it gets the list beside it (as with the
         # helper)
-        self.extra_args = shipped_ca(self.openconnect)
         # after the laptop wakes, openconnect gets back in with the sign-in it has for this long (the default is 5
         # minutes), so the VPN, and the SSH login through it, go on without Duo
-        self.extra_args += ["--reconnect-timeout", str(RECONNECT)]
+        return [*shipped_ca(self.openconnect), "--reconnect-timeout", str(RECONNECT)]
 
     def ensure_profile(self) -> None:
         if not self.cfg.vpn.gateway:
@@ -557,6 +560,7 @@ class LocalVpn(vpn_android.AndroidVpn):
         if not found:
             raise VpnError(t("backend.vpn.programsChanged"))
         self.openconnect, self.ocproxy = (str(found[0]), str(found[1]))
+        self.extra_args = self._extra_args()  # its list of certificate authorities too, never the changed copy's
         made = Path(self.ocproxy).parent
         if _is_copy(made) and not intact(made):
             raise VpnError(t("backend.vpn.programsChanged"))
