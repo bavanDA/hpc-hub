@@ -236,6 +236,10 @@ class _Client(asyncssh.SSHClient):
     def __init__(self, master: "AsyncSshMaster"):
         self.m = master
         self.tries = {"password": 0, "kbdint": 0}  # like OpenSSH's NumberOfPasswordPrompts
+        self.conn: asyncssh.SSHClientConnection | None = None
+
+    def connection_made(self, conn: asyncssh.SSHClientConnection) -> None:
+        self.conn = conn
 
     def connection_lost(self, exc: Exception | None) -> None:
         self.m._lost = True
@@ -248,6 +252,12 @@ class _Client(asyncssh.SSHClient):
         self.m._log_lines(msg)
 
     def validate_host_public_key(self, host: str, addr: str, port: int, key: asyncssh.SSHKey) -> bool:
+        """Asked for a key that wasn't known when this connection began: at its start, and again at every new key
+        exchange (each 1 GB or hour, or when the cluster likes). Then only the key it began with goes on, as in
+        OpenSSH, and known_hosts, which has that key by now, isn't asked: nothing is taken as new there."""
+        began_with = self.conn.get_server_host_key() if self.conn else None
+        if began_with is not None:
+            return key == began_with
         return self.m._accept_new(host, addr, port, key)
 
     async def _ask(self, prompt: str) -> str | None:
