@@ -135,10 +135,12 @@ def test_a_lualatex_build_without_a_box_says_so(tmp_path):
         (bin_ / tool).write_text(f"#!/bin/sh\n{does}\n")
         (bin_ / tool).chmod(0o755)
     path = f"{bin_}{os.pathsep}/usr/bin{os.pathsep}/bin"
-    said = "warning: Lua code"
+    said = "warning: this build could write outside the paper's folder"
     main = str(folder / "main.tex")
     assert said in run(build.build_script(main, LatexSettings(engine="lualatex")), home, path).stdout
     assert said not in run(build.build_script(main, LatexSettings()), home, path).stdout
+    shown = build.issues(f"{said}. Use it.\nLaTeX Warning: other.\n")
+    assert [i["message"] for i in shown] == [f"{said[9:]}. Use it.", "other"] and shown[0]["level"] == "warning"
 
 
 COPIES = ("\\documentclass{{article}}\n\\newread\\from \\newwrite\\to\n"

@@ -25,6 +25,8 @@ How the build runs:
 - On a Mac, or a cluster without user namespaces for everyone, a link that leads outside the paper's folder to files
   you can change stops the build too: put a copy in place of the link, or give the full path in the paper. With the
   lualatex engine, the build output has a warning there.
+- When HPC Hub can't keep a build in the paper's folder though the computer allows it, the build has the warning
+  "this build could write outside the paper's folder".
 - The output folders your own latexmkrc sets (`$aux_dir`, `$out_dir`) work outside the paper's folder. If your
   latexmkrc writes to another place, name it in the build setup:
   `export HPCHUB_BUILD_DIRS="$HOME/public_html:/another/folder"`.

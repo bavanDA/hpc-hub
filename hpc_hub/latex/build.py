@@ -10,6 +10,8 @@ from .git import ENV
 
 ERROR_RE = re.compile(r"^(?:\./)?([^:\s][^:]*\.(?:tex|sty|cls|bib|bbl)):(\d+): (.+)$", re.M)
 WARN_RE = re.compile(r"^(?:LaTeX|Package \S+|Class \S+) Warning: (.+?)(?: on input line (\d+))?\.?$")
+# the warnings of HPC Hub's own scripts (box.py, built.py)
+OURS_RE = re.compile(r"^warning: (this build could write outside .+|HPC Hub can't note .+)$", re.M)
 BOX_RE = re.compile(r"^((?:Over|Under)full \\[hv]box \([^)]*\)) (?:in paragraph|detected|has occurred while "
                     r"\\output is active)?(?: at lines? (\d+))?")
 BRACKET_RE = re.compile(r"[()]")
@@ -45,9 +47,6 @@ REPO_RC_NOTE = ('for f in latexmkrc .latexmkrc; do if [ -f "$f" ] && ! [ "$f" -e
 RC_DIRS = RC + ('[ ! -f "$rc" ] || ! command -v latexmk >/dev/null 2>&1 || latexmk "$@" -dir-report-only NAME '
                 '</dev/null 2>/dev/null | perl -ne "if (\\$on) { print qq(\\$1\\n) while /\\x27([^\\x27]*)\\x27/g; '
                 'exit } \\$on = /Normalized aux dir/"')
-# printed where there is no box (box.py)
-LUA_NOTE = ('echo "warning: Lua code in a document can write files outside its folder here. Build only documents you '
-            'trust with lualatex, or use the pdf or xelatex engine."; ')
 
 
 def build_script(main_tex: str, s: LatexSettings, note_made: bool = True) -> str:
@@ -61,12 +60,11 @@ def build_script(main_tex: str, s: LatexSettings, note_made: bool = True) -> str
     # -recorder: the .fls lists the files it wrote, as latexmk's does (built.py)
     once = (f"{binary} -no-shell-escape -recorder -interaction=nonstopmode -file-line-error -synctex=1 "
             f"-halt-on-error {q}")
-    lua = s.engine == "lualatex"
     tool = (f"{SAFE_TEX}if command -v latexmk >/dev/null 2>&1; then {RC}{REPO_RC_NOTE}"
             f'latexmk "$@" {flag} -interaction=nonstopmode -file-line-error -synctex=1 -halt-on-error {q}; '
             f"else {once} && {{ ! grep -q '\\\\citation' {base}.aux 2>/dev/null || bibtex {base}; }} "
             f"&& {once} && {once}; fi")
-    tool = box.keep_inside(tool, RC_DIRS.replace("NAME", q), LUA_NOTE if lua else "", lua, note_made)
+    tool = box.keep_inside(tool, RC_DIRS.replace("NAME", q), s.engine == "lualatex", note_made)
     if note_made:
         tool = built.recorded(main_tex, tool)
     return with_setup(f"{remote.cd_part(folder or '.')} && export {ENV} && {{ {tool}; }}", s.setup)
@@ -91,6 +89,8 @@ def issues(log: str) -> list[dict]:
     out = [{"file": posixpath.basename(link), "line": 0, "message": said, "level": "error"}
            for link, said in box.refused(log)]
     out += [{**asdict(i), "level": "error"} for i in parse_issues(log)]
+    out += [{"file": "", "line": 0, "message": said, "level": "warning"}
+            for said in dict.fromkeys(OURS_RE.findall(log))]
     seen, files = set(), []  # what TeX has open, by the brackets in its log
     for raw in log.splitlines():
         m = WARN_RE.match(raw) or BOX_RE.match(raw)
