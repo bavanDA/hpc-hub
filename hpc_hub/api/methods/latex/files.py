@@ -1,3 +1,4 @@
+import base64
 import posixpath
 import shlex
 
@@ -13,10 +14,11 @@ EDIT_LIMIT = 8 * 1024 * 1024
 CHUNK = 4 * 1024 * 1024
 BUILD_OUTPUT = (".aux", ".log", ".out", ".toc", ".fls", ".fdb_latexmk", ".synctex.gz", ".bbl", ".blg", ".lof",
                 ".lot", ".nav", ".snm", ".bcf", ".run.xml", ".xdv")
-# "d path" / "f path" for everything in the project, minus hidden folders and LaTeX's own output
+# "d path" / "f path" for everything in the project, minus hidden folders and LaTeX's own output; each ends in NUL
+# (a name can hold a newline) and the list comes back as base64 (so a CR in a name stays a CR)
 TREE = ("find . -maxdepth 6 \\( -name '.?*' -o -name _minted\\* \\) -prune -o -mindepth 1 "
-        "\\( -type d -printf 'd %P\\n' -o -type f " + " ".join(f"! -name '*{e}'" for e in BUILD_OUTPUT)
-        + " -printf 'f %P\\n' \\) | sort -k2 | head -3000")
+        "\\( -type d -printf 'd %P\\0' -o -type f " + " ".join(f"! -name '*{e}'" for e in BUILD_OUTPUT)
+        + " -printf 'f %P\\0' \\) | sort -z -k2 | head -z -n 3000 | base64 -w0")
 
 
 def inside(folder: str, path: str) -> str:
@@ -58,8 +60,8 @@ def tree(cluster: str, folder: str) -> list[dict]:
     res = hub().connected(cluster).ssh.run(f"cd {shlex.quote(folder)} && {TREE}", timeout=60)
     if res.returncode != 0:
         raise remote_fs.FsError(res.stderr.strip() or t("backend.latex.files.couldNotList", folder=folder))
-    return [{"kind": line[0], "path": line[2:]} for line in res.stdout.splitlines()
-            if len(line) > 2 and line[1] == " " and line[0] in "df"]
+    entries = base64.b64decode(res.stdout.strip()).decode("utf-8", "replace").split("\0")
+    return [{"kind": e[0], "path": e[2:]} for e in entries if len(e) > 2 and e[1] == " " and e[0] in "df"]
 
 
 @method("latex.read")

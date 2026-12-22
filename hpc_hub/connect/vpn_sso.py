@@ -7,7 +7,6 @@
 
 import base64
 import hashlib
-import ipaddress
 import re
 import socket
 import ssl
@@ -19,6 +18,7 @@ from html import unescape
 from xml.sax.saxutils import escape
 
 from ..core.text import t
+from .psl import registrable, same_site
 from .vpn import VpnError
 
 VERSION = "4.10.07061"
@@ -39,21 +39,10 @@ class SsoStart:
     reuse: bool = False  # a token cookie already there counts (a portal's session), not just a new one
 
 
-_SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "mil", "net", "org"}  # example.ac.uk, example.edu.au
-
-
 def site(host: str) -> str:
-    """The registrable domain of host, near enough: its last two labels, three under a country's ac, co, edu and
-    the like (no public suffix list here); an address stands for itself."""
-    host = (host or "").lower().rstrip(".")
-    try:
-        ipaddress.ip_address(host)
-        return host
-    except ValueError:  # quiet: a name, cut below
-        pass
-    labels = host.split(".")
-    keep = 3 if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL else 2
-    return ".".join(labels[-keep:])
+    """The registrable domain of host by the Public Suffix List (psl.py): vpn3.its.yale.edu -> yale.edu, "" for a
+    public suffix itself; an address stands for itself."""
+    return registrable(host)
 
 
 class _KeepPostRedirect(urllib.request.HTTPRedirectHandler):
@@ -68,7 +57,7 @@ class _KeepPostRedirect(urllib.request.HTTPRedirectHandler):
         new = urllib.parse.urlsplit(newurl)
         if old.scheme.lower() == "https" and new.scheme.lower() != "https":
             raise urllib.error.URLError("Refusing insecure HTTP redirect during VPN sign-in")
-        if not new.hostname or site(new.hostname) != site(old.hostname or ""):
+        if not new.hostname or not same_site(new.hostname, old.hostname or ""):
             raise VpnError(t("backend.vpn.redirectElsewhere", gateway=old.hostname or "", host=new.hostname or newurl))
         if code in (301, 302, 303, 307, 308) and req.get_method() == "POST":
             data = req.data

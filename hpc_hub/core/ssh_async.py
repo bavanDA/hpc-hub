@@ -19,6 +19,7 @@ import re
 import secrets
 import subprocess
 import threading
+import time
 import traceback
 import uuid
 import weakref
@@ -32,7 +33,7 @@ from ..clusters import host_keys
 from . import applog, loopback, ssh_bridge, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
-from .ssh import CHANNEL, SshError, SshMaster
+from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, SshError, SshMaster
 from .text import t
 
 KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"  # OpenSSH's own file, on every system
@@ -67,6 +68,25 @@ _loop_lock = threading.Lock()
 def _why(e: BaseException) -> str:
     """An error in a few words: its kind, and its message when it has one (a timeout often has none)."""
     return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+
+
+def _refused(e: BaseException) -> bool:
+    """The server refused a new session (OpenSSH's sshd past its MaxSessions says "open failed"): nothing ran and the
+    connection is fine, so a session may be free in a moment. Not a channel that failed as the connection closed."""
+    return isinstance(e, asyncssh.ChannelOpenError) and e.code in (
+        asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, asyncssh.OPEN_RESOURCE_SHORTAGE)
+
+
+async def _process(conn, *args, **kwargs) -> "asyncssh.SSHClientProcess":
+    """conn.create_process, waiting REFUSED_WAITS for a free session while the server refuses one."""
+    for pause in REFUSED_WAITS:
+        try:
+            return await conn.create_process(*args, **kwargs)
+        except asyncssh.ChannelOpenError as e:
+            if not _refused(e):
+                raise
+        await asyncio.sleep(pause)
+    return await conn.create_process(*args, **kwargs)
 
 
 def _said(what: str, error: BaseException | None) -> str:
@@ -680,19 +700,30 @@ class AsyncSshMaster(SshMaster):
         return _SyncShell(self, **self._launch(kwargs))
 
     def _run_plain(self, command: str, timeout: float) -> subprocess.CompletedProcess:
-        conn = self._conn
-        if conn is None or not self.alive():
-            return subprocess.CompletedProcess(command, 255, "", "Not connected to the cluster")
-        try:
-            rc, out, err = call(self._exec(conn, self.wrap(command), timeout), timeout + 10)
-        except TimeoutError:
-            raise subprocess.TimeoutExpired(command, timeout)
-        except (OSError, asyncssh.Error) as e:
-            broke = subprocess.CompletedProcess(command, 255, "", f"connection to the cluster broke: {_why(e)}")
-            self._said_plain(broke)
-            return broke
-        self._plain_said = ""
-        return subprocess.CompletedProcess(command, rc, out.decode(errors="replace"), err.decode(errors="replace"))
+        for pause in (*REFUSED_WAITS, None):
+            conn = self._conn
+            if conn is None or not self.alive():
+                return subprocess.CompletedProcess(command, 255, "", "Not connected to the cluster")
+            with self._plain:  # a burst waits here instead of being refused by the server (as SshMaster's)
+                try:
+                    rc, out, err = call(self._exec(conn, self.wrap(command), timeout), timeout + 10)
+                except TimeoutError:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                except (OSError, asyncssh.Error) as e:
+                    # refused: past the server's MaxSessions nothing ran, so wait for a free session; the connection
+                    # is fine, so it never says it broke (2026-12-21 report: a chat message failed that way)
+                    refused = _refused(e)
+                    why = f"ssh: {REFUSED} ({_why(e)})" if refused else f"connection to the cluster broke: {_why(e)}"
+                    failed = subprocess.CompletedProcess(command, 255, "", why)
+                else:
+                    self._plain_said = ""
+                    return subprocess.CompletedProcess(command, rc, out.decode(errors="replace"),
+                                                       err.decode(errors="replace"))
+            if pause is None or not refused:
+                self._said_plain(failed)
+                return failed
+            time.sleep(pause)
+        return failed
 
     @staticmethod
     async def _exec(conn, command: str, timeout: float) -> tuple[int, bytes, bytes]:
@@ -735,8 +766,8 @@ class AsyncSshMaster(SshMaster):
 
     @staticmethod
     async def _open_channel(conn, command, cols, rows, on_data, on_exit) -> Channel:
-        proc = await conn.create_process(*([command] if command else []), encoding=None, stderr=asyncssh.STDOUT,
-                                         term_type="xterm-256color", term_size=(max(1, cols), max(1, rows)))
+        proc = await _process(conn, *([command] if command else []), encoding=None, stderr=asyncssh.STDOUT,
+                              term_type="xterm-256color", term_size=(max(1, cols), max(1, rows)))
 
         async def pump():
             try:
@@ -800,9 +831,11 @@ class AsyncSshMaster(SshMaster):
     @staticmethod
     async def _bridge_exec(conn, command: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> int:
         try:
-            proc = await conn.create_process(*([command] if command else []), encoding=None)
+            proc = await _process(conn, *([command] if command else []), encoding=None)
         except (OSError, asyncssh.Error) as e:
-            writer.write(ssh_bridge.frame(b"e", f"connection to the cluster broke: {e}\n".encode()))
+            # REFUSED, as OpenSSH says it: callers that wait for a free session (chat_copy) know it
+            why = f"ssh: {REFUSED} ({_why(e)})" if _refused(e) else f"connection to the cluster broke: {e}"
+            writer.write(ssh_bridge.frame(b"e", f"{why}\n".encode()))
             return 255
 
         async def feed():  # stdin from the local process; its socket closing means it was stopped

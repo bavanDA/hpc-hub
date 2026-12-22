@@ -1,6 +1,11 @@
+import json
+import urllib.request
+from pathlib import Path
+
 import pytest
 
 from hpc_hub.connect import vpn_sso
+from hpc_hub.connect.vpn import VpnError
 
 NJIT = """<?xml version="1.0" encoding="UTF-8"?>
 <config-auth client="vpn" type="auth-request" aggregate-auth-version="2">
@@ -180,7 +185,7 @@ def test_password_only_goes_to_the_sign_in_site():
     assert not may_fill("https://uni.edu.evil.example/login", start)
     assert not may_fill("https://evil.example/?next=uni.edu", start)
     assert may_fill("https://uni.okta.com/app/saml", start)
-    assert not may_fill("https://attacker.okta.com/app/saml", start)  # anyone can make an Okta tenant
+    assert not may_fill("https://other.okta.com/app/saml", start)  # anyone can make an Okta tenant
 
 
 def test_redirect_stays_within_the_gateways_domain():
@@ -202,6 +207,45 @@ def test_redirect_stays_within_the_gateways_domain():
     with pytest.raises(VpnError):
         handler.redirect_request(uk, None, 307, "Found", {}, "https://other.ac.uk/")
     assert handler.redirect_request(uk, None, 307, "Found", {}, "https://vpn2.example.ac.uk/") is not None
+
+
+# Hosts on a shared suffix belong to different owners (any school under k12.tx.us, any page on
+# github.io). The site is the registrable domain by the Public Suffix List, not the last two or three labels.
+# tests/connect/psl_cases.json: the list's own tests and HPC Hub's cases, checked by the Rust copies too.
+PSL_CASES = json.loads(Path(__file__).with_name("psl_cases.json").read_text(encoding="utf-8"))
+NEIGHBOURS = [  # start page, a neighbour on the same public suffix, a page of the start page's own site
+    ("https://vpn.uni.k12.tx.us/", "https://other.k12.tx.us/login", "https://idp.uni.k12.tx.us/"),
+    ("https://vpn.uni.gob.mx/", "https://other.gob.mx/", "https://sso.uni.gob.mx/"),
+    ("https://jdoe.github.io/vpn", "https://other.github.io/", "https://jdoe.github.io/idp"),
+    ("https://sso.uni.herokuapp.com/", "https://other.herokuapp.com/", "https://idp.uni.herokuapp.com/"),
+    ("https://uni.okta.com/app/vpn", "https://other.okta.com/", "https://uni.okta.com/login"),
+    ("https://github.io/", "https://other.github.io/", "https://github.io/login"),
+    # a public suffix under the university's own domain (student pages): someone else's site, not the university's
+    ("https://vpn.rit.edu/", "https://other.git-pages.rit.edu/login", "https://idp.rit.edu/"),
+    ("https://vpn.amazonaws.com/", "https://other.us-east-1.elb.amazonaws.com/", "https://sso.amazonaws.com/"),
+]
+
+
+@pytest.mark.parametrize(("host", "want"), PSL_CASES["official"] + PSL_CASES["ours"])
+def test_site_is_the_registrable_domain(host, want):
+    assert vpn_sso.site(host) == want
+
+
+@pytest.mark.parametrize(("start", "neighbour", "own"), NEIGHBOURS)
+def test_redirect_never_goes_to_a_neighbour_on_a_shared_suffix(start, neighbour, own):
+    handler = vpn_sso._KeepPostRedirect()
+    req = urllib.request.Request(start, data=b"<sso-token>t</sso-token>", method="POST")
+    with pytest.raises(VpnError):
+        handler.redirect_request(req, None, 307, "Found", {}, neighbour)
+    assert handler.redirect_request(req, None, 307, "Found", {}, own) is not None
+
+
+@pytest.mark.parametrize(("start", "neighbour", "own"), NEIGHBOURS)
+def test_password_never_goes_to_a_neighbour_on_a_shared_suffix(start, neighbour, own):
+    pytest.importorskip("gi")
+    from hpc_hub.connect.sso import may_fill
+    assert not may_fill(neighbour, start)
+    assert may_fill(own, start)
 
 
 def test_finish_reports_the_host_it_was_redirected_to(monkeypatch):

@@ -1,4 +1,7 @@
+import os
 import subprocess
+
+import pytest
 
 from hpc_hub.projects import papers
 from tests.helpers import on_linux_cluster
@@ -79,3 +82,24 @@ def test_search_without_worktrees_is_as_before(tmp_path):
     _paper(tmp_path / "a/b/c/d/e/f/g/main.tex")  # deeper than the search goes
     (tmp_path / "survey/.claude").mkdir(parents=True)  # a .claude with no worktrees
     assert _search(tmp_path) == {"a/b/c/d/e"}
+
+
+# names are read a line at a time, so a name with a newline is split into two
+def test_search_lists_a_paper_whose_name_has_a_newline_as_it_is(tmp_path):
+    _paper(tmp_path / "main.tex")
+    _paper(tmp_path / "odd" / "x\nmain.tex")
+    found = {f"{p.folder}/{p.main}" for p in papers.parse_papers(_raw(tmp_path))}
+    assert found == {f"{tmp_path}/main.tex", f"{tmp_path}/odd/x\nmain.tex"}, found
+
+
+@pytest.mark.parametrize("name", ["my paper.tex", "it's.tex", "two\nlines.tex"])
+def test_find_main_tex_finds_names_with_spaces_quotes_and_newlines(tmp_path, name):
+    """the main file of a paper is found whatever its name."""
+    (tmp_path / name).write_text("\\documentclass{article}\n")
+    assert papers.find_main_tex(LocalSsh(), str(tmp_path)) == [name]
+
+
+def _raw(home):
+    env = {k: v for k, v in os.environ.items() if k not in ("SCRATCH", "PROJECT")}
+    env.update(HOME=str(home), USER="jdoe")
+    return subprocess.run(["bash", "-c", papers.PAPERS], env=env, capture_output=True, text=True, timeout=120).stdout

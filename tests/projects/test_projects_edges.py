@@ -123,14 +123,9 @@ def _row(home, name="from the phone", **kw):
     return {"name": name, "path": str(home / "phone-proj"), "updated": int(time.time()) + 5, **kw}
 
 
-OTHER_SHAPE = pytest.mark.xfail(strict=True, reason="_read_shared reads any JSON that isn't an object as {} and "
-                                "never looks at 'version', so sync writes this computer's list over it with no "
-                                ".bad copy: the other device's projects are gone")
-
-
 @on_linux_cluster
 @pytest.mark.parametrize("contents", [
-    pytest.param("list", marks=OTHER_SHAPE), pytest.param("newer version", marks=OTHER_SHAPE), "removed as a list"])
+    "list", "newer version", "removed as a list"])
 def test_a_shared_list_in_another_shape_is_never_written_over_without_a_copy(cluster, contents):
     """A14: "projects.json damaged, empty, null, a list, from a newer version: never read as empty and written
     over" (past bugs damaged-list-overwritten, more-lists-overwritten). A list this HPC Hub can't read the way it
@@ -221,12 +216,44 @@ def test_a_copied_chat_points_at_the_new_folder_wherever_the_old_one_is_a_whole_
 
 
 @pytest.mark.parametrize("around", ["`{}`", "({})", "{}, then", "{}: the folder"])
-@pytest.mark.xfail(strict=True, reason="moved changes the old folder only when it is followed by /, a quote, a "
-                   "backslash, a space or the end; in Markdown code (`/old`), in brackets or before , and : the old "
-                   "path stays, so the copied chat sends the agent to a folder that isn't on the new cluster")
 def test_a_path_in_markdown_or_before_punctuation_is_moved_too(around):
     """Claude writes paths as `/scratch/.../proj` in its answers; the copy's promise (chat_copy.py): "Paths under the
     chat's old folder are changed to the new one"."""
     old, new = "/scratch/mygroup/jdoe/proj", "/expanse/lustre/projects/abc123/jdoe/proj"
     data = json.dumps({"type": "assistant", "text": "It is in " + around.format(old)}).encode()
     assert old.encode() not in chat_copy.moved(data, old, new)
+
+
+@pytest.mark.parametrize("removed,projects", [(["/scratch/mygroup/jdoe/p0"], []), ("p0", []), (3, None),
+                                               ({}, 3), ({"/x": 1}, True)])
+def test_merge_reads_a_shared_list_with_odd_shaped_fields(removed, projects):
+    """a shared list whose 'removed' or 'projects' has another shape merges as if that field were empty."""
+    mine = [Project("thesis", "wulver", "/scratch/mygroup/jdoe/p2", updated=5)]
+    merged, gone = sync.merge("wulver", mine, {}, {"version": 1, "projects": projects, "removed": removed})
+    assert [p.path for p in merged] == ["/scratch/mygroup/jdoe/p2"] and set(gone) <= {"/x"}
+
+
+def test_a_name_with_a_lone_surrogate_keeps_the_list_writable(tmp_path):
+    """a shared list is JSON, and JSON can hold a lone surrogate (\\ud800), which the list file (TOML) can't: that
+    project is left out of the merge, the others are merged and saved; one given here is refused, the file kept."""
+    rows = [{"name": "old\ud800draft", "path": "/home/jdoe/x", "updated": 5},
+            {"name": "thesis", "path": "/home/jdoe/\udcffy", "updated": 5},
+            {"name": "notes", "path": "/home/jdoe/n", "updated": 5}]
+    merged, _ = sync.merge("wulver", [], {}, {"version": 1, "projects": rows, "removed": {}})
+    path = tmp_path / "p.toml"
+    store.save(merged, path)
+    assert [(p.name, p.path) for p in store.load(path)] == [("notes", "/home/jdoe/n")]
+    with pytest.raises(ValueError, match="can't be saved"):
+        store.save([*merged, Project("old\ud800draft", "wulver", "/home/jdoe/x")], path)
+    assert [p.name for p in store.load(path)] == ["notes"]
+
+
+@pytest.mark.parametrize("around", ["`{}`", "({})", "{}, then", "{}: the folder", "[{}]", "{}."])
+def test_a_windows_path_in_markdown_or_before_punctuation_is_moved_too(around):
+    """a chat copied from a Windows laptop has the laptop's folder changed to the
+    cluster's wherever it is a whole path; a longer folder that only starts the same is left alone."""
+    from hpc_hub.projects import from_laptop
+    old, new = "C:\\Users\\jdoe\\proj", "/scratch/jdoe/proj"
+    line = json.dumps({"text": "Work in " + around.format(old) + " and " + old + "2 too"}).encode()
+    out = json.loads(from_laptop.moved_from(line, old, new))["text"]
+    assert out == "Work in " + around.format(new) + " and " + old + "2 too", out

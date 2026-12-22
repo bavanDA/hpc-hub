@@ -10,7 +10,7 @@ def size_text(n: float) -> str:
         return tn("backend.files.bytes", int(n))
     for unit in ("kB", "MB", "GB", "TB"):
         n /= 1000
-        if n < 1000 or unit == "TB":
+        if float(f"{n:.1f}") < 1000 or unit == "TB":  # the unit by the number as shown: never "1000.0 kB"
             break
     return f"{n:.1f} {unit}"
 

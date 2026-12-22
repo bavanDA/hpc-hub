@@ -132,9 +132,15 @@ def test_text_with_control_characters_keeps_its_default_when_loaded():
 
 
 def test_any_text_is_written_as_toml_reads_it_back():
-    for s in ["\x7f", "a\x00b", "\u2028", "tab\there", 'q"\\', "\ud83d", "\U0001f642", "\x1b[31m"]:
-        back = tomllib.loads(f"v = {toml_value(s)}\n")["v"]
-        assert back == s.encode("utf-8", "replace").decode("utf-8") or (s == "\ud83d" and back == "\ufffd"), s
+    """Text TOML can hold reads back as it was; a lone surrogate, which it can't, is refused, never written as
+    another character, and a backup holding one leaves that setting at its default."""
+    for s in ["\x7f", "a\x00b", "\u2028", "tab\there", 'q"\\', "\U0001f642", "\x1b[31m"]:
+        assert tomllib.loads(f"v = {toml_value(s)}\n")["v"] == s, s
+    with pytest.raises(ValueError):
+        toml_value("\ud83d")
+    app = config.AppSettings()
+    merge(app, {"mono_font": "Mono\ud83d", "hidden_groups": "a,b"})
+    assert app.mono_font == "" and app.hidden_groups == "a,b"
 
 
 def test_a_number_switch_keeps_its_default_when_written_as_on_or_off():
@@ -176,3 +182,15 @@ def test_text_the_app_saves_from_elsewhere_is_one_line_so_a_backup_of_it_imports
     loaded = {x.id: x for x in config.load(folder / "clusters.toml")}[c.id]
     assert loaded.globus.collection_name == "NJITWulver[0m"
     assert config.load_app(folder / "app.toml").browser_profile == "UniLab"
+
+
+@pytest.mark.parametrize("bad", ['[app]\nmono_font = "Mono\ud83d"\n', '{"x": "\udcff"}'])
+def test_a_backup_whose_file_holds_text_that_cant_be_written_is_refused_before_anything_moves(home, bad):
+    """A settings file whose text holds a lone surrogate (JSON can carry one) is refused with a BackupError before
+    anything is set aside or written: the settings there stay as they were, and no .import file is left."""
+    folder, _ = home
+    name = "app.toml" if bad.startswith("[") else "projects.json"
+    with pytest.raises(backup.BackupError):
+        backup.restore({"files": {"clusters.toml": "[clusters]\n", name: bad}, "logins": []})
+    assert _untouched(folder) and not (folder / "clusters.toml").exists()
+    assert not list(folder.glob(".*.import"))

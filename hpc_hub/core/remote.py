@@ -44,13 +44,22 @@ def look(ssh: SshMaster, name: str) -> Command:
     return parse_look(res.stdout)
 
 
-def cd_part(workdir: str) -> str:
-    workdir = workdir.strip() or "~"
+def _cd(workdir: str) -> str:
     if workdir == "~":
         return 'cd "$HOME"'
     if workdir.startswith("~/"):
         return f'cd "$HOME"/{shlex.quote(workdir[2:])}'
     return f"cd {shlex.quote(workdir)}"
+
+
+def cd_part(workdir: str) -> str:
+    """cd into the working folder. Spaces at either end are taken off only when the folder with them isn't there: a
+    folder can be named with a space at its end, and a space can be typed by mistake around one that has none."""
+    trimmed = workdir.strip() or "~"
+    if trimmed == workdir:
+        return _cd(trimmed)
+    exact = workdir if workdir.startswith(("~/", "/")) else ""
+    return f"{{ {_cd(exact)} 2>/dev/null || {_cd(trimmed)}; }}" if exact else _cd(trimmed)
 
 
 def node_shell(workdir: str, command: str) -> str:

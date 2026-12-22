@@ -291,7 +291,8 @@ fn pick(root: &Path, version: &str, pubkey: &str) -> Option<(u64, PathBuf, Check
 
 /// The window is up: the fix in use works well enough to keep.
 #[tauri::command]
-pub fn quick_fix_started(fix: tauri::State<Option<QuickFix>>) {
+pub fn quick_fix_started(webview: tauri::Webview, fix: tauri::State<Option<QuickFix>>) -> Result<(), String> {
+    crate::ipc::main_window(&webview)?;
     if let Some(fix) = fix.inner() {
         // left behind, the next start would drop a fix that works as failed
         removed(
@@ -299,6 +300,7 @@ pub fn quick_fix_started(fix: tauri::State<Option<QuickFix>>) {
             "removing the starting mark",
         );
     }
+    Ok(())
 }
 
 /// The build's own files, with the fix's ui/ (from its checked zip, never read from disk) in front.

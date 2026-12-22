@@ -1,7 +1,7 @@
 // 2026-12-01: the menus showed "Effort: As started" and no Fable; now they show what Claude's latest answer used
 import { describe, expect, it } from 'vitest'
 
-import { MODELS, modelFamily } from './model'
+import { MODELS, modelFamily, modelsNow } from './model'
 import { empty, merge } from './state'
 import view from './ChatView.tsx?raw'
 
@@ -28,5 +28,28 @@ describe("the model and effort Claude uses", () => {
     expect(view).toContain('value={model || modelFamily(used.model)}')
     expect(view).toContain('value={effort || used.effort}')
     expect(view).not.toContain("'As started'")
+  })
+})
+
+describe('the version in the Model menu', () => {  // 2026-12-21: it said Opus 5.5 while Claude used 5.6
+  it('is the one Claude used, read from its id', () => {
+    const opus = (id: string) => modelsNow(id).find((m) => m.value === 'opus')?.label
+    expect(opus('claude-opus-5-6')).toBe('Opus 5.6')
+    expect(opus('claude-opus-6-20270301')).toBe('Opus 6')
+    expect(modelsNow('claude-sonnet-7-1').find((m) => m.value === 'sonnet')?.label).toBe('Sonnet 7.1')
+  })
+  it('reads every form an id comes in, as the menu picks its model', () => {
+    const said = (id: string) => modelsNow(id).find((m) => m.value === modelFamily(id))?.label
+    expect(said('us.anthropic.claude-opus-5-5-v1:0')).toBe('Opus 5.5')
+    expect(said('claude-3-5-sonnet-20241022')).toBe('Sonnet 3.5')
+    expect(said('claude-opus-5.5')).toBe('Opus 5.5')
+    expect(said('Claude-Opus-5-5')).toBe('Opus 5.5')
+    expect(said('claude-opus-20270301')).toBe('Opus')  // no version in it: none shown
+  })
+  it('stays as listed for a bare name or an id it cannot read', () => {
+    for (const id of ['', 'opus', 'other-model']) {
+      expect(modelsNow(id).map((m) => m.label)).toEqual(MODELS.map((m) => m.label))
+    }
+    expect(modelsNow('claude-opus-5-6').map((m) => m.value)).toEqual(MODELS.map((m) => m.value))
   })
 })

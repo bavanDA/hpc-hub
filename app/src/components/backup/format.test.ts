@@ -33,3 +33,13 @@ describe('words', () => {
     expect(helpFor('')).toBe("your cluster's help desk")
   })
 })
+
+// the unit was picked on the raw number and the number rounded after, so 999.6 GB read
+// "1000 GB" and 99.96 GB read "100.0 GB"; each shown number now stays in its own unit's form.
+describe('gb at the edge of a unit', () => {
+  it.each([[999.6, '0.98 TB'], [999.5, '0.98 TB'], [99.96, '100 GB'], [99.95, '100 GB']])(
+    '%d GB reads %s', (g, want) => {
+      expect(gb(g * GB)).toBe(want)
+      expect(gbOf(g)).toBe(want)
+    })
+})

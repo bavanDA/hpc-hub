@@ -1,6 +1,7 @@
 import json
 import re
 import subprocess
+import time
 
 import pytest
 
@@ -89,7 +90,7 @@ def test_setup_gives_node_and_saved_choices(env):
     assert got["vscode"]["open_in"] == "desktop" and got["vscode"]["profile"]["cpus"] == 2
     claude = next(a for a in got["agents"] if a["id"] == "claude")
     assert claude["settings"]["model"] == "opus" and claude["remote_label"] == "Remote control"
-    assert ["opus", "Opus 5.5"] in next(o for o in claude["options"] if o["key"] == "model")["choices"]
+    assert ["opus", "Opus 5.6"] in next(o for o in claude["options"] if o["key"] == "model")["choices"]
     assert claude["profile"] == got["profile"]  # no own choice yet: the cluster's
     assert [a["id"] for a in got["agents"]] == ["claude", "codex", "agy", "cursor"]
     with pytest.raises(ValueError):
@@ -275,3 +276,15 @@ def test_a_chat_saved_under_its_tabs_title_isnt_named_claude_twice(env, label):
     """2026-12-09 report: a tab said "Claude · Claude · …" after its chat was resumed from the list of chats."""
     got = tools.agent_start("wulver", "claude", "~/survey", chat_id="3f2a9c1e-0000-4000-8000-000000000001", label=label)
     assert got["title"] == "Claude · survey"
+
+
+def test_tabs_started_in_the_same_second_are_two_sessions(env, monkeypatch):
+    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "141500")  # every clock reading in one second
+    a = tools.agent_start("wulver", "codex", "~/survey")
+    b = tools.agent_start("wulver", "codex", "~/survey")
+    assert a["name"] != b["name"] and a["name"].startswith("hpchub-codex-123-")
+    i, j = (tools.install_tab(env.s, "claude", "Install Claude", "true") for _ in range(2))
+    assert i["name"] != j["name"]
+    x, y = (tools.ask_start("wulver", "~/survey", "~/survey/.hpc-hub/ask/1", "Why is the loss flat?", ["claude"])
+            for _ in range(2))
+    assert x["name"] != y["name"] and x["name"].startswith("hpchub-ask-")

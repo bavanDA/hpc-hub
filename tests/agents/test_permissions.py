@@ -1,5 +1,11 @@
 import json
+import os
+import shutil
 import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
 
 from hpc_hub.agents import permissions
 from hpc_hub.agents.permissions import FILES, Permissions
@@ -78,7 +84,37 @@ def test_set_key_keeps_other_settings(tmp_path):
                                                                           "remoteControlAtStartup": True}
 
 
-def test_trash_keeps_files_on_their_own_disk(tmp_path):
+def unowned_top(tmp_path) -> Path:
+    """A folder to write to that isn't yours, nor are its parents: near tmp_path, else /tmp. Where there is none (a
+    node whose /tmp is yours), the trash would pick a folder above the test's own, so the test is skipped there."""
+    def yours(p):
+        return p.stat().st_uid == os.getuid()
+    tops = [p for p in reversed(tmp_path.resolve().parents) if os.access(p, os.W_OK)]
+    base = next((p for p in [*tops, Path("/tmp").resolve()] if not yours(p) and not any(map(yours, p.parents))), None)
+    if base is None:
+        pytest.skip("no folder to write to here whose parents aren't yours (this /tmp is yours)")
+    return base
+
+
+@pytest.fixture
+def own_top(tmp_path):
+    """A folder of the test's own whose parent isn't yours, so the trash puts its .trash in it (its highest folder
+    of yours on that disk) and the test cleans up only in it: tmp_path's own parents are yours (pytest-of-<you>)."""
+    top = Path(tempfile.mkdtemp(prefix="hpchub-trash-", dir=unowned_top(tmp_path)))
+    yield top
+    shutil.rmtree(top, ignore_errors=True)
+
+
+def test_the_trash_tests_skip_where_every_folder_to_write_to_is_yours(tmp_path, monkeypatch):
+    """On a node whose /tmp is your own (as on some compute nodes) there is no folder whose parents aren't yours, so
+    the trash tests are skipped there, not failed."""
+    monkeypatch.setattr(os, "getuid", lambda: 0)  # everything from / down is "yours"
+    with pytest.raises(pytest.skip.Exception):
+        unowned_top(tmp_path)
+
+
+def test_trash_keeps_files_on_their_own_disk(own_top):
+    tmp_path = own_top
     home, work = tmp_path / "home", tmp_path / "work" / "proj"
     home.mkdir()
     work.mkdir(parents=True)
@@ -87,13 +123,9 @@ def test_trash_keeps_files_on_their_own_disk(tmp_path):
 
     def run(*args):
         return subprocess.run(["bash", str(FILES / "trash"), *args], env=env, capture_output=True, text=True)
-    try:
-        assert run(str(work / "a.txt")).returncode == 0 and not (work / "a.txt").exists()
-        assert "a.txt" in run("--list").stdout
-    finally:
-        for b in (home / ".trash" / ".bins").read_text().split():
-            if b != str(home / ".trash"):
-                subprocess.run(["rm", "-rf", b])
+    assert run(str(work / "a.txt")).returncode == 0 and not (work / "a.txt").exists()
+    assert "a.txt" in run("--list").stdout
+    assert all(Path(b).is_relative_to(tmp_path) for b in (home / ".trash" / ".bins").read_text().split())
 
 
 def test_settings_go_on_stdin_not_the_command_line(tmp_path, monkeypatch):
@@ -140,3 +172,27 @@ def test_remote_off_turns_off_resumed_chats_too(tmp_path, monkeypatch):
     permissions.set_remote(Shell(), "remoteControlAtStartup", True)
     s = json.loads((tmp_path / permissions.SETTINGS).read_text())
     assert s["remoteControlAtStartup"] is True and s["disableRemoteControl"] is False
+
+
+def test_trash_keeps_files_private(own_top):
+    """every .trash is 0700, made so and made so again when an older trash made it 0755."""
+    tmp_path = own_top
+    home, private = tmp_path / "home", tmp_path / "work" / "secret"
+    home.mkdir()
+    private.mkdir(parents=True)
+    private.chmod(0o700)
+    (private / "key.txt").write_text("hi")
+    (private / "notes.txt").write_text("hi")
+    env = {"HOME": str(home), "USER": "jdoe", "PATH": "/usr/bin:/bin"}
+
+    def run(*args):
+        return subprocess.run(["bash", "-c", 'umask 022; exec bash "$@"', "_", str(FILES / "trash"), *args], env=env,
+                              capture_output=True, text=True)
+    assert run(str(private / "key.txt")).returncode == 0
+    bins = (home / ".trash" / ".bins").read_text().split()
+    for b in {str(home / ".trash"), *bins}:
+        assert (Path(b).stat().st_mode & 0o777) == 0o700, b
+    Path(bins[0]).chmod(0o755)  # as an older trash left it
+    assert run(str(private / "notes.txt")).returncode == 0
+    assert (Path(bins[0]).stat().st_mode & 0o777) == 0o700
+    assert all(Path(b).is_relative_to(tmp_path) for b in bins)

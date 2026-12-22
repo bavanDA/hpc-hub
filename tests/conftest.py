@@ -167,6 +167,18 @@ GNU_TOOLS = {
     "files/test_transfer.py::test_copy_here_into_another_folder_and_again",
     "connect/test_vpn_android.py::test_session_on_the_phone_connects_ssh_through_the_tunnel",
     "globus/test_personal.py::test_personal_start_again_with_new_folders",  # readlink -f, setsid
+    *(f"globus/test_personal.py::{t}" for t in (  # setsid
+        "test_personal_never_shares_the_dotfiles_of_home", "test_personal_shares_folders_by_their_exact_names",
+        "test_personal_shares_only_storage_folders_of_your_own",
+        "test_personal_never_shares_the_folders_programs_run_from",
+        "test_a_running_endpoint_is_started_again_only_when_its_rules_differ",
+        "test_program_folders_that_are_links_are_kept_out_by_their_real_paths_too",
+        "test_home_can_be_copied_from_but_not_written_to",
+        "test_an_endpoint_you_started_yourself_is_started_again_with_these_rules",
+        "test_an_older_install_that_is_running_is_stopped_and_the_newest_started")),
+    "files/test_remote_fs.py::test_writing_a_file_whose_name_ends_in_a_newline_replaces_that_file",  # stat -c
+    "latex/test_latex_edges.py::test_the_papers_tree_never_lists_a_file_that_isnt_there",  # find -printf
+    "projects/test_papers.py::test_search_lists_a_paper_whose_name_has_a_newline_as_it_is",  # stat -c, head -z
     *(f"latex/test_assist.py::{t}" for t in (  # timeout
         "test_run_script_answers_after_the_mark_and_cleans_up", "test_run_script_falls_back_for_an_older_agent",
         "test_run_script_failure_and_cancel")),

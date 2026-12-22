@@ -6,6 +6,8 @@ import base64
 import re
 import secrets
 import shlex
+import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -39,6 +41,15 @@ AGENT_COLORS = {"claude": "#d97757", "codex": "#10a37f", "agy": "#4285f4", "curs
                 "ask": "#9141ac", "vscode": "#3584e4"}
 
 
+AGENT_TAB = re.compile(r"^hpchub-(?!term-)[a-z0-9]+-(\d+)-[0-9a-z]+$")  # an agent's or Ask all's: names its job
+
+
+def stamp(fmt: str = "%H%M%S") -> str:
+    """The end of a new tab's tmux name: when it started, and 4 random hex digits, as tmux's create-or-attach would
+    attach a second tab started in the same second to the first one's shell."""
+    return time.strftime(fmt) + secrets.token_hex(2)
+
+
 @dataclass
 class Session:
     name: str
@@ -65,8 +76,9 @@ class Session:
 
     @property
     def job(self) -> str:
-        """Slurm job the agent runs in, from hpchub-<agent>-<job>-<tag>."""
-        m = re.match(r"hpchub-[a-z]+-(\d+)-", self.name)
+        """Slurm job the agent runs in, from hpchub-<agent>-<job>-<tag>; a plain terminal (hpchub-term-<date>-<time>)
+        runs in none (as the app's nodeJob.ts AGENT_TAB)."""
+        m = AGENT_TAB.match(self.name)
         return m.group(1) if m else ""
 
 
@@ -266,7 +278,12 @@ def save_buffer(node: str) -> str:
 
 def _on_node(ssh: SshMaster, node: str) -> str:
     line = f"{_LS}; echo {READ_MARK}"  # printed on the node, so only when it was reached
-    res = ssh.run_on_host(node, line) or ssh.on_login(on(node, line), timeout=20)
+    try:
+        res = ssh.run_on_host(node, line) or ssh.on_login(on(node, line), timeout=20)
+    except subprocess.TimeoutExpired:
+        # quiet: a busy node didn't answer in time; left out of Listing.read, so its tabs stay as they were and the
+        # rest still lists (2026-12-21 report: the whole sidebar showed the timeout)
+        return f"{NODE_MARK}{node}\n"
     return f"{NODE_MARK}{node}\n{res.stdout}"
 
 

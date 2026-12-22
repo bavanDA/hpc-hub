@@ -73,7 +73,9 @@ class OneTime:
 
 def clean_env(base: dict[str, str] | None = None) -> dict[str, str]:
     """Environment for any child process that is NOT ssh_bridge: strips SSH bridge and keeper tokens so spawned apps
-    (VS Code, browsers, VPN helpers, openers, the keeper itself) can never inherit them."""
+    (VS Code, browsers, VPN helpers, openers, the keeper itself) can never inherit them. HPC_HUB_QUICKFIX_PY stays:
+    the keeper and the bridge run the same quick fix as the backend, and it only says where the fix is kept; each
+    process checks the signed zip there itself (core/fixload.py)."""
     src = os.environ if base is None else base
     return {k: v for k, v in src.items() if k not in _SECRET_ENVS}
 
