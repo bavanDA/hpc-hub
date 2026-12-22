@@ -1,7 +1,7 @@
 // An array's waiting tasks are one row of the list, "123_[1,3-7%2]" (tests/compute/test_job_ids.py has the backend's side).
 import { describe, expect, it } from 'vitest'
 
-import { arrayTasks, shortId } from './tasks'
+import { arrayTasks, jobPart, shortId } from './tasks'
 
 describe('arrayTasks', () => {
   it.each([
@@ -25,5 +25,16 @@ describe('shortId', () => {
   })
   it('leaves other ids as they are', () => {
     for (const id of ['812345', '812345_7', '812345_[1-99:2]', '812345_[1000001-1000999%12]']) expect(shortId(id)).toBe(id)
+  })
+})
+
+describe('jobPart', () => {
+  it.each([
+    ['812345+0', 'RUNNING', true], ['812345+0', 'PENDING', true], ['812345+1', 'PENDING', true],
+    ['812345+1', 'REQUEUE_HOLD', true], ['812345+1', 'RUNNING', false], ['812345+12', 'CONFIGURING', false],
+  ])('%s, %s: all parts stop: %s', (job_id, state, whole) =>
+    expect(jobPart({ job_id, state })).toEqual({ job: '812345', whole }))
+  it('is nothing for a job without parts', () => {
+    for (const job_id of ['812345', '812345_7', '812345_[1,3]', '']) expect(jobPart({ job_id, state: 'PENDING' })).toBeNull()
   })
 })

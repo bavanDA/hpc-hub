@@ -61,6 +61,22 @@ def test_the_words_of_sbatch():
     assert m.split_sbatch(["-H", "job.sh"])[1] == "job.sh"  # -H takes no value
 
 
+@pytest.mark.parametrize("words, opts", [
+    (["--share", "--mem=8G"], {"share": "", "mem": "8G"}),
+    (["--stepmgr", "--mem", "8G"], {"stepmgr": "", "mem": "8G"}),
+    (["--mem-per-c=4G", "--cpus-per-t", "8"], {"mem-per-cpu": "4G", "cpus-per-task": "8"}),
+    (["--exclus", "--part=gpu"], {"exclusive": "", "partition": "gpu"}),
+    (["-Hc8"], {"H": "", "cpus-per-task": "8"}),
+    (["-HOc", "8"], {"H": "", "O": "", "cpus-per-task": "8"}),
+    (["-HQ"], {"H": "", "Q": ""}),
+    (["-Jc8"], {"job-name": "c8"}),
+    (["-khc8"], {"k": "hc8"}),  # -k[no]: what follows it is its value
+])
+def test_options_that_take_no_value_and_short_ways_to_write_them(words, opts):
+    """As sbatch reads them (getopt_long): a long option by its first letters, short ones together."""
+    assert m.split_sbatch([*words, "job.sh", "a"]) == (opts, "job.sh", ["a"])
+
+
 def test_directives_stop_at_the_first_command():
     text = "#!/bin/bash -l\n#SBATCH --mem=16G  # plenty\n#SBATCH -c 4\n# a comment\nmodule load x\n#SBATCH --mem=1G\n"
     assert m.directives(text) == {"mem": "16G", "cpus-per-task": "4"}

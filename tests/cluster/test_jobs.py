@@ -173,6 +173,46 @@ def test_a_waiting_array_with_a_long_list_of_tasks_is_listed_and_cancelled_whole
     assert jobs.wait_gone(s.ssh, row) and _waiting(cluster, base) == set()
 
 
+def _in_parts(cluster, begin="now"):
+    """A job of three parts (heterogeneous), 1 core each."""
+    part = f"#SBATCH {' '.join(STD)} --begin={begin}"
+    script = "\n".join(["#!/bin/bash", part, "#SBATCH hetjob", part, "#SBATCH hetjob", part, "sleep 300", ""])
+    return cluster.as_user("jdoe", "cd ~ && cat > parts.sh <<'EOF'\n" + script + "EOF\nsbatch --parsable parts.sh"
+                           ).stdout.strip().split(";")[0]
+
+
+def _parts(cluster, base):
+    """The state of each part still in the queue, as Slurm tells them."""
+    out = cluster.sh("squeue -h -u jdoe -t PENDING,CONFIGURING,RUNNING -o '%i %T'").stdout.split("\n")
+    return {x.split()[0]: x.split()[1] for x in out if x.startswith(f"{base}+")}
+
+
+def test_a_waiting_job_of_parts_is_cancelled_whole_and_one_part_alone_is_refused_in_words(cluster, sessions):
+    base = _in_parts(cluster, "now+1hour")
+    s, _ = sessions.connect()
+    assert {f"{base}+0", f"{base}+1", f"{base}+2"} <= listed_ids(s)
+    with pytest.raises(SlurmError, match="only be cancelled together"):
+        jobs.cancel_job(s.ssh, f"{base}+1")
+    assert len(_parts(cluster, base)) == 3
+    jobs.cancel_job(s.ssh, base)
+    assert jobs.wait_gone(s.ssh, base) and _parts(cluster, base) == {}
+
+
+def test_a_later_part_that_runs_is_cancelled_alone_and_the_first_one_with_all(cluster, sessions):
+    base = _in_parts(cluster)
+    s, _ = sessions.connect()
+    for _ in range(90):  # only the backfill scheduler starts these
+        if list(_parts(cluster, base).values()) == ["RUNNING"] * 3:
+            break
+        time.sleep(1)
+    assert _parts(cluster, base) == {f"{base}+{k}": "RUNNING" for k in range(3)}
+    jobs.cancel_job(s.ssh, f"{base}+1")
+    assert jobs.wait_gone(s.ssh, f"{base}+1", seconds=30)
+    assert _parts(cluster, base) == {f"{base}+0": "RUNNING", f"{base}+2": "RUNNING"}
+    jobs.cancel_job(s.ssh, f"{base}+0")
+    assert jobs.wait_gone(s.ssh, base, seconds=30) and _parts(cluster, base) == {}
+
+
 def test_cancel_someone_elses_job_says_slurms_refusal(cluster, sessions):
     theirs = cluster.sbatch("asmith", *STD)
     s, _ = sessions.connect()

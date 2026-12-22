@@ -21,9 +21,13 @@ UNITS = {"B": 1 / 1048576, "K": 1 / 1024, "M": 1, "G": 1024, "T": 1048576}
 # sbatch options that take no value (the others take the next word when written without "=")
 BOOL_LONG = {"exclusive", "hold", "parsable", "wait", "requeue", "no-requeue", "test-only", "overcommit",
              "contiguous", "use-min-nodes", "spread-job", "ignore-pbs", "quiet", "verbose", "get-user-env",
-             "no-kill", "help", "usage", "version", "oversubscribe", "reboot", "nice", "propagate"}
+             "no-kill", "help", "usage", "version", "oversubscribe", "reboot", "nice", "propagate", "share",
+             "stepmgr", "external", "resv-ports", "oom-kill-step", "consolidate-segments", "spread-segments"}
 BOOL_SHORT = set("HWOQvVhks")
 SHORT = {"c": "cpus-per-task", "n": "ntasks", "N": "nodes", "p": "partition", "t": "time", "J": "job-name"}
+# sbatch takes the first letters of a long option when no other starts so: the least it needs for the ones read here
+LEAST = {"cpus-per-task": "cpus-per-t", "mem-per-cpu": "mem-per-c", "ntasks-per-node": "ntasks-per-n",
+         "partition": "part", "job-name": "j", "wrap": "wr", "exclusive": "exclus"}
 
 
 def number(text, default=0):
@@ -75,6 +79,10 @@ def gb(mb):
     return ("%.0f GB" if g >= 10 else "%.1f GB") % g
 
 
+def long_name(key):
+    return next((full for full, least in LEAST.items() if full.startswith(key) and key.startswith(least)), key)
+
+
 def split_sbatch(words):
     """sbatch's words (without 'sbatch') -> (options by long name, script, its arguments)."""
     opts, i = {}, 0
@@ -85,9 +93,13 @@ def split_sbatch(words):
             break
         if w.startswith("--"):
             key, eq, value = w[2:].partition("=")
-            if not eq and key not in BOOL_LONG:
+            if not eq and not any(full.startswith(key) for full in BOOL_LONG):
                 value, i = (words[i + 1] if i + 1 < len(words) else ""), i + 1
+            key = long_name(key)
         elif w.startswith("-") and len(w) > 1:
+            while len(w) > 2 and w[1] in BOOL_SHORT and w[1] != "k":  # -Hc8 is -H -c8; -k takes the rest as its value
+                opts[w[1]] = ""
+                w = "-" + w[2:]
             key, value = SHORT.get(w[1], w[1]), w[2:]
             if not value and w[1] not in BOOL_SHORT:
                 value, i = (words[i + 1] if i + 1 < len(words) else ""), i + 1

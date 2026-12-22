@@ -1,3 +1,6 @@
+import type { Job } from '../../types/jobs'
+import { WAITING } from './states'
+
 /** The tasks of an array that wait together, which Slurm lists as one job: "123_[1,3-7%2]" (%2: two at a time) or
  * "123_[1-9:2]". count: how many; list: their numbers as people read them. null for any other id, also one whose list
  * was cut short: the backend (compute/job_ids.py) refuses to cancel that. */
@@ -17,6 +20,20 @@ export function arrayTasks(id: string): { count: number; list: string } | null {
     else for (let i = first; i <= last; i += step) said.push(String(i))
   }
   return { count, list: said.join(', ') }
+}
+
+/** For a part of a job Slurm runs in parts ("123+0", "123+1"): the job, and whether all of it stops when this part is
+ * cancelled. Slurm stops one part alone only while the job runs, and never the first one alone (scancel(1)). null for
+ * any other id. */
+export function jobPart(j: Pick<Job, 'job_id' | 'state'>): { job: string; whole: boolean } | null {
+  const m = /^(\d+)\+(\d+)$/.exec(j.job_id)
+  return m && { job: m[1], whole: Number(m[2]) === 0 || WAITING.has(j.state) }
+}
+
+/** What to cancel for this row: the whole job where all its parts stop. */
+export function cancelId(j: Pick<Job, 'job_id' | 'state'>): string {
+  const part = jobPart(j)
+  return part?.whole ? part.job : j.job_id
 }
 
 const SHORT = 24

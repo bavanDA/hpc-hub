@@ -1,14 +1,22 @@
 // What the question says before a job is cancelled: which tasks of an array, and whether anything has run yet.
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { call } from '../../rpc'
 import type { Job } from '../../types/jobs'
+import type { AlertDialog } from '../ui/AlertDialog'
 import { CancelDialog } from './CancelDialog'
 import { CancelManyDialog } from './CancelManyDialog'
 
 vi.mock('../../rpc', () => ({ call: vi.fn(), on: () => () => {} }))
 vi.mock('../useToast', () => ({ useToast: () => () => {} }))
+// the dialog as it is, and what its red button does
+const acts: (() => void)[] = []
+vi.mock('../ui/AlertDialog', async (original) => {
+  const real = await original<{ AlertDialog: typeof AlertDialog }>()
+  return { AlertDialog: (p: Parameters<typeof AlertDialog>[0]) => { acts.push(p.onAct); return real.AlertDialog(p) } }
+})
 vi.mock('../ui/OnTop', () => ({ OnTop: ({ children }: { children: ReactNode }) => children }))
 
 const job = (over: Partial<Job>): Job => ({
@@ -41,5 +49,54 @@ describe('cancelling', () => {
     const said = renderToStaticMarkup(<CancelManyDialog cluster="wulver" appJob="" onClose={noop} onDone={noop}
       jobs={[job({ job_id: '812345_[1,3,7]' }), job({ job_id: '812346', name: 'fit' })]} />)
     expect(said).toContain('sweep (3 tasks), fit.')
+  })
+})
+
+/** The ids sent to jobs.cancel once the red button is pressed. */
+const sent = () => {
+  acts.at(-1)!()
+  return vi.mocked(call).mock.calls.filter(([m]) => m === 'jobs.cancel')
+    .map(([, p]) => (p as { job_id: string }).job_id)
+}
+const many = (...jobs: Partial<Job>[]) => renderToStaticMarkup(
+  <CancelManyDialog cluster="wulver" appJob="" onClose={noop} onDone={noop} jobs={jobs.map(job)} />)
+
+// The computer and the phone show these same two dialogs (mobile/src/screens/Jobs.tsx).
+describe('cancelling a job of several parts, 812345+0 and 812345+1', () => {
+  beforeEach(() => { acts.length = 0; vi.mocked(call).mockReset().mockResolvedValue({ gone: true }) })
+
+  it.each([['812345+0', 'RUNNING'], ['812345+0', 'PENDING'], ['812345+1', 'PENDING']])(
+    'says all parts stop, and cancels the job: %s, %s', (job_id, state) => {
+      const said = one({ job_id, state })
+      expect(said).toContain('This cancels all parts of job 812345, not only this one.')
+      expect(said).toContain('Cancel all parts</button>')
+      expect(sent()).toEqual(['812345'])
+    })
+  it('cancels only a later part that runs, and says so', () => {
+    const said = one({ job_id: '812345+1', state: 'RUNNING' })
+    expect(said).toContain('This cancels only part 812345+1. The other parts of job 812345 go on.')
+    expect(said).toContain('Cancel this part</button>')
+    expect(sent()).toEqual(['812345+1'])
+  })
+  it('says nothing about parts for other jobs', () => {
+    expect(one({}) + one({ job_id: '812345_7' }) + many({}, { job_id: '812346' })).not.toMatch(/\bparts?\b/)
+  })
+
+  it('cancels a job once when several of its parts are ticked', () => {
+    for (const state of ['PENDING', 'RUNNING']) {
+      vi.mocked(call).mockClear()
+      const said = many({ job_id: '812345+1', state }, { job_id: '812345+0', state }, { job_id: '812400', name: 'fit' })
+      expect(said).toContain('Cancel 2 jobs?')
+      expect(said).toContain('sweep (all parts), fit.')
+      expect(said).toContain('This cancels all parts of job 812345, also those you didn&#x27;t tick.')
+      expect(sent()).toEqual(['812345', '812400'])
+    }
+  })
+  it('cancels a waiting part with all of its job, and running later parts alone', () => {
+    const said = many({ job_id: '812345+1' }, { job_id: '812400+1', state: 'RUNNING', name: 'fit' },
+      { job_id: '812400+2', state: 'RUNNING', name: 'plot' }, { job_id: '812500+0', state: 'RUNNING', name: 'big' })
+    expect(said).toContain('sweep (all parts), fit (only part 812400+1), plot (only part 812400+2), big (all parts).')
+    expect(said).toContain('all parts of these 2 jobs, also those you didn&#x27;t tick: 812345, 812500.')
+    expect(sent()).toEqual(['812345', '812400+1', '812400+2', '812500'])
   })
 })

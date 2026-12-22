@@ -15,6 +15,7 @@ from tests.helpers import CASES, on_linux_cluster, random_text
 
 LONG = ",".join(str(i) for i in range(1001, 1041, 2))  # over the 64 characters squeue keeps
 FORMS = [("812345", "812345", 0), ("812345_7", "812345_7", 1), ("812345+1", "812345+1", 0),
+         ("812345+0", "812345", 0), ("4294967293_4294967293", "4294967293_4294967293", 1),
          ("812345_[4]", "812345_[4]", 1), ("812345_[1,3,7]", "812345_[1,3,7]", 3),
          ("812345_[3-6%2]", "812345_[3-6]", 4),
          ("812345_[1-9:4]", "812345_[1,5,9]", 3), ("812345_[1-10:4%1]", "812345_[1,5,9]", 3),
@@ -25,7 +26,10 @@ BAD = ["", "0", "_1", "812345_", "812345_[]", "812345_[1,]", "812345_[,1]", "812
        "812345_[1-9:0]", "812345_[1]2", "812345_[1].0", "812345_[%2]", "812345_*", "812345_[*]", "812345,6", "812345 6",
        "812345_7 812346", "-u jdoe", "--me", "812345\n", "812345_[1]\n", "\n812345", "\u0663", "812345_[\u0661]",
        "812345_[1;id]", "812345_[$(id)]", "812345_[1]'; id; '", "s1AbC", "812345.0", "812345+", "812345+1_2",
-       "812345_[1..3]", "812345_[1 ,2]", "99999999999"]
+       "812345_[1..3]", "812345_[1 ,2]", "99999999999",
+       # over 32 bits, or one of the two numbers Slurm keeps for "none" and "all" (NO_VAL, INFINITE)
+       "4294967294", "4294967297", "4294967295_1", "812345_4294967294", "812345_4294967295", "812345+4294967294",
+       "812345_[4294967295]", "812345_[1-4294967294]", "812345_[1,4294967297]"]
 
 
 class Shell:
@@ -56,11 +60,15 @@ def shell(tmp_path):
     return Shell(tmp_path)
 
 
+def calls(shell):
+    """The arguments of each call."""
+    return [[a.decode() for a in one.split(b"\0")] for one in shell.log.read_bytes().split(b"\0\n")[:-1]]
+
+
 def args(shell):
     """The one call's arguments."""
-    raw = shell.log.read_bytes()
-    assert raw.count(b"\0\n") == 1, raw
-    return [a.decode() for a in raw[:-2].split(b"\0")]
+    one, = calls(shell)
+    return one
 
 
 @on_linux_cluster
@@ -68,8 +76,9 @@ def args(shell):
 def test_cancel_names_exactly_the_tasks_listed(shell, listed, asked, count):
     shell.put("scancel")
     (shell.bin / "812345_1").write_text("")  # a file the brackets would match, were they not quoted
+    shell.put("scontrol", "echo 'SchedulerParameters     = bf_interval=5'")
     jobs.cancel_job(shell, listed)
-    assert args(shell) == ["scancel", asked]
+    assert calls(shell)[-1] == ["scancel", asked] and sum(c[0] == "scancel" for c in calls(shell)) == 1
     assert job_ids.parse(listed).count == count
 
 
@@ -87,7 +96,7 @@ def test_any_other_id_is_refused_before_a_command_is_made(listed):
 def test_more_tasks_than_scancel_takes_are_refused_not_left_out():
     """scancel stops at 65,535 ids without a word (its src/scancel/opt.c)."""
     assert job_ids.parse("7_[1-65000]").count == 65000
-    for many in ("7_[1-65001]", "7_[0-4000000:2]", "7_[1-9999999999]"):
+    for many in ("7_[1-65001]", "7_[0-4000000:2]", "7_[1-4000000000]"):
         with pytest.raises(slurm.SlurmError, match="more than Slurm cancels at once"):
             job_ids.parse(many)
 
@@ -158,6 +167,52 @@ def test_cancelled_tasks_are_gone_when_none_of_them_is_queued_whatever_the_other
     assert not jobs.wait_gone(shell, "812345_1", seconds=0.3)
     # squeue takes no list after -j: "Invalid job id" read as gone while all of them still waited
     assert all("[" not in c for c in shell.commands)
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("asked, reached", [("812345", "812345"), ("812345+0", "812345"), ("812345+1", "812345+1")])
+def test_a_part_of_a_job_is_cancelled_alone_and_the_first_one_with_all(shell, asked, reached):
+    """scancel(1): "If component zero is cancelled, the whole het job is cancelled". The page asks for 812345 when its
+    question says all parts stop, and for 812345+1 when it says only that part does."""
+    shell.put("scancel")
+    shell.put("scontrol", "echo 'SchedulerParameters     = preempt_youngest_first'")
+    jobs.cancel_job(shell, asked)
+    assert [c for c in calls(shell) if c[0] == "scancel"] == [["scancel", reached]]
+
+
+@on_linux_cluster
+def test_a_waiting_part_alone_is_refused_in_plain_words(shell):
+    shell.put("scontrol")
+    shell.put("scancel", "echo 'scancel: error: Kill job error on job id 812345+1: Operation not permitted on "
+                         "individual component of heterogeneous job' >&2; exit 1")
+    with pytest.raises(slurm.SlurmError, match="only be cancelled together") as e:
+        jobs.cancel_job(shell, "812345+1")
+    assert "heterogeneous" not in str(e.value)
+
+
+@on_linux_cluster
+@pytest.mark.parametrize("option", ["whole_hetjob", "bf_interval=5,whole_hetjob,defer", "whole_pack"])
+def test_one_part_never_takes_the_others_along_where_slurm_is_set_up_so(shell, option):
+    """SchedulerParameters=whole_hetjob: a cancel of one part goes to all of them. The question named one."""
+    shell.put("scontrol", f"echo 'SchedulerParameters     = {option}'")
+    shell.put("scancel")
+    with pytest.raises(slurm.SlurmError, match=r"812345\+0"):
+        jobs.cancel_job(shell, "812345+1")
+    assert [c for c in calls(shell) if c[0] == "scancel"] == []
+    jobs.cancel_job(shell, "812345")
+    assert calls(shell)[-1] == ["scancel", "812345"]
+
+
+@on_linux_cluster
+def test_a_cancelled_part_is_gone_while_the_other_parts_run(shell, monkeypatch):
+    """squeue -j 812345+1 drops the +1 and lists every part."""
+    monkeypatch.setattr(jobs.time, "sleep", lambda _s: None)
+    parts = "812345+0|RUNNING\\n812345+1|{}\\n812345+11|RUNNING\\n"
+    shell.put("squeue", f"""case "$*" in *%i*) printf '{parts.format("CANCELLED")}';; *) printf '|RUNNING\\n';; esac""")
+    assert jobs.wait_gone(shell, "812345+1", seconds=0.3)
+    assert not jobs.wait_gone(shell, "812345", seconds=0.3) and not jobs.wait_gone(shell, "812345+0", seconds=0.3)
+    shell.put("squeue", f"printf '{parts.format('COMPLETING')}'")
+    assert not jobs.wait_gone(shell, "812345+1", seconds=0.3)
 
 
 @on_linux_cluster

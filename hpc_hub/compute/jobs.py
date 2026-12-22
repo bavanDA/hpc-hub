@@ -295,8 +295,9 @@ def parse_details(text: str) -> dict[str, str]:
 def wait_gone(ssh: SshMaster, job_id: str, seconds: float = 15) -> bool:
     """After scancel: True once the job no longer runs or waits; for tasks of an array, once none of them does."""
     job = job_ids.parse(job_id)
-    # squeue -j takes no list of tasks: the whole array, a line for each task (-r), and here only those asked about
-    asked = f"-r -j {job.base} -o '%K|%T'" if job.tasks else f"-j {shlex.quote(str(job))} -o '|%T'"
+    # squeue -j takes no list of tasks, and drops the +1 of a part: the whole job, a line for each task (-r) or part,
+    # and here only those asked about
+    asked = f"-r -j {job.base} -o '%K|%T'" if job.tasks else f"-j {job.base} -o '{'%i' if job.part else ''}|%T'"
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         res = ssh.run(f"squeue -h {asked}")
@@ -310,10 +311,12 @@ def wait_gone(ssh: SshMaster, job_id: str, seconds: float = 15) -> bool:
 
 
 def _still(line: str, job: job_ids.JobId) -> bool:
-    """Whether squeue's "task|state" is of a job asked about that hasn't left yet."""
+    """Whether squeue's "task|state" or "part|state" is of a job asked about that hasn't left yet."""
     task, _, state = line.strip().rpartition("|")
     if state in ("", "CANCELLED", "COMPLETED"):
         return False
+    if job.part:
+        return task == str(job)
     return not job.tasks or not task.isdecimal() or any(a <= int(task) <= b for a, b in job.tasks)
 
 
@@ -321,11 +324,26 @@ def _still(line: str, job: job_ids.JobId) -> bool:
 ENDED = ("invalid job id specified", "already completing or completed")
 
 
+# where this is in slurm.conf's SchedulerParameters, a cancel of one part of a job goes to all its parts
+WHOLE_JOB, WHOLE_IS_SET = "whole_(hetjob|pack)", "HPCHUB_WHOLE"
+PART_ALONE = "not permitted on individual component"  # scancel's words while the job waits
+
+
 def cancel_job(ssh: SshMaster, job_id: str) -> None:
-    """scancel this job, or exactly these tasks of an array."""
-    res = ssh.on_login(f"scancel {shlex.quote(str(job_ids.parse(job_id)))}")  # it may be the job this shell lives in
+    """scancel this job, or exactly these tasks of an array, or only this part (123+1) of a job of several: never the
+    other parts with it. 123 and 123+0 are all parts."""
+    job = job_ids.parse(job_id)
+    command = f"scancel {shlex.quote(str(job))}"
+    if job.part:
+        command = (f"if scontrol show config 2>/dev/null | grep -Eiq '^SchedulerParameters.*{WHOLE_JOB}'; "
+                   f"then echo {WHOLE_IS_SET}; else {command}; fi")
+    res = ssh.on_login(command)  # it may be the job this shell lives in
+    if job.part and WHOLE_IS_SET in res.stdout:
+        raise SlurmError(t("backend.jobs.partsTogether", first=f"{job.base}+0"))
     if res.returncode == 0:
         return
+    if job.part and PART_ALONE in res.stderr:
+        raise SlurmError(t("backend.jobs.partWaits"))
     said = [x for x in res.stderr.splitlines() if x.strip()]
     if said and all(any(e in x.lower() for e in ENDED) for x in said):  # it, or some of the tasks, ended meanwhile
         return

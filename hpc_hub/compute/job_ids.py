@@ -11,6 +11,7 @@ from .slurm import SlurmError
 NUM = "[0-9]{1,10}"  # not \d, which takes the digits of every script
 ITEM = f"{NUM}(?:-{NUM}(?::{NUM})?)?"  # 4, 1-9, 1-9:2
 SHAPE = re.compile(rf"({NUM})(?:_({NUM})|\+({NUM})|_\[({ITEM}(?:,{ITEM})*)(?:%{NUM})?\])?")
+TOP = 4_294_967_294  # numbers have 32 bits, and Slurm keeps the last two for "none" and "all" (NO_VAL, INFINITE)
 CUT = re.compile(rf"{NUM}_\[[0-9,:%-]*(?:\.\.\.\]?)?")  # the list of tasks shortened ("..."), or its end missing
 MAX_TASKS = 65_000  # scancel takes 65,535 ids and leaves out the rest without a word (src/scancel/opt.c)
 
@@ -34,7 +35,10 @@ class JobId:
         return str(self.base) if self.part is None else f"{self.base}+{self.part}"
 
     def __str__(self) -> str:
-        """As scancel takes it: a list of numbers and ranges. Not %2 (how many run at once) and not 1-9:2."""
+        """As scancel takes it: a list of numbers and ranges. Not %2 (how many run at once) and not 1-9:2. The first
+        part of a heterogeneous job as the whole job: scancel stops all parts with it."""
+        if self.part == 0:
+            return str(self.base)
         if not self.listed:
             return self.last
         return f"{self.base}_[{','.join(str(a) if a == b else f'{a}-{b}' for a, b in self.tasks)}]"
@@ -46,7 +50,7 @@ def parse(job_id: str) -> JobId:
     if not m:
         raise SlurmError(t("backend.jobs.cutId" if CUT.fullmatch(job_id) else "backend.jobs.badId"))
     base, task, part, items = m.groups()
-    if int(base) == 0:
+    if int(base) == 0 or any(int(n) >= TOP for n in (base, task, part) if n):
         raise SlurmError(t("backend.jobs.badId"))
     if part is not None:
         return JobId(int(base), part=int(part))
@@ -58,7 +62,7 @@ def parse(job_id: str) -> JobId:
     for item in items.split(","):
         first, last, step = (int(x) if x else None for x in re.fullmatch(r"(\d+)(?:-(\d+))?(?::(\d+))?", item).groups())
         last, step = first if last is None else last, 1 if step is None else step
-        if last < first or step == 0:
+        if last < first or last >= TOP or step == 0:
             raise SlurmError(t("backend.jobs.badId"))
         spans.append((first, last, step))
         count += (last - first) // step + 1

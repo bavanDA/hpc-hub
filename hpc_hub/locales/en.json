@@ -1832,6 +1832,10 @@
           "one": "Cancel 1 task",
           "other": "Cancel {n} tasks"
         },
+        "allParts": "This cancels all parts of job {job}, not only this one.",
+        "onePart": "This cancels only part {id}. The other parts of job {job} go on.",
+        "cancelAllParts": "Cancel all parts",
+        "cancelPart": "Cancel this part",
         "terminalsStop": "Your terminals on this node stop too.",
         "checking": "Checking what runs in it…"
       },
@@ -1858,6 +1862,12 @@
         "nameTasks": {
           "one": "{name} (1 task)",
           "other": "{name} ({n} tasks)"
+        },
+        "nameAllParts": "{name} (all parts)",
+        "nameOnePart": "{name} (only part {id})",
+        "allParts": {
+          "one": "This cancels all parts of job {list}, also those you didn't tick.",
+          "other": "This cancels all parts of these {n} jobs, also those you didn't tick: {list}."
         },
         "allWaiting": "They're still waiting in the queue. Nothing has started yet.",
         "allRunning": "They stop now. Their output so far stays in your folders.",
@@ -7487,6 +7497,8 @@
       "badId": "Bad job id",
       "cutId": "Slurm cut this job's list of tasks short, so HPC Hub can't tell which tasks it means. Refresh the list and try again.",
       "tooManyTasks": "These are {n} tasks, more than Slurm cancels at once. To cancel the whole array, run scancel {job} in a terminal.",
+      "partWaits": "This job is still waiting, so its parts can only be cancelled together. Refresh the list and try again.",
+      "partsTogether": "On this cluster, the parts of a job can only be cancelled together. To cancel them all, cancel {first}.",
       "noNode": "Job {job} has no node",
       "openScript": "Open a job script first",
       "sizeFailed": "Could not check the job size",

@@ -44,6 +44,31 @@ describe('setDirective', () => {
       expect(setDirective(`#SBATCH -n 1 ${c} -t 5\n`, 'cpus-per-task', '3')).toBe('#SBATCH -n 1 --cpus-per-task=3 -t 5\n')
   })
 
+  it.each([
+    ['-Hc8 -t 5', '-H --cpus-per-task=3 -t 5'],
+    ['-Hc 8 -t 5', '-H --cpus-per-task=3 -t 5'],
+    ['-HOc"8" -t 5', '-HO --cpus-per-task=3 -t 5'],
+    ['--cpus-per-t=8 -t 5', '--cpus-per-task=3 -t 5'],
+    ['--cpus-per-t 8 -t 5', '--cpus-per-task=3 -t 5'],
+    ['--share --cpus-per-task=8', '--share --cpus-per-task=3'],
+    ['--stepmgr -c 8', '--stepmgr --cpus-per-task=3'],
+    ['--exclus -c 8', '--exclus --cpus-per-task=3'],
+    ['-c 8 -Hc9 -t 5', '--cpus-per-task=3 -H -t 5'],
+  ])('knows options written short or together: %s', (before, after) => {
+    expect(setDirective(`#SBATCH ${before}\nrun\n`, 'cpus-per-task', '3')).toBe(`#SBATCH ${after}\nrun\n`)
+  })
+
+  it('knows memory per core by its first letters, and leaves memory per GPU', () => {
+    expect(setDirective('#SBATCH --mem-per-c=4G\nrun\n', 'mem', '8G', ['mem-per-cpu'])).toBe('#SBATCH --mem=8G\nrun\n')
+    expect(setDirective('#SBATCH --mem-per-g=4G\nrun\n', 'mem', '8G', ['mem-per-cpu']))
+      .toBe('#SBATCH --mem-per-g=4G\n#SBATCH --mem=8G\nrun\n')
+  })
+
+  it('leaves a c that belongs to another option', () => {
+    for (const line of ['#SBATCH -Jc8', '#SBATCH -HJ c8', '#SBATCH -khc8'])
+      expect(setDirective(`${line}\nrun\n`, 'cpus-per-task', '3')).toBe(`${line}\n#SBATCH --cpus-per-task=3\nrun\n`)
+  })
+
   it('takes later ones away and keeps what stands beside them', () => {
     expect(setDirective('#SBATCH --mem=9G\n#SBATCH -t 5 --mem=7G -n 1\n#SBATCH --mem=6G\nrun\n', 'mem', '8G'))
       .toBe('#SBATCH --mem=8G\n#SBATCH -t 5 -n 1\nrun\n')
