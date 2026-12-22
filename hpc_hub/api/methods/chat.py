@@ -186,6 +186,8 @@ def _asked(ssh, a, session: str, node: str, key: str, ask: str, looked: bool) ->
         if chat_ask.approves(now, key):
             raise RuntimeError(t("backend.chat.oldPage"))
     elif not now or not chat_ask.same(now, ask, key):
+        if now and "-" not in ask and chat_ask.same({**now, "call": None}, ask, key):
+            raise RuntimeError(t("backend.chat.nowWhole"))  # the same question, with more of its text found since
         return None
     if now.get("cut") and not looked and chat_ask.approves(now, key):
         raise RuntimeError(chat_ask.missing(now))

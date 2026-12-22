@@ -321,20 +321,13 @@ def test_a_message_of_yours_in_the_history_is_not_the_box():
     assert not got["box"] and got["busy"]
 
 
-def test_a_permission_question_has_its_choices_as_moves_from_the_picked_one():
-    got = chat_codex.parse_screen(APPROVAL)
-    ask = got["ask"]
-    assert ask["question"] == "Would you like to run the following command?" and ask["permission"]
-    assert "$ squeue -u jdoe" in ask["detail"] and "Reason: see which jobs are waiting" in ask["detail"]
-    assert [o["key"] for o in ask["options"]] == ["move:+0", "move:+1", "move:+2"]
-    assert ask["options"][2]["label"] == "No, and tell Codex what to do differently (esc)"
+@pytest.mark.parametrize("screen", ["APPROVAL", "TRUST"])
+def test_a_question_without_a_captured_screen_is_left_to_the_terminal(screen):
+    got = chat_codex.parse_screen(globals()[screen])
+    assert got["ask"].pop("pane")
+    assert got["ask"] == {"question": "ChatGPT is waiting for you in the terminal", "detail": "", "options": [],
+                          "permission": False, "menu": True}
     assert not got["box"] and not got["busy"]
-
-
-def test_a_menu_with_another_choice_picked_moves_up_too():
-    ask = chat_codex.parse_screen(TRUST)["ask"]
-    assert ask["question"].startswith("Do you trust the contents of this directory?") and not ask["permission"]
-    assert [o["key"] for o in ask["options"]] == ["move:-1", "move:+0"]
 
 
 def test_a_numbered_list_in_an_answer_is_not_a_question():

@@ -138,3 +138,16 @@ def test_an_agy_question_is_answered_with_its_number(hub, monkeypatch):
     monkeypatch.setattr(chat_agy, "screen", lambda *a, **k: {"ask": question})
     chat.key("wulver", AGY, "2", "n0042", ask=chat_ask.ask_id(question))
     assert hub.ran[-1].startswith("ssh") and hub.ran[-1].endswith(" 2'")
+
+
+def test_a_yes_to_a_question_whose_whole_text_was_found_since_asks_to_read_it_first(hub, monkeypatch):
+    part = {"question": "Do you want to proceed?", "rows": "Do you want to proceed?\n1. Yes\n2. No", "permission": True,
+            "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "No"}]}
+    whole = {**part, "call": "echo first\necho last"}
+    monkeypatch.setattr(chat_agy, "screen", lambda *a, **k: {"ask": whole})
+    with pytest.raises(RuntimeError, match="More of this question shows now"):
+        chat.key("wulver", AGY, "1", ask=chat_ask.ask_id(part))
+    assert hub.ran == []
+    other = {**part, "rows": "Do you want to go on?\n1. Yes\n2. No"}
+    assert chat.key("wulver", AGY, "1", ask=chat_ask.ask_id(other)) == {"pressed": False, "changed": True}
+    assert chat.key("wulver", AGY, "2", ask=chat_ask.ask_id(part)) == {"pressed": True}

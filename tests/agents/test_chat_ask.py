@@ -252,32 +252,27 @@ def test_the_app_gets_the_id_and_not_the_rows():
 LONG = [f"echo step {i}" for i in range(1, 31)]
 
 
-def test_chatgpts_long_command_is_shown_whole_or_said_to_be_cut():
-    end = ["", "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm or esc to cancel"]
-    rows = ["  Would you like to run the following command?", "", "  $ echo first"] + ["    " + x for x in LONG] + end
-    ask = chat_codex.parse_screen("\n".join(["• I'll write it.", ""] + rows))["ask"]
-    assert ask["question"] == "Would you like to run the following command?" and ask["permission"]
-    assert "$ echo first" in ask["detail"] and "echo step 30" in ask["detail"] and "cut" not in ask
-    ask = chat_codex.parse_screen("\n".join(rows[3:]))["ask"]  # it starts above the pane
-    assert ask["cut"] == -1 and ask["permission"]
-
-
-def test_cursors_long_command_is_shown_whole_or_said_to_be_cut():
-    end = [" Run this command?", "  → Run (once) (y)", "    Skip (esc or n)"]
-    rows = ["─" * 80, " $  echo first"] + ["    " + x for x in LONG] + end
-    ask = chat_cursor.parse_screen("\n".join(rows))["ask"]
-    assert "echo first" in ask["detail"] and "echo step 30" in ask["detail"] and "cut" not in ask
-    assert chat_cursor.parse_screen("\n".join(rows[2:]))["ask"]["cut"] == -1
+@pytest.mark.parametrize("module,name,rows", [
+    (chat_codex, "ChatGPT", ["  Would you like to run the following command?", "", "  $ echo first"]
+     + ["    " + x for x in LONG]
+     + ["", "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm or esc to cancel"]),
+    (chat_cursor, "Cursor", ["─" * 80, " $  echo first"] + ["    " + x for x in LONG]
+     + [" Run this command?", "  → Run (once) (y)", "    Skip (esc or n)"])])
+def test_a_question_without_a_captured_screen_is_left_to_the_terminal(module, name, rows):
+    got = module.parse_screen("\n".join(rows))
+    ask = got["ask"]
+    assert ask["question"] == f"{name} is waiting for you in the terminal" and ask["options"] == [] and ask["menu"]
+    assert not got["box"]
 
 
 def test_antigravitys_long_command_is_shown_whole_or_said_to_be_cut():
     end = ["Run this command?", "> 1. Yes, run command", "  2. No, cancel", "", "  ↑/↓ Navigate · tab Amend",
            "esc to cancel"]
-    rows = ["─" * 80, "Requesting permission for:", "   echo first"] + ["   " + x for x in LONG]
+    rows = ["Command", "─" * 80, "Requesting permission for:", "   echo first"] + ["   " + x for x in LONG]
     ask = chat_agy.parse_screen("\n".join(rows + end))["ask"]
     assert "echo first" in ask["detail"] and "echo step 30" in ask["detail"] and "cut" not in ask
-    assert chat_agy.parse_screen("\n".join(rows[2:] + end))["ask"]["cut"] == -1
-    assert chat_agy.parse_screen("\n".join(rows[:3] + ["   … +30 lines"] + end))["ask"]["cut"] == -1
+    assert chat_agy.parse_screen("\n".join(rows[3:] + end))["ask"]["options"] == []  # it starts above the pane
+    assert chat_agy.parse_screen("\n".join(rows[:4] + ["   … +30 lines"] + end))["ask"]["cut"] == -1
 
 
 def test_the_script_for_the_cluster_takes_no_code_from_the_folder_it_runs_in():

@@ -216,23 +216,11 @@ def test_the_view_gets_messages_tools_and_results():
     assert tool["id"] == "toolu_1" and got[3]["tool"] == "toolu_1" and not got[3]["error"]
 
 
-PERMISSION = """\
-● Bash(sbatch job.sh)
-  ⎿  Running…
-
-╭──────────────────────────────────────────────────────────╮
-│ Bash command                                             │
-│                                                          │
-│   sbatch job.sh                                          │
-│   Submit the resized job                                 │
-│                                                          │
-│ Do you want to proceed?                                  │
-│ ❯ 1. Yes                                                 │
-│   2. Yes, and don't ask again for sbatch commands in     │
-│   /home/jdoe/proj                                        │
-│   3. No, and tell Claude what to do differently (esc)    │
-╰──────────────────────────────────────────────────────────╯
-"""
+PERMISSION = "\n".join([
+    "● Bash(sbatch job.sh)", "  ⎿  Running…", "", "─" * 60, " Bash command", " Submit the resized job", "╌" * 60,
+    " │ sbatch job.sh", "╌" * 60, " Do you want to proceed?", " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for sbatch commands in", "      /home/jdoe/proj",
+    "   3. No, and tell Claude what to do differently (esc)", "", " Esc to cancel · Tab to amend", ""])
 
 
 def test_a_permission_question_is_read_with_its_own_choices():
@@ -425,13 +413,12 @@ def test_an_echoed_message_with_the_box_up_is_still_no_menu():
     assert chat_view.parse_screen(screen)["ask"] is None
 
 
-def test_a_press_enter_page_gets_a_continue_button():
+def test_a_press_enter_page_is_left_to_the_terminal():
     screen = "\n".join([" Security notes:", "", " 1. Claude can make mistakes", "    Review its answers.", "",
                         " 2. Due to prompt injection risks, only use it with code you trust", "",
                         " Press Enter to continue…"])
     ask = chat_view.parse_screen(screen)["ask"]
-    assert ask and ask["question"] == "Security notes:" and ask["options"] == [{"key": "enter", "label": "Continue"}]
-    assert "prompt injection" in ask["detail"]
+    assert ask["menu"] and ask["options"] == [] and ask["question"] == "Claude has a menu open"
 
 
 # 2026-12-04 owner: "when user want to login, it won't switch from chat to terminal": the view said Claude was starting
@@ -447,14 +434,14 @@ def test_claudes_sign_in_page_is_a_sign_in_the_view_sends_to_the_terminal():
     assert not s["box"] and not s["busy"]
 
 
-def test_the_login_method_menu_keeps_its_choices_and_says_sign_in():
+def test_the_login_method_menu_says_sign_in():
     screen = "\n".join([" Claude Code can be used with your Claude subscription or billed based on API usage", "",
                         " Select login method:", "",
                         " ❯ 1. Claude account with subscription · Pro, Max, Team, or Enterprise", "",
                         "   2. Anthropic Console account · API usage billing", "",
                         "   3. 3rd-party platform · Amazon Bedrock, Microsoft Foundry, or Vertex AI"])
     ask = chat_view.parse_screen(screen)["ask"]
-    assert ask["signIn"] and [o["key"] for o in ask["options"]] == ["1", "2", "3"]
+    assert ask["signIn"] and ask["menu"] and ask["options"] == []
 
 
 def test_talk_about_signing_in_above_the_input_box_is_no_sign_in():

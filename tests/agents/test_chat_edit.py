@@ -177,6 +177,7 @@ MENU = "\n".join([
 
 def test_a_menu_of_claudes_own_is_named_and_left_to_the_terminal():
     got = chat_view.parse_screen(MENU)
+    assert got["ask"].pop("pane").endswith("Esc to cancel")
     assert got["ask"] == {"question": "Teach auto mode about your environment?", "detail": "", "options": [],
                           "permission": False, "menu": True}
     assert not got["box"] and not got["busy"]
