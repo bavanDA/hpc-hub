@@ -17,8 +17,12 @@ describe('Reset and Uninstall never show nothing', () => {
     expect(reset).toContain('if (open && info) ask(info)')
     expect(reset).toContain('const shut = () => { open = false; close() }')
   })
+  it('a permission the reset asks for is said in the question, and gets time to be answered', () => {
+    expect(reset).toContain("{kind === 'reset' && info?.note ? <p")
+    expect(reset).toContain("RESET_MS + (kind === 'reset' && note ? PERMISSION_MS : 0)")
+  })
   it('a backend that never answers the reset itself says so', () => {
-    expect(reset).toMatch(/within\(call\(kind === 'reset' \? 'app\.reset' : 'app\.uninstall'[^)]*\), RESET_MS/)
+    expect(reset).toMatch(/within\(call\(kind === 'reset' \? 'app\.reset' : 'app\.uninstall'[^)]*\),\s*RESET_MS/)
     expect(src).toMatch(/const within = <T,>\(p: Promise<T>, ms: number, what: string\) =>/)
   })
 })

@@ -276,10 +276,17 @@ def test_vpn_helper_install_that_hangs_on_macos_says_why(monkeypatch, tmp_path, 
     monkeypatch.setattr(vpn_helper, "_user_id", lambda: "501")
     monkeypatch.setattr(vpn_helper, "HELPER_SHA256", hashlib.sha256(b"").hexdigest())
 
-    def hangs(argv, **k):
-        raise subprocess.TimeoutExpired(argv, k["timeout"])
+    class Hangs:
+        returncode = None
 
-    monkeypatch.setattr(vpn_helper.subprocess, "run", hangs)
+        def __init__(self, argv, **k):
+            pass
+
+        def communicate(self, input=None, timeout=None):
+            raise subprocess.TimeoutExpired("osascript", timeout)
+
+    monkeypatch.setattr(vpn_helper.subprocess, "Popen", Hangs)
+    monkeypatch.setattr(vpn_helper, "_waiting", None)
     started = time.monotonic()
     with pytest.raises(VpnError):
         vpn_helper.install(["vpn.example.edu"])

@@ -27,7 +27,7 @@ EXEMPT_FILES = {
 EXEMPT_FUNCS = {
     ("connect/vpn.py", "end_stale_sign_ins"),
     ("connect/vpn.py", "_nmcli"),
-    ("connect/vpn_helper.py", "run_elevated"),  # macOS osascript branch
+    ("connect/vpn_helper.py", "_run_osascript"),  # macOS only
     ("connect/vpn_local.py", "image"),  # macOS ps branch
     ("connect/vpn_local.py", "started"),  # macOS ps branch
     ("connect/vpn_local.py", "_spawn"),  # POSIX branch (Windows branch right above passes CREATE_NO_WINDOW)
