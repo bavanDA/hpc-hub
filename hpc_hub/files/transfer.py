@@ -410,17 +410,18 @@ missing() {
   local p
   find "$src/" -mindepth 1 \( -name 'HIDDEN' -o -name 'FILLING' \) -prune -o -mindepth 1 -printf '%P\0' \
     > "$stage/all"; FOUND=$?
-  # ./ before each: rsync takes a line that begins with ; or # for a comment
+  # / before each: rsync takes a line that begins with ; or # for a comment. It drops that /, while ./ would
+  # also send the folder itself
   while IFS= read -r -d '' p; do
     case $OUT in *"/${p%%/*}/"*) continue;; esac
-    there "$1/$p" || printf './%s\0' "$p"
+    there "$1/$p" || printf '/%s\0' "$p"
   done < "$stage/all" > "$stage/list"
 }
 # whether each name of the list came into $to: rsync's 0 doesn't prove it. A pipe or a device it leaves out
 arrived() {
   local p
   while LC_ALL=C IFS= read -r -d '' p; do
-    p=${p#./}
+    p=${p#/}
     there "$to/$p" || ! there "$src/$p" || odd "$src/$p" || trouble "$p" "it did not arrive"
   done < "$stage/list"
 }
