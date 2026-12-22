@@ -66,7 +66,7 @@ def _read(ssh: SshMaster, path: str) -> tuple[list[dict], str]:
         raw = base64.b64decode(body.strip(), validate=True)
     except (binascii.Error, ValueError) as e:
         raise RuntimeError(t("backend.latex.notes.cantRead", path=path, error=str(e))) from e
-    digest = hashlib.sha1(raw).hexdigest()
+    digest = hashlib.sha256(raw).hexdigest()
     say = getattr(ssh, "log", applog.note)
     try:
         notes = _notes(raw)
@@ -88,7 +88,7 @@ receive "$1" "$3" "$4" || exit 1
 exec 9>"$1.lock"
 lock_9; [ $? != 75 ] || exit 75
 want=$2
-still() { [ "$( [ -f "$1" ] && sha1sum < "$1" | cut -c1-40 )" = "$want" ]; }  # looked at again before the swap
+still() { [ "$( [ -f "$1" ] && sha_of "$1" )" = "$want" ]; }  # looked at again before the swap
 still "$1" || exit 75
 put_in_place
 """

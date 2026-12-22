@@ -40,6 +40,19 @@ class LocalShell:
         return ["cp", "-r", src.lstrip(":"), dst.lstrip(":")]
 
 
+class Without(LocalShell):
+    """A system that doesn't have these commands."""
+
+    def __init__(self, *names):
+        self.gone = "".join(f"{n}() {{ return 127; }}; export -f {n}; " for n in names) + (
+            'command() { case " %s " in *" ${2-} "*) return 1;; esac; builtin command "$@"; }; export -f command; '
+            % " ".join(names))
+
+    def argv(self, command, tty=False):
+        return super().argv(self.gone + command)
+    node_argv = argv
+
+
 # Property tests: random cases from fixed seeds, the same on every run and system; each assert names its case
 CASES = 300
 SHELL_CHARS = " \t'\"$`\\;&|<>(){}[]*?!#~=%^,.:@+-_\naZ09\u00e9\u4e2d\U0001f642"

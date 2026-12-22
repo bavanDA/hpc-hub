@@ -1,5 +1,5 @@
 import { t } from '../../../../i18n'
-import type { FileDiff, Move, Row } from '../../../../types/history'
+import type { FileDiff, Hunk, Move, Row } from '../../../../types/history'
 import type { Layout, PutBack, Target } from './types'
 
 export function movesOf(moves: Move[], path: string): string {
@@ -11,6 +11,12 @@ export function movesOf(moves: Move[], path: string): string {
 export type Piece = { kind: 'gap'; lines: number } | { kind: 'row'; left?: Row; right?: Row; both?: Row; blk?: Target }
   | { kind: 'moved-out'; move: Move; rows: Row[] } | { kind: 'moved-in'; move: Move }
   | { kind: 'back'; put: PutBack }
+
+const AROUND = 3  // lines sent from each side of a change that goes back
+
+/** The hunk's lines from..to (not included) as they are now. */
+const linesNow = (h: Hunk, from: number, to: number) =>
+  h.rows.filter((r) => !r.src && r.n != null && r.n >= from && r.n < to).map((r) => r.t)
 
 export function pieces(f: FileDiff, layout: Layout, moved: boolean, moves: Move[], putBack: boolean): Piece[] {
   const out: Piece[] = []
@@ -54,8 +60,10 @@ export function pieces(f: FileDiff, layout: Layout, moved: boolean, moves: Move[
       for (let k = from; k < out.length; k++) (out[k] as Extract<Piece, { kind: 'row' }>).blk = blk
       if (putBack && !r.mv) {
         const line = now[0]?.n ?? ((ctx?.n ?? h.new - 1) + 1)
-        out.push({ kind: 'back', put: { path: f.path, line, expect: now.map((x) => x.t), lines: old.map((x) => x.t) } })
+        out.push({ kind: 'back', put: { path: f.path, line, expect: now.map((x) => x.t), lines: old.map((x) => x.t),
+          before: linesNow(h, line - AROUND, line), after: linesNow(h, line + now.length, line + now.length + AROUND) } })
       }
+      ctx = now[now.length - 1] ?? ctx  // the last line that is there now, also one that was moved in
     }
   })
   return out

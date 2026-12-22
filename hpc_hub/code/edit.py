@@ -31,6 +31,8 @@ at=$(readlink -f -- "$1" && printf x) && cut_save "${{at%?x}}" 2> /dev/null | se
 st=$(stat -L -c '%s %Y' -- "$1") || exit 1
 set -- "$1" "$2" $st
 w=0; [ -w "$1" ] && w=1
+command -v sha256sum > /dev/null 2>&1 || command -v shasum > /dev/null 2>&1 ||
+  {{ echo "There is neither sha256sum nor shasum here to check the file with, so it can't be opened" >&2; exit 1; }}
 echo "META $3 $4 $w $({SHA})"
 if [ "$3" -gt "$2" ]; then tail -c "$2" -- "$1"; else cat -- "$1"; fi | base64 -w0
 """
@@ -164,7 +166,10 @@ def _state(words: list[str]) -> tuple[str, float]:
 
 def save(ssh: SshMaster, path: str, text: str, base_sha: str, eol: str = "lf", force: bool = False) -> dict:
     """{saved: True, sha, mtime}, or {saved: False, conflict: True, sha, mtime} (sha "" = the file is gone)."""
-    data = encode(text, eol)
+    return save_bytes(ssh, path, encode(text, eol), base_sha, force)
+
+
+def save_bytes(ssh: SshMaster, path: str, data: bytes, base_sha: str, force: bool = False) -> dict:
     out = remote_fs.pipe(ssh, SAVE_SH, [path, base_sha, "1" if force else "0", *remote_fs.sizes(data)], data).split()
     if len(out) != 3 or out[0] not in ("SAVED", "CONFLICT"):
         raise FsError(t("backend.code.saveFailed"))

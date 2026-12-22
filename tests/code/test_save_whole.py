@@ -110,7 +110,7 @@ def test_notes_cut_off_stay_as_they_were(folder, arrived):
     f = folder / "notes.json"
     old = json.dumps({"version": 1, "notes": [{"id": "a", "text": "kept"}]}).encode()
     f.write_bytes(old)
-    expect = hashlib.sha1(old).hexdigest()
+    expect = sha(old)
     with pytest.raises(FsError, match="Only part of the file arrived"):
         notes._write(cut(arrived), str(f), [], expect)
     assert f.read_bytes() == old
@@ -175,7 +175,7 @@ def test_notes_written_during_a_slow_upload_stay(folder):
     f = folder / "notes.json"
     f.write_bytes(b"")
     slow = Before(f"head -c 2; sleep 1; printf '{{\"notes\": []}}' > {remote_fs.q(str(f))}; cat")
-    assert notes._write(slow, str(f), [], hashlib.sha1(b"").hexdigest()) is False
+    assert notes._write(slow, str(f), [], sha(b"")) is False
     assert f.read_bytes() == b'{"notes": []}'
 
 

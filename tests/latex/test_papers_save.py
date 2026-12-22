@@ -121,6 +121,67 @@ def test_a_file_with_the_replacement_sign_of_its_own_can_be_put_back(tmp_path):
     assert f.read_bytes() == "The sign \ufffd\ntwo\n".encode()
 
 
+class Meanwhile(LocalShell):
+    """Someone else saves the file after it was read and before it is written: once, or every time."""
+
+    def __init__(self, f, *texts: bytes):
+        self.f, self.texts = f, list(texts)
+
+    def node_argv(self, command, tty=False):
+        if self.texts:
+            self.f.write_bytes(self.texts.pop(0))
+        return super().node_argv(command)
+
+
+def test_putting_back_a_line_keeps_what_was_saved_meanwhile(tmp_path):
+    f = tmp_path / "main.tex"
+    f.write_bytes(b"one\ntwo\nthree\n")
+    saved.put_back(Meanwhile(f, b"one\ntwo\nthree\na co-author's line\n"), str(f), 2, ["two"], ["2"])
+    assert f.read_bytes() == b"one\n2\nthree\na co-author's line\n"
+
+
+def test_a_line_changed_meanwhile_is_not_put_back(tmp_path):
+    f = tmp_path / "main.tex"
+    f.write_bytes(b"one\ntwo\n")
+    with pytest.raises(GitError, match="changed there since"):
+        saved.put_back(Meanwhile(f, b"one\na co-author's two\n"), str(f), 2, ["two"], ["2"])
+    assert f.read_bytes() == b"one\na co-author's two\n"
+
+
+@pytest.mark.parametrize("expect, lines", [([], ["gone"]), ([""], ["gone"])])
+def test_a_place_that_moved_meanwhile_is_not_taken_for_the_same(tmp_path, expect, lines):
+    f = tmp_path / "main.tex"
+    f.write_bytes(b"intro\n\n\nresult\n")
+    moved = b"title\nintro\n\n\nresult\n"
+    with pytest.raises(GitError, match="changed there since"):
+        saved.put_back(Meanwhile(f, moved), str(f), 3, expect, lines)
+    assert f.read_bytes() == moved
+
+
+def test_putting_back_a_line_in_a_file_that_keeps_changing_ends(tmp_path):
+    f = tmp_path / "main.tex"
+    f.write_bytes(b"one\ntwo\n")
+    texts = [b"one\ntwo\n%d\n" % n for n in range(50)]
+    with pytest.raises(GitError, match="keeps changing"):
+        saved.put_back(Meanwhile(f, *texts), str(f), 2, ["two"], ["2"])
+    assert f.read_bytes() in texts
+
+
+def test_settling_a_spot_keeps_what_was_saved_meanwhile(tmp_path, monkeypatch):
+    f = tmp_path / "main.tex"
+    before = b"start\r\n" + SPOT % (b"theirs", b"mine") + b"end\r\n"
+    f.write_bytes(before)
+    monkeypatch.setattr(push, "load", lambda *a: {"root": str(tmp_path), "stage": "back"})
+    monkeypatch.setattr(push, "status", lambda *a: {})
+    push.settle(Meanwhile(f, before + b"a co-author's line\r\n"), str(tmp_path), "main.tex", [{"take": "mine"}])
+    assert f.read_bytes() == b"start\r\nmine\r\nend\r\na co-author's line\r\n"
+    other = SPOT % (b"another spot", b"of theirs")
+    f.write_bytes(before)
+    with pytest.raises(GitError, match="changed there since"):  # what was picked was for the spot before
+        push.settle(Meanwhile(f, other), str(tmp_path), "main.tex", [{"take": "mine"}])
+    assert f.read_bytes() == other
+
+
 @pytest.mark.parametrize("pick, want", [({"take": "mine"}, b"m\xefn\r\n"), ({"take": "theirs"}, b"th\xe9irs\r\n"),
                                         ({"take": "edit", "text": "a\nb"}, b"a\r\nb\r\n")])
 def test_settling_a_spot_keeps_the_files_other_bytes(tmp_path, monkeypatch, pick, want):
@@ -158,3 +219,29 @@ def test_a_paper_with_any_name_compiles(tmp_path, name):
                                           ("100% done", "100-done"), ("v1.2", "v1.2"), ("Étude", "Étude")])
 def test_a_projects_folder_name_is_safe(name, folder):
     assert projects_api.slug(name) == folder
+
+
+OLDER = b"intro\n\nmethod\nresult\nend\n"
+
+
+@pytest.mark.parametrize("line, expect, before, after", [
+    (4, [], ["intro", "", "method"], ["result", "end"]), (4, [], ["method"], None), (2, [""], ["intro"], ["method"]),
+    (1, [], [], ["intro"]), (6, [], ["end"], [])])
+def test_a_page_older_than_the_file_puts_nothing_back_elsewhere(tmp_path, line, expect, before, after):
+    f = tmp_path / "main.tex"
+    f.write_bytes(OLDER)
+    saved.put_back(LocalShell(), str(f), line, expect, ["back"], before, after)
+    want = OLDER.split(b"\n")
+    want[line - 1:line - 1 + len(expect)] = [b"back"]
+    assert f.read_bytes() == b"\n".join(want)
+    f.write_bytes(b"title\n\n" + OLDER)  # a co-author's, after the page was loaded
+    with pytest.raises(GitError, match="changed there since"):
+        saved.put_back(LocalShell(), str(f), line, expect, ["back"], before, after)
+    assert f.read_bytes() == b"title\n\n" + OLDER
+
+
+def test_lines_around_the_place_are_compared_as_the_page_shows_them(tmp_path):
+    f = tmp_path / "old.tex"
+    f.write_bytes(b"caf\xe9\r\ntwo\r\nna\xefve\r\n")
+    saved.put_back(LocalShell(), str(f), 2, ["two\r"], ["2"], ["caf\ufffd\r"], ["na\ufffdve\r"])
+    assert f.read_bytes() == b"caf\xe9\r\n2\r\nna\xefve\r\n"

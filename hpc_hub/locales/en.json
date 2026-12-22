@@ -7333,7 +7333,8 @@
       },
       "saved": {
         "noSetting": "No setting {mode}",
-        "changedSince": "The file changed there since. Open it in the Editor to change it by hand."
+        "changedSince": "The file changed there since. Open it in the Editor to change it by hand.",
+        "keepsChanging": "The file keeps changing, so nothing was saved. Try again."
       },
       "github": {
         "thisRepository": "this repository",

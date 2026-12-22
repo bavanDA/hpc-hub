@@ -140,7 +140,10 @@ GNU_TOOLS = {
         "test_copy_into_another_group_on_the_same_cluster",
         "test_a_shared_list_that_cant_be_read_is_kept_before_the_sync_writes_over_it",
         "test_a_second_bad_list_never_writes_over_the_first_copy")),
-    "latex/test_notes.py::test_damaged_notes_are_kept_before_the_next_note_writes_over_them",  # sha1sum, stat -c
+    *(f"latex/test_notes.py::{t}" for t in (  # stat -c, base64 -w0
+        "test_damaged_notes_are_kept_before_the_next_note_writes_over_them",
+        "test_a_mac_without_the_gnu_tools_keeps_notes",
+        "test_a_system_that_cannot_check_what_arrived_says_so")),
     *(f"latex/test_papers_save.py::{t}" for t in (  # stat -c, base64 -w0
         "test_a_save_over_a_file_someone_else_changed_is_refused",
         "test_a_save_needs_the_version_it_started_from",
@@ -150,9 +153,16 @@ GNU_TOOLS = {
         "test_a_windows_file_keeps_its_line_ends",
         "test_putting_back_a_line_keeps_the_files_other_bytes",
         "test_a_file_with_the_replacement_sign_of_its_own_can_be_put_back",
+        "test_putting_back_a_line_keeps_what_was_saved_meanwhile",
+        "test_a_line_changed_meanwhile_is_not_put_back",
+        "test_a_place_that_moved_meanwhile_is_not_taken_for_the_same",
+        "test_a_page_older_than_the_file_puts_nothing_back_elsewhere",
+        "test_lines_around_the_place_are_compared_as_the_page_shows_them",
+        "test_putting_back_a_line_in_a_file_that_keeps_changing_ends",
+        "test_settling_a_spot_keeps_what_was_saved_meanwhile",
         "test_settling_a_spot_keeps_the_files_other_bytes")),
     *(f"latex/test_latex_edges.py::{t}" for t in (
-        "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # sha1sum, stat -c
+        "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # stat -c, base64 -w0
         "test_an_empty_notes_file_takes_a_new_note",
         "test_changes_name_non_ascii_files_as_they_are")),  # head -z
     *(f"latex/test_git_names.py::{t}" for t in (  # new files: git ls-files -z | head -z, as on the cluster
