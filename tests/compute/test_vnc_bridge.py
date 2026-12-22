@@ -381,12 +381,7 @@ def test_a_closed_bridge_lets_go_of_its_port_at_once():
     bridge = vnc_bridge.Bridge("127.0.0.1", 1)
     time.sleep(0.2)  # it waits for a viewer
     bridge.close()
-
-    def turned_down():
-        try:
-            socket.create_connection(("127.0.0.1", bridge.port), timeout=5).close()
-        except OSError:
-            return True
-        return False
-    assert until(turned_down, 5)
+    time.sleep(0.2)
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", bridge.port), timeout=5)
     bridge.close()  # again: nothing happens
