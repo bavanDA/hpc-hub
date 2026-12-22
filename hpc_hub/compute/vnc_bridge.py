@@ -28,7 +28,9 @@ TOKEN_S = 120  # a viewer's token not used by then lets no one in (opening the D
 # The longest frame a viewer may send: noVNC's own messages are a few bytes, a clipboard paste the biggest (a few MB).
 # The length comes from the viewer, up to 2**64: never read more than this into memory
 MAX_FRAME = 16 * 1024 * 1024
-
+MAX_WAITING = 64  # connections whose owner isn't known yet; more wait in the system's queue
+ACCEPT_PAUSE = 0.1  # seconds before accept is tried again after it failed (no file descriptor left just then)
+ACCEPT_SAID = 60  # seconds before the log says again that it failed
 
 FIRST_WAIT = 20  # seconds for VNC to say hello once reached (it speaks first); else the viewer is told it failed
 
@@ -47,9 +49,10 @@ class Bridge:
         self._lock = threading.Lock()
         self._tokens: dict[str, float] = {}  # handed out and not used yet: each lets in one viewer, until then
         self.token = self._new_token()
+        self._waiting = threading.BoundedSemaphore(MAX_WAITING)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("127.0.0.1", 0))
-        self.sock.listen(4)
+        self.sock.listen(32)
         self.port = self.sock.getsockname()[1]
         self.closed = False
         threading.Thread(target=self._accept, daemon=True, name="vnc-bridge").start()
@@ -86,21 +89,46 @@ class Bridge:
             pass
 
     def _accept(self) -> None:
+        said = None  # when the log last said that accept failed
         while not self.closed:
             try:
                 conn, _ = self.sock.accept()
             except OSError as e:
-                if not self.closed:  # closed: its end, as asked; else the Desktop takes no more viewers
-                    applog.note(f"Desktop: the viewer bridge stopped taking connections: {type(e).__name__}: {e}")
+                if not self.closed:  # closed: its end, as asked; else one may be free in a moment
+                    if said is None or time.monotonic() - said >= ACCEPT_SAID:
+                        said = time.monotonic()
+                        applog.note(f"Desktop: the viewer bridge couldn't take a connection, trying again: "
+                                    f"{type(e).__name__}: {e}")
+                    time.sleep(ACCEPT_PAUSE)
+                continue
+            while not self.closed and not self._waiting.acquire(timeout=1):
+                pass
+            if self.closed:
+                conn.close()
                 return
-            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+            try:
+                threading.Thread(target=self._take_in, args=(conn,), daemon=True).start()
+            except RuntimeError:  # quiet: no thread to be had; the viewer sees it closed
+                conn.close()
+                self._waiting.release()
+
+    def _take_in(self, conn: socket.socket) -> None:
+        """Serves a connection of yours. Another user's is closed at once, nothing read from it or said to it: its
+        place among the waiting goes to the next one however slow it is, and it uses up no token."""
+        try:
+            mine = loopback.sock_from_you(conn, "Desktop viewer bridge")  # says in the log when it isn't
+            if not mine:
+                conn.close()
+        finally:
+            self._waiting.release()
+        if mine:
+            self._serve(conn)
 
     def _serve(self, conn: socket.socket) -> None:
         with conn:
             conn.settimeout(10)
             head = _read_head(conn)
-            mine = head is not None and loopback.sock_from_you(conn, "Desktop viewer bridge")
-            reply = self._take(head) if mine else None  # another user's program uses up no token
+            reply = self._take(head) if head is not None else None
             if reply is None:
                 applog.note("Desktop: the viewer bridge refused a connection without a token it handed out")
                 try:

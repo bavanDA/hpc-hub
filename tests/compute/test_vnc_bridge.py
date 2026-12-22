@@ -1,11 +1,13 @@
 """The Desktop's local bridge: a WebSocket viewer on one side, the VNC port (forwarded here) on the other."""
 
 import base64
+import errno
 import os
 import socket
 import struct
 import sys
 import threading
+import time
 
 import pytest
 
@@ -38,7 +40,10 @@ def upgrade(port: int, path: str, protocol: str = "binary") -> tuple[socket.sock
               .encode())
     head = b""
     while b"\r\n\r\n" not in head:
-        byte = s.recv(1)
+        try:
+            byte = s.recv(1)
+        except ConnectionError:  # closed on it with its request unread: a reset
+            break
         if not byte:  # closed with no answer: the head so far
             break
         head += byte
@@ -253,5 +258,118 @@ def test_an_opener_that_finds_no_way_gets_the_viewer_an_error():
         s, head = upgrade(bridge.port, bridge.token)
         s.close()
         assert head.startswith(b"HTTP/1.1 502")
+    finally:
+        bridge.close()
+
+
+@pytest.fixture
+def own(monkeypatch):
+    """The ports of your own connections; any other connection is another user's."""
+    ports = set()
+    monkeypatch.setattr(vnc_bridge.loopback, "sock_from_you", lambda conn, what="": conn.getpeername()[1] in ports)
+    return ports
+
+
+def connect_as_you(port: int, own: set[int]) -> socket.socket:
+    s = socket.socket()
+    s.settimeout(10)
+    s.bind(("127.0.0.1", 0))
+    own.add(s.getsockname()[1])
+    s.connect(("127.0.0.1", port))
+    return s
+
+
+def drip(s: socket.socket, stop: threading.Event) -> None:
+    try:
+        while not stop.wait(0.1):
+            s.sendall(b"x")
+    except OSError:  # closed on it
+        pass
+
+
+def test_others_who_drip_bytes_and_your_own_quiet_connections_dont_keep_a_viewer_out(own, monkeypatch):
+    """More of each than may wait for their owner's lookup, all staying: the viewer is still let in at once."""
+    monkeypatch.setattr(vnc_bridge, "MAX_WAITING", 4, raising=False)
+    port, _ = echo_server()
+    bridge = vnc_bridge.Bridge("127.0.0.1", port)
+    stop, crowd = threading.Event(), []
+    try:
+        for _ in range(12):
+            crowd.append(connect_as_you(bridge.port, own))  # says nothing
+            crowd.append(socket.create_connection(("127.0.0.1", bridge.port), timeout=10))
+            threading.Thread(target=drip, args=(crowd[-1], stop), daemon=True).start()
+        began = time.monotonic()
+        with connect_as_you(bridge.port, own) as s:
+            s.sendall(f"GET /{bridge.token} HTTP/1.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: x\r\n\r\n".encode())
+            assert s.recv(100).startswith(b"HTTP/1.1 101")
+        assert time.monotonic() - began < 5
+    finally:
+        stop.set()
+        for s in crowd:
+            s.close()
+        bridge.close()
+
+
+def test_another_users_connection_is_closed_at_once(own):
+    """Nothing is read from it or said to it, so it can't stay by being slow."""
+    bridge = vnc_bridge.Bridge("127.0.0.1", 1)
+    try:
+        with socket.create_connection(("127.0.0.1", bridge.port), timeout=5) as s:
+            assert s.recv(100) == b""
+    finally:
+        bridge.close()
+
+
+def test_a_crowd_at_the_viewer_bridge_takes_few_threads(monkeypatch):
+    """Connections past the limit wait in the system's queue until one before them is done with."""
+    monkeypatch.setattr(vnc_bridge, "MAX_WAITING", 4, raising=False)
+    go, now = threading.Event(), []
+
+    def slow(conn, what=""):
+        now.append(conn)
+        return go.wait(20) and False
+    monkeypatch.setattr(vnc_bridge.loopback, "sock_from_you", slow)
+    bridge = vnc_bridge.Bridge("127.0.0.1", 1)
+    crowd = []
+    try:
+        for _ in range(12):
+            crowd.append(socket.create_connection(("127.0.0.1", bridge.port), timeout=20))
+        time.sleep(1)
+        assert len(now) == 4
+        go.set()
+        for s in crowd:  # every one is dealt with in the end
+            assert s.recv(100) == b""
+        assert len(now) == 12
+    finally:
+        go.set()
+        for s in crowd:
+            s.close()
+        bridge.close()
+
+
+def test_the_viewer_bridge_goes_on_after_accept_failed(capsys):
+    """No file descriptor left just then: it waits a moment and goes on, and the log says so once."""
+    port, _ = echo_server()
+    bridge = vnc_bridge.Bridge("127.0.0.1", port)
+
+    class Full:
+        failed = 0
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def accept(self):
+            if self.failed < 3:
+                self.failed += 1
+                raise OSError(errno.EMFILE, "Too many open files")
+            return real.accept()
+    real, full = bridge.sock, Full()
+    bridge.sock = full
+    try:
+        upgrade(bridge.port, "guess")[0].close()  # the accept that was waiting already
+        s, head = upgrade(bridge.port, bridge.token)
+        s.close()
+        assert head.startswith(b"HTTP/1.1 101") and full.failed == 3
+        assert capsys.readouterr().err.count("couldn't take a connection") == 1
     finally:
         bridge.close()
