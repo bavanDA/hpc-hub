@@ -1090,6 +1090,7 @@ class KeeperServer:
                 return
             op = req.get("op")
             self._touch()
+            ssh_async.asker_gone.set(reader.at_eof)  # for the threads that work for this request
             self._busy += 1
             try:
                 await self._dispatch(op, req, reader, writer)

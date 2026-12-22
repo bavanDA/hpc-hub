@@ -7018,6 +7018,7 @@
       "fileMissing": "Can't open {file}: the file isn't there",
       "connectFailed": "connect to host {host} port {port}: {error}",
       "notConnected": "Not connected to the cluster",
+      "noFreeSession": "The cluster allows no more sessions on this connection right now. Close a terminal you don't need, or wait a moment, then try again.",
       "noSsh": "SSH could not be started on this computer: {error}. Install OpenSSH and try again.",
       "keeperSlow": "HPC Hub's SSH helper took too long to start. Connect again.",
       "keeperUnreachable": "HPC Hub could not reach its SSH helper: {error}",

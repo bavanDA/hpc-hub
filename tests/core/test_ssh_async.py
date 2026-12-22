@@ -844,8 +844,9 @@ def test_a_program_of_an_older_hpc_hub_is_told_to_reopen_it(master):
 
 
 # -- a busy login: the server refuses a session past its MaxSessions (2026-12-21 report) -----------------------------
-# OpenSSH's sshd answers a session past MaxSessions (10 by default) with "open failed"; asyncssh raises it as
-# ChannelOpenError. Nothing ran and the connection is fine, so wait for a free session as the OpenSSH path does.
+# OpenSSH's sshd answers a session past MaxSessions (10 by default) with OPEN_CONNECT_FAILED, "open failed"
+# (test_ssh_sessions.py asks a real one); asyncssh raises it as ChannelOpenError. Nothing ran and the connection is
+# fine, so wait for a free session as the OpenSSH path does.
 
 class _Out:
     async def read(self, _n: int = -1) -> bytes:
@@ -873,7 +874,7 @@ class _Busy:
     """A connection whose server refuses the first `refusals` sessions (every one with refusals=-1)."""
 
     def __init__(self, refusals: int = 0, hold: float = 0.0,
-                 code: int = asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, reason: str = "open failed"):
+                 code: int = asyncssh.OPEN_CONNECT_FAILED, reason: str = "open failed"):
         self.refusals, self.hold, self.code, self.reason = refusals, hold, code, reason
         self.tries = self.now = self.most = 0
         self.lock = threading.Lock()
@@ -914,9 +915,32 @@ def test_a_session_refused_every_time_says_so_and_keeps_the_connection(busy):
 
 
 def test_a_closed_connection_is_not_waited_for(busy):
-    busy._conn = _Busy(refusals=-1, code=asyncssh.OPEN_CONNECT_FAILED, reason="SSH connection closed")
+    busy._conn = _Busy(refusals=-1, reason="SSH connection closed")
     res = busy._run_plain("true", 30)
     assert res.returncode == 255 and ssh.REFUSED not in res.stderr and busy._conn.tries == 1
+
+
+@pytest.mark.parametrize("code,again", [
+    (asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, True), (asyncssh.OPEN_CONNECT_FAILED, True),
+    (asyncssh.OPEN_RESOURCE_SHORTAGE, True), (asyncssh.OPEN_UNKNOWN_CHANNEL_TYPE, False),
+    (0xffffffff, False),  # asyncssh's own: the session opened, and no yes came for the command, which may have run
+])
+def test_only_a_session_that_never_opened_is_asked_for_again(busy, code, again):
+    busy._conn = _Busy(refusals=1, code=code, reason="no")
+    res = busy._run_plain("true", 30)
+    assert (busy._conn.tries, res.returncode) == ((2, 0) if again else (1, 255))
+
+
+def test_what_asyncssh_says_when_the_connection_closes_is_no_refusal(master):
+    """The closing connection's own words are what tells it from a server's refusal with the same number."""
+    async def go():
+        conn = master._conn
+        conn.abort()
+        await conn.wait_closed()
+        await conn.create_process("true")
+    with pytest.raises(asyncssh.ChannelOpenError) as e:
+        ssh_async.call(go(), 10)
+    assert e.value.code == asyncssh.OPEN_CONNECT_FAILED and not ssh_async._refused(e.value)
 
 
 def test_a_burst_of_plain_commands_waits_its_turn(busy):
@@ -935,6 +959,9 @@ class _Writer:
 
     async def drain(self) -> None:
         pass
+
+    def is_closing(self) -> bool:
+        return False
 
 
 def _bridge(conn: "_Busy") -> tuple[int, bytes]:

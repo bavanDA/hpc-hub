@@ -11,6 +11,7 @@ argv(tty=True) is a marker, not a program. Every connection lives on one event l
 """
 
 import asyncio
+import contextvars
 import errno
 import hmac
 import json
@@ -74,18 +75,44 @@ def _why(e: BaseException) -> str:
     return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
 
 
+CLOSED = "SSH connection closed"  # asyncssh's reason for a channel that failed because the connection closed
+
+
 def _refused(e: BaseException) -> bool:
-    """The server refused a new session (OpenSSH's sshd past its MaxSessions says "open failed"): nothing ran and the
-    connection is fine, so a session may be free in a moment. Not a channel that failed as the connection closed."""
-    return isinstance(e, asyncssh.ChannelOpenError) and e.code in (
-        asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, asyncssh.OPEN_RESOURCE_SHORTAGE)
+    """The server refused a new session (OpenSSH's sshd past its MaxSessions: OPEN_CONNECT_FAILED, "open failed"):
+    nothing ran and the connection is fine, so a session may be free in a moment. Not a channel that failed as the
+    connection closed, which asyncssh gives the same number with its own words (CLOSED), nor a session that opened and
+    whose command got no yes (a number of asyncssh's own): that command may have run."""
+    return isinstance(e, asyncssh.ChannelOpenError) and e.reason != CLOSED and e.code in (
+        asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, asyncssh.OPEN_CONNECT_FAILED, asyncssh.OPEN_RESOURCE_SHORTAGE)
+
+
+class AskerGone(ConnectionError):
+    """Who asked for a session went away while it was waited for: nothing was sent, and nobody hears of it."""
+
+
+# whether who asked has gone, for what this context (a thread of the keeper) does for another program
+asker_gone: contextvars.ContextVar[Callable[[], bool]] = contextvars.ContextVar("asker_gone", default=lambda: False)
+
+
+async def _bridge_gone(writer: asyncio.StreamWriter) -> bool:
+    """Whether the local program behind the bridge has ended. Its input can be waiting unread, and hides the end of its
+    connection: so it is sent frames that say nothing, which fails once nobody is there."""
+    for _ in range(2):  # the first is answered with a reset, the second meets it
+        if writer.is_closing():
+            break
+        writer.write(ssh_bridge.frame(b"e"))
+        await asyncio.sleep(0.02)
+    return writer.is_closing()
 
 
 COPY_WAITS = (*REFUSED_WAITS, *(3,) * 200)  # ten minutes: other copies hold their sessions for long
 
 
-async def _session(start: Callable[[], Awaitable], waits: tuple[float, ...] = REFUSED_WAITS):
-    """What start opens on the connection, waiting for a free session while the server refuses one."""
+async def _session(start: Callable[[], Awaitable], waits: tuple[float, ...] = REFUSED_WAITS,
+                   gone: Callable[[], Awaitable[bool]] | None = None):
+    """What start opens on the connection, waiting for a free session while the server refuses one. AskerGone when gone
+    says, after a wait, that who asked isn't there any more."""
     for pause in waits:
         try:
             return await start()
@@ -93,14 +120,17 @@ async def _session(start: Callable[[], Awaitable], waits: tuple[float, ...] = RE
             if not _refused(e):
                 raise
         await asyncio.sleep(pause)
+        if gone and await gone():
+            raise AskerGone("who asked for a session has gone")
     return await start()
 
 
-async def _process(conn, *args, **kwargs) -> "asyncssh.SSHClientProcess":
-    """conn.create_process, waiting REFUSED_WAITS for a free session while the server refuses one."""
+async def _process(conn, *args, gone: Callable[[], Awaitable[bool]] | None = None,
+                   **kwargs) -> "asyncssh.SSHClientProcess":
+    """conn.create_process, waiting REFUSED_WAITS for a free session while the server refuses one; gone: _session's."""
     for a in args:
         a.encode()  # one that can't be sent fails here: later the session would already be open, and stay so
-    return await _session(lambda: conn.create_process(*args, **kwargs))
+    return await _session(lambda: conn.create_process(*args, **kwargs), gone=gone)
 
 
 async def _stop_asked(reader: asyncio.StreamReader) -> bool:
@@ -801,6 +831,8 @@ class AsyncSshMaster(SshMaster):
             if conn is None or not self.alive():
                 return subprocess.CompletedProcess(command, 255, "", "Not connected to the cluster")
             with self._plain:  # a burst waits here instead of being refused by the server (as SshMaster's)
+                if asker_gone.get()():
+                    return subprocess.CompletedProcess(command, 255, "", "who asked for this has gone: it never ran")
                 try:
                     rc, out, err = call(self._exec(conn, self.wrap(command), timeout), timeout + 10)
                 except TimeoutError:
@@ -954,16 +986,22 @@ class AsyncSshMaster(SshMaster):
     def open_channel(self, command: str, cols: int, rows: int, on_data: Callable[[bytes], None],
                      on_exit: Callable[[int], None]) -> Channel:
         """A PTY on the cluster running command (a login shell when empty). on_data and on_exit are called
-        on the loop thread."""
-        conn = self._conn
+        on the loop thread. SshError says why there is none."""
+        conn, left = self._conn, asker_gone.get()
         if conn is None or not self.alive():
             raise SshError(t("backend.ssh.notConnected"))
-        return call(self._open_channel(conn, command, cols, rows, on_data, on_exit), 30)
+
+        async def gone() -> bool:
+            return left()
+        try:
+            return call(self._open_channel(conn, command, cols, rows, on_data, on_exit, gone), 30)
+        except (OSError, asyncssh.Error, TimeoutError) as e:
+            raise SshError(t("backend.ssh.noFreeSession") if _refused(e) else _why(e)) from e
 
     @staticmethod
-    async def _open_channel(conn, command, cols, rows, on_data, on_exit) -> Channel:
+    async def _open_channel(conn, command, cols, rows, on_data, on_exit, gone=None) -> Channel:
         sent = [remote_shell.line(command)] if command else []
-        proc = await _process(conn, *sent, encoding=None, stderr=asyncssh.STDOUT,
+        proc = await _process(conn, *sent, gone=gone, encoding=None, stderr=asyncssh.STDOUT,
                               term_type="xterm-256color", term_size=(max(1, cols), max(1, rows)))
 
         async def pump():
@@ -1032,7 +1070,10 @@ class AsyncSshMaster(SshMaster):
     async def _bridge_exec(conn, command: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> int:
         mark = remote_shell.new_mark()
         try:
-            proc = await _process(conn, *([remote_shell.line(command, mark)] if command else []), encoding=None)
+            proc = await _process(conn, *([remote_shell.line(command, mark)] if command else []), encoding=None,
+                                  gone=lambda: _bridge_gone(writer))
+        except AskerGone:  # quiet: the local program was ended, and its command never began
+            return 255
         except (OSError, asyncssh.Error) as e:
             # REFUSED, as OpenSSH says it: callers that wait for a free session (chat_copy) know it
             why = f"ssh: {REFUSED} ({_why(e)})" if _refused(e) else f"connection to the cluster broke: {e}"
