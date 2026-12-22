@@ -49,6 +49,7 @@ GIT_KEY = re.compile(r"^\s*([A-Za-z][\w-]*)\s*=\s*(.*?)\s*$")
 SHELL_CUT = re.compile(r"[\s;&|()<>`\"'={},]+")
 INCLUDED = re.compile(r"(?<![\w`@])@((?:\\.|[^\s`,;)\]\"'<>])+)")  # @file in a CLAUDE.md (headless.py reads those in)
 TOML_TEXT = re.compile(r"\"\"\"(.*?)\"\"\"|\'\'\'(.*?)\'\'\'|\"((?:[^\"\\\n]|\\.)*)\"|'([^'\n]*)'", re.S)
+TOML_OPEN = re.compile(r'"(?:[^"\\\n]|\\.)*', re.S)
 LIMIT, SECONDS = 300000, 120  # entries looked at and time taken; past either the run stops (too big to check)
 
 # NFSv4 ACE: type ALLOW; flag INHERIT_ONLY (not this file's), IDENTIFIER_GROUP; masks that change a file or folder
@@ -61,6 +62,23 @@ P_USER, P_GROUP = 0x02, 0x08
 
 class Bad(Exception):
     pass
+
+
+def toml_texts(text):
+    """The quoted texts in a TOML file, as TOML_TEXT.findall gives them. A " without an end is read to there once: each
+    \\" up to it has no end either, and findall reads on from every one of them."""
+    found, at, no_end = [], 0, 0
+    for quote in re.finditer("[\"']", text):
+        i = quote.start()
+        if i < at or (i < no_end and quote.group() == '"'):
+            continue
+        m = TOML_TEXT.match(text, i)
+        if m:
+            found.append(m.groups(""))
+            at = m.end()
+        elif quote.group() == '"':
+            no_end = TOML_OPEN.match(text, i).end()
+    return found
 
 
 class Check:
@@ -384,7 +402,7 @@ class Check:
             holder = os.path.dirname(holder)
         bases = sorted({self.cwd, holder, os.path.dirname(path)})
         if path.endswith(".toml"):  # no TOML reader before Python 3.11: every text in it that names a file
-            for found in TOML_TEXT.findall(text):
+            for found in toml_texts(text):
                 for part in found:
                     for w in [part] + self.words(part):
                         self.program(w, bases, files_only=True)

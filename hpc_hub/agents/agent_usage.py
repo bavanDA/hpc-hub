@@ -377,7 +377,9 @@ def read_claude():
                 msg = d.get("message")
                 txt = msg.get("content") if isinstance(msg, dict) and isinstance(msg.get("content"), str) else ""
                 if "local-command-stdout" in txt and ("% used" in txt or "% left" in txt):
-                    pat = r"(Current session|Current week(?:\s*\([^)]+\))?)[^\n]*?(\d{1,3})%\s*(used|left)"
+                    # each up to the next one only: a long text that repeats these words is still read at once
+                    pat = (r"(Current session|Current week(?:\s*\([^()]+\))?)(?:(?!Current (?:session|week))[^\n])*?"
+                           r"(\d{1,3})%\s*(used|left)")
                     for m in re.finditer(pat, txt, re.I):
                         kind, num, unit = m.group(1), int(m.group(2)), m.group(3).lower()
                         if "session" in kind.lower():
@@ -660,7 +662,7 @@ def read_agy():
                     elif "claude" in gl and "gpt" in gl:
                         model = "Claude & GPT"
                     else:
-                        model = re.sub(r"\s+models$", "", gname, flags=re.I).strip()
+                        model = re.sub(r"(?<!\s)\s+models$", "", gname, flags=re.I).strip()
                     buckets = g.get("buckets")
                     for b in buckets if isinstance(buckets, list) else []:
                         if not isinstance(b, dict):

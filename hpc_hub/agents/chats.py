@@ -71,7 +71,8 @@ def claude(limit):
                     chat["cwd"] = chat["cwd"] or d.get("cwd", "")
                     if d.get("type") == "user" and not d.get("isMeta") and not chat["first"]:
                         t = text((d.get("message") or {}).get("content"))
-                        t = re.sub(r"</?pasted_content(?: [^>]*)?>", "", t).strip()
+                        end = t.rfind(">") + 1  # up to here every tag has its end, so none is looked for in vain
+                        t = (re.sub(r"</?pasted_content(?: [^>]*)?>", "", t[:end]) + t[end:]).strip()
                         whose = d["origin"].get("kind") if isinstance(d.get("origin"), dict) else ""
                         if t and (whose == "human" or not (t.startswith("<") if whose else OWN.match(t))):
                             chat["first"] = t[:300]

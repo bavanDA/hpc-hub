@@ -115,9 +115,16 @@ def for_view(screen: dict) -> dict:
     return out
 
 
+COUNT = re.compile(r"[+\d] ?(?:more )?(?:lines|rows)\b")
+
+
 def trimmed(detail: str) -> bool:
     """Does the agent itself say it left some of this out ("… +12 lines", a row that ends in "…")?"""
-    return bool(re.search(r"…[ \t]*$|[+\d] ?(?:more )?(?:lines|rows)\b.*(?:…|expand|hidden)|… ?\+\d+", detail, re.M))
+    if re.search(r"…[ \t]*$|… ?\+\d+", detail, re.M):
+        return True
+    # a row's first count is enough: what doesn't follow it doesn't follow a later one either
+    counts = [(row, m.end()) for row in detail.split("\n") if (m := COUNT.search(row))]
+    return any(re.search("…|expand|hidden", row[end:]) for row, end in counts)
 
 
 def approves(ask: dict, key: str) -> bool:

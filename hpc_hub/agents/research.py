@@ -190,7 +190,7 @@ def parse(out: str) -> dict[str, str]:
 
 
 def _version(text: str) -> str:
-    m = re.search(r"\d+(\.\d+)+(-[\w.]+)?", text)
+    m = re.search(r"(?<!\d)\d+(\.\d+)+(-[\w.]+)?", text)
     return m.group(0) if m else ""
 
 

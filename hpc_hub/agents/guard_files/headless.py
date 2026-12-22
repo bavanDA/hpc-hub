@@ -54,7 +54,8 @@ LEFT_OUT = ("agent", "enabledPlugins", "extraKnownMarketplaces", "enableAllProje
 WIDENS = ("allow", "defaultMode", "additionalDirectories")
 # what of Codex can act outside its sandbox, by your settings: not used where its folder is held
 CODEX_OFF = ("apps", "plugins", "remote_plugin", "hooks", "shell_snapshot", "browser_use", "computer_use")
-CODEX_PROVIDER = re.compile(r"^\s*(model_provider|openai_base_url|chatgpt_base_url|profile)\s*=", re.M)
+CODEX_PROVIDER = re.compile(r"^[^\S\n]*(model_provider|openai_base_url|chatgpt_base_url|profile)\s*=", re.M)
+CODEX_TABLE = re.compile(r"^[^\S\n]*\[", re.M)
 # run in that sandbox: each of the first $1 paths can be written, and none of the others
 CODEX_LOOK = """n=$1; shift
 while [ "$n" -gt 0 ]; do [ -w "$1" ] || exit 4; shift; n=$((n-1)); done
@@ -424,7 +425,7 @@ def codex(cwd, command, more):
                          cwd, where, "" if whole else ", but not in " + ", ".join(p for p in run if within(p, cwd)),
                          " To let it change your files, pick a project folder." if whole else ""))
     sys.stderr.flush()
-    top = re.split(r"^\s*\[", conf, maxsplit=1, flags=re.M)[0]
+    top = CODEX_TABLE.split(conf, maxsplit=1)[0]
     model = re.search(r"^model\s*=\s*(\"[\w./:-]+\"|'[\w./:-]+')\s*(#.*)?$", top, re.M)
     args = profile + ["-c", 'default_permissions="%s"' % name, "-c", 'approval_policy="never"']
     args += [a for f in CODEX_OFF for a in ("-c", "features.%s=false" % f)]

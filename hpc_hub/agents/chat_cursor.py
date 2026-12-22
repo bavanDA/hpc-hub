@@ -246,11 +246,12 @@ def parse_models(text: str) -> list[dict]:
         slug = slug.split()[0]
         if not slug or not re.fullmatch(r"[\w.:-]+", slug):
             continue
-        label = re.sub(r"\s*\((current|default)\)\s*$", "", label, flags=re.I).strip() or slug
+        label = re.sub(r"(?<!\s)\s*\((current|default)\)\s*$", "", label, flags=re.I).strip() or slug
         m = EFFORT_SUFFIX.match(slug)
         if m:
             base, effort = m.group(1), m.group(2).lower()
-            clean_name = re.sub(r"\s*\((low|medium|high|xhigh|max)\)\s*$", "", label, flags=re.I).strip() or label
+            clean_name = re.sub(r"(?<!\s)\s*\((low|medium|high|xhigh|max)\)\s*$", "", label, flags=re.I).strip()
+            clean_name = clean_name or label
             if base not in groups:
                 groups[base] = {"slug": base, "name": clean_name, "default": effort, "efforts": []}
                 order.append(base)
@@ -295,8 +296,6 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------
 
-QUERY = re.compile(r"<user_query>\s*(.*?)\s*(?:</user_query>|\Z)", re.S)  # no end: cut, being very long
-
 
 def _cwd(lines: list[dict]) -> str:
     """The folder Cursor works in, from its last shell command that says (the file has no other record of it)."""
@@ -319,9 +318,9 @@ def _content(d) -> list[dict]:
 def _said(text: str) -> str:
     """What you wrote, out of what Cursor sends its model ("<timestamp>…</timestamp> <user_query>…</user_query>");
     "" for what Cursor adds on its own (its tool lists, reminders)."""
-    m = QUERY.search(text)
-    if m:
-        return m.group(1).strip()
+    said = chat_view._tagged(text, "user_query", cut=True)
+    if said is not None:
+        return said.strip()
     text = text.strip()
     return "" if text.startswith("<") else text
 

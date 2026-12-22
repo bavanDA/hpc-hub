@@ -489,7 +489,7 @@ def where(ssh: SshMaster, session: str) -> dict:
 
 
 EFFORT_SUFFIX = re.compile(r"^(.+)-(none|low|medium|high|xhigh|max)$")
-LABEL_EFFORT = re.compile(r"^(.+?)\s*\((None|Low|Medium|High|XHigh|Max)\)$", re.I)
+LABEL_EFFORT = re.compile(r"^(.+)\((None|Low|Medium|High|XHigh|Max)\)$", re.I)
 
 DEFAULT_MODELS = [
     {"slug": "gemini-4-neon", "name": "Gemini 4 Neon", "default": "high",

@@ -776,7 +776,7 @@ def working_agents(under: list[str]) -> list[dict]:
     return out
 
 
-WARN_MARK = re.compile(r"^\s*[│|]?\s*⚠\ufe0f?\s*(.+?)\s*[│|]?\s*$")
+WARN_MARK = re.compile(r"^\s*(?:[│|]\s*)?⚠\ufe0f?(.+)$")
 WARN_COUNT = re.compile(r"^\d+\s+warnings?\b|f2 to view", re.I)
 LIMIT_WORDS = re.compile(r"\b(limit|quota|rate[- ]?limit|usage|credits?|capacity|5-?h(?:our)?|weekly)\b", re.I)
 LIMIT_NOTICE = re.compile(
@@ -822,6 +822,8 @@ def limit_warning(lines: list[str]) -> str:
         m = WARN_MARK.match(ln)
         if m:
             body = m.group(1).strip()
+            if len(body) > 1 and body[-1] in "│|":  # the box's edge
+                body = body[:-1].rstrip()
             if not body or WARN_COUNT.search(body):
                 continue
             if i + 1 < len(tail) and tail[i + 1].startswith("  ") and tail[i + 1].strip() \
