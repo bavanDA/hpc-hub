@@ -104,10 +104,13 @@ def pack_command(src: str, skip: list[str] | None = None) -> str:
     folder = shlex.quote(src.rstrip("/") or "/")
     # not the hidden folder of a copy at work: two clusters can share a disk, and it may be this one's own
     aside = f"--exclude='{place.HIDDEN}' --exclude='{FILLING}'"
-    return (f"if [ -d {folder} ]; then if tar --version 2>/dev/null | grep -q GNU; "
+    one = f"-C {shlex.quote(parent or '/')} -- {shlex.quote('./' + name)}"
+    return (f"gnu=; ! tar --version 2>/dev/null | grep -q GNU || gnu=1; "
+            f"if [ -d {folder} ]; then if [ -n \"$gnu\" ]; "
             f"then tar cf - --wildcards {aside} --anchored --no-wildcards{excludes} -C {folder} .; "
             f"else tar cf - {aside}{patterns} -C {folder} .; fi; "
-            f"else tar chf - -C {shlex.quote(parent or '/')} -- {shlex.quote('./' + name)}; fi")
+            # GNU's reads \1 in a name on its command line as a character's number
+            f"elif [ -n \"$gnu\" ]; then tar chf - --no-unquote {one}; else tar chf - {one}; fi")
 
 
 # GNU tar's exit 1 ("some files differ") when a file only changed while it was read: the archive is whole, each file
@@ -333,11 +336,14 @@ WHOLE = b"whole."  # sent after the tar: without it the copy broke off, and noth
 RECEIVE_SH = BORN_SH + ASIDE_SH + rf"""
 echo "PID:$$ $(born $$)"
 mkdir -p -- "$1" && aside "$1" "$2" "$4" || exit 1
-if tar --version 2> /dev/null | grep -q GNU; then unpack=(-C "$stage/in"); mkdir -- "$stage/in" || exit 1
+if tar --version 2> /dev/null | grep -q GNU; then  # BSD's may send a closed folder first and what is in it much later
+  unpack=(--delay-directory-restore -C "$stage/in"); mkdir -- "$stage/in" || exit 1
+elif [ -n "$3" ]; then unpack=(-C "$stage/in"); mkdir -- "$stage/in" || exit 1
 else unpack=(-C "$stage" -s ',^\.,in,S'); fi  # BSD's leaves the mode of a folder that is there, so it makes "in"
 end=$({{ tee /dev/fd/4 | {{ tar xf - "${{unpack[@]}}" >&2 && cat > /dev/null; }} || echo failed >&4; }} 4>&1 |
   tail -c {len(WHOLE)} | tr -d '\0')
 [ "$end" = {WHOLE.decode()} ] || {{ echo "The copy broke off. Nothing was changed" >&2; exit 1; }}
+isdir "$stage/in" || mkdir -- "$stage/in" || exit 1  # nothing in the tar was for it
 mode=$(mode_of "$stage/in") || trouble "$2" "who may open it could not be read"
 place "$stage/in${{3:+/$3}}" "$INTO" "$2" "$4"
 [ -n "$3" ] || open_up "$mode"
@@ -461,12 +467,14 @@ def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: s
 
 def cancel_command(pid: int, born: str = "", srun: bool = False) -> str:
     """Stop the script pid (hear): it is told first, so it knows why the program it runs ends, then that program (a
-    job's script does that itself, SRUN_SH). Only when the process is still the one that started at born."""
+    job's script does that itself, SRUN_SH). Only when the process is still the one that started at born. It answers 3
+    when there is such a process and it wasn't told; 0 when it was, or has ended."""
     pid = int(pid)
-    same = f'{BORN_SH}[ "$(born {pid})" = {shlex.quote(born)} ] || exit 0; ' if born else ""
+    not_told = f"{{ ! kill -0 {pid} 2>/dev/null || exit 3; }}"
+    same = f'{BORN_SH}[ "$(born {pid})" = {shlex.quote(born)} ] || {{ {not_told}; exit 0; }}; ' if born else ""
     if srun:
-        return f"{same}kill -USR1 {pid} 2>/dev/null; true"
-    return f"{same}kill {pid} 2>/dev/null; pkill -P {pid} 2>/dev/null; true"
+        return f"{same}kill -USR1 {pid} 2>/dev/null || {not_told}"
+    return f"{same}kill {pid} 2>/dev/null || {not_told}; pkill -P {pid} 2>/dev/null; true"
 
 
 PROGRESS2 = re.compile(rb"^\s*([\d,]+)\s+\d+%")

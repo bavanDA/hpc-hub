@@ -652,13 +652,16 @@ def test_stop_never_reaches_a_process_that_took_the_number():
     other = subprocess.Popen(["sleep", "30"])
     try:
         for srun in (False, True):
-            subprocess.run(["bash", "-c", transfer.cancel_command(other.pid, "12345", srun)], check=True)
+            told = subprocess.run(["bash", "-c", transfer.cancel_command(other.pid, "12345", srun)])
+            assert told.returncode == 3  # nothing was stopped, so it doesn't say so
         time.sleep(0.2)
         assert other.poll() is None
         born = subprocess.run(["bash", "-c", f"{transfer.BORN_SH}born {other.pid}"], capture_output=True,
                               text=True).stdout.strip()
         subprocess.run(["bash", "-c", transfer.cancel_command(other.pid, born)], check=True)
         assert other.wait(5) == -15
+        for when, srun in ((born, False), (born, True), ("", False), ("", True)):  # it has ended: that is fine
+            subprocess.run(["bash", "-c", transfer.cancel_command(other.pid, when, srun)], check=True)
     finally:
         other.kill()
 
@@ -678,6 +681,67 @@ def test_a_mac_as_the_cluster_does_the_same(two, tmp_path, monkeypatch, road, an
     assert (dst / "model.bin").read_bytes() == (dst / "sub" / "k").read_bytes() == was
     assert (dst / "only-new").exists() and os.readlink(dst / "to") == "sub"
     assert not list(dst.parent.rglob(".*")) and (answer or (mode(dst), mode(dst / "sub")) == (0o700, 0o750))
+
+
+@pytest.mark.parametrize("tools", ["linux", "mac"])
+@pytest.mark.parametrize("entries, folder, there", [
+    (["proj", "proj/.hid"], False, ["proj", "proj/.hid"]),  # a project from this computer: its own name comes first
+    (["in", "in/in", "in/in/.hid", "in/out.hid"], False, ["in", "in/in", "in/in/.hid", "in/out.hid"]),
+    ([".", "./.hid"], True, ["proj", "proj/.hid"]),
+    (["./.hid"], True, ["proj", "proj/.hid"]),  # no word about the folder itself
+    ([], True, ["proj"]),
+    ([".hid"], False, [".hid"]),  # one file whose name starts with a dot
+])
+def test_what_arrives_is_whole_whatever_the_tar_says_of_its_folder(tmp_path, monkeypatch, tools, entries, folder,
+                                                                   there):
+    if tools == "mac":
+        monkeypatch.setenv("PATH", mac_tools(tmp_path / "mac"))
+    tar = tmp_path / "own" / "tar"  # says who may open the hidden folder while it fills
+    tar.parent.mkdir()
+    tar.write_text(f'#!/bin/bash\n[ "$1" != xf ] || ls -ld "{tmp_path}"/dst/.hpchub-new-* > "{tmp_path}/filling"\n'
+                   f'exec {shutil.which("tar")} "$@"\n')
+    tar.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tar.parent}{os.pathsep}{os.environ['PATH']}")
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w") as t:
+        for name in entries:
+            m = tarfile.TarInfo(name)
+            is_file = name.endswith(".hid")
+            m.type, m.mode, m.size = (tarfile.REGTYPE, 0o640, 3) if is_file else (tarfile.DIRTYPE, 0o750, 0)
+            t.addfile(m, io.BytesIO(b"new") if is_file else None)
+    dst = _made(tmp_path / "dst")
+    got = subprocess.run(["bash", "-c", transfer.receive_command(str(dst), there[0], folder)],
+                         input=data.getvalue() + transfer.WHOLE, capture_output=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert [str(f.relative_to(dst)) for f in sorted(dst.rglob("*"))] == there
+    assert (tmp_path / "filling").read_text().startswith("drwx------")
+    if {".", "proj"} & set(entries):
+        assert mode(dst / "proj") == 0o750
+    if entries:
+        assert mode(dst / there[-1]) == 0o640 and (dst / there[-1]).read_bytes() == b"new"
+
+
+@pytest.mark.parametrize("name", ["a\\1b", "\\n", "\\\\"])
+def test_one_file_whose_name_holds_a_backslash_arrives(tmp_path, name):
+    f, dst = tmp_path / name, _made(tmp_path / "dst")
+    f.write_bytes(b"new")
+    between(f, dst)
+    assert seen(dst) == {name: b"new"}
+
+
+def test_a_closed_folder_whose_files_come_later_in_the_tar_is_whole(tmp_path):
+    """A Mac's tar sends them so."""
+    _tar(tmp_path / "a.tar", [(".", tarfile.DIRTYPE, 0o755), ("./shut", tarfile.DIRTYPE, 0o500),
+                              ("./b", tarfile.REGTYPE, 0o644), ("./shut/f", tarfile.REGTYPE, 0o644)])
+    dst = _made(tmp_path / "dst")
+    got = subprocess.run(["bash", "-c", transfer.receive_command(str(dst), "res", True)],
+                         input=(tmp_path / "a.tar").read_bytes() + transfer.WHOLE, capture_output=True, timeout=60)
+    try:
+        assert got.returncode == 0, got.stderr
+        assert (dst / "res" / "shut" / "f").read_bytes() == b"new" and mode(dst / "res" / "shut") == 0o500
+    finally:
+        if (dst / "res" / "shut").exists():
+            (dst / "res" / "shut").chmod(0o700)
 
 
 def test_a_mac_leaves_out_only_the_names_you_skip(tmp_path, monkeypatch):
