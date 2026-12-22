@@ -15,6 +15,10 @@ def listed(s, scope=jobs.MINE, account=""):
     return {j.job_id: j for j in jobs.list_jobs(s.ssh, scope, account=account)}
 
 
+def listed_ids(s):
+    return set(listed(s))
+
+
 def test_mine_lists_my_running_and_waiting_jobs_only(cluster, sessions):
     running = cluster.sbatch("jdoe", *STD)
     held = cluster.sbatch("jdoe", "--hold", *STD)
@@ -133,6 +137,40 @@ def test_cancel_my_job(cluster, sessions):
     s, _ = sessions.connect()
     jobs.cancel_job(s.ssh, job)
     assert jobs.wait_gone(s.ssh, job)
+
+
+def _waiting(cluster, base):
+    """The tasks of the array still in the queue, as Slurm tells them one by one."""
+    out = cluster.sh("squeue -h -r -u jdoe -o '%F %K'").stdout.split("\n")
+    return {int(x.split()[1]) for x in out if x.startswith(f"{base} ")}
+
+
+@pytest.mark.parametrize("array, listed, part, left", [
+    ("1-6", "1-6", "2,4-5", {1, 3, 6}),
+    ("1-10%2", "1-10%2", "3-9%2", {1, 2, 10}),
+    ("1-9:2", "1-9:2", "1-5:2", {7, 9}),
+])
+def test_cancel_only_the_listed_tasks_of_a_waiting_array(cluster, sessions, array, listed, part, left):
+    base = cluster.sbatch("jdoe", f"--array={array}", "--begin=now+1hour", *STD)
+    s, _ = sessions.connect()
+    assert f"{base}_[{listed}]" in listed_ids(s)
+    jobs.cancel_job(s.ssh, f"{base}_[{part}]")
+    assert jobs.wait_gone(s.ssh, f"{base}_[{part}]")
+    assert _waiting(cluster, base) == left
+    rest, = [i for i in listed_ids(s) if i.startswith(f"{base}_[")]
+    assert jobs.parse_details(jobs.job_details(s.ssh, rest))["JobState"] == "PENDING"
+    jobs.cancel_job(s.ssh, rest)
+    assert jobs.wait_gone(s.ssh, rest) and _waiting(cluster, base) == set()
+
+
+def test_a_waiting_array_with_a_long_list_of_tasks_is_listed_and_cancelled_whole(cluster, sessions):
+    tasks = list(range(101, 161, 3))
+    base = cluster.sbatch("jdoe", f"--array={','.join(map(str, tasks))},200", "--begin=now+1hour", *STD)
+    s, _ = sessions.connect()
+    row = f"{base}_[{','.join(map(str, tasks))},200]"
+    assert row in listed_ids(s)
+    jobs.cancel_job(s.ssh, row)
+    assert jobs.wait_gone(s.ssh, row) and _waiting(cluster, base) == set()
 
 
 def test_cancel_someone_elses_job_says_slurms_refusal(cluster, sessions):
