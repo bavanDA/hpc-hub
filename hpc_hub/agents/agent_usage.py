@@ -26,6 +26,15 @@ ONLY = [a for a in sys.argv[1:] if a != "fresh"]
 deadline = now + (26 if FRESH else 14)
 home = os.path.expanduser("~")
 agents = []
+no_limits = set()  # who answered that there are none: signed in with an API key, not a plan
+
+def signed_at(path):
+    """When this sign-in was last written (its time only, never what is in it): a number the app kept from before it
+    may be another account's."""
+    try:
+        return int(os.path.getmtime(path))
+    except OSError:
+        return 0
 
 def time_for(most):
     """Seconds an agent's own program may take: at most this many, and its saved numbers are read after it."""
@@ -235,20 +244,28 @@ def claude_bin():
             return p
     return None
 
-def claude_now(windows, seen_labels):
+def claude_now(windows, seen_labels, plan_sign_in):
     """Claude Code's /usage, asked now by a separate `claude -p /usage`: a local command (no model, no tokens) in
     its own process, never typed into the running chat, without the person's settings, hooks or MCP servers.
-    Claude Code also writes the answer to its config json, so later reads see it too. Its time, or 0."""
+    Claude Code also writes the answer to its config json, so later reads see it too. Its time, or 0.
+    plan_sign_in: asked without an API key from the shell. This way of asking always takes the key, but a chat goes
+    on with the plan when the person said no to the key."""
     exe = claude_bin()
     secs = time_for(20)  # 4 to 6 s on a busy login node
     if not exe or secs < 3:
         return 0
+    env = dict(os.environ, DISABLE_AUTOUPDATER="1")
+    if plan_sign_in:
+        env.pop("ANTHROPIC_API_KEY", None)
     got = run_bounded([exe, "-p", "/usage", "--output-format", "stream-json", "--verbose",
                        "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""],
-                      secs, dict(os.environ, DISABLE_AUTOUPDATER="1"))
+                      secs, env)
     if not got or got[0] != 0:
         return 0
+    by_key = False
     for raw in got[1].splitlines():
+        if '"apiKeySource"' in raw:
+            by_key = re.search(r'"apiKeySource"\s*:\s*"(?!none"|oauth")[^"]', raw) is not None
         if '"usage_report"' not in raw:
             continue
         try:
@@ -260,6 +277,8 @@ def claude_now(windows, seen_labels):
         add_limits(rl.get("limits") if isinstance(rl, dict) else None, windows, seen_labels)
         if windows:
             return int(time.time())
+        if by_key and isinstance(rep, dict):
+            no_limits.add("claude")
     return 0
 
 # 1. Claude Code (~/.claude.json + ~/.claude)
@@ -272,8 +291,9 @@ def read_claude():
     as_of = 0
     plan = ""
     seen_labels = set()
+    signed = file_nonempty(os.path.join(claude_dir, ".credentials.json"))
     if FRESH:
-        as_of = claude_now(windows, seen_labels)
+        as_of = claude_now(windows, seen_labels, signed)
     live = bool(windows)
     if not windows:
         # both may be there (CLAUDE_CONFIG_DIR set in one shell, not in another): the one fetched last is current
@@ -355,11 +375,16 @@ def read_claude():
                             as_of = max(as_of, mtime)
             if windows:
                 break
-    signed_in = (bool(os.environ.get("ANTHROPIC_API_KEY"))
-                 or file_nonempty(os.path.join(claude_dir, ".credentials.json")))
-    if not windows and not signed_in:
+    if windows or signed:
+        no_limits.discard("claude")  # a plan is known here: its last numbers stay, as old ones
+    elif "claude" in no_limits:
+        live, as_of = True, int(time.time())
+    signed_in = bool(os.environ.get("ANTHROPIC_API_KEY")) or signed
+    if not windows and not signed_in and not live:
         return
-    agents.append({"id": "claude", "plan": plan, "as_of": as_of, "stale": FRESH and not live,
+    agents.append({"id": "claude", "no_limits": "claude" in no_limits,
+                   "since": signed_at(os.path.join(claude_dir, ".credentials.json")), "plan": plan,
+                   "as_of": as_of, "stale": FRESH and not live,
                    "windows": windows, "untouched": []})
 
 # 2. Codex / ChatGPT ($CODEX_HOME or ~/.codex)
@@ -449,6 +474,9 @@ def codex_now():
         p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}}) + "\n")
         p.stdin.flush()
         ans = read_id(2)
+        if isinstance(ans, dict) and "chatgpt authentication required" in str(ans.get("error")).lower():
+            no_limits.add("codex")
+            return [], "", 0
         res = ans.get("result") if isinstance(ans, dict) else None
         if not isinstance(res, dict):
             return [], "", 0
@@ -532,11 +560,18 @@ def read_codex():
             break
     if not windows and fallback is not None:
         windows, plan, as_of = fallback
+    since = signed_at(os.path.join(codex_dir, "auth.json"))
+    if windows and as_of >= since:
+        no_limits.discard("codex")  # its last numbers stay, as old ones
+    elif "codex" in no_limits:
+        live, windows, plan, as_of = True, [], "", int(time.time())  # those are from before the key
     signed_in = (bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("CODEX_API_KEY"))
                  or file_nonempty(os.path.join(codex_dir, "auth.json")))
     if not windows and not signed_in:
         return
-    agents.append({"id": "codex", "plan": plan, "as_of": as_of, "stale": FRESH and not live,
+    agents.append({"id": "codex", "no_limits": "codex" in no_limits,
+                   "since": since, "plan": plan,
+                   "as_of": as_of, "stale": FRESH and not live,
                    "windows": windows, "untouched": []})
 
 # 3. Antigravity (~/.gemini/antigravity-cli + `agy usage --json`)
@@ -767,6 +802,8 @@ def _words(a: dict) -> dict:
         "plan": t("backend.agents.usage.plan", plan=plan[:1].upper() + plan[1:]) if plan else "",
         "as_of": a.get("as_of") or 0,
         "stale": bool(a.get("stale")),
+        "no_limits": bool(a.get("no_limits")),
+        "since": a.get("since") or 0,
         "windows": [{"label": _label(w), "left": w.get("left", 0), "resets_at": w.get("resets_at") or 0,
                      "reset_since": bool(w.get("reset_since"))} for w in a.get("windows") or [] if isinstance(w, dict)],
         "untouched": [_label(x) if isinstance(x, dict) else str(x) for x in a.get("untouched") or []],

@@ -2,9 +2,10 @@
 import { describe, expect, it } from 'vitest'
 
 import chat from './ChatView.tsx?raw'
+import { inColumns } from './Printed'
 import { AGY_COMMANDS, CODEX_COMMANDS, CURSOR_COMMANDS, needsTerminal, opensUsage } from './model'
 import pill from './UsagePopover.tsx?raw'
-import { buttonWindow, cardPlace, windowNow } from './usageTimes'
+import { buttonWindow, cardPlace, inUse, windowNow } from './usageTimes'
 
 describe('the Usage card', () => {
   // 2026-12-16: "my current usage is showing wrong in claude, when I click on it should run usage command"
@@ -13,21 +14,33 @@ describe('the Usage card', () => {
     expect(pill).toContain('const show = useCallback(() => { setOpen(true); refresh() }, [refresh])')
     expect(pill).toContain('onClick={() => { if (open) close(); else show() }}')
     expect(pill).toContain('onClick={refresh} disabled={loading}')
-    expect(chat).toContain('if (tab.cluster && opensUsage(msg, agent.commands)) { setUsageAsked((n) => n + 1);')
+    expect(chat).toContain('if (tab.cluster && opensUsage(msg, agent.commands)) {')
+    expect(chat).toContain("if (mine && !/\\s/.test(msg)) setDraft('')")  // words after it are never lost
   })
 
-  it('/usage opens the card for the agents it can read, on its own only', () => {
-    expect(['/usage', ' /usage '].map((x) => opensUsage(x))).toEqual([true, true])
+  it('/usage opens the card for the agents it can read, with words after it too', () => {
+    expect(['/usage', ' /usage ', '/usage now'].map((x) => opensUsage(x))).toEqual([true, true, true])
     expect(opensUsage('/usage', CODEX_COMMANDS) && opensUsage('/usage', AGY_COMMANDS)).toBe(true)
     expect(opensUsage('/usage', CURSOR_COMMANDS)).toBe(false)  // Cursor's numbers show only in its terminal
     expect(needsTerminal('/usage', CURSOR_COMMANDS)).toBe(true)
-    expect(['/usage now', '/cost', 'what is /usage?'].map((x) => opensUsage(x))).toEqual([false, false, false])
+    expect(['/usages', '/cost', 'what is /usage?'].map((x) => opensUsage(x))).toEqual([false, false, false])
   })
 
   it('stays inside a low or narrow window', () => {
     expect(cardPlace({ bottom: 150, right: 780 }, { width: 800, height: 600 })).toEqual({ width: 380, maxHeight: 436, right: 0 })
     expect(cardPlace({ bottom: 150, right: 300 }, { width: 800, height: 600 }).right).toBe(-88)  // 8 px from the left
     expect(cardPlace({ bottom: 90, right: 290 }, { width: 300, height: 700 })).toMatchObject({ width: 284, right: -2 })
+  })
+
+  it('left open and not used for 10 minutes, it stops asking', () => {
+    expect([inUse(0, 9 * 60_000), inUse(0, 10 * 60_000), inUse(0, 8 * 3600_000)]).toEqual([true, false, false])
+    expect(pill).toContain('if (!document.hidden && inUse(last)) refresh()')
+  })
+
+  it('what a command printed keeps its columns, and sentences wrap', () => {
+    expect(inColumns('Context\n  Messages   12k   6%\n  Free      138k  69%')).toBe(true)
+    expect(inColumns('| run | k |\n|---|---|')).toBe(true)
+    expect(inColumns('A long sentence about the run.\n\nAnother one.  With a gap.')).toBe(false)
   })
 
   it('a number read before its limit reset no longer counts', () => {
