@@ -136,7 +136,8 @@ def send(cluster: str, session: str, text: str, node: str = "") -> dict:
             if now.get("ask"):
                 raise RuntimeError(t("backend.chat.askingSomething", agent=a.name))
             hub().log(s, f"Chat: no input box on {a.name}'s screen ({now.get('shape', '')})")
-            raise RuntimeError(t("backend.chat.stillStarting", agent=a.name))
+            why = "backend.chat.boxLost" if now.get("lost") else "backend.chat.stillStarting"
+            raise RuntimeError(t(why, agent=a.name))
         line = a.module.send_command(session, chat_ask.typed(text), now.get("draft", ""))
         if _typed(ssh, a, session, node, line, now):
             return {"replaced": bool(now.get("draft"))}

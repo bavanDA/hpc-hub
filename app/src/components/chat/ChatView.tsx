@@ -916,14 +916,19 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           )}
           {state.waiting && !state.unknown && !ask && !left.length && <div className="py-10 text-center text-sm text-dim">
             {screen?.box && agent.ready ? agent.ready : agent.waiting}</div>}
-          {!state.waiting && wait && (
+          {!state.waiting && wait && (screen?.lost ? (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t('terminals.chat.view.lost', { who })}</span>
+              {!phone && <button onClick={onTerminal} className={`${small} rounded-lg border border-line-strong hover:bg-hover`}>{t('terminals.chat.view.openTheTerminal')}</button>}
+            </div>
+          ) : (
             <div className="chat-fade flex justify-center py-4">
               <div className="inline-flex items-center gap-2.5 rounded-full border border-line bg-card px-4 py-1.5 text-sm shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
                 <span className="dot-pulse size-2 rounded-full bg-[var(--color-orange)] text-[var(--color-orange)]" />
                 <span className="chat-shimmer">{t('terminals.chat.view.starting', { who })}</span>
               </div>
             </div>
-          )}
+          ))}
           {screen?.ended && !over && (
             <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
               <span className="min-w-0 flex-1">{t('terminals.chat.view.agentEnded', { who })}</span>

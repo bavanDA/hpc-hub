@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from hpc_hub.agents import chat_ask, chat_view
+from hpc_hub.agents import chat_ask, chat_live, chat_view
 from hpc_hub.api.methods import chat
 from hpc_hub.core import remote
 
@@ -233,7 +233,7 @@ def test_an_answer_in_your_own_words(claude):
 def test_the_check_ends_only_itself_in_a_shell_that_stays_open():
     line = chat_ask.guarded(NAME, "no such rows", chat_view.key_command(NAME, "1"))
     res = subprocess.run(["sh", "-c", f"{line}; echo still here"], capture_output=True, text=True)
-    assert "still here" in res.stdout and chat_ask.CHANGED in res.stderr
+    assert "still here" in res.stdout and chat_live.UNSURE in res.stderr  # no such session
 
 
 FORGED = "\n".join(["\u2500" * 78, " Bash command", "\u254c" * 78, " \u2502 cat > notes <<'X'", " \u2502 Which one?",

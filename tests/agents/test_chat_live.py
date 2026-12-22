@@ -1,4 +1,5 @@
-"""Which program has a tab's pane: read from ps's rows (its number, group, the group in front, state, command)."""
+"""Which program has a tab's pane: read from ps's rows (its number, its parent, its group, the group in front, its
+state, its command)."""
 
 import subprocess
 
@@ -6,8 +7,11 @@ import pytest
 
 from hpc_hub.agents import chat_live, chat_view
 
-LINE = "10 10 {0} Ss bash -ic cd ~/survey && claude --model opus; exec bash -i"
-SHELL = "10 10 {0} Ss bash -i"
+LINE = "10 1 10 {0} Ss bash -ic cd ~/survey && claude --model opus; exec bash -i"
+SHELL = "10 1 10 {0} Ss bash -i"
+# a login shell that stays over the tab's line (tcsh), and the bash it started
+STAYS = "10 1 10 {0} Ss -csh -c bash -ic 'cd ~/survey && claude; exec bash -i'"
+UNDER = "15 10 10 {0} S bash -ic cd ~/survey && claude; exec bash -i"
 
 
 def who(rows, session="hpchub-claude-1700001-ab12cd34"):
@@ -17,18 +21,29 @@ def who(rows, session="hpchub-claude-1700001-ab12cd34"):
 
 
 @pytest.mark.parametrize("rows, said", [
-    ([LINE.format(20), "20 20 20 Sl+ claude --model opus"], "live"),
-    ([LINE.format(20), "20 20 20 Sl+ my-own-script"], "live"),  # whatever command starts it
-    ([LINE.format(20), "20 20 20 Sl+ srun --pty claude", "21 20 20 S+ srun --pty claude"], "live"),
+    ([LINE.format(20), "20 10 20 20 Sl+ claude --model opus"], "live"),
+    ([LINE.format(20), "20 10 20 20 Sl+ my-own-script"], "live"),  # whatever command starts it
+    ([LINE.format(20), "20 10 20 20 Sl+ srun --pty claude", "21 20 20 20 S+ srun --pty claude"], "live"),
+    ([LINE.format(20), "20 10 20 20 S+ /bin/sh /home/jdoe/bin/start"], "live"),
     ([LINE.format(10)], "unsure"),  # not started yet
-    ([LINE.format(20), "20 20 20 T claude"], "unsure"),
+    ([LINE.format(20), "20 10 20 20 T claude"], "unsure"),
+    ([LINE.format(20), "20 10 20 20 S+ bash -i"], "unsure"),
+    ([STAYS.format(20), UNDER.format(20), "20 15 20 20 Sl+ claude"], "live"),
+    ([STAYS.format(15), "15 10 15 15 S+ bash -i"], "ended"),
+    ([STAYS.format(20), "15 10 15 20 S bash -i", "20 15 20 20 S+ vim"], "unsure"),
     ([SHELL.format(10)], "ended"),
-    ([SHELL.format(10), "20 20 10 Tl claude"], "ended"),
-    ([SHELL.format(20), "20 20 20 S+ vim claude.md"], "unsure"),
-    ([SHELL.format(20), "20 20 20 Sl+ /home/jdoe/.local/share/claude/versions/2.1.355 --resume"], "live"),
-    ([SHELL.format(20), "20 20 20 Sl+ node /home/jdoe/.npm/bin/claude"], "live"),
-    ([SHELL.format(20), "20 20 20 S+ /bin/sh /home/jdoe/bin/claude"], "live"),
-    (["10 10 10 Ss+ claude"], "live"),
+    ([SHELL.format(10), "20 10 20 10 Tl claude"], "ended"),
+    ([SHELL.format(20), "20 10 20 20 S+ bash"], "ended"),
+    ([SHELL.format(20), "20 10 20 20 S+ vim claude.md"], "unsure"),
+    ([SHELL.format(20), "20 10 20 20 Sl+ /home/jdoe/.local/share/claude/versions/2.1.355 --resume"], "live"),
+    ([SHELL.format(20), "20 10 20 20 Sl+ node /home/jdoe/.npm/bin/claude"], "live"),
+    ([SHELL.format(20), "20 10 20 20 Sl+ node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"], "live"),
+    ([SHELL.format(20), "20 10 20 20 S+ /bin/sh /home/jdoe/bin/claude"], "live"),
+    ([SHELL.format(20), "20 10 20 20 S+ ssh -t n0042 claude"], "live"),
+    ([SHELL.format(20), "20 10 20 20 S+ ssh claude"], "unsure"),  # a computer's name
+    ([SHELL.format(20), "20 10 20 20 S+ python3 /home/jdoe/claude/train.py"], "unsure"),  # a folder's
+    ([SHELL.format(20), "20 10 20 20 S+ bash /home/jdoe/claude/run.sh"], "unsure"),
+    (["10 1 10 10 Ss+ claude"], "live"),
     ([], "unsure"),
 ])
 def test_who_has_the_pane(rows, said):
@@ -42,7 +57,11 @@ def test_who_has_the_pane(rows, said):
     ("cursor", "python /home/jdoe/agent/run.py", "unsure"), ("codex", "claude", "unsure"),
 ])
 def test_each_agent_has_its_own_names(agent, command, said):
-    assert who([SHELL.format(20), f"20 20 20 Sl+ {command}"], f"hpchub-{agent}-1700001-ab12cd34") == said
+    assert who([SHELL.format(20), f"20 10 20 20 Sl+ {command}"], f"hpchub-{agent}-1700001-ab12cd34") == said
+
+
+def test_the_shell_gets_the_reader_of_the_rows_whole():
+    assert "'" not in chat_live.WHO  # it stands between single quotes there
 
 
 def test_the_look_says_that_the_agent_has_ended():

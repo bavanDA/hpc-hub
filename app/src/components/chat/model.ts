@@ -35,6 +35,7 @@ export type Screen = { busy: boolean; mode: Mode | '';  // '': a question or a n
   ended?: boolean  // the agent has ended, and its session goes on with the shell it left
   background?: boolean  // a shell command runs now that Ctrl+B sends to the background
   ready?: boolean  // false while Claude is starting: no input box yet
+  lost?: boolean  // it runs, but its input box can't be told on its screen: only the terminal shows it
   box?: boolean  // Claude's input box shows (no question or menu in its place)
   agents?: AgentAtWork[]
   draft?: string

@@ -12,6 +12,7 @@ import base64
 import json
 import re
 import shlex
+import unicodedata
 
 from ..core.ssh import SshMaster
 from ..core.text import t
@@ -419,21 +420,42 @@ BOX_PROMPT = re.compile(r"^\s*│?\s*[❯>](?:[ \u00a0]|$)")  # also inside the 
 BOX_REACH = 30  # rows under the box at most: Claude may list its background tasks or agents there
 
 
+def _columns(row: str) -> int:
+    """The columns a row takes on the pane: two for a wide sign, none for a mark, a joiner or a direction."""
+    return sum(0 if unicodedata.category(c) in ("Mn", "Me", "Cf") else 2 if unicodedata.east_asian_width(c) in "WF"
+               else 1 for c in row)
+
+
+# the box's upper edge with the chat's name in it: "──────── Fix the parser ─". A long name leaves no line before it
+NAMED = re.compile(r"^(?:─+ | )\S.* ─$")
+
+
+def _box_top(row: str, bottom: str) -> bool:
+    """Is row the upper edge of the box whose lower one is bottom? As wide as it, a name in it or not. The terminal and
+    Claude count some emoji (joined ones, "❤️") differently, so for each of those it may be off by two."""
+    if row == bottom or len(row) == len(bottom) and EDGE.match(row):
+        return True
+    unsure = 2 * (row.count("\ufe0f") + row.count("\u200d"))
+    return bool(NAMED.match(row)) and abs(_columns(row) - _columns(bottom)) <= unsure
+
+
 def _box_rows(lines: list[str]) -> tuple[int, int] | None:
     """Where Claude's input box is (its two edges), or None. Found by its shape alone, never by the words under it: two
-    edges of one length from the pane's edge on, with the prompt right under the first. Some Claudes leave nothing
+    edges of one width from the pane's edge on, with the prompt right under the first. Some Claudes leave nothing
     under the box once text is in it, others list background tasks there (2026-11-23 reports: "Claude is still
     starting" hours after it started)."""
     edges = _edges(lines)
     under = lines[edges[-1] + 1:] if edges else []
     if chat_forms.waits(under) or any(chat_forms.DOTS.match(ln) or chat_forms.hint_row(ln) for ln in under):
         return None  # a question stands under it, in its place
-    for k in range(len(edges) - 1, 0, -1):  # the lowest pair of edges around the prompt
-        top, bottom = edges[k - 1], edges[k]
+    for bottom in reversed(edges):  # the lowest pair of edges around the prompt
         if len(lines) - bottom > BOX_REACH:
             break
-        if bottom - top >= 2 and len(lines[top]) == len(lines[bottom]) and BOX_PROMPT.match(lines[top + 1]):
-            return top, bottom
+        for top in range(bottom - 1, -1, -1):
+            if top < bottom - 1 and BOX_PROMPT.match(lines[top + 1]) and _box_top(lines[top], lines[bottom]):
+                return top, bottom
+            if top in edges:
+                break
     return None
 
 
@@ -744,6 +766,8 @@ def parse_screen(text: str) -> dict:
     background = busy and not ask and "to run in background" in "\n".join(lines[-40:]).lower()
     out = {"busy": busy and not ask, "background": background, "mode": mode, "ask": ask, "ready": ready, "box": box,
            "draft": _draft(lines, raw) if box else "", "agents": working_agents(lines[where[1] + 1:]) if where else []}
+    if not up and not ask and any(re.match(r"^─{20,}$", ln) for ln in lines[-5:]):
+        out["lost"] = True  # the box's lower edge without the rest: a long text in it, or its shell mode ("!")
     if where and box:  # what a message, or a switch of the mode, is typed into (chat_ask.guarded)
         out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]),
                      "foot": chat_ask.rows_of(lines[where[1]:where[1] + 2])}
