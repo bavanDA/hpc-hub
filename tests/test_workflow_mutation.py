@@ -159,7 +159,7 @@ def test_the_mutmut_config_names_the_files_and_tests(repository):
     assert "packaging/" in m["also_copy"] and "bin/" in m["also_copy"]
 
 
-def test_mutmut_leaves_out_the_tests_that_read_the_backends_source():
+def test_mutmut_leaves_out_the_tests_that_read_the_backends_source(repository):
     """mutmut's copy of a module holds every mutant beside the original under other names: a test that reads the
     module's source (keys, imports, flags) finds them there and fails before any mutant is tested."""
     cfg = configparser.ConfigParser()
