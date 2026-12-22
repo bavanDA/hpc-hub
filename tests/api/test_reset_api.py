@@ -1,6 +1,6 @@
 """Reset and Uninstall as the window asks for them (hpc_hub/api/methods/reset.py): what needs permission first, then
-the removal, and the logins only once the window has gone. Stand-ins for the helper, the keyring and the remover: nothing
-here removes anything real."""
+the removal, and the logins only once the window has gone. Stand-ins for the helper, the keyring and the remover:
+nothing here removes anything real."""
 
 import threading
 from types import SimpleNamespace

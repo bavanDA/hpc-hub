@@ -84,6 +84,7 @@ The helper program itself is in the same folder, so the elevated step never runs
   outlive it): until it ends, by your password or Cancel, another setup says that one is still open and starts none.
   (HPC Hub knows only of the prompts it opened since it started.) On Windows the wait starts once the prompt is
   answered; a step that takes longer is left to itself, and until it ends another setup says so and starts none.
+  A No, or no answer in that time, also stops an uninstall of HPC Hub: nothing else is removed or forgotten.
 - **As admin, it copies the helper into an admin-only folder, checks the copy, and runs only the copy.** Windows:
   `md "<Program Files>\HPC Hub VPN setup.<16 random hex digits>"`, new for each run (it stops if the folder is
   there; Program Files from `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`, not a typed `C:\`), then at once `icacls

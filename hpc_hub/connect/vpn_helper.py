@@ -191,6 +191,7 @@ STAGE_MACOS = "/Library/Application Support/HPC Hub VPN setup.XXXXXX"
 NOT_THE_HELPER = 90  # the elevated step's exit code: the copy isn't the helper this HPC Hub was built with
 NOT_STAGED = 91  # ... it couldn't make the admin-only copy
 TIMED_OUT = -1  # the elevated step (macOS: or its password prompt) was still there after ELEVATED_SECONDS
+STILL_RUNS = -3  # Windows: a step before this one is still there, so this one wasn't started, and nobody was asked
 ELEVATED_SECONDS = 300
 MAX_LINE = 8000  # cmd.exe takes 8191 characters
 READ_SECONDS = 60  # macOS: how long reading the helper may take (a few MB from this computer's disk)
@@ -451,6 +452,8 @@ def install(gateways: list[str], domains: Iterable[str] = (), pins: Iterable[tup
             raise VpnError(t("backend.vpn.helperNotStaged"))
         if code == TIMED_OUT:
             raise VpnError(t("backend.vpn.helperTimedOut"))
+        if code == STILL_RUNS:
+            raise VpnError(t("backend.vpn.helperStillRuns"))
         raise VpnError(t("backend.vpn.helperFailed", why=said or t("backend.vpn.exitCode", code=code)))
     for _ in range(20):  # the service needs a moment to start
         if installed_version() == VERSION:
@@ -528,7 +531,7 @@ def _run_as_admin_windows(program: str, parameters: str, seconds: int = ELEVATED
     kernel = ctypes.windll.kernel32
     if _waiting_windows is not None:
         if kernel.WaitForSingleObject(_waiting_windows, 0) == 0x102:  # WAIT_TIMEOUT
-            return TIMED_OUT, "TimeoutExpired: an earlier setup still runs"
+            return STILL_RUNS, "an earlier setup still runs"
         kernel.CloseHandle(_waiting_windows)
         _waiting_windows = None
     info = Info(cbSize=ctypes.sizeof(Info), fMask=0x40, lpVerb="runas", lpFile=program,  # NOCLOSEPROCESS
