@@ -58,6 +58,8 @@ def test_the_presses_shift_tab_takes():
     ("--settings=plain.json", "{}", "no"), ("--settings nowhere.json", "{}", "unknown"),
     ("--model opus", '{"permissions": {"defaultMode": "bypassPermissions"}}', "yes")])
 def test_how_the_claude_in_the_pane_was_started(tmp_path, args, settings, said):
+    if args.split("=")[0].split()[0] == "--settings" and "{here}" not in args and not os.path.isdir("/proc/self"):
+        said = "unknown"  # a Mac doesn't tell the folder that it was started in
     (tmp_path / "claude").write_text("import time\ntime.sleep(60)\n")
     (tmp_path / "mine.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
     (tmp_path / "plain.json").write_text('{"model": "opus"}')

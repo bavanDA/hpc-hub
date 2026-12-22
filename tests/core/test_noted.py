@@ -594,6 +594,7 @@ def test_a_copy_that_cant_be_stopped_is_not_called_cancelled(two, monkeypatch):
         assert "may still go on" in t.status and t.json()["finished"] and not t.json()["cancelled"]
 
 
+@pytest.mark.gnu
 def test_the_copies_say_which_program_they_are(two, tmp_path):
     (tmp_path / "a").write_text("x")
     (tmp_path / "s").mkdir()
