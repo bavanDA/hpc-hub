@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const calls = vi.hoisted(() => [] as { method: string; params: Record<string, unknown> }[])
 const answer = vi.hoisted(() => ({ window: null as unknown, outline: null as unknown }))
@@ -17,7 +17,10 @@ vi.mock('../../../theme', () => ({ isDark: () => false, onThemeChange: () => () 
 import type { Tab } from '../tabs'
 import { CHUNK, HistoryView, blockAround, stepFrom } from './view'
 
-const flush = () => new Promise((r) => setTimeout(r, 0))
+const flush = () => vi.advanceTimersByTimeAsync(0)
+// an opened view reads a moment later: with real timers that came in a later test, on a slow computer
+beforeEach(() => { vi.useFakeTimers() })
+afterEach(() => { vi.useRealTimers() })
 const win = (extra: object = {}) => ({ start: 0, rows: ['a'], total: 1000, history: 960, limit: 50000, height: 40,
   width: 80, alternate: false, in_mode: false, ...extra })
 const tab = { key: 'wulver/x', cluster: 'wulver', session: 'x', node: 'n1', pty: null, ended: false,
@@ -91,7 +94,6 @@ describe('HistoryView', () => {
   })
 
   it('reads only when you read: no calls until opened, windows bounded', async () => {
-    vi.useFakeTimers()
     const v = new HistoryView(tab)
     expect(calls).toHaveLength(0)
     v.total = 2000
@@ -102,7 +104,6 @@ describe('HistoryView', () => {
     expect(reads.length).toBeGreaterThan(0)
     expect(reads.length).toBeLessThanOrEqual(3)
     reads.forEach((r) => expect(r.params.count).toBe(CHUNK))
-    vi.useRealTimers()
   })
 
   it('trimming drops what it has read, since every line moved', async () => {
