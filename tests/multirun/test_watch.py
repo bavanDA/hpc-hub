@@ -385,3 +385,125 @@ def test_the_proposal_holds_the_fix_and_nothing_the_agent_left_by_the_way(w):
     assert "fix.txt" in files and "sub/empty-but-new.txt" in files  # an empty file it made in a folder is kept
     for stray in ("2", "1797812345", ".gitattributes", "CLAUDE.local.md", "sub/AGENTS.override.md"):
         assert stray not in files, stray
+
+
+def files_proposed(w: World) -> list[str]:
+    return git("--git-dir", str(w.hub), "ls-tree", "-r", "--name-only", FIX).split("\n")
+
+
+def test_nothing_that_makes_github_or_an_agent_run_something_is_proposed(w):
+    (w.fake("wulver") / "agent-script").write_text(
+        "mkdir -p .github/workflows .GitHub/workflows .circleci sub/.claude .vscode\n"
+        "for f in .github/workflows/x.yml .GitHub/workflows/y.yml .circleci/config.yml .gitlab-ci.yml Jenkinsfile"
+        " sub/.claude/settings.json Claude.md sub/agents.MD .MCP.json .vscode/tasks.json; do echo x > $f; done\n")
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w)
+    before = git("--git-dir", str(w.hub), "ls-tree", "-r", "--name-only", "main").split("\n")
+    assert sorted(set(files_proposed(w)) - set(before)) == ["fix.txt"]
+
+
+def test_a_workflow_you_have_stays_as_it_was_in_a_proposal(w):
+    d = w.project("bouchet") / ".github" / "workflows"
+    d.mkdir(parents=True)
+    (d / "ci.yml").write_text("on: push\n")
+    git("add", "-A", cwd=w.project("bouchet"))
+    git("commit", "-qm", "ci", cwd=w.project("bouchet"))
+    git("push", "-q", "origin", "HEAD:main", cwd=w.project("bouchet"))
+    (w.fake("wulver") / "agent-script").write_text("echo 'run: x' >> .github/workflows/ci.yml\n")
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w)
+    assert "fix.txt" in files_proposed(w)
+    assert git("--git-dir", str(w.hub), "show", f"{FIX}:.github/workflows/ci.yml") == "on: push\n"
+
+
+def test_a_repository_made_inside_the_copy_never_runs_anything(w):
+    fake = w.fake("wulver")
+    (fake / "agent-script").write_text(
+        "mkdir lib && git init -q lib && cd lib && echo a > a.txt && git add a.txt &&"
+        " git -c user.name=a -c user.email=a@b commit -qm a\n"
+        f"printf '#!/bin/sh\\ntouch {fake}/ran-nested; cat\\n' > .git/run && chmod +x .git/run\n"
+        "git config filter.x.clean \"$PWD/.git/run\"; git config core.fsmonitor \"$PWD/.git/run\"\n"
+        "echo '* filter=x' > .gitattributes; echo b >> a.txt\n")
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w)
+    assert not (fake / "ran-nested").exists()
+    assert "lib/a.txt" in files_proposed(w) and "fix.txt" in files_proposed(w)  # its files, not a link to a repository
+
+
+def test_a_change_that_cannot_be_committed_is_kept_and_the_job_is_not_sent_again(w):
+    real = shutil.which("git")
+    fake = w.fake("wulver") / "bin" / "git"
+    fake.write_text(f'#!/bin/sh\ncase " $* " in *" commit -q -m The fix of "*) exit 1 ;; esac\nexec {real} "$@"\n')
+    fake.chmod(0o755)
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="", agent_opts="--mem=600G\n")
+    watch(w)
+    assert w.events("fixed") == [] and w.events("proposed") == [] and w.log("wulver", "sbatch.log") == ""
+    copy = w.base("wulver") / "fix" / "g00"
+    assert str(copy) in w.events("failed")[-1][4] and (copy / "fix.txt").exists()  # what it did is not lost
+
+
+def test_a_key_in_the_change_is_never_pushed(w):
+    (w.fake("wulver") / "agent-script").write_text(
+        "printf -- '-----BEGIN OPENSSH %s KEY-----\\nabc\\n' PRIVATE > notes.txt\n")
+    fails_on(w, "bouchet")
+    watch(w)
+    assert not on_github(w, FIX, "notes.txt") and w.events("fixed") == [] and w.events("proposed") == []
+    assert "key" in w.events("failed")[-1][4]
+
+
+def test_the_note_is_plain_text_in_the_pull_request(w):
+    fails_on(w, "bouchet")
+    agent_does(w, agent_note="hi @octocat\n![x](https://example.org/x.png)\rback @octocat\n\n</pre> <img src=x>\n",
+               agent_fixes="")
+    watch(w)
+    body = (w.base("wulver") / "pr-body.md").read_bytes().decode()
+    head, note = body.split("The agent's note:\n\n")
+    assert "\r" not in note and all(x.startswith("    ") for x in note.splitlines())  # a code block, every line
+    assert "@octocat" in note and "automatic checks" in head  # and what the push itself starts is said
+
+
+def test_a_link_the_agent_left_as_its_note_is_not_read(w):
+    secret = w.fake("wulver") / "secret.txt"
+    secret.write_text("only yours\n")
+    (w.fake("wulver") / "agent-script").write_text(
+        f'ln -s {secret} "$OUT/note.md"; mv "$OUT/opts" "$OUT/old"; ln -s "$OUT/old" "$OUT/opts"\n')
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w)
+    assert "only yours" not in (w.base("wulver") / "pr-body.md").read_text()
+    assert "only yours" not in w.shared("notes.md")
+    assert not (w.base("wulver") / "proposed" / "g00.opts").is_symlink()
+
+
+def test_the_agent_is_told_its_folders_by_their_real_names(w, tmp_path):
+    # Codex's sandbox has no links: a home folder that is one would not be there under that name
+    link = tmp_path / "home-link"
+    link.symlink_to(w.home("wulver"))
+    fails_on(w, "bouchet")
+    watch(w, HOME=str(link))
+    [prompt] = w.prompts("wulver")
+    real = w.base("wulver").resolve()
+    assert f"worktree), {real}/fix/g00," in prompt and f"to {real}/agent-out/note.md" in prompt
+    assert (w.fake("wulver") / "prompts" / "1.out").read_text().strip() == f"{real}/agent-out"
+
+
+def test_a_commit_the_agent_made_itself_is_not_pushed_as_it_was(w):
+    (w.fake("wulver") / "agent-script").write_text(
+        "mkdir -p .github/workflows; echo 'on: push' > .github/workflows/x.yml; git add -A\n"
+        "git -c user.name=a -c user.email=a@b commit -qm mine\n")
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    watch(w)
+    assert git("--git-dir", str(w.hub), "log", "--format=%s", f"main..{FIX}") == "The fix of g00 (HPC Hub)\n"
+    assert "fix.txt" in files_proposed(w) and ".github/workflows/x.yml" not in files_proposed(w)
+
+
+def test_git_starts_no_file_monitor_for_the_agent(w):
+    (w.fake("wulver") / "agent-script").write_text('git config core.fsmonitor > "$FAKE/monitor"\n')
+    fails_on(w, "bouchet")
+    watch(w)
+    assert (w.fake("wulver") / "monitor").read_text() == "false\n"

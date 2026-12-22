@@ -2,8 +2,10 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -167,12 +169,6 @@ def test_claudes_agent_edits_and_runs_only_listed_commands_with_no_one_there():
     assert 'export PATH="$HOME/.local/bin:$PATH"' in text
 
 
-def test_codex_agent_runs_exec_in_the_folder_sandbox():
-    text = run_files.agent_script("codex", AgentSettings(command="codex"))
-    checked(text)
-    assert "codex --no-daemon exec" in text and "-s workspace-write" in text and '"$(cat "$1")"' in text
-
-
 def test_conf_says_where_the_project_is_and_who_watches(tmp_path):
     run = a_run()
     text = run_files.conf(run, "expanse", "job")
@@ -266,7 +262,7 @@ def test_the_watchers_claude_cannot_edit_the_git_file_of_its_copy():
 # what the watcher's agent is given, read from the command agent.sh really runs ------------------------------------
 
 # commands it may run without asking: none of them takes a path to read or write
-WATCHER_COMMANDS = {"git status", "scontrol show", "squeue"}
+WATCHER_COMMANDS = {"scontrol show", "squeue"}
 
 
 def _watcher_claude(tmp_path):
@@ -334,3 +330,80 @@ def test_the_watchers_agent_cannot_write_any_agents_instructions(tmp_path):
     [denied] = _after(args, "--disallowedTools")
     for name in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".mcp.json"):
         assert f"Edit(./{name})" in denied.split(","), name
+
+
+def test_the_watchers_agent_cannot_write_git_files_or_control_files_anywhere(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    [denied] = _after(args, "--disallowedTools")
+    for path in ("**/.git", "**/.git/**", ".github/**", ".gitlab-ci.yml", ".circleci/**"):
+        assert f"Edit(./{path})" in denied.split(","), path
+
+
+def test_what_claude_may_not_write_is_never_proposed_either():
+    text = (run_files.BIN / "watch.sh").read_text()
+    kept_out = " ".join(re.findall(r'^NEVER_PROPOSED="(?:\$NEVER_PROPOSED )?(.*)"$', text, re.M)).split()
+    for path in (*run_files.AGENT_FILES, *run_files.CONTROL_FILES):
+        assert path in kept_out or f"**/{path}" in kept_out, path
+
+
+# the watcher's Codex: a stand-in codex whose sandbox lets a command read outside its folders, or not ---------------
+
+FAKE_CODEX = r"""#!/bin/sh
+printf '%s\n' "$*" >> "$LOG/calls"
+if [ "$1" = sandbox ]; then
+  [ -f "$LOG/no-sandbox" ] && exit 1
+  case " $* " in *" :read-only "*) echo /opt/codex/bin/codex; exit 0 ;; esac
+  if [ -f "$LOG/open" ]; then echo open; else echo closed; fi
+  exit 0
+fi
+for a in "$@"; do printf '%s\0' "$a"; done > "$LOG/exec"
+cat > "$LOG/stdin"
+"""
+
+
+def _watcher_codex(tmp_path, *flags, command="codex", effort=""):
+    base = tmp_path / "home" / ".hpc-hub" / "runs" / RUN
+    copy, out, log, bin_dir = base / "fix" / "g00", base / "agent-out", tmp_path / "log", tmp_path / "bin"
+    for d in (copy, out, log, bin_dir):
+        d.mkdir(parents=True)
+    for f in flags:
+        (log / f).touch()
+    (bin_dir / "codex").write_text(FAKE_CODEX)
+    (bin_dir / "codex").chmod(0o755)
+    text = run_files.agent_script("codex", AgentSettings(command=command, effort=effort))
+    checked(text)
+    (base / "agent.sh").write_text(text)
+    (base / "prompt.md").write_text("Job g00 failed.\n")
+    env = {**os.environ, "HOME": str(tmp_path / "home"), "PATH": f"{bin_dir}:{os.environ['PATH']}",
+           "OUT": str(out), "LOG": str(log)}
+    res = subprocess.run(["sh", str(base / "agent.sh"), str(base / "prompt.md")], cwd=copy, env=env,
+                         capture_output=True, text=True)
+    args = (log / "exec").read_text().split("\0")[:-1] if (log / "exec").exists() else None
+    return res, args, log, out.resolve()
+
+
+def test_the_watchers_codex_reads_and_writes_only_its_copy_and_its_own_folder(tmp_path):
+    res, args, log, out = _watcher_codex(tmp_path, effort="high")
+    assert res.returncode == 0, res.stderr
+    settings = [s for s in _after(args, "-c") if not s.startswith("model_reasoning_effort")]
+    conf = tomllib.loads("\n".join(settings))
+    assert conf["default_permissions"] == "hpchub"
+    profile = conf["permissions"]["hpchub"]
+    assert profile["filesystem"] == {
+        ":minimal": "read", "/opt/codex/bin/codex": "read", str(out): "write",
+        ":workspace_roots": {".": "write", ".git": "read", ".codex": "read"}}  # no / and no /tmp
+    assert profile["network"] == {"enabled": False} and conf["web_search"] == "disabled"
+    assert conf["shell_environment_policy"] == {"inherit": "core", "set": {"OUT": str(out), "TMPDIR": f"{out}/tmp"}}
+    assert "model_reasoning_effort=high" in args and not any(conf["features"].values())
+    # none of your settings or rules, and nothing that would turn the profile off
+    assert "--ignore-user-config" in args and "--ignore-rules" in args
+    assert not {"-s", "--sandbox", "--add-dir", "--dangerously-bypass-approvals-and-sandbox"} & set(args)
+    assert (log / "stdin").read_text() == "Job g00 failed.\n" and args[-1] == "-"
+    look = (log / "calls").read_text().splitlines()[1]  # the sandbox was tried first, with the same profile
+    assert "-P hpchub" in look and settings[0] in look
+
+
+@pytest.mark.parametrize("flag", ["no-sandbox", "open"])
+def test_the_watchers_codex_never_starts_without_its_sandbox(tmp_path, flag):
+    res, args, _, _ = _watcher_codex(tmp_path, flag)
+    assert res.returncode == 1 and args is None and "HPC Hub did not start Codex" in res.stderr

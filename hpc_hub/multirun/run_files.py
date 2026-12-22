@@ -38,7 +38,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..agents.ask_all import headless, shell_path
-from ..agents.catalog import BY_ID, CLAUDE, CODEX
+from ..agents.catalog import BY_ID, CLAUDE, CODEX, CODEX_NOTE, CODEX_NOTE_SET
 from ..compute import limits, slurm_args
 from ..core.config import AgentSettings, ComputeProfile
 from ..core.text import t
@@ -67,20 +67,58 @@ WATCH_MEM_GB = 4  # the agent's command line tool needs a little room
 WATCH_TIME = "1-00:00:00"  # the watcher job's time when the cluster's longest isn't known; it sends itself again
 SCRON_TIME = "01:30:00"  # one look from scrontab: an agent's fix may take up to an hour (watch.sh)
 # what the watcher's Claude may do without asking (nobody is there to answer): commands that take no file to read or
-# write, to look at its copy's state and at jobs. Reading and changing files it does with Claude's accept-edits mode,
-# which reaches only the folder it runs in (its own copy of the project, a git worktree on a fix branch) and its own
-# folder ($OUT, given with --add-dir). It commits nothing: watch.sh commits what it leaves and proposes that to you.
-# Left out, as each reads or writes a path it is given: Read, Edit and Write listed bare (every path), cat, head,
-# tail, ls and grep, git add (--pathspec-from-file), git commit (-F, --template), git log and git diff (--output), and
-# sacct (--file). No git pull or push, no sbatch or scancel: the watcher does those.
-CLAUDE_TOOLS = "Bash(git status:*),Bash(scontrol show:*),Bash(squeue:*)"
-# what it may never change, even where it may edit: git's own files (hooks run on the next commit) and the settings
-# and instructions an agent loads in that folder. An Edit rule keeps Write out too
-AGENT_FILES = (".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md")
-CLAUDE_DENIED = ",".join(f"Edit(./{path})" for path in (".git", ".git/**", *AGENT_FILES))
+# write, to look at jobs. Reading and changing files it does with Claude's accept-edits mode, which reaches only the
+# folder it runs in (its own copy of the project, a git worktree on a fix branch) and its own folder ($OUT, given with
+# --add-dir). It commits nothing: watch.sh commits what it leaves and proposes that to you. Left out, as each reads or
+# writes a path it is given: Read, Edit and Write listed bare (every path), cat, head, tail, ls and grep, git add
+# (--pathspec-from-file), git commit (-F, --template), git log and git diff (--output), and sacct (--file). No git
+# status: Claude runs that unasked in the copy, where it can make no repository (CLAUDE_DENIED) and git starts no file
+# monitor (watch.sh). No git pull or push, no sbatch or scancel: the watcher does those.
+CLAUDE_TOOLS = "Bash(scontrol show:*),Bash(squeue:*)"
+# what it may never change, even where it may edit: git's own files, there and in any folder below (hooks run on the
+# next commit), the settings and instructions an agent loads in that folder, and what makes a code host or an editor
+# run something (the same list as NEVER_PROPOSED in bin/watch.sh). An Edit rule keeps Write out too
+AGENT_FILES = (".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
+               ".codex/**", ".agents/**", ".cursor/**", ".cursorrules", ".gemini/**", "GEMINI.md")
+CONTROL_FILES = (".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", ".travis.yml", ".buildkite/**",
+                 ".drone.yml", ".woodpecker/**", ".woodpecker.yml", ".gitea/**", ".forgejo/**", ".cirrus.yml",
+                 "azure-pipelines.yml", ".azure-pipelines/**", "bitbucket-pipelines.yml", "appveyor.yml",
+                 ".appveyor.yml", "Jenkinsfile", ".pre-commit-config.yaml", ".husky/**", ".vscode/**",
+                 ".devcontainer/**", ".gitmodules")
+CLAUDE_DENIED = ",".join(f"Edit(./{path})" for path in (".git", ".git/**", "**/.git", "**/.git/**", *AGENT_FILES,
+                                                        *CONTROL_FILES))
 # and only HPC Hub's own settings: none of yours (~/.claude/settings.json allow rules would widen the list above),
 # none of the project's, and no MCP servers
 CLAUDE_ALONE = "--setting-sources '' --strict-mcp-config"
+# Codex's own workspace-write sandbox reads every file you can read, and writes in /tmp. The watcher's Codex gets a
+# permissions profile (Codex's [permissions]) instead: it reads the system's own folders, its copy of the project and
+# $OUT, writes in the last two only, and has no network. None of your Codex settings apply (a sandbox_mode there would
+# turn the profile off, a rule there lets a command run outside it, and MCP servers run outside it), its commands get
+# none of your variables but the basic ones, and it has no web search, apps, plugins or hooks.
+CODEX_OFF = ("apps", "plugins", "remote_plugin", "hooks", "shell_snapshot", "browser_use", "computer_use")
+# Before Codex starts, one command in that sandbox tries to read the prompt file, which is outside it: Codex starts
+# only when that was refused and $OUT could be written. A node where the sandbox can't work, or a Codex without
+# permissions profiles, says so in the log, and Codex never runs with more than this.
+CODEX_SANDBOX = r"""no_codex() { echo "HPC Hub did not start Codex: $1" >&2; exit 1; }
+copy=$(pwd -P) && out=$(cd -- "${OUT:?}" && pwd -P) && mkdir -p "$out/tmp" || no_codex "its folders are not there"
+# Codex's sandbox starts Codex's own program again inside it, so that one file is readable too
+bin=$(@CODEX@ sandbox -P :read-only -- sh -c 'readlink -f "$(command -v codex-linux-sandbox)"' </dev/null) || bin=""
+case "$bin" in
+  /*) ;; *) no_codex "its sandbox does not work on this node (it needs a Codex with permissions profiles)" ;;
+esac
+case "$copy$out$bin" in *[\\\'\"]*) no_codex "a quote or backslash in the name of a folder it needs" ;; esac
+if grep -qs sandbox_mode /etc/codex/*.toml; then no_codex "the cluster's /etc/codex settings set sandbox_mode"; fi
+files="\":minimal\"=\"read\",\"$bin\"=\"read\",\"$out\"=\"write\""
+files="$files,\":workspace_roots\"={\".\"=\"write\",\".git\"=\"read\",\".codex\"=\"read\"}"
+set -- "$1" -c "permissions.hpchub={filesystem={$files},network={enabled=false}}" -c 'default_permissions="hpchub"' \
+  -c "shell_environment_policy={inherit=\"core\",set={OUT=\"$out\",TMPDIR=\"$out/tmp\"}}"
+prompt=$1
+shift
+look=$(@CODEX@ sandbox "$@" -P hpchub -- sh -c \
+  'if cat "$1" >/dev/null 2>&1; then echo open; elif : > "$2/tmp/look"; then echo closed; fi' \
+  sh "$prompt" "$out" </dev/null)
+[ "$look" = closed ] || no_codex "its sandbox does not keep it in its folders on this node"
+"""
 
 
 def new_run_id() -> str:
@@ -249,20 +287,39 @@ def submit_script(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
     return "\n".join(lines)
 
 
+AGENT_HEAD = ("#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
+              'export PATH="$HOME/.local/bin:$PATH"')
+
+
+def _watcher_codex(s: AgentSettings) -> str:
+    """Codex on the prompt in "$1" (on its stdin), in CODEX_SANDBOX. Not ask_all.headless: that one works in your
+    folders with your settings, and its -s workspace-write would turn the profile off."""
+    base = s.command.strip() or CODEX.id
+    args = [base, "--no-daemon", "exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", '"$@"',
+            "-c", shlex.quote('web_search="disabled"')]
+    for name in CODEX_OFF:
+        args += ["-c", f"features.{name}=false"]
+    if s.effort:
+        args += ["-c", shlex.quote(f"model_reasoning_effort={s.effort}")]
+    line = " ".join([*args, *CODEX_NOTE, "-", '< "$prompt"'])
+    return CODEX_SANDBOX.replace("@CODEX@", base) + "\n" + CODEX_NOTE_SET + line
+
+
 def agent_script(agent_id: str, settings: AgentSettings) -> str:
     """agent.sh <prompt file>: the agent answers one prompt with no one there (as a schedule's agent does,
     agents/schedules.py), in the folder it is started in (watch.sh: its own copy of the project), and may write in
     $OUT (watch.sh: the run's agent-out folder). Claude edits files on its own and runs only the commands listed;
-    Codex writes in the folder only."""
+    Codex runs any command, in a sandbox that holds those two folders and the system's own (CODEX_SANDBOX)."""
     agent = BY_ID.get(agent_id, CLAUDE)
     if agent not in (CLAUDE, CODEX):
         agent = CLAUDE
+    if agent is CODEX:
+        return "\n".join([*AGENT_HEAD, _watcher_codex(settings), ""])
     s = replace(settings, mode="acceptEdits") if agent is CLAUDE else settings
     if agent is CLAUDE:
         s = replace(s, command=f"{(s.command or 'claude').strip()} {CLAUDE_ALONE} --allowedTools "
                                f"{shlex.quote(CLAUDE_TOOLS)} --disallowedTools {shlex.quote(CLAUDE_DENIED)}")
-    return "\n".join(["#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (agent.sh <prompt file>).",
-                      'export PATH="$HOME/.local/bin:$PATH"', headless(agent, s, '"$1"'), ""])
+    return "\n".join([*AGENT_HEAD, headless(agent, s, '"$1"'), ""])
 
 
 def conf(run: dict, cluster_id: str, watcher: str) -> str:

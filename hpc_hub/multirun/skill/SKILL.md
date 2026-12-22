@@ -34,7 +34,11 @@ How a run works:
   fixes it (at most 2 times per job). A fix of the job's size (memory, time, cores) opens the job again at once. A
   fix of the code goes on a branch of its own (`hpc-hub-fix/<run>-<job>-<try>`) as a pull request to the user's
   branch, and the job waits: tell the user to review and merge it. Once merged, the job opens again; closed, it gives
-  up. An opened job goes into the queue on the agent's cluster at once, and on the others when HPC Hub visits them
+  up. The repository's own checks (GitHub Actions) may run on that branch as soon as it is pushed, before the review:
+  say so when the repository has some. The proposal never changes their files (`.github` and the like) or files for
+  agents. The agent reads and writes only its copy of the project and its own folder. Codex does that in its own
+  sandbox: on a cluster where that does not work it does not start, the job gives up, and its log says why (pick
+  Claude there). An opened job goes into the queue on the agent's cluster at once, and on the others when HPC Hub visits them
   (every 5 minutes while it is open) or when a job of the run starts or ends there.
 - When a cluster's queue is full, submit sends what fits and lists the rest under `"later"`: they go when there is
   room.
