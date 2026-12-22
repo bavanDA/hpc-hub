@@ -373,3 +373,13 @@ def test_the_viewer_bridge_goes_on_after_accept_failed(capsys):
         assert capsys.readouterr().err.count("couldn't take a connection") == 1
     finally:
         bridge.close()
+
+
+def test_a_closed_bridge_lets_go_of_its_port_at_once():
+    bridge = vnc_bridge.Bridge("127.0.0.1", 1)
+    time.sleep(0.2)  # it waits for a viewer
+    bridge.close()
+    time.sleep(0.2)
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", bridge.port), timeout=5)
+    bridge.close()  # again: nothing happens

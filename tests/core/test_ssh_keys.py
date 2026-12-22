@@ -364,6 +364,53 @@ def test_the_lock_of_a_command_that_was_killed_is_taken_at_once(tmp_path):
     assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
 
 
+def _old(path, minutes: float = 3) -> None:
+    then = time.time() - minutes * 60
+    os.utime(path, (then, then))
+
+
+@posix
+@_both()
+@pytest.mark.parametrize("left", ["our process number", "empty", "elsewhere", "two of them"])
+def test_a_lock_older_than_a_minute_is_taken_soon(tmp_path, command, left):
+    """A command takes a moment. A number that a program of yours has by now doesn't keep the lock for ever."""
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    lock = keys.with_name("authorized_keys.hpchub.lock")
+    lock.mkdir()
+    for name in {"our process number": [f"{os.uname().nodename}.{os.getpid()}"], "elsewhere": ["elsewhere.12"],
+                 "two of them": ["elsewhere.12", "else where.x"]}.get(left, []):
+        (lock / name).mkdir()
+    _old(lock)
+    began = time.monotonic()
+    res = _run(tmp_path, command)
+    assert res.returncode == 0 and time.monotonic() - began < 4, res
+    assert ssh_keys.OPTIONS in keys.read_text() and _nothing_left(keys)
+
+
+@posix
+@_both()
+@pytest.mark.parametrize("kind", ["file", "dangling link", "link to a folder", "full folder"])
+def test_what_isnt_a_lock_of_ours_holds_nothing_up_and_stays(tmp_path, command, kind):
+    keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")
+    lock = keys.with_name("authorized_keys.hpchub.lock")
+    (tmp_path / "folder").mkdir()
+    if kind == "file":
+        lock.write_text("mine")
+    elif kind == "full folder":
+        lock.mkdir()
+        (lock / "notes").write_text("mine")
+        _old(lock)
+    else:
+        lock.symlink_to(tmp_path / ("nowhere" if kind == "dangling link" else "folder"))
+    began = time.monotonic()
+    res = _run(tmp_path, command)
+    assert res.returncode == 0 and time.monotonic() - began < 4, res
+    assert ssh_keys.OPTIONS in keys.read_text()
+    assert sorted(p.name for p in keys.parent.iterdir()) == [keys.name, lock.name]
+    assert kind != "full folder" or (lock / "notes").read_text() == "mine"
+    assert not list((tmp_path / "folder").iterdir())
+
+
 @posix
 def test_a_command_whose_lock_was_taken_leaves_the_new_ones(tmp_path):
     keys = _keys(tmp_path, "ssh-ed25519 AAAAold hpc-hub-phone\n")

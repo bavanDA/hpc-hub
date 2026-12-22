@@ -4,6 +4,7 @@
 import asyncio
 import socket
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1057,3 +1058,101 @@ def test_the_next_connection_judges_the_key_anew(sshd, exchanges):
     m.stop()
     with pytest.raises(ssh.SshError):
         m.start(timeout=30)
+
+
+# -- several first connections to a new host at the same moment --------------------------------------------------------
+
+FIRST = """
+import sys, time
+from pathlib import Path
+import asyncssh
+from hpc_hub.core import ssh_async
+from hpc_hub.core.config import ClusterConfig
+folder, key = Path(sys.argv[1]), asyncssh.import_public_key(sys.argv[2])
+ssh_async.KNOWN_HOSTS, ssh_async.SYSTEM_KNOWN_HOSTS = folder / "known_hosts", folder / "none"
+m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="T", host="new.example"), "u", {}, lambda line: None)
+read = m._known_hosts
+m._known_hosts = lambda *a, **k: (read(*a, **k), time.sleep(0.1))[0]  # so that all of them are at it together
+print("ready", flush=True)
+sys.stdin.readline()
+print(m._accept_new("new.example", "", 22, key))
+"""
+
+
+def _at_once(folder: Path, keys: list) -> list[str]:
+    """What each of several processes answers for its key, all asked at the same moment."""
+    root = str(Path(ssh_async.__file__).parents[2])
+    procs = [subprocess.Popen([sys.executable, "-c", FIRST, str(folder), _pub(k)], stdin=subprocess.PIPE, text=True,
+                              stdout=subprocess.PIPE, cwd=root) for k in keys]
+    try:
+        for p in procs:
+            assert p.stdout.readline() == "ready\n"
+        for p in procs:
+            p.stdin.write("\n")
+            p.stdin.flush()
+        return [p.communicate(timeout=60)[0].strip() for p in procs]
+    finally:
+        for p in procs:
+            p.kill()
+
+
+def test_first_connections_of_several_processes_all_take_the_same_key(tmp_path):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    assert _at_once(tmp_path, [key] * 5) == ["True"] * 5
+    assert (tmp_path / "known_hosts").read_text() == f"new.example {_pub(key)}\n"  # added once
+
+
+def test_of_several_processes_with_different_keys_only_one_key_is_taken(tmp_path):
+    keys = [asyncssh.generate_private_key(k) for k in (*KINDS, "ssh-ed25519")]
+    said = _at_once(tmp_path, keys)
+    assert sorted(said) == ["False"] * 3 + ["True"]
+    assert (tmp_path / "known_hosts").read_text() == f"new.example {_pub(keys[said.index('True')])}\n"
+
+
+def test_two_first_connections_at_the_same_moment_both_sign_in(sshd, monkeypatch):
+    """Both began before either had saved the key."""
+    real, first = ssh_async.AsyncSshMaster._known_hosts, {}
+    monkeypatch.setattr(ssh_async.AsyncSshMaster, "_known_hosts",
+                        lambda self, strict=False, say=True: real(self, strict, say) if strict
+                        else first.setdefault("empty", real(self, strict, say)))  # what each saw when it began
+    masters = [login(sshd, answers([])) for _ in range(2)]
+    try:
+        assert all(m.alive() for m in masters)
+        assert ssh_async.KNOWN_HOSTS.read_text() == f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n"
+    finally:
+        for m in masters:
+            m.stop()
+
+
+@pytest.mark.parametrize("line,taken", [("{host} {key}", True), ("{host} {other}\n{host} {key}", True),
+                                        ("{host} {other}", False), ("@cert-authority {host} {key}", False),
+                                        ("{host} {key}\n@revoked {host} {key}", False),
+                                        ("other.example {other}", True)])
+def test_a_key_that_is_known_by_now_is_taken_and_no_other(tmp_path, monkeypatch, line, taken):
+    monkeypatch.setattr(ssh_async, "KNOWN_HOSTS", tmp_path / "known_hosts")
+    monkeypatch.setattr(ssh_async, "SYSTEM_KNOWN_HOSTS", tmp_path / "none")
+    key, other = (asyncssh.generate_private_key("ssh-ed25519") for _ in range(2))
+    text = line.format(host="new.example", key=_pub(key), other=_pub(other)) + "\n"
+    ssh_async.KNOWN_HOSTS.write_text(text)
+    m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="T", host="new.example"), "u", {}, lambda said: None)
+    assert m._accept_new("new.example", "", 22, key.convert_to_public()) is taken
+    assert ssh_async.KNOWN_HOSTS.read_text() == text + (f"new.example {_pub(key)}\n" if "other.example" in line else "")
+
+
+def test_a_jump_host_that_isnt_known_is_named(sshd, tmp_path, monkeypatch):
+    """Your ssh_config leads through another server first: when that one's key isn't known, the message says so, not
+    that the cluster changed."""
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    conf = home / ".ssh" / "config"
+    conf.write_text(f"Host cluster.example\n  ProxyJump u@localhost:{sshd.port}\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(ssh_async, "OPTIONS", {"agent_path": None, "config": [str(conf)]})
+    m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="T", host="cluster.example"), "u", {}, lambda said: None)
+    with pytest.raises(ssh.SshError) as e:
+        m.start(timeout=30)
+    said = str(e.value)
+    assert said.startswith("Host key verification failed") and "jump host localhost" in said, said
+    assert "is not the server it was before" not in said and "cluster.example" in said
+    assert ssh_async.KNOWN_HOSTS.read_text() == ""  # and nothing is taken as new
