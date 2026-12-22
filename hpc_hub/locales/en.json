@@ -7239,11 +7239,12 @@
         "cantRead": "Couldn't read this paper's notes ({path}): {error}"
       },
       "versionPdf": {
+        "folderTaken": "HPC Hub keeps your PDFs of versions in {path}, but that folder is somebody else's or a link. Ask its owner to remove it.",
         "noLatexdiff": "latexdiff is not on {cluster}. Add it to the build setup (for example module load texlive) or ask your cluster's admins for it.",
         "diffFailed": "The red and blue version did not compile. latexdiff sometimes trips on custom macros.",
         "diffFailedWith": "The red and blue version did not compile. latexdiff sometimes trips on custom macros. First error: {error}",
         "diffFailedAt": "The red and blue version did not compile. latexdiff sometimes trips on custom macros. First error: {file} line {line}, {error}",
-        "leftOut": "{error} Files that git ignores were left out: those over 50 MB, and what goes over 500 MB together.",
+        "leftOut": "{error} Files that git ignores were left out: those over 50 MB, and what goes over 500 MB or 3,000 files together.",
         "tooLong": "The PDF was not ready after {minutes} minutes, the most a build may take.",
         "versionFailed": "That version did not compile.",
         "versionFailedWith": "That version did not compile. First error: {error}",

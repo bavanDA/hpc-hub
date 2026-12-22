@@ -54,39 +54,69 @@ def _cd(workdir: str) -> str:
 
 def stoppable(script: str, token: str) -> str:
     """script, for stop_script(token) to end on the machine it was sent to. token: hex, new for each."""
-    return f": hpc-hub-run-{token}; {script}; exit $?"  # with exit last, bash stays, and so does its command line
+    # with exit last, bash stays, and so does its command line; all it starts has the mark in its environment
+    return f": hpc-hub-run-{token}; export HPC_HUB_RUN={token}; {script}; exit $?"
 
 
 # left: "process id:when it started" of each program of the run that is there, so another program that got the number of
-# one that ended is never taken for it. Programs started since the last look are added by their parent.
+# one that ended is never taken for it. A look reads every program's parent and start at once (table), then takes the
+# ones seen before, the ones with the run's mark (in the command line, or on Linux in the environment, which also finds
+# one that left its parent), and all they started. more: one with the mark began after the table was read.
 _STOP = r"""
-at() { # when a process started, or nothing when it is gone
-  if [ -e /proc/self/stat ]; then
-    s=$(cat "/proc/$1/stat") || return; set -- ${s##*) }
-    case $1 in Z|X) ;; *) echo "${20}";; esac
-  else
-    set -- $(ps -o stat= -o lstart= -p "$1")
-    case $1 in Z*|"") ;; *) shift; IFS=_; echo "$*";; esac
-  fi
-} 2>/dev/null
+if [ -e /proc/self/stat ]; then
+  at() { # a process's parent (up) and when it started (began, empty when it is gone)
+    s=; { IFS= read -r -d '' s <"/proc/$1/stat"; } 2>/dev/null
+    set -- ${s##*) }; up=${2-} began=${20-}
+    case ${1-Z} in Z|X) began=;; esac
+  }
+  table() {
+    kids=() starts=()
+    for d in /proc/[0-9]*; do
+      q=${d#/proc/}; at "$q"; [ -n "$began" ] || continue
+      starts[q]=$began kids[up]="${kids[up]-} $q"
+    done
+  }
+  marked() {
+    pgrep -f "$SEEN"
+    grep -ls "HPC_HUB_RUN=${SEEN#hpc-hub-run-}" /proc/[0-9]*/environ | sed 's|/proc/||; s|/environ||'
+  }
+else
+  one() { # pid, state, parent, the five words of the start
+    up=${3-} began=
+    case ${2-Z} in Z*) ;; *) began=$4_$5_$6_$7_$8;; esac
+  }
+  at() { one $(ps -o pid= -o stat= -o ppid= -o lstart= -p "$1" 2>/dev/null); }
+  table() {
+    kids=() starts=()
+    while read -r line; do
+      one $line; [ -n "$began" ] || continue
+      q=${line%% *}; starts[q]=$began kids[up]="${kids[up]-} $q"
+    done <<END
+$(ps -A -o pid= -o stat= -o ppid= -o lstart=)
+END
+  }
+  marked() { pgrep -f "$SEEN"; }
+fi
 add() {
   for q in "$@"; do
     case "$left " in *" $q:"*) continue;; esac
-    a=$(at "$q"); [ -n "$a" ] || continue
-    left="$left $q:$a"; add $(pgrep -P "$q")
+    [ -n "${starts[q]-}" ] || continue
+    left="$left $q:${starts[q]}"; add ${kids[q]-}
   done
 }
 look() {
-  known=$left left=
-  for k in $known; do [ "$(at "${k%%:*}")" != "${k#*:}" ] || left="$left $k"; done
-  for k in $left; do add $(pgrep -P "${k%%:*}"); done
-  add $(pgrep -f "$SEEN")
+  known=$left left= more=; table
+  for k in $known; do [ "${starts[${k%%:*}]-}" != "${k#*:}" ] || add "${k%%:*}"; done
+  for m in $(marked); do
+    at "$m"; [ -n "$began" ] || continue
+    if [ "${starts[m]-}" = "$began" ]; then add "$m"; else more=1; fi
+  done
 }
-tell() { for k in $left; do kill "$1" "${k%%:*}" 2>/dev/null; done; }
+tell() { for k in $left; do at "${k%%:*}"; [ "$began" != "${k#*:}" ] || kill "$1" "${k%%:*}" 2>/dev/null; done; }
 left= n=0
 while look; [ -z "$left" ] && [ $n -lt 4 ]; do n=$((n+1)); sleep 0.5; done
 tell -TERM; n=0
-while look; [ -n "$left" ]; do
+while look; [ -n "$left$more" ]; do
   [ $n -lt 20 ] || tell -KILL
   [ $n -lt 30 ] || exit 1
   n=$((n+1)); sleep 0.5

@@ -27,6 +27,8 @@ def git_pdf(cluster: str, folder: str, main: str, version: str = "", against: st
             # on the login node, as the stop below: ssh.run's machine can change while the build runs
             res = s.ssh.on_login(remote.stoppable(command, jid), timeout=BUILD_SECONDS)
             ok = res.returncode == 0
+            if ok and pdfdiff.LEFT_OUT in res.stdout + res.stderr:  # the PDF needed none of them, or it had failed
+                applog.note(f"latex: {main}: {pdfdiff.LEFT_OUT.removeprefix('note: ')}")
             error = "" if ok else pdfdiff.explain(res.returncode, res.stdout + res.stderr, s.cfg.name,
                                                   against is not None)
         except Exception as e:  # noqa: BLE001 (it goes to the app as the build's end)

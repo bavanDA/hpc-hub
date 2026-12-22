@@ -2,6 +2,7 @@
 
 import hashlib
 import posixpath
+import re
 import shlex
 
 from ..core.config import LatexSettings
@@ -9,7 +10,7 @@ from ..core.ssh import SshMaster
 from ..core.text import Text, t
 from . import box, saved
 from . import build as latex
-from .git import ENV
+from .git import ENV, GitError
 from .git_shell import g, marks, rev, run
 
 NO_LATEXDIFF = 7  # the script's exit code when latexdiff is missing
@@ -17,15 +18,42 @@ NO_LATEXDIFF = 7  # the script's exit code when latexdiff is missing
 USED = ("pdf", "png", "jpg", "jpeg", "eps", "mps", "tex", "tikz", "pgf", "bib", "bst", "sty", "cls", "csv",
         "dat", "txt")
 USED_FILE, USED_ALL = 50_000_000, 500_000_000
+USED_COUNT = 3000  # making new files is what takes the time: 20,000 took 20 to 130 s on GPFS
+# the names of the PDFs kept in the shared folder "pdf" before each person got a folder
+OLD_NAME = r"^(?:diff-[0-9a-f]{12}-[0-9a-f]{12}|[0-9a-f]{16})(?:-[0-9a-f]{12})?\.(?:pdf|synctex\.gz)$"
+OLD_GO = (f"opendir my $d, $ARGV[0] or exit; for (readdir $d) {{ next if !m!{OLD_NAME}!; my $f = qq($ARGV[0]/$_); "
+          "my @s = lstat $f or next; unlink $f if -f _ && $s[4] == $> } rmdir $ARGV[0]")
 
 
 def where(ssh: SshMaster, folder: str, main: str) -> dict:
-    """The repository's top, its git dir, and main as a path from the top."""
+    """The repository's top, its git dir, main as a path from the top, and your login there."""
     m = marks()
     p = m.parts(run(ssh, f"{g(folder)} rev-parse --show-toplevel; echo {m.sep}; "
-                         f"{g(folder)} rev-parse --absolute-git-dir; echo {m.sep}; "
-                         f"cd {shlex.quote(posixpath.dirname(main))} && {ENV} git rev-parse --show-prefix"), 3)
-    return {"root": p[0].strip(), "git_dir": p[1].strip(), "main": p[2].strip() + posixpath.basename(main)}
+                         f"{g(folder)} rev-parse --absolute-git-dir; echo {m.sep}; id -un 2>/dev/null || id -u; "
+                         f"echo {m.sep}; "
+                         f"cd {shlex.quote(posixpath.dirname(main))} && {ENV} git rev-parse --show-prefix"), 4)
+    return {"root": p[0].strip(), "git_dir": p[1].strip(), "login": p[2].strip(),
+            "main": p[3].strip() + posixpath.basename(main)}
+
+
+def _own_folder(path: str) -> str:
+    """Shell that is true once path is a folder of yours that only you can enter: a kept PDF can hold what git
+    ignores, from files or folders that others can't read. A folder of somebody else's, or a link, is not taken.
+    With chmod: a file system with access lists (GPFS) doesn't go by the mode asked for."""
+    q = shlex.quote(path)
+    return (f"{{ mkdir -p {shlex.quote(posixpath.dirname(path))} && {{ mkdir -m 700 {q} 2>/dev/null; "
+            f"[ ! -L {q} ] && [ -d {q} ] && [ -O {q} ] && chmod 700 {q}; }}; }}")
+
+
+def _kept(ssh: SshMaster, cache: str, pdf: str) -> bool:
+    """Is this PDF there already? Makes its folder first, and clears yours from the shared folder of before."""
+    old, q = shlex.quote(posixpath.join(posixpath.dirname(cache), "pdf")), shlex.quote(cache)
+    said = ssh.run(f"[ -L {old} ] || [ ! -d {old} ] || perl -e {shlex.quote(OLD_GO)} -- {old}; "
+                   f"if {_own_folder(cache)}; then if test -s {shlex.quote(pdf)}; then echo kept; fi; "
+                   f"elif [ -L {q} ] || {{ [ -e {q} ] && [ ! -O {q} ]; }}; then echo taken; fi", timeout=30).stdout
+    if "taken" in said.split():
+        raise GitError(t("backend.latex.versionPdf.folderTaken", path=cache))
+    return "kept" in said.split()
 
 
 def tree_of(ssh: SshMaster, folder: str, version: str) -> tuple[str, str]:
@@ -40,17 +68,18 @@ def tree_of(ssh: SshMaster, folder: str, version: str) -> tuple[str, str]:
 # gives each copy its file's mode: tar takes it that a new file has the mode it asked for, which access lists change
 MODES = ('BEGIN { $to = shift } chomp; my @from = stat or next; my @copy = stat "$to/$_" or next; '
          'chmod $from[2] & 0777, "$to/$_" if ($from[2] ^ $copy[2]) & 0777')
-LEFT_OUT = "note: files that git ignores were left out of this PDF for their size"
+LEFT_OUT = "note: files that git ignores were left out of this PDF for their size or number"
 
 
 def ignored(root: str, main: str, then: str) -> str:
     """Shell that gives such files, NUL after each, to the command then, in the repository's top: the paper's folder
-    first, without the paper's own PDF. Says LEFT_OUT on stderr when some were too large."""
+    first, without the paper's own PDF. Says LEFT_OUT on stderr when some were too large or too many."""
     globs = " ".join(shlex.quote(f":(top,icase,glob)**/*.{e}") for e in USED)
-    perl = (f"my ($in, $own) = splice @ARGV, 0, 2; my @f = <STDIN>; chomp @f; my ($n, $out) = (0, 0); "
+    perl = (f"my ($in, $own) = splice @ARGV, 0, 2; my @f = <STDIN>; chomp @f; my ($n, $c, $out) = (0, 0, 0); "
             f"for (grep({{ !index $_, $in }} @f), grep({{ index $_, $in }} @f)) {{ "
             f"next if $_ eq $own; my $s = (stat)[7]; next if !-f _; "
-            f"if ($s > {USED_FILE} || $n + $s > {USED_ALL}) {{ $out = 1; next }} $n += $s; print qq(./$_\\0) }} "
+            f"if ($s > {USED_FILE} || $n + $s > {USED_ALL} || $c >= {USED_COUNT}) {{ $out = 1; next }} "
+            f"$n += $s; ++$c; print qq(./$_\\0) }} "
             f"print STDERR qq({LEFT_OUT}\\n) if $out")
     folder = posixpath.dirname(main)
     return (f"(cd {shlex.quote(root)} && {ENV} git ls-files -z -o -i --exclude-standard -- {globs} | "
@@ -62,7 +91,7 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
     """What to build: {pdf (where it is kept), cached, script}. against None: version's own PDF; otherwise
     latexdiff from `against` to `version` ("" = the files now)."""
     w = where(ssh, folder, main)
-    cache = posixpath.join(w["git_dir"], "hpc-hub", "pdf")
+    cache = posixpath.join(w["git_dir"], "hpc-hub", "pdf-" + re.sub(r"[^\w.-]", "_", w["login"]))
     new_commit, new_tree = tree_of(ssh, folder, version)
     old_commit, old_tree = tree_of(ssh, folder, against) if against is not None else ("", "")
     # what else makes the PDF another one: with the files' contents, as a figure can change and keep its size and time
@@ -70,7 +99,7 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
     how = hashlib.sha256("\0".join((w["main"], s.engine, s.setup, seen)).encode()).hexdigest()[:12]
     key = (f"diff-{old_tree[:12]}-{new_tree[:12]}" if against is not None else new_tree[:16]) + f"-{how}"
     pdf = posixpath.join(cache, key + ".pdf")
-    if ssh.run(f"test -s {shlex.quote(pdf)}", timeout=30).returncode == 0:
+    if _kept(ssh, cache, pdf):
         return {"pdf": pdf, "cached": True, "script": "", "clean": ""}
     root, gd = shlex.quote(w["root"]), w["git_dir"]
     new_wt, old_wt = posixpath.join(gd, "hpc-hub", f"wt-{key}"), posixpath.join(gd, "hpc-hub", f"wt-{key}-old")
@@ -91,7 +120,7 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
     clean = (f"cd / ; git -C {root} worktree remove --force {shlex.quote(new_wt)} >/dev/null 2>&1; "
              f"git -C {root} worktree remove --force {shlex.quote(old_wt)} >/dev/null 2>&1; "
              f"rm -rf {shlex.quote(new_wt)} {shlex.quote(old_wt)}; git -C {root} worktree prune")
-    body = (f"export {ENV}; trap {shlex.quote(clean)} EXIT; mkdir -p {shlex.quote(cache)} && "
+    body = (f"export {ENV}; trap {shlex.quote(clean)} EXIT; {_own_folder(cache)} && "
             f"rm -rf {shlex.quote(new_wt)} {shlex.quote(old_wt)} && "
             # one left by a build that was cut off: a build takes 15 minutes at the most
             f"{{ find {shlex.quote(posixpath.join(gd, 'hpc-hub'))} -maxdepth 1 -type d -name 'wt-*' -mmin +60 "

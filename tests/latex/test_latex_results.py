@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -238,11 +239,75 @@ def test_a_build_that_may_still_run_is_not_called_stopped(paper, latexmk, monkey
 def test_a_program_that_got_the_number_of_another_is_left_alone(monkeypatch, same):
     other = subprocess.Popen(["sleep", "300"])
     # as if an earlier look had seen this number, with its own start time or another program's
-    known = f'left=" {other.pid}:$(at {other.pid})"' if same else f'left=" {other.pid}:1"'
+    known = f'at {other.pid}; left=" {other.pid}:$began"' if same else f'left=" {other.pid}:1"'
     monkeypatch.setattr(remote, "_STOP", remote._STOP.replace("\nleft= n=0", f"\n{known} n=0"))
     try:
         res = subprocess.run(["bash", "-c", remote.stop_script("abcdef012345")], timeout=60)
         assert res.returncode == 0 and (other.poll() is not None) == same
+    finally:
+        other.kill()
+        other.wait(10)
+
+
+def stopped(token):
+    return subprocess.run(["bash", "-c", remote.stop_script(token)], timeout=60).returncode
+
+
+@pytest.fixture
+def pids(tmp_path):
+    """Files that programs of the test write their numbers to; what is still there is ended."""
+    path = tmp_path / "pids"
+    path.touch()
+    yield path
+    for pid in path.read_text().split():
+        if not gone(pid):
+            os.kill(int(pid), 9)
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/environ"), reason="the mark is read from /proc (Linux clusters)")
+def test_a_program_that_left_its_parent_is_stopped_by_its_mark(pids):
+    leaves = f"(setsid bash -c 'echo $$ >> {pids}; exec sleep 300' >/dev/null 2>&1 &) ; sleep 0.5"
+    subprocess.run(["bash", "-c", remote.stoppable(leaves, "abcdef012345")], timeout=20)
+    subprocess.Popen(["bash", "-c", remote.stoppable(leaves, "abcdef012346")]).wait(20)  # of another build
+    first, other = pids.read_text().split()
+    assert stopped("abcdef012345") == 0
+    assert gone(first) and not gone(other)
+
+
+@pytest.mark.parametrize("proc", [True, False])
+def test_all_that_a_run_started_in_turn_is_stopped(pids, monkeypatch, proc):
+    if not proc:  # macOS: ps tells
+        monkeypatch.setattr(remote, "_STOP", remote._STOP.replace("/proc/self/stat", "/nowhere"))
+    tree = (f"echo $$ >> {pids}; (trap '' TERM; sleep 300 & echo $! >> {pids}; wait) & "
+            f"sleep 300 & echo $! >> {pids}; wait")
+    p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(tree)}", "abcdef012345")])
+    assert until(lambda: len(pids.read_text().split()) == 3)
+    assert stopped("abcdef012345") == 0
+    p.wait(10)
+    assert all(gone(pid) for pid in pids.read_text().split())
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/environ"), reason="the mark is read from /proc (Linux clusters)")
+def test_programs_started_all_the_time_are_stopped(pids):
+    many = f"echo $$ >> {pids}; while :; do sleep 300 & echo $! >> {pids}; sleep 0.05; done"
+    p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(many)}", "abcdef012345")])
+    assert until(lambda: len(pids.read_text().split()) > 20)
+    assert stopped("abcdef012345") == 0
+    p.wait(10)
+    assert all(gone(pid) for pid in pids.read_text().split())
+
+
+@pytest.mark.parametrize("proc", [True, False])
+def test_a_number_given_again_while_it_is_looked_at_is_left_alone(pids, monkeypatch, proc):
+    """The programs with the mark are listed, and one of the numbers is another program's than in the table."""
+    other = subprocess.Popen(["sleep", "300"])
+    script = remote._STOP.replace("/proc/self/stat", "/proc/self/stat" if proc else "/nowhere")
+    script = script.replace("\nleft= n=0", f"\nmarked() {{ echo {other.pid}; starts[{other.pid}]=1; }}\nleft= n=0")
+    # the table changes in marked's own shell only, so it is changed where it is made as well
+    script = script.replace("more=; table", f"more=; table; starts[{other.pid}]=1")
+    monkeypatch.setattr(remote, "_STOP", script)
+    try:
+        assert stopped("abcdef012345") == 1 and other.poll() is None
     finally:
         other.kill()
         other.wait(10)
@@ -335,6 +400,99 @@ def test_the_papers_own_files_are_copied_first(paper, monkeypatch):
     files, said = chosen("main.tex")
     assert len(files) == 9 and not said
     assert "500 MB" in str(pdfdiff.explain(1, pdfdiff.LEFT_OUT + "\n", "c", False))
+
+
+def test_only_so_many_files_are_copied(paper, monkeypatch):
+    monkeypatch.setattr(pdfdiff, "USED_COUNT", 3)
+    (paper / ".gitignore").write_text("*.dat\n")
+    for name in ("a/1.dat", "a/2.dat", "a/3.dat", "p/1.dat"):
+        (paper / name).parent.mkdir(exist_ok=True)
+        (paper / name).write_text("x")
+    res = subprocess.run(["bash", "-c", pdfdiff.ignored(str(paper), "p/main.tex", "cat")], capture_output=True,
+                         text=True)
+    assert res.stdout.split("\0")[:-1] == ["./p/1.dat", "./a/1.dat", "./a/2.dat"] and pdfdiff.LEFT_OUT in res.stderr
+    assert f"{3000:,} files" in str(pdfdiff.explain(1, pdfdiff.LEFT_OUT + "\n", "c", False))
+
+
+def mode(path):
+    return os.stat(path).st_mode & 0o777
+
+
+@pytest.mark.parametrize("files,folder", [(0o644, 0o755), (0o600, 0o755), (0o644, 0o700)])
+@pytest.mark.parametrize("version", ["", "HEAD"])
+def test_a_kept_pdf_is_behind_a_folder_only_you_can_enter(paper, latexmk, files, folder, version):
+    latexmk("echo PDF > main.pdf; echo TEX > main.synctex.gz")
+    (paper / ".gitignore").write_text("*.dat\n*.pdf\n")
+    (paper / "p").mkdir()
+    for name in ("main.tex", "in.dat", "main.pdf"):
+        (paper / "p" / name).write_text("x")
+        (paper / "p" / name).chmod(files)
+    (paper / "p").chmod(folder)
+    commit(paper)
+    theirs = paper / ".git/hpc-hub/pdf-asmith"  # a colleague's
+    theirs.mkdir(parents=True)
+    (theirs / "1.pdf").write_text("theirs")
+    then = (mode(theirs), mode(theirs / "1.pdf"))
+    kept = pdf(paper, "p/main.tex", version)["pdf"]
+    login = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+    at = paper / ".git/hpc-hub" / f"pdf-{login}"
+    assert os.path.dirname(kept) == str(at) and mode(at) == 0o700
+    assert sorted(p.suffix for p in at.iterdir()) == [".gz", ".pdf"]
+    assert (mode(theirs), mode(theirs / "1.pdf")) == then and not (at.parent / "pdf").exists()
+    at.chmod(0o755)
+    assert pdf(paper, "p/main.tex", version)["cached"] and mode(at) == 0o700
+
+
+def test_the_folder_is_private_before_the_build_starts(paper, latexmk):
+    (paper / "main.tex").write_text("x")
+    commit(paper)
+    pdfdiff.plan(LocalShell(), str(paper), str(paper / "main.tex"), "HEAD", None, LatexSettings())
+    [at] = (paper / ".git/hpc-hub").iterdir()
+    assert at.name.startswith("pdf-") and mode(at) == 0o700 and not list(at.iterdir())
+
+
+OLD = ["0123456789abcdef.pdf", "0123456789abcdef.synctex.gz", "0123456789abcdef-0123456789ab.pdf",
+       "diff-0123456789ab-0123456789ab.pdf", "diff-0123456789ab-0123456789ab-0123456789ab.synctex.gz"]
+
+
+def test_your_pdfs_go_from_the_shared_folder_of_before(paper):
+    (paper / "main.tex").write_text("x")
+    commit(paper)
+    at = paper / ".git/hpc-hub/pdf"
+    at.mkdir(parents=True)
+    for name in [*OLD, "mine.pdf", "0123456789abcdef.txt"]:
+        (at / name).write_text("x")
+    (at / "fedcba9876543210.pdf").symlink_to(at / "mine.pdf")
+    (at / "1123456789abcdef.pdf").mkdir()
+    pdfdiff.plan(LocalShell(), str(paper), str(paper / "main.tex"), "HEAD", None, LatexSettings())
+    assert sorted(p.name for p in at.iterdir()) == ["0123456789abcdef.txt", "1123456789abcdef.pdf",
+                                                    "fedcba9876543210.pdf", "mine.pdf"]
+
+
+def test_a_colleagues_pdfs_stay_in_the_shared_folder(tmp_path):
+    for name in OLD:
+        (tmp_path / name).write_text("x")
+    go = pdfdiff.OLD_GO.replace("$>", str(os.getuid() + 1))
+    assert go != pdfdiff.OLD_GO
+    subprocess.run(["perl", "-e", go, "--", str(tmp_path)], check=True)
+    assert len(list(tmp_path.iterdir())) == len(OLD)
+    subprocess.run(["perl", "-e", pdfdiff.OLD_GO, "--", str(tmp_path)], check=True)
+    assert not tmp_path.exists()  # empty, so it goes too
+
+
+def test_a_link_or_a_folder_of_somebody_else_is_not_used(paper, tmp_path):
+    (paper / "main.tex").write_text("x")
+    commit(paper)
+    login = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+    (tmp_path / "open").mkdir()
+    (tmp_path / "open").chmod(0o755)
+    (paper / ".git/hpc-hub").mkdir()
+    (paper / f".git/hpc-hub/pdf-{login}").symlink_to(tmp_path / "open")
+    with pytest.raises(GitError, match="somebody else's or a link"):
+        pdfdiff.plan(LocalShell(), str(paper), str(paper / "main.tex"), "HEAD", None, LatexSettings())
+    assert mode(tmp_path / "open") == 0o755
+    if os.getuid():
+        assert subprocess.run(["bash", "-c", pdfdiff._own_folder("/usr")], capture_output=True).returncode != 0
 
 
 def test_a_folder_left_by_a_build_that_was_cut_off_goes(paper, latexmk):
