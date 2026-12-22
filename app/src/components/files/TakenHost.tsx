@@ -1,12 +1,12 @@
 // Mounted once in each app: the question about a name that is taken (taken.ts). One name at a time, with a box to give
 // all the others the same answer. The phone wraps it for Android's Back.
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { t, tn } from '../../i18n'
 import { Button } from '../ui/Button'
 import { OnTop } from '../ui/OnTop'
 import { useEscape } from '../ui/useEscape'
-import { answered, onQuestion, type Answer, type Question } from './taken'
+import { answered, onQuestion, tooSoon, type Answer, type Question } from './taken'
 
 export function TakenDialog({ q }: { q: Question }) {
   const [got, setGot] = useState<Record<string, Answer>>({})
@@ -17,11 +17,14 @@ export function TakenDialog({ q }: { q: Question }) {
   useEscape(close)
   const it = q.there[at]
   const more = q.count - at - 1
+  const asked = useRef(-Infinity)  // when the question changed to the next name, in place
   const pick = (a: Answer) => {
+    if (tooSoon(asked.current, performance.now())) return
     const now = answered(q, got, at, a, rest)
     if (rest || at + 1 >= q.there.length) { done(now); return }
     setGot(now.answers)
     setAt(at + 1)
+    asked.current = performance.now()
   }
   return (
     <OnTop>

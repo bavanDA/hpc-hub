@@ -117,11 +117,14 @@ replace_file() {
 # blocked (it could not be placed).
 PLACE_SH = REPLACE_SH + r"""
 shopt -s nullglob dotglob
-declare -A A=(); OTHERS=
+declare -A A=(); OTHERS= STOPPED= NEAR=() stage=
 say() { printf '%s\0%s\0' "$1" "$2"; }
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 isdir() { [ -d "$1" ] && [ ! -L "$1" ]; }
-clean() { chmod -R u+rwX -- "$stage" 2> /dev/null; rm -rf -- "$stage"; }
+clean() {
+  trap '' TERM HUP PIPE
+  chmod -R u+rwX -- "$stage" "${NEAR[@]}" 2> /dev/null; rm -rf -- "$stage" "${NEAR[@]}"
+}
 new_stage() { stage=$(mktemp -d -- "$1/.hpchub-new-XXXXXX") && trap clean EXIT; }
 # FREE: the name $2, or "name (1).ext" and so on when it is taken in the folder $1; $3: d for a folder
 free_name() {
@@ -154,7 +157,8 @@ check() {
   fi
 }
 put() {
-  local e n kind= answer
+  local e n kind= answer from=$1
+  [ -z "$STOPPED" ] || return 0
   if ! there "$2"; then
     mv_new "$1" "$2" && return 0
     there "$2" || { say blocked "$3"; return 0; }  # else: it came meanwhile
@@ -163,7 +167,13 @@ put() {
   if isdir "$1"; then
     kind=d
     if [ -d "$2" ] && [ "${A["x$3"]-}" != keep ]; then
-      for e in "$1"/*; do n=${e##*/}; put "$e" "$2/$n" "$3/$n"; done; return 0
+      if [ -L "$2" ]; then  # it may lead to another disk, where a move is a copy: that one is made aside too
+        from=$(mktemp -d -- "$2/.hpchub-new-XXXXXX") && NEAR+=("$from") && cp -a -- "$1" "$from/in" ||
+          { say blocked "$3"; return 0; }
+        from=$from/in
+      fi
+      [ -w "$from" ] && [ -x "$from" ] || chmod u+rwx -- "$from"  # moving out of a folder writes in it
+      for e in "$from"/*; do n=${e##*/}; put "$e" "$2/$n" "$3/$n"; done; return 0
     fi
   fi
   case $answer in
@@ -177,10 +187,20 @@ put() {
     replace)
       if [ "$kind" = d ] || [ -d "$2" ]; then say blocked "$3"  # a file never replaces a whole folder, nor back
       elif [ -L "$1" ]; then mv -fT -- "$1" "$2" || say blocked "$3"
+      elif cmp -s -- "$1" "$2"; then touch -r "$1" -- "$2" 2> /dev/null; :
       elif replace_file "$2" "$1"; then touch -r "$1" -- "$2" 2> /dev/null; :
       else say blocked "$3"; fi;;
     *) say taken "$3";;
   esac
+}
+# put $1 at $2 with the one answer $4 for it and everything in it; without an answer only as a new name
+place() {
+  there "$1" || { say blocked "$3"; return 0; }
+  OTHERS=$4; [ "$4" != keep ] || A["x$3"]=keep
+  if [ -n "$4" ]; then put "$1" "$2" "$3"
+  elif ! mv_new "$1" "$2"; then
+    if there "$2"; then say taken "$3"; else say blocked "$3"; fi
+  fi
 }
 """
 
@@ -284,9 +304,7 @@ def decide(name: str, is_dir: bool, answer: str, there: There | None, free: Call
 
 # $1 the hidden folder, $2 a name in it, $3 the folder it goes to, $4 the answer for it and everything inside
 PLACE_ONE_SH = PLACE_SH + r"""
-stage=$1; OTHERS=$4; [ "$4" != keep ] || A["x$2"]=keep
-if [ -z "$4" ] && there "$3/$2"; then say taken "$2"; exit 0; fi
-put "$stage/$2" "$3/$2" "$2"
+stage=$1; place "$stage/$2" "$3/$2" "$2" "$4"
 """
 
 
@@ -336,6 +354,7 @@ OTHERS=$3
 new_stage . || exit 1
 BROKE= UNANSWERED=
 {_unpack(name)}
+chmod u+rwx -- "$stage"  # the archive's own ./ may be read-only
 [ -z "$BROKE" ] || {{ A=(); OTHERS=skip; }}
 for e in "$stage"/*; do n=${{e##*/}}; check "$e" "./$n" "$n"; done
 [ -z "$UNANSWERED" ] || exit 0
@@ -352,15 +371,22 @@ def extract(ssh: SshMaster, path: str, answers: dict[str, str] | None = None, ot
 
 
 # $1 the archive (./name), $2 its folder, $3 the most to name: "there" and each file in it that is in the folder
-# already, then "count" and how many there are
+# already (a file where the archive has a folder too), then "count" and how many there are
 INSIDE_SH = r"""
 cd -- "$2" || exit 1
 say() { printf '%s\0%s\0' "$1" "$2"; }
-n=0
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+found() { n=$((n + 1)); [ $n -gt "$most" ] || say there "$1"; }
+n=0; most=$3; declare -A LOOKED=()
 while IFS= read -r p; do
   while case $p in ./*) true;; *) false;; esac; do p=${p#./}; done
-  case $p in ''|*/) continue;; esac
-  if [ -e "./$p" ] || [ -L "./$p" ]; then n=$((n + 1)); [ $n -gt "$3" ] || say there "$p"; fi
+  case $p in '') continue;; */) p=${p%/}; up=$p;; */*) up=${p%/*};; *) up=;; esac
+  [ "$up" = "$p" ] || ! there "./$p" || found "$p"
+  while [ -n "$up" ] && [ -z "${LOOKED["x$up"]-}" ]; do  # the folders it is in
+    LOOKED["x$up"]=1
+    [ -d "./$up" ] || ! there "./$up" || found "$up"
+    case $up in */*) up=${up%/*};; *) up=;; esac
+  done
 done < <(case $1 in *.zip) unzip -Z1 "$1";; *) tar tf "$1" --quoting-style=literal;; esac)
 say count $n
 """

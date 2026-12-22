@@ -105,8 +105,12 @@ def _files(path: str, dst, parent: str, dest: str, skip: list[str], size: int):
         def counted(n: int):
             p.done += n
             update(p)
-        _stream(dst, transfer.unpack_command(parent),
-                lambda out: from_laptop.pack(path, out, skip, counted, p.cancelled.is_set), os.path.basename(path))
+        name = os.path.basename(path)
+
+        def send(out):
+            from_laptop.pack(path, out, skip, counted, p.cancelled.is_set)
+            out.write(transfer.WHOLE)
+        _stream(dst, transfer.receive_command(parent, name, False), send, name)
         p.finished = True
         try:
             _add(Project(os.path.basename(path), dst.cfg.id, dest, kind="code"))
@@ -132,22 +136,23 @@ def _chats(path: str, picked: list[str], dst, dest: str):
             chat_dir = posixpath.join(home, ".claude/projects", chat_copy.project_dir(cwd))
             local = from_laptop.claude_home() / "projects" / c.dir / f"{c.id}.jsonl"
             data = from_laptop.moved_from(local.read_bytes(), old, there)
-            target = shlex.quote(f"{chat_dir}/{c.id}.jsonl")
-            _stream(dst, f"mkdir -p {shlex.quote(chat_dir)} && cat > {target}.new && mv {target}.new {target}",
+            _stream(dst, chat_copy.write_command(chat_dir, c.id, len(data)),
                     lambda out, data=data: out.write(data), f"chat {c.id}")
             p.done += len(data)
             report(text.t("backend.projects.copying"), now=False)
             # its subagents and saved tool output, and its edit history, as a copy between clusters takes them
-            rel = posixpath.relpath(chat_dir, home)
-            extras = [(str(local.with_suffix("")), f"{rel}/{c.id}"),
-                      (str(from_laptop.claude_home() / "file-history" / c.id), f".claude/file-history/{c.id}")]
-            if any(os.path.exists(x) for x, _ in extras):
-                def counted(n: int):
-                    p.done += n
-                    report(text.t("backend.projects.copying"), now=False)
-                _stream(dst, transfer.unpack_command(home),
-                        lambda out, extras=extras: from_laptop.pack_paths(extras, out, counted, p.cancelled.is_set),
-                        f"chat {c.id}'s files")
+            extras = [(str(local.with_suffix("")), chat_dir),
+                      (str(from_laptop.claude_home() / "file-history" / c.id), f"{home}/.claude/file-history")]
+
+            def counted(n: int):
+                p.done += n
+                report(text.t("backend.projects.copying"), now=False)
+            for extra, into in extras:
+                if os.path.exists(extra):
+                    def send(out, extra=extra):
+                        from_laptop.pack_paths([(extra, ".")], out, counted, p.cancelled.is_set)
+                        out.write(transfer.WHOLE)
+                    _stream(dst, transfer.receive_command(into, c.id, True, "replace"), send, f"chat {c.id}'s files")
         p.finished = True
         report(text.tn("backend.projects.copiedChats", len(found), cluster=dst.cfg.name))
     return work

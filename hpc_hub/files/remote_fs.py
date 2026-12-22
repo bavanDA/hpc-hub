@@ -344,7 +344,8 @@ for src in "$@"; do
   case "$real/" in "$s"/*) say inside "$name"; continue;; esac
   [ "$p" = "$real" ] && continue
   if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then say taken "$name"; continue; fi
-  mv -- "$src" "$dst/$name" || exit 1
+  mv -nT -- "$src" "$dst/$name" || exit 1
+  if [ -e "$src" ] || [ -L "$src" ]; then say taken "$name"; fi  # its name was taken just now
 done
 """
 
