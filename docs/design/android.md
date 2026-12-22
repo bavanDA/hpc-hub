@@ -135,6 +135,10 @@ VPN's resume); what only the phone needs is `api/away.py`, `mobile/src/parts/awa
   A new sign-in, which would push Duo to the phone in your pocket, waits until you open HPC Hub (`session._hold`,
   `hub.come_back`), and then signs in once while you are there to approve it. A Duo push you didn't start is also
   what push-fatigue phishing looks like, so the app never sends one by itself.
+- **A VPN that runs but carries nothing** while its server answers is told once, after 30 s, to reconnect (SIGUSR2, as
+  above). After another 30 s of silence the try ends, in sight too: the card says the VPN is the problem, and starting
+  it again (which ends the login inside it, so Duo follows) waits for Try again. The same on a computer, where Windows
+  has no such signal and openconnect only gets the time.
 - **Quitting** (Android ends the app, or you swipe it away) still stops the tunnels, signed out (`vpn_android._stop_all`):
   unlike on a computer nothing could pick them up, since Android ends an app's leftover processes with it and the SSH
   login lived in the backend.

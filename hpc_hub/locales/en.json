@@ -6762,6 +6762,13 @@
       "cantReach": "Can't reach {name} from this network.",
       "cantReachVpn": "Can't reach {name} from this network. Is the VPN on?",
       "lost": "Connection lost",
+      "lostWhy": {
+        "vpnDown": "The VPN went down.",
+        "vpnSilent": "The VPN is on, but nothing gets through it. Connect again to restart the VPN. Still no answer? The cluster may be down.",
+        "loginEnded": "The SSH sign-in ended.",
+        "noAnswer": "The cluster stopped answering.",
+        "checkFailed": "The cluster didn't run a test command."
+      },
       "needsPassword": "Reconnect needs your password.",
       "unexpected": "Unexpected error: {error}",
       "vpnOnly": "VPN only",
@@ -6782,6 +6789,7 @@
       "pickCluster": "Pick at least one cluster",
       "usernameWord": "username",
       "keyNotYet": "{who} may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then click Try again.",
+      "keyMaybeNew": "{error} Is your SSH key new? {who} may take up to 10 minutes to pick it up.",
       "emailNotId": "Your {who} user name is an email address. Open Settings and replace it with your {who} {label}."
     },
     "duo": {

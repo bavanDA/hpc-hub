@@ -90,6 +90,9 @@ def plain(err: str, cfg: ClusterConfig, duo_asked: bool = True, username: str = 
         return said
     if "permission denied" in low and cfg.key_page and key_new and not getattr(cfg, "is_server", False):
         return t("backend.connect.keyNotYet", who=cfg.who)
+    if "permission denied" in low and cfg.key_page and not getattr(cfg, "is_server", False):
+        # a key added outside HPC Hub leaves no note: the cluster's own words, and the wait as a possibility
+        return t("backend.connect.keyMaybeNew", error=err, who=cfg.who)
     if getattr(cfg, "is_server", False):  # a server you added: its key, never a password or Duo
         if "ssh login timed out" in low:
             return t("backend.connect.signInTooSlow")
