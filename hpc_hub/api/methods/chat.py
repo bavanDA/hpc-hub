@@ -22,7 +22,8 @@ from ..server import method
 
 MODE_TRIES = 8  # times Shift+Tab is pressed at most when switching the permission mode, back to the first included
 CYCLE = ("ask", "edits", "plan", "auto")  # Shift+Tab's order; auto only when Claude offers it
-MODE_WAIT = 4  # reads of the footer after a press before the next one (a node over ssh draws later)
+MODE_WAIT = 16  # reads of the footer after a press: a busy Claude, or a node over ssh, draws later
+MODE_HELD = 120  # seconds a press that moved nothing yet may still land: until then there is no other
 
 
 @method("chat.read")
@@ -348,6 +349,27 @@ def _write(ssh, a, session: str, node: str, ask: dict, at: int, words: str) -> b
     return "checked" in now["options"][at] or press(key("enter"), now)
 
 
+_held: dict[str, tuple[str, float]] = {}  # tab -> the mode it showed at a press that moved nothing yet, and when
+
+
+def _is_held(session: str, shows: str) -> bool:
+    """Is a press on its way that this tab's mode hasn't moved from? Presses wait while Claude is held up, and then
+    land all at once: a second one could go past the mode."""
+    mode, at = _held.get(session, ("", 0.0))
+    return bool(mode) and mode == shows and time.monotonic() - at < MODE_HELD
+
+
+def _shift_tab(ssh, a, session: str, node: str, now: dict) -> bool:
+    """Press Shift+Tab once, noted before it goes, so that a switch from another page presses none meanwhile."""
+    if _is_held(session, now["mode"]):
+        raise RuntimeError(t("backend.chat.modeSlow", agent=a.name))
+    _held[session] = now["mode"], time.monotonic()
+    pressed = _typed(ssh, a, session, node, a.module.key_command(session, "mode"), now, "foot")
+    if not pressed:
+        _held.pop(session, None)
+    return pressed
+
+
 @method("chat.mode", slow=True)
 def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
     """Switch Claude's permission mode (ask, edits, plan, auto) as Shift+Tab does, checking the footer after each
@@ -365,6 +387,8 @@ def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
     if not now.get("ready", True) and not now.get("ask") and not now.get("gone"):
         raise RuntimeError(t("backend.chat.startingSwitch", agent=a.name))
     first = now.get("mode", "")
+    if _is_held(session, first):
+        raise RuntimeError(t("backend.chat.modeSlow", agent=a.name))
 
     def shows() -> str:
         _there(now, a)
@@ -387,12 +411,17 @@ def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
         if risky and chat_mode.past_edits(first, mode):
             raise RuntimeError(t("backend.chat.pastBypass" if there == "yes" else "backend.chat.maybeBypass",
                                  agent=a.name))
-    ahead = 0 if risky else forward(first, mode)
     missing = False
-    for i in range(MODE_TRIES):
-        several = i == 0 and ahead > 1  # one trip over ssh for every press needed
-        _typed(ssh, a, session, node, m.key_command(session, f"mode:{ahead}" if several else "mode"), now, "foot")
+    for _ in range(MODE_TRIES):
+        if not _shift_tab(ssh, a, session, node, now):
+            now = m.screen(ssh, session, node)  # it changed as the key was on its way: nothing was pressed
+            if shows() != last or not _shift_tab(ssh, a, session, node, now):
+                raise RuntimeError(t("backend.chat.modeMoved", agent=a.name))
         now = _changed(ssh, session, node, last, m)
+        if now.get("mode") == last and not now.get("ask"):
+            raise RuntimeError(t("backend.chat.modeSlow", agent=a.name))
+        if now.get("mode") or now.get("ask"):  # a notice in the mode's place doesn't tell whether it landed
+            _held.pop(session, None)
         before, last = last, now.get("mode") or last
         if shows() == mode and not missing:
             return chat_ask.for_view(now)
@@ -411,18 +440,8 @@ def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
     raise RuntimeError(t("backend.chat.modeNotOffered" if last == first else "backend.chat.modeLeft", agent=a.name))
 
 
-def forward(now: str, want: str) -> int:
-    """Presses from now to want that never wrap past the end of the cycle (auto may not be there): 0 when it
-    would wrap, or either mode is unknown. Those go one press at a time."""
-    if now not in CYCLE or want not in CYCLE:
-        return 0
-    ahead = CYCLE.index(want) - CYCLE.index(now)
-    return ahead if ahead > 0 else 0
-
-
 def _changed(ssh, session: str, node: str, before, m=chat_view) -> dict:
-    """The screen once the footer moved on from before (or a question came up), read a few times: pressing again
-    too soon would skip a mode."""
+    """The screen once the footer moved on from before, or a question came up; the last look when neither did."""
     now = {}
     for _ in range(MODE_WAIT):
         time.sleep(0.35)

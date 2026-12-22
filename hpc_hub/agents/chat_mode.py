@@ -89,10 +89,14 @@ while look and not found:
 if not found:
     say("unknown")
 a = args[found]
-def holds(path):
+def holds(path, named=False):  # named: in its options, from the folder it was started in
+    if named and not os.path.isabs(os.path.expanduser(path)):
+        path = os.path.join(os.readlink("/proc/" + found + "/cwd"), path)
     try:
         return WORD in open(os.path.expanduser(path), errors="replace").read()
     except FileNotFoundError:
+        if named:
+            raise
         return False
 for i, x in enumerate(a):
     if x.startswith(("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions")):
@@ -102,7 +106,7 @@ for i, x in enumerate(a):
     if flag == "--permission-mode" and given == WORD:
         say("yes")
     try:
-        if flag == "--settings" and (WORD in given or not given.lstrip().startswith("{") and holds(given)):
+        if flag == "--settings" and (WORD in given or not given.lstrip().startswith("{") and holds(given, True)):
             say("yes")
     except OSError:
         say("unknown")

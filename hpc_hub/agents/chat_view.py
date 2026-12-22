@@ -801,8 +801,7 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
 # background: Ctrl+B, a running shell command goes on in the background (Claude asks twice in tmux, for tmux eats
 # the first; sent straight to the pane, once is enough)
 KEYS = {**{str(n): str(n) for n in range(1, 10)}, "escape": "Escape", "enter": "Enter", "mode": "BTab",
-        "background": "C-b", "empty": "C-e C-u",
-        **{f"mode:{n}": " ".join(["BTab"] * n) for n in range(1, 4)}}  # several presses at once
+        "background": "C-b", "empty": "C-e C-u"}
 
 
 MOVE = re.compile(r"^(move|go):([+-]\d)$")  # move: to a choice and Enter; go: only to it

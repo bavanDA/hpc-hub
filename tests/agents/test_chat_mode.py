@@ -54,11 +54,13 @@ def test_the_presses_shift_tab_takes():
     ("--permission-mode default", '{"permissions": {"disableBypassPermissionsMode": "disable"}}', "no"),
     ("--allow-dangerously-skip-permissions", "{}", "yes"), ("--dangerously-skip-permissions", "{}", "yes"),
     ("--permission-mode bypassPermissions", "{}", "yes"), ("--permission-mode=bypassPermissions", "{}", "yes"),
-    ("--settings {here}/mine.json", "{}", "yes"),
+    ("--settings {here}/mine.json", "{}", "yes"), ("--settings mine.json", "{}", "yes"),
+    ("--settings=plain.json", "{}", "no"), ("--settings nowhere.json", "{}", "unknown"),
     ("--model opus", '{"permissions": {"defaultMode": "bypassPermissions"}}', "yes")])
 def test_how_the_claude_in_the_pane_was_started(tmp_path, args, settings, said):
     (tmp_path / "claude").write_text("import time\ntime.sleep(60)\n")
     (tmp_path / "mine.json").write_text('{"permissions": {"defaultMode": "bypassPermissions"}}')
+    (tmp_path / "plain.json").write_text('{"model": "opus"}')
     (tmp_path / "home/.claude").mkdir(parents=True)
     (tmp_path / "home/.claude/settings.json").write_text(settings)
     sock = f"/tmp/hkm-{os.getpid()}.sock"
@@ -70,7 +72,7 @@ def test_how_the_claude_in_the_pane_was_started(tmp_path, args, settings, said):
     class Ssh:
         def on_login(self, line, timeout=30):
             return subprocess.run(["sh", "-c", line], env=env, capture_output=True, text=True, timeout=timeout)
-    inside = f"{sys.executable} {tmp_path}/claude {args.format(here=tmp_path)}; true"
+    inside = f"cd {tmp_path}; {sys.executable} {tmp_path}/claude {args.format(here=tmp_path)}; true"
     try:
         assert Ssh().on_login(f"tmux new-session -d -s chat 'sh -c \"{inside}\"'").returncode == 0
         for _ in range(50):
