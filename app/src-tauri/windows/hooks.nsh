@@ -38,17 +38,22 @@
 !macroend
 
 ; Uninstalling HPC Hub removes its VPN helper too (2026-12-05, the owner: "it should remove the vpn helper"): the
-; helper is a Windows service HPC Hub installed the first time the VPN connected, in C:\Program Files\HPC Hub VPN
-; (app/vpn-helper, docs/design/vpn-helper.md), and it stayed running after the app was gone. The copy shipped in the
-; app's own folder runs "uninstall" (the one in Program Files can't delete its own running file), as admin: Windows
-; asks once, and saying no leaves the helper and uninstalls the rest. An update never runs this: the installer
-; skips the old uninstaller in update mode, and $UpdateMode is checked here too.
+; helper is a Windows service HPC Hub installed the first time the VPN connected, in Program Files\HPC Hub VPN
+; (app/vpn-helper, docs/design/vpn-helper.md), and it stayed running after the app was gone. Windows' own programs
+; remove it, as admin: cmd.exe stops and deletes the service with sc.exe and removes the folder (again for up to
+; 30 s, while the stopped service's files are still in use), and any HPC Hub VPN setup.<run> folder of a setup
+; that was stopped before it removed its own, which can be there without the helper: by a name of that length, and only
+; an empty one or one holding a setup's files (rd removes a link itself, never what it leads to). Nothing from the app's folder runs as admin: on a
+; per-user install that folder is one any program running as you can change. The prompt names "Windows Command
+; Processor" from Microsoft Windows; saying no leaves the helper and uninstalls the rest. /d: no AutoRun commands.
+; An update never runs this: the installer skips the old uninstaller in update mode, and $UpdateMode is checked too.
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
-  ${AndIf} ${FileExists} "$PROGRAMFILES64\HPC Hub VPN\hpc-hub-vpn-helper.exe"
-  ${AndIf} ${FileExists} "$INSTDIR\vpn\hpc-hub-vpn-helper.exe"
+  ${If} ${FileExists} "$PROGRAMFILES64\HPC Hub VPN\hpc-hub-vpn-helper.exe"
+  ${OrIf} ${FileExists} "$PROGRAMFILES64\HPC Hub VPN setup.*"
     ClearErrors
-    ExecShellWait "runas" "$INSTDIR\vpn\hpc-hub-vpn-helper.exe" "uninstall" SW_HIDE
+    ExecShellWait "runas" "$SYSDIR\cmd.exe" `/d /v:off /s /c ""$SYSDIR\sc.exe" stop HpcHubVpn >nul & "$SYSDIR\sc.exe" delete HpcHubVpn >nul & (for /d %d in ("$PROGRAMFILES64\HPC Hub VPN setup.????????????????") do @(rd "%d" 2>nul & for %f in (hpc-hub-vpn-helper.exe sha256.txt) do @if exist "%d\%f" rd /s /q "%d" 2>nul)) & for /l %i in (1,1,30) do @if exist "$PROGRAMFILES64\HPC Hub VPN" (rd /s /q "$PROGRAMFILES64\HPC Hub VPN" 2>nul & if exist "$PROGRAMFILES64\HPC Hub VPN" "$SYSDIR\ping.exe" -n 2 127.0.0.1 >nul)"` SW_HIDE
     ClearErrors
+  ${EndIf}
   ${EndIf}
 !macroend

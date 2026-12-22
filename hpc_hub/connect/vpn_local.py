@@ -35,7 +35,7 @@ from ..core.config import ClusterConfig
 from ..core.paths import SSO_BIN, WINDOW_ID, WINDOWS, resources_dir, runtime_dir
 from ..core.text import t
 from . import key_page_proxy, vpn_android, vpn_helper
-from .vpn import VpnError
+from .vpn import VpnError, shipped_ca
 
 MAC = sys.platform == "darwin"
 LINUX = sys.platform.startswith("linux")
@@ -303,8 +303,8 @@ def started(pid: int) -> str:
 def end(pid: int) -> None:
     """Stop pid now (TerminateProcess on Windows)."""
     try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:  # quiet: it ended already
+        vpn_android.kill_one(pid, signal.SIGTERM)
+    except ProcessLookupError:  # quiet: it ended already, or isn't one process
         pass
     except OSError as e:  # Windows says so for one that ended too (invalid handle), but also when it can't
         applog.note(f"vpn: pid {pid} couldn't be ended: {type(e).__name__}: {e}")
@@ -329,9 +329,9 @@ class LocalVpn(vpn_android.AndroidVpn):
         # waited for nothing (2026-12-08 owner: "why I can't connect", stuck at Connecting VPN). It gets HPC Hub's
         # sign-in window, as the NetworkManager way (vpn.py) always did. Windows and macOS: the app's sign-in page.
         self.external_browser = str(SSO_BIN) if LINUX and SSO_BIN.is_file() else ""
-        cafile = Path(self.openconnect).with_name("cert.pem")
-        # macOS: the shipped openconnect knows no system certificates, so it gets a list (as with the helper)
-        self.extra_args = ["--cafile", str(cafile)] if cafile.is_file() else []
+        # macOS: the shipped openconnect knows no system certificates, so it gets the list beside it (as with the
+        # helper)
+        self.extra_args = shipped_ca(self.openconnect)
         # after the laptop wakes, openconnect gets back in with the sign-in it has for this long (the default is 5
         # minutes), so the VPN, and the SSH login through it, go on without Duo
         self.extra_args += ["--reconnect-timeout", str(RECONNECT)]

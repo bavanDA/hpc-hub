@@ -3,6 +3,8 @@
 import ast
 from pathlib import Path
 
+import pytest
+
 from hpc_hub.core import paths
 
 ROOT = Path(__file__).resolve().parents[1] / "hpc_hub"
@@ -27,11 +29,10 @@ EXEMPT_FILES = {
 EXEMPT_FUNCS = {
     ("connect/vpn.py", "end_stale_sign_ins"),
     ("connect/vpn.py", "_nmcli"),
-    ("connect/vpn_helper.py", "install"),  # macOS osascript branch
+    ("connect/vpn_helper.py", "_run_osascript"),  # macOS only
     ("connect/vpn_local.py", "image"),  # macOS ps branch
     ("connect/vpn_local.py", "started"),  # macOS ps branch
     ("connect/vpn_local.py", "_spawn"),  # POSIX branch (Windows branch right above passes CREATE_NO_WINDOW)
-    ("core/reset.py", "remove_vpn_helper"),  # macOS osascript branch
     ("core/reset.py", "parent_of"),  # macOS ps branch
     ("core/reset.py", "after_quit"),  # POSIX /bin/sh branch (Windows uses _start_windows with NO_WINDOW)
     ("core/ssh_keeper.py", "ensure_keeper"),  # POSIX branch (the Windows one right above is detached, no window)
@@ -60,6 +61,7 @@ def test_no_window_helper(monkeypatch):
     assert paths.no_window(0x200) == {}
 
 
+@pytest.mark.source_scan
 def test_all_windows_background_subprocesses_hide_console_window():
     missing: list[str] = []
     for path in sorted(ROOT.rglob("*.py")):
@@ -112,6 +114,7 @@ def test_wrappers_keep_a_callers_flags_and_add_no_window(monkeypatch):
     assert seen[-1]["creationflags"] == paths.CREATE_NO_WINDOW
 
 
+@pytest.mark.source_scan
 def test_create_no_window_never_combined_with_detached_process():
     """Win32 CreateProcess ignores CREATE_NO_WINDOW when DETACHED_PROCESS is also set, opening a visible cmd window."""
     bad: list[str] = []
