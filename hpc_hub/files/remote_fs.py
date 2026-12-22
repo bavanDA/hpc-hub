@@ -387,15 +387,25 @@ sys.exit(1)' 2>/dev/null; got=$?
   [ $got = 0 ] || [ $got = 75 ] || { flock -w 20 -E 75 9 2>/dev/null; got=$?; }
   return $got
 }
+# Which file is open is known from its path, the same before and after: macOS answers something else for /dev/fd/9.
+# A file that is another one at every look is not saved, and that is said: the text is still in the app.
+id_at() { stat -L -c %d:%i -- "$at" 2>/dev/null; }
 lock_file() {
+  tries=0; until=$((SECONDS + 60))
   while [ -e "$at" ]; do
+    tries=$((tries + 1))
+    [ $tries -le 100 ] && [ $SECONDS -le $until ] ||
+      { echo "The file keeps changing, so it wasn't saved. Try again" >&2; return 1; }
+    id=$(id_at)
     { exec 9<"$at"; } 2>/dev/null || return 0
+    [ "$id" = "$(id_at)" ] || continue
     { exec 9<>/dev/fd/9; } 2>/dev/null  # fcntl and NFS only lock a file that is open for writing
     lock_9; got=$?
     [ $got != 75 ] || { echo "Another save of this file isn't done yet" >&2; return 1; }
     [ $got = 0 ] || return 0
-    [ "$(stat -L -c %d:%i /dev/fd/9)" != "$(stat -L -c %d:%i -- "$at" 2>/dev/null)" ] || return 0
+    [ "$id" != "$(id_at)" ] || return 0
   done
+  return 0
 }
 # all bytes are here: a connection that ends now doesn't stop it halfway
 put_in_place() { trap '' HUP INT TERM; replace_file "$at" "$sent"; }
