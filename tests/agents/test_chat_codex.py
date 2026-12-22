@@ -226,6 +226,7 @@ def _fresh_tabs(monkeypatch):
 
 
 def test_until_codex_writes_it_waits_and_looks_only_now_and_then(monkeypatch):
+    monkeypatch.setattr(chat_codex, "_looked", {})  # a fresh tab, whatever ran before in this process
     looks = []
     monkeypatch.setattr(codex_where, "find", lambda ssh, session, title="": looks.append(session))
     monkeypatch.setattr(chat_codex, "_looked", {})  # fresh, even when pytest runs twice in one process (mutmut)

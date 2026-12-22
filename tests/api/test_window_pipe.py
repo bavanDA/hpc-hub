@@ -50,6 +50,7 @@ def test_without_it_the_window_pipe_reads_as_ended():
     assert "GOT ''" in backend("sys.stdin")
 
 
+@pytest.mark.source_scan
 def test_the_backend_reads_the_window_through_its_own_handle():
     main = (ROOT / "hpc_hub" / "api" / "__main__.py").read_text()
     assert "window = server_input()" in main and "server.serve(window)" in main
@@ -88,6 +89,7 @@ def _check_run_ssh(src: str) -> None:
     assert src.count("subprocess.run(") == 1 and "subprocess.run(argv, **kwargs)" in helper
 
 
+@pytest.mark.source_scan
 def test_the_chat_copy_gives_ssh_its_own_stdin():
     # every ssh of the copy goes through _run_ssh: a read gets DEVNULL, a write its data, never the window's pipe
     _check_run_ssh((ROOT / "hpc_hub" / "agents" / "chat_copy.py").read_text())

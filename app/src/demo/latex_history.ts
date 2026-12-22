@@ -485,12 +485,12 @@ export const answers: Record<string, unknown> = {
     if (branch === 'main') mainLog.unshift(c.hash)
     else otherLog.unshift(c.hash)
     ahead++
-    return `[${branch} ${hash}] ${subject}`
+    return { output: `[${branch} ${hash}] ${subject}`, left_out: [] as string[] }
   },
   'latex.git_commit_split': async ({ commits }: { commits: { message: string; files: string[] }[] }) => {
-    const commit = answers['latex.git_commit'] as (p: { message: string; only?: string[] }) => Promise<string>
+    const commit = answers['latex.git_commit'] as (p: { message: string; only?: string[] }) => Promise<unknown>
     for (const [i, c] of commits.entries()) await commit({ message: c.message, only: i < commits.length - 1 ? c.files : undefined })
-    return { commits: commits.length }
+    return { commits: commits.length, left_out: [] }
   },
   'latex.git_sync': async ({ push }: { push: boolean }) => {
     const st = await state()

@@ -396,7 +396,7 @@ def test_not_now_at_the_helpers_prompt_means_no_vpn_only_this_time(windows, monk
     s._confirm = lambda title, text: asked.append(text) or False
     with pytest.raises(VpnError) as e:
         s._bring_up_vpn(Login("jdoe", "pw"), "token")
-    assert asked == [t("backend.vpn.askVpnOnly", system="macOS")]
+    assert asked == [t("backend.vpn.askVpnOnly", system="macOS") + " " + vpn_helper.prompt_note()]
     assert str(e.value) == t("backend.vpn.vpnOnlyNeedsHelper")
     assert "VPN only needs the VPN helper" in str(e.value)
     assert not config.APP_FILE.exists()
@@ -413,7 +413,7 @@ def test_vpn_only_without_an_administrator_says_what_it_needs(windows, monkeypat
         vpn.ensure_profile()
     assert str(e.value) == t("backend.vpn.vpnOnlyNeedsHelperNoAdmin", ways=vpn_helper.NO_ADMIN)
 
-    def refused(hosts):
+    def refused(hosts, **more):
         raise VpnError("Windows said no")
 
     monkeypatch.setattr(vpn_helper, "install", refused)

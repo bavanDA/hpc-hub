@@ -72,10 +72,12 @@ def installed(root: Path, data: bytes, sig: str, number: int = 4) -> Path:
     return into
 
 
-def backend(tmp_path: Path, fix: Path, pub: str, *args: str,
-            number: int = 4) -> tuple[subprocess.CompletedProcess, str]:
+def backend(tmp_path: Path, fix: Path, pub: str, *args: str, number: int = 4,
+            pins: Path = ROOT / "packaging") -> tuple[subprocess.CompletedProcess, str]:
+    """packaging/backend.py as the frozen program runs it; pins: the folder its backend_pins comes from (frozen into
+    the program's archive there, beside it here)."""
     mark = tmp_path / "mark"
-    env = {**os.environ, "PYTHONPATH": str(ROOT), "HPC_HUB_QUICKFIX_PY": str(fix / "py"),
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(pins), str(ROOT)]), "HPC_HUB_QUICKFIX_PY": str(fix / "py"),
            "HPC_HUB_QUICKFIX_NUMBER": str(number), "HPC_HUB_APP_VERSION": V, "FIX_MARK": str(mark),
            "PYTHONDONTWRITEBYTECODE": "1"}
     res = subprocess.run([sys.executable, "-c", RUN, pub, str(BACKEND), *args], env=env, cwd=tmp_path,

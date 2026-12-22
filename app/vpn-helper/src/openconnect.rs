@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use crate::protocol::Up;
 
 #[cfg(windows)]
-const PROGRAM: &str = "openconnect.exe";
+pub const PROGRAM: &str = "openconnect.exe";
 #[cfg(not(windows))]
-const PROGRAM: &str = "openconnect";
+pub const PROGRAM: &str = "openconnect";
 #[cfg(windows)]
 const SCRIPT: &str = "hpchub-script.js";
 #[cfg(not(windows))]
@@ -26,6 +26,12 @@ pub fn wrapper(dir: &Path) -> PathBuf {
     folder(dir).join(SCRIPT)
 }
 
+/// The certificate authorities openconnect checks a server against when it has no pin (macOS ships them, as
+/// Homebrew's GnuTLS knows no system certificates: packaging/fetch_openconnect_macos.sh; Windows uses its own store).
+pub fn cafile(dir: &Path) -> PathBuf {
+    folder(dir).join("cert.pem")
+}
+
 /// The `--script` value for `script`. openconnect runs it with `/bin/sh -c <value>` on Unix, so the path goes in
 /// single quotes there; on Windows it runs `cscript.exe /e:JScript "<value>"` itself, so the path goes as is.
 pub fn script_arg(script: &str, windows: bool) -> Result<String, String> {
@@ -39,20 +45,29 @@ pub fn script_arg(script: &str, windows: bool) -> Result<String, String> {
     }
 }
 
-/// The arguments after the program name (the cookie goes on stdin).
-pub fn args(up: &Up, script: &str) -> Vec<String> {
+/// The arguments after the program name (the cookie goes on stdin). `--servercert` only with a pin (one an
+/// administrator recorded: protocol::admit), else openconnect checks the certificate, against `cafile` if given.
+pub fn args(up: &Up, script: &str, cafile: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "--protocol".into(),
         up.protocol.clone(),
         "--useragent".into(),
         up.useragent.clone(),
-        "--servercert".into(),
-        up.servercert.clone(),
+    ];
+    if !up.servercert.is_empty() {
+        a.push("--servercert".into());
+        a.push(up.servercert.clone());
+    }
+    if let Some(ca) = cafile {
+        a.push("--cafile".into());
+        a.push(ca.into());
+    }
+    a.extend([
         "--cookie-on-stdin".into(),
         "--non-inter".into(),
         "--script".into(),
         script.into(),
-    ];
+    ]);
     if !up.resolve.is_empty() {
         a.push("--resolve".into());
         a.push(up.resolve.clone());
@@ -91,7 +106,7 @@ mod tests {
 
     #[test]
     fn argv() {
-        let a = args(&up(), "'/x/hpchub-script.sh'");
+        let a = args(&up(), "'/x/hpchub-script.sh'", None);
         assert_eq!(
             a,
             [
@@ -117,9 +132,28 @@ mod tests {
     fn argv_without_resolve() {
         let mut u = up();
         u.resolve.clear();
-        let a = args(&u, "s");
+        let a = args(&u, "s", None);
         assert!(!a.contains(&"--resolve".to_string()));
         assert_eq!(a.last().unwrap(), "https://vpn.example.edu/group");
+    }
+
+    /// No pin (the caller's wasn't one an administrator recorded): no --servercert, so openconnect checks
+    /// the certificate against the certificate authorities, with the CA list in the install folder when there is
+    /// one (macOS: the shipped openconnect knows no system certificates).
+    #[test]
+    fn argv_without_a_pin_checks_the_certificate() {
+        let mut u = up();
+        u.servercert.clear();
+        let a = args(&u, "s", Some("/x/openconnect/cert.pem"));
+        assert!(
+            !a.iter().any(|s| s == "--servercert" || s.starts_with("pin-sha256")),
+            "{a:?}"
+        );
+        let at = a.iter().position(|s| s == "--cafile").expect("--cafile");
+        assert_eq!(a[at + 1], "/x/openconnect/cert.pem");
+        assert_eq!(a.last().unwrap(), "https://vpn.example.edu/group");
+        assert!(!args(&u, "s", None).contains(&"--cafile".to_string()));
+        assert!(cafile(Path::new("/opt/x")).starts_with("/opt/x/openconnect"));
     }
 
     #[test]

@@ -57,7 +57,7 @@ type Props = {
 }
 
 export function History(p: Props) {
-  const { where, active, ask, assist, go, onSave, onPause, onFiles, assistOpen, onAssist, top } = p
+  const { where, main, active, ask, assist, go, onSave, onPause, onFiles, assistOpen, onAssist, top } = p
   const toast = useToast()
   const [sel, setSel] = useState<Sel>({ kind: 'now' })
   const [query, setQuery] = useState('')
@@ -83,10 +83,17 @@ export function History(p: Props) {
   const compare = useCompare({ where, state, refs, commits, sel, setSel })
   void setState
 
+  // new files that builds made stay out of a commit of everything (git.commit_all): say which
+  const leftOut = (files: string[] | undefined) => {
+    if (files?.length) toast(tn('latex.history.history.leftOut', files.length, { files: files.join(', ') }))
+  }
+
   const commit = async (message: string, push: boolean) => {
     if (!(await onSave())) return false
     try {
-      await call('latex.git_commit', { ...where, message })
+      const done = await call<{ left_out?: string[]; committed?: boolean }>('latex.git_commit', { ...where, message, main })
+      leftOut(done.left_out)
+      if (done.committed === false) return false  // only such files are left: nothing to commit
       toast(t('phone.history.list.committed'))
       await refresh()
       if (push) void sync.start(true)
@@ -99,8 +106,9 @@ export function History(p: Props) {
   const commitSplit = async (parts: { message: string; files: string[] }[], push: boolean) => {
     if (!(await onSave())) return false
     try {
-      const r = await git<{ commits: number }>('commit_split', where, { commits: parts })
+      const r = await git<{ commits: number; left_out?: string[] }>('commit_split', where, { commits: parts, main })
       toast(tn('phone.history.list.made', r.commits))
+      leftOut(r.left_out)
       await refresh()
       if (push) void sync.start(true)
       return true
