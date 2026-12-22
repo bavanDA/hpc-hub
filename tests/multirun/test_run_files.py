@@ -208,10 +208,15 @@ def test_the_watcher_job_looks_until_the_run_stopped(tmp_path):
     assert res.returncode == 0 and (tmp_path / "looks").read_text() == "look\n" * 3
 
 
-def test_write_command_puts_any_text_in_place(tmp_path):
-    files = {"conf": "A='x y'\n", "job.sh": "#!/bin/sh\necho \"$1\" 'quote' `x`\n", "sub/dir/f": "über\n"}
-    cmd = run_files.write_command('"$HOME"/run', files)
-    subprocess.run(["sh", "-c", cmd], check=True, env={**os.environ, "HOME": str(tmp_path)})
+def test_a_runs_files_arrive_as_they_are(tmp_path):
+    files = {"conf": "A='x y'\n", "job.sh": "#!/bin/sh\necho \"$1\" 'quote' `x`\n", "sub/dir/f": "über\n",
+             "empty": "", ".dot": "."}
+    data = run_files.packed(files)
+    script = f'{run_files.RECEIVE_SH}receive_files "$1" && put_files "$HOME"/run'
+    subprocess.run(["bash", "-c", script, "_", str(len(data))], check=True, input=data,
+                   env={**os.environ, "HOME": str(tmp_path)})
+    assert sorted(p.name for p in (tmp_path / "run").iterdir()) == [".dot", "conf", "empty", "job.sh", "sub"]
+    assert list((tmp_path / ".hpc-hub").iterdir()) == []
     for name, content in files.items():
         assert (tmp_path / "run" / name).read_text() == content
     assert os.access(tmp_path / "run" / "job.sh", os.X_OK) and not os.access(tmp_path / "run" / "conf", os.X_OK)

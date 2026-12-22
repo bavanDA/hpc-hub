@@ -31,7 +31,11 @@ def test_an_answer_written_first_makes_the_folder_yours_only(tmp_path):
 
 
 def test_a_runs_files_written_first_make_the_folder_yours_only(tmp_path):
-    _sh(tmp_path, run_files.write_command(run_files.base("r3fa91c"), {"conf": "X=1\n"}))
+    data = run_files.packed({"conf": "X=1\n"})
+    (tmp_path / "data").write_bytes(data)
+    _sh(tmp_path, f'{run_files.RECEIVE_SH}receive_files {len(data)} < "$HOME/data" && '
+                  f"put_files {run_files.base('r3fa91c')}")
+    assert (tmp_path / ".hpc-hub" / "runs" / "r3fa91c" / "conf").read_text() == "X=1\n"
     assert _mode(tmp_path) == 0o700
 
 

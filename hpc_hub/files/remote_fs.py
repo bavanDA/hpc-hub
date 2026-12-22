@@ -361,12 +361,18 @@ def _piped(code: int, out: bytes, err: bytes) -> str:
     return out.decode(errors="replace")
 
 
-def pipe(ssh: SshMaster, script: str, args: list[str], data: bytes, timeout: float = 300) -> str:
-    """Run a bash script on the cluster with args, data on its stdin. Its stdout; FsError with its last error."""
+def fed(ssh: SshMaster, script: str, args: list[str], data: bytes, timeout: float = 300
+        ) -> subprocess.CompletedProcess[bytes]:
+    """Run a bash script on the cluster with args, data on its stdin."""
     cmd = f"bash -c {q(script)} _ " + " ".join(q(a) for a in args)
     argv = ssh.node_argv(cmd)
-    res = subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=ssh_bridge.env_for(argv),
-                         **no_window())
+    return subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=ssh_bridge.env_for(argv),
+                          **no_window())
+
+
+def pipe(ssh: SshMaster, script: str, args: list[str], data: bytes, timeout: float = 300) -> str:
+    """fed, but only its stdout; FsError with its last error."""
+    res = fed(ssh, script, args, data, timeout)
     return _piped(res.returncode, res.stdout, res.stderr)
 
 

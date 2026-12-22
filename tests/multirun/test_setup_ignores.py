@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from hpc_hub.multirun import ops
+from hpc_hub.multirun import ops, run_files
 from tests.helpers import on_linux_cluster
 
 pytestmark = [on_linux_cluster, pytest.mark.skipif(not shutil.which("git"), reason="needs git")]
@@ -30,8 +30,10 @@ def _setup(tmp_path, gitignore: str | None, big: list[str]):
             f.truncate((ops.BIG_MB + 1) * 1024 * 1024)
     env = {"HOME": str(home), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "LANG": "C"}
-    script = ops.source_script({"id": "r1", "project": "proj"}, str(proj), {})
-    out = subprocess.run(["bash", "-c", script], cwd=proj, env=env, capture_output=True, text=True, timeout=120)
+    script, data = ops.source_script({"id": "r1", "project": "proj"}, str(proj)), run_files.packed({})
+    raw = subprocess.run(["bash", "-c", script, "_", str(len(data))], cwd=proj, env=env, input=data,
+                         capture_output=True, timeout=120)
+    out = subprocess.CompletedProcess(raw.args, raw.returncode, raw.stdout.decode(), raw.stderr.decode())
     return proj, out
 
 

@@ -17,6 +17,7 @@ from ..compute import limits as slurm_limits
 from ..core import applog
 from ..core.config import AgentSettings
 from ..core.text import message, t
+from ..files import remote_fs
 from . import run_files
 from .mailbox import PRIVATE_HOME
 from .plan import label
@@ -49,6 +50,15 @@ def _run(s: Any, cmd: str, timeout: float = TIMEOUT) -> subprocess.CompletedProc
     return s.ssh.run(cmd, timeout=timeout)
 
 
+def _feed(s: Any, script: str, files: dict[str, str] | bytes) -> subprocess.CompletedProcess:
+    """_run for a script that takes files from its stdin (run_files.RECEIVE_SH), or other data: the command itself is
+    one argument on the cluster, at most 128 KiB."""
+    data = files if isinstance(files, bytes) else run_files.packed(files)
+    res = remote_fs.fed(s.ssh, script, [str(len(data))], data, TIMEOUT)
+    return subprocess.CompletedProcess(res.args, res.returncode, res.stdout.decode("utf-8", "replace"),
+                                       res.stderr.decode("utf-8", "replace"))
+
+
 def _cluster(run: dict, cid: str) -> dict:
     return next(c for c in run["clusters"] if c["id"] == cid)
 
@@ -79,9 +89,9 @@ def same_repo(a: str, b: str) -> bool:
 
 # ---------------------------------------------------------------- setup
 
-def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
+def source_script(run: dict, folder: str) -> str:
     """On the cluster the project is on: a git repo with a .gitignore for results, on GitHub (private, made with gh
-    when it has no remote yet), and the run's files pushed to their own branch (run_files.BRANCH)."""
+    when it has no remote yet), and the run's files (_feed's) pushed to their own branch (run_files.BRANCH)."""
     rid = run["id"]
     f = shell_path(folder)
     ignore = " ".join(shlex.quote(x) for x in IGNORE)
@@ -91,6 +101,8 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         GH_PATH,
         "fail() { echo \"error=$1\"; [ -n \"${2:-}\" ] && echo \"detail=$(printf '%s' \"$2\" | tr '\\n' ' ')\"; "
         "exit 0; }",
+        run_files.RECEIVE_SH,
+        'receive_files "$1" || exit 1',  # what it says on stderr is shown (setup)
         f"cd {f} 2>/dev/null || fail no-folder",
         IDENTITY,
         # a folder inside another repo (a home kept in git) gets a repo of its own
@@ -142,7 +154,7 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         "else",
         '  out=$(git -C "$S" pull -q --rebase 2>&1) || fail sync "$out"',
         "fi",
-        run_files.write_command('"$S"', files) + " || fail sync",
+        'out=$(put_files "$S" 2>&1) || fail sync "$out"',
         f'if [ "$private" = yes ]; then mkdir -p "$S/{reports}" && '
         f"printf '%s\\n' {shlex.quote(str(t('backend.multirun.reportsReadme')))} > \"$S/{reports}/README.md\"; fi",
         f'git -C "$S" add -A -- {run_files.folder(rid)} && {{ git -C "$S" diff --cached --quiet || '
@@ -225,7 +237,7 @@ def setup(sessions: dict[str, Any], run: dict, source: str, data: str, copy_chat
         return out
     say(t("backend.multirun.setup.repo", cluster=name))
     try:
-        res = _run(s, source_script(run, src_c["folder"], run_files.repo_files(run, plan)))
+        res = _feed(s, source_script(run, src_c["folder"]), run_files.repo_files(run, plan))
     except (OSError, subprocess.SubprocessError) as e:
         out["clusters"][source] = {"ok": False, "text": t("backend.multirun.unreachable", cluster=name,
                                                           error=message(e))}
@@ -385,7 +397,7 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
         small = run_files.watch_profile(run, cid, s.cfg.profile, _whole_nodes(cid, profile.partition))
         if watched and not scron:
             files["watch-job.sh"] = run_files.watch_job_script(rid, cid, small, _longest_minutes(cid, small), home)
-        put = _run(s, run_files.write_command(run_files.base(rid), files))
+        put = _feed(s, f'{run_files.RECEIVE_SH}receive_files "$1" && put_files {run_files.base(rid)}', files)
         if put.returncode != 0:
             res_out["error"] = t("backend.multirun.error.writeFailed", cluster=name,
                                  error=_tail(put.stderr) or f"exit {put.returncode}")
@@ -414,8 +426,8 @@ def _submit_one(s: Any, run: dict, plan: dict, entry: dict, say: Say) -> dict:
 
 def _send(s: Any, rid: str, cid: str, name: str, order: list[str], res_out: dict, say: Say) -> None:
     """The cluster's jobs into its queue (bin/send.sh): res_out's "jobs", "later" and "error"."""
-    jobs = " ".join(shlex.quote(j) for j in order)
-    sent = _run(s, f"sh {run_files.sync_bin(rid)}/send.sh {rid} {shlex.quote(cid)} {jobs}")
+    send = f"set -f; sh {run_files.sync_bin(rid)}/send.sh {rid} {shlex.quote(cid)} $(cat)"  # names hold no space
+    sent = _feed(s, send, "\n".join(order).encode())
     why = ""
     for line in sent.stdout.splitlines():
         parts = line.split(" ", 2)

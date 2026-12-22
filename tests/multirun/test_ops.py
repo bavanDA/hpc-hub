@@ -2,32 +2,20 @@
 local bash with its own home, fake gh and Slurm commands, and a folder of bare repos standing in for GitHub; the
 stand-in SSH keeps every command it was given."""
 
+import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from hpc_hub.core import remote_shell
 from hpc_hub.core.config import AgentSettings, ClusterConfig, ComputeProfile
 from hpc_hub.multirun import ops, run_files
 from tests.multirun.world import RUN, git, jobs, make_fakes, system_path
 
 pytestmark = pytest.mark.skipif(not shutil.which("git"), reason="needs git")
 NAME = f"hpc-hub-run-{RUN}-"
-
-
-def test_the_setup_of_a_run_with_many_jobs_fits_in_one_command():
-    """It goes to the cluster as one argument, which Linux ends at 128 KiB; past remote_shell.LONGEST it would go
-    without the wrapper that every login shell reads."""
-    many = [{"name": f"train-seed-{i:04d}", "script": "scripts/train_model.sh", "minutes": 240, "cpus": 8,
-             "args": f"--config configs/experiment_a.yaml --seed {i} --out results/seed_{i}"} for i in range(500)]
-    run = {"id": RUN, "project": "genes", "created": 1790000000, "jobs": many,
-           "clusters": [{"id": c, "rank": n, "folder": "~/genes"} for n, c in enumerate(("wulver", "expanse"), 1)]}
-    plan = {"clusters": [{"id": c["id"], "eligible": True, "order": [j["name"] for j in many],
-                          "nice": {j["name"]: i * 10 for i, j in enumerate(many)}} for c in run["clusters"]]}
-    script = ops.source_script(run, "~/genes", run_files.repo_files(run, plan))
-    assert remote_shell.line(script) != script, len(script)
 
 
 class LocalSsh:
@@ -37,12 +25,19 @@ class LocalSsh:
         self.env = env
         self.commands: list[str] = []
         self.broken = False
+        self.first = ""  # shell before each command
+
+    def node_argv(self, command: str) -> list[str]:
+        self.commands.append(command)
+        if self.broken:
+            raise OSError("connection reset by peer")
+        return ["env", "-i", *(f"{k}={v}" for k, v in self.env.items()), "bash", "-c", self.first + command]
 
     def run(self, command: str, timeout: float = 60) -> subprocess.CompletedProcess:
         self.commands.append(command)
         if self.broken:
             raise OSError("connection reset by peer")
-        return subprocess.run(["bash", "-c", command], env=self.env, capture_output=True, text=True,
+        return subprocess.run(["bash", "-c", self.first + command], env=self.env, capture_output=True, text=True,
                               timeout=timeout)
 
 
@@ -424,3 +419,88 @@ def test_the_app_names_every_state_a_cell_can_have():
     words = json.loads((root / "hpc_hub/locales/en.json").read_text())["multirun"]["cell"]
     cells = set(ops.CELL.values()) | {"waiting", "running", "failed", "cancelled"}  # also from the live queue
     assert cells <= known and known <= set(words)
+
+
+def many(n: int) -> list[dict]:
+    return [{"name": f"train-seed-{i:05d}", "script": "scripts/train_model.sh", "mem": "8G", "cores": 1,
+             "time": "1:00:00", "args": f"--config configs/experiment_a.yaml --seed {i} --out o/{i * 7919 % 100003:x}"}
+            for i in range(n)]
+
+
+def sends_nothing(lab, cid: str) -> None:
+    """Jobs here off: the cluster gets every file of the run and none of its jobs."""
+    next(c for c in lab.run["clusters"] if c["id"] == cid)["jobs"] = False
+
+
+def test_a_run_of_ten_thousand_jobs_is_set_up_and_its_files_arrive(lab):
+    """Its files went inside the command, which is one argument on the cluster: Linux ends that at 128 KiB."""
+    lab.run["jobs"] = many(10_000)
+    sends_nothing(lab, "expanse")
+    out = lab.setup()
+    assert out["ok"], out["clusters"]
+    runs = f"{run_files.BRANCH}:.hpchub/runs/{RUN}"
+    assert len(lab.shared(f"{runs}/order/wulver").splitlines()) == 10_000
+    assert "train-seed-09999" in lab.shared(f"{runs}/run.json")
+    sent = ops.submit({"expanse": lab.sessions["expanse"]}, lab.run, lab.said.append)["expanse"]
+    assert not sent["error"], sent
+    job = lab.base("expanse") / "job.sh"
+    assert job.read_text() == run_files.job_script(run_files.normalized(lab.run), "expanse")
+    assert os.access(job, os.X_OK) and not os.access(lab.base("expanse") / "conf", os.X_OK)
+    assert max(len(c) for s in lab.sessions.values() for c in s.ssh.commands) < 60_000
+
+
+def test_the_names_of_ten_thousand_jobs_reach_the_queue(lab):
+    """They went as arguments of one command too. Slurm turns the first down here, so the test ends soon."""
+    lab.run["jobs"] = [{**j, "name": j["name"] + "-with-a-long-name"} for j in many(10_000)]
+    assert lab.setup()["ok"]
+    (lab.fake("bouchet") / "sbatch-fails").write_text("sbatch: error: QOSMaxSubmitJobPerUserLimit\n")
+    sent = ops.submit({"bouchet": lab.sessions["bouchet"]}, lab.run, lab.said.append)["bouchet"]
+    assert "QOSMaxSubmitJobPerUserLimit" in sent["error"] and len(sent["later"]) == 10_000, sent["error"]
+
+
+CUT = {"the connection": "head -c 3000 | ", "the disk": "ulimit -f 40; "}  # 40 KiB a file at most
+
+
+@pytest.mark.parametrize("what", CUT)
+def test_files_cut_off_on_their_way_leave_the_ones_that_are_there(lab, what):
+    lab.run["jobs"] = many(2000)
+    sends_nothing(lab, "expanse")
+    assert lab.setup()["ok"]
+    ssh = lab.sessions["expanse"].ssh
+    one = {"expanse": lab.sessions["expanse"]}
+    assert not ops.submit(one, lab.run, lab.said.append)["expanse"]["error"]
+    base = lab.base("expanse")
+
+    def there() -> dict:
+        return {str(p.relative_to(base)): p.read_bytes() for p in base.rglob("*")
+                if p.is_file() and "sync" not in p.parts}
+    before, hub = there(), sorted(p.name for p in lab.base("expanse").parents[1].iterdir())
+    lab.run["jobs"] = [{**j, "args": j["args"] + " --again"} for j in lab.run["jobs"]]
+    plain = ssh.node_argv
+
+    def cut(command: str) -> list[str]:
+        argv = plain(command)
+        return [*argv[:-1], CUT[what] + "bash -c " + shlex.quote(argv[-1])] if what == "the connection" else argv
+    ssh.node_argv = cut
+    ssh.first = "" if what == "the connection" else CUT[what]
+    out = ops.submit(one, lab.run, lab.said.append)["expanse"]
+    assert there() == before
+    assert "Expanse" in out["error"] and not out["jobs"], out
+    assert sorted(p.name for p in lab.base("expanse").parents[1].iterdir()) == hub  # nothing left behind
+    ssh.node_argv, ssh.first = plain, ""
+    assert not ops.submit(one, lab.run, lab.said.append)["expanse"]["error"]
+    assert "--again" in (base / "job.sh").read_text()
+
+
+def test_a_setup_cut_off_leaves_the_runs_files_as_they_were(lab):
+    assert lab.setup()["ok"]
+    ssh = lab.sessions["wulver"].ssh
+    plain = ssh.node_argv
+    ssh.node_argv = lambda command: [*plain(command)[:-1], f"head -c 500 | bash -c {shlex.quote(command)}"]
+    lab.run["jobs"] = jobs(4)
+    out = lab.setup()
+    assert not out["ok"] and "Only part of" in out["clusters"]["wulver"]["text"], out
+    sync = lab.base("wulver") / "sync"
+    assert git("status", "--porcelain", cwd=sync) == ""
+    ssh.node_argv = plain
+    assert lab.setup()["ok"] and "g03" in lab.shared(f"{run_files.BRANCH}:.hpchub/runs/{RUN}/run.json")

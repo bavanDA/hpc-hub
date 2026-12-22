@@ -28,12 +28,12 @@ On each cluster, ~/.hpc-hub/runs/<run>/ (that cluster's own):
     watch-job.sh        its watcher as a 1-core job, where scrontab is off
     ids/, sent/, round/, opts-sent/, handled/, opts/, logs/, last-look, stopped: the scripts' own state"""
 
-import base64
-import gzip
+import io
 import json
 import re
 import secrets
 import shlex
+import tarfile
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -43,6 +43,7 @@ from ..agents.catalog import BY_ID, CLAUDE, CODEX, CODEX_NOTE, CODEX_NOTE_SET, A
 from ..compute import limits, slurm_args
 from ..core.config import AgentSettings, ComputeProfile
 from ..core.text import t
+from ..files.remote_fs import WHOLE_SH
 from .mailbox import PRIVATE_HOME
 from .picks import flag, su_cap
 from .plan import make_plan, memory_gb
@@ -411,19 +412,38 @@ def cluster_files(run: dict, plan: dict, cluster_id: str, profile: ComputeProfil
             **({"agent.sh": agent_script(agent, settings)} if agent else {})}
 
 
-def write_command(where: str, files: dict[str, str]) -> str:
-    """One shell command that writes files (relative name -> content) under where (a shell word), each through
-    gzip (the whole command is one argument on the cluster, at most 128 KiB) and base64, so any content survives the
-    shell, and makes the .sh ones executable. ~/.hpc-hub is made yours only first: these may be the
-    first files there."""
-    steps = [PRIVATE_HOME, f"mkdir -p {where}"]
-    for name, content in files.items():
-        path = f"{where}/{shlex.quote(name)}"
-        parent = name.rpartition("/")[0]
-        if parent:
-            steps.append(f"mkdir -p {where}/{shlex.quote(parent)}")
-        packed = base64.b64encode(gzip.compress(content.encode(), mtime=0)).decode()
-        steps.append(f"printf %s {packed} | base64 -d | gzip -dc > {path}")
-        if name.endswith(".sh"):
-            steps.append(f"chmod +x {path}")
-    return " && ".join(steps)
+def packed(files: dict[str, str]) -> bytes:
+    """files (relative name -> content) as a .tar.gz for RECEIVE_SH, the .sh ones executable."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for name, content in files.items():
+            data = content.encode()
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755 if name.endswith(".sh") else 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+# Shell: `receive_files BYTES` takes a packed() of that size from stdin, then `put_files FOLDER` puts its files there.
+# Nothing in FOLDER changes until all of them are on its disk, and each takes its place whole: a job may start while
+# they are written. ~/.hpc-hub is made yours only first: these may be the first files there.
+RECEIVE_SH = WHOLE_SH + r"""
+got=
+trap '[ -z "$got" ] || rm -f -- "$got"' EXIT
+trap 'exit 1' HUP INT TERM
+receive_files() {
+  @PRIVATE_HOME@ && got=$(mktemp "$HOME/.hpc-hub/files-XXXXXX") && whole "$got" "$1" || return 1
+  exec < /dev/null  # nothing after this reads what is left
+}
+put_files() (
+  new=
+  trap '[ -z "$new" ] || rm -rf -- "$new"' EXIT
+  trap 'exit 1' HUP INT TERM
+  mkdir -p -- "$1" && new=$(mktemp -d "$1/.files-XXXXXX") && mkdir "$new/all" &&
+    tar -xzmf "$got" -C "$new/all" && (cd "$new/all" && find . -type f) > "$new/names" || exit 1
+  trap '' HUP INT TERM
+  while IFS= read -r f; do
+    mkdir -p -- "$1/${f%/*}" && mv -f -- "$new/all/$f" "$1/$f" || exit 1
+  done < "$new/names"
+)
+""".replace("@PRIVATE_HOME@", PRIVATE_HOME)
