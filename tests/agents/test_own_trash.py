@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -87,7 +88,8 @@ def _bin(tmp_path):
     return old
 
 
-@pytest.mark.parametrize("theirs, kept", [("KEEP_DAYS=60", True), ("none", True), ("as shipped", False)])
+@pytest.mark.parametrize("theirs, kept", [("KEEP_DAYS=60", True), ("none", True), pytest.param(
+    "as shipped", False, marks=pytest.mark.skipif(sys.platform == "darwin", reason="the cleanup needs GNU tools"))])
 @pytest.mark.parametrize("args", [["a.txt"], ["--empty"]])
 def test_hpc_hubs_copy_in_a_run_deletes_nothing_where_yours_is_another(trash, tmp_path, theirs, kept, args):
     """Theirs may keep files longer: only the one that is theirs cleans up."""
