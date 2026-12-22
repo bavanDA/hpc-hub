@@ -295,15 +295,18 @@ def test_all_that_a_run_started_in_turn_is_stopped(pids, token, monkeypatch, pro
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/environ"), reason="the mark is read from /proc (Linux clusters)")
-def test_programs_started_all_the_time_are_stopped(pids, token):
+def test_programs_started_all_the_time_are_stopped(pids, token, monkeypatch):
+    """Each of them is asked to end, also one that began meanwhile: all are gone without a KILL, however long a busy
+    computer takes."""
+    assert remote._STOP.count("tell -KILL $left") == remote._STOP.count("$SECONDS -lt 15") == 1
+    monkeypatch.setattr(remote, "_STOP", remote._STOP.replace("tell -KILL $left", ":").replace(
+        "$SECONDS -lt 15", "$SECONDS -lt 45"))
     many = f"echo $$ >> {pids}; while :; do sleep 300 & echo $! >> {pids}; sleep 0.05; done"
     p = subprocess.Popen(["bash", "-c", remote.stoppable(f"bash -c {shlex.quote(many)}", token)])
     assert until(lambda: len(pids.read_text().split()) > 20)
-    start = time.monotonic()
     assert stopped(token) == 0
     p.wait(10)
     assert all(gone(pid) for pid in pids.read_text().split())
-    assert time.monotonic() - start < 9  # asked, each of them: not left for the KILL after 10 s
 
 
 @pytest.mark.parametrize("proc", [True, False])
