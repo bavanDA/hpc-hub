@@ -37,7 +37,7 @@ COMMON = [
 
 def _ssh_g_known(host: str, port: int) -> list[str]:
     """The computer's known_hosts files OpenSSH reads for host: your ssh_config's GlobalKnownHostsFile, or OpenSSH's
-    default (ssh_known_hosts and ssh_known_hosts2), as ssh -G says them."""
+    default (ssh_known_hosts and ssh_known_hosts2), as ssh -G says them. [] when your config says none."""
     from .ssh_async import SYSTEM_KNOWN_HOSTS
     try:
         res = subprocess.run(["ssh", "-G", "-p", str(port), "--", host], capture_output=True, text=True, timeout=10,
@@ -45,7 +45,7 @@ def _ssh_g_known(host: str, port: int) -> list[str]:
         for line in res.stdout.splitlines() if res.returncode == 0 else []:
             name, _, value = line.partition(" ")
             if name.lower() == "globalknownhostsfile" and value.split():
-                return value.split()
+                return [f for f in value.split() if f.lower() != "none"]  # ssh takes "none" only alone
     except (OSError, subprocess.SubprocessError) as e:
         applog.note(f"ssh: ssh -G couldn't say the computer's known_hosts files ({type(e).__name__}); "
                     "OpenSSH's defaults are used")
@@ -63,7 +63,7 @@ def known_hosts_option(host: str, port: int = 22) -> list[str]:
     from .ssh_async import pinned_keys
     if not pinned_keys(host, port):
         return []
-    computer = " ".join(f'"{f}"' for f in _global_known_files(host, port))
+    computer = _global_known_files(host, port)
     shipped = runtime_dir() / "known_hosts.hpc-hub"
     try:
         if not shipped.is_file() or shipped.read_text() != host_keys.KNOWN:
@@ -73,7 +73,7 @@ def known_hosts_option(host: str, port: int = 22) -> list[str]:
     except OSError as e:
         applog.note(f"ssh: HPC Hub's known hosts couldn't be written ({e}); the computer's are still read")
         return []
-    return ["-o", f'GlobalKnownHostsFile="{shipped}" {computer}']
+    return ["-o", "GlobalKnownHostsFile=" + " ".join(f'"{f}"' for f in (shipped, *computer))]
 
 
 FAST_SHELLS = 3  # quick commands share these; more at once (or long ones) use plain ssh

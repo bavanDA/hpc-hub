@@ -498,6 +498,52 @@ def test_check_and_put_key_know_the_supported_clusters_keys(sshd, key, tmp_path,
             assert my_key.verdict(p.stderr, p.returncode, "Lab").reason == ("ok" if ours else "host_key")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="an ssh of the test's own, first on the PATH")
+@pytest.mark.parametrize("shipped, yours, reason", [
+    ("the server's", "none", "ok"), ("another", "none", "host_key"),
+    ("another", "the server's", "ok"),  # a key you took yourself counts, as when it connects
+    ("another", "", "host_key"),
+])
+def test_an_ssh_config_with_known_hosts_files_none(sshd, key, tmp_path, monkeypatch, shipped, yours, reason):
+    """GlobalKnownHostsFile none in your ssh config, read by the real ssh -G: ssh takes "none" only alone, so it is
+    never named beside the keys HPC Hub came with. Those count, and so does your own file unless it is none too."""
+    import asyncssh
+
+    from hpc_hub.clusters import host_keys
+    from hpc_hub.core import ssh
+    real = shutil.which("ssh")
+    if not real:
+        pytest.skip("no ssh here")
+
+    def line(k) -> str:
+        return f"[127.0.0.1]:{sshd.port} {k.export_public_key().decode().strip()}\n"
+    ours, other = line(sshd.key), line(asyncssh.generate_private_key("ssh-ed25519"))
+    monkeypatch.setattr(host_keys, "KNOWN", ours if shipped == "the server's" else other)
+    sshd.takes_keys = True
+    own = tmp_path / "own_known_hosts"
+    own.write_text(ours if yours == "the server's" else "")
+    conf = tmp_path / "ssh_config"
+    conf.write_text("Host *\n  GlobalKnownHostsFile none\n"
+                    f"  UserKnownHostsFile {'none' if yours == 'none' else own}\n")
+    wrapper = tmp_path / "bin" / "ssh"  # your ~/.ssh/config, without touching the real one
+    wrapper.parent.mkdir()
+    wrapper.write_text(f"#!/bin/sh\nexec '{real}' -F '{conf}' \"$@\"\n")
+    wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{wrapper.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(ssh, "_global_known_files", ssh._ssh_g_known)
+
+    result = my_key.test(key, "jdoe", "127.0.0.1", sshd.port, "Lab")
+    assert result.reason == reason, result
+    cfg = config.ClusterConfig(id="t", name="Lab", host="127.0.0.1", port=sshd.port)
+    for argv in (servers.copy_key_argv("127.0.0.1", sshd.port, "jdoe", key.public),
+                 ssh.SshMaster(cfg, "jdoe", {}, print).argv("true")):  # Put key, and Connect through OpenSSH
+        said = subprocess.run([argv[0], "-G", *argv[1:]], capture_output=True, text=True, timeout=20)
+        assert said.returncode == 0, said.stderr
+        files = next(x for x in said.stdout.splitlines() if x.startswith("globalknownhostsfile "))
+        assert "known_hosts.hpc-hub" in files and "none" not in files.split(), files
+    assert own.read_text() == (ours if yours == "the server's" else "")
+
+
 def _ssh_that(monkeypatch, tmp_path, refuses: bool) -> None:
     """An ssh first on the PATH that takes a backslash in a user name, or refuses it as OpenSSH's newer versions do."""
     ssh = tmp_path / "bin" / "ssh"
