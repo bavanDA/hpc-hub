@@ -4,13 +4,14 @@ import { t } from '../../i18n'
 import type { Job } from '../../types/jobs'
 import { StatusPill } from '../ui/StatusPill'
 import { type Column, NUMBERS } from './columns'
-import { memText, reasonText, stateName } from './format'
+import { memText, stateName } from './format'
 import { RowMenu } from './RowMenu'
+import { startEstimate } from './startTime'
 import { Tick } from './Tick'
 import { TimeUsed } from './TimeUsed'
 
-export function JobRow({ job: j, cols, anyCancel, picked, onPick, onOpen, onCancel }: {
-  job: Job; cols: Column[]; anyCancel: boolean; picked: boolean; onPick: () => void; onOpen: () => void
+export function JobRow({ job: j, cols, anyCancel, picked, now, onPick, onOpen, onCancel }: {
+  job: Job; cols: Column[]; anyCancel: boolean; picked: boolean; now?: number; onPick: () => void; onOpen: () => void
   onCancel: () => void
 }) {
   const [menu, setMenu] = useState(false)
@@ -29,11 +30,16 @@ export function JobRow({ job: j, cols, anyCancel, picked, onPick, onOpen, onCanc
       case 'res': return <>{j.cpus} · {memText(j.mem)}
         {j.gpu && <span className="block text-sm text-dim">{j.gpu}</span>}</>
       case 'su': return <span className={j.factor === 0 ? 'text-dim' : ''}>{j.su}</span>  // factor 0: free, in any language
-      case 'where': return j.reason
-        ? <span className="block w-[220px] whitespace-normal text-dim @max-[820px]:w-[150px]">
-          {reasonText(j.reason)}</span>
-        : <span className="block max-w-[180px] font-mono text-sm whitespace-normal [overflow-wrap:anywhere]">
+      case 'where': {
+        if (j.state === 'PENDING') {
+          const full = startEstimate(j.estimated_start, now)
+          const text = full ? full.charAt(0).toUpperCase() + full.slice(1) : t('clusters.jobs.row.noEstimate')
+          return <span className="block w-[220px] whitespace-normal text-dim @max-[820px]:w-[150px]"
+            title={full ? t('clusters.jobs.timeUsed.estimatedTitle', { when: full }) : undefined}>{text}</span>
+        }
+        return <span className="block max-w-[180px] font-mono text-sm whitespace-normal [overflow-wrap:anywhere]">
           {j.where}</span>
+      }
       default: return null
     }
   }

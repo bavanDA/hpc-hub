@@ -462,11 +462,66 @@ CHOICE = re.compile(r"^\s*(›\s*)?(\d{1,2})\.\s+(\S.*?)\s*$")
 COMPOSER = re.compile(r"^› ?")
 # Codex 0.172's own menus say "enter select · esc back" (/model) and "enter continue · esc skip" (its update offer)
 MENU_HINTS = ("enter to confirm", "esc to cancel", "press enter", "enter to continue", "to select", "enter to submit",
-              "enter select", "esc back", "enter default", "enter continue", "esc skip")
+              "enter select", "esc back", "enter default", "enter continue", "esc skip",
+              "esc close", "esc to close", "esc to exit")
 MORE = {"↓", "↑"}  # a list longer than the pane: Codex marks that it scrolls
 # the footer under the box: "GPT-6-Astra medium · ~/survey", the model and reasoning level in use
 USING = re.compile(r"^\s*(\S.*?) (minimal|low|medium|high|extra high|xhigh|max|ultra) · ", re.I)
+FOOTER_USING = re.compile(r"^\s*\S.*? (?:default|minimal|low|medium|high|extra high|xhigh|max|ultra) · ", re.I)
+FOOTER_HINTS = ("? for shortcuts", "for agents", "esc close", "esc to interrupt")
+OVERLAY_HINTS = ("esc close", "esc to close", "esc to exit", "esc back", "esc to cancel")
+SPLIT_COL_MIN = 20
+SPLIT_EDGES = "│╰└┴╭┌┬├"
 BOTTOM = 40  # rows from the bottom a question or the input box is looked for in
+
+
+def _cut_raw(raw_row: str, col: int) -> str:
+    """The prefix of raw_row covering its first col visible characters (ANSI codes kept)."""
+    seen = 0
+    pos = 0
+    for m in TERMINAL_CODES.finditer(raw_row):
+        gap = m.start() - pos
+        if seen + gap >= col:
+            return raw_row[:pos + (col - seen)]
+        seen += gap
+        pos = m.end()
+    return raw_row[:pos + max(0, col - seen)]
+
+
+def _left_pane(lines: list[str], raw: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Strip a right-hand side/preview panel (vertical │ border at the bottom) so it never leaks into the box."""
+    tail = lines[-6:]
+    if len(tail) < 3:
+        return lines, raw, []
+    bottom = tail[-1]
+    col = next(
+        (c for c in range(SPLIT_COL_MIN, len(bottom))
+         if bottom[c] in "│╰└┴" and sum(1 for ln in tail if len(ln) > c and ln[c] == "│") >= 3),
+        None,
+    )
+    if col is None:
+        return lines, raw, []
+    side_panel = [
+        ln[col + 1:].strip() for ln in tail
+        if len(ln) > col and ln[col] in SPLIT_EDGES and ln[col + 1:].strip()
+    ]
+    out_lines: list[str] = []
+    out_raw: list[str] = []
+    for ln, rln in zip(lines, raw):
+        if len(ln) > col and ln[col] in SPLIT_EDGES:
+            out_lines.append(ln[:col].rstrip())
+            out_raw.append(_cut_raw(rln, col))
+        else:
+            out_lines.append(ln)
+            out_raw.append(rln)
+    while out_lines and not out_lines[-1].strip():
+        out_lines.pop()
+        out_raw.pop()
+    return out_lines, out_raw, side_panel
+
+
+def _is_footer(line: str) -> bool:
+    return bool(FOOTER_USING.match(line)) or any(h in line.lower() for h in FOOTER_HINTS)
 
 
 def _dim(raw_row: str) -> bool:
@@ -519,7 +574,7 @@ def _box(lines: list[str], raw: list[str]) -> tuple[bool, str]:
         if not COMPOSER.match(lines[i]):
             continue
         j = i + 1
-        while j < len(lines) and lines[j].startswith("  ") and lines[j].strip():
+        while j < len(lines) and lines[j].startswith("  ") and lines[j].strip() and not _is_footer(lines[j]):
             j += 1
         if any(ln.startswith(("• ", "› ")) for ln in lines[j:]):  # history under it: a message of yours
             return False, ""
@@ -543,6 +598,8 @@ def parse_screen(text: str, working: bool = False) -> dict:
     while lines and not lines[-1].strip():
         lines.pop()
         raw.pop()
+    lines, raw, side_panel = _left_pane(lines, raw)
+    panel_open = any(h in "\n".join(side_panel).lower() for h in OVERLAY_HINTS)
     tail = "\n".join(lines[-12:]).lower()
     busy = working or "esc to interrupt" in tail
     options, first = _choices(lines)
@@ -558,13 +615,16 @@ def parse_screen(text: str, working: bool = False) -> dict:
         ask = {"question": question, "detail": detail, "options": options,
                "permission": low.startswith(("would you like", "allow", "do you want", "approve"))}
     up, draft = _box(lines, raw) if not ask else (False, "")
+    if not ask and panel_open:
+        ask = {"question": t("backend.chat.menuOpen", agent="ChatGPT"), "detail": "", "options": [],
+               "permission": False, "menu": True}
     if not up and not busy and _signing_in(lines):
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="ChatGPT"), "detail": "", "options": [],
                           "permission": False, "menu": True}), "signIn": True}
     if not ask and not up and not busy and any(h in "\n".join(lines[-4:]).lower() for h in MENU_HINTS):
         # a menu or a screen of Codex's this view can't read: say so, and the terminal answers it
         ask = {"question": t("backend.chat.waitingInTerminal", agent="ChatGPT"), "detail": "", "options": [],
-               "permission": False}
+               "permission": False, "menu": True}
     out = {"busy": busy and not ask, "background": False, "mode": "ask", "ask": ask, "ready": up or bool(ask),
            "box": up and not ask, "draft": draft if up and not ask else "", "using": _using(lines)}
     if warn := chat_view.limit_warning(lines):

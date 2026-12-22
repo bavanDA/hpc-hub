@@ -956,6 +956,7 @@
       "getOne": "Get one",
       "terminal": "Terminal",
       "files": "Files",
+      "submitJob": "Submit job",
       "agents": "Agents",
       "agentsLabel": "Agents on {name}",
       "tools": "Tools",
@@ -1776,11 +1777,12 @@
         "time": "Time used",
         "res": "CPUs · memory · GPUs",
         "su": "Hours (SU)",
-        "where": "Node or reason"
+        "where": "Node or estimated start"
       },
       "details": {
         "su": "Hours (SU)",
-        "jobId": "Job ID"
+        "jobId": "Job ID",
+        "reason": "Reason"
       },
       "format": {
         "states": {
@@ -1861,7 +1863,8 @@
         "allFields": "All fields"
       },
       "row": {
-        "pick": "Pick job {id}"
+        "pick": "Pick job {id}",
+        "noEstimate": "Not estimated"
       },
       "footer": {
         "suHelp": "Service units, the cluster's currency. 1 SU is roughly 1 core for 1 hour. Free queues cost nothing.",
@@ -1910,6 +1913,50 @@
         "title": "{elapsed} of {limit}",
         "meter": "Time used",
         "ofLimit": "of {limit}"
+      },
+      "composer": {
+        "newJob": "New job",
+        "openTip": "Compose and submit a Slurm job script",
+        "title": "New job on {name}",
+        "location": "Script location",
+        "browse": "Select folder",
+        "scriptName": "Script name",
+        "badScriptName": "Enter a filename without slashes.",
+        "jobName": "Job name",
+        "account": "Group",
+        "qos": "Priority",
+        "partition": "Queue",
+        "clusterDefault": "Cluster default",
+        "defaultNamed": "Default ({name})",
+        "walltime": "Walltime",
+        "maxHint": "Max {max}",
+        "hours": "Hours",
+        "hoursUnit": "h",
+        "minutes": "Minutes",
+        "minutesUnit": "min",
+        "cores": "Cores",
+        "memoryGb": "Memory (GB)",
+        "advanced": "Advanced options",
+        "gpus": "GPUs",
+        "gpuType": "GPU type",
+        "anyGpu": "Any GPU",
+        "nodes": "Nodes",
+        "outputFile": "Output file",
+        "errorFile": "Error file",
+        "mailUser": "Email",
+        "mailType": "Notify on",
+        "mailEndFail": "End and fail",
+        "mailAllEvents": "Begin, end and fail",
+        "mailFailOnly": "Fail only",
+        "mailAll": "All events",
+        "mailNone": "None",
+        "extra": "Extra #SBATCH options",
+        "scriptContent": "Script content",
+        "saveHint": "Saves to {path} on {cluster} and submits the job",
+        "submit": "Submit",
+        "submitting": "Submitting…",
+        "submitted": "Submitted job {id}",
+        "viewJobs": "View in Jobs"
       }
     },
     "usage": {
@@ -3096,6 +3143,9 @@
         "closeMenu": "Close it (Esc)",
         "openInTerminal": "Open in terminal",
         "signInHere": "{who} needs you to sign in. Its link is here in the terminal; the chat is a click away when you're done.",
+        "loginExpired": "{who}'s login reached its time limit. Sign in again with /login in the terminal, then come back here.",
+        "loginExpiredPhone": "{who}'s login reached its time limit. Open HPC Hub on your computer and run /login in the terminal to sign in again.",
+        "runLogin": "Sign in (/login)",
         "working": "{who} is working",
         "stop": "Stop",
         "stopWho": "Stop {who}",
@@ -7470,6 +7520,8 @@
       "badId": "Bad job id",
       "noNode": "Job {job} has no node",
       "openScript": "Open a job script first",
+      "badScriptName": "Choose a script filename without slashes",
+      "emptyScript": "Write a job script before submitting",
       "sizeFailed": "Could not check the job size",
       "badIdWords": "That job id looks wrong",
       "stopFailed": "Couldn't stop job {job}. It may still be running."
