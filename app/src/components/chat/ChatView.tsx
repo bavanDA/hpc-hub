@@ -36,7 +36,7 @@ import { DRAFTS_CLEARED, isEcho, loadDraft, saveDraft, type Sent } from './draft
 import { kept, placeOf, type Place } from './keepPlace'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
 import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, sameItem, starting, toolHolds, type Item, type Mode } from './model'
-import { goesToSignIn } from './signIn'
+import { goesToSignIn, needsLoginPrompt } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
 import { previewable } from './fileKind'
 import { openSpot } from './openSpot'
@@ -310,6 +310,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
   const [dismissedWarn, setDismissedWarn] = useState('')  // dismissed screen warning text (a newer warning shows again)
+  const [dismissedLogin, setDismissedLogin] = useState('')  // dismissed expired-login banner id
   const [draft, setDraft] = useState(() => loadDraft(tab))  // what you typed comes back with the view
   const [slash, setSlash] = useState(false)
   const [menuAt, setMenuAt] = useState<{ x: number; y: number; items: MenuItem[][] } | null>(null)
@@ -369,6 +370,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   }, [])
   const wait = starting(screen)  // Claude is still starting: say so, and nothing to switch yet
   const ask = screen?.ask ?? null
+  const loginId = useMemo(() => (over || ask) ? null : needsLoginPrompt(agent.id, shownItems), [over, ask, agent.id, shownItems])
   // Claude's sign-in is done in the terminal: there by itself, once each time it shows (signIn.ts)
   useEffect(() => {
     if (phone || !shown || !goesToSignIn(tab.key, screen ? !!screen.ask?.signIn : null)) return
@@ -1047,6 +1049,22 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
               <TriangleAlert size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden />
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{screen.warning}</span>
               <button type="button" onClick={() => setDismissedWarn(screen.warning!)} aria-label={t('terminals.view.dismiss')}
+                className="shrink-0 rounded-md p-0.5 text-dim hover:bg-hover hover:text-text">
+                <X size={14} aria-hidden />
+              </button>
+            </div>
+          )}
+          {loginId && loginId !== dismissedLogin && (
+            <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-warn/50 bg-warn-bg px-3 py-2 text-sm">
+              <TriangleAlert size={15} className="shrink-0 text-warn" aria-hidden />
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t(phone ? 'terminals.chat.view.loginExpiredPhone' : 'terminals.chat.view.loginExpired', { who })}</span>
+              {!phone && (
+                <button type="button" onClick={() => submit('/login')}
+                  className="shrink-0 rounded-md border border-line-strong bg-window px-2.5 py-1 text-xs font-medium hover:bg-hover">
+                  {t('terminals.chat.view.runLogin')}
+                </button>
+              )}
+              <button type="button" onClick={() => setDismissedLogin(loginId)} aria-label={t('terminals.view.dismiss')}
                 className="shrink-0 rounded-md p-0.5 text-dim hover:bg-hover hover:text-text">
                 <X size={14} aria-hidden />
               </button>

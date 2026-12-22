@@ -62,3 +62,14 @@ def test_usage_and_no_backend(monkeypatch):
 def test_argv_runs_this_file_alone():
     argv = ssh_bridge.argv(4000, "exec", "ls")
     assert argv[1] == "-I" and argv[2].endswith("ssh_bridge.py") and argv[3:] == ["4000", "exec", "ls"]
+
+
+def test_a_one_time_token_is_taken_only_in_the_form_it_is_made():
+    token = "b" * 64
+    check = ssh_bridge.OneTime(token)
+    good = ssh_bridge.one_time(token)
+    nonce, until, mac = good.split(".")
+    for bad in (f"{nonce}. {until}.{mac}", f"{nonce}.{until} .{mac}", f"{nonce}.+{until}.{mac}",
+                f"{nonce}.{until}_0.{mac}", f"{nonce}.{until}.{mac.upper()}", f"x{nonce}.{until}.{mac}"):
+        assert not check(bad.encode()), bad
+    assert check(good.encode()) and not check(good.encode())

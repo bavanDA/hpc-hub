@@ -235,6 +235,19 @@ PERMISSION = """\
 """
 
 
+def test_claudes_own_sign_in_error_is_marked_never_a_reply_with_its_words():
+    def said(text, **more):
+        return {"type": "assistant", "uuid": "a1", **more, "message": {"content": [{"type": "text", "text": text}]}}
+    words = "Login expired · Please run /login"
+    failed = {"isApiErrorMessage": True, "error": "authentication_failed"}
+    assert chat_view.events([said(words, **failed)]) == [
+        {"kind": "text", "id": "a1-0", "text": words, "signIn": True, "line": "a1"}]
+    for more in ({}, {"isApiErrorMessage": True, "error": "rate_limit"}, {"isApiErrorMessage": True},
+                 {"error": "authentication_failed"}):
+        assert chat_view.events([said(words, **more)]) == [
+            {"kind": "text", "id": "a1-0", "text": words, "line": "a1"}], more
+
+
 def test_a_permission_question_is_read_with_its_own_choices():
     got = chat_view.parse_screen(PERMISSION)
     ask = got["ask"]

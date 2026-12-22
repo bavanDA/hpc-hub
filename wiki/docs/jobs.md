@@ -58,7 +58,11 @@ HPC Hub puts `hpchub-size` in `~/.local/bin` and its history in `~/.hpc-hub/job-
 
 ## Why a job waits
 
-When a job has not started, Jobs writes the reason in plain words. For example:
+When a job has not started, the **Node or estimated start** column shows when Slurm expects it to start, for example `In about 12 min (21:15)`. The time can change as other jobs end early or join the queue. **Not estimated** means Slurm has not worked out a time yet, or the job can't start as it is.
+
+Select the column's heading to sort by start time. Waiting jobs without an estimate stay at the end.
+
+Under the time, Jobs writes the reason in plain words. For example:
 
 - Waiting: higher-priority jobs go first
 - Waiting: not enough free nodes yet

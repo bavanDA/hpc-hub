@@ -1776,11 +1776,12 @@
         "time": "Time used",
         "res": "CPUs · memory · GPUs",
         "su": "Hours (SU)",
-        "where": "Node or reason"
+        "where": "Node or estimated start"
       },
       "details": {
         "su": "Hours (SU)",
-        "jobId": "Job ID"
+        "jobId": "Job ID",
+        "reason": "Reason"
       },
       "format": {
         "states": {
@@ -1861,7 +1862,8 @@
         "allFields": "All fields"
       },
       "row": {
-        "pick": "Pick job {id}"
+        "pick": "Pick job {id}",
+        "noEstimate": "Not estimated"
       },
       "footer": {
         "suHelp": "Service units, the cluster's currency. 1 SU is roughly 1 core for 1 hour. Free queues cost nothing.",
@@ -3096,6 +3098,9 @@
         "closeMenu": "Close it (Esc)",
         "openInTerminal": "Open in terminal",
         "signInHere": "{who} needs you to sign in. Its link is here in the terminal; the chat is a click away when you're done.",
+        "loginExpired": "{who} needs you to sign in again. Run /login in the terminal, then come back here.",
+        "loginExpiredPhone": "{who} needs you to sign in again. Open HPC Hub on your computer and run /login in the terminal.",
+        "runLogin": "Sign in (/login)",
         "working": "{who} is working",
         "stop": "Stop",
         "stopWho": "Stop {who}",
@@ -6660,6 +6665,10 @@
   "backend": {
     "vpn": {
       "rejectedPassword": "VPN rejected the password",
+      "programsChanged": "HPC Hub's copy of its VPN programs was changed after it was made, and it couldn't be made again from the app, so the VPN doesn't start. Install HPC Hub again.",
+      "duoDenied": "The VPN took your password, but the Duo request was denied. Click Try again and approve it on your phone.",
+      "duoOrPassword": "The VPN didn't let you in after Duo and didn't say why. Either the Duo request wasn't approved, or the password is wrong. Click Try again and approve the request. Still refused? Check your password in Settings.",
+      "passwordExpired": "The VPN took your password, but it has expired and must be changed first. Change it on your university's password page, then connect again with the new one.",
       "loginFailed": "VPN login failed: {reason}",
       "loginFailedPlain": "VPN login failed",
       "noCaList": "The list of certificate authorities that comes with HPC Hub's openconnect is missing ({path}). Reinstall HPC Hub.",
@@ -6775,6 +6784,9 @@
       "maintenance": "{name} is down for maintenance.",
       "maintenanceHours": "{name} is down for maintenance {hours}.",
       "duoAccountOff": "{name} took your password, but Duo says your account is disabled, so you can't sign in right now. Typing the password again won't help. Ask your university's IT help desk to turn Duo back on, then connect again.",
+      "duoDenied": "{name} took your password, but the Duo request was denied. Click Try again and approve it on your phone.",
+      "duoOrPassword": "{name} didn't let you in after Duo and didn't say why. Either the Duo request wasn't approved, or the password is wrong. Click Try again and approve the request. Still refused? Check your password in Settings.",
+      "passwordExpired": "{name} took your password, but it has expired and must be changed first. Change it on your university's password page, then connect again with the new one.",
       "duoTooSlow": "Duo wasn't approved in time. Click Try again and approve the push on your phone.",
       "signInTooSlow": "The sign-in took too long. Click Try again.",
       "vpnTooSlow": "The VPN sign-in took too long. Click Try again.",
@@ -6783,6 +6795,13 @@
       "cantReach": "Can't reach {name} from this network.",
       "cantReachVpn": "Can't reach {name} from this network. Is the VPN on?",
       "lost": "Connection lost",
+      "lostWhy": {
+        "vpnDown": "The VPN went down.",
+        "vpnSilent": "The VPN is on, but nothing gets through it. Connect again to restart the VPN. Still no answer? The cluster may be down.",
+        "loginEnded": "The SSH sign-in ended.",
+        "noAnswer": "The cluster stopped answering.",
+        "checkFailed": "The cluster didn't run a test command."
+      },
       "needsPassword": "Reconnect needs your password.",
       "unexpected": "Unexpected error: {error}",
       "vpnOnly": "VPN only",
@@ -6795,6 +6814,7 @@
       "typeAuthenticatorCode": "Type the code from your authenticator app",
       "loginAddressEmpty": "The login address is empty. Set it in this cluster's Settings, under Advanced.",
       "pickingUpLogin": "Picking up your login again",
+      "vpnSilentWaiting": "The VPN is on, but nothing gets through it. Waiting for it to come back.",
       "noAuthenticator": "{name} accepted your key but never asked for a code, so no authenticator app is set up for your account. Set one up, wait up to 15 minutes, then connect again.",
       "noAuthenticatorAt": "{name} accepted your key but never asked for a code, so no authenticator app is set up for your account. Set one up at {page} (Manage 2FA), wait up to 15 minutes, then connect again.",
       "checkNoPassword": "No password to check yet, so your login is checked when you connect.",
@@ -6803,6 +6823,7 @@
       "pickCluster": "Pick at least one cluster",
       "usernameWord": "username",
       "keyNotYet": "{who} may take up to 10 minutes to pick up your new SSH key. Wait a few minutes, then click Try again.",
+      "keyMaybeNew": "{error} Is your SSH key new? {who} may take up to 10 minutes to pick it up.",
       "emailNotId": "Your {who} user name is an email address. Open Settings and replace it with your {who} {label}."
     },
     "duo": {
@@ -6874,7 +6895,13 @@
       "forwardFailed": "Port forward failed",
       "forwardFailedWhy": "Port forward failed: {error}",
       "permissionDenied": "{who}: Permission denied ({how}).",
-      "hostKeyChanged": "Host key verification failed: {host} is not the server it was before (its key differs from the one in {file})",
+      "hostKeyChanged": "Host key verification failed: {host} is not the server it was before (its key differs from {where}). If {host}'s staff say its key changed, add the new key to {known}, or update HPC Hub; until then, don't sign in there",
+      "jumpHostKey": "Host key verification failed: the jump host {jump}, which your SSH settings (.ssh/config) use to reach {host}, isn't known on this computer or has another key than before. Sign in to {jump} once with ssh in a terminal, check the key it shows, then connect again",
+      "keyTurnBusy": "Another HPC Hub on this computer is just adding a server's key, so {host}'s key wasn't checked and you aren't signed in. Try again in a moment. If this keeps coming, quit the other HPC Hub.",
+      "knownHostsUnusable": "{host}'s key couldn't be checked, because {file} couldn't be opened ({error}). Make sure you can read and change it, then connect again.",
+      "keyInFile": "the one in {file}",
+      "keyShipped": "the one HPC Hub came with",
+      "olderApp": "A program of an older HPC Hub than the one signed in now asked to use the connection, and was refused. Quit HPC Hub and open it again, so that both are the same version.",
       "fileMissing": "Can't open {file}: the file isn't there",
       "connectFailed": "connect to host {host} port {port}: {error}",
       "notConnected": "Not connected to the cluster",
@@ -7503,6 +7530,7 @@
       "notReady": "The desktop isn't ready yet",
       "noPassword": "Could not read the desktop's password on the cluster",
       "noGate": "This desktop was started by an older HPC Hub, which left it open to the cluster's other users. Stop it and start a new one.",
+      "throughGate": "The desktop couldn't be reached straight over your SSH login, so it goes through a port on the compute node, protected by a key and the desktop's password. Open it again to try the straight way.",
       "title": "Desktop on {cluster} · {node}"
     },
     "terminals": {

@@ -6,7 +6,8 @@ import { t, tn } from '../../i18n'
 
 // line: the conversation line it came from (links say which line came before which: see onBranch in state.ts)
 export type ChatEvent = (
-  | { kind: 'user' | 'text' | 'command' | 'note'; id: string; text: string; hook?: Hook; warn?: boolean }
+  | { kind: 'user' | 'text' | 'command' | 'note'; id: string; text: string; hook?: Hook; warn?: boolean
+    signIn?: boolean }  // signIn: Claude's own error that its sign-in expired (signIn.ts)
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown> }
   | { kind: 'result'; id: string; tool: string; text: string; error: boolean }) & { line?: string }
 
@@ -204,7 +205,7 @@ export function items(events: ChatEvent[], cwd = '', draft = '', links: Record<s
       if (t) { t.result = e.text; t.error = e.error }
     } else {
       const item = { kind: e.kind, id: e.id, text: e.text, ...(e.kind === 'note' && e.hook ? { hook: e.hook } : {}),
-        ...(e.kind === 'note' && e.warn ? { warn: true } : {}) }
+        ...(e.kind === 'note' && e.warn ? { warn: true } : {}), ...(e.signIn ? { signIn: true } : {}) }
       out.push(item)
       if (e.kind === 'user') { mine = item as Item & { kind: 'user' }; mineLine = e.line ?? ''; continue }
     }
