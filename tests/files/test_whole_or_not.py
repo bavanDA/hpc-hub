@@ -157,6 +157,44 @@ def _made(folder):
 
 
 @pytest.mark.parametrize("road", EACH_ROAD)
+@pytest.mark.parametrize("answer", ["", "replace", "skip"])
+def test_every_name_arrives_whatever_it_begins_with(two, road, answer):
+    src, dst = two
+    names = ["#a", ";b", "#dir/;x", ";dir/k", "-c", " d"]
+    for name in names:
+        (src / name).parent.mkdir(exist_ok=True)
+        (src / name).write_text(name)
+    for name in ("#link", ";link"):
+        (src / name).symlink_to("model.bin")
+    (src / "#empty").mkdir()
+    if not answer:
+        dst = _made(dst.parent / "other") / "res"
+    ROADS[road](src, dst.parent, answer)
+    old = {"model.bin": b"old", "sub/k": b"old", "#link": b"old", ";link": b"old"} if answer == "skip" else {}
+    assert seen(dst) == seen(src) | old
+    assert os.readlink(dst / "#link") == os.readlink(dst / ";link") == "model.bin"
+
+
+@gnu
+@pytest.mark.parametrize("road", ["a project", "a paste"])
+def test_a_name_that_rsync_passes_over_is_told(two, tmp_path, monkeypatch, road):
+    """rsync ends well, though a file of the list isn't there."""
+    src, dst = two
+    os.mkfifo(src / "pipe")  # no file: it is left out as before
+    (src / "other").write_text("other")
+    rsync = _made(tmp_path / "rsync-bin") / "rsync"
+    rsync.write_text(f'#!/bin/bash\n{shutil.which("rsync")} "$@" && find "${{!#}}" -name only-new -delete\n')
+    rsync.chmod(0o755)
+    with monkeypatch.context() as m:
+        m.setenv("PATH", f"{rsync.parent}:{os.environ['PATH']}")
+        with pytest.raises((transfer.TransferError, RuntimeError), match="only-new: it did not arrive"):
+            ROADS[road](src, dst.parent, "skip")
+    assert (dst / "other").read_text() == "other" and not (dst / "only-new").exists()
+    ROADS[road](src, dst.parent, "skip")
+    assert (dst / "only-new").exists() and not (dst / "pipe").exists()
+
+
+@pytest.mark.parametrize("road", EACH_ROAD)
 def test_a_file_and_a_folder_of_one_name_inside_a_folder_both_stay(two, road):
     src, dst = two
     (src / "x").mkdir()
