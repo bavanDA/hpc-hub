@@ -7,13 +7,14 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
 asyncssh = pytest.importorskip("asyncssh")
 
 from hpc_hub.connect import prompts  # noqa: E402
-from hpc_hub.core import ssh, ssh_async, ssh_bridge  # noqa: E402
+from hpc_hub.core import loopback, ssh, ssh_async, ssh_bridge  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
 
@@ -546,6 +547,37 @@ def test_streams_closed_while_their_command_talks_leave_the_login_open(master):
     assert master.alive() and master._run_plain("echo still here", 20).stdout.strip() == "still here"
 
 
+def test_a_forward_refuses_another_users_program(master, monkeypatch):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def echo():
+            conn, _ = server.accept()
+            with conn:
+                conn.sendall(conn.recv(100).upper())
+        threading.Thread(target=echo, daemon=True).start()
+        port = master.forward("127.0.0.1", server.getsockname()[1])
+        monkeypatch.setattr(loopback, "me", lambda: "someone else")  # the test's own connection: "another user's"
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
+            c.sendall(b"ping")
+            try:
+                got = c.recv(100)
+            except ConnectionError:  # closed on it: a reset, or on Windows an abort
+                got = b""
+            assert got == b"", got
+
+
+def test_a_bridge_process_gets_a_token_that_works_once(master):
+    argv = master.argv("echo hi")
+    env = ssh_bridge.env_for(argv)
+    assert env[ssh_bridge.TOKEN_ENV] and ssh_async.TOKEN not in env[ssh_bridge.TOKEN_ENV]
+    first = subprocess.run(argv, env=env, capture_output=True, timeout=30)
+    assert (first.returncode, first.stdout.strip()) == (0, b"hi"), first.stderr
+    again = subprocess.run(argv, env=env, capture_output=True, timeout=30)  # read from a running one's environment
+    assert again.returncode != 0 and b"hi" not in again.stdout
+    other = ssh_bridge.env_for(argv)  # each start gets its own
+    assert other[ssh_bridge.TOKEN_ENV] != env[ssh_bridge.TOKEN_ENV]
+    assert subprocess.run(argv, env=other, capture_output=True, timeout=30).stdout.strip() == b"hi"
+
+
 def test_terminal_channel(master):
     assert master.argv("tmux attach -t x", tty=True) == [ssh_async.CHANNEL, "t", "tmux attach -t x"]
     out, ended = bytearray(), threading.Event()
@@ -659,6 +691,147 @@ def test_a_kept_shells_reader_that_breaks_frees_the_commands_waiting(monkeypatch
     shell, waiting = ssh_async.call(go(), 10)
     assert shell.closed and isinstance(waiting.exception(), ssh_async.FastShellError)
     assert any("a kept shell's reader broke: RuntimeError: unforeseen" in line for line in lines)
+
+
+def test_each_supported_clusters_host_keys_come_with_hpc_hub():
+    from hpc_hub import clusters
+    from hpc_hub.clusters import host_keys
+    known = asyncssh.import_known_hosts(host_keys.KNOWN)
+    for m in clusters.ALL:
+        host = m.cluster().host
+        if host in host_keys.OWNER_TO_ADD:  # not reachable from where they were collected: see host_keys
+            continue
+        assert known.match(host, "", None)[0], host
+
+
+def test_a_supported_clusters_host_showing_another_key_is_refused(sshd, monkeypatch):
+    from hpc_hub.clusters import host_keys
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(other)}\n")
+    with pytest.raises(ssh.SshError):
+        login(sshd, answers([]))
+    m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port), "u", {},
+                                 lambda line: None)
+    assert m._accept_new("127.0.0.1", "127.0.0.1", sshd.port, sshd.key.convert_to_public()) is False
+    assert not ssh_async.KNOWN_HOSTS.exists() or "127.0.0.1" not in ssh_async.KNOWN_HOSTS.read_text()
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n")
+    login(sshd, answers([])).stop()  # its own key: in, and nothing to add to your file
+
+
+def test_openssh_checks_the_same_host_keys(monkeypatch, tmp_path):
+    from hpc_hub.clusters import host_keys
+    monkeypatch.setattr(ssh, "runtime_dir", lambda: tmp_path)
+    argv = ssh.SshMaster(ClusterConfig(id="t", name="Test", host="wulver.njit.edu"), "u", {}, print).argv("true")
+    opt = next(a for a in argv if a.startswith("GlobalKnownHostsFile="))
+    shipped = Path(opt.split('"')[1])
+    assert shipped.read_text() == host_keys.KNOWN and str(ssh_async.SYSTEM_KNOWN_HOSTS) in opt
+
+
+def _on_a_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def test_a_forward_and_the_bridge_look_their_caller_up_off_the_event_loop(master, monkeypatch):
+    """Looking a connection's owner up can take seconds (lsof on macOS): it runs beside the SSH connection's event
+    loop, so every other channel on it goes on meanwhile."""
+    seen = []
+    monkeypatch.setattr(loopback, "owners", lambda ends: seen.append(_on_a_loop()) or [loopback.me()] * len(ends))
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def echo():
+            conn, _ = server.accept()
+            with conn:
+                conn.sendall(conn.recv(100).upper())
+        threading.Thread(target=echo, daemon=True).start()
+        port = master.forward("127.0.0.1", server.getsockname()[1])
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
+            c.sendall(b"ping")
+            assert c.recv(100) == b"PING"
+    argv = master.argv("echo hi")
+    done = subprocess.run(argv, env=ssh_bridge.env_for(argv), capture_output=True, timeout=30)
+    assert done.stdout.strip() == b"hi", done.stderr
+    assert seen and not any(seen), seen
+
+
+def test_a_changed_key_of_a_cluster_hpc_hub_knows_says_how_to_go_on(sshd, monkeypatch):
+    """The message names your known_hosts (where a new key you trust can go) and updating HPC Hub, not a file inside
+    the app that can't be edited."""
+    from hpc_hub.clusters import host_keys
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(other)}\n")
+    with pytest.raises(ssh.SshError, match="Host key verification failed") as e:
+        login(sshd, answers([]))
+    said = str(e.value)
+    assert "host_keys" not in said and ".py" not in said, said
+    assert str(ssh_async.KNOWN_HOSTS) in said and "update HPC Hub" in said, said
+
+
+def test_a_key_of_yours_that_isnt_the_one_hpc_hub_knows_is_warned_about(sshd, monkeypatch):
+    """Your known_hosts wins, as in OpenSSH (it is how a changed key is taken), but a key of yours for a cluster HPC
+    Hub knows that isn't the one HPC Hub came with is said at every sign-in."""
+    from hpc_hub.clusters import host_keys
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(other)}\n")
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True)
+    ssh_async.KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n")
+    m = login(sshd, answers([]))
+    try:
+        warned = [line for line in m.lines if "isn't the one HPC Hub came with" in line]
+        assert warned and str(ssh_async.KNOWN_HOSTS) in warned[0], m.lines
+    finally:
+        m.stop()
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n")
+    m = login(sshd, answers([]))  # the same key in both: nothing to say
+    try:
+        assert not [line for line in m.lines if "HPC Hub came with" in line], m.lines
+    finally:
+        m.stop()
+
+
+def test_openssh_keeps_the_computers_known_hosts_files_beside_the_shipped_keys(monkeypatch, tmp_path):
+    """OpenSSH's GlobalKnownHostsFile replaces the whole setting: the files your ssh_config (or OpenSSH's default)
+    names stay, ssh_known_hosts2 too, and a cluster HPC Hub has no keys for keeps OpenSSH's own setting."""
+    monkeypatch.setattr(ssh, "runtime_dir", lambda: tmp_path)
+    monkeypatch.setattr(ssh, "_global_known_files", lambda host, port: ["/etc/ssh/ssh_known_hosts",
+                                                                         "/etc/ssh/ssh_known_hosts2",
+                                                                         "/opt/site known_hosts"])
+    argv = ssh.SshMaster(ClusterConfig(id="t", name="Test", host="wulver.njit.edu"), "u", {}, print).argv("true")
+    opt = next(a for a in argv if a.startswith("GlobalKnownHostsFile="))
+    assert '"/etc/ssh/ssh_known_hosts2"' in opt and '"/opt/site known_hosts"' in opt, opt
+    argv = ssh.SshMaster(ClusterConfig(id="t", name="Test", host="login.example.edu"), "u", {}, print).argv("true")
+    assert not any(a.startswith("GlobalKnownHostsFile=") for a in argv), argv
+
+
+def test_the_computers_known_hosts_files_are_read_from_ssh_g(monkeypatch):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "user u\nglobalknownhostsfile /etc/a /etc/b\nport 22\n", "")
+    monkeypatch.setattr(ssh.subprocess, "run", run)
+    assert ssh._ssh_g_known("wulver.njit.edu", 22) == ["/etc/a", "/etc/b"]
+    assert calls[0][:2] == ["ssh", "-G"] and calls[0][-1] == "wulver.njit.edu"
+
+    def broken(argv, **kw):
+        raise OSError("no ssh")
+    monkeypatch.setattr(ssh.subprocess, "run", broken)
+    assert ssh._ssh_g_known("wulver.njit.edu", 22) == [str(ssh_async.SYSTEM_KNOWN_HOSTS),
+                                                       str(ssh_async.SYSTEM_KNOWN_HOSTS) + "2"]
+
+
+def test_a_program_of_an_older_hpc_hub_is_told_to_reopen_it(master):
+    """An HPC Hub from before one-time tokens brings the bridge's own token: it is still refused, and both it (on its
+    stderr) and the log say why and what to do."""
+    argv = master.argv("echo hi")
+    env = ssh_bridge.env_for(argv)
+    env[ssh_bridge.TOKEN_ENV] = ssh_async.TOKEN
+    old = subprocess.run(argv, env=env, capture_output=True, timeout=30)
+    assert old.returncode != 0 and b"hi" not in old.stdout
+    assert b"older HPC Hub" in old.stderr and b"open it again" in old.stderr, old.stderr
+    assert any("older HPC Hub" in line for line in master.lines), master.lines
 
 
 # -- a busy login: the server refuses a session past its MaxSessions (2026-12-21 report) -----------------------------

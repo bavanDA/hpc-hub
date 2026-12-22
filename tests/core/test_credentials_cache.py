@@ -105,8 +105,7 @@ def test_nothing_found_is_asked_again(ring):
 def test_a_failed_lookup_is_not_kept(ring):
     ring.put("demo", SSH, Login("jdoe", "pw"))
     ring.fail = RuntimeError("Cannot autolaunch D-Bus without X11")
-    with pytest.raises(RuntimeError):
-        credentials.load("demo", SSH)
+    assert credentials.load("demo", SSH) is None  # no Secret Service just now: no login, said in the log
     ring.fail = None
     assert credentials.load("demo", SSH) == Login("jdoe", "pw")
     assert credentials.load("demo", SSH) == Login("jdoe", "pw")

@@ -86,13 +86,14 @@ def tls_context() -> ssl.SSLContext:
 _OPENER = urllib.request.build_opener(_KeepPostRedirect, urllib.request.HTTPSHandler(context=tls_context()))
 
 
-def _post(url: str, body: str, useragent: str) -> tuple[str, str]:
+def _post(url: str, body: str, useragent: str) -> tuple[str, str, list[str]]:
+    """(the URL that answered, its body, its Set-Cookie headers)."""
     req = urllib.request.Request(url, data=body.encode(), method="POST", headers={
         "User-Agent": useragent, "X-Transcend-Version": "1", "X-Aggregate-Auth": "1",
         "X-Support-HTTP-Auth": "true", "Content-Type": "application/x-www-form-urlencoded", "Accept": "*/*"})
     try:
         with _OPENER.open(req, timeout=30) as r:
-            return r.geturl(), r.read().decode(errors="replace")
+            return r.geturl(), r.read().decode(errors="replace"), r.headers.get_all("Set-Cookie") or []
     except OSError as e:
         raise SsoError(t("backend.vpn.cannotReachServer", error=str(e))) from e
 
@@ -128,17 +129,31 @@ def parse_start(xml: str, gateway_url: str) -> SsoStart | None:
                     _tag(xml, "sso-v2-error-cookie-name") or "acSamlv2Error", m.group(0) if m else "")
 
 
-def parse_session(xml: str) -> str:
-    token = _tag(xml, "session-token")
+def webvpn_cookie(set_cookies: list[str]) -> str:
+    """The session in "Set-Cookie: webvpn=...", the last one that isn't empty (ocserv clears it first, then sets it)."""
+    found = ""
+    for header in set_cookies:
+        name, _, rest = header.partition("=")
+        if name.strip().lower() == "webvpn":
+            value = rest.split(";", 1)[0].strip()
+            found = value or found
+    return found
+
+
+def parse_session(xml: str, set_cookies: list[str] = ()) -> str:
+    """The VPN session: an ASA's <session-token>, or ocserv's, which comes only as Set-Cookie: webvpn=."""
+    token = _tag(xml, "session-token") or webvpn_cookie(list(set_cookies))
     if token:
-        return token
+        # named: openconnect splits the cookie it's given on its first '=', and ocserv's is base64, often ending in
+        # one; "webvpn=<token>" is what openconnect itself keeps a session-token as, so an ASA's is the same to it
+        return f"webvpn={token}"
     msg = _tag(xml, "message") or _tag(xml, "error") or t("backend.vpn.signInRefused")
     raise SsoError(msg)
 
 
 def start(gateway: str, useragent: str) -> SsoStart | None:
     url = gateway if "://" in gateway else f"https://{gateway}/"
-    final_url, xml = _post(url, init_body(url.rstrip("/")), useragent)
+    final_url, xml, _ = _post(url, init_body(url.rstrip("/")), useragent)
     return parse_start(xml, final_url)
 
 
@@ -160,6 +175,6 @@ def server_pin(host: str, port: int = 443) -> str:
 
 def finish(s: SsoStart, token: str, useragent: str) -> tuple[str, str]:
     """Returns (session cookie, host to connect to): the one that answered, if the gateway sent it on."""
-    final_url, xml = _post(s.gateway_url, finish_body(s.opaque, token), useragent)
+    final_url, xml, cookies = _post(s.gateway_url, finish_body(s.opaque, token), useragent)
     host = urllib.parse.urlsplit(final_url or "").hostname or urllib.parse.urlsplit(s.gateway_url).hostname
-    return parse_session(xml), host or ""
+    return parse_session(xml, cookies), host or ""

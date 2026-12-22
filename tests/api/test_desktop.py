@@ -50,7 +50,9 @@ def test_open_forwards_the_port_and_gives_the_viewer_its_way_in(env):
     got = desktop.open_("wulver", "777")
     assert env.s.ssh.forwarded == ("n0042", 41234)  # the gate's port
     assert got["password"] == "Ab3dEf9h" and got["url"].startswith("ws://127.0.0.1:") and got["node"] == "n0042"
-    assert desktop.open_("wulver", "777")["url"] == got["url"], "opening again reuses the bridge"
+    again = desktop.open_("wulver", "777")["url"]  # the same bridge, with a new one-viewer token
+    assert again.rsplit("/", 1)[0] == got["url"].rsplit("/", 1)[0], "opening again reuses the bridge"
+    assert again != got["url"]
 
 
 def test_open_forwards_the_gate_and_the_bridge_gives_it_the_key(env):

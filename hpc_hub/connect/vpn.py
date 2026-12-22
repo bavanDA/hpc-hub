@@ -21,6 +21,7 @@ from ..core.config import ClusterConfig
 from ..core.paths import SSO_BIN, WINDOWS, runtime_dir
 from ..core.text import t
 from . import prompts
+from .messages import duo_said_no
 
 PROMPT_END = re.compile(r"[:?\]]\s*$")
 # openconnect's question about a server certificate it couldn't check by itself (main.c validate_peer_cert), after
@@ -30,6 +31,9 @@ CERT_SERVER = re.compile(r'Certificate from VPN server "([^"]+)" failed verifica
 CERT_PIN = re.compile(r"--servercert\s+(pin-sha256:\S+)")
 CERT_REASON = re.compile(r"\bReason:\s*(.+)")
 NM_ENV = {**os.environ, "LC_ALL": "C"}
+# openconnect couldn't start the sign-in's browser: "Failed to spawn external browser for <url>" (9.12, hpke.c), or
+# "Failed to spawn browser: <why>" (HPC Hub's Windows build, packaging/vpn/openconnect-windows-external-browser.patch)
+NO_BROWSER = re.compile(r"Failed to spawn (?:external )?browser")
 
 
 class VpnError(Exception):
@@ -67,6 +71,8 @@ def run_interactive(
 ) -> tuple[int, list[str], list[str]]:
     """Run a prompting program, answering prompts. Returns (code, stdout lines, stderr lines).
     with_window: it opens HPC Hub's sign-in window, which goes with it when the sign-in is stopped.
+    answer or log may raise VpnError to end the sign-in with that error (a password refused, a browser that can't
+    start): the program is stopped first. answer returning None ends it as cancelled.
 
     Stdout is not logged: openconnect prints the session cookie there.
     """
@@ -88,12 +94,9 @@ def run_interactive(
     for stream, name in ((proc.stdout, "out"), (proc.stderr, "err")):
         threading.Thread(target=pump, args=(stream, name), daemon=True).start()
 
-    lines = {"out": [], "err": []}
-    partial = {"out": "", "err": ""}
-    open_streams = 2
     deadline = time.monotonic() + timeout
 
-    def stop(reason: str):
+    def end() -> None:
         if with_window and hasattr(os, "killpg"):  # a session of its own (above): openconnect and the window
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
@@ -107,14 +110,25 @@ def run_interactive(
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:  # quiet: don't hang cancel/timeout on a stuck child
             pass
-        raise VpnError(reason)
 
+    try:
+        return _talk(proc, chunks, answer, log, deadline, cancelled)
+    except VpnError:  # stopped (cancelled, timed out, or answer/log said why): the program goes with it
+        end()
+        raise
+
+
+def _talk(proc, chunks: queue.Queue, answer, log, deadline: float, cancelled) -> tuple[int, list[str], list[str]]:
+    """run_interactive's loop: reads both streams, answers each question that waits, until both end."""
+    lines = {"out": [], "err": []}
+    partial = {"out": "", "err": ""}
+    open_streams = 2
     last_data = time.monotonic()
     while open_streams:
         if cancelled():
-            stop(t("backend.vpn.cancelled"))
+            raise VpnError(t("backend.vpn.cancelled"))
         if time.monotonic() > deadline:
-            stop(t("backend.vpn.loginTimedOut"))
+            raise VpnError(t("backend.vpn.loginTimedOut"))
         try:
             name, data = chunks.get(timeout=0.1)
             last_data = time.monotonic()
@@ -127,7 +141,7 @@ def run_interactive(
                     partial[name] = ""
                     reply = answer(text.strip())
                     if reply is None:
-                        stop(t("backend.vpn.loginCancelled"))
+                        raise VpnError(t("backend.vpn.loginCancelled"))
                     try:
                         proc.stdin.write((reply + "\n").encode())
                         proc.stdin.flush()
@@ -309,25 +323,39 @@ class Vpn:
         no_user = []  # the VPN asked for a username and none is saved (a web sign-in never asks: for_connect)
         said: list[str] = []  # openconnect's messages so far: the certificate question's server and pin
         unchecked: list[str] = []  # a server whose certificate HPC Hub's own check didn't vouch for
+        since: list[str] = []  # openconnect's messages since the last question: a form's message (Duo's menu)
 
         def log(line: str) -> None:
             said.append(line)
+            since.append(line.removeprefix("vpn: "))
             self.log(line)
+            # openconnect 9.12 says so and then waits for the browser anyway (hpke.c), until the sign-in's 300 s run
+            # out: the app's own sign-in page takes over now
+            if NO_BROWSER.search(line):
+                raise NeedsWebLogin("VPN wants web sign-in")
 
         def answer(prompt: str) -> str | None:
+            message = "\n".join(since)
+            since.clear()
             if CERT_QUESTION.search(prompt):
                 return self._certificate(said, unchecked)
             kind = prompts.classify(prompt)
+            if kind == prompts.PASSWORD and asked[prompts.PASSWORD] and prompts.duo_menu(message):
+                kind = prompts.DUO  # ocserv labels a RADIUS challenge's field "Password:": Duo's menu says what it is
+            if kind == prompts.CHANGE and asked[prompts.PASSWORD]:  # the password was right, but it has expired
+                raise VpnError(t("backend.vpn.passwordExpired"))
             if kind == prompts.USERNAME:
                 if not username:
                     no_user.append(prompt)
-                    return None
+                    raise VpnError(t("backend.vpn.needsUsername", name=self.cfg.name))
                 return username
             if kind == prompts.GROUP:
                 return prompts.group_choice(prompt, v.authgroup)
             if kind == prompts.DUO:
                 asked[kind] += 1
                 on_duo()
+                # ocserv shows a RADIUS challenge's text (Duo's menu) as the form's message, before "Password2:"
+                prompt = f"{message}\n{prompt}" if message.strip() else prompt
                 if duo:
                     reply = duo(prompt, asked[kind])
                 else:
@@ -338,10 +366,17 @@ class Vpn:
                 return reply
             if kind in asked:
                 asked[kind] += 1
-                if asked[kind] > 1:
-                    if kind == prompts.PASSWORD:
-                        self.password_refused = True
-                    return None  # rejected once; don't hammer the account
+                if asked[kind] > 1:  # rejected once; don't hammer the account
+                    if self.sms_sent:  # a VPN without a menu fails on "sms": the session signs in again with a code
+                        return None
+                    no = [why for line in message.splitlines() if (why := duo_said_no(line))]
+                    if no:  # Duo said no in its own words, after the right password: it is kept
+                        raise VpnError(t("backend.connect.duoTooSlow") if no[-1] == "timeout"
+                                       else t("backend.vpn.duoDenied"))
+                    if asked[prompts.DUO]:  # no word from Duo: its no, or a password refused by a server that asks
+                        raise VpnError(t("backend.vpn.duoOrPassword"))  # Duo even after a wrong one: neither blamed
+                    self.password_refused = True
+                    raise VpnError(t("backend.vpn.rejectedPassword"))
                 if callable(password):  # asked only now that the VPN wants it (Remember password off)
                     return password() or None
                 return password
@@ -353,7 +388,7 @@ class Vpn:
         if code != 0 or "COOKIE" not in result:
             if unchecked:
                 raise VpnError(t("backend.vpn.certUnchecked", server=unchecked[0], who=self.cfg.who))
-            if any("No SSO handler" in line or "Failed to spawn external browser" in line for line in err):
+            if any("No SSO handler" in line or NO_BROWSER.search(line) for line in err):
                 raise NeedsWebLogin("VPN wants web sign-in")
             if no_user:
                 raise VpnError(t("backend.vpn.needsUsername", name=self.cfg.name))
