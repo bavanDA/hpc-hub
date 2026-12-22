@@ -3,6 +3,7 @@ quick fixes, and full updates, as Linux's and macOS's OpenSSH ControlMaster did 
 
 import asyncio
 import errno
+import io
 import json
 import os
 import secrets
@@ -560,7 +561,8 @@ def test_a_helper_that_cant_start_on_a_full_disk_says_the_disk_is_full(tmp_path,
     def write(fd):
         raise OSError(why, os.strerror(why))
     monkeypatch.setattr(ssh_keeper.os, "fsync", write)
-    monkeypatch.setattr(ssh_keeper, "_spawn_keeper", lambda *a, **kw: None)
+    ended = SimpleNamespace(pid=2**22 + 1, stdin=io.BytesIO(), poll=lambda: 1)
+    monkeypatch.setattr(ssh_keeper.subprocess, "Popen", lambda *a, **kw: ended)
     with pytest.raises(ssh_keeper.SshError) as e:
         ssh_keeper.ensure_keeper(tmp_path / "ssh-keeper.json", wait=0.3)
     assert e.value.args[0].key == said
