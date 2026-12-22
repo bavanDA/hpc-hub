@@ -158,6 +158,10 @@ export function sameItem(a: Item, b: Item): boolean {
   return a.kind !== 'tool' && b.kind !== 'tool' && a.text === b.text && !!a.again === !!b.again && !!a.warn === !!b.warn
 }
 
+/** What copying an item gives when it is not in the page (Rows.tsx): its words, a tool's card as it shows closed. */
+export const itemText = (it: Item): string => it.kind !== 'tool' ? it.text
+  : [it.verb, it.target, ...(it.todos ?? []).map((x) => `\n${x.text}`)].filter(Boolean).join(' ')
+
 /** A note that a hook in Claude's setup refused something (chat_view.py _blocked): "message" when it was your
  * message. The backend marks it, as its words come in the app's language; a backend before that only said it in
  * English, starting with one of these. */

@@ -16,7 +16,7 @@ import { t } from '../../i18n'
 import { openLink, openSystem } from '../app/openLink'
 import type { Spot } from '../chat/paths'
 import { CodeBlock, type Look } from './CodeBlock'
-import { rehypeLines, rehypeMarks, remarkSpots, remarkTidy } from './plugins'
+import { CHAT_REMARK, rehypeLines, rehypeMarks, remarkTidy } from './plugins'
 import { RemoteImage } from './RemoteImage'
 import { imageSource, linkTarget, safeUrl, slug } from './safe'
 import { texDelims } from './tex'
@@ -56,7 +56,7 @@ function MarkdownViewInner({ text, look = 'page', source, lines = false, find = 
   className = '' }: MarkdownProps) {
   const md = useMemo(() => texDelims(text), [text])
   const remark = useMemo((): Options['remarkPlugins'] =>
-    [remarkGfm, remarkMath, remarkTidy, ...(onSpot ? [remarkSpots] : [])], [onSpot])
+    onSpot ? CHAT_REMARK : [remarkGfm, remarkMath, remarkTidy], [onSpot])
   const rehype = useMemo((): Options['rehypePlugins'] => [
     ...(find ? [[rehypeMarks, { query: find }] as [typeof rehypeMarks, { query: string }]] : []),
     ...(lines ? [rehypeLines] : []),

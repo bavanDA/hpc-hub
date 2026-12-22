@@ -4,6 +4,9 @@
 
 import type { Element, ElementContent, Root as HastRoot, Text as HastText } from 'hast'
 import type { Link, Nodes, PhrasingContent, Root, RootContent, Text } from 'mdast'
+import type { Options } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
 
 import { findPaths, spot, type Spot } from '../chat/paths'
 import { splitHits } from '../reader/hits'
@@ -85,11 +88,21 @@ export function remarkSpots() {
   }
 }
 
+/** How an agent's reply is read. */
+export const CHAT_REMARK: NonNullable<Options['remarkPlugins']> = [remarkGfm, remarkMath, remarkTidy, remarkSpots]
+
 const HIT = 'chat-hit rounded-[2px] bg-[rgb(229_165_10/0.4)] text-inherit data-[on]:bg-[rgb(230_97_0/0.6)]'
 
 const classes = (e: Element) => {
   const c = e.properties?.className
   return Array.isArray(c) ? c.map(String) : typeof c === 'string' ? (c as string).split(' ') : []
+}
+
+const isMath = (e: Element) => classes(e).includes('language-math')
+
+/** The texts rehypeMarks looks in, one by one: a match never goes over the end of one. */
+export function textRuns(node: HastRoot | Element): string[] {
+  return node.children.flatMap((c) => c.type === 'text' ? [c.value] : c.type === 'element' && !isMath(c) ? textRuns(c) : [])
 }
 
 /** What you look for (the chat's Ctrl+F), marked wherever there is text, math left alone. */
@@ -100,7 +113,7 @@ export function rehypeMarks(options: { query: string }) {
     const walk = (node: HastRoot | Element) => {
       node.children = node.children.flatMap((c): ElementContent[] => {
         if (c.type === 'element') {
-          if (!classes(c).some((k) => k === 'language-math')) walk(c)
+          if (!isMath(c)) walk(c)
           return [c]
         }
         if (c.type !== 'text') return c.type === 'doctype' ? [] : [c as ElementContent]
