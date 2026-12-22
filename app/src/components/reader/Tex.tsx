@@ -4,11 +4,24 @@ import { useCtx } from './context'
 import { mathFor } from './latex/math'
 
 const rendered = new Map<string, string | null>()  // null: KaTeX can't draw it
+const numbers = new WeakMap<object, number>()
+let last = { text: '', number: 0 }
+/** A number for a paper's macros, in each formula's key: other macros, another picture. Their text is written once for
+ *  each time a paper is read, not for each formula; read again with the same macros, it keeps its pictures. */
+function numberOf(macros: Record<string, string>): number {
+  let n = numbers.get(macros)
+  if (n === undefined) {
+    const text = JSON.stringify(macros)
+    if (text !== last.text) last = { text, number: last.number + 1 }
+    numbers.set(macros, n = last.number)
+  }
+  return n
+}
 
 export function Tex({ tex, display = false }: { tex: string; display?: boolean }) {
   const { doc } = useCtx()
   const src = mathFor(tex, doc.labels)
-  const key = `${display ? 'D' : 'I'}${src}`
+  const key = `${numberOf(doc.macros)}${display ? 'D' : 'I'}${src}`
   let html = rendered.get(key)
   if (html === undefined) {
     try {
