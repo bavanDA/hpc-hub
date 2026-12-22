@@ -54,12 +54,14 @@ unlock() {
   if [ "${LOCKED:-}" = 1 ]; then rmdir "$LOCK" 2>/dev/null; LOCKED=""; fi
 }
 
-g() {  # git in the sync clone; your own name on its commits when git knows it, else HPC Hub's
+g() {  # git in the sync clone; your own name on its commits when git knows it, else HPC Hub's. No hooks of yours: they
+  # are for your work, and one that fails or asks would stop the run (--no-verify below: hooks named in git's settings)
   # a node that can't reach GitHub must not hang a job for good
   if git -C "$TOP" config user.email >/dev/null 2>&1; then
-    timeout "${HPCHUB_GIT_TIME:-120}" git -C "$TOP" "$@"
+    timeout "${HPCHUB_GIT_TIME:-120}" git -C "$TOP" -c core.hooksPath=/dev/null "$@"
   else
-    timeout "${HPCHUB_GIT_TIME:-120}" git -C "$TOP" -c user.name="HPC Hub" -c user.email="hpc-hub@localhost" "$@"
+    timeout "${HPCHUB_GIT_TIME:-120}" git -C "$TOP" -c core.hooksPath=/dev/null -c user.name="HPC Hub" \
+      -c user.email="hpc-hub@localhost" "$@"
   fi
 }
 
@@ -70,7 +72,7 @@ event() {  # event <kind> <job> <text>: one line in events.log (committed with t
 commit() {  # commit <message>: what changed in the run's folder; nothing changed is fine
   g add -A -- "$R" || return 1
   g diff --cached --quiet && return 0
-  g -c commit.gpgsign=false commit -q -m "$1"  # nobody is there to unlock a signing key
+  g -c commit.gpgsign=false commit -q --no-verify -m "$1"  # nobody is there to unlock a signing key
 }
 
 pull() {  # the others' claims, events and notes. 1 when git didn't answer
@@ -98,7 +100,7 @@ sync_push() {  # push this clone's commits, pulling first when someone else push
   i=0
   while [ "$i" -lt 5 ]; do
     i=$((i + 1))
-    g push -q >/dev/null 2>&1 && return 0
+    g push -q --no-verify >/dev/null 2>&1 && return 0
     pull || return 1
     pause
   done
@@ -106,7 +108,7 @@ sync_push() {  # push this clone's commits, pulling first when someone else push
 }
 
 push_or_drop() {  # the last commit (a claim) goes out now, or it is taken back: 0 pushed, 1 taken back
-  g push -q >/dev/null 2>&1 && return 0
+  g push -q --no-verify >/dev/null 2>&1 && return 0
   g reset -q --hard HEAD~1
   return 1
 }

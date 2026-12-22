@@ -339,3 +339,16 @@ def test_a_project_cloned_in_part_gets_its_fix_proposed(w, kind):
     watch(w)
     assert {"fix.txt", "big/data.txt", "keep.txt"} <= set(files_proposed(w))
     assert git("--git-dir", str(w.hub), "diff", "--name-status", "main", FIX).split() == ["A", "fix.txt"]
+
+
+def test_a_hook_of_yours_that_fails_does_not_stop_the_runs_own_notes(w):
+    hooks = w.tmp / "your-hooks"
+    hooks.mkdir()
+    for name in ("pre-commit", "commit-msg", "pre-push", "pre-rebase"):
+        (hooks / name).write_text("#!/bin/sh\nexit 1\n")
+        (hooks / name).chmod(0o755)
+    fails_on(w, "bouchet")
+    git("config", "--file", str(w.home("wulver") / ".gitconfig"), "core.hooksPath", str(hooks))
+    agent_does(w, agent_fixes="")
+    watch(w)
+    assert "fix.txt" in files_proposed(w) and [e[3] for e in w.events("proposed")] == ["g00"]
