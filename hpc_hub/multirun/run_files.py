@@ -38,7 +38,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..agents.ask_all import headless, shell_path
-from ..agents.catalog import BY_ID, CLAUDE, CODEX, CODEX_NOTE, CODEX_NOTE_SET
+from ..agents.catalog import BY_ID, CLAUDE, CODEX, CODEX_NOTE, CODEX_NOTE_SET, Agent
 from ..compute import limits, slurm_args
 from ..core.config import AgentSettings, ComputeProfile
 from ..core.text import t
@@ -68,12 +68,12 @@ WATCH_TIME = "1-00:00:00"  # the watcher job's time when the cluster's longest i
 SCRON_TIME = "01:30:00"  # one look from scrontab: an agent's fix may take up to an hour (watch.sh)
 # what the watcher's Claude may do without asking (nobody is there to answer): commands that take no file to read or
 # write, to look at jobs. Reading and changing files it does with Claude's accept-edits mode, which reaches only the
-# folder it runs in (its own copy of the project, a git worktree on a fix branch) and its own folder ($OUT, given with
+# folder it runs in (its own copy of the project) and its own folder ($OUT, given with
 # --add-dir). It commits nothing: watch.sh commits what it leaves and proposes that to you. Left out, as each reads or
 # writes a path it is given: Read, Edit and Write listed bare (every path), cat, head, tail, ls and grep, git add
 # (--pathspec-from-file), git commit (-F, --template), git log and git diff (--output), and sacct (--file). No git
-# status: Claude runs that unasked in the copy, where it can make no repository (CLAUDE_DENIED) and git starts no file
-# monitor (watch.sh). No git pull or push, no sbatch or scancel: the watcher does those.
+# status: Claude runs that unasked, but the copy has no repository and it can make none (CLAUDE_DENIED). No git pull or
+# push, no sbatch or scancel: the watcher does those.
 CLAUDE_TOOLS = "Bash(scontrol show:*),Bash(squeue:*)"
 # what it may never change, even where it may edit: git's own files, there and in any folder below (hooks run on the
 # next commit), the settings and instructions an agent loads in that folder, and what makes a code host or an editor
@@ -89,7 +89,9 @@ CLAUDE_DENIED = ",".join(f"Edit(./{path})" for path in (".git", ".git/**", "**/.
                                                         *CONTROL_FILES))
 # and only HPC Hub's own settings: none of yours (~/.claude/settings.json allow rules would widen the list above),
 # none of the project's, and no MCP servers
-CLAUDE_ALONE = "--setting-sources '' --strict-mcp-config"
+# and only these of its tools: to read and change files, and the commands above. No worktrees, scheduled or remote
+# runs, workflows, subagents or web
+CLAUDE_ALONE = "--setting-sources '' --strict-mcp-config --tools Bash,Read,Edit,Write,Glob,Grep"
 # Codex's own workspace-write sandbox reads every file you can read, and writes in /tmp. The watcher's Codex gets a
 # permissions profile (Codex's [permissions]) instead: it reads the system's own folders, its copy of the project and
 # $OUT, writes in the last two only, and has no network. None of your Codex settings apply (a sandbox_mode there would
@@ -291,10 +293,23 @@ AGENT_HEAD = ("#!/bin/sh", "# HPC Hub: the run's watcher agent on one prompt (ag
               'export PATH="$HOME/.local/bin:$PATH"')
 
 
+def _program(command: str, agent: Agent) -> str:
+    """The agent's program from the command in its settings, a shell word. Only the program: an argument there (a
+    sandbox flag, more allowed tools) is for the chats you watch, and could undo what holds the watcher's agent. When
+    it isn't the agent's own program (env, npx, a shell), the agent's usual name."""
+    try:
+        first = (shlex.split(command) or [""])[0]
+    except ValueError:  # quiet: a quote left open: no program can be read from it
+        first = ""
+    if "=" in first or agent.id not in first.rpartition("/")[2]:
+        return agent.id
+    return shell_path(first) if first.startswith("~/") else shlex.quote(first)
+
+
 def _watcher_codex(s: AgentSettings) -> str:
     """Codex on the prompt in "$1" (on its stdin), in CODEX_SANDBOX. Not ask_all.headless: that one works in your
     folders with your settings, and its -s workspace-write would turn the profile off."""
-    base = s.command.strip() or CODEX.id
+    base = _program(s.command, CODEX)
     args = [base, "--no-daemon", "exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", '"$@"',
             "-c", shlex.quote('web_search="disabled"')]
     for name in CODEX_OFF:
@@ -317,7 +332,7 @@ def agent_script(agent_id: str, settings: AgentSettings) -> str:
         return "\n".join([*AGENT_HEAD, _watcher_codex(settings), ""])
     s = replace(settings, mode="acceptEdits") if agent is CLAUDE else settings
     if agent is CLAUDE:
-        s = replace(s, command=f"{(s.command or 'claude').strip()} {CLAUDE_ALONE} --allowedTools "
+        s = replace(s, command=f"{_program(s.command, CLAUDE)} {CLAUDE_ALONE} --allowedTools "
                                f"{shlex.quote(CLAUDE_TOOLS)} --disallowedTools {shlex.quote(CLAUDE_DENIED)}")
     return "\n".join([*AGENT_HEAD, headless(agent, s, '"$1"'), ""])
 

@@ -487,13 +487,13 @@ def test_the_agent_is_told_its_folders_by_their_real_names(w, tmp_path):
     watch(w, HOME=str(link))
     [prompt] = w.prompts("wulver")
     real = w.base("wulver").resolve()
-    assert f"worktree), {real}/fix/g00," in prompt and f"to {real}/agent-out/note.md" in prompt
+    assert f"files, {real}/fix/g00," in prompt and f"to {real}/agent-out/note.md" in prompt
     assert (w.fake("wulver") / "prompts" / "1.out").read_text().strip() == f"{real}/agent-out"
 
 
 def test_a_commit_the_agent_made_itself_is_not_pushed_as_it_was(w):
     (w.fake("wulver") / "agent-script").write_text(
-        "mkdir -p .github/workflows; echo 'on: push' > .github/workflows/x.yml; git add -A\n"
+        "mkdir -p .github/workflows; echo 'on: push' > .github/workflows/x.yml; git init -q .; git add -A\n"
         "git -c user.name=a -c user.email=a@b commit -qm mine\n")
     fails_on(w, "bouchet")
     agent_does(w, agent_fixes="")

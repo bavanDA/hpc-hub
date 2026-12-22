@@ -70,7 +70,7 @@ event() {  # event <kind> <job> <text>: one line in events.log (committed with t
 commit() {  # commit <message>: what changed in the run's folder; nothing changed is fine
   g add -A -- "$R" || return 1
   g diff --cached --quiet && return 0
-  g commit -q -m "$1"
+  g -c commit.gpgsign=false commit -q -m "$1"  # nobody is there to unlock a signing key
 }
 
 pull() {  # the others' claims, events and notes. 1 when git didn't answer

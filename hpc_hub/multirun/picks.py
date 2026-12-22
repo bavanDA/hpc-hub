@@ -106,21 +106,27 @@ def cleaned(picks: object) -> list[dict]:
             for n, p in enumerate(ordered, 1)]
 
 
-def load(cluster: str, folder: str, path: Path | None = None) -> list[dict]:
-    """The picks for the project at folder on cluster, or for the nearest folder above it that has some (the agent
-    may run hpchub in a subfolder). [] when there are none."""
+def project(cluster: str, folder: str, path: Path | None = None) -> tuple[str, list[dict]]:
+    """The project you picked clusters for that folder on cluster is in (the agent may run hpchub in a subfolder): its
+    folder as HPC Hub kept it, and its picks. ("", []) when there is none."""
     saved = load_all(path)
-    at = folder.rstrip("/") or "/"
+    at = posixpath.normpath(folder) if folder else "/"
     while True:
         got = saved.get(key(cluster, at))
         if got:
             try:
-                return cleaned(got)
+                return at, cleaned(got)
             except ValueError:  # quiet: a hand-edited entry that isn't picks: as if none were kept
-                return []
-        if at in ("/", "", "."):
-            return []
+                return "", []
+        if at in ("/", "", ".") or not at.startswith("/"):
+            return "", []
         at = posixpath.dirname(at) or "/"
+
+
+def load(cluster: str, folder: str, path: Path | None = None) -> list[dict]:
+    """The picks for the project at folder on cluster, or for the nearest folder above it that has some. [] when
+    there are none."""
+    return project(cluster, folder, path)[1]
 
 
 def save(cluster: str, folder: str, picks: object, path: Path | None = None) -> list[dict]:

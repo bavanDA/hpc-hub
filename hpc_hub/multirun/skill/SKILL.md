@@ -36,7 +36,7 @@ How a run works:
   branch, and the job waits: tell the user to review and merge it. Once merged, the job opens again; closed, it gives
   up. The repository's own checks (GitHub Actions) may run on that branch as soon as it is pushed, before the review:
   say so when the repository has some. The proposal never changes their files (`.github` and the like) or files for
-  agents. The agent reads and writes only its copy of the project and its own folder. Codex does that in its own
+  agents, and submodules can't be changed. The agent reads and writes only its copy of the project and its own folder. Codex does that in its own
   sandbox: on a cluster where that does not work it does not start, the job gives up, and its log says why (pick
   Claude there). An opened job goes into the queue on the agent's cluster at once, and on the others when HPC Hub visits them
   (every 5 minutes while it is open) or when a job of the run starts or ends there.
@@ -91,8 +91,9 @@ When the user asks you to copy a file or folder to or from another cluster:
 
 1. Run `hpchub clusters` to see the connected cluster ids.
 2. Run `hpchub ls '{"cluster": "<target>", "path": ""}'` to see the user's storage folders (home, scratch,
-   project) on that cluster, or give a `"path"` to list one folder. On another cluster, a folder outside this
-   project's folder there is listed only after the user says yes in HPC Hub.
+   project) on that cluster, or give a `"path"` to list one folder. On another cluster, only the
+   folder the user picked for this project in the Clusters window is listed at once; any other needs their yes in
+   HPC Hub.
 3. Run `hpchub copy '{"path": "<file-or-folder>", "to": "<target>", "into": "<dest-folder>", "how": "auto", "wait": true}'`.
    - `"from"` is the cluster you run on unless you name another; set `"from": "<other>"` and `"to": "<here>"` to
      pull files here.

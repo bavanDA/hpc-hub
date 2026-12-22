@@ -407,3 +407,34 @@ def test_the_watchers_codex_reads_and_writes_only_its_copy_and_its_own_folder(tm
 def test_the_watchers_codex_never_starts_without_its_sandbox(tmp_path, flag):
     res, args, _, _ = _watcher_codex(tmp_path, flag)
     assert res.returncode == 1 and args is None and "HPC Hub did not start Codex" in res.stderr
+
+
+@pytest.mark.parametrize("command", [
+    "codex --dangerously-bypass-approvals-and-sandbox", "codex -s danger-full-access", "codex --add-dir / --yolo",
+    "env X=1 codex -s danger-full-access", "X=1 codex", "npx codex", "bash -c 'codex'", "codex 'open quote"])
+def test_nothing_of_the_command_but_its_program_reaches_the_watchers_codex(tmp_path, command):
+    res, args, log, _ = _watcher_codex(tmp_path / "a", command=command)
+    assert res.returncode == 0, res.stderr
+    _, usual, usual_log, _ = _watcher_codex(tmp_path / "b")
+    here = str(tmp_path / "a")
+    assert [a.replace(here, str(tmp_path / "b")) for a in args] == usual
+    assert (log / "calls").read_text().replace(here, str(tmp_path / "b")) == (usual_log / "calls").read_text()
+
+
+def test_the_watchers_program_may_be_anywhere(tmp_path):
+    for command, word in (("'/opt/a b/codex' -s x", "'/opt/a b/codex'"), ("/opt/codex", "/opt/codex"),
+                          ("~/bin/codex-beta", '"$HOME"/bin/codex-beta')):
+        text = run_files.agent_script("codex", AgentSettings(command=command))
+        assert f"{word} --no-daemon exec" in text and f"$({word} sandbox" in text, command
+
+
+@pytest.mark.parametrize("extra", ["--dangerously-skip-permissions", "--allowedTools Bash", "--add-dir /",
+                                   "--settings /tmp/x.json", "--mcp-config /tmp/x.json"])
+def test_nothing_of_the_command_but_its_program_reaches_the_watchers_claude(extra):
+    assert run_files.agent_script("claude", AgentSettings(command=f"claude {extra}")) == run_files.agent_script(
+        "claude", AgentSettings(command="claude"))
+
+
+def test_the_watchers_claude_has_only_the_tools_it_needs(tmp_path):
+    args, _, _, _ = _watcher_claude(tmp_path)
+    assert _after(args, "--tools") == ["Bash,Read,Edit,Write,Glob,Grep"]

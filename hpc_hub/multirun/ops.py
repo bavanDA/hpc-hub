@@ -146,7 +146,7 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         f'if [ "$private" = yes ]; then mkdir -p "$S/{reports}" && '
         f"printf '%s\\n' {shlex.quote(str(t('backend.multirun.reportsReadme')))} > \"$S/{reports}/README.md\"; fi",
         f'git -C "$S" add -A -- {run_files.folder(rid)} && {{ git -C "$S" diff --cached --quiet || '
-        f'git -C "$S" $who commit -q -m "Run {rid}"; }} || fail sync',
+        f'git -C "$S" $who -c commit.gpgsign=false commit -q -m "Run {rid}"; }} || fail sync',
         f'out=$(git -C "$S" push -q -u origin {run_files.BRANCH} 2>&1) || fail push "$out"',
         "echo ok=yes",
     ]) + "\n"

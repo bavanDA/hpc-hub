@@ -9,7 +9,7 @@ import pytest
 
 from hpc_hub.compute.limits import Limits
 from hpc_hub.core.config import ComputeProfile
-from hpc_hub.multirun import handlers, plan, run_files, visits
+from hpc_hub.multirun import handlers, picks, plan, run_files, visits
 from hpc_hub.multirun.mailbox import Request
 
 RUN = {"id": "r3fa91c", "project": "proj", "created": 1700000000,
@@ -104,6 +104,7 @@ class World:
 def world(monkeypatch, tmp_path):
     w = World()
     monkeypatch.setattr(visits, "FILE", tmp_path / "turbo-runs.json")  # never the real ~/.config/hpc-hub
+    monkeypatch.setattr(picks, "PICKS_FILE", tmp_path / "cluster-picks.json")
     monkeypatch.setattr(handlers, "_a", lambda name: w.modules[name])
     monkeypatch.setattr(handlers, "still_waiting", lambda ssh, rid: True)
     return w
@@ -341,7 +342,6 @@ def test_stop_from_the_app_asks_too(world):
 
 @pytest.fixture
 def picked(tmp_path, monkeypatch):
-    from hpc_hub.multirun import picks
     monkeypatch.setattr(picks, "PICKS_FILE", tmp_path / "cluster-picks.json")  # never the real settings
     picks.save("wulver", "/home/jdoe/proj", [
         {"id": "yale", "rank": 1, "folder": "~/work/proj", "account": "pi_jdoe", "qos": "", "agent": "codex"},
@@ -655,7 +655,9 @@ def test_listing_another_cluster_outside_the_project_asks_first(clusters, monkey
     from hpc_hub.files import remote_fs
 
     monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [remote_fs.Entry("results", "d", 0, 0)])
-    # the project's own folder there (where setup puts it: ~/proj) and anything on its own cluster: no question
+    # the folder of a project you picked clusters for (where setup puts it: ~/proj) and anything on its own cluster:
+    # no question
+    picks.save("wulver", "/home/jdoe/proj", [{"id": "wulver"}, {"id": "yale"}])
     assert _ask(clusters, "ls", {"cluster": "yale", "path": "~/proj/results"})["ok"]
     assert _ask(clusters, "ls", {"path": "/scratch/groupA/jdoe"})["ok"] and clusters.asked == []
     got = _ask(clusters, "ls", {"cluster": "yale", "path": "/scratch/groupB/other"})
@@ -664,3 +666,38 @@ def test_listing_another_cluster_outside_the_project_asks_first(clusters, monkey
     clusters.yes = False
     got = _ask(clusters, "ls", {"cluster": "yale", "path": "/scratch/groupB/other"})
     assert not got["ok"] and len(clusters.asked) == 2
+
+
+@pytest.mark.parametrize("args, cwd", [
+    ({"folder": "/home/jdoe/x/../../.."}, "/home/jdoe/proj"),
+    ({"folder": "/home/jdoe/x/../../../scratch/groupB"}, "/home/jdoe/proj"),
+    ({"folder": "/home/jdoe/."}, "/home/jdoe/proj"),
+    ({"folder": "/scratch/groupB"}, "/home/jdoe/proj"),
+    ({}, "/scratch/groupB/other"),
+    ({}, "/home/jdoe"),
+    ({}, "/"),
+], ids=["root", "dots", "home", "elsewhere", "cwd", "cwd-home", "cwd-root"])
+@pytest.mark.parametrize("home", ["/home/jdoe", "/scratch", "/"])
+def test_the_request_never_says_which_folders_need_no_question(clusters, monkeypatch, args, cwd, home):
+    from hpc_hub.files import remote_fs
+
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [remote_fs.Entry("results", "d", 0, 0)])
+    picks.save("wulver", "/home/jdoe/proj", [{"id": "wulver"}, {"id": "yale", "folder": "~/work/proj"}])
+    for path in ("/scratch/groupB/other", "~/thesis", "~"):
+        n = len(clusters.asked)
+        handlers.handle(Request("a1", "ls", {"cluster": "yale", "path": path, **args}, cwd, 1700000000.0, home=home),
+                        "wulver", clusters.ctx)
+        assert len(clusters.asked) == n + 1, path
+    n = len(clusters.asked)
+    got = _ask(clusters, "ls", {"cluster": "yale", "path": "~/work/proj/results"}, cwd="/home/jdoe/proj/sub")
+    assert got["ok"] and len(clusters.asked) == n
+
+
+@pytest.mark.parametrize("folder", ["~", "/home", "/"])
+def test_your_whole_home_is_never_a_projects_folder(clusters, monkeypatch, folder):
+    from hpc_hub.files import remote_fs
+
+    monkeypatch.setattr(remote_fs, "list_dir", lambda ssh, p: [])
+    picks.save("wulver", "/home/jdoe/proj", [{"id": "wulver"}, {"id": "yale", "folder": folder}])
+    _ask(clusters, "ls", {"cluster": "yale", "path": "~/thesis"})
+    assert len(clusters.asked) == 1

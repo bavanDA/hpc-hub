@@ -455,18 +455,22 @@ def _assert_safe_agent_path(real: str, home: str, *, allow_home_root: bool) -> N
         raise ValueError(t("backend.multirun.mailbox.wholeHome", path=clean))
 
 
-def _project_folders(req: Request, cid: str, target: str, ssh) -> list[str]:
-    """The project's folders on cluster target, as they really are there: where setup puts it (picks.folder_on) and
-    the one you picked for it in the chat's Clusters window. One that can't be resolved is left out."""
-    named = [folder_on(target, cid, str((req.args or {}).get("folder") or req.cwd), req.home)]
-    named += [str(p["folder"]) for p in _picked(req, cid) if p.get("id") == target and p.get("folder")]
-    out = []
-    for f in dict.fromkeys(named):
-        try:
-            out.append(_canonical(ssh, remote_fs.expand(ssh, f), existing=False))
-        except ValueError:  # quiet: that one just isn't a folder the agent may see without asking
-            continue
-    return out
+def _project_folders(req: Request, cid: str, target: str, ssh, here) -> list[str]:
+    """The project's folder on cluster target, as it really is there, when HPC Hub itself knows it: from the clusters
+    you picked for this project in the chat's Clusters window (the folder picked there, else the same place under
+    home). The request only says which of your projects it is about, never a folder: the agent writes the request, its
+    folder, cwd and home too. Your home, and anything above it, is never a project's folder. here: cid's SSH."""
+    top, picked = picks.project(cid, str((req.args or {}).get("folder") or req.cwd))
+    mine = next((p for p in picked if p.get("id") == target), None)
+    if mine is None:
+        return []
+    named = str(mine.get("folder") or "") or folder_on(target, cid, top, remote_fs.home(here))
+    try:
+        real = _canonical(ssh, remote_fs.expand(ssh, named), existing=False)
+        home = _canonical(ssh, remote_fs.home(ssh), existing=False)
+    except ValueError:  # quiet: then it just isn't a folder the agent may see without asking
+        return []
+    return [] if (home + "/").startswith(real.rstrip("/") + "/") else [real]
 
 
 def ls_files(req: Request, cid: str, ctx: Context) -> dict:
@@ -485,8 +489,8 @@ def ls_files(req: Request, cid: str, ctx: Context) -> dict:
     _assert_safe_agent_path(expanded, home, allow_home_root=True)
     real = _canonical(s.ssh, expanded, existing=True)
     _assert_safe_agent_path(real, home, allow_home_root=True)
-    if target != cid:  # another cluster, where the agent has no shell: its project folder there, else your yes
-        folders = _project_folders(req, cid, target, s.ssh)
+    if target != cid:  # another cluster, where the agent has no shell: the folder you picked there, else your yes
+        folders = _project_folders(req, cid, target, s.ssh, ctx.sessions()[cid].ssh)
         if not any(real == f or real.startswith(f.rstrip("/") + "/") for f in folders):
             _asked(req, cid, ctx, t("backend.multirun.mailbox.lsTitle"),
                    t("backend.multirun.mailbox.lsText", path=real, cluster=s.cfg.name,

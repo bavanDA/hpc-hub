@@ -5,8 +5,8 @@
 #  2. a job another cluster started and never spoke of again, long after its time limit: taken as failed
 #  3. a job that failed, here or elsewhere: the agent reads the end of its output and fixes it (fix_tries at most for
 #     each job). A fix of its size only (more memory or time) opens the job again on every cluster, and goes into the
-#     queue here at once. A fix of the code never goes into your branch: the agent works in a copy of the project (a
-#     git worktree) on a branch of its own, and HPC Hub proposes it to you as a pull request. Nothing
+#     queue here at once. A fix of the code never goes into your branch: the agent works in a copy of the project's
+#     files, and HPC Hub proposes what it changed to you as a pull request, from a branch of its own. Nothing
 #     the agent changed in the code runs on a cluster until you merged it. The checks your repository has on GitHub
 #     may run on the proposal's branch as soon as it is there; the agent can't change those (NEVER_PROPOSED)
 #  4. a proposed fix you merged goes out like any fix; one you closed gives the job up
@@ -36,8 +36,11 @@ export PATH="$HOME/.local/bin:$PATH"  # gh, where HPC Hub's setup finds it
 # what a fix may change of a job's size. The queue, account and priority are each cluster's own
 SIZES='^--(mem|mem-per-cpu|time|cpus-per-task|ntasks|nodes|tmp)=[A-Za-z0-9:._-]+$'
 # what looks like a private key or an access token: never in what goes to GitHub
-KEYS='-----BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50}|AKIA[0-9A-Z]{16}'
+KEYS='-----BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50}|A(KI|SI)A[0-9A-Z]{16}'
 KEYS="$KEYS|sk-(ant|proj)-[A-Za-z0-9_-]{20}|xox[abprs]-[A-Za-z0-9-]{10}|glpat-[A-Za-z0-9_-]{20}|hf_[A-Za-z0-9]{30}"
+KEYS="$KEYS|sk-svcacct-[A-Za-z0-9_-]{20}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50}"
+KEYS="$KEYS|eyJ[A-Za-z0-9_-]{10,}[.]eyJ[A-Za-z0-9_-]{10,}[.]"
+BIGGEST=20  # MB of changes a proposal may hold
 if [ -f "$BASE/stopped" ]; then say "this run's watcher has stopped"; exit 0; fi
 trap 'unlock' EXIT
 now > "$BASE/last-look"
@@ -52,26 +55,44 @@ agent() {  # agent <prompt file> <log name> <folder>: run the agent in folder (i
   # time limit. It may write there and in $OUTD only
   rm -rf "$OUTD"
   mkdir -p "$OUTD/opts"
-  # git, in what the agent runs, starts no file monitor a config names and uses no repository without a .git (git 2.31+)
+  # git, in what the agent runs, reads none of your settings, starts no file monitor and looks for no repository above
+  # the copy, which has none (git 2.31+ for the settings)
   ( cd "$3" && OUT=$OUTD && export OUT && export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor \
-      GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=safe.bareRepository GIT_CONFIG_VALUE_1=explicit &&
+      GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=safe.bareRepository GIT_CONFIG_VALUE_1=explicit \
+      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$BASE/fix" &&
     timeout "${HPCHUB_AGENT_TIME:-3600}" sh "$BASE/agent.sh" "$1" ) </dev/null > "$BASE/logs/$2.log" 2>&1
-  a_code=$?
-  # only a plain file is its note, and only a real folder its sizes: a link could name any file of yours
-  if [ -L "$OUTD/note.md" ] || [ ! -f "$OUTD/note.md" ]; then
-    mv -f "$OUTD/note.md" "$OUTD/not-a-note" 2>/dev/null
-  elif grep -qaE -e "$KEYS" "$OUTD/note.md"; then
-    echo "(The agent's note is left out: it holds what looks like a key or an access token.)" > "$OUTD/note.md"
-  fi
-  if [ -L "$OUTD/opts" ]; then mv -f "$OUTD/opts" "$OUTD/not-opts"; fi
-  return "$a_code"
 }
 
-note_in() {  # the agent's note (note.md) into the shared notes, under the lock
-  if [ ! -f "$OUTD/note.md" ] || [ -L "$OUTD/note.md" ] || [ ! -s "$OUTD/note.md" ]; then return 0; fi
+take() {  # take <name in $OUTD> <file> <KB>: a plain file of the agent's, smaller than that, copied out of its reach.
+  # Never what a link names (cp -P), and the copy is what is checked and used from then on
+  [ -n "$(find "$OUTD/$1" -prune -type f -size "-$3k" 2>/dev/null)" ] || return 1
+  timeout 60 cp -RP "$OUTD/$1" "$2" 2>/dev/null && [ -f "$2" ] && [ ! -L "$2" ]
+}
+
+take_all() {  # take_all: the agent's note and sizes for $JOB, once, into $taken. Nothing reads $OUTD after this
+  rm -rf "$taken"
+  mkdir -p "$taken/opts" || return 1
+  if take note.md "$taken/note.md" 200; then
+    if grep -qaE -e "$KEYS" "$taken/note.md"; then
+      echo "(The agent's note is left out: it holds what looks like a key or an access token.)" > "$taken/note.md"
+    fi
+  else
+    rm -rf "$taken/note.md"
+    if [ -e "$OUTD/note.md" ] || [ -L "$OUTD/note.md" ]; then
+      echo "(The agent's note is left out: it is not a plain file, or too big.)" > "$taken/note.md"
+    fi
+  fi
+  if [ -L "$OUTD/opts" ]; then return 0; fi
+  for j in $JOBS; do
+    take "opts/$j" "$taken/opts/$j" 64 || rm -rf "$taken/opts/$j"
+  done
+}
+
+note_in() {  # the agent's note into the shared notes, under the lock
+  if [ ! -s "$taken/note.md" ]; then return 0; fi
   { echo; echo "## $(date -u +%Y-%m-%dT%H:%M:%SZ) $AGENT on $CL"; echo
-    sed 's/^## /### /' "$OUTD/note.md"; } >> "$R/notes.md"
-  rm -f "$OUTD/note.md"
+    sed 's/^## /### /' "$taken/note.md"; } >> "$R/notes.md"
+  rm -f "$taken/note.md"
 }
 
 opts_in() {  # opts_in <job> <folder>: the sizes the agent wrote in folder for the job (and for the others, when fixes
@@ -87,7 +108,7 @@ opts_in() {  # opts_in <job> <folder>: the sizes the agent wrote in folder for t
   done
 }
 
-pg() {  # git (give -C <folder>) for the project and the agent's copy; your name on commits when git knows it
+pg() {  # pg -C "$PROJECT" ...: git in your project, with your settings. Never on the agent's copy: that is cg
   if git config user.email >/dev/null 2>&1; then
     timeout "${HPCHUB_GIT_TIME:-120}" git "$@" </dev/null
   else
@@ -95,9 +116,69 @@ pg() {  # git (give -C <folder>) for the project and the agent's copy; your name
   fi
 }
 
-copy_for_fix() {  # copy_for_fix <folder> <branch> <commit>: a worktree of the project on a new branch, for the agent
-  drop_copy "$1" -d "$2"  # what an earlier look that stopped half way left
-  mkdir -p "$(dirname "$1")" && pg -C "$PROJECT" worktree add -q -b "$2" "$1" "$3" >/dev/null 2>&1
+# -- the agent's copy of the project ($wt) --
+# The agent could write any file there, and git runs programs that its settings, attributes and hooks name (filters,
+# diff and merge drivers, monitors, signing) in the folder it works on: one of yours that is a script of the project,
+# or python -m <a module>, would run the agent's version of it. So git works on the copy only as cg: with a repository
+# of HPC Hub's own ($wtg, out of the agent's reach), its settings written here, none of yours read, and an environment
+# with nothing in it that git doesn't need. Files go in and out byte for byte. The copy itself has no repository.
+
+clean_git() {  # git with no settings but those of the repository it is given
+  ( cd / && timeout "${HPCHUB_GIT_TIME:-120}" env -i PATH="$PATH" \
+      ${LD_LIBRARY_PATH:+"LD_LIBRARY_PATH=$LD_LIBRARY_PATH"} ${GIT_EXEC_PATH:+"GIT_EXEC_PATH=$GIT_EXEC_PATH"} \
+      HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LC_ALL=C \
+      GIT_AUTHOR_NAME="$my_name" GIT_AUTHOR_EMAIL="$my_email" GIT_COMMITTER_NAME="$my_name" \
+      GIT_COMMITTER_EMAIL="$my_email" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+      GIT_NO_LAZY_FETCH=1 GIT_CONFIG_GLOBAL=/dev/null git "$@" ) </dev/null
+}
+
+cg() {  # git on the agent's copy: the only way to it
+  clean_git --git-dir="$wtg" --work-tree="$wt" "$@"
+}
+
+drop_copy() {  # the agent's copy of the project and the repository HPC Hub made for it
+  rm -rf "$wt" "$wtg"
+}
+
+copy_for_fix() {  # copy_for_fix <commit>: the project's files at that commit in $wt, and $wtg to see what changes
+  drop_copy  # what an earlier look that stopped half way left
+  my_name=$(git -C "$PROJECT" config user.name 2>/dev/null)
+  my_email=$(git -C "$PROJECT" config user.email 2>/dev/null)
+  if [ -z "$my_name" ] || [ -z "$my_email" ]; then my_name="HPC Hub"; my_email="hpc-hub@localhost"; fi
+  c_git=$(cd "$PROJECT" && cd "$(git -C "$PROJECT" rev-parse --git-common-dir)" && pwd -P) || return 1
+  case "$(git -C "$PROJECT" rev-parse --show-object-format 2>/dev/null)" in
+    sha256) c_format=--object-format=sha256 ;;
+    *) c_format=-q ;;
+  esac
+  mkdir -p "$wt" "$wtg" && clean_git init -q --bare --template= "$c_format" "$wtg" >/dev/null 2>&1 || return 1
+  cg config core.bare false && cg config core.fsmonitor false && cg config core.hooksPath /dev/null &&
+    cg config core.quotePath false && cg config gc.auto 0 && cg config maintenance.auto false || return 1
+  for k in filemode symlinks ignorecase precomposeunicode; do  # what your file system can do, as your clone has it
+    v=$(git -C "$PROJECT" config --bool "core.$k" 2>/dev/null)
+    case "$v" in true|false) cg config "core.$k" "$v" || return 1 ;; esac
+  done
+  mkdir -p "$wtg/info" "$wtg/objects/info" || return 1
+  # over every .gitattributes: no filter, driver or conversion
+  echo "* -text -ident -filter -diff -merge -working-tree-encoding" > "$wtg/info/attributes" || return 1
+  v=$(git -C "$PROJECT" config --path core.excludesFile 2>/dev/null) || v="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
+  cat "$c_git/info/exclude" "$v" > "$wtg/info/exclude" 2>/dev/null  # what you never add
+  if [ -f "$c_git/shallow" ]; then cp "$c_git/shallow" "$wtg/shallow" || return 1; fi
+  echo "$c_git/objects" > "$wtg/objects/info/alternates" || return 1  # your project's commits, only read
+  if ! files_out "$1"; then
+    # a clone without all its files (--filter): git gets them as it makes a copy of its own
+    mkdir -p "$wtg/full" || return 1
+    ( export GIT_INDEX_FILE="$wtg/full-index"
+      pg -C "$PROJECT" -c core.hooksPath=/dev/null --work-tree="$wtg/full" read-tree -m -u "$1" ) >/dev/null 2>&1
+    rm -rf "$wtg/full" "$wtg/full-index"
+    files_out "$1" || return 1
+  fi
+  # a file system that drops the x of a script would show every script as changed
+  cg diff-files --quiet >/dev/null 2>&1 || cg config core.filemode false
+}
+
+files_out() {  # files_out <commit>: its files into the copy
+  cg update-ref --no-deref HEAD "$1" >/dev/null 2>&1 && cg read-tree "$1" >/dev/null 2>&1 &&
+    cg checkout-index -q -f -u -a >/dev/null 2>&1
 }
 
 # what is never part of a proposal, even when the agent changed it, whatever the case of its letters: git attributes,
@@ -111,71 +192,95 @@ NEVER_PROPOSED="$NEVER_PROPOSED .gitea/** .forgejo/** .cirrus.yml azure-pipeline
 NEVER_PROPOSED="$NEVER_PROPOSED bitbucket-pipelines.yml appveyor.yml .appveyor.yml Jenkinsfile"
 NEVER_PROPOSED="$NEVER_PROPOSED .pre-commit-config.yaml .husky/** **/.vscode/** **/.devcontainer/**"
 
-wg() {  # git on the agent's copy ($wt), with the repository it was made with ($wgd), whatever its .git file says
-  # now, and with no hooks or file monitor: the agent could write any file there
-  pg --git-dir="$wgd" --work-tree="$wt" -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
+no_repositories_in_copy() {  # git looks into a repository inside the copy and runs what its settings name, and the
+  # copy was made without any: one there now is the agent's. Its .git goes, its files stay
+  find "$wt" -mindepth 1 -name '.[gG][iI][tT]' -prune -exec rm -rf {} + 2>/dev/null
+  [ -z "$(find "$wt" -mindepth 1 -name '.[gG][iI][tT]' -prune 2>&1)" ]
 }
 
-drop_copy() {  # drop_copy <folder> [-d <branch>]: the agent's worktree goes; its branch stays (a proposal) or goes too
-  pg -C "$PROJECT" -c core.fsmonitor=false worktree remove --force "$1" >/dev/null 2>&1 || rm -rf "$1"
-  pg -C "$PROJECT" worktree prune >/dev/null 2>&1
-  if [ "${2:-}" = -d ]; then pg -C "$PROJECT" branch -D "$3" >/dev/null 2>&1; fi
-  return 0
-}
-
-no_repositories_in_copy() {  # git looks into a repository inside the copy and runs what its config names, and the copy
-  # was made without any (a worktree has no submodules): one there now is the agent's. Its .git goes, its files stay
-  find "$wt" -mindepth 2 -name '.[gG][iI][tT]' -prune -exec rm -rf {} + 2>/dev/null
-  [ -z "$(find "$wt" -mindepth 2 -name '.[gG][iI][tT]' -prune 2>&1)" ]
-}
-
-left_in_copy() {  # left_in_copy <start>: what the agent left in $wt, committed on its branch when anything is left
-  # once what is never proposed is taken out. 1 when that did not work, 2 when it holds what looks like a key. New
-  # empty files at the top are left out too, even one the fix needs (a .nojekyll): Claude leaves some (named 2, or a
-  # number) at its start
+left_in_copy() {  # left_in_copy <start>: what the agent left in $wt, committed in $wtg when anything is left once what
+  # is never proposed is taken out. 0, or why it can't go out (kept_why): 1 a step did not work, 2 it holds what looks
+  # like a key, 3 it is too big, 4 it is in a submodule. New empty files at the top are left out too, even one the fix
+  # needs (a .nojekyll): Claude leaves some (named 2, or a number) at its start
   no_repositories_in_copy || return 1
-  wg reset -q --soft "$1" >/dev/null 2>&1 || return 1  # a commit of its own is taken apart: only the one below goes out
-  wg add -A >/dev/null 2>&1 || return 1
+  start_=$1
+  cg ls-tree -r "$start_" > "$wtg/tree" 2>/dev/null || return 1
+  sed -n 's/^160000 commit [0-9a-f]*	//p' "$wtg/tree" > "$wtg/submodules"
+  while IFS= read -r f; do  # empty here: a file in one is not part of this project
+    if [ -L "$wt/$f" ] || [ -f "$wt/$f" ] || [ -n "$(ls -A "$wt/$f" 2>/dev/null)" ]; then return 4; fi
+    mkdir -p "$wt/$f" || return 1
+  done < "$wtg/submodules"
+  cg add -A >/dev/null 2>&1 || return 1
   set +f  # globbed here only, for the files at the top
   for f in "$wt"/* "$wt"/.[!.]*; do
     if [ ! -f "$f" ] || [ -L "$f" ] || [ -s "$f" ]; then continue; fi
-    if ! wg cat-file -e "$1:${f##*/}" 2>/dev/null; then  # new and empty: back out of the commit, left in the copy
-      wg reset -q "$1" -- ":(literal)${f##*/}" >/dev/null 2>&1 || { set -f; return 1; }
+    if ! cg cat-file -e "$start_:${f##*/}" 2>/dev/null; then  # new and empty: back out of the commit, left in the copy
+      cg reset -q "$start_" -- ":(literal)${f##*/}" >/dev/null 2>&1 || { set -f; return 1; }
     fi
   done
   set -f  # and the patterns below are git's, never the shell's
-  for n in $NEVER_PROPOSED; do  # back to what it was in your branch
-    wg reset -q "$1" -- ":(glob,icase)$n" >/dev/null 2>&1 || return 1
+  set --
+  for n in $NEVER_PROPOSED; do  # back to what it was in your branch, a folder also when it is a link or a file now
+    set -- "$@" ":(glob,icase)$n"
+    case "$n" in */'**') set -- "$@" ":(glob,icase)${n%/??}" ;; esac
   done
-  wg diff --cached --quiet "$1" >/dev/null 2>&1
+  cg reset -q "$start_" -- "$@" >/dev/null 2>&1 || return 1
+  cg diff --cached --quiet "$start_" -- "$@" >/dev/null 2>&1 || return 1
+  cg diff --cached --quiet "$start_" >/dev/null 2>&1
   case $? in 0) return 0 ;; 1) ;; *) return 1 ;; esac
-  if wg diff --cached --text --no-ext-diff --no-textconv "$1" | grep -aE '^\+' | grep -qaE -e "$KEYS"; then return 2; fi
-  wg commit -q -m "The fix of $JOB (HPC Hub)" >/dev/null 2>&1
+  cg diff --cached --text --no-color --no-renames --no-ext-diff --no-textconv "$start_" > "$wtg/change" 2>/dev/null ||
+    return 1
+  if [ -n "$(find "$wtg/change" -size "+$((BIGGEST * 1024))k")" ]; then return 3; fi
+  sed -n '/^+/p' "$wtg/change" > "$wtg/added" || return 1
+  grep -qaE -e "$KEYS" "$wtg/added"
+  case $? in 0) return 2 ;; 1) ;; *) return 1 ;; esac
+  cg commit -q -m "The fix of $JOB (HPC Hub)" >/dev/null 2>&1
 }
 
-propose() {  # propose <job> <branch> <your branch>: the fix branch on GitHub and a pull request into your
+kept_why() {  # kept_why <left_in_copy's answer>
+  case "$1" in
+    2) echo "its change holds what looks like a key or an access token" ;;
+    3) echo "its change is over $BIGGEST MB" ;;
+    4) echo "its change is in a submodule, which has a repository of its own" ;;
+    *) echo "its change could not be committed" ;;
+  esac
+}
+
+push_fix() {  # push_fix <branch>: to GitHub, with your settings and sign-in but no hook of yours
+  pg -C "$PROJECT" -c core.hooksPath=/dev/null -c push.gpgSign=false -c push.recurseSubmodules=no \
+    push -q origin "$1" --no-verify >/dev/null 2>&1
+}
+
+propose() {  # propose <job> <branch> <your branch> <commit>: the fix branch on GitHub and a pull request into your
   # branch. Its line in proposed/<job> (branch, commit, your branch, the pull request's address) and the sizes the
-  # agent asked for, kept until you merged it. 1 when the branch could not be pushed
-  pg -C "$PROJECT" push -q origin "$2" >/dev/null 2>&1 || return 1
+  # agent asked for, kept until you merged it. 1 when that line can't be kept, 2 when the branch could not be pushed
+  mkdir -p "$BASE/proposed" 2>/dev/null
+  rm -rf "$BASE/proposed/$1.opts"
+  cp -R "$taken/opts" "$BASE/proposed/$1.opts" 2>/dev/null &&
+    { echo "$2 $4 $3 " > "$BASE/proposed/$1"; } 2>/dev/null || return 1
+  # the commit from HPC Hub's own repository into your project's, on its branch. Your files are not touched
+  if ! pg -C "$PROJECT" -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false \
+      -c protocol.file.allow=always fetch -q --no-tags --no-recurse-submodules "$wtg" "+HEAD:refs/heads/$2" \
+      >/dev/null 2>&1 || ! { push_fix "$2" || { pause; push_fix "$2"; }; }; then
+    rm -rf "$BASE/proposed/$1" "$BASE/proposed/$1.opts"
+    return 2
+  fi
   url=""
   if [ "$3" != HEAD ] && command -v gh >/dev/null 2>&1; then
     { echo "HPC Hub's watcher agent of run $RUN proposes this change after job $1 failed (fix try $((tries + 1)))."
       echo "It was written from the job's output: read it before you merge. Nothing of it runs on any cluster of"
       echo "the run until you do. The automatic checks this repository has (GitHub Actions, for example) may already"
       echo "run on this branch; the change leaves their own files as they were."
-      if [ -s "$OUTD/note.md" ]; then
+      if [ -s "$taken/note.md" ]; then
         # as a code block: nobody it names is told, and nothing it links is loaded
         printf "\nThe agent's note:\n\n"
-        head -c 30000 "$OUTD/note.md" | tr '\r' '\n' | tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
+        head -c 30000 "$taken/note.md" | tr '\r' '\n' | tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
       fi; } > "$BASE/pr-body.md"
     url=$(cd "$PROJECT" && timeout 120 gh pr create --base "$3" --head "$2" \
           --title "HPC Hub: a fix of job $1 (run $RUN)" --body-file "$BASE/pr-body.md" </dev/null 2>/dev/null |
           grep '^https://' | tail -n 1)
   fi
-  mkdir -p "$BASE/proposed"
-  rm -rf "$BASE/proposed/$1.opts"
-  cp -R "$OUTD/opts" "$BASE/proposed/$1.opts" 2>/dev/null
-  echo "$2 $(wg rev-parse HEAD) $3 $url" > "$BASE/proposed/$1"
+  if [ -n "$url" ]; then echo "$2 $4 $3 $url" > "$BASE/proposed/$1"; fi
 }
 
 answered() {  # answered <branch> <commit> <your branch> <address>: MERGED, CLOSED or OPEN (not answered yet)
@@ -256,6 +361,9 @@ for JOB in $todo; do
   id=${rest%% *}
   why=${rest#* }
   tries=$(fixes "$JOB")
+  wt="$BASE/fix/$JOB"
+  wtg="$BASE/fix-git/$JOB"
+  taken="$BASE/taken/$JOB"
   if [ ! -f "$BASE/handled/$at-$id" ]; then
     if [ "$tries" -ge "$FIX_TRIES" ]; then
       lock || continue
@@ -269,9 +377,7 @@ for JOB in $todo; do
     yours=$(git -C "$PROJECT" rev-parse --abbrev-ref HEAD 2>/dev/null)
     start=$(git -C "$PROJECT" rev-parse HEAD 2>/dev/null)
     fixb="hpc-hub-fix/$RUN-$JOB-$((tries + 1))"
-    wt="$BASE/fix/$JOB"
-    if [ -z "$start" ] || ! copy_for_fix "$wt" "$fixb" "$start" ||
-       ! wgd=$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null); then  # before the agent ran there
+    if [ -z "$start" ] || ! copy_for_fix "$start"; then
       say "could not make a copy of $PROJECT for the fix of $JOB: next time"
       continue
     fi
@@ -280,15 +386,17 @@ for JOB in $todo; do
       echo "You are the agent of HPC Hub's run $RUN, on the cluster $CL. The same jobs wait on several clusters and each"
       echo "job runs once, where it starts first. Job $JOB failed on $at (Slurm job $id, $why). Fix try $((tries + 1)) of $FIX_TRIES."
       echo
-      echo "You are in a copy of the project (a git worktree), $wt, on the branch $fixb, made from"
-      echo "$yours. The project folder itself ($PROJECT) is not yours to change. The other clusters have their own copy,"
-      echo "from GitHub."
+      echo "You are in a copy of the project's files, $wt, made from $yours."
+      echo "It is not a git repository. The project folder itself ($PROJECT) is not yours to change. The other clusters"
+      echo "have their own copy, from GitHub."
       echo
       echo "Do this:"
       echo "- Find why it failed. Change the job's script or code in this copy so it runs on every cluster, and leave"
       echo "  your change in this copy: HPC Hub commits it on $fixb and proposes it to the user as a pull request,"
-      echo "  and it runs only once they accept it. Do not push, and do not change branches. git may not work here, and"
-      echo "  changes to the repository's automatic checks (.github and the like) or to files for agents are left out."
+      echo "  and it runs only once they accept it. Do not push, and make no repository here. Changes to the repository's"
+      echo "  automatic checks (.github and the like) or to files for agents are left out. Submodules are empty here and"
+      echo "  can't be changed: say so in your note when the fix belongs in one. Files that git-lfs or another git filter"
+      echo "  keeps are here as git stores them: leave those as they are."
       echo "- If it needs more memory, time or cores, write them as sbatch options on one line (for example"
       echo "  --mem=600G --time=24:00:00) to $OUTD/opts/$JOB. Only --mem, --mem-per-cpu, --time, --cpus-per-task,"
       echo "  --ntasks, --nodes and --tmp count: the queue, account and priority are each cluster's own."
@@ -315,52 +423,51 @@ for JOB in $todo; do
     } > "$p"
     agent "$p" "agent-$JOB-$at-$id" "$wt"
     code=$?
-    if [ "$code" -eq 0 ]; then
-      # what it changed is the proposal: committed here, on its branch, never in your folder. When that does not
-      # work the copy is kept for you, and the job doesn't go again as it was
+    take_all || code="kept what it left could not be read"
+    if [ "$code" = 0 ]; then
+      # what it changed is the proposal, from a branch of its own, never in your folder. When that does not work the
+      # copy is kept for you, and the job doesn't go again as it was
       left_in_copy "$start"
       left=$?
-      if [ "$left" -eq 0 ]; then end=$(wg rev-parse HEAD 2>/dev/null) || left=1; fi
-      if [ "$left" -eq 2 ]; then
-        code="kept its change holds what looks like a key or an access token"
-      elif [ "$left" -ne 0 ]; then
-        code="kept its change could not be committed"
+      if [ "$left" -eq 0 ]; then end=$(cg rev-parse HEAD 2>/dev/null) || left=1; fi
+      if [ "$left" -ne 0 ]; then
+        code="kept $(kept_why "$left")"
       elif [ "$end" != "$start" ]; then
-        if propose "$JOB" "$fixb" "$yours"; then
-          code=proposed
-        else
-          say "could not push the fix branch $fixb of $JOB"
-          code="kept its branch could not be pushed"
-        fi
+        propose "$JOB" "$fixb" "$yours" "$end"
+        case $? in
+          0) code=proposed ;;
+          1) code="kept the proposal could not be noted in $BASE/proposed" ;;
+          *) code="kept its branch $fixb could not be pushed" ;;
+        esac
+        [ "$code" = proposed ] || say "$JOB: ${code#kept }"
       fi
     fi
     case "$code" in
-      proposed) drop_copy "$wt" ;;
-      kept*) ;;
-      *) drop_copy "$wt" -d "$fixb" ;;
+      "kept "*) ;;
+      *) drop_copy ;;
     esac
     echo "$code" > "$BASE/handled/$at-$id"
+  else
+    code=$(cat "$BASE/handled/$at-$id" 2>/dev/null)
   fi
-  code=$(cat "$BASE/handled/$at-$id")
   lock || continue  # the fix stays handled: it goes out next time
   pull || say "git pull failed: going by what this clone has"
   note_in
-  if [ "$code" = proposed ]; then
-    # still there: it waits for you. Gone: you answered it before this could be logged, and 4. logged that
-    if read -r p_branch _ _ p_url < "$BASE/proposed/$JOB" 2>/dev/null; then
-      event proposed "$JOB" "try $((tries + 1)) waits for you: ${p_url:-branch $p_branch}"
-    fi
-  elif [ "${code#kept }" != "$code" ]; then
-    event failed "$JOB" "gave up: ${code#kept }. It is in $BASE/fix/$JOB on $CL"
-  elif [ "$code" -ne 0 ]; then
-    event failed "$JOB" "gave up: the agent stopped with exit $code"
-  else
-    opts_in "$JOB" "$OUTD/opts"
-    event fixed "$JOB" "try $((tries + 1))"
-    if grep -q "^$JOB " "$R/order/$CL" 2>/dev/null; then
-      send resubmitted "$JOB" >/dev/null || say "could not send $JOB again: next time"
-    fi
-  fi
+  case "$code" in  # fixed only when the agent said so (0): anything else, or nothing, is not
+    proposed)
+      # still there: it waits for you. Gone: you answered it before this could be logged, and 4. logged that
+      if read -r p_branch _ _ p_url < "$BASE/proposed/$JOB" 2>/dev/null; then
+        event proposed "$JOB" "try $((tries + 1)) waits for you: ${p_url:-branch $p_branch}"
+      fi ;;
+    0)
+      opts_in "$JOB" "$taken/opts"
+      event fixed "$JOB" "try $((tries + 1))"
+      if grep -q "^$JOB " "$R/order/$CL" 2>/dev/null; then
+        send resubmitted "$JOB" >/dev/null || say "could not send $JOB again: next time"
+      fi ;;
+    "kept "*) event failed "$JOB" "gave up: ${code#kept }. It is in $wt on $CL" ;;
+    *) event failed "$JOB" "gave up: the agent stopped with exit ${code:-unknown}" ;;
+  esac
   failures "$JOB" | while read -r f_cl f_id _; do echo "done" > "$BASE/handled/$f_cl-$f_id"; done
   commit "fix of $JOB" >/dev/null
   sync_push || say "could not push: next time"
