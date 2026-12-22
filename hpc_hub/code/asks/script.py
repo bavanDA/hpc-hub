@@ -111,6 +111,11 @@ def _cancelled(out: str) -> str:
             f"mv -f \"$new\" {out}/state; }}; }}")
 
 
+def _unless_ended(out: str, then: str) -> str:
+    """After PLAIN: then, where the ask in out has no end of its own: what it ended as stays."""
+    return f"case $(plain {out}/state) in {'|'.join((*ENDED, UNKEPT))}) ;; *) {then} ;; esac"
+
+
 def cancel_command(ask_id: str, there: bool = False) -> str:
     """Run where the ask runs (its node): mark it cancelled and stop the agent, if it is still the one its note
     names (core/noted.py). run.sh then puts back any file the agent touched and ends as cancelled. An earlier HPC
@@ -122,11 +127,11 @@ def cancel_command(ask_id: str, there: bool = False) -> str:
     return (f"{noted.SH}{noted.OLD_SH}\n[ -d {out} ] || {{ echo hh=none; exit 0; }}; {PLAIN}{_mark(out)}; "
             f"n=$(plain {out}/pid); hh_end \"$n\"; "
             f"if [ $hh_is = old ]; then {gone}hh_old \"$n\" {name} {out}/pid || echo \"number=$n\"; fi; "
-            f"if [ $hh_is = none ]; then {_cancelled(out)}; fi; echo \"hh=$hh_is\"")
+            f"if [ $hh_is = none ]; then {_unless_ended(out, _cancelled(out))}; fi; "
+            'echo "hh=$hh_is"')
 
 
 def give_up_command(ask_id: str) -> str:
     """Mark an ask cancelled whose agent can't be looked at any more, unless it has ended. Nothing is stopped."""
     out = f'"$HOME"/{ROOT}/{check_id(ask_id)}'
-    return (f"{PLAIN}case $(plain {out}/state) in {'|'.join((*ENDED, UNKEPT))}) ;; "
-            f"*) {_mark(out)}; {_cancelled(out)} ;; esac")
+    return PLAIN + _unless_ended(out, f"{_mark(out)}; {_cancelled(out)}")

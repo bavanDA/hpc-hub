@@ -72,25 +72,42 @@ class NeedsWebLogin(VpnError):
     """Server wants the embedded-browser SAML flow, which openconnect's CLI can't do."""
 
 
+_waiting: dict[int, Callable[[], bool]] = {}  # this app's sign-ins that wait -> whether that attempt was given up
+
+
 def end_stale_sign_ins() -> list[int]:
     """A sign-in left waiting by an app that quit keeps openconnect's browser port, so the next one fails with
     "Address already in use": end ours before starting. The ones run_interactive noted, each only while its number
-    still has the start noted with it; and the ones without a note (an earlier HPC Hub's) whose app has gone. The
-    numbers of those that still wait: another HPC Hub's, or ones that couldn't be ended."""
+    still has the start noted with it, and only when nobody waits for it: its app has gone, or it is this app's and
+    that attempt was given up. And the ones without a note (an earlier HPC Hub's) whose app has gone. The numbers of
+    those that still wait: another HPC Hub's or another cluster's, or ones that couldn't be ended."""
     if not hasattr(os, "killpg"):  # Windows: its sign-in opens no window of HPC Hub's, so none is noted
         return []
+    left, ended = [], []
     for path in runtime_dir().glob(f"{SIGN_IN}*"):
         try:
-            pid, since = int(path.name[len(SIGN_IN):]), path.read_text().strip()
-            if pid > 1 and since and _began(pid) == since:
-                os.killpg(pid, signal.SIGTERM)  # a session of its own: openconnect and its window
+            pid, (since, app, app_since, host) = int(path.name[len(SIGN_IN):]), _read_note(path)
+            if host and host != socket.gethostname():
+                continue  # its numbers are that computer's
+            if pid > 1 and since and not _gone(pid, since):
+                if why := _waited_for(pid, app, app_since):
+                    applog.note(f"vpn: another sign-in still waits (program {pid}) and wasn't ended: {why}")
+                    left.append(pid)
+                    continue
+                try:
+                    os.killpg(pid, signal.SIGTERM)  # a session of its own: openconnect and its window
+                    ended.append(pid)
+                except PermissionError:
+                    left.append(pid)
+                    raise
             path.unlink(missing_ok=True)
         except ProcessLookupError:  # quiet: it ended meanwhile
             path.unlink(missing_ok=True)
         except (OSError, ValueError) as e:  # a sign-in left waiting may then hold the port
             applog.note(f"vpn: a sign-in left waiting ({path.name}) couldn't be ended: {type(e).__name__}: {e}")
-    left = []
     for pid, parent, since in _sign_ins():
+        if pid in left or pid in ended:  # its note told
+            continue
         why = f"program {parent} started it"
         if _adopts(parent):
             try:
@@ -142,7 +159,7 @@ def _adopts(pid: int) -> bool:
         return False
 
 
-SIGN_IN = "sign-in-"  # + the process id: the note of a sign-in that waits, in runtime_dir(); its text is the start
+SIGN_IN = "sign-in-"  # + the process id: the note of a sign-in that waits, in runtime_dir()
 
 
 def _began(pid: int) -> str:
@@ -156,12 +173,49 @@ def _began(pid: int) -> str:
     return f"{boot} {since}".strip() if since else ""
 
 
+def _gone(pid: int, since: str) -> bool:
+    """Has the program with this number and start ended? False too when the system can't tell."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:  # quiet: that is the answer
+        return True
+    except OSError:  # quiet: somebody else's program: its start tells
+        pass
+    now = _began(pid)
+    return bool(now) and now != since
+
+
+def _waited_for(pid: int, app: int, app_since: str) -> str:
+    """Who waits for the noted sign-in pid ("": nobody). A note that names no app: the program's parent tells."""
+    if not app:
+        try:
+            parent = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True,
+                                        timeout=10, **no_window()).stdout)
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            return f"who started it is unknown ({type(e).__name__}: {e})"
+        return "" if _adopts(parent) else f"program {parent} started it"
+    if _gone(app, app_since):
+        return ""
+    if app != os.getpid():
+        return f"the HPC Hub that started it runs (program {app})"
+    given_up = _waiting.get(pid)
+    return "this HPC Hub waits for it" if given_up and not given_up() else ""
+
+
+def _read_note(path: Path) -> tuple[str, int, str, str]:
+    """A note's sign-in start, app, that app's start, and computer. Only the start is in an earlier HPC Hub's."""
+    since, app, app_since, host = (path.read_text().strip().split("\n") + ["", "", ""])[:4]
+    return since, int(app or 0), app_since, host
+
+
 def _note_sign_in(pid: int) -> Path | None:
     """Written while it waits, so the next HPC Hub can end it (end_stale_sign_ins)."""
     try:
-        path, since = runtime_dir() / f"{SIGN_IN}{pid}", _began(pid)
+        path, since, ours = runtime_dir() / f"{SIGN_IN}{pid}", _began(pid), _began(os.getpid())
         if since:
-            path.write_text(since)
+            new = path.with_name(f".{path.name}")  # another cluster's sign-in reads it whole or not at all
+            new.write_text("\n".join([since, str(os.getpid()), ours, socket.gethostname()] if ours else [since]))
+            os.replace(new, path)
             return path
     except OSError as e:  # the sign-in goes on; left waiting, it would hold the port until it ends by itself
         applog.note(f"vpn: the sign-in's note couldn't be written: {type(e).__name__}: {e}")
@@ -188,6 +242,7 @@ def run_interactive(
         argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=True, env=ssh_bridge.clean_env(env), creationflags=0x0800_0000 if WINDOWS else 0,
     )
+    _waiting[proc.pid] = cancelled
     note = _note_sign_in(proc.pid) if with_window and hasattr(os, "killpg") else None
     chunks: queue.Queue = queue.Queue()
 
@@ -226,6 +281,7 @@ def run_interactive(
         end()
         raise
     finally:
+        _waiting.pop(proc.pid, None)
         if note:
             note.unlink(missing_ok=True)
 

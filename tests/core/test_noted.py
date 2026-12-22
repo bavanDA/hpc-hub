@@ -455,6 +455,16 @@ def test_an_ask_that_ends_while_its_node_is_looked_for_stays_as_it_is(two, monke
     assert (d / "state").read_text() == state and not (d / "cancelled").exists()
 
 
+@pytest.mark.parametrize("state, after", [("failed", "failed"), ("done", "done"), ("running", "cancelled")])
+def test_an_ask_that_ended_before_its_agent_was_noted_stays_as_it_is(two, monkeypatch, state, after):
+    """It ends between the look at it and the stop on its node, which finds no note there."""
+    d = an_ask(two, "", "n0002")
+    (d / "pid").unlink()
+    real = noted.ask
+    monkeypatch.setattr(noted, "ask", lambda *a, **kw: (d / "state").write_text(state) and real(*a, **kw))
+    assert code_ask.ask_cancel("wulver", ASK)["state"] == after == (d / "state").read_text()
+
+
 def test_an_ask_without_an_answer_from_the_cluster_says_so(two, monkeypatch):
     p, note = two.start(machine="n0002")
     an_ask(two, note)
