@@ -1,6 +1,12 @@
 // The app is closed with unsaved text in a paper: the text is back in the next run, and saving it still asks when the
 // file changed meanwhile.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import './openDoc'
+
+// openDoc is imported above so its first load, seconds on a busy computer, is in no test's time. Each run of the app
+// still gets the code anew, from memory.
+vi.resetModules()
 
 const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false, wait: 0,
   full: false, broken: false, unseen: false, slow: 0, writing: 0, old: [] as string[][], kept: [] as boolean[] }))
@@ -53,7 +59,6 @@ async function run(folder = '/p') {
   return { docs, quit: keepNow, type: (text: string) => docs.edit(text, docs.state().doc!.version) }
 }
 
-beforeAll(async () => { await import('./openDoc') }, 60_000)  // the first import can take seconds on a busy computer
 beforeEach(() => {
   Object.assign(h, { files: { [A]: 'one', [B]: 'two', '/q/a.tex': 'other' }, lost: false, full: false,
     broken: false, unseen: false, slow: 0, writing: 0, old: [], kept: [] })
