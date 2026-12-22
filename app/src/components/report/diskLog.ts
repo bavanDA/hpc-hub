@@ -37,10 +37,11 @@ const SECRETS: [RegExp, string | ((...m: string[]) => string)][] = [
   [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, HIDDEN],
   [/\b((?:proxy-)?(?:authorization|cookie|set-cookie|x-api-key|x-auth-token)["']?[ \t]*[:=][ \t]*).+/gi, `$1${HIDDEN}`],
   [/\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${HIDDEN}`],
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/gi, `$1<user>:${HIDDEN}@`],
+  [/\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^/\s:@]+:[^/\s@]+@/gi, `$1<user>:${HIDDEN}@`],
   // a quoted value stays in its quotes, so what follows it is never taken as the value when the backend scrubs again;
-  // it ends at its closing quote (a backslash escapes one), or at the line's end when it has none (cut)
-  [/(["']?(?<![\w.-])(?:[\w.-]*(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]*|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|$)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|$)|[^\s,;&"'}\]]+)/gi,
+  // it ends at its closing quote (a backslash escapes one), or at the line's end when it has none (cut); at most 256
+  // characters each side of the name, so a long word full of names is read once, not once per name
+  [/(["']?(?<![\w.-])(?:[\w.-]{0,256}(?:password|passwd|passphrase|passcode|secret|token|api[_-]?key|cookie|session[_-]?id)[\w.-]{0,256}|-{0,2}(?:pass|pwd|pw|otp|totp|pin))["']?[ \t]*[:=][ \t]*)(?:(")(?:[^"\\\n]|\\.)*\\?("|(?=\n)|$)|(')(?:[^'\\\n]|\\.)*\\?('|(?=\n)|$)|[^\s,;&"'}\]]+)/gi,
     (_: string, key: string, dqOpen?: string, dqClose?: string, sqOpen?: string, sqClose?: string) =>
       `${key}${dqOpen ?? sqOpen ?? ''}${HIDDEN}${dqClose ?? sqClose ?? ''}`],
   [/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*/g, HIDDEN],  // a JWT
@@ -57,10 +58,10 @@ export function cutWords(text: string, n: number): string {
   if (text.length <= n) return text
   const head = text.slice(0, n)
   const rest = /^\S*/.exec(text.slice(n, n + WORD_MAX + 1))?.[0] ?? ''
-  // the word's start, read backwards from the cut: at most WORD_MAX + 1 characters, once
-  let start = n
-  while (start > 0 && n - start <= WORD_MAX && !/\s/.test(head[start - 1])) start--
-  return n - start + rest.length <= WORD_MAX ? head + rest : head
+  // the word's start: the last space in the WORD_MAX + 1 characters before the cut, found in one anchored pass
+  const back = head.slice(Math.max(0, n - WORD_MAX - 1))
+  const upToSpace = /^[\s\S]*\s/.exec(back)?.[0].length ?? 0
+  return back.length - upToSpace + rest.length <= WORD_MAX ? head + rest : head
 }
 
 /** The line with what looks like a secret hidden, on one line, cut to LINE_MAX. */

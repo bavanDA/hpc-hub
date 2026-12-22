@@ -156,6 +156,45 @@ def test_cutting_a_long_line_takes_no_longer_than_reading_it():
     assert time.perf_counter() - start < 1.0
 
 
+LONG_KEYS = [  # keys that name a secret with a long name around it, as configuration files have them
+    ("fs.s3a.bucket.nyc-tlc-trip-records-production-archive-2024-us-east-1.secret.key", "wJalrXUtnFEMI/K7MDENG/bPxRfi"),
+    ("spring.cloud.gcp.secretmanager.projects.my-company-analytics-platform-prod-123456.secrets.db", "hunter2hunter2"),
+    ("--hpc-hub-very-long-option-name-for-the-cluster-login-node-sso-session-token", "abc123def456"),
+    ("x-amz-security-token-for-the-temporary-session-credentials-issued-by-sts-assume-role-with-saml", "FQoGZXIvYXdz"),
+]
+
+
+@pytest.mark.parametrize("key, value", LONG_KEYS)
+def test_a_secret_whose_key_has_a_long_name_around_it_is_hidden(key, value):
+    out = scrub(f"conf {key}={value} next")
+    assert value not in out and out == f"conf {key}=<hidden> next"
+
+
+def test_a_long_word_full_of_secret_names_is_scrubbed_in_about_the_time_it_takes_to_read_it():
+    """A word as long as a cut keeps whole (8192 characters, no separator) made of names that mark a secret takes
+    about as long to scrub as a short line, and a secret's key and value next to it are still hidden."""
+    import time
+
+    from hpc_hub.core.scrub import WORD_MAX
+    words = ["password" * (WORD_MAX // 8), ("secret_" * WORD_MAX)[:WORD_MAX], ("token." * WORD_MAX)[:WORD_MAX],
+             ("api-key" * WORD_MAX)[:WORD_MAX]]
+    plain = ["a quick brown fox " * (WORD_MAX // 18)] * len(words)  # as long, in short words
+
+    def fastest(texts):  # of five: a busy computer's pauses aren't the scrubber's
+        rounds = []
+        for _ in range(5):
+            start = time.perf_counter()
+            for w in texts:
+                scrub(w)
+            rounds.append(time.perf_counter() - start)
+        return min(rounds)
+    assert all(scrub(w) == w for w in words)
+    took, usual = fastest(words), fastest(plain)
+    assert took < 0.05 or took < 10 * usual, (took, usual)  # read once: the old pattern took 1000 times as long
+    assert scrub(words[0][:200] + " db_password=hunter2") == words[0][:200] + " db_password=<hidden>"
+    assert scrub("my.app.session_id.backup: abc123") == "my.app.session_id.backup: <hidden>"
+
+
 @pytest.mark.parametrize("line, kept", [
     ('password="correct horse battery', 'password="<hidden>'),  # cut before its closing quote
     ("api_key='one two", "api_key='<hidden>"),
