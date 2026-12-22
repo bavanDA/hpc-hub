@@ -171,7 +171,8 @@ def test_targets_reads_the_pull_requests_changes(tmp_path, monkeypatch):
     assert len(lines["python"].split()) == mutation.MOST and lines["python_left"] == str(20 - mutation.MOST)
 
 
-@pytest.mark.parametrize("name", ["hpc_hub/core/a b.py", "hpc_hub/core/a\nrust=x.py", "app/src/a b.ts", "app/src/a,b.ts"])
+@pytest.mark.parametrize("name", ["hpc_hub/core/a b.py", "hpc_hub/core/a\nrust=x.py", "app/src/a b.ts",
+                                  "app/src/a,b.ts"])
 def test_a_file_name_that_would_be_read_as_two_values_stops_the_targets(name, monkeypatch):
     monkeypatch.setattr(mutation, "changed", lambda base: [name])
     with pytest.raises(SystemExit, match="can't be handed to the jobs"):
