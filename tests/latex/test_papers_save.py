@@ -219,3 +219,29 @@ def test_a_paper_with_any_name_compiles(tmp_path, name):
                                           ("100% done", "100-done"), ("v1.2", "v1.2"), ("Étude", "Étude")])
 def test_a_projects_folder_name_is_safe(name, folder):
     assert projects_api.slug(name) == folder
+
+
+OLDER = b"intro\n\nmethod\nresult\nend\n"
+
+
+@pytest.mark.parametrize("line, expect, before, after", [
+    (4, [], ["intro", "", "method"], ["result", "end"]), (4, [], ["method"], None), (2, [""], ["intro"], ["method"]),
+    (1, [], [], ["intro"]), (6, [], ["end"], [])])
+def test_a_page_older_than_the_file_puts_nothing_back_elsewhere(tmp_path, line, expect, before, after):
+    f = tmp_path / "main.tex"
+    f.write_bytes(OLDER)
+    saved.put_back(LocalShell(), str(f), line, expect, ["back"], before, after)
+    want = OLDER.split(b"\n")
+    want[line - 1:line - 1 + len(expect)] = [b"back"]
+    assert f.read_bytes() == b"\n".join(want)
+    f.write_bytes(b"title\n\n" + OLDER)  # a co-author's, after the page was loaded
+    with pytest.raises(GitError, match="changed there since"):
+        saved.put_back(LocalShell(), str(f), line, expect, ["back"], before, after)
+    assert f.read_bytes() == b"title\n\n" + OLDER
+
+
+def test_lines_around_the_place_are_compared_as_the_page_shows_them(tmp_path):
+    f = tmp_path / "old.tex"
+    f.write_bytes(b"caf\xe9\r\ntwo\r\nna\xefve\r\n")
+    saved.put_back(LocalShell(), str(f), 2, ["two\r"], ["2"], ["caf\ufffd\r"], ["na\ufffdve\r"])
+    assert f.read_bytes() == b"caf\xe9\r\n2\r\nna\xefve\r\n"

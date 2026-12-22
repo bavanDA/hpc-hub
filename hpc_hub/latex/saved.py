@@ -210,9 +210,18 @@ def change(ssh: SshMaster, path: str, fn: Callable[[str], str]) -> None:
     raise GitError(t("backend.latex.saved.keepsChanging"))
 
 
-def put_back(ssh: SshMaster, path: str, line: int, expect: list[str], lines: list[str]) -> None:
-    """Replace lines [line, line + len(expect)) of a file with `lines`, if they still read `expect`."""
+def _shown(rows: list[str]) -> list[str]:
+    """Lines as the app has them: a stand-in for what isn't UTF-8, no CR."""
+    return [to_bytes(r).decode("utf-8", "replace").removesuffix("\r") for r in rows]
+
+
+def put_back(ssh: SshMaster, path: str, line: int, expect: list[str], lines: list[str],
+             before: list[str] | None = None, after: list[str] | None = None) -> None:
+    """Replace lines [line, line + len(expect)) of a file with `lines`, if they still read `expect` and the ones around
+    them `before` and `after`: a page older than the file has another line at that number. None: an older app, which
+    doesn't send them."""
     seen: list = []  # the lines up to the place as first read: a line number means the same place only after them
+    before, after = before or [], after or []
 
     def fn(text: str) -> str:
         rows = text.split("\n")
@@ -220,6 +229,10 @@ def put_back(ssh: SshMaster, path: str, line: int, expect: list[str], lines: lis
         there = rows[at:at + len(expect)]
         seen.append(rows[:at + len(expect)])
         if seen[-1] != seen[0] or [r.removesuffix("\r") for r in there] != [e.removesuffix("\r") for e in expect]:
+            raise GitError(t("backend.latex.saved.changedSince"))
+        end = at + len(expect)
+        around = rows[max(0, at - len(before)):at], rows[end:end + len(after)]
+        if [_shown(x) for x in around] != [_shown(before), _shown(after)]:
             raise GitError(t("backend.latex.saved.changedSince"))
         rows[at:at + len(expect)] = with_ends(lines, there or rows[max(0, at - 1):at], text)
         return "\n".join(rows)

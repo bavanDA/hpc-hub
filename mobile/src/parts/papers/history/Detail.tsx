@@ -75,7 +75,7 @@ export function Detail(p: DetailProps) {
   const abs = (path: string) => `${state.root}/${path}`
   const putBack = async (b: PutBack) => {
     try {
-      await git('put_back', where, { path: b.path, line: b.line, expect: b.expect, lines: b.lines })
+      await git('put_back', where, b)
       toast(b.lines.length > 1 ? t('phone.history.detail.linesPutBack') : b.lines.length ? t('phone.history.detail.linePutBack')
         : t('phone.history.detail.removed'))
       p.onFiles()

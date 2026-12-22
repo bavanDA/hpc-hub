@@ -156,6 +156,8 @@ GNU_TOOLS = {
         "test_putting_back_a_line_keeps_what_was_saved_meanwhile",
         "test_a_line_changed_meanwhile_is_not_put_back",
         "test_a_place_that_moved_meanwhile_is_not_taken_for_the_same",
+        "test_a_page_older_than_the_file_puts_nothing_back_elsewhere",
+        "test_lines_around_the_place_are_compared_as_the_page_shows_them",
         "test_putting_back_a_line_in_a_file_that_keeps_changing_ends",
         "test_settling_a_spot_keeps_what_was_saved_meanwhile",
         "test_settling_a_spot_keeps_the_files_other_bytes")),
