@@ -32,10 +32,12 @@ def info() -> dict:
 
 
 @method("app.reset")
-def reset_app() -> dict:
+def reset_app(asked: bool = False) -> dict:
     """Forget the saved logins now; remove the folders once the app has quit. The window quits next. Files a stopped
-    VPN setup left go first, as that asks for permission (`note` in app.reset_info said so)."""
-    reset.remove_vpn_setups(lambda line: applog.note(f"reset: {line}"))
+    VPN setup left go first, as that asks for permission: only when `asked`, the question showed the `note` of
+    app.reset_info. Else they stay, for the next setup or the uninstaller to remove."""
+    if asked:
+        reset.remove_vpn_setups(lambda line: applog.note(f"reset: {line}"))
     forgot = reset.forget_logins(_cluster_ids())
     reset.after_quit([p for p in reset.places() if p.exists()], [])
     return {"logins": forgot}

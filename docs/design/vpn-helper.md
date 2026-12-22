@@ -83,7 +83,7 @@ The helper program itself is in the same folder, so the elevated step never runs
   minutes. On macOS that includes the prompt, so an osascript still there then is not killed (its prompt could
   outlive it): until it ends, by your password or Cancel, another setup says that one is still open and starts none.
   (HPC Hub knows only of the prompts it opened since it started.) On Windows the wait starts once the prompt is
-  answered; a step that takes longer is left to itself, and the next one gets a folder of its own.
+  answered; a step that takes longer is left to itself, and until it ends another setup says so and starts none.
 - **As admin, it copies the helper into an admin-only folder, checks the copy, and runs only the copy.** Windows:
   `md "<Program Files>\HPC Hub VPN setup.<16 random hex digits>"`, new for each run (it stops if the folder is
   there; Program Files from `SHGetKnownFolderPath(FOLDERID_ProgramFiles)`, not a typed `C:\`), then at once `icacls
@@ -110,7 +110,7 @@ The helper program itself is in the same folder, so the elevated step never runs
   a folder with a run's exact name, in Program Files or `/Library/Application Support` (where only an administrator
   can make one), holding nothing but a setup's files (macOS: also root's alone), not changed in the last 2 minutes and
   whose helper isn't running; a link or junction is neither followed nor removed. Reset HPC Hub asks for permission
-  for this only when there is such a folder, and its question says so first.
+  for this only when there is such a folder and its question said so; when the question came without it, they stay.
 - **The expected SHA-256 is part of the backend, outside what a quick fix replaces.** The release build writes the
   helper's SHA-256 into `packaging/backend_pins.py` (`packaging/pin_vpn_helper.py`) after building the helper and
   before freezing the backend, and checks the helper in the finished app (`--check`). It is a top-level module
