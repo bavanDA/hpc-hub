@@ -16,7 +16,9 @@ PATHS = {"trash": (".local/bin/trash",), "guard": (".claude/hooks/guard.py",), "
 # (tests/agents/test_shipped.py), or the copies on the clusters never update
 SUMS = {
     "trash": (
+        "317ca9d4f4abfc99794d71a6f9381ccc25e0f0f9823db6fbabfd2f7a07f95ebb",
         "12e6ef1895672af1c1b49a36d9fdf099193c2bbcfc58b1c56d09b2133fa01d6e",
+        "ff0a37a2cc43e110338db426f662c96b5c2480f63f303dc20228e8b0fb1f3122",
         "7af78678b16a942e34cf3eac8351251940d423e811cc215fe0f368f133744ea0",
         "295f771fdda0dbdcea40afa3e5768dbb07db5762f842a2f38b6bfdf8a1ffb560",
         "236a313e352adea773f61a30ddfe1db9f98cde3bcfa3f3ca974d43b1ded86b8c",
