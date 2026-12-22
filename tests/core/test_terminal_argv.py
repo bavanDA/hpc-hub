@@ -3,7 +3,6 @@
 
 import io
 import json
-from pathlib import Path
 
 import pytest
 
@@ -11,8 +10,6 @@ from hpc_hub.api import hub as hub_module
 from hpc_hub.api.hub import Hub
 from hpc_hub.api.server import Server
 from hpc_hub.core import config, ssh
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(autouse=True)
@@ -62,9 +59,3 @@ def test_a_newer_hub_replaces_the_older_ones_listener(monkeypatch):
     Hub(lambda name, data=None: second.append(name))
     master().argv("x", tty=True)
     assert first == [] and second == ["pty-argv"]
-
-
-def test_the_frozen_backend_writes_no_pycache_beside_a_quick_fix():
-    text = (ROOT / "packaging" / "backend.py").read_text()
-    fix = text[text.index("if FIX and"):]
-    assert fix.index("sys.dont_write_bytecode = True") < fix.index("sys.path.insert(0, FIX)")

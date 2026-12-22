@@ -18,9 +18,11 @@ RUNS_CODE = ("globusconnectpersonal-*", "bin", "vscode_cli", "micromamba", "mini
 # A storage folder is shared read-write only when it is a folder of yours itself (not a link, which may lead
 # anywhere) and not inside home (home's own rules cover that).
 # A name is given exactly: a comma is %2C and a % is %25, and * ? [ ] (globs to it) are escaped with a backslash.
-# Running already with other rules (you joined a group since, or an older HPC Hub shared more), or RESTART=1: start
-# it again with these. The rules it runs with are read from its gc.py's command line in /proc (NUL-separated, so a
-# space in a folder's name is kept); one started with your own setup's rules, or one that can't be seen, is left.
+# Running already with other rules, or RESTART=1: stopped, and the newest install started with these. Other rules:
+# you joined a group since, an older HPC Hub shared more, or you started it yourself (with no -restrict-paths its
+# rules are NONE, so HPC Hub's Start applies its own). The rules it runs with are read from the command line in /proc
+# of the gc.py running from any globusconnectpersonal-* folder in home, older installs too (NUL-separated, so a
+# space in a folder's name is kept). One running that can't be found there is left as it is.
 _START = r"""
 gcp=$(ls -d "$HOME"/globusconnectpersonal-*/ 2>/dev/null | sort -V | tail -1)
 [ -n "$gcp" ] || { echo "Globus Connect Personal is not installed in your home folder there" >&2; exit 2; }
@@ -45,17 +47,25 @@ for p in "$@"; do
   in_home "$p" || in_home "$r" && continue
   for q in "$p" "$r"; do add "rw$(exact "$q")"; done
 done
-if "$gcp/globusconnectpersonal" -status >/dev/null 2>&1; then
-  found= now=
-  for d in /proc/[0-9]*; do
-    [ -O "$d" ] && [ "$d/cwd" -ef "$gcp" ] || continue
-    { IFS= read -r -d '' a0 && IFS= read -r -d '' a1 && IFS= read -r -d '' a2 && IFS= read -r -d '' a3; } \
-      < "$d/cmdline" 2>/dev/null || continue
-    case $a1 in ./gc.py|*/gc.py) found=1 now=$a3; break;; esac
-  done
+found= now= run= pid=
+for d in /proc/[0-9]*; do
+  [ -O "$d" ] || continue
+  run=
+  for g in "$HOME"/globusconnectpersonal-*/; do [ "$d/cwd" -ef "$g" ] && { run=$g; break; }; done
+  [ -n "$run" ] || continue
+  { IFS= read -r -d '' a0 && IFS= read -r -d '' a1 && IFS= read -r -d '' a2 && IFS= read -r -d '' a3; } \
+    < "$d/cmdline" 2>/dev/null || continue
+  case $a1 in ./gc.py|*/gc.py) found=1 now=$a3 pid=${d#/proc/}; break;; esac
+done
+[ -n "$found" ] || run=
+if [ -n "$found" ] || "$gcp/globusconnectpersonal" -status >/dev/null 2>&1; then
   [ "${RESTART:-}" != 1 ] && { [ -z "$found" ] || [ -z "$now" ] || [ "$now" = "$allow" ]; } && exit 0
-  "$gcp/globusconnectpersonal" -stop >/dev/null 2>&1
-  for _ in $(seq 10); do "$gcp/globusconnectpersonal" -status >/dev/null 2>&1 || break; sleep 1; done
+  "${run:-$gcp}/globusconnectpersonal" -stop >/dev/null 2>&1  # by the install it runs from
+  for _ in $(seq 10); do
+    if [ -n "$pid" ]; then kill -0 "$pid" 2>/dev/null || break
+    else "$gcp/globusconnectpersonal" -status >/dev/null 2>&1 || break; fi
+    sleep 1
+  done
 fi
 (cd "$gcp" && exec setsid nohup ./globusconnectpersonal -start -restrict-paths "$allow") >/dev/null 2>&1 </dev/null &
 for _ in $(seq 20); do sleep 2; "$gcp/globusconnectpersonal" -status >/dev/null 2>&1 && exit 0; done

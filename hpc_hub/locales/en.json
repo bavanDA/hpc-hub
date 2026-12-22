@@ -1649,7 +1649,7 @@
         "collectionsNote": "Where Globus finds each cluster's files.",
         "notSet": "Not set",
         "connect": "Globus Connect",
-        "connectNote": "Shares your folders with your own Globus account: home can be copied from but not written to, and project and scratch folders are read-write.",
+        "connectNote": "Shares your folders with your own Globus account: home can be copied from but not written to, and project and scratch folders are read-write. If you started it yourself, Start runs it again with these rules.",
         "advancedSub": "Your own Globus app"
       },
       "setUp": {
@@ -6918,7 +6918,8 @@
       "cantRead": "Can't read {path}: {error}",
       "noVault": "No safe place to keep passwords here (no vault key)",
       "notYourFolder": "{path} is not your own folder. Remove it and start HPC Hub again",
-      "anotherOpen": "Another HPC Hub is open. Close it, and this one carries on by itself."
+      "anotherOpen": "Another HPC Hub is open. Close it, and this one carries on by itself.",
+      "saveWaited": "{path} wasn't saved: another HPC Hub was still saving there after {seconds} s. Try again"
     },
     "settings": {
       "errors": "{first}. {rest}",

@@ -53,7 +53,8 @@ fn ended(crashed: bool) -> Ended {
 
 /// One JSON-RPC message from the UI to the backend.
 #[tauri::command]
-pub fn rpc_send(line: String, backend: State<Backend>) -> Result<(), String> {
+pub fn rpc_send(webview: tauri::Webview, line: String, backend: State<Backend>) -> Result<(), String> {
+    crate::ipc::app_window(&webview)?;
     let process = backend.now();
     let mut stdin = applog::lock(&process.stdin, "the backend's input");
     let stdin = stdin.as_mut().ok_or("The backend has stopped")?;
@@ -65,14 +66,16 @@ pub fn rpc_send(line: String, backend: State<Backend>) -> Result<(), String> {
 /// Asked by the page when it starts: did the backend stop by itself? Then it shows the banner again (a page loaded
 /// again after the window's crash would otherwise wait for a backend that is gone).
 #[tauri::command]
-pub fn backend_stopped(backend: State<Backend>) -> Option<Ended> {
-    backend.now().crashed.load(Ordering::SeqCst).then(|| ended(true))
+pub fn backend_stopped(webview: tauri::Webview, backend: State<Backend>) -> Result<Option<Ended>, String> {
+    crate::ipc::app_window(&webview)?;
+    Ok(backend.now().crashed.load(Ordering::SeqCst).then(|| ended(true)))
 }
 
 /// The banner's Restart: a new backend in place of the one that stopped. The page loads again after it, so all it
 /// shows comes from the new one. Off the main thread: stopping can take up to 2 s.
 #[tauri::command]
-pub async fn backend_restart(app: AppHandle) -> Result<(), String> {
+pub async fn backend_restart(webview: tauri::Webview, app: AppHandle) -> Result<(), String> {
+    crate::ipc::app_window(&webview)?;
     let restart = tauri::async_runtime::spawn_blocking(move || restart(&app));
     restart.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
