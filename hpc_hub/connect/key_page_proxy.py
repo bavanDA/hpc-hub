@@ -25,7 +25,7 @@ HEAD_MAX = 16384  # bytes of CONNECT header
 MAX_CONNECTIONS = 64  # at once, per proxy
 MAX_WAITING = 64  # connections whose owner isn't known yet, or being turned down; more wait in the system's queue
 ACCEPT_PAUSE = 0.1  # seconds before accept is tried again after it failed (no file descriptor left just then)
-DRAIN_S, DRAIN_MAX = 0.3, 65536  # reading what's left before closing after an answer
+DRAIN_S, DRAIN_MAX = 0.3, 65536  # reading what's left before closing after an answer: seconds in all, and bytes
 OTHER_PORT = 443  # the only port other hosts are reached on (the sign-in pages are all https)
 
 _lock = threading.Lock()
@@ -86,15 +86,32 @@ def _relay(src: socket.socket, dst: socket.socket, last: list[float]) -> None:
                 pass
 
 
+def _said(status: bytes) -> bytes:
+    return b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+
+
+def _turn_down(client: socket.socket) -> None:
+    """Another user's connection: told so if that takes no wait, and closed at once. Nothing it sends is read, so it
+    can't keep its place among the waiting ones."""
+    try:
+        client.setblocking(False)
+        client.send(_said(b"403 Forbidden"))
+    except OSError:  # quiet: it went away already
+        pass
+    client.close()
+
+
 def _answer(client: socket.socket, status: bytes) -> None:
     """Send status, then end politely: closing with the browser's bytes still unread resets the connection, and on
     Windows a reset throws away the answer before the browser reads it (WinError 10053)."""
+    until = time.monotonic() + DRAIN_S
     try:
-        client.sendall(b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-        client.shutdown(socket.SHUT_WR)
         client.settimeout(DRAIN_S)
+        client.sendall(_said(status))
+        client.shutdown(socket.SHUT_WR)
         left = DRAIN_MAX
-        while left > 0:
+        while left > 0 and (wait := until - time.monotonic()) > 0:
+            client.settimeout(wait)
             got = client.recv(min(BUF, left))
             if not got:
                 break
@@ -113,6 +130,8 @@ class _Proxy:
         self._waiting = threading.BoundedSemaphore(MAX_WAITING)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.bind(("127.0.0.1", 0))
+        # short on purpose: every connection in this queue is looked up before the ones after it, so with thousands of
+        # another user's in a long one yours waited up to 26 s (measured; with 32, under 0.3 s)
         self._sock.listen(32)
         self.port = self._sock.getsockname()[1]
         self._closed = False
@@ -142,8 +161,10 @@ class _Proxy:
         try:
             yours = loopback.sock_from_you(client, "key page proxy")
             taken = yours and self._slots.acquire(blocking=False)
-            if not taken:
-                _answer(client, b"503 Service Unavailable" if yours else b"403 Forbidden")
+            if not yours:
+                _turn_down(client)
+            elif not taken:
+                _answer(client, b"503 Service Unavailable")
                 client.close()
         finally:
             self._waiting.release()
