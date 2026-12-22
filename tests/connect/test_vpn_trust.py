@@ -2,7 +2,9 @@
 against the CA list that ships beside it (macOS: always, as its GnuTLS would otherwise read a file under
 /opt/homebrew) or the computer's own store, and each tunnel against the server's pin from the sign-in."""
 
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -83,3 +85,26 @@ def test_only_a_whole_pin_is_a_pin(wulver, pin):
 
 def test_a_whole_pin_is_one():
     assert vpn.is_server_pin(PIN) and vpn.is_server_pin("sha256:" + "0123456789abcdef" * 4)
+
+
+@pytest.mark.parametrize("pin", [None, "", "pin-sha256:abc=", "sha1:" + "a" * 40])
+def test_networkmanagers_tunnel_needs_the_servers_pin_too(wulver, monkeypatch, tmp_path, pin):
+    asked = []
+
+    def nmcli(self, *args, timeout=0):
+        asked.append(open(args[-1], encoding="utf-8").read())
+        return subprocess.CompletedProcess(args, 0, "", "")
+    monkeypatch.setattr(vpn, "runtime_dir", lambda: tmp_path)
+    monkeypatch.setattr(vpn.Vpn, "_nmcli", nmcli)
+    v = vpn.Vpn(wulver, lambda line: None)
+    v.up(AUTH)
+    assert len(asked) == 1 and f"vpn.secrets.gwcert:{PIN}\n" in asked[0]
+    with pytest.raises(VpnError, match="pin"):
+        v.up({k: x for k, x in {**AUTH, "FINGERPRINT": pin}.items() if x is not None})
+    assert len(asked) == 1  # NetworkManager was not asked
+
+
+def test_an_installed_helper_from_before_the_pin_check_is_replaced():
+    rust = (Path(__file__).parents[2] / "app/vpn-helper/src/protocol.rs").read_text(encoding="utf-8")
+    assert f'pub const VERSION: &str = "{vpn_helper.VERSION}";' in rust  # another version is installed again
+    assert int(vpn_helper.VERSION) >= 4  # 2 took a request with no pin
