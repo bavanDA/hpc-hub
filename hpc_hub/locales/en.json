@@ -6897,6 +6897,8 @@
       "permissionDenied": "{who}: Permission denied ({how}).",
       "hostKeyChanged": "Host key verification failed: {host} is not the server it was before (its key differs from {where}). If {host}'s staff say its key changed, add the new key to {known}, or update HPC Hub; until then, don't sign in there",
       "jumpHostKey": "Host key verification failed: the jump host {jump}, which your SSH settings (.ssh/config) use to reach {host}, isn't known on this computer or has another key than before. Sign in to {jump} once with ssh in a terminal, check the key it shows, then connect again",
+      "keyTurnBusy": "Another HPC Hub on this computer is just adding a server's key, so {host}'s key wasn't checked and you aren't signed in. Try again in a moment. If this keeps coming, quit the other HPC Hub.",
+      "knownHostsUnusable": "{host}'s key couldn't be checked, because {file} couldn't be opened ({error}). Make sure you can read and change it, then connect again.",
       "keyInFile": "the one in {file}",
       "keyShipped": "the one HPC Hub came with",
       "olderApp": "A program of an older HPC Hub than the one signed in now asked to use the connection, and was refused. Quit HPC Hub and open it again, so that both are the same version.",
