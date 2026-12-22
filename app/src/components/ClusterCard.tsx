@@ -1,4 +1,5 @@
-import { Bot, ChevronDown, Code, Cpu, FilePlus2, Folder, MoreVertical, Plug, Power, Server, Settings, Smartphone, SquareTerminal, Trash2, Unplug, UserCog, Users, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, ChevronDown, Code, Cpu, Folder, MoreVertical, Plug, Power, Server, Settings, Smartphone, SquareTerminal, Trash2, Unplug, UserCog, Users, Wrench, type LucideIcon } from 'lucide-react'
+// import { FilePlus2 } from 'lucide-react'  // Job composer (disabled for now)
 import { useCallback, useEffect, useState } from 'react'
 
 import { t, tx } from '../i18n'
@@ -25,7 +26,7 @@ import { SettingsDialog } from './clusters/SettingsDialog'
 import { ConfirmDialog } from './e/ConfirmDialog'
 import { EButton } from './e/EButton'
 import { StatusDot, type Tone } from './e/StatusDot'
-import { JobComposerDialog } from './jobs/JobComposerDialog'
+// import { JobComposerDialog } from './jobs/JobComposerDialog'  // Job composer (disabled for now)
 import { useNow, waitingNote } from './jobs/startTime'
 import { Menu, type MenuItem } from './projects/Menu'
 import { sayStopFailed } from './stopFailed'
@@ -38,7 +39,7 @@ import { Spinner } from './ui/Spinner'
 import { useToast } from './useToast'
 
 type Open = null | 'settings' | 'login' | 'compute' | 'request' | 'phone' | 'release' | 'disconnect' | 'tools' | 'remove'
-  | 'reset' | 'compose'
+  | 'reset' // | 'compose'  // Job composer (disabled for now)
   | { switch: { id: string; name: string }; vpnOnly: boolean }
 
 const AGENTS = (): [string, string, LucideIcon][] => [['agent:claude', 'Claude', agentIcon('claude')],
@@ -182,7 +183,9 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
               <ClusterAction icon={SquareTerminal} label={t('clusters.card.terminal')} onClick={() => go('terminals', { cluster: c.id, new: '1' })} />
               {!bare && <ClusterAction icon={Code} label="VS Code" onClick={() => tools.open(c.id, c.name, 'vscode')} />}
               <ClusterAction icon={Folder} label={t('clusters.card.files')} onClick={() => tools.open(c.id, c.name, 'files')} />
+              {/* Job composer (disabled for now):
               {!bare && <ClusterAction icon={FilePlus2} label={t('clusters.card.submitJob')} onClick={() => setOpen('compose')} />}
+              */}
               <Menu groups={agents} label={t('clusters.card.agentsLabel', { name: short })} trigger={<><Bot size={16} className="text-dim" />{t('clusters.card.agents')}
                 <ChevronDown size={16} className="text-dim" /></>}
                 className="flex h-10 items-center gap-2 rounded-lg bg-pill px-3.5 font-semibold hover:bg-selected" />
@@ -224,9 +227,11 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
       {open === 'phone' && <PairPhoneDialog only={[c.id]} onClose={close} />}
       {open === 'tools' && <ResearchSheet cluster={c.id} name={c.name} onClose={close}
         onAgent={(agent) => tools.open(c.id, c.name, `agent:${agent}`)} />}
+      {/* Job composer (disabled for now):
       {open === 'compose' && <JobComposerDialog cluster={c} onClose={close}
         onSubmitted={(jobId) => toast(t('clusters.jobs.composer.submitted', { id: jobId }),
           { action: { label: t('clusters.jobs.composer.viewJobs'), run: () => go('jobs', { cluster: c.id }) } })} />}
+      */}
       {open === 'release' && a && <ConfirmDialog title={t('clusters.card.releaseTitle', { node: a.node ?? '' })} danger
         keep={t('clusters.card.keepIt')} confirm={t('clusters.card.releaseNode')}
         onConfirm={() => run('clusters.release_node')} onClose={close}
