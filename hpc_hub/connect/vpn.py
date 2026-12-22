@@ -310,6 +310,8 @@ def _talk(proc, chunks: queue.Queue, answer, log, deadline: float, cancelled) ->
                     reply = answer(text.strip())
                     if reply is None:
                         raise VpnError(t("backend.vpn.loginCancelled"))
+                    if cancelled():  # stopped while it asked: the answer may send a push
+                        raise VpnError(t("backend.vpn.cancelled"))
                     try:
                         proc.stdin.write((reply + "\n").encode())
                         proc.stdin.flush()

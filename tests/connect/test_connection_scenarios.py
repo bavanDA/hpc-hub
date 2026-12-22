@@ -19,10 +19,10 @@ from types import SimpleNamespace
 import pytest
 
 from hpc_hub.api import reconnect
-from hpc_hub.connect import messages, vpn_android, vpn_helper, vpn_local, vpn_sso
+from hpc_hub.connect import duo_pushes, messages, vpn_android, vpn_helper, vpn_local, vpn_sso
 from hpc_hub.connect import session as session_mod
 from hpc_hub.connect.session import LOST, ClusterSession, State
-from hpc_hub.connect.vpn import VpnError
+from hpc_hub.connect.vpn import NeedsWebLogin, VpnError
 from hpc_hub.core import ssh_async, tunnels
 from hpc_hub.core.config import ClusterConfig
 from hpc_hub.core.credentials import Login
@@ -789,6 +789,245 @@ def test_11_stopping_the_sign_in_while_duo_waits_is_cancelled_and_reconnect_work
     wait(s, rec)
     assert s.state == State.CONNECTED and s.allocation.job_id == "4242", rec.lines
     disconnect(s, rec)
+
+
+@pytest.mark.parametrize("ends", ["fails", "signs in", "wants a web page"])
+def test_11_a_sign_in_that_was_given_up_stays_given_up_when_the_next_one_begins(world, monkeypatch, ends):
+    """Its thread can still be in a question when Reconnect is pressed: the VPN's program behind it is ended all the
+    same (vpn.end_stale_sign_ins asks from the next one's thread), and how it ends changes nothing on the card."""
+    given_up, stuck, inside = [], threading.Event(), threading.Event()
+    sign_in = vpn_local.LocalVpn.authenticate
+
+    def authenticate(self, *args, cancelled, **kwargs):
+        given_up.append(cancelled)
+        if len(given_up) == 1:
+            inside.set()
+            stuck.wait(20)
+            if ends != "signs in":
+                raise VpnError("no") if ends == "fails" else NeedsWebLogin("page")
+            return {"COOKIE": "old", "HOST": GATEWAY, "FINGERPRINT": PIN}
+        return sign_in(self, *args, cancelled=cancelled, **kwargs)
+    monkeypatch.setattr(vpn_local.LocalVpn, "authenticate", authenticate)
+    s, rec = new_session()
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    first = s._thread
+    assert inside.wait(10) and not given_up[0]()
+    s.cancel()
+    s.state = State.DISCONNECTED  # as Disconnect leaves it after waiting 30 s for that thread
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    wait(s, rec)
+    assert s.state == State.CONNECTED, rec.lines
+    assert [over() for over in given_up] == [True, False]
+    login, states = s.ssh, len(rec.states)
+    stuck.set()
+    first.join(10)
+    assert not first.is_alive() and s.state == State.CONNECTED and s.ssh is login and login.alive()
+    assert len(rec.states) == states, rec.states[states:]
+    disconnect(s, rec)
+
+
+class Held:
+    """A step that a sign-in is still in when it is given up: it goes on when the test says so."""
+
+    def __init__(self, first=lambda: True):
+        self.first, self.inside, self.go, self.thread = first, threading.Event(), threading.Event(), None
+
+    def __call__(self):
+        if self.first() and not self.inside.is_set():
+            self.thread = threading.current_thread()
+            self.inside.set()
+            assert self.go.wait(20)
+            return True
+        return False
+
+    def ends(self):
+        self.go.set()
+        self.thread.join(10)
+        assert not self.thread.is_alive()
+
+
+def given_up_while(held, s, rec, monkeypatch) -> None:
+    """Disconnect, whose wait for the sign-in is over before that has ended."""
+    assert held.inside.wait(10), rec.lines
+    monkeypatch.setattr(session_mod, "END_WAIT", 0.05)
+    disconnect(s, rec)
+    assert s.state == State.DISCONNECTED and s.ssh is None
+    rec.done.clear()
+
+
+def next_one_waits(s, world) -> None:
+    world.duo = "wait"
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    assert until(lambda: s.state == State.DUO and s.duo_for == "ssh")
+
+
+def next_one_connects(s, rec, world) -> None:
+    assert s.state == State.DUO, rec.lines
+    world.duo = "approve"
+    wait(s, rec)
+    assert s.state == State.CONNECTED and s.ssh.alive(), rec.lines
+    disconnect(s, rec)
+
+
+@pytest.mark.parametrize("answers", [False, True])
+def test_11_a_late_look_at_the_login_from_before_leaves_the_next_login(world, monkeypatch, answers):
+    s, rec = connected(world, job="4242")
+    s.mark_lost()
+    rec.done.clear()
+    looks, held, real = [], Held(lambda: len(looks) == 2), session_mod.link_works
+
+    def link(ssh):
+        looks.append(ssh)
+        if len(looks) <= 2:
+            return held() and answers
+        return real(ssh)
+    monkeypatch.setattr(session_mod, "link_works", link)
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"), auto=True)
+    given_up_while(held, s, rec, monkeypatch)
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    wait(s, rec)
+    login, states = s.ssh, len(rec.states)
+    assert s.state == State.CONNECTED and login.alive()
+    held.ends()
+    assert s.state == State.CONNECTED and s.ssh is login and login.alive() and len(rec.states) == states
+    disconnect(s, rec)
+
+
+@pytest.mark.parametrize("next_one", [True, False])
+@pytest.mark.parametrize("node", [True, False])
+def test_11_a_sign_in_that_reads_its_jobs_late_says_nothing_on_the_card(world, monkeypatch, next_one, node):
+    """Nor does it take a node, or ask for one, with the next one's login."""
+    from hpc_hub.compute.slurm import Allocation
+    held, asked = Held(), []
+
+    def reuse(self, quiet=False):
+        if held() and node:
+            self.allocation = Allocation("77", "n0001")
+            return True
+        return False
+    monkeypatch.setattr(ClusterSession, "_reuse_running_job", reuse)
+    monkeypatch.setattr(session_mod.NodesMixin, "_allocate_safely", lambda self, *a, **k: asked.append(1))
+    s, rec = new_session()
+    s.cfg.request_node_on_connect, s.cfg.ask_node = True, False
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    given_up_while(held, s, rec, monkeypatch)
+    s.cfg.request_node_on_connect = False
+    if next_one:
+        next_one_waits(s, world)
+    states = len(rec.states)
+    s.cfg.request_node_on_connect = True
+    held.ends()
+    assert len(rec.states) == states and s.allocation is None and not asked, rec.states[states:]
+    s.cfg.request_node_on_connect = False
+    if next_one:
+        next_one_connects(s, rec, world)
+    else:
+        assert s.state == State.DISCONNECTED and s.ssh is None
+
+
+def questions_on_their_own_thread(monkeypatch, first=None) -> list:
+    """As OpenSSH's come: from its askpass helper, while its sign-in ends at once when it is stopped. Its answers."""
+    master, asked, answers = session_mod.new_master, [], []
+
+    class Master(master):
+        def start(self, timeout=180, cancelled=lambda: False):
+            if first and not asked:
+                asked.append(first)
+                threading.Thread(target=lambda: answers.append(self.ask(first)), daemon=True).start()
+                while not cancelled():
+                    threading.Event().wait(0.01)
+                raise SshError(t("backend.ssh.cancelled"))
+            return super().start(timeout, cancelled)
+    monkeypatch.setattr(session_mod, "new_master", Master)
+    return answers
+
+
+@pytest.mark.parametrize("typed", [None, "typed"])
+def test_11_a_password_question_left_open_is_not_the_next_ones(world, monkeypatch, typed):
+    questions_on_their_own_thread(monkeypatch, "jdoe@login's password: ")
+    s, rec = new_session()
+    held = Held()
+    rec.password = lambda session, kind, user, ask=True: typed if held() else "pw"
+    login = Login("jdoe", "")
+    s.connect(login, Login("jdoe", "pw"))
+    given_up_while(held, s, rec, monkeypatch)
+    next_one_waits(s, world)
+    states = len(rec.states)
+    held.ends()
+    assert not s._cancel.is_set() and len(rec.states) == states and login.password == ""
+    next_one_connects(s, rec, world)
+
+
+def test_11_a_password_typed_after_cancel_is_not_sent(world, monkeypatch):
+    answers = questions_on_their_own_thread(monkeypatch, "jdoe@login's password: ")
+    s, rec = new_session()
+    held = Held()
+    rec.password = lambda session, kind, user, ask=True: held() and "typed"
+    s.connect(Login("jdoe", ""), Login("jdoe", "pw"))
+    assert held.inside.wait(10), rec.lines
+    s.cancel()
+    held.ends()
+    assert answers == [None]
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_11_a_push_agreed_to_after_the_stop_is_not_sent_or_counted(world, monkeypatch, yes):
+    questions_on_their_own_thread(monkeypatch, DUO)
+    held, sent = Held(), []
+    world.campus = True  # only SSH asks for Duo
+    monkeypatch.setattr(duo_pushes, "ask_first", lambda cluster: not held.inside.is_set())
+    monkeypatch.setattr(duo_pushes, "sent", lambda cluster: sent.append(threading.current_thread()))
+    s, rec = new_session()
+    rec.confirm = lambda *a, **k: held() and yes
+    s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    given_up_while(held, s, rec, monkeypatch)
+    next_one_waits(s, world)
+    push, states, count = s.resend._push, len(rec.states), len(sent)
+    held.ends()
+    assert not s._cancel.is_set() and len(sent) == count and held.thread not in sent
+    assert s.resend._push is push and len(rec.states) == states
+    next_one_connects(s, rec, world)
+
+
+def test_11_a_new_push_asked_for_in_the_next_sign_in_is_not_taken_by_the_one_before(world, monkeypatch):
+    s, rec = new_session()
+    next_one_waits(s, world)
+    before = threading.Event()
+    before.set()
+    monkeypatch.setattr(s.resend, "_wanted", True)
+    with s._part_of(before):
+        assert not s._start_again("ssh")
+    assert s.resend._wanted
+    s.resend._wanted = False
+    next_one_connects(s, rec, world)
+
+
+def test_disconnect_closes_the_questions_of_its_cluster(world):
+    s, rec = connected(world)
+    dropped = []
+    rec.drop_questions = dropped.append
+    disconnect(s, rec)
+    assert dropped == ["wulver"]
+
+
+def test_connect_pressed_before_disconnect_is_through_goes_on(world):
+    """The card says Disconnected as soon as the sign-in that was stopped has ended."""
+    s, rec = new_session()
+    next_one_waits(s, world)
+    first = s._thread
+
+    class Ended:
+        def join(self, timeout):
+            first.join(timeout)
+            world.duo = "approve"
+            rec.done.clear()
+            s.connect(Login("jdoe", "pw"), Login("jdoe", "pw"))
+    s._thread = Ended()
+    disconnect(s, rec)
+    wait(s, rec)
+    assert s.state == State.CONNECTED and s.ssh.alive(), rec.lines
+    disconnect(s, rec)
+    assert s.state == State.DISCONNECTED and s.ssh is None
 
 
 # -- 12. a network that keeps dropping ----------------------------------------------------------------------------

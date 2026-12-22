@@ -615,7 +615,7 @@ def test_a_refused_node_request_says_why_on_every_path():
         on_login = run
     s = object.__new__(ClusterSession)
     s.cfg, s.ssh, s.default_account, s.allocation = config.default_clusters()[0], Ssh(), None, None
-    s._cancel = threading.Event()
+    s._mine, s._cancel = threading.local(), threading.Event()
     s.limits = limits.parse(WULVER)
     s.limits.gpu_only = ["gpu"]
     states, logged = [], []
@@ -691,7 +691,7 @@ def test_stop_waiting_goes_straight_back_to_get_one(monkeypatch):
         on_login = run
     s = object.__new__(ClusterSession)
     s.cfg, s.ssh, s.default_account, s.allocation, s.limits = config.default_clusters()[0], Ssh(), "", None, None
-    s._cancel = threading.Event()
+    s._mine, s._cancel = threading.local(), threading.Event()
     states, logged = [], []
     s._set = lambda state, detail="": states.append((state, detail))
     s._log = logged.append

@@ -377,7 +377,8 @@ class NodesMixin:
             return False
         if not waiting:
             return False
-        self._cancel.clear()
+        with self._card():
+            self._cancel.clear()
         self._follow_waiting(waiting.job_id, waiting.reason, waiting.start)
         if self.state == State.ALLOCATING:
             self._set(State.CONNECTED)
