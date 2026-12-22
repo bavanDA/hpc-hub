@@ -39,8 +39,8 @@ class Transfer:
         these, not by the words, which come in your language."""
         p = self.progress
         stopped = p.cancelled.is_set() or getattr(p.error, "key", "") == CANCELLED
-        return {"id": self.id, "title": self.title, "name": self.name, "local": self.local, "how": self.how, "note": self.note,
-                "done": p.done,
+        return {"id": self.id, "title": self.title, "name": self.name, "local": self.local, "how": self.how,
+                "note": self.note, "done": p.done,
                 "total": p.total,
                 "status": self.status, "finished": p.finished, "error": p.error,
                 "cancelling": p.cancelled.is_set() and not p.finished,
@@ -137,7 +137,8 @@ def transfers() -> list[dict]:
 def copy(src_cluster: str, src_path: str, dst_cluster: str, dst_dir: str, skip: list[str] | None = None,
          how: str = "laptop", folder: bool = True, total: int = 0, exists: str = "") -> dict:
     """Start a copy of src_path into dst_dir; answers its id and its name there. exists: replace, keep (both) or
-    skip when its name is taken there; without one a taken name is refused. A copy into its own folder always keeps both."""
+    skip when its name is taken there; without one a taken name is refused. A copy into its own folder always keeps
+    both."""
     h = hub()
     src, dst = h.session(src_cluster), h.session(dst_cluster)
     name = posixpath.basename(src_path.rstrip("/"))
