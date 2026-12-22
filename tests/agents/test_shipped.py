@@ -102,6 +102,21 @@ def test_a_cluster_without_sha256sum(home, tmp_path, monkeypatch, python):
     assert shipped.theirs(LocalShell()) == ([] if python else [("unknown", install.BIN)])
 
 
+@pytest.mark.parametrize("python, says", [(True, "Your own or changed"), (False, "no sha256sum and no python3")])
+def test_setting_up_the_lock_says_what_is_known_of_the_file(home, tmp_path, monkeypatch, python, says):
+    bin_ = tmp_path / "few"
+    bin_.mkdir()
+    for x in ("bash", "sh", "cut", "mkdir", "dirname", "mktemp", "base64", "mv", "rm", "chmod", *["python3"] * python):
+        (bin_ / x).symlink_to(shutil.which(x))
+    f = home / remote.BIN
+    f.parent.mkdir(parents=True)
+    f.write_text("#!/bin/sh\n")
+    monkeypatch.setenv("PATH", str(bin_))
+    with pytest.raises(OSError, match=says):
+        remote.install(LocalShell(), remote.new_secret())
+    assert f.read_text() == "#!/bin/sh\n"
+
+
 @pytest.mark.parametrize("name, path", EACH)
 def test_a_changed_one_stays_and_an_older_one_of_ours_is_replaced(home, monkeypatch, name, path):
     f = home / path

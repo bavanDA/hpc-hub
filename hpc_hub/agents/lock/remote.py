@@ -52,8 +52,9 @@ def status(ssh: SshMaster) -> dict:
 
 def install(ssh: SshMaster, secret: str) -> None:
     # a new lock never starts on a program that is the person's own: which rules it holds can't be told
-    own = shlex.quote(str(t("backend.agents.own.lock")))
-    _run(ssh, f"{_install_bin(ssh)} && if [ $s = own ]; then echo ~/{BIN}: {own} >&2; exit 1; fi")
+    own, unknown = (shlex.quote(str(t(f"backend.agents.own.{x}"))) for x in ("lock", "unknown"))
+    _run(ssh, f"{_install_bin(ssh)} && if [ $s = own ]; then "
+              f"if {shipped.CAN_SUM}; then echo ~/{BIN}: {own}; else echo ~/{BIN}: {unknown}; fi >&2; exit 1; fi")
     # the secret goes through stdin, so it never shows up in ps on the shared login node
     argv = ssh.node_argv(f"~/{BIN} setup --stdin")
     res = subprocess.run(argv, input=secret + "\n", capture_output=True, text=True, timeout=60,

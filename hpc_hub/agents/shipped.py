@@ -87,6 +87,7 @@ STATE = ("hpchub_sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum
          'hpchub_state() { s=none; [ -e "$1" ] || [ -L "$1" ] || return 0; s=own; '
          'h=$(hpchub_sum < "$1" 2>/dev/null | cut -c1-64); if [ "$h" = "$2" ]; then s=ours; elif [ ! -L "$1" ]; then '
          'case " $3 " in *" $h "*) s=old ;; esac; fi; }; ')
+CAN_SUM = '[ -n "$(hpchub_sum </dev/null 2>/dev/null)" ]'  # after STATE: false where nothing can be told
 _told: set[tuple[str, str]] = set()  # (cluster and login, file) the log has told of
 
 
@@ -110,8 +111,7 @@ def theirs(ssh: SshMaster, first: str = "true") -> list[tuple[str, str]]:
     """(which, path) of each file there that is the person's own; which is unknown where the cluster has nothing to
     tell with. first: shell to run before looking."""
     look = "; ".join(f'{_state(n, p)}; [ $s != own ] || echo "@@OWN {n} {p}"' for n, ps in PATHS.items() for p in ps)
-    can = '[ -n "$(hpchub_sum </dev/null 2>/dev/null)" ] || echo @@NOSUM'
-    out = ssh.run(f"{first}; {STATE}{can}; {look}; true").stdout
+    out = ssh.run(f"{first}; {STATE}{CAN_SUM} || echo @@NOSUM; {look}; true").stdout
     found = [(x.split()[1], x.split()[2]) for x in out.splitlines() if x.startswith("@@OWN ")]
     if "@@NOSUM" in out.splitlines():
         found = [("unknown", path) for _, path in found]
