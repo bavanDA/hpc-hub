@@ -6,13 +6,11 @@ from collections.abc import Callable
 
 from ...core.ssh import SshMaster
 from ...core.text import t, tn
-from ...files import remote_fs
 from .. import github, saved
 from ..git import ENV, GitError, names
 from ..git_shell import g, marks, run
-from ..saved import to_bytes, to_text
 from .record import ASIDE, ORIG, clear, load, save, where
-from .spots import resolve
+from .spots import blocks, resolve
 from .status import status
 from .stop import stop
 
@@ -157,8 +155,14 @@ def settle(ssh: SshMaster, folder: str, path: str, picks: list[dict]) -> dict | 
     if path.startswith("/") or ".." in path.split("/"):
         raise GitError(t("backend.latex.badPath"))
     full = posixpath.join(st["root"], path)
-    text = to_text(remote_fs.read_bytes(ssh, full))
-    remote_fs.write_bytes(ssh, full, to_bytes(resolve(text, picks)))
+    seen: list = []  # the spots that were read first: a pick is for the same spot, also when the file is read again
+
+    def fn(text: str) -> str:
+        seen.append([(b["mine"], b["theirs"]) for b in blocks(text)])
+        if seen[-1] != seen[0]:
+            raise GitError(t("backend.latex.saved.changedSince"))
+        return resolve(text, picks)
+    saved.change(ssh, full, fn)
     if st["stage"] == "pull":
         run(ssh, f"{g(st['root'])} add -- {shlex.quote(path)}")
     return status(ssh, folder)

@@ -121,6 +121,57 @@ def test_a_file_with_the_replacement_sign_of_its_own_can_be_put_back(tmp_path):
     assert f.read_bytes() == "The sign \ufffd\ntwo\n".encode()
 
 
+class Meanwhile(LocalShell):
+    """Someone else saves the file after it was read and before it is written: once, or every time."""
+
+    def __init__(self, f, *texts: bytes):
+        self.f, self.texts = f, list(texts)
+
+    def node_argv(self, command, tty=False):
+        if self.texts:
+            self.f.write_bytes(self.texts.pop(0))
+        return super().node_argv(command)
+
+
+def test_putting_back_a_line_keeps_what_was_saved_meanwhile(tmp_path):
+    f = tmp_path / "main.tex"
+    f.write_bytes(b"one\ntwo\nthree\n")
+    saved.put_back(Meanwhile(f, b"one\ntwo\nthree\na co-author's line\n"), str(f), 2, ["two"], ["2"])
+    assert f.read_bytes() == b"one\n2\nthree\na co-author's line\n"
+
+
+def test_a_line_changed_meanwhile_is_not_put_back(tmp_path):
+    f = tmp_path / "main.tex"
+    f.write_bytes(b"one\ntwo\n")
+    with pytest.raises(GitError, match="changed there since"):
+        saved.put_back(Meanwhile(f, b"one\na co-author's two\n"), str(f), 2, ["two"], ["2"])
+    assert f.read_bytes() == b"one\na co-author's two\n"
+
+
+def test_putting_back_a_line_in_a_file_that_keeps_changing_ends(tmp_path):
+    f = tmp_path / "main.tex"
+    f.write_bytes(b"one\ntwo\n")
+    texts = [b"one\ntwo\n%d\n" % n for n in range(50)]
+    with pytest.raises(GitError, match="changed there since"):
+        saved.put_back(Meanwhile(f, *texts), str(f), 2, ["two"], ["2"])
+    assert f.read_bytes() in texts
+
+
+def test_settling_a_spot_keeps_what_was_saved_meanwhile(tmp_path, monkeypatch):
+    f = tmp_path / "main.tex"
+    before = b"start\r\n" + SPOT % (b"theirs", b"mine") + b"end\r\n"
+    f.write_bytes(before)
+    monkeypatch.setattr(push, "load", lambda *a: {"root": str(tmp_path), "stage": "back"})
+    monkeypatch.setattr(push, "status", lambda *a: {})
+    push.settle(Meanwhile(f, before + b"a co-author's line\r\n"), str(tmp_path), "main.tex", [{"take": "mine"}])
+    assert f.read_bytes() == b"start\r\nmine\r\nend\r\na co-author's line\r\n"
+    other = SPOT % (b"another spot", b"of theirs")
+    f.write_bytes(before)
+    with pytest.raises(GitError, match="changed there since"):  # what was picked was for the spot before
+        push.settle(Meanwhile(f, other), str(tmp_path), "main.tex", [{"take": "mine"}])
+    assert f.read_bytes() == other
+
+
 @pytest.mark.parametrize("pick, want", [({"take": "mine"}, b"m\xefn\r\n"), ({"take": "theirs"}, b"th\xe9irs\r\n"),
                                         ({"take": "edit", "text": "a\nb"}, b"a\r\nb\r\n")])
 def test_settling_a_spot_keeps_the_files_other_bytes(tmp_path, monkeypatch, pick, want):

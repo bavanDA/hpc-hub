@@ -313,7 +313,10 @@ sha_of() { { sha256sum < "$1" 2>/dev/null || shasum -a 256 < "$1"; } | cut -d" "
 whole() {
   cat > "$1" || return 1
   [ "$(wc -c < "$1")" -ge "$2" ] || { echo "Only part of the file arrived, so nothing was saved" >&2; return 1; }
-  [ -z "${3:-}" ] || [ "$(sha_of "$1")" = "$3" ] ||
+  [ -n "${3:-}" ] || return 0
+  command -v sha256sum > /dev/null 2>&1 || command -v shasum > /dev/null 2>&1 ||
+    { echo "There is neither sha256sum nor shasum here to check the file with, so nothing was saved" >&2; return 1; }
+  [ "$(sha_of "$1")" = "$3" ] ||
     { echo "The file didn't arrive as it was sent, so nothing was saved" >&2; return 1; }
 }
 """

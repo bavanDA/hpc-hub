@@ -164,7 +164,10 @@ def _state(words: list[str]) -> tuple[str, float]:
 
 def save(ssh: SshMaster, path: str, text: str, base_sha: str, eol: str = "lf", force: bool = False) -> dict:
     """{saved: True, sha, mtime}, or {saved: False, conflict: True, sha, mtime} (sha "" = the file is gone)."""
-    data = encode(text, eol)
+    return save_bytes(ssh, path, encode(text, eol), base_sha, force)
+
+
+def save_bytes(ssh: SshMaster, path: str, data: bytes, base_sha: str, force: bool = False) -> dict:
     out = remote_fs.pipe(ssh, SAVE_SH, [path, base_sha, "1" if force else "0", *remote_fs.sizes(data)], data).split()
     if len(out) != 3 or out[0] not in ("SAVED", "CONFLICT"):
         raise FsError(t("backend.code.saveFailed"))
