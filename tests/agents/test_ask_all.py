@@ -27,10 +27,12 @@ def test_headless_flags():
     # Claude and Codex: HPC Hub's note too, as in a tab (tests/agents/test_hub_note.py runs these lines)
     claude_note = " ".join(catalog.CLAUDE_NOTE)
     assert ask_all.headless(CLAUDE, AgentSettings(command="claude", model="opus"), p) == \
-        ("{ " + catalog.CLAUDE_NOTE_SET + "claude -p --setting-sources '' --strict-mcp-config --settings "
-         f"{shlex.quote(ask_all.HEADLESS_SETTINGS)} --allowedTools {ask_all.HEADLESS_TOOLS} --disallowedTools "
+        ("{ " + catalog.CLAUDE_NOTE_SET + ask_all._START + "claude -p --setting-sources '' --strict-mcp-config "
+         f'--settings "$hpchub_own"/settings.json --allowedTools '
+         f"{ask_all.HEADLESS_TOOLS} --disallowedTools "
          f"{shlex.quote(','.join(ask_all.HEADLESS_DENIED))} "
-         f'--add-dir "$OUT" --model opus --permission-mode acceptEdits {claude_note} < "$OUT/.p"; }}')
+         f'--add-dir "$OUT" --model opus --permission-mode acceptEdits {claude_note} '
+         f'{" ".join(ask_all._TEXT)} < "$OUT/.p" ); }}')
     assert ask_all.headless(CODEX, AgentSettings(command="codex", effort="high"), p) == \
         ("{ " + catalog.CODEX_NOTE_SET + 'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" '
          f'-s workspace-write -c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; }}')
@@ -105,6 +107,13 @@ def test_run_sh_waits_in_a_new_private_folder_of_its_own(tmp_path):
     assert res.stdout == "ran\n"
 
 
+def test_the_run_folder_is_found_among_what_a_login_shell_prints():
+    """~/.bashrc may print lines before it (a greeting, a quota); one that only looks like a path isn't it."""
+    d = "/home/jdoe/.hpc-hub/ask-runs/Ab12Cd34Ef"
+    assert ask_all.run_dir_in(f"{d}\n") == ask_all.run_dir_in(f"Welcome to Wulver\n/home/jdoe\n{d}\n\n") == d
+    assert ask_all.run_dir_in("Welcome\n") == ask_all.run_dir_in("") == ask_all.run_dir_in(f"{d}; touch x\n") == ""
+
+
 def test_a_run_sh_replaced_by_a_link_is_not_run(tmp_path):
     d = write_run(tmp_path)
     other = tmp_path / "other.sh"
@@ -130,7 +139,7 @@ def test_the_run_stops_when_the_answers_folder_is_not_yours_alone(tmp_path):
 
 def test_headless_claude_never_reads_the_folders_settings():
     """Not the folder's .claude/settings.json or settings.local.json: a cloned project's file can't widen what a run
-    with nobody watching may do (nor, since, your own: see the tests below)."""
+    with nobody watching may do (nor your own allow rules; the rest of yours: test_headless_settings.py)."""
     line = ask_all.headless(CLAUDE, AgentSettings(command="claude"), '"$OUT/.p"')
     assert " --setting-sources '' " in line
     for agent in (CODEX, AGY, CURSOR):
@@ -173,7 +182,7 @@ def test_headless_claude_runs_only_suggested_commands_you_kept(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash")
-@pytest.mark.parametrize("settings", [None, "not json", '{"permissions": 3}'])
+@pytest.mark.parametrize("settings", [None, "{}", '{"permissions": 3}'])
 def test_headless_claude_without_a_list_of_yours_gets_the_suggested_one(tmp_path, settings):
     [tools] = _after(_claude_args(tmp_path, settings), "--allowedTools")
     assert tools.split(",") == [f"Bash({c}:*)" for c in sorted(permissions.SUGGESTED)]
@@ -194,15 +203,6 @@ def test_the_backup_agent_gets_no_file_tool_that_reaches_every_path():
     for listed in re.findall(r"--allowedTools ('[^']*'|\S+)", line):
         assert not {"Read", "Edit", "Write"} & set(listed.strip("'").split(","))
     assert "Bash" in re.search(r"--disallowedTools '([^']*)'", line).group(1).split(",")
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash")
-def test_headless_claude_still_runs_hpc_hubs_command_check(tmp_path):
-    """The check that sends rm to trash and asks before scancel: given on the command line, as no settings file is."""
-    [given] = _after(_claude_args(tmp_path), "--settings")
-    hooks = json.loads(given)["hooks"]["PreToolUse"]
-    [hook] = [h["hooks"][0]["command"] for h in hooks if h["matcher"] == "Bash"]
-    assert hook.endswith(f"|| python3 ~/{permissions.GUARD}")  # and nothing to check where it isn't set up
 
 
 def test_a_caller_can_give_headless_claude_fewer_tools():

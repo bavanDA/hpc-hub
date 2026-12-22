@@ -9,6 +9,7 @@ import pytest
 
 from hpc_hub.agents import permissions
 from hpc_hub.agents.permissions import FILES, Permissions
+from tests.helpers import on_linux_cluster
 
 
 def test_fresh_cluster_gets_the_suggested_list():
@@ -72,6 +73,33 @@ def test_save_command_is_valid_bash():
 
 def test_trash_script_is_valid_bash():
     assert subprocess.run(["bash", "-n", str(FILES / "trash")]).returncode == 0
+
+
+@on_linux_cluster
+def test_a_key_is_set_only_while_no_one_else_saves(tmp_path):
+    """The remote-control switch and the Permissions page write one settings.json: each waits for the other."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text('{"model": "opus"}')
+    lock = tmp_path / permissions.LOCK
+    flock = shutil.which("flock")
+    env = {**os.environ, "HOME": str(tmp_path)}
+    if flock:
+        held = subprocess.Popen(["flock", str(lock), "sh", "-c", "echo held; read x"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, text=True)
+        assert held.stdout.readline() == "held\n"
+    else:
+        Path(f"{lock}.d").mkdir()
+    p = subprocess.Popen(["bash", "-c", permissions.set_key_command("remoteControlAtStartup", True)], env=env)
+    with pytest.raises(subprocess.TimeoutExpired):
+        p.wait(timeout=2)
+    assert "remote" not in (tmp_path / ".claude" / "settings.json").read_text()
+    if flock:
+        held.communicate("\n", timeout=20)
+    else:
+        Path(f"{lock}.d").rmdir()
+    assert p.wait(timeout=30) == 0
+    assert json.loads((tmp_path / ".claude" / "settings.json").read_text()) == {
+        "model": "opus", "remoteControlAtStartup": True}
 
 
 def test_set_key_keeps_other_settings(tmp_path):

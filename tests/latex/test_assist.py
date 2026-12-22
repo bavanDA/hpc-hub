@@ -171,8 +171,8 @@ def test_parse_check_one_result_per_note_in_order():
 def test_agent_lines_have_no_tools_and_the_choice():
     c = assist.Choice("claude", "haiku", "low")
     line = assist.agent_line(CLAUDE, "claude", c)
-    assert line == ("claude -p --tools '' --setting-sources '' --strict-mcp-config --no-session-persistence "
-                    "--model haiku --effort low < \"$D/prompt.md\"")
+    assert line.endswith("; claude -p --tools '' --setting-sources '' --strict-mcp-config --no-session-persistence "
+                         "--model haiku --effort low --settings \"$D/settings.json\" < \"$D/prompt.md\"")
     assert assist.agent_line(CLAUDE, "claude", c, plain=True) == "claude -p --model haiku < \"$D/prompt.md\""
     codex = assist.agent_line(CODEX, "codex", assist.Choice("codex", "", "medium"))
     assert "exec --skip-git-repo-check -s read-only -c model_reasoning_effort=medium" in codex

@@ -107,7 +107,7 @@ def test_chats_of_a_folder_follow_links(env):
     found = [{"id": "a1", "cwd": "/mmfs1/project/thesis", "title": "Fix plots", "mtime": 5},
              {"id": "b2", "cwd": "/home/jdoe/other", "first": "hello", "mtime": 4},
              {"id": "c3", "cwd": "/home/jdoe/thesis/src", "first": "sub", "mtime": 3}]
-    env.s.ssh.answers.update({"python3 -c": json.dumps(found), "readlink -f": "/mmfs1/project/thesis\n"})
+    env.s.ssh.answers.update({"python3 -I -c": json.dumps(found), "readlink -f": "/mmfs1/project/thesis\n"})
     got = tools.chats("wulver", "claude", "~/thesis")
     assert [c["id"] for c in got["chats"]] == ["a1", "c3"] and got["home"] == "/home/jdoe"
     assert got["chats"][0]["name"] == "Fix plots"

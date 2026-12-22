@@ -127,3 +127,38 @@ def test_a_schedule_can_ask_for_a_gpu_slice():
     p = schedules.profile_for(Schedule("a", compute={"gpus": 1, "gpu_type": "a100_10g", "partition": "gpu"}),
                               ComputeProfile())
     assert (p.gpus, p.gpu_type, p.partition) == (1, "a100_10g", "gpu")
+
+
+def test_a_schedule_an_older_hpc_hub_saved_gets_the_new_script_once(home):
+    """Its waiting job queues the old script again and again, which starts the agent without the checks."""
+    m.save("wulver", NEW)
+    run = home / ".hpc-hub/schedules/clean-thesis/run.sbatch"
+    new = run.read_text()
+    run.write_text("#!/bin/bash -l\nclaude -p x\n")
+    (home / "slurm.log").write_text("")
+    [st] = m.list_schedules("wulver")
+    assert run.read_text() == new and st["name"] == "clean-thesis" and st["enabled"] is True
+    assert "scancel --quiet --state=PENDING" in slurm(home) and "sbatch --parsable --begin=" in slurm(home)
+    (home / "slurm.log").write_text("")
+    m.list_schedules("wulver")
+    assert "sbatch" not in slurm(home)
+
+
+def test_an_old_schedule_that_is_off_stays_off(home):
+    m.save("wulver", {**NEW, "enabled": False})
+    d = home / ".hpc-hub/schedules/clean-thesis"
+    (d / "run.sbatch").write_text("old\n")
+    (home / "slurm.log").write_text("")
+    [st] = m.list_schedules("wulver")
+    assert st["enabled"] is False and "hpchub_own_folder" in (d / "run.sbatch").read_text()
+    assert "sbatch" not in slurm(home) and not (d / "enabled").exists()
+
+
+def test_the_list_opens_when_an_old_schedule_cant_be_saved_again(home, monkeypatch):
+    m.save("wulver", NEW)
+    (home / ".hpc-hub/schedules/clean-thesis/run.sbatch").write_text("old\n")
+
+    def full(*a, **k):
+        raise ValueError("Disk quota exceeded")
+    monkeypatch.setattr(schedules, "save", full)
+    assert [st["name"] for st in m.list_schedules("wulver")] == ["clean-thesis"]

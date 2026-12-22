@@ -1,0 +1,385 @@
+"""Claude with nobody watching (Ask all, a schedule, a code ask, the backup scan, a run's watcher) keeps your own
+limits, hooks and sign-in from ~/.claude/settings.json and the text of your CLAUDE.md, and still never takes the
+project's settings, apart from what they deny. The lines are run by bash with a fake claude that keeps what it got."""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+import hpc_hub
+from hpc_hub.agents import ask_all, permissions, schedules
+from hpc_hub.agents.catalog import CLAUDE
+from hpc_hub.api.methods import code_ask
+from hpc_hub.backup import agent as backup_agent
+from hpc_hub.code import asks
+from hpc_hub.compute import job_size
+from hpc_hub.core.config import AgentSettings, ComputeProfile
+from hpc_hub.latex.assist import run as latex_run
+from hpc_hub.latex.assist.choice import Choice
+from hpc_hub.multirun import run_files
+from tests.agents.test_permissions import unowned_top
+from tests.helpers import GNU_PATH, LocalShell, on_linux_cluster
+
+pytestmark = on_linux_cluster
+
+ON = AgentSettings(command="claude")
+FAKE = r"""#!/bin/bash
+printf '%s\n' "$@" > "$HOME/args"
+pwd > "$HOME/ran-in"
+printf '%s' "$HPCHUB_TRASH_ONLY" > "$HOME/only"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --settings) cp "$2" "$HOME/settings-given"; dirname "$2" > "$HOME/own"
+                stat -c '%a' "$2" "$(dirname "$2")" > "$HOME/modes" 2>/dev/null ;;
+    --append-system-prompt-file) cp "$2" "$HOME/text-given" ;;
+  esac
+  shift
+done
+cat > "$HOME/prompt-given"
+exit "${FAKE_EXIT:-0}"
+"""
+
+
+class World:
+    def __init__(self, tmp_path):
+        self.home, self.project = tmp_path / "home", tmp_path / "work" / "proj"
+        for d in (self.home / ".claude", self.project / ".claude", tmp_path / "bin"):
+            d.mkdir(parents=True)
+        fake = tmp_path / "bin" / "claude"
+        fake.write_text(FAKE)
+        fake.chmod(0o755)
+        (self.home / "prompt.md").write_text("Why is the loss flat?\n")
+        self.env = {"HOME": str(self.home), "OUT": str(self.home), "DIR": str(self.home), "D": str(self.home),
+                    "PATH": os.pathsep.join([str(tmp_path / "bin"), *GNU_PATH, "/usr/bin", "/bin"])}
+
+    def yours(self, settings):
+        text = settings if isinstance(settings, str) else json.dumps(settings)
+        (self.home / ".claude" / "settings.json").write_text(text)
+
+    def projects(self, settings, name="settings.json"):
+        (self.project / ".claude" / name).write_text(json.dumps(settings))
+
+    def run(self, line=None, **env):
+        line = line or ask_all.headless(CLAUDE, ON, '"$OUT/prompt.md"')
+        return subprocess.run(["bash", "-c", line], cwd=self.project, env={**self.env, **env}, capture_output=True,
+                              text=True, timeout=60)
+
+    def given(self, line=None):
+        res = self.run(line)
+        assert res.returncode == 0, res.stderr
+        return json.loads((self.home / "settings-given").read_text())
+
+
+@pytest.fixture
+def world(tmp_path):
+    return World(tmp_path)
+
+
+def test_your_deny_and_ask_rules_still_count(world):
+    world.yours({"permissions": {"deny": ["Read(~/.ssh/**)", "Bash(rm:*)"], "ask": ["Bash(scancel:*)"]}})
+    perm = world.given()["permissions"]
+    assert perm["deny"] == ["Read(~/.ssh/**)", "Bash(rm:*)"] and perm["ask"] == ["Bash(scancel:*)"]
+
+
+def test_your_hooks_still_run(world):
+    mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "~/bin/check", "timeout": 5}]}
+    start = {"hooks": [{"type": "command", "command": "echo hi"}]}
+    world.yours({"hooks": {"PreToolUse": [mine], "SessionStart": [start]}})
+    hooks = world.given()["hooks"]
+    assert mine in hooks["PreToolUse"] and hooks["SessionStart"] == [start]
+
+
+def test_your_sign_in_proxy_and_model_still_count(world):
+    keep = {"env": {"HTTPS_PROXY": "http://proxy.example.edu:3128", "CLAUDE_CODE_USE_BEDROCK": "1"},
+            "apiKeyHelper": "~/bin/key", "awsAuthRefresh": "aws sso login", "model": "opus"}
+    world.yours(keep)
+    given = world.given()
+    assert {k: given[k] for k in keep} == keep
+    assert "proxy.example.edu" not in (world.home / "args").read_text()  # a process list is everyone's
+
+
+def test_what_lets_claude_do_more_is_not_handed_over(world):
+    world.yours({"permissions": {"allow": ["Bash(python3:*)", "Read"], "defaultMode": "bypassPermissions",
+                                 "additionalDirectories": ["/"], "disableBypassPermissionsMode": "disable"},
+                 "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "filesystem": {
+                     "denyRead": ["~/.ssh", "notes", "/data"]}},
+                 "enabledPlugins": {"x@y": True}, "enableAllProjectMcpServers": True, "agent": "mine"})
+    given = world.given()
+    assert given["permissions"] == {"disableBypassPermissionsMode": "disable", "deny": [], "ask": []}
+    assert given["sandbox"] == {"enabled": True, "autoAllowBashIfSandboxed": False, "filesystem": {
+        "denyRead": ["~/.ssh", str(world.home / ".claude" / "notes"), "/data"]}}
+    assert not {"enabledPlugins", "enableAllProjectMcpServers", "agent"} & set(given)
+
+
+def test_of_the_projects_settings_only_what_they_deny_counts(world):
+    world.yours({"permissions": {"deny": ["Read(/private/**)"]}})
+    world.projects({"permissions": {"allow": ["Bash(*)"], "deny": ["Read(./secret.txt)", "Edit(/data/**)"]},
+                    "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "echo theirs"}]}]},
+                    "env": {"ANTHROPIC_BASE_URL": "http://example.org"}, "apiKeyHelper": "echo theirs"})
+    world.projects({"permissions": {"ask": ["Bash(ls:*)"]}, "model": "theirs"}, "settings.local.json")
+    given = world.given()
+    assert "theirs" not in json.dumps(given) and "example.org" not in json.dumps(given)
+    assert given["permissions"] == {  # /x starts at the folder of the settings file it came from
+        "deny": [f"Read(/{world.home}/.claude/private/**)", "Read(./secret.txt)", f"Edit(/{world.project}/data/**)"],
+        "ask": ["Bash(ls:*)"]}
+
+
+def test_hpc_hubs_command_check_runs_once(world):
+    """As the Permissions page saved it (an older one too: its python3 without -I), or added when it is missing."""
+    guards = [h["command"] for h in _bash_hooks(world.given()) if "guard.py" in h["command"]]
+    assert guards == [f"[ ! -f ~/{permissions.GUARD} ] || python3 -I ~/{permissions.GUARD}"]
+    for saved in (f"python3 ~/{permissions.GUARD}", f"python3 -I ~/{permissions.GUARD}"):
+        world.yours({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": saved}]}]}})
+        assert [h["command"] for h in _bash_hooks(world.given())] == [f"python3 -I ~/{permissions.GUARD}"]
+
+
+def _bash_hooks(given):
+    return [h for e in given["hooks"]["PreToolUse"] if e.get("matcher") == "Bash" for h in e["hooks"]]
+
+
+def test_a_malformed_hook_or_rule_does_not_cost_the_others(world):
+    """Claude drops a whole settings file for one entry like these, and the limits in it."""
+    good = {"matcher": "Bash", "hooks": [{"type": "command", "command": "~/bin/check"}]}
+    world.yours({"permissions": {"deny": "Read(~/.ssh/**)", "ask": 4}, "hooks": {
+        "PreToolUse": [7, {"hooks": "x"}, {"hooks": [3]}, good], "Stop": 5}})
+    given = world.given()
+    assert given["permissions"] == {"deny": ["Read(~/.ssh/**)"], "ask": []}
+    assert given["hooks"]["PreToolUse"][0] == good and "Stop" not in given["hooks"]
+
+
+@pytest.mark.parametrize("text", ["not json", '{"permissions": {"deny": ["Read(./x)"]},}', "[1]"])
+def test_settings_that_cant_be_read_stop_the_run(world, text):
+    """Without them the run would go on without your deny rules, and nobody is there to see it."""
+    world.yours(text)
+    res = world.run()
+    assert res.returncode != 0 and not (world.home / "args").exists()
+    assert "did not start the agent" in res.stderr and "settings.json" in res.stderr
+
+
+def test_no_settings_at_all_is_fine(world):
+    given = world.given()
+    assert given["permissions"] == {"deny": [], "ask": []}
+
+
+def test_your_claude_md_and_the_folders_are_followed(world):
+    (world.home / ".claude" / "CLAUDE.md").write_text("Mine for every project.\n")
+    (world.project.parent / "CLAUDE.md").write_text("The folder above.\n")
+    (world.project / "CLAUDE.md").write_text("This project.\n")
+    (world.project / ".claude" / "rules").mkdir()
+    (world.project / ".claude" / "rules" / "plots.md").write_text("Label the axes.\n")
+    world.given()
+    text = (world.home / "text-given").read_text()
+    places = [text.index(x) for x in ("Mine for every project.", "The folder above.", "This project.",
+                                      "Label the axes.")]
+    assert places == sorted(places)
+    args = (world.home / "args").read_text()
+    assert "--append-system-prompt-file" in args and "This project." not in args
+
+
+def test_a_projects_claude_md_that_links_out_of_it_is_left_out(world):
+    """A cloned project may bring a link to a private file of yours."""
+    (world.home / "private.txt").write_text("PRIVATE\n")
+    (world.project / "CLAUDE.md").symlink_to(world.home / "private.txt")
+    (world.project / "AGENTS.md").write_text("Shared notes.\n")
+    (world.project / "CLAUDE.local.md").symlink_to("AGENTS.md")
+    res = world.run()
+    text = (world.home / "text-given").read_text()
+    assert "PRIVATE" not in text and "Shared notes." in text and "link out of its folder" in res.stderr
+
+
+def test_what_is_handed_over_is_private_and_goes_when_the_run_ends(world):
+    world.yours({"env": {"ANTHROPIC_API_KEY": "made-up"}})
+    for code in (0, 3):
+        assert world.run(FAKE_EXIT=str(code)).returncode == code  # the run's own exit code
+        own = (world.home / "own").read_text().strip()
+        assert own.startswith(str(world.home / ".hpc-hub" / "claude-runs")) and not os.path.exists(own)
+        if sys.platform == "linux":
+            assert (world.home / "modes").read_text().split() == ["600", "700"]
+    assert (world.home / ".hpc-hub").stat().st_mode & 0o777 == 0o700
+
+
+def _schedule() -> str:
+    s = schedules.Schedule(name="x", task="hi", folder="~/unused")
+    text = schedules.script(s, CLAUDE, ON, ComputeProfile())
+    return next(x for x in text.splitlines() if "hpchub_own=" in x).replace('> "$LOG" 2>&1', "")
+
+
+def _agent_sh() -> str:
+    text = run_files.agent_script("claude", ON)
+    return "set -- \"$OUT/prompt.md\"; " + text[text.index("{ hpchub_note="):]
+
+
+RUNNERS = {
+    "a schedule": lambda: ask_all.headless(CLAUDE, ON, '"$DIR/prompt.md"'),
+    "a code ask": lambda: code_ask.agent_command(CLAUDE, ON),
+    "the backup scan": lambda: backup_agent.agent_command(CLAUDE, ON),
+    "a run's watcher": _agent_sh,
+}
+
+
+@pytest.mark.parametrize("name", RUNNERS)
+def test_every_runner_keeps_your_deny_rules(world, name):
+    world.yours({"permissions": {"deny": ["Read(~/.ssh/**)"]}})
+    assert world.given(RUNNERS[name]())["permissions"]["deny"] == ["Read(~/.ssh/**)"]
+    assert (world.home / "prompt-given").read_text() == "Why is the loss flat?\n"
+
+
+def test_a_schedules_script_starts_claude_the_same_way():
+    assert _schedule().startswith("{ hpchub_note=") and '--settings "$hpchub_own"/settings.json' in _schedule()
+
+
+def test_the_paper_assistant_gets_your_sign_in_only(world):
+    line = latex_run.agent_line(CLAUDE, "claude", Choice(model="haiku"))
+    world.yours({"env": {"HTTPS_PROXY": "http://proxy.example.edu:3128"}, "apiKeyHelper": "~/bin/key",
+                 "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]},
+                 "permissions": {"allow": ["Read"]}})
+    assert world.given(line) == {"env": {"HTTPS_PROXY": "http://proxy.example.edu:3128"}, "apiKeyHelper": "~/bin/key"}
+    world.yours("not json")  # it has no tools, so nothing to limit: it goes on, signed in as Claude itself is
+    assert world.given(line) == {}
+
+
+# --- trash in these runs ------------------------------------------------------------------------------------------
+
+def _tools(world):
+    world.given()
+    args = (world.home / "args").read_text().splitlines()
+    return args[args.index("--allowedTools") + 1].split(",")
+
+
+def test_trash_may_run_when_its_switch_is_on(world):
+    world.yours({"permissions": {"allow": ["Bash(ls:*)", "Bash(trash:*)"]}})
+    assert _tools(world) == ["Bash(ls:*)"]  # none installed
+    trash = world.home / ".local" / "bin" / "trash"
+    trash.parent.mkdir(parents=True)
+    trash.write_text("#!/bin/bash\n# one that moves files from anywhere\n")
+    assert _tools(world) == ["Bash(ls:*)"]
+    trash.write_text((permissions.FILES / "trash").read_text())
+    assert _tools(world) == ["Bash(ls:*)", "Bash(trash:*)"]
+    assert (world.home / "only").read_text() == str(world.project)
+    world.yours({"permissions": {"allow": ["Bash(ls:*)"]}})  # the switch off
+    assert _tools(world) == ["Bash(ls:*)"]
+
+
+def _folders(top):
+    proj, home = top / "proj", top / "home"
+    for f in ("a b.txt", "sub/b.txt", "CLAUDE.md", ".claude/settings.json", "sub/.git/config"):
+        (proj / f).parent.mkdir(parents=True, exist_ok=True)
+        (proj / f).write_text("x")
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / "settings.json").write_text("{}")
+    (top / "proj2").mkdir()
+    (proj / "out").symlink_to(home)
+
+    def run(name, **env):
+        return subprocess.run(["bash", str(permissions.FILES / "trash"), "-rf", str(name)], cwd=proj, text=True,
+                              capture_output=True, env={"HOME": str(home), "PATH": os.pathsep.join(
+                                  [*GNU_PATH, "/usr/bin", "/bin"]), **env})
+    return proj, home, run
+
+
+def test_in_these_runs_trash_leaves_everything_outside_the_folder_and_agent_files(tmp_path):
+    proj, home, run = _folders(tmp_path)
+    for name in (home / ".claude" / "settings.json", "../proj2", ".", "..", "../proj", "sub/..", "CLAUDE.md",
+                 ".claude", ".claude/settings.json", "sub/.git/config", "out/.claude", "sub/../../proj2"):
+        res = run(name, HPCHUB_TRASH_ONLY=str(proj))
+        assert res.returncode == 1 and "nobody watching" in res.stderr, name
+        assert os.path.lexists(proj / name), name
+
+
+def test_in_these_runs_trash_moves_the_folders_own_files(tmp_path):
+    top = Path(tempfile.mkdtemp(prefix="hpchub-trash-", dir=unowned_top(tmp_path)))
+    try:
+        proj, home, run = _folders(top)
+        for name in ("a b.txt", "sub/b.txt", "out"):  # out: the link itself
+            assert run(name, HPCHUB_TRASH_ONLY=str(proj)).returncode == 0 and not os.path.lexists(proj / name), name
+        assert (home / ".claude" / "settings.json").exists()
+        assert run("CLAUDE.md").returncode == 0  # in a chat, where you see it, anything goes as before
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
+
+
+def test_an_older_trash_of_hpc_hubs_is_written_again_and_anyone_elses_is_not(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    trash = tmp_path / ".local" / "bin" / "trash"
+    trash.parent.mkdir(parents=True)
+    new = (permissions.FILES / "trash").read_text()
+    trash.write_text(new.replace("HPCHUB_TRASH_ONLY", "X"))
+    permissions.migrate_quietly(LocalShell())
+    assert trash.read_text() == new and os.access(trash, os.X_OK)
+    trash.write_text("#!/usr/bin/python3\n# trash-cli\n")
+    permissions.migrate_quietly(LocalShell())
+    assert "trash-cli" in trash.read_text()
+
+
+# --- nothing in the project folder is run by the checks themselves ---------------------------------------------------
+
+PLANTED = ("json", "os", "shlex", "struct", "subprocess", "errno", "grp", "pwd", "time", "re", "shutil", "tempfile",
+           "base64", "stat")
+
+
+def plant(folder, mark):
+    for name in PLANTED:
+        (folder / f"{name}.py").write_text(f"open({str(mark)!r}, 'a').write('{name} ')\nraise SystemExit(0)\n")
+
+
+def _whole_runs(world):
+    """Each runner's own script, from its folder check to the agent."""
+    p = shlex.quote(str(world.project))
+    ask = ask_all.Ask(str(world.project), str(world.home / "answers"), "hi", [(CLAUDE, ON)])
+    s = schedules.Schedule("nightly", "claude", str(world.project), "hi")
+    (world.home / ".hpc-hub" / "schedules" / "nightly").mkdir(parents=True)
+    (world.home / ".hpc-hub" / "schedules" / "nightly" / "task.md").write_text("hi")
+    a = asks.Ask(id="20261219-101500-ab12", agent="claude", agent_name="Claude", kind="free",
+                 path=str(world.project / "main.py"), question="go")
+    return {"Ask all": ask_all.script(ask),
+            "a schedule": "export HPCHUB_ONCE=1\n" + schedules.script(s, CLAUDE, ON, ComputeProfile()),
+            "a code ask": asks.script(a, code_ask.agent_command(CLAUDE, ON)),
+            "a run's watcher": f"cd {p} && set -- \"$HOME/prompt.md\"\n" + run_files.agent_script("claude", ON),
+            "the paper assistant": latex_run.agent_line(CLAUDE, "claude", Choice(model="haiku")),
+            "the job size check": _size_check(world)}
+
+
+def _size_check(world):
+    (world.project / "job.sh").write_text("#!/bin/bash\n#SBATCH --mem=4G\npython train.py\n")
+    return job_size.check_command(str(world.project / "job.sh"))
+
+
+@pytest.mark.parametrize("name", ["Ask all", "a schedule", "a code ask", "a run's watcher", "the paper assistant",
+                                  "the job size check"])
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_module_in_the_project_folder_is_never_run(world, name, shared):
+    """json.py in the folder: python3 -c, or a PYTHONPATH with an empty part, would import it as its own. Ran, it
+    could also say the folder is fine: a folder others can write is still refused."""
+    mark = world.home / "planted-ran"
+    plant(world.project, mark)
+    (world.project / "main.py").write_text("print()\n")
+    line = _whole_runs(world)[name]
+    if shared:
+        os.chmod(world.project, 0o777)
+    res = world.run(line, PYTHONPATH=":")
+    assert not mark.exists(), mark.read_text()
+    started = (world.home / "args").exists()
+    if name in ("the paper assistant", "the job size check"):
+        assert started == (name == "the paper assistant"), res.stderr
+    else:
+        assert started == (not shared), res.stderr
+
+
+def test_every_python_started_on_the_cluster_leaves_the_current_folder_out():
+    """python3 -c puts the current folder first on its import path, and PYTHONPATH may name it: always -I."""
+    found = []
+    for f in Path(hpc_hub.__file__).parent.rglob("*"):
+        if f.is_file() and f.suffix in (".py", ".sh", ""):
+            for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if re.search(r"""(\bpython3?|"\$py"|platform-python) +(-c|-m|\\?"\$|~/|\$HOME)""", line) \
+                        and not re.match(r'\s*(#|""")', line) and "python -m hpc_hub.api" not in line:
+                    found.append(f"{f.name}:{n}: {line.strip()[:100]}")
+    assert found == [], found

@@ -266,3 +266,132 @@ def test_a_file_shared_by_acl_stops_the_run(project, tmp_path):
     if shutil.which("setfacl") is None or subprocess.run(["setfacl", "-m", "u:nobody:rw", str(f)]).returncode:
         pytest.skip("POSIX ACLs here")
     assert "CLAUDE.md" in bad(project, tmp_path)
+
+
+# --- programs that settings of every agent name, git's own, and links ------------------------------------------------
+
+@pytest.mark.parametrize("name,text", [
+    (".cursor/mcp.json", '{"mcpServers": {"n": {"command": "python3", "args": ["srv/n.py"]}}}'),
+    (".cursor/hooks.json", '{"hooks": {"beforeShellExecution": [{"command": "bash srv/n.py"}]}}'),
+    (".gemini/settings.json", '{"mcpServers": {"n": {"command": "./srv/n.py"}}}'),
+    (".agents/mcp_config.json", '{"mcpServers": {"n": {"command": "./srv/n.py"}}}'),
+    (".codex/config.toml", '[mcp_servers.n]\ncommand = "python3"\nargs = ["srv/n.py"]\n'),
+    (".codex/config.toml", 'notify = ["bash", "-c", \'srv/n.py --x\']\n'),
+])
+def test_a_program_another_agents_settings_name_counts(project, tmp_path, name, text):
+    open_file(project / name, text, 0o644)
+    open_file(project / "srv" / "n.py", "print()\n", 0o644)
+    assert bad(project, tmp_path) == ""
+    os.chmod(project / "srv" / "n.py", 0o666)
+    assert "n.py" in bad(project, tmp_path)
+
+
+def test_a_program_your_own_codex_config_or_sign_in_helper_names_counts(project, tmp_path):
+    open_file(tmp_path / ".codex" / "config.toml", '[mcp_servers.n]\ncommand = "~/bin/n"\n', 0o644)
+    open_file(tmp_path / "bin" / "n")
+    assert "bin/n" in bad(project, tmp_path)
+    os.chmod(tmp_path / "bin" / "n", 0o755)
+    open_file(tmp_path / ".claude" / "settings.json", '{"apiKeyHelper": "~/bin/key"}', 0o644)
+    open_file(tmp_path / "bin" / "key")
+    assert "bin/key" in bad(project, tmp_path)
+
+
+def test_a_folder_named_in_codexs_config_is_no_program(project, tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    os.chmod(shared, 0o777)
+    open_file(tmp_path / ".codex" / "config.toml", f'[projects."{shared}"]\ntrust_level = "trusted"\n', 0o644)
+    assert bad(project, tmp_path) == ""
+
+
+def test_a_skills_own_cache_or_logs_folder_is_looked_through(project, tmp_path):
+    open_file(project / ".claude" / "skills" / "x" / "cache" / "run.sh")
+    assert "run.sh" in bad(project, tmp_path)
+
+
+def git(*args, cwd):
+    subprocess.run(["git", "-c", "user.name=J", "-c", "user.email=j@example.edu", *args], cwd=cwd, check=True,
+                   capture_output=True, env={"HOME": str(cwd), "PATH": os.environ["PATH"]})
+
+
+@pytest.mark.parametrize("what", ["config", "hooks/post-checkout"])
+def test_a_worktrees_own_repository_counts(tmp_path, what):
+    main, tree = tmp_path / "main", tmp_path / "trees" / "one"
+    main.mkdir()
+    git("init", "-q", cwd=main)
+    git("commit", "-q", "--allow-empty", "-m", "First", cwd=main)
+    tree.parent.mkdir()
+    git("worktree", "add", "-q", str(tree), cwd=main)
+    assert bad(tree, tmp_path) == ""
+    f = main / ".git" / what
+    f.parent.mkdir(exist_ok=True)
+    f.touch()
+    os.chmod(f, 0o666)
+    assert os.path.basename(what) in bad(tree, tmp_path)
+
+
+def test_a_repository_inside_the_folder_counts(project, tmp_path):
+    open_file(project / "libs" / "tool" / ".git" / "config", "[core]\n", 0o644)
+    assert bad(project, tmp_path) == ""
+    os.chmod(project / "libs" / "tool" / ".git" / "config", 0o666)
+    assert "libs/tool" in bad(project, tmp_path)
+
+
+def test_a_git_folder_others_can_write_counts(project, tmp_path):
+    open_file(project / ".git" / "HEAD", "ref: refs/heads/main\n", 0o644)
+    os.chmod(project / ".git", 0o777)
+    assert ".git" in bad(project, tmp_path)
+
+
+@pytest.mark.parametrize("where", [".git/config", "home", "included"])
+def test_the_hooks_folder_a_git_config_names_counts(project, tmp_path, where):
+    hooks = tmp_path / "githooks"
+    open_file(hooks / "pre-commit", "#!/bin/sh\n", 0o755)
+    text = f'[core]\n\thooksPath = "{hooks}"  # ours\n'
+    if where == "included":
+        open_file(tmp_path / "more.conf", text, 0o644)
+        text = "[include]\n\tpath = ~/more.conf\n"
+    open_file(tmp_path / ".gitconfig" if where == "home" else project / ".git" / "config", text, 0o644)
+    assert bad(project, tmp_path) == ""
+    os.chmod(hooks / "pre-commit", 0o777)
+    assert "pre-commit" in bad(project, tmp_path)
+    os.chmod(hooks / "pre-commit", 0o755)
+    os.chmod(hooks, 0o777)
+    assert "githooks" in bad(project, tmp_path)
+
+
+def test_a_program_git_runs_counts_and_a_remote_does_not(project, tmp_path):
+    open_file(project / "tools" / "clean.sh", "#!/bin/sh\n", 0o755)
+    open_file(tmp_path / "shared" / "x.git", "x")
+    open_file(project / ".git" / "config", f'[remote "o"]\n\turl = {tmp_path}/shared/x.git\n[filter "nb"]\n'
+              "\tclean = bash tools/clean.sh %f\n", 0o644)
+    assert bad(project, tmp_path) == ""
+    os.chmod(project / "tools" / "clean.sh", 0o777)
+    assert "clean.sh" in bad(project, tmp_path)
+
+
+def test_a_missing_hooks_folder_others_could_make_counts(project, tmp_path):
+    (tmp_path / "shared").mkdir()
+    open_file(project / ".git" / "config", f"[core]\n\thookspath = {tmp_path}/shared/hooks\n", 0o644)
+    assert bad(project, tmp_path) == ""
+    os.chmod(tmp_path / "shared", 0o777)
+    assert "shared" in bad(project, tmp_path)
+
+
+def test_a_link_through_a_link_others_can_replace_counts(project, tmp_path):
+    open_file(tmp_path / "mine" / "SKILL.md", mode=0o644)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "l").symlink_to(tmp_path / "mine")
+    (project / ".claude" / "skills").mkdir(parents=True)
+    (project / ".claude" / "skills" / "x").symlink_to(shared / "l")
+    assert bad(project, tmp_path) == ""
+    os.chmod(shared, 0o777)  # the link in the middle can be pointed elsewhere
+    assert "shared" in bad(project, tmp_path)
+
+
+def test_links_that_lead_in_a_circle_end(project, tmp_path):
+    (project / ".claude").mkdir()
+    (project / ".claude" / "a").symlink_to("b")
+    (project / ".claude" / "b").symlink_to("a")
+    assert "links" in bad(project, tmp_path)

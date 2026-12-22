@@ -21,7 +21,7 @@ UUID = "abcd1234-0000-4000-8000-00000000000a"
 def run(home, line: str) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "CODEX", "CURSOR", "GROK"))}
     env["HOME"] = str(home)
-    return subprocess.run(["bash", "-c", line.replace("python3 -c", shlex.quote(sys.executable) + " -c", 1)],
+    return subprocess.run(["bash", "-c", line.replace("python3 -I -c", shlex.quote(sys.executable) + " -c", 1)],
                           env=env, capture_output=True, text=True, timeout=60)
 
 
@@ -46,7 +46,7 @@ def claude_chat(home):
 def test_claude_where_finds_the_chat_with_a_dangling_link_beside_it(tmp_path):
     """chat_view.WHERE."""
     d = claude_chat(tmp_path)
-    line = f"python3 -c {shlex.quote(chat_view.WHERE)} {TAG}"
+    line = f"python3 -I -c {shlex.quote(chat_view.WHERE)} {TAG}"
     before = answer(tmp_path, line)
     assert before["folder"] == "/home/jdoe/proj"
     dangling(d, f"{TAG}-0001-old.jsonl")
@@ -58,7 +58,7 @@ def test_the_claude_usage_card_stays_with_a_dangling_chat_link(tmp_path):
     d = claude_chat(tmp_path)
     with open(d / f"{TAG}-0000-good.jsonl", "a") as f:  # what Claude logs of its limits: the card shows them
         f.write(json.dumps({"type": "system", "rate_limits": {"five_hour": {"utilization": 0.25}}}) + "\n")
-    line = f"python3 -c {shlex.quote(agent_usage.SCRIPT)}"
+    line = f"python3 -I -c {shlex.quote(agent_usage.SCRIPT)}"
     assert "claude" in [a["id"] for a in answer(tmp_path, line)["agents"]]
     dangling(d, "old.jsonl")
     assert "claude" in [a["id"] for a in answer(tmp_path, line)["agents"]]
@@ -76,7 +76,7 @@ def cursor_chat(home):
 def test_cursor_where_finds_the_chat_with_a_dangling_link_beside_it(tmp_path):
     """chat_cursor.WHERE."""
     d = cursor_chat(tmp_path)
-    line = f"python3 -c {shlex.quote(chat_cursor.WHERE)} {TAG}"
+    line = f"python3 -I -c {shlex.quote(chat_cursor.WHERE)} {TAG}"
     before = run(tmp_path, line)
     assert before.returncode == 0, before.stderr[-300:]
     dangling(d / f"{TAG}-old", f"{TAG}-old.jsonl")
@@ -133,7 +133,7 @@ def test_an_agy_chat_found_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
     agy_chats(tmp_path)
     res = run(tmp_path, chat_agy.read_command(TAG))
     assert res.returncode == 0, res.stderr[-600:]
-    where = answer(tmp_path, f"python3 -c {shlex.quote(chat_agy.WHERE)} {TAG}")
+    where = answer(tmp_path, f"python3 -I -c {shlex.quote(chat_agy.WHERE)} {TAG}")
     assert where.get("chat_id", where.get("id", "")) == UUID, where
 
 
@@ -143,7 +143,7 @@ def test_the_agy_usage_card_stays_with_a_dangling_file_in_its_folder(tmp_path):
     (agy / "cache").mkdir(parents=True)
     (agy / "cache" / "quota.json").write_text(json.dumps({"buckets": [
         {"label": "Gemini", "remainingFraction": 0.5, "resetTime": "2026-12-20T00:00:00Z"}]}))
-    line = f"python3 -c {shlex.quote(agent_usage.SCRIPT)}"
+    line = f"python3 -I -c {shlex.quote(agent_usage.SCRIPT)}"
     assert "agy" in [a["id"] for a in answer(tmp_path, line)["agents"]]
     os.symlink(agy / "gone.json", agy / "cache" / "old.json")
     assert "agy" in [a["id"] for a in answer(tmp_path, line)["agents"]]
