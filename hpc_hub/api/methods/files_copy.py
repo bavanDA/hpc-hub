@@ -169,7 +169,7 @@ def copy(src_cluster: str, src_path: str, dst_cluster: str, dst_dir: str, skip: 
     if src_cluster == dst_cluster:
         how = "cluster"
         work = partial(_on_cluster, ssh=h.connected(src_cluster).ssh, src_path=src_path, dst_dir=dst_dir,
-                       name=spot.name, folder=folder, answer=spot.answer)
+                       name=spot.name, folder=folder, answer=spot.answer, skip=skip)
     elif how == "globus":
         title = text.t("backend.files.globusTitle", title=title)
         work = partial(_globus, client=_globus_client(), a=src.cfg.globus.collection_id, src_path=src_path,
@@ -223,14 +223,15 @@ all_done
 """
 
 
-def _cp_command(src_path: str, dst_dir: str, name: str = "", folder: bool = True, answer: str = "") -> str:
-    """Copy src_path into dst_dir as name. Prints the process id first, so a cancel can stop it. answer (place.py):
-    "" makes it new; replace and skip go into what is there. With rsync, copying again (replace) only sends what
-    changed. Half a file never gets the real name."""
+def _cp_command(src_path: str, dst_dir: str, name: str = "", folder: bool = True, answer: str = "",
+                skip: list[str] | None = None) -> str:
+    """Copy src_path into dst_dir as name, leaving out skip (names directly inside the folder). Prints the process id
+    first, so a cancel can stop it. answer (place.py): "" makes it new; replace and skip go into what is there. With
+    rsync, copying again (replace) only sends what changed. Half a file never gets the real name."""
     src = src_path.rstrip("/")
     name = name or posixpath.basename(src)
     if folder:
-        line = transfer.folder_script(src, dst_dir, name, answer)
+        line = transfer.folder_script(src, dst_dir, name, answer, skip)
     elif answer == "replace":
         target = posixpath.join(dst_dir, name)
         line = f"bash -c {remote_fs.q(REPLACE_ONE_SH)} _ {remote_fs.q(src)} {remote_fs.q(target)} {remote_fs.q(name)}"
@@ -240,10 +241,10 @@ def _cp_command(src_path: str, dst_dir: str, name: str = "", folder: bool = True
 
 
 def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", folder: bool = True,
-                answer: str = "") -> None:
+                answer: str = "", skip: list[str] | None = None) -> None:
     t.status = text.t("backend.files.copyingOnCluster")
     emit(t)
-    proc = ssh.popen(_cp_command(src_path, dst_dir, name, folder, answer),
+    proc = ssh.popen(_cp_command(src_path, dst_dir, name, folder, answer, skip),
                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     p, last = t.progress, 0.0
 
@@ -265,7 +266,7 @@ def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str, name: str = "", f
     said = err.text().splitlines()
     if why := transfer.failure(p, said[-1] if said else "", text.t("backend.files.copyFailed")):
         raise RuntimeError(why)
-    t.note = transfer.links_note(ssh, src_path, None, True) if folder else ""
+    t.note = transfer.links_note(ssh, src_path, skip, True) if folder else ""
     t.status = t.note or text.t("backend.files.done")
 
 
