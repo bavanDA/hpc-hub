@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import subprocess
@@ -178,7 +179,7 @@ def test_the_lock_is_let_go_when_the_window_closes(tmp_path, monkeypatch):
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env).stdout.strip()
 
     assert other() == "False"
-    server = Server(out=open(tmp_path / "out", "w"))
+    server = Server(out=io.StringIO())
     server.on_close.append(single.release)
     server.serve(iter([]))  # stdin ended: the window is gone
     assert other() == "True"  # a new HPC Hub takes over while this process may still be finishing
@@ -191,15 +192,10 @@ def test_closing_does_not_wait_for_a_slow_call(monkeypatch):
     from hpc_hub.api import server as server_mod
     from hpc_hub.api.server import Server
     monkeypatch.setattr(server_mod, "CLOSE_WAIT", 0.2)
-    s = Server(out=open("/dev/null" if sys_platform() != "win32" else "NUL", "w"))
+    s = Server(out=io.StringIO())
     stuck = threading.Event()
     s.pool.submit(stuck.wait, 30)  # a call stuck on the cluster
     began = time.monotonic()
     s.serve(iter([]))
     assert time.monotonic() - began < 5
     stuck.set()
-
-
-def sys_platform():
-    import sys
-    return sys.platform
