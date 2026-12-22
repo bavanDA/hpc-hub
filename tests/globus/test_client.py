@@ -53,15 +53,18 @@ def test_an_old_token_is_refreshed_first(calls):
     assert g.tokens["refresh_token"] == "r1" and g.tokens["expires_at"] > time.time()
 
 
-def test_submit_leaves_out_skipped_folders(calls):
+def test_submit_asks_for_all_but_what_is_left_out(calls):
     log, answers = calls
     g = _signed_in(answers)
+    answers["/ls"] = {"path": "/x/", "DATA": [{"name": "code", "type": "dir"}, {"name": "data", "type": "dir"},
+                                              {"name": "run.py", "type": "file"}]}
     answers["submission_id"] = {"value": "sub1"}
     answers["/transfer"] = {"task_id": "task1"}
     assert g.submit("a", "/x", "b", "/y", "x" * 200, True, sync_level=2, skip=["data"]) == "task1"
     body = log[-1][3]
     assert body["submission_id"] == "sub1" and len(body["label"]) == 128 and body["sync_level"] == 2
-    assert body["filter_rules"] == [{"DATA_TYPE": "filter_rule", "method": "exclude", "type": "dir", "name": "data"}]
+    assert [(d["source_path"], d["destination_path"], d["recursive"]) for d in body["DATA"]] == [
+        ("/x/code", "/y/code", True), ("/x/run.py", "/y/run.py", False)]
 
 
 def test_path_for_asks_the_collection_its_top_once(calls):

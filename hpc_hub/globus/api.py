@@ -2,8 +2,10 @@
 
 import http.client
 import json
+import posixpath
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -302,18 +304,47 @@ class Globus:
 
     def submit(self, src: str, src_path: str, dst: str, dst_path: str, label: str, recursive: bool,
                sync_level: int | None = None, skip: list[str] | None = None) -> str:
-        """sync_level 2: only files that are new or newer there. skip: folder names left out (at any depth)."""
+        """sync_level 2: only files that are new or newer there. skip: names directly inside the folder left out, files
+        and folders (_rest)."""
         token = self._token()
+        items = [(src_path, dst_path, recursive)]
+        if recursive and skip:
+            items = [(posixpath.join(src_path, name), posixpath.join(dst_path, name), is_dir)
+                     for name, is_dir in self._rest(src, src_path, skip)]
         sid = _http("GET", f"{TRANSFER}/submission_id", token)["value"]
         safe_label = re.sub(r"[^A-Za-z0-9 ._,\-()]", " ", label).strip()[:128] or "HPC Hub transfer"
         body = {"DATA_TYPE": "transfer", "submission_id": sid, "source_endpoint": src,
                 "destination_endpoint": dst, "label": safe_label, "sync_level": sync_level,
-                "DATA": [{"DATA_TYPE": "transfer_item", "source_path": src_path,
-                          "destination_path": dst_path, "recursive": recursive}]}
-        if skip:
-            body["filter_rules"] = [{"DATA_TYPE": "filter_rule", "method": "exclude", "type": "dir", "name": n}
-                                    for n in skip]
+                "DATA": [{"DATA_TYPE": "transfer_item", "source_path": a, "destination_path": b, "recursive": is_dir}
+                         for a, b, is_dir in items]}
         return _http("POST", f"{TRANSFER}/transfer", token, body=body)["task_id"]
+
+    def _rest(self, collection: str, folder: str, skip: list[str]) -> list[tuple[str, bool]]:
+        """What to ask Globus for so that skip stays behind: (name, is a folder) of all else directly inside folder.
+        Not Globus's filter rules: those are patterns that go by a name at any depth, so the same name further down
+        would stay behind too, and * or [ in a name can't be written. Links are left out, as Globus does with those
+        inside a folder: one that is asked for by name it follows. Raises GlobusError when it isn't sure that what
+        you left out stays behind."""
+        q = urllib.parse.urlencode({"path": folder})
+        # all of it, hidden names too: over 100,000 names is an error at Globus, never a part of them
+        found = _http("GET", f"{TRANSFER}/operation/endpoint/{collection}/ls?{q}", self._token()).get("DATA")
+        if not isinstance(found, list) or not all(isinstance(d, dict) and d.get("name") for d in found):
+            raise GlobusError(text.t("backend.globus.notListed", path=folder))
+        names = {d["name"] for d in found}
+        plain = {unicodedata.normalize("NFC", n) for n in names}
+        odd = any("\ufffd" in n for n in names)  # not UTF-8 on the disk: Globus spells it its own way
+        for name in skip:
+            if name in names:
+                continue
+            # gone since you chose it, or there in another spelling?
+            if (name in ("", ".", "..") or "/" in name or unicodedata.normalize("NFC", name) in plain
+                    or (odd and "\ufffd" in name)):
+                raise GlobusError(text.t("backend.globus.cantLeaveOut", name=name))
+        rest = [(d["name"], d["type"] == "dir") for d in found
+                if d["name"] not in skip and d.get("type") in ("dir", "file") and not d.get("link_target")]
+        if not rest:
+            raise GlobusError(text.t("backend.globus.nothingLeft"))
+        return rest
 
     def ls(self, collection: str, path: str) -> tuple[str, list[Item]]:
         q = urllib.parse.urlencode({"path": path or "/~/"})
