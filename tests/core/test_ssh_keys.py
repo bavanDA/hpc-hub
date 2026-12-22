@@ -106,6 +106,11 @@ def _both():
                                    ids=["restrict", "authorize"])
 
 
+def _said(text: str) -> str:
+    """text as this system's sed writes it: Git's on Windows ends every line it reads with LF."""
+    return text.replace("\r\n", "\n") if os.name == "nt" else text
+
+
 def _nothing_left(keys) -> bool:
     return [p.name for p in keys.parent.iterdir()] == [keys.name]
 
@@ -117,8 +122,8 @@ def test_a_phone_key_line_with_a_carriage_return_or_spaces_gets_its_limits(tmp_p
     keys = _keys(tmp_path, "ssh-ed25519 AAAAmine jdoe@laptop\r\n" + line)
     assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
     got = keys.read_bytes().decode()
-    assert got.startswith("ssh-ed25519 AAAAmine jdoe@laptop\r\n" + ssh_keys.OPTIONS + " "), got
-    assert got.rstrip("\n").endswith(line.rstrip("\n")) and got.count(ssh_keys.OPTIONS) == 1
+    assert got.startswith(_said("ssh-ed25519 AAAAmine jdoe@laptop\r\n") + ssh_keys.OPTIONS + " "), got
+    assert got.rstrip("\n").endswith(_said(line).rstrip("\n")) and got.count(ssh_keys.OPTIONS) == 1
     assert _run(tmp_path, ssh_keys.restrict_command()).returncode == 0
     assert keys.read_bytes().decode() == got  # limited once
 
@@ -126,7 +131,7 @@ def test_a_phone_key_line_with_a_carriage_return_or_spaces_gets_its_limits(tmp_p
 def test_a_new_phone_key_replaces_one_with_a_carriage_return(tmp_path):
     keys = _keys(tmp_path, "ssh-ed25519 AAAAmine jdoe@laptop\r\nssh-ed25519 AAAAold hpc-hub-phone\r\n")
     assert _run(tmp_path, ssh_keys.authorize_command(NEW)).returncode == 0
-    assert keys.read_bytes().decode() == f"ssh-ed25519 AAAAmine jdoe@laptop\r\n{ssh_keys.OPTIONS} {NEW}\n"
+    assert keys.read_bytes().decode() == _said("ssh-ed25519 AAAAmine jdoe@laptop\r\n") + f"{ssh_keys.OPTIONS} {NEW}\n"
 
 
 def test_a_comment_that_isnt_utf8_loses_no_key(tmp_path):
