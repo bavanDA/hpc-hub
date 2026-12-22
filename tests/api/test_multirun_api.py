@@ -412,6 +412,80 @@ def test_a_copy_waits_no_longer_than_its_deadline(agent_copy):
     go.set()
 
 
+def _done_then(after):
+    """A copy's work that is done at once, with more to say about it later."""
+    def work(t):
+        t.status, t.after = "Done · 4 files", after
+    return work
+
+
+def _agent_copies_over_globus(seconds):
+    import time
+    return api._file_copy("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", skip=[], how="globus",
+                          folder=True, wait_until=time.monotonic() + seconds if seconds else 0.0, fallback=False)
+
+
+def test_a_copy_answers_with_what_globus_left_out(agent_copy):
+    import time
+
+    def look():
+        time.sleep(1.2)
+        return "Copied results, but Globus leaves links out: now"
+    agent_copy.world.work = _done_then(look)
+    got = _agent_copies_over_globus(30)
+    assert got["status"] == "Copied results, but Globus leaves links out: now" and got["finished"] is True
+
+
+def test_a_copy_with_nothing_more_to_say_answers_as_done(agent_copy):
+    agent_copy.world.work = _done_then(lambda: "")
+    assert _agent_copies_over_globus(30)["status"] == "Done · 4 files"
+
+
+def test_a_copy_does_not_wait_forever_for_what_globus_left_out(agent_copy, monkeypatch):
+    import threading
+    import time
+
+    from hpc_hub.api.methods import globus as globus_methods
+    monkeypatch.setattr(globus_methods, "NOTE_SECONDS", 0.2)
+    hold = threading.Event()
+    agent_copy.world.work = _done_then(lambda: hold.wait(30) and "")
+    began = time.monotonic()
+    got = _agent_copies_over_globus(60)
+    hold.set()
+    assert time.monotonic() - began < 10
+    assert got["status"] == "Done · 4 files" and got["finished"] is True
+
+
+def test_a_copy_not_waited_for_answers_before_what_globus_left_out(agent_copy):
+    import threading
+    import time
+    hold = threading.Event()
+    agent_copy.world.work = _done_then(lambda: hold.wait(30) and "")
+    began = time.monotonic()
+    _agent_copies_over_globus(0)
+    hold.set()
+    assert time.monotonic() - began < 5
+
+
+def test_a_copy_cleared_in_the_app_meanwhile_still_answers_as_done(agent_copy):
+    import time
+
+    def work(t):  # done, and cleared, between two looks of hpchub copy
+        end = time.monotonic() + 10
+        while not api._agent_copies and time.monotonic() < end:
+            time.sleep(0.01)
+        time.sleep(0.1)
+        _done_then(look)(t)
+
+    def look():
+        for tid in list(agent_copy.files_copy._transfers):
+            agent_copy.files_copy.cancel_transfer(tid)  # Clear on the Files page
+        return "Copied results, but Globus leaves links out: now"
+    agent_copy.world.work = work
+    got = _agent_copies_over_globus(30)
+    assert got["status"] == "Done · 4 files" and got["finished"] is True
+
+
 def test_hpchub_transfers_shows_only_the_copies_hpchub_started(agent_copy):
     mine = api._file_copy("wulver", "/home/jdoe/proj/results", "yale", "/scratch/groupA/jdoe", skip=[],
                           how="laptop", folder=True, wait_until=0.0, fallback=False)["id"]

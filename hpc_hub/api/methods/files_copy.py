@@ -35,6 +35,7 @@ class Transfer:
     local: str = ""  # upload or download: between this computer and a cluster ("" for a copy between clusters)
     note: str = ""  # what a finished copy left out, for the app to say instead of "Copied x"
     after: Callable[[], str] | None = None  # once a copy is shown as done: what else to say about it ("" for nothing)
+    settled: threading.Event = field(default_factory=threading.Event)  # finished, and after's words are in status
 
     def json(self) -> dict:
         """cancelling: a cancel is asked and the copy still runs; cancelled: it ended by a cancel (not one that may
@@ -85,13 +86,16 @@ def _run(t: Transfer, work) -> None:
         else:
             t.status = text.t("backend.files.failed", error=t.progress.error)
     t.progress.finished = True
-    emit(t)
-    if t.after and not t.progress.error and (note := t.after()):
-        with _lock:
-            if t.id not in _transfers:  # taken off the list meanwhile
-                return
-        t.status = t.note = note
+    try:
         emit(t)
+        if t.after and not t.progress.error and (note := t.after()):
+            with _lock:
+                if t.id not in _transfers:  # taken off the list meanwhile
+                    return
+            t.status = t.note = note
+            emit(t)
+    finally:
+        t.settled.set()
 
 
 def _signed_in_globus() -> globus.Globus | None:
