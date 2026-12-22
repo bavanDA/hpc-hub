@@ -2476,7 +2476,7 @@
     "save": {
       "couldNotSave": "Couldn't save {name}: {error}",
       "compareTitle": "{name}: the cluster's version and yours",
-      "compareNote": "This is the cluster's version with your edits on top, in green. New lines from others stay. A line you both changed is there twice. Reject what you want to leave out, then use the result.",
+      "compareNote": "This is the cluster's version with your edits on top, in green. New lines from others stay. A line you both changed is there twice. Reject what you want to leave out.",
       "useThis": "Use this",
       "useThisAndSave": "Use this and save",
       "couldNotRead": "Couldn't read {name}: {error}",

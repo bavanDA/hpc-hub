@@ -31,14 +31,16 @@ export type Settle = {
 
 /** sha: the version on the cluster the question is about ('' when the file is gone there). */
 function openFileSettle(f: AFile, sha: string): Settle {
+  let seen = sha
   const save = async (over?: string) => {
     const r = await saveFile(f.key, over)
+    if (!r.saved && r.conflict) seen = r.sha
     return r.saved ? '' : r.conflict ? t('phone.code.conflict.changedAgain') : r.error
   }
   return {
     read: () => call<OpenedFile>('code.open', { cluster: f.cluster, path: f.path }),
     theirs: () => reloadFile(f.key).then(() => ''),  // a file it couldn't read says so in its tab
-    mine: () => save(sha),
+    mine: () => save(seen),
     merged: (text, theirs) => { putMerged(f.key, text, theirs); return save() },
   }
 }
@@ -54,16 +56,17 @@ function TheirsQuestion({ clusterName, onTheirs, onClose }:
 type Props = { compare: Compare; clusterName: string; settle?: Settle; onDone: (msg?: string) => void }
 
 /** A save found a newer file on the cluster: what to do about it. The dimmed part and Back keep editing. */
-export function ConflictChoice({ file, clusterName, gone, sha = '', settle = openFileSettle(file, sha), onCompare, onDone }:
-  { file: AFile; clusterName: string; gone: boolean; sha?: string; settle?: Settle; onCompare: () => void; onDone: (msg?: string) => void }) {
+export function ConflictChoice({ file, clusterName, gone, sha = '', settle, onCompare, onDone }: { file: AFile; clusterName: string
+  gone: boolean; sha?: string; settle?: Settle; onCompare: () => void; onDone: (msg?: string) => void }) {
+  const how = useRef(settle ?? openFileSettle(file, sha)).current
   const [problem, setProblem] = useState('')
   const [asking, setAsking] = useState(false)
   async function saveMine() {
-    const wrong = await settle.mine()
+    const wrong = await how.mine()
     if (wrong) setProblem(wrong)
     else onDone(t('phone.code.saved'))
   }
-  const useTheirs = () => void settle.theirs()
+  const useTheirs = () => void how.theirs()
     .then((wrong) => wrong ? setProblem(wrong) : onDone(t('phone.code.conflict.using', { cluster: clusterName })))
   if (asking) return <TheirsQuestion clusterName={clusterName} onTheirs={useTheirs} onClose={() => setAsking(false)} />
   return (
@@ -89,6 +92,7 @@ export function ConflictSheet({ compare, clusterName, settle, onDone }: Props) {
   const f = compare.file
   const how = useRef(settle ?? openFileSettle(f, '')).current
   const [opened, setOpened] = useState<OpenedFile | null>(null)
+  const [yours, setYours] = useState({ from: f.saved, text: f.text })
   const theirs = compare.kind === 'draft' ? f.text : opened?.text ?? null
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
@@ -102,16 +106,21 @@ export function ConflictSheet({ compare, clusterName, settle, onDone }: Props) {
   }, [compare.kind, how])
 
   const mine = compare.kind === 'draft' ? compare.draft
-    : opened ? combine(f.saved, f.text, opened.text) : f.text
+    : opened ? combine(yours.from, yours.text, opened.text) : f.text
   const result = () => handle.current?.text() ?? mine
 
   async function keep() {
     if (!opened) return
     setBusy(true)
-    const wrong = await how.merged(result(), opened)
+    const text = result()
+    const wrong = await how.merged(text, opened)
+    if (wrong) {  // it may have changed once more: what you picked goes on top of the version there now
+      setProblem(wrong)
+      setYours({ from: opened.text, text })
+      await how.read().then(setOpened).catch((e: Error) => setProblem(e.message))
+    }
     setBusy(false)
-    if (wrong) setProblem(wrong)
-    else onDone(t('phone.code.saved'))
+    if (!wrong) onDone(t('phone.code.saved'))
   }
 
   async function useTheirs() {
@@ -134,7 +143,7 @@ export function ConflictSheet({ compare, clusterName, settle, onDone }: Props) {
             <Button className="flex-1" disabled={busy} onClick={() => setAsking(true)}>
               {t('phone.code.conflict.useTheirs', { cluster: clusterName })}</Button>
             <Button kind="primary" className="flex-1" disabled={busy || theirs === null} onClick={() => void keep()}>
-              {t('phone.code.conflict.saveMine')}</Button>
+              {t('code.save.useThisAndSave')}</Button>
           </>}>
       <p className="mb-3 text-sm text-dim">{compare.kind === 'draft' ? t('phone.code.conflict.rejectHint')
         : t('code.save.compareNote')}</p>
