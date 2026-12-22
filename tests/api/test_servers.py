@@ -472,6 +472,32 @@ def test_openssh_reads_them_as_the_host_and_the_user(host, user, key):
     assert got.get("proxycommand", "none") == "none"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="OpenSSH with a known_hosts file of the test's")
+@pytest.mark.parametrize("ours", [False, True], ids=["another key", "the cluster's key"])
+def test_check_and_put_key_know_the_supported_clusters_keys(sshd, key, tmp_path, monkeypatch, ours):
+    """A supported cluster's address added as a server: OpenSSH takes only the key HPC Hub came with, as Connect does,
+    and never writes another one down, which Connect would then trust."""
+    import asyncssh
+
+    from hpc_hub.clusters import host_keys
+    if not shutil.which("ssh"):
+        pytest.skip("no ssh here")
+    shipped = sshd.key if ours else asyncssh.generate_private_key("ssh-ed25519")
+    line = shipped.export_public_key().decode().strip()
+    monkeypatch.setattr(host_keys, "KNOWN", f"[127.0.0.1]:{sshd.port} {line}\n")
+    sshd.takes_keys = True
+    written = tmp_path / "written"
+    asked = {"check": my_key.test_argv(key, "jdoe", "127.0.0.1", sshd.port),
+             "put key": servers.copy_key_argv("127.0.0.1", sshd.port, "jdoe", key.public)}
+    for name, argv in asked.items():  # -F none and the file: never your own ~/.ssh
+        p = subprocess.run([argv[0], "-F", "none", "-o", f"UserKnownHostsFile={written}", "-o", "BatchMode=yes",
+                            *argv[1:]], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        assert ("Host key verification failed" in p.stderr) is not ours, (name, p.stderr)
+        assert not written.exists() or not written.read_text(), name
+        if name == "check":
+            assert my_key.verdict(p.stderr, p.returncode, "Lab").reason == ("ok" if ours else "host_key")
+
+
 def _ssh_that(monkeypatch, tmp_path, refuses: bool) -> None:
     """An ssh first on the PATH that takes a backslash in a user name, or refuses it as OpenSSH's newer versions do."""
     ssh = tmp_path / "bin" / "ssh"

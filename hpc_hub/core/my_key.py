@@ -199,10 +199,13 @@ def adopt(path: str | Path) -> Path:
 
 def test_argv(key: MyKey, user: str, host: str, port: int = 22, command: str = "true") -> list[str]:
     """ssh with only this key and no prompts, verbose so the answer says how far the login got. command: what runs
-    once it is in (a server's Check reads the machine with machine.PROBE)."""
+    once it is in (a server's Check reads the machine with machine.PROBE). A supported cluster's host keys are the
+    ones HPC Hub came with, as when it connects."""
+    from .ssh import known_hosts_option
     return ["ssh", "-v", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", key.path,
             "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=15",
-            "-o", "StrictHostKeyChecking=accept-new", "-o", "PreferredAuthentications=publickey",
+            "-o", "StrictHostKeyChecking=accept-new", *known_hosts_option(host, port),
+            "-o", "PreferredAuthentications=publickey",
             "-p", str(port), "-l", user, "--", host, command]
 
 

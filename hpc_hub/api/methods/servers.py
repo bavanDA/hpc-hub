@@ -200,9 +200,11 @@ def put_key_script(line: str, host: str) -> str:
 
 def copy_key_argv(host: str, port: int, user: str, line: str) -> list[str]:
     """ssh that signs in with the server's password, which you type in the Terminal tab (never HPC Hub), and puts
-    the key there. No key and no shared login are tried, so the password is asked even where a key works."""
+    the key there. No key and no shared login are tried, so the password is asked even where a key works. A
+    supported cluster's host keys are the ones HPC Hub came with, as in Check."""
     return ["ssh", "-o", "PubkeyAuthentication=no", "-o", "ControlMaster=no", "-o", "ControlPath=none",
-            "-o", "StrictHostKeyChecking=accept-new", "-o", "PreferredAuthentications=keyboard-interactive,password",
+            "-o", "StrictHostKeyChecking=accept-new", *ssh.known_hosts_option(host, port),
+            "-o", "PreferredAuthentications=keyboard-interactive,password",
             "-p", str(port), "-l", user, "--", host, f"sh -c {shlex.quote(put_key_script(line, host))}"]
 
 
