@@ -153,7 +153,7 @@ def main(args: list[str]) -> int:
         sock.settimeout(None)
         header = {"token": os.environ.get(TOKEN_ENV, ""), "op": op, "args": rest}
         sock.sendall(json.dumps(header).encode() + b"\n")
-        if op == "exec":
+        if op in ("exec", "get"):  # get: anything there stops it
             threading.Thread(target=_pump_stdin, args=(sock,), daemon=True).start()
         out, reader = sys.stdout.buffer, sock.makefile("rb")
         try:

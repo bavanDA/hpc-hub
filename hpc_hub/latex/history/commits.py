@@ -2,6 +2,7 @@
 
 import shlex
 
+from ...core.file_names import quote
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ..git import GitError, Marks
@@ -81,4 +82,4 @@ def lanes(ssh: SshMaster, folder: str, a: str, b: str) -> dict:
 def file_at(ssh: SshMaster, folder: str, at: str, path: str) -> str:
     if path.startswith("/") or ".." in path.split("/"):
         raise GitError(t("backend.latex.badPath"))
-    return run(ssh, f"{g(folder)} show {shlex.quote(rev(at) + ':' + path)} | head -c 8000000")
+    return run(ssh, f"{g(folder)} show {quote(rev(at) + ':' + path)} | head -c 8000000")

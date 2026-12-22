@@ -2,11 +2,9 @@
 
 import base64
 import hashlib
-import json
 import os
 import posixpath
 import re
-import shlex
 import subprocess
 import threading
 import weakref
@@ -15,6 +13,7 @@ from dataclasses import dataclass
 from typing import BinaryIO
 
 from ..core import applog, hub_dir, ssh_bridge, stall
+from ..core.file_names import quote, shown_name, text, unpack
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.sums import SUM, TOOLS
@@ -57,7 +56,7 @@ def ext(name: str) -> str:
 
 
 def q(path: str) -> str:
-    return shlex.quote(path)
+    return quote(path)
 
 
 def q_start(path: str) -> str:
@@ -66,11 +65,11 @@ def q_start(path: str) -> str:
     return q("./" + path if path.startswith("-") or path in ("(", ")", "!", ",") else path)
 
 
-def parse_listing(text: str) -> list[Entry]:
+def parse_listing(listing: str) -> list[Entry]:
     """Entries from find -printf LIST_FORMAT: ended by NUL (a name can hold a newline); a listing without NULs is
     read a line at a time."""
     out = []
-    for line in text.split("\0") if "\0" in text else text.splitlines():
+    for line in listing.split("\0") if "\0" in listing else listing.splitlines():
         parts = line.split("\t", 3)
         if len(parts) != 4 or parts[3] in (".", ".."):
             continue
@@ -144,7 +143,7 @@ def list_dir(ssh: SshMaster, path: str) -> list[Entry]:
     gnu = f"find -H {q_start(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)}"
     raw = _run(ssh, f"set -o pipefail; case ${{OSTYPE-}} in darwin*|*bsd*) perl -e {q(LIST_PERL)} -- {q(path)};; "
                     f"*) {gnu};; esac | base64 -w0", timeout=60)
-    return parse_listing(base64.b64decode(raw.strip()).decode("utf-8", "replace"))
+    return parse_listing(text(base64.b64decode(raw.strip())))
 
 
 # Where people keep work on clusters: $HOME, $SCRATCH/$PROJECT/$WORK, site scratch/project trees, links in ~.
@@ -160,7 +159,7 @@ for p in /scratch/$USER /scratch/*/$USER /mmfs1/scratch/*/$USER /project/*/$USER
   d=$(dirname "$p"); emit "$(basename "$(dirname "$d")")/$(basename "$d")" "$p"
 done 2>/dev/null
 find "$HOME" -mindepth 1 -maxdepth 1 -type l -xtype d -printf '%f\0' 2>/dev/null | sort -z |
-  while IFS= read -r -d '' n; do case $n in *$'\n'*|*$'\t'*) continue;; esac; emit "$n" "$HOME/$n"; done
+  while LC_ALL=C IFS= read -r -d '' n; do case $n in *$'\n'*|*$'\t'*) continue;; esac; emit "$n" "$HOME/$n"; done
 """
 
 
@@ -200,7 +199,7 @@ def parse_places(text: str) -> list[Place]:
 
 
 def places(ssh: SshMaster) -> list[Place]:
-    return parse_places(ssh.run(f"bash -c {q(PLACES)}", timeout=30).stdout)
+    return parse_places(unpack(ssh.run(f"bash -c {q(PLACES)} | base64", timeout=30).stdout))
 
 
 def storage(found: list[Place]) -> list[Place]:
@@ -452,8 +451,34 @@ def mkdir(ssh: SshMaster, path: str) -> None:
     _run(ssh, f"mkdir -p -- {q(path)}")
 
 
+def make_folder(ssh: SshMaster, path: str) -> None:
+    """A new folder; FsError when its name is taken."""
+    path = path.rstrip("/") or "/"
+    if _run(ssh, f"if [ -e {q(path)} ] || [ -L {q(path)} ]; then echo taken; else mkdir -- {q(path)}; fi").strip():
+        raise FsError(t("backend.files.alreadyThere", name=shown_name(posixpath.basename(path))))
+
+
+# $1 to $2, a new name in the same folder: "taken" or "gone" when that is why not; any other trouble in mv's own words
+RENAME_SH = place.PORTABLE_SH + r"""
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+there "$1" || { echo gone; exit 0; }
+if there "$2"; then echo taken; exit 0; fi
+why=$(move_new "$1" "$2" 2>&1); code=$?
+there "$1" || exit 0
+if [ -z "$why" ] && there "$2"; then echo taken; exit 0; fi
+echo "${why:-exit code $code}" >&2; exit 1
+"""
+
+
 def rename(ssh: SshMaster, src: str, dst: str) -> None:
-    _run(ssh, f"test ! -e {q(dst)} && mv -- {q(src)} {q(dst)} || {{ echo 'Name already exists' >&2; exit 1; }}")
+    src = src.rstrip("/")
+    if src == dst:
+        return
+    said = _run(ssh, f"bash -c {q(RENAME_SH)} rename {q(src)} {q(dst)}").strip()
+    if said == "taken":
+        raise FsError(t("backend.files.alreadyThere", name=shown_name(posixpath.basename(dst))))
+    if said:
+        raise FsError(t("backend.files.notThere", path=src))
 
 
 # Shell: move each argument after the first into the folder $1; one whose name is taken there stays put and is
@@ -488,14 +513,6 @@ def move(ssh: SshMaster, paths: list[str], folder: str) -> list[str]:
     why = {"taken": "backend.files.alreadyThere", "inside": "backend.files.cantGoInside"}
     items = out.split("\0")
     return [t(why[kind], name=shown_name(name)) for kind, name in zip(items[::2], items[1::2]) if kind in why]
-
-
-def shown_name(name: str) -> str:
-    """A file's name for a message: as it is, or, when it holds a control character (a newline, a tab...), quoted
-    with that character escaped (a\\nb), so it can't read as another name."""
-    if not any(c < " " or c == "\x7f" for c in name):
-        return name
-    return json.dumps(name, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def remove(ssh: SshMaster, path: str) -> None:

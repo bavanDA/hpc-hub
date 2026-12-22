@@ -67,7 +67,7 @@ def read(cluster: str, path: str, limit: int = 0) -> dict:
 @method("files.mkdir")
 def mkdir(cluster: str, path: str, name: str) -> str:
     target = posixpath.join(path, _name(name))
-    remote_fs.mkdir(hub().connected(cluster).ssh, target)
+    remote_fs.make_folder(hub().connected(cluster).ssh, target)
     return target
 
 

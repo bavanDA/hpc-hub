@@ -4,6 +4,7 @@ import posixpath
 import shlex
 
 from ...core import git_look
+from ...core.file_names import quote
 from ...core.ssh import SshMaster
 from ...files import remote_fs
 from ..git import ENV, names
@@ -34,7 +35,7 @@ def status(ssh: SshMaster, folder: str) -> dict | None:
         if not found:
             continue
         who = run(ssh, f"{G} log -1 --format={who_fmt} {shlex.quote(st['orig'] + '..' + st['upstream'])} -- "
-                       f"{shlex.quote(':(top,literal)' + f)} 2>/dev/null || true").strip("\n").split(m.fs)
+                       f"{quote(':(top,literal)' + f)} 2>/dev/null || true").strip("\n").split(m.fs)
         for k, b in enumerate(found):
             spots.append({"path": f, "index": k, **b,
                           "theirs_commit": dict(zip(("hash", "subject", "author"), who, strict=False))

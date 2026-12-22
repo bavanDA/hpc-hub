@@ -3,6 +3,7 @@
 import shlex
 
 from ...core import git_look
+from ...core.file_names import unpack
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ..git import ENV, GitError
@@ -32,9 +33,9 @@ def changes(ssh: SshMaster, folder: str, frm: str = "", to: str = "", context: i
         # new files are not in git yet: each one as a diff against nothing, without touching the index
         ls = f"cd {q} && {look} . ls-files -z -o --exclude-standard -- . {SKIP}"
         new = (f"{ls} | head -z -n {NEW_LIMIT} | "
-               f"while IFS= read -r -d '' f; do "
+               f"while LC_ALL=C IFS= read -r -d '' f; do "
                f"{look} . diff --no-color --no-index -- /dev/null \"$f\"; done")
-        script = (f"{G} rev-parse --show-prefix; echo {m.sep}; "
+        script = (f"{G} rev-parse --show-prefix | base64; echo {m.sep}; "
                   f"{look} {q} diff --no-color {git_look.NOT_IN_SUBMODULES} -M -U{int(context)} "
                   f"{shlex.quote(frm)} -- . {SKIP} "
                   f"| head -c {DIFF_LIMIT}; echo {m.sep}; {ls} | tr -cd '\\000' | wc -c; echo {m.sep}; "
@@ -49,7 +50,7 @@ def changes(ssh: SshMaster, folder: str, frm: str = "", to: str = "", context: i
         prefix, tracked, count, untracked = m.parts(res.stdout, 4)
         files = parse_diff(tracked)
         for f in parse_diff(untracked):  # named from the project folder: from the top, like the rest
-            f.update(path=prefix.strip() + f["path"], old_path="", status="A")
+            f.update(path=unpack(prefix).strip() + f["path"], old_path="", status="A")
             files.append(f)
         cut = max(len(tracked), len(untracked)) >= DIFF_LIMIT or int(count.strip() or 0) > NEW_LIMIT
     for f in files:

@@ -1,11 +1,14 @@
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.methods import files_copy, files_local
+from hpc_hub.core import file_names, ssh_copy, stall
+from hpc_hub.core.ssh_copy import Left
 from tests.helpers import LocalShell
 
 
@@ -112,7 +115,7 @@ def test_a_cluster_file_name_never_leads_out_of_the_folder_on_windows(h, tmp_pat
     """Anyone in a shared group folder names its files: on Windows "..\\..\\Startup\\run.bat" (a fine name on Linux)
     or "C:run.bat" saved as is would land outside the folder Download was given (Startup: it runs at sign-in)."""
     from pathlib import PureWindowsPath
-    monkeypatch.setattr(files_local, "WINDOWS", True, raising=False)
+    monkeypatch.setattr(file_names, "WINDOWS", True)
     remote = tmp_path / "scratch" / "groupA"
     remote.mkdir(parents=True)
     local = tmp_path / "Downloads" / "HPC Hub" / "wulver"
@@ -145,6 +148,175 @@ def test_download_a_folder(h, tmp_path):
     assert (tmp_path / "here" / "results" / "x.txt").read_text() == "x"
 
 
+def test_a_cancelled_download_leaves_nothing_while_its_copy_is_still_ending(h, tmp_path, monkeypatch):
+    late = """mkdir "$0"
+setsid bash -c 'for i in {1..40}; do echo x > "$0/$i"; sleep 0.02; done' "$0" > /dev/null 2>&1 &
+exec sleep 30"""  # goes on for a while after its program was stopped
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", late, b], raising=False)
+    (tmp_path / "d").mkdir()
+    got = files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))
+    time.sleep(0.4)
+    files_copy.cancel_transfer(got["id"])
+    assert _wait(h, got["id"])["error"] == "Cancelled"
+    time.sleep(1)
+    assert list((tmp_path / "here").iterdir()) == []
+
+
+def _until(true, seconds=10):
+    end = time.monotonic() + seconds
+    while not true() and time.monotonic() < end:
+        time.sleep(0.02)
+    assert true()
+
+
+def test_the_same_download_again_while_the_first_is_still_ending(h, tmp_path, monkeypatch):
+    """On a slow cluster the old copy took the new one's file away."""
+    monkeypatch.setattr(stall, "ASK_WAIT", 0.2)
+    src, here = tmp_path / "x", tmp_path / "here"
+    src.write_text("whole")
+    slow = 'echo half > "$0"; read -rn1; sleep 1.5; exit 255'
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", slow, b], raising=False)
+    first = files_local.download("wulver", str(src), str(here))
+    _until(lambda: local_text(here / "x.part"))
+    files_copy.cancel_transfer(first["id"])
+    assert _wait(h, first["id"])["error"] == "Cancelled"
+    monkeypatch.delattr(h.s.ssh, "get_argv")
+    again = files_local.download("wulver", str(src), str(here))
+    assert _wait(h, again["id"])["error"] == "" and Path(again["path"]).read_text() == "whole"
+    _until(lambda: [str(p) for p in here.iterdir()] == [again["path"]])  # the old one's half file has gone
+
+
+@pytest.mark.parametrize("what", ["a file in it", "renamed"])
+def test_cancel_leaves_a_persons_own_files(h, tmp_path, monkeypatch, what):
+    (tmp_path / "d").mkdir()
+    d = tmp_path / "here" / "d"
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", 'touch "$0/started"; read -rn1; exit 255', b],
+                        raising=False)
+    got = files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))
+    _until((d / "started").exists)
+    if what == "renamed":
+        d.rename(d.with_name("moved"))
+        d.mkdir()
+    (d / "notes.txt").write_text("mine")
+    files_copy.cancel_transfer(got["id"])
+    t = _wait(h, got["id"])
+    assert (d / "notes.txt").read_text() == "mine" and not d.with_name("d.part").exists()
+    assert str(d) in t["error"] and ("renamed" in t["error"]) == (what == "renamed")
+    assert t["status"] == t["note"] == t["error"]
+
+
+def test_a_part_that_was_renamed_is_not_said_to_be_there(h, tmp_path, monkeypatch):
+    (tmp_path / "x").write_text("x")
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", 'echo all > "$0"; mv "$0" "$0.mine"', b],
+                        raising=False)
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"])
+    assert "was renamed, moved or deleted" in t["error"]
+    assert {p.name: p.read_text() for p in (tmp_path / "here").iterdir()} == {"x.part.mine": "all\n"}
+
+
+def test_many_downloads_take_turns(h, tmp_path, monkeypatch):
+    log, src = tmp_path / "log", tmp_path / "src"
+    src.mkdir()
+    run = 'echo + >> "$1"; sleep 0.3; echo - >> "$1"; echo x > "$0"'
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", run, b, str(log)], raising=False)
+    got = []
+    for i in range(12):
+        (src / str(i)).write_text("x")
+        got.append(files_local.download("wulver", str(src / str(i)), str(tmp_path / "here")))
+    assert any(d["status"] == "Waiting for other downloads" for n, d in h.events if n == "transfer")
+    files_copy.cancel_transfer(got[-1]["id"])
+    ends = [_wait(h, x["id"], 30)["error"] for x in got]
+    assert ends[:-1] == [""] * 11 and ends[-1] in ("", "Cancelled")
+    now = most = 0
+    for line in log.read_text().split():
+        now += 1 if line == "+" else -1
+        most = max(most, now)
+    assert most == files_local.AT_ONCE
+    assert len(list((tmp_path / "here").iterdir())) == 12 - (ends[-1] == "Cancelled")
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_download_that_breaks_off_keeps_only_whole_files_and_says_where(h, tmp_path, monkeypatch, whole):
+    """An SSH keeper that still runs from before an update doesn't know get, and may leave half files."""
+    left = Left(links=["up"], links_count=1, followed=["far → /project/x"], followed_count=1).line().strip()
+    broken = ["bash", "-c", '[ -d "$0" ] || mkdir "$0"; echo x > "$0/a"; echo "$1" >&2; echo gone >&2; exit 1']
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: [*broken, b, left] if whole else [
+        "bash", "-c", "echo Unknown request get >&2; exit 2"], raising=False)
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: [*broken, b, ""], raising=False)
+    (tmp_path / "d").mkdir()
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))["id"])
+    assert t["error"].startswith("gone") and (str(tmp_path / "here" / "d") in t["error"]) == whole
+    assert (": up" in t["error"] and "far → /project/x" in t["error"]) == whole
+    assert [p.name for p in (tmp_path / "here").iterdir()] == (["d"] if whole else [])
+
+
+def test_a_download_through_a_keeper_from_before_an_update(h, tmp_path, monkeypatch):
+    monkeypatch.setattr(h.s.ssh, "get_argv", lambda a, b: ["bash", "-c", "echo Unknown request get >&2; exit 2"],
+                        raising=False)
+    (tmp_path / "d" / "sub").mkdir(parents=True)
+    (tmp_path / "d" / "sub" / "x").write_text("x")
+    for src, inside in ((tmp_path / "d", "sub/x"), (tmp_path / "d" / "sub" / "x", "")):
+        got = files_local.download("wulver", str(src), str(tmp_path / "here"))
+        assert _wait(h, got["id"])["error"] == "" and (Path(got["path"]) / inside).read_text() == "x"
+    assert sorted(p.name for p in (tmp_path / "here").iterdir()) == ["d", "x"]
+
+
+@pytest.mark.parametrize("n", [2, 10])
+@pytest.mark.parametrize("folder", [False, True])
+def test_downloads_of_one_name_at_once_each_get_their_own(h, tmp_path, monkeypatch, n, folder):
+    """The page opened the first one's file for the second, or one of them was gone."""
+    real = h.s.ssh.copy_argv
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: ["bash", "-c", 'sleep 0.5; exec "$@"', "_", *real(a, b)])
+    got = []
+    for i in range(n):
+        src = tmp_path / str(i) / "results.csv"
+        (src if folder else src.parent).mkdir(parents=True)
+        (src / "x" if folder else src).write_text(str(i))
+        got.append(files_local.download("wulver", str(src), str(tmp_path / "here")))
+    assert not (tmp_path / "here" / "results.csv").is_file()  # nothing that looks finished yet
+    for i, x in enumerate(got):
+        assert _wait(h, x["id"])["error"] == ""
+        assert (Path(x["path"]) / "x" if folder else Path(x["path"])).read_text() == str(i)
+    assert len(list((tmp_path / "here").iterdir())) == n
+
+
+def test_a_whole_file_that_cant_get_its_name_stays(h, tmp_path, monkeypatch):
+    """It was deleted. On Windows a virus scanner can hold it."""
+    monkeypatch.setattr(ssh_copy, "WAITS", (0, 0))
+    tries = []
+
+    def held(part, path):
+        tries.append(part)
+        raise PermissionError(13, "in use")
+    monkeypatch.setattr(ssh_copy, "_move", held)
+    (tmp_path / "a.txt").write_text("a")
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "a.txt"), str(tmp_path / "here"))["id"])
+    part = tmp_path / "here" / "a.txt.part"
+    assert part.read_text() == "a" and str(part) in t["error"] and "in use" in t["error"] and len(tries) == 3
+
+
+def test_a_file_that_came_meanwhile_is_not_written_over(h, tmp_path, monkeypatch):
+    real = h.s.ssh.copy_argv
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: [
+        "bash", "-c", 'echo mine > "$0"; exec "$@"', str(tmp_path / "here" / "a.txt"), *real(a, b)])
+    (tmp_path / "a.txt").write_text("a")
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "a.txt"), str(tmp_path / "here"))["id"])
+    assert (tmp_path / "here" / "a.txt").read_text() == "mine\n" and "a.txt.part" in t["error"]
+    assert (tmp_path / "here" / "a.txt.part").read_text() == "a"
+
+
+def test_a_file_that_didnt_fit_leaves_nothing(h, tmp_path, monkeypatch):
+    monkeypatch.setattr(h.s.ssh, "copy_argv", lambda a, b: [
+        "bash", "-c", 'echo half > "$0"; echo No space left on device >&2; exit 1', b], raising=False)
+    (tmp_path / "a.txt").write_text("a")
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "a.txt"), str(tmp_path / "here"))["id"])
+    assert t["error"] == "No space left on device" and list((tmp_path / "here").iterdir()) == []
+
+
+def local_text(path) -> str:
+    return path.read_text() if path.exists() else ""
+
+
 def test_cancel_stops_the_copy_and_drops_the_half_file(h, tmp_path, monkeypatch):
     src = tmp_path / "big.bin"
     src.write_text("x")
@@ -152,14 +324,14 @@ def test_cancel_stops_the_copy_and_drops_the_half_file(h, tmp_path, monkeypatch)
                         raising=False)
     got = files_local.download("wulver", str(src), str(tmp_path / "here"))
     end = time.monotonic() + 5
-    while not (tmp_path / "here" / "big.bin").exists() and time.monotonic() < end:
+    while not local_text(tmp_path / "here" / "big.bin.part") and time.monotonic() < end:
         time.sleep(0.02)
     start = time.monotonic()
     files_copy.cancel_transfer(got["id"])
     t = _wait(h, got["id"])
     assert t["error"] == "Cancelled" and t["status"] == "Cancelled"
     assert time.monotonic() - start < 3
-    assert not (tmp_path / "here" / "big.bin").exists()
+    assert list((tmp_path / "here").iterdir()) == []
 
 
 def test_a_failed_copy_says_why(h, tmp_path, monkeypatch):
@@ -167,11 +339,6 @@ def test_a_failed_copy_says_why(h, tmp_path, monkeypatch):
                         raising=False)
     t = _wait(h, files_local.download("wulver", "/nope/a.txt", str(tmp_path))["id"])
     assert t["error"] == "No such file"
-
-
-def test_free_name():
-    from pathlib import Path
-    assert files_local.free_name(Path("/nonexistent"), "a.tar") == Path("/nonexistent/a.tar")
 
 
 def test_upload_emits_initial_total(h, tmp_path):
@@ -221,5 +388,36 @@ def test_free_name_counts_up(tmp_path):
     (tmp_path / ".bashrc").write_text("")
     (tmp_path / "notes.txt").write_text("")
     (tmp_path / "notes (1).txt").write_text("")
-    assert files_local.free_name(tmp_path, "notes.txt").name == "notes (2).txt"
-    assert files_local.free_name(tmp_path, ".bashrc").name == ".bashrc (1)"
+    assert ssh_copy.take(str(tmp_path), "notes.txt")[0] == str(tmp_path / "notes (2).txt")
+    assert ssh_copy.take(str(tmp_path), ".bashrc")[0] == str(tmp_path / ".bashrc (1)")
+
+
+def test_a_folder_that_came_while_a_download_waited_is_said_plainly(h, tmp_path, monkeypatch):
+    (tmp_path / "d").mkdir()
+    there = tmp_path / "here" / "d"
+    real = files_local.transfer.kind
+
+    def meanwhile(ssh, path):
+        there.mkdir()
+        return real(ssh, path)
+    monkeypatch.setattr(files_local.transfer, "kind", meanwhile)
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "d"), str(tmp_path / "here"))["id"])
+    assert t["error"].startswith(f"{there} was made by something else") and "Errno" not in t["error"]
+    assert [p.name for p in (tmp_path / "here").iterdir()] == ["d"]
+
+
+def test_a_download_waits_for_the_server_to_take_one_more_session(h, tmp_path, monkeypatch):
+    (tmp_path / "x").write_text("x")
+    real, asked = files_local.transfer.kind, []
+    emit, shown = files_local.emit, []
+    monkeypatch.setattr(files_local, "emit", lambda t: (shown.append(t.status), emit(t)))
+
+    def full(ssh, path):
+        asked.append(path)
+        if len(asked) == 1:
+            raise files_local.transfer.TransferError(f"mux: {files_local.REFUSED}")
+        return real(ssh, path)
+    monkeypatch.setattr(files_local.transfer, "kind", full)
+    t = _wait(h, files_local.download("wulver", str(tmp_path / "x"), str(tmp_path / "here"))["id"])
+    assert not t["error"] and len(asked) == 2 and (tmp_path / "here" / "x").read_text() == "x"
+    assert "all the sessions" in shown[0] and shown[1] == ""

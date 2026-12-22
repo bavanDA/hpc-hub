@@ -136,12 +136,16 @@ def test_installing_a_skill_with_an_odd_folder_name_copies_it_there(tmp_path, fo
 
 
 @posix
-@pytest.mark.parametrize("neighbour, folder", [("notes", "notes|old"), ("backslash", "back\\slash")])
-def test_a_skill_folder_with_a_bar_or_backslash_lists_as_itself(tmp_path, neighbour, folder):
+@pytest.mark.parametrize("neighbour, folder", [("notes", "notes|old"), ("backslash", "back\\slash"),
+                                               ("two", "two\nlines")])
+def test_a_skill_folder_with_a_bar_backslash_or_line_end_lists_as_itself(tmp_path, neighbour, folder):
     skill(tmp_path, neighbour)
     skill(tmp_path, folder)
     assert sorted(s.path for s in scan(tmp_path)) == sorted(str(tmp_path / ".claude" / "skills" / f)
                                                             for f in (neighbour, folder))
+    found = next(s for s in scan(tmp_path) if s.folder == folder)
+    subprocess.run(["bash", "-c", skills.remove_command(found)], env={**os.environ, "HOME": str(tmp_path)}, check=True)
+    assert [s.folder for s in scan(tmp_path)] == [neighbour]
 
 
 @posix
@@ -161,10 +165,11 @@ def test_a_skill_whose_name_or_description_holds_a_bar_lists_as_written(tmp_path
 
 @posix
 def test_a_skill_folder_with_a_line_break_never_lists_as_another(tmp_path):
-    """A folder name holding a line break is left out, and its neighbour lists as itself."""
+    """A folder name holding a line break lists whole, and its neighbour as itself."""
     skill(tmp_path, "notes")
     skill(tmp_path, "notes\n/etc|x|y")
-    assert [s.path for s in scan(tmp_path)] == [str(tmp_path / ".claude" / "skills" / "notes")]
+    home = tmp_path / ".claude" / "skills"
+    assert [s.path for s in scan(tmp_path)] == [str(home / "notes"), str(home / "notes\n/etc|x|y")]
 
 
 def test_the_apps_skill_catalog_reads_the_same_with_windows_line_ends(tmp_path):

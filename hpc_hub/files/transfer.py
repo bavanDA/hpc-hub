@@ -4,7 +4,6 @@ import base64
 import contextlib
 import posixpath
 import re
-import shlex
 import subprocess
 import threading
 import time
@@ -12,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, noted, ssh_bridge, stall
+from ..core.file_names import quote, shown_name, text, unpack
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import message, t, tn
@@ -50,7 +50,7 @@ class Progress:
 
 
 def total_size(ssh: SshMaster, path: str) -> int:
-    res = ssh.run(f"du -sbD -- {shlex.quote(path)} 2>/dev/null | cut -f1", timeout=300)
+    res = ssh.run(f"du -sbD -- {quote(path)} 2>/dev/null | cut -f1", timeout=300)
     try:
         return int(res.stdout.strip() or 0)
     except ValueError:  # quiet: the size is only for the progress bar, which then counts without a total
@@ -62,7 +62,7 @@ def arrived(ssh: SshMaster, path: str) -> tuple[int, str]:
     (the time moves even while an overwritten file keeps its size). (0, "") when it isn't there yet; raises when the
     cluster can't be asked, which counts as nothing moved. Asked every few seconds, so through a kept shell: the job's
     node's when there is one, else the login node's, never a new ssh session and du on the busy login node each time."""
-    p = shlex.quote(path)
+    p = quote(path)
     res = ssh.run(f"{{ du -sb --time --time-style=+%s.%N -- {p} || du -sb -- {p}; }} 2>/dev/null; true", timeout=120,
                   fast=True)
     if res.returncode != 0:
@@ -73,11 +73,16 @@ def arrived(ssh: SshMaster, path: str) -> tuple[int, str]:
     return int(parts[0]), parts[1] if len(parts) == 3 else ""
 
 
+SIZES_MARK = "hpc-hub-sizes:"  # a ~/.bashrc can print before it
+SIZES_SH = f"cd -- \"$1\" && echo && echo {SIZES_MARK} && du -0 -sb -- * .[!.]* ..?* 2>/dev/null | base64"
+
+
 def subfolder_sizes(ssh: SshMaster, path: str) -> list[tuple[str, int]]:
     """(name, bytes) of what is directly inside path, biggest first."""
-    res = ssh.run(f"cd {shlex.quote(path)} && du -sb -- * .[!.]* 2>/dev/null", timeout=600)
+    # bash, as a login shell like zsh runs nothing at all when one of the patterns matches nothing
+    res = ssh.run(f"bash -c {quote(SIZES_SH)} _ {quote(path)}", timeout=600)
     out = []
-    for line in res.stdout.splitlines():
+    for line in unpack(res.stdout.partition(f"\n{SIZES_MARK}\n")[2]).split("\0"):
         size, _, name = line.partition("\t")
         if size.isdigit() and name:
             out.append((name, int(size)))
@@ -86,11 +91,62 @@ def subfolder_sizes(ssh: SshMaster, path: str) -> list[tuple[str, int]]:
 
 def kind(ssh: SshMaster, path: str) -> str:
     """d for a folder (or a link to one, as the Files page shows it), f for anything else that is there, else ""."""
-    p = shlex.quote(path)
+    p = quote(path)
     res = ssh.run(f"if [ -d {p} ]; then echo d; elif [ -e {p} ]; then echo f; fi", timeout=60)
     if res.returncode != 0:
         raise TransferError(res.stderr.strip() or f"exit code {res.returncode}")
     return res.stdout.strip()
+
+
+# $1 folder: what each link in it is: kind it points to (N: nothing), NUL, its path, NUL, where it points, NUL. A Mac's
+# or BSD server's find has no -printf
+LINKS_SH = r"""
+if find / -maxdepth 0 -printf '' 2> /dev/null; then find -H "$1" -mindepth 1 -type l -printf '%Y\0%P\0%l\0'
+else
+  find -H "$1" -mindepth 1 -type l -print0 | while LC_ALL=C IFS= read -r -d '' p; do
+    kind=N; [ ! -e "$p" ] || kind=f
+    to=$(readlink -n -- "$p" && printf x) || exit 1
+    p=${p#"$1"}; printf '%s\0%s\0%s\0' "$kind" "${p#/}" "${to%x}"
+  done
+fi | base64 | tr -d '\n'"""
+
+
+def links_out(ssh: SshMaster, src: str, skip: list[str] | None, same_cluster: bool,
+              via_globus: bool = False) -> list[str]:
+    """Links in the folder src that don't lead to the same file from its copy. A link is copied as a link: one to
+    another place in the folder works in the copy too. One that leads out of it doesn't, unless it is a full path and
+    the copy is on the same cluster. One that points to nothing here is copied as it is and not named. Globus takes no
+    link along at all, so there every one that points to something counts."""
+    res = ssh.run(f"set -o pipefail; bash -c {quote(LINKS_SH)} _ {quote(src)}", timeout=600)
+    if res.returncode != 0:
+        raise TransferError(res.stderr.strip() or f"exit code {res.returncode}")
+    parts = text(base64.b64decode(res.stdout.strip())).split("\0")
+    out = []
+    for kind_, path, to in zip(parts[::3], parts[1::3], parts[2::3]):
+        if kind_ in "NL?" or path.split("/")[0] in (skip or []):
+            continue
+        if via_globus:
+            leaves = True
+        elif to.startswith("/"):
+            leaves = not same_cluster
+        else:
+            leaves = posixpath.normpath(posixpath.join(posixpath.dirname(path), to)).split("/")[0] == ".."
+        if leaves:
+            out.append(path)
+    return sorted(out)
+
+
+def links_note(ssh: SshMaster, src: str, skip: list[str] | None, same_cluster: bool,
+               via_globus: bool = False) -> str:
+    """What to say after a copy about the links in it that lead to something the copy doesn't have; "" for none."""
+    name = shown_name(posixpath.basename(src.rstrip("/")))
+    try:
+        found = links_out(ssh, src, skip, same_cluster, via_globus)
+    except (TransferError, ValueError, OSError, subprocess.SubprocessError) as e:
+        applog.note(f"files: the links in {src!r} couldn't be checked: {message(e)}")
+        return t("backend.files.linksNotChecked", name=name)
+    key = "backend.files.globusLinks" if via_globus else "backend.files.linksOut"
+    return tn(key, len(found), name=name, links=place.listed(found)) if found else ""
 
 
 FILLING = ".hpchub-filling-" + "?" * 12  # in a new folder that isn't whole yet (ASIDE_SH's open_up)
@@ -100,13 +156,13 @@ def pack_command(src: str, skip: list[str] | None = None) -> str:
     """tar of what is in the folder src (./x), or of the file src (./name); src itself may be a link to it. skip:
     names directly inside src to leave out, each as it is written: run[1] is no pattern for run1."""
     parent, name = posixpath.split(src.rstrip("/"))
-    excludes = "".join(f" --exclude={shlex.quote('./' + s)}" for s in skip or [])
+    excludes = "".join(f" --exclude={quote('./' + s)}" for s in skip or [])
     # macOS's and BSD's tar takes every name as a pattern, and ^ for its start
-    patterns = "".join(f" --exclude={shlex.quote('^./' + re.sub(r'([*?[\\$])', r'\\\1', s))}" for s in skip or [])
-    folder = shlex.quote(src.rstrip("/") or "/")
+    patterns = "".join(f" --exclude={quote('^./' + re.sub(r'([*?[\\$])', r'\\\1', s))}" for s in skip or [])
+    folder = quote(src.rstrip("/") or "/")
     # not the hidden folder of a copy at work: two clusters can share a disk, and it may be this one's own
     aside = f"--exclude='{place.HIDDEN}' --exclude='{FILLING}'"
-    one = f"-C {shlex.quote(parent or '/')} -- {shlex.quote('./' + name)}"
+    one = f"-C {quote(parent or '/')} -- {quote('./' + name)}"
     return (f"gnu=; ! tar --version 2>/dev/null | grep -q GNU || gnu=1; "
             f"if [ -d {folder} ]; then if [ -n \"$gnu\" ]; "
             f"then tar cf - --wildcards {aside} --anchored --no-wildcards{excludes} -C {folder} .; "
@@ -184,7 +240,7 @@ def _names(b64: bytes) -> list[str]:
 # what `failure` tells after Stop besides "Cancelled"
 UNSURE = {f"backend.files.{k}" for k in ("placingLost", "endUnknown", "writingLost")}  # it may go on where it runs
 STOP_TOLD = {f"backend.files.{k}" for k in ("stoppedAfter", "stoppedBut", "placingLost", "endUnknown", "writingLost",
-                                            "halfWritten", "stopTooLate")}
+                                            "halfWritten", "stopTooLate", "cancelledKept", "cancelledMoved")}
 
 
 def all_sent(p: Progress) -> None:
@@ -383,8 +439,8 @@ all_done
 def receive_command(dest_dir: str, name: str, folder: bool, answer: str = "", src_name: str = "") -> str:
     """pack_command's tar and then WHOLE into dest_dir as name. answer (place.py): "" makes it new and fails when it
     is there; replace and skip go into the folder that is there."""
-    args = " ".join(shlex.quote(a) for a in (dest_dir, name, "" if folder else src_name or name, answer))
-    return f"bash -c {shlex.quote(RECEIVE_SH)} _ {args}"
+    args = " ".join(quote(a) for a in (dest_dir, name, "" if folder else src_name or name, answer))
+    return f"bash -c {quote(RECEIVE_SH)} _ {args}"
 
 
 def rsync_name(name: str) -> str:
@@ -397,8 +453,8 @@ def rsync_name(name: str) -> str:
 # A new one fills under its own name, for you alone: rsync gives a file its name when it is whole, so a big copy that
 # stopped can go on where it was. Into one that is there, only what differs goes aside and then to its place.
 FOLDER_SH = ASIDE_SH + r"""
-src=$1 dir=$2 name=$3 answer=$4 n=$5; shift 5
-OUT=/; while [ "$n" -gt 0 ]; do OUT=$OUT$1/; n=$((n - 1)); shift; done
+src=$1 dir=$2 name=$3 answer=$4 N_OUT=$5; shift 5
+OUT=/ n=$N_OUT; while [ "$n" -gt 0 ]; do OUT=$OUT$1/; n=$((n - 1)); shift; done
 case " $*" in *" --chown="*) OWN_GROUP=;; esac  # the files get the group that names
 set -- "$@" --exclude='HIDDEN' --exclude='FILLING'
 # what $src has and the folder $1 doesn't, into $stage/list as rsync's --files-from takes it; FOUND: 0 when all of $src
@@ -409,7 +465,8 @@ missing() {
     > "$stage/all"; FOUND=$?
   # / before each: rsync takes a line that begins with ; or # for a comment. It drops that /, while ./ would
   # also send the folder itself
-  while IFS= read -r -d '' p; do
+  # LC_ALL=C wherever names are read: else bash 5 takes the NUL after a name ending in \xe9 for a part of that letter
+  while LC_ALL=C IFS= read -r -d '' p; do
     case $OUT in *"/${p%%/*}/"*) continue;; esac
     there "$1/$p" || printf '/%s\0' "$p"
   done < "$stage/all" > "$stage/list"
@@ -422,7 +479,22 @@ arrived() {
     there "$to/$p" || ! there "$src/$p" || odd "$src/$p" || trouble "$p" "it did not arrive"
   done < "$stage/list"
 }
-have_rsync() { command -v rsync > /dev/null || [ $# -gt 2 ]; }
+# not a Mac's own rsync with names to leave out: whether it reads them as this one does isn't known
+have_rsync() {
+  [ -n "$GNU" ] || [ "$N_OUT" = 0 ] || return 1
+  command -v rsync > /dev/null || [ $# -gt $((2 + N_OUT)) ]
+}
+# without rsync: all of $src into $to, but for the names that stay out
+copy_all() {
+  local e list=() LC_ALL=C
+  if [ "$N_OUT" = 0 ]; then go "${COPY_ALL[@]}" -- "$src/." "$to/"; return; fi
+  [ -r "$src" ] && [ -x "$src" ] || { echo "$src: could not be read" >&2; return 1; }
+  for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    there "$e" || continue
+    case $OUT in *"/${e##*/}/"*) ;; *) list+=("$e");; esac
+  done
+  [ ${#list[@]} = 0 ] || go "${COPY_ALL[@]}" -- "${list[@]}" "$to/"
+}
 [ -d "$src" ] || { echo "$src: no such folder" >&2; exit 1; }
 if [ -z "$answer" ] && [ -n "$GNU" ] && have_rsync "$@"; then
   to=$dir/$name INTO=$dir/$name TOTAL=1 new=1
@@ -443,9 +515,9 @@ else
   elif have_rsync "$@"; then
     go rsync -rlt "$@" --compare-dest="$dir/$name/" -- "$src/" "$to/"; code=$?
     # a Mac's own rsync may not know an option: 1, 2, 4
-    if [ -z "$GNU$STOPPED" ]; then case $code in 1|2|4) go "${COPY_ALL[@]}" -- "$src/." "$to/"; code=$?;; esac; fi
+    if [ -z "$GNU$STOPPED" ]; then case $code in 1|2|4) copy_all; code=$?;; esac; fi
     (exit $code)
-  else go "${COPY_ALL[@]}" -- "$src/." "$to/"; fi
+  else copy_all; fi
   code=$?
 fi
 case $code in 0|23|24) ;; *) exit $code;; esac  # 23, 24: some couldn't be read or are gone, the rest is whole
@@ -480,10 +552,12 @@ wait; exit $code
 
 def folder_script(src: str, dest_dir: str, name: str, answer: str, skip: list[str] | None = None,
                   options: str = "") -> str:
-    """The line that runs FOLDER_SH; options: rsync's, quoted."""
+    """The line that runs FOLDER_SH; skip: names directly inside src to leave out, each as it is written; options:
+    rsync's, quoted."""
     skip = skip or []
-    args = " ".join(shlex.quote(a) for a in (src.rstrip("/"), dest_dir, name, answer, str(len(skip)), *skip))
-    return f"bash -c {shlex.quote(FOLDER_SH)} _ {args} {options}"
+    args = " ".join(quote(a) for a in (src.rstrip("/"), dest_dir, name, answer, str(len(skip)), *skip))
+    excludes = "".join(f" --exclude={quote('/' + rsync_name(s))}" for s in skip)
+    return f"bash -c {quote(FOLDER_SH)} _ {args} {options}{excludes}"
 
 
 def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: str = "", name: str = "",
@@ -494,12 +568,11 @@ def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: s
     login node. answer (place.py): "" makes the folder new and fails when it is there. The first line is the
     note of the program to stop, for cancel_command."""
     name = name or posixpath.basename(src.rstrip("/"))
-    excludes = "".join(f" --exclude={shlex.quote('/' + rsync_name(s))}" for s in skip or [])
-    dest, source = shlex.quote(dest_dir), shlex.quote(src.rstrip("/"))
-    options = f'{"" if answer else "-p "}--chown=":$g" --info=progress2 --no-inc-recursive{excludes}'
-    where = (f"exec bash -c {shlex.quote(SRUN_SH)} _ {int(job)} " if job
+    dest, source = quote(dest_dir), quote(src.rstrip("/"))
+    options = f'{"" if answer else "-p "}--chown=":$g" --info=progress2 --no-inc-recursive'
+    where = (f"exec bash -c {quote(SRUN_SH)} _ {int(job)} " if job
              else f'{noted.SH}\necho "PID:$(hh_note $$)" && exec nice -n 10 ')
-    return (f'{place.NEEDS_GNU_SH}[ -d {source} ] || {{ echo {shlex.quote(src + ": no such folder")} >&2; exit 1; }}; '
+    return (f'{place.NEEDS_GNU_SH}[ -d {source} ] || {{ echo {quote(src + ": no such folder")} >&2; exit 1; }}; '
             f'd={dest}; while [ ! -d "$d" ]; do d=$(dirname -- "$d"); done; g=$(stat -c %G -- "$d") && '
             f'mkdir -p -- {dest} && chgrp -- "$g" {dest} || exit 1; {where}'
             + folder_script(src, dest_dir, name, answer, skip, options))
@@ -511,7 +584,7 @@ def cancel_command(note: str, srun: bool = False, again: bool = False) -> str:
     that one: "running" when it runs and wasn't told. again: only the script is told, as the program that it runs now
     may be the one that puts an old text back; with the other signal, in case it is TERM that doesn't reach it."""
     tell, helpers = ("kill -USR1", "") if srun or again else ("kill", "pkill -P $hh_pid 2>/dev/null; ")
-    return (f"{noted.SH}\nif hh_same {shlex.quote(note)}; then "
+    return (f"{noted.SH}\nif hh_same {quote(note)}; then "
             f"if {tell} $hh_pid 2>/dev/null; then hh_is=stopped; {helpers}"
             'elif [ -z "$(hh_at $hh_pid)" ]; then hh_is=gone; fi; fi; echo "hh=$hh_is"')
 

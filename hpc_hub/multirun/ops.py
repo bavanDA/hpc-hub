@@ -110,7 +110,8 @@ def source_script(run: dict, folder: str, files: dict[str, str]) -> str:
         'if [ "$new" = yes ]; then',
         # big files stay out of git (kept out in .git/info/exclude, not in your .gitignore): the data copy has them
         "  mkdir -p .git/info",
-        f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | while IFS= read -r b; do",
+        f"  find . -path ./.git -prune -o -type f -size +{BIG_MB}M -print | sed 's|^\\./||' | "
+        "while LC_ALL=C IFS= read -r b; do",
         # the name as a pattern that matches only itself: [ ] * ? \\ are glob characters there, and a trailing space
         # is dropped unless escaped
         "    e=$(printf '%s' \"$b\" | sed 's/[][*?\\\\]/\\\\&/g; s/ $/\\\\ /')",

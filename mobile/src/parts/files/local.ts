@@ -28,7 +28,10 @@ async function landed(x: Transfer, w: { path: string; name: string; then: Then }
   try {
     if (w.then === 'share') await share({ path: w.path, title: w.name })
     else if (w.then === 'open') await openWith(w.path)
-    else notify(t('phone.files.local.saved', { name: w.name, folder: (await saveToDownloads(w.path, w.name)).place }))
+    else {
+      const { place } = await saveToDownloads(w.path, w.name)
+      notify(x.note || t('phone.files.local.saved', { name: w.name, folder: place }))
+    }
   } catch (e) {
     notify(failed(e))
   }

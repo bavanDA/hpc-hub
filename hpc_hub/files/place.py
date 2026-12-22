@@ -9,12 +9,12 @@ New files are made in a hidden folder next to where they go and then moved into 
 leaves half a file under a real name."""
 
 import posixpath
-import shlex
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..core import applog, ssh_bridge
+from ..core.file_names import quote, shown_name, text
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t, tn
@@ -41,7 +41,7 @@ def answer_ok(answer: str) -> str:
 def listed(names: list[str], count: int = 0) -> str:
     """"a, b, c and 4 more" (count: how many there are when names holds only some)."""
     more = max(count, len(names)) - len(names[:NAMED])
-    shown = ", ".join(names[:NAMED])
+    shown = ", ".join(shown_name(n) for n in names[:NAMED])
     return tn("backend.files.andMore", more, names=shown) if more else shown
 
 
@@ -437,7 +437,7 @@ def run(ssh: SshMaster, script: str, args: list[str], data: bytes = b"",
     """A script on the login node (so it doesn't end with the job), data on its stdin; the (word, name) pairs it
     said. FsError with its last error when it fails; Taken when it says names are taken. proved: it fails too when the
     script doesn't say at its very end that all is done (PLACE_SH)."""
-    argv = ssh.argv(f"bash -c {shlex.quote(script)} _ " + " ".join(shlex.quote(a) for a in args))
+    argv = ssh.argv(f"bash -c {quote(script)} _ " + " ".join(quote(a) for a in args))
     res = subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=ssh_bridge.env_for(argv),
                          **no_window())
     said = read_said(res.returncode, res.stdout, res.stderr)
@@ -448,7 +448,7 @@ def run(ssh: SshMaster, script: str, args: list[str], data: bytes = b"",
 
 
 def read_said(code: int, out: bytes, err: bytes) -> list[tuple[str, str]]:
-    parts = out.decode("utf-8", "replace").split("\0")
+    parts = text(out).split("\0")
     said = list(zip(parts[::2], parts[1::2]))
     why = err.decode(errors="replace").strip().splitlines()
     if taken_ := [n for w, n in said if w == "taken"]:
@@ -477,8 +477,8 @@ def taken(ssh: SshMaster, folder: str, names: list[str]) -> list[There]:
     """Those of names that are in folder already (a folder that isn't there yet has none)."""
     if not names:
         return []
-    res = ssh.run(f"bash -c {shlex.quote(TAKEN_SH)} _ {shlex.quote(folder)} "
-                  + " ".join(shlex.quote(n) for n in names), timeout=60)
+    res = ssh.run(f"bash -c {quote(TAKEN_SH)} _ {quote(folder)} "
+                  + " ".join(quote(n) for n in names), timeout=60)
     if res.returncode != 0:  # never read as "nothing is there"
         said = res.stderr.strip().splitlines()
         raise FsError(said[-1] if said else t("backend.files.commandFailed"))
@@ -540,7 +540,7 @@ class Stage:
     path: str = field(init=False, default="")
 
     def __enter__(self) -> "Stage":
-        res = self.ssh.on_login(f"mktemp -d -- {shlex.quote(self.folder.rstrip('/') + '/.hpchub-new-XXXXXXXXXXXX')}",
+        res = self.ssh.on_login(f"mktemp -d -- {quote(self.folder.rstrip('/') + '/.hpchub-new-XXXXXXXXXXXX')}",
                                 timeout=60)
         self.path = res.stdout.strip()
         if res.returncode != 0 or not self.path:
@@ -573,7 +573,7 @@ def extract_script(name: str) -> str:
     archive can't be unpacked whole, what came out only goes to free names, and it fails."""
     return PLACE_SH + rf"""
 cd -- "$2" || exit 1
-while IFS= read -r -d '' k && IFS= read -r -d '' v; do set_answer "$k" "$v"; done
+while LC_ALL=C IFS= read -r -d '' k && IFS= read -r -d '' v; do set_answer "$k" "$v"; done
 OTHERS=$3
 new_stage . || exit 1
 BROKE= UNANSWERED=
@@ -617,7 +617,7 @@ names() {
   esac
 }
 n=0; most=$3
-while IFS= read -r p; do
+while LC_ALL=C IFS= read -r p; do
   while case $p in ./*) true;; *) false;; esac; do p=${p#./}; done
   case $p in '') continue;; */) p=${p%/}; up=$p;; */*) up=${p%/*};; *) up=;; esac
   [ "$up" = "$p" ] || ! there "./$p" || found "$p"

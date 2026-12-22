@@ -3,6 +3,7 @@
 import shlex
 
 from ...core import git_look
+from ...core.file_names import unpack
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ..git import ENV, GitError, not_yours
@@ -19,7 +20,7 @@ def state(ssh: SshMaster, folder: str) -> dict:
     script = f"; echo {m.sep}; ".join([
         f"{G} rev-parse --show-toplevel || exit 3",
         f"{G} rev-parse --absolute-git-dir",
-        f"{G} rev-parse --show-prefix",
+        f"{G} rev-parse --show-prefix | base64",
         f"{G} branch --show-current",
         f"{G} rev-parse -q --verify HEAD",
         f"r=$({G} symbolic-ref -q HEAD) && {G} for-each-ref --format='%(upstream:short)' \"$r\"",
@@ -27,9 +28,10 @@ def state(ssh: SshMaster, folder: str) -> dict:
         f"stat -c %Y \"$({G} rev-parse --absolute-git-dir)/FETCH_HEAD\" 2>/dev/null",
         f"{G} config user.name || echo; {G} config user.email || echo; id -un",
         f"{ENV} {git_look.LOOK} {q} diff HEAD --numstat -z --no-color {git_look.NOT_IN_SUBMODULES} -- . {SKIP} "
-        "2>/dev/null",
+        "2>/dev/null | base64",
         f"cd {q} && {ENV} {git_look.LOOK} . ls-files -z -o --exclude-standard -- . {SKIP} | head -z -n 300 | "
-        "while IFS= read -r -d '' f; do printf '%s\\t%s\\0' \"$(wc -l < \"$f\" 2>/dev/null || echo 0)\" \"$f\"; done",
+        "while LC_ALL=C IFS= read -r -d '' f; do "
+        "printf '%s\\t%s\\0' \"$(wc -l < \"$f\" 2>/dev/null || echo 0)\" \"$f\"; done | base64",
         f"{G} config hpc-hub.saved",
         f"b=$({G} branch --show-current); {G} log -1 --format=%ct \"refs/hpc-hub/saved/${{b:-detached}}\" 2>/dev/null",
         f"test -f \"$({G} rev-parse --absolute-git-dir)/hpc-hub/sync.json\" && echo yes",
@@ -43,12 +45,12 @@ def state(ssh: SshMaster, folder: str) -> dict:
     if res.returncode != 0:
         raise GitError(res.stderr.strip() or t("backend.latex.gitFailed"))
     p = m.parts(res.stdout, 16)
-    root, prefix = p[0].strip(), p[2].strip()
+    root, prefix = p[0].strip(), unpack(p[2]).strip()
     ahead_behind = p[6].split()
     who = p[8].splitlines() + ["", "", ""]
     changes = [{"path": f["path"], "added": f["added"], "removed": f["removed"], "new": False}
-               for f in numstat(p[9])]
-    for line in p[10].split("\0"):  # NUL after each: a name may hold a newline
+               for f in numstat(unpack(p[9]))]
+    for line in unpack(p[10]).split("\0"):  # NUL after each: a name may hold a newline
         n, _, path = line.partition("\t")
         if path:
             changes.append({"path": prefix + path, "added": int(n) if n.strip().isdigit() else 0, "removed": 0,

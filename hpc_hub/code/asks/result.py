@@ -9,6 +9,7 @@ import re
 import tarfile
 from dataclasses import dataclass
 
+from ...core import file_names
 from ...core.text import t
 from .model import ROOT, UNKEPT, check_id
 
@@ -70,7 +71,7 @@ def parse_result(ask_id: str, b64: str) -> Result:
                 f = tar.extractfile(m)
                 if f:
                     files[posixpath.normpath(m.name).lstrip("./")] = f.read()
-    root = (_text(files.get("root", b"")) or "").strip()
+    root = file_names.text(files.get("root", b"")).strip()
     log = _text(files.get("log", b"")) or ""
     chat_id, result_text = chat_id_from_log(log)
     answer = (_text(files.get("answer.md", b"")) or "").strip()
@@ -94,7 +95,7 @@ def parse_result(ask_id: str, b64: str) -> Result:
         proposed.append(Proposed(posixpath.join(root, rel) if root else rel,
                                  hashlib.sha256(base).hexdigest() if base is not None else "",
                                  old, new_text, base is None))
-    put_back = [x for x in (_text(files.get("put_back", b"")) or "").splitlines() if x]
+    put_back = [x for x in file_names.text(files.get("put_back", b"")).splitlines() if x]
     state = (_text(files.get("state", b"")) or "").strip()
     if state == UNKEPT:
         state, answer = "failed", "\n\n".join(x for x in (answer, t("backend.code.ask.unkept")) if x)
