@@ -271,7 +271,7 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------
 
-QUERY = re.compile(r"<user_query>\s*(.*?)\s*</user_query>", re.S)
+QUERY = re.compile(r"<user_query>\s*(.*?)\s*(?:</user_query>|\Z)", re.S)  # no end: cut, being very long
 
 
 def _cwd(lines: list[dict]) -> str:

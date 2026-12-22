@@ -163,9 +163,10 @@ COMMAND = re.compile(r"<command-name>(.*?)</command-name>", re.S)
 # what Claude writes as your message when you stop it (Esc, the view's Stop): a note, not something you said
 INTERRUPTED = re.compile(r"^\[Request interrupted by user[^\]]*\]$")
 ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
-STDOUT = re.compile(r"<local-command-stdout>(.*?)</local-command-stdout>", re.S)
-SHELL = re.compile(r"^<bash-input>(.*)</bash-input>$", re.S)  # your "!ls"
-SHELL_SAID = re.compile(r"<bash-std(?:out|err)>(.*?)</bash-std(?:out|err)>", re.S)
+# (these may have no end: a very long text is cut on the way, shrink())
+STDOUT = re.compile(r"<local-command-stdout>(.*?)(?:</local-command-stdout>|\Z)", re.S)
+SHELL = re.compile(r"^<bash-input>(.*?)(?:</bash-input>)?$", re.S)  # your "!ls"
+SHELL_SAID = re.compile(r"<bash-std(?:out|err)>(.*?)(?:</bash-std(?:out|err)>|\Z)", re.S)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # a long paste, as Claude Code 2.1.3xx writes it into your message:
 # <pasted_content id="b253">…</pasted_content id="b253">

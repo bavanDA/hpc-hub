@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from hpc_hub.agents import agent_usage, chat_codex, chat_view, chats
+from hpc_hub.agents import agent_usage, chat_codex, chat_cursor, chat_view, chats
 
 SID = "3f2a9c1e-0000-4000-8000-000000000001"
 HUMAN = {"kind": "human"}
@@ -90,8 +90,8 @@ def test_the_first_message_of_a_chat_in_the_list(tmp_path):
 
 
 def test_the_same_words_twice_are_two_messages():
-    tool = {"type": "assistant", "uuid": "a", "message": {"content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash",
-                                                                      "input": {}}]}}
+    tool = {"type": "assistant", "uuid": "a", "message": {"content": [{"type": "tool_use", "id": "toolu_1",
+                                                                      "name": "Bash", "input": {}}]}}
     two = [queued("continue", "q1", origin=HUMAN), queued("continue", "q2", origin=HUMAN)]
     assert shown(tool, *two) == [("tool", "Bash"), ("user", "continue"), ("user", "continue")]
     assert shown(said("continue"), result("ok"), said("continue", "u2")) == [
@@ -118,12 +118,32 @@ def test_a_shell_line_shows_as_a_command_with_its_output():
 
 
 def test_a_command_claude_answers_itself_shows_with_its_answer():
-    name = "<command-name>/context</command-name>\n  <command-message>context</command-message>\n<command-args></command-args>"
+    name = ("<command-name>/context</command-name>\n  <command-message>context</command-message>\n"
+            "<command-args></command-args>")
     lines = [{"type": "system", "subtype": "local_command", "uuid": "s1", "content": name},
              {"type": "system", "subtype": "local_command", "uuid": "s2",
-              "content": "<local-command-stdout> \x1b[1mContext usage\x1b[22m\n\x1b[37m33k/400k\x1b[39m</local-command-stdout>"},
+              "content": "<local-command-stdout> \x1b[1mContext usage\x1b[22m\n\x1b[37m33k/400k\x1b[39m"
+                         "</local-command-stdout>"},
              {"type": "system", "subtype": "turn_duration", "uuid": "s3", "content": None}]
     assert shown(*lines) == [("command", "/context"), ("note", "Context usage\n33k/400k")]
+
+
+@pytest.mark.parametrize("before, after", [
+    ("<bash-stdout>", "</bash-stdout><bash-stderr></bash-stderr>"),
+    ("<local-command-stdout>", "</local-command-stdout>"), ("<bash-input>", "</bash-input>")])
+def test_a_very_long_answer_whose_end_is_cut_off_still_shows(tmp_path, before, after):
+    """Long text is cut on the way, and its closing tag with it."""
+    write(tmp_path / f".claude/projects/-p/{SID}.jsonl", said(before + "row\n" * 200_000 + after, parentUuid="u0"))
+    got = chat_view.events(json.loads(bash(tmp_path, chat_view.read_command(SID[:8], offset=0)))["lines"])
+    said_there = got[0].get("text") or got[0]["input"]["command"]
+    assert said_there.startswith("row\nrow") and "more characters]" in said_there
+
+
+def test_a_very_long_message_to_cursor_shows():
+    cut = "<timestamp>x</timestamp>\n<user_query>\nfix this" + "x" * 9 + "\n[5 more characters]"
+    assert chat_cursor._said(cut) == "fix thisxxxxxxxxx\n[5 more characters]"
+    assert chat_cursor._said("<user_query>\nhi\n</user_query>") == "hi"
+    assert chat_cursor._said("<system_reminder>x") == ""
 
 
 IMAGE = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}
