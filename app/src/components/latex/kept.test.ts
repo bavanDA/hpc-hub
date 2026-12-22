@@ -2,9 +2,10 @@
 // file changed meanwhile.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import './kept'
 import './openDoc'
 
-// openDoc is imported above so its first load, seconds on a busy computer, is in no test's time. Each run of the app
+// Both are imported above so their first load, seconds on a busy computer, is in no test's time. Each run of the app
 // still gets the code anew, from memory.
 vi.resetModules()
 

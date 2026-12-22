@@ -4,6 +4,7 @@ import base64
 import re
 import shlex
 
+from ...agents.ask_all import HEADLESS_SETUP, pointer
 from ...agents.catalog import AGY, CLAUDE, CODEX, CURSOR, Agent
 from ...core import hub_dir
 from ...core.text import t
@@ -25,18 +26,30 @@ def run_dir(job_id: str) -> str:
     return f'"$HOME"/{RUN_ROOT}/{check_id(job_id)}'
 
 
+# your sign-in settings (an API key helper, a proxy, Bedrock or Vertex), without hooks or rules; none: signed in as ever
+SIGN_IN = (f'(umask 077; {HEADLESS_SETUP} sign-in > "$D/settings.json" 2>/dev/null || echo "{{}}" > '
+           '"$D/settings.json")')
+
+
 def agent_line(agent: Agent, command: str, c: Choice, plain: bool = False) -> str:
-    """The agent once on "$D/prompt.md", printing its answer. No tools: everything it needs is in the prompt.
-    plain: only the flags every version knows (a cluster with an older agent)."""
+    """The agent once on "$D/prompt.md", printing its answer. No tools: everything it needs is in the prompt (Claude:
+    and no settings file or MCP server, only what signs you in from yours, in "$D/settings.json").
+    plain: only the flags every version knows (a cluster with an older agent). The prompt (your paper) is not passed
+    as a command-line argument: Claude and Codex read it on stdin,
+    Cursor and Antigravity get a line that names the file (it is in their folder)."""
     base = command.strip() or agent.id
     opts = [a for key in ("model", "effort") if (o := option(agent, key)) for a in o.args(getattr(c, key))]
-    prompt = '"$(cat "$D/prompt.md")"'
+    prompt = pointer('"$D/prompt.md"')
     if agent is CLAUDE:
         if plain:
             return " ".join([base, "-p", *option(agent, "model").args(c.model), '< "$D/prompt.md"'])
-        return " ".join([base, "-p", "--tools", "''", "--no-session-persistence", *opts, '< "$D/prompt.md"'])
+        # no settings file (your hooks would run on your paper) and no MCP server: their tools aren't built in
+        line = " ".join([base, "-p", "--tools", "''", "--setting-sources", "''", "--strict-mcp-config",
+                         "--no-session-persistence", *opts, "--settings", '"$D/settings.json"', '< "$D/prompt.md"'])
+        return f'{SIGN_IN}; {line}'
     if agent is CODEX:
-        return " ".join([base, "--no-daemon", "exec", "--skip-git-repo-check", "-s", "read-only", *opts, prompt])
+        return " ".join([base, "--no-daemon", "exec", "--skip-git-repo-check", "-s", "read-only", *opts, "-",
+                         '< "$D/prompt.md"'])
     if agent is CURSOR:
         return " ".join([base, "-p", "--trust", "--mode", "ask", *opts, prompt])
     if agent is AGY:  # -p takes the prompt as its value, so it goes last
@@ -68,7 +81,8 @@ def run_script(job_id: str, agent: Agent, command: str, c: Choice, timeout: int 
 def prepare_script(job_id: str, run_sh: str) -> str:
     """For the login node, the prompt on stdin: the job's folder with prompt.md and run.sh."""
     b64 = base64.b64encode(run_sh.encode()).decode()
-    return (f"{hub_dir.PRIVATE} && D={run_dir(job_id)} && mkdir -p \"$D\" && cat > \"$D/prompt.md\" && "
+    return (f"umask 077 && {hub_dir.PRIVATE} && D={run_dir(job_id)} && mkdir -p \"$D\" && chmod 700 \"$D\" && "
+            f"cat > \"$D/prompt.md\" && "
             f"printf %s {b64} | base64 -d > \"$D/run.sh\"")
 
 

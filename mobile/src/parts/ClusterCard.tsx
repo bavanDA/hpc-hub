@@ -8,6 +8,7 @@ import { agentIcon } from '@shared/components/agents/AgentIcon'
 import { PairPhoneDialog } from '@shared/components/app/PairPhoneDialog'
 import { leftText, useTimeLeft } from '@shared/components/app/watch'
 import { ClusterAction } from '@shared/components/ClusterAction'
+import { lostWhy } from '@shared/components/clusters/dropped'
 import { shortName } from '@shared/components/clusters/loginCopy'
 import { LogView } from '@shared/components/clusters/LogView'
 import { ReportLink } from '@shared/components/report/ReportLink'
@@ -57,6 +58,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const now = useNow(s.state === WAITING && !!s.waiting_start)
   const short = shortName(c)
   const [word, tone] = status(s, vpnOnly)
+  const why = lostWhy(s)
   const close = () => setOpen('')
   const [asked, setAsked] = useState(false)  // the node window opened once for this pick
   useEffect(() => {
@@ -120,10 +122,11 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
           <div className={`flex items-center gap-2 break-words ${s.state === 'Error' ? 'text-bad' : ''}`}>
             {busy && <Spinner />}
             <span className={`min-w-0 ${s.state === DUO ? 'font-semibold' : ''}`}>{s.detail}</span>
-            {s.state === 'Error' && s.detail && <ReportLink className="ml-auto py-1" error={`${c.name}: ${s.detail}`}
+            {s.state === 'Error' && s.detail && <ReportLink className="ml-auto py-1" error={[`${c.name}: ${s.detail}`, why].filter(Boolean).join('. ')}
               cluster={c.id} />}
           </div>
         )}
+        {why && <p className="-mt-1 text-sm text-dim">{why}</p>}
         {s.state === WAITING && <p className="-mt-1 text-sm text-dim">
           {s.waiting_start || s.waiting_reason ? waitingNote(s.waiting_start, s.waiting_reason, now) : t('phone.clusters.card.waiting')}</p>}
 

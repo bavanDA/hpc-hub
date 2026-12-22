@@ -70,7 +70,8 @@ def gh_install(cluster: str) -> dict:
     script = (f"set -o pipefail; if {install_gh()}; then echo \"version=$v\"; "
               f"if ! bash -ic 'type -t gh' >/dev/null 2>&1 </dev/null; then "
               f"printf '\\n%s\\n' {shlex.quote(PATH_LINE)} >> ~/.bashrc && echo path=added; fi; "
-              "else echo \"error=gh did not install: the download failed or did not match GitHub's checksum\"; fi")
+              "else echo \"error=gh did not install: ~/.local/bin/gh is a link or script of your own, "
+              "or the download failed or did not match GitHub's checksum\"; fi")
     got = research.parse(_run(s, script, timeout=300))
     return {"version": got.get("version", ""), "path_added": got.get("path") == "added"}
 

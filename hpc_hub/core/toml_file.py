@@ -109,7 +109,8 @@ def tmp_beside(path: Path) -> Path:
     return path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
 
 
-def _try_lock(fd: int) -> bool:
+def try_lock(fd: int) -> bool:
+    """Whether this open file has its lock now (one holder among all processes and threads)."""
     if os.name == "nt":
         import msvcrt
         os.lseek(fd, 0, os.SEEK_SET)
@@ -129,13 +130,13 @@ def _try_lock(fd: int) -> bool:
 def _lock(fd: int, path: Path) -> None:
     import time
     deadline = time.monotonic() + LOCK_WAIT
-    while not _try_lock(fd):
+    while not try_lock(fd):
         if time.monotonic() > deadline:
             raise TimeoutError(str(t("backend.core.saveWaited", path=str(path), seconds=LOCK_WAIT)))
         time.sleep(0.05)
 
 
-def _unlock(fd: int) -> None:
+def unlock(fd: int) -> None:
     if os.name == "nt":
         import msvcrt
         os.lseek(fd, 0, os.SEEK_SET)
@@ -197,16 +198,39 @@ def saving(path: Path):
                 yield
             finally:
                 _held.depth = 0
-                _unlock(fd)
+                unlock(fd)
         finally:
             os.close(fd)
 
 
-def write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str | bytes) -> None:
+    """Save text whole or not at all, byte for byte the same on every system (Windows' text mode adds \\r)."""
+    raw = text if isinstance(text, bytes) else text.encode("utf-8")
     with saving(path):
         tmp = tmp_beside(path)
         try:
-            tmp.write_text(text, encoding="utf-8")
+            with open(tmp, "wb") as f:
+                f.write(raw)
+                f.flush()
+                # on the disk before it takes the old file's place: a power cut right after left a file of NULs
+                os.fsync(f.fileno())
             tmp.replace(path)
+            _sync_folder(path.parent)
         finally:
             tmp.unlink(missing_ok=True)  # one that couldn't be put in place
+
+
+def _sync_folder(folder: Path) -> None:
+    """The new name on the disk too. The file is saved either way, so a folder that can't do this is no error."""
+    if os.name == "nt":  # Windows opens no folder
+        return
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:  # quiet: a folder you can write in but not read
+        return
+    try:
+        os.fsync(fd)
+    except OSError:  # quiet: some network folders can't
+        pass
+    finally:
+        os.close(fd)

@@ -10,6 +10,7 @@
 import os
 import sys
 import tempfile
+import weakref
 from pathlib import Path
 
 # Before anything imports hpc_hub: its settings, caches and data go to a folder of the test run's own, never the
@@ -43,6 +44,7 @@ for _name in ("TMUX", "TMUX_PANE"):
 
 import pytest  # noqa: E402
 
+from hpc_hub.compute import job_size  # noqa: E402
 from tests.helpers import GNU_PATH  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -59,7 +61,8 @@ POSIX = {
     "connect/test_session_asyncssh.py", "core/test_paths.py", "core/test_remote.py",
     "files/test_remote_fs.py", "files/test_transfer.py", "latex/test_latex_git.py",
     "projects/test_projects.py", "terminals/test_tmux.py", "terminals/test_history.py",
-    "multirun/test_claim.py", "multirun/test_watch.py", "multirun/test_run_files.py", "multirun/test_ops.py",
+    "multirun/test_claim.py", "multirun/test_watch.py", "multirun/test_watch_rules.py",
+    "multirun/test_run_files.py", "multirun/test_ops.py",
     "packaging/test_pr_notes.py", "core/test_shell_quoting_props.py",
 }
 # single posix tests in files that otherwise run on Windows
@@ -110,6 +113,10 @@ GNU_TOOLS = {
         "test_refuses_without_space", "test_destination_must_be_from_scratch_outside_scratch",
         "test_newer_files_in_project_win_and_replaced_ones_are_kept", "test_a_killed_copy_starts_again_where_it_was",
         "test_the_weekly_check_scans_like_a_scan_by_hand", "test_a_copy_out_of_time_goes_on_in_a_new_job")),
+    *(f"api/test_schedules_api.py::{t}" for t in (  # the stand-in Slurm's sed -i, the script's date -d
+        "test_a_schedule_an_older_hpc_hub_saved_gets_the_new_script_once",
+        "test_an_old_schedule_slurm_refuses_keeps_waiting_says_why_and_is_tried_again",
+        "test_two_saves_at_once_leave_one_waiting_job")),
     *(f"api/test_backup.py::{t}" for t in (
         "test_scan_plan_try_and_copy", "test_your_choices_are_kept_for_later_scans",
         "test_reminders_are_a_scheduled_job", "test_cancel_and_not_connected",
@@ -134,6 +141,16 @@ GNU_TOOLS = {
         "test_a_shared_list_that_cant_be_read_is_kept_before_the_sync_writes_over_it",
         "test_a_second_bad_list_never_writes_over_the_first_copy")),
     "latex/test_notes.py::test_damaged_notes_are_kept_before_the_next_note_writes_over_them",  # sha1sum, stat -c
+    *(f"latex/test_papers_save.py::{t}" for t in (  # stat -c, base64 -w0
+        "test_a_save_over_a_file_someone_else_changed_is_refused",
+        "test_a_save_needs_the_version_it_started_from",
+        "test_a_file_that_was_deleted_is_not_made_again_without_a_question",
+        "test_a_latin1_file_opens_read_only_with_its_letters",
+        "test_a_file_without_write_permission_opens_read_only",
+        "test_a_windows_file_keeps_its_line_ends",
+        "test_putting_back_a_line_keeps_the_files_other_bytes",
+        "test_a_file_with_the_replacement_sign_of_its_own_can_be_put_back",
+        "test_settling_a_spot_keeps_the_files_other_bytes")),
     *(f"latex/test_latex_edges.py::{t}" for t in (
         "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # sha1sum, stat -c
         "test_an_empty_notes_file_takes_a_new_note",
@@ -324,11 +341,22 @@ def _no_mailbox_reader_left():
 
 @pytest.fixture(autouse=True)
 def _no_cluster_home_kept(monkeypatch):
-    """The projects API keeps each cluster's home folder by the cluster's id for as long as it runs. The next test's
-    "wulver" is another folder: with the last one's kept, its shared list was read and written there."""
+    """files/remote_fs.py keeps each sign-in's home folder, and the projects API when each cluster's shared list was
+    read. The next test's "wulver" is another folder: with the last one's kept, its shared list was read and written
+    there."""
+    if fs := sys.modules.get("hpc_hub.files.remote_fs"):
+        monkeypatch.setattr(fs, "_homes", weakref.WeakKeyDictionary())
     if api := sys.modules.get("hpc_hub.api.methods.projects"):
-        monkeypatch.setattr(api, "_homes", {})
         monkeypatch.setattr(api, "_synced", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_ssh_g(monkeypatch):
+    """OpenSSH's own known_hosts files, which ssh -G says for a cluster HPC Hub has keys for, are its defaults in a
+    test: no test runs the computer's ssh for them (tests that count the commands a login runs saw it)."""
+    from hpc_hub.core import ssh, ssh_async
+    known = str(ssh_async.SYSTEM_KNOWN_HOSTS)
+    monkeypatch.setattr(ssh, "_global_known_files", lambda host, port: [known, known + "2"])
 
 
 @pytest.fixture(autouse=True)
@@ -369,3 +397,9 @@ def _no_version_lookups_on_the_web(monkeypatch):
     newest.forget()
     yield
     newest.forget()
+
+
+# The mutation job tests a copy of the tree, mutants/, where each script holds all its mutants: too long for the command
+# that puts hpchub-size on a cluster, and not Python 3.6. Tests that install it get the scripts as shipped.
+if job_size.SIZING.parents[2].name == "mutants":
+    job_size.SIZING = job_size.SIZING.parents[3] / "hpc_hub" / "compute" / "sizing"

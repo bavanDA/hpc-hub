@@ -88,7 +88,7 @@ def test_a_chat_with_nothing_saved_starts_as_it_first_did(env):
 @pytest.mark.parametrize("where", [chat_view.where, chat_cursor.where, chat_agy.where])
 def test_every_agents_where_says_nothing_saved_the_same_way(where):
     """So Restart tells "nothing to resume" from a failed look; callers that caught RuntimeError still do."""
-    ssh = FakeSsh({"python3 -c": '{"chat_id": "", "folder": ""}\n'})
+    ssh = FakeSsh({"python3 -I -c": '{"chat_id": "", "folder": ""}\n'})
     session = {chat_view.where: TABS["claude"][0], chat_cursor.where: TABS["cursor"][0],
                chat_agy.where: TABS["agy"][0]}[where]
     with pytest.raises(chat_view.NotSaved):

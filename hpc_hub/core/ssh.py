@@ -8,6 +8,7 @@ HPC_HUB_SSH=openssh asks for it (tests/connect/fake_bin/ssh stands in for OpenSS
 close_old_masters() ends one an older HPC Hub left running.
 """
 
+import functools
 import os
 import re
 import shlex
@@ -34,6 +35,47 @@ COMMON = [
 ]
 
 
+def _ssh_g_known(host: str, port: int) -> list[str]:
+    """The computer's known_hosts files OpenSSH reads for host: your ssh_config's GlobalKnownHostsFile, or OpenSSH's
+    default (ssh_known_hosts and ssh_known_hosts2), as ssh -G says them. [] when your config says none."""
+    from .ssh_async import SYSTEM_KNOWN_HOSTS
+    try:
+        res = subprocess.run(["ssh", "-G", "-p", str(port), "--", host], capture_output=True, text=True, timeout=10,
+                             stdin=subprocess.DEVNULL, **no_window())
+        for line in res.stdout.splitlines() if res.returncode == 0 else []:
+            name, _, value = line.partition(" ")
+            if name.lower() == "globalknownhostsfile" and value.split():
+                return [f for f in value.split() if f.lower() != "none"]  # ssh takes "none" only alone
+    except (OSError, subprocess.SubprocessError) as e:
+        applog.note(f"ssh: ssh -G couldn't say the computer's known_hosts files ({type(e).__name__}); "
+                    "OpenSSH's defaults are used")
+    return [str(SYSTEM_KNOWN_HOSTS), str(SYSTEM_KNOWN_HOSTS) + "2"]
+
+
+_global_known_files = functools.lru_cache(maxsize=32)(_ssh_g_known)  # asked once per cluster, not per command
+
+
+def known_hosts_option(host: str, port: int = 22) -> list[str]:
+    """OpenSSH's GlobalKnownHostsFile for a cluster HPC Hub has keys for: those keys (clusters/host_keys.py, written to
+    a file of yours) and the computer's files, so it showing another key is refused, not trusted on first use. The
+    setting replaces the whole list, so the files OpenSSH would read are named too; any other host keeps it as is."""
+    from ..clusters import host_keys
+    from .ssh_async import pinned_keys
+    if not pinned_keys(host, port):
+        return []
+    computer = _global_known_files(host, port)
+    shipped = runtime_dir() / "known_hosts.hpc-hub"
+    try:
+        if not shipped.is_file() or shipped.read_text() != host_keys.KNOWN:
+            tmp = shipped.with_name(shipped.name + ".tmp")
+            tmp.write_text(host_keys.KNOWN)
+            os.replace(tmp, shipped)
+    except OSError as e:
+        applog.note(f"ssh: HPC Hub's known hosts couldn't be written ({e}); the computer's are still read")
+        return []
+    return ["-o", "GlobalKnownHostsFile=" + " ".join(f'"{f}"' for f in (shipped, *computer))]
+
+
 FAST_SHELLS = 3  # quick commands share these; more at once (or long ones) use plain ssh
 NODE_SHELLS = 2  # shells kept open on compute nodes: each holds a session under the server's MaxSessions
 NODE_SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR"
@@ -46,6 +88,9 @@ CHANNEL = "hpc-hub-channel"  # argv(tty=True) of a login no local ssh can ride: 
 REFUSED = "Session open refused by peer"
 REFUSED_WAITS = (0.5, 1.5, 3)
 PLAIN_SESSIONS = 4  # plain ssh commands at once: with the fast shells and terminals, under the server's MaxSessions
+STREAM_SESSIONS = 2  # of those, how many open_stream may hold: each lasts as long as its viewer, and commands need some
+STREAM_WAIT = 2.0  # seconds open_stream waits for a free one, then says REFUSED
+STREAM_ENDS = 15.0  # seconds a stream's command has to end once its input ended; then it is closed (a node that hangs)
 BASH = "exec bash --norc --noprofile"  # a kept shell's launcher
 # Commands over ssh run without a login shell, so they find Slurm only if your ~/.bashrc puts it on the PATH (a new or
 # edited one may not: every squeue failed with 127, and the node form fell back to text boxes). Then a login shell's
@@ -59,7 +104,9 @@ SLURM_MISSING = re.compile(rf"\b(?:{SLURM_TOOLS}): (?:command )?not found")
 KEY_ONLY = ["-o", "PreferredAuthentications=publickey", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
             "-o", "NumberOfPasswordPrompts=0"]
 FIND_SLURM = ("command -v sinfo >/dev/null 2>&1 && echo @ok || "
-              "bash -lc 'command -v sinfo >/dev/null 2>&1 && printf \"@path=%s\\n\" \"$PATH\"' </dev/null 2>/dev/null")
+              "bash -lc 'if command -v sinfo >/dev/null 2>&1; then printf \"@path=%s\\n\" \"$PATH\"; "
+              "else echo @none; fi' </dev/null 2>/dev/null")
+FOUND_SLURM = re.compile(r"^@(?:ok|none|path=.*\S.*)$", re.M)  # an answer; anything else is a check that failed
 
 
 class SshError(Exception):
@@ -98,6 +145,20 @@ def scp_path(path: str, sftp: bool | None = None) -> str:
     return shlex.quote(path)
 
 
+# OpenSSH's debug lines that carry what the server said in keyboard-interactive (its name and instruction)
+SERVER_SAID = re.compile(r"^debug\d: (?:\w+: )?kbd int (?:name|inst): (.*)$")
+PHONE_TAIL = re.compile(r"(x{3}-x{3}-)\d{4}", re.I)  # Duo's menu names the phone by its last 4 digits
+
+
+def said_by_server(line: str) -> str:
+    """A line of ssh -v's messages as HPC Hub logs it: the server's keyboard-interactive words kept, without
+    OpenSSH's debug prefix; any other debug line dropped ("")."""
+    if not line.startswith("debug"):
+        return line
+    m = SERVER_SAID.match(line)
+    return PHONE_TAIL.sub(r"\1****", m.group(1).strip().strip('"')) if m else ""
+
+
 def _text(out: bytes | str | None) -> str:
     """A command's output as text, every byte as it came (bytes that aren't UTF-8 replaced)."""
     return out.decode(errors="replace") if isinstance(out, bytes) else out or ""
@@ -117,6 +178,7 @@ class SshMaster:
         self._shells = 0
         self._shell_lock = threading.Lock()
         self._plain = threading.BoundedSemaphore(PLAIN_SESSIONS)
+        self._streams = threading.BoundedSemaphore(STREAM_SESSIONS)
         self._fast_off_until = 0.0  # after a failed start, use plain ssh for a while
         self.work_node = ""  # the running job's node: read() prefers it
         self._node_off: dict[str, float] = {}  # node -> no shell there until then
@@ -138,8 +200,8 @@ class SshMaster:
                 res = self._run_plain(FIND_SLURM, 30)
             except (subprocess.SubprocessError, OSError) as e:
                 res, why = None, f"{type(e).__name__}: {e}"
-            if res is not None and res.returncode in (0, 1):  # 1: no Slurm on either PATH, an answer too
-                self.has_slurm = res.returncode == 0
+            if res is not None and FOUND_SLURM.search(res.stdout):
+                self.has_slurm = "@none" not in res.stdout.splitlines()
                 for line in res.stdout.splitlines():
                     if line.startswith("@path=") and line[len("@path="):].strip():
                         self.slurm_path = line[len("@path="):].strip()
@@ -182,7 +244,8 @@ class SshMaster:
 
     def argv(self, command: str | None = None, tty: bool = False) -> list[str]:
         """ssh argv that rides the existing master (never prompts)."""
-        argv = ["ssh", "-o", "ControlMaster=no", "-o", "BatchMode=yes", *COMMON]
+        argv = ["ssh", "-o", "ControlMaster=no", "-o", "BatchMode=yes", *COMMON,
+                *known_hosts_option(self.cfg.host, self.cfg.port)]
         if tty:
             argv.append("-tt")
         argv += self._target()
@@ -198,7 +261,11 @@ class SshMaster:
             return
         self.control_path.unlink(missing_ok=True)
         key = ["-i", self.cfg.ssh_key] if self.cfg.ssh_key else []  # the key you picked, besides ssh's own
-        argv = ["ssh", "-M", "-N", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON, *key,
+        # -v: OpenSSH 9.6 (Ubuntu 24.04's) shows the cluster's keyboard-interactive text that asks nothing (Duo's
+        # "Your account is disabled", "Login request denied.") only at debug1, and the card then blamed the password.
+        # _read_errors keeps those lines and drops the rest of the debug output.
+        argv = ["ssh", "-M", "-N", "-v", "-o", "ControlMaster=yes", "-o", "ControlPersist=no", *COMMON,
+                *known_hosts_option(self.cfg.host, self.cfg.port), *key,
                 *(KEY_ONLY if getattr(self.cfg, "is_server", False) else []), *self._target()]
         # errors="replace": a banner byte that isn't UTF-8 ended the thread reading ssh's messages (2026-12-06),
         # and then nothing more the login said was ever logged
@@ -217,6 +284,8 @@ class SshMaster:
             if self.proc.poll() is not None:
                 raise SshError(self._last_error() or t("backend.ssh.loginFailed"))
             if self.alive():
+                from .ssh_async import warn_unpinned
+                warn_unpinned(self.cfg.host, self.cfg.port, self.log)
                 return
             if cancelled():
                 self.stop()
@@ -228,7 +297,7 @@ class SshMaster:
     def _read_errors(self, proc: subprocess.Popen) -> None:
         try:
             for line in proc.stderr:
-                line = line.rstrip()
+                line = said_by_server(line.rstrip())
                 if line:
                     self._errors.append(line)
                     self.log(f"ssh: {line}")
@@ -305,6 +374,16 @@ class SshMaster:
             if res is not None and res.returncode != 127:  # 127: that node lacks the tool
                 return res
         return self.on_login(command, timeout, fast)
+
+    def fed(self, command: str, data: str, timeout: float = 30) -> subprocess.CompletedProcess:
+        """command on the login node with data on its stdin (a line that holds what you typed): never in a command
+        line there, which ps shows to every user of the node."""
+        argv = self.argv(command)
+        try:
+            return subprocess.run(argv, input=data, capture_output=True, text=True, errors="replace",
+                                  timeout=timeout, env=ssh_bridge.env_for(argv), **no_window())
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(argv, 255, "", f"no answer from the cluster in {timeout:g} s")
 
     def node_argv(self, command: str) -> list[str]:
         """argv for a command fed on stdin (a kept shell can't): on the running job's node when there is one."""
@@ -485,6 +564,83 @@ class SshMaster:
                      f"{res.stderr.strip()[:300]}")
             raise SshError(res.stderr.strip() or t("backend.ssh.forwardFailed"))
         return local
+
+    def _stream_session(self) -> Callable[[], None]:
+        """One of the plain sessions for a stream, and what gives it back (more calls do nothing). SshError with
+        REFUSED when none is free within STREAM_WAIT."""
+        end = time.monotonic() + STREAM_WAIT
+        if not self._streams.acquire(timeout=STREAM_WAIT):
+            raise SshError(f"ssh: {REFUSED} ({STREAM_SESSIONS} streams are open already)")
+        if not self._plain.acquire(timeout=max(0.0, end - time.monotonic())):
+            self._streams.release()
+            raise SshError(f"ssh: {REFUSED} (all {PLAIN_SESSIONS} sessions for commands are in use)")
+        given = threading.Lock()
+
+        def give_back() -> None:
+            if given.acquire(blocking=False):
+                self._plain.release()
+                self._streams.release()
+        return give_back
+
+    def open_stream(self, command: str) -> socket.socket:
+        """command on the cluster, without a terminal, riding the master: what is sent to the socket given back is its
+        input, and what it says comes back on it (as AsyncSshMaster.open_stream)."""
+        argv = self.argv(command)
+        give_back = self._stream_session()
+        ends: tuple[socket.socket, ...] = ()
+        try:
+            ends = mine, theirs = socket.socketpair()
+            proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    env=ssh_bridge.env_for(argv), **no_window())
+        except OSError as e:
+            for end in ends:
+                end.close()
+            give_back()
+            raise SshError(t("backend.ssh.forwardFailedWhy", error=str(e))) from e
+
+        def up():
+            try:
+                while data := theirs.recv(65536):
+                    proc.stdin.write(data)
+                    proc.stdin.flush()
+            except OSError:  # quiet: the command ended first
+                pass
+            try:
+                proc.stdin.close()
+            except OSError:  # quiet: already gone
+                pass
+            try:
+                proc.wait(STREAM_ENDS)
+            except subprocess.TimeoutExpired:
+                self.log(f"ssh: a stream's command didn't end {STREAM_ENDS:g} s after its input did: closed")
+                proc.kill()
+
+        def down():
+            try:
+                while data := proc.stdout.read1(65536):
+                    theirs.sendall(data)
+            except OSError:  # quiet: the local end went away
+                proc.kill()
+            try:
+                theirs.shutdown(socket.SHUT_RDWR)  # up ends too, and sees to it that the command does
+            except OSError:  # quiet: already shut
+                pass
+            proc.wait()
+            give_back()
+            proc.stdout.close()
+            theirs.close()
+
+        def said():  # read to its end, so a command that says much never waits for it
+            with proc.stderr:
+                told = proc.stderr.read(2000)
+                if told:
+                    self.log(f"ssh: a stream's command said: {told.decode(errors='replace').strip()[:300]}")
+                while proc.stderr.read(65536):
+                    pass
+        threading.Thread(target=up, daemon=True, name="ssh-stream-in").start()
+        threading.Thread(target=down, daemon=True, name="ssh-stream-out").start()
+        threading.Thread(target=said, daemon=True, name="ssh-stream-err").start()
+        return mine
 
     def copy_argv(self, src: str, dst: str) -> list[str]:
         """scp argv riding the master. Remote paths are written as ':path'."""

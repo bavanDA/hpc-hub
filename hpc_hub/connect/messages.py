@@ -6,6 +6,8 @@ import re
 from ..core.config import ClusterConfig
 from ..core.text import t
 
+SSH_REFUSED = re.compile(r"permission denied \(([^)]*)\)", re.I)  # ssh's own words, with what it may still try
+
 CANCELLED = t("backend.connect.cancelled")
 
 
@@ -71,6 +73,52 @@ def duo_account_off_message(cfg: ClusterConfig) -> str:
     return t("backend.connect.duoAccountOff", name=cfg.name)
 
 
+# Duo's own words when it says no to a sign-in whose password was right (Duo's authentication proxy, pam_duo)
+DUO_NO = {"login request denied": "denied", "request was denied": "denied", "login request timed out": "timeout",
+          "request timed out": "timeout"}
+
+
+def duo_said_no(line: str) -> str:
+    """"denied" or "timeout" when a line of the sign-in is Duo saying no to the push or call, else ""."""
+    low = line.lower()
+    return next((why for words, why in DUO_NO.items() if words in low), "")
+
+
+# pam_duo's words as it sends a push or a call by itself (its autopush setting), with no question
+DUO_SENDS = ("autopushing login request", "calling your phone")
+
+
+def duo_sends(line: str) -> bool:
+    low = line.lower()
+    return any(words in low for words in DUO_SENDS)
+
+
+def duo_unclear_message(cfg: ClusterConfig) -> str:
+    """Refused after Duo with no word from Duo: a push that wasn't approved, or a password refused by a cluster that
+    asks Duo even after a wrong one. It can't be told which, so neither is blamed."""
+    return t("backend.connect.duoOrPassword", name=cfg.name)
+
+
+def duo_denied_message(cfg: ClusterConfig) -> str:
+    """The password was right (Duo only asks after it), and then Duo said no: the push was denied or not approved."""
+    return t("backend.connect.duoDenied", name=cfg.name)
+
+
+# PAM's words when the password has expired (before "Current password:" / "New password:")
+EXPIRED = ("password has expired", "required to change your password", "password change required",
+           "must change your password")
+
+
+def says_expired(line: str) -> bool:
+    low = line.lower()
+    return any(words in low for words in EXPIRED)
+
+
+def must_change_message(cfg: ClusterConfig) -> str:
+    """The password was right, but the cluster wants it changed first, which HPC Hub doesn't do for you."""
+    return t("backend.connect.passwordExpired", name=cfg.name)
+
+
 def email_not_id(cfg: ClusterConfig, username: str) -> str:
     """The user name is an email where the cluster wants its own ID (Yale's NetID): what to do, else "". A campus
     email for the cluster's own domain was made the ID before it got here (credentials.cluster_username)."""
@@ -88,8 +136,14 @@ def plain(err: str, cfg: ClusterConfig, duo_asked: bool = True, username: str = 
     low = err.lower()
     if "permission denied" in low and (said := email_not_id(cfg, username)):
         return said
-    if "permission denied" in low and cfg.key_page and key_new and not getattr(cfg, "is_server", False):
-        return t("backend.connect.keyNotYet", who=cfg.who)
+    refused = SSH_REFUSED.search(err)
+    if refused and cfg.key_page and not getattr(cfg, "is_server", False):
+        if key_new:
+            return t("backend.connect.keyNotYet", who=cfg.who)
+        # a key added outside HPC Hub leaves no note: the cluster's own words, and the wait as a possibility. Once
+        # Duo asked, or with publickey no longer on ssh's list, the key had been taken, so it isn't that.
+        if not duo_asked and "publickey" in refused.group(1).lower():
+            return t("backend.connect.keyMaybeNew", error=err, who=cfg.who)
     if getattr(cfg, "is_server", False):  # a server you added: its key, never a password or Duo
         if "ssh login timed out" in low:
             return t("backend.connect.signInTooSlow")

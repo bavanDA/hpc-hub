@@ -2,9 +2,11 @@
 // command from the / menu). What you type is kept per tab until you send it.
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import prefs from '../app/Preferences.tsx?raw'
 import view from './ChatView.tsx?raw'
 import run from '../terminals/workspace/run.ts?raw'
 import tabs from '../terminals/tabs.ts?raw'
+import { change, held, landed, newId } from './held'
 import { clearDrafts, DRAFT_MAX, ECHO_MS, isEcho, loadDraft, moveDraft, saveDraft } from './draft'
 
 const store = new Map<string, string>()
@@ -67,7 +69,6 @@ describe('Clear chat previews and drafts (Settings)', () => {
   })
   it('empties the box of a chat open at the time', async () => {
     expect(view).toContain('window.addEventListener(DRAFTS_CLEARED, cleared)')
-    const prefs = (await import('../app/Preferences.tsx?raw')).default
     expect(prefs).toContain('window.dispatchEvent(new Event(DRAFTS_CLEARED))')
     expect(prefs).toContain("call('app.clear_chats')")
     expect(prefs).toMatch(/inner === 'clearChats' && <ConfirmDialog/)  // asks first
@@ -86,12 +87,16 @@ describe('a chat that comes back under a new name', () => {
 
 describe('the chat view keeps it', () => {
   it('starts from the kept text and keeps every change', () => {
-    expect(view).toContain('useState(() => loadDraft(tab))')
-    expect(view).toContain('useEffect(() => saveDraft(tab, draft), [tab, draft])')
+    const typed = { cluster: 'wulver', session: 'hpchub-claude-4-dddddddd' }
+    saveDraft(typed, 'half a mess')
+    expect(held(typed).text).toBe('half a mess')
+    change(typed, 'text', 'half a message')
+    expect(loadDraft(typed)).toBe('half a message')
+    expect(view).toContain("const setDraft = (to: string | ((was: string) => string)) => change(tab, 'text', to)")
   })
   it('a command from the / menu never wipes what you typed', () => {
     expect(view).toContain('const mine = text === draft')
-    expect(view).toContain("if (mine) { setDraft(''); setPics([]); setFiles([]) }")
+    expect(view).toMatch(/if \(mine\) \{.*\n\s+setDraft\(\(d\) => d === text \? '' : d\)\n/)
     expect(view).not.toContain("if (c === '/model' || c === '/effort') setDraft(c + ' ')")
     expect(view).toContain("else if (!draft.trim()) setDraft(c + ' ')")
   })
@@ -149,6 +154,39 @@ describe('a chat that comes back under a new session name', () => {
   it('is wired where a chat comes back', () => {
     expect(run).toContain('moveDraft(cluster, p.session, c.name)')
     expect(tabs).toContain('moveDraft(cluster, session, c.name)')
-    expect(view).toContain('if (over && left.length) setDraft((d) => unsentInto(d, left))')
+    expect(view).toContain('setDraft((d) => unsentInto(d, fresh))')
+  })
+})
+
+describe('the pictures and files waiting with it', () => {
+  const later = { ...tab, session: 'hpchub-claude-1660001-ab12cd34' }
+  const put = (session: string) => {
+    const at = { cluster: 'wulver', session }, id = newId()
+    change(at, 'pics', [{ id, url: 'data:x', path: null }])
+    change(at, 'files', [{ id: newId(), name: 'a.pdf', path: '/p/tmp/pasted/a.pdf', percent: 100 }])
+    return { at, id }
+  }
+  it('go along to the new name, also one that lands on the cluster only then', () => {
+    const { at, id } = put('hpchub-claude-1-aaaaaaaa')
+    moveDraft('wulver', at.session, later.session)
+    landed(id, { path: '/h/.hpc-hub/pastes/paste-1.png' })
+    expect(held(at)).toMatchObject({ pics: [], files: [] })
+    expect(held(later)).toMatchObject({ pics: [{ path: '/h/.hpc-hub/pastes/paste-1.png' }], files: [{ name: 'a.pdf' }] })
+  })
+  it('are written down once they are on the cluster, for a reload', () => {
+    const { id } = put('hpchub-claude-2-bbbbbbbb')
+    const kept = () => JSON.parse(store.get('hpchub-chat-attached:wulver/hpchub-claude-2-bbbbbbbb')!)
+    expect(kept()).toEqual({ pics: [], files: [{ name: 'a.pdf', path: '/p/tmp/pasted/a.pdf' }] })
+    landed(id, { path: '/q.png' })
+    expect(kept().pics).toEqual(['/q.png'])
+    store.set('hpchub-chat-attached:wulver/s-reloaded', JSON.stringify(kept()))
+    expect(held({ cluster: 'wulver', session: 's-reloaded' })).toMatchObject({ pics: [{ path: '/q.png' }], files: [{ name: 'a.pdf' }] })
+  })
+  it('go with Clear chat previews and drafts; a message on its way stays', () => {
+    const { at } = put('hpchub-claude-3-cccccccc')
+    change(at, 'pending', [{ id: 'p', text: 'hi', at: 1, before: 0 }])
+    clearDrafts()
+    expect(held(at)).toMatchObject({ pics: [], files: [], pending: [{ id: 'p' }] })
+    expect([...store.keys()].filter((k) => k.includes('attached'))).toEqual([])
   })
 })

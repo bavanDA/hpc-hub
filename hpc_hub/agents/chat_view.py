@@ -19,6 +19,7 @@ from ..terminals import tmux
 
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
+WORDS_MAX = 400_000  # but of what you and Claude say, a plan or a command: read and copied whole
 LINE_MAX = 16 * READ_MAX  # the longest line read whole; a longer one is left out, so the chat goes on past it
 FIRST_LINES = 40  # a first read goes back until it holds this many lines and a message of yours (enough())
 TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
@@ -28,39 +29,53 @@ TAG = re.compile(r"^hpchub-claude-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a ser
 # top; first says how big a piece.
 SCRIPT = r'''
 import base64, glob, json, os, sys
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
-READ_MAX, STRING_MAX, LINE_MAX = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+READ_MAX, STRING_MAX, LINE_MAX, WORDS_MAX = [int(x) for x in sys.argv[2:6]]
 root = os.path.realpath(os.path.expanduser("~/.claude/projects"))
 def ours(p):
     r = os.path.realpath(p)
     return r.startswith(root + os.sep) and r.endswith(".jsonl")
-def shrink(v):
+WHOLE = ("text", "prompt", "plan", "command")
+def shrink(v, key="", out=False):  # out: inside what a tool gave back
     if isinstance(v, str):
-        return v if len(v) <= STRING_MAX else v[:STRING_MAX] + "\n[%d more characters]" % (len(v) - STRING_MAX)
+        most = WORDS_MAX if key in WHOLE and not out else STRING_MAX
+        return v if len(v) <= most else v[:most] + "\n[%d more characters]" % (len(v) - most)
     if isinstance(v, list):
-        return [shrink(x) for x in v]
+        return [shrink(x, key, out) for x in v]
     if isinstance(v, dict):
-        return dict((k, shrink(x)) for k, x in v.items())
+        out = out or v.get("type") == "tool_result" or key == "toolUseResult"
+        return dict((k, shrink(x, "text" if k == "content" and "role" in v else k, out)) for k, x in v.items())
     return v
 path = os.path.expanduser(a.get("file") or "")
 if path and not ours(path):
     path = ""
 if not path and a.get("tag"):
     found = [p for p in glob.glob(os.path.join(root, "*", a["tag"] + "*.jsonl")) if ours(p)]
-    found.sort(key=os.path.getmtime)
+    found = [p for _, p in aged(found)]
     path = found[-1] if found else ""
 offset = int(a.get("offset", -1))
 before = int(a.get("before") or 0)
 if path and a.get("since"):  # after /clear or /resume Claude writes a new file in the same folder
-    newer = [p for p in glob.glob(os.path.join(os.path.dirname(path), "*.jsonl"))
-             if p != path and ours(p) and os.path.getmtime(p) >= a["since"]]
+    newer = [p for m, p in aged(glob.glob(os.path.join(os.path.dirname(path), "*.jsonl")))
+             if p != path and ours(p) and m >= a["since"]]
     if newer:
-        newer.sort(key=os.path.getmtime)
         path, offset = newer[-1], 0
 if not path:
     print(json.dumps({"waiting": True}))
     sys.exit(0)
-size = os.path.getsize(path)
+try:
+    size = os.path.getsize(path)
+except OSError:  # quiet: gone since it was found: the app asks again
+    print(json.dumps({"waiting": True}))
+    sys.exit(0)
 start, trimmed, reset = offset, False, False
 want = READ_MAX  # bytes this read takes
 end_at = size  # where it stops
@@ -132,7 +147,7 @@ def tag_of(session: str) -> str:
 def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0, first: int = 0, before: int = 0) -> str:
     a = {"tag": tag, "file": file, "offset": offset, "since": since, "first": first, "before": before}
     args = base64.b64encode(json.dumps(a).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {LINE_MAX}"
+    return f"python3 -I -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {LINE_MAX} {WORDS_MAX}"
 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------
@@ -212,6 +227,19 @@ def _blocked(content: str) -> str:
     return t("backend.chat.hookWhy", head=head, why=why) if why else head
 
 
+def _local(text: str, uid: str, out: list[dict]) -> bool:
+    """A / command, or what it printed, added to out. Its rows keep their places: /context draws in columns."""
+    if m := COMMAND.search(text):
+        args = ARGS.search(text)
+        said = " ".join(x for x in (m.group(1), args.group(1) if args else "") if x.strip())
+        out.append({"kind": "command", "id": uid, "text": said.strip()})
+    elif m := STDOUT.search(text):
+        said = re.sub(r"\A(?:[ \t]*\n)+", "", ANSI.sub("", m.group(1))).rstrip()
+        if said:
+            out.append({"kind": "note", "id": uid, "text": said if "\n" in said else said.strip()})
+    return bool(m)
+
+
 def _event(d, out: list[dict]) -> None:
     """One conversation line's items, added to out."""
     if not isinstance(d, dict):
@@ -228,6 +256,9 @@ def _event(d, out: list[dict]) -> None:
         return
     if kind == "system" and d.get("subtype") == "compact_boundary":
         out.append({"kind": "note", "id": uid, "text": t("backend.chat.compacted")})
+    if kind == "system" and d.get("subtype") == "local_command" and isinstance(d.get("content"), str):
+        _local(d["content"], uid, out)  # newer Claudes: a / command and what it printed, not as your message
+        return
     if kind == "system" and isinstance(d.get("content"), str) and (said := _blocked(d["content"])):
         # hook: the app knows the note by it, in any language ("message": it was your message that was refused)
         out.append({"kind": "note", "id": uid, "text": said,
@@ -249,14 +280,8 @@ def _event(d, out: list[dict]) -> None:
             return
         if INTERRUPTED.match(text):
             out.append({"kind": "note", "id": uid, "text": t("backend.chat.stopped")})
-        elif m := COMMAND.search(text):
-            args = ARGS.search(text)
-            said = " ".join(x for x in (m.group(1), args.group(1) if args else "") if x.strip())
-            out.append({"kind": "command", "id": uid, "text": said.strip()})
-        elif m := STDOUT.search(text):
-            said = ANSI.sub("", m.group(1)).strip()
-            if said:
-                out.append({"kind": "note", "id": uid, "text": said})
+        elif _local(text, uid, out):
+            return
         elif not text.startswith("<"):
             out.append({"kind": "user", "id": uid, "text": text})
     elif kind == "assistant":
@@ -265,7 +290,10 @@ def _event(d, out: list[dict]) -> None:
             if not isinstance(b, dict):
                 continue
             if b.get("type") == "text" and b.get("text", "").strip():
-                out.append({"kind": "text", "id": f"{uid}-{i}", "text": b["text"].strip()})
+                # Claude Code marks its own errors: signIn is this one, never a reply that only has its words
+                expired = d.get("isApiErrorMessage") is True and d.get("error") == "authentication_failed"
+                out.append({"kind": "text", "id": f"{uid}-{i}", "text": b["text"].strip(),
+                            **({"signIn": True} if expired else {})})
             elif b.get("type") == "tool_use":
                 out.append({"kind": "tool", "id": b.get("id") or f"{uid}-{i}", "name": b.get("name", ""),
                             "input": b.get("input") if isinstance(b.get("input"), dict) else {}})
@@ -275,25 +303,35 @@ def _event(d, out: list[dict]) -> None:
 # ran in, from the first lines that say. Prints {} when there is none.
 WHERE = r'''
 import glob, json, os, sys
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 root = os.path.realpath(os.path.expanduser("~/.claude/projects"))
-found = [p for p in glob.glob(os.path.join(root, "*", sys.argv[1] + "*.jsonl"))
+found = [p for _, p in aged(glob.glob(os.path.join(root, "*", sys.argv[1] + "*.jsonl")))
          if os.path.realpath(p).startswith(root + os.sep)]
 if not found:
     print("{}")
     sys.exit(0)
-found.sort(key=os.path.getmtime)
 path, cwd = found[-1], ""
-with open(path, "rb") as f:
-    for n, raw in enumerate(f):
-        if n >= 400:
-            break
-        try:
-            line = json.loads(raw.decode("utf-8", "replace"))
-        except ValueError:  # quiet: a line still being written, or not JSON
-            continue
-        if isinstance(line, dict) and isinstance(line.get("cwd"), str) and line["cwd"]:
-            cwd = line["cwd"]
-            break
+try:
+    with open(path, "rb") as f:
+        for n, raw in enumerate(f):
+            if n >= 400:
+                break
+            try:
+                line = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:  # quiet: a line still being written, or not JSON
+                continue
+            if isinstance(line, dict) and isinstance(line.get("cwd"), str) and line["cwd"]:
+                cwd = line["cwd"]
+                break
+except OSError:  # quiet: gone since it was found: its folder isn't known
+    pass
 print(json.dumps({"chat_id": os.path.basename(path)[:-len(".jsonl")], "folder": cwd}))
 '''
 
@@ -304,7 +342,7 @@ def where(ssh: SshMaster, session: str) -> dict:
     tag = tag_of(session)
     if not tag:
         raise ValueError(t("backend.chat.notOurClaudeChat"))
-    res = ssh.run(f"python3 -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
+    res = ssh.run(f"python3 -I -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -661,9 +699,18 @@ def limit_warning(lines: list[str]) -> str:
     tail = lines[-35:]
     # the agent's own reply or a tool's output (a bullet and the indented lines under it) is prose, not a notice:
     # "you have hit your limit" in an answer, or a cluster's "Disk quota exceeded" under a command it ran
-    prose, inside = set(), False
+    # so is your own message as the screen repeats it, with all its lines (in the input box: up to an empty one)
+    prose, inside = set(), ""
+    box = max((i for i, ln in enumerate(tail) if ln[:1] in ("›", "❯", ">")), default=-1)
     for i, ln in enumerate(tail):
-        inside = bool(PROSE_START.match(ln)) or (inside and (not ln.strip() or ln[:1] in " \t") and not EDGE.match(ln))
+        if PROSE_START.match(ln):
+            inside = "agent"
+        elif ln[:1] in ("›", "❯", ">"):
+            inside = "mine"
+        elif EDGE.match(ln) or (ln.strip() and ln[:1] not in " \t"):
+            inside = ""
+        elif inside == "mine" and (WARN_MARK.match(ln) or ln.lstrip()[:1] == "⎿" or (i > box and not ln.strip())):
+            inside = ""
         if inside:
             prose.add(i)
     for i in range(len(tail) - 1, -1, -1):

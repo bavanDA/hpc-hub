@@ -192,7 +192,7 @@ def test_a_viewer_without_the_token_is_logged(capsys):
         s, head = upgrade(bridge.port, "not-the-token")
         s.close()
         assert b"403" in head
-        assert "refused a connection without its token" in capsys.readouterr().err
+        assert "refused a connection without a token it handed out" in capsys.readouterr().err
     finally:
         bridge.close()
 

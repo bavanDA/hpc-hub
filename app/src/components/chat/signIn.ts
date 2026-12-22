@@ -12,3 +12,11 @@ export function goesToSignIn(tab: string, signingIn: boolean | null): boolean {
   switched.add(tab)
   return true
 }
+
+/** The id of Claude's latest reply when it is Claude Code's own "sign in again" error (chat_view.py marks it, never
+ * by its words), or null. Yours after it don't count: you may be trying again. */
+export function needsLoginPrompt(agent: string, items: readonly { kind: string; id: string; signIn?: boolean }[]): string | null {
+  if (agent !== 'claude') return null
+  const last = items.findLast((it) => it.kind !== 'user')
+  return last?.signIn ? last.id : null
+}

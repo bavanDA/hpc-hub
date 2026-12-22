@@ -38,15 +38,24 @@ MODES = False  # Cursor's Shift+Tab goes Agent, Plan, Debug, Ask: not Claude's m
 READ_HOLD = 3  # seconds: a Grok Build message's last pieces in a file written this recently wait for the next read
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string
+WORDS_MAX = 400_000  # of what you and the agent say, a plan, a command: read and copied whole (chat_view.py)
 TAG = re.compile(r"^hpchub-cursor-(?:host-|\d*-?)([0-9a-f]{8})$")  # host: a server without Slurm
 
 # Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {tag, file, offset, since}. Prints one JSON object; each
 # line read comes with "_at", where it starts in the file.
 SCRIPT = r'''
 import base64, glob, json, os, sys, time
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
-READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
-HOLD = float(sys.argv[4]) if len(sys.argv) > 4 else 0
+READ_MAX, STRING_MAX, WORDS_MAX = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[5])
+HOLD = float(sys.argv[4])
 data_dir = os.environ.get("CURSOR_DATA_DIR", "").strip() or os.path.expanduser("~/.cursor")
 root = os.path.realpath(os.path.join(data_dir, "projects"))
 grok_home = os.environ.get("GROK_HOME", "").strip() or os.path.expanduser("~/.grok")
@@ -67,13 +76,17 @@ def piece(d):
         if isinstance(x, dict) and isinstance(x.get("sessionUpdate"), str):
             return x["sessionUpdate"].endswith("_chunk")
     return False
-def shrink(v):
+WHOLE = ("text", "command")
+def shrink(v, key="", out=False):  # out: inside what a tool gave back
     if isinstance(v, str):
-        return v if len(v) <= STRING_MAX else v[:STRING_MAX] + "\n[%d more characters]" % (len(v) - STRING_MAX)
+        most = WORDS_MAX if key in WHOLE and not out else STRING_MAX
+        return v if len(v) <= most else v[:most] + "\n[%d more characters]" % (len(v) - most)
     if isinstance(v, list):
-        return [shrink(x) for x in v]
+        return [shrink(x, key, out) for x in v]
     if isinstance(v, dict):
-        return dict((k, shrink(x)) for k, x in v.items())
+        tool = str(v.get("sessionUpdate")).startswith("tool_call")
+        return dict((k, shrink(x, "text" if k == "content" and "role" in v else k,
+                               out or tool and k in ("content", "rawOutput"))) for k, x in v.items())
     return v
 def chats(folder, tag):
     return [p for p in glob.glob(os.path.join(folder, tag + "*", tag + "*.jsonl")) if ours(p)]
@@ -85,20 +98,23 @@ if path and not ours(path):
 if not path and a.get("tag"):
     found = chats(os.path.join(root, "*", "agent-transcripts"), a["tag"])
     found += grok_chats(os.path.join(groot, "*"), a["tag"])
-    found.sort(key=os.path.getmtime)
+    found = [p for _, p in aged(found)]
     path = found[-1] if found else ""
 offset = int(a.get("offset", -1))
 if path and a.get("since"):  # after /clear Cursor (and Grok Build, /new) writes a new chat in the same folder
     group = os.path.dirname(os.path.dirname(path))
-    newer = [p for p in (grok_chats(group, "") if is_grok(path) else chats(group, ""))
-             if p != path and os.path.getmtime(p) >= a["since"]]
+    newer = [p for m, p in aged(grok_chats(group, "") if is_grok(path) else chats(group, ""))
+             if p != path and m >= a["since"]]
     if newer:
-        newer.sort(key=os.path.getmtime)
         path, offset = newer[-1], 0
 if not path:
     print(json.dumps({"waiting": True}))
     sys.exit(0)
-size = os.path.getsize(path)
+try:
+    size = os.path.getsize(path)
+except OSError:  # quiet: gone since it was found: the app asks again
+    print(json.dumps({"waiting": True}))
+    sys.exit(0)
 start, trimmed, reset = offset, False, False
 if offset < 0:  # the first read: only the end of a long chat
     start = max(0, size - READ_MAX)
@@ -146,6 +162,14 @@ def tag_of(session: str) -> str:
 
 WHERE = r'''
 import glob, json, os, sys
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 from urllib.parse import unquote
 tag = sys.argv[1]
 data_dir = os.environ.get("CURSOR_DATA_DIR", "").strip() or os.path.expanduser("~/.cursor")
@@ -156,7 +180,7 @@ found = [p for p in glob.glob(os.path.join(root, "*", "agent-transcripts", tag +
          if os.path.realpath(p).startswith(root + os.sep)]
 found += [p for p in glob.glob(os.path.join(groot, "*", tag + "*", "updates.jsonl"))
           if os.path.realpath(p).startswith(groot + os.sep)]
-found.sort(key=os.path.getmtime)
+found = [p for _, p in aged(found)]
 cid, folder = "", ""
 if found and os.path.basename(found[-1]) == "updates.jsonl":  # Grok Build: the folder names the session's own
     cid = os.path.basename(os.path.dirname(found[-1]))
@@ -179,7 +203,7 @@ def where(ssh: SshMaster, session: str) -> dict:
     tag = tag_of(session)
     if not tag:
         raise ValueError(t("backend.chat.notFound"))
-    res = ssh.run(f"python3 -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
+    res = ssh.run(f"python3 -I -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -250,7 +274,7 @@ def models(ssh: SshMaster) -> list[dict]:
 
 def read_command(tag: str, file: str = "", offset: int = -1, since: float = 0) -> str:
     args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset, "since": since}).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {READ_HOLD}"
+    return f"python3 -I -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {READ_HOLD} {WORDS_MAX}"
 
 
 def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:

@@ -10,7 +10,7 @@ import { PairPhoneDialog } from './app/PairPhoneDialog'
 import { openLink } from './app/openLink'
 import { leftText, useTimeLeft } from './app/watch'
 import { ClusterAction } from './ClusterAction'
-import { dropped, reconnectStep } from './clusters/dropped'
+import { dropped, lostWhy, reconnectStep } from './clusters/dropped'
 import { showPeople } from './clusters/people/people'
 import { openPeople } from './clusters/people/store'
 import { NodeWindow } from './terminals/workspace/NodeWindow'
@@ -81,6 +81,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
   const now = useNow(s.state === WAITING && !!s.waiting_start)
   const short = shortName(c)
   const [word, tone] = status(s, vpnOnly)
+  const why = lostWhy(s)
   // a server you added: a Server label and what Check read on it, never its address (no hostname under a name).
   // Without Slurm there is no node to ask for: Terminal, Files and Agents run on the server itself.
   const server = isServer(c)
@@ -162,6 +163,7 @@ export function ClusterCard({ cluster: c, session: s, log, primary = false }:
               cluster={c.id} />}
           </div>
         )}
+        {why && <p className="-mt-1 text-sm text-dim">{why}</p>}
         {s.state === WAITING && <p className="-mt-1 text-sm text-dim">
           {waitingNote(s.waiting_start, s.waiting_reason, now)}</p>}
 

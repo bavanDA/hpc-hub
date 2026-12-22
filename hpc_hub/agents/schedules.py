@@ -3,22 +3,29 @@
 Wulver has scrontab off, so each schedule is a batch job that waits (sbatch --begin) and first queues its
 next run. Files: ~/.hpc-hub/schedules/<name>/{schedule.json, task.md, run.sbatch, enabled, logs/}."""
 
+import base64
 import json
 import re
 import shlex
+import subprocess
 from dataclasses import asdict, dataclass, field, fields, replace
 
 from ..compute import limits, slurm_args
 from ..compute.job_text import joined
-from ..core import applog
+from ..core import applog, hub_dir, ssh_bridge
 from ..core.config import AgentSettings, ComputeProfile
+from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import t
-from .ask_all import headless, shell_path
+from .ask_all import NO_FSMONITOR, OWN_FOLDER, headless, shell_path
 from .catalog import BY_ID, Agent
+from .permissions import locked
 
 ROOT = ".hpc-hub/schedules"  # under $HOME
+MARK = "# hpc-hub script 3"  # in run.sbatch; raised when a saved schedule must get the new script (renew)
+LOCK = ".hpc-hub/schedules.lock"  # one save at a time: the phone and the computer may both be open
 JOB_PREFIX = "hpc-hub-sched-"
+ONCE_PREFIX = "hpc-hub-once-"  # Run now: a job that queues no next run, so it must not count as the one that waits
 DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # their words: backend.schedules.day.*
 
 BRANCH_RULES = ("Work on a new git branch named agent/{role}-<today's date> (if the folder is a git repository), "
@@ -66,6 +73,10 @@ class Schedule:
         return JOB_PREFIX + self.name
 
     @property
+    def once_name(self) -> str:
+        return ONCE_PREFIX + self.name
+
+    @property
     def when(self) -> str:
         if not self.days or len(self.days) == 7:
             return t("backend.schedules.everyDay", time=self.time)
@@ -83,6 +94,8 @@ class Status:
     start: str = ""  # when the queued job will start
     last_log: str = ""  # newest answer file in logs/
     last_run: int = 0
+    old: bool = False  # its run.sbatch is from an older HPC Hub, without the checks this one makes
+    problem: str = ""  # why it couldn't be given the new one (api/methods/schedules.py)
 
 
 def slug(name: str) -> str:
@@ -111,17 +124,24 @@ def script(s: Schedule, agent: Agent, settings: AgentSettings, profile: ComputeP
         return remind.scheduled_script(s, profile)
     days = " ".join(str(d) for d in (s.days or range(1, 8)))
     body = "\n".join([
+        MARK,
         f"DIR={folder_of(s.name)}",
         f"DAYS={shlex.quote(days)}",
         f"TIME={shlex.quote(s.time)}",
         NEXT_RUN,
-        'if [ -z "${HPCHUB_ONCE:-}" ] && [ -f "$DIR/enabled" ]; then',
+        # one waiting job is enough: one there queues the next run itself
+        f'WAITING=$(squeue -h -u "$USER" -n {shlex.quote(s.job_name)} -t PENDING -o %i 2>/dev/null)',
+        'if [ -z "$WAITING" ] && [ -f "$DIR/enabled" ]; then',
         '  sbatch --quiet --begin="$(next_run)" "$DIR/run.sbatch"',
         "fi",
         'OUT="$DIR/logs"',
-        'mkdir -p "$OUT"',
+        f'{hub_dir.PRIVATE} && mkdir -p "$OUT"',  # ~/.hpc-hub only yours, even if something made it open before
         f"cd {shell_path(s.folder)} || exit 1",
-        f'{headless(agent, settings, chr(34) + "$DIR/task.md" + chr(34))} > "$OUT/$(date +%F-%H%M).md" 2>&1',
+        NO_FSMONITOR,
+        'LOG="$OUT/$(date +%F-%H%M).md"',
+        OWN_FOLDER,
+        'hpchub_own_folder > "$LOG" 2>&1 || exit 1  # its agent files are yours alone: the log says why not',
+        f'{headless(agent, settings, chr(34) + "$DIR/task.md" + chr(34))} > "$LOG" 2>&1',
     ])
     lines = ["#!/bin/bash -l", f"#SBATCH --job-name={s.job_name}", '#SBATCH --output=logs/slurm-%j.out']
     lines += slurm_args.sbatch_lines(replace(profile, time=limits.slurm_time(s.minutes)))
@@ -149,42 +169,66 @@ def profile_for(s: Schedule, base: ComputeProfile) -> ComputeProfile:
     return p
 
 
-def save_command(s: Schedule, settings: AgentSettings, profile: ComputeProfile) -> str:
-    """Write the schedule's files, then (re)queue it: cancel the waiting job, submit for the next time."""
-    agent = BY_ID[s.agent]
-    profile = profile_for(s, profile)
+def save_input(s: Schedule, settings: AgentSettings, profile: ComputeProfile) -> str:
+    """What save_command reads on stdin: schedule.json, task.md and run.sbatch, one base64 line each. They hold the
+    task, which stays off the command line, and the script, which is too long for one."""
+    text = script(s, BY_ID[s.agent], settings, profile_for(s, profile))
+    return "\n".join(base64.b64encode(x.encode()).decode() for x in (json.dumps(asdict(s)), s.task, text)) + "\n"
+
+
+def save_command(s: Schedule) -> str:
+    """Write the schedule's files (save_input on stdin) and (re)queue it, one save at a time. The new job is
+    queued first; only when that worked do the new files count and is the old waiting job cancelled, so a schedule that
+    worked goes on as it was when Slurm says no. The folder is only yours: its task is."""
     d = folder_of(s.name)
-    meta = json.dumps(asdict(s))
     steps = [
-        f"mkdir -p {d}/logs",
-        f"printf %s {shlex.quote(meta)} > {d}/schedule.json",
-        f"printf %s {shlex.quote(s.task)} > {d}/task.md",
-        f"printf %s {shlex.quote(script(s, agent, settings, profile))} > {d}/run.sbatch",
-        f"scancel --quiet --state=PENDING --name={shlex.quote(s.job_name)} 2>/dev/null; true",
+        "{ IFS= read -r meta && IFS= read -r task && IFS= read -r run; }",
+        f"cd {d}",
+        "printf %s \"$meta\" | base64 -d > schedule.json.new",
+        "printf %s \"$task\" | base64 -d > task.md.new",
+        "printf %s \"$run\" | base64 -d > run.sbatch.new",
+        f'old=$(squeue -h -u "$USER" -n {shlex.quote(s.job_name)} -t PENDING -o %i)',
     ]
     if s.enabled:
         days = " ".join(str(x) for x in (s.days or range(1, 8)))
-        steps += [f"touch {d}/enabled",
-                  f"cd {d} && DAYS={shlex.quote(days)} TIME={shlex.quote(s.time)} && {NEXT_RUN} && "
-                  f'sbatch --parsable --begin="$(next_run)" run.sbatch']
-    else:
-        steps.append(f"rm -f {d}/enabled")
-    return " && ".join(steps[:4]) + "; " + "; ".join(steps[4:])
+        steps += [f"DAYS={shlex.quote(days)} && TIME={shlex.quote(s.time)}", NEXT_RUN,
+                  'job=$(sbatch --parsable --begin="$(next_run)" run.sbatch.new)']
+    steps += [f"mv -f {x}.new {x}" for x in ("schedule.json", "task.md", "run.sbatch")]
+    steps += ["touch enabled" if s.enabled else "rm -f enabled",
+              # it may have started meanwhile: only one that still waits is a failure
+              '{ [ -z "$old" ] || scancel --quiet $old || '
+              '! squeue -h -j "$(echo $old | tr " " ,)" -t PENDING -o %i 2>/dev/null | grep -q .; }',
+              'printf "%s\\n" "${job:-}"']
+    return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {d}/logs && chmod 700 {d} && "
+            + locked(" && ".join(steps), LOCK, "bash"))
+
+
+def save(ssh: SshMaster, s: Schedule, settings: AgentSettings, profile: ComputeProfile, failed: str) -> str:
+    """save_command with save_input on its stdin. Its output (the job id); ValueError with the cluster's words."""
+    argv = ssh.node_argv(save_command(s))
+    res = subprocess.run(argv, input=save_input(s, settings, profile), capture_output=True, text=True, timeout=60,
+                         env=ssh_bridge.env_for(argv), **no_window())
+    if res.returncode != 0:
+        raise ValueError(res.stderr.strip() or failed)
+    return res.stdout.strip()
 
 
 def run_now_command(name: str) -> str:
-    return f"cd {folder_of(name)} && sbatch --parsable --export=ALL,HPCHUB_ONCE=1 run.sbatch"
+    return (f"cd {folder_of(name)} && sbatch --parsable --job-name={shlex.quote(ONCE_PREFIX + name)} "
+            "--export=ALL,HPCHUB_ONCE=1 run.sbatch")
 
 
 def delete_command(s: Schedule) -> str:
-    return f"scancel --quiet --name={shlex.quote(s.job_name)} 2>/dev/null; rm -rf {folder_of(s.name)}"
+    names = shlex.quote(f"{s.job_name},{s.once_name}")
+    return f"scancel --quiet --name={names} 2>/dev/null; rm -rf {folder_of(s.name)}"
 
 
 LIST = (f'for d in "$HOME"/{ROOT}/*/; do [ -f "$d/schedule.json" ] || continue; '
         'echo "@@SCHED"; cat "$d/schedule.json"; echo; '
+        f'grep -qsxF "{MARK}" "$d/run.sbatch" || echo "@@OLD"; '
         'f=$(ls -t "$d"logs/*.md 2>/dev/null | head -1); [ -n "$f" ] && echo "@@LAST $(stat -c %Y "$f") $f"; '
         "done; echo @@JOBS; "
-        f'squeue -h -u "$USER" -o "%j|%i|%T|%S" 2>/dev/null | grep "^{JOB_PREFIX}"; true')
+        f'squeue -h -u "$USER" -o "%j|%i|%T|%S" 2>/dev/null | grep -e "^{JOB_PREFIX}" -e "^{ONCE_PREFIX}"; true')
 
 
 def parse_list(text: str) -> list[Status]:
@@ -208,6 +252,8 @@ def parse_list(text: str) -> list[Status]:
             sched = Schedule(**{k: v for k, v in raw.items() if k in names})
             sched.name = slug(str(sched.name))  # names go into job names and paths: only safe characters
             out.append(Status(sched))
+        elif line == "@@OLD" and out:
+            out[-1].old = out[-1].schedule.runner == "agent"  # the scratch check's script has no agent
         elif line.startswith("@@LAST ") and out:
             _, stamp, path = line.split(" ", 2)
             out[-1].last_run, out[-1].last_log = int(stamp) if stamp.isdigit() else 0, path
@@ -219,6 +265,9 @@ def parse_list(text: str) -> list[Status]:
                 jobs[name] = (job_id, state, start)
     for st in out:
         st.job_id, st.state, st.start = jobs.get(st.schedule.job_name, ("", "", ""))
+        once = jobs.get(st.schedule.once_name, ("", "", ""))
+        if once[1] == "RUNNING" and st.state != "RUNNING":
+            st.job_id, st.state, st.start = once  # a waiting Run now is no next run: "Not queued" stays to be seen
     return out
 
 

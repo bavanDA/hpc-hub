@@ -97,9 +97,9 @@ def test_an_error_raised_with_a_text_reaches_the_app_as_one(words):
 MUTANT = re.compile(r"__mutmut_\d+$")  # mutmut's copy (mutants/) holds each mutant as a function of this name
 
 
-def backend_keys(source: str) -> set[str]:
-    """The t()/tn() keys a module's text names, leaving out mutmut's mutants of its functions: the mutation job runs
-    this test on its copy, where a mutant's key in other letters ("backend.app.xxanswerNotSentxx") is planted."""
+def without_mutants(source: str) -> str:
+    """A module's text without mutmut's mutants of its functions: the mutation job runs these tests on its copy, where
+    a mutant's key in other letters ("backend.app.xxanswerNotSentxx") is planted."""
     lines = source.split("\n")
     try:
         tree = ast.parse(source)
@@ -110,7 +110,12 @@ def backend_keys(source: str) -> set[str]:
             first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
             for i in range(first - 1, node.end_lineno or node.lineno):
                 lines[i] = ""
-    return {m.group(1) for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", "\n".join(lines))}
+    return "\n".join(lines)
+
+
+def backend_keys(source: str) -> set[str]:
+    """The t()/tn() keys a module's text names."""
+    return {m.group(1) for m in re.finditer(r"\btn?\(\s*[\"'](backend\.[\w.]+)[\"']", without_mutants(source))}
 
 
 def test_the_key_scan_leaves_out_mutmuts_mutants_and_keeps_the_original():

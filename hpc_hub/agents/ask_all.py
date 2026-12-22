@@ -2,10 +2,15 @@
 where each reads the others' answers. One bash script in one tmux session on the node outlives the app."""
 
 import base64
+import re
 import shlex
+import zlib
 from dataclasses import dataclass, replace
+from pathlib import Path
 
+from ..core import hub_dir
 from ..core.config import AgentSettings
+from . import permissions
 from .catalog import AGY, CLAUDE, CLAUDE_NOTE, CLAUDE_NOTE_SET, CODEX, CODEX_NOTE, CODEX_NOTE_SET, CURSOR, Agent
 
 
@@ -18,6 +23,34 @@ class Ask:
     discuss: bool = False
 
 
+# An agent run with nobody watching (Ask all, a schedule, a code ask, a run's watcher) reads the agent files of its
+# folder, of every folder above and below it, and of your home, and runs what their hooks and MCP servers name. The
+# run starts the agent only when all of those are yours alone (owner, mode and ACLs), and stops with a message in its
+# log otherwise: guard_files/own_folder.py says exactly what it checks. hpchub_own_folder [folder ...]: run in the
+# agent's folder; each folder given (where answers go) must be yours alone too.
+def _python(file: Path, **put: str) -> str:
+    """The shell words that run a file of ours on the cluster, packed: it goes into command lines, which have a limit.
+    -I: nothing in the current folder, nor what PYTHONPATH names, is imported. put: values for its empty constants."""
+    text = file.read_text(encoding="utf-8")
+    for name, value in put.items():
+        text = text.replace(f'\n{name} = ""', f"\n{name} = {value!r}", 1)
+    packed = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
+    return f"python3 -I -c \"import base64,zlib;exec(zlib.decompress(base64.b64decode('{packed}')))\""
+
+
+OWN_FOLDER_FILE = Path(__file__).parent / "guard_files" / "own_folder.py"
+OWN_FOLDER = ("hpchub_own_folder() {\n"
+              "  command -v python3 >/dev/null 2>&1 || { echo \"HPC Hub did not start the agent: python3, which checks"
+              " its folder first, isn't on this node.\" >&2; return 1; }\n"
+              f"  {_python(OWN_FOLDER_FILE)} \"$@\"\n}}")
+
+
+# git, in the run and in what the agent runs, never starts the program a repository's config names as its file system
+# monitor (core.fsmonitor): -c for the run's own git (any version), GIT_CONFIG_* for the agent's (git 2.31+)
+NO_FSMONITOR = ('git() { command git -c core.fsmonitor=false "$@"; }\n'
+                "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false")
+
+
 def shell_path(path: str) -> str:
     """~ and ~/x for the shell, everything else quoted."""
     path = path.strip() or "~"
@@ -28,33 +61,111 @@ def shell_path(path: str) -> str:
     return shlex.quote(path)
 
 
-def headless(agent: Agent, s: AgentSettings, prompt_file: str) -> str:
+def pointer(prompt_file: str) -> str:
+    """A shell word: the line an agent that can't read its prompt on stdin gets instead, naming the file."""
+    return (shlex.quote("Your request is in the file ") + prompt_file
+            + shlex.quote(". Read that file and do what it asks."))
+
+
+# Headless Claude reads no settings file itself (--setting-sources ''): not the folder's .claude/settings*.json, which
+# a cloned project brings, and not ~/.claude/settings.json, whose allow rules are for your chats, where you see each
+# command. guard_files/headless.py hands over the rest of yours when it starts (hooks, deny and ask rules, sign-in,
+# proxy, model; the text of your CLAUDE.md and the folder's), with the folder's own deny and ask rules, in a private
+# folder that goes when the run ends. Claude is first asked whether it loads them (check.json, no API request): when it
+# doesn't, the run stops. Not handed over: allow rules, skills (one can bring allow rules), plugins, MCP servers and
+# your own subagents (the Permissions page and the run's log say so).
+# What it may run is given here: your list on the Permissions page, narrowed to what HPC Hub suggests (commands that
+# look at things), read on the cluster when it starts; the suggested list when you have none. With the trash switch
+# on, HPC Hub's trash too, for files in the run's folder only (HPCHUB_TRASH_ONLY): a copy headless.py puts in the run's
+# private folder and tells Claude of, allowed by its whole path. The one in ~/.local/bin may be the person's own.
+# No file tool is listed: accept-edits mode reaches only the folder it runs in and --add-dir ones, and it may never
+# change the agent files there that the next agent in that folder would load, or git's own.
+_KEPT = ('import json,os,re,sys\n'
+         'ok=sys.argv[1].split(",")\n'
+         'try:\n'
+         ' a=json.load(open(os.path.expanduser("~/.claude/settings.json")))["permissions"]["allow"]\n'
+         ' ok=[c for c in ok if "Bash(%s:*)"%c in a] if isinstance(a,list) else ok\n'
+         'except Exception:\n'
+         ' pass\n'
+         'p=sys.argv[2]\n'
+         'if os.path.isfile(p) and re.match(r"[\\w./-]+$",p):\n'
+         ' ok.append(p)\n'
+         'print(",".join("Bash(%s:*)"%c for c in ok))')
+HEADLESS_TOOLS = (f'"$(python3 -I -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))} '
+                  '"$hpchub_own"/trash)"')
+AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
+               ".codex", ".codex/**", ".cursor", ".cursor/**", ".cursorrules", ".agents", ".agents/**", "GEMINI.md",
+               ".gemini", ".gemini/**", ".git", ".git/**")
+# an Edit rule keeps Write out too; **/: there and in every folder below. headless.py adds CLAUDE.md and those of
+# your home folder
+HEADLESS_DENIED = tuple(f"Edit({at}/{p})" for at in (".", "**") for p in AGENT_FILES)
+HEADLESS_FILE = OWN_FOLDER_FILE.with_name("headless.py")
+HEADLESS_SETUP = _python(HEADLESS_FILE, TRASH=(permissions.FILES / "trash").read_text(encoding="utf-8"))
+_OWN = '"$hpchub_own"'  # the private folder headless.py made: settings.json, and instructions.md when there are any
+_NOT_KEPT = ("HPC Hub: Claude runs here with nobody watching: your deny rules, hooks, sign-in and CLAUDE.md "
+             "count; your other allow rules, skills, plugins, MCP servers and own subagents are not used.")
+_REJECTED = ("HPC Hub did not start the agent: Claude does not load your ~/.claude/settings.json, so your deny rules "
+             "and hooks would not hold. Start claude in a terminal to see what it says about the file.")
+_UNSURE = ("HPC Hub: this Claude can not be asked whether it loads your ~/.claude/settings.json, so only your deny "
+           "and ask rules, hooks, sandbox, model and sign-in are handed over.")
+_UNSAFE = ("HPC Hub did not start the agent: this Claude can not be asked whether it loads your "
+           "~/.claude/settings.json, and the file has a hook or sign-in setting HPC Hub does not know, for which "
+           "Claude may leave out your deny rules: ")
+
+
+def _start(base: str, trash: bool) -> str:
+    """Up to Claude itself: its private folder, and Claude asked (no prompt, so no API request) if it loads the file."""
+    ask = (f"{base} -p --setting-sources '' --strict-mcp-config --no-session-persistence --input-format stream-json "
+           f'--output-format stream-json --verbose --settings {_OWN}/"$1".json </dev/null >/dev/null 2>&1')
+    run = "run $$" if trash else "run $$ no-trash"
+    return (f"hpchub_own=$({HEADLESS_SETUP} {run}) && "
+            f"( trap 'rm -rf {_OWN}' EXIT; trap 'exit 143' HUP INT TERM; "
+            f'export HPCHUB_TRASH_ONLY="$PWD"; hpchub_text=; echo {shlex.quote(_NOT_KEPT)} >&2; '
+            f'[ ! -f {_OWN}/instructions.md ] || hpchub_text={_OWN}/instructions.md; hpchub_set=settings; '
+            f'hpchub_loads() {{ {ask}; [ -e {_OWN}/"$1".ran ]; }}; '
+            f"hpchub_loads check || {{ if hpchub_loads control; then echo {shlex.quote(_REJECTED)} >&2; exit 1; fi; "
+            f"if [ ! -f {_OWN}/safe.json ]; then echo {shlex.quote(_UNSAFE)}\"$(cat {_OWN}/unsafe)\" >&2; exit 1; fi; "
+            f"echo {shlex.quote(_UNSURE)} >&2; hpchub_set=safe; }}; ")
+
+
+_TEXT = ["${hpchub_text:+--append-system-prompt-file}", '${hpchub_text:+"$hpchub_text"}']
+
+
+def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str, ...] = (),
+             tools: str | None = None) -> str:
     """Command that runs one prompt non-interactively and prints the answer. prompt_file is a shell word.
     Claude and Codex get HPC Hub's note as in a tab (catalog.command, agents/notes.py): its job-size tip used to
     reach them from their own instructions files. Their line is then one brace group, so callers can still put it
-    after `cd x &&`, redirect it, or run it with bash -c."""
+    after `cd x &&`, redirect it, or run it with bash -c. It ends with an error, and Claude isn't started, when
+    your settings.json can't be read (headless.py).
+    The prompt is not passed as a command-line argument: Claude
+    (-p) and Codex (exec -) read it on stdin; Antigravity and Cursor get a line that names the file."""
     base = s.command.strip() or agent.id
-    prompt = f'"$(cat {prompt_file})"'
+    stdin = f"< {prompt_file}"
     if agent is CODEX:
         args = ["--no-daemon", "exec", "--skip-git-repo-check", "--add-dir", '"$OUT"']
         args += ["-s", "workspace-write"]
         if s.effort:
             args += ["-c", shlex.quote(f"model_reasoning_effort={s.effort}")]
-        return "{ " + CODEX_NOTE_SET + " ".join([base, *args, *CODEX_NOTE, prompt]) + "; }"
+        return "{ " + CODEX_NOTE_SET + " ".join([base, *args, *CODEX_NOTE, "-", stdin]) + "; }"
     # nobody is there to answer prompts: let it edit files (commands follow the cluster's allow list)
     mode = {CLAUDE: "acceptEdits", AGY: "accept-edits"}
     s = replace(s, mode=s.mode or mode.get(agent, ""))
     opts = [a for o in agent.options for a in o.args(getattr(s, o.key))]
     if agent is AGY:  # agy's -p takes the prompt as its value, so it goes last
-        return " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", prompt])
-    if agent is CLAUDE:
-        line = " ".join([base, "-p", "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, prompt])
-        return "{ " + CLAUDE_NOTE_SET + line + "; }"
+        return " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(prompt_file)])
+    if agent is CLAUDE:  # denied: more tools it may never use (Bash, for the backup scan); tools: in place of yours
+        alone = ["--setting-sources", "''", "--strict-mcp-config", "--settings", f'{_OWN}/"$hpchub_set".json',
+                 "--allowedTools", HEADLESS_TOOLS if tools is None else shlex.quote(tools),
+                 "--disallowedTools", shlex.quote(",".join((*denied, *HEADLESS_DENIED)))]
+        trash = tools is None and "Bash" not in denied
+        line = " ".join([base, "-p", *alone, "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, *_TEXT, stdin])
+        return "{ " + CLAUDE_NOTE_SET + _start(base, trash) + line + " ); }"
     if agent is CURSOR:
         args = ["-p", "--trust", "--add-dir", '"$OUT"']
     else:
         args = ["-p"]
-    return " ".join([base, *args, *opts, prompt])
+    return " ".join([base, *args, *opts, pointer(prompt_file)])
 
 
 def round1_prompt(ask: Ask, agent: Agent) -> str:
@@ -82,7 +193,9 @@ def _b64(text: str) -> str:
 
 def script(ask: Ask) -> str:
     """The bash script that runs both rounds and keeps answers in ask.out."""
-    lines = ["set -u", f"OUT={shell_path(ask.out)}", 'mkdir -p "$OUT"', f"cd {shell_path(ask.folder)} || exit 1",
+    lines = ["set -u", "umask 077", NO_FSMONITOR, f"OUT={shell_path(ask.out)}", 'mkdir -p "$OUT"',
+             f"cd {shell_path(ask.folder)} || exit 1", OWN_FOLDER,
+             'hpchub_own_folder "$OUT" || exit 1',  # the answers' folder too: only yours
              f"printf %s {_b64(ask.prompt)} | base64 -d > \"$OUT/prompt.md\"",
              "run() {  # run <name> <command>: output goes to <name>.log, and to <name>.md if the agent wrote none",
              '  echo "$(date +%H:%M:%S)  $1 started"',
@@ -104,6 +217,30 @@ def script(ask: Ask) -> str:
     return "\n".join(lines) + "\n"
 
 
-def command(ask: Ask) -> str:
-    return (f"mkdir -p {shell_path(ask.out)} && printf %s {_b64(script(ask))} | base64 -d > "
-            f"{shell_path(ask.out)}/run.sh && bash {shell_path(ask.out)}/run.sh")
+RUNS = ".hpc-hub/ask-runs"  # under $HOME: one new folder per ask, for its run.sh
+RUN_DIR = r"/[^\s'\"\\$`]+/\.hpc-hub/ask-runs/[A-Za-z0-9]{10}"  # what write_command prints
+
+
+def run_dir_in(printed: str) -> str:
+    """The folder write_command printed: its last line that is one, as a login shell may print lines of its own
+    (~/.bashrc). "" when there is none."""
+    return next((x.strip() for x in reversed(printed.splitlines()) if re.fullmatch(RUN_DIR, x.strip())), "")
+
+
+def write_command() -> str:
+    """Puts run.sh (it holds the prompt) from stdin in a new folder of its own with a name nobody can guess, under
+    ~/.hpc-hub (only yours), not in the answers' folder (which may be a shared project's); prints that folder.
+    A month-old run.sh goes."""
+    runs = f'"$HOME"/{RUNS}'
+    return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {runs} && chmod 700 {runs} && "
+            f"{{ find {runs} -mindepth 2 -maxdepth 2 -type f -mtime +30 -delete 2>/dev/null; "
+            f"find {runs} -mindepth 1 -maxdepth 1 -type d -empty -mmin +60 -delete 2>/dev/null; true; }} && "
+            f'D=$(mktemp -d {runs}/XXXXXXXXXX) && cat > "$D/run.sh" && printf "%s\\n" "$D"')
+
+
+def command(run_dir: str) -> str:
+    """The tab's line: the run.sh write_command put in run_dir, run only while it and its folder are still yours
+    and run.sh is a file, not a link."""
+    d = shlex.quote(run_dir)
+    return f"[ -O {d} ] && [ ! -L {d} ] && [ -f {d}/run.sh ] && [ ! -L {d}/run.sh ] && [ -O {d}/run.sh ] && " \
+           f"bash {d}/run.sh"

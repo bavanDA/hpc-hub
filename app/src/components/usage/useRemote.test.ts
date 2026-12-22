@@ -5,6 +5,8 @@
 // kept in this file, an effect run after each draw whose deps changed.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import usage from '../../pages/Usage.tsx?raw'
+
 const calls: Record<string, unknown>[] = []
 let answers: ((v: unknown) => void)[] = []
 const slots: unknown[] = []
@@ -90,7 +92,6 @@ describe('a Usage tab asks the backend for fresh data', () => {
 
 describe('the Queues tab', () => {
   it('asks for fresh data by Refresh only, not by its params', async () => {
-    const usage = (await import('../../pages/Usage.tsx?raw')).default
     expect(usage).toContain("useRemote<Busy>('usage.busy', id && single && tab === 'load' ? { cluster: id } : null, tick,\n    { fresh: true })")
     expect(usage).not.toContain('fresh: tick')
   })

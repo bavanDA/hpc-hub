@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { en } from '../../i18n'
 
 import tab from '../terminals/makeTab.ts?raw'
+import tauriConf from '../../../src-tauri/tauri.conf.json?raw'
 import view from './ChatView.tsx?raw'
+import pics from './pictures.tsx?raw'
 import chatTitle from './ChatTitle.tsx?raw'
 import terminalView from '../terminals/TerminalView.tsx?raw'
 import code from '../markdown/CodeBlock.tsx?raw'
@@ -16,9 +18,7 @@ describe('a scroll to the top reads what came before; a button leads back to the
   // 2026-12-15: "if the user scrolls up, it should fetch the previous chats" and "there should be a button for get
   // to the bottom"
   it('asks for the earlier messages near the top, once at a time, and keeps its place as they come in above', () => {
-    expect(view).toContain("if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) {  // at the top: what came before")
-    expect(view).toContain('place.current = content.current && placeOf(el, content.current)')
-    expect(view).toContain('const by = kept(at, body)')  // by the row's own move, not the list's growth (keepPlace.ts)
+    expect(view).toContain("if (up && el.scrollTop < 120 && state.start > 0 && !readingBack) void earlier()  // at the top: what came before")
     expect(view).toContain('{state.trimmed && <div data-earlier ')  // the note stays at the top: never the row kept
     expect(view).toContain('overscroll-contain [overflow-anchor:none]')  // the web view must not adjust as well
     expect(view).toContain('seen.current = history(seen.current, state.older)')  // read back: no rise
@@ -51,7 +51,7 @@ describe('the chat view can be read, copied and followed', () => {
   })
   // 2026-11-29 reports: a path in a reply opens in Code, on the chat's cluster and from its folder
   it('a path in a reply is a link that opens it in Code', () => {
-    expect(view).toContain('<MarkdownView text={text} look="chat" find={q} phone={phone} onSpot={open} />')
+    expect(view).toContain('<MarkdownView text={text} look="chat" find={mayHold(text, q) ? q : \'\'} phone={phone} onSpot={open} />')
     expect(page).toContain('onClick={go(() => onSpot(s))}')
     expect(view).toContain('opening.current = { cluster: tab.cluster, cwd: state.cwd, go, toast }')
     expect(view).toContain('openSpot(o.cluster, o.cwd, s, o.go')
@@ -81,7 +81,7 @@ describe('your pictures, small, with a click to see them whole', () => {
   })
   it('as data: addresses, the only kind the app shows besides its own files', async () => {
     // 2026-12-06: a blob: address showed only "Pasted picture" in the app (its CSP), though it showed in a browser
-    const conf = JSON.parse((await import('../../../src-tauri/tauri.conf.json?raw')).default) as { app: { security: { csp: string } } }
+    const conf = JSON.parse(tauriConf) as { app: { security: { csp: string } } }
     const img = conf.app.security.csp.split(';').map((x) => x.trim()).find((x) => x.startsWith('img-src')) ?? ''
     expect(img.split(/\s+/)).toContain('data:')
     expect(img).not.toContain('blob:')
@@ -89,7 +89,6 @@ describe('your pictures, small, with a click to see them whole', () => {
     expect(view).not.toContain('createObjectURL')
   })
   it('whole, with nothing but the picture: never its file name (2026-12-06 owner: "why do you show the name")', async () => {
-    const pics = (await import('./pictures.tsx?raw')).default
     expect(pics).toContain('<Whole src={src} onClose={() => setOpen(false)} />')
     expect(pics).not.toMatch(/lastIndexOf\('\/'\)|title=\{name/)
     expect(view).toContain('const { words, paths } = splitPictures(rest)')
@@ -167,9 +166,9 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
   it('Stop goes through chat.stop (Esc only while Claude works), and a message not sent comes back to the box', () => {
     expect(view).toContain('stop().catch(fail)')
     expect(view).not.toContain("key('escape')")
-    expect(view).toContain('setDraft((d) => d.trim() ? d : text.trim())')  // your words back, and your pictures
-    expect(view).toContain('if (withPics) setPics((ps) => ps.length ? ps : kept)')
-    expect(view).toContain('void send(msg).catch(keep)')
+    expect(view).toContain('setDraft((d) => unsentInto(d, [{ text: text.trim() }]))')  // your words back, and your pictures
+    expect(view).toContain('if (withPics) setPics((ps) => [...kept, ...ps])')
+    expect(view).toContain('void during(send(msg).catch(keep))')
   })
 })
 
@@ -177,8 +176,8 @@ describe('stopping and editing a message (2026-11-22 report: messages ran togeth
 // I should scroll myself"
 describe('the chat feels live', () => {
   it('your message shows at once, dimmed, until Claude\'s file has it (not a / command)', () => {
-    expect(view).toContain("const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${++sends.current}`) : null")
-    expect(view).toContain('settle(pending, shownItems, given, now)')
+    expect(view).toContain("const p = pends(msg) ? pend(msg, shownItems, pending, Date.now(), `pending-${newId()}`) : null")
+    expect(view).toContain('settle(pending, shownItems, given, over && read ? 0 : now)')
     expect(view).toContain('{left.map((p) => (')
     expect(view).toContain('opacity-60')
     expect(view).toContain('pendingNote(p, !!screen?.busy, now, who, over)')
@@ -220,7 +219,7 @@ describe('the chat feels live', () => {
     expect(view).toContain('seen.current = arrive(seen.current,')
     expect(view).toContain("state.waiting ? null : landed)")
     expect(view).toContain("rises(seen.current!, id) && !swapped.current.has(id) ? ' chat-in' : ''")
-    expect(view).toContain('<Row key={it.id} it={it} rise={rise(it.id)} />')
+    expect(view).toContain("<Row it={it} rise={still ? '' : rise(it.id)} />")
     expect(view).toContain('<ToolCard t={it} rise={rise} />')
     expect(view).toContain('<Prose text={it.text} rise={rise} />')
     expect(view).toContain('${rise(askId)}')
@@ -235,7 +234,7 @@ describe('a long chat stays quick', () => {
   it('each row is drawn again only when its item changed or it starts to rise', () => {
     expect(view).toContain('const Row = memo(function Row(')
     expect(view).toContain('}, (a, b) => a.rise === b.rise && sameItem(a.it, b.it))')
-    expect(view).toContain('{shownItems.map((it) => <Row key={it.id} it={it} rise={rise(it.id)} />)}')
+    expect(view).toContain('<Rows ref={rows} items={shownItems}')  // only those near the screen (longChat.test.tsx)
   })
   it('a reply is drawn again only when it changed', () => {
     expect(view).toContain('const Prose = memo(function Prose(')
@@ -311,5 +310,13 @@ describe('terminal limit warnings show in the chat view', () => {
   it('renders screen warnings above the message box and warning notes in the conversation', () => {
     expect(view).toContain('{screen?.warning && screen.warning !== dismissedWarn && (')
     expect(view).toContain("if (it.kind === 'note' && it.warn) {")
+  })
+})
+
+describe('an expired sign-in shows above the message box', () => {
+  it('asks for the agent and its marked reply, and its button sends /login, not on the phone', () => {
+    expect(view).toContain('needsLoginPrompt(agent.id, shownItems)')
+    expect(view).toMatch(/\{!phone && \(\s*<button type="button" onClick=\{\(\) => submit\('\/login'\)\}/)
+    expect(words.loginExpired).toContain('/login')
   })
 })

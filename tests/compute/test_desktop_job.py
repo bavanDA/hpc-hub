@@ -64,6 +64,18 @@ def test_the_job_starts_a_private_desktop(node, tmp_path):
 
 
 @on_linux_cluster
+def test_a_desktop_folder_already_there_is_made_private(node, tmp_path):
+    home, bin_ = node
+    d = home / ".hpc-hub/desktop/778"
+    d.mkdir(parents=True)
+    d.chmod(0o755)
+    run = subprocess.run(["bash", "-c", body(tmp_path)], capture_output=True, text=True, timeout=30,
+                         env={"HOME": str(home), "PATH": f"{bin_}:/usr/bin:/bin", "SLURM_JOB_ID": "778"})
+    assert "@@ready" in run.stdout, run.stdout + run.stderr
+    assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
+
+
+@on_linux_cluster
 def test_no_vnc_server_says_so(tmp_path):
     run = subprocess.run(["bash", "-c", body(tmp_path)], capture_output=True, text=True, timeout=30,
                          env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "SLURM_JOB_ID": "1"})

@@ -70,11 +70,16 @@ def test_a_long_chat_shows_its_end_first_and_a_huge_string_is_cut(home, monkeypa
     h, day = home
     monkeypatch.setattr(chat_codex, "READ_MAX", 3000)
     monkeypatch.setattr(chat_codex, "STRING_MAX", 40)
-    msg = {"type": "event_msg", "payload": {"type": "agent_message", "message": "z" * 200}}
+    msg = {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c", "output": "z" * 200}}
     (day / NAME).write_text("".join(json.dumps(msg) + "\n" for _ in range(100)))
     got = run(h, file=SHOWN)
     assert got["trimmed"] and 0 < len(got["lines"]) < 100
-    assert got["lines"][0]["payload"]["message"].startswith("z" * 40 + "\n[160 more characters]")
+    assert got["lines"][0]["payload"]["output"] == "z" * 40 + "\n[160 more characters]"
+    said = [{"type": "event_msg", "payload": {"type": "agent_message", "message": "z" * 200}},
+            {"type": "event_msg", "payload": {"type": "item_completed", "item": {
+                "type": "AgentMessage", "id": "m1", "content": [{"type": "text", "text": "y" * 200}]}}}]
+    (day / NAME).write_text("".join(json.dumps(d) + "\n" for d in said))  # what you and ChatGPT say: whole
+    assert [e["text"] for e in chat_codex.events(run(h, file=SHOWN)["lines"])] == ["z" * 200, "y" * 200]
 
 
 def test_only_codex_rollouts_are_read(home):
@@ -347,6 +352,7 @@ def test_a_screen_only_the_terminal_can_answer_says_so():
                                   "  Press enter to confirm or esc to go back\n")
     assert got["ask"]["options"] == [] and got["ask"]["question"] == "ChatGPT is waiting for you in the terminal"
     assert got["ready"] and not got["box"]
+    assert not got["ask"].get("menu")  # what Esc does on a screen it can't read is not known: no button for it
 
 
 def test_starting_codex_is_not_ready():
@@ -425,6 +431,36 @@ def test_the_screen_is_busy_while_the_file_says_codex_works(home, monkeypatch):
     turn_file(day, "task_started", "task_complete")
     chat_codex.read(Remote(h), session)
     assert not chat_codex.screen(Pane(), session)["busy"]
+
+
+def test_a_look_reads_the_file_again_so_a_turn_that_ended_is_seen(home):
+    h, day = home
+    session = "hpchub-codex-1700001-143003"
+
+    class Tab(Remote):
+        def on_login(self, cmd, timeout=20):
+            return subprocess.CompletedProcess(cmd, 0, IDLE, "")
+    tab = Tab(h)
+    assert not chat_codex.look(tab, session)["busy"] and tab.ran == []  # no file known yet: the pane alone
+    turn_file(day, "task_started")
+    chat_codex.read(tab, session, SHOWN)
+    turn_file(day, "task_started", "turn_aborted")
+    assert chat_codex.screen(tab, session)["busy"]  # as the last read said
+    assert not chat_codex.look(tab, session)["busy"]
+    turn_file(day, "task_complete", "task_started")
+    assert chat_codex.look(tab, session)["busy"]
+
+
+@pytest.mark.parametrize("text", ["esc to interrupt", "press esc to interrupt", "(3s • esc to interrupt)",
+                                  "• Working (12s • esc to interrupt)"])
+def test_words_about_interrupting_are_not_a_working_codex(text):
+    footer = "\n\n  GPT-6-Astra medium · ~/survey\n  ? for shortcuts"
+    for screen in (f"› {text}{footer}", f"› fix the docs\n  {text}{footer}",
+                   f"› fix the docs\n  {text}\n  then rest{footer}",
+                   f"› fix the docs\n  {text}\n  GPT-6-Astra medium · ~/survey",
+                   f"› fix the docs\n  {text}\n\n• Done.\n\n› \x1b[2mAsk Codex\x1b[0m{footer}"):
+        assert not chat_codex.parse_screen(screen)["busy"], screen
+        assert chat_codex.parse_screen(f"• Working (1m 02s • esc to interrupt)\n\n{screen}")["busy"], screen
 
 
 def test_a_question_is_not_hidden_by_working():
@@ -520,3 +556,116 @@ def test_codex_device_sign_in_triggers_terminal_handoff():
     ])
     s = chat_codex.parse_screen(raw)
     assert s["ask"] and s["ask"]["signIn"] is True
+
+
+def _split_screen(prompt: str, right_hint: str = "") -> str:
+    col = 78
+
+    def row(left: str, right: str = "") -> str:
+        vis = chat_codex.TERMINAL_CODES.sub("", left)
+        return left + " " * max(0, col - len(vis)) + "│" + right
+
+    return "\n".join([
+        row("  >_ OpenAI Codex (v0.172.0)"),
+        row(""),
+        row(prompt),
+        row(""),
+        row("  GPT-6.3-Astra default · /mmfs1/project/mygroup/jdoe/surveyAnalysis · Run the"),
+        row("  HTML presentation"),
+        row("", right_hint),
+    ])
+
+
+def test_codex_interactive_side_panel_reports_menu_and_clears_draft():
+    raw = _split_screen("›", " esc close · c copy path · p show path")
+    got = chat_codex.parse_screen(raw)
+    assert got["draft"] == "" and got["box"] is False and got["ready"] is True
+    assert got["ask"] == {
+        "question": "ChatGPT has a menu open",
+        "detail": "",
+        "options": [],
+        "permission": False,
+        "menu": True,
+    }
+    busy = chat_codex.parse_screen(raw, working=True)
+    assert busy["ask"] and busy["ask"]["menu"] is True and busy["box"] is False and busy["draft"] == ""
+    assert busy["busy"] is True and got["busy"] is False  # it works on behind its panel: Stop stays
+
+
+def test_a_question_beside_a_side_panel_still_waits_on_you():
+    rows = [ln + " " * (78 - len(ln)) + "│" for ln in APPROVAL.rstrip().splitlines()]
+    got = chat_codex.parse_screen("\n".join([*rows, " " * 78 + "│ esc close"]), working=True)
+    assert got["ask"]["options"] and not got["busy"]
+
+
+def test_codex_side_panel_border_and_footer_do_not_leak_into_draft():
+    empty = chat_codex.parse_screen(_split_screen("›", " Preview"))
+    assert empty["box"] is True and empty["draft"] == "" and empty["ask"] is None
+
+    typed = chat_codex.parse_screen(_split_screen("› check the plot", " Preview"))
+    assert typed["box"] is True and typed["draft"] == "check the plot" and typed["ask"] is None
+
+    dim = chat_codex.parse_screen(_split_screen("› \x1b[2mAsk Codex to do anything\x1b[0m", " Preview"))
+    assert dim["box"] is True and dim["draft"] == "" and dim["ask"] is None
+
+
+def test_codex_draft_stops_before_compact_footer_without_blank_line():
+    raw = "› fix the plot\n  GPT-6-Astra medium · ~/survey\n  ← for agents · ? for shortcuts\n"
+    got = chat_codex.parse_screen(raw)
+    assert got["draft"] == "fix the plot"
+    assert got["using"] == {"model": "GPT-6-Astra", "effort": "medium"}
+
+
+@pytest.mark.parametrize("draft", [
+    ["fix the docs", "then write the notes for agents", "and send me the diff"],
+    ["fix the docs", "press esc to interrupt", "and send me the diff"],
+    ["fix the docs", "effort max · then low", "and send me the diff"],
+    ["fix the docs", "effort max · then low"],
+    ["fix the docs", "write the notes for agents"],
+    ["what does it say:", "? for shortcuts"],
+    ["fix the docs", "gpt-x high · ~/old", "and send me the diff"],
+])
+@pytest.mark.parametrize("footer", [
+    ["", "  GPT-6-Astra medium · ~/survey", "  ? for shortcuts"],
+    ["", "  GPT-6-Astra default · /home/jdoe/survey"],
+    ["  GPT-6-Astra medium · ~/survey", "  ← for agents · ? for shortcuts"],
+    ["  GPT-6-Astra extra high · ~/survey", "  ? for shortcuts            98% context left"],
+])
+def test_a_draft_that_mentions_codexs_footer_words_is_read_whole(draft, footer):
+    wide = "  " + "─" * 100  # a full row: no line of the draft is long enough to look wrapped
+    screen = "\n".join([wide, "", "› " + draft[0], *("  " + x for x in draft[1:]), *footer])
+    assert chat_codex.parse_screen(screen)["draft"] == "\n".join(draft)
+
+
+def test_a_side_panel_beside_wide_characters_is_cut_at_its_column():
+    typed = "› 修复图表 的标题"
+    left = [typed, "  再检查 e\u0301 一次", "", "  GPT-6-Astra medium · ~/survey", "  ? for shortcuts", ""]
+
+    def cols(s):
+        return sum(2 if "\u4e00" <= c <= "\u9fff" else 0 if c == "\u0301" else 1 for c in s)
+    raw = "\n".join(f"\x1b[1m{x}\x1b[0m" + " " * (60 - cols(x)) + "\x1b[2m│\x1b[0m Preview 图 " + str(n)
+                    for n, x in enumerate(left))
+    got = chat_codex.parse_screen(raw)
+    assert got["box"] and got["draft"] == "修复图表 的标题\n再检查 e\u0301 一次" and got["ask"] is None
+
+
+def test_a_wide_line_codex_wrapped_is_joined():
+    row = "图" * 38  # 76 columns of 80
+    screen = "\n".join(["─" * 80, "", "› " + row, "  表", "", "  GPT-6-Astra medium · ~/survey"])
+    assert chat_codex.parse_screen(screen)["draft"] == f"{row} 表"
+
+
+def test_table_with_vertical_bars_in_history_does_not_clip_normal_screen():
+    raw = "\n".join([
+        "  col_a                    │ col_b",
+        "  val_1                    │ 10",
+        "  val_2                    │ 20",
+        "  val_3                    │ 30",
+        "",
+        "› fix the table",
+        "",
+        "  GPT-6-Astra medium · ~/survey",
+        "  ? for shortcuts",
+    ])
+    got = chat_codex.parse_screen(raw)
+    assert got["box"] is True and got["draft"] == "fix the table"

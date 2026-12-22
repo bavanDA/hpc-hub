@@ -21,6 +21,14 @@ from ..core.text import t
 from . import transfer
 
 LIST_FORMAT = r"%Y\t%s\t%T@\t%f\0"  # \0 ends an entry: a file name can hold a newline, never a NUL
+# the same listing where find has no -printf (macOS and the BSDs, which have perl)
+LIST_PERL = r"""my $d = shift; opendir(my $h, $d) or die "$d: $!\n";
+for my $n (readdir $h) {
+  next if $n eq "." or $n eq "..";
+  my @l = lstat "$d/$n" or next;
+  my $k = !stat("$d/$n") ? "N" : -d _ ? "d" : -f _ ? "f" : -p _ ? "p" : -S _ ? "s" : -b _ ? "b" : "c";
+  printf "%s\t%d\t%d\t%s\0", $k, $l[7], $l[9], $n;
+}"""
 MAX_READ = 64 * 1024 * 1024
 UPLOAD_CHECK = 2.0  # seconds between asks for an upload's size on the cluster
 
@@ -135,8 +143,9 @@ def expand(ssh: SshMaster, path: str) -> str:
 def list_dir(ssh: SshMaster, path: str) -> list[Entry]:
     # -H: if path is a link to a folder (Yale's ~/project_pi_xyz), list the folder it points to. base64: the
     # listing comes back as bytes, so a CR or newline in a name isn't turned into a line end on the way
-    raw = _run(ssh, f"set -o pipefail; find -H {q_start(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)} "
-                    "| base64 -w0", timeout=60)
+    gnu = f"find -H {q_start(path)} -mindepth 1 -maxdepth 1 -printf {q(LIST_FORMAT)}"
+    raw = _run(ssh, f"set -o pipefail; case ${{OSTYPE-}} in darwin*|*bsd*) perl -e {q(LIST_PERL)} -- {q(path)};; "
+                    f"*) {gnu};; esac | base64 -w0", timeout=60)
     return parse_listing(base64.b64decode(raw.strip()).decode("utf-8", "replace"))
 
 
@@ -233,11 +242,21 @@ def read_bytes(ssh: SshMaster, path: str, limit: int = MAX_READ) -> bytes:
 # no hard link to keep; checked before the content goes in. Otherwise (a colleague's file, a folder you may not write
 # in, an ACL that can't be copied) the file itself is written, once the new content is on the cluster whole, with a
 # copy of the old content at hand until that worked. A new file gets the usual umask mode.
+# chmod and chgrp take their -- first: macOS and the BSDs take one after the mode for a file's name.
 REPLACE_SH = r"""
 still() { :; }  # a script's own last look at the file $1, right before its content changes; fails to stop that
+GNU=; ! mv --version > /dev/null 2>&1 || GNU=1
+# the ls that lists an ACL with -e; a Mac's own one is asked also when GNU's tools come first in PATH
+LS_E=; [ -n "$GNU" ] || LS_E=ls
+[ "$(uname)" != Darwin ] || LS_E=/bin/ls
+# what stat says of $3, by GNU's format $1 or BSD's $2 (a Mac's own tools); $4: -L follows a link
+facts() { if [ -n "$GNU" ]; then stat $4 -c "$1" -- "$3"; else stat $4 -f "$2" -- "$3"; fi; }
+mode_of() { facts %a %Mp%Lp "$1" "$2"; }
 # all that decides who may open $1, as text; fails when it can't tell
 access_of() {
-  stat -c '%a %u %g' -- "$1" || return 1
+  local acl
+  facts '%a %u %g' '%Mp%Lp %u %g' "$1" || return 1
+  if [ -n "$LS_E" ]; then acl=$("$LS_E" -lde -- "$1") || return 1; printf '%s\n' "$acl" | tail -n +2; return 0; fi
   if command -v getfattr > /dev/null 2>&1; then
     getfattr -d -m acl -e hex --absolute-names -- "$1" 2> /dev/null | tail -n +2; return 0
   fi
@@ -246,8 +265,11 @@ access_of() {
 }
 # give the still empty file $2 the access of $1; fails when it isn't the same afterwards
 same_access() {
-  chgrp "$(stat -c %g -- "$1")" -- "$2" 2> /dev/null
-  cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null
+  chgrp -- "$(facts %g %g "$1")" "$2" 2> /dev/null
+  if [ -n "$GNU" ]; then  # a cp built without xattr (Homebrew's) refuses the first
+    cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null ||
+      cp --attributes-only --preserve=mode -- "$1" "$2" 2> /dev/null
+  else chmod -- "$(mode_of "$1")" "$2" 2> /dev/null; fi
   was=$(access_of "$1") && now_is=$(access_of "$2") && [ "$was" = "$now_is" ]
 }
 # write the content of $2 into the file $1 itself; a copy of the old content waits in the folder $3, or in $4 when $3
@@ -278,11 +300,11 @@ replace_file() {
   from=${2:-/dev/stdin}
   if [ ! -e "$target" ]; then
     tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
-    cat -- "$from" > "$tmp" && chmod "$(printf %o $((0666 & ~$(umask))))" -- "$tmp" &&
+    cat -- "$from" > "$tmp" && chmod -- "$(printf %o $((0666 & ~$(umask))))" "$tmp" &&
       mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
     return 0
   fi
-  if [ -O "$target" ] && [ "$(stat -c %h -- "$target")" = 1 ] &&
+  if [ -O "$target" ] && [ "$(facts %h %l "$target")" = 1 ] &&
       tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX" 2> /dev/null); then
     exec 8> "$tmp"  # opened now: the file's own mode may not let you write to it
     if same_access "$target" "$tmp"; then
@@ -428,7 +450,7 @@ lock_file() {
 # all bytes are here: a connection that ends now doesn't stop it halfway
 put_in_place() { trap '' HUP INT TERM; replace_file "$at" "$sent"; }
 put_if_new() {
-  chmod "$(printf %o $((0666 & ~$(umask))))" -- "$sent" || return 1
+  chmod -- "$(printf %o $((0666 & ~$(umask))))" "$sent" || return 1
   ln -- "$sent" "$at" 2>/dev/null && return 0  # fails when there is one, also one made just now
   [ ! -e "$at" ] && [ ! -L "$at" ] || return 2
   put_in_place  # a disk without hard links

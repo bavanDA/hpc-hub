@@ -30,6 +30,7 @@ FIRST_STEPS = 300  # steps the first read shows of a long chat (its end)
 STEPS_MAX = 400  # steps read at once
 READ_MAX = 2_000_000  # bytes of steps read at once, about
 STRING_MAX = 12_000  # characters kept of any one string
+WORDS_MAX = 400_000  # of what you and the agent say, a plan, a command: read and copied whole (chat_view.py)
 
 
 def log_file(tag: str) -> str:
@@ -46,24 +47,34 @@ def tag_of(session: str) -> str:
 # JSON object: the steps from offset on, each cut down to what the view shows ("lines").
 SCRIPT = r'''
 import base64, glob, json, os, re, sqlite3, sys
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 try:
     from urllib.parse import unquote
 except ImportError:  # quiet: Python 2's name for it (on the cluster)
     from urllib import unquote
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
-FIRST, STEPS, READ_MAX, STRING_MAX = [int(x) for x in sys.argv[2:6]]
+FIRST, STEPS, READ_MAX, STRING_MAX, WORDS_MAX = [int(x) for x in sys.argv[2:7]]
 home = os.path.expanduser("~")
 conv = os.path.realpath(os.path.join(home, ".gemini", "antigravity-cli", "conversations"))
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 tag = a.get("tag") or ""
 tag = tag if re.match(r"[0-9a-f]{8}\Z", tag) else ""
-def shrink(v):
+WHOLE = ("user", "text", "args")
+def shrink(v, key=""):
     if isinstance(v, str):
-        return v if len(v) <= STRING_MAX else v[:STRING_MAX] + "\n[%d more characters]" % (len(v) - STRING_MAX)
+        most = WORDS_MAX if key in WHOLE else STRING_MAX
+        return v if len(v) <= most else v[:most] + "\n[%d more characters]" % (len(v) - most)
     if isinstance(v, list):
-        return [shrink(x) for x in v]
+        return [shrink(x, key) for x in v]
     if isinstance(v, dict):
-        return dict((k, shrink(x)) for k, x in v.items())
+        return dict((k, shrink(x, k)) for k, x in v.items())
     return v
 def shown_in_log():
     path = os.path.join(home, ".hpc-hub", "agy", tag + ".log")
@@ -80,7 +91,7 @@ def shown_in_log():
 cid = shown_in_log() if tag else ""
 if not cid and tag:  # a chat HPC Hub resumed: its tag is the start of its id
     found = [p for p in glob.glob(os.path.join(conv, tag + "*.db")) if re.match(UUID + r"\.db$", os.path.basename(p))]
-    found.sort(key=os.path.getmtime)
+    found = [p for _, p in aged(found)]
     cid = os.path.basename(found[-1])[:-3] if found else ""
 given = os.path.basename(a.get("file") or "")[:-3] if (a.get("file") or "").endswith(".db") else ""
 given = given if re.match("^" + UUID + "$", given) else ""
@@ -194,7 +205,7 @@ print(json.dumps({"file": shown, "id": cid, "offset": nxt, "size": total, "trimm
 
 def read_command(tag: str, file: str = "", offset: int = -1) -> str:
     args = base64.b64encode(json.dumps({"tag": tag, "file": file, "offset": offset}).encode()).decode()
-    return f"python3 -c {shlex.quote(SCRIPT)} {args} {FIRST_STEPS} {STEPS_MAX} {READ_MAX} {STRING_MAX}"
+    return f"python3 -I -c {shlex.quote(SCRIPT)} {args} {FIRST_STEPS} {STEPS_MAX} {READ_MAX} {STRING_MAX} {WORDS_MAX}"
 
 
 def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0, node: str = "") -> dict:
@@ -447,6 +458,14 @@ def key_command(session: str, key: str, node: str = "") -> str:
 
 WHERE = r'''
 import glob, json, os, re, sys
+def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
+    out = []
+    for p in paths:
+        try:
+            out.append((os.path.getmtime(p), p))
+        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
+            pass
+    return sorted(out)
 tag = sys.argv[1]
 home = os.path.expanduser("~")
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -465,7 +484,7 @@ except OSError:  # quiet: no log yet: fall back to conversations/<tag>*.db
 if not cid:
     conv = os.path.realpath(os.path.join(home, ".gemini", "antigravity-cli", "conversations"))
     dbs = [p for p in glob.glob(os.path.join(conv, tag + "*.db")) if re.match(UUID + r"\.db$", os.path.basename(p))]
-    dbs.sort(key=os.path.getmtime)
+    dbs = [p for _, p in aged(dbs)]
     cid = os.path.basename(dbs[-1])[:-3] if dbs else ""
 folder = ""
 if cid:
@@ -487,7 +506,7 @@ def where(ssh: SshMaster, session: str) -> dict:
     tag = tag_of(session)
     if not tag:
         raise ValueError(t("backend.chat.notFound"))
-    res = ssh.run(f"python3 -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
+    res = ssh.run(f"python3 -I -c {shlex.quote(WHERE)} {shlex.quote(tag)}", timeout=60)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):

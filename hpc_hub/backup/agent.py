@@ -39,11 +39,9 @@ for a researcher: short, plain words, no dashes.
 
 
 def agent_command(agent: catalog.Agent, settings: AgentSettings) -> str:
-    """The agent once, headless, on the prompt in $DIR/prompt.md; Claude gets file tools only, no shell."""
-    line = ask_all.headless(agent, settings, '"$DIR/prompt.md"')
-    if agent is catalog.CLAUDE:
-        line = line.replace(" -p ", " --allowedTools Read,Write,Glob,Grep --disallowedTools Bash -p ", 1)
-    return line
+    """The agent once, headless, on the prompt in $DIR/prompt.md; Claude gets no shell, and its file tools reach only
+    its folder and $OUT (accept-edits mode), never every path."""
+    return ask_all.headless(agent, settings, '"$DIR/prompt.md"', denied=("Bash",) if agent is catalog.CLAUDE else ())
 
 
 def clean(text: object, limit: int) -> str:

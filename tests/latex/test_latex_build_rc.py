@@ -126,41 +126,21 @@ def test_the_build_says_a_repositorys_latexmkrc_is_not_used(tmp_path):
     assert "latexmkrc" not in res.stdout
 
 
-def fake_lualatex(tmp_path, lets_lua_write_anywhere):
-    """lualatex -ini runs the probe's Lua, which prints when it could write next to its folder: an old LuaTeX ran
-    io.open on any path, whatever openout_any said."""
-    bin_ = tmp_path / "bin"
-    bin_.mkdir(parents=True)
-    said = 'echo hpc-hub-lua-wrote; ' if lets_lua_write_anywhere else ''
-    (bin_ / "lualatex").write_text(f'#!/bin/sh\ncase "$*" in *-ini*) {said}exit 0;; esac\nexit 0\n')
-    (bin_ / "lualatex").chmod(0o755)
-    return f"{bin_}{os.pathsep}/usr/bin{os.pathsep}/bin"
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for lualatex")
-@pytest.mark.parametrize("old", [True, False])
-def test_a_luatex_that_lets_lua_write_anywhere_is_named_in_the_build(tmp_path, old):
-    folder, home = paper(tmp_path), tmp_path / "home"
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for unshare")
+def test_a_lualatex_build_without_a_box_says_so(tmp_path):
+    folder, home, bin_ = paper(tmp_path), tmp_path / "home", tmp_path / "bin"
     home.mkdir()
-    res = run(build.build_script(str(folder / "main.tex"), LatexSettings(engine="lualatex")), home,
-              fake_lualatex(tmp_path, old))
-    assert ("warning: this TeX Live's LuaTeX" in res.stdout) == old, res.stdout + res.stderr
-    res = run(build.build_script(str(folder / "main.tex"), LatexSettings()), home, fake_lualatex(tmp_path / "x", True))
-    assert "LuaTeX" not in res.stdout  # only the lualatex engine is asked
-
-
-@pytest.mark.skipif(not (HAS_TEX and shutil.which("lualatex")), reason="needs lualatex")
-def test_this_tex_lives_luatex_keeps_lua_in_the_folder(tmp_path):
-    folder, home = paper(tmp_path), tmp_path / "home"
-    home.mkdir()
-    res = run(build.build_script(str(folder / "main.tex"), LatexSettings(engine="lualatex")), home)
-    assert res.returncode == 0 and (folder / "main.pdf").exists(), res.stdout[-2000:] + res.stderr[-2000:]
-    assert "warning: this TeX Live's LuaTeX" not in res.stdout
-    assert not list(home.glob("**/hpc-hub-lua-probe")) and (home / ".cache" / "hpc-hub" / "lua-probe" / "w").is_dir()
-    # the probe itself, where Lua may write anywhere (as an old LuaTeX let it): it says so, and leaves no file
-    env = {**os.environ, "HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache"), "openout_any": "a"}
-    res = subprocess.run(["bash", "-c", build.LUA_PROBE], capture_output=True, text=True, env=env, timeout=120)
-    assert "warning: this TeX Live's LuaTeX" in res.stdout and not list(home.glob("**/hpc-hub-lua-probe"))
+    bin_.mkdir()
+    for tool, does in (("unshare", "exit 1"), ("latexmk", "exit 0")):  # no box (box.py)
+        (bin_ / tool).write_text(f"#!/bin/sh\n{does}\n")
+        (bin_ / tool).chmod(0o755)
+    path = f"{bin_}{os.pathsep}/usr/bin{os.pathsep}/bin"
+    said = "warning: this build could write outside the paper's folder"
+    main = str(folder / "main.tex")
+    assert said in run(build.build_script(main, LatexSettings(engine="lualatex")), home, path).stdout
+    assert said not in run(build.build_script(main, LatexSettings()), home, path).stdout
+    shown = build.issues(f"{said}. Use it.\nLaTeX Warning: other.\n")
+    assert [i["message"] for i in shown] == [f"{said[9:]}. Use it.", "other"] and shown[0]["level"] == "warning"
 
 
 COPIES = ("\\documentclass{{article}}\n\\newread\\from \\newwrite\\to\n"

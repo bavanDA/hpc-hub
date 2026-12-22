@@ -14,16 +14,22 @@ from ..connect import chrome_window
 from ..connect.askpass_server import AskpassServer
 from ..connect.session import LOST, SSO_PASS, SSO_USER, ClusterSession, say
 from ..connect.state import State
-from ..core import applog, config, credentials, paths, single, ssh
+from ..core import applog, config, credentials, paths, settings_file, single, ssh
 from ..core.text import message, t
 
 QUESTION_SECONDS = 600
 LOCK_WAIT = 15.0  # seconds to wait for the HPC Hub you just closed to let go (it gets 2 s, see backend.rs)
 
 
+def session_lost_why(s: ClusterSession) -> str:
+    """Why the connection was lost, while it is ("" when not, or when nobody knows)."""
+    return s.lost_why if s.state == State.ERROR and s.detail == LOST else ""
+
+
 def session_json(s: ClusterSession) -> dict:
     a = s.allocation
     return {"id": s.cfg.id, "state": s.state.value, "detail": s.detail,
+            "lost_why": session_lost_why(s),
             "detail_link": s.detail_link, "connected": s.connected,
             "node": a.node if a else "", "job": a.job_id if a else "", "owned": a.owned if a else False,
             "waiting_job": s.waiting_job if s.state == State.ALLOCATING else "",
@@ -48,6 +54,7 @@ class Hub:
         self.emit = emit
         # the window may start this argv in a PTY (pty.rs); the newest hub is the one talking to it
         ssh.ON_TERMINAL[:] = [lambda argv: self.emit("pty-argv", {"argv": argv})]
+        settings_file.ON_NOTICE[:] = [lambda: self.emit("settings-notice", {})]  # a file found damaged later on
         self.askpass = AskpassServer("askpass-app.sock")
         self.clusters = config.chosen(config.load(), config.load_app())
         self.sessions: dict[str, ClusterSession] = {}

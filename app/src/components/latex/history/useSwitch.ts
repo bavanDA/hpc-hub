@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { t } from '../../../i18n'
 import type { GitJob, GitState, SwitchCheck, SwitchDone } from '../../../types/history'
 import { useToast } from '../../useToast'
+import { afterCommit, type CommitEnd } from './afterCommit'
 import { lastLine } from './format'
 import { git, type Where } from './git'
 import { switchedText, switchSteps } from './jobText'
@@ -28,7 +29,7 @@ export function useSwitch({ where, state, onSave, onPause, onFiles, onBuild, ref
   const toast = useToast()
   const [check, setCheck] = useState<SwitchCheck | null>(null)
   const [switching, setSwitching] = useState<Switching | null>(null)
-  const [afterCommit, setAfterCommit] = useState<string | null>(null)
+  const [after] = useState(afterCommit)
 
   const ask = async (target: string) => {
     if (!(await onSave())) return
@@ -64,11 +65,11 @@ export function useSwitch({ where, state, onSave, onPause, onFiles, onBuild, ref
   })
   const seconds = useSeconds(!!switching)
 
-  const commitFirst = (target: string) => { setAfterCommit(target); setCheck(null) }
-  const committed = () => {
-    if (!afterCommit) return false
-    const target = afterCommit
-    setAfterCommit(null)
+  const commitFirst = (target: string) => { after.wait(target); setCheck(null) }
+  /** A commit ended: switches when one was to follow it, and says whether it does. */
+  const committed = (how: CommitEnd) => {
+    const target = after.ended(how)
+    if (!target) return false
     void go(target, 'bring')
     return true
   }

@@ -132,7 +132,7 @@ def test_running_jobs_failing_is_not_no_jobs():
 def test_default_account_and_find_job():
     assert slurm.default_account(Ssh([], answers={"defaultaccount": "mygroup\n"})) == "mygroup"
     assert slurm.default_account(Ssh([])) == ""
-    ssh = Ssh([], answers={"PENDING,RUNNING": "8|vscode|n3|gpu\n9|hpc-hub-vscode||gpu\n"})
+    ssh = Ssh([], answers={"PENDING,CONFIGURING,RUNNING,SUSPENDED": "8|vscode|n3|gpu\n9|hpc-hub-vscode||gpu\n"})
     assert slurm.find_job(ssh, ["vscode", "hpc-hub-vscode"]).job_id == "9"
     assert slurm.find_job(Ssh([]), ["vscode"]) is None
 

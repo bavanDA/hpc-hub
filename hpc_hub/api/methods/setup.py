@@ -1,6 +1,6 @@
 """Which clusters you use: asked on the first start, changed later in Settings."""
 
-from ...core import config
+from ...core import config, settings_file
 from ...core.text import t
 from ..hub import hub
 from ..server import method
@@ -43,3 +43,15 @@ def skip() -> dict:
     app.clusters = config.NO_CLUSTERS
     config.save_app(app, config.APP_FILE)
     return status()
+
+
+@method("setup.notices")
+def notices() -> list:
+    """What happened to a damaged settings file (core/settings_file.py), for a note over the window: said until you
+    close it, so a window that opens again still shows it."""
+    return settings_file.notices()
+
+
+@method("setup.notices_seen")
+def notices_seen() -> None:
+    settings_file.seen()

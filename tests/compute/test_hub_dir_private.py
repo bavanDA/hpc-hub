@@ -57,7 +57,7 @@ WRITERS = {
     "hpchub-size": lambda sh: sh.run(job_size.install_line()),
     "paper agent": lambda sh: sh.run(assist.prepare_script("ab12cd34", "true")),
     "ask an agent": lambda sh: sh.run(asks_script.start_command(
-        Ask("20261219-101010-ab12", "claude", "Claude", "explain", "~/x.py"), "true", "true")),
+        Ask("20261219-101010-ab12", "claude", "Claude", "explain", "~/x.py"), "true") + " < /dev/null"),
     "backup scan": lambda sh: sh.run(scan.start_command("20261219-101010-ab12", {}, "true", on_node=True)),
 }
 

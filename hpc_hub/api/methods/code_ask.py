@@ -6,10 +6,11 @@ import shlex
 import threading
 from dataclasses import asdict, dataclass
 
-from ...agents import ask_all, catalog
+from ...agents import ask_all, catalog, permissions
 from ...code import asks
 from ...core import applog, remote
 from ...core.text import message, t
+from ...files import remote_fs
 from ...terminals import tmux
 from ..hub import hub
 from ..server import method
@@ -74,10 +75,13 @@ def _launch(p: _Pending, node: str) -> None:
             p.state = "cancelled"
             return
         a.node = node
-        res = s.ssh.run(asks.start_command(a, asks.script(a, agent_command(agent, settings)), tmux_line(a)),
-                        timeout=60)
-        if res.returncode != 0:
-            raise RuntimeError(res.stderr.strip() or t("backend.code.agentNotStarted"))
+        if agent is catalog.CLAUDE:  # headless: an older HPC Hub's broad allow list narrowed first
+            permissions.migrate_quietly(s.ssh)
+        try:  # run.sh holds the prompt: on stdin
+            remote_fs.pipe(s.ssh, asks.start_command(a, tmux_line(a)), [],
+                           asks.script(a, agent_command(agent, settings)).encode(), timeout=60)
+        except remote_fs.FsError as e:
+            raise RuntimeError(str(e) or t("backend.code.agentNotStarted")) from e
     except Exception as e:  # noqa: BLE001 - shown on the ask's card, and in HPC Hub's log for a bug report
         applog.note(f"code: {p.cluster}: ask {a.id} didn't start: {type(e).__name__}: {e}")
         p.state, p.why = "failed", t("backend.code.didntStart", error=message(e))

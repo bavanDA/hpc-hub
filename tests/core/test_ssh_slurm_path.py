@@ -216,7 +216,7 @@ def test_no_slurm_anywhere_is_an_answer_not_asked_again(master, monkeypatch):
 
     def plain(command, timeout):
         sent.append(command)
-        return subprocess.CompletedProcess(command, 1, "", "")
+        return subprocess.CompletedProcess(command, 0, "@none\n", "")
     monkeypatch.setattr(master, "_run_plain", plain)
     assert master.find_slurm() and master.slurm_path == "" and len(sent) == 1
 

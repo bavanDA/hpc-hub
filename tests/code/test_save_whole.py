@@ -77,6 +77,26 @@ def test_a_new_file_cut_off_is_not_there(folder, arrived):
         assert listing(folder) == {}
 
 
+def test_saves_where_options_end_at_the_first_name(folder, monkeypatch):
+    """macOS and the BSDs read "chmod 644 -- file" as two files, "--" and file. GNU's tools do so too with
+    POSIXLY_CORRECT."""
+    monkeypatch.setenv("POSIXLY_CORRECT", "1")
+    umask = os.umask(0o022)
+    os.umask(umask)
+    ssh = LocalShell()
+    edit.new_file(ssh, str(folder / "a.py"), "a\n")
+    edit.save(ssh, str(folder / "b.py"), "b\n", "")
+    remote_fs.write_bytes(ssh, str(folder / "c.py"), b"c\n")
+    assert listing(folder) == {"a.py": b"a\n", "b.py": b"b\n", "c.py": b"c\n"}
+    assert {stat.S_IMODE(p.stat().st_mode) for p in folder.iterdir()} == {0o666 & ~umask}
+    script = folder / "a.py"  # one that is there keeps its mode
+    script.chmod(0o750)
+    edit.save(ssh, str(script), "new\n", sha(b"a\n"))
+    assert script.read_bytes() == b"new\n" and stat.S_IMODE(script.stat().st_mode) == 0o750
+    pasted = remote_fs.pipe(ssh, terminals.PASTE_SH, ["png", "3"], b"png")
+    assert open(pasted, "rb").read() == b"png"
+
+
 @pytest.mark.parametrize("arrived", [0, 3])
 def test_every_other_write_cut_off_changes_nothing(folder, arrived):
     f = folder / "choices.json"

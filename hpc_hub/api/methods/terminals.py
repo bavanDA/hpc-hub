@@ -108,7 +108,7 @@ set -e
 """ + hub_dir.PRIVATE + r"""
 dir="$HOME/.hpc-hub/pastes"
 mkdir -p -- "$dir"
-chmod 700 -- "$dir"
+chmod -- 700 "$dir"
 find "$dir" -maxdepth 1 -type f -mtime +7 -delete 2>/dev/null || true
 umask 077
 file=$(mktemp -- "$dir/paste-$(date +%Y%m%d-%H%M%S)-XXXXXX")

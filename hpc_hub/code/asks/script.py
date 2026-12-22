@@ -5,6 +5,7 @@ import base64
 import json
 import shlex
 
+from ...agents.ask_all import NO_FSMONITOR, OWN_FOLDER
 from ...core import hub_dir
 from .model import ROOT, Ask, check_id
 from .prompt import prompt
@@ -30,6 +31,7 @@ def script(a: Ask, agent_cmd: str) -> str:
     out = f'"$HOME"/{ROOT}/{a.id}'
     return "\n".join([
         "set -u",
+        NO_FSMONITOR,
         f"OUT={out}",
         'mkdir -p "$OUT/proposed" "$OUT/snapshot"',
         'state() { printf %s "$1" > "$OUT/state.tmp" && mv -f "$OUT/state.tmp" "$OUT/state"; }',
@@ -42,6 +44,8 @@ def script(a: Ask, agent_cmd: str) -> str:
         'export OUT ROOT REL',
         'printf %s "$ROOT" > "$OUT/root"',
         'cd "$ROOT" || { state failed; exit 1; }',
+        OWN_FOLDER,  # its agent files are yours alone: the log says why not
+        'hpchub_own_folder > "$OUT/log" 2>&1 || { state failed; exit 1; }',
         # the file as it was: the base for the proposal, and what the safety net puts back
         '[ -f "$ABS" ] && mkdir -p "$OUT/snapshot/$(dirname -- "$REL")" && cp -p -- "$ABS" "$OUT/snapshot/$REL"',
         'GIT=0; git rev-parse --is-inside-work-tree >/dev/null 2>&1 && GIT=1',
@@ -85,14 +89,14 @@ def script(a: Ask, agent_cmd: str) -> str:
     ])
 
 
-def start_command(a: Ask, run_sh: str, tmux_line: str) -> str:
-    """One shell line for the login node: make the folder, write meta.json, prompt is in run.sh, then tmux_line
-    (which starts `bash run.sh` in tmux on the node)."""
+def start_command(a: Ask, tmux_line: str) -> str:
+    """One shell line for the login node: make the folder (only yours), write meta.json, run.sh from stdin (it holds
+    the prompt, kept off the command line), then tmux_line (which
+    starts `bash run.sh` in tmux on the node)."""
     out = f'"$HOME"/{ROOT}/{a.id}'
-    return (f"{hub_dir.PRIVATE} && mkdir -p {out} && "
+    return (f"umask 077 && {hub_dir.PRIVATE} && mkdir -p {out} && "
             f"printf %s {_b64(json.dumps(a.meta()))} | base64 -d > {out}/meta.json && "
-            f"printf %s {_b64(run_sh)} | base64 -d > {out}/run.sh && printf starting > {out}/state && "
-            f"{tmux_line}")
+            f"cat > {out}/run.sh && printf starting > {out}/state && {tmux_line}")
 
 
 def run_line(a: Ask) -> str:

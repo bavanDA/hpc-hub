@@ -279,3 +279,29 @@ def test_a_request_knows_when_hpchub_wrote_it_on_this_computers_clock(home):
     p.pass_once(wait=True)
     _res(home, "a1")
     assert abs(seen[0] - (time.monotonic() - 100)) < 5
+
+
+def test_every_request_file_reads_back_as_itself_whatever_text_it_holds(home):
+    """Seeded examples: hpchub writes requests with json.dumps, any text in their
+    args."""
+    import random
+    import string
+    rng = random.Random(1010)
+    pieces = list("ab \n\t\"\\{}@-") + [mailbox.MARK, "\u00e9", "\U0001f642", mailbox.MARK.strip()]
+
+    def text():
+        return "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+    for case in range(60):
+        for f in home.iterdir():
+            f.unlink()
+        want = {}
+        for _ in range(rng.randint(1, 3)):
+            rid = "".join(rng.choice(string.ascii_letters + string.digits + "_-") for _ in range(rng.randint(1, 12)))
+            r = {"op": rng.choice(["run", "copy", "status"]), "cwd": text(), "home": text(),
+                 "created": rng.randint(1_700_000_000, 1_800_000_000),
+                 "args": {k: text() for k in rng.sample(["prompt", "path", "n"], rng.randint(0, 3))}}
+            (home / f"req-{rid}.json").write_text(json.dumps(r, indent=rng.choice([None, 2]),
+                                                             ensure_ascii=rng.random() < 0.5))
+            want[rid] = (r["op"], r["args"], r["cwd"], r["home"], float(r["created"]), "")
+        _, got = mailbox.parse(LocalShell().read(mailbox.list_command()).stdout)
+        assert {g.id: (g.op, g.args, g.cwd, g.home, g.created, g.error) for g in got} == want, case

@@ -207,12 +207,20 @@ def test_an_answer_is_pressed_only_while_its_question_shows(session):
     assert chat.key("demo", "hpchub-claude-1-ab12cd34", "mode") == {"pressed": True}  # not an answer: as before
 
 
-def test_stop_presses_escape_only_while_claude_works(session):
+def test_stop_presses_escape_only_while_claude_works(session, monkeypatch):
     session.screen = HANDED_BACK  # idle: a second Esc would open the rewind menu
     assert chat.stop("demo", "hpchub-claude-1-ab12cd34") == {"stopped": False} and session.ran == []
     session.screen = box("❯ ").replace(STATUS, STATUS + " · esc to interrupt")
+    monkeypatch.setattr(chat.time, "sleep", lambda s: setattr(session, "screen", HANDED_BACK))  # it stops a bit later
     assert chat.stop("demo", "hpchub-claude-1-ab12cd34") == {"stopped": True}
-    assert session.ran[0].endswith("Escape")
+    assert len(session.ran) == 1 and session.ran[0].endswith("Escape")
+
+
+def test_stop_never_says_stopped_while_claude_goes_on(session, monkeypatch):
+    session.screen = box("❯ ").replace(STATUS, STATUS + " · esc to interrupt")
+    monkeypatch.setattr(chat.time, "sleep", lambda s: None)
+    assert chat.stop("demo", "hpchub-claude-1-ab12cd34") == {"stopped": False}
+    assert len(session.ran) == 1  # one Esc: a second one could open the rewind menu
 
 
 def test_the_chat_view_sends_and_stops_through_these():

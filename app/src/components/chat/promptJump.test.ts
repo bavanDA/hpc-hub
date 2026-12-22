@@ -74,8 +74,7 @@ describe('promptSpots', () => {
     ]
     const list = { scrollTop, getBoundingClientRect: () => ({ top: listTop }) } as unknown as HTMLElement
     const content = { querySelectorAll: () => els } as unknown as HTMLElement
-    const measured = promptSpots(list, content)
-    expect(measured.map((m) => m.spot)).toEqual([
+    expect(promptSpots(list, content)).toEqual([
       { id: 'u1', top: 40 },
       { id: 'u2', top: 620 },
     ])

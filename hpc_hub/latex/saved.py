@@ -10,7 +10,7 @@ import traceback
 from ..core import applog
 from ..core.ssh import SshMaster
 from ..core.text import t
-from . import github
+from . import built, github
 from .git import BUILD_FILES, ENV, GitError, names
 from .git_shell import g, marks, rev, run
 
@@ -23,9 +23,10 @@ IDENTITY = ('n=$(git config user.name || id -un); e=$(git config user.email || e
             'export GIT_AUTHOR_NAME="$n" GIT_AUTHOR_EMAIL="$e" GIT_COMMITTER_NAME="$n" GIT_COMMITTER_EMAIL="$e"')
 
 
-def tree_script(folder: str, new_files: bool = True) -> str:
+def tree_script(folder: str, new_files: bool = True, made: bool = True) -> str:
     """Shell that cds to the project and leaves the tree of its files now in $tree (and HEAD in $head). Without
-    new_files only changes to files git has are in it."""
+    new_files only changes to files git has are in it; without made, not the new files builds made (built.py)."""
+    leave_out = "" if made else built.leave_out() + "; "
     return (f"cd {shlex.quote(folder)} && export {ENV} && gd=$(git rev-parse --absolute-git-dir) && "
             'export GIT_INDEX_FILE="$gd/hpc-hub-index.$$" && rm -f "$GIT_INDEX_FILE" && big="$gd/hpc-hub-big.$$" && '
             'head=$(git rev-parse -q --verify HEAD); { [ -z "$head" ] || git read-tree HEAD; } && '
@@ -34,7 +35,7 @@ def tree_script(folder: str, new_files: bool = True) -> str:
             f"'for f; do set -- \"$@\" \"./$f\"; shift; done; find \"$@\" -maxdepth 0 -type f -size +{BIG} -print0' sh"
             f" > \"$big\"; "
             f"git add {'-A' if new_files else '-u'} -- . {SKIP} && "
-            f"xargs -0 -r git rm -q --cached --ignore-unmatch -- < \"$big\"; "
+            f"xargs -0 -r git rm -q --cached --ignore-unmatch -- < \"$big\"; {leave_out}"
             'tree=$(git write-tree); rm -f "$GIT_INDEX_FILE" "$big"; unset GIT_INDEX_FILE; [ -n "$tree" ]')
 
 
@@ -55,7 +56,7 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
     """Keep a version now, unless the setting is off, the last one is under 5 minutes old (force skips that), or
     nothing changed. {saved: hash or "", why: off|soon|same|clean|""}."""
     now = int(time.time())
-    script = (f"{tree_script(folder)} && "
+    script = (f"{tree_script(folder, made=False)} && "
               'setting=$(git config hpc-hub.saved || echo cluster); b=$(git branch --show-current); '
               'ref="refs/hpc-hub/saved/${b:-detached}"; '
               'if [ "$setting" = off ]; then echo off; exit 0; fi; '

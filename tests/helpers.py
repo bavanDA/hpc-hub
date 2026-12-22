@@ -47,3 +47,41 @@ SHELL_CHARS = " \t'\"$`\\;&|<>(){}[]*?!#~=%^,.:@+-_\naZ09\u00e9\u4e2d\U0001f642"
 
 def random_text(rng, most: int = 20, chars: str = SHELL_CHARS, least: int = 1) -> str:
     return "".join(rng.choice(chars) for _ in range(rng.randint(least, most)))
+
+
+# macOS's own tools, for the local bash as a Mac: they refuse GNU's options and know the BSD ones that HPC Hub uses
+_BSD = {
+    "mv": r"""args=(); for a in "$@"; do case $a in --) args+=(--);; --*|-*T*) no "$a";; -fh) args+=(-fT);;
+*) args+=("$a");; esac; done; exec REAL "${args[@]}" """,
+    "stat": r"""f= l=
+while :; do case $1 in -L) l=-L; shift;; -f) f=$2; shift 2;; --) shift; break;; -*) no "$1";; *) break;; esac; done
+f=${f//%Mp%Lp/%04a}; exec REAL $l -c "${f//%l/%h}" -- "$@" """,
+    "ls": r"""case $1 in -lde) shift; exec REAL -ld "$@";; --*) no "$1";; *) exec REAL "$@";; esac""",
+    "cp": r"""for a in "$@"; do case $a in --) break;; --*) no "$a";; esac; done; exec REAL "$@" """,
+    "readlink": r"""case $1 in -m*|--?*) no "$1";; *) exec REAL "$@";; esac""",
+    "find": r"""for a in "$@"; do [ "$a" != -printf ] || no "$a"; done; exec REAL "$@" """,
+    "rsync": r"""for a in "$@"; do case $a in --chown*|--info*|--no-inc*|--from0) no "$a";; esac; done
+exec REAL "$@" """,
+    # its patterns: ^ for the start of a name, else after any /
+    "tar": r"""[ "$1" != --version ] || { echo 'bsdtar 3.5.3 - libarchive 3.7.4'; exit; }
+args=(); for a in "$@"; do case $a in -s) ;; ,^*) args+=("--transform=s$a");;
+  --exclude=^*) args+=(--anchored "--exclude=${a#--exclude=^}" --no-anchored);;
+  --exclude=*|--) args+=("$a");; --*) no "$a";; *) args+=("$a");; esac; done
+exec REAL "${args[@]:0:2}" --wildcards "${args[@]:2}" """,
+    "chmod": r"""case $1 in -*) ;; *) [ "$2" != -- ] || no "$1 --";; esac; exec REAL "$@" """,
+}
+_BSD["chgrp"] = _BSD["chmod"]
+
+
+def mac_tools(folder) -> str:
+    """A PATH that has those tools first, in folder, made there; on a Mac its own."""
+    import shutil
+    if sys.platform == "darwin":
+        return os.environ["PATH"]
+    folder.mkdir(parents=True)
+    for name, script in _BSD.items():
+        tool = folder / name
+        tool.write_text(f"#!/bin/bash\nno() {{ echo \"{name}: illegal option $1\" >&2; exit 64; }}\n"
+                        + script.replace("REAL", shutil.which(name) or "false") + "\n")
+        tool.chmod(0o755)
+    return f"{folder}{os.pathsep}{os.environ['PATH']}"

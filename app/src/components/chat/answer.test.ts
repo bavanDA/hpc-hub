@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { en } from '../../i18n'
+import { pressed } from './useChat'
 import hook from './useChat.ts?raw'
 import view from './ChatView.tsx?raw'
 
@@ -26,7 +27,6 @@ describe('picking an answer', () => {
   })
 
   it('pressed hands back what the press answered, even when it fails', async () => {
-    const { pressed } = await import('./useChat')
     await expect(pressed('wulver/tmux-1', async () => ({ pressed: true }))).resolves.toEqual({ pressed: true })
     await expect(pressed('wulver/tmux-1', async () => { throw new Error('Connect first') })).rejects.toThrow('Connect first')
   })
