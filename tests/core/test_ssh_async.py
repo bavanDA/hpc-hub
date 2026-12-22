@@ -952,3 +952,108 @@ def test_a_terminal_waits_for_a_free_session(busy):
     ended = threading.Event()
     busy.open_channel("", 80, 24, lambda _data: None, lambda _code: ended.set())
     assert ended.wait(10) and busy._conn.tries == 3
+
+
+# -- a new key exchange on a connection that is open (every 1 GB or hour, and whenever the cluster likes) --------------
+
+KINDS = ["ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa"]
+
+
+@pytest.fixture
+def exchanges(monkeypatch):
+    """The key exchanges on the cluster's side of the connections, and the cluster's end of each."""
+    seen, real = [], fake_sshd._Server.connection_made
+
+    def made(self, conn):
+        seen.append(conn)
+        real(self, conn)
+    monkeypatch.setattr(fake_sshd._Server, "connection_made", made)
+    return seen
+
+
+def exchange_again(conn, keys=None) -> None:
+    """The cluster starts a new key exchange with the next thing it sends, showing keys from now on if they are
+    given."""
+    async def go():
+        if keys:
+            pairs = asyncssh.load_keypairs(keys)
+            conn._server_host_keys = {alg: pair for pair in pairs for alg in pair.host_key_algorithms}
+            conn._server_host_key_algs = list(conn._server_host_keys)
+        conn._rekey_time = 0
+    ssh_async.call(go(), 10)
+
+
+def goes_on(m) -> bool:
+    for _ in range(3):
+        if m.run("echo there").stdout != "there\n":
+            return False
+    return m.alive()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("known", ["", "# mine", "other.example ssh-ed25519 AAAA\n"])
+def test_the_first_connection_to_a_new_host_stays_at_a_new_key_exchange(sshd, exchanges, kind, known):
+    sshd.key = asyncssh.generate_private_key(kind)
+    sshd.stop()
+    sshd.start()
+    ssh_async.KNOWN_HOSTS.parent.mkdir(parents=True)
+    ssh_async.KNOWN_HOSTS.write_text(known)
+    m = login(sshd, answers([]))
+    try:
+        text = ssh_async.KNOWN_HOSTS.read_text()
+        for _ in range(3):
+            exchange_again(exchanges[0])
+            assert goes_on(m), m.lines
+        assert ssh_async.KNOWN_HOSTS.read_text() == text and text.count(_pub(sshd.key)) == 1  # added once
+    finally:
+        m.stop()
+
+
+@pytest.mark.parametrize("limit", [{"rekey_bytes": 100_000}, {"rekey_seconds": 1}], ids=["bytes", "time"])
+def test_the_first_connection_stays_past_the_limits_of_a_key_exchange(sshd, monkeypatch, limit):
+    monkeypatch.setattr(ssh_async, "OPTIONS", {**ssh_async.OPTIONS, **limit})
+    m = login(sshd, answers([]))
+    try:
+        for _ in range(3):
+            assert len(m.run("head -c 300000 /dev/zero | tr '\\0' a").stdout) == 300_000, m.lines
+            time.sleep(0.5)
+        assert goes_on(m), m.lines
+    finally:
+        m.stop()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("before", ["new", "known"])
+@pytest.mark.parametrize("meanwhile", ["as it was", "emptied", "gone", "has the other key"])
+def test_another_key_at_a_new_key_exchange_is_always_refused(sshd, exchanges, kind, before, meanwhile):
+    """Whatever known_hosts says by then: only the key this connection began with goes on."""
+    known, other = ssh_async.KNOWN_HOSTS, asyncssh.generate_private_key(kind)
+    known.parent.mkdir(parents=True)
+    known.write_text(f"[127.0.0.1]:{sshd.port} {_pub(sshd.key)}\n" if before == "known" else "")
+    m = login(sshd, answers([]))
+    try:
+        if meanwhile == "emptied":
+            known.write_text("")
+        elif meanwhile == "gone":
+            known.unlink()
+        elif meanwhile == "has the other key":
+            known.write_text(f"[127.0.0.1]:{sshd.port} {_pub(other)}\n")
+        text = known.read_text() if known.exists() else None
+        exchange_again(exchanges[0], [other])
+        assert not goes_on(m) and not m.alive()
+        why = ("Host key is not trusted", "No matching host key algorithm")  # the second: it knew another kind of key
+        assert any(w in line for line in m.lines for w in why), m.lines
+        assert (known.read_text() if known.exists() else None) == text  # and never remembered
+    finally:
+        m.stop()
+
+
+def test_the_next_connection_judges_the_key_anew(sshd, exchanges):
+    """What one connection accepted is no pass for another: signing in again reads known_hosts as ever."""
+    m = login(sshd, answers([]))
+    ssh_async.KNOWN_HOSTS.write_text(f"[127.0.0.1]:{sshd.port} {_pub(asyncssh.generate_private_key('ssh-ed25519'))}\n")
+    exchange_again(exchanges[0])
+    assert goes_on(m)
+    m.stop()
+    with pytest.raises(ssh.SshError):
+        m.start(timeout=30)
