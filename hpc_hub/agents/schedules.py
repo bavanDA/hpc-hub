@@ -22,7 +22,7 @@ from .catalog import BY_ID, Agent
 from .permissions import locked
 
 ROOT = ".hpc-hub/schedules"  # under $HOME
-MARK = "# hpc-hub script 3"  # in run.sbatch; raised when a saved schedule must get the new script (renew)
+MARK = "# hpc-hub script 4"  # in run.sbatch; raised when a saved schedule must get the new script (renew)
 LOCK = ".hpc-hub/schedules.lock"  # one save at a time: the phone and the computer may both be open
 JOB_PREFIX = "hpc-hub-sched-"
 ONCE_PREFIX = "hpc-hub-once-"  # Run now: a job that queues no next run, so it must not count as the one that waits

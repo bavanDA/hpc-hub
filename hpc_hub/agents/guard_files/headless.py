@@ -11,6 +11,10 @@ python3 -I headless.py run [pid] [no-trash]
                                     take away, and home_rules. instructions.md is the text of the
                                     CLAUDE.md files Claude would read.
 python3 -I headless.py sign-in      prints only the part of your settings that signs Claude in (the paper assistant)
+python3 -I headless.py free [name]  exit 0 when the folder holds nothing that is run later, or says what may run,
+                                    without anyone being asked (held); else 1, with the reason for the agent named
+python3 -I headless.py codex <command> [argument ...]
+                                    becomes Codex, on the prompt on stdin, in a folder that does hold such things
 
 Exit 1 with the reason on stderr when your settings.json is there but can't be read, or has a hook, a rule list or a
 sign-in setting Claude doesn't take: Claude leaves out the whole file for one of those and goes on without your deny
@@ -53,6 +57,13 @@ SIGN_IN = ("env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpA
 LEFT_OUT = ("agent", "enabledPlugins", "extraKnownMarketplaces", "enableAllProjectMcpServers", "enabledMcpjsonServers",
             "statusLine", "$schema")
 WIDENS = ("allow", "defaultMode", "additionalDirectories")
+# what of Codex can act outside its sandbox, by your settings: not used where its folder is held
+CODEX_OFF = ("apps", "plugins", "remote_plugin", "hooks", "shell_snapshot", "browser_use", "computer_use")
+CODEX_PROVIDER = re.compile(r"^\s*(model_provider|openai_base_url|chatgpt_base_url|profile)\s*=", re.M)
+# run in that sandbox: each of the first $1 paths can be written, and none of the others
+CODEX_LOOK = """n=$1; shift
+while [ "$n" -gt 0 ]; do [ -w "$1" ] || exit 4; shift; n=$((n-1)); done
+for p; do [ ! -w "$p" ] || exit 5; done; echo closed"""
 TEXTS = SIGN_IN[1:-1] + ("model",)  # settings that are text
 # a hook's type: what it needs
 HOOK_TEXTS = {"command": "command", "http": "url", "prompt": "prompt", "agent": "prompt"}
@@ -216,9 +227,9 @@ def names_in(folder):
         return []
 
 
-def programs(settings):
-    """Files that run later by a setting of yours: your command folders, what your hooks and sign-in name, git's hooks
-    folder, and dotfiles that are kept elsewhere."""
+def programs(settings, more=""):
+    """Files that run later by a setting of yours: your command folders, what your hooks and sign-in name (and the text
+    more), git's hooks folder, and dotfiles that are kept elsewhere."""
     found = [p for p in os.environ.get("PATH", "").split(":") if os.path.isabs(p)]
     for folder in ("", ".config", ".claude", ".codex", ".ssh", ".local"):
         at = os.path.join(os.path.expanduser("~"), folder)
@@ -226,7 +237,7 @@ def programs(settings):
                   and os.path.islink(os.path.join(at, n))]
     texts = [settings[k] for k in TEXTS if k in settings] + [
         h["command"] for entries in settings["hooks"].values() for e in entries for h in e["hooks"] if "command" in h]
-    for word in re.split(r"[\s;&|()<>`\"'=,]+", " ".join(texts)):
+    for word in re.split(r"[\s;&|()<>`\"'=,]+", " ".join(texts + [more])):
         p = os.path.expanduser(re.sub(r"^\$(HOME|\{HOME\})(?=/)", "~", word))
         found += [p] if "/" in p and os.path.isfile(p) else []
     hooks = lines_of(["git", "config", "--global", "--path", "core.hooksPath"])
@@ -253,9 +264,11 @@ def home_rules(cwd, out, settings):
         at = os.path.join(at, name)
     if not above:
         paths.update(p for p in (os.path.join(home, n) for n in KEPT) if cwd == p or within(p, cwd))
+        paths.update([cwd] if any(within(cwd, os.path.join(home, n)) for n in KEPT[1:]) else [])
     if way and way[0] == ".hpc-hub":
         paths.update(os.path.join(out, n) for n in names_in(out) if n not in ("proposed", "opts"))
-    paths.update(p for p in programs(settings) if within(p, cwd) and not (out and (p == out or within(out, p))))
+    paths.update(p for p in programs(settings) if (p == cwd or within(p, cwd))
+                 and not (out and (p == out or within(out, p))))
     # rules ignore case, and claude.md is Claude's answer in Ask all: only then not CLAUDE.md in every folder below
     texts = [spelled(cwd) + "/CLAUDE.md"] + ([] if out and within(out, cwd) else [spelled(cwd) + "/**/CLAUDE.md"])
     return ["Edit(%s)" % p for p in (["~/.*/**"] if above and not way else [])
@@ -264,6 +277,120 @@ def home_rules(cwd, out, settings):
 
 def within(real, folder):
     return real.startswith(os.path.realpath(folder).rstrip("/") + "/")
+
+
+def codex_text(name):
+    try:
+        with open(os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), name),
+                  encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:  # quiet: no such settings
+        return ""
+
+
+def held(cwd):
+    """For the agents that take no rules as Claude's (home_rules): whether nothing in the folder may change, as it is
+    your home folder, one above it, or one of your settings or programs; and every path that is yours to run."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    try:
+        mine = yours()
+        settings = dict(mine, hooks=hooks_of(mine))
+    except Stop:  # quiet: these agents don't read Claude's settings
+        settings = {"hooks": {}}
+    run = programs(settings, codex_text("config.toml") + " " + codex_text("hooks.json"))
+    kept = [q for n in KEPT for p in [os.path.join(home, n)] for q in (p, os.path.realpath(p))]
+    whole = cwd == home or within(home, cwd) or cwd in run or any(
+        cwd == p or within(p, cwd) or within(cwd, p) and i > 1 for i, p in enumerate(kept))  # not in KEPT[0]: its runs
+    return whole, sorted(set(run))
+
+
+def pick(why):
+    return Stop("%s. For an agent that nobody watches, pick a project folder" % why)
+
+
+def codex_program(command):
+    """The program of the Codex command in your settings: its arguments could undo what holds it here."""
+    try:
+        first = re.sub(r"^\$(HOME|\{HOME\})/", "~/", (shlex.split(command) or [""])[0])
+    except ValueError:  # quiet: a quote left open: no program can be read from it
+        first = ""
+    if "codex" not in os.path.basename(first) or re.search(r"[=$`]|^~(?!/)", first):
+        return "codex"
+    return os.path.expanduser(first)
+
+
+def codex(cwd, command, more):
+    """Start Codex where the folder is held: it reads all you can read and writes its answers' folder ($OUT) and
+    temporary files; the project too when only some paths in it are yours to run. One command tries that first.
+    A permissions profile names whole paths only, so no folder of your home can be opened for work: a new .codex or
+    CLAUDE.md in it could not be kept out. None of your Codex settings but the model count: a profile of the same name,
+    a rule, a hook or an MCP server there could reach past the sandbox."""
+    whole, run = held(cwd)
+    home = os.path.realpath(os.path.expanduser("~"))
+    out = os.path.realpath(os.environ["OUT"]) if os.environ.get("OUT") else ""
+    outs = sorted({out, os.path.abspath(os.environ["OUT"])}) if out else []  # the prompt's spelling too
+    if out and (out == home or within(home, out)):
+        raise pick("its answers would go to %s, which holds your home folder" % out)
+    conf = codex_text("config.toml")
+    own = CODEX_PROVIDER.search(conf)
+    if own:
+        raise pick("your Codex settings have %s, and none of them count in %s" % (own.group(1), cwd))
+    for name in names_in("/etc/codex"):
+        with open(os.path.join("/etc/codex", name), encoding="utf-8", errors="replace") as f:
+            if name.endswith(".toml") and "sandbox_mode" in f.read():
+                raise pick("the cluster's /etc/codex settings set sandbox_mode")
+
+    def temporary(p):
+        shut = [home] + ([cwd] if whole else [])
+        return os.path.isdir(p) and not any(p == q or within(q, p) or within(p, q) for q in shut)
+    temp = os.path.realpath(os.environ.get("TMPDIR") or "/tmp")
+    files = {":root": "read"}
+    if temporary("/tmp"):
+        files[":slash_tmp"] = "write"
+    if temporary(temp):
+        files[temp] = "write"
+    else:
+        os.environ["TMPDIR"] = "/tmp"
+    # the topmost folder on the way: one further down could be put elsewhere with the folder it is in
+    ways = [(p, max([at for at in (cwd, "/tmp", temp) if within(p, at)] or [""], key=len)) for p in run]
+    run = sorted({os.path.join(at, os.path.relpath(p, at).split("/")[0]) for p, at in ways if at})
+    if not whole:
+        files[":workspace_roots"] = {".": "write"}
+    if out:
+        files.update({p: "write" for p in outs})
+        if within(out, home) and os.path.relpath(out, home).split("/")[0] == ".hpc-hub":  # what HPC Hub has put there
+            run += [os.path.join(p, n) for p in outs for n in names_in(p) if n not in ("proposed", "opts")]
+    files.update({p: "read" for p in run})
+    text = lambda v: json.dumps(v, ensure_ascii=False)  # noqa: E731 - TOML takes JSON's strings
+    table = lambda d: "{%s}" % ",".join(  # noqa: E731
+        "%s=%s" % (text(k), table(v) if isinstance(v, dict) else text(v)) for k, v in d.items())
+    name = "hpchub_" + os.urandom(6).hex()
+    profile = ["-c", "permissions.%s={filesystem=%s,network={enabled=false}}" % (name, table(files))]
+    program = codex_program(command)
+    open_ = [out] if out else []
+    shut = [home] + ([cwd] if whole else []) + run
+    try:
+        tried = subprocess.run([program, "sandbox"] + profile + ["-P", name, "--", "sh", "-c", CODEX_LOOK, "sh",
+                                str(len(open_))] + open_ + shut, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Stop("%s can't be started (%s)" % (program, e))
+    if tried.stdout.strip() != "closed":
+        why = (tried.stderr.strip().splitlines() or ["no reason given"])[-1][:300]
+        raise pick("the sandbox of this Codex does not keep %s as it is on this node (%s)" % (cwd, why))
+    where = " and ".join(([out] if out else []) + ["the temporary folder"] + ([] if whole else [cwd]))
+    sys.stderr.write("HPC Hub: %s holds what later runs read or run, and nobody watches this one. So Codex changes "
+                     "files only in %s%s, and of your Codex settings only the model counts.%s\n" % (
+                         cwd, where, "" if whole else ", but not in " + ", ".join(p for p in run if within(p, cwd)),
+                         " To let it change your files, pick a project folder." if whole else ""))
+    sys.stderr.flush()
+    top = re.split(r"^\s*\[", conf, maxsplit=1, flags=re.M)[0]
+    model = re.search(r"^model\s*=\s*(\"[\w./:-]+\"|'[\w./:-]+')\s*(#.*)?$", top, re.M)
+    args = profile + ["-c", 'default_permissions="%s"' % name, "-c", 'approval_policy="never"']
+    args += [a for f in CODEX_OFF for a in ("-c", "features.%s=false" % f)]
+    args += ["-c", "model=" + model.group(1)] if model else []
+    os.execvp(program, [program, "--no-daemon", "exec", "--skip-git-repo-check", "--ignore-user-config",
+                        "--ignore-rules"] + args + more)
 
 
 def left_out(path, why):
@@ -492,6 +619,16 @@ def main(argv):
             mine = load(os.path.join(config_dir(), "settings.json"))  # no tools there, so no rule or hook to miss
             print(json.dumps({k: mine[k] for k in SIGN_IN if k in mine
                               and isinstance(mine[k], dict if k == "env" else str if k in TEXTS else object)}))
+        elif argv[1:2] == ["free"]:
+            cwd = os.path.realpath(os.getcwd())
+            whole, run = held(cwd)
+            here = [cwd] if whole else [p for p in run if within(p, cwd)]
+            if here and argv[2:]:
+                raise pick("nothing keeps %s from changing what later runs read or run (your dot files, the programs "
+                           "in your PATH) in %s" % (argv[2], here[0]))
+            return 1 if here else 0
+        elif argv[1:2] == ["codex"]:
+            codex(os.path.realpath(os.getcwd()), argv[2], argv[3:])
         else:
             pid = argv[2] if len(argv) > 2 and argv[2].isdigit() else str(os.getppid())
             print(make(os.path.realpath(os.getcwd()), pid, "no-trash" not in argv))

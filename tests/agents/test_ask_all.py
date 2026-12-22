@@ -35,13 +35,17 @@ def test_headless_flags():
          f'--add-dir "$OUT" --model opus --permission-mode acceptEdits {claude_note} '
          f'{" ".join(ask_all._TEXT)} < "$OUT/.p" ); }}')
     assert ask_all.headless(CODEX, AgentSettings(command="codex", effort="high"), p) == \
-        ("{ " + catalog.CODEX_NOTE_SET + 'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" '
-         f'-s workspace-write -c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; }}')
+        ("{ " + catalog.CODEX_NOTE_SET + ask_all._HELD + "if hpchub_held free </dev/null; then "
+         'codex --no-daemon exec --skip-git-repo-check --add-dir "$OUT" -s workspace-write '
+         f'-c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; else hpchub_held codex codex '
+         f'-c model_reasoning_effort=high {" ".join(catalog.CODEX_NOTE)} - < "$OUT/.p"; fi; }}')
     # the prompt on stdin, or a line naming its file: never on the command line
     assert ask_all.headless(AGY, AgentSettings(command="agy"), p) == \
-        'agy --add-dir "$OUT" --mode accept-edits -p ' + ask_all.pointer(p)
+        (f"{{ {ask_all._HELD}hpchub_held free Antigravity </dev/null && "
+         'agy --add-dir "$OUT" --mode accept-edits -p ' + ask_all.pointer(p) + "; }")
     assert ask_all.headless(CURSOR, AgentSettings(command="cursor-agent"), p) == \
-        'cursor-agent -p --trust --add-dir "$OUT" ' + ask_all.pointer(p)
+        (f"{{ {ask_all._HELD}hpchub_held free Cursor </dev/null && "
+         'cursor-agent -p --trust --add-dir "$OUT" ' + ask_all.pointer(p) + "; }")
 
 
 def test_shell_path():
@@ -71,7 +75,8 @@ def test_script_runs_with_fake_agents(tmp_path):
     (bin_dir / "codex").write_text('#!/bin/sh\necho "printed answer"\n')
     for f in bin_dir.iterdir():
         f.chmod(0o755)
-    ask = ask_all.Ask(str(tmp_path), str(tmp_path / "out"), "hi", [
+    (tmp_path / "proj").mkdir()
+    ask = ask_all.Ask(str(tmp_path / "proj"), str(tmp_path / "out"), "hi", [
         (CLAUDE, AgentSettings(command="claude")), (CODEX, AgentSettings(command="codex"))], discuss=True)
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)}
     wrote = subprocess.run(["bash", "-c", ask_all.write_command()], input=ask_all.script(ask), env=env, text=True,

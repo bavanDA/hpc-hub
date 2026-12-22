@@ -11,7 +11,7 @@ from pathlib import Path
 from ..core import hub_dir
 from ..core.config import AgentSettings
 from . import permissions
-from .catalog import AGY, CLAUDE, CLAUDE_NOTE, CLAUDE_NOTE_SET, CODEX, CODEX_NOTE, CODEX_NOTE_SET, CURSOR, Agent
+from .catalog import AGY, CLAUDE, CLAUDE_NOTE, CLAUDE_NOTE_SET, CODEX, CODEX_NOTE, CODEX_NOTE_SET, Agent
 
 
 @dataclass
@@ -101,6 +101,10 @@ AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.local.md", "AGENTS.
 HEADLESS_DENIED = tuple(f"Edit({at}/{p})" for at in (".", "**") for p in AGENT_FILES)
 HEADLESS_FILE = OWN_FOLDER_FILE.with_name("headless.py")
 HEADLESS_SETUP = _python(HEADLESS_FILE, TRASH=(permissions.FILES / "trash").read_text(encoding="utf-8"))
+# For the other agents: whether the folder is your home, or holds what later runs read or run (headless.py: held).
+# Codex then runs in a sandbox that keeps it as it is; nothing does that for Antigravity and Cursor, whose own sandbox
+# is for commands only and leaves your dot files open, so they don't start there
+_HELD = f'hpchub_held() {{ {_python(HEADLESS_FILE)} "$@"; }}; '
 _OWN = '"$hpchub_own"'  # the private folder headless.py made: settings.json, and instructions.md when there are any
 _NOT_KEPT = ("HPC Hub: Claude runs here with nobody watching: your deny rules, hooks, sign-in and CLAUDE.md "
              "count; your other allow rules, skills, plugins, MCP servers and own subagents are not used.")
@@ -143,17 +147,18 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
     base = s.command.strip() or agent.id
     stdin = f"< {prompt_file}"
     if agent is CODEX:
-        args = ["--no-daemon", "exec", "--skip-git-repo-check", "--add-dir", '"$OUT"']
-        args += ["-s", "workspace-write"]
-        if s.effort:
-            args += ["-c", shlex.quote(f"model_reasoning_effort={s.effort}")]
-        return "{ " + CODEX_NOTE_SET + " ".join([base, *args, *CODEX_NOTE, "-", stdin]) + "; }"
+        args = ["--no-daemon", "exec", "--skip-git-repo-check", "--add-dir", '"$OUT"', "-s", "workspace-write"]
+        end = ["-c", shlex.quote(f"model_reasoning_effort={s.effort}")] if s.effort else []
+        end += [*CODEX_NOTE, "-", stdin]
+        return ("{ " + CODEX_NOTE_SET + _HELD + "if hpchub_held free </dev/null; then " + " ".join([base, *args, *end])
+                + "; else " + " ".join(["hpchub_held codex", shlex.quote(base), *end]) + "; fi; }")
     # nobody is there to answer prompts: let it edit files (commands follow the cluster's allow list)
     mode = {CLAUDE: "acceptEdits", AGY: "accept-edits"}
     s = replace(s, mode=s.mode or mode.get(agent, ""))
     opts = [a for o in agent.options for a in o.args(getattr(s, o.key))]
+    alone = f"{{ {_HELD}hpchub_held free {shlex.quote(agent.name)} </dev/null && "
     if agent is AGY:  # agy's -p takes the prompt as its value, so it goes last
-        return " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(prompt_file)])
+        return alone + " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(prompt_file)]) + "; }"
     if agent is CLAUDE:  # denied: more tools it may never use (Bash, for the backup scan); tools: in place of yours
         alone = ["--setting-sources", "''", "--strict-mcp-config", "--settings", f'{_OWN}/"$hpchub_set".json',
                  "--allowedTools", HEADLESS_TOOLS if tools is None else shlex.quote(tools),
@@ -161,11 +166,7 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
         trash = tools is None and "Bash" not in denied
         line = " ".join([base, "-p", *alone, "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, *_TEXT, stdin])
         return "{ " + CLAUDE_NOTE_SET + _start(base, trash) + line + " ); }"
-    if agent is CURSOR:
-        args = ["-p", "--trust", "--add-dir", '"$OUT"']
-    else:
-        args = ["-p"]
-    return " ".join([base, *args, *opts, pointer(prompt_file)])
+    return alone + " ".join([base, "-p", "--trust", "--add-dir", '"$OUT"', *opts, pointer(prompt_file)]) + "; }"
 
 
 def round1_prompt(ask: Ask, agent: Agent) -> str:
