@@ -7059,6 +7059,9 @@
         "one": "{names} and {n} more",
         "other": "{names} and {n} more"
       },
+      "placing": "Putting files in place: {done} of {total}",
+      "stoppedAfter": "Cancelled. Already done before that: {replaced} replaced, {added} added",
+      "placingLost": "The cluster stopped answering while it put files in place ({done} of {total} so far). It may still go on, so look there before you copy again",
       "notPlaced": "Could not write {names}. {error}",
       "folderThere": "{name} is a folder there, so a file can't replace it. Pick Keep both.",
       "fileThere": "{name} is a file there, so a folder can't replace it. Pick Keep both.",

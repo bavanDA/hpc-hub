@@ -117,13 +117,18 @@ replace_file() {
 # blocked (it could not be placed).
 PLACE_SH = REPLACE_SH + r"""
 shopt -s nullglob dotglob
-declare -A A=(); OTHERS= STOPPED= NEAR=() stage=
+declare -A A=(); OTHERS= NEAR=() stage= OWN_GROUP=1
+STOPPED= LEFT=  # Stop was asked; and something was left undone by it
+TOTAL=0 DONE=0 REPLACED=0 ADDED=0
+tell() { :; }  # says how far it is, for a script whose words are read while it runs (transfer.ASIDE_SH)
+over() { :; }  # the very last
 say() { printf '%s\0%s\0' "$1" "$2"; }
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 isdir() { [ -d "$1" ] && [ ! -L "$1" ]; }
 clean() {
   trap '' TERM HUP PIPE
   chmod -R u+rwX -- "$stage" "${NEAR[@]}" 2> /dev/null; rm -rf -- "$stage" "${NEAR[@]}"
+  over
 }
 new_stage() { stage=$(mktemp -d -- "$1/.hpchub-new-XXXXXX") && trap clean EXIT; }
 # FREE: the name $2, or "name (1).ext" and so on when it is taken in the folder $1; $3: d for a folder
@@ -156,48 +161,87 @@ check() {
   elif [ -z "${A["x$3"]-$OTHERS}" ]; then say taken "$3"; UNANSWERED=1
   fi
 }
+# what the folder $1 gives to files made in it: its group (setgid) and its default access list
+passes_on() {
+  local m g
+  read -r m g < <(stat -L -c '%a %g' -- "$1")
+  case $m in [2367]???) printf 'g%s ' "$g";; esac
+  getfattr --absolute-names -d -m '^system.posix_acl_default$' -e hex -- "$1" 2> /dev/null | tail -n +2
+}
+# NEAR_IN: a hidden folder in the folder $1 for what is new in it, when moving it there from $stage wouldn't do: $1 is a
+# link, maybe to another disk (a move is a copy then), or gives its files another group or access list
+near() {
+  local to
+  NEAR_IN=
+  if [ ! -L "$1" ]; then
+    [ -n "${GIVES+x}" ] || GIVES=$(passes_on "$stage")
+    to=$(passes_on "$1")
+    [ "$to" != "$GIVES" ] && [ -n "$to$OWN_GROUP" ] || return 0
+  fi
+  NEAR_IN=$(mktemp -d -- "$1/.hpchub-new-XXXXXX") && NEAR+=("$NEAR_IN")
+}
+# put what is in the folder $1 into the folder $2
+put_all() {
+  local e n in=
+  [ -w "$1" ] && [ -x "$1" ] || chmod u+rwx -- "$1"  # moving out of a folder writes in it
+  for e in "$1"/*; do
+    n=${e##*/}
+    if [ -n "$STOPPED" ]; then LEFT=1; return 0; fi
+    if ! there "$2/$n"; then
+      if [ -z "$in" ]; then near "$2" || { say blocked "$3/$n"; continue; }; in=${NEAR_IN:--}; fi
+      if [ "$in" != - ]; then  # made there, so it gets what a file made there gets
+        cp -r --preserve=timestamps -- "$e" "$in/$n" || { [ -n "$STOPPED" ] || say blocked "$3/$n"; continue; }
+        e=$in/$n
+      fi
+    fi
+    put "$e" "$2/$n" "$3/$n"
+  done
+}
 put() {
-  local e n kind= answer from=$1
-  [ -z "$STOPPED" ] || return 0
+  if [ -n "$STOPPED" ]; then LEFT=1; return 0; fi
+  if isdir "$1" && [ -d "$2" ] && [ "${A["x$3"]-}" != keep ]; then put_all "$@"; return 0; fi
+  put_one "$@"; DONE=$((DONE + 1)); tell
+}
+put_one() {
+  local kind= answer
   if ! there "$2"; then
-    mv_new "$1" "$2" && return 0
+    if mv_new "$1" "$2"; then ADDED=$((ADDED + 1)); return 0; fi
     there "$2" || { say blocked "$3"; return 0; }  # else: it came meanwhile
   fi
   answer=${A["x$3"]-$OTHERS}
   if isdir "$1"; then
     kind=d
-    if [ -d "$2" ] && [ "${A["x$3"]-}" != keep ]; then
-      if [ -L "$2" ]; then  # it may lead to another disk, where a move is a copy: that one is made aside too
-        from=$(mktemp -d -- "$2/.hpchub-new-XXXXXX") && NEAR+=("$from") && cp -a -- "$1" "$from/in" ||
-          { say blocked "$3"; return 0; }
-        from=$from/in
-      fi
-      [ -w "$from" ] && [ -x "$from" ] || chmod u+rwx -- "$from"  # moving out of a folder writes in it
-      for e in "$from"/*; do n=${e##*/}; put "$e" "$2/$n" "$3/$n"; done; return 0
-    fi
+    if [ -d "$2" ] && [ "${A["x$3"]-}" != keep ]; then put_all "$@"; return 0; fi
   fi
   case $answer in
     skip) ;;
     keep)
       while :; do
         free_name "${2%/*}" "${2##*/}" "$kind"
-        mv_new "$1" "${2%/*}/$FREE" && return 0
+        if mv_new "$1" "${2%/*}/$FREE"; then ADDED=$((ADDED + 1)); return 0; fi
         there "${2%/*}/$FREE" || { say blocked "$3"; return 0; }
       done;;
     replace)
       if [ "$kind" = d ] || [ -d "$2" ]; then say blocked "$3"  # a file never replaces a whole folder, nor back
-      elif [ -L "$1" ]; then mv -fT -- "$1" "$2" || say blocked "$3"
+      elif [ -L "$1" ]; then mv -fT -- "$1" "$2" && REPLACED=$((REPLACED + 1)) || say blocked "$3"
       elif cmp -s -- "$1" "$2"; then touch -r "$1" -- "$2" 2> /dev/null; :
-      elif replace_file "$2" "$1"; then touch -r "$1" -- "$2" 2> /dev/null; :
+      elif replace_file "$2" "$1"; then REPLACED=$((REPLACED + 1)); touch -r "$1" -- "$2" 2> /dev/null; :
       else say blocked "$3"; fi;;
     *) say taken "$3";;
   esac
 }
+# count into TOTAL what `put $1 $2` will go through: a folder that is new there goes in one step
+count() {
+  local e
+  if isdir "$1" && [ -d "$2" ]; then for e in "$1"/*; do count "$e" "$2/${e##*/}"; done
+  else TOTAL=$((TOTAL + 1)); fi
+}
 # put $1 at $2 with the one answer $4 for it and everything in it; without an answer only as a new name
 place() {
   there "$1" || { say blocked "$3"; return 0; }
+  if [ -n "$STOPPED" ]; then LEFT=1; return 0; fi
   OTHERS=$4; [ "$4" != keep ] || A["x$3"]=keep
-  if [ -n "$4" ]; then put "$1" "$2" "$3"
+  if [ -n "$4" ]; then count "$1" "$2"; tell; put "$1" "$2" "$3"
   elif ! mv_new "$1" "$2"; then
     if there "$2"; then say taken "$3"; else say blocked "$3"; fi
   fi
