@@ -370,11 +370,11 @@ class Vpn:
                     if self.sms_sent:  # a VPN without a menu fails on "sms": the session signs in again with a code
                         return None
                     no = [why for line in message.splitlines() if (why := duo_said_no(line))]
-                    # Duo said no in its own words, after the right password: it is kept. Without them the password
-                    # asked again may be the password refused (a server that asks Duo even after a wrong one)
-                    if no:
-                        raise VpnError(t("backend.connect.duoTooSlow") if no and no[-1] == "timeout"
+                    if no:  # Duo said no in its own words, after the right password: it is kept
+                        raise VpnError(t("backend.connect.duoTooSlow") if no[-1] == "timeout"
                                        else t("backend.vpn.duoDenied"))
+                    if asked[prompts.DUO]:  # no word from Duo: its no, or a password refused by a server that asks
+                        raise VpnError(t("backend.vpn.duoOrPassword"))  # Duo even after a wrong one: neither blamed
                     self.password_refused = True
                     raise VpnError(t("backend.vpn.rejectedPassword"))
                 if callable(password):  # asked only now that the VPN wants it (Remember password off)

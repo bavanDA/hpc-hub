@@ -61,7 +61,7 @@ socket; and for the app's sign-in page on Windows and macOS (the session's `web_
 | `test_a_sign_in_window_that_cant_start_ends_the_sign_in_within_a_minute` | "Failed to spawn ... browser" ends openconnect at once and the app's own page takes over |
 | `test_the_apps_own_sign_in_page_signs_in_where_openconnect_cant`, `test_a_gateway_that_answers_302_hands_the_sign_in_to_another_host` | `vpn_sso.parse_session` also takes `Set-Cookie: webvpn=` |
 | `test_duo_saying_the_account_is_disabled_is_not_a_wrong_password` | The SSH master runs `ssh -v` and keeps the server's keyboard-interactive words (`core/ssh.py said_by_server`) |
-| `test_a_denied_push_is_not_called_a_wrong_password` | The password asked again after Duo's question is Duo's no (duoDenied); the password is kept |
+| `test_a_denied_push_is_not_called_a_wrong_password` | Duo's own words make it Duo's no (duoDenied); without them neither Duo nor the password is blamed (duoOrPassword). The password is kept |
 
 ## Run it
 

@@ -82,6 +82,21 @@ def duo_said_no(line: str) -> str:
     return next((why for words, why in DUO_NO.items() if words in low), "")
 
 
+# pam_duo's words as it sends a push or a call by itself (its autopush setting), with no question
+DUO_SENDS = ("autopushing login request", "calling your phone")
+
+
+def duo_sends(line: str) -> bool:
+    low = line.lower()
+    return any(words in low for words in DUO_SENDS)
+
+
+def duo_or_password_message(cfg: ClusterConfig) -> str:
+    """Refused after Duo with no word from Duo: a push that wasn't approved, or a password refused by a cluster that
+    asks Duo even after a wrong one. It can't be told which, so neither is blamed."""
+    return t("backend.connect.duoOrPassword", name=cfg.name)
+
+
 def duo_denied_message(cfg: ClusterConfig) -> str:
     """The password was right (Duo only asks after it), and then Duo said no: the push was denied or not approved."""
     return t("backend.connect.duoDenied", name=cfg.name)
