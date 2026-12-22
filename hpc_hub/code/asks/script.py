@@ -41,7 +41,9 @@ def script(a: Ask, agent_cmd: str) -> str:
         ANSWERS,
         f'HPCHUB_RUN="$HOME"/{ROOT}/{a.id}',
         'OUT=$HPCHUB_RUN/agent',
-        'state() { printf %s "$1" > "$HPCHUB_RUN/state.tmp" && mv -f "$HPCHUB_RUN/state.tmp" "$HPCHUB_RUN/state"; }',
+        # where nothing new can be written in the folder, the file that is there is written over
+        'state() { { printf %s "$1" > "$HPCHUB_RUN/state.tmp" && mv -f "$HPCHUB_RUN/state.tmp" "$HPCHUB_RUN/state"; } '
+        '2> /dev/null || printf %s "$1" > "$HPCHUB_RUN/state"; }',
         f"FILE={_path_word(a.path)}",
         'DIR=$(dirname -- "$FILE")',
         'ROOT=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || ROOT=$(cd -- "$DIR" 2>/dev/null && pwd -P)',
@@ -61,13 +63,18 @@ def script(a: Ask, agent_cmd: str) -> str:
         f'printf "%s\\n" "$P" > {PROMPT}',
         '[ -f "$HPCHUB_RUN/cancelled" ] && { state cancelled; exit 0; }',
         'state running',
+        ': > "$HPCHUB_RUN/after.log"',
         # its own process group, so cancel stops the agent and everything it started, and this script goes on
         'S=; command -v setsid > /dev/null && S=setsid',
         f'$S bash -c {shlex.quote(agent_cmd)} > "$HPCHUB_RUN/log" 2>&1 < /dev/null &',
         'echo $! > "$HPCHUB_RUN/pid"; wait $!; rc=$?',
         # its answer and proposals; files it changed in place anyway: the asked one, and in a git repository those
-        # that were clean before (so HEAD is what they were)
-        'hpchub_answers after "$HPCHUB_RUN" "$OUT" 2> "$HPCHUB_RUN/after.log"',
+        # that were clean before (so the last commit is what they were). What can't be kept isn't put back
+        'if ! hpchub_answers after "$HPCHUB_RUN" "$OUT" 2> "$HPCHUB_RUN/after.log"; then',
+        '  rc=1; tail -n 1 "$HPCHUB_RUN/after.log" >> "$HPCHUB_RUN/log"',
+        '  echo "HPC Hub could not keep what the agent left (is your disk full?). Files it changed may still be as it '
+        'left them; its own folder is $OUT" >> "$HPCHUB_RUN/log"',
+        'fi',
         '[ -s "$HPCHUB_RUN/answer.md" ] || tail -c 20000 "$HPCHUB_RUN/log" > "$HPCHUB_RUN/answer.md"',
         '[ -f "$HPCHUB_RUN/cancelled" ] && { state cancelled; exit 0; }',
         'if [ $rc = 0 ]; then state done; else state failed; fi',

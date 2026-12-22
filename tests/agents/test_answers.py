@@ -1,6 +1,7 @@
 """guard_files/answers.py: how what an agent wrote in its own folder comes to HPC Hub, and how HPC Hub writes in a
 folder of yours after the agent ran. Run with python3 -I as on the cluster, in folders of the test."""
 
+import importlib.util
 import json
 import os
 import shutil
@@ -222,6 +223,228 @@ def test_when_gits_settings_changed_git_is_not_asked(places):
     assert helper("after", hub, out).returncode == 0
     assert "git's settings" in (hub / "notes").read_text()
     assert (root / "a.py").read_text() == "x = 1\n" and (root / "b.py").read_text() == "x = 2\n"
+
+
+# -- a code ask in a git repository: the other files -----------------------------------------------------------------
+@pytest.fixture
+def repo(places):
+    """a.py is the asked one; run(commands) is the agent: what HPC Hub notes afterwards."""
+    if not shutil.which("git"):
+        pytest.skip("needs git")
+    out, hub, _ = places
+    root = out.with_name("proj")
+    (root / "src").mkdir(parents=True)
+    (root / "ign").mkdir()
+    for name, text in (("a.py", "x = 1\n"), ("src/b.py", "y = 1\n"), ("run.sh", "true\n"), ("n.nb", "cell OUTPUT\n"),
+                       (".gitignore", "ign/\n*.o\n"), (".gitattributes", "*.nb filter=strip\n"), ("ign/x", "mine\n")):
+        (root / name).write_text(text)
+    os.chmod(root / "run.sh", 0o750)
+    (root / "to").symlink_to("src")
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=jdoe", "-c", "user.email=jdoe@example.com", *args],
+                       check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "filter.strip.clean", f"touch '{root.parent}/ran'; sed s/OUTPUT/-/")
+    git("add", ".")
+    git("commit", "-qm", "start")
+    (root / "yours.txt").write_text("not in git\n")
+
+    def run(commands, before=""):
+        subprocess.run(["bash", "-ec", before or ":"], cwd=root, check=True, timeout=60)
+        assert helper("before", hub, root, root / "a.py", "a.py").returncode == 0
+        (root.parent / "ran").unlink(missing_ok=True)
+        subprocess.run(["bash", "-ec", commands], cwd=root, check=True, timeout=60)
+        res = helper("after", hub, out)
+        assert res.returncode == 0, res.stderr
+        assert not (root.parent / "ran").exists()  # no program of git's settings was started
+        return (hub / "notes").read_text() if (hub / "notes").exists() else ""
+
+    return root, run, git
+
+
+def put_back(hub):
+    return sorted((hub / "put_back").read_text().splitlines()) if (hub / "put_back").exists() else []
+
+
+def test_other_files_are_put_back_as_they_were(places, repo):
+    _, hub, _ = places
+    root, run, _ = repo
+    assert run("echo 'y = 2' > src/b.py; chmod 644 run.sh; echo new > src/new.py; ln -sfn ign to; "
+               "echo more >> n.nb; echo changed > yours.txt") == ""
+    assert put_back(hub) == ["n.nb", "run.sh", "src/b.py", "src/new.py", "to"]
+    assert (root / "src" / "b.py").read_text() == "y = 1\n" and not (root / "src" / "new.py").exists()
+    assert (root / "run.sh").stat().st_mode & 0o777 == 0o750 and os.readlink(root / "to") == "src"
+    assert (root / "n.nb").read_text() == "cell OUTPUT\n"  # yours, not the text git keeps of it
+    assert (root / "yours.txt").read_text() == "changed\n"
+    for name, was, now in (("src/b.py", "y = 1\n", "y = 2\n"), ("n.nb", "cell OUTPUT\n", "cell OUTPUT\nmore\n")):
+        assert (hub / "snapshot" / name).read_text() == was and (hub / "proposed" / name).read_text() == now
+    assert (hub / "proposed" / "src" / "new.py").read_text() == "new\n"
+
+
+def test_a_file_only_written_again_is_left_alone(places, repo):
+    _, hub, _ = places
+    root, run, _ = repo
+    was = (root / "src" / "b.py").stat().st_ino
+    assert run("touch src/b.py n.nb run.sh; echo 'y = 1' > src/b.py") == "" and put_back(hub) == []
+    assert (root / "src" / "b.py").stat().st_ino == was and not (hub / "proposed").exists()
+
+
+def test_a_removed_folder_comes_back(places, repo):
+    _, hub, _ = places
+    root, run, _ = repo
+    run("mv src src2; ln -s src2 src")
+    assert (root / "src" / "b.py").read_text() == "y = 1\n" and not (root / "src").is_symlink()
+    assert not (root / "src2" / "b.py").exists()
+
+
+def test_what_you_had_changed_yourself_stays(places, repo):
+    _, hub, _ = places
+    root, run, _ = repo
+    assert run("echo 'y = 3' > src/b.py", before="echo 'y = 2' > src/b.py") == ""
+    assert (root / "src" / "b.py").read_text() == "y = 3\n" and put_back(hub) == []
+
+
+def test_ignored_files_of_yours_stay_when_gitignore_changes(places, repo):
+    _, hub, _ = places
+    root, run, _ = repo
+    run("echo > .gitignore; echo 2 > ign/x", before="echo 1 > c.o")
+    assert (root / "ign" / "x").exists() and (root / "c.o").exists()
+    assert (root / ".gitignore").read_text() == "ign/\n*.o\n" and put_back(hub) == [".gitignore"]
+
+
+def test_a_commit_made_during_the_run_stays(places, repo):
+    _, hub, _ = places
+    root, run, _ = repo
+    git = "git -c filter.strip.clean=cat -c user.name=jdoe -c user.email=jdoe@example.com"
+    notes = run(f"echo 'y = 2' > src/b.py; echo z > z.py; {git} add src/b.py z.py; {git} commit -qm two")
+    assert notes == "" and put_back(hub) == []
+    assert (root / "src" / "b.py").read_text() == "y = 2\n" and (root / "z.py").exists()
+
+
+BIG = "head -c 21000000 /dev/zero > "
+
+
+@pytest.mark.parametrize("name", ["a.py", "src/b.py", "new.bin"])
+def test_a_text_that_cant_be_kept_stays_where_it_is(places, repo, name):
+    _, hub, _ = places
+    root, run, _ = repo
+    notes = run(f"{BIG}{name}; echo 2 > run.sh")
+    assert f"could not put {name} back, so it is as the agent left it" in notes
+    assert (root / name).stat().st_size == 21000000
+    assert put_back(hub) == ["run.sh"] and (root / "run.sh").read_text() == "true\n"
+
+
+def test_after_too_many_proposals_a_changed_file_stays(places, repo):
+    out, hub, _ = places
+    root, run, _ = repo
+    (out / "proposed").mkdir()
+    for i in range(2060):
+        (out / "proposed" / str(i)).write_text("1\n")
+    notes = run("echo 'x = 2' > a.py; echo 'y = 2' > src/b.py")
+    assert (root / "a.py").read_text() == "x = 2\n" and (root / "src" / "b.py").read_text() == "y = 2\n"
+    assert "could not put a.py back" in notes and "could not put src/b.py back" in notes
+    assert notes.splitlines()[-1].endswith("more like these.")
+
+
+def test_a_second_text_of_the_same_file_is_kept_too(places, repo):
+    out, hub, _ = places
+    root, run, _ = repo
+    notes = run(f"mkdir '{out}/proposed'; echo 'x = 2' > '{out}/proposed/a.py'; echo 'x = 3' > a.py")
+    assert (hub / "proposed" / "a.py").read_text() == "x = 2\n" and (hub / "changed" / "a.py").read_text() == "x = 3\n"
+    assert "changed/a.py" in notes and (root / "a.py").read_text() == "x = 1\n"
+
+
+def test_the_texts_from_before_have_a_limit_too(places, repo):
+    _, hub, _ = places
+    root, run, git = repo
+    for i in range(4):
+        (root / f"big{i}").write_bytes(bytes([i]) * 6000000)
+    git("add", ".")
+    git("commit", "-qm", "big")
+    notes = run("for i in 0 1 2 3; do echo small > big$i; done")
+    assert put_back(hub) == ["big0", "big1", "big2"] and "could not put big3 back" in notes
+    assert (root / "big3").read_text() == "small\n"
+    assert sum(f.stat().st_size for f in (hub / "snapshot").rglob("*") if f.is_file()) <= 20 * 1024 * 1024
+
+
+def test_a_folder_that_cant_be_read_leaves_the_others(places, repo):
+    out, hub, _ = places
+    _, run, _ = repo
+    if os.getuid() == 0:
+        pytest.skip("root reads every folder")
+    notes = run(f"mkdir -p '{out}/proposed/b'; cd '{out}/proposed'; echo 1 > a; echo 1 > c; chmod 0 b")
+    os.chmod(out / "proposed" / "b", 0o700)
+    assert sorted(f.name for f in (hub / "proposed").iterdir()) == ["a", "c"] and "proposed in b/ is left out" in notes
+
+
+@pytest.mark.parametrize("instead", ["a link", "nothing"])
+def test_without_the_agents_folder_the_files_are_still_put_back(places, repo, instead):
+    out, hub, elsewhere = places
+    root, run, _ = repo
+    link = f"; ln -s '{elsewhere}' '{out}'" if instead == "a link" else ""
+    notes = run(f"echo 'x = 2' > a.py; echo 'y = 2' > src/b.py; mv '{out}' '{out}.moved'{link}")
+    assert put_back(hub) == ["a.py", "src/b.py"] and "isn't a folder any more" in notes and as_it_was(elsewhere)
+    assert (root / "a.py").read_text() == "x = 1\n"
+
+
+def test_a_name_that_goes_away_while_it_is_looked_at(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("answers", ask_all.ANSWERS_FILE)
+    answers = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(answers)
+    (tmp_path / "x").symlink_to("nothing")
+    seen, look = [], answers.look
+    monkeypatch.setattr(answers, "look", lambda at, name: None if seen else seen.append(1) or look(at, name))
+    with pytest.raises(answers.No, match="plain file"):
+        answers.plain(answers.opened(str(tmp_path)), "x")
+
+
+def test_a_file_put_back_has_its_group(places, repo):
+    _, hub, _ = places
+    root, run, _ = repo
+    others = [g for g in os.getgroups() if g != os.getgid()]
+    if not others:
+        pytest.skip("needs a second group")
+    for name in ("a.py", "src/b.py"):
+        os.chown(root / name, -1, others[0])
+        os.chmod(root / name, 0o660)
+    run("for f in a.py src/b.py; do unlink $f; echo 2 > $f; done")
+    for name in ("a.py", "src/b.py"):
+        st = (root / name).stat()
+        assert (st.st_gid, st.st_mode & 0o777) == (others[0], 0o660)
+
+
+def test_a_group_you_arent_in_any_more_leaves_no_rights_to_another(places, ask):
+    _, hub, _ = places
+    root, after = ask
+    kept = json.loads((hub / "before.json").read_text())
+    kept["file"].update(gid=0, mode=0o660)
+    (hub / "before.json").write_text(json.dumps(kept))
+    if os.getuid() == 0 or 0 in os.getgroups():
+        pytest.skip("needs a group that isn't yours")
+    (root / "src" / "a.py").write_text("x = 2\n")
+    after()
+    assert (root / "src" / "a.py").read_text() == "x = 1\n" and (root / "src" / "a.py").stat().st_mode & 0o777 == 0o600
+
+
+def test_an_ask_that_cant_keep_its_answer_fails(tmp_path):
+    """HPC Hub's folder takes no new files at the end: said, and nothing the agent wrote is thrown away."""
+    if os.getuid() == 0:
+        pytest.skip("root writes in every folder")
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "a.py").write_text("x = 1\n")
+    a = asks.Ask(id="20261101-120000-abcd", agent="claude", agent_name="Claude", kind="explain", path="~/p/a.py")
+    env = {"HOME": str(tmp_path), "PATH": os.pathsep.join([*GNU_PATH, "/usr/bin", "/bin"])}
+    agent = 'echo "x = 2" > a.py; chmod 500 "$HPCHUB_RUN"'
+    subprocess.run(["bash", "-c", asks.start_command(a, asks.run_line(a))], input=asks.script(a, agent), text=True,
+                   env=env, cwd=tmp_path, capture_output=True, timeout=60)
+    folder = tmp_path / ".hpc-hub" / "asks" / a.id
+    os.chmod(folder, 0o700)
+    assert (folder / "state").read_text() == "failed"
+    assert "could not keep what the agent left" in (folder / "log").read_text()
+    assert (tmp_path / "p" / "a.py").read_text() == "x = 2\n"
+    assert (folder / "snapshot" / "a.py").read_text() == "x = 1\n"
 
 
 # -- the scripts -----------------------------------------------------------------------------------------------------

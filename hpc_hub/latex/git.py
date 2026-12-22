@@ -2,6 +2,7 @@ import secrets
 import shlex
 from dataclasses import dataclass, field
 
+from ..core import git_look
 from ..core.ssh import SshMaster
 from ..core.text import t
 from . import built
@@ -186,7 +187,8 @@ def info(ssh: SshMaster, folder: str) -> RepoInfo:
     script = (f"{G} rev-parse --show-toplevel || exit 3; echo {sep}; "
               f"{G} branch --show-current; echo {sep}; "
               f"{G} remote -v; echo {sep}; "
-              f"{G} status --porcelain -z; echo {sep}; "
+              f"{ENV} {git_look.LOOK} {shlex.quote(folder)} status --porcelain {git_look.NOT_IN_SUBMODULES} -z; "
+              f"echo {sep}; "
               f"{G} log --date=short --pretty=format:{shlex.quote(m.fmt(LOG_FORMAT))} -n 200"
               " 2>/dev/null; true")  # a new repository has no commits yet: no history, not an error
     res = ssh.run(script, timeout=60)

@@ -3,9 +3,10 @@
 import posixpath
 import shlex
 
+from ...core import git_look
 from ...core.ssh import SshMaster
 from ...files import remote_fs
-from ..git import names
+from ..git import ENV, names
 from ..git_shell import g, marks, run
 from .record import load
 from .spots import blocks
@@ -18,7 +19,8 @@ def status(ssh: SshMaster, folder: str) -> dict | None:
         return None
     root, G = st["root"], g(st["root"])
     if st["stage"] == "pull":
-        files = names(run(ssh, f"{G} diff --name-only --diff-filter=U"))
+        files = names(run(ssh, f"{ENV} {git_look.LOOK} {shlex.quote(root)} diff {git_look.NOT_IN_SUBMODULES} "
+                               "--name-only --diff-filter=U"))
     else:
         files = st.get("files", [])
     m = marks()

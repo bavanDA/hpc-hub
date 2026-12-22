@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from .model import ROOT, check_id
 
-MAX_RESULT = 20 * 1024 * 1024  # bytes of results fetched back
+MAX_RESULT = 64 * 1024 * 1024  # bytes fetched back: answers.py keeps 20 MB of new texts, 20 MB of those from before
 KEPT = ("state", "root", "log", "answer.md", "put_back", "notes", "snapshot", "proposed")  # as an older ask's too
 
 
