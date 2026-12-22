@@ -144,8 +144,11 @@ jobs:
           FILES: ${{ needs.targets.outputs.ts }}
         working-directory: app
         run: |
+          # tests that read a source file's text get it from this copy, not with the mutants in it (vitest.config.mjs)
+          export MUTATION_SOURCES="$RUNNER_TEMP/app-src"
+          cp -R src "$MUTATION_SOURCES"
           code=0
-          .stryker-ci/node_modules/.bin/stryker run --testRunner vitest --inPlace --mutate "$FILES" \
+          .stryker-ci/node_modules/.bin/stryker run .stryker-ci/stryker.config.json --inPlace --mutate "$FILES" \
             --tempDirName "$RUNNER_TEMP/stryker-tmp" --reporters clear-text,json --concurrency 2 || code=$?
           echo "$code" > "$RUNNER_TEMP/stryker-exit"  # the summary tells a finished run from one that wasn't
       - if: always()

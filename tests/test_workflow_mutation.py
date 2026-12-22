@@ -490,6 +490,24 @@ def test_strykers_backup_of_app_is_outside_app():
     assert '--tempDirName "$RUNNER_TEMP/stryker-tmp"' in run
 
 
+def test_tests_that_read_a_source_files_text_get_it_without_the_mutants():
+    """Many app tests read a file's text (?raw). Stryker writes its mutants into that same file, so for a pull request
+    that changed ChatView.tsx they failed in its first run and no mutant was tested (PRs #90 and #91)."""
+    run = code(job("typescript"))
+    copy, stryker = run.index('cp -R src "$MUTATION_SOURCES"'), run.index("/stryker run")
+    assert run.index('export MUTATION_SOURCES="$RUNNER_TEMP/app-src"') < copy < stryker  # before any mutant is written
+    assert "stryker run .stryker-ci/stryker.config.json --inPlace" in run
+    folder = Path(__file__).resolve().parents[1] / ".github" / "ci" / "mutation"
+    config = json.loads((folder / "stryker.config.json").read_text(encoding="utf-8"))
+    assert config == {"testRunner": "vitest", "vitest": {"configFile": ".stryker-ci/vitest.config.mjs"}}
+    vitest = (folder / "vitest.config.mjs").read_text(encoding="utf-8")
+    assert "import app from '../vite.config.ts'" in vitest and "asCheckedOut(id, copy, SRC)" in vitest
+    # app/mutation.test.ts calls it: the same file, copied into app/.stryker-ci with the config
+    assert "from './as-checked-out.mts'" in vitest and (folder / "as-checked-out.mts").is_file()
+    app = Path(__file__).resolve().parents[1] / "app" / "mutation.test.ts"
+    assert "from '../.github/ci/mutation/as-checked-out.mts'" in app.read_text(encoding="utf-8")
+
+
 def test_each_mutant_runs_in_a_fresh_process_of_a_fork_server(repository):
     """forkserver: stats, the clean run and each mutant run in a new child of a process that never ran a test, so no
     run inherits what an earlier one left in memory (mutmut's default, fork, runs the stats and clean runs in its own
