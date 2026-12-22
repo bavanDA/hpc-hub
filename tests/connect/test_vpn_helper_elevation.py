@@ -528,7 +528,11 @@ def test_windows_stops_waiting_for_a_step_that_doesnt_end():
     started = time.monotonic()
     code, said = vpn_helper._run_as_admin_windows(sys32 + "\\ping.exe", "-n 9 127.0.0.1", seconds=1)
     assert code == vpn_helper.TIMED_OUT and "1 second" in said and time.monotonic() - started < 7
-    assert vpn_helper._run_as_admin_windows(sys32 + "\\cmd.exe", "/d /c exit 7") == (7, "")
+    # until it ends, another one isn't started beside it
+    assert vpn_helper._run_as_admin_windows(sys32 + "\\cmd.exe", "/d /c exit 7")[0] == vpn_helper.TIMED_OUT
+    while (ended := vpn_helper._run_as_admin_windows(sys32 + "\\cmd.exe", "/d /c exit 7")) != (7, ""):
+        assert ended[0] == vpn_helper.TIMED_OUT and time.monotonic() - started < 60
+        time.sleep(0.5)
 
 
 # -- folders left by a setup that was stopped --------------------------------------------------------------------
@@ -555,7 +559,9 @@ def test_folders_a_stopped_setup_left_are_found(tmp_path, monkeypatch, windows):
     _left(tmp_path, f"HPC Hub VPN setup.{run[::-1]}", old=False)
     (tmp_path / f"HPC Hub VPN setup.{run[1:]}0").write_text("a file")
     if sys.platform != "win32":
-        (tmp_path / f"HPC Hub VPN setup.{run[2:]}00").symlink_to(mine)
+        link = tmp_path / f"HPC Hub VPN setup.{run[2:]}00"
+        link.symlink_to(mine)
+        os.utime(link, (time.time() - 3600,) * 2, follow_symlinks=False)  # old too, so its age isn't what hides it
     assert vpn_helper.setups_left() == [mine]
     monkeypatch.setattr(vpn_helper, "_program_files", lambda: str(tmp_path / "missing"))
     monkeypatch.setattr(vpn_helper, "STAGE_MACOS", str(tmp_path / "missing" / "x.XXXXXX"))
@@ -603,8 +609,11 @@ def test_reset_says_it_asks_for_permission_before_it_does(monkeypatch):
     monkeypatch.setattr(reset, "remove_vpn_setups", lambda log: calls.append("setups"))
     monkeypatch.setattr(reset, "forget_logins", lambda ids: calls.append("logins") or 3)
     monkeypatch.setattr(reset, "after_quit", lambda *a, **k: calls.append("quit"))
-    assert methods.reset_app() == {"logins": 3}
+    assert methods.reset_app(asked=True) == {"logins": 3}
     assert calls == ["setups", "logins", "quit"]
+    calls.clear()
+    assert methods.reset_app() == {"logins": 3}  # the question came without the note: no prompt out of nowhere
+    assert calls == ["logins", "quit"]
 
 
 # -- before any prompt ----------------------------------------------------------------------------------------
@@ -726,18 +735,35 @@ def test_macos_never_shows_a_second_prompt_while_one_is_open(shipped, monkeypatc
     assert len(started) == 2
 
 
-def test_windows_waits_for_the_elevated_step_only_so_long(monkeypatch):
-    """The prompt has been answered when the wait starts: a step that never ends holds up no later setup or Reset."""
+def test_windows_waits_only_so_long_and_starts_no_second_step_beside_the_first(monkeypatch):
+    """The prompt has been answered when the wait starts. A step still there at the limit holds the lock no longer, but
+    until it ends another setup, or Reset, says so at once: both would replace the same service and folder."""
     import ctypes
     from types import SimpleNamespace as Fake
-    waits, closed = [], []
-    kernel = Fake(WaitForSingleObject=lambda h, ms: waits.append(ms) or 0x102, CloseHandle=closed.append,
-                  GetExitCodeProcess=lambda h, code: pytest.fail("it hasn't ended"))
-    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: Fake(ShellExecuteExW=lambda info: 1), raising=False)
+    waits, closed, started, running = [], [], [], {77}
+
+    def start(info):
+        info._obj.hProcess = 77 + len(started)
+        started.append(info)
+        return 1
+
+    def wait(handle, ms):
+        waits.append((handle, ms))
+        return 0x102 if handle in running else 0
+
+    kernel = Fake(WaitForSingleObject=wait, CloseHandle=closed.append, GetExitCodeProcess=lambda h, code: 1)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: Fake(ShellExecuteExW=start), raising=False)
     monkeypatch.setattr(ctypes, "windll", Fake(kernel32=kernel), raising=False)
+    monkeypatch.setattr(vpn_helper, "_waiting_windows", None, raising=False)
     code, said = vpn_helper._run_as_admin_windows("cmd.exe", "/c")
-    assert waits == [vpn_helper.ELEVATED_SECONDS * 1000]
-    assert code == vpn_helper.TIMED_OUT and "300 seconds" in said and len(closed) == 1
+    assert waits == [(77, vpn_helper.ELEVATED_SECONDS * 1000)]
+    assert code == vpn_helper.TIMED_OUT and "300 seconds" in said
+    code, said = vpn_helper._run_as_admin_windows("cmd.exe", "/c")
+    assert code == vpn_helper.TIMED_OUT and "still runs" in said
+    assert len(started) == 1 and waits[-1] == (77, 0), "no second prompt, and no second wait"
+    running.clear()
+    assert vpn_helper._run_as_admin_windows("cmd.exe", "/c") == (0, "")
+    assert len(started) == 2 and closed == [77, 78]
 
 
 def test_the_built_in_sha256_is_empty_in_the_source_and_written_by_the_build():
