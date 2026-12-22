@@ -19,10 +19,12 @@ vi.mock('../../rpc', () => ({
   }),
 }))
 
+import { call } from '../../rpc'
+import { getFile, isDirty, openFile, replaceText, saveFile, setText } from './store'
+import { undoAgentChange } from './watch'
+
 describe('saving a CRLF file from the app', () => {
   it('sends the line ends it was opened with, from Save and from Undo', async () => {
-    const { openFile, saveFile, setText, getFile } = await import('./store')
-    const { undoAgentChange } = await import('./watch')
     await openFile('wulver', '/home/jdoe/run.bat')
     const key = 'wulver:/home/jdoe/run.bat'
     expect(getFile(key)!.eol).toBe('crlf')
@@ -35,8 +37,6 @@ describe('saving a CRLF file from the app', () => {
 
 describe('a file with mixed line ends in the Code page', () => {
   it('keeps the ends of the lines you did not touch, also when text comes from a diff', async () => {
-    const { openFile, saveFile, setText, replaceText, getFile, isDirty } = await import('./store')
-    const { call } = await import('../../rpc')
     vi.mocked(call).mockResolvedValueOnce({ path: '/h/mix.txt', text: 'a\r\nb\nc\r\n', sha: 's', mtime: 1, size: 9,
       eol: 'lf', writable: true, readonly_reason: '', lossy: false })
     await openFile('wulver', '/h/mix.txt')
@@ -50,7 +50,6 @@ describe('a file with mixed line ends in the Code page', () => {
     expect(getFile(key)!.text).toBe('a\r\nb\nD\r\n')
   })
   it('starts a second save from the version the first one made', async () => {
-    const { openFile, saveFile, setText } = await import('./store')
     await openFile('wulver', '/h/b.sh')
     const key = 'wulver:/h/b.sh'
     setText(key, 'echo 2\n')

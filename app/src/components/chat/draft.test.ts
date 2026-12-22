@@ -2,6 +2,7 @@
 // command from the / menu). What you type is kept per tab until you send it.
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import prefs from '../app/Preferences.tsx?raw'
 import view from './ChatView.tsx?raw'
 import run from '../terminals/workspace/run.ts?raw'
 import tabs from '../terminals/tabs.ts?raw'
@@ -68,7 +69,6 @@ describe('Clear chat previews and drafts (Settings)', () => {
   })
   it('empties the box of a chat open at the time', async () => {
     expect(view).toContain('window.addEventListener(DRAFTS_CLEARED, cleared)')
-    const prefs = (await import('../app/Preferences.tsx?raw')).default
     expect(prefs).toContain('window.dispatchEvent(new Event(DRAFTS_CLEARED))')
     expect(prefs).toContain("call('app.clear_chats')")
     expect(prefs).toMatch(/inner === 'clearChats' && <ConfirmDialog/)  // asks first

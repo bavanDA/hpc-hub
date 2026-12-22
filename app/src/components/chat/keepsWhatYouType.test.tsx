@@ -8,9 +8,16 @@ import { testPage, type PageElement } from '../../testPage'
 import type { Tab } from '../terminals/tabs'
 import type { ChatEvent, Screen } from './model'
 import en from '../../../../hpc_hub/locales/en.json'
+import './ChatView'
+import './draft'
+import './held'
+import './useChat'
+
+// The chat view is imported above so its first load, seconds on a busy computer, is in no test's time: a test past its limit
+// goes on, and broke every test after it. Each test still gets the code anew, from memory.
+vi.resetModules()
 
 type Done = { ok: (v: unknown) => void; no: (e: Error) => void }
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })  // each test loads the whole chat view anew: slow from a cold or shared disk
 const h = vi.hoisted(() => ({ screen: {} as object, down: '', calls: [] as { method: string; args: Record<string, unknown> }[],
   waits: new Map<string, unknown[]>(), hold: new Set<string>() }))
 vi.mock('../markdown/MarkdownView', async () => {
@@ -289,7 +296,13 @@ describe('what the view says is so', () => {
 
 // a tab moved to a window of its own, and back: two windows, one storage
 describe('in two windows', () => {
-  const two = async () => { const main = await appWindow(); vi.resetModules(); return { main, own: await appWindow() } }
+  const two = async () => {
+    const main = await appWindow()
+    vi.resetModules()
+    const own = await appWindow()
+    expect(main.held).not.toBe(own.held)  // two copies of the code, as in two windows
+    return { main, own }
+  }
   type Chat = Awaited<ReturnType<typeof open>>
   const paste = async (c: Chat, method: 'image' | 'file', path: string) => {
     h.hold.add(`terminals.paste_${method}`)

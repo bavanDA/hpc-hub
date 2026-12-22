@@ -10,6 +10,7 @@ import { openLimits } from './limits'
 import view from './ChatView.tsx?raw'
 import usage from '../../pages/Usage.tsx?raw'
 import app from '../../App.tsx?raw'
+import phone from '../../../../mobile/src/screens/Usage.tsx?raw'
 
 const words = en.terminals.chat.view
 
@@ -34,7 +35,6 @@ describe("the chat's Limits button", () => {
     expect(viewOf('nonsense')).toBe('overview')
   })
   it('both Usage pages start on the asked tab, and go() makes the cluster the shown one', async () => {
-    const phone = (await import('../../../../mobile/src/screens/Usage.tsx?raw')).default
     for (const page of [usage, phone]) expect(page).toContain('useState<View>(() => viewOf(params.tab))')
     expect(app).toContain('if (with_.cluster) setActiveCluster(with_.cluster)')
   })

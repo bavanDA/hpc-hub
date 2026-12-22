@@ -1,6 +1,8 @@
 // The app is closed with unsaved text in a paper: the text is back in the next run, and saving it still asks when the
 // file changed meanwhile.
-import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
+import './kept'
+import './openDoc'
 
 const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false, wait: 0 }))
 vi.mock('../../rpc', () => ({
@@ -36,7 +38,6 @@ async function run(folder = '/p') {
   return { docs, quit: keepNow, type: (text: string) => docs.edit(text, docs.state().doc!.version) }
 }
 
-beforeAll(async () => { await import('./openDoc') }, 60_000)  // the first import can take seconds on a busy computer
 beforeEach(() => {
   Object.assign(h, { files: { [A]: 'one', [B]: 'two', '/q/a.tex': 'other' }, lost: false })
   h.disk.clear()
