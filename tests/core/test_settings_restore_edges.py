@@ -182,3 +182,15 @@ def test_text_the_app_saves_from_elsewhere_is_one_line_so_a_backup_of_it_imports
     loaded = {x.id: x for x in config.load(folder / "clusters.toml")}[c.id]
     assert loaded.globus.collection_name == "NJITWulver[0m"
     assert config.load_app(folder / "app.toml").browser_profile == "UniLab"
+
+
+@pytest.mark.parametrize("bad", ['[app]\nmono_font = "Mono\ud83d"\n', '{"x": "\udcff"}'])
+def test_a_backup_whose_file_holds_text_that_cant_be_written_is_refused_before_anything_moves(home, bad):
+    """A settings file whose text holds a lone surrogate (JSON can carry one) is refused with a BackupError before
+    anything is set aside or written: the settings there stay as they were, and no .import file is left."""
+    folder, _ = home
+    name = "app.toml" if bad.startswith("[") else "projects.json"
+    with pytest.raises(backup.BackupError):
+        backup.restore({"files": {"clusters.toml": "[clusters]\n", name: bad}, "logins": []})
+    assert _untouched(folder) and not (folder / "clusters.toml").exists()
+    assert not list(folder.glob(".*.import"))
