@@ -361,7 +361,8 @@
       "uninstallText": "HPC Hub disconnects, quits and removes itself.",
       "uninstallWindows": "HPC Hub disconnects, quits and removes itself (Windows then shows its uninstaller).",
       "uninstallMac": "HPC Hub disconnects, quits and removes itself (it goes to the Trash).",
-      "helperToo": "Its VPN helper is removed too, which asks for your permission.",
+      "helperWindows": "If its VPN helper is set up, that is removed first. Windows then asks whether to let “Windows Command Processor”, from the verified publisher Microsoft Windows, make changes. That is HPC Hub removing it. Choose No to stop the uninstall.",
+      "helperMac": "If its VPN helper is set up, that is removed first. macOS then asks for your password for “osascript”, Apple's own script runner. That is HPC Hub removing it. Choose Cancel to stop the uninstall.",
       "erase": "Also remove my saved logins and data"
     },
     "welcome": {
@@ -6735,6 +6736,7 @@
       "helperNotOurs": "The VPN helper in HPC Hub's folder is not the one this HPC Hub was built with, so it was not installed. Install HPC Hub again.",
       "helperNotStaged": "You gave permission, but the VPN helper couldn't be copied into a folder only administrators can change, so it was not installed. Connect again to try once more.",
       "helperTimedOut": "The VPN helper's setup didn't finish within 5 minutes, so HPC Hub stopped waiting for it. If a password prompt is still open, choose Cancel in it, then connect again.",
+      "helperStillRuns": "An earlier setup of the VPN helper is still running. Wait a few minutes, then try again. If this stays, restart the computer.",
       "helperTooLong": "HPC Hub can't set up the VPN helper: this many VPN gateways and certificate pins don't fit in one Windows command. Remove clusters you don't use, then connect again.",
       "helperPathOdd": "HPC Hub can't set up the VPN helper from {path}: it is on a network share, or a % or a quote in it would change the command Windows runs. Install HPC Hub in another folder on this computer.",
       "helperValueOdd": "HPC Hub can't pass “{value}” to the VPN helper: a % or a quote in it would change the command Windows runs. Check the VPN gateway and certificate pin in the cluster's settings.",
@@ -6941,6 +6943,9 @@
       "notAppImage": "This HPC Hub wasn't installed as an AppImage, so remove it the way you installed it (for example with your package manager).",
       "noUninstaller": "The Windows uninstaller wasn't found. Remove HPC Hub in Settings > Apps.",
       "notFromApp": "HPC Hub isn't running from its app, so there's nothing to move to the Trash.",
+      "uninstallDeclined": "Permission wasn't given, so HPC Hub wasn't uninstalled. Nothing was removed. To uninstall it and leave its VPN helper, use Settings > Apps on Windows, or move HPC Hub to the Trash on macOS.",
+      "uninstallLate": "Removing the VPN helper didn't finish within 5 minutes, so HPC Hub wasn't uninstalled. Your logins and settings are kept. If a password prompt is still open, choose Cancel in it, then try again.",
+      "removeStopped": "This was stopped, so nothing was removed. Try again.",
       "notOursToRemove": "Refusing to remove {path}: it isn't HPC Hub's",
       "backupShortPassword": {
         "one": "Use a password of at least {n} character",
