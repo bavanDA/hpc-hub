@@ -8,8 +8,10 @@
 import base64
 import hashlib
 import re
+import select
 import socket
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,10 +20,12 @@ from html import unescape
 from xml.sax.saxutils import escape
 
 from ..core.text import t
+from . import network
 from .psl import registrable, same_site
 from .vpn import VpnError
 
 VERSION = "4.10.07061"
+GATEWAY_WAIT = 5.0  # seconds for the VPN server to answer with its certificate (gateway_answers)
 
 
 class SsoError(Exception):
@@ -156,6 +160,30 @@ def server_pin(host: str, port: int = 443) -> str:
     public = x509.load_der_x509_certificate(der).public_key()
     spki = public.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
     return "pin-sha256:" + base64.b64encode(hashlib.sha256(spki).digest()).decode()
+
+
+def gateway_answers(host: str, port: int = 443, timeout: float | None = None) -> bool:
+    """The VPN's own server is there: it finishes a TLS handshake with a trusted certificate for its name. An open
+    port isn't enough: a Wi-Fi's sign-in page takes every connection, and some answer TLS with their own certificate.
+    False too when it can't be told. timeout: for the whole handshake; stops within ~0.1 s (network.cancel_with)."""
+    timeout = GATEWAY_WAIT if timeout is None else timeout
+    try:
+        ctx = tls_context()
+        with (network.connect_socket(host, port, timeout=timeout) as raw,
+              ctx.wrap_socket(raw, server_hostname=host, do_handshake_on_connect=False) as tls):
+            tls.setblocking(False)
+            deadline = time.monotonic() + timeout
+            while not network.is_cancelled() and time.monotonic() < deadline:
+                try:
+                    tls.do_handshake()
+                    return True
+                except ssl.SSLWantReadError:
+                    select.select([tls], [], [], 0.1)
+                except ssl.SSLWantWriteError:
+                    select.select([], [tls], [], 0.1)
+    except (OSError, ValueError):  # quiet: not that server, or it can't be told: the VPN isn't blamed
+        pass
+    return False
 
 
 def finish(s: SsoStart, token: str, useragent: str) -> tuple[str, str]:

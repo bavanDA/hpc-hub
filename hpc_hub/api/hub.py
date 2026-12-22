@@ -21,9 +21,15 @@ QUESTION_SECONDS = 600
 LOCK_WAIT = 15.0  # seconds to wait for the HPC Hub you just closed to let go (it gets 2 s, see backend.rs)
 
 
+def session_lost_why(s: ClusterSession) -> str:
+    """Why the connection was lost, while it is ("" when not, or when nobody knows)."""
+    return s.lost_why if s.state == State.ERROR and s.detail == LOST else ""
+
+
 def session_json(s: ClusterSession) -> dict:
     a = s.allocation
     return {"id": s.cfg.id, "state": s.state.value, "detail": s.detail,
+            "lost_why": session_lost_why(s),
             "detail_link": s.detail_link, "connected": s.connected,
             "node": a.node if a else "", "job": a.job_id if a else "", "owned": a.owned if a else False,
             "waiting_job": s.waiting_job if s.state == State.ALLOCATING else "",

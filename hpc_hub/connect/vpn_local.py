@@ -498,6 +498,9 @@ class LocalVpn(vpn_android.AndroidVpn):
         super().down(logout=logout)
         self._end_tunnel(trusted=mine)
 
+    def nudge(self) -> bool:
+        return not WINDOWS and super().nudge()  # openconnect on Windows takes no signals
+
     def _close_key_page(self) -> None:
         """The key page's proxy (key_page_proxy) goes with the VPN that carried it."""
         if kp := vpn_android.key_page_target(self.cfg):

@@ -66,6 +66,31 @@ def test_a_user_report_has_no_error_and_long_fields_are_cut(made_up):
         report.preview(kind="nope")
 
 
+def test_a_report_carries_why_a_connection_was_lost(made_up, monkeypatch):
+    """Two reports said only "Connection lost". The reason is at the log's end, which a long log keeps."""
+    from types import SimpleNamespace
+
+    from hpc_hub.api import hub
+    from hpc_hub.connect.session import LOST
+    from hpc_hub.connect.state import State
+    from hpc_hub.core.text import t
+
+    def session(name, state, detail, why=""):
+        return SimpleNamespace(cfg=SimpleNamespace(name=name), state=state, detail=detail, lost_why=why)
+
+    down = t("backend.connect.lostWhy.vpnDown")
+    sessions = {"wulver": session("Wulver", State.ERROR, LOST, down),
+                "jdoe-laptop": session("jdoe-laptop", State.ERROR, LOST, down),  # a server you named yourself
+                "other": session("Other", State.CONNECTED, "", down)}
+    monkeypatch.setattr(hub, "hub", lambda: SimpleNamespace(sessions=sessions, clusters=[]))
+    got = report.preview(kind="user", lines=["x" * 30000])["log"]
+    assert got.endswith(f"Lost connections\nWulver: {down}\n<host>: {down}")
+    only = report.preview(error="Wulver: Connection lost", cluster="wulver")["log"]
+    assert only.endswith(f"Lost connections\nWulver: {down}")
+    sessions["wulver"].lost_why = ""
+    assert "Lost connections" not in report.preview(error="Wulver: Connection lost", cluster="wulver")["log"]
+
+
 def test_a_report_says_which_version_the_backend_program_is_and_what_the_installer_found(made_up, monkeypatch,
                                                                                          tmp_path):
     """2026-12-03: four updates in a row left a Windows tester's old backend under the new window, and her reports

@@ -103,6 +103,53 @@ def test_a_cluster_that_doesnt_answer_says_how(monkeypatch):
                              "connect(/run/cm-t): Connection refused")
 
 
+# -- the reason on the card: the connection lost card said nothing but "Connection lost" ------------------------------
+
+def dropped_card(s) -> dict:
+    """What the card gets once the failed check marked the connection lost."""
+    from hpc_hub.api.hub import session_json
+    s.state = State.CONNECTED
+    assert not s.healthy()
+    s.mark_lost()
+    return session_json(s)
+
+
+@pytest.mark.parametrize("ssh, key", [
+    (None, "loginEnded"),
+    (Ssh(alive=False), "loginEnded"),
+    (Ssh(raises=subprocess.TimeoutExpired("true", 15)), "noAnswer"),
+    (Ssh(rc=255, stderr="jdoe@login.example.edu: Broken pipe\n"), "checkFailed"),
+    (Ssh(raises=OSError("/home/jdoe/.ssh/cm-t is gone")), "checkFailed"),
+])
+def test_a_lost_connection_carries_its_reason_to_the_card_with_nothing_private_in_it(monkeypatch, ssh, key):
+    monkeypatch.setattr(session_mod.time, "sleep", lambda _: None)
+    s, _ = a_session(monkeypatch)
+    s.ssh = ssh
+    card = dropped_card(s)
+    assert card["detail"] == session_mod.LOST and card["lost_why"].key == f"backend.connect.lostWhy.{key}"
+    assert not any(private in card["lost_why"] for private in ("jdoe", "example.edu", "/home", "Broken pipe"))
+
+
+def test_a_connection_lost_with_its_vpn_says_the_vpn_went_down(monkeypatch):
+    s, _ = a_session(monkeypatch, vpn=SimpleNamespace(is_active=lambda: False), vpn_enabled=True)
+    s.vpn_used, s.ssh = True, Ssh()
+    assert dropped_card(s)["lost_why"].key == "backend.connect.lostWhy.vpnDown"
+
+
+def test_the_reason_goes_with_the_next_state(monkeypatch):
+    from hpc_hub.api.hub import session_json
+    s, _ = a_session(monkeypatch)
+    s.ssh = Ssh(alive=False)
+    assert dropped_card(s)["lost_why"]
+    s._set(State.ERROR, "something else")
+    assert session_json(s)["lost_why"] == ""
+    s._set(State.CONNECTED)
+    s.ssh = Ssh()
+    assert s.healthy() and session_json(s)["lost_why"] == ""
+    s.mark_lost()  # no check failed: no reason is made up, and an old one never comes back
+    assert session_json(s)["lost_why"] == ""
+
+
 def test_a_check_that_breaks_says_why_in_the_clusters_log(monkeypatch):
     lines: list[str] = []
 
