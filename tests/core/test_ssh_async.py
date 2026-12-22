@@ -520,3 +520,123 @@ def test_a_kept_shells_reader_that_breaks_frees_the_commands_waiting(monkeypatch
     shell, waiting = ssh_async.call(go(), 10)
     assert shell.closed and isinstance(waiting.exception(), ssh_async.FastShellError)
     assert any("a kept shell's reader broke: RuntimeError: unforeseen" in line for line in lines)
+
+
+# -- a busy login: the server refuses a session past its MaxSessions (2026-12-21 report) -----------------------------
+# OpenSSH's sshd answers a session past MaxSessions (10 by default) with "open failed"; asyncssh raises it as
+# ChannelOpenError. Nothing ran and the connection is fine, so wait for a free session as the OpenSSH path does.
+
+class _Out:
+    async def read(self, _n: int = -1) -> bytes:
+        return b""
+
+
+class _Proc:
+    def __init__(self, conn: "_Busy"):
+        self.conn, self.exit_status = conn, 0
+        self.stdout = self.stderr = _Out()
+
+    async def communicate(self):
+        await asyncio.sleep(self.conn.hold)
+        return b"done\n", b""
+
+    async def wait_closed(self):
+        pass
+
+    def close(self):
+        with self.conn.lock:
+            self.conn.now -= 1
+
+
+class _Busy:
+    """A connection whose server refuses the first `refusals` sessions (every one with refusals=-1)."""
+
+    def __init__(self, refusals: int = 0, hold: float = 0.0,
+                 code: int = asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, reason: str = "open failed"):
+        self.refusals, self.hold, self.code, self.reason = refusals, hold, code, reason
+        self.tries = self.now = self.most = 0
+        self.lock = threading.Lock()
+
+    async def create_process(self, *_args, **_kwargs):
+        self.tries += 1
+        if self.refusals:
+            self.refusals -= 1
+            raise asyncssh.ChannelOpenError(self.code, self.reason)
+        with self.lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+        return _Proc(self)
+
+
+@pytest.fixture
+def busy(monkeypatch):
+    monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0, 0, 0))
+    lines: list[str] = []
+    m = ssh_async.AsyncSshMaster(ClusterConfig(id="t", name="Test", host="login.example.edu", port=22), "jdoe", {},
+                                 lines.append)
+    m.lines = lines
+    yield m
+    m._conn = None
+
+
+def test_a_refused_session_waits_for_a_free_one(busy):
+    busy._conn = _Busy(refusals=2)
+    res = busy._run_plain("tmux -u list-sessions", 30)
+    assert (res.returncode, res.stdout) == (0, "done\n") and busy._conn.tries == 3
+
+
+def test_a_session_refused_every_time_says_so_and_keeps_the_connection(busy):
+    busy._conn = _Busy(refusals=-1)
+    res = busy._run_plain("tmux -u list-sessions", 30)
+    assert res.returncode == 255 and ssh.REFUSED in res.stderr and "broke" not in res.stderr
+    assert busy._conn.tries == len(ssh_async.REFUSED_WAITS) + 1 and busy.alive()
+
+
+def test_a_closed_connection_is_not_waited_for(busy):
+    busy._conn = _Busy(refusals=-1, code=asyncssh.OPEN_CONNECT_FAILED, reason="SSH connection closed")
+    res = busy._run_plain("true", 30)
+    assert res.returncode == 255 and ssh.REFUSED not in res.stderr and busy._conn.tries == 1
+
+
+def test_a_burst_of_plain_commands_waits_its_turn(busy):
+    busy._conn = _Busy(hold=0.05)
+    with ThreadPoolExecutor(12) as pool:
+        got = list(pool.map(lambda i: busy._run_plain("git log", 120).returncode, range(12)))
+    assert got == [0] * 12 and busy._conn.most == ssh.PLAIN_SESSIONS
+
+
+class _Writer:
+    def __init__(self):
+        self.sent = b""
+
+    def write(self, data: bytes) -> None:
+        self.sent += data
+
+    async def drain(self) -> None:
+        pass
+
+
+def _bridge(conn: "_Busy") -> tuple[int, bytes]:
+    async def go():
+        reader, writer = asyncio.StreamReader(), _Writer()
+        reader.feed_eof()
+        return await ssh_async.AsyncSshMaster._bridge_exec(conn, "claude -p hi", reader, writer), writer.sent
+    return ssh_async.call(go(), 10)
+
+
+def test_a_bridged_command_refused_says_refused_so_its_caller_tries_again(busy):
+    rc, sent = _bridge(_Busy(refusals=-1))
+    assert rc == 255 and ssh.REFUSED.encode() in sent and b"broke" not in sent
+
+
+def test_a_bridged_command_waits_for_a_free_session(busy):
+    conn = _Busy(refusals=2)
+    rc, _sent = _bridge(conn)
+    assert rc == 0 and conn.tries == 3
+
+
+def test_a_terminal_waits_for_a_free_session(busy):
+    busy._conn = _Busy(refusals=2)
+    ended = threading.Event()
+    busy.open_channel("", 80, 24, lambda _data: None, lambda _code: ended.set())
+    assert ended.wait(10) and busy._conn.tries == 3

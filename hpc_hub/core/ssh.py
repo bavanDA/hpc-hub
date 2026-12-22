@@ -98,6 +98,11 @@ def scp_path(path: str, sftp: bool | None = None) -> str:
     return shlex.quote(path)
 
 
+def _text(out: bytes | str | None) -> str:
+    """A command's output as text, every byte as it came (bytes that aren't UTF-8 replaced)."""
+    return out.decode(errors="replace") if isinstance(out, bytes) else out or ""
+
+
 class SshMaster:
     def __init__(self, cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None]):
         self.cfg = cfg
@@ -321,10 +326,13 @@ class SshMaster:
         for wait in (*REFUSED_WAITS, None):
             with self._plain:  # a burst (History opening) waits here instead of being refused by the server
                 argv = self.argv(command)
-                res = subprocess.run(
-                    argv, capture_output=True, text=True, errors="replace", timeout=timeout,
+                # bytes, decoded as the fast shell does: text mode would turn a \r (a file name's, in git's -z
+                # output) into \n
+                raw = subprocess.run(
+                    argv, capture_output=True, timeout=timeout,
                     stdin=subprocess.DEVNULL, env=ssh_bridge.env_for(argv), **no_window(),
                 )
+                res = subprocess.CompletedProcess(raw.args, raw.returncode, _text(raw.stdout), _text(raw.stderr))
             # the server's limit of sessions on one connection (MaxSessions): nothing ran, so wait for a free one
             if wait is None or REFUSED not in res.stderr:
                 self._said_plain(res)

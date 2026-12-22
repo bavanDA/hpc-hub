@@ -51,6 +51,12 @@ updates:
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # app/src-tauri names windows-core only to pass a string to WebView2 (window_crash.rs), so it must be the
+      # version webview2-com, wry and tao are built on (0.62 now): any other is a second copy whose types don't fit,
+      # and the Windows build fails. Patch updates still come; move it by hand with webview2-com when tauri does.
+      - dependency-name: windows-core
+        update-types: [version-update:semver-major, version-update:semver-minor]
     open-pull-requests-limit: 5
 
   - package-ecosystem: pip
