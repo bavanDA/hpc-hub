@@ -26,6 +26,7 @@ vi.mock('../app/platform', () => ({ inTauri: false, isMac: false }))
 
 let VIEW = 600
 const SIZES = [120, 600, 7201]
+const HEAVY = 30_000  // ms, for the two tests that compute the most: 1.5 s, and 8 s with the processors shared by many
 /** A chat of n rows: yours, a reply, a tool card, over and over. */
 const chat = (n: number, from = 0): ChatEvent[] => Array.from({ length: n }, (_, j) => j + from).flatMap((i): ChatEvent[] => i % 3 === 2
   ? [{ kind: 'tool', id: `e${i}`, name: 'Bash', input: { command: `echo ${i}` } }, { kind: 'result', id: `r${i}`, tool: `e${i}`, text: 'ok', error: false }]
@@ -132,7 +133,7 @@ describe('the work of an update does not grow with the chat', () => {
   it('a letter in Find draws only the rows in the page', async () => {
     same(await each(async (c) => { await type(c.host.querySelector('input')!, 'memory'); await wait(3000) },
       async (c) => { await openFind(c); await wait(3000) }), 1500, 60)
-  })
+  }, HEAVY)
   it('a new message draws itself', async () => {
     same(await each((c, n) => c.put({ file: 'f', offset: 10, events: [{ kind: 'text', id: `e${n}`, text: 'New' }] })), 60, 2)
   })
@@ -255,7 +256,7 @@ describe('rows above that are much shorter than guessed', () => {
       expect(fromEnd(c)).toBeLessThan(1)
       await c.show(false)
     }
-  })
+  }, HEAVY)
   it('a scroll of yours is not taken back when a row above changes before the page heard of it', async () => {
     const c = await open(chat(600))
     await c.scroll(9000)
