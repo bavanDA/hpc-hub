@@ -17,6 +17,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import threading
 import time
@@ -32,7 +33,7 @@ import asyncssh
 from . import applog, ssh_bridge, stall, tunnels
 from .config import ClusterConfig
 from .fastshell import SLOTS, START, FastShellError, stop_line, wrap
-from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, SshError, SshMaster
+from .ssh import CHANNEL, REFUSED, REFUSED_WAITS, STREAM_ENDS, SshError, SshMaster
 from .text import t
 
 KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"  # OpenSSH's own file, on every system
@@ -696,6 +697,98 @@ class AsyncSshMaster(SshMaster):
             raise SshError(t("backend.ssh.forwardFailedWhy", error=str(e)))
         self._listeners.append(listener)
         return listener.get_port()
+
+    def open_stream(self, command: str) -> socket.socket:
+        """command on the cluster, without a terminal: what is sent to the socket given back is its input, and what
+        it says comes back on it (the desktop's viewer goes over this straight to VNC's socket file). Its errors go to
+        HPC Hub's log."""
+        conn = self._conn
+        if conn is None or not self.alive():
+            raise SshError(t("backend.ssh.notConnected"))
+        give_back = self._stream_session()
+        try:
+            mine, theirs = socket.socketpair()
+        except OSError as e:
+            give_back()
+            raise SshError(t("backend.ssh.forwardFailedWhy", error=_why(e))) from e
+        try:
+            call(self._stream(conn, command, theirs, self.log, give_back), 30)
+        except (OSError, asyncssh.Error, TimeoutError) as e:  # _stream closed its own end and the command
+            mine.close()
+            give_back()
+            if _refused(e):  # its callers wait and ask again, or go another way
+                raise SshError(f"ssh: {REFUSED} ({_why(e)})") from e
+            raise SshError(t("backend.ssh.forwardFailedWhy", error=_why(e))) from e
+        return mine
+
+    @staticmethod
+    async def _stream_process(conn, command: str) -> "asyncssh.SSHClientProcess":
+        """conn.create_process; when this is cancelled while the server hasn't answered, a session it opens later is
+        closed at once."""
+        opening = asyncio.ensure_future(conn.create_process(command, encoding=None))
+
+        def close_late(done: asyncio.Future) -> None:
+            if not done.cancelled() and done.exception() is None:
+                done.result().close()
+        try:
+            return await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            opening.add_done_callback(close_late)
+            raise
+
+    @staticmethod
+    async def _stream(conn, command: str, sock: socket.socket, log: Callable[[str], None],
+                      give_back: Callable[[], None]) -> None:
+        proc = None
+        try:
+            proc = await AsyncSshMaster._stream_process(conn, command)
+            reader, writer = await asyncio.open_connection(sock=sock)
+        except BaseException:  # cancelled too (open_stream's timeout): nothing may stay open on the cluster
+            if proc:
+                proc.close()
+            sock.close()
+            raise
+
+        async def up():
+            try:
+                while data := await reader.read(65536):
+                    proc.stdin.write(data)
+                    await proc.stdin.drain()
+            except (OSError, asyncssh.Error):  # quiet: the local end was reset, or the command ended first
+                pass
+            try:
+                proc.stdin.write_eof()  # however the local end went
+            except (OSError, asyncssh.Error):  # quiet: the command ended first
+                pass
+            await asyncio.sleep(STREAM_ENDS)  # run cancels this when the command ends
+            log(f"ssh: a stream's command didn't end {STREAM_ENDS:g} s after its input did: closed")
+            proc.close()
+
+        async def down():
+            try:
+                while data := await proc.stdout.read(65536):
+                    writer.write(data)
+                    await writer.drain()
+            except (OSError, asyncssh.Error):  # quiet: the local end or the connection went away
+                proc.close()
+            writer.close()
+
+        async def said():  # read to its end, so a command that says much never waits for it
+            told = b""
+            while part := await proc.stderr.read(65536):
+                told += part[:2000 - len(told)]
+            if told:
+                log(f"ssh: a stream's command said: {told.decode(errors='replace').strip()[:300]}")
+
+        async def run():
+            try:
+                await asyncio.gather(down(), said())
+            finally:
+                up_task.cancel()
+                proc.close()
+                give_back()
+        up_task = asyncio.get_running_loop().create_task(up())
+        _logged(asyncio.get_running_loop().create_task(run()), "a stream to a command")
 
     def open_channel(self, command: str, cols: int, rows: int, on_data: Callable[[bytes], None],
                      on_exit: Callable[[int], None]) -> Channel:

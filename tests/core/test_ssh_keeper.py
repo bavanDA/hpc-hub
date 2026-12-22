@@ -20,7 +20,7 @@ asyncssh = pytest.importorskip("asyncssh")
 from hpc_hub.connect import prompts  # noqa: E402
 from hpc_hub.connect import session as session_mod  # noqa: E402
 from hpc_hub.connect.session import ClusterSession, State  # noqa: E402
-from hpc_hub.core import credentials, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
+from hpc_hub.core import credentials, ssh, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from tests import fake_sshd  # noqa: E402
 
@@ -165,6 +165,60 @@ def test_keeper_bridge_forward_pty_and_sleep_pace(sshd, keeper, tmp_path):
         assert kept._conn._keepalive_interval == ssh_async.NEAR[0]
     finally:
         ssh_async.set_sleeping(False)
+        m.stop()
+
+
+def test_the_keeper_gives_a_stream_to_a_command(sshd, keeper):
+    from tests.core.test_ssh_async import stream_both_ways
+    _, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        stream_both_ways(m.open_stream("cat"))
+        stream_both_ways(m.open_stream("cat"))  # one per viewer
+    finally:
+        m.stop()
+
+
+def test_the_keeper_ends_a_quiet_command_whose_client_was_reset(sshd, keeper):
+    """The app ended, or its viewer lagged behind and went: the keeper lives on, so what the stream held must come
+    back though its command says nothing more."""
+    from tests.core.test_ssh_async import close_with_bytes_unread, sessions_back
+    server, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        for _ in range(ssh.STREAM_SESSIONS + 1):
+            close_with_bytes_unread(m.open_stream("echo hello; cat"))
+            assert sessions_back(server.masters["t"], ssh.PLAIN_SESSIONS, 5)
+    finally:
+        m.stop()
+
+
+def test_the_keeper_closes_a_stream_it_could_not_hand_over(sshd, keeper, monkeypatch):
+    server, state_path = keeper
+    cfg = ClusterConfig(id="t", name="Test", host="127.0.0.1", port=sshd.port)
+    m = ssh_keeper.PersistentSshMaster(cfg, "u", {}, lambda _: None, ask=answers([]), keeper_state=state_path)
+    m.start(timeout=30)
+    try:
+        mine, theirs = socket.socketpair()
+        monkeypatch.setattr(server.masters["t"], "open_stream", lambda command: theirs)
+        real, failed = server._send_json, []
+
+        async def failing(writer, obj):
+            if obj == {"ok": True} and not failed:  # the stream's answer; the ones after it go through
+                failed.append(1)
+                raise ConnectionResetError("the client went away")
+            return await real(writer, obj)
+        monkeypatch.setattr(server, "_send_json", failing)
+        with pytest.raises(ssh_keeper.SshError):
+            m.open_stream("cat")
+        with mine:
+            mine.settimeout(10)
+            assert mine.recv(1) == b"", "the keeper closed its end of the stream"
+    finally:
         m.stop()
 
 

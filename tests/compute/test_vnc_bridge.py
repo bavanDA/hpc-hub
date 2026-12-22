@@ -38,7 +38,10 @@ def upgrade(port: int, path: str, protocol: str = "binary") -> tuple[socket.sock
               .encode())
     head = b""
     while b"\r\n\r\n" not in head:
-        head += s.recv(1)
+        byte = s.recv(1)
+        if not byte:  # closed with no answer: the head so far
+            break
+        head += byte
     return s, head
 
 
@@ -171,3 +174,84 @@ def test_the_gate_lets_only_the_key_through(tmp_path):
             bridge.close()
     finally:
         gate.close()
+
+
+def vnc_stream() -> socket.socket:
+    """A stream to a stand-in VNC, as the SSH login gives one (open_stream): says hello, then echoes."""
+    mine, theirs = socket.socketpair()
+
+    def run():
+        with theirs:
+            theirs.sendall(b"RFB 003.008\n")
+            while data := theirs.recv(65536):
+                theirs.sendall(data)
+    threading.Thread(target=run, daemon=True).start()
+    return mine
+
+
+def test_the_bridge_reaches_vnc_through_a_stream_it_opens():
+    opened, done = [], threading.Event()
+    bridge = vnc_bridge.Bridge(opener=lambda: opened.append(1) or vnc_bridge.reach(vnc_stream(), way="a stream",
+                                                                                     done=done.set))
+    try:
+        s, head = upgrade(bridge.port, bridge.token)
+        with s:
+            assert b" 101 " in head and opened == [1]
+            assert vnc_bridge.read_frame(s) == (2, b"RFB 003.008\n")
+            s.sendall(masked(b"hello"))
+            assert vnc_bridge.read_frame(s) == (2, b"hello")
+            assert not done.is_set()
+        assert done.wait(10), "the opener is told when its viewer has gone"
+    finally:
+        bridge.close()
+
+
+def notes(monkeypatch) -> list[str]:
+    said: list[str] = []
+    monkeypatch.setattr(vnc_bridge.applog, "note", said.append)
+    return said
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the node's Unix socket files")
+def test_a_gate_that_closes_before_vnc_answers_is_logged_and_the_viewer_told(tmp_path, monkeypatch):
+    said = notes(monkeypatch)
+    gate = Gate(tmp_path)
+    try:
+        bridge = vnc_bridge.Bridge("127.0.0.1", gate.port, preface=b"x" * 40)  # not its key
+        try:
+            s, head = upgrade(bridge.port, bridge.token)
+            s.close()
+            assert head.startswith(b"HTTP/1.1 502")
+            assert any("gate" in n and "before" in n for n in said), said
+        finally:
+            bridge.close()
+    finally:
+        gate.close()
+
+
+def test_a_stream_that_ends_before_vnc_answers_is_logged_and_the_viewer_told(monkeypatch):
+    said = notes(monkeypatch)
+    released = []
+
+    def closed():
+        a, b = socket.socketpair()
+        b.close()
+        return vnc_bridge.reach(a, way="a stream", done=lambda: released.append(1))
+    bridge = vnc_bridge.Bridge(opener=closed)
+    try:
+        s, head = upgrade(bridge.port, bridge.token)
+        s.close()
+        assert head.startswith(b"HTTP/1.1 502") and any("before" in n for n in said), said
+        assert released == [1], "what the opener took is given back when VNC never answered"
+    finally:
+        bridge.close()
+
+
+def test_an_opener_that_finds_no_way_gets_the_viewer_an_error():
+    bridge = vnc_bridge.Bridge(opener=lambda: None)
+    try:
+        s, head = upgrade(bridge.port, bridge.token)
+        s.close()
+        assert head.startswith(b"HTTP/1.1 502")
+    finally:
+        bridge.close()
