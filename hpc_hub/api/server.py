@@ -75,9 +75,11 @@ def server_input():
 def server_output():
     """The window's answers on a stream of their own, apart from sys.stdout, which python -m hpc_hub.api then points
     at the log: what is printed or logged can't reach the window, and an answer (it may hold what you typed or a
-    file's text) can't reach the log."""
+    file's text) can't reach the log. detach: the old sys.stdout lets go of the pipe, else it would close it for the
+    answers too, once nothing holds it any more."""
+    enc, errors = sys.stdout.encoding, sys.stdout.errors
     sys.stdout.flush()
-    return io.TextIOWrapper(sys.stdout.buffer, encoding=sys.stdout.encoding, errors=sys.stdout.errors)
+    return io.TextIOWrapper(sys.stdout.detach(), encoding=enc, errors=errors, newline="\n")
 
 
 def _key(k):

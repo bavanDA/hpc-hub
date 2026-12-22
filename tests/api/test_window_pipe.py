@@ -125,21 +125,25 @@ def test_the_stdin_check_reads_the_mutation_jobs_copy_too():
     _check_run_ssh(MUTMUT_COPY)
 
 
-def test_answers_and_what_is_printed_go_two_ways():
-    """As python -m hpc_hub.api starts: the window's stream gets the answers only, stderr (the log) all the rest."""
-    script = """
-import sys
+@pytest.mark.parametrize("first", ["", "sys.__stdout__ = None"], ids=["as it starts", "nothing else holds stdout"])
+def test_answers_and_what_is_printed_go_two_ways(first):
+    """As python -m hpc_hub.api starts: the window's stream gets the answers only, stderr (the log) all the rest. Also
+    when nothing holds the old sys.stdout any more: Python then closes it, and the answers' pipe must stay open."""
+    script = f"""
+import gc, sys
 from hpc_hub.api.server import Server, server_output
-print("before")
+{first}
+print("before", end=";")
 out = server_output()
 sys.stdout = sys.stderr
+gc.collect()
 print("stray")
-Server(out).send({"id": 1, "result": "typed-word"})
+Server(out).send({{"id": 1, "result": "typed-word"}})
 print("stray again")
 """
-    res = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, cwd=ROOT, timeout=60)
-    assert res.stdout.splitlines() == ["before", '{"id":1,"result":"typed-word"}'], res.stderr
-    assert res.stderr.splitlines() == ["stray", "stray again"]
+    res = subprocess.run([sys.executable, "-c", script], capture_output=True, cwd=ROOT, timeout=60)
+    assert res.stdout == b'before;{"id":1,"result":"typed-word"}\n', res.stderr  # no \r, on Windows neither
+    assert res.stderr.split() == [b"stray", b"stray", b"again"]
 
 
 @pytest.mark.source_scan
