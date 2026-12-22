@@ -2,11 +2,16 @@
 // timed. Every row was in the page before, so a letter in Find took 10 s in a chat of 7,000 rows (2026-12-22).
 import { act as reactAct } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { inView, testPage, type PageElement } from '../../testPage'
 import type { Tab } from '../terminals/tabs'
 import type { ChatEvent } from './model'
+import './ChatView'
+
+// ChatView is imported above so its first load, seconds on a busy computer, is in no test's time: a test past its limit
+// goes on, and broke every test after it. Each test still gets the code anew, from memory.
+vi.resetModules()
 
 const h = vi.hoisted(() => ({ replies: 0, reads: [] as ((r: unknown) => void)[], next: null as null | object }))
 vi.mock('../markdown/MarkdownView', async () => {
@@ -26,7 +31,7 @@ vi.mock('../app/platform', () => ({ inTauri: false, isMac: false }))
 
 let VIEW = 600
 const SIZES = [120, 600, 7201]
-const HEAVY = 30_000  // ms, for the two tests that compute the most: 1.5 s, and 8 s with the processors shared by many
+const HEAVY = 30_000  // ms, for the three tests that compute the most: up to 1.5 s, and 10 s on processors shared by many
 /** A chat of n rows: yours, a reply, a tool card, over and over. */
 const chat = (n: number, from = 0): ChatEvent[] => Array.from({ length: n }, (_, j) => j + from).flatMap((i): ChatEvent[] => i % 3 === 2
   ? [{ kind: 'tool', id: `e${i}`, name: 'Bash', input: { command: `echo ${i}` } }, { kind: 'result', id: `r${i}`, tool: `e${i}`, text: 'ok', error: false }]
@@ -35,9 +40,6 @@ const chat = (n: number, from = 0): ChatEvent[] => Array.from({ length: n }, (_,
 let page: ReturnType<typeof testPage>
 let roots: Root[]
 let taller: (id: string) => number
-// The first load reads every file of the chat view: seconds on a busy computer. In the first test's time it could pass
-// the limit, and that test, still going, broke all after it. Each test still gets the code anew, from memory.
-beforeAll(async () => { await import('./ChatView'); vi.resetModules() }, 120_000)
 beforeEach(() => {
   vi.useFakeTimers()
   taller = () => 0
@@ -301,7 +303,7 @@ describe('what works on the whole chat still does', () => {
     expect(at.empty).toBe(0)
     expect(Number(at.seen[0].id.slice(1))).toBeLessThan(Number(first[0].slice(1)) - 80)
     expect(at.seen.some((r) => Number(r.id.slice(1)) % 3 === 0 && Math.abs(r.top - 16) < 2)).toBe(true)
-  })
+  }, HEAVY)
   it('a card you opened is still open when you come back to it', async () => {
     const c = await open(chat(600))
     const card = () => c.rows().find((e) => e.dataset.row === 'e599')!.querySelector('button')!
