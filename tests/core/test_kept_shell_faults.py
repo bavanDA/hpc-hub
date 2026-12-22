@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -213,22 +214,25 @@ def _kept_shell(word: str) -> subprocess.Popen:
     return sh
 
 
-@pytest.mark.parametrize("how", ["the shell ends", "the shell is killed"])
+@pytest.mark.parametrize("how", ["the shell ends", "the shell is killed", "killed with the lock free"])
 def test_a_command_still_running_when_the_shell_goes_leaves_nothing_behind(how):
     """2026-12-21: chats got slow. A command that ended after its connection had dropped waited for the shell's lock
     in a folder the shell had removed, for ever: 53 of these filled both CPUs of the job HPC Hub ran in."""
     word = f"HPCHUB_READY_{uuid.uuid4().hex}"
     sh = _kept_shell(word)
     try:
-        sh.stdin.write((wrap("sleep 1", "HPCHUB_a") + 'mkdir "$T/l"; echo locked\n').encode())
+        lock = "" if how == "killed with the lock free" else 'mkdir "$T/l"; '  # taken: another command is printing
+        sh.stdin.write((wrap("sleep 1", "HPCHUB_a") + lock + 'echo "$T"\n').encode())
         sh.stdin.flush()
-        assert sh.stdout.readline() == b"locked\n"  # another command is printing its result
-        if how == "the shell is killed":
-            sh.kill()  # no EXIT trap: its folder and the lock stay
+        folder = Path(sh.stdout.readline().decode().strip())
+        assert folder.is_dir()
+        if "killed" in how:
+            sh.kill()  # no EXIT trap: its folder stays, and the lock if it was taken
         else:
             sh.stdin.close()
         sh.wait(10)
         assert _gone(word, 8), "a finished command still waits to print to a shell that is gone"
+        assert not folder.exists(), "the shell's folder, with the command's output, stayed on the cluster"
     finally:
         try:
             os.killpg(sh.pid, signal.SIGKILL)

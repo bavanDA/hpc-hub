@@ -305,7 +305,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
+  const { state, landed, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
@@ -410,7 +410,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   }
   if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
-    state.waiting ? null : state.events)
+    state.waiting ? null : landed)
   const live = useRef(false)
   live.current = !seen.current.quiet
   const rise = (id: string) => rises(seen.current!, id) && !swapped.current.has(id) ? ' chat-in' : ''

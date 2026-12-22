@@ -38,8 +38,16 @@ describe('the version in the Model menu', () => {  // 2026-12-21: it said Opus 5
     expect(opus('claude-opus-6-20270301')).toBe('Opus 6')
     expect(modelsNow('claude-sonnet-7-1').find((m) => m.value === 'sonnet')?.label).toBe('Sonnet 7.1')
   })
-  it('stays as listed for an id it cannot read', () => {
-    for (const id of ['', 'opus', 'claude-opus', 'other-model']) {
+  it('reads every form an id comes in, as the menu picks its model', () => {
+    const said = (id: string) => modelsNow(id).find((m) => m.value === modelFamily(id))?.label
+    expect(said('us.anthropic.claude-opus-5-5-v1:0')).toBe('Opus 5.5')
+    expect(said('claude-3-5-sonnet-20241022')).toBe('Sonnet 3.5')
+    expect(said('claude-opus-5.5')).toBe('Opus 5.5')
+    expect(said('Claude-Opus-5-5')).toBe('Opus 5.5')
+    expect(said('claude-opus-20270301')).toBe('Opus')  // no version in it: none shown
+  })
+  it('stays as listed for a bare name or an id it cannot read', () => {
+    for (const id of ['', 'opus', 'other-model']) {
       expect(modelsNow(id).map((m) => m.label)).toEqual(MODELS.map((m) => m.label))
     }
     expect(modelsNow('claude-opus-5-6').map((m) => m.value)).toEqual(MODELS.map((m) => m.value))
