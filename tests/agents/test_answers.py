@@ -331,7 +331,9 @@ def test_a_text_that_cant_be_kept_stays_where_it_is(places, repo, name):
     _, hub, _ = places
     root, run, _ = repo
     notes = run(f"{BIG}{name}; echo 2 > run.sh")
-    assert f"could not put {name} back, so it is as the agent left it" in notes
+    said = f"made {name}, and it is still there" if name == "new.bin" else \
+        f"could not put {name} back, so it is as the agent left it"
+    assert said in notes
     assert (root / name).stat().st_size == 21000000
     assert put_back(hub) == ["run.sh"] and (root / "run.sh").read_text() == "true\n"
 
@@ -441,10 +443,27 @@ def test_an_ask_that_cant_keep_its_answer_fails(tmp_path):
                    env=env, cwd=tmp_path, capture_output=True, timeout=60)
     folder = tmp_path / ".hpc-hub" / "asks" / a.id
     os.chmod(folder, 0o700)
-    assert (folder / "state").read_text() == "failed"
+    (st,) = asks.parse_list(subprocess.run(["bash", "-c", asks.list_command()], env=env, capture_output=True,
+                                           text=True).stdout)
+    got = asks.parse_result(a.id, subprocess.run(["bash", "-c", asks.fetch_command(a.id)], env=env, text=True,
+                                                 capture_output=True).stdout)
+    assert st.state == got.state == "failed"  # and both say why, also when the log is on the full disk
+    assert "could not keep what the agent left" in st.detail and "could not keep what the agent left" in got.answer
     assert "could not keep what the agent left" in (folder / "log").read_text()
     assert (tmp_path / "p" / "a.py").read_text() == "x = 2\n"
     assert (folder / "snapshot" / "a.py").read_text() == "x = 1\n"
+
+
+@pytest.mark.parametrize("path", [".:{ok}", ":{ok}", "bin:{ok}", "{ok}:", "{ok}::."])
+def test_a_script_takes_no_program_from_the_folder_it_works_in(tmp_path, path):
+    (tmp_path / "bin").mkdir()
+    for at in (tmp_path / "date", tmp_path / "bin" / "date"):
+        at.write_text("#!/bin/sh\necho mine\n")
+        at.chmod(0o755)
+    ok = os.pathsep.join([*GNU_PATH, "/usr/bin", "/bin"])
+    res = subprocess.run(["/bin/bash", "-c", ask_all.whole('date +%Y; printf "%s" "$PATH"')], cwd=tmp_path, text=True,
+                         env={"PATH": path.format(ok=ok)}, capture_output=True)
+    assert "mine" not in res.stdout and res.stdout.split("\n")[-1] == ok, res.stderr
 
 
 # -- the scripts -----------------------------------------------------------------------------------------------------

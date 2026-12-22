@@ -58,7 +58,9 @@ PROGRAMS = re.compile(r"filter\..*\.(clean|smudge|process|required)", re.S)
 def git_facts(repo):
     def run(*args):
         try:
-            return subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *off, "-C", repo, *args],
+            return subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=",
+                                   "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit", *off,
+                                   "-C", repo, *args],
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,
                                   errors="surrogateescape", timeout=30).stdout.strip()
         except (OSError, subprocess.SubprocessError):  # quiet: no git, or a slow one: its facts stay empty

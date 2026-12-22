@@ -557,7 +557,10 @@ class After:
         try:
             what(root, rel, *more)
         except (No, OSError) as e:
-            self.left(rel, e)
+            if what == self.new:
+                self.stays.append("The agent made %s, and it is still there: %s." % (rel, e))
+            else:
+                self.left(rel, e)
 
     def there(self, root, rel):
         """A look at the file, nothing when a folder on the way to it is a link by now."""

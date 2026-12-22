@@ -16,8 +16,15 @@ PINNED = ("diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/
           "diff.relative=false", "diff.renames=true", "status.renames=true", "status.showUntrackedFiles=normal",
           "log.showSignature=false", "color.ui=false", "i18n.logOutputEncoding=UTF-8",
           "core.fsmonitor=", "safe.bareRepository=explicit")
-ENV = ("GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' "
-       "GIT_CONFIG_PARAMETERS=\"" + " ".join(f"'{p}'" for p in PINNED) + "\"")
+
+
+def _env(*settings: str) -> str:
+    return ("GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' "
+            "GIT_CONFIG_PARAMETERS=\"" + " ".join(f"'{p}'" for p in settings) + "\"")
+
+
+ENV = _env(*PINNED)
+NO_HOOKS = _env(*PINNED, "core.hooksPath=/dev/null")  # for what HPC Hub does by itself: ENV, and no hook in a folder
 LOG_FORMAT = "%h{FS}%ad{FS}%an{FS}%s"
 
 

@@ -2,10 +2,11 @@
 
 import shlex
 
+from ...core import git_look
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ..git import ENV, GitError
-from ..git_shell import g, rev, run
+from ..git_shell import rev, run
 from .commits import commit
 from .diff import changes
 
@@ -61,7 +62,8 @@ def blame(ssh: SshMaster, folder: str, path: str, at: str = "", lines: tuple[int
         cmd = (f"cd {shlex.quote(folder)} && cd \"$(git rev-parse --show-toplevel)\" && {ENV} git blame --porcelain -w "
                f"{span} {shlex.quote(rev(at))} -- {shlex.quote(path)}")
     else:
-        cmd = f"{g(folder)} blame --porcelain -w {span} -- {shlex.quote(relpath(folder, path))}"
+        cmd = (f"{ENV} {git_look.LOOK} {shlex.quote(folder)} blame --porcelain -w {span} "
+               f"-- {shlex.quote(relpath(folder, path))}")
     return parse_blame(run(ssh, cmd, timeout=120))
 
 

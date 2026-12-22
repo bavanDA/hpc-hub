@@ -5,7 +5,7 @@ import posixpath
 from dataclasses import dataclass
 
 from ...core.text import t
-from .model import ROOT, check_id
+from .model import ROOT, UNKEPT, check_id
 
 STATES = ("starting", "waiting_for_node", "running", "done", "failed", "cancelled")
 LIST_SEP = "\x1e"
@@ -61,5 +61,7 @@ def parse_list(text: str) -> list[Status]:
         except ValueError:  # quiet: a run still being set up: listed next time
             continue
         state, _, last = parts[i + 1].lstrip("\n").partition("\n")
+        if state.strip() == UNKEPT:  # the log may be on the full disk too
+            state, last = "failed", t("backend.code.ask.unkept")
         out.append(status_of(meta, state, last if state.strip() == "failed" else ""))
     return out

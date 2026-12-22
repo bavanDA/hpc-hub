@@ -59,9 +59,14 @@ ANSWERS_FILE = OWN_FOLDER_FILE.with_name("answers.py")
 ANSWERS = f'hpchub_answers() {{ {_python(ANSWERS_FILE)} "$@"; }}'
 
 
+FULL_PATHS = ('hb_p=; hb_i=$IFS; IFS=:; set -f; for hb_d in $PATH; do case $hb_d in /*) hb_p=$hb_p${hb_p:+:}$hb_d ;; '
+              'esac; done; set +f; IFS=$hb_i; export PATH="$hb_p"')
+
+
 def whole(script: str) -> str:
-    """The script so that bash reads all of it before it starts: what is changed in the file later never runs."""
-    return "{\n" + script.rstrip("\n") + "\nexit\n}\n"
+    """The script so that bash reads all of it before it starts: what is changed in the file later never runs. A
+    program is never taken from the folder it works in (a part of PATH like "." is left out)."""
+    return "{\n" + FULL_PATHS + "\n" + script.rstrip("\n") + "\nexit\n}\n"
 
 
 def shell_path(path: str) -> str:

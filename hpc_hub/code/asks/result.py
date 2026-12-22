@@ -9,7 +9,8 @@ import re
 import tarfile
 from dataclasses import dataclass
 
-from .model import ROOT, check_id
+from ...core.text import t
+from .model import ROOT, UNKEPT, check_id
 
 MAX_RESULT = 64 * 1024 * 1024  # bytes fetched back: answers.py keeps 20 MB of new texts, 20 MB of those from before
 KEPT = ("state", "root", "log", "answer.md", "put_back", "notes", "snapshot", "proposed")  # as an older ask's too
@@ -95,4 +96,6 @@ def parse_result(ask_id: str, b64: str) -> Result:
                                  old, new_text, base is None))
     put_back = [x for x in (_text(files.get("put_back", b"")) or "").splitlines() if x]
     state = (_text(files.get("state", b"")) or "").strip()
+    if state == UNKEPT:
+        state, answer = "failed", "\n\n".join(x for x in (answer, t("backend.code.ask.unkept")) if x)
     return Result(check_id(ask_id), answer, proposed, chat_id, put_back, state)

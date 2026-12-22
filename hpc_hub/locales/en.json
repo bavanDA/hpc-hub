@@ -4706,6 +4706,7 @@
           "other": "{n} saved versions · {label}"
         },
         "since": "since {time}",
+        "noneByItself": "HPC Hub saves no versions by itself here. Git has a filter set other than Git LFS, and saving a version would start it each time. Commit to keep your work.",
         "beforeCommit": "before this commit",
         "notCommitted": "Not committed yet",
         "putAside": {
@@ -5695,6 +5696,7 @@
         "pickTo": "Pick the To version in the list.",
         "noBranch": "no branch",
         "since": "since {time}",
+        "noneByItself": "HPC Hub saves no versions by itself here. Git has a filter set other than Git LFS, and saving a version would start it each time. Commit to keep your work.",
         "beforeCommit": "before this commit",
         "putAside": "Put aside for the push",
         "saved": "saved {when}",
@@ -7918,6 +7920,7 @@
         "ready": "Answer ready",
         "failedWhy": "Didn't finish: {why}",
         "failed": "Didn't finish",
+        "unkept": "HPC Hub could not keep what the agent left. Your disk on the cluster may be full. Files the agent changed may still be as it left them.",
         "stopped": "Stopped",
         "theAgent": "The agent"
       },

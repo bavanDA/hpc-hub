@@ -2,6 +2,7 @@
 
 import shlex
 
+from ...core import git_look
 from ...core.ssh import SshMaster
 from ...core.text import t
 from ..git import ENV, GitError
@@ -27,12 +28,15 @@ def changes(ssh: SshMaster, folder: str, frm: str = "", to: str = "", context: i
         has_head = ssh.run(f"{G} rev-parse -q --verify HEAD", timeout=30).returncode == 0
         frm = rev(frm) if frm else ("HEAD" if has_head else EMPTY_TREE)
         q = shlex.quote(folder)
-        # new files are not in git yet: each one as a diff against nothing, without touching the index
-        new = (f"cd {q} && {ENV} git ls-files -z -o --exclude-standard -- . {SKIP} | head -z -n 100 | "
+        # new files are not in git yet: each one as a diff against nothing, without touching the index. A paper's
+        # history opens with this, so git starts no program for it (core/git_look.py)
+        look = f"{ENV} {git_look.LOOK}"
+        new = (f"cd {q} && {look} . ls-files -z -o --exclude-standard -- . {SKIP} | head -z -n 100 | "
                f"while IFS= read -r -d '' f; do "
-               f"{ENV} git diff --no-color --no-ext-diff --no-index -- /dev/null \"$f\"; done")
+               f"{look} . diff --no-color --no-ext-diff --no-index -- /dev/null \"$f\"; done")
         script = (f"{G} rev-parse --show-prefix; echo {m.sep}; "
-                  f"{G} diff --no-color --no-ext-diff -M -U{int(context)} {shlex.quote(frm)} -- . {SKIP} "
+                  f"{look} {q} diff --no-color --no-ext-diff {git_look.NOT_IN_SUBMODULES} -M -U{int(context)} "
+                  f"{shlex.quote(frm)} -- . {SKIP} "
                   f"| head -c {DIFF_LIMIT}; echo {m.sep}; {new} | head -c {DIFF_LIMIT}")
     res = ssh.run(script, timeout=180)
     if res.returncode != 0 and not res.stdout:

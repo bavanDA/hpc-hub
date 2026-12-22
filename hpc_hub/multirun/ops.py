@@ -15,7 +15,7 @@ from typing import Any
 from ..agents import permissions
 from ..agents.ask_all import shell_path
 from ..compute import limits as slurm_limits
-from ..core import applog
+from ..core import applog, git_look
 from ..core.config import AgentSettings
 from ..core.text import message, t
 from . import run_files
@@ -30,6 +30,11 @@ Say = Callable[[str], None]
 # git needs a name for a commit; a cluster where you never told git yours gets HPC Hub's on these commits
 IDENTITY = ("who=''; git config user.email >/dev/null 2>&1 || "
             "who='-c user.name=HPC-Hub -c user.email=hpc-hub@localhost'")
+
+
+def _fetch(folder: str) -> str:
+    """For the lists of runs, which open by themselves: git starts no hook for it, and looks into no submodule."""
+    return f'{git_look.LOOK} "{folder}" fetch -q --no-recurse-submodules'
 
 
 def _kv(text: str) -> dict[str, list[str]]:
@@ -459,8 +464,10 @@ def status_script(run_id: str, folder: str, cid: str = "") -> str:
         "fi",
         *([f'if [ -f "$S/{d}/bin/cap.sh" ]; then echo "@@SU"; sh "$S/{d}/bin/cap.sh" {run_id} {shlex.quote(cid)} '
            "</dev/null 2>/dev/null; fi"] if cid else []),
-        'if [ -d "$S/.git" ]; then G="$S"; git -C "$G" fetch -q 2>/dev/null </dev/null && ref="@{u}" || ref=HEAD',
-        f'elif [ -d "$F/.git" ]; then G="$F"; git -C "$G" fetch -q origin {run_files.BRANCH} 2>/dev/null </dev/null '
+        f'if [ -d "$S/.git" ]; then G="$S"; {_fetch("$G")} 2>/dev/null </dev/null '
+        '&& ref="@{u}" || ref=HEAD',
+        f'elif [ -d "$F/.git" ]; then G="$F"; {_fetch("$G")} origin {run_files.BRANCH} '
+        "2>/dev/null </dev/null "
         "&& ref=FETCH_HEAD || ref=''",
         "else G=''; fi",
         'if [ -n "$G" ] && [ -n "$ref" ]; then',
@@ -716,7 +723,7 @@ def runs_script(folder: str) -> str:
     return "\n".join([
         f"F={f}",
         '[ -d "$F/.git" ] || exit 0',
-        f'if git -C "$F" fetch -q origin {run_files.BRANCH} 2>/dev/null </dev/null; then ref=FETCH_HEAD; '
+        f'if {_fetch("$F")} origin {run_files.BRANCH} 2>/dev/null </dev/null; then ref=FETCH_HEAD; '
         f'else ref=origin/{run_files.BRANCH}; fi',
         f'for p in $(git -C "$F" ls-tree -r --name-only "$ref" {run_files.RUNS}/ 2>/dev/null | '
         "grep '/run.json$'); do",
