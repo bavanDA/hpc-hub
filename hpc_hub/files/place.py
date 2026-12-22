@@ -54,6 +54,9 @@ def refused(names: list[str], count: int = 0) -> Taken:
 # bash is 3.2.
 PORTABLE_SH = r"""
 GNU=; ! mv --version > /dev/null 2>&1 || GNU=1
+# the ls that lists an ACL with -e; a Mac's own one is asked also when GNU's tools come first in PATH
+LS_E=; [ -n "$GNU" ] || LS_E=ls
+[ "$(uname)" != Darwin ] || LS_E=/bin/ls
 # what stat says of $3, by GNU's format $1 or BSD's $2; $4: -L follows a link
 facts() { if [ -n "$GNU" ]; then stat $4 -c "$1" -- "$3"; else stat $4 -f "$2" -- "$3"; fi; }
 mode_of() { facts %a %Mp%Lp "$1" "$2"; }
@@ -100,8 +103,9 @@ writing() { :; }  # called just before the file $1 itself is written, with its o
 wrote() { :; }  # it is whole again, new or old
 # all that decides who may open $1, as text; fails when it can't tell
 access_of() {
+  local acl
   facts '%a %u %g' '%Mp%Lp %u %g' "$1" || return 1
-  if [ -z "$GNU" ]; then ls -lde -- "$1" | tail -n +2; return 0; fi
+  if [ -n "$LS_E" ]; then acl=$("$LS_E" -lde -- "$1") || return 1; printf '%s\n' "$acl" | tail -n +2; return 0; fi
   if command -v getfattr > /dev/null 2>&1; then
     getfattr -d -m acl -e hex --absolute-names -- "$1" 2> /dev/null | tail -n +2; return 0
   fi
@@ -275,9 +279,12 @@ check() {
 }
 # what the folder $1 gives to files made in it: its group (setgid) and its default access list, or "?"
 passes_on() {
-  local m g
+  local m g acl
   read -r m g < <(facts '%a %g' '%Mp%Lp %g' "$1" -L) || { echo '?'; return; }
-  if [ -z "$GNU" ]; then echo "g$g"; ls -lde -- "$1/." | tail -n +2; return; fi  # there every folder gives its group
+  if [ -n "$LS_E" ]; then  # there every folder gives its group
+    echo "g$g"; acl=$("$LS_E" -lde -- "$1/.") || { echo '?'; return; }
+    printf '%s\n' "$acl" | tail -n +2; return
+  fi
   case $m in [2367]???) printf 'g%s ' "$g";; esac
   command -v getfattr > /dev/null || return 0
   (set -o pipefail
