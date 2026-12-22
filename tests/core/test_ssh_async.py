@@ -902,6 +902,14 @@ def test_the_bridge_waits_only_a_while_for_a_program_that_never_ends(master, mon
         assert time.monotonic() - began < 15
 
 
+def test_the_bridge_ends_its_side_before_the_program_ends_its_own(master, monkeypatch):
+    """A program that reads to the end before it closes must not wait for the bridge, which waits for it."""
+    monkeypatch.setattr(ssh_async, "LAST_WORDS_S", 3600.0)
+    with _ask_bridge(master._port, ssh_bridge.one_time(ssh_async.TOKEN), "what") as s:
+        s.settimeout(60)  # only reached when the end never comes
+        assert _rest(s).endswith(ssh_bridge.frame(b"x", b"2"))
+
+
 def test_a_program_without_a_token_gets_nothing_and_isnt_waited_for(master):
     with _ask_bridge(master._port, "x" * 64, "exec", "echo hi") as s:
         began = time.monotonic()

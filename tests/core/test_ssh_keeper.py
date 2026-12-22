@@ -201,6 +201,23 @@ def test_a_terminals_last_words_arrive_while_someone_types(sshd, keeper, what):
         m.stop()
 
 
+def test_a_sign_in_that_failed_is_answered_and_ended_without_an_error(keeper, monkeypatch):
+    """The keeper listens for the app's answers during a sign-in, and has only just stopped when it ends the
+    connection: two readers at once are an error, and the connection was then reset."""
+    from tests.core.test_ssh_async import _rest
+    _, state_path = keeper
+    said: list[str] = []
+    monkeypatch.setattr(ssh_keeper.applog, "note", said.append)
+
+    def no(*_a, **_k):
+        raise ssh.SshError("nobody there")
+    monkeypatch.setattr(ssh_async.AsyncSshMaster, "start", no)
+    with _ask_keeper(state_path, op="connect", cluster="t", host="127.0.0.1", port=1, username="u") as s:
+        s.settimeout(60)
+        got = _rest(s)  # an error is noted before the connection ends
+    assert b"nobody there" in got and not [x for x in said if "request failed" in x], (got, said)
+
+
 def test_a_program_without_the_keepers_token_gets_nothing_and_isnt_waited_for(keeper):
     from tests.core.test_ssh_async import _rest, _sends_on
     _, state_path = keeper
