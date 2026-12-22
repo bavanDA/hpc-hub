@@ -61,25 +61,35 @@ def test_through_the_vpns_own_port_only_silence_after_the_connection_counts(serv
     assert not network.hears_nothing("127.0.0.1", port, timeout=0.3)  # reached directly, taking it is an answer
 
 
+def fill(full: socket.socket, waiting: list[socket.socket], limit: int = 20) -> None:
+    """Connect to full, which takes no connection off its queue, until the system drops new ones with no answer: two
+    in a row, as one can be slow on a busy machine. How many that takes differs from system to system."""
+    dropped = 0
+    for _ in range(limit):
+        try:
+            waiting.append(socket.create_connection(full.getsockname(), timeout=1))
+            dropped = 0
+        except TimeoutError:
+            dropped += 1
+            if dropped == 2:
+                return
+    pytest.fail(f"the test's own set-up: its queue still took connections after {limit} of them")
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses where Linux and macOS drop: covered just below")
 def test_a_login_node_reached_directly_that_never_answers_is_silence():
-    full = socket.socket()  # its queue is full: the system drops new connections with no answer
-    full.bind(("127.0.0.1", 0))
-    full.listen(0)
-    waiting = []
-    try:
-        for _ in range(4):
-            c = socket.socket()
-            c.setblocking(False)
-            c.connect_ex(full.getsockname())
-            waiting.append(c)
-        time.sleep(0.2)
-        began = time.monotonic()
-        assert network.hears_nothing("127.0.0.1", full.getsockname()[1], timeout=0.5)
-        assert time.monotonic() - began < 3
-    finally:
-        for c in (*waiting, full):
-            c.close()
+    waiting: list[socket.socket] = []
+    with socket.socket() as full:
+        full.bind(("127.0.0.1", 0))
+        full.listen(1)  # not 0: macOS reads that as its longest queue
+        try:
+            fill(full, waiting)
+            began = time.monotonic()
+            assert network.hears_nothing("127.0.0.1", full.getsockname()[1], timeout=0.5)
+            assert time.monotonic() - began < 3
+        finally:
+            for c in waiting:
+                c.close()
 
 
 SILENT, REFUSED = TimeoutError("timed out"), OSError(errno.ECONNREFUSED, "refused")
