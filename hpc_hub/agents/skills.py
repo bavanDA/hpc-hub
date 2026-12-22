@@ -96,9 +96,9 @@ def browse(ssh: SshMaster, url: str) -> list[Skill]:
 
 def _aside(names: list[str]) -> str:
     """Shell: skill folders already there go to ~/.hpc-hub/old-skills (you may have changed them)."""
-    old = '"$HOME"/.hpc-hub/old-skills/"$(date +%F-%H%M%S)"-$$'
-    return (f"{hub_dir.PRIVATE} && for d in {' '.join(names)}; do [ ! -e \"$d\" ] && [ ! -L \"$d\" ] || {{ "
-            f'mkdir -p {old} && mv -- "$d" "$(mktemp -d {old}/XXXX)"; }} || exit 1; done')
+    return (f'{hub_dir.PRIVATE} && old="$HOME/.hpc-hub/old-skills/$(date +%F-%H%M%S)-$$" && '
+            f"for d in {' '.join(names)}; do [ ! -e \"$d\" ] && [ ! -L \"$d\" ] || {{ "
+            'mkdir -p "$old" && mv -- "$d" "$(mktemp -d "$old/XXXX")"; } || exit 1; done')
 
 
 def install_command(skills: list[Skill], targets: list[str]) -> str:

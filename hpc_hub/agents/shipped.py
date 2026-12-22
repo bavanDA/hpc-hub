@@ -43,6 +43,13 @@ SUMS = {
         "fbcf1caa9402a4b5ff496d6fd3dce8beb7fad86d1e96bd42e290070bb5bb2170",
         "55706b45feaae840260c826f5ab998280af46a3221ffe19a09b73d174da29f75",
         "05cdd9795130deeb012d014c96eda8172e3df6d4845af00e3dd65eea7fb8cabf",
+        # as the app on Windows sent the older ones: read as cp1252, not UTF-8
+        "0d6520a7ebdb7502cfcec658f7a0fbd3e2f1d50a01be41565cc598e58585ae5b",
+        "c512b6162a6918f0e6652fb6eee9cf84c4fbf386f8f4153de275e49c4c562768",
+        "1df45401f61d556b1cc717e2e181087854b70f815fee0d010eeedaa8100ec08e",
+        "c45360b596993a13d446071fc603b1fd8ee1b17a06833116b6c3ba18abeed680",
+        "3099adaac211abc9a90088b12de74c988dfa6998e1bb8449cf7b7f1ca31ae1ca",
+        "4ea5f351db7456acb068f8427ad77e8e51f28c4e7703629d554e58ea2c03f59d",
     ),
     "hpchub": (
         "2c16136608b627734ea2430a83ddf0d2ac92aa4219019ac10302e878689ab118",
@@ -73,9 +80,12 @@ SUMS = {
         "0b321ccd78c6301e80a9be65cbaff229b284d931407c5c8402fd5a4f7b342ed5",
     ),
 }
-# $1 a file, $2 the sum of now, $3 the older ones: s = none, ours, old or own
-STATE = ('hpchub_state() { s=none; [ -e "$1" ] || [ -L "$1" ] || return 0; s=own; '
-         'h=$(sha256sum < "$1" 2>/dev/null | cut -c1-64); if [ "$h" = "$2" ]; then s=ours; elif [ ! -L "$1" ]; then '
+# $1 a file, $2 the sum of now, $3 the older ones: s = none, ours, old or own (also when there is nothing to sum with)
+_SUM = "import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"
+STATE = ("hpchub_sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; "
+         f"else python3 -I -c '{_SUM}'; fi; }}; "
+         'hpchub_state() { s=none; [ -e "$1" ] || [ -L "$1" ] || return 0; s=own; '
+         'h=$(hpchub_sum < "$1" 2>/dev/null | cut -c1-64); if [ "$h" = "$2" ]; then s=ours; elif [ ! -L "$1" ]; then '
          'case " $3 " in *" $h "*) s=old ;; esac; fi; }; ')
 _told: set[tuple[str, str]] = set()  # (cluster and login, file) the log has told of
 
@@ -97,15 +107,21 @@ def put(name: str, text: str, mode: str = "", missing: bool = True, path: str = 
 
 
 def theirs(ssh: SshMaster, first: str = "true") -> list[tuple[str, str]]:
-    """(which, path) of each file there that is the person's own. first: shell to run before looking."""
+    """(which, path) of each file there that is the person's own; which is unknown where the cluster has nothing to
+    tell with. first: shell to run before looking."""
     look = "; ".join(f'{_state(n, p)}; [ $s != own ] || echo "@@OWN {n} {p}"' for n, ps in PATHS.items() for p in ps)
-    out = ssh.run(f"{first}; {STATE}{look}; true").stdout
+    can = '[ -n "$(hpchub_sum </dev/null 2>/dev/null)" ] || echo @@NOSUM'
+    out = ssh.run(f"{first}; {STATE}{can}; {look}; true").stdout
     found = [(x.split()[1], x.split()[2]) for x in out.splitlines() if x.startswith("@@OWN ")]
+    if "@@NOSUM" in out.splitlines():
+        found = [("unknown", path) for _, path in found]
     at = f"{getattr(ssh, 'username', '')}@{getattr(getattr(ssh, 'cfg', None), 'host', '')}"
     _told.intersection_update({x for x in _told if x[0] != at} | {(at, p) for _, p in found})
-    for _, path in found:
+    for which, path in found:
         if (at, path) not in _told:
             _told.add((at, path))
-            applog.note(f"~/{path} on {at} is your own or was changed, so HPC Hub leaves it as it is and doesn't "
+            applog.note(f"~/{path} on {at} can't be compared with HPC Hub's (no sha256sum or python3 there), so it "
+                        "stays as it is" if which == "unknown" else
+                        f"~/{path} on {at} is your own or was changed, so HPC Hub leaves it as it is and doesn't "
                         "update it. The Permissions page says what that means and how to get HPC Hub's")
     return found
