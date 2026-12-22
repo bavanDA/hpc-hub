@@ -4,15 +4,26 @@ the module that reads it, comes from its tmux name (agents/chat_agents.py says h
 
 import time
 
-from ...agents import agent_usage, chat_agents, chat_agy, chat_ask, chat_codex, chat_cursor, chat_view, codex_where
+from ...agents import (
+    agent_usage,
+    chat_agents,
+    chat_agy,
+    chat_ask,
+    chat_codex,
+    chat_cursor,
+    chat_mode,
+    chat_view,
+    codex_where,
+)
 from ...core.text import t
 from ...terminals import tmux
 from ..hub import hub
 from ..server import method
 
-MODE_TRIES = 6  # Shift+Tab presses at most when switching the permission mode
-CYCLE = ("ask", "edits", "plan", "auto")  # Shift+Tab's order; auto (or bypass) only when Claude offers it
-MODE_WAIT = 4  # reads of the footer after a press before the next one (a node over ssh draws later)
+MODE_TRIES = 8  # times Shift+Tab is pressed at most when switching the permission mode, back to the first included
+CYCLE = ("ask", "edits", "plan", "auto")  # Shift+Tab's order; auto only when Claude offers it
+MODE_WAIT = 16  # reads of the footer after a press: a busy Claude, or a node over ssh, draws later
+MODE_HELD = 120  # seconds a press that moved nothing yet may still land: until then there is no other
 
 
 @method("chat.read")
@@ -362,10 +373,32 @@ def _write(ssh, a, session: str, node: str, ask: dict, at: int, words: str) -> b
     return "checked" in now["options"][at] or press(key("enter"), now)
 
 
+_held: dict[str, tuple[str, float]] = {}  # tab -> the mode it showed at a press that moved nothing yet, and when
+
+
+def _is_held(session: str, shows: str) -> bool:
+    """Is a press on its way that this tab's mode hasn't moved from? Presses wait while Claude is held up, and then
+    land all at once: a second one could go past the mode."""
+    mode, at = _held.get(session, ("", 0.0))
+    return bool(mode) and mode == shows and time.monotonic() - at < MODE_HELD
+
+
+def _shift_tab(ssh, a, session: str, node: str, now: dict) -> bool:
+    """Press Shift+Tab once, noted before it goes, so that a switch from another page presses none meanwhile."""
+    if _is_held(session, now["mode"]):
+        raise RuntimeError(t("backend.chat.modeSlow", agent=a.name))
+    _held[session] = now["mode"], time.monotonic()
+    pressed = _typed(ssh, a, session, node, a.module.key_command(session, "mode"), now, "foot")
+    if not pressed:
+        _held.pop(session, None)
+    return pressed
+
+
 @method("chat.mode", slow=True)
 def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
     """Switch Claude's permission mode (ask, edits, plan, auto) as Shift+Tab does, checking the footer after each
-    press. Some modes exist only when Claude was started with them; then it says so. Only Claude has these."""
+    press. Some modes exist only when Claude was started with them; then it says so, in the mode it was in. Never
+    through Bypass (agents/chat_mode.py). Only Claude has these."""
     if mode not in ("ask", "edits", "plan", "auto"):
         raise ValueError(t("backend.chat.unknownMode", mode=mode))
     a = chat_agents.agent(session)
@@ -377,38 +410,62 @@ def mode(cluster: str, session: str, mode: str, node: str = "") -> dict:
     _there(now, a)
     if not now.get("ready", True) and not now.get("ask") and not now.get("gone"):
         raise RuntimeError(t("backend.chat.startingSwitch", agent=a.name))
-    ahead = forward(now.get("mode", ""), mode)
-    if ahead > 1 and not now.get("ask") and not now.get("gone"):  # one trip over ssh for every press needed
-        before = now.get("mode")
-        _typed(ssh, a, session, node, m.key_command(session, f"mode:{ahead}"), now, "foot")
-        now = _changed(ssh, session, node, before, m)
-    for _ in range(MODE_TRIES):
-        if now.get("mode") == mode:
-            return chat_ask.for_view(now)
-        if now.get("ask") or now.get("gone"):
+    first = now.get("mode", "")
+    if _is_held(session, first):
+        raise RuntimeError(t("backend.chat.modeSlow", agent=a.name))
+
+    def shows() -> str:
+        _there(now, a)
+        if last == "bypass" != first and (now.get("ask") or not now.get("mode")):
+            raise RuntimeError(t("backend.chat.bypassNow", agent=a.name))
+        if now.get("ask"):
             raise RuntimeError(t("backend.chat.answerFirst", agent=a.name))
         if not now.get("mode"):  # pressing on without seeing it could end in any mode
             raise RuntimeError(t("backend.chat.modeHidden", agent=a.name))
-        before = now.get("mode")
-        _typed(ssh, a, session, node, m.key_command(session, "mode"), now, "foot")
-        now = _changed(ssh, session, node, before, m)
-    if now.get("mode") == mode:
+        return now["mode"]
+    last = first
+    if first == mode and not now.get("ask"):
         return chat_ask.for_view(now)
-    raise RuntimeError(t("backend.chat.modeNotOffered", agent=a.name))
-
-
-def forward(now: str, want: str) -> int:
-    """Presses from now to want that never wrap past the end of the cycle (auto may not be there): 0 when it
-    would wrap, or either mode is unknown. Those go one press at a time."""
-    if now not in CYCLE or want not in CYCLE:
-        return 0
-    ahead = CYCLE.index(want) - CYCLE.index(now)
-    return ahead if ahead > 0 else 0
+    shows()
+    risky = False  # can a press after Edits land in Bypass?
+    if m is chat_view:
+        there = "yes" if first == "bypass" else chat_mode.bypass_there(ssh, session, node) \
+            if chat_mode.past_edits(first, mode) else ""
+        risky = there != "no"
+        if risky and chat_mode.past_edits(first, mode):
+            raise RuntimeError(t("backend.chat.pastBypass" if there == "yes" else "backend.chat.maybeBypass",
+                                 agent=a.name))
+    missing = False
+    for _ in range(MODE_TRIES):
+        if not _shift_tab(ssh, a, session, node, now):
+            now = m.screen(ssh, session, node)  # it changed as the key was on its way: nothing was pressed
+            if shows() != last or not _shift_tab(ssh, a, session, node, now):
+                raise RuntimeError(t("backend.chat.modeMoved", agent=a.name))
+        now = _changed(ssh, session, node, last, m)
+        if now.get("mode") == last and not now.get("ask"):
+            raise RuntimeError(t("backend.chat.modeSlow", agent=a.name))
+        if now.get("mode") or now.get("ask"):  # a notice in the mode's place doesn't tell whether it landed
+            _held.pop(session, None)
+        before, last = last, now.get("mode") or last
+        if shows() == mode and not missing:
+            return chat_ask.for_view(now)
+        if last == "bypass":
+            risky = True
+            continue  # never to stay there
+        missing = missing or chat_mode.skipped(before, last, mode)
+        if missing and last == first:
+            break  # once round, back in the mode it was in
+        if missing and (risky or first not in CYCLE):
+            raise RuntimeError(t("backend.chat.modeLeft", agent=a.name))
+        if risky and chat_mode.past_edits(last, mode):
+            raise RuntimeError(t("backend.chat.pastBypass", agent=a.name))
+    if last == "bypass":
+        raise RuntimeError(t("backend.chat.bypassNow", agent=a.name))
+    raise RuntimeError(t("backend.chat.modeNotOffered" if last == first else "backend.chat.modeLeft", agent=a.name))
 
 
 def _changed(ssh, session: str, node: str, before, m=chat_view) -> dict:
-    """The screen once the footer moved on from before (or a question came up), read a few times: pressing again
-    too soon would skip a mode."""
+    """The screen once the footer moved on from before, or a question came up; the last look when neither did."""
     now = {}
     for _ in range(MODE_WAIT):
         time.sleep(0.35)

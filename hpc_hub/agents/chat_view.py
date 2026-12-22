@@ -17,7 +17,7 @@ import unicodedata
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
-from . import chat_ask, chat_forms, chat_live
+from . import chat_ask, chat_forms, chat_live, chat_mode
 
 READ_MAX = 800_000  # bytes read at once; the first read shows this much of a long chat's end
 STRING_MAX = 12_000  # characters kept of any one string (a file's whole text, a long command output)
@@ -669,20 +669,6 @@ def _question(lines: list[str], form: chat_forms.Form) -> dict:
     return ask
 
 
-def _mode(status: str) -> str:
-    """The permission mode the row under the box names; "" when it names none (a notice takes its place now and then:
-    "! 14 new features"): the view then says none, never a wrong one."""
-    words = status.lower()
-    if re.search(r"\bon\b", words) and (named := next((m for w, m in MODES if w in words), "")):
-        return named
-    plain = "manual mode" in words or "for shortcuts" in words or words.strip().startswith("esc to interrupt")
-    return "ask" if plain else ""
-
-
-MODES = (("accept edits", "edits"), ("plan mode", "plan"), ("auto mode", "auto"), ("bypass permissions", "auto"),
-         ("don't ask", "auto"))
-
-
 # Claude's agents, listed under its box while they work: "● main", then "○ fork  Reading the paper   1m 37s · ↓ 653k
 # tokens" for each
 AGENT = re.compile(r"^\s*[●○◯⏺◉◎•]\s+(\S+)(?:\s+(\S.*?))?(?:\s{2,}((?:\d+[dhms]\s?)+)(?:\s*·\s*(.+?))?)?\s*$")
@@ -784,9 +770,9 @@ def parse_screen(text: str) -> dict:
         raw.pop()
     tail = "\n".join(lines[-6:]).lower()
     where = _box_rows(lines)
-    # the mode is in the row under the box (more rows may follow: tasks, agents, notices)
-    status = _status_line(lines) if where is None else "\n".join(lines[where[1] + 1:where[1] + 3])
-    # the rows under the box say so
+    # the mode is in a row under the box: around it may be your own status line, tasks, agents, notices
+    under = lines[-1:] if where is None else lines[where[1] + 1:]
+    # only the rows under the box say so: anywhere else the words may be the agent's, or a question's
     working = next((i for i in range(where[1] + 1, len(lines)) if "esc to interrupt" in lines[i].lower()), None) \
         if where else None
     busy = working is not None
@@ -797,7 +783,7 @@ def parse_screen(text: str) -> dict:
     if form:
         ask = _question(lines, form)
     # a question says nothing of the mode ("switch to accept edits" is one of its choices)
-    mode = "" if ask or transcript else _mode(status if status is not None else tail)
+    mode, row = ("", 0) if ask or transcript else chat_mode.named(under)
     if transcript:
         ask = {"question": t("backend.chat.menuOpen", agent="Claude"), "detail": "", "options": [],
                "permission": False, "menu": True, "pane": chat_ask.rows_of(lines[-30:])}
@@ -817,7 +803,7 @@ def parse_screen(text: str) -> dict:
         out["lost"] = True  # the box's lower edge without the rest: a long text in it, or its shell mode ("!")
     if where and box:  # what a message, or a switch of the mode, is typed into (chat_ask.guarded)
         out["at"] = {"box": chat_ask.rows_of(lines[where[0]:where[1] + 1]),
-                     "foot": chat_ask.rows_of(lines[where[1]:where[1] + 2])}
+                     "foot": chat_ask.rows_of(lines[where[1]:where[1] + 2 + row])}
         if working is not None:  # what Esc goes to, to stop it
             out["at"]["busy"] = chat_ask.rows_of(lines[where[0]:working + 1])
     if warn := limit_warning(lines):
@@ -862,8 +848,7 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
 # background: Ctrl+B, a running shell command goes on in the background (Claude asks twice in tmux, for tmux eats
 # the first; sent straight to the pane, once is enough)
 KEYS = {**{str(n): str(n) for n in range(1, 10)}, "escape": "Escape", "enter": "Enter", "mode": "BTab",
-        "background": "C-b", "empty": "C-e C-u",
-        **{f"mode:{n}": " ".join(["BTab"] * n) for n in range(1, 4)}}  # several presses at once
+        "background": "C-b", "empty": "C-e C-u"}
 
 
 MOVE = re.compile(r"^(move|go):([+-]\d)$")  # move: to a choice and Enter; go: only to it

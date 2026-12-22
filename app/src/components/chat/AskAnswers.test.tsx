@@ -13,6 +13,7 @@ vi.mock('../useToast', () => ({ useToast: () => () => {} }))
 const { AskAnswers, AskDetail } = await import('./AskAnswers')
 const { looked, toTerminal } = await import('./looked')
 const { chatState } = await import('./useChat')
+const { MODES, OTHER_MODES } = await import('./model')
 
 const CUT: Ask = { id: 'a1', question: 'Do you want to proceed?', detail: 'echo step 30\nchmod +x run.sh', permission: true, cut: 27,
   options: [{ key: '1', label: 'Yes', look: true }, { key: '2', label: 'No' }] }
@@ -57,11 +58,19 @@ it('several choices are boxes to check, with a button that sends them', () => {
   expect(all.map((b) => b.text)).toEqual(['☑Apple', '☐Pear', 'Submit'])
 })
 
-it('the mode last seen stays while a question or a notice hides it', () => {
+it('the mode last seen stays only while a question hides it', () => {
   const was: Screen = { busy: false, mode: 'plan', ask: null }
   expect(sameScreen(was, { busy: false, mode: '', ask: CUT }).mode).toBe('plan')
-  expect(sameScreen(was, { busy: false, mode: '', ask: null })).toBe(was)
+  expect(sameScreen(was, { busy: false, mode: '', ask: null }).mode).toBe('')
+  expect(sameScreen(was, { busy: false, mode: 'plan', ask: null })).toBe(was)
   expect(sameScreen(null, { busy: false, mode: '', ask: null }).mode).toBe('')
+})
+
+it('Bypass has its own name, and is no mode to pick', () => {
+  expect(MODES.map((m) => m.value)).toEqual(['ask', 'edits', 'plan', 'auto'])
+  expect(OTHER_MODES.bypass.label()).toBe('Bypass: asks nothing')
+  expect(OTHER_MODES.bypass.note('Claude')).toContain('without asking you')
+  expect(OTHER_MODES.auto).toBeUndefined()
 })
 
 describe('having looked in the terminal', () => {

@@ -39,7 +39,7 @@ import { DRAFTS_CLEARED, isEcho } from './draft'
 import { looked } from './looked'
 import { mayHold, placeIn, spotAt, useHits, type Spot as HitSpot } from './findHits'
 import { earlierPrompt, nextPrompt, PROMPT_PAD, promptSpots, type PromptSpot } from './promptJump'
-import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, toolHolds, type Item, type Mode } from './model'
+import { atRest, EFFORTS, gaveBack, hookBlocked, isHookNote, items, MODES, OTHER_MODES, modelFamily, modelsNow, needsTerminal, opensUsage, sameItem, starting, toolHolds, type Item, type Mode } from './model'
 import { goesToSignIn, needsLoginPrompt } from './signIn'
 import { pend, pendingNote, pends, settle, unsentInto, type Pending } from './pending'
 import { previewable } from './fileKind'
@@ -848,8 +848,11 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
   const otherList = agent.id === 'agy' ? agyList : cursorList
   const otherActive = otherList.find((x) => x.slug === otherModel) ?? otherList[0]
   const otherEfforts = agentEffortChoices(otherActive)
+  const otherMode = OTHER_MODES[screen?.mode ?? '']
   const modeGroup = (
     <div role="group" aria-label={t('terminals.chat.view.permissionMode')} className="flex shrink-0 rounded-lg border border-line-strong p-0.5">
+      {otherMode && <span role="status" title={otherMode.note(who)} className={`flex items-center rounded-md px-2.5 text-sm font-semibold ${
+        otherMode.warn ? 'bg-warn-bg text-warn' : 'bg-selected'}`}>{otherMode.label()}</span>}
       {MODES.map((m) => (
         <button key={m.value} title={wait ? t('terminals.chat.view.stillStarting', { who }) : m.note} aria-pressed={screen?.mode === m.value}
           disabled={wait || !!switching}

@@ -31,7 +31,7 @@ export type Ask = { id?: string; question: string; detail: string; permission: b
 // can work; signIn: Claude's sign-in, done in the terminal (signIn.ts)
 /** One of Claude's own agents at work, as listed under its box (chat_view.working_agents). */
 export type AgentAtWork = { kind: string; task: string; time: string; tokens: string }
-export type Screen = { busy: boolean; mode: Mode | '';  // '': a question or a notice hides it
+export type Screen = { busy: boolean; mode: Mode | 'bypass' | 'dontAsk' | '';  // '': a question or a notice hides it
   ask: Ask | null; gone?: boolean
   ended?: boolean  // the agent has ended, and its session goes on with the shell it left
   background?: boolean  // a shell command runs now that Ctrl+B sends to the background
@@ -51,6 +51,11 @@ export const starting = (s: Screen | null) => !!s && s.ready === false && !s.ask
 export const atRest = (s: Screen | null, over: boolean): Screen | null =>
   s && over ? { ...s, busy: false, background: false, ask: null, draft: '', ...(s.warning ? { warning: '' } : {}) } : s
 export type Mode = 'ask' | 'edits' | 'plan' | 'auto'
+/** Modes Claude can be started in that the view names but never switches to. */
+export const OTHER_MODES: Record<string, { label: () => string; note: (who: string) => string; warn?: boolean }> = {
+  bypass: { label: () => t('terminals.chat.mode.bypass.label'), note: (who) => t('terminals.chat.mode.bypass.note', { who }), warn: true },
+  dontAsk: { label: () => t('terminals.chat.mode.dontAsk.label'), note: (who) => t('terminals.chat.mode.dontAsk.note', { who }) },
+}
 
 export type DiffLine = { kind: 'same' | 'del' | 'add'; text: string }
 export type Todo = { text: string; status: 'pending' | 'in_progress' | 'completed' }
