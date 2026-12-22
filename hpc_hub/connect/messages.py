@@ -91,7 +91,7 @@ def duo_sends(line: str) -> bool:
     return any(words in low for words in DUO_SENDS)
 
 
-def duo_or_password_message(cfg: ClusterConfig) -> str:
+def duo_unclear_message(cfg: ClusterConfig) -> str:
     """Refused after Duo with no word from Duo: a push that wasn't approved, or a password refused by a cluster that
     asks Duo even after a wrong one. It can't be told which, so neither is blamed."""
     return t("backend.connect.duoOrPassword", name=cfg.name)

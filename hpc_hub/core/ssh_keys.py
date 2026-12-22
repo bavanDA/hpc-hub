@@ -57,15 +57,17 @@ def _rewrite(new: str) -> str:
     leaves every key as it was. A link stays a link (the file it leads to is replaced) and the file keeps its
     permissions. A file with a second name (a hard link) or another owner is written in place, or it would lose them;
     the new file is then kept, and named, when that write fails."""
+    # flush: one file to the disk (sync of a file fails there on Windows, where the whole disk is synced instead)
     return (f"new() {{ {new}; }}; umask 077; "
+            "flush() { case $(uname -s) in MINGW*|MSYS*|CYGWIN*) sync;; *) sync \"$1\";; esac; }; "
             "f=$(readlink -f \"$f\") && [ -f \"$f\" ] && [ -w \"$f\" ] || "
             "{ echo \"~/.ssh/authorized_keys can't be written\" >&2; exit 1; }; "
             "t=$(mktemp \"$f.hpchub.XXXXXX\") || exit 1; trap 'rm -f \"$t\"' EXIT; "
-            "cp -p \"$f\" \"$t\" && new > \"$t\" && sync \"$t\" && [ \"$(new | cksum)\" = \"$(cksum < \"$t\")\" ] || "
+            "cp -p \"$f\" \"$t\" && new > \"$t\" && flush \"$t\" && [ \"$(new | cksum)\" = \"$(cksum < \"$t\")\" ] || "
             "{ echo \"~/.ssh/authorized_keys was left as it was: the new one couldn't be written "
             "(is your home folder full?)\" >&2; exit 1; }; "
             "if [ -n \"$(find \"$f\" -links 1 -user \"$(id -u)\")\" ]; then mv -f \"$t\" \"$f\"; "
-            "elif cat \"$t\" > \"$f\" && sync \"$f\"; then :; "
+            "elif cat \"$t\" > \"$f\" && flush \"$f\"; then :; "
             "else echo \"$f wasn't written whole (is your home folder full?): all of its keys are in $t\" >&2; "
             "t=; exit 1; fi")
 

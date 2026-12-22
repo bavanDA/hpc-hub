@@ -25,9 +25,9 @@ from .messages import (
     duo_account_off,
     duo_account_off_message,
     duo_denied_message,
-    duo_or_password_message,
     duo_said_no,
     duo_sends,
+    duo_unclear_message,
     login_refused,
     maintenance_message,
     maintenance_notice,
@@ -658,7 +658,7 @@ class ClusterSession(NodesMixin):
                     # a push refused without Duo's words getting here, or a password refused by a cluster that asks Duo
                     # even after a wrong one: said as either, the password is kept, and nothing is tried again
                     self._log("Refused after Duo, with no word on why (the Duo request or the password)")
-                    self._fail(duo_or_password_message(self.cfg))
+                    self._fail(duo_unclear_message(self.cfg))
                 return
             if self.wrong_password:
                 self._refused("ssh")

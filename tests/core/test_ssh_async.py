@@ -421,7 +421,7 @@ def test_a_forward_refuses_another_users_program(master, monkeypatch):
             c.sendall(b"ping")
             try:
                 got = c.recv(100)
-            except ConnectionResetError:
+            except ConnectionError:  # closed on it: a reset, or on Windows an abort
                 got = b""
             assert got == b"", got
 
