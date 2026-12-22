@@ -179,7 +179,7 @@ def test_lists_of_names_are_ids_with_words_by_key():
     model = catalog.CLAUDE.options[0]
     assert model.label == "Model" and said(model.label)["$t"] == "backend.agents.option.model"
     assert model.choices[0] == ("", "Default") and said(model.choices[0][1])["$t"] == "backend.agents.choice.default"
-    assert ("opus", "Opus 5.5") in model.choices  # a model's name stays as its maker writes it
+    assert ("opus", "Opus 5.6") in model.choices  # a model's name stays as its maker writes it
     assert said(catalog.CLAUDE.remote_label)["$t"] == "backend.agents.remote.remoteControl"
     when = said(job_text.date_text("2026-10-24T09:31:05"))
     assert when["en"] == "Oct 24, 09:31" and when["v"]["month"]["$t"] == "backend.dates.month.oct"

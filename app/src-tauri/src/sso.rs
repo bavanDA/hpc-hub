@@ -42,7 +42,12 @@ const STEP_JS: &str = r#"
   // press Next / Sign in a moment later, once the page has taken the value ("cannot be left blank" otherwise)
   const submit = (el, v) => setTimeout(() => {
     if (window.hpchubYours) return;  // you clicked or typed meanwhile: it's yours to send
-    if (el.value !== v) set(el, v);
+    // the page shows what is in the password box: it was emptied then, and nothing is typed back in or sent
+    if (v === p && el.type !== 'password') return;
+    if (el.value !== v) {
+      if (v === p) filled.add(el);  // typed in again: still the app's, so still emptied when shown
+      set(el, v);
+    }
     const btn = pick('#idSIButton9, button[type=submit], input[type=submit]');
     if (btn) btn.click();
     else if (el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
