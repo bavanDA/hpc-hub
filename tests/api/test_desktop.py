@@ -143,7 +143,7 @@ def gate_at(env) -> GateStandIn:
 
 def view(bridge, keep: list | None = None) -> bytes:
     """A viewer's first frame through the bridge (b"" when it was turned away); keep: leave it open there."""
-    s, head = upgrade(bridge.port, bridge.token)
+    s, head = upgrade(bridge.port, bridge.url.rsplit("/", 1)[1])  # each viewer has an address of its own
     if b" 101 " not in head:
         s.close()
         return b""
@@ -349,7 +349,7 @@ def test_a_viewer_that_comes_while_the_login_is_gone_is_told_and_the_log_says_wh
     monkeypatch.setattr(threading, "excepthook", lambda args: crashed.append(repr(args.exc_value)))
     login, env.s.ssh = env.s.ssh, None  # Disconnect, or the login dropped
     env.s.logged.clear()
-    s, head = upgrade(bridge.port, bridge.token)
+    s, head = upgrade(bridge.port, bridge.url.rsplit("/", 1)[1])  # each viewer has an address of its own
     s.close()
     assert head.startswith(b"HTTP/1.1 502") and not crashed, crashed
     assert any("790" in line and t("backend.ssh.notConnected") in line for line in env.s.logged), env.s.logged
