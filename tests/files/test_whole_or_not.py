@@ -259,7 +259,7 @@ def _stop_after(p, n):
 
 @pytest.mark.parametrize("road", EACH_ROAD)
 def test_stop_is_asked_again_until_the_script_has_heard_it(tmp_path, monkeypatch, road):
-    monkeypatch.setattr(transfer, "STOP_AGAIN", 1)
+    monkeypatch.setattr(transfer, "STOP_AGAIN", 0.2)
     src, dst, new = _many(tmp_path, 300)
     p, ssh = transfer.Progress(), LosesStop(0, 0)
     _stop_after(p, 10)
@@ -283,7 +283,7 @@ def test_a_copy_that_ended_whole_before_it_heard_stop_says_so(tmp_path, road):
 def test_a_stop_that_cant_be_sent_says_so_and_goes_on_trying(tmp_path, monkeypatch, road):
     src, dst, new = _many(tmp_path, 300)
     p, said = transfer.Progress(), []
-    monkeypatch.setattr(transfer, "STOP_AGAIN", 1)
+    monkeypatch.setattr(transfer, "STOP_AGAIN", 0.2)
     monkeypatch.setattr(files_copy, "emit", lambda t: said.append(t.status))
     _stop_after(p, 10)
     with pytest.raises((transfer.TransferError, RuntimeError), match="Cancelled. Already done before that"):
@@ -293,7 +293,7 @@ def test_a_stop_that_cant_be_sent_says_so_and_goes_on_trying(tmp_path, monkeypat
 
 def test_stop_works_where_the_script_cant_hear_the_first_signal_at_all(tmp_path, monkeypatch):
     """A program started with TERM ignored keeps it so, whatever its trap says."""
-    monkeypatch.setattr(transfer, "STOP_AGAIN", 1)
+    monkeypatch.setattr(transfer, "STOP_AGAIN", 0.2)
     monkeypatch.setattr(LocalShell, "argv", lambda self, command, tty=False: [
         "bash", "-c", 'trap "" TERM; exec bash -c "$1"', "_", command])
     monkeypatch.setattr(LocalShell, "node_argv", LocalShell.argv)
@@ -305,7 +305,8 @@ def test_stop_works_where_the_script_cant_hear_the_first_signal_at_all(tmp_path,
     assert new() < 300
 
 
-def test_a_stop_whose_ssh_fails_twice_gives_up(tmp_path):
+def test_a_stop_whose_ssh_fails_twice_gives_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(transfer, "STOP_AGAIN", 0.2)
     src, dst, _new = _many(tmp_path, 1500)
     p, ssh = transfer.Progress(), LosesStop(255, 255)
     _stop_after(p, 10)
