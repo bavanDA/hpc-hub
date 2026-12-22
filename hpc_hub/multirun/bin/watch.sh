@@ -41,6 +41,9 @@ KEYS="$KEYS|sk-(ant|proj)-[A-Za-z0-9_-]{20}|xox[abprs]-[A-Za-z0-9-]{10}|glpat-[A
 KEYS="$KEYS|sk-svcacct-[A-Za-z0-9_-]{20}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50}"
 KEYS="$KEYS|eyJ[A-Za-z0-9_-]{10,}[.]eyJ[A-Za-z0-9_-]{10,}[.]"
 BIGGEST=20  # MB of changes a proposal may hold
+# what running or building the code leaves by itself: when git ignores it, it is no change of the agent's
+MADE='(^|/)(__pycache__|[.](pytest|mypy|ruff)_cache|[.]ipynb_checkpoints|[^/]*[.]egg-info|build|CMakeFiles)/'
+MADE="$MADE|[.](py[co]|o|obj|a|so|mod)\$"
 if [ -f "$BASE/stopped" ]; then say "this run's watcher has stopped"; exit 0; fi
 trap 'unlock' EXIT
 now > "$BASE/last-look"
@@ -56,11 +59,11 @@ agent() {  # agent <prompt file> <log name> <folder>: run the agent in folder (i
   rm -rf "$OUTD"
   mkdir -p "$OUTD/opts"
   # git, in what the agent runs, reads none of your settings, starts no file monitor and looks for no repository above
-  # the copy, which has none (git 2.31+ for the settings)
-  ( cd "$3" && OUT=$OUTD && export OUT && export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor \
-      GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=safe.bareRepository GIT_CONFIG_VALUE_1=explicit \
-      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$BASE/fix" &&
-    timeout "${HPCHUB_AGENT_TIME:-3600}" sh "$BASE/agent.sh" "$1" ) </dev/null > "$BASE/logs/$2.log" 2>&1
+  # the copy, which has none (git 2.31+ for the settings). For the agent alone: no variable of this script
+  ( cd "$3" && env OUT="$OUTD" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \
+      GIT_CONFIG_KEY_1=safe.bareRepository GIT_CONFIG_VALUE_1=explicit GIT_CONFIG_GLOBAL=/dev/null \
+      GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$BASE/fix" \
+      timeout "${HPCHUB_AGENT_TIME:-3600}" sh "$BASE/agent.sh" "$1" ) </dev/null > "$BASE/logs/$2.log" 2>&1
 }
 
 take() {  # take <name in $OUTD> <file> <KB>: a plain file of the agent's, smaller than that, copied out of its reach.
@@ -218,8 +221,8 @@ no_repositories_in_copy() {  # git looks into a repository inside the copy and r
 
 left_in_copy() {  # left_in_copy <start>: what the agent left in $wt, committed in $wtg when anything is left once what
   # is never proposed is taken out. 0, or why it can't go out (kept_why): 1 a step did not work, 2 it holds what looks
-  # like a key, 3 it is too big, 4 it is in a submodule. New empty files at the top are left out too, even one the fix
-  # needs (a .nojekyll): Claude leaves some (named 2, or a number) at its start
+  # like a key, 3 it is too big, 4 it is in a submodule. New empty files at the top named with digits only are left
+  # out too: Claude leaves some at its start
   no_repositories_in_copy || return 1
   start_=$1
   # names as they are (-z), one a line: a line's end inside a name becomes the character 1, and such a submodule can't
@@ -237,9 +240,10 @@ left_in_copy() {  # left_in_copy <start>: what the agent left in $wt, committed 
     mkdir -p "$wt/$f" || return 1
   done < "$wtg/submodules"
   cg add -A >/dev/null 2>&1 || return 1
-  cg ls-files -o -i --exclude-standard --directory -z > "$wtg/ignored" 2>/dev/null || return 1
+  cg ls-files -o -i --exclude-standard -z > "$wtg/ignored" 2>/dev/null || return 1
   set +f  # globbed here only, for the files at the top
-  for f in "$wt"/* "$wt"/.[!.]*; do
+  for f in "$wt"/[0-9]*; do
+    case "${f##*/}" in *[!0-9]*) continue ;; esac
     if [ ! -f "$f" ] || [ -L "$f" ] || [ -s "$f" ]; then continue; fi
     if ! cg cat-file -e "$start_:${f##*/}" 2>/dev/null; then  # new and empty: back out of the commit, left in the copy
       cg reset -q "$start_" -- ":(literal)${f##*/}" >/dev/null 2>&1 || { set -f; return 1; }
@@ -252,7 +256,10 @@ left_in_copy() {  # left_in_copy <start>: what the agent left in $wt, committed 
     case "$n" in */'**') set -- "$@" ":(glob,icase)${n%/??}" ;; esac
   done
   cg diff --cached --name-only --no-renames -z "$start_" -- "$@" > "$wtg/control" 2>/dev/null || return 1
-  cat "$wtg/ignored" "$wtg/control" | tr '\n\000' '?\n' >> "$taken/left" || return 1
+  tr '\n\000' '?\n' < "$wtg/control" >> "$taken/left" || return 1
+  tr '\n\000' '?\n' < "$wtg/ignored" > "$wtg/ignored.names" || return 1
+  grep -avE "$MADE" "$wtg/ignored.names" >> "$taken/left"
+  case $? in 0|1) ;; *) return 1 ;; esac
   cg reset -q "$start_" -- "$@" >/dev/null 2>&1 || return 1
   cg diff --cached --quiet "$start_" -- "$@" >/dev/null 2>&1 || return 1
   cg diff --cached --quiet "$start_" >/dev/null 2>&1
@@ -285,15 +292,24 @@ push_fix() {  # push_fix <branch>: to GitHub, with your settings and sign-in but
 
 propose() {  # propose <job> <branch> <your branch> <commit>: the fix branch on GitHub and a pull request into your
   # branch. Its line in proposed/<job> (branch, commit, your branch, the pull request's address) and the sizes the
-  # agent asked for, kept until you merged it. 1 when that line can't be kept, 2 when the branch could not be pushed
+  # agent asked for, kept until you merged it. 1 when that line can't be kept, 2 when the branch could not be pushed.
+  # The line comes first: a look that ends in the middle is finished by the next one (send_proposal alone)
   mkdir -p "$BASE/proposed" 2>/dev/null
   rm -rf "$BASE/proposed/$1.opts"
   cp -R "$taken/opts" "$BASE/proposed/$1.opts" 2>/dev/null &&
     { echo "$2 $4 $3 " > "$BASE/proposed/$1"; } 2>/dev/null || return 1
-  # the commit from HPC Hub's own repository into your project's, on its branch. Your files are not touched
-  if ! pg -c gc.auto=0 -c maintenance.auto=false \
-      -c protocol.file.allow=always fetch -q --no-tags --no-recurse-submodules "$wtg" "+HEAD:refs/heads/$2" \
-      >/dev/null 2>&1 || ! { push_fix "$2" || { pause; push_fix "$2"; }; }; then
+  send_proposal "$@"
+}
+
+branch_in() {  # branch_in <branch> <commit>: the commit from HPC Hub's own repository into your project's, on its
+  # branch, unless it is there. Your files are not touched
+  [ "$(git -C "$PROJECT" rev-parse -q --verify "refs/heads/$1" 2>/dev/null)" = "$2" ] ||
+    pg -c gc.auto=0 -c maintenance.auto=false -c protocol.file.allow=always \
+      fetch -q --no-tags --no-recurse-submodules "$wtg" "+HEAD:refs/heads/$1" >/dev/null 2>&1
+}
+
+send_proposal() {  # send_proposal <job> <branch> <your branch> <commit>: propose, after its line is kept
+  if ! branch_in "$2" "$4" || ! { push_fix "$2" || { pause; push_fix "$2"; }; }; then
     rm -rf "$BASE/proposed/$1" "$BASE/proposed/$1.opts"
     return 2
   fi
@@ -313,6 +329,10 @@ propose() {  # propose <job> <branch> <your branch> <commit>: the fix branch on 
     url=$(cd "$PROJECT" && timeout 120 gh pr create --base "$3" --head "$2" \
           --title "HPC Hub: a fix of job $1 (run $RUN)" --body-file "$BASE/pr-body.md" </dev/null 2>/dev/null |
           grep '^https://' | tail -n 1)
+    if [ -z "$url" ]; then  # there already, from a look that ended before it noted the address
+      url=$(cd "$PROJECT" && timeout 60 gh pr view "$2" --json url -q .url </dev/null 2>/dev/null |
+            grep '^https://' | tail -n 1)
+    fi
   fi
   if [ -n "$url" ]; then echo "$2 $4 $3 $url" > "$BASE/proposed/$1"; fi
 }
@@ -410,8 +430,18 @@ for JOB in $todo; do
     say "nothing can be written in $BASE/handled: the failure of $JOB waits"
     continue
   fi
-  # a proposal of an earlier look that could not note it in handled/ is there: it is not made again
-  if [ ! -f "$BASE/handled/$at-$id" ] && [ ! -f "$BASE/proposed/$JOB" ]; then
+  if [ ! -f "$BASE/handled/$at-$id" ] && read -r p_branch p_sha p_base p_url 2>/dev/null < "$BASE/proposed/$JOB"; then
+    # an earlier look proposed a fix and ended before it noted that: it is not made again. Without the address of a
+    # pull request it may not be on GitHub yet
+    code=proposed
+    if [ -z "$p_url" ] && ! send_proposal "$JOB" "$p_branch" "$p_base" "$p_sha"; then
+      code="kept its branch $p_branch could not be pushed"
+      say "$JOB: ${code#kept }"
+    else
+      drop_copy
+    fi
+    { echo "$code" > "$BASE/handled/$at-$id"; } 2>/dev/null
+  elif [ ! -f "$BASE/handled/$at-$id" ]; then
     if [ "$tries" -ge "$FIX_TRIES" ]; then
       lock || continue
       event failed "$JOB" "gave up after $tries fixes"
@@ -443,8 +473,8 @@ for JOB in $todo; do
       echo "  and it runs only once they accept it. Do not push, and make no repository here. Changes to the repository's"
       echo "  automatic checks (.github and the like) or to files for agents are left out. Submodules are empty here and"
       echo "  can't be changed: say so in your note when the fix belongs in one. Files that git-lfs or another git filter"
-      echo "  keeps are here as git stores them: leave those as they are. New files that .gitignore covers, and new"
-      echo "  empty files at the top, are left out too."
+      echo "  keeps are here as git stores them: leave those as they are. New files that .gitignore covers are"
+      echo "  left out too."
       echo "- If it needs more memory, time or cores, write them as sbatch options on one line (for example"
       echo "  --mem=600G --time=24:00:00) to $OUTD/opts/$JOB. Only --mem, --mem-per-cpu, --time, --cpus-per-task,"
       echo "  --ntasks, --nodes and --tmp count: the queue, account and priority are each cluster's own."
@@ -500,7 +530,7 @@ for JOB in $todo; do
       *) drop_copy ;;
     esac
   else
-    code=$(cat "$BASE/handled/$at-$id" 2>/dev/null || echo proposed)
+    code=$(cat "$BASE/handled/$at-$id" 2>/dev/null)
   fi
   lock || continue  # the fix stays handled: it goes out next time
   pull || say "git pull failed: going by what this clone has"

@@ -7,13 +7,14 @@ merged it:
 
 import re
 import shutil
+import subprocess
 
 import pytest
 
 from hpc_hub.multirun import run_files
 from tests.multirun import test_watch
 from tests.multirun.test_watch import FIX, agent_does, fails_on, files_proposed, on_github, watch
-from tests.multirun.world import World, git
+from tests.multirun.world import RUN, World, git
 
 pytestmark = pytest.mark.skipif(not shutil.which("git"), reason="needs git")
 w = test_watch.w  # the same three clusters
@@ -408,12 +409,12 @@ def test_a_key_in_the_name_of_a_file_that_is_left_out_is_not_said(w):
 
 
 def test_a_fix_of_the_size_goes_out_and_says_what_was_left_out(w):
-    you_push(w, {".gitignore": "*.pyc\n"})
-    script(w, "echo x > a.pyc\n")
+    you_push(w, {".gitignore": "*.cfg\n"})
+    script(w, "echo x > a.cfg\n")
     fails_on(w, "bouchet")
     agent_does(w, agent_opts="--mem=600G\n")
     watch(w)
-    assert w.shared("opts/g00") == "--mem=600G" and "left out: a.pyc" in w.events("fixed")[0][4]
+    assert w.shared("opts/g00") == "--mem=600G" and "left out: a.cfg" in w.events("fixed")[0][4]
 
 
 def test_an_agent_that_changed_nothing_says_so(w):
@@ -550,3 +551,77 @@ def test_a_job_updates_your_project_without_your_hooks(w):
     hook.chmod(0o755)
     w.mine("bouchet", "g00", "900")
     assert "new" in w.job("bouchet", "g00", "900").stdout and not ran.exists()
+
+
+@pytest.mark.parametrize("does", [
+    "mkdir -p pkg/__pycache__; echo x > pkg/__pycache__/m.pyc", "echo x > old.pyc", "echo x > main.o",
+    "mkdir -p .pytest_cache/v; echo x > .pytest_cache/v/a", "mkdir cfg"],
+    ids=["pycache", "pyc", "object", "test-cache", "empty-folder"])
+@pytest.mark.parametrize("fix", [False, True], ids=["alone", "with-a-fix"])
+def test_what_running_the_code_leaves_is_no_change(w, does, fix):
+    you_push(w, {".gitignore": "__pycache__/\n*.pyc\n*.o\n.pytest_cache/\ncfg/\n"})
+    script(w, does + "\n")
+    fails_on(w, "bouchet")
+    if fix:
+        agent_does(w, agent_fixes="")
+    watch(w)
+    [event] = w.events("proposed" if fix else "fixed")
+    assert "left out" not in event[4] and w.events("failed")[-1][4].startswith("job 900")
+
+
+def test_a_new_empty_file_is_part_of_the_fix_but_not_the_ones_claude_leaves(w):
+    script(w, ": > __init__.py; : > .nojekyll; : > 2; : > 17\n")
+    fails_on(w, "bouchet")
+    watch(w)
+    assert git("--git-dir", str(w.hub), "diff", "--name-only", "main", FIX).split() == [".nojekyll", "__init__.py"]
+
+
+def killed_at(w: World, case: str, before: str = ":") -> None:
+    """One look that ends at the git call matching case, as by a time limit or a node that died."""
+    pid = w.fake("wulver") / "pid"
+    fake_git(w, case, f"{before}; kill -9 $(cat {pid}); sleep 1; exit 1")
+    start = f'echo $$ > {pid}; exec sh "$0" "$@"'
+    look = subprocess.run(["sh", "-c", start, w.bin("wulver", "watch.sh"), RUN, "wulver"],
+                          env=w.env("wulver", HPCHUB_NOW=2000), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert look.returncode == -9
+    fake_git(w, "never")
+    lock = w.sync("wulver") / ".git" / "hpchub.lock"
+    if lock.exists():
+        lock.rmdir()
+
+
+PUSH = '*" push -q origin hpc-hub-fix/"*'
+
+
+@pytest.mark.parametrize("case, before", [
+    (PUSH, ":"), ('*" fetch -q --no-tags --no-recurse-submodules "*', ":"), (PUSH, f'{shutil.which("git")} "$@"')],
+    ids=["in-the-push", "before-the-branch", "after-the-push"])
+def test_a_look_that_ends_while_it_proposes_is_finished_by_the_next(w, case, before):
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="", agent_note="what I changed\n")
+    killed_at(w, case, before)
+    assert (w.base("wulver") / "proposed" / "g00").exists() and w.events("proposed") == []
+    looks(w, 2)
+    assert "fix.txt" in files_proposed(w) and len(w.prompts("wulver")) == 1
+    [event] = w.events("proposed")
+    assert "https://github.com/jdoe/genes/pull/7" in event[4]
+    assert "what I changed" in (w.base("wulver") / "pr-body.md").read_text()
+    assert len([x for x in w.log("wulver", "gh.log").splitlines() if x.startswith("pr create")]) == 1
+    assert not (w.base("wulver") / "fix" / "g00").exists()
+
+
+def test_a_proposal_the_next_look_cannot_push_either_is_given_up(w):
+    fails_on(w, "bouchet")
+    agent_does(w, agent_fixes="")
+    killed_at(w, PUSH)
+    fake_git(w, PUSH)
+    looks(w, 2)
+    assert "could not be pushed" in gave_up(w) and len(w.prompts("wulver")) == 1
+    assert (w.base("wulver") / "fix" / "g00" / "fix.txt").exists()
+
+
+def test_the_agents_git_settings_are_given_to_it_alone():
+    """Set as variables of the script they would be the ones no_hooks (common.sh) counts from."""
+    for name in run_files.SCRIPTS:
+        code = re.sub(r"(?m)^\s*#.*$", "", (run_files.BIN / name).read_text(encoding="utf-8"))
+        assert name == "common.sh" or not re.search(r"\bexport\b[^\n]*GIT_CONFIG_", code), name
