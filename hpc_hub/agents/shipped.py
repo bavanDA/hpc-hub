@@ -16,6 +16,7 @@ PATHS = {"trash": (".local/bin/trash",), "guard": (".claude/hooks/guard.py",), "
 # (tests/agents/test_shipped.py), or the copies on the clusters never update
 SUMS = {
     "trash": (
+        "61c28367ae3534b4c134693a83af234006c61bd9d1e4afac604da27ce711968c",
         "317ca9d4f4abfc99794d71a6f9381ccc25e0f0f9823db6fbabfd2f7a07f95ebb",
         "12e6ef1895672af1c1b49a36d9fdf099193c2bbcfc58b1c56d09b2133fa01d6e",
         "ff0a37a2cc43e110338db426f662c96b5c2480f63f303dc20228e8b0fb1f3122",
@@ -95,15 +96,17 @@ def _state(name: str, path: str) -> str:
     return f'hpchub_state "$HOME"/{path} {SUMS[name][0]} {shlex.quote(" ".join(SUMS[name][1:]))}'
 
 
-def put(name: str, text: str, mode: str = "", missing: bool = True, path: str = "") -> str:
-    """Shell: the file in place of an older one HPC Hub shipped (and where there is none). $s says what is there."""
+def put(name: str, text: str = "", mode: str = "", missing: bool = True, path: str = "", var: str = "") -> str:
+    """Shell: the file in place of an older one HPC Hub shipped (and where there is none). $s says what is there.
+    var: the shell variable that holds the text in base64, for a line that must stay short; else the line holds it."""
+    data = f'"${var}"' if var else base64.b64encode(text.encode()).decode()
     f = f'"$HOME"/{path or PATHS[name][0]}'
     chmod = f'chmod {mode} "$n" && ' if mode else ""
     # written under a name of its own: half a file, from two at once, would count as the person's ever after
     look = _state(name, path or PATHS[name][0])
     return (f"{{ {STATE}{look}; case $s in old{'|none' if missing else ''}) "
             f'mkdir -p "$(dirname {f})" && n=$(mktemp {f}.new.XXXXXX) && '
-            f'echo {base64.b64encode(text.encode()).decode()} | base64 -d > "$n" && {chmod}'
+            f'echo {data} | base64 -d > "$n" && {chmod}'
             f'{{ {look}; case $s in old|none) mv "$n" {f} ;; *) rm -f "$n" ;; esac; }} ;; esac; }}')  # yours meanwhile?
 
 

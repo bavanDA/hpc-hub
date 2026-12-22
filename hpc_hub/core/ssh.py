@@ -164,6 +164,14 @@ def _text(out: bytes | str | None) -> str:
     return out.decode(errors="replace") if isinstance(out, bytes) else out or ""
 
 
+def feed(argv: list[str], data: str, timeout: float) -> subprocess.CompletedProcess:
+    """argv (node_argv's or argv's) with data on its stdin, byte for byte: on Windows, text mode would send each \\n as
+    \\r\\n, and a shell on the cluster keeps the \\r."""
+    res = subprocess.run(argv, input=data.encode(), capture_output=True, timeout=timeout,
+                         env=ssh_bridge.env_for(argv), **no_window())
+    return subprocess.CompletedProcess(argv, res.returncode, _text(res.stdout), _text(res.stderr))
+
+
 class SshMaster:
     def __init__(self, cfg: ClusterConfig, username: str, env: dict, log: Callable[[str], None]):
         self.cfg = cfg
@@ -380,8 +388,7 @@ class SshMaster:
         line there, which ps shows to every user of the node."""
         argv = self.argv(command)
         try:
-            return subprocess.run(argv, input=data, capture_output=True, text=True, errors="replace",
-                                  timeout=timeout, env=ssh_bridge.env_for(argv), **no_window())
+            return feed(argv, data, timeout)
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(argv, 255, "", f"no answer from the cluster in {timeout:g} s")
 

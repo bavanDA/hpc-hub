@@ -195,7 +195,8 @@ def _fake(tmp_path, body: str):
 
 def _run(env, job_id, prompt, choice=assist.Choice("claude", "haiku", "low")):
     run_sh = assist.run_script(job_id, CLAUDE, "claude", choice, timeout=20)
-    subprocess.run(["bash", "-c", assist.prepare_script(job_id, run_sh)], input=prompt.encode(), env=env, check=True)
+    subprocess.run(["bash", "-c", assist.prepare_script(job_id)], input=assist.prepare_input(run_sh, prompt),
+                   env=env, check=True)
     return subprocess.run(["bash", "-c", assist.start_line(job_id)], capture_output=True, text=True, env=env,
                           timeout=60)
 
@@ -227,7 +228,8 @@ def test_run_script_failure_and_cancel(tmp_path):
     assert res.returncode == 3 and "Not logged in" in res.stderr
     env = _fake(tmp_path, "sleep 30\n")
     run_sh = assist.run_script("abc126", CLAUDE, "claude", assist.Choice(), timeout=60)
-    subprocess.run(["bash", "-c", assist.prepare_script("abc126", run_sh)], input=b"x", env=env, check=True)
+    subprocess.run(["bash", "-c", assist.prepare_script("abc126")], input=assist.prepare_input(run_sh, "x"),
+                   env=env, check=True)
     p = subprocess.Popen(["bash", "-c", assist.start_line("abc126")], env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True)
     pid = tmp_path / assist.RUN_ROOT / "abc126" / "pid"
@@ -248,8 +250,8 @@ def test_ids_are_checked():
 @pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash and file modes")
 def test_the_paper_prompt_is_written_private(tmp_path):
     env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
-    subprocess.run(["bash", "-c", "umask 022; " + assist.prepare_script("abc127", "echo\n")], input=b"My paper.",
-                   env=env, check=True)
+    subprocess.run(["bash", "-c", "umask 022; " + assist.prepare_script("abc127")],
+                   input=assist.prepare_input("echo\n", "My paper."), env=env, check=True)
     d = tmp_path / assist.RUN_ROOT / "abc127"
     assert (d / "prompt.md").read_text() == "My paper."
     assert (d / "prompt.md").stat().st_mode & 0o777 == 0o600 and d.stat().st_mode & 0o777 == 0o700

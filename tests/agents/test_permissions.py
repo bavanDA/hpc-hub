@@ -1,7 +1,9 @@
+import base64
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -9,7 +11,7 @@ import pytest
 
 from hpc_hub.agents import permissions
 from hpc_hub.agents.permissions import FILES, Permissions
-from tests.helpers import on_linux_cluster
+from tests.helpers import LocalShell, mac_alone, on_linux_cluster
 
 
 def test_fresh_cluster_gets_the_suggested_list():
@@ -44,10 +46,10 @@ def test_roundtrip_and_turning_things_off():
 def _guard(cmd, conf=None, tmp=None):
     script = FILES / "guard.py"
     if tmp is not None:
-        (tmp / "guard.py").write_text(script.read_text())
+        (tmp / "guard.py").write_bytes(script.read_bytes())
         (tmp / "guard.json").write_text(json.dumps(conf))
         script = tmp / "guard.py"
-    out = subprocess.run(["python3", str(script)], input=json.dumps({"tool_input": {"command": cmd}}),
+    out = subprocess.run([sys.executable, str(script)], input=json.dumps({"tool_input": {"command": cmd}}),
                          capture_output=True, text=True).stdout
     return json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else "pass"
 
@@ -69,6 +71,88 @@ def test_guard(tmp_path):
 def test_save_command_is_valid_bash():
     cmd = permissions.save_command(permissions.parse("", ""))
     assert subprocess.run(["bash", "-n", "-c", cmd]).returncode == 0
+
+
+def test_the_files_go_on_stdin_whole():
+    p = permissions.parse(json.dumps({"env": {"KEY": "sk-1"}}), "")
+    *lines, end = permissions.save_input(p).splitlines()
+    sent = dict(zip(permissions.SENT, (base64.b64decode(x) for x in lines), strict=True))
+    assert end == permissions.WHOLE and json.loads(sent["settings"]) == permissions.apply(p)
+    assert sent["guard"].decode() == (FILES / "guard.py").read_text(encoding="utf-8")
+    assert sent["trash"].decode() == (FILES / "trash").read_text(encoding="utf-8")
+    assert json.loads(sent["conf"])["trash"] is True and sent["note"].decode() == permissions.TRASH_NOTE
+    command = permissions.save_command(p)
+    assert not any(x in command for x in lines) and "sk-1" not in command
+
+
+def _saved(home, given):
+    """The save with given on its stdin; (its exit code, every file in the home folder but the lock)."""
+    p = permissions.parse((home / permissions.SETTINGS).read_text(), "")
+    code = subprocess.run(["bash", "-c", permissions.save_command(p)], input=given(p).encode(), capture_output=True,
+                          env={**os.environ, "HOME": str(home)}).returncode
+    return code, {str(f.relative_to(home)): f.read_bytes() for f in home.rglob("*")
+                  if f.is_file() and f.name != Path(permissions.LOCK).name}
+
+
+@pytest.mark.parametrize("keep", [0, 0.01, 0.2, 0.5, 0.99, -1, -9])
+def test_a_save_that_was_cut_off_changes_nothing(tmp_path, keep):
+    """keep: how much of it arrives (a share, or all but the last few characters)."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / permissions.SETTINGS).write_text('{"theme": "dark"}')
+
+    def given(p):
+        text = permissions.save_input(p)
+        return text[:keep if keep < 0 else int(len(text) * keep)]
+    code, files = _saved(tmp_path, given)
+    assert code == 1 and files == {permissions.SETTINGS: b'{"theme": "dark"}'}
+
+
+def test_a_save_stops_at_the_first_file_it_cant_write(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / permissions.SETTINGS).write_text("not JSON")
+    (tmp_path / f"{permissions.SETTINGS}.new").mkdir()  # nothing can be written there
+    code, files = _saved(tmp_path, permissions.save_input)
+    assert code != 0 and files.pop(f"{permissions.SETTINGS}.bak") == b"not JSON"
+    assert files.pop(next(f for f in files if ".unread-" in f)) == b"not JSON"
+    assert files == {permissions.SETTINGS: b"not JSON"}
+
+
+@pytest.mark.parametrize("there", [True, False, "a link"])
+def test_a_save_on_a_mac(tmp_path, monkeypatch, there):
+    """Its own tools: no flock (a lock folder instead, gone after the save), and other options."""
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    at = home / permissions.SETTINGS
+    if there:
+        kept = tmp_path / "dotfiles.json" if there == "a link" else at
+        kept.write_text('{"theme": "dark"}')
+        if there == "a link":
+            at.symlink_to(kept)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", mac_alone(tmp_path / "mac"))
+    ssh = LocalShell()
+    permissions.save(ssh, permissions.read(ssh))
+    assert json.loads(at.read_text()).get("theme") == ("dark" if there else None)
+    assert at.is_symlink() == (there == "a link")
+    assert (home / permissions.TRASH).read_bytes() == (FILES / "trash").read_bytes()
+    assert (home / permissions.GUARD).read_bytes() == (FILES / "guard.py").read_bytes()
+    assert (home / permissions.CLAUDE_MD).read_text() == "\n" + permissions.TRASH_NOTE
+    assert not (home / f"{permissions.LOCK}.d").exists()
+    (home / permissions.TRASH).write_text("# mine\n")
+    assert permissions.renew(ssh, permissions.read(ssh)) == [("trash", permissions.TRASH)]
+
+
+def test_a_change_made_meanwhile_is_kept_on_a_mac(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", mac_alone(tmp_path / "mac"))
+    (tmp_path / ".claude").mkdir()
+    at, ssh = tmp_path / permissions.SETTINGS, LocalShell()
+    at.write_text("{}")
+    p = permissions.read(ssh)
+    at.write_text('{"theme": "dark"}')
+    with pytest.raises(OSError, match="changed meanwhile"):
+        permissions.save(ssh, p, expect=p.read_as)
+    assert at.read_text() == '{"theme": "dark"}'
 
 
 def test_trash_script_is_valid_bash():
@@ -157,7 +241,6 @@ def test_trash_keeps_files_on_their_own_disk(own_top):
 
 
 def test_settings_go_on_stdin_not_the_command_line(tmp_path, monkeypatch):
-    from tests.helpers import LocalShell
     monkeypatch.setenv("HOME", str(tmp_path))
     p = permissions.parse(json.dumps({"env": {"ANTHROPIC_API_KEY": "sk-secret"}}), "")
     assert "sk-secret" not in permissions.save_command(p)  # ps on the login node shows command lines
@@ -171,7 +254,6 @@ def test_settings_written_private(tmp_path, monkeypatch):
     import stat
     import subprocess as sp
 
-    from tests.helpers import LocalShell
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".claude").mkdir()
     (tmp_path / permissions.SETTINGS).write_text("{}")
@@ -185,7 +267,6 @@ def test_settings_written_private(tmp_path, monkeypatch):
 def test_remote_off_turns_off_resumed_chats_too(tmp_path, monkeypatch):
     import subprocess as sp
 
-    from tests.helpers import LocalShell
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".claude").mkdir()
     (tmp_path / permissions.SETTINGS).write_text('{"theme": "dark"}')

@@ -78,12 +78,16 @@ def run_script(job_id: str, agent: Agent, command: str, c: Choice, timeout: int 
     return "\n".join(x for x in lines if x) + "\n"
 
 
-def prepare_script(job_id: str, run_sh: str) -> str:
-    """For the login node, the prompt on stdin: the job's folder with prompt.md and run.sh."""
-    b64 = base64.b64encode(run_sh.encode()).decode()
+def prepare_input(run_sh: str, prompt: str) -> bytes:
+    """What prepare_script reads on stdin: run.sh as one base64 line (too long for a command line on Windows), then
+    the prompt."""
+    return base64.b64encode(run_sh.encode()) + b"\n" + prompt.encode()
+
+
+def prepare_script(job_id: str) -> str:
+    """For the login node, prepare_input on stdin: the job's folder with prompt.md and run.sh."""
     return (f"umask 077 && {hub_dir.PRIVATE} && D={run_dir(job_id)} && mkdir -p \"$D\" && chmod 700 \"$D\" && "
-            f"cat > \"$D/prompt.md\" && "
-            f"printf %s {b64} | base64 -d > \"$D/run.sh\"")
+            "IFS= read -r run && printf %s \"$run\" | base64 -d > \"$D/run.sh\" && cat > \"$D/prompt.md\"")
 
 
 def start_line(job_id: str) -> str:

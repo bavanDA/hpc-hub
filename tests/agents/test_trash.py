@@ -6,14 +6,13 @@ of python3), and once by /dev/shm."""
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
 from hpc_hub.agents.permissions import FILES
-from tests.helpers import GNU_PATH, on_linux_cluster
+from tests.helpers import GNU_PATH, mac_alone, on_linux_cluster
 
 pytestmark = on_linux_cluster
 SHM = Path("/dev/shm")
@@ -22,6 +21,7 @@ SHM = Path("/dev/shm")
 class World:
     def __init__(self, top):
         self.home, self.work, self.bin = top / "home", top / "work", top / "bin"
+        self.path = os.pathsep.join([*GNU_PATH, "/usr/bin", "/bin"])
         for d in (self.home, self.work, self.bin):
             d.mkdir()
         self.real = self.work / "data"
@@ -37,11 +37,17 @@ class World:
         (self.bin / name).write_text("#!/bin/bash\n" + text)
         (self.bin / name).chmod(0o755)
 
+    def a_mac(self, folder):
+        """Only a Mac's own tools, and its stat's words for the same answer."""
+        self.path = mac_alone(folder)
+        self.stub("stat", (self.bin / "stat").read_text().partition("\n")[2].replace('"-c %d"', '"-f %d"').replace(
+            "exec /usr/bin/stat \"$@\"", '{ echo "stat: illegal option" >&2; exit 1; }'))
+
     def another_disk(self):
         self.stub("python3", 'case "$3" in *os.rename*) exit 18 ;; esac; exec /usr/bin/python3 "$@"\n')
 
     def run(self, *args, cwd=None, **env):
-        path = os.pathsep.join([str(self.bin), *GNU_PATH, "/usr/bin", "/bin"])
+        path = os.pathsep.join([str(self.bin), self.path])
         return subprocess.run(["bash", str(FILES / "trash"), *map(str, args)], cwd=cwd or self.work, text=True,
                               capture_output=True, env={"HOME": str(self.home), "PATH": path, **env}, timeout=60)
 
@@ -60,10 +66,12 @@ def world(tmp_path):
     return World(tmp_path)
 
 
-@pytest.fixture(params=["one disk", "another disk"])
+@pytest.fixture(params=["one disk", "another disk", "one disk, a Mac", "another disk, a Mac"])
 def either(tmp_path, request):
     w = World(tmp_path)
-    if request.param == "another disk":
+    if "a Mac" in request.param:
+        w.a_mac(tmp_path / "mac")
+    if "another disk" in request.param:
         w.another_disk()
     return w
 
@@ -222,8 +230,10 @@ def test_the_folder_the_trash_is_in_stays(world):
     assert world.home.exists() and res.returncode == 1
 
 
-@pytest.mark.skipif(sys.platform == "darwin", reason="the cleanup needs GNU tools")
-def test_the_cleanup_removes_only_its_own_old_day_folders(world):
+@pytest.mark.parametrize("mac", [False, True])
+def test_the_cleanup_removes_only_its_own_old_day_folders(world, tmp_path, mac):
+    if mac:
+        world.a_mac(tmp_path / "mac")
     world.run("data/a.txt")
     bins = [Path(b) for b in (world.home / ".trash" / ".bins").read_text().splitlines()]
     old, mine = bins[0] / "2020-01-01", bins[0] / "my-notes"

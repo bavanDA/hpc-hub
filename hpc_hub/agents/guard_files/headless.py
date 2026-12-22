@@ -429,7 +429,8 @@ def in_use(folder):
             return time.time() - os.lstat(folder).st_mtime < 3600
         except OSError:  # quiet: another run took it away
             return False
-    if owner.get("host") == socket.gethostname() and owner.get("pids") == pids():
+    here = pids()
+    if here and owner.get("host") == socket.gethostname() and owner.get("pids") == here:
         if os.path.exists("/proc/%s" % owner.get("pid")):
             return True
         for n in os.listdir("/proc"):  # its Claude may outlive the shell
