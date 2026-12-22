@@ -13,7 +13,7 @@ from ..core.config import ComputeProfile
 from ..core.text import t
 from .model import Progress, Result
 from .plan import FROM_SCRATCH
-from .scan import _b64, folder, job_profile, remote_source
+from .scan import _b64, folder, job_cancel_line, job_profile, remote_source
 
 JOB_PREFIX = "hpc-hub-backup-copy-"
 COPY_MINUTES = 12 * 60
@@ -218,8 +218,8 @@ def start_command(scan_id: str, mode: str, job: str, rules: str = "") -> str:
 
 def cancel_command(scan_id: str) -> str:
     d = folder(scan_id)
-    return (f'for j in {d}/copy.job_id {d}/dry.job_id; do [ -f "$j" ] && scancel "$(cat "$j")" 2>/dev/null; done; '
-            f'echo cancelled > {d}/copy.state')
+    jobs = "; ".join(job_cancel_line(f"{d}/{mode}.job_id", f"{JOB_PREFIX}{mode}-{scan_id}") for mode in ("copy", "dry"))
+    return f"{jobs}; echo cancelled > {d}/copy.state"
 
 
 def progress_command(scan_id: str) -> str:

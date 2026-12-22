@@ -113,7 +113,10 @@ def popen(argv: list[str], **kwargs) -> subprocess.Popen:
 
 
 def kill(proc: subprocess.Popen) -> None:
-    """Kill a program from popen() and its helpers."""
+    """Kill a program from popen() and its helpers. One already waited for is left alone: its number is free, so it
+    can be another program's by now."""
+    if proc.returncode is not None:
+        return
     if os.name != "nt":
         try:
             os.killpg(proc.pid, signal.SIGKILL)

@@ -24,8 +24,8 @@ if [ -f "$BASE/stopped" ]; then echo state=stopped; exit 0; fi
 if [ ! -f "$ORDER" ]; then say "no jobs for $CL in this run"; echo state=done; exit 0; fi
 trap 'unlock' EXIT
 
-in_queue() {  # in_queue <slurm id>: its state while in the queue, "" once it left
-  printf '%s\n' "$Q" | grep "^$1|" | sed 's/.*|//' | head -n 1
+in_queue() {  # in_queue <slurm id> <job>: its state while in the queue under that job's name, "" once it left
+  printf '%s\n' "$Q" | grep -F "$1|hpc-hub-run-$RUN-$2|" | grep "^$1|" | sed 's/.*|//' | head -n 1
 }
 
 ended() {  # ended <slurm id>: how it ended, from sacct ("" when sacct doesn't know yet)
@@ -54,7 +54,7 @@ while read -r JOB _ <&3; do
   over=0
   settled "$JOB" && over=1
   if [ -n "$id" ] && [ "$QOK" = 1 ]; then  # Slurm didn't answer: nothing is cancelled on a guess
-    st=$(in_queue "$id")
+    st=$(in_queue "$id" "$JOB")
     if [ -n "$st" ]; then
       why=""
       if [ "$st" != RUNNING ]; then  # one that just started finds the claim on its own

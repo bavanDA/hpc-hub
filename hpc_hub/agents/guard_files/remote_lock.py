@@ -285,8 +285,10 @@ def lock_down(opts, pid, argv):
     job = os.environ.get("SLURM_JOB_ID", "")
     if opts.get("scancel") and job.isdigit():
         steps.append("scancel " + job)
-    steps.append("kill %d" % pid)
-    subprocess.Popen(["sh", "-c", "sleep 1; " + "; ".join(steps)], stdin=subprocess.DEVNULL,
+    # only that Claude: the steps before take seconds, and its number can be another program's once it ended
+    began = 'sed "s/.*) //" /proc/%d/stat 2>/dev/null | cut -d " " -f 20' % pid
+    steps.append('[ -n "$was" ] && [ "$(%s)" = "$was" ] && kill %d' % (began, pid))
+    subprocess.Popen(["sh", "-c", "was=$(%s); sleep 1; " % began + "; ".join(steps)], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 

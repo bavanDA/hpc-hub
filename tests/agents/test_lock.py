@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import time
 
@@ -79,3 +80,27 @@ def test_a_config_that_cant_be_copied_is_left_as_it_is_and_the_lock_stays_shut(t
     with pytest.raises(SystemExit, match="config.json can't be read or copied, so it is left as it is: .*No space"):
         lock.rl.main(["set", "minutes=10"])
     assert config.read_text() == '{"minutes": 5, "tri'
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/stat"), reason="the lock reads /proc (Linux clusters)")
+@pytest.mark.parametrize("same", [True, False])
+def test_only_the_claude_that_was_locked_is_ended(monkeypatch, same):
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    claude = subprocess.Popen(["sleep", "60"])
+    real, ran = subprocess.Popen, []
+    monkeypatch.setattr(lock.rl.subprocess, "Popen", lambda argv, **k: ran.append(argv))
+    try:
+        lock.rl.lock_down({}, claude.pid, ["claude"])
+        monkeypatch.setattr(lock.rl.subprocess, "Popen", real)
+        [(sh, c, line)] = ran
+        assert line.startswith("was=$(")
+        # not the same: the number had another start when the lock came, as after it was used again
+        subprocess.run([sh, c, line if same else line.replace("was=$(", "was=1$(", 1)], timeout=20)
+        if same:
+            assert claude.wait(5) != 0
+        else:
+            time.sleep(0.3)
+            assert claude.poll() is None
+    finally:
+        claude.kill()
+        claude.wait()

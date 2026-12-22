@@ -6,7 +6,7 @@ import shlex
 
 from ...agents.ask_all import HEADLESS_SETUP, pointer
 from ...agents.catalog import AGY, CLAUDE, CODEX, CURSOR, Agent
-from ...core import hub_dir
+from ...core import hub_dir, noted
 from ...core.text import t
 from .choice import Choice, option
 from .reply import MARK
@@ -64,9 +64,10 @@ def run_script(job_id: str, agent: Agent, command: str, c: Choice, timeout: int 
     if agent is CLAUDE:  # read the ~300 MB program in one go, not in small pieces (catalog.claude_start)
         exe = shlex.quote(shlex.split(command)[0]) if command.strip() else "claude"
         warm = f'{{ cat "$(readlink -f "$(type -P {exe})")" >/dev/null 2>&1 || true; }}'
-    go = (f"go() {{ timeout {int(timeout)} bash -c \"$1\" > \"$D/out\" 2> \"$D/err\" & echo $! > \"$D/pid\"; "
-          "wait $!; }")
-    lines = [f"D={run_dir(job_id)}", "export D", 'cd "$D" || exit 1', go, warm,
+    go = (f"go() {{ timeout {int(timeout)} bash -c \"$1\" > \"$D/out\" 2> \"$D/err\" & N=$(hh_note $!); "
+          # cancelled while it was being noted: cancel_line found no note to go by
+          "echo \"$N\" > \"$D/pid\"; [ ! -e \"$D/cancelled\" ] || hh_end \"$N\"; wait $!; }")
+    lines = [f"D={run_dir(job_id)}", "export D", 'cd "$D" || exit 1', noted.SH, go, warm,
              '[ -e "$D/cancelled" ] && { cd / && rm -rf "$D"; exit 130; }',
              f"go {shlex.quote(agent_line(agent, command, c))}", "rc=$?"]
     plain = agent_line(agent, command, c, plain=True)
@@ -96,6 +97,7 @@ def start_line(job_id: str) -> str:
 
 
 def cancel_line(job_id: str) -> str:
-    """On the node: stop the agent (timeout passes the signal on); run.sh then cleans up."""
+    """On the node: stop the agent (timeout passes the signal on), if it is still the one its note names
+    (core/noted.py); run.sh then cleans up."""
     d = run_dir(job_id)
-    return f'touch {d}/cancelled 2>/dev/null; p=$(cat {d}/pid 2>/dev/null) && kill -TERM "$p" 2>/dev/null; true'
+    return f'{noted.SH}\ntouch {d}/cancelled 2>/dev/null; hh_end "$(cat {d}/pid 2>/dev/null)"; echo "hh=$hh_is"'

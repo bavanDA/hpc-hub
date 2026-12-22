@@ -4,6 +4,7 @@ does not fit is refused."""
 from dataclasses import asdict
 
 from ...backup import copy, plan, scan
+from ...core import noted
 from ...core.text import t
 from ..hub import hub
 from ..server import method
@@ -59,7 +60,20 @@ def result(cluster: str, copy_id: str) -> dict:
 
 @method("backup.cancel", slurm=True)
 def cancel(cluster: str, id: str) -> dict:
-    """Stop the scan, trial run or copy. Files already copied stay in project."""
+    """Stop the scan, trial run or copy. Files already copied stay in project. A scan that ran on a node outside a
+    job of its own is stopped there; when it can't be, the error says so and what became of it."""
     ssh = hub().connected(cluster).ssh
-    ssh.run(copy.cancel_command(scan.check_id(id)) + "; " + scan.cancel_command(id), timeout=60)
+    ssh.run(copy.cancel_command(scan.check_id(id)), timeout=60)
+    got = noted.ask(ssh, scan.cancel_command(id), timeout=60)
+    if not got.word:
+        raise RuntimeError(t("backend.backup.clusterSaidNo"))
+    if got.word == noted.OLD:
+        ssh.run(scan.give_up_command(id), timeout=60)
+        raise RuntimeError(t("backend.backup.scanUnknown", minutes=scan.SCAN_MINUTES))
+    if got.unreachable:
+        there = ssh.on_login(noted.job_there_command(got.host), timeout=60).stdout.strip()
+        if there != "jobs=":  # your job is still there, or Slurm didn't say: it may run on, so it stays a running scan
+            raise RuntimeError(t("backend.backup.scanElsewhere", node=got.host))
+        ssh.run(scan.give_up_command(id), timeout=60)
+        raise RuntimeError(t("backend.backup.scanNodeGone", node=got.host))
     return {}

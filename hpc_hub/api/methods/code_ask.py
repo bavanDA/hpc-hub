@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 
 from ...agents import ask_all, catalog, permissions
 from ...code import asks
-from ...core import applog, remote
+from ...core import applog, noted, remote
 from ...core.text import message, t
 from ...files import remote_fs
 from ...terminals import tmux
@@ -164,7 +164,8 @@ def ask_result(cluster: str, id: str) -> dict:  # noqa: A002
 
 @method("code.ask_cancel")
 def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
-    """Stop it. Files the agent touched are put back before it ends."""
+    """Stop it. Files the agent touched are put back before it ends. An answer means that it is stopped, or had ended;
+    otherwise the error says what became of it."""
     asks.check_id(id)
     with _lock:
         p = _pending.get(id)
@@ -176,9 +177,27 @@ def ask_cancel(cluster: str, id: str) -> dict:  # noqa: A002
     st = _fetch(cluster, id)
     if not st:
         raise ValueError(t("backend.code.askGone"))
+    if st.state in asks.ENDED:  # its answer stays
+        return asdict(st)
     s = hub().connected(cluster)
     node = _node_of(s, id)
-    s.ssh.run(tmux.on(node, asks.cancel_command(id)), timeout=30)
+    got = noted.ask(s.ssh, asks.cancel_command(id, there=bool(node)), timeout=30, node=node)
+    if got.unreachable:
+        there = s.ssh.on_login(noted.job_there_command(got.host), timeout=30).stdout.strip()
+        if there != "jobs=":  # your job is still there, or Slurm didn't say: the agent may run on
+            raise RuntimeError(t("backend.code.notReached", node=got.host))
+        s.ssh.run(asks.give_up_command(id), timeout=30)
+        now = _fetch(cluster, id)
+        if now and now.state in ("done", "failed"):  # it ended by itself meanwhile
+            return asdict(now)
+        raise RuntimeError(t("backend.code.nodeGone", node=got.host))
+    if not got.word:
+        raise RuntimeError(t("backend.code.stopNoAnswer"))
+    if got.word == noted.OLD:
+        number = next((x[7:] for x in got.out.splitlines() if x.startswith("number=")), "").strip()
+        applog.note(f"code: {cluster}: ask {id} was started by an earlier version, and its agent ({number}) couldn't "
+                    "be told for certain, so it wasn't stopped")
+        raise RuntimeError(t("backend.code.stopByHand", node=node or s.cfg.name, number=number))
     return asdict(_fetch(cluster, id) or st)
 
 

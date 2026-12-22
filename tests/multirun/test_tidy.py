@@ -195,3 +195,12 @@ def test_never_runs_an_agent(w):
     tidy(w)
     assert w.prompts("bouchet") == []
     assert not (w.base("bouchet") / "agent.sh").exists() and not (w.base("bouchet") / "last-look").exists()
+
+
+def test_an_id_that_is_another_job_now_is_left_alone(w):
+    """Slurm counts from the start again after its highest id: the noted id is a job of yours with another name."""
+    assert w.claim("wulver", "g00", 1000).returncode == 0
+    all_sent(w)
+    w.queue("bouchet", "101|bench|PENDING", f"102|{NAME}g01|PENDING", f"103|{NAME}g02|PENDING")
+    tidy(w)
+    assert w.log("bouchet", "scancel.log") == ""

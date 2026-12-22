@@ -4,6 +4,7 @@ serves the -L port it is given, as openconnect and ocproxy do together. No netwo
 import os
 import signal
 import socket
+import subprocess
 import sys
 import textwrap
 import threading
@@ -397,7 +398,26 @@ def test_on_the_phone_the_forwarder_keeps_out_of_the_way_of_the_ssh_keepalives(f
     assert vpn.extra_args[-2:] == ["--reconnect-timeout", str(vpn_android.RECONNECT)]
 
 
-@pytest.mark.parametrize("pid", [0, -1, -4242, None, True])
+def test_a_program_already_waited_for_is_not_signalled(monkeypatch):
+    p = subprocess.Popen([sys.executable, "-c", ""])
+    p.wait()
+    monkeypatch.setattr(vpn_android.os, "kill", lambda *a: pytest.fail("its number can be another program's"))
+    vpn_android.stop(p.pid, p, timeout=0.1)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends the forwarder instead")
+def test_the_computers_vpn_is_stopped_only_while_its_start_is_the_same(monkeypatch):
+    from hpc_hub.connect import vpn_local
+    sent, starts = [], iter(["100"])
+    monkeypatch.setattr(vpn_android.os, "kill", lambda pid, sig: sent.append(sig))
+    monkeypatch.setattr(vpn_local, "started", lambda pid: next(starts, "200"))
+    vpn = vpn_local.LocalVpn(cluster(), print)
+    monkeypatch.setattr(vpn, "_running", lambda pid: True)
+    vpn._stop(4242, None)
+    assert sent == [signal.SIGTERM]
+
+
+@pytest.mark.parametrize("pid", [0, 1, -1, -4242, None, True])
 def test_a_pid_that_is_not_one_process_is_never_signalled(monkeypatch, pid):
     """kill(2) takes 0 for the caller's process group and -1 for every process it may signal."""
     from hpc_hub.connect import vpn_local
@@ -408,3 +428,11 @@ def test_a_pid_that_is_not_one_process_is_never_signalled(monkeypatch, pid):
     with pytest.raises(OSError):
         vpn_android.kill_one(pid, signal.SIGTERM)
     assert sent == []
+
+
+def test_an_openconnect_started_since_on_the_number_is_not_ended(monkeypatch):
+    """The first signal ended it, and its number went to another openconnect while the 5 s ran."""
+    sent, starts = [], iter(["100"])
+    monkeypatch.setattr(vpn_android.os, "kill", lambda pid, sig: sent.append(sig))
+    vpn_android.stop(4242, None, timeout=0.2, running=lambda _pid: True, since=lambda _pid: next(starts, "200"))
+    assert sent == [signal.SIGTERM]

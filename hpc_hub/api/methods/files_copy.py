@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 from functools import partial
 
-from ...core import applog, config, text
+from ...core import applog, config, noted, text
 from ...files import remote_fs, transfer
 from ...files.status import size_text, task_line
 from ...globus import api as globus
@@ -34,10 +34,12 @@ class Transfer:
     local: str = ""  # upload or download: between this computer and a cluster ("" for a copy between clusters)
 
     def json(self) -> dict:
-        """cancelling: a cancel is asked and the copy still runs; cancelled: it ended by a cancel. The app goes by
-        these, not by the words, which come in your language."""
+        """cancelling: a cancel is asked and the copy still runs; cancelled: it ended by a cancel (not one that may
+        go on where it runs: that is an error). The app goes by these, not by the words, which come in your
+        language."""
         p = self.progress
-        stopped = p.cancelled.is_set() or getattr(p.error, "key", "") == CANCELLED
+        key = getattr(p.error, "key", "")
+        stopped = key != transfer.MAY_RUN and (p.cancelled.is_set() or key == CANCELLED)
         return {"id": self.id, "title": self.title, "name": self.name, "local": self.local, "how": self.how,
                 "done": p.done,
                 "total": p.total,
@@ -73,7 +75,8 @@ def _run(t: Transfer, work) -> None:
     except Exception as e:  # noqa: BLE001 - shows on the transfer's row, and in HPC Hub's log for a bug report
         applog.note(f"files: copy {t.id} ({t.how}) stopped: {type(e).__name__}: {e}")
         t.progress.error = t.progress.error or text.message(e)
-        t.status = (text.t(CANCELLED) if t.progress.cancelled.is_set()
+        may_run = getattr(t.progress.error, "key", "") == transfer.MAY_RUN
+        t.status = (text.t(CANCELLED) if t.progress.cancelled.is_set() and not may_run
                     else text.t("backend.files.failed", error=t.progress.error))
     t.progress.finished = True
     emit(t)
@@ -160,22 +163,25 @@ def copy(src_cluster: str, src_path: str, dst_cluster: str, dst_dir: str, skip: 
 
 
 def _cp_command(src_path: str, dst_dir: str) -> str:
-    """Prints the process id first, so a cancel can stop it. With rsync, copying again picks up where it stopped."""
+    """Prints the note of the copy's program first (core/noted.py), so a cancel can stop it. With rsync, copying
+    again picks up where it stopped."""
     src, dst = remote_fs.q(src_path.rstrip("/")), remote_fs.q(dst_dir.rstrip("/") + "/")
-    return (f"if command -v rsync >/dev/null; then rsync -rlt --partial -- {src} {dst} & "
-            f"else cp -r -- {src} {dst} & fi; echo $!; wait $!")
+    return (f"{noted.SH}\nif command -v rsync >/dev/null; then rsync -rlt --partial -- {src} {dst} & "
+            f"else cp -r -- {src} {dst} & fi; hh_note $!; wait $!")
 
 
 def _on_cluster(t: Transfer, ssh, src_path: str, dst_dir: str) -> None:
     t.status = text.t("backend.files.copyingOnCluster")
     emit(t)
     proc = ssh.popen(_cp_command(src_path, dst_dir), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    pid = (proc.stdout.readline() or "").strip()
+    note = (proc.stdout.readline() or "").strip()
     while proc.poll() is None:
-        if t.progress.cancelled.is_set() and pid.isdigit():
-            ssh.on_login(f"kill {int(pid)}", timeout=30)
+        if t.progress.cancelled.is_set() and note:
+            stopped = transfer.cancel_noted(ssh, note)
+            if not stopped:
+                proc.kill()
             proc.wait(timeout=30)
-            raise RuntimeError(text.t(CANCELLED))
+            raise RuntimeError(text.t(CANCELLED if stopped else transfer.MAY_RUN))
         time.sleep(0.5)
     if proc.returncode != 0:
         err = proc.stderr.read().strip()

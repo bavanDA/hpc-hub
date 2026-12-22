@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import clusters
 from ..compute import limits, slurm_args
-from ..core import applog, hub_dir
+from ..core import applog, hub_dir, noted
 from ..core.config import ComputeProfile
 from ..core.text import t, tn
 from .model import Purge
@@ -119,7 +119,8 @@ def _b64(text: str) -> str:
 
 def start_command(scan_id: str, meta: dict, job: str, on_node: bool = False) -> str:
     """Write the scan's folder (meta, summarize.py, the job) and submit it; prints the job id. on_node: run it right
-    here on the running job's node instead, apart from this shell so it goes on without the app; prints its pid."""
+    here on the running job's node instead, apart from this shell so it goes on without the app; prints its note
+    (core/noted.py)."""
     d = folder(scan_id)
     return " && ".join([
         hub_dir.PRIVATE,
@@ -129,16 +130,36 @@ def start_command(scan_id: str, meta: dict, job: str, on_node: bool = False) -> 
         f"printf %s {shlex.quote(_b64(remote_source('classify', 'summarize')))} | base64 -d > summarize.py",
         f"printf %s {shlex.quote(_b64(job))} | base64 -d > scan.sbatch",
         "echo starting > state",
-        "{ setsid nohup bash -l scan.sbatch > slurm.out 2>&1 < /dev/null & echo $! | tee pid; }" if on_node
-        else "sbatch --parsable scan.sbatch | tee job_id",
+        f"{{ {noted.SH}\nsetsid nohup bash -l scan.sbatch > slurm.out 2>&1 < /dev/null & hh_note $! | tee pid; }}"
+        if on_node else "sbatch --parsable scan.sbatch | tee job_id",
     ])
 
 
-def cancel_command(scan_id: str) -> str:
+def job_cancel_line(id_file: str, name: str) -> str:
+    """scancel of the job whose id is in id_file, only while that id is still your job with this name."""
+    return (f'j=$(cat {id_file} 2>/dev/null); j=${{j%%;*}}; [ -n "$j" ] && '
+            f'scancel --name={shlex.quote(name)} --user="$(id -un)" "$j" 2>/dev/null')
+
+
+def _cancelled_line(scan_id: str) -> str:
     d = folder(scan_id)
-    return (f'[ -f {d}/job_id ] && scancel "$(cat {d}/job_id)" 2>/dev/null; '
-            f'[ -f {d}/pid ] && kill -TERM -- -"$(cat {d}/pid)" 2>/dev/null; '
-            f'echo cancelled > {d}/state.tmp && mv -f {d}/state.tmp {d}/state')
+    return f'echo cancelled > {d}/state.tmp && mv -f {d}/state.tmp {d}/state'
+
+
+def cancel_command(scan_id: str) -> str:
+    """Stop the scan: its job, or its program where the note says it runs. Prints hh=, and marks the scan cancelled
+    unless its program runs on another machine, or the note can't tell (core/noted.py; api/methods/backup_copy.py
+    asks there)."""
+    d = folder(scan_id)
+    return (f'{noted.SH}\n{job_cancel_line(f"{d}/job_id", JOB_PREFIX + scan_id)}; '
+            f'case "$(cat {d}/state 2>/dev/null)" in done|failed|cancelled) hh_is=gone ;; '
+            f'*) hh_end "$(cat {d}/pid 2>/dev/null)" scan.sbatch ;; esac; '
+            f'case $hh_is in elsewhere*|old) ;; *) {_cancelled_line(scan_id)} ;; esac; echo "hh=$hh_is"')
+
+
+def give_up_command(scan_id: str) -> str:
+    """Mark a scan cancelled whose program can't be looked at any more. Nothing is stopped."""
+    return _cancelled_line(scan_id)
 
 
 SEP = "\x1e"

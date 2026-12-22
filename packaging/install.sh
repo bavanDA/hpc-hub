@@ -100,7 +100,16 @@ mkdir -p "$appdir" "$HOME/.local/share/applications" "$themed"
 mv "$tmp/$name" "$app.new" && chmod +x "$app.new"
 if pgrep -f -x "$app" >/dev/null 2>&1; then  # only when this AppImage is the one running
   say "Closing HPC Hub to update it. Work on the clusters keeps running."
-  pkill -x hpc-hub-backend 2>/dev/null || true; pkill -x hpc-hub 2>/dev/null || true; sleep 1
+  # only what this AppImage started (it tells its programs its own path), not another copy of HPC Hub
+  real=$(readlink -f "$app" 2>/dev/null || printf '%s' "$app")
+  for name in hpc-hub-backend hpc-hub; do
+    for pid in $(pgrep -u "$(id -u)" -x "$name" 2>/dev/null || true); do
+      if tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -Fxq -e "APPIMAGE=$app" -e "APPIMAGE=$real"; then
+        kill "$pid" 2>/dev/null || true
+      fi
+    done
+  done
+  sleep 1
 fi
 mv "$app.new" "$app"
 printf '%s\n' "$version" > "$appdir/.hpc-hub-version"

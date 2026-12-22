@@ -11,6 +11,7 @@ from ...core.text import t
 ROOT = ".hpc-hub/asks"  # under $HOME
 SESSION_PREFIX = "hpchub-ask-"
 KINDS = ("explain", "fix", "test", "free")
+ENDED = ("done", "failed", "cancelled")  # the states an ask stays in
 ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
 
 

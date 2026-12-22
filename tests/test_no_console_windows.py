@@ -27,7 +27,6 @@ EXEMPT_FILES = {
 
 # Specific POSIX-only functions in cross-platform files (never reached on Windows).
 EXEMPT_FUNCS = {
-    ("connect/vpn.py", "end_stale_sign_ins"),
     ("connect/vpn.py", "_nmcli"),
     ("connect/vpn_helper.py", "_run_osascript"),  # macOS only
     ("connect/vpn_local.py", "image"),  # macOS ps branch

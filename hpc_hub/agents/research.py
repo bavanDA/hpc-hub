@@ -10,6 +10,7 @@ import re
 import shlex
 from dataclasses import dataclass
 
+from ..core import noted
 from ..core.text import t
 from . import catalog
 from .newest import newer
@@ -323,7 +324,8 @@ def done_lists(out: str) -> dict:
 
 
 # -- GitHub CLI ------------------------------------------------------------------------------------------------------
-GH_DIR = "$HOME/.hpc-hub"  # the sign-in's log and process id, private (700)
+GH_DIR = "$HOME/.hpc-hub"  # the sign-in's log and note (core/noted.py), private (700)
+GH_LOGIN = "gh auth login"  # not looked for in the command line: your gh can be a script that runs another one
 
 
 def gh_login_start_script() -> str:
@@ -331,12 +333,13 @@ def gh_login_start_script() -> str:
     Its log is private and holds no token (gh never prints one)."""
     return PRELUDE + f"""D="{GH_DIR}"; mkdir -p "$D" && chmod 700 "$D"
 command -v gh >/dev/null 2>&1 || {{ echo "error=gh is not installed"; exit 2; }}
-if [ -f "$D/gh-login.pid" ]; then kill "$(cat "$D/gh-login.pid")" 2>/dev/null; fi
+{noted.SH}
+hh_end "$(cat "$D/gh-login.pid" 2>/dev/null)"
 : > "$D/gh-login.log"; chmod 600 "$D/gh-login.log"
 S=""; if command -v setsid >/dev/null 2>&1; then S=setsid; fi
-GH_BROWSER=true BROWSER=true GH_PROMPT_DISABLED=1 nohup $S gh auth login -h github.com -p https -w \\
+GH_BROWSER=true BROWSER=true GH_PROMPT_DISABLED=1 nohup $S {GH_LOGIN} -h github.com -p https -w \\
   </dev/null >"$D/gh-login.log" 2>&1 &
-echo $! > "$D/gh-login.pid"
+hh_note $! > "$D/gh-login.pid"
 i=0; while [ $i -lt 40 ] && ! grep -q 'one-time code' "$D/gh-login.log"; do sleep 0.5; i=$((i+1)); done
 cat "$D/gh-login.log"
 """
@@ -344,7 +347,9 @@ cat "$D/gh-login.log"
 
 def gh_login_poll_script() -> str:
     return PRELUDE + f"""D="{GH_DIR}"
-if [ -f "$D/gh-login.pid" ] && kill -0 "$(cat "$D/gh-login.pid")" 2>/dev/null; then o running yes; fi
+{noted.SH}
+if hh_same "$(cat "$D/gh-login.pid" 2>/dev/null)"; then o running yes; fi
+echo "hh=$hh_is"
 o user "$(t 10 gh config get user -h github.com 2>/dev/null)"
 if t 10 gh auth token -h github.com >/dev/null 2>&1; then o token yes; fi
 o last "$(tail -n 3 "$D/gh-login.log" 2>/dev/null | grep -v '^$' | tail -n 1)"
@@ -352,8 +357,10 @@ o last "$(tail -n 3 "$D/gh-login.log" 2>/dev/null | grep -v '^$' | tail -n 1)"
 
 
 def gh_login_cancel_script() -> str:
-    return f"""D="{GH_DIR}"; if [ -f "$D/gh-login.pid" ]; then kill "$(cat "$D/gh-login.pid")" 2>/dev/null; \
-rm -f "$D/gh-login.pid"; fi; true
+    """Stop the sign-in that waits, on the machine it was started on (core/noted.py); elsewhere it only says so."""
+    return f"""{noted.SH}
+D="{GH_DIR}"; hh_end "$(cat "$D/gh-login.pid" 2>/dev/null)"
+case $hh_is in elsewhere*) ;; *) rm -f "$D/gh-login.pid" ;; esac; echo "hh=$hh_is"
 """
 
 

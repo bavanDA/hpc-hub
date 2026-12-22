@@ -167,6 +167,9 @@ def profile_for(s: Schedule, base: ComputeProfile) -> ComputeProfile:
     return p
 
 
+MINE = '--user="$(id -un)"'  # jobs of this name that are yours
+
+
 def save_input(s: Schedule, settings: AgentSettings, profile: ComputeProfile) -> str:
     """What save_command reads on stdin: schedule.json, task.md and run.sbatch, one base64 line each. They hold the
     task, which stays off the command line, and the script, which is too long for one."""
@@ -216,7 +219,7 @@ def run_now_command(name: str) -> str:
 
 def delete_command(s: Schedule) -> str:
     names = shlex.quote(f"{s.job_name},{s.once_name}")
-    return f"scancel --quiet --name={names} 2>/dev/null; rm -rf {folder_of(s.name)}"
+    return f"scancel --quiet --name={names} {MINE} 2>/dev/null; rm -rf {folder_of(s.name)}"
 
 
 LIST = (f'for d in "$HOME"/{ROOT}/*/; do [ -f "$d/schedule.json" ] || continue; '

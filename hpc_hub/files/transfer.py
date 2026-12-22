@@ -8,12 +8,13 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..core import applog, ssh_bridge, stall
+from ..core import applog, noted, ssh_bridge, stall
 from ..core.paths import no_window
 from ..core.ssh import SshMaster
 from ..core.text import message, t
 
 CHUNK = 1024 * 1024
+MAY_RUN = "backend.files.copyMayRun"  # the error of a cancelled copy that couldn't be stopped
 
 
 class TransferError(Exception):
@@ -89,21 +90,34 @@ def unpack_command(dest_dir: str) -> str:
 def rsync_command(src: str, dest_dir: str, skip: list[str] | None = None, job: str = "") -> str:
     """rsync of src into dest_dir on the same cluster (another group's folder), reporting bytes as it goes. Files
     get the group of the folder they land in (its nearest existing one), not the one they came from, so they count
-    for that group. job: run it on that job's compute node instead of the login node. The first line is the process
-    id to stop, for cancel_command."""
+    for that group. job: run it on that job's compute node instead of the login node. The first line is the note of
+    the program to stop (core/noted.py), for cancel_command."""
     name = posixpath.basename(src.rstrip("/"))
     excludes = "".join(f" --exclude={shlex.quote('/' + name + '/' + s)}" for s in skip or [])
     dest = shlex.quote(dest_dir)
     where = f"srun --jobid={int(job)} --overlap --quiet " if job else "nice -n 10 "
-    return (f'd={dest}; while [ ! -d "$d" ]; do d=$(dirname -- "$d"); done; g=$(stat -c %G -- "$d") && '
-            f'mkdir -p -- {dest} && chgrp -- "$g" {dest} && echo PID:$$ && exec {where}'
+    return (f'{noted.SH}\nd={dest}; while [ ! -d "$d" ]; do d=$(dirname -- "$d"); done; g=$(stat -c %G -- "$d") && '
+            f'mkdir -p -- {dest} && chgrp -- "$g" {dest} && echo "PID:$(hh_note $$)" && exec {where}'
             f'rsync -rlpt --chown=":$g" --info=progress2 --no-inc-recursive{excludes} -- '
             f"{shlex.quote(src.rstrip('/'))} {shlex.quote(dest_dir.rstrip('/') + '/')}")
 
 
-def cancel_command(pid: int) -> str:
-    """Stop the copy and the helpers rsync started (they would end by themselves, a little later)."""
-    return f"pkill -P {int(pid)} 2>/dev/null; kill {int(pid)} 2>/dev/null; true"
+def cancel_command(note: str) -> str:
+    """Stop the copy note names and the helpers rsync started (they would end by themselves, a little later)."""
+    return (f"{noted.SH}\nif hh_same {shlex.quote(note)}; then pkill -P $hh_pid 2>/dev/null; "
+            "kill $hh_pid 2>/dev/null; hh_is=stopped; fi; echo \"hh=$hh_is\"")
+
+
+def cancel_noted(ssh: SshMaster, note: str) -> bool:
+    """Stop the copy note names. False: it may go on, as no machine answered that knows it (the log says which)."""
+    try:
+        got = noted.ask(ssh, cancel_command(note), timeout=30, login=True)
+        why = "" if got.word in (noted.STOPPED, noted.GONE) else got.word or "no answer"
+    except (OSError, subprocess.SubprocessError) as e:
+        why = f"{type(e).__name__}: {e}"
+    if why:
+        (getattr(ssh, "log", None) or applog.note)(f"files: stopping the copy on the cluster failed: {why}")
+    return not why
 
 
 PROGRESS2 = re.compile(rb"^\s*([\d,]+)\s+\d+%")
@@ -118,33 +132,29 @@ def copy_here(ssh: SshMaster, src: str, dest_dir: str, progress: Progress,
     argv = ssh.argv(rsync_command(src, dest_dir, skip, job))
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             env=ssh_bridge.env_for(argv), **no_window())
-    pid, line, ended = [0], b"", threading.Event()
+    note, line, ended, may_run = [""], b"", threading.Event(), threading.Event()
 
     def stop_when_asked():  # rsync says nothing while it lists the files: Stop can't wait for its next line
         while not ended.is_set():
             if progress.cancelled.wait(0.5):
-                if pid[0]:
-                    # 2026-12-06: when this failed (the connection broke) the thread ended before the kill below,
-                    # so Stop did nothing at all
-                    try:
-                        ssh.on_login(cancel_command(pid[0]), timeout=30)
-                    except (OSError, subprocess.SubprocessError) as e:
-                        (getattr(ssh, "log", None) or applog.note)(
-                            f"files: stopping the copy on the cluster failed: {type(e).__name__}: {e}")
+                if note[0] and not cancel_noted(ssh, note[0]):
+                    may_run.set()
                 proc.kill()
                 return
-    threading.Thread(target=stop_when_asked, daemon=True).start()
+    stopping = threading.Thread(target=stop_when_asked, daemon=True)
+    stopping.start()
     try:
         while chunk := proc.stdout.read1(4096):
             *done, line = re.split(rb"[\r\n]", line + chunk)
             for part in done:
                 if part.startswith(b"PID:"):
-                    pid[0] = int(part[4:])
+                    note[0] = part[4:].decode(errors="replace").strip()
             if m := next((PROGRESS2.match(x) for x in reversed(done) if PROGRESS2.match(x)), None):
                 progress.done = int(m.group(1).replace(b",", b""))
                 on_update(progress)
         if progress.cancelled.is_set():
-            raise TransferError(t("backend.files.cancelled"))
+            stopping.join(timeout=60)  # rsync can end before the answer that says so
+            raise TransferError(t(MAY_RUN if may_run.is_set() else "backend.files.cancelled"))
         if proc.wait() != 0:
             raise TransferError(proc.stderr.read().decode(errors="replace").strip() or t("backend.files.copyFailed"))
         progress.done = max(progress.done, progress.total)
