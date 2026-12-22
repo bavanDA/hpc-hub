@@ -2,13 +2,12 @@
 // timed. Every row was in the page before, so a letter in Find took 10 s in a chat of 7,000 rows (2026-12-22).
 import { act as reactAct } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { inView, testPage, type PageElement } from '../../testPage'
 import type { Tab } from '../terminals/tabs'
 import type { ChatEvent } from './model'
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })  // each test loads the whole chat view anew: slow from a cold or shared disk
 const h = vi.hoisted(() => ({ replies: 0, reads: [] as ((r: unknown) => void)[], next: null as null | object }))
 vi.mock('../markdown/MarkdownView', async () => {
   const { createElement, memo } = await import('react')
@@ -35,6 +34,9 @@ const chat = (n: number, from = 0): ChatEvent[] => Array.from({ length: n }, (_,
 let page: ReturnType<typeof testPage>
 let roots: Root[]
 let taller: (id: string) => number
+// The first load reads every file of the chat view: seconds on a busy computer. In the first test's time it could pass
+// the limit, and that test, still going, broke all after it. Each test still gets the code anew, from memory.
+beforeAll(async () => { await import('./ChatView'); vi.resetModules() }, 120_000)
 beforeEach(() => {
   vi.useFakeTimers()
   taller = () => 0

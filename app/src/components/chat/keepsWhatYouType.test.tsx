@@ -2,7 +2,7 @@
 // (2026-12-22: pictures gone after a look at the terminal, a waiting message gone too, a model shown that was refused).
 import { act as reactAct } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testPage, type PageElement } from '../../testPage'
 import type { Tab } from '../terminals/tabs'
@@ -10,7 +10,6 @@ import type { ChatEvent, Screen } from './model'
 import en from '../../../../hpc_hub/locales/en.json'
 
 type Done = { ok: (v: unknown) => void; no: (e: Error) => void }
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })  // each test loads the whole chat view anew: slow from a cold or shared disk
 const h = vi.hoisted(() => ({ screen: {} as object, down: '', calls: [] as { method: string; args: Record<string, unknown> }[],
   waits: new Map<string, unknown[]>(), hold: new Set<string>() }))
 vi.mock('../markdown/MarkdownView', async () => {
@@ -65,6 +64,9 @@ const TALK: ChatEvent[] = [{ kind: 'user', id: 'u1', text: 'Hi' }, { kind: 'text
 
 /** The app's code as one window has it. After vi.resetModules() the next one is another window: a tab moved out. */
 const appWindow = async () => ({ ...await import('./ChatView'), ...await import('./useChat'), ...await import('./held'), ...await import('./draft') })
+// The first load reads every file of the chat view: seconds on a busy computer. In the first test's time it could pass
+// the limit, and that test, still going, broke all after it. Each test still gets the code anew, from memory.
+beforeAll(async () => { await appWindow(); vi.resetModules() }, 120_000)
 /** A chat on the page; leave: you look at the terminal or another page, and it is gone from this one. */
 async function open(events = TALK, over = false, from?: Awaited<ReturnType<typeof appWindow>>) {
   const { ChatView, chatState } = from ?? await appWindow()
