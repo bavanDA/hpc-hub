@@ -13,6 +13,10 @@ name: Mutation
 # the stats and clean runs in mutmut's own process and forks each mutant from it, so a mutant inherits what those
 # runs left in memory. With fork, a test that keeps state between runs could fail the clean run, and a mutant could
 # be counted as caught for what an earlier run did: forkserver catches somewhat fewer mutants, and those are real.
+#
+# TypeScript's are split between 8 jobs the same way, by what each mutant is (its file, kind and place): Stryker makes
+# every mutant in each job, and a checker (.github/ci/mutation/shard.mjs) leaves the other shards' ones out. The
+# summary checks that every mutant Stryker made is there, each this shard's or marked as the shard's that tests it.
 on:
   pull_request:
     paths: ["hpc_hub/**.py", "app/src/**.ts", "app/src/**.tsx", "app/src-tauri/src/**.rs", "app/vpn-helper/src/**.rs"]
@@ -114,12 +118,16 @@ jobs:
         run: python "$RUNNER_TEMP/mutation.py" summary mutmut mutmut-results.txt "$RUNNER_TEMP/mutmut-exit" mutants >> "$GITHUB_STEP_SUMMARY"
 
   typescript:
-    name: mutation-typescript
+    name: mutation-typescript (shard ${{ matrix.shard }})
     needs: targets
     if: needs.targets.outputs.ts != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,22 +152,40 @@ jobs:
       - name: Mutants of the changed files
         env:
           FILES: ${{ needs.targets.outputs.ts }}
+          SHARD: "${{ matrix.shard }}/8"
         working-directory: app
         run: |
           set -o pipefail  # Stryker's exit code, not tee's (a run: block's bash has no pipefail)
           # tests that read a source file's text get it from this copy, not with the mutants in it (vitest.config.mjs)
           export MUTATION_SOURCES="$RUNNER_TEMP/app-src"
           cp -R src "$MUTATION_SOURCES"
+          # stopped (SIGINT) well before the job's own limit, so the summary still says what was tested: --incremental
+          # makes Stryker write what it has to its report when it is stopped (there is no earlier report to go on
+          # from). --foreground: timeout signals Stryker alone and once, as a second SIGINT would end it at once
+          report="$RUNNER_TEMP/stryker.json"
+          limit=$((SECONDS + 45 * 60))
+          # its log too: with no mutant, it tells files that hold none from a --mutate that matched nothing, and it
+          # says how many mutants there are
+          mutate() {
+            timeout --foreground --signal=INT --kill-after=2m "$((limit - SECONDS))s" \
+              .stryker-ci/node_modules/.bin/stryker run .stryker-ci/stryker.config.json --inPlace --mutate "$FILES" \
+              --tempDirName "$RUNNER_TEMP/stryker-tmp" --reporters clear-text --concurrency 2 \
+              --incremental --incrementalFile "$report" 2>&1 | tee "$RUNNER_TEMP/stryker.log"
+          }
           code=0
-          # its log too: with no mutant, it tells files that hold none from a --mutate that matched nothing
-          .stryker-ci/node_modules/.bin/stryker run .stryker-ci/stryker.config.json --inPlace --mutate "$FILES" \
-            --tempDirName "$RUNNER_TEMP/stryker-tmp" --reporters clear-text,json --concurrency 2 \
-            2>&1 | tee "$RUNNER_TEMP/stryker.log" || code=$?
+          mutate || code=$?
+          # no mutant is this shard's: it then tests all of them (few, or it would have some)
+          if [ "$code" = 0 ] && [ "$SECONDS" -lt "$limit" ] &&
+            python3 ../.github/ci/mutation.py ts-shard-empty "$report" "$RUNNER_TEMP/stryker.log"; then
+            mv "$report" "$RUNNER_TEMP/stryker-empty.json"
+            SHARD=0/1 mutate || code=$?
+          fi
           echo "$code" > "$RUNNER_TEMP/stryker-exit"  # the summary tells a finished run from one that wasn't
       - if: always()
         env:
+          SHARD: "${{ matrix.shard }}/8"
           LEFT: ${{ needs.targets.outputs.ts_left }}
-        run: python3 .github/ci/mutation.py summary stryker app/reports/mutation/mutation.json "$RUNNER_TEMP/stryker-exit" "$RUNNER_TEMP/stryker.log" >> "$GITHUB_STEP_SUMMARY"
+        run: python3 .github/ci/mutation.py summary stryker "$RUNNER_TEMP/stryker.json" "$RUNNER_TEMP/stryker-exit" "$RUNNER_TEMP/stryker.log" >> "$GITHUB_STEP_SUMMARY"
 
   rust:
     name: mutation-rust

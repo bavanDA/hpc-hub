@@ -1,4 +1,6 @@
 {
   "testRunner": "vitest",
-  "vitest": { "configFile": ".stryker-ci/vitest.config.mjs" }
+  "vitest": { "configFile": ".stryker-ci/vitest.config.mjs" },
+  "plugins": ["@stryker-mutator/*", "./.stryker-ci/shard.mjs"],
+  "checkers": ["shard"]
 }
