@@ -9,7 +9,8 @@ from ...core.ssh import SshMaster
 from ..files_now import START
 from ..git_shell import feed, g, marks, run
 
-ORIG, ASIDE = "refs/hpc-hub/sync/orig", "refs/hpc-hub/sync/aside"
+# refs/worktree: each linked worktree has its own
+ORIG, ASIDE = "refs/worktree/hpc-hub/sync/orig", "refs/worktree/hpc-hub/sync/aside"
 
 
 def where(ssh: SshMaster, folder: str) -> tuple[str, str]:
@@ -29,8 +30,9 @@ def load(ssh: SshMaster, folder: str) -> dict | None:
     if res.returncode != 0 or not res.stdout.strip():
         return None
     # a sync begun by an HPC Hub from before 2026-12-22 has not all of these
-    return {"branch": "", "version": "Before getting the latest", "tip": "", "came": "", "written": [],
-            **json.loads(res.stdout)}
+    return {"join": False, "marks": 7, "to_remote": "", "to_up": "", "at": "",
+            "branch": "", "version": "Before getting the latest", "tip": "", "came": "",
+            "written": [], **json.loads(res.stdout)}
 
 
 # Whole or not at all: the read fails when only part of the text arrived

@@ -32,8 +32,8 @@ def unmerged(ssh: SshMaster, st: dict) -> dict[str, dict]:
         head, path = line.split("\t", 1)
         mode, blob, stage = head.split(" ")
         sides = out.setdefault(path, {"theirs": None, "mine": None, "same": False})
-        if stage != "1":
-            sides["theirs" if stage == "2" else "mine"] = (mode, blob)  # a rebase: what came in is "ours" to git
+        if stage != "1":  # to git "ours" is what came in in a rebase, and yours in a merge
+            sides["theirs" if (stage == "2") != st["join"] else "mine"] = (mode, blob)
         sides["same"] = sides["same"] or bool(same)
     return out
 
@@ -46,9 +46,16 @@ def why(said: str) -> str:
     return said if len(said) <= 300 else said[:300] + "…"
 
 
+def why_not_pushed(said: str) -> str:
+    """git's reason for a push that was refused: the line about your branch, never its advice."""
+    lines = [x.strip() for x in said.splitlines() if not x.startswith("hint:")]
+    return next((x.removeprefix("! ") for x in lines if x.startswith("! [")), "") or why("\n".join(lines))
+
+
 def _blocks(ssh: SshMaster, st: dict, path: str) -> list[dict]:
     try:
-        return blocks(remote_fs.read_bytes(ssh, posixpath.join(st["root"], path)).decode("utf-8", "replace"))
+        return blocks(remote_fs.read_bytes(ssh, posixpath.join(st["root"], path)).decode("utf-8", "replace"),
+                      st["marks"], st["stage"] == "pull" and st["join"])
     except remote_fs.FsError:  # quiet: the file was deleted since, so it has no spots
         return []
 
@@ -95,5 +102,6 @@ def status(ssh: SshMaster, folder: str) -> dict | None:
                           if len(who) == 3 else None,
                           "mine_commit": dict(zip(("hash", "subject", "author"), mine, strict=False))
                           if len(mine) == 3 else None})
+    refused = why_not_pushed(st["said"]) if st.get("said") else ""
     return {**{k: v for k, v in st.items() if k != "said"}, "spots": spots, "cut": not spots,
-            "push_error": t("backend.latex.sync.nothingPushed", error=why(st["said"])) if st.get("said") else ""}
+            "push_error": t("backend.latex.sync.nothingPushed", error=refused) if refused else ""}

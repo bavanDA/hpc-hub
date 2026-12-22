@@ -5,13 +5,26 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from ....core.text import message, t
+from ....latex.sync.record import where
 from ...hub import hub
 
 WAIT = {"switch": lambda: t("backend.latex.jobs.waitSwitch"), "push": lambda: t("backend.latex.jobs.waitPush"),
         "pull": lambda: t("backend.latex.jobs.waitUpdate")}  # a pull is an update in the app
 
 _lock = threading.Lock()
-_busy: dict[tuple[str, str], str] = {}  # (cluster, folder) -> the job running there
+_busy: dict[tuple[str, str], str] = {}  # (cluster, the paper's top folder) -> the job running there
+_tops: dict[tuple[str, str], str] = {}
+
+
+def _key(cluster: str, folder: str) -> tuple[str, str]:
+    """One paper is one key, also when another window has a folder inside it open."""
+    folder = folder.rstrip("/")
+    if (cluster, folder) not in _tops:
+        try:
+            _tops[cluster, folder] = where(hub().connected(cluster).ssh, folder)[0]
+        except Exception:  # noqa: BLE001 (quiet: the job itself says what is wrong with the folder)
+            return cluster, folder
+    return cluster, _tops[cluster, folder]
 
 
 def _take(key: tuple[str, str], kind: str) -> None:
@@ -25,7 +38,7 @@ def _take(key: tuple[str, str], kind: str) -> None:
 @contextmanager
 def alone(kind: str, cluster: str, folder: str) -> Iterator[None]:
     """For a call that must not run beside a job of the same paper (another window's)."""
-    key = (cluster, folder.rstrip("/"))
+    key = _key(cluster, folder)
     _take(key, kind)
     try:
         yield
@@ -36,7 +49,7 @@ def alone(kind: str, cluster: str, folder: str) -> Iterator[None]:
 
 def run(kind: str, cluster: str, folder: str, work: Callable[[Callable[[str], None]], dict]) -> dict:
     """work(step) on a thread, one job per paper at a time; each step and the end go out as `latex-git` events."""
-    key = (cluster, folder.rstrip("/"))
+    key = _key(cluster, folder)
     _take(key, kind)
     jid, h = secrets.token_hex(6), hub()
     steps: list[dict] = []

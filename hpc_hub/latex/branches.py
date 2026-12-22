@@ -106,7 +106,7 @@ def switch(ssh: SshMaster, folder: str, target: str, mode: str, step: Callable[[
         aside = saved.snapshot(ssh, folder, f"Kept on {here}", new_files=False)["commit"]
         # here is whatever the branch is called (git allows ; $ ( ) in it): data, quoted
         run(ssh, f"{G} update-ref {shlex.quote(ASIDE + here)} {shlex.quote(aside)} && {G} reset -q && "
-                 f"{G} reset -q --hard")
+                 f"{G} -c submodule.recurse=false reset -q --hard")
         tracked = []
     merge = "-m" if tracked else ""
     if tg["remote_only"]:

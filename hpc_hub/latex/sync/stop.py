@@ -28,7 +28,7 @@ def stop(ssh: SshMaster, folder: str) -> dict:
         if not orig:
             return {"stopped": False, "kept": False, "written": "", "said": ""}
         st = {"root": root, "git_dir": gitdir, "orig": orig, "stage": "pull", "branch": _branch(ssh, folder),
-              "version": "Before getting the latest",
+              "version": "Before getting the latest", "marks": 7,
               "aside": ssh.run(f"{G} rev-parse -q --verify {ASIDE}", timeout=30).stdout.strip()}
     written = list(st.get("written", []))
     try:
@@ -73,5 +73,5 @@ def release(ssh: SshMaster, st: dict) -> Text:
 def _sent(ssh: SshMaster, st: dict) -> bool:
     """The push went through before it was cut off."""
     return ssh.run(f"{g(st['root'])} merge-base --is-ancestor {shlex.quote(st.get('tip') or 'HEAD')} "
-                   f"{shlex.quote(st['up'])}",
+                   f"{shlex.quote(st.get('to_up') or st['up'])}",
                    timeout=30).returncode == 0

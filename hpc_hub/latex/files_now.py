@@ -7,7 +7,7 @@ from ..core.ssh import SshMaster
 from ..core.text import t
 from .git import BUILD_FILES, ENV, GitError
 from .git_shell import SKIP, feed
-from .saved import BIG, BRANCH, IDENTITY
+from .saved import BIG, BRANCH, IDENTITY, ROOM
 
 BUILD = " ".join(f"':(top)*.{e}'" for e in BUILD_FILES)
 WAY_MOST = 200 * 1024 * 1024  # bytes of files in the way that are put in git to come back after
@@ -17,6 +17,8 @@ WAY_MOST = 200 * 1024 * 1024  # bytes of files in the way that are put in git to
 START = f"""cd -- "$1" || exit 1
 shift
 export LC_ALL=C {ENV}
+# git reset --hard stays out of submodules, whatever your settings say: no version holds their files
+export GIT_CONFIG_PARAMETERS="$GIT_CONFIG_PARAMETERS 'submodule.recurse=false'"
 gd=$(git rev-parse --absolute-git-dir) || exit 1
 tmp=$(mktemp -d "$gd/hpc-hub-tmp.XXXXXX") || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
@@ -28,9 +30,22 @@ NOW = r"""
 lit() { git --literal-pathspecs "$@"; }
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 
+# The first of the file $1's folders that is a link, in $link; it fails when none is
+behind() {
+  case $1 in */*) ;; *) return 1 ;; esac
+  link= rest=${1%/*}/
+  while [ -n "$rest" ]; do
+    link=$link${rest%%/*} rest=${rest#*/}
+    [ ! -L "$link" ] || return 0
+    link=$link/
+  done
+  return 1
+}
+
 # What stands on the disk where git would write the file $1: that file itself, a file or a link where one of its
 # folders goes, or all the files in a folder with its name. Each ends with a NUL.
 inway() {
+  if behind "$1"; then printf '%s\0' "$link"; return 0; fi
   p=$1
   while :; do
     if [ -L "$p" ] || { [ -e "$p" ] && [ ! -d "$p" ]; }; then printf '%s\0' "$p"; return 0; fi
@@ -94,6 +109,8 @@ trees() {
 # keep TREE KIND BRANCH BASE: a saved version of the tree, whatever the setting says; its id in $kept. Under "also:"
 # its message names the files an automatic version would not hold, for the restore.
 keep() {
+  b=$3
+  ROOM
   ref="refs/hpc-hub/saved/${3:-detached}"
   last=$(git rev-parse -q --verify "$ref")
   { printf '%s\n\nfiles:\n' "$2"
@@ -116,6 +133,25 @@ staged() {
       } | sort -z | uniq -zd | tr '\0' '\n')" ] && s=$(git write-tree 2> /dev/null); then
     keep "$s" "$1 (staged)" "$2" "$(git rev-parse HEAD)" && held=$kept
   fi
+}
+
+# whole NAME BRANCH REF: changed files, and files that REF changes, that lose text in a git filter (a notebook without
+# its output), as they are on the disk: a version of its own, its id in $uncut
+whole() {
+  uncut=
+  GIT_INDEX_FILE=$tmp/index; export GIT_INDEX_FILE
+  { git diff -z --no-renames --name-only HEAD "$mine" && git diff -z --no-renames --name-only HEAD "$3"; } |
+    git check-attr -z --stdin filter > "$tmp/filters" || return 1
+  while IFS= read -r -d '' f && IFS= read -r -d '' a && IFS= read -r -d '' a; do
+    case $a in unspecified | unset) continue ;; esac
+    [ -f "$f" ] && [ ! -L "$f" ] && m=$(lit ls-files -s -- "$f") && [ -n "$m" ] || continue
+    ! git cat-file --filters ":$f" 2> /dev/null | cmp -s - "./$f" || continue
+    s=$(git hash-object -w --no-filters -- "$f") && git update-index --cacheinfo "${m%% *}" "$s" "$f" || return 1
+    uncut=yes
+  done < "$tmp/filters"
+  [ -z "$uncut" ] || s=$(git write-tree) || return 1
+  unset GIT_INDEX_FILE
+  [ -z "$uncut" ] || { keep "$s" "$1 (whole files)" "$2" "$(git rev-parse HEAD)" && uncut=$kept; }
 }
 
 up_empty() {
@@ -148,7 +184,8 @@ own_disk() {
   case $(ps -p 1 -o comm= 2> /dev/null) in systemd | init) ;; *) return 1 ;; esac  # a container sees only its own
 }
 no_git() { runs=$(ps -u "$(id -u)" -o comm= 2> /dev/null) && [ -n "$runs" ] && ! grep -Eq '(^|/)git' <<< "$runs"; }
-""".replace("WAY_MOST", str(WAY_MOST)).replace("SKIP", SKIP).replace("BIG", BIG).replace("BUILD", BUILD)
+""".replace("WAY_MOST", str(WAY_MOST)).replace("SKIP", SKIP).replace("BIG", BIG).replace("BUILD", BUILD) \
+    .replace("ROOM", ROOM)
 
 HEAD = START + NOW + IDENTITY + "\n"
 
@@ -207,6 +244,8 @@ def said(out: list[str]) -> list[str]:
         raise Refused(t("backend.latex.sync.gitBusy", file=out[1]))
     if what == "big":
         raise Refused(t("backend.latex.sync.inTheWay", file=out[1]))
+    if what == "link":
+        raise Refused(t("backend.latex.sync.linkedFolder", folder=out[1]))
     if what == "repo":
         raise Refused(t("backend.latex.sync.nestedRepo", folder=out[1]))
     if what == "moved":

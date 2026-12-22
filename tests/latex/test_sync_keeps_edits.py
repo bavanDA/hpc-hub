@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from hpc_hub.latex import saved, sync
+from hpc_hub.latex import branches, saved, sync
 from hpc_hub.latex.git import GitError
 from hpc_hub.latex.sync import push
 from tests.helpers import LocalShell, on_linux_cluster
@@ -89,7 +89,7 @@ def clean(repo):
     """No sync under way, and git is in the middle of nothing."""
     assert sync.load(LocalShell(), str(repo)) is None
     assert git(repo, "branch", "--show-current").strip() and not (repo / ".git/rebase-merge").exists()
-    assert git(repo, "for-each-ref", "refs/hpc-hub/sync") == ""
+    assert git(repo, "for-each-ref", "refs/worktree") == ""
     assert not list((repo / ".git").glob("hpc-hub-tmp*"))
 
 
@@ -413,7 +413,7 @@ def let_go(repo, how):
     assert "changed outside HPC Hub" in said
     assert (git(repo, "rev-parse", "HEAD"), git(repo, "branch", "--show-current")) == (head, branch)
     assert {p.name: p.read_bytes() for p in repo.glob("*.tex")} == files
-    assert sync.load(LocalShell(), str(repo)) is None and git(repo, "for-each-ref", "refs/hpc-hub/sync") == ""
+    assert sync.load(LocalShell(), str(repo)) is None and git(repo, "for-each-ref", "refs/worktree") == ""
     return said
 
 
@@ -692,6 +692,228 @@ def test_a_repository_inside_the_paper_is_never_touched(tmp_path, comes, own):
     assert (inner / "main.tex").read_text() == "not committed\n" and subjects(inner) == ["Inner"]
 
 
+# What the paper's own settings and history ask for
+
+def test_edits_in_a_submodule_stay(tmp_path):
+    repo, co = pair(tmp_path, {"m.tex": TEXT, "b.tex": TEXT})
+    inner = tmp_path / "inner"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    write(inner / "s.tex", "one\n")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-qm", "Inner")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(inner), "sub")
+    commit(repo, "Sub", push=True)
+    git(co, "pull", "-q")
+    write(co / "b.tex", "theirs\n" + TEXT)
+    commit(co, push=True)
+    git(repo, "config", "submodule.recurse", "true")
+    write(repo / "sub/s.tex", "mine\n")
+    write(repo / "m.tex", TEXT + "mine\n")
+    assert latest(repo)["done"] and (repo / "m.tex").read_text() == TEXT + "mine\n"
+    assert (repo / "sub/s.tex").read_text() == "mine\n"
+    git(repo, "branch", "other")
+    branches.switch(LocalShell(), str(repo), "other", "keep", lambda s: None)
+    assert (repo / "sub/s.tex").read_text() == "mine\n"
+
+
+def merged(tmp_path, mine=TEXT + "written in the merge\n", theirs=None):
+    """A merge of yours that isn't pushed yet, with text of its own, and an edit; the co-author pushed too."""
+    repo, co = pair(tmp_path, {"m.tex": TEXT, "b.tex": TEXT})
+    git(repo, "switch", "-q", "-c", "part")
+    write(repo / "part.tex", "part\n")
+    commit(repo, "Part")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", "part")
+    write(repo / "m.tex", mine)
+    head = commit(repo, "Merge part")
+    write(co / "m.tex" if theirs else co / "b.tex", theirs or "theirs\n" + TEXT)
+    commit(co, push=True)
+    write(repo / "part.tex", "part\nopen\n")
+    return repo, head
+
+
+def test_text_written_in_a_merge_is_pushed_with_it(tmp_path):
+    repo, head = merged(tmp_path)
+    assert latest(repo, push=True)["done"]
+    assert git(repo, "show", "origin/main:m.tex") == TEXT + "written in the merge\n"
+    assert git(repo, "show", "origin/main:b.tex") == "theirs\n" + TEXT
+    assert head in git(repo, "rev-list", "origin/main").split()  # the commits stay the ones you made
+    assert (repo / "part.tex").read_text() == "part\nopen\n"
+    clean(repo)
+
+
+@pytest.mark.parametrize("take", ["mine", "theirs", "both", "stop", "by hand", "cut"])
+def test_a_clash_with_a_merge_of_yours(tmp_path, take):
+    repo, head = merged(tmp_path, "mine\n" + TEXT, "theirs\n" + TEXT)
+    paused = latest(repo, push=True)
+    [spot] = paused["spots"]
+    assert (spot["mine"], spot["theirs"]) == (["mine"], ["theirs"])
+    if take == "stop":
+        end = sync.stop(LocalShell(), str(repo))
+        assert end["stopped"] and not end["said"] and git(repo, "rev-parse", "HEAD").strip() == head
+        assert (repo / "m.tex").read_text() == "mine\n" + TEXT
+    elif take == "by hand":
+        write(repo / "m.tex", "by hand\n" + TEXT)
+        git(repo, "commit", "-qam", "Mine")
+        assert go_on(repo)["pushed"] and git(repo, "show", "origin/main:m.tex") == "by hand\n" + TEXT
+    elif take == "cut":
+        sync.settle(LocalShell(), str(repo), "m.tex", [{"take": "mine"}])
+        with pytest.raises(GitError, match="The connection broke"):
+            sync.go_on(failing("commit -q --no-edit", 255, True), str(repo), lambda s: None)
+        assert sync.stop(LocalShell(), str(repo))["said"] == ""
+        assert git(repo, "rev-parse", "HEAD").strip() == head
+    else:
+        assert pick(repo, paused, take)["pushed"]
+        top = {"both": "mine\ntheirs\n"}.get(take, take + "\n")
+        assert git(repo, "show", "origin/main:m.tex") == top + TEXT
+    assert (repo / "part.tex").read_text() == "part\nopen\n"
+    clean(repo)
+
+
+@pytest.mark.parametrize("take", ["mine", "theirs"])
+def test_a_merge_of_yours_and_a_file_they_deleted(tmp_path, take):
+    repo, _ = merged(tmp_path, "mine\n" + TEXT)
+    co = tmp_path / "co"
+    git(co, "rm", "-q", "m.tex")
+    commit(co, push=True)
+    paused = latest(repo, push=True)
+    [spot] = paused["spots"]
+    assert spot["whole"]["theirs"]["is"] == "deleted" and spot["whole"]["mine"]["is"] == "text"
+    assert pick(repo, paused, take)["pushed"]
+    assert ("m.tex" in git(repo, "ls-tree", "--name-only", "origin/main").split()) == (take == "mine")
+
+
+@pytest.mark.parametrize("key", ["branch.main.pushRemote", "remote.pushDefault"])
+def test_a_push_goes_to_the_remote_you_set_for_it(tmp_path, key):
+    repo, co = pair(tmp_path, {"m.tex": TEXT, "b.tex": TEXT})
+    fork = tmp_path / "fork.git"
+    git(repo, "clone", "-q", "--bare", str(repo), str(fork))
+    git(repo, "remote", "add", "fork", str(fork))
+    git(repo, "config", key, "fork")
+    there = git(repo, "ls-remote", "origin")
+    write(repo / "m.tex", TEXT + "mine\n")
+    first = commit(repo, "Mine")
+    assert latest(repo, push=True)["pushed"] == 1
+    assert git(repo, "ls-remote", "origin") == there
+    assert git(repo, "ls-remote", "fork", "refs/heads/main").split()[0] == first
+    assert latest(repo, push=True)["pushed"] == 0  # they are there already
+    write(co / "b.tex", "theirs\n" + TEXT)
+    commit(co, push=True)
+    write(repo / "m.tex", TEXT + "mine\nmore\n")
+    commit(repo, "More")
+    assert latest(repo, push=True)["pushed"] >= 1  # what the fork has stays as it is, so the push isn't refused
+    assert first in git(repo, "rev-list", "fork/main").split()
+    assert git(repo, "show", "fork/main:b.tex") == "theirs\n" + TEXT
+    assert git(repo, "rev-parse", "--abbrev-ref", "@{u}").strip() == "origin/main"
+    git(co, "commit", "-qm", "Only there", "--allow-empty")
+    git(co, "push", "-q", "-f", str(fork), "main")  # the fork moved on without you
+    write(repo / "m.tex", TEXT + "again\n")
+    commit(repo, "Again")
+    with pytest.raises(GitError, match=r"Nothing was pushed: \[rejected\]"):
+        latest(repo, push=True)
+
+
+@pytest.mark.parametrize("line", ["=======", "=========", "<<<<<<< a", ">>>>>>> b", "||||||| c", "=======\r"])
+@pytest.mark.parametrize("how", ["open edit", "commit", "merge"])
+@pytest.mark.parametrize("take", ["mine", "theirs"])
+def test_lines_that_look_like_git_marks_are_text(tmp_path, line, how, take):
+    theirs, mine = f"Title one\n{line}\ntheirs\n", f"My title\n{line}\nmine\n"
+    if how == "merge":
+        repo, _ = merged(tmp_path, mine + TEXT, theirs + TEXT)
+    else:
+        repo, co = pair(tmp_path, {"m.tex": "one\n" + TEXT})
+        write(co / "m.tex", theirs + TEXT)
+        commit(co, push=True)
+        write(repo / "m.tex", mine + TEXT)
+        if how == "commit":
+            commit(repo, "Mine")
+    end = latest(repo)
+    assert end["spots"]
+    end = pick(repo, end, take)
+    assert end["done"]
+    assert (repo / "m.tex").read_bytes().decode() == (theirs if take == "theirs" else mine) + TEXT
+
+
+def test_a_folder_that_is_a_link_to_somewhere_else(tmp_path):
+    repo, co = pair(tmp_path, {"m.tex": TEXT})
+    out = tmp_path / "scratch"
+    write(out / "tab.tex", "outside\n")
+    (repo / "gen").symlink_to(out)
+    write(co / "gen/tab.tex", "theirs\n")
+    commit(co, push=True)
+    write(repo / "m.tex", TEXT + "mine\n")
+    end = latest(repo)
+    if "spots" in end:
+        end = pick(repo, end, "theirs")
+    assert end["done"] and (repo / "gen/tab.tex").read_text() == "theirs\n"
+    assert (out / "tab.tex").read_text() == "outside\n" and (repo / "m.tex").read_text() == TEXT + "mine\n"
+    assert git(repo, "ls-tree", named(repo, "Before getting the latest"), "gen").startswith("120000")
+
+
+def test_an_edit_in_a_folder_they_made_a_link(tmp_path):
+    repo, co = pair(tmp_path, {"m.tex": TEXT, "a/s.tex": TEXT})
+    out = tmp_path / "outside"
+    write(out / "s.tex", "outside\n")
+    shutil.rmtree(co / "a")
+    (co / "a").symlink_to(out)
+    commit(co, push=True)
+    write(repo / "a/s.tex", TEXT + "mine\n")
+    paused = latest(repo)
+    with pytest.raises(GitError, match="a is a link now"):
+        pick(repo, paused, "mine")
+    assert pick(repo, paused, "theirs")["done"]
+    assert (out / "s.tex").read_text() == "outside\n" and (repo / "a").is_symlink()
+
+
+def test_two_worktrees_of_a_paper_do_not_end_each_other(tmp_path):
+    repo, co = pair(tmp_path, {"m.tex": "a\n"})
+    write(co / "m.tex", "theirs\n")
+    commit(co, push=True)
+    other = tmp_path / "second"
+    git(repo, "worktree", "add", "-q", "-b", "second", str(other), "origin/main")
+    write(repo / "m.tex", "mine\n")
+    write(other / "m.tex", "other\n")
+    paused = latest(repo)
+    assert paused["spots"] and latest(other)["spots"]
+    sync.stop(LocalShell(), str(other))
+    assert git(repo, "for-each-ref", "refs/worktree") != ""
+    assert pick(repo, paused, "mine")["done"] and (repo / "m.tex").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("change", ["yours", "theirs", "both"])
+def test_text_that_a_git_filter_leaves_out_is_kept(tmp_path, change):
+    repo, co = pair(tmp_path, {"m.tex": TEXT, "nb.txt": "code\n", ".gitattributes": "nb.txt filter=strip\n"})
+    write(co / "m.tex", "theirs\n" + TEXT)
+    if change != "yours":
+        write(co / "nb.txt", "theirs\ncode\n")
+    commit(co, push=True)
+    git(repo, "config", "filter.strip.clean", "grep -v OUTPUT")
+    git(repo, "config", "filter.strip.smudge", "cat")
+    text = ("code\nmore\n" if change != "theirs" else "code\n") + "OUTPUT of a long run\n"
+    write(repo / "nb.txt", text)
+    end = latest(repo)
+    if "spots" in end:
+        end = pick(repo, end, "mine")
+    assert end["written"] == "Before getting the latest (whole files)"
+    saved.restore(LocalShell(), str(repo), named(repo, end["written"]))
+    assert (repo / "nb.txt").read_text() == text
+
+
+@pytest.mark.parametrize(("old", "new"), [("main", "main/two"), ("main/two", "main")])
+def test_a_renamed_branch_keeps_its_versions(tmp_path, old, new):
+    repo, co = pair(tmp_path, {"m.tex": TEXT})
+    if old != "main":
+        git(repo, "branch", "-m", "main", old)
+    write(repo / "m.tex", TEXT + "kept\n")
+    kept = saved.save(LocalShell(), str(repo), force=True)["saved"]
+    git(repo, "branch", "-m", old, new)
+    write(co / "m.tex", "theirs\n" + TEXT)
+    commit(co, push=True)
+    assert latest(repo)["done"] and (repo / "m.tex").read_text() == "theirs\n" + TEXT + "kept\n"
+    assert kept in [v["hash"] for v in saved.versions(LocalShell(), str(repo), new)]
+
+
 # Generated: both sides change files at random, the sync ends in every way
 
 NAMES = ["m.tex", "s1.tex", "a/s2.tex", "a/b/s3.tex", "f.png", "m.bbl", "it's \"odd\" é.tex", "-dash.tex", "win.tex"]
@@ -807,6 +1029,22 @@ class Hand:
         self.repo, self.me, self.on = repo, me, seed % 2 == 0
         self.inner, self.commits, self.drafts = None, [], []
 
+    def merge(self) -> bool:
+        """A merge of your own, with text of its own."""
+        repo = self.repo
+        if not self.on or self.rng.random() < .7:
+            return False
+        git(repo, "switch", "-q", "-c", "part")
+        write(repo / "part.tex", "part\n")
+        commit(repo, "Part")
+        git(repo, "switch", "-q", "main")
+        git(repo, "merge", "-q", "--no-ff", "--no-commit", "part")
+        self.me.change()
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "Merge part")
+        git(repo, "branch", "-q", "-D", "part")
+        return True
+
     def before(self):
         rng, repo = self.rng, self.repo
         if not self.on:
@@ -881,11 +1119,12 @@ def test_whatever_happens_every_edit_is_in_the_files_or_in_a_saved_version(tmp_p
         me.change()
         git(repo, "add", "-A")
         git(repo, "commit", "-qm", "mine", "--allow-empty")
+    hand = Hand(seed, repo, me)
+    joined = hand.merge()
     head = git(repo, "rev-parse", "HEAD").strip()
     me.who = "me"
     for _ in range(rng.randint(1, 5)):
         me.change(staged=rng.random() < .25)
-    hand = Hand(seed, repo, me)
     hand.before()
     before = wrote(repo)
     edits = set().union(*[marks_in(d) for d in before.values()])
@@ -926,6 +1165,8 @@ def test_whatever_happens_every_edit_is_in_the_files_or_in_a_saved_version(tmp_p
         else:
             ends = [lambda: latest(repo, push)]
     hand.check(said)
+    if joined:
+        assert head in git(repo, "rev-list", "HEAD").split(), f"{said}: the merge is gone"
     if hand.commits:  # a sync that let go says so, and leaves git as you had it: the rest is about the usual ends
         assert end.get("done") or end.get("said") or "error" in end or end.get("stopped"), said
         return
@@ -944,7 +1185,7 @@ def test_whatever_happens_every_edit_is_in_the_files_or_in_a_saved_version(tmp_p
         sync.go_on(LocalShell(), str(repo), lambda s: None)
         now, kept = everywhere(repo)
         assert edits <= now | kept, said
-    if git(repo, "for-each-ref", "refs/hpc-hub/sync"):  # clearing what an ended sync left broke: Stop clears it
+    if git(repo, "for-each-ref", "refs/worktree"):  # clearing what an ended sync left broke: Stop clears it
         assert how, said
         end = {**end, **sync.stop(LocalShell(), str(repo))}
         now, kept = everywhere(repo)

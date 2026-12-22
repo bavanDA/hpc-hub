@@ -26,6 +26,22 @@ IDENTITY = ('n=$(git config user.name || id -un); e=$(git config user.email || e
 BRANCH = ('b=$(git branch --show-current); [ -n "$b" ] || b=$(d=$(git rev-parse --absolute-git-dir); '
           "sed -n 's#^refs/heads/##p' \"$d/rebase-merge/head-name\" \"$d/rebase-apply/head-name\" 2>/dev/null); ")
 
+# Before a version of $b is kept: git can't have the ref of "main" next to that of "main/two". Such a branch and yours
+# can't both be there either, so its versions go on under your branch's name.
+ROOM = r"""room() {
+  up=refs/hpc-hub/saved/$b; under=$(git for-each-ref --format='%(refname)' "$up/")
+  case $under in *$'\n'*) under= ;; esac
+  while case $up in refs/hpc-hub/saved/*/*) ;; *) false ;; esac; do
+    up=${up%/*}
+    if git rev-parse -q --verify "$up" > /dev/null; then under=$up; fi
+  done
+  [ -n "$under" ] || return 0
+  was=$(git rev-parse "$under") && git update-ref refs/hpc-hub/moving "$was" && git update-ref -d "$under" "$was" &&
+    git update-ref -m "Branch renamed" "refs/hpc-hub/saved/$b" "$was" && git update-ref -d refs/hpc-hub/moving
+}
+[ -z "$b" ] || room
+"""
+
 
 def tree_script(folder: str, new_files: bool = True) -> str:
     """Shell that cds to the project and leaves the tree of its files now in $tree (and HEAD in $head). Without
@@ -64,7 +80,7 @@ def save(ssh: SshMaster, folder: str, kind: str = "Saved", force: bool = False) 
     nothing changed. {saved: hash or "", why: off|soon|same|clean|""}."""
     now = int(time.time())
     script = (f"{tree_script(folder)} && "
-              'setting=$(git config hpc-hub.saved || echo cluster); ' + BRANCH +
+              'setting=$(git config hpc-hub.saved || echo cluster); ' + BRANCH + ROOM +
               'ref="refs/hpc-hub/saved/${b:-detached}"; '
               'if [ "$setting" = off ]; then echo off; exit 0; fi; '
               'last=$(git rev-parse -q --verify "$ref"); '
