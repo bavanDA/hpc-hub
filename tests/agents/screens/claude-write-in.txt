@@ -1,0 +1,23 @@
+[37m[40m❯ [97mUse the AskUserQuestion tool once with exactly this and nothing else: one [39m
+  [97mquestion "Which fruits?" (header Fruits, multiSelect true: Apple, Pear, [39m
+  [97mPlum).[39m
+
+[37m[49m● [39mDeclined to answer Claude's questions:
+  [2m[37m⎿  [0m[37m[49m· Which fruits? (Apple / Pear / Plum)[39m
+
+[37m[40m❯ [97mUse the AskUserQuestion tool once with exactly this and nothing else: one [39m
+  [97mquestion "Which city?" (header City; Paris, Rome).[39m
+[49m  [2m[37m⎿  [0;1m[37m[49m18 [0;2m[37m[49mskills available[0m[39m[49m
+
+────────────────────────────────────────────────────────────────────────────────
+  [1mAsk [0;2m[37m[49m· [0m[39m[49mCity
+
+  Which city?
+   [97m [2m[37m1. [0m[39m[49mParis
+[97m       [2m[37mParis[0m[39m[49m
+    [2m[37m2. [0m[39m[49mRome
+       [2m[37mRome[0m[39m[49m
+  [97m❯[39m [2m[37m3. [39mType something else[0m[39m[49m
+
+  [2m[37m↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel[0m[39m[49m
+

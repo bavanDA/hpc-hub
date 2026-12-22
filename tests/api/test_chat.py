@@ -101,6 +101,18 @@ def test_a_question_that_appears_after_a_press_stops_the_presses(monkeypatch, fa
 
 
 
+def test_a_mode_that_does_not_show_is_not_switched_blindly(monkeypatch):
+    """A notice in the mode's place ("14 new features"): Shift+Tab pressed on and on ended in some mode or other."""
+    ran = []
+    monkeypatch.setattr(chat, "hub", lambda: type("H", (), {
+        "connected": lambda _, c: type("S", (), {"ssh": "ssh"})()})())
+    monkeypatch.setattr(chat.tmux, "run", lambda ssh, line: ran.append(line))
+    monkeypatch.setattr(chat.chat_view, "screen", lambda *a, **k: {"mode": "", "ask": None, "ready": True, "box": True})
+    with pytest.raises(RuntimeError, match="doesn't say which mode"):
+        chat.mode("wulver", "s", "plan")
+    assert ran == []
+
+
 # 2026-11-20 report (Linux): switching modes was slow and still failed now and then; and while Claude was starting
 # nothing said so. Each press used to be its own trip over ssh to the node.
 def test_forward_never_wraps_past_the_end_of_the_cycle():

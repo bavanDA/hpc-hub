@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hpc_hub.agents import chat_view
+from hpc_hub.agents import chat_ask, chat_view
 from hpc_hub.api.methods import chat
 
 HERE = Path(__file__).parent
@@ -198,12 +198,14 @@ def test_close_menu_presses_esc_only_while_the_menu_shows(session):
 
 def test_an_answer_is_pressed_only_while_its_question_shows(session):
     session.screen = ASKING
-    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1") == {"pressed": True}
+    seen = chat_ask.ask_id(chat_view.parse_screen(ASKING)["ask"])
+    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1", ask=seen) == {"pressed": True}
     assert session.ran[-1].endswith(" 1")
     session.ran.clear()
+    gone = {"pressed": False, "changed": True}
     session.screen = HANDED_BACK  # answered already: a second press would type "1" into Claude's box
-    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1") == {"pressed": False} and session.ran == []
-    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "move:+2") == {"pressed": False} and session.ran == []
+    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "1", ask=seen) == gone and session.ran == []
+    assert chat.key("demo", "hpchub-claude-1-ab12cd34", "move:+2", ask=seen) == gone and session.ran == []
     assert chat.key("demo", "hpchub-claude-1-ab12cd34", "mode") == {"pressed": True}  # not an answer: as before
 
 

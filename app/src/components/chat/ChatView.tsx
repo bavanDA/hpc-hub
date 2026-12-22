@@ -43,6 +43,7 @@ import { openSpot } from './openSpot'
 import { mayHoldPicture, pictureIn, splitPictures, withPictures } from './pasteImage'
 import { copiedFiles, filesIn, maybeCopied, nameOf, splitFiles, typeInto, withFiles } from './pasteFile'
 import { AgentsAtWork } from './AgentsAtWork'
+import { AskAnswers, AskDetail } from './AskAnswers'
 import { FileChip } from './FileChip'
 import { FileView } from './FileView'
 import { Pictures, rememberPicture, Thumb } from './pictures'
@@ -295,17 +296,16 @@ function Menu<T extends string>({ label, value, choices, onPick, note }: { label
   )
 }
 
-const ANSWER_SHOWS_MS = 6000  // a pick still on Claude's screen after this: its buttons come back
 
 /** phone: the Android app's layout; useBack: Android's Back closes the Model and Effort panels there; over: the
  * session is not running any more (it ended, or went with its node), so nothing here is still on its way. */
-export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false, useBack = noBack, over = false }: { tab: Tab
+export function ChatView({ tab, shown, title, toggle, onTerminal: toTerminal, phone = false, useBack = noBack, over = false }: { tab: Tab
   shown: boolean; title: ReactNode; toggle: ReactNode; onTerminal: () => void; phone?: boolean; useBack?: UseBack
   over?: boolean }) {
   const toast = useToast()
   const input = useRef<HTMLTextAreaElement>(null)
   const go = useGo()
-  const { state, landed, send, key, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
+  const { state, landed, send, key, answer, clear, closeMenu, stop, background, mode, earlier, readingBack } = useChat(tab, shown)
   const agent = chatAgentOf(tab.session) ?? CHAT_AGENTS[0]
   const who = agent.name
   const [switching, setSwitching] = useState<Mode | null>(null)  // a mode switch on its way (a few presses)
@@ -369,6 +369,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
   }, [])
   const wait = starting(screen)  // Claude is still starting: say so, and nothing to switch yet
   const ask = screen?.ask ?? null
+  const [looked, setLooked] = useState('')  // the question that showed when you went to the terminal
+  const onTerminal = () => { if (ask) setLooked(ask.id); toTerminal() }
   // Claude's sign-in is done in the terminal: there by itself, once each time it shows (signIn.ts)
   useEffect(() => {
     if (phone || !shown || !goesToSignIn(tab.key, screen ? !!screen.ask?.signIn : null)) return
@@ -394,20 +396,7 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
 
   // what arrives while you watch comes in with a short rise; never the history, on opening or coming back
   const seen = useRef<Arrivals | undefined>(undefined)
-  const askId = ask ? `ask:${ask.question}` : ''
-  // your pick shows at once, and the buttons can't be pressed again (a second press would answer the next question);
-  // the card goes when Claude's screen moves on, or comes back after a while if it didn't
-  const [answered, setAnswered] = useState<{ id: string; label: string } | null>(null)
-  useEffect(() => {
-    if (!answered) return
-    if (answered.id !== askId) { setAnswered(null); return }
-    const timer = setTimeout(() => setAnswered(null), ANSWER_SHOWS_MS)
-    return () => clearTimeout(timer)
-  }, [answered, askId])
-  const pick = (o: { key: string; label: string }) => {
-    setAnswered({ id: askId, label: o.label })
-    key(o.key).catch((e) => { setAnswered(null); fail(e) })
-  }
+  const askId = ask ? `ask:${ask.id.split('.')[0]}` : ''  // after the dot: what is checked in it so far
   if (seen.current && state.older.length) seen.current = history(seen.current, state.older)  // read back: still
   seen.current = arrive(seen.current, [...shownItems.map((it) => it.id), ...(askId ? [askId] : [])], shown,
     state.waiting ? null : landed)
@@ -952,19 +941,8 @@ export function ChatView({ tab, shown, title, toggle, onTerminal, phone = false,
           {ask && (
             <div key={askId} className={`flex flex-col gap-2.5 rounded-xl border p-3.5 ${ask.permission ? 'border-warn/50 bg-warn-bg' : 'border-accent/40 bg-accent-soft'}${rise(askId)}`}>
               <div className="font-semibold">{ask.question}</div>
-              {ask.detail && <pre className={`m-0 max-h-40 overflow-auto rounded-lg bg-inset px-3 py-2 font-mono text-[12.5px]${phone ? ' whitespace-pre-wrap [overflow-wrap:anywhere]' : ''}`}>{ask.detail}</pre>}
-              {answered?.id === askId ? (
-                <div className={`flex items-center gap-2 text-sm text-dim${phone ? ' min-h-12' : ''}`} role="status">
-                  <span className="size-2 animate-pulse rounded-full bg-[var(--color-orange)]" />{t('terminals.chat.view.sent', { answer: answered.label })}
-                </div>
-              ) : <div className={`flex flex-col ${phone ? 'gap-2' : 'gap-1.5'}`}>
-                {ask.options.map((o) => (
-                  <button key={o.key} onClick={() => pick(o)}
-                    className={`rounded-lg border border-line-strong bg-window px-3 text-left hover:bg-hover ${phone
-                      ? 'min-h-12 py-2.5 active:bg-pressed' : 'py-2 text-sm'}`}>
-                    {/^\d$/.test(o.key) && <span className="mr-2 text-dim">{o.key}</span>}{o.label}</button>
-                ))}
-              </div>}
+              <AskDetail ask={ask} phone={phone} />
+              <AskAnswers ask={ask} tabKey={tab.key} who={who} phone={phone} looked={looked === ask.id} press={key} write={answer} fail={fail} />
               {ask.menu && phone ? (
                 <div className="flex flex-col gap-2">
                   <p className="m-0 text-sm text-dim">{t('terminals.chat.view.menuOpenPhone', { who })}</p>

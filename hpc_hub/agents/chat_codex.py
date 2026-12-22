@@ -27,7 +27,7 @@ import time
 
 from ..core.ssh import SshMaster
 from ..core.text import t
-from . import chat_view, codex_where
+from . import chat_ask, chat_view, codex_where
 
 NAME = "ChatGPT"
 MODES = False  # Codex has no Shift+Tab permission modes for chat.mode to switch
@@ -478,10 +478,14 @@ def _dim(raw_row: str) -> bool:
     return "2" in params or "90" in params
 
 
-def _choices(lines: list[str]) -> tuple[list[dict], int | None]:
+# what Codex asks before it does something, at the pane's edge: the command under it is indented further
+OPENS = re.compile(r"^ {0,2}(would you like to (run|make|grant|allow|apply)|do you want to approve|allow )", re.I)
+
+
+def _choices(lines: list[str]) -> tuple[list[dict], int | None, int]:
     """A numbered list near the bottom with › on one choice and a hint under it (enter to confirm, esc to cancel),
-    as {key: move:+N, label}: N rows down (or up) from the picked one, then Enter. Your own message in the history
-    ("› 1. fix the plot") has no hint under it."""
+    as {key: move:+N, label}, the row it starts at and the one after it. N rows down (or up)
+    from the picked one, then Enter. Your own message in the history ("› 1. fix the plot") has no hint under it."""
     start = max(0, len(lines) - BOTTOM)
     rows = lines[start:]
     for i in range(len(rows) - 1, -1, -1):
@@ -508,8 +512,8 @@ def _choices(lines: list[str]) -> tuple[list[dict], int | None]:
         # "GPT-6.2-Sol            Fast, go-to model ..." (a name and its note in columns): "GPT-6.2-Sol · Fast, ..."
         options = [{"key": f"move:{n - picked:+d}", "label": re.sub(r"\s{2,}", " · ", label)}
                    for n, label in enumerate(found)]
-        return options, start + i
-    return [], None
+        return options, start + i, start + j
+    return [], None, 0
 
 
 def _box(lines: list[str], raw: list[str]) -> tuple[bool, str]:
@@ -545,18 +549,27 @@ def parse_screen(text: str, working: bool = False) -> dict:
         raw.pop()
     tail = "\n".join(lines[-12:]).lower()
     busy = working or "esc to interrupt" in tail
-    options, first = _choices(lines)
+    options, first, end = _choices(lines)
     ask = None
     if options and first is not None:
-        above = [ln.strip() for ln in lines[max(0, first - 15):first]]
+        # a long command pushes the question off the 15 rows above its choices, or off the pane: look for its opening
+        # words over all of the pane, and say so when they aren't there (cut)
+        opens = next((k for k in range(first - 1, -1, -1) if OPENS.match(lines[k])), None)
+        top = opens if opens is not None else max(0, first - 15)
+        above = [ln.strip() for ln in lines[top:first]]
         above = [ln for ln in above if ln]
         q = next((k for k in range(len(above) - 1, -1, -1) if above[k].endswith("?")), None)
+        if opens is not None:
+            q = next((k for k in range(len(above)) if above[k].endswith("?")), 0)
         fallback = t("backend.chat.waitingChoice", agent="ChatGPT")
-        question = above[q] if q is not None else (above[-1] if above else fallback)
-        detail = "\n".join(above[q + 1:] if q is not None else above[:-1])[-1500:]
-        low = question.lower()
+        question = " ".join(above[:q + 1]) if opens is not None else above[q] if q is not None \
+            else (above[-1] if above else fallback)
+        detail = "\n".join(above[q + 1:] if q is not None else above[:-1])
         ask = {"question": question, "detail": detail, "options": options,
-               "permission": low.startswith(("would you like", "allow", "do you want", "approve"))}
+               "permission": question.lower().startswith(("would you like", "allow", "do you want", "approve")),
+               "rows": chat_ask.rows_of(lines[top:end])}
+        if opens is None and q is None and first >= 15 or opens is not None and chat_ask.trimmed(detail):
+            ask.update(cut=-1, permission=True)
     up, draft = _box(lines, raw) if not ask else (False, "")
     if not up and not busy and _signing_in(lines):
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="ChatGPT"), "detail": "", "options": [],

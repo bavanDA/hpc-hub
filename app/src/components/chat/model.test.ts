@@ -67,7 +67,7 @@ describe('starting', () => {
     expect(starting(s({ ready: false }))).toBe(true)
     expect(starting(s({ ready: true }))).toBe(false)
     expect(starting(s({}))).toBe(false)  // an older backend that doesn't say: never stuck on "starting"
-    expect(starting(s({ ready: false, ask: { question: 'Trust this folder?', detail: '', options: [], permission: false } })))
+    expect(starting(s({ ready: false, ask: { id: 'q', question: 'Trust this folder?', detail: '', options: [], permission: false } })))
       .toBe(false)  // the trust question comes first: answer it
     expect(starting(s({ ready: false, gone: true }))).toBe(false)
     expect(starting(null)).toBe(false)
@@ -140,7 +140,7 @@ describe('telling which items changed between two reads', () => {
 describe('a chat whose session is over', () => {
   // 2026-12-06 report: an ended chat still said "Claude is working" with Stop, as its last look had
   const last: Screen = { busy: true, background: true, mode: 'auto', box: true, draft: 'Press up to edit queued messages',
-    ask: { question: 'Run it?', detail: '', options: [], permission: true } }
+    ask: { id: 'q', question: 'Run it?', detail: '', options: [], permission: true } }
   it('is at rest: not working, nothing to answer, nothing in its box', () => {
     expect(atRest(last, true)).toEqual({ busy: false, background: false, mode: 'auto', box: true, draft: '', ask: null })
   })

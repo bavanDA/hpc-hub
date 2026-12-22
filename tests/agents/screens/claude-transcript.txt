@@ -1,0 +1,23 @@
+      echo step 16
+      echo step 17
+      echo step 18
+      echo step 19
+      echo step 20
+      echo step 21
+      echo step 22
+      echo step 23
+      echo step 24
+      echo step 25
+      echo step 26
+      echo step 27
+      echo step 28
+      echo step 29
+      echo step 30
+      echo step 31
+      EOF
+      chmod +x run.sh)
+  [2m[37m⎿  Waiting…[0m[39m[49m
+
+[2m────────────────────────────────────────────────────────────────────────────────
+[0m[39m[49m  [97mdialog waiting [2m[37m· Showing detailed transcript · ctrl+o to toggle · ctrl+e to s…
+

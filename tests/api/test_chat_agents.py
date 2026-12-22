@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from hpc_hub.agents import chat_agents, chat_agy, chat_codex, chat_view
+from hpc_hub.agents import chat_agents, chat_agy, chat_ask, chat_codex, chat_view
 from hpc_hub.api.methods import chat
 
 CLAUDE = "hpchub-claude-1700001-3f2a9c1e"
@@ -96,8 +96,9 @@ def test_stop_and_keys_go_to_codex(hub, monkeypatch):
     question = {"question": "Run this?", "options": [{"key": "move:+1", "label": "Yes"}]}
     monkeypatch.setattr(chat_codex, "screen", lambda *a, **k: dict(SCREEN, busy=True, ask=question))
     assert chat.stop("wulver", CODEX) == {"stopped": True} and hub.ran[-1].endswith("Escape")
-    chat.key("wulver", CODEX, "move:+2")  # a key the question on screen doesn't have: pressed as it is
-    assert hub.ran[-1].endswith("Down Down Enter")
+    # a key the question on screen doesn't have is not pressed: it would pick something nobody saw
+    assert chat.key("wulver", CODEX, "move:+2", ask=chat_ask.ask_id(question)) == {"pressed": False, "changed": True}
+    assert hub.ran[-1].endswith("Escape") and len(hub.ran) == 1
     with pytest.raises(ValueError):
         chat.key("wulver", CODEX, "mode")  # Shift+Tab is Claude's
     assert chat.background("wulver", CODEX) == {"moved": False}
@@ -133,6 +134,7 @@ def test_antigravity_modes_switch_on_its_own_screen(hub, monkeypatch):
 
 
 def test_an_agy_question_is_answered_with_its_number(hub, monkeypatch):
-    monkeypatch.setattr(chat_agy, "screen", lambda *a, **k: {"ask": {"question": "Allow?", "options": []}})
-    chat.key("wulver", AGY, "2", "n0042")
+    question = {"question": "Allow?", "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "No"}]}
+    monkeypatch.setattr(chat_agy, "screen", lambda *a, **k: {"ask": question})
+    chat.key("wulver", AGY, "2", "n0042", ask=chat_ask.ask_id(question))
     assert hub.ran[-1].startswith("ssh") and hub.ran[-1].endswith(" 2'")

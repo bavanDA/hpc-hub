@@ -1,0 +1,23 @@
+
+[37m[40m❯ [97mUse the AskUserQuestion tool once, with two questions: 1) "Which colour?" [39m
+  [97m(header Colour, single choice: Red, Green, Blue, each with a one-line [39m
+  [97mdescription) and 2) "Which fruits?" (header Fruits, multiSelect true: Apple, [39m
+  [97mPear, Plum, Fig). Then say in one line what I chose.[39m
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk [0m[39m[49m Colour ✔  [1;7m Fruits ✔ [0m[39m[49m  Submit
+
+  Which fruits?
+  [97m❯ [2m[37m1. [0m[32m[49m[✔][39m [97mApple[39m
+       [97m    [37mA crisp, sweet apple.[39m
+    [2m[37m2. [0m[39m[49m[ ] Pear
+           [37mA soft, juicy pear.[39m
+    [2m[37m3. [0m[32m[49m[✔][39m Plum
+           [37mA small, tart plum.[39m
+    [2m[37m4. [0m[39m[49m[ ] Fig
+           [37mA sweet, honey-like fig.[39m
+[37m    [2m5. [0m[32m[49m[✔][39m [37mType something else[39m
+       [1mNext[0m[39m[49m
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel[0m[39m[49m
+

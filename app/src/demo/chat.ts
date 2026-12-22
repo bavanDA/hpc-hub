@@ -39,7 +39,7 @@ function say(text: string) {
     text: 'This is the demo, so nothing ran. On a cluster Claude would answer here.' }), 3500)
 }
 
-const ASK = { question: 'Do you want to proceed?', detail: 'Bash command\n\n  sbatch job.sh\n  Submit the resized job',
+const ASK = { id: 'demo', question: 'Do you want to proceed?', detail: 'Bash command\n\n  sbatch job.sh\n  Submit the resized job',
   permission: true, options: [{ key: '1', label: 'Yes' },
     { key: '2', label: `Yes, and don't ask again for sbatch commands in ${CWD}` },
     { key: '3', label: 'No, and tell Claude what to do differently (esc)' }] }
@@ -122,7 +122,8 @@ export const answers: Record<string, unknown> = {
     : { busy: Date.now() < busyUntil, mode, ask: answered ? null : ASK, agents: [
       { kind: 'fork', task: 'Reading the timings of the last runs', time: '1m 37s', tokens: '↓ 64.5k tokens' },
       { kind: 'Explore', task: 'Looking for where the batch size is set', time: '42s', tokens: '↓ 12.1k tokens' }] },
-  'chat.key': ({ key }: { key: string }) => { if (/^[1-3]$/.test(key)) answered = key; return null },
+  'chat.key': ({ key }: { key: string }) => { if (/^[1-3]$/.test(key)) answered = key; return { pressed: true } },
+  'chat.answer': () => ({ pressed: true, sent: true }),
   'chat.send': ({ text, session }: { text: string; session: string }) => {
     if (!codex(session)) say(text)
     return { replaced: false }
@@ -136,5 +137,5 @@ export const answers: Record<string, unknown> = {
   },
   'chat.clear': () => ({ cleared: false }),
   'chat.close_menu': () => ({ closed: false }),
-  'chat.mode': ({ mode: m }: { mode: Screen['mode'] }): Screen => { mode = m; return { busy: false, mode, ask: answered ? null : ASK } },
+  'chat.mode': ({ mode: m }: { mode: Screen['mode'] }): Screen => { mode = m || mode; return { busy: false, mode, ask: answered ? null : ASK } },
 }

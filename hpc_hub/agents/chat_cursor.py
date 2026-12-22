@@ -31,7 +31,7 @@ import shlex
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
-from . import chat_view
+from . import chat_ask, chat_view
 
 NAME = "Cursor"
 MODES = False  # Cursor's Shift+Tab goes Agent, Plan, Debug, Ask: not Claude's modes for chat.mode to switch
@@ -609,17 +609,20 @@ def parse_screen(text: str) -> dict:
     ask = None
     options, first = _choices(lines)
     if len(options) >= 2 and first is not None and (where is None or first > where[1]):
-        near = lines[max(0, first - 14):first]
-        rule = max((k for k, ln in enumerate(near) if RULE.match(ln)), default=-1)  # the question starts under it
-        above = [ln.strip(FRAME) for ln in near[rule + 1:]]
+        rule = max((k for k, ln in enumerate(lines[:first]) if RULE.match(ln)), default=-1)  # the question is under it
+        top = rule + 1 if rule >= 0 else max(0, first - 14)
+        above = [ln.strip(FRAME) for ln in lines[top:first]]
         above = [ln for ln in above if ln]
         q = next((k for k in range(len(above) - 1, -1, -1) if above[k].endswith("?")), None)
         fallback = t("backend.chat.waitingChoice", agent="Cursor")
         question = above[q] if q is not None else (above[-1] if above else fallback)
         rest = above[:q] + above[q + 1:] if q is not None else above[:-1]
-        detail = "\n".join(rest[-8:])[-1500:]
+        detail = "\n".join(rest)
         ask = {"question": question, "detail": detail, "options": options,
-               "permission": not any(o["label"].lower().startswith("trust") for o in options)}
+               "permission": not any(o["label"].lower().startswith("trust") for o in options),
+               "rows": chat_ask.rows_of(lines[top:first + len(options)])}
+        if ask["permission"] and (rule < 0 and first >= 14 or chat_ask.trimmed(detail)):
+            ask["cut"] = -1  # it starts above the pane, or Cursor left some of it out
     up = where is not None and ask is None
     if not up and _signing_in(lines):
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="Cursor"), "detail": "", "options": [],

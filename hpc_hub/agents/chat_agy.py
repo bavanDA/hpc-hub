@@ -19,7 +19,7 @@ import shlex
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
-from . import chat_view
+from . import chat_ask, chat_view
 
 NAME = "Antigravity"
 MODES = True  # Shift+Tab goes through its modes in Claude's order: default, accept-edits, plan (and auto)
@@ -393,8 +393,9 @@ def parse_screen(text: str) -> dict:
     options, first = _menu(lines, use_move=signing)
     if options and first is not None:
         # what it asks starts under the rule of its panel ("Command", "Question"); a menu without one, 10 rows up
-        panel = next((k for k in range(first - 1, max(-1, first - 30), -1) if RULE.match(lines[k])), None)
-        above = [ln.strip() for ln in lines[panel + 1 if panel is not None else max(0, first - 10):first]]
+        panel = next((k for k in range(first - 1, -1, -1) if RULE.match(lines[k])), None)
+        top = panel + 1 if panel is not None else max(0, first - 10)
+        above = [ln.strip() for ln in lines[top:first]]
         above = [ln for ln in above if ln and ln != "Accessing workspace:"]
         q = next((k for k in range(len(above) - 1, -1, -1) if above[k].endswith("?")), None)
         fallback = t("backend.chat.waitingChoice", agent="Antigravity")
@@ -402,7 +403,10 @@ def parse_screen(text: str) -> dict:
         question = re.sub(r"^Question \d+/\d+:\s*", "", question)
         detail = "\n".join(above[:q] if q is not None else above[:-1])
         permission = "permission" in detail.lower() or question.lower().startswith(("run this", "allow", "do you"))
-        ask = {"question": question, "detail": detail[-1500:], "options": options, "permission": permission}
+        ask = {"question": question, "detail": detail, "options": options, "permission": permission,
+               "rows": chat_ask.rows_of(lines[top:first + len(options)])}
+        if permission and (panel is None and first >= 10 or chat_ask.trimmed(detail)):
+            ask["cut"] = -1  # it starts above the pane, or agy left some out (Ctrl+G there shows it)
     if signing:  # sign-in or first-start onboarding: Chat view switches to the terminal
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="Antigravity"), "detail": "", "options": [],
                           "permission": False, "menu": True}), "signIn": True}

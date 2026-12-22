@@ -278,7 +278,7 @@ def test_a_real_permission_question_with_its_four_choices():
     assert ask["options"][0]["label"] == "Yes" and ask["options"][3]["label"] == "No"
     assert ask["options"][1]["label"].endswith("from this project")  # a choice that wraps stays one choice
     assert "printf 'hi" in ask["detail"] and "╌" not in ask["detail"]  # the command, not the dividers
-    assert r["mode"] == "ask" and not r["busy"]
+    assert r["mode"] == "" and not r["busy"]  # a question hides the row that names the mode
 
 
 def test_a_real_auto_mode_footer():

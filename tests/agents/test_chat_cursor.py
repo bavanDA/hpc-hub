@@ -221,6 +221,8 @@ def test_a_command_waiting_for_approval_with_cursors_keys():
                   "  → Run (once) (y)", "    Add Shell(pytest) to allowlist? (tab)", "    Run Everything (shift+tab)",
                   "    Skip & tell the agent what to do instead (esc or n)")
     got = chat_cursor.parse_screen(text)
+    rows = got["ask"].pop("rows")  # what an answer is bound to (chat_ask.py)
+    assert "pytest -q in ." in rows and "Skip & tell" in rows
     assert got["ask"] == {"question": "Run this command?", "detail": "$  pytest -q in .\nShell allowlist is empty",
                           "options": [{"key": "y", "label": "Run (once)"},
                                       {"key": "tab", "label": "Add Shell(pytest) to allowlist?"},
