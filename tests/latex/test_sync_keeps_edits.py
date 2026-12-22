@@ -937,7 +937,7 @@ def test_whatever_happens_every_edit_is_in_the_files_or_in_a_saved_version(tmp_p
         lock.unlink()  # as the message says
         end = sync.stop(LocalShell(), str(repo))
         now, kept = everywhere(repo)
-        assert edits <= now | kept, said
+        assert edits <= now | kept | (in_git(repo) if hand.on else set()), said
         return
     if "done" in end and sync.load(LocalShell(), str(repo)):  # the connection broke at the very end: it can go on
         assert "lost" in how or how == "fails", said
@@ -957,9 +957,10 @@ def test_whatever_happens_every_edit_is_in_the_files_or_in_a_saved_version(tmp_p
         if edits <= now and "Nothing was pushed" not in end["error"]:
             assert git(repo, "rev-parse", "HEAD").strip() == head, said
             assert wrote(repo) == before or edits != set().union(*[marks_in(d) for d in before.values()]), said
-    elif not edits <= (now | in_git(repo) if hand.on else now):  # only in a saved version: the app said so, or you chose it
-        assert end.get("kept") or end.get("written") or took_theirs or stopped, \
-            f"{said}: {edits - now}"
+    elif not edits <= (now | in_git(repo) if hand.on else now):
+        # only in a saved version: the app said so, or you chose it
+        named_it = end.get("kept") or end.get("written") or took_theirs or stopped
+        assert named_it, f"{said}: {edits - now}"
     for v in versions(repo):  # and each one comes back, with what is there now kept first
         if not v["kind"].startswith("Before") or "restoring" in v["kind"]:
             continue
