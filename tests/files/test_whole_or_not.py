@@ -175,6 +175,17 @@ def test_every_name_arrives_whatever_it_begins_with(two, road, answer):
     assert os.readlink(dst / "#link") == os.readlink(dst / ";link") == "model.bin"
 
 
+@pytest.mark.parametrize("road", EACH_ROAD)
+def test_what_is_missing_leaves_the_folder_itself_as_it_is(two, road):
+    src, dst = two
+    src.chmod(0o777)
+    dst.chmod(0o2750)
+    was = dst.stat()
+    ROADS[road](src, dst.parent, "skip")
+    now = dst.stat()
+    assert (dst / "only-new").exists() and (oct(now.st_mode), now.st_gid) == (oct(was.st_mode), was.st_gid)
+
+
 @gnu
 @pytest.mark.parametrize("road", ["a project", "a paste"])
 def test_a_name_that_rsync_passes_over_is_told(two, tmp_path, monkeypatch, road):
