@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest'
 
 import type { OpenedFile } from '../../types/code'
 
+vi.hoisted(() => { (globalThis as { window?: unknown }).window ??= globalThis })  // platform.ts looks at window
 type Args = { path: string; text: string; base_sha: string; eol: string }
 type Call = { method: string; args: Args; served: boolean; result?: unknown; error?: Error
   done: (ok: boolean, value: unknown) => void }

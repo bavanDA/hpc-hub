@@ -344,13 +344,14 @@ whole() {
 # Shell: lock_9 locks the open file 9, for SECONDS at most (then 75, someone else has it; 1: nothing here can lock). An
 # fcntl lock is seen on every node of the cluster; on GPFS flock only counts on its own node. Taken for the open file
 # (37: F_OFD_SETLK), it stays when python ends. A python3 that hangs, prints, or finds a struct.py of yours changes
-# nothing: only its own word for a lock counts.
+# nothing: only its own word for a lock counts. One that hung ($hung) isn't asked again by the same script.
 LOCK_SH = r"""
+hung=
 limit() { if command -v timeout > /dev/null 2>&1; then timeout -k 1 "$@"; else shift; "$@"; fi; }
 lock_9() {
   local until said ended got wait=3
   until=$((SECONDS + ${1:-20}))
-  while [ "$(uname)" = Linux ]; do  # a Mac without python3 opens a window that offers to install it
+  while [ -z "$hung" ] && [ "$(uname)" = Linux ]; do  # a Mac without python3 opens a window that offers to install it
     said=$(limit $wait python3 -I -S -c '
 import fcntl, struct
 try:
@@ -362,7 +363,7 @@ except OSError as e:
       *hub:locked*) return 0;;
       *hub:busy*) [ $SECONDS -lt $until ] || return 75; sleep 0.1;;
       # it can start slowly, from a disk nobody read for a while: once more, with more time
-      *) case $wait:$ended in 3:124|3:137) wait=9;; *) break;; esac;;
+      *) case $wait:$ended in 3:124|3:137) wait=9;; 9:124|9:137) hung=1;; *) break;; esac;;
     esac
   done
   flock -w "${1:-20}" -E 75 9 2> /dev/null; got=$?
@@ -382,7 +383,9 @@ cut_place() {
 }
 # no save of the file $1 runs now. Where nothing can lock, one that began over an hour ago ($2) counts as ended
 no_save_runs() {
-  ( { exec 9<> "$1"; } 2> /dev/null && lock_9 0 || { [ $? != 75 ] && [ -n "$(find "$2" -maxdepth 0 -mmin +60)" ]; } )
+  local got=1
+  if { exec 9<> "$1"; } 2> /dev/null; then lock_9 0; got=$?; exec 9>&-; fi  # not in a subshell: it would forget $hung
+  [ $got = 0 ] || { [ $got != 75 ] && [ -n "$(find "$2" -maxdepth 0 -mmin +60)" ]; }
 }
 # prints where the text of the file $1 from before a cut save is, a tab, and the node when only that one has it; until
 # its folder has a file "told" (the app makes it once it has the answer)

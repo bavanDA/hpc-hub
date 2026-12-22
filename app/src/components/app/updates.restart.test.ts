@@ -2,15 +2,20 @@
 // (restart_app: on Linux the new copy starts once this one has quit); Tauri's in an older window without it.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ invoke: vi.fn(), relaunch: vi.fn(async () => {}) }))
+const h = vi.hoisted(() => ({ invoke: vi.fn(), relaunch: vi.fn(async () => {}), install: vi.fn(async () => {}),
+  keep: vi.fn(async () => true) }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: h.invoke }))
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: h.relaunch }))
-vi.mock('../../rpc', () => ({ call: vi.fn() }))
+vi.mock('@tauri-apps/plugin-updater', () => ({ Update: class {},
+  check: async () => ({ version: '99.0.0', body: '', download: async () => {}, install: h.install, close: async () => {} }) }))
+vi.mock('../../rpc', () => ({ on: () => () => {}, call: vi.fn(async () => ({ beta_updates: false, offered: null })) }))
+vi.mock('../latex/kept', () => ({ keepLast: h.keep }))
 vi.mock('./platform', () => ({ inTauri: true }))
 
-import { restartApp } from './updates'
+import { t } from '../../i18n'
+import { checkUpdates, getUpdate, installUpdate, restartApp } from './updates'
 
-beforeEach(() => { h.invoke.mockReset(); h.relaunch.mockClear() })
+beforeEach(() => { vi.clearAllMocks(); h.invoke.mockReset(); h.keep.mockResolvedValue(true) })
 
 describe('restartApp', () => {
   it('asks the window to restart', async () => {
@@ -23,5 +28,24 @@ describe('restartApp', () => {
     h.invoke.mockRejectedValue(new Error('command restart_app not found'))
     await restartApp()
     expect(h.relaunch).toHaveBeenCalled()
+  })
+  it('keeps what you typed first, and restarts also when that fails', async () => {
+    h.keep.mockImplementation(async () => { expect(h.invoke).not.toHaveBeenCalled(); return false })
+    await restartApp()
+    expect([h.keep.mock.calls.length, h.invoke.mock.calls]).toEqual([1, [['restart_app']]])
+  })
+})
+
+describe('an update', () => {
+  it('does not install while the restart would lose what you typed, and does once it is kept', async () => {
+    await checkUpdates()
+    h.keep.mockResolvedValue(false)
+    await installUpdate()
+    expect(getUpdate()).toMatchObject({ kind: 'error', version: '99.0.0',
+      text: t('app.update.notInstalled', { error: t('app.update.notKept') }) })
+    expect([h.install.mock.calls.length, h.invoke.mock.calls]).toEqual([0, []])  // the backend still runs
+    h.keep.mockResolvedValue(true)
+    await installUpdate()  // Retry
+    expect([h.install.mock.calls.length, h.invoke.mock.calls]).toEqual([1, [['update_ready'], ['restart_app']]])
   })
 })

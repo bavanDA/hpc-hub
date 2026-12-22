@@ -1,6 +1,8 @@
 // Papers' files with text that isn't on the cluster yet: still there after you visit another page (in memory), and
 // after the app was closed (a copy in the browser storage, next to Code's drafts).
+import { t } from '../../i18n'
 import type { OpenedFile } from '../../types/code'
+import { clusterLabel, clusterSnapshot } from '../clusters/store'
 import { noteKept, sayOld } from '../code/draftNews'
 import { paperDrafts, setPaperDraft } from '../code/drafts'
 import { noted } from '../report/recent'
@@ -30,6 +32,7 @@ const told = new Map<string, string>()  // the files the message about old text 
 let timer: ReturnType<typeof setTimeout> | undefined
 let found: Promise<unknown> | undefined
 let waited: Promise<unknown> | undefined
+let late = false  // the storage didn't answer the last copy in time
 
 /** Whether p was done, and in time. */
 const soon = (p: Promise<unknown>) => Promise.race([
@@ -60,9 +63,12 @@ export async function keepNow(): Promise<boolean> {
     writing.add(copy)
   }
   const done = !writing.size || await soon(Promise.all(writing))
+  late = !done
   if (!done && all.size) noteKept(false)
   return !all.size || done && ![...all.keys()].some((key) => changed.has(key))
 }
+/** keepNow for an app that closes, and once more for what you typed while it waited. */
+export const keepLast = async () => await keepNow() || (!late && await keepNow())
 
 /** Its days start again. */
 const again = <T extends Held>(x: T): T =>
@@ -91,17 +97,23 @@ async function find() {
   setTimeout(() => {  // later: a paper that opens right now shows its text itself
     const old = [...back].flatMap(([key, list]) => list.filter((x) => !x.warned && now - x.at! >= DAYS * DAY)
       .map((x) => ({ key, x })))
-    if (!old.length || !sayOld([...new Set(old.map(({ x }) => named(x)))])) return
-    old.forEach(({ key, x }) => { x.warned = now; told.set(key, named(x)); touch(key) })
+    const on = new Set(old.map(clusterOf))
+    const many = on.size > 1 || (clusterSnapshot().clusters?.length ?? 0) > 1  // then it says which one
+    const names = old.map((o) => many ? t('latex.doc.oldOn', { file: named(o.x), cluster: clusterLabel(clusterOf(o)) })
+      : named(o.x))
+    if (!old.length || !sayOld([...new Set(names)])) return
+    old.forEach(({ key, x }, i) => { x.warned = now; told.set(key, names[i]); touch(key) })
   }, 5000)
 }
+/** The cluster in a text's key: cluster:path. */
+const clusterOf = ({ key, x }: { key: string; x: Held }) => key.slice(0, -x.path.length - 1)
 /** The paper's name and the file in it: survey/sections/results.tex. */
 const named = ({ path, paper }: Held) => paper && under(path, paper) ? basename(paper) + path.slice(paper.length) : path
 /** The message about old text names only files whose text is still going to go. */
 function untell() {
   const before = told.size
   for (const key of [...told.keys()]) if (!back.get(key)?.some((x) => x.warned)) told.delete(key)
-  if (told.size < before) sayOld([...told.values()])
+  if (told.size < before) sayOld([...new Set(told.values())])
 }
 /** Reads the storage once. When that fails it is tried again the next time, and nothing is written before it worked. */
 const read = () => found ??= find().catch((e) => { found = undefined; throw e })

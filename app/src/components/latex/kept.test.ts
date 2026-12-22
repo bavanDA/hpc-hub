@@ -10,7 +10,10 @@ import './openDoc'
 vi.resetModules()
 
 const h = vi.hoisted(() => ({ files: {} as Record<string, string>, disk: new Map<string, string>(), lost: false, wait: 0,
-  full: false, broken: false, unseen: false, slow: 0, writing: 0, old: [] as string[][], kept: [] as boolean[] }))
+  full: false, broken: false, unseen: false, slow: 0, writing: 0, old: [] as string[][], kept: [] as boolean[],
+  clusters: [{ id: 'w' }] }))
+vi.mock('../clusters/store', () => ({ clusterSnapshot: () => ({ clusters: h.clusters }),
+  clusterLabel: (id: string) => id.toUpperCase() }))
 vi.mock('../../rpc', () => ({
   on: () => () => {},
   call: vi.fn(async (m: string, a: { path: string; text: string; base_sha: string }) => {
@@ -62,7 +65,7 @@ async function run(folder = '/p') {
 
 beforeEach(() => {
   Object.assign(h, { files: { [A]: 'one', [B]: 'two', '/q/a.tex': 'other' }, lost: false, full: false,
-    broken: false, unseen: false, slow: 0, writing: 0, old: [], kept: [] })
+    broken: false, unseen: false, slow: 0, writing: 0, old: [], kept: [], clusters: [{ id: 'w' }] })
   h.disk.clear()
   back = []
   over = []
@@ -221,6 +224,37 @@ describe('text nobody opens', () => {
     await open('/q')
     expect(h.old.length).toBe(n)
   })
+  /** The app runs with another paper open; then /p is opened on this cluster, long after the storage has answered. */
+  async function laterOpened(cluster: string) {
+    const q = await run('/q')
+    await vi.advanceTimersByTimeAsync(6000)
+    const { openDocs } = await import('./openDoc')  // of the same run
+    await openDocs(cluster, '/p', { save: () => {}, read: () => {}, back: say }).start(A)
+    await q.quit()
+  }
+  it('of its other files stays too when the storage had answered long before', async () => {
+    const [[, one]] = [...h.disk]
+    h.disk.set(`w:${B}`, JSON.stringify({ ...JSON.parse(one), path: B }))
+    await elsewhere(29)
+    expect(await elsewhere(2)).toEqual([1, 2])
+    await laterOpened('w')
+    for (const days of [8, 2, 2]) expect(await elsewhere(days)).toEqual([1, 2])
+  })
+  it('of the same paper on two clusters is named with its cluster, and only the one you open stays', async () => {
+    const [[, one]] = [...h.disk]
+    h.disk.set(`x:${A}`, one)  // x isn't in the list: not there yet, or removed since
+    await elsewhere(29)
+    vi.setSystemTime(Date.now() + 2 * 24 * 3600_000)
+    await laterOpened('w')
+    expect(h.old).toEqual([['p/a.tex on W', 'p/a.tex on X'], ['p/a.tex on X']])
+    for (const days of [8, 2]) await elsewhere(days)
+    expect([...h.disk.keys()]).toEqual([`w:${A}`])
+  })
+  it('names the cluster too when you have others', async () => {
+    h.clusters = [{ id: 'w' }, { id: 'x' }]
+    await elsewhere(29).then(() => elsewhere(2))
+    expect(h.old).toEqual([['p/a.tex on W']])
+  })
   it('stays when its paper is opened before the storage has answered', async () => {
     await elsewhere(29)
     expect(await elsewhere(2)).toEqual([1, 1])
@@ -305,6 +339,14 @@ it('a full storage is no message when nothing was typed', async () => {
   h.full = true
   const next = await run('/q')
   expect([await next.quit(), h.kept, h.disk.size]).toEqual([true, [], 1])
+})
+it('a storage that hangs is no question either when nothing was typed', async () => {
+  const first = await run()
+  first.type('mine')
+  await first.quit()
+  h.slow = 60_000
+  const next = await run('/q')  // the text from before is copied with its days
+  expect([await next.quit(), h.writing, h.kept]).toEqual([true, 2, []])
 })
 it('text that was given up, and a deleted file, do not come back', async () => {
   const first = await run()

@@ -9,6 +9,7 @@ import { useSyncExternalStore } from 'react'
 
 import { t } from '../../i18n'
 import { call } from '../../rpc'
+import { keepLast } from '../latex/kept'
 import { noted } from '../report/recent'
 import { inTauri } from './platform'
 import { quietChecks, SHOWN_EVERY_MS } from './quietChecks'
@@ -182,6 +183,7 @@ export async function installUpdate(): Promise<void> {
         .catch(() => null),  // quiet: rpc.ts keeps it; the update installs without its fix
         new Promise((ok) => setTimeout(ok, STAGE_MS))])
     }
+    if (inTauri && !await keepLast()) throw new Error(t('app.update.notKept'))  // the restart would lose it
     set({ kind: 'installing', version, notes: body })
     if (inTauri) { await invoke('update_ready'); stopped = true }  // nothing is lost on the cluster
     await found.install()  // on Windows the installer takes over and the app closes here
@@ -196,6 +198,7 @@ export async function installUpdate(): Promise<void> {
 /** Start again: the window's own way (restart_app in src-tauri/src/lib.rs: on Linux the new copy starts once this one
  * has quit, 2026-12-04 owner: "when the app get update, it won't open auto"), Tauri's in a window without it. */
 export async function restartApp(): Promise<void> {
+  await keepLast()  // typed since installUpdate looked; the backend is stopped by now, so it restarts anyway
   try {
     await invoke('restart_app')
   } catch (e) {

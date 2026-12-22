@@ -1,6 +1,7 @@
 // The paper's editor never loses text: what is typed during a save, a read, a dropped connection or a page change.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+vi.hoisted(() => { (globalThis as { window?: unknown }).window ??= globalThis })  // platform.ts looks at window
 type Args = { path: string; text: string; base_sha: string; eol: string }
 const h = vi.hoisted(() => ({
   files: {} as Record<string, string>, writes: [] as Record<string, unknown>[], hold: [] as (() => void)[], slow: false, down: false, lost: false }))

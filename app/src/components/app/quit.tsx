@@ -4,7 +4,7 @@ import { t } from '../../i18n'
 import { call } from '../../rpc'
 import type { Cluster, Session } from '../../types'
 import type { State } from '../../types/clusters'
-import { keepNow } from '../latex/kept'
+import { keepLast } from '../latex/kept'
 import { noted } from '../report/recent'
 import { AlertDialog } from '../ui/AlertDialog'
 import { Button } from '../ui/Button'
@@ -28,7 +28,7 @@ type ResetInfo = { folders: string[]; clusters: string[]; kept: string[]; note?:
 const isWindows = navigator.userAgent.includes('Windows')
 const isMac = navigator.userAgent.includes('Mac')
 const needsHelper = isWindows || isMac  // the VPN helper is a system service there
-let quitting = false
+let quitting = false  // nothing is left to ask: only once that is known, so that X pressed twice asks too
 
 async function sessions(keep: (s: Session) => boolean): Promise<Named[]> {
   const late = new Promise<Named[]>((ok) => setTimeout(() => ok([]), ASK_MS))
@@ -54,15 +54,13 @@ export function useQuit() {
 
   // The storage doesn't take what you typed in Papers, and closing would lose it
   const askLost = useCallback(() => {
-    quitting = false
     setDialog(<AlertDialog title={t('app.quit.notKeptAsk')} keep={t('app.quit.keepOpen')} act={t('app.quit.quit')}
       onAct={leave} onClose={close}><p>{t('app.quit.notKept')}</p></AlertDialog>)
   }, [close, leave])
 
   const end = useCallback(async () => {
     if (!inTauri) { setDialog(null); toast(t('app.quit.onlyInApp')); return }
-    quitting = true
-    if (await keepNow()) await leave()
+    if (await keepLast()) await leave()
     else askLost()
   }, [askLost, leave, toast])
 
@@ -133,7 +131,7 @@ export function useQuit() {
           <p>{(e as Error).message}</p></Dialog>)
         return
       }
-      if (inTauri) { await keepNow(); await leave() } else await end()  // the reset is done: nothing to ask
+      if (inTauri) { await keepLast(); await leave() } else await end()  // the reset is done: nothing to ask
     }
     const shut = () => { open = false; close() }
     const ask = (info: ResetInfo | null) => {
@@ -183,10 +181,8 @@ export function useQuit() {
       if (quitting) return
       const list = await busy()
       if (list.length) { e.preventDefault(); askBusy(list) }
-      else {
-        quitting = true
-        if (!await keepNow()) { e.preventDefault(); askLost() }
-      }
+      else if (await keepLast()) quitting = true
+      else { e.preventDefault(); askLost() }
     })).then((un) => { if (gone) un(); else stop = un })
     return () => { gone = true; stop?.() }
   }, [askBusy, askLost])

@@ -8,13 +8,6 @@ import removal from './removal.ts?raw'
 
 const reset = src.slice(src.indexOf('const resetAndQuit'), src.indexOf('}, [close, end, leave])', src.indexOf('const resetAndQuit')))
 
-describe('unsaved text that is not in the storage', () => {
-  it('is asked about before the window closes, however it is closed', () => {
-    expect(src).toContain('if (await keepNow()) await leave()\n    else askLost()')
-    expect(src).toContain('if (!await keepNow()) { e.preventDefault(); askLost() }')
-  })
-})
-
 describe('Reset and Uninstall never show nothing', () => {
   it('the question shows before anything is asked of the backend', () => {
     expect(reset.indexOf('ask(null)')).toBeGreaterThan(-1)

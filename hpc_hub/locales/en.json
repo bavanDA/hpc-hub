@@ -243,6 +243,7 @@
       "restartsSoon": "Installing. HPC Hub restarts in a moment…",
       "couldNotCheck": "Could not check for updates: {error}",
       "notInstalled": "The update didn't install: {error}.",
+      "notKept": "what you typed in Papers can't be kept on this device, so the restart would lose it. Save it first, then try again",
       "notInstalledRestarts": "The update didn't install: {error}. HPC Hub restarts in a few seconds.",
       "noAnswer": "no answer from GitHub",
       "unfinished": "The update didn't finish. Part of HPC Hub is still on {version}. Install again puts it right.",
@@ -4138,6 +4139,7 @@
     "doc": {
       "back": "{name} has unsaved text from before the app closed.",
       "old": "Unsaved text from over 30 days ago: {files}. It goes in a week or more, unless you open its paper.",
+      "oldOn": "{file} on {cluster}",
       "oldMany": "Unsaved text from over 30 days ago: {files} and {n} more. It goes in a week or more, unless you open its paper.",
       "notKept": "Your unsaved text can't be kept on this device, its storage may be full. Save before you close HPC Hub.",
       "couldNotSave": "Could not save: {error}"

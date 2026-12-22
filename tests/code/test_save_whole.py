@@ -571,6 +571,27 @@ def test_a_python_that_starts_slowly_once_still_locks(folder, tmp_path):
     assert r.stdout == b"got 0\n"
 
 
+@pytest.mark.skipif(not shutil.which("timeout"), reason="without timeout it waits for python3 anyway")
+def test_a_python_that_hangs_costs_its_time_once_for_each_file_opened(folder, tmp_path):
+    f = folder / "main.tex"
+    f.write_bytes(b"new\n")
+    os.link(f, folder / "other.tex")
+    for _ in range(3):
+        f.write_bytes(b"one\n")
+        run(KILLED + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n")
+    kept = list((folder.parent / "home/.hpc-hub/cut-saves").iterdir())
+    [old(d) for d in kept]
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "python3").write_text('#!/bin/bash\necho asked >> "$HOME/asked"\nexec sleep 100\n')
+    (tools / "python3").chmod(0o755)
+    # the limit is there, its time shorter
+    quick = edit.OPEN_SH.replace("timeout -k 1 \"$@\"", "shift; timeout -k 1 0.3 \"$@\"")
+    r = run(quick, [str(f), "1000"], b"", PATH=f"{tools}:{os.environ['PATH']}")
+    assert quick != edit.OPEN_SH and len(kept) == 3 and r.stderr.count(b"CUT ") == 3
+    assert (folder.parent / "home/asked").read_text() == "asked\n" * 2  # and once more, with more time
+
+
 def test_a_file_that_keeps_changing_is_given_up_in_a_minute(folder):
     """Each lock takes 5 seconds of the shell's clock, and the file is another one each time it is there."""
     f = folder / "main.tex"
@@ -585,13 +606,19 @@ def test_a_file_that_keeps_changing_is_given_up_in_a_minute(folder):
     assert code == 1 and 60 <= seconds <= 75 and b"keeps changing" in r.stderr
 
 
-def test_a_mac_is_not_asked_for_python(folder):
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_a_mac_is_not_asked_for_python(folder, tmp_path, system):
     """macOS without its developer tools answers python3 with a window that offers to install them."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "python3").write_text('#!/bin/bash\n: > "$HOME/asked"\n')  # a program: timeout runs no shell function
+    (tools / "python3").chmod(0o755)
     f = folder / "main.tex"
     f.write_bytes(b"one\n")
-    mac = 'uname() { echo Darwin; }\npython3() { : > "$HOME/asked"; }\n'
-    r = run(mac + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")], b"mine\n")
-    assert r.stdout.startswith(b"SAVED") and not (folder.parent / "home/asked").exists()
+    r = run(f"uname() {{ echo {system}; }}\n" + edit.SAVE_SH, [str(f), sha(b"one\n"), "0", "5", sha(b"mine\n")],
+            b"mine\n", PATH=f"{tools}:{os.environ['PATH']}")
+    assert r.stdout.startswith(b"SAVED")
+    assert (folder.parent / "home/asked").exists() == (system == "Linux")
 
 
 def test_a_struct_py_of_your_own_is_not_run(folder, monkeypatch):
