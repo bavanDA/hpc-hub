@@ -99,7 +99,7 @@ def test_setup_gives_node_and_saved_choices(env):
     assert got["vscode"]["open_in"] == "desktop" and got["vscode"]["profile"]["cpus"] == 2
     claude = next(a for a in got["agents"] if a["id"] == "claude")
     assert claude["settings"]["model"] == "opus" and claude["remote_label"] == "Remote control"
-    assert ["opus", "Opus 5.5"] in next(o for o in claude["options"] if o["key"] == "model")["choices"]
+    assert ["opus", "Opus 5.6"] in next(o for o in claude["options"] if o["key"] == "model")["choices"]
     assert claude["profile"] == got["profile"]  # no own choice yet: the cluster's
     assert [a["id"] for a in got["agents"]] == ["claude", "codex", "agy", "cursor"]
     with pytest.raises(ValueError):

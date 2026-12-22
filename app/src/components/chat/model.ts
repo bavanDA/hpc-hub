@@ -221,8 +221,8 @@ export function items(events: ChatEvent[], cwd = '', draft = '', links: Record<s
 
 export const MODELS = [
   { value: 'fable', label: 'Fable', get note() { return t('terminals.chat.model.fable') } },
-  { value: 'opus', label: 'Opus 5.5', get note() { return t('terminals.chat.model.opus') } },
-  { value: 'sonnet', label: 'Sonnet 5.5', get note() { return t('terminals.chat.model.sonnet') } },
+  { value: 'opus', label: 'Opus 5.6', get note() { return t('terminals.chat.model.opus') } },
+  { value: 'sonnet', label: 'Sonnet 5.6', get note() { return t('terminals.chat.model.sonnet') } },
   { value: 'haiku', label: 'Haiku 5.5', get note() { return t('terminals.chat.model.haiku') } },
 ]
 
@@ -301,4 +301,16 @@ export function toolHolds(t: { detail?: string | null; result: string | null; di
 export function modelFamily(id: string | undefined): string {
   const low = (id ?? '').toLowerCase()
   return MODELS.find((m) => low.includes(m.value))?.value ?? ''
+}
+
+/** The Model menu, with the version Claude really used (claude-opus-5-6 -> Opus 5.6): "opus" is always the newest
+ * one, so the version listed here is old as soon as the next comes out (2026-12-21: it said 5.5 while 5.6 ran). */
+export function modelsNow(used: string | undefined): typeof MODELS {
+  const id = (used ?? '').toLowerCase(), family = modelFamily(id)
+  if (!family || id === family) return MODELS  // a bare "opus" is the newest one, as listed
+  const after = new RegExp(`${family}-(\\d{1,2})(?:[-.](\\d{1,2}))?(?!\\d)`).exec(id)
+  const v = after ?? new RegExp(`claude-(\\d{1,2})(?:[-.](\\d{1,2}))?-${family}`).exec(id)  // claude-3-5-sonnet
+  const version = v ? ` ${v[1]}${v[2] ? `.${v[2]}` : ''}` : ''  // none to read: the name alone, never a wrong number
+  return MODELS.map((x) => x.value !== family ? x : { value: x.value, get note() { return x.note },
+    label: `${x.label.split(' ')[0]}${version}` })
 }
