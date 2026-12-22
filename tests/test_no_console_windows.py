@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1] / "hpc_hub"
 # or live inside remote shell/cluster scripts.
 EXEMPT_FILES = {
     "agents/guard_files/remote_lock.py",  # runs on remote Linux clusters
+    "agents/guard_files/headless.py",  # runs on remote Linux clusters
     "agents/guard_files/own_folder.py",  # runs on remote Linux clusters (its ls is for a Mac running the tests)
     "agents/lock/qr.py",  # Linux qrencode helper
     "backup/context.py",  # remote cluster script

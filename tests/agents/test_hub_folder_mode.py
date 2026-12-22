@@ -27,7 +27,7 @@ def home(tmp_path, request):
         os.chmod(h / ".hpc-hub", 0o755)
     stubs = tmp_path / "bin"
     stubs.mkdir()
-    for name in ("git", "sbatch", "scancel", "agy"):
+    for name in ("git", "sbatch", "scancel", "squeue", "agy"):
         (stubs / name).write_text("#!/bin/sh\nexit 0\n")
         (stubs / name).chmod(0o755)
     return h, stubs
@@ -45,8 +45,8 @@ def mode(home):
 
 def test_saving_a_schedule(home):
     s = schedules.Schedule("grants", "claude", "~/grants", "Read the notes.", "02:00", [1], 60)
-    res = run(home, schedules.save_command(s, AgentSettings(command="claude"), ComputeProfile()),
-              schedules.save_input(s))
+    res = run(home, schedules.save_command(s),
+              schedules.save_input(s, AgentSettings(command="claude"), ComputeProfile()))
     assert res.returncode == 0, res.stderr
     assert mode(home) == 0o700
 

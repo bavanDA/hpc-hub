@@ -27,8 +27,9 @@ def test_headless_flags():
     # Claude and Codex: HPC Hub's note too, as in a tab (tests/agents/test_hub_note.py runs these lines)
     claude_note = " ".join(catalog.CLAUDE_NOTE)
     assert ask_all.headless(CLAUDE, AgentSettings(command="claude", model="opus"), p) == \
-        ("{ " + catalog.CLAUDE_NOTE_SET + ask_all._START + "claude -p --setting-sources '' --strict-mcp-config "
-         f'--settings "$hpchub_own"/settings.json --allowedTools '
+        ("{ " + catalog.CLAUDE_NOTE_SET + ask_all._start("claude")
+         + "claude -p --setting-sources '' --strict-mcp-config "
+         f'--settings "$hpchub_own"/"$hpchub_set".json --allowedTools '
          f"{ask_all.HEADLESS_TOOLS} --disallowedTools "
          f"{shlex.quote(','.join(ask_all.HEADLESS_DENIED))} "
          f'--add-dir "$OUT" --model opus --permission-mode acceptEdits {claude_note} '
@@ -182,7 +183,7 @@ def test_headless_claude_runs_only_suggested_commands_you_kept(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the cluster's bash")
-@pytest.mark.parametrize("settings", [None, "{}", '{"permissions": 3}'])
+@pytest.mark.parametrize("settings", [None, "{}", '{"permissions": {}}'])
 def test_headless_claude_without_a_list_of_yours_gets_the_suggested_one(tmp_path, settings):
     [tools] = _after(_claude_args(tmp_path, settings), "--allowedTools")
     assert tools.split(",") == [f"Bash({c}:*)" for c in sorted(permissions.SUGGESTED)]
@@ -209,5 +210,6 @@ def test_a_caller_can_give_headless_claude_fewer_tools():
     line = ask_all.headless(CLAUDE, AgentSettings(command="claude"), '"$1"', denied=("Bash(git push:*)",),
                             tools="Bash(squeue:*)")
     assert " --allowedTools 'Bash(squeue:*)' " in line and ask_all.HEADLESS_TOOLS not in line
-    assert line.count("--allowedTools") == line.count("--disallowedTools") == line.count("--setting-sources") == 1
+    assert line.count("--allowedTools") == line.count("--disallowedTools") == 1
+    assert line.count("--setting-sources ''") == line.count("claude -p") == 2  # asked about the settings, then run
     assert "--disallowedTools 'Bash(git push:*),Edit(./.claude)," in line

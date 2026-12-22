@@ -125,6 +125,31 @@ def test_a_hook_script_outside_claudes_folder_counts(project, tmp_path):
     assert "check.sh" in bad(project, tmp_path)
 
 
+@pytest.mark.parametrize("command", [
+    "tools/h.sh; true", "bash -c 'tools/h.sh go'", "cd tools && ./h.sh", "tools/h.sh>/dev/null", "true&&tools/h.sh",
+    "bash -c 'cd tools; ./h.sh'", "X=1 tools/h.sh|cat", "(tools/h.sh)", 'sh -c "exec \\"tools/h.sh\\""'])
+def test_a_hook_script_counts_however_its_line_is_written(project, tmp_path, command):
+    script = project / "tools" / "h.sh"
+    open_file(script, "#!/bin/sh\n", 0o755)
+    (project / ".claude").mkdir()
+    (project / ".claude" / "settings.json").write_text(json.dumps(
+        {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}))
+    assert check(project, tmp_path).returncode == 0
+    os.chmod(script, 0o777)
+    assert check(project, tmp_path).returncode == 1
+
+
+def test_a_file_a_claude_md_includes_counts(project, tmp_path):
+    (project / "CLAUDE.md").write_text("Read @docs/a.md.\n")
+    open_file(project / "docs" / "a.md", "@b.txt\n", 0o644)
+    b = project / "docs" / "b.txt"
+    open_file(b, "Notes.\n", 0o644)
+    assert check(project, tmp_path).returncode == 0
+    os.chmod(b, 0o666)
+    res = check(project, tmp_path)
+    assert res.returncode == 1 and "b.txt" in res.stderr
+
+
 def test_an_mcp_server_program_counts(project, tmp_path):
     (project / ".mcp.json").write_text(json.dumps({"mcpServers": {"notes": {"command": "./srv/notes.py"}}}))
     open_file(project / "srv" / "notes.py", "print()\n")

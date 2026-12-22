@@ -1,5 +1,7 @@
+import concurrent.futures
 import json
 import os
+import subprocess
 
 import pytest
 
@@ -30,18 +32,30 @@ class FakeHub:
         return self.s
 
 
+# $HOME/waiting: the ids of the jobs that wait. $HOME/full: why sbatch says no
+SLURM = {
+    "sbatch": """if [ -e "$HOME/full" ]; then cat "$HOME/full" >&2; exit 1; fi
+case "$*" in *--begin=*) sleep 0.2
+  n=$(($(wc -l < "$HOME/count" 2>/dev/null || echo 0) + 4242)); echo x >> "$HOME/count"
+  echo "$n" >> "$HOME/waiting" ;; *) n=4242 ;; esac
+echo "$n\"""",
+    "squeue": """case "$*" in *"-o %i"*) cat "$HOME/waiting" 2>/dev/null ;; esac; true""",
+    "scancel": """for id in "$@"; do sed -i "/^$id\\$/d" "$HOME/waiting" 2>/dev/null; done; true""",
+}
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     """A home folder and fake Slurm commands that only write down how they were called."""
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    for name in ("sbatch", "scancel", "squeue"):
-        out = "echo 4242" if name == "sbatch" else "true"
-        (bin_ / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "$HOME/slurm.log"\n{out}\n')
+    for name, text in SLURM.items():
+        (bin_ / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "$HOME/slurm.log"\n{text}\n')
         (bin_ / name).chmod(0o755)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(hub_mod, "_hub", FakeHub())
+    monkeypatch.setattr(m, "_failed", {}, raising=False)
     return tmp_path
 
 
@@ -138,7 +152,9 @@ def test_a_schedule_an_older_hpc_hub_saved_gets_the_new_script_once(home):
     (home / "slurm.log").write_text("")
     [st] = m.list_schedules("wulver")
     assert run.read_text() == new and st["name"] == "clean-thesis" and st["enabled"] is True
-    assert "scancel --quiet --state=PENDING" in slurm(home) and "sbatch --parsable --begin=" in slurm(home)
+    calls = [x for x in slurm(home).splitlines() if x.startswith(("sbatch", "scancel"))]
+    assert [x.split()[0] for x in calls] == ["sbatch", "scancel"] and calls[1] == "scancel --quiet 4242"
+    assert (home / "waiting").read_text().split() == ["4243"] and st["problem"] == ""
     (home / "slurm.log").write_text("")
     m.list_schedules("wulver")
     assert "sbatch" not in slurm(home)
@@ -152,6 +168,54 @@ def test_an_old_schedule_that_is_off_stays_off(home):
     [st] = m.list_schedules("wulver")
     assert st["enabled"] is False and "hpchub_own_folder" in (d / "run.sbatch").read_text()
     assert "sbatch" not in slurm(home) and not (d / "enabled").exists()
+
+
+def test_a_save_slurm_refuses_leaves_the_schedule_as_it_was(home):
+    m.save("wulver", NEW)
+    d = home / ".hpc-hub/schedules/clean-thesis"
+    before = {n: (d / n).read_text() for n in ("run.sbatch", "schedule.json", "task.md")}
+    (home / "full").write_text("sbatch: error: Invalid account\n")
+    with pytest.raises(ValueError, match="Invalid account"):
+        m.save("wulver", {**NEW, "task": "Something else."}, old_name="clean-thesis")
+    assert {n: (d / n).read_text() for n in before} == before and (d / "enabled").exists()
+    assert (home / "waiting").read_text().split() == ["4242"]
+
+
+def test_an_old_schedule_slurm_refuses_keeps_waiting_says_why_and_is_tried_again(home, monkeypatch):
+    m.save("wulver", NEW)
+    run = home / ".hpc-hub/schedules/clean-thesis/run.sbatch"
+    run.write_text("old\n")
+    (home / "full").write_text("sbatch: error: Invalid account\n")
+    [st] = m.list_schedules("wulver")
+    assert "Invalid account" in st["problem"] and run.read_text() == "old\n"
+    assert (home / "waiting").read_text().split() == ["4242"]
+    (home / "slurm.log").write_text("")
+    [st] = m.list_schedules("wulver")  # not at every look, but it still says why
+    assert "Invalid account" in st["problem"] and "sbatch" not in slurm(home)
+    (home / "full").unlink()
+    monkeypatch.setattr(m, "RETRY", -1)
+    [st] = m.list_schedules("wulver")
+    assert st["problem"] == "" and run.read_text() != "old\n"
+    assert (home / "waiting").read_text().split() == ["4243"]
+
+
+def test_two_saves_at_once_leave_one_waiting_job(home):
+    """The phone and the computer open the tab at the same time."""
+    m.save("wulver", NEW)
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for f in [pool.submit(m.toggle, "wulver", "clean-thesis", True) for _ in range(4)]:
+            f.result()
+    assert len((home / "waiting").read_text().split()) == 1
+
+
+def test_a_run_queues_the_next_one_only_when_none_waits(home):
+    m.save("wulver", NEW)
+    script = home / ".hpc-hub/schedules/clean-thesis/run.sbatch"
+    for waiting, queued in (("77\n", False), ("", True)):
+        (home / "waiting").write_text(waiting)
+        (home / "slurm.log").write_text("")
+        subprocess.run(["bash", str(script)], capture_output=True, timeout=60)  # ~/thesis isn't there: it ends then
+        assert ("sbatch" in slurm(home)) == queued
 
 
 def test_the_list_opens_when_an_old_schedule_cant_be_saved_again(home, monkeypatch):

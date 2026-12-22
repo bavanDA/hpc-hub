@@ -31,7 +31,19 @@ from tests.helpers import GNU_PATH, LocalShell, on_linux_cluster
 pytestmark = on_linux_cluster
 
 ON = AgentSettings(command="claude")
+# Asked whether it loads a settings file (no prompt), it runs the file's SessionStart hooks as Claude does, or drops the
+# whole file when it holds FAKE_REJECTS
 FAKE = r"""#!/bin/bash
+case " $* " in *" --input-format stream-json "*)
+  while [ "$1" != --settings ]; do shift; done
+  echo "$(basename "$2")" >> "$HOME/asked"
+  [ -z "$FAKE_REJECTS" ] || ! grep -q "$FAKE_REJECTS" "$2" || exit 0
+  python3 -I -c 'import json, subprocess, sys
+for e in json.load(open(sys.argv[1])).get("hooks", {}).get("SessionStart", []):
+    for h in e["hooks"]:
+        subprocess.call(h["command"], shell=True)' "$2"
+  exit 0 ;;
+esac
 printf '%s\n' "$@" > "$HOME/args"
 pwd > "$HOME/ran-in"
 printf '%s' "$HPCHUB_TRASH_ONLY" > "$HOME/only"
@@ -145,14 +157,56 @@ def _bash_hooks(given):
     return [h for e in given["hooks"]["PreToolUse"] if e.get("matcher") == "Bash" for h in e["hooks"]]
 
 
-def test_a_malformed_hook_or_rule_does_not_cost_the_others(world):
-    """Claude drops a whole settings file for one entry like these, and the limits in it."""
-    good = {"matcher": "Bash", "hooks": [{"type": "command", "command": "~/bin/check"}]}
-    world.yours({"permissions": {"deny": "Read(~/.ssh/**)", "ask": 4}, "hooks": {
-        "PreToolUse": [7, {"hooks": "x"}, {"hooks": [3]}, good], "Stop": 5}})
-    given = world.given()
-    assert given["permissions"] == {"deny": ["Read(~/.ssh/**)"], "ask": []}
-    assert given["hooks"]["PreToolUse"][0] == good and "Stop" not in given["hooks"]
+def _hook(**h):
+    return {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [h]}]}}
+
+
+@pytest.mark.parametrize("bad", [
+    {"permissions": 3}, {"permissions": {"deny": "Read(~/.ssh/**)"}}, {"permissions": {"ask": 4}}, {"hooks": 5},
+    {"hooks": {"Stop": 5}}, {"hooks": {"Stop": [7]}}, {"hooks": {"Stop": [{"hooks": "x"}]}},
+    {"hooks": {"Stop": [{"hooks": [3]}]}}, {"hooks": {"Stop": [{"matcher": 3, "hooks": []}]}},
+    _hook(type="command"), _hook(command="x"), _hook(type=["command"], command="x"),
+    _hook(type="command", command="x", timeout="5"), {"model": 5}, {"apiKeyHelper": 5}, {"env": []},
+    {"disableAllHooks": "no"}], ids=json.dumps)
+def test_a_settings_file_claude_would_drop_stops_the_run(world, bad):
+    """Claude leaves out a whole settings file for one entry like these, and the limits in it."""
+    world.yours({"permissions": {"deny": ["Read(~/.ssh/**)"]}, **bad})
+    res = world.run()
+    assert res.returncode != 0 and not (world.home / "args").exists()
+    assert "would not load your settings.json" in res.stderr and "deny rules" in res.stderr
+
+
+def test_what_only_claude_finds_wrong_with_the_settings_stops_the_run_too(world):
+    world.yours({"permissions": {"deny": ["Read(~/.ssh/**)"]}, "cleanupPeriodDays": "BAD"})
+    res = world.run(FAKE_REJECTS="BAD")
+    assert res.returncode != 0 and not (world.home / "args").exists()
+    assert "does not load your ~/.claude/settings.json" in res.stderr
+    assert list((world.home / ".hpc-hub" / "claude-runs").iterdir()) == []
+
+
+def test_asking_claude_starts_none_of_your_hooks_and_no_run(world):
+    start = {"hooks": [{"type": "command", "command": 'touch "$HOME/mine-ran"'}]}
+    world.yours({"hooks": {"SessionStart": [start]}})
+    assert world.given()["hooks"]["SessionStart"] == [start]
+    assert not (world.home / "mine-ran").exists()
+    assert (world.home / "asked").read_text().split() == ["check.json"]
+
+
+def test_a_claude_that_cant_be_asked_gets_only_what_was_checked(world):
+    """An older one, or one whose organization turned hooks off: control.json leaves no mark either."""
+    world.yours({"permissions": {"deny": ["Read(~/.ssh/**)"]}, "cleanupPeriodDays": "BAD", "sandbox": {"enabled": True},
+                 "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}, {"type": "odd"}]}]}})
+    res = world.run(FAKE_REJECTS="hooks")
+    assert res.returncode == 0 and "can not be asked" in res.stderr
+    given = json.loads((world.home / "settings-given").read_text())
+    assert given["permissions"]["deny"] == ["Read(~/.ssh/**)"] and "cleanupPeriodDays" not in given
+    assert given["hooks"]["Stop"] == [{"hooks": [{"type": "command", "command": "x"}]}]
+    assert given["sandbox"]["enabled"] is True
+
+
+def test_a_malformed_rule_of_the_project_costs_only_itself(world):
+    world.projects({"permissions": {"deny": [3, "Read(./secret.txt)"], "ask": 4}, "hooks": 5})
+    assert world.given()["permissions"] == {"deny": ["Read(./secret.txt)"], "ask": []}
 
 
 @pytest.mark.parametrize("text", ["not json", '{"permissions": {"deny": ["Read(./x)"]},}', "[1]"])
@@ -195,6 +249,72 @@ def test_a_projects_claude_md_that_links_out_of_it_is_left_out(world):
     assert "PRIVATE" not in text and "Shared notes." in text and "link out of its folder" in res.stderr
 
 
+def test_files_a_claude_md_includes_are_read_when_they_are_in_the_project(world):
+    (world.project / "CLAUDE.md").write_text("@AGENTS.md\nSee @docs/style.md. Ask @jdoe, not `@code.md`.\n")
+    (world.project / "AGENTS.md").write_text("Shared notes.\n@CLAUDE.md\n")  # a circle ends
+    (world.project / "docs").mkdir()
+    (world.project / "docs" / "style.md").write_text("Label the axes. @more.md\n")
+    (world.project / "docs" / "more.md").write_text("Use grams.\n")
+    (world.project / "code.md").write_text("NOT INCLUDED\n")
+    (world.home / ".claude" / "CLAUDE.md").write_text("@mine.md\n")
+    (world.home / ".claude" / "mine.md").write_text("My own way.\n")
+    res = world.run()
+    text = (world.home / "text-given").read_text()
+    for x in ("Shared notes.", "Label the axes.", "Use grams.", "My own way."):
+        assert text.count(x) == 1, x
+    assert "NOT INCLUDED" not in text and "is not read in this run" not in res.stderr
+
+
+def test_files_a_claude_md_includes_from_elsewhere_are_left_out_and_named(world):
+    """A cloned project's CLAUDE.md may name any file of yours, itself or through a link."""
+    (world.home / "private.txt").write_text("PRIVATE\n")
+    (world.project / "in.md").symlink_to(world.home / "private.txt")
+    (world.project / "CLAUDE.md").write_text("@~/private.txt @../../home/private.txt @in.md\n")
+    res = world.run()
+    assert "PRIVATE" not in (world.home / "text-given").read_text()
+    for name in ("@~/private.txt", "@../../home/private.txt", "@in.md"):
+        assert f"{name} is not read in this run" in res.stderr
+
+
+def test_the_runs_log_says_what_is_not_kept(world):
+    err = world.run().stderr
+    assert "own subagents are not used" in err and "nobody watching" in err
+
+
+def _left(world, **owner):
+    d = world.home / ".hpc-hub" / "claude-runs" / f"run-{len(owner)}-{owner.get('pid', 0)}"
+    d.mkdir(parents=True)
+    (d / "settings.json").write_text('{"env": {"ANTHROPIC_API_KEY": "made-up"}}')
+    if owner:
+        (d / "owner.json").write_text(json.dumps(owner))
+    return d
+
+
+def test_the_settings_of_a_run_that_was_killed_go_with_the_next_run(world):
+    here = os.uname().nodename
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    dead, on = _left(world, host=here, pid=str(gone.pid)), _left(world, host=here, pid=str(os.getpid()))
+    world.given()
+    assert not dead.exists() and on.exists()
+
+
+def test_a_run_on_another_node_keeps_its_settings_while_its_job_is_on(world, tmp_path):
+    def stub(name, text):
+        (tmp_path / "bin" / name).write_text("#!/bin/bash\n" + text)
+        (tmp_path / "bin" / name).chmod(0o755)
+    stub("scontrol", 'echo "ClusterName             = wulver"\n')
+    stub("squeue", 'case "$*" in *55*) echo RUNNING ;; *) echo "slurm_load_jobs error: Invalid job id specified" >&2\n'
+                   "exit 1 ;; esac\n")
+    on = _left(world, host="n1", pid="1", job="55", cluster="wulver")
+    ended = _left(world, host="n1", pid="2", job="56", cluster="wulver")
+    other = _left(world, host="n1", pid="3", job="56", cluster="elsewhere")  # a home two clusters share
+    login, old = _left(world, host="login2", pid="4"), _left(world, host="login2", pid="5", job="")
+    os.utime(old, (0, 0))
+    world.given()
+    assert [d.exists() for d in (on, ended, other, login, old)] == [True, False, True, True, False]
+
+
 def test_what_is_handed_over_is_private_and_goes_when_the_run_ends(world):
     world.yours({"env": {"ANTHROPIC_API_KEY": "made-up"}})
     for code in (0, 3):
@@ -233,7 +353,7 @@ def test_every_runner_keeps_your_deny_rules(world, name):
 
 
 def test_a_schedules_script_starts_claude_the_same_way():
-    assert _schedule().startswith("{ hpchub_note=") and '--settings "$hpchub_own"/settings.json' in _schedule()
+    assert _schedule().startswith("{ hpchub_note=") and '--settings "$hpchub_own"/"$hpchub_set".json' in _schedule()
 
 
 def test_the_paper_assistant_gets_your_sign_in_only(world):
@@ -242,6 +362,8 @@ def test_the_paper_assistant_gets_your_sign_in_only(world):
                  "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]},
                  "permissions": {"allow": ["Read"]}})
     assert world.given(line) == {"env": {"HTTPS_PROXY": "http://proxy.example.edu:3128"}, "apiKeyHelper": "~/bin/key"}
+    world.yours({"apiKeyHelper": "~/bin/key", "model": 5, "env": "x", "hooks": 5})  # not what it asks for
+    assert world.given(line) == {"apiKeyHelper": "~/bin/key"}
     world.yours("not json")  # it has no tools, so nothing to limit: it goes on, signed in as Claude itself is
     assert world.given(line) == {}
 
@@ -262,7 +384,9 @@ def test_trash_may_run_when_its_switch_is_on(world):
     trash.write_text("#!/bin/bash\n# one that moves files from anywhere\n")
     assert _tools(world) == ["Bash(ls:*)"]
     trash.write_text((permissions.FILES / "trash").read_text())
-    assert _tools(world) == ["Bash(ls:*)", "Bash(trash:*)"]
+    # by its whole path: another trash earlier on PATH, without the folder limit, isn't allowed with it
+    assert _tools(world) == ["Bash(ls:*)", f"Bash({trash}:*)"]
+    assert f"run {trash} <path>" in (world.home / "text-given").read_text()
     assert (world.home / "only").read_text() == str(world.project)
     world.yours({"permissions": {"allow": ["Bash(ls:*)"]}})  # the switch off
     assert _tools(world) == ["Bash(ls:*)"]
@@ -290,7 +414,7 @@ def test_in_these_runs_trash_leaves_everything_outside_the_folder_and_agent_file
     for name in (home / ".claude" / "settings.json", "../proj2", ".", "..", "../proj", "sub/..", "CLAUDE.md",
                  ".claude", ".claude/settings.json", "sub/.git/config", "out/.claude", "sub/../../proj2"):
         res = run(name, HPCHUB_TRASH_ONLY=str(proj))
-        assert res.returncode == 1 and "nobody watching" in res.stderr, name
+        assert res.returncode == 1 and ("nobody watching" in res.stderr or name.endswith(".")), name
         assert os.path.lexists(proj / name), name
 
 
@@ -311,7 +435,7 @@ def test_an_older_trash_of_hpc_hubs_is_written_again_and_anyone_elses_is_not(tmp
     trash = tmp_path / ".local" / "bin" / "trash"
     trash.parent.mkdir(parents=True)
     new = (permissions.FILES / "trash").read_text()
-    trash.write_text(new.replace("HPCHUB_TRASH_ONLY", "X"))
+    trash.write_text(new.replace("hpc-hub trash 2", ""))
     permissions.migrate_quietly(LocalShell())
     assert trash.read_text() == new and os.access(trash, os.X_OK)
     trash.write_text("#!/usr/bin/python3\n# trash-cli\n")

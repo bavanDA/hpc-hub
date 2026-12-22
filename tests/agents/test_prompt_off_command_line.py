@@ -84,9 +84,9 @@ def test_ask_all_runs_a_script_sent_on_stdin():
 
 def test_a_schedules_task_goes_on_stdin():
     s = schedules.Schedule("grants", "claude", "~/grants", SECRET, "02:00", [1], 60)
-    cmd = schedules.save_command(s, AgentSettings(command="claude"), ComputeProfile())
-    assert not shows(cmd)
-    assert SECRET in base64.b64decode(schedules.save_input(s).split("\n")[1]).decode()
+    assert not shows(schedules.save_command(s))
+    given = schedules.save_input(s, AgentSettings(command="claude"), ComputeProfile())
+    assert SECRET in base64.b64decode(given.split("\n")[1]).decode()
 
 
 def test_a_code_asks_run_sh_goes_on_stdin():

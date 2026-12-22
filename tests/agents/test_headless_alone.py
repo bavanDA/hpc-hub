@@ -53,10 +53,14 @@ def claude_args(name: str) -> list[str]:
     """What the line gives claude, options before -p too."""
     line = LINES[name]()
     words = shlex.split(line)
-    assert words.count("-p") == 1, line
-    p = words.index("-p")
-    start = max(i for i, w in enumerate(words[:p]) if w == "claude")  # options put before -p count too
-    return words[start + 1:]
+    starts = [max(i for i, w in enumerate(words[:p]) if w == "claude")  # options put before -p count too
+              for p, x in enumerate(words) if x == "-p"]
+    assert len(starts) == (1 if name == "the paper assistant" else 2), line
+    if len(starts) == 2:  # first it is asked whether it loads your settings: no prompt, so no answer and no tool
+        asked = words[starts[0] + 1:words.index("</dev/null") + 1]
+        assert after(asked, "--setting-sources") == [""] and "--strict-mcp-config" in asked, asked
+        assert not {"--allowedTools", "--permission-mode", "--add-dir"} & set(asked), asked
+    return words[starts[-1] + 1:]
 
 
 def after(args: list[str], flag: str) -> list[str]:

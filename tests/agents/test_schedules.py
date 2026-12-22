@@ -13,7 +13,7 @@ def test_script_is_valid_bash():
     assert "#SBATCH --job-name=hpc-hub-sched-clean-thesis" in text and "#SBATCH --time=03:00:00" in text
     assert "--permission-mode acceptEdits" in text and "dangerous" not in text and '"$DIR/task.md"' in text
     assert subprocess.run(["bash", "-n"], input=text, text=True).returncode == 0
-    cmd = schedules.save_command(s, AgentSettings(command="claude"), ComputeProfile())
+    cmd = schedules.save_command(s)
     assert subprocess.run(["bash", "-n", "-c", cmd]).returncode == 0
     assert "--begin=" in cmd and "touch" in cmd
 
