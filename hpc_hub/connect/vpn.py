@@ -414,6 +414,10 @@ class Vpn:
         (vpn_android); False: it has to sign in again."""
         return False
 
+    def nudge(self) -> bool:
+        """Tell the VPN to reconnect now with the sign-in it has. False: this one can't be told (only HPC Hub's own)."""
+        return False
+
     def down(self) -> None:
         if self.is_active():
             res = self._nmcli("connection", "down", "id", self.name)
