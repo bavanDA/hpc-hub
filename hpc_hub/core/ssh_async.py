@@ -309,8 +309,9 @@ class _Client(asyncssh.SSHClient):
         self.m._reached = True
 
     def connection_lost(self, exc: Exception | None) -> None:
-        if self.m._client is self:  # not one given up for a new try, whose end can come after that one began
-            self.m._lost = True
+        if self.m._client is not self:  # given up for a new try: its end can come after that one began
+            return
+        self.m._lost = True
         if exc:
             self.m.log(f"ssh: {exc}")
         elif self.m._conn is not None:  # not stop(): the cluster closed it (2026-12-06: that said nothing)

@@ -1221,6 +1221,17 @@ def test_a_turn_that_comes_late_is_waited_for(sshd):
         m.stop()
 
 
+@pytest.mark.parametrize("error", [None, ConnectionResetError("reset")])
+def test_the_late_end_of_a_try_that_was_given_up_says_nothing_of_the_new_one(master, error):
+    current, said = master._client, list(master.lines)
+    given_up = ssh_async._Client(master)
+    master._client = current
+    given_up.connection_lost(error)
+    assert master.alive() and master.lines == said
+    current.connection_lost(error)
+    assert not master.alive() and len(master.lines) == len(said) + 1
+
+
 def _other_key_known(sshd, file: Path, kind: str = "ssh-ed25519") -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(f"[127.0.0.1]:{sshd.port} {_pub(asyncssh.generate_private_key(kind))}\n")
