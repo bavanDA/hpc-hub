@@ -75,6 +75,22 @@ def test_it_finds_the_chat_by_the_tab_and_reads_on_from_where_it_stopped(home):
     assert more["lines"][0]["_at"] == len(USER + TOOL) and more["offset"] == chat.stat().st_size
 
 
+def test_what_you_and_cursor_say_is_never_cut_and_a_huge_output_is(home):
+    h, chat = home
+    long = "x" * (chat_cursor.STRING_MAX + 50)
+    cut = long[:chat_cursor.STRING_MAX] + "\n[50 more characters]"
+    said = {"role": "assistant", "message": {"content": [
+        {"type": "text", "text": long}, {"type": "tool_use", "name": "Shell", "input": {"command": long}}]}}
+    grok = {"sessionUpdate": "tool_call", "kind": "execute", "rawInput": {"command": long},
+            "content": [{"type": "content", "content": {"type": "text", "text": long}}]}
+    chat.write_text(line(**said) + line(update=grok))
+    first, second = run(h)["lines"]
+    assert first["message"]["content"][0]["text"] == long
+    assert first["message"]["content"][1]["input"]["command"] == long
+    assert second["update"]["rawInput"]["command"] == long
+    assert second["update"]["content"][0]["content"]["text"] == cut
+
+
 def test_a_long_chat_shows_its_end_first(home, monkeypatch):
     h, chat = home
     monkeypatch.setattr(chat_cursor, "READ_MAX", len(USER + TOOL + ANSWER) - 10)

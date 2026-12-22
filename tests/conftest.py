@@ -44,6 +44,7 @@ for _name in ("TMUX", "TMUX_PANE"):
 
 import pytest  # noqa: E402
 
+from hpc_hub.compute import job_size  # noqa: E402
 from tests.helpers import GNU_PATH  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -136,6 +137,16 @@ GNU_TOOLS = {
         "test_a_shared_list_that_cant_be_read_is_kept_before_the_sync_writes_over_it",
         "test_a_second_bad_list_never_writes_over_the_first_copy")),
     "latex/test_notes.py::test_damaged_notes_are_kept_before_the_next_note_writes_over_them",  # sha1sum, stat -c
+    *(f"latex/test_papers_save.py::{t}" for t in (  # stat -c, base64 -w0
+        "test_a_save_over_a_file_someone_else_changed_is_refused",
+        "test_a_save_needs_the_version_it_started_from",
+        "test_a_file_that_was_deleted_is_not_made_again_without_a_question",
+        "test_a_latin1_file_opens_read_only_with_its_letters",
+        "test_a_file_without_write_permission_opens_read_only",
+        "test_a_windows_file_keeps_its_line_ends",
+        "test_putting_back_a_line_keeps_the_files_other_bytes",
+        "test_a_file_with_the_replacement_sign_of_its_own_can_be_put_back",
+        "test_settling_a_spot_keeps_the_files_other_bytes")),
     *(f"latex/test_latex_edges.py::{t}" for t in (
         "test_notes_hpc_hub_cannot_read_are_kept_before_a_new_note_replaces_them",  # sha1sum, stat -c
         "test_an_empty_notes_file_takes_a_new_note",
@@ -295,6 +306,14 @@ def _gnu_tools_for_the_stand_in_cluster(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _saves_end_soon(monkeypatch):
+    """A save that never ends is a failed test with a name after 30 seconds, not a run that stands still: the app
+    itself waits 5 minutes for a slow cluster."""
+    from hpc_hub.files import remote_fs
+    monkeypatch.setattr(remote_fs.pipe, "__defaults__", (30,))
+
+
+@pytest.fixture(autouse=True)
 def _no_mailbox_reader_left():
     """A mailbox reader a test starts (multirun's api.poller(), started by a cluster coming up) stops with the test.
     Left running, it read the next test's stand-in clusters too and answered a request that test's own reader was
@@ -374,3 +393,9 @@ def _no_version_lookups_on_the_web(monkeypatch):
     newest.forget()
     yield
     newest.forget()
+
+
+# The mutation job tests a copy of the tree, mutants/, where each script holds all its mutants: too long for the command
+# that puts hpchub-size on a cluster, and not Python 3.6. Tests that install it get the scripts as shipped.
+if job_size.SIZING.parents[2].name == "mutants":
+    job_size.SIZING = job_size.SIZING.parents[3] / "hpc_hub" / "compute" / "sizing"

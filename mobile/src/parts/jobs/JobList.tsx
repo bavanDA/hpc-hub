@@ -6,6 +6,7 @@ import { Check, ChevronDown, ChevronUp, MoreVertical } from 'lucide-react'
 import type { Sort } from '@shared/components/jobs/columns'
 import { reasonText, stateName, timeShare } from '@shared/components/jobs/format'
 import { shortStartEstimate } from '@shared/components/jobs/startTime'
+import { shortId } from '@shared/components/jobs/tasks'
 import { Meter } from '@shared/components/ui/Meter'
 import { t, type TextKey } from '@shared/i18n'
 import type { Job } from '@shared/types/jobs'
@@ -16,7 +17,7 @@ const stop = (e: React.SyntheticEvent) => e.stopPropagation()
 function tone(state: string): Tone {
   const st = state.split(' ')[0]
   if (st === 'RUNNING') return 'on'
-  if (st === 'PENDING' || st === 'COMPLETING') return 'busy'
+  if (['PENDING', 'CONFIGURING', 'COMPLETING'].includes(st)) return 'busy'
   return ['FAILED', 'TIMEOUT', 'OUT_OF_MEMORY', 'NODE_FAIL', 'BOOT_FAIL', 'DEADLINE'].includes(st) ? 'error' : 'off'
 }
 
@@ -88,7 +89,7 @@ export function JobRow({ job: j, showUser, anyCancel, picked, onPick, onOpen, on
         </div>
         <div className="flex items-baseline gap-3 text-sm text-dim">
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            <span className="tabular-nums">{j.job_id}</span>
+            <span className="tabular-nums">{shortId(j.job_id)}</span>
             {showUser && <> · {j.user}</>}
             {j.gpu && <> · {j.gpu}</>}
             {j.reason ? <> · {reasonText(j.reason)}</>

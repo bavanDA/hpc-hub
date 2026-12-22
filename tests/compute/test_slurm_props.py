@@ -91,10 +91,14 @@ def test_scontrol_key_value_lines_read_back_as_they_were():
         keys = rng.sample(["JobId", "JobName", "UserId", "Command", "WorkDir", "StdOut", "TRES", "Reason", "Nodes",
                            "Partition", "a/b", "gres:gpu", "Features"], rng.randint(1, 8))
         pairs = {k: _field(rng, string.ascii_letters + string.digits + " ,/:._-()") for k in keys}
+        pairs = dict(sorted(pairs.items(), key=lambda p: p[0] in jobs.FREE_TEXT))  # each of those has its own line
         lines, line = [], []
         for k, v in pairs.items():
+            if k in jobs.FREE_TEXT and line:
+                lines.append("   " + " ".join(line))
+                line = []
             line.append(f"{k}={v}")
-            if rng.random() < 0.4:
+            if k in jobs.FREE_TEXT or rng.random() < 0.4:
                 lines.append("   " + " ".join(line))
                 line = []
         lines.append("   " + " ".join(line))
@@ -105,8 +109,9 @@ def test_sacct_parsable_rows_read_back_as_they_were():
     rng = random.Random(16)
     for _ in range(CASES):
         keys = rng.sample(["JobID", "JobName", "State", "AllocTRES", "NodeList", "Elapsed", "ExitCode"], 4)
-        values = [_field(rng, string.ascii_letters + string.digits + "=,:/ ") for _ in keys]
-        assert jobs.parse_details("|".join(keys) + "\n" + "|".join(values) + "\n") == dict(zip(keys, values))
+        values = [" ".join(_field(rng, string.ascii_letters + string.digits + "=,:/ |\n").split()) or "x" for _ in keys]
+        rows = "".join("".join(cell + "@1f@" for cell in row) + "\n" for row in (keys, values, ["step"] * 4))
+        assert jobs.parse_details(jobs._accounted(rows, "@1f@")) == dict(zip(keys, values))
 
 
 def test_gpu_kinds_per_queue_are_found_whatever_else_the_nodes_have():

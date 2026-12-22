@@ -21,9 +21,13 @@ UNITS = {"B": 1 / 1048576, "K": 1 / 1024, "M": 1, "G": 1024, "T": 1048576}
 # sbatch options that take no value (the others take the next word when written without "=")
 BOOL_LONG = {"exclusive", "hold", "parsable", "wait", "requeue", "no-requeue", "test-only", "overcommit",
              "contiguous", "use-min-nodes", "spread-job", "ignore-pbs", "quiet", "verbose", "get-user-env",
-             "no-kill", "help", "usage", "version", "oversubscribe", "reboot", "nice", "propagate"}
+             "no-kill", "help", "usage", "version", "oversubscribe", "reboot", "nice", "propagate", "share",
+             "stepmgr", "external", "resv-ports", "oom-kill-step", "consolidate-segments", "spread-segments"}
 BOOL_SHORT = set("HWOQvVhks")
 SHORT = {"c": "cpus-per-task", "n": "ntasks", "N": "nodes", "p": "partition", "t": "time", "J": "job-name"}
+# sbatch takes the first letters of a long option when no other starts so: the least it needs for the ones read here
+LEAST = {"cpus-per-task": "cpus-per-t", "mem-per-cpu": "mem-per-c", "ntasks-per-node": "ntasks-per-n",
+         "partition": "part", "job-name": "j", "wrap": "wr", "exclusive": "exclus"}
 
 
 def number(text, default=0):
@@ -75,6 +79,10 @@ def gb(mb):
     return ("%.0f GB" if g >= 10 else "%.1f GB") % g
 
 
+def long_name(key):
+    return next((full for full, least in LEAST.items() if full.startswith(key) and key.startswith(least)), key)
+
+
 def split_sbatch(words):
     """sbatch's words (without 'sbatch') -> (options by long name, script, its arguments)."""
     opts, i = {}, 0
@@ -85,9 +93,13 @@ def split_sbatch(words):
             break
         if w.startswith("--"):
             key, eq, value = w[2:].partition("=")
-            if not eq and key not in BOOL_LONG:
+            if not eq and not any(full.startswith(key) for full in BOOL_LONG):
                 value, i = (words[i + 1] if i + 1 < len(words) else ""), i + 1
+            key = long_name(key)
         elif w.startswith("-") and len(w) > 1:
+            while len(w) > 2 and w[1] in BOOL_SHORT and w[1] != "k":  # -Hc8 is -H -c8; -k takes the rest as its value
+                opts[w[1]] = ""
+                w = "-" + w[2:]
             key, value = SHORT.get(w[1], w[1]), w[2:]
             if not value and w[1] not in BOOL_SHORT:
                 value, i = (words[i + 1] if i + 1 < len(words) else ""), i + 1
@@ -138,15 +150,34 @@ def first_node(nodelist):
     return m.group(1) + (m.group(2) or "") if m else ""
 
 
-def parse_sacct(text, submit=True, kinds=True):
-    """sacct -n -P -o FIELDS[,SubmitLine] -> finished runs, one per job, with the peak memory of its steps."""
+def separator():
+    """A new sacct --delimiter for each call: names and commands can hold any character, | and newlines too, but
+    not this."""
+    return "@" + os.urandom(8).hex() + "@"
+
+
+def records(text, sep, width):
+    """The rows of sacct -p --delimiter=sep, each its width cells: every cell ends with sep, and a row where the line
+    does too. What is cut off is left out."""
+    rows, row = [], ""
+    for line in text.split("\n"):
+        row = row + "\n" + line if row else line
+        if line.endswith(sep) and row.count(sep) >= width:
+            rows.append(row.split(sep)[-width - 1:-1])
+            row = ""
+    return rows
+
+
+def parse_sacct(text, submit=True, kinds=True, sep=""):
+    """sacct -n -P -o FIELDS[,SubmitLine] (or -p --delimiter=sep) -> finished runs, one per job, with the peak memory
+    of its steps."""
     width, runs = len(FIELDS.split(",")), {}
-    for line in text.splitlines():
-        cells = line.split("|")
+    rows = records(text, sep, width + submit) if sep else [line.split("|") for line in text.splitlines()]
+    for cells in rows:
         if len(cells) < width + submit:
             continue
         jid, name, state, elapsed, total, alloc, req, rss, nodes, tasks, nodelist, part, workdir = cells[:width]
-        base, dot, _ = jid.partition(".")
+        base, dot, _ = jid.strip().partition(".")
         r = runs.setdefault(base, {"id": base, "peak_mb": None, "oom": False})
         r["oom"] = r["oom"] or state.startswith("OUT_OF_ME")
         if not dot:
@@ -236,7 +267,8 @@ def refresh(data, now=None, run=sh, user=None):
     """Adds the jobs that finished since the last look. False: sacct didn't answer (the history stays)."""
     now = int(now or time.time())
     start = data["since"] - OVERLAP if data.get("since") else now - FIRST_DAYS * 86400
-    argv = ["sacct", "-n", "-P", "-u", user or os.environ.get("USER", ""), "-S",
+    sep = separator()
+    argv = ["sacct", "-n", "-p", "--delimiter=" + sep, "-u", user or os.environ.get("USER", ""), "-S",
             time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(start)), "-E", "now", "-o"]
     submit = True
     code, out = run(argv + [FIELDS + ",SubmitLine"])
@@ -244,7 +276,7 @@ def refresh(data, now=None, run=sh, user=None):
         submit, (code, out) = False, run(argv + [FIELDS])
     if code != 0:
         return False
-    runs = parse_sacct(out, submit)
+    runs = parse_sacct(out, submit, sep=sep)
     if runs:
         mark_whole(runs, run)
     merge(data, runs, now)

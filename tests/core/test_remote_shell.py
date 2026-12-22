@@ -3,9 +3,11 @@ real shells of this computer: tcsh couldn't read the bash HPC Hub sends (every c
 as one without Slurm), and a greeting printed by ~/.bashrc was read as data (the home folder's name)."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -166,3 +168,38 @@ def test_files_list_and_save_on_a_mac(mac, tmp_path):
     q = ssh.shlex.quote(str(saved))
     assert run("bash", f"{remote_fs.REPLACE_SH}\nreplace_file {q}", input=b"new", env=mac).returncode == 0
     assert saved.read_text() == "new" and saved.stat().st_mode & 0o777 == 0o755
+
+
+def _without_substitutions(text: str) -> str:
+    """text with each $(...) and $((...)) as one plain word, from the inside out."""
+    before = None
+    while before != text:
+        before, text = text, re.sub(r"\$\(\([^()]*\)\)|\$\([^()]*\)", "SUB", text)
+    return text
+
+
+LATE_DASHES = re.compile(r"""\b(?:chmod|chgrp|chown)\s+(?:-\w+\s+)*(?!-)(?:"[^"]*"|'[^']*'|\S+)\s+--(?=\s|$)""")
+
+
+@pytest.mark.parametrize("line, late", [
+    ('chmod 700 -- "$dir"', True), ('chmod -R u+x -- "$dir"', True), ('chown "$me" -- x', True),
+    ('chmod "$(printf %o $((0666 & ~$(umask))))" -- "$tmp"', True),
+    ('chgrp "$(stat -c %g -- "$1")" -- "$2" 2>/dev/null', True),
+    ('chmod -- "$(stat -c %a -- "$target")" "$tmp"', False), ('chmod 700 "$d" && ls -- "$d"', False),
+    ('chmod -- 700 "$dir"', False), ('chmod 600 a; cat -- b', False),
+])
+def test_dashes_after_the_mode_are_found(line, late):
+    assert bool(LATE_DASHES.search(_without_substitutions(line))) is late
+
+
+def test_chmod_and_chgrp_take_their_dashes_first():
+    """macOS and the BSDs take "--" after the mode for a file's name, so it comes before it in every shell line."""
+    root = Path(remote_shell.__file__).parents[1]
+    found = []
+    for f in sorted(root.rglob("*")):
+        if not f.is_file() or "__pycache__" in f.parts or f.suffix not in ("", ".py", ".sh"):
+            continue
+        for n, text in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if LATE_DASHES.search(_without_substitutions(text)):
+                found.append(f"{f.relative_to(root)}:{n}: {text.strip()}")
+    assert not found, "\n".join(found)

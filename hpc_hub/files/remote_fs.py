@@ -235,24 +235,144 @@ def read_bytes(ssh: SshMaster, path: str, limit: int = MAX_READ) -> bytes:
     return data
 
 
-# Shell: `replace_file PATH` puts stdin in the file PATH points to: written to a temp file next to it, then moved
-# over it, so a broken connection never leaves half a file. Through a link (the link stays a link), keeping the
-# file's mode and group (a script stays runnable). A new file gets the usual umask mode. Hard links aren't kept.
+# Shell: `replace_file PATH [SOURCE]` puts SOURCE (or stdin) in the file PATH points to, through a link (the link stays
+# a link). Nobody gets more access than before, and nobody loses it: the new content goes to a temp file next to it
+# that takes the old one's place, but only when that file provably has the same mode, owner, group and ACL and there is
+# no hard link to keep; checked before the content goes in. Otherwise (a colleague's file, a folder you may not write
+# in, an ACL that can't be copied) the file itself is written, once the new content is on the cluster whole, with a
+# copy of the old content at hand until that worked. A new file gets the usual umask mode.
+# chmod and chgrp take their -- first: macOS and the BSDs take one after the mode for a file's name.
 REPLACE_SH = r"""
+GNU=; ! mv --version > /dev/null 2>&1 || GNU=1
+# the ls that lists an ACL with -e; a Mac's own one is asked also when GNU's tools come first in PATH
+LS_E=; [ -n "$GNU" ] || LS_E=ls
+[ "$(uname)" != Darwin ] || LS_E=/bin/ls
+# what stat says of $3, by GNU's format $1 or BSD's $2 (a Mac's own tools); $4: -L follows a link
+facts() { if [ -n "$GNU" ]; then stat $4 -c "$1" -- "$3"; else stat $4 -f "$2" -- "$3"; fi; }
+mode_of() { facts %a %Mp%Lp "$1" "$2"; }
+# all that decides who may open $1, as text; fails when it can't tell
+access_of() {
+  local acl
+  facts '%a %u %g' '%Mp%Lp %u %g' "$1" || return 1
+  if [ -n "$LS_E" ]; then acl=$("$LS_E" -lde -- "$1") || return 1; printf '%s\n' "$acl" | tail -n +2; return 0; fi
+  if command -v getfattr > /dev/null 2>&1; then
+    getfattr -d -m acl -e hex --absolute-names -- "$1" 2> /dev/null | tail -n +2; return 0
+  fi
+  case $(stat -f -c %T -- "$1") in nfs*) return 1;; esac  # its ACLs don't show in ls
+  case $(LC_ALL=C ls -ld -- "$1") in ??????????+*) return 1;; esac
+}
+# give the still empty file $2 the access of $1; fails when it isn't the same afterwards
+same_access() {
+  chgrp -- "$(facts %g %g "$1")" "$2" 2> /dev/null
+  if [ -n "$GNU" ]; then  # a cp built without xattr (Homebrew's) refuses the first
+    cp --attributes-only --preserve=mode,xattr -- "$1" "$2" 2> /dev/null ||
+      cp --attributes-only --preserve=mode -- "$1" "$2" 2> /dev/null
+  else chmod -- "$(mode_of "$1")" "$2" 2> /dev/null; fi
+  was=$(access_of "$1") && now_is=$(access_of "$2") && [ "$was" = "$now_is" ]
+}
+# write the content of $2 into the file $1 itself; a copy of the old content waits in the folder $3
+write_over() {
+  [ -w "$1" ] || { echo "No permission to write to $1" >&2; return 1; }
+  old=$(mktemp -- "$3/hpchub-old-XXXXXX") || return 1
+  cat -- "$1" > "$old" || { rm -f -- "$old"; return 1; }
+  if cat -- "$2" > "$1"; then rm -f -- "$old"; return 0; fi
+  if cat -- "$old" > "$1"; then
+    rm -f -- "$old"; echo "Could not write to $1. It is as it was before" >&2
+  else
+    echo "Writing to $1 stopped part way. The file as it was before is $old on $(hostname)" >&2
+  fi
+  return 1
+}
 replace_file() {
   # x after readlink's own newline: $(...) drops trailing newlines, and a name can end in one
   target=$(readlink -f -- "$1" 2>/dev/null && printf x) && [ "$target" != x ] && target=${target%?x} || target=$1
   case $target in */*) dir=${target%/*}; base=${target##*/};; *) dir=.; base=$target;; esac
-  tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
-  if ! cat > "$tmp"; then rm -f -- "$tmp"; return 1; fi
-  if [ -e "$target" ]; then
-    # -- first: macOS takes one after the mode for a file's name
-    chmod -- "$(stat -c %a -- "$target")" "$tmp" && { chgrp -- "$(stat -c %g -- "$target")" "$tmp" 2>/dev/null; :; }
-  else
-    chmod -- "$(printf %o $((0666 & ~$(umask))))" "$tmp"
-  fi || { rm -f -- "$tmp"; return 1; }
-  mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
+  from=${2:-/dev/stdin}
+  if [ ! -e "$target" ]; then
+    tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX") || return 1
+    cat -- "$from" > "$tmp" && chmod -- "$(printf %o $((0666 & ~$(umask))))" "$tmp" &&
+      mv -f -- "$tmp" "$target" || { rm -f -- "$tmp"; return 1; }
+    return 0
+  fi
+  if [ -O "$target" ] && [ "$(facts %h %l "$target")" = 1 ] &&
+      tmp=$(mktemp -- "${dir:-/}/.$base.hpchub-XXXXXX" 2> /dev/null); then
+    exec 8> "$tmp"  # opened now: the file's own mode may not let you write to it
+    if same_access "$target" "$tmp"; then
+      if cat -- "$from" >&8 && exec 8>&- && mv -f -- "$tmp" "$target"; then return 0; fi
+      exec 8>&-; rm -f -- "$tmp"; return 1
+    fi
+    exec 8>&-; rm -f -- "$tmp"
+  fi
+  if [ -n "${2:-}" ]; then write_over "$target" "$2" "${TMPDIR:-/tmp}"; return; fi
+  held=$(mktemp -- "${TMPDIR:-/tmp}/hpchub-new-XXXXXX") || return 1
+  cat > "$held" && write_over "$target" "$held" "${TMPDIR:-/tmp}"; code=$?
+  rm -f -- "$held"; return $code
 }
+"""
+
+# Shell: `whole FILE BYTES` puts stdin in FILE, and fails when fewer than BYTES came: a lost connection ends stdin as
+# a finished upload does. More is fine, a log can grow while it is sent.
+WHOLE_SH = r"""
+whole() {
+  cat > "$1" || return 1
+  [ "$(wc -c < "$1")" -ge "$2" ] || { echo "Only part of the file arrived, so nothing was saved" >&2; return 1; }
+}
+"""
+
+# Shell: a save in steps, for a script that looks at the file in between: `receive PATH BYTES` (the BYTES bytes of
+# stdin go to the temp file $sent; $at is the file PATH points to), then `lock_file`, then the script's check, then
+# `put_in_place`, or `put_if_new` (2 when there is a file by now). `save_file PATH BYTES` is all of them.
+SAVE_STEPS_SH = REPLACE_SH + WHOLE_SH + r"""
+sent=
+trap '[ -z "$sent" ] || rm -f -- "$sent"' EXIT
+trap 'exit 1' HUP INT TERM
+receive() {
+  # x after readlink's own newline: $(...) drops trailing newlines, and a name can end in one
+  at=$(readlink -f -- "$1" 2>/dev/null && printf x) && [ "$at" != x ] && at=${at%?x} || at=$1
+  case $at in */*) near=${at%/*}/.${at##*/};; *) near=./.$at;; esac
+  if ! sent=$(mktemp -- "$near.hpchub-XXXXXX" 2> /dev/null); then
+    # a file of yours in a folder you may not write in
+    if [ -e "$at" ]; then sent=$(mktemp -- "${TMPDIR:-/tmp}/hpchub-new-XXXXXX") || return 1
+    else sent=$(mktemp -- "$near.hpchub-XXXXXX") || return 1; fi
+  fi
+  whole "$sent" "$2"
+}
+# One save of a file at a time. The lock is on the file itself, so there is no lock file to leave behind, and it ends
+# with the script, killed or not. The file may be another one once the lock is there (the save before put its own in
+# place): then that one is locked. Without flock, or where the disk can't lock, there is only the script's check.
+# Which file is open is known from its path, the same before and after: macOS answers something else for /dev/fd/9.
+# A file that is another one at every look is not saved, and that is said: the text is still in the app.
+id_at() { stat -L -c %d:%i -- "$at" 2>/dev/null; }
+lock_file() {
+  command -v flock >/dev/null 2>&1 || return 0
+  tries=0; until=$((SECONDS + 60))
+  while [ -e "$at" ]; do
+    tries=$((tries + 1))
+    [ $tries -le 100 ] && [ $SECONDS -le $until ] ||
+      { echo "The file keeps changing, so it wasn't saved. Try again" >&2; return 1; }
+    id=$(id_at)
+    { exec 9<"$at"; } 2>/dev/null || return 0
+    [ "$id" = "$(id_at)" ] || continue
+    flock -w 20 -E 75 9 2>/dev/null; got=$?
+    if [ $got != 0 ] && [ $got != 75 ]; then  # NFS only locks a file that is open for writing
+      { exec 9>>"$at"; } 2>/dev/null || return 0
+      flock -w 20 -E 75 9 2>/dev/null; got=$?
+    fi
+    [ $got != 75 ] || { echo "Another save of this file isn't done yet" >&2; return 1; }
+    [ $got = 0 ] || return 0
+    [ "$id" != "$(id_at)" ] || return 0
+  done
+  return 0
+}
+# all bytes are here: a connection that ends now doesn't stop it halfway
+put_in_place() { trap '' HUP INT TERM; replace_file "$at" "$sent"; }
+put_if_new() {
+  chmod -- "$(printf %o $((0666 & ~$(umask))))" "$sent" || return 1
+  ln -- "$sent" "$at" 2>/dev/null && return 0  # fails when there is one, also one made just now
+  [ ! -e "$at" ] && [ ! -L "$at" ] || return 2
+  put_in_place  # a disk without hard links
+}
+save_file() { receive "$1" "$2" && lock_file && put_in_place; }
 """
 
 
@@ -304,7 +424,7 @@ def pipe_file(ssh: SshMaster, script: str, args: list[str], data: BinaryIO, sent
 
 
 def write_bytes(ssh: SshMaster, path: str, data: bytes) -> None:
-    pipe(ssh, REPLACE_SH + 'replace_file "$1"', [path], data)
+    pipe(ssh, SAVE_STEPS_SH + 'save_file "$1" "$2"', [path, str(len(data))], data)
 
 
 # Shell: copy the file $1 to $1.bad (taken: $1.bad2, $1.bad3, ...) and print where it went. A copy that is the

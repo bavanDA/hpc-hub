@@ -1791,7 +1791,8 @@
           "timeout": "Out of time",
           "outOfMemory": "Out of memory",
           "nodeFail": "Node failed",
-          "preempted": "Stopped for another job"
+          "preempted": "Stopped for another job",
+          "configuring": "Starting"
         },
         "leftFirst": "{account}: {left} hours left (SU) of {quota}, you used {mine}",
         "left": "{account}: {left} hours left of {quota}, you used {mine}",
@@ -1825,6 +1826,19 @@
         "cancelJob": "Cancel job",
         "hasRun": "It has run {time}. Its output so far stays in your folder.",
         "stillWaiting": "It's still waiting in the queue. Nothing has started yet.",
+        "nodeStarting": "Its node is starting up. Nothing has run yet.",
+        "tasks": {
+          "one": "This cancels 1 task of the array: {list}.",
+          "other": "This cancels {n} tasks of the array: {list}."
+        },
+        "cancelTasks": {
+          "one": "Cancel 1 task",
+          "other": "Cancel {n} tasks"
+        },
+        "allParts": "This cancels all parts of job {job}, not only this one.",
+        "onePart": "This cancels only part {id}. The other parts of job {job} go on.",
+        "cancelAllParts": "Cancel all parts",
+        "cancelPart": "Cancel this part",
         "terminalsStop": "Your terminals on this node stop too.",
         "checking": "Checking what runs in it…"
       },
@@ -1848,6 +1862,16 @@
           "other": "Cancel {n} jobs"
         },
         "jobName": "job {id}",
+        "nameTasks": {
+          "one": "{name} (1 task)",
+          "other": "{name} ({n} tasks)"
+        },
+        "nameAllParts": "{name} (all parts)",
+        "nameOnePart": "{name} (only part {id})",
+        "allParts": {
+          "one": "This cancels all parts of job {list}, also those you didn't tick.",
+          "other": "This cancels all parts of these {n} jobs, also those you didn't tick: {list}."
+        },
         "allWaiting": "They're still waiting in the queue. Nothing has started yet.",
         "allRunning": "They stop now. Their output so far stays in your folders.",
         "some": "The running ones stop now and keep their output so far. The waiting ones leave the queue.",
@@ -2480,7 +2504,7 @@
     "save": {
       "couldNotSave": "Couldn't save {name}: {error}",
       "compareTitle": "{name}: the cluster's version and yours",
-      "compareNote": "Your edits are green. Reject any you want to discard, then use the result.",
+      "compareNote": "This is the cluster's version with your edits on top, in green. New lines from others stay. A line you both changed is there twice. Reject what you want to leave out.",
       "useThis": "Use this",
       "useThisAndSave": "Use this and save",
       "couldNotRead": "Couldn't read {name}: {error}",
@@ -2491,7 +2515,9 @@
       "changedOn": "{name} changed on {cluster}",
       "compare": "Compare",
       "saveMine": "Save mine",
-      "conflictNote": "The file changed while you were editing. Save mine overwrites the cluster copy."
+      "conflictNote": "The file changed while you were editing. Save mine overwrites the cluster copy.",
+      "goneFrom": "{name} is no longer on {cluster}",
+      "goneNote": "It was deleted or renamed there while you were editing. Save mine puts it back with your text."
     },
     "switcher": {
       "openTitle": "Open a project or a folder",
@@ -3047,6 +3073,7 @@
         "buttonLeft": "{name} · {pct}% left",
         "title": "Usage left",
         "tip": "Remaining usage limits read from each AI agent's own local records",
+        "tipRead": "Usage left, read {when}",
         "refresh": "Refresh usage",
         "pctLeft": "{pct}% left",
         "resetSince": "reset since",
@@ -3054,11 +3081,17 @@
         "newWindow": "new window began {when}",
         "asOf": "as of {when}",
         "notStarted": "Not started, all left: {items}",
-        "noRecord": "No usage record yet. Run /usage or send a message.",
+        "noRecord": "No usage record yet. It comes with your next message.",
         "noLocal": "{name} does not save usage locally. Run /usage in its terminal to check.",
         "checking": "Checking usage…",
+        "checkingMore": "Looking for other agents…",
+        "failed": "Couldn't read {name}'s usage now. Refresh tries again.",
+        "failedBefore": "Couldn't get new numbers from {name} now. These are from before its sign-in was last renewed, so they may be another account's.",
+        "noLimits": "{name} is signed in with an API key, so there are no plan limits to show.",
+        "failedAll": "Couldn't read usage on this cluster now. Refresh tries again.",
+        "failedOld": "Couldn't get new numbers from {name} now. These are the last known ones.",
         "noneFound": "No AI agent usage records found on this cluster yet.",
-        "footer": "Usage comes from each tool's own records and uses none of your limits. Opening this gets Claude Code's and Codex's numbers now.",
+        "footer": "Usage comes from each tool's own records and uses none of your limits. New numbers are read when you open this, and every 2 minutes while it is open and you use HPC Hub.",
         "justNow": "just now",
         "minAgo": "{n} min ago",
         "hoursAgo": "{n} h ago",
@@ -3071,8 +3104,8 @@
         "copyReply": "Copy {who}'s reply",
         "stoppedBefore": "Stopped before {who} answered · sent again below",
         "default": "Default",
-        "phoneMenu": "{command} opens a menu the chat can't show. Use it in HPC Hub on your computer.",
-        "commandMenu": "That command opens a menu: answer it in the terminal",
+        "phoneMenu": "The chat can't show {command}. Use it in HPC Hub on your computer.",
+        "commandMenu": "That command goes on in the terminal",
         "staysPickModel": "Your message stays in the box. Pick a model at the top instead",
         "staysPickEffort": "Your message stays in the box. Pick an effort at the top instead",
         "codexWorking": "ChatGPT is working. Change the model when it is done",
@@ -3099,6 +3132,8 @@
         "menuOpen": "{who} has a menu open that only the terminal can handle. Your message sends once it is closed.",
         "closeMenu": "Close it (Esc)",
         "openInTerminal": "Open in terminal",
+        "findLoaded": "Searching the messages read so far.",
+        "findEarlier": "Read earlier ones",
         "signInHere": "{who} needs you to sign in. Its link is here in the terminal; the chat is a click away when you're done.",
         "loginExpired": "{who} needs you to sign in again. Run /login in the terminal, then come back here.",
         "loginExpiredPhone": "{who} needs you to sign in again. Open HPC Hub on your computer and run /login in the terminal.",
@@ -3119,7 +3154,15 @@
         "editCopy": "Edit {who}'s copy",
         "message": "Message {who}",
         "send": "Send",
-        "enterSends": "Enter sends · Shift+Enter new line"
+        "enterSends": "Enter sends · Shift+Enter new line",
+        "enterSendsEscStops": "Enter sends · Esc stops {who}",
+        "waitsForYou": "{who} is waiting for your answer",
+        "lostTouch": "Can't reach this chat right now. Trying again…",
+        "lostTouchWhy": "What went wrong",
+        "modelDefault": "New {who} sessions will use it too. For this chat only: type /model in the terminal, choose one and press s.",
+        "modelDefaultPhone": "New {who} sessions will use it too.",
+        "effortDefault": "New {who} sessions will use it too, except Max. For this chat only: type /effort in the terminal, choose one and press s.",
+        "effortDefaultPhone": "New {who} sessions will use it too, except Max."
       },
       "tool": {
         "read": "Read",
@@ -3132,6 +3175,7 @@
         "askedHelper": "Asked a helper",
         "deleted": "Deleted",
         "thought": "Thought",
+        "planned": "Planned",
         "toDo": "To do",
         "lines": {
           "one": "{n} line",
@@ -6899,6 +6943,7 @@
       "forwardFailedWhy": "Port forward failed: {error}",
       "permissionDenied": "{who}: Permission denied ({how}).",
       "hostKeyChanged": "Host key verification failed: {host} is not the server it was before (its key differs from {where}). If {host}'s staff say its key changed, add the new key to {known}, or update HPC Hub; until then, don't sign in there",
+      "jumpHostKey": "Host key verification failed: the jump host {jump}, which your SSH settings (.ssh/config) use to reach {host}, isn't known on this computer or has another key than before. Sign in to {jump} once with ssh in a terminal, check the key it shows, then connect again",
       "keyInFile": "the one in {file}",
       "keyShipped": "the one HPC Hub came with",
       "olderApp": "A program of an older HPC Hub than the one signed in now asked to use the connection, and was refused. Quit HPC Hub and open it again, so that both are the same version.",
@@ -7342,6 +7387,8 @@
         "nameWithoutSlash": "Pick a name without /",
         "couldNotList": "Could not list {folder}",
         "notText": "This is not a text file",
+        "oldPage": "Nothing was saved: this page is older than HPC Hub itself. Copy your text, then reload the page or update the app",
+        "notUtf8": "This file isn't UTF-8 text, and saving it here would damage its accents. To edit it, save it as UTF-8 in another editor first",
         "exists": "{name} is there already",
         "insideItself": "A folder can't go inside itself",
         "couldNotRead": "Could not read file",
@@ -7446,6 +7493,8 @@
         "heldByYou": "On hold by you",
         "heldByAdmins": "On hold by the admins",
         "heldAfterFailedStart": "Held after a failed start",
+        "requeuedHeld": "On hold: it went back into the queue",
+        "arrayLimit": "Waiting: its array runs only so many tasks at once",
         "maintenance": "Waiting: maintenance has to finish first",
         "nodesNotAvailable": "Waiting: its nodes are down or reserved",
         "reservation": "Waiting for its reservation",
@@ -7479,6 +7528,7 @@
         "suspended": "Paused",
         "requeued": "Back in the queue",
         "bootFail": "The node didn't start",
+        "configuring": "Its node is starting up",
         "deadline": "Missed its deadline"
       },
       "priorityHigh": "High ({group})",
@@ -7531,6 +7581,11 @@
       "listFailed": "Could not list jobs",
       "queueUnread": "Slurm didn't answer, so HPC Hub can't tell which jobs you have. Try again soon. ({why})",
       "badId": "Bad job id",
+      "cutId": "Slurm cut this job's list of tasks short, so HPC Hub can't tell which tasks it means. Refresh the list and try again.",
+      "tooManyTasks": "These are {n} tasks, more than Slurm cancels at once. To cancel the whole array, run scancel {job} in a terminal.",
+      "partWaits": "This job is still waiting, so its parts can only be cancelled together. Refresh the list and try again.",
+      "partsTogether": "On this cluster, the parts of a job can only be cancelled together. To cancel them all, cancel {first}.",
+      "partsUnread": "HPC Hub couldn't check whether this cluster can cancel one part alone, so nothing was cancelled. Try again soon.",
       "noNode": "Job {job} has no node",
       "openScript": "Open a job script first",
       "sizeFailed": "Could not check the job size",
@@ -7722,6 +7777,7 @@
         "hoursModel": "{n}-hour · {model}",
         "minutes": "{n}-min",
         "minutesModel": "{n}-min · {model}",
+        "noAnswer": "Couldn't read usage on the cluster",
         "plan": "{plan} plan"
       },
       "install": {

@@ -84,6 +84,10 @@ Cancel a job to stop it. HPC Hub asks you to confirm first.
 
 To cancel several jobs, tick them and use the bar that appears.
 
+The waiting tasks of a job array are one row, for example `123456_[1,3,7]`. Before it cancels them, HPC Hub names the tasks. Tasks of the array that already run have rows of their own and go on.
+
+A job made of several parts (a Slurm heterogeneous job) has a row for each part, for example `123456+0` and `123456+1`. Slurm cancels all parts together while the job waits, and also when you cancel the first part, `123456+0`. While the job runs, you can cancel a later part alone. The question says which of the two happens.
+
 ## Notifications
 
 While a cluster is connected, HPC Hub checks your jobs about once a minute and tells you when one ends. Select the notification to open **Jobs**.

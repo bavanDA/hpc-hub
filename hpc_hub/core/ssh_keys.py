@@ -98,21 +98,26 @@ trimmed() { sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$1"; }
 put() { dd if="$1" of="$f" bs="$z" count=1 conv=notrunc 2>/dev/null && flush "$f"; }
 first() { dd if="$f" bs="$z" count=1 2>/dev/null | cksum; }
 # Another HPC Hub's command at the same file: its lock holds a folder named computer.process. On this computer it can
-# be told whether that one still runs. Elsewhere it can't: a command takes a moment, so after 10 s it was stopped.
+# be told whether that one still runs. Elsewhere it can't: a command takes a moment, so after 10 s it was stopped. A
+# lock over a minute old was left behind in any case: another program may have that number by now.
 lock() {
   mkdir "$f.hpchub.lock" 2>/dev/null || return 1
   mkdir "$f.hpchub.lock/$me" 2>/dev/null || { rmdir "$f.hpchub.lock"; return 1; }
   l=$f.hpchub.lock
 }
+old() { [ -n "$(find "$f.hpchub.lock" -prune -mmin +1 2>/dev/null)" ]; }
 i=0; since=$(date +%s 2>/dev/null)
 until lock; do
+# not a folder, so no lock of ours, and nothing would ever take it away: go on without one
+  if [ -h "$f.hpchub.lock" ] || { [ -e "$f.hpchub.lock" ] && [ ! -d "$f.hpchub.lock" ]; }; then break; fi
   h=$(ls "$f.hpchub.lock" 2>/dev/null); at=
   if [ -n "$host" ] && [ -n "$h" ] && [ "${h%.*}" = "$host" ]; then
     if kill -0 "${h##*.}" 2>/dev/null; then at=1; else i=100; fi
   fi
+  if [ $i -ge 10 ] && old; then at=; i=100; fi
   if [ $i -ge 100 ]; then
     [ -z "$at" ] || fail "$same: another HPC Hub is still at work on it. Try again in a moment."
-    [ -z "$h" ] || rmdir "$f.hpchub.lock/$h" 2>/dev/null
+    printf '%s\n' "$h" | while IFS= read -r x; do [ -z "$x" ] || rmdir "$f.hpchub.lock/$x" 2>/dev/null; done
     rmdir "$f.hpchub.lock" 2>/dev/null
     lock || :
     break

@@ -32,3 +32,31 @@ describe('saving a CRLF file from the app', () => {
     expect(h.saves.map((s) => s.eol)).toEqual(['crlf', 'crlf'])
   })
 })
+
+describe('a file with mixed line ends in the Code page', () => {
+  it('keeps the ends of the lines you did not touch, also when text comes from a diff', async () => {
+    const { openFile, saveFile, setText, replaceText, getFile, isDirty } = await import('./store')
+    const { call } = await import('../../rpc')
+    vi.mocked(call).mockResolvedValueOnce({ path: '/h/mix.txt', text: 'a\r\nb\nc\r\n', sha: 's', mtime: 1, size: 9,
+      eol: 'lf', writable: true, readonly_reason: '', lossy: false })
+    await openFile('wulver', '/h/mix.txt')
+    const key = 'wulver:/h/mix.txt'
+    setText(key, 'a\nb\nc\n')
+    expect(isDirty(getFile(key)!)).toBe(false)
+    setText(key, 'a\nb\nC\n')
+    await saveFile(key)
+    expect(h.saves.at(-1)!.text).toBe('a\r\nb\nC\r\n')
+    replaceText(key, 'a\nb\nD\n')
+    expect(getFile(key)!.text).toBe('a\r\nb\nD\r\n')
+  })
+  it('starts a second save from the version the first one made', async () => {
+    const { openFile, saveFile, setText } = await import('./store')
+    await openFile('wulver', '/h/b.sh')
+    const key = 'wulver:/h/b.sh'
+    setText(key, 'echo 2\n')
+    const first = saveFile(key)
+    setText(key, 'echo 3\n')
+    await Promise.all([first, saveFile(key)])
+    expect(h.saves.slice(-2).map((s) => [s.text, s.base_sha])).toEqual([['echo 2\n', 'sha-a'], ['echo 3\n', 'sha-b']])
+  })
+})

@@ -9,12 +9,15 @@ TypeScript, cargo-mutants --in-diff for Rust, on changed code only, reporting an
     python .github/ci/mutation.py shard-empty MUTANTS
                                                     exits 0 when mutmut made mutants of $FILES and none is $SHARD's:
                                                     the job then tests all of them, so it never passes on nothing
+    python .github/ci/mutation.py ts-shard-empty REPORT LOG
+                                                    the same for Stryker's mutants
     python .github/ci/mutation.py summary TOOL PATH [EXIT [MUTANTS | LOG]]
                                                     Markdown for $GITHUB_STEP_SUMMARY: mutmut's results, Stryker's
                                                     JSON report, or the folder of cargo-mutants' outputs; EXIT is
                                                     the file holding the tool's exit code (mutmut, Stryker);
                                                     MUTANTS is mutmut's mutants/ (with $FILES: how many it made);
-                                                    LOG is Stryker's output (whether it found the files).
+                                                    LOG is Stryker's output (whether it found the files, and how
+                                                    many mutants it made: with $SHARD, each must be in the report).
                                                     Exits 1 when the run tested no mutant, stopped part way, the
                                                     tool failed, or a status is unknown: a run that proves nothing
                                                     must not look like a clean one. Nothing to mutate passes.
@@ -321,6 +324,14 @@ SHARD = re.compile(r"(\d+)/(\d+)")
 NUMBERED = re.compile(r"__mutmut_(\d+)$")
 
 
+def ts_shard(said: str) -> tuple[int, int] | None:
+    """$SHARD of the typescript job: any 0 <= k < n. None when not split."""
+    m = SHARD.fullmatch(said)
+    if said and (not m or int(m[1]) >= int(m[2])):
+        raise ValueError(f"SHARD must be <k>/<n> with k < n, not {said!r}")
+    return (int(m[1]), int(m[2])) if m else None
+
+
 def shard(said: str) -> tuple[int, int] | None:
     """$SHARD, "<k>/<n>": this job's part of the mutants (0 <= k < n, n dividing 10). None when not split."""
     if not said:
@@ -375,19 +386,95 @@ def shard_empty(made: Made) -> bool:
     return made.all > 0 and made.mine == 0 and not made.unread
 
 
-def stryker_outcomes(report: dict) -> Outcome:
-    """Stryker's JSON report (mutation-testing-report-schema): files, each with its mutants and their status."""
+# The typescript job's shards. Stryker can only be told files and line ranges: one file can be too long for a job, and
+# a mutant across a range's border is in neither range. So each job gives Stryker every file, and a checker
+# (mutation/shard.mjs) lets the shard's mutants through and marks the others "shard <k>" in the report.
+TS_SHARDS = 8
+MARK = re.compile(r"shard \d+")
+STRYKER_MADE = re.compile(r"Instrumented \d+ source file\(s\) with (\d+) mutant\(s\)")
+
+
+def ts_shard_of(file: str, mutant: dict, count: int) -> int:
+    """Which of COUNT shards tests the mutant, as shard.mjs's shardOf says it: from what the mutant is, so the same
+    in every job, and exactly one."""
+    start, end = mutant["location"]["start"], mutant["location"]["end"]
+    key = ":".join(map(str, (file, mutant["mutatorName"], start["line"], start["column"], end["line"], end["column"])))
+    return int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) % count
+
+
+def _stryker_mutants(report: dict) -> list[tuple[str, dict]]:
     files = report.get("files") if isinstance(report, dict) else None
     if not isinstance(files, dict) or not all(isinstance(f, dict) and isinstance(f.get("mutants", []), list)
                                               and all(isinstance(m, dict) for m in f.get("mutants", []))
                                               for f in files.values()):
         raise ValueError("not a mutation-testing-report-schema report")
+    return [(name, m) for name, f in sorted(files.items()) for m in f.get("mutants") or []]
+
+
+def stryker_outcomes(report: dict) -> Outcome:
+    """Stryker's JSON report (mutation-testing-report-schema): files, each with its mutants and their status."""
+    return _stryker_count(_stryker_mutants(report))
+
+
+def _stryker_count(mutants: list[tuple[str, dict]]) -> Outcome:
     items = []
-    for name, f in sorted(files.items()):
-        for m in f.get("mutants") or []:
-            line = ((m.get("location") or {}).get("start") or {}).get("line", "?")
-            items.append((f"`{name}:{line}` {m.get('mutatorName', '?')}", str(m.get("status"))))
+    for name, m in mutants:
+        line = ((m.get("location") or {}).get("start") or {}).get("line", "?")
+        items.append((f"`{name}:{line}` {m.get('mutatorName', '?')}", str(m.get("status"))))
     return _count(STRYKER, items)
+
+
+class Split(NamedTuple):
+    outcome: Outcome  # the shard's mutants; its `stopped` counts those the report leaves out
+    made: Made  # from Stryker's log: a run the time limit stopped reports only the mutants it got to
+    whole: bool = False  # none was the shard's, so it tested all of them
+
+
+def _marked(m: dict) -> bool:
+    return m.get("status") == "CompileError" and bool(MARK.fullmatch(str(m.get("statusReason"))))
+
+
+def stryker_split(report: dict, log: str, part: tuple[int, int]) -> Split:
+    """A shard's report: every mutant Stryker made, the other shards' marked with theirs. Each mark is worked out
+    again here: a mutant that this job leaves to a shard that doesn't test it, or that two test, fails the summary."""
+    mutants = _stryker_mutants(report)
+    try:
+        shards = [ts_shard_of(name, m, part[1]) for name, m in mutants]
+    except (KeyError, TypeError):
+        raise ValueError("a mutant without its kind or place") from None
+    said = STRYKER_MADE.findall(log)
+    whole = bool(mutants) and part[0] not in shards and not any(_marked(m) for _, m in mutants)
+    mine, wrong = [], []
+    for (name, m), k in zip(mutants, shards, strict=True):
+        ours = whole or k == part[0]
+        # what Stryker leaves out by itself ("Ignored") it never asks the checker about, in any shard
+        left = _marked(m) and m["statusReason"] == f"shard {k}"
+        if _marked(m) if ours else not left and m.get("status") != "Ignored":
+            wrong.append(f"`{name}` mutant {m.get('id')} is shard {k}'s, but the report says {m.get('status')} "
+                         f"({str(m.get('statusReason'))[:80]})")
+        elif ours:
+            mine.append((name, m))
+    outcome, total = _stryker_count(mine), int(said[-1]) if said else len(mutants)
+    missing = total - len(mutants)
+    problems = wrong[:5]
+    if not said:
+        problems.append("Stryker's log doesn't say how many mutants it made, so some may be missing here")
+    if missing < 0:
+        problems.append(f"Stryker made {total} mutants, but its report has {len(mutants)}")
+    return Split(outcome._replace(stopped=outcome.stopped + max(missing, 0),
+                                  unfinished=(*outcome.unfinished, *problems)),
+                 Made(len(mine) + len(wrong) + max(missing, 0), total), whole)
+
+
+def ts_shard_empty(report: Path, log: Path, part: tuple[int, int] | None) -> bool:
+    """Stryker finished, made mutants, and left every one to another shard: the job then tests all of them."""
+    if not part:
+        return False
+    try:
+        split = stryker_split(json.loads(_read(report)), _read(log), part)
+    except ValueError:
+        return False
+    return split.made.all > 0 and split.made.mine == 0 and not split.whole and not split.outcome.unfinished
 
 
 # cargo-mutants' exit codes (mutants.rs/exit-codes.html): 0, 2 and 3 are finished runs, the others tested nothing
@@ -453,8 +540,8 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     every status was understood. A run that made no mutant at all is neutral: it passes, saying so, when the tool
     shows it found the code: MADE is how many mutants mutmut made (mutmut_made), as mutmut stops with exit 1 when
     there are none, and each of them must be in the results; Stryker's LOG says it found the files; cargo lists the
-    diff's mutants (cargo_outcomes). PART: the python job's shard, whose mutants alone count, or all of them when it
-    has none (shard_empty). LEFT_OUT: the changed files over the limit, which no job mutates."""
+    diff's mutants (cargo_outcomes). PART: the job's shard, whose mutants alone count, or all of them when it has
+    none (shard_empty, stryker_split). LEFT_OUT: the changed files over the limit, which no job mutates."""
     title = f"### {TITLES[tool]}" + (f", shard {part[0] + 1} of {part[1]}" if part else "") + "\n\n"
     if left_out:
         title += (f"Only the first {MOST} changed files are mutated: {left_out} more "
@@ -477,7 +564,12 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     elif tool == "stryker":
         try:
             parsed = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-            outcome = stryker_outcomes(parsed)
+            if part:
+                outcome, made, whole = stryker_split(parsed, _read(log) if log else "", part)
+                if whole:
+                    title += f"None of the {made.all} mutants is this shard's, so it tested all of them.\n\n"
+            else:
+                outcome = stryker_outcomes(parsed)
             listed = bool(parsed["files"])  # the files it mutated, with or without mutants
         except ValueError:
             outcome = None
@@ -491,6 +583,9 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
             return nothing, True
         if tool == "cargo" and not code:
             return nothing, True
+        if tool == "stryker" and made and made.all:
+            return (f"{title}None of the {made.all} mutants is this shard's, and it did not test the others' either.\n"
+                    f"{FAILS}"), False
         if tool == "stryker" and not code:
             said = log.read_text(encoding="utf-8", errors="replace") if log and log.is_file() else ""
             if listed or STRYKER_FOUND.search(said):
@@ -501,8 +596,10 @@ def report(tool: str, path: Path, ended: Path | None = None, made: Made | None =
     if made and made.unread:
         notes.append(f"mutmut's record of its mutants is missing or not understood for {', '.join(made.unread)}")
     if made and made.mine != total + stopped + left:
-        notes.append(f"mutmut made {made.mine} mutants, but its results tell of {total + stopped + left}")
-    if code:
+        notes.append(f"{tool} made {made.mine} mutants, but its results tell of {total + stopped + left}")
+    if tool == "stryker" and code == 124:  # timeout's own exit code
+        notes.insert(0, "The job's time limit stopped Stryker, so it did not finish")
+    elif code:
         notes.insert(0, f"{tool} ended with exit {code}, so it did not finish (a test that fails before any mutant, "
                         "such as one reading a file the tool's copy lacks, stops it)")
     if stopped:
@@ -541,8 +638,10 @@ def main(argv: list[str]) -> int:
     elif argv[:1] == ["shard-empty"] and len(argv) == 2:
         part = shard(os.environ.get("SHARD", ""))
         return 0 if shard_empty(mutmut_made(Path(argv[1]), os.environ.get("FILES", "").split(), part)) else 1
+    elif argv[:1] == ["ts-shard-empty"] and len(argv) == 3:
+        return 0 if ts_shard_empty(Path(argv[1]), Path(argv[2]), ts_shard(os.environ.get("SHARD", ""))) else 1
     elif argv[:1] == ["summary"] and len(argv) in (3, 4, 5) and argv[1] in TITLES:
-        part = shard(os.environ.get("SHARD", "")) if argv[1] == "mutmut" else None
+        part = {"mutmut": shard, "stryker": ts_shard}.get(argv[1], lambda _: None)(os.environ.get("SHARD", ""))
         extra = Path(argv[4]) if len(argv) == 5 else None
         files = os.environ.get("FILES", "").split()
         made = mutmut_made(extra, files, part) if extra and argv[1] == "mutmut" else None

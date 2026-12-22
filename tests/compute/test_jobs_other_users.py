@@ -83,9 +83,10 @@ def test_another_members_job_name_never_makes_a_row_of_its_own(shell, scope, mon
 
 @on_linux_cluster
 def test_your_history_still_lists_and_still_says_when_sacct_failed(shell, tmp_path):
-    """The history's rows (sacct, yours only) carry no tag; its marker does."""
-    (tmp_path / "sacct").write_text("#!/bin/sh\necho '5|old|jdoe|general|COMPLETED|01:00|02:00:00|2|8G|n1|standard|"
-                                    "billing=2,cpu=2'\n")
+    """The history's rows (sacct, yours only) have the tag between their fields; its marker has it too."""
+    (tmp_path / "sacct").write_text(
+        "#!/bin/sh\nfor a in \"$@\"; do case $a in --delimiter=*) d=${a#*=};; esac; done\n"
+        "echo '5|old|jdoe|general|COMPLETED|01:00|02:00:00|2|8G|n1|standard|billing=2,cpu=2|' | sed \"s/|/$d/g\"\n")
     (tmp_path / "sacct").chmod(0o755)
     assert [j.job_id for j in jobs.list_jobs(shell, jobs.HISTORY)] == ["5"]
     (tmp_path / "sacct").write_text("#!/bin/sh\necho 'sacct: error: Socket timed out' >&2\nexit 1\n")

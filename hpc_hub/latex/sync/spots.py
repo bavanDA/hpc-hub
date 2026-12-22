@@ -2,6 +2,7 @@
 
 from ...core.text import t
 from ..git import GitError
+from ..saved import with_ends
 
 
 def blocks(text: str) -> list[dict]:
@@ -16,7 +17,7 @@ def blocks(text: str) -> list[dict]:
             while i < len(rows) and not rows[i].startswith(">>>>>>>"):
                 if rows[i].startswith("|||||||"):
                     side = "base"
-                elif rows[i] == "=======" or rows[i].startswith("======= "):
+                elif rows[i].rstrip("\r") == "=======" or rows[i].startswith("======= "):
                     side = "mine"
                 else:
                     b[side].append(rows[i])
@@ -38,7 +39,8 @@ def resolve(text: str, picks: list[dict]) -> str:
             b, p = found[n], picks[n]
             take = p.get("take")
             out += (b["mine"] if take == "mine" else b["theirs"] if take == "theirs"
-                    else b["mine"] + b["theirs"] if take == "both" else str(p.get("text", "")).split("\n"))
+                    else b["mine"] + b["theirs"] if take == "both"
+                    else with_ends(str(p.get("text", "")).split("\n"), b["mine"] + b["theirs"], text))
             i, n = b["end"], n + 1
             continue
         out.append(rows[i])

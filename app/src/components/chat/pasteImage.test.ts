@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { mayHoldPicture, pictureIn, splitPictures, withPictures } from './pasteImage'
+import { mayHoldPicture, picturesIn, splitPictures, withPictures } from './pasteImage'
 
 const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' })
 const file = (type: string, blob: Blob | null = png) => ({ kind: 'file', type, getAsFile: () => blob })
@@ -9,13 +9,24 @@ const paste = (items: ReturnType<typeof file>[], words = '') => ({ items, getDat
 
 describe('a picture pasted into the message box', () => {
   it('is found among what the paste carries', () => {
-    expect(pictureIn(paste([file('image/png')]))).toBe(png)
-    expect(pictureIn(paste([text, file('image/png')], 'a caption'))).toBe(png)
+    expect(picturesIn(paste([file('image/png')]))).toEqual([png])
+    expect(picturesIn(paste([text, file('image/png')], 'a caption'))).toEqual([png])
+  })
+  it('all of them come when several were copied', () => {
+    const named = (name: string, type: string) => new File([new Uint8Array([1])], name, { type })
+    const three = [named('a.png', 'image/png'), named('b.png', 'image/png'), named('c.jpg', 'image/jpeg')]
+    expect(picturesIn(paste(three.map((f) => file(f.type, f))))).toEqual(three)
+    const alike = [named('plot.png', 'image/png'), named('plot.jpg', 'image/jpeg')]  // two files of one name
+    expect(picturesIn(paste(alike.map((f) => file(f.type, f))))).toEqual(alike)
+  })
+  it('one picture offered in several kinds is one', () => {
+    const jpeg = new Blob([new Uint8Array([1])], { type: 'image/jpeg' })
+    expect(picturesIn(paste([file('image/png'), file('image/jpeg', jpeg)]))).toEqual([png])
   })
   it('text, and files the agents take no picture from, paste as usual', () => {
-    expect(pictureIn(paste([text], 'hello'))).toBeNull()
-    expect(pictureIn(paste([file('application/pdf')]))).toBeNull()
-    expect(pictureIn(paste([]))).toBeNull()
+    expect(picturesIn(paste([text], 'hello'))).toEqual([])
+    expect(picturesIn(paste([file('application/pdf')]))).toEqual([])
+    expect(picturesIn(paste([]))).toEqual([])
   })
   it("only an empty paste asks the system's clipboard for one", () => {
     expect(mayHoldPicture(paste([]))).toBe(true)

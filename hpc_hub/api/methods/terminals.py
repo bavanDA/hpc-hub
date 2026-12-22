@@ -103,16 +103,17 @@ def send(cluster: str, session: str, text: str, node: str = "", enter: bool = Tr
 PASTE_MAX = 20 * 1024 * 1024  # bytes of one pasted image
 PASTE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 # Saves stdin as a new file in ~/.hpc-hub/pastes (only you can read it), forgets pastes over 7 days old, prints its path
-PASTE_SH = r"""
+PASTE_SH = remote_fs.WHOLE_SH + r"""
 set -e
 """ + hub_dir.PRIVATE + r"""
 dir="$HOME/.hpc-hub/pastes"
 mkdir -p -- "$dir"
-chmod 700 -- "$dir"
+chmod -- 700 "$dir"
 find "$dir" -maxdepth 1 -type f -mtime +7 -delete 2>/dev/null || true
 umask 077
 file=$(mktemp -- "$dir/paste-$(date +%Y%m%d-%H%M%S)-XXXXXX")
-cat > "$file"
+trap 'rm -f -- "$file"' EXIT
+whole "$file" "$2"
 mv -f -- "$file" "$file.$1"
 printf '%s' "$file.$1"
 """
@@ -133,14 +134,15 @@ def paste_image(cluster: str, data: str, kind: str) -> str:
         raise ValueError(t("backend.terminals.imageUnread")) from e
     if len(raw) > PASTE_MAX:
         raise ValueError(t("backend.terminals.imageTooBig", mb=PASTE_MAX // 1024 // 1024))
-    return remote_fs.pipe(hub().connected(cluster).ssh, PASTE_SH, [ext], raw, timeout=120)
+    return remote_fs.pipe(hub().connected(cluster).ssh, PASTE_SH, [ext, str(len(raw))], raw, timeout=120)
 
 
 PASTE_FILE_MAX = 500 * 1024 * 1024  # bytes of one copied file
 BAD_IN_PASTED = re.compile(r"[^\w.+@%-]+")  # the path goes into a message: no spaces, quotes or shell characters
-# Saves stdin as $2 in $1/tmp/pasted, which git leaves alone (its own .gitignore), or in ~/.hpc-hub/pasted when that
-# folder is missing, read-only or someone else's. A taken name gets -2, -3...: nothing is written over. Prints the path
-PASTE_FILE_SH = r"""
+# Saves stdin ($3 bytes) as $2 in $1/tmp/pasted, which git leaves alone (its own .gitignore), or in
+# ~/.hpc-hub/pasted when that folder is missing, read-only or someone else's. A taken name gets -2, -3...: nothing is
+# written over. Prints the path
+PASTE_FILE_SH = remote_fs.WHOLE_SH + r"""
 set -e
 want=$1; name=$2; dir=
 if [ -n "$want" ] && [ -d "$want" ] && mkdir -p -- "$want/tmp/pasted" 2>/dev/null \
@@ -156,7 +158,7 @@ fi
 umask 077
 part=$(mktemp -- "$dir/.part-XXXXXX")
 trap 'rm -f -- "$part"' EXIT
-cat > "$part"
+whole "$part" "$3"
 stem=$name; ext=
 case $name in ?*.*) stem=${name%.*}; ext=.${name##*.};; esac
 file=$dir/$name; n=1
@@ -195,14 +197,15 @@ def paste_file(cluster: str, folder: str, name: str = "", data: str = "", path: 
         if size > PASTE_FILE_MAX:
             raise ValueError(t("backend.terminals.fileTooBig", name=here.name, mb=PASTE_FILE_MAX // 1024 // 1024))
         with here.open("rb") as f:
-            return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(here.name)], f, _percent(id, size))
+            return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(here.name), str(size)], f,
+                                       _percent(id, size))
     try:
         raw = base64.b64decode(data, validate=True)
     except ValueError as e:
         raise ValueError(t("backend.terminals.fileUnread", name=name)) from e
     if len(raw) > PASTE_MAX:
         raise ValueError(t("backend.terminals.fileTooBig", name=name, mb=PASTE_MAX // 1024 // 1024))
-    return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(name)], io.BytesIO(raw),
+    return remote_fs.pipe_file(ssh, PASTE_FILE_SH, [folder, pasted_name(name), str(len(raw))], io.BytesIO(raw),
                                _percent(id, len(raw)), timeout=300)
 
 

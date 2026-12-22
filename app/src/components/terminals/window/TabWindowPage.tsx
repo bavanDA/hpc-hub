@@ -8,6 +8,7 @@ import { followAppearance, setAppearance } from '../../../theme'
 import type { TmuxSession } from '../../../types/terminals'
 import { followProfiles } from '../../app/openLink'
 import { fontsOf, type Preferences } from '../../app/types'
+import { onTheWay } from '../../chat/held'
 import { load } from '../../clusters/store'
 import { noted } from '../../report/recent'
 import { ToastProvider } from '../../toast'
@@ -38,6 +39,7 @@ function useWindowLife() {
       if (!main) await (await import('@tauri-apps/api/window')).getCurrentWindow().destroy()
     }, MAIN_MS)
     import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(async () => {
+      await onTheWay()  // a picture going up, or a message that may be refused: only this window knows of it
       const open = getState().tabs.flatMap((x) => (x.pty === null ? [] : [x.pty]))
       await Promise.allSettled(open.map((id) => ptyClose(id)))
     })).then((un) => { if (gone) un(); else stop = un }).catch(noted("Could not watch the tab window's closing"))
