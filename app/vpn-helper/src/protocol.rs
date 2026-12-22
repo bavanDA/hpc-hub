@@ -9,7 +9,8 @@ use crate::validate::{
 
 /// The protocol version `{"op": "version"}` answers; the app installs the helper again when it differs.
 /// 2: several tunnels side by side, each with a name (up, status and down carry it).
-pub const VERSION: &str = "2";
+/// 4: up needs the server's whole certificate pin (3 is kept for the change to config.json).
+pub const VERSION: &str = "4";
 
 /// Longest request line the helper reads, in bytes.
 pub const MAX_LINE: u64 = 256 * 1024;

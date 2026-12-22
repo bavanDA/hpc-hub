@@ -1,10 +1,11 @@
-import posixpath
 import secrets
 import shlex
 from dataclasses import dataclass, field
 
 from ..core.ssh import SshMaster
 from ..core.text import t
+from . import built
+from .built import committed, left_out  # noqa: F401 - what commit_all's output says
 
 # git's settings that change what it prints, pinned to its defaults for every command the Papers run, whatever the
 # user's ~/.gitconfig says (git -c in the environment; a git too old for a key leaves it): the readers parse that
@@ -201,52 +202,18 @@ def info(ssh: SshMaster, folder: str) -> RepoInfo:
 BUILD_FILES = ("aux", "log", "out", "toc", "fls", "fdb_latexmk", "synctex.gz", "bbl", "blg", "lof", "lot", "nav", "snm")
 
 
-LEFT_OUT = "hpc-hub-left-out: "
-
-
-def _new_built(main_tex: str) -> str:
-    """Shell that sets $new to the files the last build of main_tex wrote that git doesn't have yet, a line each.
-
-    Only the main file's own <base>.fls next to it counts, and only while git doesn't track it: that is the list TeX
-    keeps of what it read (INPUT) and wrote (OUTPUT). A file in it may still be one of yours, so only a new file, not
-    a PDF, not one git tracks and not one the build also read, is a candidate. Every name is a literal path, and a
-    relative one is from the main file's folder, where the build runs."""
-    fls = posixpath.splitext(main_tex)[0] + ".fls"
-    return (f"fls={shlex.quote(fls)}; d={shlex.quote(posixpath.dirname(main_tex))}; new=; "
-            'if [ -f "$fls" ] && ! git ls-files --error-unmatch -- ":(literal)$fls" >/dev/null 2>&1; then '
-            'new=$(sed -n "s/^OUTPUT //p" "$fls" | sort -u | while IFS= read -r o; do '
-            # no case: macOS's bash 3.2 reads its pattern's ) as the end of $(
-            '{ [ -n "$o" ] && [ "${o%.pdf}" = "$o" ]; } || continue; '
-            'if [ "${o#/}" != "$o" ]; then p=$o; else p="$d/$o"; fi; '
-            'grep -qxF -e "INPUT $o" -e "INPUT $p" "$fls" && continue; '
-            '[ -f "$p" ] || continue; '
-            'git ls-files --error-unmatch -- ":(literal)$p" >/dev/null 2>&1 && continue; '
-            'printf "%s\\n" "$p"; done); fi; ')
-
-
-def _leave_out(folder: str) -> str:
-    """Shell, after git add: unstage each file in $new that the add staged as new (one outside the repository or
-    already in HEAD is not), printing LEFT_OUT and its name from folder."""
-    return ('printf "%s\\n" "$new" | while IFS= read -r p; do [ -n "$p" ] || continue; '
-            '[ -n "$(git diff --cached --name-only --diff-filter=A -- ":(literal)$p" 2>/dev/null)" ] || continue; '
-            f'git update-index --force-remove -- "$p" || exit 1; f={shlex.quote(folder.rstrip("/"))}; '
-            f'echo "{LEFT_OUT}${{p#"$f"/}}"; done')
-
-
-def left_out(output: str) -> list[str]:
-    """The files commit_all left out, from its output."""
-    return [line[len(LEFT_OUT):] for line in output.splitlines() if line.startswith(LEFT_OUT)]
-
-
-def commit_all(ssh: SshMaster, folder: str, message: str, main_tex: str = "") -> str:
-    """Stage everything except LaTeX build files, then commit. With main_tex, the new files its last build wrote
-    stay out (_new_built): the build makes them, and one you want in the repository you commit by name."""
+def commit_all(ssh: SshMaster, folder: str, message: str, main_tex: str = "", named: list[str] | None = None) -> str:
+    """Stage everything except LaTeX build files, then commit. New files that builds made stay out (built.py) unless
+    they are in named (paths from the repository's top); left_out() has them. When nothing else is left there is no
+    commit, which is no error: committed() is False."""
     skip = " ".join(shlex.quote(f":!*.{ext}") for ext in BUILD_FILES)
-    built, leave = (_new_built(main_tex), f"{{ {_leave_out(folder)}; }} && ") if main_tex else ("", "")
-    res = ssh.run(f"cd {shlex.quote(folder)} && export {ENV} && {built}git add -A -- . {skip} && {leave}"
-                  f"git commit -m {shlex.quote(message)}", timeout=120)
+    res = ssh.run(f"cd {shlex.quote(folder)} && export {ENV} && {built.before_add()}git add -A -- . {skip} && "
+                  f"{built.after_add(folder, main_tex, named or [])} && "
+                  f"if {built.ONLY_MADE}; then echo {built.NOTHING}; "
+                  f"else git commit -m {shlex.quote(message)}; fi", timeout=120)
     if res.returncode != 0:
-        raise GitError(res.stderr.strip() or res.stdout.strip()
+        said = "\n".join(x for x in res.stdout.split("\n") if not x.startswith(built.LEFT_OUT))
+        raise GitError(res.stderr.strip() or said.strip()
                        or t("backend.latex.gitCommandFailed", command="commit"))
     return res.stdout
 

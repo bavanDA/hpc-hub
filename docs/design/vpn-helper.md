@@ -89,13 +89,14 @@ Every answer has `"ok": true|false`, and `"error": "<text>"` when false.
 
 | Request | Answer |
 |---|---|
-| `{"op": "version"}` | `{"ok": true, "version": "2"}` |
+| `{"op": "version"}` | `{"ok": true, "version": "4"}` |
 | `{"op": "status", "name": "<tunnel>"}` | `{"ok": true, "state": "down"\|"connecting"\|"up", "gateway": "<host>", "error": "<last failure>", "log": ["<last 30 lines>"]}` |
 | `{"op": "up", "name": "<tunnel>", ...}` | `{"ok": true}` once openconnect is started; poll `status` until `up`, or `down` with an error |
 | `{"op": "down", "name": "<tunnel>"}` | `{"ok": true}` once that tunnel's openconnect has stopped |
 
 Version 2 runs several tunnels side by side, one per `name` (the app sends the cluster's id): 1 to 32 of
 `a-z 0-9 -`, not starting with `-`. A name never started is `down`. At most 8 run at once.
+Version 4 refuses an `up` without the server's whole certificate pin.
 
 `up` fields: `name`, `url` (the gateway, `https://host[/path]`), `cookie`, `servercert` (`pin-sha256:...`, always: the tunnel checks the server against it), `useragent`,
 `protocol` (`anyconnect`, `gp`, `nc`, `pulse`, `f5`, `fortinet`, `array`), `resolve` (`host:ip`, may be empty),

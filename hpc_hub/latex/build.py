@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 
 from ..core import remote
 from ..core.config import LatexSettings
+from . import built
 
 ERROR_RE = re.compile(r"^(?:\./)?([^:\s][^:]*\.(?:tex|sty|cls|bib|bbl)):(\d+): (.+)$", re.M)
 WARN_RE = re.compile(r"^(?:LaTeX|Package \S+|Class \S+) Warning: (.+?)(?: on input line (\d+))?\.?$")
@@ -51,14 +52,14 @@ LUA_PROBE = ('d="${XDG_CACHE_HOME:-$HOME/.cache}/hpc-hub/lua-probe/w"; '
              'keeps it in the folder."; fi; ')
 
 
-def build_script(main_tex: str, s: LatexSettings) -> str:
+def build_script(main_tex: str, s: LatexSettings, note_made: bool = True) -> str:
     """latexmk if the cluster has it, else pdflatex and bibtex by hand; never the repository's latexmkrc, and no
-    shell escape."""
+    shell escape. note_made: note the files the build made, which Commit leaves out (built.py)."""
     folder, name = posixpath.split(main_tex)
     flag, binary = {"xelatex": ("-pdfxe", "xelatex"), "lualatex": ("-pdflua", "lualatex")}.get(
         s.engine, ("-pdf", "pdflatex"))
     q, base = shlex.quote(name), shlex.quote(posixpath.splitext(name)[0])
-    # -recorder: the .fls lists the files it wrote, as latexmk's does (git.commit_all leaves them out)
+    # -recorder: the .fls lists the files it wrote, as latexmk's does (built.py)
     once = (f"{binary} -no-shell-escape -recorder -interaction=nonstopmode -file-line-error -synctex=1 "
             f"-halt-on-error {q}")
     probe = LUA_PROBE if s.engine == "lualatex" else ""
@@ -66,7 +67,9 @@ def build_script(main_tex: str, s: LatexSettings) -> str:
             f'latexmk "$@" {flag} -interaction=nonstopmode -file-line-error -synctex=1 -halt-on-error {q}; '
             f"else {once} && {{ ! grep -q '\\\\citation' {base}.aux 2>/dev/null || bibtex {base}; }} "
             f"&& {once} && {once}; fi")
-    return with_setup(f"{remote.cd_part(folder or '.')} && {tool}", s.setup)
+    if note_made:
+        tool = built.recorded(main_tex, tool)
+    return with_setup(f"{remote.cd_part(folder or '.')} && {{ {tool}; }}", s.setup)
 
 
 def pdf_path(main_tex: str) -> str:

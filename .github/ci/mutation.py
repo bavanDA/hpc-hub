@@ -337,7 +337,7 @@ def main(argv: list[str]) -> int:
         extra = Path(argv[4]) if len(argv) == 5 else None
         made = mutmut_made(extra, os.environ.get("FILES", "").split()) if extra and argv[1] == "mutmut" else None
         text, ok = report(argv[1], Path(argv[2]), Path(argv[3]) if len(argv) >= 4 else None, made,
-                          extra if argv[1] == "stryker" else None)
+                          log=extra if argv[1] == "stryker" else None)
         sys.stdout.write(text)
         if not ok:
             sys.stderr.write(f"{argv[1]}: no mutant was tested, or the run did not finish (see the summary)\n")

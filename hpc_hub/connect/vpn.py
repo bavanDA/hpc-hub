@@ -427,6 +427,8 @@ class Vpn:
         if cancelled():
             raise VpnError(t("backend.vpn.cancelled"))
         secrets = nm_secrets(auth, self.cfg.vpn.gateway)
+        if not is_server_pin(secrets["gwcert"]):  # the tunnel checks the server against the sign-in's pin, always
+            raise VpnError(t("backend.vpn.noServerPin"))
         body = "".join(f"vpn.secrets.{k}:{v}\n" for k, v in secrets.items())
         fd, path = tempfile.mkstemp(dir=runtime_dir(), prefix="nm-")
         try:

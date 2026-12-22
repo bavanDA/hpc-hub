@@ -318,6 +318,9 @@ def check_bottle(path: Path, name: str, version: str) -> list[str]:
             wrong.append(f"{name}'s bottle has files outside {keg}: {m.name}")
         elif any("/".join(parts[:i]) in links for i in range(1, len(parts))):
             wrong.append(f"{name}'s bottle has {m.name} inside a symbolic link")
+        elif m.islnk() and posixpath.normpath(m.linkname) in links:
+            # the same link in another folder, from which its target is another place
+            wrong.append(f"{name}'s bottle has {m.name}, a hard link to a symbolic link")
         elif m.issym() and ".." in m.linkname.split("/")[_leading_ups(m.linkname):]:
             # .. after a name: what it means hangs on whether that name is a link, so the check below can't tell
             wrong.append(f"{name}'s bottle has {m.name} -> {m.linkname}, which points outside {keg}")

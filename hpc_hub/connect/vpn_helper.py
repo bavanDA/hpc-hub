@@ -21,7 +21,9 @@ from ..core.paths import WINDOWS, resources_dir
 from ..core.text import message, t
 from .vpn import Vpn, VpnError, is_server_pin, joined, nm_secrets, shipped_ca, split_errors
 
-VERSION = "2"  # the protocol this app speaks (2: a named tunnel per cluster); an older helper is installed again
+# the protocol this app speaks (app/vpn-helper/src/protocol.rs says what each one brought); an older helper is
+# installed again
+VERSION = "4"
 PIPE = r"\\.\pipe\hpc-hub-vpn"
 SOCKET = "/var/run/hpc-hub-vpn.sock"
 UP_TIMEOUT = 90  # seconds from "up" to the tunnel being there

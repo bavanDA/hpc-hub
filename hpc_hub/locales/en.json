@@ -4356,8 +4356,8 @@
           "other": "Made {n} commits"
         },
         "leftOut": {
-          "one": "The last build wrote {files}, so it stayed out: commit it by name if you want it",
-          "other": "The last build wrote {n} of these files, so they stayed out: {files}. Commit one by name if you want it"
+          "one": "{files} was made during a build, so it stayed out. If you want it in the repository, run git add on it in a terminal",
+          "other": "{n} files were made during a build, so they stayed out: {files}. If you want one in the repository, run git add on it in a terminal"
         },
         "nowOn": "Now on {branch}",
         "backupOn": "Saved versions go to origin too, as {ref}"

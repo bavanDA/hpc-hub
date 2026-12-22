@@ -325,8 +325,9 @@ BODY = "\\begin{document}\nHello.\n\\end{document}\n"
 MADE = {
     "read again": ("copied.tex", HEAD + COPY.replace("NAME", "copied.tex")
                    + "\\immediate\\openin\\again=copied.tex \\immediate\\closein\\again\n" + BODY),
-    "made only once": ("copied.tex", HEAD + "\\IfFileExists{copied.tex}{}{" + COPY.replace("NAME", "copied.tex").replace(
-        "\\readline\\from to\\line", "\\read\\from to\\line") + "}\n" + BODY.replace("Hello.", "\\label{a}\\ref{a}")),
+    "made only once": ("copied.tex", HEAD + "\\IfFileExists{copied.tex}{}{" + COPY.replace(
+        "NAME", "copied.tex").replace("\\readline\\from to\\line", "\\read\\from to\\line")
+                       + "}\n" + BODY.replace("Hello.", "\\label{a}\\ref{a}")),
     "named .pdf": ("copied.pdf", HEAD + COPY.replace("NAME", "copied.pdf") + BODY),
     "a package it loads": ("my.sty", "\\begin{filecontents*}{my.sty}\n\\ProvidesPackage{my}% s3cret\n"
                            "\\end{filecontents*}\n\\documentclass{article}\n\\usepackage{my}\n" + BODY),
@@ -409,7 +410,8 @@ def test_a_made_file_like_one_you_deleted_stays_out_too(tmp_path):
     (folder / "long.tex").write_text("".join(f"line {i}\n" for i in range(50)))
     subprocess.run(["git", "-C", str(folder), "add", "long.tex"], check=True)
     subprocess.run(["git", "-C", str(folder), "commit", "-qm", "long", "--", "long.tex"], check=True)
-    builds(folder, "mv long.tex made.tex")  # git would call it a rename
+    builds(folder, "cp long.tex made.tex")
+    (folder / "long.tex").unlink()  # git would call the two a rename
     out = git.commit_all(LocalShell(), str(folder), "edits", str(folder / "main.tex"))
     assert git.left_out(out) == ["made.tex"]
 

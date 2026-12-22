@@ -20,8 +20,10 @@ How the build runs:
   trust in your own file.
 - TeX runs without shell escape and writes files only inside the paper's folder. With the lualatex engine on an older
   TeX Live, Lua code could still write elsewhere; the build output warns you when that is so.
-- **Commit** commits every change but build files. The files the last build wrote (for example one made by
-  `filecontents`) stay out too, and the message names them; commit one by name when you want it in the repository.
+- **Commit** commits every change but build files. New files that appeared during a build (for example one made by
+  `filecontents`) stay out too, except the paper's own PDF, and the message names them. To put one in the
+  repository, name it in a split commit, or run `git add` on it in a terminal. This helps you see what a document
+  made; it does not make a document you don't trust safe to build, as it can also print a file of yours in the PDF.
 
 ## Skills
 
