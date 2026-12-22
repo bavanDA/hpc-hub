@@ -7,7 +7,6 @@ from ...compute.usage.accounts import account_usage
 from ...connect.session import ClusterSession, say
 from ...core import applog
 from ...core.text import message, t
-from ...files import remote_fs
 from ...terminals import tmux
 from ..hub import hub
 from ..server import method
@@ -136,28 +135,6 @@ def submit(cluster: str, path: str) -> dict:
     """sbatch the job script at path (on the cluster), from its folder. Answers {job_id}."""
     try:
         return {"job_id": sbatch.submit_file(hub().connected(cluster).ssh, path)}
-    except slurm.SlurmError as e:
-        raise ValueError(message(e)) from e
-
-
-@method("jobs.submit_script", slow=True, slurm=True)
-def submit_script(cluster: str, folder: str, name: str, script: str) -> dict:
-    """Write script to folder/name on the cluster and sbatch it from folder. Answers {job_id, path}."""
-    clean_name = name.strip()
-    if not clean_name or "/" in clean_name or "\\" in clean_name or "\x00" in clean_name or clean_name in (".", ".."):
-        raise ValueError(t("backend.jobs.badScriptName"))
-    body = script.replace("\r\n", "\n")
-    if not body.strip():
-        raise ValueError(t("backend.jobs.emptyScript"))
-    if not body.endswith("\n"):
-        body += "\n"
-    ssh = hub().connected(cluster).ssh
-    dest_dir = remote_fs.expand(ssh, folder.strip() or "~").rstrip("/") or "/"
-    remote_fs.mkdir(ssh, dest_dir)
-    full = f"{'' if dest_dir == '/' else dest_dir}/{clean_name}"
-    remote_fs.write_bytes(ssh, full, body.encode("utf-8"))
-    try:
-        return {"job_id": sbatch.submit_file(ssh, full), "path": full}
     except slurm.SlurmError as e:
         raise ValueError(message(e)) from e
 

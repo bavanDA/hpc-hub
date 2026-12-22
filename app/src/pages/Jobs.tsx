@@ -1,5 +1,4 @@
 import { CircleAlert, ListChecks, RefreshCw, Search } from 'lucide-react'
-// import { Plus } from 'lucide-react'  // Job composer (disabled for now)
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useActiveCluster } from '../components/clusters/active'
@@ -12,7 +11,6 @@ import { ColumnsMenu } from '../components/jobs/ColumnsMenu'
 import { COLUMNS, type Sort } from '../components/jobs/columns'
 import { DetailsDialog } from '../components/jobs/DetailsDialog'
 import { filterJobs, sortJobs, stateName } from '../components/jobs/format'
-// import { JobComposerDialog } from '../components/jobs/JobComposerDialog'  // Job composer (disabled for now)
 import { JobsFooter } from '../components/jobs/JobsFooter'
 import { JobTable } from '../components/jobs/JobTable'
 import { PickedBar } from '../components/jobs/PickedBar'
@@ -20,12 +18,10 @@ import { Select } from '../components/jobs/Select'
 import { hiddenColumns, rememberHidden, toggled } from '../components/jobs/shownColumns'
 import { useJobList } from '../components/jobs/useJobList'
 import { RunsSection } from '../components/multirun/RunsSection'
-// import { Button } from '../components/ui/Button'  // Job composer (disabled for now)
 import { EmptyState } from '../components/ui/EmptyState'
 import { IconButton } from '../components/ui/IconButton'
 import { SkeletonRows } from '../components/ui/SkeletonRows'
 import { Spinner } from '../components/ui/Spinner'
-// import { useToast } from '../components/useToast'  // Job composer (disabled for now)
 import { t } from '../i18n'
 import { usePageParams } from '../nav'
 import type { Job, Scope } from '../types/jobs'
@@ -36,7 +32,6 @@ const states = () => [['', t('clusters.jobs.page.anyState')],
   ...['RUNNING', 'PENDING', 'COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT'].map((s) => [s, stateName(s)] as const)] as const
 
 export function Jobs() {
-  // const toast = useToast()  // Job composer (disabled for now)
   const { clusters, cluster, session, connected, setCluster, error: clustersError } = useActiveCluster()
   const params = usePageParams()  // from Usage: { cluster, user } shows that person's jobs
   const [scope, setScope] = useState<Scope>(params.user ? 'all' : 'mine')
@@ -55,7 +50,6 @@ export function Jobs() {
   const [cancel, setCancel] = useState<Job | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [cancelMany, setCancelMany] = useState(false)
-  // const [compose, setCompose] = useState(false)  // Job composer (disabled for now)
   const lastGroups = useRef<string[]>([])  // kept while another view loads
   const bare = noSlurm(cluster, session)  // a server you added without Slurm: no jobs to read
   const { key, list, error, updated, loading, refresh } =
@@ -112,12 +106,6 @@ export function Jobs() {
         <ColumnsMenu hidden={hidden} showUser={scope === 'all' || scope === 'group'} onToggle={toggle} />
         {loading ? <span className="grid size-9 shrink-0 place-items-center"><Spinner /></span>
           : <IconButton icon={RefreshCw} label={t('common.refresh')} onClick={() => refresh()} disabled={!connected} />}
-        {/* Job composer (disabled for now):
-        <Button kind="primary" onClick={() => setCompose(true)} title={t('clusters.jobs.composer.openTip')}
-          aria-label={t('clusters.jobs.composer.newJob')}>
-          <Plus size={16} />{t('clusters.jobs.composer.newJob')}
-        </Button>
-        */}
       </div>}
       {!off && chosen.length > 0 && <PickedBar chosen={chosen} onClear={() => setPicked(new Set())}
         onCancel={() => (chosen.length === 1 ? setCancel(chosen[0]) : setCancelMany(true))} />}
@@ -129,10 +117,6 @@ export function Jobs() {
         onClose={() => setCancel(null)} onDone={done} />}
       {cancelMany && <CancelManyDialog cluster={cluster.id} jobs={chosen} appJob={list?.app_job ?? ''}
         onClose={() => setCancelMany(false)} onDone={done} />}
-      {/* Job composer (disabled for now):
-      {compose && <JobComposerDialog cluster={cluster} onClose={() => setCompose(false)}
-        onSubmitted={(jobId) => { toast(t('clusters.jobs.composer.submitted', { id: jobId })); refresh(true) }} />}
-      */}
     </div>
   )
 }
