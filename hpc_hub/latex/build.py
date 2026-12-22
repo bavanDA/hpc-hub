@@ -5,11 +5,18 @@ from dataclasses import asdict, dataclass
 
 from ..core import remote
 from ..core.config import LatexSettings
+from ..core.text import t
 from . import box, built
 from .git import ENV
 
 ERROR_RE = re.compile(r"^(?:\./)?([^:\s][^:]*\.(?:tex|sty|cls|bib|bbl)):(\d+): (.+)$", re.M)
-WARN_RE = re.compile(r"^(?:LaTeX|Package \S+|Class \S+) Warning: (.+?)(?: on input line (\d+))?\.?$")
+# errors with no file:line of TeX's: "! text", where <*> file means that the file ended too soon; bibtex's and biber's
+BANG_RE = re.compile(r"^! ?(?![!\s])(.+)$(?:\n<\*> *(\S.*)$)?", re.M)
+BIBTEX_RE = re.compile(r"^(.*[^-\n])\n?---(?:line (\d+) of|while reading) file (.+)$", re.M)
+BIBER_RE = re.compile(r"^.*?\bERROR - (?:BibTeX subsystem: (.+?)(?:_\d+\.utf8)?, line (\d+), )?(.+)$", re.M)
+RUN_RE = re.compile(r"^This is (?!BibTeX)\S*TeX, Version", re.M)  # one run of the engine starts
+WARN_RE = re.compile(r"^(?:LaTeX|Package (?P<package>\S+)|Class (?P<class>\S+)) Warning: "
+                     r"(?P<said>.+?)(?: on input line (?P<line>\d+))?\.?$")
 BOX_RE = re.compile(r"^((?:Over|Under)full \\[hv]box \([^)]*\)) (?:in paragraph|detected|has occurred while "
                     r"\\output is active)?(?: at lines? (\d+))?")
 BRACKET_RE = re.compile(r"[()]")
@@ -82,20 +89,45 @@ def parse_issues(log: str) -> list[LatexIssue]:
         if key not in seen:
             seen.add(key)
             out.append(LatexIssue(posixpath.basename(m.group(1)), int(m.group(2)), m.group(3).strip()))
+    more = [LatexIssue(posixpath.basename(m[3].strip()), int(m[2] or 0), m[1].strip()) for m in BIBTEX_RE.finditer(log)]
+    more += [LatexIssue(posixpath.basename(m[1] or ""), int(m[2] or 0), m[3].strip()) for m in BIBER_RE.finditer(log)]
+    if not out:
+        more += [LatexIssue(posixpath.basename(m[2] or ""), 0, t("backend.latex.build.noEnd") if m[2] else m[1].strip())
+                 for m in BANG_RE.finditer(log)]
+    for i in more:
+        if i not in out:
+            out.append(i)
+    return out
+
+
+def _whole_warnings(log: str) -> list[str]:
+    """The log's lines, a package's warning with its next lines, which start with (package), as one."""
+    out, name = [], ""
+    for raw in log.splitlines():
+        if name and raw.startswith(f"({name})") and raw[len(name) + 2:].strip():
+            out[-1] += " " + raw[len(name) + 2:].strip()
+            continue
+        m = WARN_RE.match(raw)
+        name = (m["package"] or m["class"] or "") if m else ""
+        out.append(raw)
     return out
 
 
 def issues(log: str) -> list[dict]:
-    """Errors first, then warnings and bad boxes, each in the file TeX was reading then."""
+    """Errors first, then the warnings and bad boxes of the last pass (an earlier one lacks what it still had to
+    find out, such as citations), each in the file TeX was reading then."""
     out = [{"file": posixpath.basename(link), "line": 0, "message": said, "level": "error"}
            for link, said in box.refused(log)]
     out += [{**asdict(i), "level": "error"} for i in parse_issues(log)]
     seen, files = set(), []  # what TeX has open, by the brackets in its log
-    for raw in log.splitlines():
-        m = WARN_RE.match(raw) or BOX_RE.match(raw)
+    last = max((m.start() for m in RUN_RE.finditer(log)), default=0)
+    for raw in _whole_warnings(log[last:]):
+        w = WARN_RE.match(raw)
+        m = w or BOX_RE.match(raw)
         if m:
-            level = "warning" if raw.startswith(("LaTeX", "Package", "Class")) else "box"
-            msg, line = m.group(1).strip(), int(m.group(2) or 0)
+            level = "warning" if w else "box"
+            msg, line = (w["said"], w["line"]) if w else m.groups()
+            msg, line = msg.strip(), int(line or 0)
             key = (level, msg, line)
             if key not in seen:
                 seen.add(key)

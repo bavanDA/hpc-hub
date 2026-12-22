@@ -1,7 +1,9 @@
+import contextlib
 import secrets
 import threading
 import time
 
+from ....core import remote
 from ....core.text import message
 from ....latex import pdfdiff
 from ...hub import hub
@@ -22,12 +24,14 @@ def git_pdf(cluster: str, folder: str, main: str, version: str = "", against: st
 
     def run():
         try:
-            res = s.ssh.run(command, timeout=900)
+            res = s.ssh.run(remote.stoppable(command, jid), timeout=900)
             ok = res.returncode == 0
             error = "" if ok else pdfdiff.explain(res.returncode, res.stdout + res.stderr, s.cfg.name,
                                                   against is not None)
         except Exception as e:  # noqa: BLE001 (it goes to the app as the build's end)
             ok, error = False, message(e)
+            with contextlib.suppress(Exception):  # it took too long: end it on the cluster too
+                s.ssh.run(remote.stop_script(jid), timeout=30)
         hub().emit("latex-git-pdf", {"id": jid, "cluster": cluster, "folder": folder, "ok": ok,
                                      "path": p["pdf"] if ok else "", "error": error,
                                      "seconds": round(time.monotonic() - started, 1)})

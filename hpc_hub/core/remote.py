@@ -52,6 +52,23 @@ def _cd(workdir: str) -> str:
     return f"cd {shlex.quote(workdir)}"
 
 
+def stoppable(script: str, token: str) -> str:
+    """script, for stop_script(token) to end on the machine it was sent to. token: hex, new for each."""
+    return f": hpc-hub-run-{token}; {script}; exit $?"  # with exit last, bash stays, and so does its command line
+
+
+def stop_script(token: str) -> str:
+    """Shell that ends what stoppable(token) started, with all it started in turn: asks (TERM), and after 10 seconds
+    ends what is still there. It waits for that, and up to 2 seconds for it to begin."""
+    seen = f"hpc-hub-run-[{token[0]}]{token[1:]}"  # in brackets: this script's own command line doesn't match
+    return (f"all() {{ for c in $(pgrep -P \"$1\"); do echo \"$c\"; all \"$c\"; done; }}; "
+            f"tree() {{ for p in $(pgrep -f '{seen}'); do echo \"$p\"; all \"$p\"; done; }}; "
+            "n=0; while p=$(tree | sort -un); [ -n \"$p\" ] || [ $n -lt 4 ]; do "
+            "if [ -n \"$p\" ] && [ $n -lt 4 ]; then n=4; kill -TERM $p 2>/dev/null; "
+            "elif [ $n -ge 24 ]; then kill -KILL $p 2>/dev/null; break; fi; "
+            "n=$((n+1)); sleep 0.5; done; true")
+
+
 def cd_part(workdir: str) -> str:
     """cd into the working folder. Spaces at either end are taken off only when the folder with them isn't there: a
     folder can be named with a space at its end, and a space can be typed by mistake around one that has none."""

@@ -182,6 +182,12 @@ def porcelain(text: str) -> list[Change]:
     return out
 
 
+def not_yours(said: str) -> None:
+    """Raises when git's message says that it doesn't read this repository because another user owns it."""
+    if "safe.directory" in said:  # in git's hint, in every language
+        raise GitError(t("backend.latex.notYours"))
+
+
 def info(ssh: SshMaster, folder: str) -> RepoInfo:
     m = marks()
     sep, G = m.sep, f"{ENV} git -C {shlex.quote(folder)}"
@@ -193,6 +199,7 @@ def info(ssh: SshMaster, folder: str) -> RepoInfo:
               " 2>/dev/null; true")  # a new repository has no commits yet: no history, not an error
     res = ssh.run(script, timeout=60)
     if res.returncode == 3:
+        not_yours(res.stderr)
         return RepoInfo()
     if res.returncode != 0:
         raise GitError(res.stderr.strip() or t("backend.latex.gitFailed"))

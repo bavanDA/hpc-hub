@@ -4,7 +4,7 @@ import shlex
 
 from ...core.ssh import SshMaster
 from ...core.text import t
-from ..git import ENV, GitError
+from ..git import ENV, GitError, not_yours
 from ..git_shell import SKIP, g, marks
 from .commits import numstat
 
@@ -23,7 +23,7 @@ def state(ssh: SshMaster, folder: str) -> dict:
         f"r=$({G} symbolic-ref -q HEAD) && {G} for-each-ref --format='%(upstream:short)' \"$r\"",
         f"{G} rev-list --left-right --count 'HEAD...@{{u}}' 2>/dev/null",
         f"stat -c %Y \"$({G} rev-parse --absolute-git-dir)/FETCH_HEAD\" 2>/dev/null",
-        f"{G} config user.name; {G} config user.email; id -un",
+        f"{G} config user.name || echo; {G} config user.email || echo; id -un",
         f"{G} diff HEAD --numstat -z --no-color -- . {SKIP} 2>/dev/null",
         f"cd {q} && {ENV} git ls-files -z -o --exclude-standard -- . {SKIP} | head -z -n 300 | "
         "while IFS= read -r -d '' f; do printf '%s\\t%s\\0' \"$(wc -l < \"$f\" 2>/dev/null || echo 0)\" \"$f\"; done",
@@ -34,6 +34,7 @@ def state(ssh: SshMaster, folder: str) -> dict:
     ]) + "; true"
     res = ssh.run(script, timeout=60)
     if res.returncode == 3:
+        not_yours(res.stderr)
         return {"root": ""}
     if res.returncode != 0:
         raise GitError(res.stderr.strip() or t("backend.latex.gitFailed"))

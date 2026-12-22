@@ -1,5 +1,6 @@
 """PDFs of other versions, built in a throwaway worktree under .git so your files are never touched."""
 
+import hashlib
 import posixpath
 import shlex
 
@@ -12,6 +13,10 @@ from .git import ENV
 from .git_shell import g, marks, rev, run
 
 NO_LATEXDIFF = 7  # the script's exit code when latexdiff is missing
+# files a paper may use though git ignores them (figures a script makes), at most this much of them
+USED = ("pdf", "png", "jpg", "jpeg", "eps", "mps", "tex", "tikz", "pgf", "bib", "bst", "sty", "cls", "csv",
+        "dat", "txt")
+USED_FILE, USED_ALL = 50_000_000, 500_000_000
 
 
 def where(ssh: SshMaster, folder: str, main: str) -> dict:
@@ -32,6 +37,16 @@ def tree_of(ssh: SshMaster, folder: str, version: str) -> tuple[str, str]:
     return out[0], out[1]
 
 
+def ignored(root: str, main: str, then: str) -> str:
+    """Shell that lists such files from the repository's top, NUL after each, but for the paper's own PDF. then: Perl
+    for each, $_ its path and @s its stat."""
+    globs = " ".join(shlex.quote(f":(top,icase,glob)**/*.{e}") for e in USED)
+    perl = (f"chomp; next if $_ eq $ENV{{OWN}}; my @s = stat; next if !-f _ || $s[7] > {USED_FILE} || "
+            f"($n += $s[7]) > {USED_ALL}; {then}")
+    return (f"(cd {shlex.quote(root)} && {ENV} git ls-files -z -o -i --exclude-standard -- {globs} | "
+            f"OWN={shlex.quote(posixpath.splitext(main)[0] + '.pdf')} perl -0 -ne {shlex.quote(perl)})")
+
+
 def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | None, s: LatexSettings) -> dict:
     """What to build: {pdf (where it is kept), cached, script}. against None: version's own PDF; otherwise
     latexdiff from `against` to `version` ("" = the files now)."""
@@ -39,7 +54,10 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
     cache = posixpath.join(w["git_dir"], "hpc-hub", "pdf")
     new_commit, new_tree = tree_of(ssh, folder, version)
     old_commit, old_tree = tree_of(ssh, folder, against) if against is not None else ("", "")
-    key = f"diff-{old_tree[:12]}-{new_tree[:12]}" if against is not None else new_tree[:16]
+    # what else makes the PDF another one
+    seen = "" if version else run(ssh, ignored(w["root"], w["main"], 'print "$_ $s[7] $s[9]\\0"') + " | cksum")
+    how = hashlib.sha256("\0".join((w["main"], s.engine, s.setup, seen)).encode()).hexdigest()[:12]
+    key = (f"diff-{old_tree[:12]}-{new_tree[:12]}" if against is not None else new_tree[:16]) + f"-{how}"
     pdf = posixpath.join(cache, key + ".pdf")
     if ssh.run(f"test -s {shlex.quote(pdf)}", timeout=30).returncode == 0:
         return {"pdf": pdf, "cached": True, "script": ""}
@@ -65,7 +83,9 @@ def plan(ssh: SshMaster, folder: str, main: str, version: str, against: str | No
     body = (f"export {ENV}; trap {shlex.quote(clean)} EXIT; mkdir -p {shlex.quote(cache)} && "
             f"rm -rf {shlex.quote(new_wt)} {shlex.quote(old_wt)} && "
             f"git -C {root} worktree add -f --detach -q {shlex.quote(new_wt)} {shlex.quote(new_commit)} && "
-            f"{box.folder_in(new_wt, main_dir)} && {prep}{build} && "
+            + ("" if version else f"{{ {ignored(w['root'], w['main'], 'print qq($_\\0)')} | "
+               f"tar -C {root} -chf - --null -T - | tar -C {shlex.quote(new_wt)} -xf -; }} 2>/dev/null; ")
+            + f"{box.folder_in(new_wt, main_dir)} && {prep}{build} && "
             f"cp {shlex.quote(posixpath.join(work, base + '.pdf'))} {shlex.quote(pdf)} && "
             f"{{ cp {shlex.quote(posixpath.join(work, base + '.synctex.gz'))} "
             f"{shlex.quote(pdf[:-4] + '.synctex.gz')} 2>/dev/null; true; }}")
@@ -80,6 +100,9 @@ def explain(code: int, output: str, cluster: str, diff: bool) -> Text:
     issues = latex.parse_issues(output)
     if issues:
         i = issues[0]
+        if not i.line:
+            return (t("backend.latex.versionPdf.diffFailedWith", error=i.message) if diff
+                    else t("backend.latex.versionPdf.versionFailedWith", error=i.message))
         if diff:
             return t("backend.latex.versionPdf.diffFailedAt", file=i.file, line=i.line, error=i.message)
         return t("backend.latex.versionPdf.versionFailedAt", file=i.file, line=i.line, error=i.message)

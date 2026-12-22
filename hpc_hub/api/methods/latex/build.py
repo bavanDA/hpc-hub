@@ -3,9 +3,10 @@ import shlex
 import subprocess
 import threading
 import time
+from collections import deque
 from dataclasses import asdict, dataclass, field
 
-from ....core import applog, ssh_bridge
+from ....core import applog, remote, ssh_bridge
 from ....core.config import LATEX_ENGINES
 from ....core.paths import no_window
 from ....core.text import t
@@ -28,7 +29,7 @@ class Build:
     cluster: str
     main: str
     started: float = field(default_factory=time.monotonic)
-    log: list[str] = field(default_factory=list)
+    log: deque[str] = field(default_factory=deque)
     proc: subprocess.Popen | None = None
     stopped: bool = False
 
@@ -66,7 +67,7 @@ def build(cluster: str, main: str) -> dict:
         if any(x.cluster == cluster and x.main == main for x in _builds.values()):
             raise RuntimeError(t("backend.latex.build.buildingAlready"))
         _builds[b.id] = b
-    argv = s.ssh.argv(command)
+    argv = s.ssh.argv(remote.stoppable(command, b.id))
     b.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace", bufsize=1, env=ssh_bridge.env_for(argv),
                               **no_window())
@@ -77,9 +78,10 @@ def build(cluster: str, main: str) -> dict:
 def _stream_log(b: Build) -> int:
     h, pending, last, size = hub(), [], 0.0, 0
     for line in b.proc.stdout:
-        if size < LOG_LIMIT:
-            b.log.append(line)
-            size += len(line)
+        b.log.append(line)
+        size += len(line)
+        while size > LOG_LIMIT:  # its end is what counts: the last pass, the error
+            size -= len(b.log.popleft())
         pending.append(line)
         if time.monotonic() - last > LOG_EVERY:
             h.emit("latex-log", {"id": b.id, "text": "".join(pending)})
@@ -112,7 +114,14 @@ def _watch(b: Build) -> None:
 
 
 def _kill(b: Build) -> None:
+    """Ends the build on the cluster (ending only the local ssh leaves it running there), then the local ssh."""
     b.stopped = True
+    try:
+        if b.proc and b.proc.poll() is None:
+            hub().connected(b.cluster).ssh.run(remote.stop_script(b.id), timeout=30)
+            b.proc.wait(5)
+    except Exception as e:  # noqa: BLE001 - not connected any more, or it didn't end in time
+        applog.note(f"latex: the build of {b.main} may still run on the cluster: {e}")
     if b.proc and b.proc.poll() is None:
         b.proc.terminate()
 
@@ -121,5 +130,6 @@ def _kill(b: Build) -> None:
 def stop(id: str) -> None:  # noqa: A002 - the contract's name
     with _lock:
         b = _builds.get(id)
-    if b:
-        _kill(b)
+    if b and not b.stopped:
+        b.stopped = True
+        threading.Thread(target=_kill, args=(b,), daemon=True, name=f"latex-stop-{b.id}").start()
