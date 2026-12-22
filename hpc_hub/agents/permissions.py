@@ -238,6 +238,7 @@ def _write(path: str, text: str, mode: str = "") -> str:
 # sha256 of every guard_files/trash HPC Hub has had, the one here first: only a file that is exactly one of these is
 # HPC Hub's to replace. Change the file, put its new sum first and keep the others (tests/agents/test_own_trash.py)
 TRASH_SUMS = (
+    "7af78678b16a942e34cf3eac8351251940d423e811cc215fe0f368f133744ea0",
     "236a313e352adea773f61a30ddfe1db9f98cde3bcfa3f3ca974d43b1ded86b8c",
     "d58dac6136722557ae0a492fc477254b1339f856bcc0cf5612ba75b19b8b42d2",
     "d9b75ca38f00daa5d61c38cdedb4a282366a874fff8893955030b6e7486d4fd1",

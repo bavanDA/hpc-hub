@@ -2,12 +2,14 @@
 settings file (its allow rules are for chats, where you see each command) and without the project's (a cloned project
 brings its own), so what must still hold is handed over here.
 
-python3 -I headless.py run [pid]    in the folder the agent works in: makes a private folder (0700) under
+python3 -I headless.py run [pid] [no-trash]
+                                    in the folder the agent works in: makes a private folder (0700) under
                                     ~/.hpc-hub/claude-runs with settings.json and instructions.md, and prints its path.
                                     pid: the shell that runs the agent, and takes the folder away as it ends.
                                     settings.json is yours (hooks, deny and ask rules, sign-in, proxy, model, ...)
                                     without what lets Claude do more, plus the project's deny and ask rules, which only
-                                    take away. instructions.md is the text of the CLAUDE.md files Claude would read.
+                                    take away, and home_rules. instructions.md is the text of the
+                                    CLAUDE.md files Claude would read.
 python3 -I headless.py sign-in      prints only the part of your settings that signs Claude in (the paper assistant)
 
 Exit 1 with the reason on stderr when your settings.json is there but can't be read, or has a hook, a rule list or a
@@ -37,6 +39,13 @@ KEEP_DAYS = 7
 TRASH = ""  # HPC Hub's own trash command, put in by ask_all.py
 GUARD = "~/.claude/hooks/guard.py"
 GUARD_COMMAND = "python3 -I " + GUARD
+# in your home folder: what runs, or says what may run, without anyone being asked; and names that count once made
+KEPT = (".hpc-hub", ".local/bin", ".claude", ".codex", ".ssh", ".config/autostart", ".config/systemd", ".config/git")
+DOTS = [".config", ".local", ".ssh", ".claude", ".codex", ".cursor", ".gemini", ".agents", ".gitconfig", ".profile",
+        ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".zshrc", ".zshenv", ".zprofile",
+        ".zlogin", ".cshrc", ".tcshrc", ".login", ".vimrc", ".emacs", ".tmux.conf", ".condarc", ".Rprofile"]
+HUB = ["agent-tasks", "agents", "ask-runs", "asks", "backup", "claude-runs", "desktop", "mailbox", "paper-agent",
+       "projects.json", "runs", "schedules", "size", "skill-repos", "workspace.json"]  # in ~/.hpc-hub
 SIGN_IN = ("env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "forceLoginMethod",
            "forceLoginOrgUUID", "proxyAuthHelper", "modelOverrides")
 # what lets Claude do more or loads what these runs leave out: the mode and the allow list come on the command line,
@@ -192,10 +201,65 @@ def settings_for(cwd):
         kept[key] = sorted(set(found), key=found.index)
     out["permissions"] = kept
     out["hooks"] = with_guard(hooks_of(mine))
+    answers = os.environ.get("OUT")  # exported only where the agent is told to write its answer there
+    kept["deny"] += home_rules(cwd, answers and os.path.realpath(answers), out)
     sandbox = sandbox_of(mine.get("sandbox"), root)
     if sandbox is not None:
         out["sandbox"] = sandbox
     return out
+
+
+def names_in(folder):
+    try:
+        return os.listdir(folder)
+    except OSError:  # quiet: not there: nothing in it
+        return []
+
+
+def programs(settings):
+    """Files that run later by a setting of yours: your command folders, what your hooks and sign-in name, git's hooks
+    folder, and dotfiles that are kept elsewhere."""
+    found = [p for p in os.environ.get("PATH", "").split(":") if os.path.isabs(p)]
+    for folder in ("", ".config", ".claude", ".codex", ".ssh", ".local"):
+        at = os.path.join(os.path.expanduser("~"), folder)
+        found += [os.path.join(at, n) for n in names_in(at) if (folder or n[0] == ".")
+                  and os.path.islink(os.path.join(at, n))]
+    texts = [settings[k] for k in TEXTS if k in settings] + [
+        h["command"] for entries in settings["hooks"].values() for e in entries for h in e["hooks"] if "command" in h]
+    for word in re.split(r"[\s;&|()<>`\"'=,]+", " ".join(texts)):
+        p = os.path.expanduser(re.sub(r"^\$(HOME|\{HOME\})(?=/)", "~", word))
+        found += [p] if "/" in p and os.path.isfile(p) else []
+    hooks = lines_of(["git", "config", "--global", "--path", "core.hooksPath"])
+    found += [hooks[1].strip()] if hooks and hooks[0] == 0 else []
+    return [os.path.realpath(p) for p in found if p]
+
+
+def spelled(path):
+    """The path as a rule spells it: from the top (//), what is special in a pattern taken as it is."""
+    return "/" + re.sub(r"([\\*?\[\]!#])", r"\\\1", path.rstrip("/"))
+
+
+def home_rules(cwd, out, settings):
+    """Deny rules for what is run later, or says what may run, without anyone being asked, where the run's folder
+    holds it: in a run in your home folder everything there whose name starts with a dot. out: the folder for the
+    answers, which may lie in one of those. It stays open, but for what HPC Hub has put in it."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    way = os.path.relpath(out, home).split("/") if out and within(out, home) else []
+    way = way if way and way[0].startswith(".") else []
+    above, paths, at = cwd == home or within(home, cwd), set(), home
+    for name in way if above else []:  # no rule can leave one folder out: its neighbours are named instead
+        names = [n for n in names_in(at) if n[0] == "."] + DOTS if at == home else names_in(at) + HUB
+        paths.update(os.path.join(at, n) for n in names if n != name)
+        at = os.path.join(at, name)
+    if not above:
+        paths.update(p for p in (os.path.join(home, n) for n in KEPT) if cwd == p or within(p, cwd))
+    if way and way[0] == ".hpc-hub":
+        paths.update(os.path.join(out, n) for n in names_in(out) if n not in ("proposed", "opts"))
+    paths.update(p for p in programs(settings) if within(p, cwd) and not (out and (p == out or within(out, p))))
+    # rules ignore case, and claude.md is Claude's answer in Ask all: only then not CLAUDE.md in every folder below
+    texts = [spelled(cwd) + "/CLAUDE.md"] + ([] if out and within(out, cwd) else [spelled(cwd) + "/**/CLAUDE.md"])
+    return ["Edit(%s)" % p for p in (["~/.*/**"] if above and not way else [])
+            + ["%s/**" % spelled(p) for p in sorted(paths) if "\n" not in p] + (texts if "\n" not in cwd else [])]
 
 
 def within(real, folder):
@@ -370,7 +434,7 @@ def safe(settings):
     return out
 
 
-def make(cwd, pid):
+def make(cwd, pid, may_trash=True):
     settings = settings_for(cwd)
     runs = os.path.expanduser(RUNS)
     private(os.path.dirname(runs))
@@ -380,7 +444,7 @@ def make(cwd, pid):
             shutil.rmtree(os.path.join(runs, n), ignore_errors=True)
     folder = tempfile.mkdtemp(dir=runs)
     trash = os.path.join(folder, "trash")
-    if trash_on() and re.match(r"[\w./-]+$", trash):  # a rule can't hold another path
+    if may_trash and trash_on() and re.match(r"[\w./-]+$", trash):  # a rule can't hold another path
         write(trash, TRASH)
         os.chmod(trash, 0o500)
     else:
@@ -422,7 +486,7 @@ def main(argv):
                               and isinstance(mine[k], dict if k == "env" else str if k in TEXTS else object)}))
         else:
             pid = argv[2] if len(argv) > 2 and argv[2].isdigit() else str(os.getppid())
-            print(make(os.path.realpath(os.getcwd()), pid))
+            print(make(os.path.realpath(os.getcwd()), pid, "no-trash" not in argv))
     except (Stop, OSError, ValueError, RecursionError) as e:
         sys.stderr.write("HPC Hub did not start the agent: %s.\n" % e)
         return 1

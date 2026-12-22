@@ -93,10 +93,12 @@ _KEPT = ('import json,os,re,sys\n'
          'print(",".join("Bash(%s:*)"%c for c in ok))')
 HEADLESS_TOOLS = (f'"$(python3 -I -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))} '
                   '"$hpchub_own"/trash)"')
-AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
+AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
                ".codex", ".codex/**", ".cursor", ".cursor/**", ".cursorrules", ".agents", ".agents/**", "GEMINI.md",
                ".gemini", ".gemini/**", ".git", ".git/**")
-HEADLESS_DENIED = tuple(f"Edit(./{p})" for p in AGENT_FILES)  # an Edit rule keeps Write out too
+# an Edit rule keeps Write out too; **/: there and in every folder below. headless.py adds CLAUDE.md and those of
+# your home folder
+HEADLESS_DENIED = tuple(f"Edit({at}/{p})" for at in (".", "**") for p in AGENT_FILES)
 HEADLESS_FILE = OWN_FOLDER_FILE.with_name("headless.py")
 HEADLESS_SETUP = _python(HEADLESS_FILE, TRASH=(permissions.FILES / "trash").read_text(encoding="utf-8"))
 _OWN = '"$hpchub_own"'  # the private folder headless.py made: settings.json, and instructions.md when there are any
@@ -111,11 +113,13 @@ _UNSAFE = ("HPC Hub did not start the agent: this Claude can not be asked whethe
            "Claude may leave out your deny rules: ")
 
 
-def _start(base: str) -> str:
+def _start(base: str, trash: bool) -> str:
     """Up to Claude itself: its private folder, and Claude asked (no prompt, so no API request) if it loads the file."""
     ask = (f"{base} -p --setting-sources '' --strict-mcp-config --no-session-persistence --input-format stream-json "
            f'--output-format stream-json --verbose --settings {_OWN}/"$1".json </dev/null >/dev/null 2>&1')
-    return (f"hpchub_own=$({HEADLESS_SETUP} run $$) && ( trap 'rm -rf {_OWN}' EXIT; trap 'exit 143' HUP INT TERM; "
+    run = "run $$" if trash else "run $$ no-trash"
+    return (f"hpchub_own=$({HEADLESS_SETUP} {run}) && "
+            f"( trap 'rm -rf {_OWN}' EXIT; trap 'exit 143' HUP INT TERM; "
             f'export HPCHUB_TRASH_ONLY="$PWD"; hpchub_text=; echo {shlex.quote(_NOT_KEPT)} >&2; '
             f'[ ! -f {_OWN}/instructions.md ] || hpchub_text={_OWN}/instructions.md; hpchub_set=settings; '
             f'hpchub_loads() {{ {ask}; [ -e {_OWN}/"$1".ran ]; }}; '
@@ -154,8 +158,9 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
         alone = ["--setting-sources", "''", "--strict-mcp-config", "--settings", f'{_OWN}/"$hpchub_set".json',
                  "--allowedTools", HEADLESS_TOOLS if tools is None else shlex.quote(tools),
                  "--disallowedTools", shlex.quote(",".join((*denied, *HEADLESS_DENIED)))]
+        trash = tools is None and "Bash" not in denied
         line = " ".join([base, "-p", *alone, "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, *_TEXT, stdin])
-        return "{ " + CLAUDE_NOTE_SET + _start(base) + line + " ); }"
+        return "{ " + CLAUDE_NOTE_SET + _start(base, trash) + line + " ); }"
     if agent is CURSOR:
         args = ["-p", "--trust", "--add-dir", '"$OUT"']
     else:
