@@ -346,8 +346,8 @@ def test_starting_screen_is_not_ready():
     assert not s["ready"] and not s["box"]
 
 
-def test_login_method_screen_is_sign_in_and_uses_enter_keys():
-    """agy's login selector ignores digit keys and needs Enter (move:+N), and Chat view switches to Terminal."""
+def test_login_method_screen_is_sign_in():
+    """The Chat view switches to the terminal for agy's login selector."""
     raw = "\n".join([
         "Welcome to the Antigravity CLI. You are currently not signed in.",
         "",
@@ -360,10 +360,7 @@ def test_login_method_screen_is_sign_in_and_uses_enter_keys():
     s = chat_agy.parse_screen(raw)
     ask = s["ask"]
     assert ask and ask["signIn"] is True
-    assert [(o["key"], o["label"]) for o in ask["options"]] == [
-        ("move:+0", "Continue with Google"),
-        ("move:+1", "Use enterprise SSO"),
-    ]
+    assert ask["options"] == [] and not s["box"]
 
 
 def test_oauth_url_and_onboarding_screens_trigger_sign_in():

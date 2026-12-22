@@ -27,7 +27,7 @@ import time
 
 from ..core.ssh import SshMaster
 from ..core.text import t
-from . import chat_ask, chat_view, codex_where
+from . import chat_ask, chat_forms, chat_view, codex_where
 
 NAME = "ChatGPT"
 MODES = False  # Codex has no Shift+Tab permission modes for chat.mode to switch
@@ -485,15 +485,12 @@ def events(lines: list[dict]) -> list[dict]:
 # › on the picked choice, and "Press enter to confirm or esc to cancel" under it.
 
 TERMINAL_CODES = chat_view.TERMINAL_CODES
-CHOICE = re.compile(r"^\s*(›\s*)?(\d{1,2})\.\s+(\S.*?)\s*$")
 COMPOSER = re.compile(r"^› ?")
 # Codex 0.172's own menus say "enter select · esc back" (/model) and "enter continue · esc skip" (its update offer)
 MENU_HINTS = ("enter to confirm", "esc to cancel", "press enter", "enter to continue", "to select", "enter to submit",
               "enter select", "esc back", "enter default", "enter continue", "esc skip")
-MORE = {"↓", "↑"}  # a list longer than the pane: Codex marks that it scrolls
 # the footer under the box: "GPT-6-Astra medium · ~/survey", the model and reasoning level in use
 USING = re.compile(r"^\s*(\S.*?) (minimal|low|medium|high|extra high|xhigh|max|ultra) · ", re.I)
-BOTTOM = 40  # rows from the bottom a question or the input box is looked for in
 
 
 def _dim(raw_row: str) -> bool:
@@ -505,43 +502,15 @@ def _dim(raw_row: str) -> bool:
     return "2" in params or "90" in params
 
 
-# what Codex asks before it does something, at the pane's edge: the command under it is indented further
-OPENS = re.compile(r"^ {0,2}(would you like to (run|make|grant|allow|apply)|do you want to approve|allow )", re.I)
-
-
-def _choices(lines: list[str]) -> tuple[list[dict], int | None, int]:
-    """A numbered list near the bottom with › on one choice and a hint under it (enter to confirm, esc to cancel),
-    as {key: move:+N, label}, the row it starts at and the one after it. N rows down (or up)
-    from the picked one, then Enter. Your own message in the history ("› 1. fix the plot") has no hint under it."""
-    start = max(0, len(lines) - BOTTOM)
-    rows = lines[start:]
-    for i in range(len(rows) - 1, -1, -1):
-        m = CHOICE.match(rows[i])
-        if not m or m.group(2) != "1":
-            continue
-        found, picked, j = [], None, i
-        column = m.start(2)  # all its numbers stand in it: "1. ..." in a choice's wrapped text doesn't
-        while j < len(rows):
-            m = CHOICE.match(rows[j])
-            if m and int(m.group(2)) == len(found) + 1 and m.end(2) == column + 1:
-                if m.group(1):
-                    picked = len(found)
-                found.append(m.group(3))
-            elif rows[j].startswith("    ") and found and rows[j].strip():  # a choice's text going on
-                found[-1] += " " + rows[j].strip()
-            elif rows[j].strip() in MORE:  # more choices below or above: the hint is under this
-                pass
-            elif rows[j].strip():
-                break
-            j += 1
-        under = " ".join(rows[j:j + 3]).lower()
-        if len(found) < 2 or picked is None or not any(h in under for h in MENU_HINTS):
-            continue
-        # "GPT-6.2-Sol            Fast, go-to model ..." (a name and its note in columns): "GPT-6.2-Sol · Fast, ..."
-        options = [{"key": f"move:{n - picked:+d}", "label": re.sub(r"\s{2,}", " · ", label)}
-                   for n, label in enumerate(found)]
-        return options, start + i, start + j
-    return [], None, 0
+def _asks(lines: list[str]) -> bool:
+    """Is a question up where the input box was? Its marked choice ("› 1. Yes, proceed (y)") has no footer under it,
+    as the box does, or the hints of a menu."""
+    at = max((i for i, ln in enumerate(lines) if re.match(r"^\s*›\s*\d{1,2}\.\s", ln)), default=-1)
+    if at < 0:
+        return False
+    under = lines[at + 1:]
+    return any(h in ln.lower() for ln in under[-4:] for h in MENU_HINTS) or not any(
+        USING.match(ln) or COMPOSER.match(ln) or "? for shortcuts" in ln for ln in under)
 
 
 def _box(lines: list[str], raw: list[str]) -> tuple[bool, str]:
@@ -577,30 +546,14 @@ def parse_screen(text: str, working: bool = False) -> dict:
         raw.pop()
     tail = "\n".join(lines[-12:]).lower()
     busy = working or "esc to interrupt" in tail
-    options, first, end = _choices(lines)
     ask = None
-    if options and first is not None:
-        # a long command pushes the question off the 15 rows above its choices, or off the pane: look for its opening
-        # words over all of the pane, and say so when they aren't there (cut)
-        # (the topmost since Codex's last step, with an empty row above: its reason may hold such words too)
-        since = next((k for k in range(first - 1, -1, -1) if lines[k].startswith(("• ", "› ", "─"))), -1)
-        opens = next((k for k in range(since + 1, first)
-                      if OPENS.match(lines[k]) and (k == 0 or not lines[k - 1])), None)
-        top = opens if opens is not None else max(0, first - 15)
-        above = [ln.strip() for ln in lines[top:first]]
-        above = [ln for ln in above if ln]
-        q = next((k for k in range(len(above) - 1, -1, -1) if above[k].endswith("?")), None)
-        if opens is not None:
-            q = next((k for k in range(len(above)) if above[k].endswith("?")), 0)
-        fallback = t("backend.chat.waitingChoice", agent="ChatGPT")
-        question = " ".join(above[:q + 1]) if opens is not None else above[q] if q is not None \
-            else (above[-1] if above else fallback)
-        detail = "\n".join(above[q + 1:] if q is not None else above[:-1])
-        ask = {"question": question, "detail": detail, "options": options,
-               "permission": question.lower().startswith(("would you like", "allow", "do you want", "approve")),
-               "rows": chat_ask.rows_of(lines[top:end]), "pane": chat_ask.rows_of(lines[top:])}
-        if chat_ask.trimmed(detail) if opens is not None else q is None and first >= 15 or ask["permission"]:
-            ask.update(cut=-1, permission=True)
+    if form := chat_forms.codex(lines):
+        # "GPT-6.2-Sol            Fast, go-to model ..." (a name and its note in columns): "GPT-6.2-Sol · Fast, ..."
+        options = [{**o, "label": re.sub(r"\s{2,}", " · ", o["label"])} for o in form.options(numbered=False)]
+        ask = {"question": lines[form.asked].strip(), "detail": "", "options": options, "permission": False,
+               "rows": chat_ask.rows_of(lines[form.asked:form.end]), "pane": chat_ask.rows_of(lines[form.asked:])}
+    elif _asks(lines):
+        ask = chat_view.waiting("ChatGPT", lines)
     up, draft = _box(lines, raw) if not ask else (False, "")
     if not up and not busy and _signing_in(lines):
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="ChatGPT"), "detail": "", "options": [],

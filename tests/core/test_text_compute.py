@@ -99,7 +99,7 @@ def test_chat_notes_and_questions_come_by_key():
     assert said(got[0]["text"]) == {"$t": "backend.chat.compacted", "en": "The conversation was compacted"}
     screen = chat_view.parse_screen("\n".join(["Security notes:", "  Claude can make mistakes",
                                                "Press Enter to continue"]))
-    assert said(screen["ask"]["options"][0]["label"])["$t"] == "backend.chat.continue"
+    assert said(screen["ask"]["question"])["$t"] == "backend.chat.menuOpen"
 
 
 def test_schedules_say_when_and_what_to_fix_by_key():

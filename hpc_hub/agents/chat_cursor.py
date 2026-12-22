@@ -21,7 +21,7 @@ written in the last few seconds wait for the next read (READ_HOLD), so a message
 a new Grok Build chat with --session-id <a new id> (catalog.command), so the tab finds it the same way.
 
 What waits on you (Cursor's "Run this command?", the workspace trust question) isn't in the file: it is read from
-the pane's screen (parse_screen) and answered with the keys Cursor names beside each choice."""
+the pane's screen (parse_screen), and the terminal answers it."""
 
 import base64
 import json
@@ -31,7 +31,7 @@ import shlex
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
-from . import chat_ask, chat_view
+from . import chat_forms, chat_view
 
 NAME = "Cursor"
 MODES = False  # Cursor's Shift+Tab goes Agent, Plan, Debug, Ask: not Claude's modes for chat.mode to switch
@@ -490,25 +490,6 @@ PROMPT = re.compile(r"^\s*→ ?")
 BUSY = "ctrl+c to stop"  # at the right of the box while Cursor works
 # what an empty box shows, dim: told apart by its style, or in plain text by these words
 HINTS = ("Plan, search, build anything", "Add a follow-up", "Tell the agent what to do instead")
-# a choice with the key Cursor names for it: "→ Run (once) (y)", "Skip & tell the agent what to do instead (esc or n)"
-CHOICE = re.compile(r"^(\s*)(?:→\s+)?(\S.*?)\s+\(([^()]+)\)\s*$")
-UNDER = 3  # rows under a question's choices at most (a hint, its frame)
-BRACKET = re.compile(r"^[\s│]*(?:▶\s*)?\[(\w)\]\s+(.+?)\s*│?\s*$")  # "▶ [a] Trust this workspace"
-FRAME = " │|─╭╮╰╯┌┐└┘"
-RULE = re.compile(r"^─{20,}$")  # the line over a question, at the pane's edge: a line in a command is indented
-FRAMED = re.compile(r"^\s*[╭┌]─{20,}[╮┐]\s*$")  # or its frame's top, when its choices stand in the frame too
-
-
-def _hint_key(hint: str) -> str:
-    """The key the view presses for Cursor's "(y)", "(tab)", "(shift+tab)", "(esc or n)"; "" for none it knows."""
-    for word in (w.strip() for w in reversed(re.split(r"\bor\b|/|,", hint.lower()))):
-        if re.fullmatch(r"[a-z0-9]", word):
-            return word
-        if word in ("tab", "enter"):
-            return word
-        if word == "shift+tab":
-            return "btab"
-    return ""
 
 
 def _dim_text(raw_row: str) -> bool:
@@ -566,47 +547,10 @@ def _draft(lines: list[str], raw: list[str], where: tuple[int, int]) -> str:
     return text
 
 
-def _choices(lines: list[str]) -> tuple[list[dict], int | None]:
-    """A question's choices at the bottom of the screen: a column of "label (key)" with → on the picked one, or
-    "[a] Trust this workspace" with ▶. [{key, label}] and the row of the first."""
-    bottom = lines[-30:]
-    start = len(lines) - len(bottom)
-    for i in range(len(bottom) - 1, -1, -1):
-        ln = bottom[i]
-        if "→" not in ln and "▶" not in ln:
-            continue
-        group = BRACKET if BRACKET.match(ln) else CHOICE
-        if not group.match(ln):
-            continue
-        part = 1 if group is BRACKET else 2
-
-        def mine(j: int) -> bool:  # a choice stands in the picked one's column: the row above may be the command's
-            m = group.match(bottom[j])
-            return bool(m) and m.start(part) == group.match(ln).start(part)
-        top = i
-        while top > 0 and mine(top - 1):
-            top -= 1
-        end = i + 1
-        while end < len(bottom) and mine(end):
-            end += 1
-        if end - top < 2 or sum(1 for x in bottom[end:] if x.strip(FRAME)) > UNDER:
-            continue
-        options = []
-        for j in range(top, end):
-            m = group.match(bottom[j])
-            if group is BRACKET:
-                options.append({"key": m.group(1).lower(), "label": m.group(2).strip()})
-            else:
-                key = _hint_key(m.group(3)) or f"move:{j - i:+d}"
-                options.append({"key": key, "label": m.group(2).strip()})
-        return options, start + top
-    return [], None
-
-
 def parse_screen(text: str) -> dict:
     """The pane (with its styles, or as plain text), in the shape chat_view.parse_screen gives for Claude: busy
-    (Cursor is working), mode (plan when Cursor says Plan under its box, else ask), ask (a question with its
-    choices), ready (its input box is up), box (typing goes into it) and draft (what is in that box, not sent)."""
+    (Cursor is working), mode (plan when Cursor says Plan under its box, else ask), ask (a question is up, for the
+    terminal), ready (its input box is up), box (typing goes into it) and draft (what is in that box, not sent)."""
     raw = text.splitlines()
     lines = [TERMINAL_CODES.sub("", ln).rstrip() for ln in raw]
     while lines and not lines[-1].strip():
@@ -614,23 +558,9 @@ def parse_screen(text: str) -> dict:
         raw.pop()
     where = _box(lines)
     ask = None
-    options, first = _choices(lines)
-    if len(options) >= 2 and first is not None and (where is None or first > where[1]):
-        edge = FRAMED if lines[first].lstrip().startswith("│") else RULE
-        rule = max((k for k, ln in enumerate(lines[:first]) if edge.match(ln)), default=-1)  # the question is under it
-        top = rule + 1 if rule >= 0 else max(0, first - 14)
-        above = [ln.strip(FRAME) for ln in lines[top:first]]
-        above = [ln for ln in above if ln]
-        q = next((k for k in range(len(above) - 1, -1, -1) if above[k].endswith("?")), None)
-        fallback = t("backend.chat.waitingChoice", agent="Cursor")
-        question = above[q] if q is not None else (above[-1] if above else fallback)
-        rest = above[:q] + above[q + 1:] if q is not None else above[:-1]
-        detail = "\n".join(rest)
-        ask = {"question": question, "detail": detail, "options": options,
-               "permission": not any(o["label"].lower().startswith("trust") for o in options),
-               "rows": chat_ask.rows_of(lines[top:first + len(options)]), "pane": chat_ask.rows_of(lines[top:])}
-        if ask["permission"] and (rule < 0 or chat_ask.trimmed(detail)):
-            ask["cut"] = -1  # it starts above the pane, or Cursor left some of it out
+    # no screen of its questions has been captured, so the view knows no form of them: the terminal answers
+    if chat_forms.waits(lines[where[1] + 1:] if where else lines[-30:]):
+        ask = chat_view.waiting("Cursor", lines)
     up = where is not None and ask is None
     if not up and _signing_in(lines):
         ask = {**(ask or {"question": t("backend.chat.signIn", agent="Cursor"), "detail": "", "options": [],

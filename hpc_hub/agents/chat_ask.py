@@ -24,7 +24,6 @@ from ..terminals import tmux
 
 MARK = re.compile(r"^([\s│|]*)[❯›→▶>](?=\s)")  # the picked choice: where it is says nothing about what is asked
 CHANGED = "hpchub: the screen shows something else"  # what guarded() says when the rows are gone
-MORE_ABOVE = re.compile(r"^\s*↑ (\d+) more lines?\s*$")
 LOOK_EVERY = 10.0  # seconds the text found for a cut question is kept (an answer always looks again)
 CALLS_TAIL = 8_000_000  # bytes of Claude's file read back for the call that waits
 WHOLE_MAX = 200_000  # characters shown at most; a longer one is said to be cut

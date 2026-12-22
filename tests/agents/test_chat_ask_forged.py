@@ -2,6 +2,7 @@
 buttons come only from where the agent's program puts them, and what could be read two ways is said to be cut. Screens
 in the shape of Claude Code 2.1.355's (see test_chat_ask.py), with rows in them that look like parts of a question."""
 
+import re
 import subprocess
 
 import pytest
@@ -107,15 +108,8 @@ def test_unsandboxed_flag(cluster):
     assert a["cut"] or "andbox" in a["detail"]
 
 
-def test_cursor_rule_in_command():
-    rows = [RULE, " $  delete-all ~/data", " " + "─" * 30, " echo ok", " Run this command?", "  → Run (once) (y)",
-            "    Skip (esc or n)"]
-    a = chat_cursor.parse_screen("\n".join(rows))["ask"]
-    assert "delete-all" in a["detail"] or a.get("cut")
-
-
 def test_agy_rule_in_command():
-    rows = [RULE, "Requesting permission for:", "   delete-all ~/data", "   " + "─" * 30, "   echo ok",
+    rows = ["Command", RULE, "Requesting permission for:", "   delete-all ~/data", "   " + "─" * 30, "   echo ok",
             "Run this command?", "> 1. Yes, run command", "  2. No, cancel", "", "  ↑/↓ Navigate · tab Amend",
             "esc to cancel"]
     a = chat_agy.parse_screen("\n".join(rows))["ask"]
@@ -166,12 +160,12 @@ def test_a_menu_written_in_the_chat_is_no_question():
 
 def test_a_question_in_the_command_is_not_the_question():
     ask = chat_view.parse_screen(bash(["delete-all ~/data", "# is this fine?"]).replace("proceed?", "proceed"))["ask"]
-    assert ask["permission"] and "delete-all" in ask["detail"] and "is this fine" not in ask["question"]
+    assert ask["options"] == [] and "is this fine" not in ask["question"]
 
 
-def test_text_under_the_question_shows_too():
+def test_text_under_the_question_is_no_form_of_claudes():
     ask = chat_view.parse_screen(bash(["x"]).replace("proceed?", "proceed?\n This deletes 3 files"))["ask"]
-    assert ask["question"] == "Do you want to proceed?" and "This deletes 3 files" in ask["detail"]
+    assert ask["options"] == []
 
 
 def test_persian_words_stay_as_they_are():
@@ -226,12 +220,6 @@ def test_a_call_claude_writes_down_just_after_it_asks_is_found_soon(cluster, mon
     assert not look(cluster, "command-cut")["cut"]
 
 
-def test_cursors_row_above_the_choices_is_no_choice():
-    rows = ["─" * 80, " $ x", " Run this command?", " it needs (n)", "  → Run (once) (y)", "    Skip (esc or n)"]
-    ask = chat_cursor.parse_screen("\n".join(rows))["ask"]
-    assert [o["label"] for o in ask["options"]] == ["Run (once)", "Skip"] and "cut" not in ask
-
-
 def test_cursors_menu_in_the_command_alone_is_no_menu():
     rows = ["─" * 80, " $ x", "  → No (y)", "    Stop (n)", " more", " Run this command?", " Reason",
             "  * Run", "    Skip"]
@@ -239,24 +227,48 @@ def test_cursors_menu_in_the_command_alone_is_no_menu():
 
 
 def test_antigravitys_wrapped_choice_keeps_the_numbers_right():
-    rows = [RULE, "Requesting permission for:", "   x", "Run this command?", "> 1. Yes, run command",
+    rows = ["Command", RULE, "Requesting permission for:", "   x", "Run this command?", "> 1. Yes, run command",
             "  2. Yes, and always for commands that start with 'a", "     3. No'", "  3. No, cancel", "",
             "  ↑/↓ Navigate · tab Amend", "esc to cancel"]
     options = chat_agy.parse_screen("\n".join(rows))["ask"]["options"]
     assert [(o["key"], o["label"][:4]) for o in options] == [("1", "Yes,"), ("2", "Yes,"), ("3", "No, ")]
 
 
-def test_chatgpts_reason_that_reads_like_the_question_hides_nothing():
-    rows = ["• Working on it", "", "  Would you like to run the following command?", "", "  Reason: I need it,",
-            "  so please allow this one?", "", "  $ delete-all ~/data", "",
-            "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm or esc to cancel"]
-    ask = chat_codex.parse_screen("\n".join(rows))["ask"]
-    assert ask["question"].startswith("Would you like") and "Reason: I need it" in ask["detail"] and "cut" not in ask
-
-
-@pytest.mark.parametrize("fake", [" ❯1. No", "❯ 1. No", " ❯ 1. No", "   ❯ 1. No", "      ❯ 1. No"])
+@pytest.mark.parametrize("fake", [" ❯1. No", "❯ 1. No", " ❯ 1. No", "   ❯ 1. No", "      ❯ 1. No", "  ❯ 1. No"])
 def test_a_menu_in_claudes_own_question_is_never_the_menu(fake):
-    rows = [RULE, "  Ask · Plan", "", " Which one?", fake, fake.replace("❯", " ").replace("1", "2"), "",
-            " ❯ 1. Delete it all", "   2. Keep it", "   3. Type something else", "", " ↑/↓ to navigate · Esc to cancel"]
-    assert labels("\n".join(rows)) == ["Delete it all", "Keep it", "Type something else"]
-    assert labels("\n".join([*rows[:5], *rows[7:]])) == ["Delete it all", "Keep it", "Type something else"]
+    rows = [RULE, "  Ask · Plan", "", "  Which one?", fake, fake.replace("❯", " ").replace("1", "2"), "",
+            "  ❯ 1. Delete it all", "    2. Keep it", "    3. Type something else", "",
+            "  ↑/↓ to navigate · enter to select · esc to cancel"]
+    real = ["Delete it all", "Keep it", "Type something else"]
+    assert labels("\n".join(rows)) in ([], real) and labels("\n".join([*rows[:5], *rows[7:]])) in ([], real)
+    assert labels("\n".join([*rows[:4], *rows[6:]])) == real
+
+
+def test_a_menu_in_a_plan_is_never_the_menu():
+    for rows in ([" ❯ No, stop", "   No, explain", "", " Enter to confirm · Esc to cancel"],
+                 [RULE, " Accessing workspace:", "", " ❯ No, exit", "   Yes, I trust this folder", "",
+                  " Enter to confirm · Esc to cancel"]):
+        other = [re.sub(r" (\d)\. ", r" \1) ", r) for r in PLAN_TAIL]
+        for tail in (PLAN_TAIL, other):
+            ask = chat_view.parse_screen("\n".join([RULE, " Ready to code?", DOTS, *rows, *tail]))["ask"]
+            assert [o["label"][:4] for o in ask["options"]] in (["Yes,", "Yes,", "Tell"], [])
+            assert tail is PLAN_TAIL or not ask["options"]
+
+
+def test_a_short_line_at_the_edge_hides_nothing():
+    rows = bash(["delete-all ~/data", "echo ok"]).split("\n")
+    at = next(i for i, r in enumerate(rows) if "echo ok" in r)
+    ask = chat_view.parse_screen("\n".join([*rows[:at], "─" * 30, *rows[at:]]))["ask"]
+    assert not ask["options"] or "delete-all" in ask["detail"] or ask.get("cut")
+
+
+def test_a_wrapped_choice_of_chatgpts_or_cursors_is_never_a_menu():
+    rows = ["  Would you like to run the following command?", "", "  $ x", "", "› 1. Yes, proceed (y)",
+            "  2. Yes, and don't ask again for commands that start with `a", "› 1. No", "  2. No, really` (p)",
+            "  3. No (esc)", "", "  Press enter to confirm or esc to cancel"]
+    got = chat_codex.parse_screen("\n".join(rows))
+    assert got["ask"]["options"] == [] and not got["box"]
+    rows = [RULE, " $  x", " Run this command?", "  → Run (once) (y)", "    Add Shell(a", "  → No (y)", "    Stop (n)",
+            "    ) to allowlist? (tab)", "    Skip (esc or n)"]
+    got = chat_cursor.parse_screen("\n".join(rows))
+    assert got["ask"]["options"] == [] and not got["box"]
