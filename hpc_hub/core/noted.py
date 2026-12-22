@@ -119,7 +119,7 @@ def ask(ssh, command: str, timeout: float = 30, node: str = "", login: bool = Fa
     one. It must do nothing where the answer is elsewhere. node: the machine it surely is, tried first and only
     there. login: begin on the login node."""
     def hop(host: str) -> Answer:
-        if not HOST.fullmatch(host):  # from a file: an option, perhaps
+        if not HOST.fullmatch(host):  # not a machine's name
             return Answer(UNREACHABLE, host)
         try:
             res = ssh.on_login(node_line(host, command), timeout=timeout)

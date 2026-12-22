@@ -46,7 +46,7 @@ class WithoutTools(LocalShell):
 @opens
 @pytest.mark.parametrize("ssh", [LocalShell, WithoutTools])
 def test_a_shared_file_keeps_its_acl(tmp_path, ssh):
-    """The colleague named in it lost access, and the whole group could write (the ACL's mask became the group's)."""
+    """A file with an ACL keeps it: each one named in it, and the group, as before."""
     f = tmp_path / "shared.py"
     f.write_text("one\n")
     f.chmod(0o644)

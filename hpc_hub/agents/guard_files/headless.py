@@ -348,7 +348,7 @@ def pick(why):
 
 
 def codex_program(command):
-    """The program of the Codex command in your settings: its arguments could undo what holds it here."""
+    """The program of the Codex command in your settings: its arguments aren't used here."""
     try:
         first = re.sub(r"^\$(HOME|\{HOME\})/", "~/", (shlex.split(command) or [""])[0])
     except ValueError:  # quiet: a quote left open: no program can be read from it
@@ -362,8 +362,7 @@ def codex(cwd, command, more):
     """Start Codex where the folder is held: it reads all you can read and writes its answers' folder ($OUT) and
     temporary files; the project too when only some paths in it are yours to run. One command tries that first.
     A permissions profile names whole paths only, so no folder of your home can be opened for work: a new .codex or
-    CLAUDE.md in it could not be kept out. None of your Codex settings but the model count: a profile of the same name,
-    a rule, a hook or an MCP server there could reach past the sandbox."""
+    CLAUDE.md in it could not be kept out. None of your Codex settings but the model count."""
     whole, run = held(cwd)
     home = os.path.realpath(os.path.expanduser("~"))
     out = os.path.realpath(os.environ["OUT"]) if os.environ.get("OUT") else ""

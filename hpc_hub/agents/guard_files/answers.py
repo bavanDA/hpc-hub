@@ -171,7 +171,7 @@ def write(hub, rel, data):
 def git(root, *args, given=b""):
     """git's output in the folder, or None. Only commands that never open a file you work on (ls-files, ls-tree,
     cat-file, check-attr, rev-parse, config): for one that does, like status, git starts the programs its settings name
-    (filters), and those may lie where an agent works. after() asks for the same settings as before too."""
+    (filters). after() asks for the same settings as before too."""
     try:
         res = subprocess.run(["git", "-c", "core.fsmonitor=false"] + list(args), input=given,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=lambda: os.fchdir(root),

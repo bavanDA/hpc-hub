@@ -221,7 +221,7 @@ def start_command(scan_id: str, mode: str, job: str, rules: str = "") -> str:
     """Write the job and its filter (and for the trial run the rules) into the scan's folder, then submit it. The copy
     gets the filter too: the trial run may be one of an earlier version."""
     d = folder(scan_id)
-    # HPC Hub makes no links or pipes in there; in an older one's scan the agent could, under a name written to below
+    # HPC Hub makes no links or pipes in there: one under a name written to below goes first
     steps = [f"cd {d}", r"find . -mindepth 1 -maxdepth 1 \( -type l -o -type p -o -type f -links +1 \) -delete",
              f"printf %s {shlex.quote(_b64(remote_source('listfilter')))} | base64 -d > listfilter.py"]
     if mode == "dry":

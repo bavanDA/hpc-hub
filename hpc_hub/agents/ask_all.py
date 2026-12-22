@@ -51,10 +51,8 @@ NO_FSMONITOR = ('git() { command git -c core.fsmonitor=false "$@"; }\n'
                 "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false")
 
 
-# HPC Hub's scripts go on after the agent ended, and they aren't in its sandbox. So the agent gets one folder of its
-# own ($OUT: --add-dir, and what its sandbox may write), new for each run, and HPC Hub's own files lie elsewhere, where
-# no agent writes. hpchub_answers takes what the agent left there, as plain files only, and is the one way to write in
-# a folder the agent could change: guard_files/answers.py says how.
+# The agent gets one folder of its own ($OUT), new for each run; HPC Hub's own files lie elsewhere. hpchub_answers takes
+# the answer from there: guard_files/answers.py says how.
 ANSWERS_FILE = OWN_FOLDER_FILE.with_name("answers.py")
 ANSWERS = f'hpchub_answers() {{ {_python(ANSWERS_FILE)} "$@"; }}'
 
@@ -64,8 +62,7 @@ FULL_PATHS = ('hb_p=; hb_i=$IFS; IFS=:; set -f; for hb_d in $PATH; do case $hb_d
 
 
 def whole(script: str) -> str:
-    """The script so that bash reads all of it before it starts: what is changed in the file later never runs. A
-    program is never taken from the folder it works in (a part of PATH like "." is left out)."""
+    """The script so that bash reads all of it before it starts. Programs are found by full paths in PATH only."""
     return "{\n" + FULL_PATHS + "\n" + script.rstrip("\n") + "\nexit\n}\n"
 
 
@@ -120,8 +117,7 @@ HEADLESS_DENIED = tuple(f"Edit({at}/{p})" for at in (".", "**") for p in AGENT_F
 HEADLESS_FILE = OWN_FOLDER_FILE.with_name("headless.py")
 HEADLESS_SETUP = _python(HEADLESS_FILE, TRASH=(permissions.FILES / "trash").read_text(encoding="utf-8"))
 # For the other agents: whether the folder is your home, or holds what later runs read or run (headless.py: held).
-# Codex then runs in a sandbox that keeps it as it is; nothing does that for Antigravity and Cursor, whose own sandbox
-# is for commands only and leaves your dot files open, so they don't start there
+# Codex then runs in a sandbox that keeps it as it is; Antigravity and Cursor start in a project folder only
 _HELD = f'hpchub_held() {{ {_python(HEADLESS_FILE)} "$@"; }}; '
 _OWN = '"$hpchub_own"'  # the private folder headless.py made: settings.json, and instructions.md when there are any
 _NOT_KEPT = ("HPC Hub: Claude runs here with nobody watching: your deny rules, hooks, sign-in and CLAUDE.md "

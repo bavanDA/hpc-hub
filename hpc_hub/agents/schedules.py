@@ -2,8 +2,8 @@
 
 Wulver has scrontab off, so each schedule is a batch job that waits (sbatch --begin) and first queues its
 next run. Files: ~/.hpc-hub/schedules/<name>/{schedule.json, task.md, run.sbatch, enabled, runs/}, and for each run a
-new agent.XXXXXX/, the one folder there its agent may write in. An older HPC Hub kept the answers in logs/, where the
-agent could write: they are still listed, and nothing is written there any more."""
+new agent.XXXXXX/, the one folder there its agent may write in. An older HPC Hub kept the answers in logs/: they
+are still listed, and nothing is written there any more."""
 
 import base64
 import json
@@ -226,7 +226,7 @@ def delete_command(s: Schedule) -> str:
     return f"scancel --quiet --name={names} {MINE} 2>/dev/null; rm -rf {folder_of(s.name)}"
 
 
-# Shell: f = the newest answer in the schedule's folder $d; a plain file (the agent could write in an older logs/)
+# Shell: f = the newest answer in the schedule's folder $d; plain files only
 NEWEST = ('f=$(ls -t "$d"/runs/*.md "$d"/logs/*.md 2>/dev/null | while IFS= read -r x; do '
           'if [ -f "$x" ] && [ ! -L "$x" ]; then echo "$x"; break; fi; done)')
 LIST = (f'for d in "$HOME"/{ROOT}/*/; do d=${{d%/}}; [ -f "$d/schedule.json" ] || continue; '

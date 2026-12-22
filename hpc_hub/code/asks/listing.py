@@ -14,7 +14,7 @@ LIST_SEP = "\x1e"
 def list_command(limit: int = 30, ask_id: str = "") -> str:
     """meta.json and state of the newest asks (or only ask_id), separated by LIST_SEP."""
     pick = f"echo {check_id(ask_id)}/" if ask_id else f"ls -1d */ 2>/dev/null | sort -r | head -n {int(limit)}"
-    # plain files only: in an older HPC Hub's ask the agent could leave a link or a pipe under these names
+    # plain files only
     return (f'cd "$HOME"/{ROOT} 2>/dev/null && {pick} | '
             f"while read -r d; do d=${{d%/}}; is() {{ [ -f \"$d/$1\" ] && [ ! -L \"$d/$1\" ]; }}; "
             f"is meta.json || continue; cat \"$d/meta.json\"; "

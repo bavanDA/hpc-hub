@@ -55,7 +55,7 @@ unlock() {
 }
 
 no_hooks() (  # no_hooks <folder> <git's arguments>: git there with your settings but no file monitor and no hook of
-  # yours. Hooks are for your work: one that fails or asks would stop the run, and one can run a file of the project.
+  # yours. Hooks are for your work: one that fails or asks would stop the run.
   # core.hooksPath turns off those in a folder; those named in git's settings (git 2.54 and later) are turned off by name, in the
   # environment of this git alone (the ( ) of this function). A node that can't reach GitHub must not hang a job
   dir=$1
