@@ -19,7 +19,8 @@ if "-O" in args:
 def ask(prompt):
     r = subprocess.run([os.environ["SSH_ASKPASS"], prompt], capture_output=True, text=True)
     if r.returncode != 0:  # as real ssh: no answer from askpass ends the sign-in
-        print("Permission denied (keyboard-interactive)", file=sys.stderr); sys.exit(255)
+        left = os.environ.get("FAKE_SSH_METHODS", "keyboard-interactive")  # publickey too: your key was refused
+        print(f"Permission denied ({left})", file=sys.stderr); sys.exit(255)
     return r.stdout.strip()
 
 if "-M" in args:
