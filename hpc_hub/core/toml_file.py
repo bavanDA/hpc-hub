@@ -40,6 +40,7 @@ def merge(obj, data: dict) -> None:
 
 
 def toml_value(v) -> str:
+    """v as a TOML value: true/false, a number, a list of values, or else a string."""
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
