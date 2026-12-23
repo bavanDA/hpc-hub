@@ -183,7 +183,9 @@ def test_a_question_known_by_its_words_shows_its_choices_and_all_it_says(name):
     at = {"mcp": 2}.get(kind(name), 0)
     if "moved" in name:
         at = (at + int(name[-1])) % len(labels)
-    assert ask["options"] == [{"key": f"move:{n - at:+d}", "label": x} for n, x in enumerate(labels)]
+    numbered = "yes" in kind(name)  # its choices have numbers, and Claude takes them
+    assert ask["options"] == [{"key": str(n + 1) if numbered else f"move:{n - at:+d}", "label": x}
+                              for n, x in enumerate(labels)]
     assert ask["question"] == ASKED[kind(name)] and not ask["permission"] and not ask.get("menu") and not got["box"]
     first = next(i for i, ln in enumerate(rows) if ln.lstrip(" ❯1.").startswith(labels[0][:12]))
     assert flat(ask["question"] + ask["detail"]) == flat("".join(rows[edge_of(rows) + 1:first]))

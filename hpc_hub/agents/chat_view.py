@@ -789,7 +789,7 @@ def _question(lines: list[str], form: chat_forms.Form) -> dict:
         rule = max((i for i in above if chat_forms.EDGE.match(lines[i])), default=-1)
         start, cut = (0, form.more) if form.more else (rule + 1, 0) if rule >= 0 else (0, -1)
         opened = next((i + 1 for i in above if i >= start and chat_forms.DOTS.match(lines[i])), start)
-    options = form.options(form.kind not in ("trust", "folder", "theme", "worded"))
+    options = form.options(form.numbers and form.kind not in ("trust", "folder", "theme"))
     if form.write_in:
         options[-2 if form.go_on else -1]["type"] = True
     said = [i for i in range(start, form.first) if lines[i].strip(BOX)]

@@ -28,6 +28,7 @@ class Form:
     write_in: bool = False  # its last choice takes words of your own
     more: int = 0  # rows of it above the pane, as the agent says
     told: int = 0  # the row after its question, where what it says about that begins; 0: the kind tells
+    numbers: bool = True  # are its choices picked by their numbers?
 
     def options(self, numbered: bool = True) -> list[dict]:
         """As the view gets them: key (the number, or the way there from the marked one) and label."""
@@ -325,7 +326,7 @@ def _in_words(lines: list[str], rows: list[int], q: Worded) -> Form | None:
                 hints = [lines[k] for k in rows[at + 1:]]
                 ok = len(marks) == 1 and _hints(hints, "enter to confirm") and _hints(hints, q.hint)
                 picks = [{"label": x} for x in q.choices]
-                return Form("worded", -1, first, first, i + 1, picks, marks[0]) if ok else None
+                return Form("worded", -1, first, first, i + 1, picks, marks[0], numbers=q.numbered) if ok else None
         elif not q.choices[n].startswith(said + " "):
             return None
     return None
