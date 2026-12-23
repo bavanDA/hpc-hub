@@ -91,7 +91,8 @@ def test_a_claude_chat_read_by_its_tag_with_a_dangling_link_beside_it(tmp_path):
     got = answer(tmp_path, chat_view.read_command(TAG))
     assert got.get("lines") and "good" in got["file"], got
     dangling(d, "zz-after-clear.jsonl")
-    again = answer(tmp_path, chat_view.read_command(TAG, file=got["file"], offset=0, ago=60, session="hpchub-claude-1-1"))
+    again = answer(tmp_path, chat_view.read_command(TAG, file=got["file"], offset=0, ago=60,
+                                                    session="hpchub-claude-1-1"))
     assert "good" in again["file"], again
 
 
