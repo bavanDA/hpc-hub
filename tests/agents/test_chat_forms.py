@@ -23,7 +23,7 @@ def options(name, rows):
 
 
 def captured(name):
-    rows = (SCREENS / f"{name}.txt").read_text().split("\n")
+    rows = (SCREENS / f"{name}.txt").read_text(encoding="utf-8").split("\n")
     while not rows[-1].strip():
         rows.pop()
     return rows
