@@ -147,6 +147,17 @@ def test_the_same_program_is_stopped(two, shell):
     assert res.stdout == "hh=stopped\n" and res.stderr == "" and ended(p)
 
 
+@pytest.mark.parametrize("shell", ["bash", "sh"])
+def test_all_of_the_group_is_asked_also_by_a_shell_that_is_strict_about_kill(program, shell, two):
+    """dash, Ubuntu's sh, reads the -- after -TERM as a number and signals nobody."""
+    p, note = program("sleep 60 & sleep 60; :")
+    time.sleep(0.3)
+    strict = 'kill() { case "$1 ${2-}" in "-TERM --") return 2 ;; esac; command kill "$@"; }'
+    res = subprocess.run([shell, "-uc", f"{strict}\n{end_line(note)}"], capture_output=True, text=True,
+                         env=two.env("n0001"))
+    assert res.stdout == "hh=stopped\n" and res.stderr == "" and ended(p) and not left_in(p.pid)
+
+
 @pytest.mark.parametrize("start,said", [("", "stopped"), ("1", "gone")])
 def test_without_proc_ps_tells_as_well(two, start, said):
     """macOS and the BSDs have no /proc: the start is ps' time there."""
@@ -217,7 +228,7 @@ def test_the_program_and_all_it_started_are_asked_a_few_times_and_said_to_run_on
     sh = shell_part(proc)
     note = two.on("n0001", f"{sh}\nhh_note {p.pid}").stdout.strip()
     res = two.on("n0001", f"{sh}\n{SAYS}\nhh_end '{note}'; echo hh=$hh_is")
-    assert res.stdout == f"KILL -TERM -- -{p.pid}\n" * 5 + "hh=running\n" and runs_on(p)
+    assert res.stdout == f"KILL -s TERM -- -{p.pid}\n" * 5 + "hh=running\n" and runs_on(p)
 
 
 def left_in(group) -> bool:
@@ -267,7 +278,7 @@ def test_a_group_with_none_of_the_programs_seen_before_is_left_alone(two):
     looks = ('n=0; hh_group() { echo read; [ -e "$HOME/looked" ] && echo "$hh_pid:9" || echo "$hh_pid:8"; '
              ': > "$HOME/looked"; }')
     res = two.on("n0001", f"{noted.SH}\n{SAYS}\n{looks}\nhh_end '{note}'; echo hh=$hh_is")
-    assert res.stdout == f"KILL -TERM -- -{p.pid}\nhh=running\n" and runs_on(p)
+    assert res.stdout == f"KILL -s TERM -- -{p.pid}\nhh=running\n" and runs_on(p)
 
 
 def test_a_note_without_a_start_names_no_program(two):
@@ -335,7 +346,7 @@ def test_cancel_stops_the_scan_on_its_machine(two):
 
 
 def test_a_scan_that_runs_on_is_not_marked_as_stopped(two, program):
-    p, note = program("trap '' TERM; : scan.sbatch; sleep 60")
+    p, note = program("trap '' TERM; : scan.sbatch; sleep 60; :")  # the last one alone: bash 5.2 becomes it
     d = a_scan(two, note)
     time.sleep(0.3)
     with pytest.raises(RuntimeError, match="still runs"):

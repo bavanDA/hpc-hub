@@ -86,7 +86,7 @@ hh_ask() {
   hh_seen=$(hh_group); hh_n=0
   while :; do
     case $hh_n in 0|5|9|13|17)
-      if kill -TERM -- "-$hh_pid" 2>/dev/null; then :
+      if kill -s TERM -- "-$hh_pid" 2>/dev/null; then :  # -s: dash takes no -- after -TERM
       else  # it has no group of its own: the number alone, while it is still that program's
         case "$hh_n $hh_seen" in 0*|*[!0-9]"$hh_pid":*) kill -TERM "$hh_pid" 2>/dev/null ;; *) false ;; esac ||
           [ "$hh_n" -gt 0 ] || { hh_is=gone; return 1; }
