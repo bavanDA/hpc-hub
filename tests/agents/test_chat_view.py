@@ -446,6 +446,19 @@ def test_claudes_first_start_text_style_is_a_question_with_its_choices():
     assert not r["box"]
 
 
+@pytest.mark.parametrize("wide", [76, 40, 32])
+def test_the_text_styles_are_read_with_the_hints_of_a_newer_claude(wide):
+    """A narrow pane wraps the question and cuts the choices: all of it is there again."""
+    screen = (SCREENS / f"claude-theme-{wide}.txt").read_text(encoding="utf-8")
+    old = chat_view.parse_screen((SCREENS / "claude-theme.txt").read_text(encoding="utf-8"))["ask"]
+    r = chat_view.parse_screen(screen)
+    assert not r["box"] and (r["ask"]["question"], r["ask"]["options"]) == (old["question"], old["options"])
+    assert " ".join(r["ask"]["detail"].split()) == old["detail"]
+    for what, other in (("enter to continue", "enter to erase all"), ("text style", "text colour"),
+                        ("     Light mode\n", "     Lights off\n")):
+        assert not (chat_view.parse_screen(screen.replace(what, other, 1))["ask"] or {}).get("options"), what
+
+
 def test_picking_a_text_style_moves_to_it_and_presses_enter():
     assert chat_view.key_command("hpchub-claude-1-ab12cd34", "move:+1").endswith(" Down Enter")
     assert chat_view.key_command("hpchub-claude-1-ab12cd34", "move:+0").endswith(" Enter")

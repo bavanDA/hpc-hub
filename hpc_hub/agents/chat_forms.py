@@ -92,7 +92,8 @@ def _hints(rows: list[str], needs: str, plan: bool = False) -> bool:
 
 def hint_row(row: str) -> bool:
     """Is this row one under a question of Claude's: "Enter to confirm · Esc to cancel", or the last of its themes?"""
-    return _hints([" " + row.strip()], "esc to cancel") or row.startswith("  Syntax theme: ")
+    hints = [" " + row.strip()]
+    return _hints(hints, "esc to cancel") or _hints(hints, "enter to continue") or row.startswith("  Syntax theme: ")
 
 
 def _claude_edge(lines: list[str]) -> int:
@@ -353,20 +354,31 @@ def _asks(lines: list[str], rows: list[int], q: Worded) -> int:
 
 THEMES = ["Auto (match terminal)", "Dark mode", "Light mode", "Dark mode (colorblind-friendly)",
           "Light mode (colorblind-friendly)", "Dark mode (ANSI colors only)", "Light mode (ANSI colors only)"]
-THEME = " Choose the text style that looks best with your terminal"
+THEME = "Choose the text style that looks best with your terminal"
+THEME_SAYS = "To change this later, run /theme"
 
 
 def _theme(lines: list[str]) -> Form | None:
-    """Claude's first start: nothing an agent wrote is on the pane yet. A sample of the style stands under it."""
-    asked = max((i for i, ln in enumerate(lines) if ln == THEME), default=-1)
-    if asked < 0 or lines[asked + 1:asked + 3] != [" To change this later, run /theme", ""]:
+    """Claude's first start: nothing an agent wrote is on the pane yet. A sample of the style stands under it, then the
+    sample's own name or, in a newer Claude, hints. A narrow pane wraps its rows and cuts its choices ("Dark mo…")."""
+    asked = max((i for i, ln in enumerate(lines) if ln.startswith(" Choose the text ")), default=-1)
+    first = next((i + 1 for i in range(asked, len(lines)) if not lines[i].strip()), 0) if asked >= 0 else 0
+    said = [ln.strip() for ln in lines[asked:first - 1]]
+    told = next((n for n in range(1, len(said)) if " ".join(said[:n]) == THEME), 0)
+    if not told or " ".join(said[told:]) != THEME_SAYS:
         return None
-    form = _exact(lines, THEMES, asked + 3)
-    under = lines[form.end:] if form else []
-    if not form or not under or under[0].strip() or not lines[-1].startswith("  Syntax theme: ") \
-            or sum(1 for ln in under if DOTS.match(ln)) != 2 or any(MARKED.match(ln) for ln in under):
+    rows = lines[first:first + len(THEMES)]
+    whole = [ln[:5] + x if len(ln) > 20 and ln.endswith("…") and x.startswith(ln[5:-1]) else ln
+             for ln, x in zip(rows, THEMES, strict=False)]
+    form = _exact([*lines[:first], *whole], THEMES, first)
+    under = lines[first + len(THEMES):]
+    drawn = [n for n, ln in enumerate(under) if DOTS.match(ln.removeprefix(" "))]
+    if not form or not under or under[0].strip() or len(drawn) != 2 or any(MARKED.match(ln) for ln in under):
         return None
-    form.kind, form.asked, form.edge = "theme", asked, asked - 1
+    last = [ln for ln in under[drawn[1] + 1:] if ln.strip()]
+    if not (len(last) == 1 and last[0].startswith("  Syntax theme: ") or _hints(last, "enter to continue")):
+        return None
+    form.kind, form.asked, form.told, form.edge = "theme", asked, asked + told, asked - 1
     return form
 
 

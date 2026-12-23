@@ -14,6 +14,7 @@ FORMS = {
     "claude-command-cut": ["1", "2", "3", "4"], "claude-edit-cut": ["1", "2", "3"],
     "claude-model": ["1", "2"], "claude-pick-several": None, "claude-pick-several-next": None,
     "claude-plan-cut": ["1", "2", "3"], "claude-send-answers": ["1", "2"], "claude-theme": None,
+    "claude-theme-76": None, "claude-theme-40": None, "claude-theme-32": None,
     "claude-pick-own-words-76": None, "claude-pick-own-words-56": None, "claude-pick-own-words-40": None,
     "claude-pick-submit-32": None,
     "claude-trust": ["move:+0", "move:+1"], "claude-write": ["1", "2", "3"], "claude-write-cut": ["1", "2", "3"],
@@ -41,7 +42,7 @@ def test_a_captured_question_has_its_choices(name):
 @pytest.mark.parametrize("name", FORMS)
 def test_a_question_ends_the_pane(name):
     assert options(name, [*captured(name), "Something else"]) == []
-    if name == "claude-theme":
+    if name.startswith("claude-theme"):
         return  # a sample of the style stands under its choices
     for row in ("   7. Another one", "", " Do you want to proceed?"):
         rows = captured(name)
