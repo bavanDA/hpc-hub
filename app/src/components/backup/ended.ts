@@ -42,7 +42,7 @@ export function ended(p: Progress, r: CopyResult | null): { title: string; text:
     const unread = r.unread_count ?? 0
     if (!why && !unread && r.copied_files) return { title: notices.done, text: notices.doneText(r.copied_files) }
     const said = [why, first, unread ? done.unread(unread) : ''].filter(Boolean).join(' ')
-    return { title: t(r.unseen || unread ? 'clusters.backup.notices.part' : 'clusters.backup.notices.copied'),
+    return { title: t(r.unseen ? 'clusters.backup.notices.part' : 'clusters.backup.notices.copied'),
       text: `${done.some(r.copied_files)} ${said}`.trim() }
   }
   return { title: t('clusters.backup.notices.part'),

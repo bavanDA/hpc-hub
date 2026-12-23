@@ -13,7 +13,10 @@ from hpc_hub.backup.classify import classify  # local only: on the cluster class
 
 SEP = "\x1f"
 BIGGEST = 30
-UNREAD_SHOWN = 100  # names of places that couldn't be read; their count is of all
+UNREAD_SHOWN = 100  # names of places that weren't read; their count is of all
+MOUNTS = "/proc/self/mountinfo"
+OTHER_DISK = "another disk"  # why a place wasn't read; app/src/components/backup/copy.ts knows these words
+SNAPSHOTS = {b".snapshot", b".snapshots", b".zfs"}  # a disk's own older copies of what is in it
 # find: '/scratch/me/a': Permission denied. An earlier version's job had the person's own language's quotes
 UNREAD = re.compile(rb"^find: (?:'|`|\xe2\x80\x98)(/.*)(?:'|\xe2\x80\x99): ([^']+)$", re.S)
 ESCAPES = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"a": b"\a", b"b": b"\b", b"f": b"\f", b"v": b"\v"}
@@ -104,12 +107,17 @@ def outside(scratch, path, target):
     return not (real == root or real.startswith(root + os.sep))
 
 
-def unquoted(name):
-    """A name as find writes it in what it couldn't do: \\n, \\' and \\377 stand for a byte."""
+def unescaped(name):
+    """A name (bytes) as find writes it in what it couldn't do, and the kernel in its list of mounts: \\n, \\' and
+    \\040 stand for a byte."""
     def byte(m):
         c = m.group(1)
         return bytes([int(c, 8) & 255]) if len(c) == 3 else ESCAPES.get(c, c)
-    return re.sub(rb"\\([0-7]{3}|.)", byte, name).decode("utf-8", "replace")
+    return re.sub(rb"\\([0-7]{3}|.)", byte, name)
+
+
+def shown(name):
+    return name.decode("utf-8", "replace")
 
 
 def judge(code, said, scratch):
@@ -118,16 +126,25 @@ def judge(code, said, scratch):
     below scratch that it couldn't read, [path, why]; how many there are). One such place doesn't stop the search, and
     find ends with 1 then. It does so too when scratch itself isn't there, or when it could not go on."""
     top = os.path.normpath(scratch)
-    places, count, below, other = [], 0, 0, 0
+    named = re.compile(rb"(" + re.escape(os.fsencode(top.rstrip("/"))) + rb"/[^'\"]+?)['\"]?: (?:.*: )?([^:]+)$", re.S)
+    places, seen, count, below, other = [], set(), 0, 0, 0
     for line in said:
-        m = UNREAD.match(line.rstrip(b"\n"))
-        path = os.path.normpath(unquoted(m.group(1))) if m else ""
-        if not path.startswith(top.rstrip("/") + "/"):
+        line = line.rstrip(b"\n")
+        m = UNREAD.match(line)
+        if m is None:  # in other words, as lfs find's: that doesn't tell whether the search went on
             other += 1
+            m = named.search(line)
+            path = os.path.normpath(shown(m.group(1))) if m else ""
+        else:
+            path = os.path.normpath(shown(unescaped(m.group(1))))
+            if not path.startswith(top.rstrip("/") + "/"):
+                other += 1
+        if not path.startswith(top.rstrip("/") + "/"):
             continue
         below += 1
-        why = m.group(2).decode("utf-8", "replace")
-        if why != "No such file or directory":  # else it went while the search was on
+        why = shown(m.group(2))
+        if path not in seen and "No such file or directory" not in why:  # else it went while the search was on
+            seen.add(path)  # lfs find looks three times
             count += 1
             if count <= UNREAD_SHOWN:
                 places.append([os.path.relpath(path, top), why])
@@ -147,6 +164,44 @@ def ended(out, scratch):
         return "stopped", [], 0
 
 
+def device(path):
+    return os.stat(path).st_dev
+
+
+def other_disks(scratch, table, device=device):
+    """The folders in scratch where another disk begins, which find -xdev doesn't enter, from the lines (bytes) of
+    /proc/self/mountinfo. As find does, it goes by the device: the same disk mounted there again is searched, and an
+    automount that waits is a disk of its own. A disk in one of these isn't named too."""
+    top = os.fsencode(os.path.realpath(scratch)).rstrip(b"/") + b"/"
+    own = device(top)
+    points = {unescaped(f[4]) for f in (line.split(b" ") for line in table) if len(f) > 4}
+    found = []
+    for point in sorted((p for p in points if p.startswith(top)), key=lambda p: p.split(b"/")):
+        path = point[len(top):]
+        if SNAPSHOTS & set(path.split(b"/")) or found and path.startswith(found[-1] + b"/"):
+            continue
+        try:
+            if device(point) == own:
+                continue
+        except FileNotFoundError:  # quiet: under something mounted later, so nobody sees it
+            continue
+        except OSError:  # quiet: a disk that doesn't answer or isn't yours: named as not searched
+            pass
+        found.append(path)
+    return found
+
+
+def not_searched(scratch):
+    """other_disks() as they are now, or None when the list of mounts can't be read. Only Linux has one."""
+    if not sys.platform.startswith("linux"):
+        return []
+    try:
+        with open(MOUNTS, "rb") as fh:
+            return other_disks(scratch, fh)
+    except OSError:  # quiet: None is told as a check that isn't whole
+        return None
+
+
 def summarize(stream, args, out):
     folders, deadlines = {}, {}
     totals = {"files": 0, "bytes": 0, "at_risk_files": 0, "at_risk_bytes": 0, "soonest_days": None,
@@ -154,7 +209,8 @@ def summarize(stream, args, out):
     busy = [b.strip("/") for b in args["busy"] if b.strip("/")]
     days, basis, horizon, now = args["days"], args["basis"], args["horizon"], args["now"]
     listing = open(os.path.join(out, "files.list0"), "wb")
-    n, old_only = 0, False
+    before = not_searched(args["scratch"])
+    n = 0
     for f, path in entries(stream):
         if not path:  # the place scanned itself, not a file in it
             continue
@@ -162,7 +218,6 @@ def summarize(stream, args, out):
         size, blocks, nlink = (int(number(x)) for x in f[4:7])
         kind, target = f[7], f[8]
         if path.startswith("/"):  # lfs find's candidates come as full paths
-            old_only = True
             path = os.path.relpath(path, args["scratch"])
         stamp, guessed = when(atime, mtime, ctime, btime, basis)
         left = days - int((now - stamp) // 86400) if days > 0 else None
@@ -224,9 +279,14 @@ def summarize(stream, args, out):
             fo["kind"] = max(sorted(fo["by_class"]), key=lambda k: fo["by_class"][k]["bytes"])
         fo["biggest"] = [[p, b, c, d] for b, p, c, d in sorted(fo["biggest"], reverse=True)]
     unseen, unread, unread_count = ended(out, args["scratch"])
+    after = not_searched(args["scratch"])
+    if before is None or after is None:
+        unseen = unseen or "stopped"
+    disks = [shown(p) for p in sorted({*(before or []), *(after or [])})]  # one may come or go during the search
+    unread, unread_count = ([[p, OTHER_DISK] for p in disks] + unread)[:UNREAD_SHOWN], unread_count + len(disks)
     summary = dict(totals, id=args["id"], scratch=args["scratch"], started=int(now), horizon_days=horizon,
                    purge={"days": days, "basis": basis}, partial=bool(unseen), unseen=unseen,
-                   old_only=old_only, unread=unread, unread_count=unread_count,
+                   old_only=os.path.exists(os.path.join(out, "find.old")), unread=unread, unread_count=unread_count,
                    deadlines=[{"days": k, "files": v[0], "bytes": v[1]} for k, v in sorted(deadlines.items())],
                    folders=sorted(folders.values(), key=lambda x: (-x["at_risk_bytes"], -x["bytes"], x["path"])))
     write_json(os.path.join(out, "summary.json"), summary)

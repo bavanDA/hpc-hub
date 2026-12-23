@@ -3,7 +3,7 @@ import type { Summary } from '../../types/backup'
 import { Note } from '../e/Note'
 import { Row } from '../e/Row'
 import { Section } from '../e/Section'
-import { done, risk } from './copy'
+import { risk } from './copy'
 import { FolderLine } from './FolderLine'
 import { count, gb } from './format'
 import { groupsOf } from './plan'
@@ -32,9 +32,9 @@ export function RiskView({ s, name }: { s: Summary; name: string }) {
       ))}
       {names.length > 0 && <Section title={t('clusters.backup.risk.unreadTitle')}>
         {names.map(([p, why]) => (
-          <Row key={p} label={<span className="font-mono text-sm break-all">{p}</span>} sub={why} />
+          <Row key={p} label={<span className="font-mono text-sm break-all">{p}</span>} sub={risk.whyUnread(why)} />
         ))}
-        {unread > names.length && <Row label={done.more(unread - names.length)} />}
+        {unread > names.length && <Row label={t('clusters.backup.risk.unreadMore', { count: count(unread - names.length) })} />}
       </Section>}
     </>
   )

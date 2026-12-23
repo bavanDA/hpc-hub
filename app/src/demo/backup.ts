@@ -15,7 +15,8 @@ const RESULT = {
 const SCAN = {
   unseen: knob === 'unseen' ? 'stopped' as const : '' as const, partial: knob === 'unseen',
   unread_count: knob === 'unread' ? 2 : 0,
-  unread: (knob === 'unread' ? ['misc/shared', 'runs/old/private'] : []).map((p): [string, string] => [p, 'Permission denied']),
+  unread: (knob === 'unread' ? [['misc/shared', 'another disk'], ['runs/old/private', 'Permission denied']] : []) as
+    [string, string][],
 }
 const FAILED = {
   failed: 'The copy stopped. rsync said: No space left on device (28)',

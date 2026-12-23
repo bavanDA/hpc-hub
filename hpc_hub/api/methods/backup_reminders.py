@@ -1,13 +1,16 @@
 """The weekly scratch check, a scheduled job on the cluster, and the alerts worked out between checks."""
 
+import subprocess
 import time as clock  # set_reminders has a time parameter
 
 from ...agents import schedules
 from ...backup import remind
+from ...connect.session import say
+from ...core.ssh import SshError
 from ...core.text import t
 from ..hub import hub
 from ..server import method
-from .backup import _scratch_policy, latest_summaries
+from .backup import _scratch_policy, latest_summaries, weekly_check
 
 HORIZON_DAYS = 14
 
@@ -50,14 +53,32 @@ def _name(cluster: str) -> str:
         return cluster
 
 
-@method("backup.alerts")
+def _weekly_checks() -> dict[str, dict]:
+    """The newest weekly check of each connected cluster. One that can't be asked now is asked the next time."""
+    out = {}
+    for cluster, s in list(hub().sessions.items()):
+        if not s.connected:
+            continue
+        try:
+            if found := weekly_check(cluster):
+                out[cluster] = found
+        except (OSError, SshError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+            say(s, f"Backup: could not read the weekly check: {e}")
+    return out
+
+
+@method("backup.alerts", slow=True)
 def alerts() -> list[dict]:
-    """What goes within a week, from the newest summary of each cluster and today's date. No cluster calls."""
+    """What goes within a week, from the newest summary of each cluster and today's date; and of each weekly check
+    whether it saw all of scratch (kind weekly, without a text when it did). The app tells the same thing once."""
     now = clock.time()
+    checks = _weekly_checks()
     out = []
     for cluster, data in latest_summaries().items():
         a = remind.alert(data, now)
         if a:
             title, text = remind.message(_name(cluster), a)
-            out.append({"cluster": cluster, **a, "kind": "at_risk", "title": title, "text": text})
-    return out
+            out.append({"cluster": cluster, **a, "kind": "at_risk", "scan": data.get("id", ""),
+                        "title": title, "text": text})
+    return out + [{"cluster": c, "kind": "weekly", "scan": check["id"], **remind.weekly(_name(c), check)}
+                  for c, check in checks.items()]

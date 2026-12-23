@@ -27,7 +27,7 @@ export function StartStep({ name, policy, last, busy, onCheck, onLast, copied, o
       <List>
         <IconToggleRow icon={agentIcon('claude')} label={start.agent} sub={start.agentHint} checked={agent}
           onChange={setAgent} />
-        {last?.state === 'done' && <Row label={start.seeLast} opens onPress={onLast} />}
+        {last?.state === 'done' && <Row label={start.seeLast} sub={last.partial ? last.detail : undefined} opens onPress={onLast} />}
         {copied && <Row label={t('clusters.backup.start.seeCopy')} value={time(copied.ended || copied.started)}
           sub={copied.running ? t('clusters.backup.start.copyRuns') : ended(copied.progress, copied.result).title}
           opens onPress={onCopied} />}

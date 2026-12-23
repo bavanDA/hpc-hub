@@ -20,6 +20,10 @@ export function setNotifier(fn: Notifier | null) {
   custom = fn
 }
 
+/** Whether notify() would show one now. On the desktop it doesn't while you are in the window: what isn't also said on
+ *  the screen has to wait. */
+export const canNotify = () => !!custom || inTauri && !document.hasFocus()
+
 /** Never fails: one that could not be shown is kept for a bug report ("I was never told my job ended"). */
 export async function notify(title: string, body: string, about?: Notice) {
   try {

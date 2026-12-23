@@ -62,9 +62,9 @@ def job_profile(base: ComputeProfile, cluster_id: str, minutes: int = SCAN_MINUT
 def walk_command(scratch: str, group: bool, purge: Purge, horizon: int, expected: int, seconds: int) -> str:
     """find over scratch (or lfs find's candidates on big Lustre scratch), records on stdout. Its exit code and what it
     says tell whether it went through all of it (summarize.judge, which reads the C locale's words). "$S/": scratch
-    may be a link."""
+    may be a link. env: with LC_ALL=C before a command, bash itself complains there of an LC_ALL that the node lacks."""
     user = "" if group else ' -user "$USER"'
-    find = (f'LC_ALL=C timeout {int(seconds)} find -P "$S/" -xdev{user} \\( -type f -o -type l \\) '
+    find = (f'env LC_ALL=C timeout {int(seconds)} find -P "$S/" -xdev{user} \\( -type f -o -type l \\) '
             f'-printf {shlex.quote(FIELDS)}')
     if purge.days <= 0 or expected <= LFS_CANDIDATES:
         return find
@@ -75,7 +75,9 @@ def walk_command(scratch: str, group: bool, purge: Purge, horizon: int, expected
                      for d in ("atime", "mtime", "ctime"))
     printf = shlex.quote(FIELDS.replace("%P", "%p"))
     return (f'if command -v lfs >/dev/null && findmnt -n -t lustre -T "$S" >/dev/null 2>&1; then '
-            f"{{ r=0; {picks} exit $r; }} | LC_ALL=C sort -zu | LC_ALL=C timeout {int(seconds)} xargs -0 -r sh -c "
+            f': > "$DIR/find.old"; '  # what it lists isn't all of scratch, also when it lists nothing
+            f"{{ r=0; {picks} exit $r; }} | env LC_ALL=C sort -zu | "
+            f"env LC_ALL=C timeout {int(seconds)} xargs -0 -r sh -c "
             f"'find -P \"$@\" -maxdepth 0 -printf \"$0\"' {printf}; "
             # xargs says 123 when find couldn't look at one of them. No list, or not all of it: a code find never has
             'ends="${PIPESTATUS[*]}"; case $ends in "0 0 123") (exit 1);; "0 0 "*) (exit "${ends##* }");; '

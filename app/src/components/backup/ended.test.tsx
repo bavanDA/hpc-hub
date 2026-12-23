@@ -63,7 +63,7 @@ describe('a copy with files missing', () => {
   it('does not say that every file was checked, and tells each kind apart', () => {
     const html = page(result({ copied_files: 0, busy: ['a'], busy_count: 700, failed: [{ path: 'b', why: 'Permission denied' }],
       failed_count: 1, differ: ['c'], differ_count: 1, mismatches: 2 }))
-    expect(html).not.toContain('Every file was checked')
+    expect(html).not.toMatch(/Every (copied )?file was checked/)
     expect(html).toContain('Copied 0 of 702 files.')
     expect(html).toContain('1 file could not be copied.')
     expect(html).toContain('1 file does not match the one in scratch.')
@@ -104,9 +104,15 @@ describe('a copy after a check that did not see all of scratch', () => {
   })
   it('names how many folders it could not read', () => {
     const r = result({ unread_count: 2 })
-    expect(ended(progress('done'), r).title).toBe('Your backup is not complete')
-    expect(page(r)).toContain('The check could not read 2 folders or files in scratch')
+    expect(ended(progress('done'), r)).toEqual({ title: 'Your copy has ended', text: 'Copied 8 files. The check did not read '
+      + '2 folders or files in scratch, so they were not copied. Look at them before you delete anything in scratch.' })
+    expect(page(r)).toContain('The check did not read 2 folders or files in scratch')
     expect(page(r)).not.toMatch(/Done\.|safe in project/)
+  })
+  it('counts one file as one', () => {
+    expect(page(result({ copied_files: 1 }))).toContain('Done. 1 file is safe in project.')
+    expect(ended(progress('done'), result({ copied_files: 1 })).text).toBe('1 file is safe in project.')
+    expect(page(result({ copied_files: 1, unseen: 'stopped' }))).toMatch(/Copied 1 file\.[\s\S]*Every copied file was checked/)
   })
   it('does not call a copy of nothing done', () => {
     const r = result({ copied_files: 0, bytes: 0 })
@@ -136,14 +142,18 @@ describe('what a check found', () => {
   it('counts at least so many, and says why', () => {
     expect(view({ partial: true, unseen: 'time' })).toMatch(/At least [\s\S]*ran out of time/)
     expect(view({ partial: true, unseen: undefined })).toMatch(/At least [\s\S]*stopped before it saw every file/)
-    expect(view({})).not.toMatch(/At least|did not see|could not read/)
+    expect(view({})).not.toMatch(/At least|did not see|did not read/)
   })
   it('names the folders that it could not read', () => {
     const html = view({ unread_count: 30, unread: Array.from({ length: 30 }, (_, i) => [`d/${i}`, 'Permission denied']) })
-    expect(html).toContain('could not read 30 folders or files')
+    expect(html).toContain('did not read 30 folders or files')
     expect(html).toContain('d/19<')
     expect(html).not.toContain('d/20<')
-    expect(html).toContain('and 10 more files')
+    expect(html).toContain('and 10 more<')
+  })
+  it('names another disk in scratch, which it does not search', () => {
+    const html = view({ unread_count: 1, unread: [['runs/disk', 'another disk']] })
+    expect(html).toMatch(/did not read 1 folder or file[\s\S]*runs\/disk[\s\S]*Another disk\. The check does not search it\./)
   })
 })
 

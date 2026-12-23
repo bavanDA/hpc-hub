@@ -192,9 +192,10 @@ export type LastCopy = CopyEnd & Covers & { copy_id: string; running: boolean }
 
 export type Reminders = { enabled: boolean; days: number[]; time: string; horizon_days: number; next?: string }
 
-export type BackupAlert = {
+export type AtRiskAlert = {
   cluster: string
   kind: 'at_risk'
+  scan?: string  // the check it comes from
   files: number
   bytes: number
   soonest_days: number
@@ -202,3 +203,18 @@ export type BackupAlert = {
   title: string
   text: string
 }
+
+/** The newest weekly check of a cluster that ended, and what it didn't see of scratch. */
+export type WeeklyAlert = {
+  cluster: string
+  kind: 'weekly'
+  scan: string
+  files: 0
+  unseen: Unseen | 'failed'
+  places: string[]  // the first folders and files that it didn't read
+  count: number  // of all of them
+  title: string  // '' when it saw everything
+  text: string
+}
+
+export type BackupAlert = AtRiskAlert | WeeklyAlert

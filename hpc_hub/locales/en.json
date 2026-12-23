@@ -1245,18 +1245,20 @@
           "atime": "Days are counted from when each file was last opened."
         },
         "full": "Scratch is {pct}% full. {cluster} may delete files sooner than {days} days.",
-        "partial": "The check ran out of time before it saw every file. The numbers here are the least it found.",
+        "partial": "The check ran out of time before it saw every file. There can be more files than shown here.",
         "headlineAtLeast": "At least {count} files in scratch will be deleted in the next {days} days",
         "headlinePart": "The check did not see all of scratch",
         "nothingPart": "In what it saw, nothing gets deleted in the next {days} days. There can be more files, so check again before you delete anything in scratch.",
-        "nothingUnread": "Nothing that the check could read gets deleted soon.",
-        "stopped": "The check stopped before it saw every file, or did not say whether it did. The numbers here are the least there is. Check again before you delete anything in scratch.",
+        "nothingUnread": "Nothing that the check read gets deleted soon.",
+        "stopped": "The check stopped before it saw every file, or did not say whether it did. There can be more files than shown here. Check again before you delete anything in scratch.",
         "old": "Scratch has very many files, so the check listed only the ones that are deleted soon. The others are not in this plan.",
         "unread": {
-          "one": "The check could not read {n} folder or file in scratch. What is in it is not in these numbers.",
-          "other": "The check could not read {n} folders or files in scratch. What is in them is not in these numbers."
+          "one": "The check did not read {n} folder or file in scratch. What is in it is not in these numbers.",
+          "other": "The check did not read {n} folders or files in scratch. What is in them is not in these numbers."
         },
-        "unreadTitle": "Could not be read",
+        "unreadTitle": "Not read",
+        "unreadMore": "and {count} more",
+        "otherDisk": "Another disk. The check does not search it.",
         "busy": "A job is writing here right now.",
         "plan": "Make a plan",
         "again": "Check again",
@@ -1359,14 +1361,17 @@
         "wait": "Do not delete anything in scratch until this copy has ended."
       },
       "done": {
-        "title": "Done. {count} files are safe in project.",
-        "checkedChecksum": "Every file was checked against its scratch copy by checksum. Scratch files are unchanged.",
+        "title": {
+          "one": "Done. {n} file is safe in project.",
+          "other": "Done. {n} files are safe in project."
+        },
+        "checkedChecksum": "Every copied file was checked against its scratch copy by checksum. Scratch files are unchanged.",
         "checkedPartly": {
           "one": "Files were checked against their scratch copies by checksum. {n} file was checked by size and date only, because it is newer in project or was no longer in scratch. Scratch files are unchanged.",
           "other": "Files were checked against their scratch copies by checksum. {n} files were checked by size and date only, because they are newer in project or were no longer in scratch. Scratch files are unchanged."
         },
         "scratchEmpty": "All of these files had been copied before. None of them are in scratch now, so they were checked by size and date against the scan.",
-        "checkedSize": "Every file was checked by size and date against its scratch copy. Scratch files are unchanged.",
+        "checkedSize": "Every copied file was checked by size and date against its scratch copy. Scratch files are unchanged.",
         "checkedSizePartly": {
           "one": "Files were checked by size and date. {n} file is newer in project or was no longer in scratch. Scratch files are unchanged.",
           "other": "Files were checked by size and date. {n} files are newer in project or were no longer in scratch. Scratch files are unchanged."
@@ -1377,7 +1382,10 @@
         "weekly": "Check again next week",
         "partial": "Copied {copied} of {total} files.",
         "copyFirst": "Copy again before you delete anything in scratch.",
-        "some": "Copied {count} files.",
+        "some": {
+          "one": "Copied {n} file.",
+          "other": "Copied {n} files."
+        },
         "none": "There were no files to copy.",
         "checkFirst": "Check again before you delete anything in scratch.",
         "part": "The check did not see all of scratch, so there can be files that were not copied.",
@@ -1385,8 +1393,8 @@
         "othersFirst": "Look at the other files before you delete anything in scratch.",
         "notNoted": "An earlier version of HPC Hub made this copy and did not note whether the check saw all of scratch.",
         "unread": {
-          "one": "The check could not read {n} folder or file in scratch, so it was not copied. Look at it before you delete anything in scratch.",
-          "other": "The check could not read {n} folders or files in scratch, so they were not copied. Look at them before you delete anything in scratch."
+          "one": "The check did not read {n} folder or file in scratch, so it was not copied. Look at it before you delete anything in scratch.",
+          "other": "The check did not read {n} folders or files in scratch, so they were not copied. Look at them before you delete anything in scratch."
         },
         "copyNext": "Copy again opens Space first. The copy starts when you select Copy there.",
         "lookProject": "Look at what is in project before you delete anything in scratch.",
@@ -1451,7 +1459,10 @@
       "notices": {
         "atRisk": "Scratch on {cluster}",
         "done": "Your backup is done",
-        "doneText": "{count} files are safe in project.",
+        "doneText": {
+          "one": "{n} file is safe in project.",
+          "other": "{n} files are safe in project."
+        },
         "part": "Your backup is not complete",
         "copied": "Your copy has ended",
         "partText": {
@@ -7420,6 +7431,14 @@
       "alertText": {
         "one": "{n} file in scratch will be deleted {when}. {gb} GB.",
         "other": "{n} files in scratch will be deleted {when}. {gb} GB."
+      },
+      "weeklyTitle": "Weekly check of scratch on {cluster}",
+      "weeklyJoin": "{first} {rest}",
+      "weeklyPart": "The check did not see all of scratch. Check again before you delete anything there.",
+      "weeklyFailed": "The check did not finish. Check again before you delete anything there.",
+      "weeklyUnread": {
+        "one": "The check did not read {n} folder or file: {place}. What is in it is not in its numbers.",
+        "other": "The check did not read {n} folders or files, such as {place}. What is in them is not in its numbers."
       },
       "anyDayNow": "any day now",
       "tomorrow": "tomorrow",

@@ -4,6 +4,7 @@ the scan, the trial run and the copy as the cluster would."""
 import json
 import os
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -28,13 +29,18 @@ class FakeHub:
 
     session = connected
 
+    @property
+    def sessions(self):
+        return {"wulver": self.s}
+
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     c = Cluster(tmp_path)
     make_tree(c)
     cfg = next(x for x in config.default_clusters() if x.id == "wulver")
-    monkeypatch.setattr(hub_module, "_hub", FakeHub(SimpleNamespace(ssh=c, cfg=cfg, allocation=None)))
+    monkeypatch.setattr(hub_module, "_hub",
+                        FakeHub(SimpleNamespace(ssh=c, cfg=cfg, allocation=None, connected=True)))
     rows = [Storage("mygroup project", 10, 100, 2, {"jdoe": 2.0, "other": 8.0}),
             Storage("mygroup scratch", 1, 100, 1, files=19), Storage("Home", 1, 50, 1)]
     monkeypatch.setattr(backup.quotas, "storage", lambda ssh, account: (rows, ""))
@@ -42,6 +48,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(backup, "remote_fs", SimpleNamespace(places=lambda ssh: places, storage=lambda p: p))
     monkeypatch.setattr(backup_plan, "_plans", {})
     monkeypatch.setattr(backup, "_summaries", {})
+    monkeypatch.setattr(backup, "_weekly", {})
     return c
 
 
@@ -344,7 +351,7 @@ def test_a_folder_that_cant_be_read_is_named_and_the_scan_is_whole(env):
         shut.chmod(0o755)
     assert (p["unseen"], p["scan_unread"], res["unseen"], res["unread_count"]) == ("", 1, "", 1)
     for text in (said, notes):
-        assert "are in project" not in text and "could not read, so they were not copied: 1." in text
+        assert "are in project" not in text and "did not read, so they were not copied: 1." in text
 
 
 @pytest.mark.gnu
@@ -428,3 +435,142 @@ def test_the_search_on_a_big_lustre_scratch(env, monkeypatch, does, unseen):
     assert backup_plan.make_plan("wulver", scan_id)["unseen"] == unseen
     p, res, said, _ = copied_now(env, scan_id, scope="everything")  # its list never had the others
     assert p["unseen"] == res["unseen"] == (unseen or "old") and "are in project" not in said
+
+
+@pytest.mark.gnu
+def test_a_big_lustre_scratch_with_nothing_old_says_that_the_plan_is_not_everything(env, monkeypatch):
+    for name in ("lfs", "findmnt"):
+        (env.bin / name).write_text("#!/bin/bash\n")
+        (env.bin / name).chmod(0o755)
+    monkeypatch.setattr(backup.scan, "LFS_CANDIDATES", 5)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    s = backup.summary("wulver", scan_id)
+    assert (s["files"], s["unseen"], s["old_only"]) == (0, "", True)
+    assert backup_plan.make_plan("wulver", scan_id, scope="everything")["unseen"] == "old"
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("big", [False, True])
+def test_a_language_that_the_node_lacks_changes_nothing(env, monkeypatch, big):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    monkeypatch.setitem(env.env, "LC_ALL", "xx_XX.UTF-8")
+    if big:  # no bash in lfs: it would complain of the language itself
+        lists = ("import os, sys\nfor d, _, names in os.walk(sys.argv[2]):\n"
+                 "    for n in names:\n        sys.stdout.write(os.path.join(d, n) + chr(0))\n")
+        for name, text in (("lfs", f"#!{sys.executable}\n{lists}"), ("findmnt", "#!/bin/bash\n")):
+            (env.bin / name).write_text(text)
+            (env.bin / name).chmod(0o755)
+        monkeypatch.setattr(backup.scan, "LFS_CANDIDATES", 5)
+    shut = env.scratch / "runs/shut"
+    shut.mkdir()
+    shut.chmod(0)
+    try:
+        s = backup.summary("wulver", backup.start_scan("wulver", horizon_days=14)["id"])
+    finally:
+        shut.chmod(0o755)
+    err = next((env.home / ".hpc-hub/backup").glob("*/find.err")).read_text()
+    assert "locale" not in err and s["files"] > 0
+    assert (s["unseen"], s["unread"]) == ("", [] if big else [["runs/shut", "Permission denied"]])
+
+
+def with_mounts(env, monkeypatch, table):
+    """The scan reads this file for the list of mounts, on macOS too."""
+    real = backup.scan.remote_source
+    monkeypatch.setattr(backup.scan, "remote_source", lambda *names: real(*names).replace(
+        "/proc/self/mountinfo", str(table)).replace('sys.platform.startswith("linux")', "True"))
+
+
+@pytest.mark.gnu
+def test_another_disk_in_scratch_is_named_and_its_files_are_not_said_to_be_copied(env, monkeypatch):
+    (env.scratch / "runs/a disk").symlink_to("/dev")  # stands in for the mount: another device
+    table = env.root / "mountinfo"
+    table.write_text(f"1 0 8:1 / / rw - ext4 x rw\n2 1 8:2 / {env.scratch}/runs/a\\040disk rw - ext4 y rw\n"
+                     f"3 1 8:1 /home {env.scratch}/proj rw - ext4 x rw\n")
+    with_mounts(env, monkeypatch, table)
+    scan_id = backup.start_scan("wulver", horizon_days=14)["id"]
+    s = backup.summary("wulver", scan_id)
+    assert (s["partial"], s["unread"], s["unread_count"]) == (False, [["runs/a disk", "another disk"]], 1)
+    _, res, said, notes = copied_now(env, scan_id)
+    assert res["unread_count"] == 1 and "are in project" not in said + notes and "did not read" in said
+
+
+@pytest.mark.gnu
+def test_a_scan_that_cant_ask_for_other_disks_is_not_whole(env, monkeypatch):
+    with_mounts(env, monkeypatch, env.root / "none")
+    s = backup.summary("wulver", backup.start_scan("wulver", horizon_days=14)["id"])
+    assert (s["partial"], s["unseen"], s["at_risk_files"]) == (True, "stopped", 18)
+
+
+def weekly_run(env):
+    """The weekly check's own job, now; its folder."""
+    run = env.home / ".hpc-hub/schedules/backup-check/run.sbatch"
+    had = set((env.home / ".hpc-hub/backup").glob("*-*-*"))
+    subprocess.run(["bash", str(run)], cwd=run.parent, env={**env.env, "HPCHUB_ONCE": "1"}, capture_output=True,
+                   timeout=60)
+    [made] = set((env.home / ".hpc-hub/backup").glob("*-*-*")) - had
+    return made
+
+
+def weekly_alert():
+    [a] = [a for a in backup_reminders.alerts() if a["kind"] == "weekly"]
+    return a
+
+
+@pytest.mark.gnu
+def test_a_weekly_check_tells_what_it_found_without_a_page_that_shows_it(env):
+    assert backup_reminders.alerts() == []
+    backup_reminders.set_reminders("wulver", True)
+    made = weekly_run(env)
+    at_risk, weekly = backup_reminders.alerts()
+    assert (at_risk["kind"], at_risk["scan"], at_risk["files"]) == ("at_risk", made.name, 18)
+    assert (weekly["scan"], weekly["unseen"], weekly["title"], weekly["text"]) == (made.name, "", "", "")
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("how, unseen, said", [
+    ("killed", "stopped", "did not see all of scratch"), ("out of time", "time", "did not see all of scratch"),
+    ("no sum", "failed", "did not finish")])
+def test_a_weekly_check_that_is_not_whole_says_so_with_nothing_at_risk(env, how, unseen, said):
+    backup_reminders.set_reminders("wulver", True)
+    if how == "no sum":
+        (env.bin / "python3").write_text('#!/bin/bash\ncase "$*" in *summarize.py*) exit 1;; esac\n'
+                                         f'PATH={os.environ["PATH"]}\nexec python3 "$@"\n')
+        (env.bin / "python3").chmod(0o755)
+    else:
+        stand_in(env, how)
+    made = weekly_run(env)
+    summary = made / "summary.json"
+    if summary.exists():
+        summary.write_text(json.dumps({**json.loads(summary.read_text()), "deadlines": [], "at_risk_files": 0}))
+    [a] = backup_reminders.alerts()
+    assert (a["kind"], a["scan"], a["unseen"], a["files"]) == ("weekly", made.name, unseen, 0)
+    assert a["title"].startswith("Weekly check of scratch on Wulver") and said in a["text"]
+
+
+@pytest.mark.gnu
+def test_a_weekly_check_names_what_it_did_not_read(env):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    summary = json.loads((d / "summary.json").read_text())
+    (d / "summary.json").write_text(json.dumps(
+        {**summary, "unread": [["a/shut", "Permission denied"], ["b", "another disk"]], "unread_count": 2}))
+    a = weekly_alert()
+    assert (a["unseen"], a["places"], a["count"]) == ("", ["a/shut", "b"], 2)
+    assert a["text"] == ("The check did not read 2 folders or files, such as a/shut. "
+                         "What is in them is not in its numbers.")
+
+
+@pytest.mark.gnu
+def test_a_broken_connection_says_nothing_of_a_weekly_check(env, monkeypatch):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    summary = json.loads((d / "summary.json").read_text())
+    del summary["unseen"]
+    (d / "summary.json").write_text(json.dumps(summary))
+    run = env.run
+    broken = subprocess.CompletedProcess("", 255, "", "connection to the node broke")
+    monkeypatch.setattr(env, "run", lambda c, **k: broken if "/find.rc;" in c else run(c, **k))
+    assert backup_reminders.alerts() == []
+    monkeypatch.setattr(env, "run", run)
+    assert weekly_alert()["unseen"] == ""

@@ -18,6 +18,7 @@ from ..hub import hub
 from ..server import method
 
 _summaries: dict[str, dict] = {}  # cluster -> the newest summary fetched, for alerts without a new scan
+_weekly: dict[str, dict] = {}  # cluster -> what its newest weekly check found, as the job wrote it
 _lock = threading.Lock()
 
 
@@ -35,7 +36,10 @@ def _job_id(out: str) -> str:
 
 
 def _fetch(cluster: str, scan_id: str, name: str) -> str:
-    return hub().connected(cluster).ssh.run(scan.fetch_command(scan.check_id(scan_id), name), timeout=120).stdout
+    res = hub().connected(cluster).ssh.run(scan.fetch_command(scan.check_id(scan_id), name), timeout=120)
+    if res.returncode == 255:  # ssh's own: the connection broke, which doesn't mean that there is no such file
+        raise RuntimeError(res.stderr.strip() or t("backend.backup.clusterSaidNo"))
+    return res.stdout
 
 
 def _fetch_json(cluster: str, scan_id: str, name: str) -> dict:
@@ -182,8 +186,41 @@ def _summary(cluster: str, scan_id: str) -> dict:
 
 
 def latest_summaries() -> dict[str, dict]:
+    """The newest summary known of each cluster: one that a page showed, or that of a weekly check."""
     with _lock:
-        return dict(_summaries)
+        out = dict(_summaries)
+        for cluster, data in _weekly.items():
+            if str(data.get("id", "")) > str(out.get(cluster, {}).get("id", "")):  # an id begins with its time
+                out[cluster] = data
+        return out
+
+
+def weekly_check(cluster: str) -> dict | None:
+    """The newest weekly check of this cluster that ended: {id, state} and, of one that is done, what it found (kept, so
+    each is fetched once). None: there is none."""
+    ssh = hub().connected(cluster).ssh
+    res = ssh.run(scan.list_command(), timeout=30)
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout).strip() or t("backend.backup.clusterSaidNo"))
+    row = next((r for r in scan.parse_list(res.stdout)
+                if r.get("scheduled") and r["state"] in ("done", "failed", "cancelled")), None)
+    if row is None:
+        return None
+    scan_id = scan.check_id(row.get("id", ""))
+    if row["state"] != "done":
+        return {"id": scan_id, "state": row["state"]}
+    with _lock:
+        data = _weekly.get(cluster)
+    if not data or data.get("id") != scan_id:
+        data = _fetch_json(cluster, scan_id, "summary.json")
+        if not data or not isinstance(data.get("purge", {}), dict):
+            return None
+        if "unseen" not in data:
+            data.update(_seen_by_an_older(cluster, scan_id, data, {}))
+        data["id"] = scan_id
+        with _lock:
+            _weekly[cluster] = data
+    return {**data, "state": "done"}
 
 
 def _cached_summary(cluster: str, scan_id: str) -> dict:

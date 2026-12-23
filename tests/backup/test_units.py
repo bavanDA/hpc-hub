@@ -2,6 +2,7 @@ import ast
 import io
 import json
 import os
+import posixpath
 import re
 from pathlib import Path
 
@@ -340,6 +341,11 @@ def test_a_record_with_an_empty_path_keeps_the_next_ones_in_step():
     ("1", ["find: '/s/meow/a': Permission denied"], "stopped", []),
     ("1", ["find: '/s/me/a': Permission denied", "find: write error"], "stopped", [["a", "Permission denied"]]),
     ("124", ["find: '/s/me/a': Permission denied"], "time", [["a", "Permission denied"]]),
+    # lfs find's words aren't known to say whether it went on; what they name is told
+    ("91", ["lfs find: cannot open /s/me/a b: Permission denied (13)"] * 3, "stopped",
+     [["a b", "Permission denied (13)"]]),
+    ("91", ["error: find: '/s/me/c': failed: Permission denied"], "stopped", [["c", "Permission denied"]]),
+    ("91", ["lfs find: /s/me: Permission denied", "lfs find: /s/meow/a: Permission denied"], "stopped", []),
     ("125", [], "stopped", []), ("127", ["timeout: failed to run command 'find'"], "stopped", []),
     ("137", [], "stopped", []), ("running", [], "stopped", []), ("", [], "stopped", []),
 ])
@@ -360,6 +366,29 @@ def test_a_scan_that_kept_nothing_of_its_search_is_not_whole(tmp_path):
     assert summarize.ended(str(tmp_path), "/s/me")[0] == "stopped"  # nor what it said
     (tmp_path / "find.err").touch()
     assert summarize.ended(str(tmp_path), "/s/me")[0] == ""
+
+
+@pytest.mark.parametrize("mounts, disks", [
+    ({"/": 1}, []),
+    ({"/": 1, "/s": 5, "/s/me/a\\040b": 2, "/s/me/a\\040b/in": 3, "/s/meow": 4}, ["a b"]),  # one in another
+    ({"/": 1, "/s/me/again": 5}, []),  # the same disk: find goes in
+    ({"/s/me": 5, "/s/me/again": 5, "/s/me/root": 1}, ["root"]),
+    ({"/s/me/went": FileNotFoundError, "/s/me/dead": OSError, "/s/me/shut": PermissionError}, ["dead", "shut"]),
+    ({"/s/me/.snapshot/day": 2, "/s/me/z": 2, "/s/me/z-b": 3}, ["z", "z-b"]),
+    ({"/s/me/caf\\303\\251": 2, "/s/me/x\\012y": 3}, ["caf\u00e9", "x\ny"]),
+])
+def test_other_disks_in_scratch_are_found(monkeypatch, mounts, disks):
+    monkeypatch.setattr(posixpath, "realpath", lambda p: "/s/me")  # a link leads there
+    monkeypatch.setattr(summarize.os, "path", posixpath)  # as on the cluster, on Windows too
+    devices = {summarize.unescaped(at.encode()): dev for at, dev in mounts.items()}
+
+    def device(path):
+        dev = devices.get(path, 5)
+        if not isinstance(dev, int):
+            raise dev()
+        return dev
+    table = [f"30 1 8:1 / {at} rw - ext4 /dev/x rw\n".encode() for at in mounts]
+    assert [summarize.shown(p) for p in summarize.other_disks("/link", table, device)] == disks
 
 
 @pytest.mark.parametrize("progress, code, partial", [

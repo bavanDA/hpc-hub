@@ -48,6 +48,8 @@ export const risk = {
   unseen: (why: Unseen) => t(why === 'time' ? 'clusters.backup.risk.partial' : why === 'old'
     ? 'clusters.backup.risk.old' : 'clusters.backup.risk.stopped'),
   unread: (n: number) => tn('clusters.backup.risk.unread', n),
+  /** Why the check didn't read a place: the cluster's own words, or summarize.py's OTHER_DISK. */
+  whyUnread: (why: string) => why === 'another disk' ? t('clusters.backup.risk.otherDisk') : why,
   get busy() { return t('clusters.backup.risk.busy') },
   get plan() { return t('clusters.backup.risk.plan') },
   get again() { return t('clusters.backup.risk.again') },
@@ -126,12 +128,12 @@ export function missing(r: CopyResult) {
 }
 
 export const done = {
-  title: (files: number) => t('clusters.backup.done.title', { count: count(files) }),
+  title: (files: number) => tn('clusters.backup.done.title', files),
   checked: ({ verified, by_date_count: dated = 0, scratch_empty: empty }: Pick<CopyResult, 'verified' | 'by_date_count' | 'scratch_empty'>) =>
     empty ? t('clusters.backup.done.scratchEmpty')
       : verified !== 'checksum' ? dated ? tn('clusters.backup.done.checkedSizePartly', dated) : t('clusters.backup.done.checkedSize')
         : dated ? tn('clusters.backup.done.checkedPartly', dated) : t('clusters.backup.done.checkedChecksum'),
-  some: (files: number) => files ? t('clusters.backup.done.some', { count: count(files) }) : t('clusters.backup.done.none'),
+  some: (files: number) => files ? tn('clusters.backup.done.some', files) : t('clusters.backup.done.none'),
   unread: (n: number) => tn('clusters.backup.done.unread', n),
   get notes() { return t('clusters.backup.done.notes') },
   get open() { return t('clusters.backup.done.open') },
@@ -163,7 +165,7 @@ export const reminders = {
 export const notices = {
   atRisk: (cluster: string) => t('clusters.backup.notices.atRisk', { cluster }),
   get done() { return t('clusters.backup.notices.done') },
-  doneText: (files: number) => t('clusters.backup.notices.doneText', { count: count(files) }),
+  doneText: (files: number) => tn('clusters.backup.notices.doneText', files),
 }
 
 export const banner = {

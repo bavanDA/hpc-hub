@@ -5,6 +5,7 @@ import shlex
 
 from ..agents import schedules
 from ..compute import slurm_args
+from ..compute.job_text import joined
 from ..core import applog, hub_dir
 from ..core.config import ComputeProfile
 from ..core.text import Text, t, tn
@@ -88,6 +89,22 @@ def alert(summary: dict, now: float, warn_days: int = WARN_DAYS, copied: int = 0
         return None
     top = next((f["path"] for f in summary.get("folders", []) if f.get("at_risk_files")), "")
     return {"files": files, "bytes": size, "soonest_days": max(soonest or 0, 0), "top_folder": top}
+
+
+def weekly(cluster_name: str, check: dict) -> dict:
+    """What a weekly check that ended didn't see of scratch, and the notification for it: unseen (as in the summary, or
+    failed), places (the first ones that it didn't read), count (of all), title, text ("" when it saw everything)."""
+    unseen = check.get("unseen", "") if check["state"] == "done" else "failed"
+    places = [str(p[0]) for p in check.get("unread") or []]
+    count = int(check.get("unread_count") or 0)
+    said: list[Text] = []
+    if unseen:
+        said.append(t("backend.backup.weeklyFailed" if unseen == "failed" else "backend.backup.weeklyPart"))
+    if count and places:
+        said.append(tn("backend.backup.weeklyUnread", count, place=places[0]))
+    return {"unseen": unseen, "places": places, "count": count, "files": 0,
+            "title": t("backend.backup.weeklyTitle", cluster=cluster_name) if said else "",
+            "text": joined("backend.backup.weeklyJoin", said) if said else ""}
 
 
 def message(cluster_name: str, a: dict) -> tuple[Text, Text]:

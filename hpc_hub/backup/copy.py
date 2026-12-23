@@ -216,15 +216,17 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         'COPIED=$(js result.json copied_files)',
         'LEFT=$(( $(js result.json busy_count) + $(js result.json gone_count) + $(js result.json mismatches) ))',
         f"MORE={shlex.quote(_not_seen(unseen, int(unread)))}",
+        'FILES=files; [ "$COPIED" != 1 ] || FILES=file',
         'if [ "$LEFT$COPIED" = 00 ]; then SAID="There were no files to copy."; elif [ "$LEFT" = 0 ] && '
-        '[ -n "$MORE" ]; then SAID="Copied $COPIED files."; elif [ "$LEFT" = 0 ]; then '
+        '[ -n "$MORE" ]; then SAID="Copied $COPIED $FILES."; elif [ "$LEFT$COPIED" = 01 ]; then '
+        'SAID="The file is in project."; elif [ "$LEFT" = 0 ]; then '
         'SAID="All $COPIED files are in project."; else SAID="Copied $COPIED of '
         '$((COPIED + LEFT)) files. Open Backup in HPC Hub, look at the others and copy again before you delete '
         'anything in scratch."; fi; SAID="$SAID${MORE:+ $MORE}"',
         "{",
         '  echo "## $(date "+%F %H:%M") from $S"',
         '  echo',
-        '  echo "Copied $(js result.json copied_files) files, $(( $(js result.json bytes) / 1048576 )) MB, from '
+        '  echo "Copied $COPIED $FILES, $(( $(js result.json bytes) / 1048576 )) MB, from '
         'scratch by HPC Hub. Checked: $VERIFIED. Nothing in scratch was changed or deleted."',
         '  DATED=$(js result.json by_date_count)',
         '  [ "$VERIFIED" = quick ] || [ "${DATED:-0}" = 0 ] || echo "Checked by size and date only: $DATED files '
@@ -260,7 +262,7 @@ def _not_seen(unseen: str, unread: int) -> str:
         said.append("The check did not see all of scratch, so there can be files that were not copied. Check scratch "
                     "again before you delete anything there.")
     if unread:
-        said.append(f"Folders or files in scratch that the check could not read, so they were not copied: {unread}. "
+        said.append(f"Folders or files in scratch that the check did not read, so they were not copied: {unread}. "
                     "Look at them before you delete anything in scratch.")
     return " ".join(said)
 

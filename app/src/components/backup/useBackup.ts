@@ -13,7 +13,11 @@ import { keptFor, useKept } from './useKept'
 
 const POLL_MS = 1500
 
-export function useBackup(cluster: string, at = '') {
+/** The check that the first step is about: one that runs, else the last that is done, a weekly one too. */
+const newest = (list: Scan[]) => scanRunning(list[0]) ? list[0] : list.find((s) => s.state === 'done') ?? list[0]
+
+/** at, atScan: the step and the check that the page was opened for. */
+export function useBackup(cluster: string, at = '', atScan = '') {
   const ref = useRef(keptFor(cluster))
   const { step, save, setStep } = useKept(cluster, ref)
   const [policy, setPolicy] = useState<BackupPolicy | null>(null)
@@ -39,18 +43,25 @@ export function useBackup(cluster: string, at = '') {
       .catch(noted('Backup: could not read the reminders'))
     call<Scan[]>('backup.scans', { cluster, limit: 10 }).then((list) => {
       if (!live) return
-      const last = list.find((s) => s.id === ref.current.scan) ?? list[0]
+      const { step: now, scan: mine } = ref.current
+      const told = ['start', 'risk', 'plan', 'done'].includes(now)
+        && list.find((s) => s.id === atScan && s.state === 'done')  // the check that a notice was about
+      const last = told || (now === 'start' ? newest(list) : list.find((s) => s.id === mine) ?? list[0])
       if (!last) return
       setScan(last)
       if (!ref.current.covers) setOptionsState((o) => ({ ...o, horizon: last.horizon || o.horizon }))
-      if (ref.current.step === 'start' && scanRunning(last)) save({ step: 'scanning', scan: last.id })
-      else if (at === 'plan' && last.state === 'done' && ['start', 'risk'].includes(ref.current.step)) {
+      if (told && (at === 'risk' || at === 'plan')) {
+        if (mine !== last.id) { setSummary(null); setPlan(null) }
+        save({ step: at, scan: last.id })
+      }
+      else if (now === 'start' && scanRunning(last)) save({ step: 'scanning', scan: last.id })
+      else if (at === 'plan' && last.state === 'done' && ['start', 'risk'].includes(now)) {
         save({ step: 'plan', scan: last.id })  // a notice or banner about this scratch: straight to its plan
       }
-      else if (!ref.current.scan) save({ scan: last.id })
+      else if (!mine || now === 'start') save({ scan: last.id })
     }).catch(noted('Backup: could not read the scans'))
     return () => { live = false }
-  }, [cluster, save, at])
+  }, [cluster, save, at, atScan])
 
   // a check that runs: follow it, then load what it found
   useEffect(() => {
