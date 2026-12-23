@@ -163,7 +163,9 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         ]
         return "\n".join(lines)
     # the job's number: two people can copy into the same folder in the same second
-    stamp = '"$(date +%F-%H%M%S)-${SLURM_JOB_ID:-$$}"'
+    stamp = '`date +%F-%H%M%S`-${SLURM_JOB_ID:-$$}'
+    # `...` and not $(...) from the traps on, also in keep: with bash 5.2.21 a time limit or a cancel that comes while
+    # it reads a $(...) is not heard, and the copy is not taken up again (place.REPLACE_SH)
     lines += [
         'N=${HPCHUB_RESUBMIT:-0}',
         'PID=""',
@@ -181,7 +183,8 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         # older files; the one around it is as open as from-scratch, where a group may copy together. It stays when
         # nothing was replaced: these jobs take nothing away, and nothing reads or counts it. Where it can't be made,
         # rsync says so itself, once it has something to replace
-        'replaced() { local all="$1/.hpc-hub-replaced"; { [ -d "$all" ] || mkdir -m "$(stat -c %a "$1")" "$all"; '
+        'replaced() { local all="$1/.hpc-hub-replaced" open; '
+        '{ [ -d "$all" ] || { open=`stat -c %a "$1"`; mkdir -m "$open" "$all"; }; '
         'mkdir -p -m 700 "$all/$STAMP"; } 2>/dev/null; }',
         "state copying",
         ": > copy.err",
@@ -193,16 +196,16 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
             f'if [ -s {lst} ] && [ -n {d} ]; then',
             f'  replaced {d}',
             f'  run {_words(argv[:-2])} $NOATIME {_words(argv[-2:])} > copy.progress 2>> copy.err',
-            '  case $? in 0|23|24) ;; *) fail "The copy stopped. rsync said: $(grep -m 1 -iE '
-            '"No space left|quota exceeded" copy.err || tail -n 3 copy.err)";; esac',
+            '  case $? in 0|23|24) ;; *) SAID=`grep -m 1 -iE "No space left|quota exceeded" copy.err || '
+            'tail -n 3 copy.err`; fail "The copy stopped. rsync said: $SAID";; esac',
             "fi",
         ]
     lines += ["state verifying", ": > check.why"]
     for i, (lst, d) in enumerate(lists):  # each list has its own destination, also the second time
         check = rsync_argv("check", lst, '"$S"', d, hardlinks=hardlinks, checksum=checksum)
         lines += [f": > {DIFFER[i]}", f'if [ -s {lst} ] && [ -n {d} ]; then', _differ(check, DIFFER[i]), "fi"]
-    lines.append('run python3 -I listfilter.py check "$S" "$DIR" "$DEST" "$HOME_DEST" || '
-                 'fail "$(why "Could not check the copy.")"')
+    unchecked = '{ SAID=`why "Could not check the copy."`; fail "$SAID"; }'
+    lines.append(f'run python3 -I listfilter.py check "$S" "$DIR" "$DEST" "$HOME_DEST" || {unchecked}')
     lines.append(": > check.why")
     for i, (lst, d) in enumerate(lists):
         differs = lst.replace("copy", "mismatch", 1)
@@ -220,11 +223,16 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
     lines += [
         f'VERIFIED={"checksum" if checksum else "quick"}',
         'run python3 -I listfilter.py result "$S" "$DIR" "$DEST" "$HOME_DEST" "$VERIFIED" '
-        f'{shlex.quote(unseen)} {int(unread)} || '
-        'fail "$(why "Could not check the copy.")"',
-        'FIRST=$(js filter.json first_time)',
-        'COPIED=$(js result.json copied_files)',
-        'LEFT=$(( $(js result.json busy_count) + $(js result.json gone_count) + $(js result.json mismatches) ))',
+        f'{shlex.quote(unseen)} {int(unread)} || {unchecked}',
+        'FIRST=`js filter.json first_time`',
+        *(f'{name}=`js result.json {key}`' for name, key in (
+            ("COPIED", "copied_files"), ("BYTES", "bytes"), ("BUSY", "busy_count"), ("GONE", "gone_count"),
+            ("WRONG", "mismatches"), ("DATED", "by_date_count"), ("EMPTY", "scratch_empty"))),
+        # an empty one would count as none left
+        '[ -n "$COPIED" ] && [ -n "$BYTES" ] && [ -n "$BUSY" ] && [ -n "$GONE" ] && [ -n "$WRONG" ] || '
+        f'{unchecked}',
+        'TODAY=`date "+%F %H:%M"`',
+        'LEFT=$((BUSY + GONE + WRONG))',
         f"MORE={shlex.quote(_not_seen(unseen, int(unread)))}",
         'FILES=files; [ "$COPIED" != 1 ] || FILES=file',
         'if [ "$LEFT$COPIED" = 00 ]; then SAID="There were no files to copy."; elif [ "$LEFT" = 0 ] && '
@@ -234,19 +242,17 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         '$((COPIED + LEFT)) files. Open Backup in HPC Hub, look at the others and copy again before you delete '
         'anything in scratch."; fi; SAID="$SAID${MORE:+ $MORE}"',
         "{",
-        '  echo "## $(date "+%F %H:%M") from $S"',
+        '  echo "## $TODAY from $S"',
         '  echo',
-        '  echo "Copied $COPIED $FILES, $(( $(js result.json bytes) / 1048576 )) MB, from '
+        '  echo "Copied $COPIED $FILES, $((BYTES / 1048576)) MB, from '
         'scratch by HPC Hub. Checked: $VERIFIED. Nothing in scratch was changed or deleted."',
-        '  DATED=$(js result.json by_date_count)',
         '  [ "$VERIFIED" = quick ] || [ "${DATED:-0}" = 0 ] || echo "Checked by size and date only: $DATED files '
         'that are newer here or were no longer in scratch."',
         '  [ "$VERIFIED" != quick ] || [ "${DATED:-0}" = 0 ] || echo "Newer here or no longer in scratch at the '
         'check: $DATED files."',
-        '  GONE=$(js result.json gone_count)',
         '  [ "${GONE:-0}" = 0 ] || echo "Not copied: $GONE files that are no longer in scratch."',
         '  [ "$LEFT" = 0 ] && [ -z "$MORE" ] || echo "$SAID"',
-        '  [ "$(js result.json scratch_empty)" != True ] || echo "These files had been copied before. None of them '
+        '  [ "$EMPTY" != True ] || echo "These files had been copied before. None of them '
         'were in scratch any more at this check."',
         '  [ "${FIRST:-0}" = 0 ] || echo "First copied now: $FIRST files whose names begin with # or ;"',
         "  python3 -I -c 'import json\n"
@@ -285,11 +291,13 @@ def _keep(scan_id: str) -> str:
     """keep STATE WHY: what is known of this copy, beside the scans, where a trial run or a new check takes nothing of
     it away: its id, state (started, done, failed, stopped), time, the plan's horizon and scope, why, its result. The
     last copy is the one that started last: one that ends later writes nothing over it."""
-    return ('keep() { w=$(head -c 20 ../last-copy 2>/dev/null); [ "$1" = started ] || [ ${#w} -lt 20 ] || '
-            f'[ "$w" = {check_id(scan_id)} ] || return 0; '
-            f'{{ printf "%s\\037" {scan_id} "$1" "$(date +%s)" '
-            '"$(js rules.json horizon 2>/dev/null)" "$(js rules.json scope 2>/dev/null)" '
-            '"$(printf %s "$2" | tr -d "\\036\\037")"; [ "$1" != done ] || cat result.json; } > ../last-copy.$$ && '
+    return ('keep() { local w at horizon scope why; '
+            'w=`head -c 20 ../last-copy 2>/dev/null`; [ "$1" = started ] || [ ${#w} -lt 20 ] || '
+            f'[ "$w" = {check_id(scan_id)} ] || return 0; at=`date +%s`; '
+            'horizon=`js rules.json horizon 2>/dev/null`; scope=`js rules.json scope 2>/dev/null`; '
+            'why=`printf %s "$2" | tr -d "\\036\\037"`; '
+            f'{{ printf "%s\\037" {scan_id} "$1" "$at" "$horizon" "$scope" "$why"; '
+            '[ "$1" != done ] || cat result.json; } > ../last-copy.$$ && '
             'mv -f ../last-copy.$$ ../last-copy; }')
 
 

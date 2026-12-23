@@ -99,7 +99,7 @@ def body(scratch: str, purge: Purge, horizon: int, *, group: bool = False, expec
          agent_cmd: str = "") -> list[str]:
     """The scan itself, for a job script that has set ID and DIR (the folder exists, summarize.py is in it)."""
     seconds = SCAN_MINUTES * 60 - 600  # leave time to sum up and for the agent
-    summarize = (f'python3 -I "$DIR/summarize.py" --now "$(date +%s)" --days {int(purge.days)} '
+    summarize = (f'python3 -I "$DIR/summarize.py" --now "$NOW" --days {int(purge.days)} '
                  f'--basis {shlex.quote(purge.basis)} --horizon {int(horizon)} --depth 3 --scratch "$S" '
                  f'--busy "$DIR/busy.txt" --expected {int(expected)} --out "$DIR" --id "$ID"')
     lines = [
@@ -108,6 +108,7 @@ def body(scratch: str, purge: Purge, horizon: int, *, group: bool = False, expec
         'state() { echo "$1" > "$DIR/state.tmp" && mv -f "$DIR/state.tmp" "$DIR/state"; }',
         'trap \'state cancelled; exit 1\' TERM',
         "state scanning",
+        "NOW=`date +%s`",
         'squeue -u "$USER" -h -t R -o %Z > "$DIR/busy.txt" 2>/dev/null',
         'whole() {', f'  {walk_command(scratch, group, purge, horizon, expected, seconds)}', "}",
         '{ echo running > "$DIR/find.rc"; whole 2> "$DIR/find.err"; '
@@ -123,7 +124,8 @@ def body(scratch: str, purge: Purge, horizon: int, *, group: bool = False, expec
             ANSWERS,
             'export OUT="$DIR/agent"',
             'mkdir "$OUT" && cp -r "$DIR/context" "$OUT/context"',
-            f'P=$(printf %s {shlex.quote(_b64(PROMPT))} | base64 -d)',
+            # `...`: with bash 5.2.21 a Stop that comes while it reads a $(...) is not heard (place.REPLACE_SH)
+            f'P=`printf %s {shlex.quote(_b64(PROMPT))} | base64 -d`',
             r'P=${P//\$OUT/"$OUT"}',  # not inside "...": there bash 3.2 leaves the quotes in the text
             r'printf "%s\n" "$P" > "$DIR/prompt.md"',
             f'(cd "$OUT/context" && {agent_cmd}) > "$DIR/agent.log" 2>&1',

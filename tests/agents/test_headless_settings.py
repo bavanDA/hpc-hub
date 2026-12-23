@@ -466,7 +466,7 @@ def test_what_is_handed_over_is_private_and_goes_when_the_run_ends(world):
 def _schedule() -> str:
     s = schedules.Schedule(name="x", task="hi", folder="~/unused")
     text = schedules.script(s, CLAUDE, ON, ComputeProfile())
-    return next(x for x in text.splitlines() if "hpchub_own=" in x).replace('> "$LOG" 2>&1', "")
+    return text[text.index("{ hpchub_note="):].replace('> "$LOG" 2>&1', "")
 
 
 def _agent_sh() -> str:

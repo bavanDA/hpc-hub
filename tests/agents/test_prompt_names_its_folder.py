@@ -45,7 +45,7 @@ def test_the_folder_is_in_the_prompt_as_it_is(tmp_path, bash):
     assert f"Markdown to {out}/answer.md" in (tmp_path / "claude.prompt").read_text()
 
     job = scan.script("20261101-120000-abcd", "/scratch/jdoe", Purge(60, "atime"), 14, ComputeProfile(), agent_cmd="x")
-    run(lines(job, "P=$(printf %s", '> "$DIR/prompt.md"'))
+    run(lines(job, "P=`printf %s", '> "$DIR/prompt.md"'))
     assert "$OUT" in PROMPT and (tmp_path / "prompt.md").read_text().strip() == PROMPT.replace("$OUT", str(out)).strip()
 
 

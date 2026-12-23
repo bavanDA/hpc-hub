@@ -27,10 +27,10 @@ def test_headless_flags():
     # Claude and Codex: HPC Hub's note too, as in a tab (tests/agents/test_hub_note.py runs these lines)
     claude_note = " ".join(catalog.CLAUDE_NOTE)
     assert ask_all.headless(CLAUDE, AgentSettings(command="claude", model="opus"), p) == \
-        ("{ " + catalog.CLAUDE_NOTE_SET + ask_all._start("claude", True)
+        ("{ " + catalog.CLAUDE_NOTE_SET + ask_all._start("claude", True) + f"hpchub_tools={ask_all.HEADLESS_TOOLS}; "
          + "claude -p --setting-sources '' --strict-mcp-config "
          f'--settings "$hpchub_own"/"$hpchub_set".json --allowedTools '
-         f"{ask_all.HEADLESS_TOOLS} --disallowedTools "
+         '"$hpchub_tools" --disallowedTools '
          f"{shlex.quote(','.join(ask_all.HEADLESS_DENIED))} "
          f'--add-dir "$OUT" --model opus --permission-mode acceptEdits {claude_note} '
          f'{" ".join(ask_all._TEXT)} < "$OUT/.p" ); }}')
