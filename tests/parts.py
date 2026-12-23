@@ -1,7 +1,7 @@
-"""The tests in parts that run at the same time (test.yml's python-macos-part): python -m pytest --part 2/3 runs the
-second of three. Files stay whole, and each goes to one part by the time it takes, so a new file needs no line here.
-With --part-record <file> a part writes down what there is and what it ran; python tests/parts.py <folder> 3 then
-fails unless the three together ran every test exactly once."""
+"""The tests in parts that run at the same time (test.yml's python-part, python-macos-part and python-fedora-part):
+python -m pytest --part 2/3 runs the second of three. Files stay whole, and each goes to one part by the time it takes,
+so a new file needs no line here. With --part-record <file> a part writes down what there is and what it ran; python
+tests/parts.py <folder> 3 then fails unless the three together ran every test exactly once."""
 
 import json
 import sys

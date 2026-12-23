@@ -1,5 +1,5 @@
-"""CI's macOS tests run in three parts (tests/parts.py): together they hold every test exactly once, and the check at
-the end says so when they don't."""
+"""CI's tests on Linux, macOS and Fedora run in three parts (tests/parts.py): together they hold every test exactly
+once, and the check at the end says so when they don't."""
 
 import json
 import re
@@ -21,15 +21,36 @@ def job(name: str) -> str:
     return re.search(rf"\n  {name}:\n(.*?)(?=\n  [\w-]+:\n|\Z)", test, re.S)[1]
 
 
-def test_the_workflow_runs_every_part_once_and_checks_them():
-    text = job("python-macos-part")
+@pytest.mark.parametrize("name", ["python", "python-macos", "python-fedora"])
+def test_the_workflow_runs_every_part_once_and_checks_them(name):
+    text = job(f"{name}-part")
     numbers = [int(n) for n in re.search(r"\n +part: \[([\d, ]+)\]\n", text)[1].split(",")]
     assert numbers == list(range(1, len(numbers) + 1)) and "exclude:" not in text and "fail-fast: false" in text
     assert re.search(r"--part \"\$PART/(\d+)\"", text)[1] == str(len(numbers))
-    check = job("python-macos")
-    assert "needs: python-macos-part\n" in check and "if: ${{ always() }}" in check
+    # what a part wrote down is what it uploads, under the name the check downloads
+    wrote = re.search(r'--part-record "(\S+)/part-\$PART\.json"', text)[1]
+    sent = re.search(r"\n +path: (.+)/part-\$\{\{ matrix\.part \}\}\.json\n", text)[1]
+    assert (wrote, sent) in {("$RUNNER_TEMP", "${{ runner.temp }}"), ("/tmp", "/tmp")}
+    assert f"\n          name: {name}-part-${{{{ matrix.part }}}}\n" in text and "if-no-files-found: error" in text
+    check = job(name)
+    needs = re.match(r"    needs: \[?([\w, -]+)\]?\n", check)[1].split(", ")
+    assert f"{name}-part" in needs and "if: ${{ always() }}" in check
+    assert f"pattern: {name}-part-*\n" in check
     assert f'tests/parts.py "$RUNNER_TEMP/parts" {len(numbers)}\n' in check
-    assert "PARTS: ${{ needs.python-macos-part.result }}" in check and '[ "$PARTS" = success ]' in check
+    # every job it needs has to have passed
+    results = dict(re.findall(r"\n +([A-Z]+): \$\{\{ needs\.([\w-]+)\.result \}\}", check))
+    assert sorted(results.values()) == sorted(needs)
+    said = " && ".join(f'[ "${var}" = success ]' for var in results)
+    assert f"      - run: '{said}'\n" in check
+
+
+def test_the_linters_run_once_and_python_waits_for_them():
+    """ruff, shellcheck, actionlint and zizmor, in a job of their own that the required check needs."""
+    lint = job("python-lint")
+    for run in ("ruff check hpc_hub tests packaging", "git ls-files -z '*.sh' | xargs -0 shellcheck", "actionlint"):
+        assert f" run: {run}\n" in lint
+    assert "zizmor --offline .; fi\n" in lint and "continue-on-error" not in lint
+    assert "needs: [python-part, python-lint]\n" in job("python")
 
 
 @pytest.mark.parametrize("n", [1, 2, 3, 9])
