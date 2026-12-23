@@ -194,6 +194,72 @@ def vnc_stream() -> socket.socket:
     return mine
 
 
+class Unwoken:
+    """A socket as on Windows: shutdown tells the other side, but only close wakes a thread that waits on it here."""
+
+    def __init__(self, sock: socket.socket):
+        self.sock = sock
+
+    def __getattr__(self, name):
+        return getattr(self.sock, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def shutdown(self, how):
+        self.sock.shutdown(socket.SHUT_WR if how == socket.SHUT_RDWR else how)
+
+    def close(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.sock.close()
+
+
+@pytest.mark.parametrize("ends", ["the desktop", "the viewer"])
+def test_a_viewer_leaves_nothing_behind_where_only_close_wakes_a_thread(ends, monkeypatch):
+    """The other side stays open and silent: it must not hold the session, its threads or its place."""
+    real, threads = vnc_bridge.Bridge._serve, []
+
+    def serve(self, conn):
+        threads.append(threading.current_thread())
+        real(self, Unwoken(conn))
+
+    def noted(way):
+        def run(*args):
+            threads.append(threading.current_thread())
+            way(*args)
+        return run
+    monkeypatch.setattr(vnc_bridge.Bridge, "_serve", serve)
+    for name in ("_to_viewer", "_to_vnc"):
+        monkeypatch.setattr(vnc_bridge, name, noted(getattr(vnc_bridge, name)))
+    ours, desktop = socket.socketpair()
+    done = threading.Event()
+    bridge = vnc_bridge.Bridge(opener=lambda: vnc_bridge.Reached(Unwoken(ours), b"RFB 003.008\n", done.set))
+    try:
+        viewer, head = upgrade(bridge.port, bridge.token)
+        with viewer, desktop:
+            assert b" 101 " in head
+            assert vnc_bridge.read_frame(viewer) == (2, b"RFB 003.008\n")
+            viewer.sendall(masked(b"hello"))
+            desktop.settimeout(5)
+            assert desktop.recv(16) == b"hello"  # both ways are at work
+            time.sleep(0.3)  # until both wait for more
+            gone, stays = (desktop, viewer) if ends == "the desktop" else (viewer, desktop)
+            gone.shutdown(socket.SHUT_WR)
+            assert done.wait(5)
+            assert stays.recv(16) == b""
+            for t in list(threads):
+                t.join(5)
+            assert not [t for t in threads if t.is_alive()]
+    finally:
+        bridge.close()
+
+
 def test_the_bridge_reaches_vnc_through_a_stream_it_opens():
     opened, done = [], threading.Event()
     bridge = vnc_bridge.Bridge(opener=lambda: opened.append(1) or vnc_bridge.reach(vnc_stream(), way="a stream",
