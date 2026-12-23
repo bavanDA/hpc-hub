@@ -75,8 +75,9 @@ def _words(argv: list[str]) -> str:
 
 def _differ(check: list[str], to: str) -> str:
     """The job's lines that put what rsync would still send into the file to."""
-    return (f'  run {_words(check[:-2])} $NOATIME {_words(check[-2:])} > {to} 2>/dev/null\n'
-            '  case $? in 0|23|24) ;; *) fail "Could not check the copy.";; esac')
+    return (f'  run {_words(check[:-2])} $NOATIME {_words(check[-2:])} > {to} 2> check.err; RC=$?\n'
+            # listfilter.py knows whether that matters: all of scratch may be gone after it was copied
+            '  case $RC in 0|23|24) ;; *) { head -n 1 check.err; echo "code $RC"; } | head -n 1 > check.why;; esac')
 
 
 def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, plan_hash: str, profile: ComputeProfile,
@@ -100,7 +101,9 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         f"HASH={shlex.quote(plan_hash)}",
         'cd "$DIR" || exit 1',
         'state() { echo "$1" > copy.state.tmp && mv -f copy.state.tmp copy.state; }',
-        'fail() { printf %s "$1" > copy.why; state failed; exit 1; }',
+        'fail() { printf %s "$1" > copy.why; state failed; ' + (  # the job's output, for the Jobs page
+            'echo "The copy did not finish. $1 Copy again before you delete anything in scratch."; ' if mode == "copy"
+            else "") + 'exit 1; }',
         'js() { python3 -I -c \'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))\' '
         '"$1" "$2"; }',
         ": > list.why",
@@ -109,13 +112,13 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         f'case "$DEST" in */{FROM_SCRATCH}) ;; *) fail "Copies only go to a from-scratch folder."; esac',
         f'[ -z "$HOME_DEST" ] || case "$HOME_DEST" in */{FROM_SCRATCH}) ;; *) fail "Copies only go to a '
         f'from-scratch folder."; esac',
-        'RS=$(readlink -f "$S")',
+        'RS=$(readlink -f "$S"); RS=${RS:-$S}',  # nothing: the folder around it is gone too
         'for d in "$DEST" $HOME_DEST; do mkdir -p "$d" || fail "Can not make $d."',
         '  case "$(readlink -f "$d")/" in "$RS"/*) fail "The copy can not go inside scratch.";; esac; done',
         *(['[ -f dry.json ] && [ "$(js dry.json hash)" = "$HASH" ] || fail "Try it first."'] if mode == "copy"
           else []),
         "state filtering",
-        'python3 -I listfilter.py "$S" "$DIR" "$(date +%s)" "$DEST" "$HOME_DEST" || '
+        'python3 -I listfilter.py "$S" "$DIR" "$(date +%s)" "$DEST" "$HOME_DEST" ' + mode + ' || '
         'fail "$(why "Could not make the file list.")"',
         '[ "$(js filter.json hash)" = "$HASH" ] || fail "The plan changed. Try it first again."',
         'NEED=$(js filter.json bytes)',
@@ -141,8 +144,9 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
             'new = sum(1 for l in out.splitlines() if l.startswith(">f+"))\n'
             'changed = sum(1 for l in out.splitlines() if l.startswith(">f") and not l.startswith(">f+"))\n'
             'f = json.load(open("filter.json"))\n'
-            'json.dump({"hash": sys.argv[1], "files": f["files"], "bytes": f["bytes"], "new": new, '
-            '"will_replace": changed, "busy": f["busy"], "busy_count": f["busy_count"], '
+            # rsync calls a file in the place of a link new, and lists links apart
+            'json.dump({"hash": sys.argv[1], "files": f["files"], "bytes": f["bytes"], "new": new - f["over_link"], '
+            '"will_replace": changed + f["replaces"], "busy": f["busy"], "busy_count": f["busy_count"], '
             '"first_time": f["first_time"], "gone_count": f["gone_count"], "unread": f["unread"], '
             '"unread_count": f["unread_count"]}, open("dry.json", "w"))\' '
             '"$HASH"',
@@ -176,12 +180,13 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
             '"No space left|quota exceeded" copy.err || tail -n 3 copy.err)";; esac',
             "fi",
         ]
-    lines += ["state verifying"]
+    lines += ["state verifying", ": > check.why"]
     for i, (lst, d) in enumerate(lists):  # each list has its own destination, also the second time
         check = rsync_argv("check", lst, '"$S"', d, hardlinks=hardlinks, checksum=checksum)
         lines += [f": > {DIFFER[i]}", f'if [ -s {lst} ] && [ -n {d} ]; then', _differ(check, DIFFER[i]), "fi"]
     lines.append('run python3 -I listfilter.py check "$S" "$DIR" "$DEST" "$HOME_DEST" || '
                  'fail "$(why "Could not check the copy.")"')
+    lines.append(": > check.why")
     for i, (lst, d) in enumerate(lists):
         differs = lst.replace("copy", "mismatch", 1)
         again = rsync_argv("copy", differs, '"$S"', d, hardlinks=hardlinks, checksum=True, stamp="$STAMP")
@@ -199,11 +204,26 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         'run python3 -I listfilter.py result "$S" "$DIR" "$DEST" "$HOME_DEST" "$VERIFIED" || '
         'fail "$(why "Could not check the copy.")"',
         'FIRST=$(js filter.json first_time)',
+        'COPIED=$(js result.json copied_files)',
+        'LEFT=$(( $(js result.json busy_count) + $(js result.json gone_count) + $(js result.json mismatches) ))',
+        'if [ "$LEFT" = 0 ]; then SAID="All $COPIED files are in project."; else SAID="Copied $COPIED of '
+        '$((COPIED + LEFT)) files. Open Backup in HPC Hub, look at the others and copy again before you delete '
+        'anything in scratch."; fi',
         "{",
         '  echo "## $(date "+%F %H:%M") from $S"',
         '  echo',
-        '  echo "Copied $(js result.json copied_files) files, $(( $(js filter.json bytes) / 1048576 )) MB, from '
+        '  echo "Copied $(js result.json copied_files) files, $(( $(js result.json bytes) / 1048576 )) MB, from '
         'scratch by HPC Hub. Checked: $VERIFIED. Nothing in scratch was changed or deleted."',
+        '  DATED=$(js result.json by_date_count)',
+        '  [ "$VERIFIED" = quick ] || [ "${DATED:-0}" = 0 ] || echo "Checked by size and date only: $DATED files '
+        'that are newer here or were no longer in scratch."',
+        '  [ "$VERIFIED" != quick ] || [ "${DATED:-0}" = 0 ] || echo "Newer here or no longer in scratch at the '
+        'check: $DATED files."',
+        '  GONE=$(js result.json gone_count)',
+        '  [ "${GONE:-0}" = 0 ] || echo "Not copied: $GONE files that are no longer in scratch."',
+        '  [ "$LEFT" = 0 ] || echo "$SAID"',
+        '  [ "$(js result.json scratch_empty)" != True ] || echo "These files had been copied before. None of them '
+        'were in scratch any more at this check."',
         '  [ "${FIRST:-0}" = 0 ] || echo "First copied now: $FIRST files whose names begin with # or ;"',
         "  python3 -I -c 'import json\n"
         "for r in json.load(open(\"rules.json\"))[\"rules\"]:\n"
@@ -211,6 +231,7 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         "        print(\"- Left out:\", r[\"folder\"], r.get(\"class\") or r.get(\"glob\"))'",
         "  echo",
         '} >> "$DEST/BACKUP-NOTES.md"',
+        'echo "$SAID"',
         "state done",
         "",
     ]
@@ -288,7 +309,7 @@ def detail(p: Progress) -> str:
     if p.state == "resubmitted":
         return t("backend.backup.resubmitted")
     if p.state == "done":
-        return t("backend.backup.done")
+        return t("backend.backup.copyEnded")  # not Done: files can be missing, which the result tells
     if p.state == "cancelled":
         return t("backend.backup.copyStopped")
     return ""

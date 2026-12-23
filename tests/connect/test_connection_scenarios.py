@@ -35,6 +35,7 @@ PIN = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="  # a server pin 
 
 HOST, GATEWAY = "login.example.edu", "vpn.example.edu"
 REAL_SSH_ANSWERS = vpn_android.ssh_answers  # the world below replaces them; scenario 16 wants them back
+RIDE_OUT = session_mod.RIDE_OUT  # the app's own, which the world below makes short
 REAL_GATEWAY_ANSWERS = getattr(vpn_sso, "gateway_answers", None)
 DUO = "Duo two-factor login for jdoe\n\n 1. Duo Push to XXX-XXX-0042\n 2. Phone call\n\nPasscode or option (1-2): "
 FIRST_PID = 9_000_000  # never a real process: Linux's pids end at 4194304
@@ -559,7 +560,7 @@ def test_5_wake_with_the_vpn_and_the_login_kept_goes_on_without_any_duo(world):
 
 def test_5_wake_with_the_login_alive_but_slow_to_answer_waits_for_it(world, monkeypatch):
     s, rec = connected(world, job="4242")
-    monkeypatch.setattr(session_mod, "RIDE_OUT", 60.0)  # the wait is long enough on any machine: it ends by the answer
+    monkeypatch.setattr(session_mod, "RIDE_OUT", RIDE_OUT)  # the app's own: the wait ends by the answer, on any machine
     looks = []
 
     def look(ssh):  # the Wi-Fi comes back while the login is waited for

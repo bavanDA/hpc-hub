@@ -2,6 +2,7 @@
 run's own before hpc_hub loads). 2026-12-02: a test saved over the owner's ~/.config/hpc-hub/clusters.toml."""
 
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -38,6 +39,16 @@ def test_the_runtime_folder_is_the_test_runs_own():
     if hasattr(os, "getuid"):
         assert not str(paths.runtime_dir()).startswith(f"/run/user/{os.getuid()}/")
         assert not str(paths.runtime_dir()).startswith(f"/tmp/hpc-hub-{os.getuid()}/")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows: the backend listens on a port, not a Unix socket")
+def test_a_socket_fits_in_a_tests_own_folder(tmp_path):
+    """2026-12-22: with more than 10 workers (popen-gw10, a character more) the socket's path was one too long, and
+    every backend a test started there ended at once (tests/conftest.py _short_base)."""
+    folder = tmp_path / "run" / "hpc-hub"  # as deep as a test puts it, below a folder with the longest name
+    folder.mkdir(parents=True)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.bind(str(folder / "askpass-app.sock"))
 
 
 @on_linux_cluster

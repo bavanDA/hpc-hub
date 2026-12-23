@@ -65,8 +65,8 @@ def where_built(cluster: str, script: str) -> str:
 def build(cluster: str, main: str) -> dict:
     """Log lines come as `latex-log` events, the end as one `latex-build` event."""
     s = hub().connected(cluster)
-    command = where_built(cluster, latexmk.build_script(main, s.cfg.latex))
     b = Build(secrets.token_hex(6), cluster, main)
+    command = where_built(cluster, latexmk.build_script(main, s.cfg.latex, run=b.id))
     with _lock:
         if any(x.cluster == cluster and x.main == main for x in _builds.values()):
             raise RuntimeError(t("backend.latex.build.buildingAlready"))

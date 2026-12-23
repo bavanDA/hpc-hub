@@ -18,7 +18,7 @@ from ..core import applog, config, credentials, paths, settings_file, single, ss
 from ..core.text import message, t
 
 QUESTION_SECONDS = 600
-LOCK_WAIT = 15.0  # seconds to wait for the HPC Hub you just closed to let go (it gets 2 s, see backend.rs)
+LOCK_WAIT = 15.0  # seconds to wait for the HPC Hub you just closed to let go (it gets 4 s, backend.rs STOP_WAIT)
 
 
 def session_lost_why(s: ClusterSession) -> str:
@@ -49,6 +49,7 @@ class Hub:
     """Listener of every session (called on worker threads): changes become events, questions wait for the UI."""
 
     blocked = False  # another HPC Hub holds the lock: leave the clusters alone (see core/single.py)
+    why = single.MESSAGE  # what a blocked one says: that, or what is wrong here
 
     def __init__(self, emit):
         self.emit = emit
@@ -65,9 +66,14 @@ class Hub:
     def start(self, wait: float = LOCK_WAIT) -> None:
         """Become the only HPC Hub. The one you just closed may need a moment to let go; another one still open
         leaves this one blocked (its page says so) until it closes, and then this one carries on by itself."""
+        if self.askpass.too_deep():  # no sign-in could work: said on its page, instead of ending without a word
+            self.blocked, self.why = True, t("backend.core.runtimeTooDeep", path=str(self.askpass.path.parent))
+            applog.note(str(self.why))
+            self.emit("blocked", {"message": self.why})
+            return
         if not single.take(wait):
             self.blocked = True  # sessions stay empty: nothing to adopt, check or connect
-            self.emit("blocked", {"message": single.MESSAGE})
+            self.emit("blocked", {"message": self.why})
             threading.Thread(target=self._wait_for_lock, name="single", daemon=True).start()
             return
         self._begin()
@@ -158,7 +164,7 @@ class Hub:
 
     def session(self, cluster: str) -> ClusterSession:
         if self.blocked:
-            raise RuntimeError(single.MESSAGE)
+            raise RuntimeError(self.why)
         if cluster not in self.sessions:
             raise ValueError(f"No cluster {cluster}")
         return self.sessions[cluster]

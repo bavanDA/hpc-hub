@@ -2,12 +2,14 @@ import { useState } from 'react'
 
 import { t } from '../../i18n'
 import type { Job } from '../../types/jobs'
+import { jobNote } from '../backup/ended'
 import { StatusPill } from '../ui/StatusPill'
 import { type Column, NUMBERS } from './columns'
 import { shortId } from './tasks'
 import { memText, reasonText, stateName } from './format'
 import { RowMenu } from './RowMenu'
 import { startEstimate } from './startTime'
+import { LIVE } from './states'
 import { Tick } from './Tick'
 import { TimeUsed } from './TimeUsed'
 
@@ -24,6 +26,8 @@ export function JobRow({ job: j, cols, anyCancel, picked, now, onPick, onOpen, o
           <span className="min-w-0 [overflow-wrap:anywhere]">{j.name}</span>
           {/* the HPC Hub mark goes under the name when the two don't fit */}
           {j.from_app && <span className="text-sm whitespace-nowrap text-dim">HPC Hub</span>}
+          {!LIVE.has(j.state) && jobNote(j.name)
+            && <span className="text-sm whitespace-normal text-dim">{jobNote(j.name)}</span>}
         </span>)
       case 'user': return <span className="text-dim">{j.user}</span>
       case 'state': return <StatusPill state={j.state}>{stateName(j.state)}</StatusPill>

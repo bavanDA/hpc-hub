@@ -82,7 +82,7 @@ function copyNow(id: string): Progress {
   const left = Math.max(Math.round((9 - t) * 40), 1)
   const detail = {
     copying: `${(done / GB).toFixed(1)} GB done, about ${left} minutes left`,
-    verifying: 'Checking every file against the one in scratch', done: 'Done',
+    verifying: 'Checking every file against the one in scratch', done: 'The copy has ended',
   }[state]
   return { state, done_bytes: done, total_bytes: p.bytes, files_done: Math.round(p.files * share), files_total: p.files,
     eta_s: state === 'copying' ? left * 60 : 0, resubmits: 0, detail }

@@ -23,12 +23,13 @@ export function keepEnds(was: string, edited: string): string {
   const ends: string[] = Array(lines.length).fill('')
   pair(a.lines, lines, 0, a.lines.length, 0, lines.length, (i, j) => { ends[j] = a.ends[i] })
   let before = a.ends[0]
-  let out = ''
+  let out = '', end = ''  // end: the line end that out ends in
   lines.forEach((line, j) => {
     if (j === lines.length - 1) { out += line; return }
     before = ends[j] || before
     // a lone CR, an empty line and a \n would read as one line end
-    out += line + (before === '\n' && !line && out.endsWith('\r') ? '\r\n' : before)
+    end = before === '\n' && !line && end === '\r' ? '\r\n' : before
+    out += line + end
   })
   return out
 }

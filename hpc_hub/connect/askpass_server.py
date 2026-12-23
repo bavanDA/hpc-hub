@@ -12,6 +12,7 @@ import os
 import secrets
 import socket
 import struct
+import sys
 import threading
 import traceback
 from collections.abc import Callable
@@ -40,6 +41,11 @@ class AskpassServer:
         self._tcp = False
         self._sock: socket.socket | None = None
         self.address = str(self.path)  # where a caller connects: the socket's path, or "tcp:127.0.0.1:<port>"
+
+    def too_deep(self) -> bool:
+        """Whether a Unix socket can't have this path: Linux takes 107 bytes, macOS 103 (its bind only says "AF_UNIX
+        path too long"). Only with an XDG_RUNTIME_DIR of your own: the usual folders are short."""
+        return not WINDOWS and len(os.fsencode(self.path)) > (103 if sys.platform == "darwin" else 107)
 
     def start(self, tcp: bool | None = None) -> None:
         """tcp: listen on 127.0.0.1 instead of a Unix socket; the default is to on Windows only."""

@@ -68,6 +68,21 @@ def test_a_backend_that_resets_the_connection_is_a_broken_connection_too(monkeyp
     assert b"broke" in err.getvalue()
 
 
+def test_what_the_backend_said_is_shown_though_the_request_could_not_be_sent(monkeypatch):
+    _, err = _streams(monkeypatch)
+
+    class Closed(socket.socket):
+        def sendall(self, *_a):
+            raise ConnectionResetError("closed at the other end")
+    mine, theirs = socket.socketpair()
+    with theirs:
+        theirs.sendall(ssh_bridge.frame(b"e", b"open it again\n") + ssh_bridge.frame(b"x", b"7"))
+        monkeypatch.setattr(ssh_bridge.socket, "create_connection",
+                            lambda *_a, **_k: Closed(mine.family, mine.type, mine.proto, fileno=mine.detach()))
+        assert ssh_bridge.main(["1", "copy", "a", "b"]) == 7
+    assert err.getvalue() == b"open it again\n"
+
+
 def test_usage_and_no_backend(monkeypatch):
     _, err = _streams(monkeypatch)
     assert ssh_bridge.main(["exec"]) == 2 and b"usage" in err.getvalue()

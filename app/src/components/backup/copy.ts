@@ -122,8 +122,10 @@ export function missing(r: CopyResult) {
 
 export const done = {
   title: (files: number) => t('clusters.backup.done.title', { count: count(files) }),
-  checked: (how: string) =>
-    t(how === 'checksum' ? 'clusters.backup.done.checkedChecksum' : 'clusters.backup.done.checkedSize'),
+  checked: ({ verified, by_date_count: dated = 0, scratch_empty: empty }: Pick<CopyResult, 'verified' | 'by_date_count' | 'scratch_empty'>) =>
+    empty ? t('clusters.backup.done.scratchEmpty')
+      : verified !== 'checksum' ? dated ? tn('clusters.backup.done.checkedSizePartly', dated) : t('clusters.backup.done.checkedSize')
+        : dated ? tn('clusters.backup.done.checkedPartly', dated) : t('clusters.backup.done.checkedChecksum'),
   get notes() { return t('clusters.backup.done.notes') },
   get open() { return t('clusters.backup.done.open') },
   get weekly() { return t('clusters.backup.done.weekly') },

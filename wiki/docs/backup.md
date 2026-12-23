@@ -39,6 +39,8 @@ HPC Hub compares the copy with scratch. Smaller backups are compared by checksum
 
 Files that are not in your project folder are counted and listed with the reason. For example, a job was still writing a file, or the file was no longer in scratch.
 
+If any file is missing, the page and the notification say how many files were copied, for example Copied 98 of 100 files. Select **Copy again** before you delete anything in scratch. To return to this page later, select **See the last copy**.
+
 !!! note
 
     Nothing in scratch is changed or deleted.

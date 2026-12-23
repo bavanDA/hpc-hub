@@ -38,34 +38,45 @@ let late = false  // the storage didn't answer the last copy in time
 const soon = (p: Promise<unknown>) => Promise.race([
   p.then(() => true, noted('Papers: unsaved text could not be read or kept', false)),
   new Promise<boolean>((ok) => setTimeout(() => ok(false), WAIT))])
+const turn = new Map<string, number>()  // how often each file's text changed
 const touch = (key: string) => {
+  turn.set(key, (turn.get(key) ?? 0) + 1)
   changed.add(key)
   timer ??= setTimeout(() => void keepNow(), EVERY)
 }
 
-const writing = new Set<Promise<unknown>>()
+const writing = new Map<string, Promise<void>>()  // each file's newest copy
+async function copy() {
+  await read()  // never over text in the storage that wasn't read yet
+  const keys = [...changed]
+  changed.clear()
+  for (const key of keys) {
+    const [first, ...older] = [all.get(key) ?? [], back.get(key) ?? []].flat()
+    // text you typed in this run is said when it can't be kept; the days of older text aren't worth a message
+    const now = turn.get(key)
+    const one: Promise<void> = setPaperDraft(key, first && { ...first, older }, all.has(key))
+      .catch(noted('Papers: unsaved text could not be kept', false)).then((done) => {
+        const same = done && turn.get(key) === now  // also an older copy, when the text is still the same
+        if (!same && writing.get(key) !== one) return
+        writing.delete(key)
+        if (same) changed.delete(key)
+        else changed.add(key)  // again with the next one
+      })
+    writing.set(key, one)
+  }
+  await Promise.all(writing.values())
+}
 /** Copies what you typed since the last copy, and waits for copies still being written: before the app closes. False
  *  when text you typed isn't in the storage. */
 export async function keepNow(): Promise<boolean> {
   clearTimeout(timer)
   timer = undefined
-  if (changed.size) {
-    const copy = read().then(async () => {  // never over text in the storage that wasn't read yet
-      const keys = [...changed]
-      changed.clear()
-      await Promise.all(keys.map(async (key) => {
-        const [first, ...older] = [all.get(key) ?? [], back.get(key) ?? []].flat()
-        // text you typed in this run is said when it can't be kept; the days of older text aren't worth a message
-        const done = await setPaperDraft(key, first && { ...first, older }, all.has(key))
-        if (!done) changed.add(key)  // again with the next one
-      }))
-    }).finally(() => writing.delete(copy))
-    writing.add(copy)
-  }
-  const done = !writing.size || await soon(Promise.all(writing))
-  late = !done
-  if (!done && all.size) noteKept(false)
-  return !all.size || done && ![...all.keys()].some((key) => changed.has(key))
+  late = !!(changed.size || writing.size) && !await soon(copy())
+  if (late) [...writing.keys()].forEach((key) => changed.add(key))  // it may never end: again with the next one
+  // writing: typed while this waited, and its copy, begun by the timer, isn't there yet
+  const lost = [...all.keys()].some((key) => changed.has(key) || writing.has(key))
+  if (late && lost) noteKept(false)
+  return !lost
 }
 /** keepNow for an app that closes, and once more for what you typed while it waited. */
 export const keepLast = async () => await keepNow() || (!late && await keepNow())

@@ -1,4 +1,11 @@
+import io
+import json
+import os
+import subprocess
+import sys
 import threading
+
+import pytest
 
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.hub import Hub
@@ -38,6 +45,30 @@ def test_stop_signing_in_ends_the_wait_for_the_sign_in_window():
     h.answer(yale, "ok")
     asks[1].join(5)
     assert got["yale"] == "ok"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows: a port, not a Unix socket")
+def test_a_runtime_folder_too_deep_for_a_socket_is_said(tmp_path):
+    """The whole way: the backend ended at once, and only its log said "AF_UNIX path too long". A folder one character
+    shorter works."""
+    room = (103 if sys.platform == "darwin" else 107) - len("/hpc-hub/askpass-app.sock")
+    for length, fits in ((room, True), (room + 1, False)):
+        run = tmp_path / ("r" * (length - len(str(tmp_path)) - 1))
+        run.mkdir()
+        env = {**os.environ, "XDG_RUNTIME_DIR": str(run), "XDG_CACHE_HOME": str(tmp_path / "c")}
+        asked = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": m}) + "\n"
+                        for i, m in enumerate(("app.status", "sessions.list")))
+        res = subprocess.run([sys.executable, "-m", "hpc_hub.api"], input=asked, capture_output=True, text=True,
+                             timeout=60, env=env)
+        assert res.returncode == 0, res.stderr
+        got = {m["id"]: m for m in map(json.loads, res.stdout.splitlines()) if "id" in m}
+        if fits:
+            assert got[0]["result"] == {"blocked": False, "message": ""} and "result" in got[1]
+            continue
+        said = got[0]["result"]
+        assert said["blocked"] and said["here"] and str(run) in said["message"]["en"]
+        assert "XDG_RUNTIME_DIR" in said["message"]["en"] and str(run) in str(got[1]["error"]["message"])
+        assert "XDG_RUNTIME_DIR" in res.stderr  # and in the log
 
 
 def test_second_app_leaves_the_clusters_alone(monkeypatch):
@@ -148,7 +179,7 @@ def test_the_lock_is_let_go_when_the_window_closes(tmp_path, monkeypatch):
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env).stdout.strip()
 
     assert other() == "False"
-    server = Server(out=open(tmp_path / "out", "w"))
+    server = Server(out=io.StringIO())
     server.on_close.append(single.release)
     server.serve(iter([]))  # stdin ended: the window is gone
     assert other() == "True"  # a new HPC Hub takes over while this process may still be finishing
@@ -161,15 +192,10 @@ def test_closing_does_not_wait_for_a_slow_call(monkeypatch):
     from hpc_hub.api import server as server_mod
     from hpc_hub.api.server import Server
     monkeypatch.setattr(server_mod, "CLOSE_WAIT", 0.2)
-    s = Server(out=open("/dev/null" if sys_platform() != "win32" else "NUL", "w"))
+    s = Server(out=io.StringIO())
     stuck = threading.Event()
     s.pool.submit(stuck.wait, 30)  # a call stuck on the cluster
     began = time.monotonic()
     s.serve(iter([]))
     assert time.monotonic() - began < 5
     stuck.set()
-
-
-def sys_platform():
-    import sys
-    return sys.platform

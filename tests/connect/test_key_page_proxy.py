@@ -345,6 +345,205 @@ def test_both_sides_are_let_go_when_one_ends_and_the_other_stays_quiet(relayed, 
     over.set()
 
 
+def test_a_browser_can_go_on_after_the_far_side_has_ended(relayed):
+    got = []
+
+    def far(conn):
+        conn.sendall(b"ok")
+        conn.shutdown(socket.SHUT_WR)
+        got.append(_rest(conn))
+    c = relayed(far)
+    assert _page(c) == b"ok"
+    c.sendall(b"more")
+    c.shutdown(socket.SHUT_WR)
+    assert relayed.closed.wait(10) and got == [b"more"]
+
+
+class _Far:
+    """A far side whose steps are given: send is raised by each write, and reads give reads, then wait until it is cut
+    or go() is called, then answer with last."""
+
+    def __init__(self, send: OSError, reads=(), last=b""):
+        self.send, self.reads, self.last = send, list(reads), last
+        self.over = threading.Event()
+        self.go = self.over.set
+
+    def settimeout(self, seconds):
+        pass
+
+    def sendall(self, data):
+        raise self.send
+
+    def recv(self, size):
+        if self.reads:
+            return self.reads.pop(0)
+        self.over.wait(20)
+        if isinstance(self.last, OSError):
+            raise self.last
+        return self.last
+
+    def shutdown(self, how):
+        if how == socket.SHUT_RDWR:
+            self.last = b""
+            self.go()
+
+
+@pytest.fixture
+def to_far():
+    """to_far(far): a browser's socket, and the thread of its relay to that far side."""
+    made = []
+
+    def start(far):
+        ours, browser = socket.socketpair()
+        ours.settimeout(10)
+        relay = threading.Thread(target=key_page_proxy._Relay(browser, far).run, args=(b"HELLO",), daemon=True)
+        made.append((far, ours, browser, relay))
+        relay.start()
+        return ours, relay
+    yield start
+    for far, ours, browser, relay in made:
+        far.go()
+        ours.close()
+        relay.join(10)
+        browser.close()
+
+
+MUCH = b"y" * 5_000_000  # more than the system holds for a reader
+
+
+def test_what_the_browser_sends_is_read_on_when_the_far_side_takes_nothing_more(to_far):
+    """Unread, it would reset the browser's connection when that is closed."""
+    far = _Far(BrokenPipeError(), [b"ok"])
+    c, relay = to_far(far)
+    c.sendall(MUCH)  # times out unless somebody reads it
+    far.go()
+    assert _rest(c) == b"ok"
+    c.close()
+    relay.join(10)
+    assert not relay.is_alive()
+
+
+def test_a_reset_far_side_has_ended_and_the_browser_is_read_on(to_far):
+    far = _Far(BrokenPipeError(), [b"ok"], last=ConnectionResetError())
+    c, relay = to_far(far)
+    far.go()
+    assert _rest(c) == b"ok"
+    c.sendall(MUCH)
+    c.close()
+    relay.join(10)
+    assert not relay.is_alive()
+
+
+def test_a_browser_that_never_stops_sending_is_read_for_a_while_only(to_far, monkeypatch):
+    monkeypatch.setattr(key_page_proxy, "LAST", 0.5)
+    far = _Far(BrokenPipeError())
+    c, relay = to_far(far)
+    far.go()
+
+    def send():
+        try:
+            while True:
+                c.sendall(b"y" * 1000)
+        except OSError:
+            pass
+    threading.Thread(target=send, daemon=True).start()
+    relay.join(10)
+    assert not relay.is_alive()
+
+
+def test_a_far_side_that_is_only_slow_has_not_ended(to_far):
+    """Bytes left out in the middle would be worse than an end: both are cut."""
+    c, relay = to_far(_Far(TimeoutError()))
+    assert _rest(c) == b""
+    relay.join(10)
+    assert not relay.is_alive()
+
+
+def _open(port: int) -> socket.socket:
+    c = socket.create_connection(("127.0.0.1", port), timeout=10)
+    c.sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
+    return c
+
+
+@pytest.fixture
+def places(monkeypatch):
+    """places(n): a proxy with n places, all taken by browsers that have ended their side; the far side says nothing
+    and doesn't end. (their sockets, their relays, their far sides, new() for one more connection)"""
+    tunnel, opened, fars = _listener_socket(), [], []
+    monkeypatch.setattr(key_page_proxy, "AT_WORK", 0.5)
+    tunnels.use("keys.example.edu", 443, tunnel.getsockname()[1])
+
+    def start(n):
+        monkeypatch.setattr(key_page_proxy, "MAX_CONNECTIONS", n)
+        port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
+        proxy, relays = key_page_proxy._proxies["keys.example.edu", 443], []
+
+        def new() -> bytes:
+            opened.append(socket.create_connection(("127.0.0.1", port), timeout=10))
+            opened[-1].sendall(b"CONNECT keys.example.edu:443 HTTP/1.1\r\n\r\n")
+            return opened[-1].recv(512)
+        for _ in range(n):
+            assert b" 200 " in new()
+            fars.append(tunnel.accept()[0])
+            assert _until(lambda: len(proxy._relays) > len(relays))
+            relays += proxy._relays - set(relays)
+            opened[-1].shutdown(socket.SHUT_WR)
+            assert _until(lambda: relays[-1].ended)
+        return opened[:n], relays, fars[:n], new
+    yield start
+    tunnels.drop("keys.example.edu", 443)
+    key_page_proxy.close("keys.example.edu", 443)
+    for s in (tunnel, *opened, *fars):
+        s.close()
+
+
+def _until(check) -> bool:
+    deadline = time.monotonic() + 10
+    while not check() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return bool(check())
+
+
+def test_a_new_connection_gets_the_place_of_the_quietest_half_closed_one(places):
+    (first, second, third), relays, fars, new = places(3)
+    now = time.monotonic()
+    for relay, quiet in zip(relays, (20, 25, 15), strict=True):
+        relay.last = now - quiet
+    for cut in (second, first, third):
+        assert b" 200 " in new()
+        assert cut.recv(16) == b""
+    held = key_page_proxy._proxies["keys.example.edu", 443]._relays
+    assert _until(lambda: len(held) == 3)
+    for relay in held:
+        relay.last = now - 20
+    assert b" 503 " in new()  # quiet too, but both their sides are still there
+
+
+def test_a_download_at_work_is_never_cut_for_a_new_connection(places):
+    """It ended its side first, and the idle one after it: the idle one goes. With downloads only, nothing is cut."""
+    (download, idle), relays, fars, new = places(2)
+    assert _until(lambda: min(r.quiet() for r in relays) >= key_page_proxy.AT_WORK)
+    fars[0].sendall(b"some")
+    assert download.recv(16) == b"some"
+    relays[0].last = time.monotonic() + 60  # at work, however slow this machine is
+    assert b" 200 " in new()
+    assert idle.recv(16) == b""
+    assert b" 503 " in new()
+    fars[0].sendall(b" more")
+    fars[0].close()
+    assert _rest(download) == b" more"
+
+
+def test_a_download_waiting_for_a_slow_browser_is_at_work(places):
+    (download,), (relay,), (far,), new = places(1)
+    sender = threading.Thread(target=lambda: (far.sendall(MUCH), far.close()), daemon=True)
+    sender.start()
+    assert _until(lambda: relay.writing and time.monotonic() - relay.last > 1)  # the browser takes nothing
+    assert b" 503 " in new()
+    assert _rest(download) == MUCH
+    sender.join(10)
+
+
 def test_key_page_proxy_limits_header_and_connections(monkeypatch):
     """The browser sees the 431 and the close a moment before the proxy's thread frees its slot (on a busy node the
     next connection came first and got 503). The second connection waits for that thread, as no browser holds the

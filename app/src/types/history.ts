@@ -104,7 +104,7 @@ export type SavedVersion = { hash: string; time: number; kind: string; files: st
   base: string }
 
 export type PdfJob = { id: string; cluster: string; folder: string; ok: boolean; path: string; error: string
-  seconds: number }
+  note?: string; seconds: number }
 
 export type SyncSpot = { line: number; page: number; x: number; y: number } | null
 

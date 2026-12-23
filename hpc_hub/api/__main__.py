@@ -13,9 +13,9 @@ applog.start(app_version())  # stderr (every error's traceback) also into hpc-hu
 desktop_icon.refresh()  # Linux: the app menu gets the icon this version brought
 
 from . import health, hub, methods  # noqa: E402
-from .server import Server, server_input  # noqa: E402
+from .server import Server, server_input, server_output  # noqa: E402
 
-protocol = sys.stdout
+protocol = server_output()
 sys.stdout = sys.stderr  # a stray print must never land in the protocol stream
 window = server_input()  # and no program started here may share the window's pipe
 methods.load_all()
@@ -27,6 +27,7 @@ server.on_close.append(window_gone)  # the last step of a Reset or Uninstall
 hub.start(server.emit)
 health.start()
 server.serve(window)
+applog.let_go_if_stuck()
 atexit._run_exitfuncs()  # what quitting does anyway (vpn_android stops the tunnels it started)
-sys.stderr.flush()
+applog.flush()
 os._exit(0)  # the window is gone: nothing left behind (health checks, reconnects) may sign in after it

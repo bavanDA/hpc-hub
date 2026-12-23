@@ -9,7 +9,7 @@ import ipaddress
 import re
 import shlex
 
-from ...core import applog, config, credentials, machine, my_key, single, ssh
+from ...core import applog, config, credentials, machine, my_key, ssh
 from ...core.credentials import Login
 from ...core.text import message, t
 from ..hub import hub
@@ -230,7 +230,7 @@ def add(name: str, host: str, port: int, user: str, key: str, machine: dict | No
     Answers it as clusters.list does."""
     h = hub()
     if h.blocked:
-        raise RuntimeError(single.MESSAGE)
+        raise RuntimeError(h.why)
     name = _name(name)
     host, port, user = _address(host, port, user)
     k = _key(key)

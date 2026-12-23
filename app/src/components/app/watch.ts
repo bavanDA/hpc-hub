@@ -6,6 +6,7 @@ import { call } from '../../rpc'
 import type { Transfer } from '../../types/files'
 import type { Cluster, Session } from '../../types/clusters'
 import type { JobList } from '../../types/jobs'
+import { jobNote } from '../backup/ended'
 import { noSlurm } from '../clusters/server'
 import { useClusters } from '../clusters/store'
 import { LIVE } from '../jobs/states'
@@ -66,7 +67,8 @@ export function useWatch() {
           if (before) {
             for (const [jid, jname] of before) {
               if (!now.has(jid)) {
-                notify(tr('app.watch.jobEnded', { name, job: jid }), jname, { kind: 'job', page: 'jobs', params: { cluster: id } })
+                notify(tr('app.watch.jobEnded', { name, job: jid }), jobNote(jname) || jname,
+                  { kind: 'job', page: jobNote(jname) ? 'backup' : 'jobs', params: { cluster: id } })
                   .catch(() => {})  // quiet: notify() keeps its own failure
               }
             }

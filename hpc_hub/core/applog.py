@@ -11,11 +11,13 @@ never reach stderr)."""
 
 import atexit
 import faulthandler
+import logging
 import os
 import sys
 import threading
 import time
 import traceback
+from collections import deque
 from pathlib import Path
 
 from .paths import log_dir
@@ -25,6 +27,8 @@ MAX = 1_000_000  # bytes, before it is moved to .1 at the next start
 STARTED = "HPC Hub started"
 ENDED = "HPC Hub closed"
 DIED = "HPC Hub's window went away without closing (it crashed, or was killed)"
+
+END_WAIT = 0.5  # seconds a log that hangs may hold up the end, three times (backend.rs kills after STOP_WAIT)
 
 _file = None
 _lock = threading.Lock()
@@ -96,21 +100,71 @@ def start(version: str = "") -> Path | None:
     return p
 
 
-def note(line: str) -> None:
+def note(line: str, at: str = "") -> None:
     """A line for HPC Hub's own log, when no cluster's log is at hand: stderr, which start() also sends to
-    hpc-hub.log. 2026-12-06: a connection that failed without a word anywhere couldn't be looked into."""
+    hpc-hub.log. 2026-12-06: a connection that failed without a word anywhere couldn't be looked into. at: when it
+    was said (_stamp), if not now."""
     try:
-        sys.stderr.write(f"{_stamp()} {line}\n")
+        sys.stderr.write(f"{at or _stamp()} {line}\n")
         sys.stderr.flush()
     except (AttributeError, OSError, ValueError):  # quiet: no stderr at all (a windowed program): nowhere to say it
         pass
 
 
-def _say(text: str) -> None:
+LATER_MAX = 1000  # lines that wait for their writer; with a log that hangs, the ones after them are only counted
+LATER_LINE = 10_000  # characters of one of them
+_later = threading.Condition()  # held for a moment only, never while something is written
+_waiting: deque[tuple[str, str, int]] = deque()  # when, the line, how many were left out just before it
+_left_out = 0  # since the last one that found room
+_writer: threading.Thread | None = None
+_writing = False
+
+
+def later(line: str) -> None:
+    """note(), for who must never wait: a stderr nobody reads (a paused terminal) or a log file on a disk that hangs
+    keeps note() for as long. A thread of its own writes these lines, in their order."""
+    global _writer, _left_out
+    with _later:
+        if len(_waiting) >= LATER_MAX:
+            _left_out += 1
+            return
+        _waiting.append((_stamp(), line[:LATER_LINE], _left_out))
+        _left_out = 0
+        if _writer is None:
+            _writer = threading.Thread(target=_write_later, daemon=True, name="log")
+            _writer.start()
+        _later.notify_all()
+
+
+def _write_later() -> None:
+    global _writing, _left_out
+    while True:
+        with _later:
+            _writing = False
+            _later.notify_all()
+            _later.wait_for(lambda: _waiting or _left_out)
+            if _waiting:
+                at, line, left = _waiting.popleft()
+            else:  # nothing came after the ones left out
+                at, line, left, _left_out = "", "", _left_out, 0
+            _writing = True
+        if left:
+            _say(f"{left} lines are left out here: the log couldn't be written for a while")
+        if at:
+            _say(line, at)
+
+
+def written(seconds: float) -> bool:
+    """Waits until what later() took is written, at most these seconds. Whether it is."""
+    with _later:
+        return _later.wait_for(lambda: not (_waiting or _left_out or _writing), max(0.0, seconds))
+
+
+def _say(text: str, at: str = "") -> None:
     """For the safety nets: like note(), and never raises, whatever is wrong (a net that fails must not take the
     process down with the error it was reporting)."""
     try:
-        note(text.rstrip("\n"))
+        note(text.rstrip("\n"), *([at] if at else []))
     except Exception:  # noqa: BLE001  # quiet: nowhere left to write it, and the nets must never raise
         pass
 
@@ -191,7 +245,9 @@ def _closed() -> None:
     file, so a close stays a close (2026-12-13 CI: a keyring error came after "HPC Hub closed", twice: the second
     time through a writer kept from before, which sys.stderr alone didn't stop)."""
     global _ended
-    with _lock:
+    if not _lock.acquire(timeout=END_WAIT):  # a write to the file hangs: this one would too
+        return
+    try:
         try:
             if _file:
                 _file.write(f"{_stamp()} {ENDED if _bye else DIED}\n")
@@ -201,6 +257,33 @@ def _closed() -> None:
         _ended = True
         if isinstance(sys.stderr, _Both):
             sys.stderr = sys.stderr._first
+    finally:
+        _lock.release()
+
+
+def flush() -> bool:
+    """stderr's last words before the process ends, unless nobody takes them. Whether the log took all it got."""
+    def out() -> None:
+        try:
+            with _lock:  # a write to the file that hangs holds it
+                pass
+            sys.stderr.flush()
+        except (AttributeError, OSError, ValueError):  # quiet: no stderr, or it is closed
+            pass
+    last = threading.Thread(target=out, daemon=True, name="log-end")
+    last.start()
+    last.join(END_WAIT)
+    return not last.is_alive()
+
+
+def let_go_if_stuck() -> None:
+    """Before the steps Python runs as it ends: with a log that takes nothing, the first of them to write or flush
+    (logging's own does) would wait for good, and the ones after it (a VPN's tunnels) never ran. They go without."""
+    if written(0) and flush():
+        return
+    logging.disable()
+    atexit.unregister(logging.shutdown)
+    sys.stderr = sys.stdout = None  # print() and note() then say nothing
 
 
 WINDOW = "window.log"  # the window's own (app/src-tauri/src/applog.rs): its panics, and its output after an update
