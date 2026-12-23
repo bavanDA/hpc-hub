@@ -395,7 +395,7 @@ def test_other_disks_in_scratch_are_found(monkeypatch, mounts, disks):
     ({"unseen": ""}, "1", False), ({"unseen": "stopped"}, "0", True), ({"unseen": "time"}, "124", True),
     ({}, "0", False), ({}, "1", False), ({}, "124", True), ({}, "137", True), ({}, "", True)])
 def test_the_list_of_scans_says_which_are_not_whole(progress, code, partial):
-    rec = "\x1f".join([json.dumps({"id": "x"}), "done", json.dumps(progress), code, "", "1"]) + scan.SEP
+    rec = "\x1f".join([json.dumps({"id": "x"}), "done", json.dumps(progress), code, "", "1", ""]) + scan.SEP
     [row] = scan.parse_list(rec)
     assert row["partial"] is partial
     assert row["detail"] == ("The check did not see all of scratch" if partial else "Done")

@@ -147,7 +147,7 @@ def scans(cluster: str, limit: int = 10) -> list[dict]:
 def _listed(cluster: str, limit: int = 10) -> list[dict]:
     ask = _may_ask(cluster)
     rows = scan.parse_list(_run(hub().connected(cluster).ssh, scan.list_command(limit, ask)))
-    return [{k: v for k, v in row.items() if k != "began"} for row in _ended(cluster, rows, ask)]
+    return [{k: v for k, v in row.items() if k not in ("began", "by_you")} for row in _ended(cluster, rows, ask)]
 
 
 def _may_ask(cluster: str) -> bool:
@@ -243,7 +243,8 @@ class Weekly:
     lasts: int  # for how many seconds one is the newest there should be
     scan: str = ""  # its newest run, and when that began
     began: int = 0
-    check: dict | None = None  # its newest run that ended: {id, state, began} and, when it is done, what it found
+    # its newest run that ended, not by your Stop: {id, state, began} and, when it is done, what it found
+    check: dict | None = None
 
 
 def weekly_check(cluster: str) -> Weekly:
@@ -256,7 +257,7 @@ def weekly_check(cluster: str) -> Weekly:
         return out
     out.cluster = str(rows[0].get("cluster") or out.cluster)
     out.scan, out.began = rows[0]["id"], rows[0]["began"]
-    row = next((r for r in rows if r["state"] not in scan.RUNNING), None)
+    row = next((r for r in rows if r["state"] not in scan.RUNNING and not r["by_you"]), None)
     if row is None:
         return out
     scan_id = row["id"]

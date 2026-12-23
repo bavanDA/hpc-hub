@@ -91,13 +91,16 @@ def cancel(cluster: str, id: str) -> dict:
     """Stop the scan, trial run or copy. Files already copied stay in project. A scan that ran on a node outside a
     job of its own is stopped there; when it can't be, the error says so and what became of it."""
     ssh = hub().connected(cluster).ssh
-    ssh.run(copy.cancel_command(scan.check_id(id)), timeout=60)
+    res = ssh.run(copy.cancel_command(scan.check_id(id)), timeout=60)
+    if f"hh={scan.UNASKED}" in res.stdout.split():
+        raise RuntimeError(t("backend.backup.stopNotAsked"))
     got = noted.ask(ssh, scan.cancel_command(id), timeout=60)
     if not got.word:
         raise RuntimeError(t("backend.backup.clusterSaidNo"))
-    if got.word in (scan.UNASKED, scan.NO_NUMBER):
-        raise RuntimeError(t("backend.backup.weeklyNotAsked" if got.word == scan.UNASKED else
-                             "backend.backup.weeklyNoNumber", name=scan.WEEKLY))
+    if got.word == scan.UNASKED:
+        raise RuntimeError(t("backend.backup.stopNotAsked"))
+    if got.word == scan.NO_NUMBER:
+        raise RuntimeError(t("backend.backup.weeklyNoNumber", name=scan.WEEKLY))
     if got.word == noted.OLD:
         ssh.run(scan.give_up_command(id), timeout=60)
         raise RuntimeError(t("backend.backup.scanUnknown", minutes=scan.SCAN_MINUTES))

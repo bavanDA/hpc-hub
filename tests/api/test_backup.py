@@ -3,6 +3,7 @@ the scan, the trial run and the copy as the cluster would."""
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -97,7 +98,8 @@ def test_scan_plan_try_and_copy(env):
     end = backup_copy.last_copy("wulver")
     assert (end["copy_id"], end["result"]) == (started["id"], res)
 
-    assert backup_reminders.alerts() == []  # all of it was copied
+    # the plan left some out by itself (what can be installed again), and that goes from scratch
+    assert not all(r["keep"] for r in p["rules"]) and backup_reminders.alerts()[0]["kind"] == "at_risk"
 
 
 def test_a_copy_whose_job_was_killed_ends_without_a_word(env, monkeypatch):
@@ -161,6 +163,9 @@ def test_reminders_are_a_scheduled_job(env):
 
 def test_cancel_and_not_connected(env):
     sid = backup.start_scan("wulver")["id"]
+    backup_copy.cancel("wulver", sid)
+    assert backup.scans("wulver")[0]["state"] == "done"  # it ended just before
+    (env.home / ".hpc-hub/backup" / sid / "state").write_text("scanning\n")
     backup_copy.cancel("wulver", sid)
     assert backup.scans("wulver")[0]["state"] == "cancelled"
     with pytest.raises(RuntimeError, match="Connect"):
@@ -592,7 +597,7 @@ def test_a_check_whose_job_was_killed_is_told_as_stopped(env, monkeypatch):
 
     def state():
         return backup.scans("wulver")[0]["state"]
-    (env.bin / "squeue").write_text("#!/bin/bash\necho RUNNING\n")
+    (env.bin / "squeue").write_text("#!/bin/bash\necho 77\n")
     assert state() == "scanning" and backup_reminders.alerts() == []
     (env.bin / "squeue").write_text("#!/bin/bash\n")
     now[0] += 10
@@ -611,7 +616,7 @@ def test_a_check_whose_job_was_killed_is_told_as_stopped(env, monkeypatch):
 
 
 @pytest.mark.gnu
-@pytest.mark.parametrize("squeue", ["echo no answer >&2; exit 1", "echo PENDING"])
+@pytest.mark.parametrize("squeue", ["echo no answer >&2; exit 1", "echo 4242"])
 def test_a_check_is_not_told_as_stopped_while_slurm_does_not_say_so(env, monkeypatch, squeue):
     now = [1000.0]
     monkeypatch.setattr(backup, "clock", lambda: now[0])
@@ -685,10 +690,31 @@ def test_files_that_a_later_copy_took_are_not_told(env, monkeypatch, change, tol
         assert got["copy_id"] == d.name and got["progress"]["state"] == "done"
         return {**got, "result": {**got["result"], **change}}
     monkeypatch.setattr(backup_reminders.copy, "parse_last", last)
+    monkeypatch.setattr(backup_reminders.copy, "took_all", lambda text: True)  # the next test's
     assert [a["kind"] for a in backup_reminders.alerts()] == (["at_risk"] if told else []) + ["weekly"]
     newer = weekly_run(env)  # a check after it, with the same files
     assert newer.name > d.name
     assert [a["kind"] for a in backup_reminders.alerts()] == ["at_risk", "weekly"]
+
+
+@pytest.mark.gnu
+def test_files_left_out_of_a_copys_plan_are_still_told(env):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    backup.summary("wulver", d.name)
+    p, *_ = copied_now(env, d.name)
+    work = d / "rules.json"
+    rules = json.loads(work.read_text())
+
+    def told(**change):
+        work.write_text(json.dumps({**rules, **change}))
+        return "at_risk" in [a["kind"] for a in backup_reminders.alerts()]
+    every = [{**r, "keep": True} for r in rules["rules"]]
+    assert p["hash"] == rules["hash"] and not told(rules=every)
+    assert told(rules=[{**every[0], "keep": False}, *every[1:]])
+    assert told(rules=every, hash="0" * 16)  # another plan than the one that was copied
+    work.write_text("cut off")
+    assert "at_risk" in [a["kind"] for a in backup_reminders.alerts()]
 
 
 @pytest.fixture
@@ -768,6 +794,41 @@ def test_a_weekly_check_without_what_it_found_is_logged(env, monkeypatch, text):
     assert any(d.name in line and "missing or can't be read" in line for line in lines)
 
 
+def slow(env):
+    """Slurm hangs, and so do its commands; the limits are short here."""
+    (env.bin / "timeout").write_text(f'#!/bin/bash\nshift\nexec {shutil.which("timeout")} 0.3 "$@"\n')
+    (env.bin / "timeout").chmod(0o755)
+    for name in ("squeue", "scancel"):
+        (env.bin / name).write_text(f"#!/bin/bash\necho {name} >> {env.root}/calls\nexec sleep 30\n")
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("number", ["job_id", "copy.job_id"])
+def test_stop_says_so_when_slurm_hangs(env, number):
+    """It ended after a minute with the words of a timeout."""
+    sid = backup.start_scan("wulver")["id"]
+    d = env.home / ".hpc-hub/backup" / sid
+    (d / "state").write_text("scanning\n")
+    (d / number).write_text("4242\n")
+    slow(env)
+    with pytest.raises(RuntimeError, match="Slurm did not say that the job was stopped"):
+        backup_copy.cancel("wulver", sid)
+    assert (d / "state").read_text() == "scanning\n"
+    assert number == "job_id" or not (d / "copy.state").exists()  # the copy isn't told as stopped either
+
+
+@pytest.mark.gnu
+def test_the_list_of_checks_asks_slurm_once(env):
+    for _ in range(4):
+        sid = backup.start_scan("wulver")["id"]
+        (env.home / ".hpc-hub/backup" / sid / "state").write_text("scanning\n")
+    (env.bin / "squeue").write_text(f"#!/bin/bash\necho squeue >> {env.root}/calls\necho 4242\n")
+    assert len(backup.scans("wulver")) == 4 and (env.root / "calls").read_text().split() == ["squeue"]
+    slow(env)
+    backup._asked.clear()
+    assert len(backup.scans("wulver")) == 4 and (env.root / "calls").read_text().split() == ["squeue"] * 2
+
+
 # a queue of made-up jobs, "number name user state" each: squeue lists those asked for, scancel takes one out
 QUEUE = '''#!{python}
 import os, sys
@@ -809,6 +870,7 @@ CHECK, NEXT = f"77 hpc-hub-sched-backup-check {ME} R", f"78 hpc-hub-sched-backup
     ("", [CHECK, NEXT], "", [CHECK, NEXT], "scanning", "name ends in backup-check"),
     ("7x", [CHECK, NEXT], "", [CHECK, NEXT], "scanning", "name ends in backup-check"),
     ("", [CHECK, NEXT], "silent", [CHECK, NEXT], "scanning", "Slurm did not say"),
+    ("77", [CHECK, NEXT], "hangs", [CHECK, NEXT], "scanning", "Slurm did not say"),
     ("", [NEXT], "", [NEXT], "cancelled", "")])  # one of an earlier version whose job was killed
 def test_stop_ends_the_running_weekly_check_and_not_the_next(env, number, jobs, slurm, left, state, said):
     """Stop only wrote that it was stopped, and its job went on."""
@@ -823,6 +885,8 @@ def test_stop_ends_the_running_weekly_check_and_not_the_next(env, number, jobs, 
     for name in ("squeue", "scancel"):
         (env.bin / name).write_text(QUEUE.format(python=sys.executable, queue=str(queue), silent=slurm == "silent",
                                                  refuses=slurm == "refuses"))
+    if slurm == "hangs":
+        slow(env)
     if said:
         with pytest.raises(RuntimeError, match=said):
             backup_copy.cancel("wulver", d.name)
@@ -830,4 +894,22 @@ def test_stop_ends_the_running_weekly_check_and_not_the_next(env, number, jobs, 
         backup_copy.cancel("wulver", d.name)
     assert queue.read_text().splitlines() == left
     assert (d / "state").read_text().strip() == state
+    # what you did yourself is no news; a check that ends later, after a Stop that was refused, is
+    assert backup_reminders.alerts() == []
+    if said:
+        (d / "state").write_text("failed\n")
+        assert weekly_alert()["unseen"] == "failed"
+    assert "by_you" not in backup.scans("wulver")[0]
     assert (env.home / ".hpc-hub/schedules/backup-check/enabled").exists()
+
+
+@pytest.mark.gnu
+def test_a_check_that_ends_as_it_is_stopped_stays_done(env):
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    (d / "job_id").write_text("77\n")
+    (d / "state").write_text("scanning\n")
+    (env.bin / "squeue").write_text("#!/bin/bash\necho hpc-hub-sched-backup-check\n")
+    (env.bin / "scancel").write_text(f"#!/bin/bash\necho done > {d}/state\n")
+    backup_copy.cancel("wulver", d.name)
+    assert (d / "state").read_text() == "done\n" and weekly_alert()["unseen"] == ""

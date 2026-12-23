@@ -97,19 +97,25 @@ def _newest(found: list[tuple[str, str, dict]]) -> dict[str, tuple[str, dict]]:
 
 
 def _copied(cluster: str, scan_id: str) -> bool:
-    """Whether the last copy took all of its plan, from this check or a newer one."""
-    try:
-        res = hub().connected(cluster).ssh.run(copy.last_command(), timeout=30)
+    """Whether the last copy, from this check or a newer one, took all, with nothing left out of its plan."""
+    ssh = hub().connected(cluster).ssh
+
+    def said(command: str) -> str:
+        res = ssh.run(command, timeout=30)
         if res.returncode != 0:
             raise RuntimeError(res.stderr.strip() or f"exit code {res.returncode}")
-        last = copy.parse_last(res.stdout)
+        return res.stdout
+    try:
+        last = copy.parse_last(said(copy.last_command()))
+        if not last or last["copy_id"] < scan_id or last["progress"]["state"] != "done":
+            return False
+        r = last["result"]
+        if not r["verified"] or any(r[k] for k in ("mismatches", "busy_count", "failed_count", "differ_count")):
+            return False
+        return copy.took_all(said(copy.plan_command(last["copy_id"])))
     except BROKEN as e:  # then what is at risk is told
         applog.note(f"backup: could not read the last copy: {type(e).__name__}: {e}")
         return False
-    if not last or last["copy_id"] < scan_id or last["progress"]["state"] != "done":
-        return False
-    r = last["result"]
-    return bool(r["verified"]) and not any(r[k] for k in ("mismatches", "busy_count", "failed_count", "differ_count"))
 
 
 def _at_risk(owner: str, cluster: str, data: dict, now: float, lasts: int) -> list[dict]:

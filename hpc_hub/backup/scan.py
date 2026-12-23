@@ -159,9 +159,10 @@ SHOW = 'show() { if [ -f "$1" ] && [ ! -L "$1" ]; then cat "$1"; fi; }; '  # a p
 
 
 def job_cancel_line(id_file: str, name: str) -> str:
-    """scancel of the job whose id is in id_file, only while that id is still your job with this name."""
+    """scancel of the job whose id is in id_file, only while that id is still your job with this name. Its exit code is
+    124 when Slurm doesn't answer."""
     return (f'j=$([ ! -f {id_file} ] || cat {id_file} 2>/dev/null); j=${{j%%;*}}; [ -n "$j" ] && '
-            f'scancel --name={shlex.quote(name)} --user="$(id -un)" "$j" 2>/dev/null')
+            f'timeout 10 scancel --name={shlex.quote(name)} --user="$(id -un)" "$j" 2>/dev/null')
 
 
 def _cancelled_line(scan_id: str) -> str:
@@ -171,10 +172,11 @@ def _cancelled_line(scan_id: str) -> str:
 
 
 WEEKLY = "backup-check"  # the weekly check's name among the scheduled agents (remind.py)
-UNASKED, NO_NUMBER = "unasked", "no-number"  # a weekly check that wasn't stopped, and why
+UNASKED, NO_NUMBER = "unasked", "no-number"  # what wasn't stopped, and why: Slurm doesn't say; no number was noted
 # weekly NUMBER: end that run of the weekly check, only while Slurm says that this number is your job with its name (a
 # number is given again). The one that waits for next week has the same name and another number: it stays. hh_is:
 # stopped, gone, unasked (Slurm doesn't say) or no-number (one that an earlier version set up noted none, and one runs)
+# note WORD: what became of your Stop, as the last line of the check's file "stop": you need no notice of what you did
 STOP_WEEKLY = r'''weekly() {
   me=$(id -un)
   case "$1" in ''|*[!0-9]*)
@@ -186,7 +188,8 @@ STOP_WEEKLY = r'''weekly() {
     hh_is=gone
     case "$q" in @SCHED@|@ONCE@)
       hh_is=unasked
-      scancel --name="$q" --user="$me" "$1" 2>/dev/null && hh_is=stopped ;;
+      note asked  # first: the job writes its own end as it is stopped
+      if timeout 10 scancel --name="$q" --user="$me" "$1" 2>/dev/null; then hh_is=stopped; else note refused; fi ;;
     esac
   else
     case "$(timeout 10 squeue -h -j "$1" -u "$me" -o %j 2>&1)" in
@@ -201,14 +204,18 @@ STOP_WEEKLY = r'''weekly() {
 def cancel_command(scan_id: str) -> str:
     """Stop the scan: its job, or its program where the note says it runs. Prints hh=, and marks the scan cancelled
     unless its program runs on another machine, or the note can't tell (core/noted.py; api/methods/backup_copy.py
-    asks there), or it is a weekly check that couldn't be stopped. Its files are read as plain files only."""
+    asks there), or Slurm didn't stop it, or it ended meanwhile. Its files are read as plain files only."""
     d = folder(scan_id)
-    return (f'{noted.SH}\n{STOP_WEEKLY}{SHOW}{job_cancel_line(f"{d}/job_id", JOB_PREFIX + scan_id)}; '
-            f'case "$(show {d}/state)" in done|failed|cancelled) hh_is=gone ;; '
+    return (f'{noted.SH}\n{STOP_WEEKLY}{SHOW}'
+            f'wk=; case "$(show {d}/state)" in done|failed) hh_is=ended ;; '
             f"*) if show {d}/meta.json | grep -q '\"scheduled\": true'; then "
-            f'j=$(show {d}/job_id); weekly "${{j%%;*}}"; '
-            f'case "$hh_is $(show {d}/state)" in "gone done"|"gone failed") hh_is=ended ;; esac; '  # meanwhile
-            f'else hh_end "$(show {d}/pid)" scan.sbatch; fi ;; esac; '
+            f'note() {{ [ -L {d}/stop ] || echo "$1" >> {d}/stop; }}; '
+            f'wk=1; j=$(show {d}/job_id); weekly "${{j%%;*}}"; '
+            f'else {job_cancel_line(f"{d}/job_id", JOB_PREFIX + scan_id)}; '
+            f'if [ $? = 124 ]; then hh_is={UNASKED}; else hh_end "$(show {d}/pid)" scan.sbatch; fi; fi; '
+            f'case "$hh_is $(show {d}/state)" in *" done"|"gone failed"|"none failed") hh_is=ended ;; '
+            "esac ;; esac; "  # it ended meanwhile
+            'case "$wk$hh_is" in 1gone|1stopped) note stopped ;; esac; '
             f'case $hh_is in elsewhere*|old|ended|{UNASKED}|{NO_NUMBER}) ;; '
             f'*) {_cancelled_line(scan_id)} ;; esac; echo "hh=$hh_is"')
 
@@ -220,42 +227,53 @@ def give_up_command(scan_id: str) -> str:
 
 SEP = "\x1e"
 RUNNING = STATES[:4]
-# asked FOLDER: is that scan's job still in the queue: queued, gone, or unknown (Slurm can't be asked, or an earlier
-# version noted no job)? A scan on a job's own node (pid: its note) went with your last job there.
-ASKED = ('asked() { j=$(show "$1/job_id"); j=${j%%;*}; h=; [ -n "$j" ] || h=$(show "$1/pid"); h=${h%% *}; h=${h%%.*}; '
-         'if [ -n "$j" ]; then q=$(timeout 10 squeue -h -j "$j" -o %T 2>&1) || '
-         'case "$q" in *"nvalid job id"*) q= ;; *) echo unknown; return ;; esac; '
-         'elif [ -n "$h" ]; then q=$(timeout 10 squeue -h -u "$(id -un)" -w "$h" -o %i 2>/dev/null) || '
-         "{ echo unknown; return; }; "
-         'else echo unknown; return; fi; [ -n "$q" ] && echo queued || echo gone; }; ')
+# asked FOLDER: sets w, whether that scan's job is still in the queue: queued, gone, unknown (Slurm can't be asked,
+# or an earlier version noted no job). Your jobs are asked for once; a scan on a job's own node (pid: its note) went
+# with your last job there. When Slurm doesn't answer once, it isn't asked again.
+ASKED = r'''asked() {
+  w=unknown
+  j=$(show "$1/job_id"); j=${j%%;*}
+  h=; [ -n "$j" ] || h=$(show "$1/pid"); h=${h%% *}; h=${h%%.*}
+  [ -z "$mute" ] && [ -n "$j$h" ] || return 0
+  if [ -n "$j" ]; then
+    if [ -z "$mine" ]; then
+      q=$(timeout 10 squeue -h -u "$(id -un)" -t PD,R,CG,S,CF -o %A 2>/dev/null) || { mute=1; return 0; }
+      mine=" $(echo $q) "
+    fi
+    case "$mine" in *" $j "*) w=queued ;; *) w=gone ;; esac
+  else
+    q=$(timeout 10 squeue -h -u "$(id -un)" -w "$h" -o %i 2>/dev/null) || { mute=1; return 0; }
+    [ -n "$q" ] && w=queued || w=gone
+  fi
+}
+mute=; mine=
+'''
 
 
 def list_command(limit: int = 10, ask: bool = False, weekly: bool = False) -> str:
     """The newest scans: meta, state, progress, find's exit code, with ask, of one that runs, what Slurm says of its
-    job (asked before its files are read), and when it began. Each record is ended by SEP. weekly: only those of the
-    weekly check."""
-    if weekly:  # json.dumps wrote its meta.json; among the newest few hundred scans
-        only = 'grep -q \'"scheduled": true\' "$d/meta.json" || continue; n=$((n + 1)); ' \
-               f'[ "$n" -le {int(limit)} ] || break; '
-    else:
-        only = ""
-    asks = f'case "$(show "$d/state")" in ""|{"|".join(RUNNING)}) w=$(asked "$d") ;; esac; ' if ask else ""
+    job (asked before its files are read), when it began, and what became of your Stop. Each record is ended by SEP.
+    weekly: only those of the weekly check."""
+    # json.dumps wrote a weekly one's meta.json
+    which = "grep -ls -D skip '\"scheduled\": true' */meta.json | sed 's,/meta.json$,,'" if weekly else "ls -1d */"
+    asks = f'case "$(show "$d/state")" in ""|{"|".join(RUNNING)}) asked "$d" ;; esac; ' if ask else ""
     # plain files only
     return (f'cd "$HOME"/{ROOT} 2>/dev/null || exit 0; '
-            f"n=0; {SHOW}{ASKED if ask else ''}"
-            f"for d in $(ls -1d */ 2>/dev/null | sort -r | head -n {300 if weekly else int(limit)}); do "
+            f"{SHOW}{ASKED if ask else ''}"
+            f"for d in $({which} 2>/dev/null | sort -r | head -n {int(limit)}); do "
             f'[ -f "$d/meta.json" ] && [ -f "$d/scan.sbatch" ] || continue; w=; '
-            f"{only}{asks}"
+            f"{asks}"
             "show \"$d/meta.json\"; printf '\\037'; show \"$d/state\"; printf '\\037'; "
             "show \"$d/progress.json\"; printf '\\037'; show \"$d/find.rc\"; "
-            f"printf '\\037%s\\037%s{SEP}' \"$w\" \"$(date -r \"$d/scan.sbatch\" +%s)\"; done")
+            f"printf '\\037%s\\037%s\\037%s{SEP}' \"$w\" \"$(date -r \"$d/scan.sbatch\" +%s)\" "
+            '"$(show "$d/stop" | tail -n 1)"; done')
 
 
 def parse_list(text: str) -> list[dict]:
     out = []
     for rec in text.split(SEP):
         parts = rec.split("\x1f")
-        if len(parts) != 6:
+        if len(parts) != 7:
             continue
         try:
             meta = json.loads(parts[0])
@@ -274,7 +292,8 @@ def parse_list(text: str) -> list[dict]:
         out.append({**meta, "state": state if state in STATES else "failed", "progress": progress,
                     "partial": state == "done" and partial(progress, parts[3].strip()),
                     "detail": detail(state, progress, parts[3].strip()), "gone": parts[4].strip() == "gone",
-                    "began": int(parts[5]) if parts[5].strip().isdigit() else 0})
+                    "began": int(parts[5]) if parts[5].strip().isdigit() else 0,
+                    "by_you": state != "done" and parts[6].strip() in ("asked", "stopped")})
     return out
 
 
