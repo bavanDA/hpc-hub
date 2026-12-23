@@ -35,7 +35,7 @@ accts=$(printf '%s\n' "$q" | sed -n 's/^Usage for account: *//p' | tr -s ' \n' '
     print $1"|"$2"|"$4; break}}' "$f"
 true"""
 
-QUOTA_RE = re.compile(r"(\d+) GB(?: \(of (\d+) GB quota\))?")
+QUOTA_RE = re.compile(r"(?<!\d)(\d+) GB(?: \(of (\d+) GB quota\))?")
 
 
 @dataclass

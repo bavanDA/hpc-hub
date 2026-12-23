@@ -38,7 +38,7 @@ _AUTH = re.compile("|".join([
     r"bad credentials",
 ]), re.IGNORECASE)
 _URL = re.compile(r"https://(?:[^/@\s']*@)?github\.com/([^/\s']+/[^/\s']+?)(?:\.git)?/?(?=$|['\s])")
-_SAID = re.compile(r"^remote: (.+?)\.?\s*$", re.MULTILINE)
+_SAID = re.compile(r"^remote: (.*\S)", re.MULTILINE)
 _WHO = re.compile(r"Logged in to github\.com (?:account|as) ([A-Za-z0-9-]+)")
 
 
@@ -112,6 +112,7 @@ def explain(ssh: SshMaster, folder: str, remote: str, err: str,
         gh, account = "signed-out", ""
     else:
         gh, account = "no-access", who.group(1)
-    said = next((s for s in _SAID.findall(err) if auth_failed(s) or "denied" in s.lower()), "")
+    lines = [s.removesuffix(".") for s in _SAID.findall(err)]
+    said = next((s for s in lines if auth_failed(s) or "denied" in s.lower()), "")
     why = message(gh, repo, account, said)
     return GitHubAuth(around(why) if around else why, gh, account, repo)

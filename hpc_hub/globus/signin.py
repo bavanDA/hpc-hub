@@ -22,8 +22,8 @@ def merge_scopes(scopes: list[str]) -> str:
     Only what Globus named: a made-up one (a collection without data_access) fails with Unknown scope."""
     deps = []
     for s in scopes:
-        m = re.search(r"\[(.*)\]$", s)
-        deps += m.group(1).split() if m else []
+        named = s.partition("[")[2]
+        deps += named[:-1].split() if named.endswith("]") else []
     deps = list(dict.fromkeys(deps))
     return f"{TRANSFER_SCOPE}[{' '.join(deps)}]" if deps else TRANSFER_SCOPE
 

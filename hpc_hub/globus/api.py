@@ -169,7 +169,8 @@ def session_domains(err: dict, text: str) -> list[str]:
         found = [found]
     if isinstance(found, list) and (found := [d for d in found if isinstance(d, str) and d]):
         return found
-    m = re.search(r'"session_required_single_domain":\s*\[([^\]]*)\]', text)
+    # (up to the last ]: after it none can match, and a long text is read once)
+    m = re.search(r'"session_required_single_domain":\s*\[([^\]]*)\]', text[:text.rfind("]") + 1])
     return re.findall(r'"([^"]+)"', m.group(1)) if m else []
 
 

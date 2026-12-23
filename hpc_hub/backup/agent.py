@@ -14,7 +14,7 @@ MAX_SUMMARY = 600
 MAX_FOLDERS = 500
 MAX_PATTERNS = 200
 GLOB = re.compile(r"^[A-Za-z0-9_.*?\[\]!-]{1,100}$")
-DASHES = re.compile(r"\s*[‒–—―−]\s*")
+DASHES = re.compile(r"(?:(?<!\s)\s+)?[‒–—―−]\s*")  # spaces from their first one on: long runs are read once
 
 PROMPT = """You help a researcher keep important work before the cluster's scratch purge deletes it.
 

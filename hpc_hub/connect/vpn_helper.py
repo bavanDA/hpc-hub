@@ -96,20 +96,19 @@ def _checked(answer: dict) -> dict:
     return answer
 
 
-UNTRUSTED = re.compile(r"\b([a-z0-9.-]+) is not a gateway this helper was set up for")
-UNTRUSTED_DOMAIN = re.compile(r"\b([A-Za-z0-9.-]+) is not a DNS domain this helper was set up for")
+def _named(name: str, words: str, error: str) -> str:
+    """The first name with these words right after it, else "". Each name is read once, however long it is."""
+    return next((m.group(0) for m in re.finditer(name, error) if error.startswith(words, m.end())), "")
 
 
 def untrusted_server(error: str) -> str:
     """The server named by the helper's "not a gateway this helper was set up for" (validate.rs), else ""."""
-    m = UNTRUSTED.search(error)
-    return m.group(1) if m else ""
+    return _named(r"\b[a-z0-9.-]+", " is not a gateway this helper was set up for", error)
 
 
 def untrusted_domain(error: str) -> str:
     """The domain named by the helper's "not a DNS domain this helper was set up for" (protocol.rs), else ""."""
-    m = UNTRUSTED_DOMAIN.search(error)
-    return m.group(1) if m else ""
+    return _named(r"\b[A-Za-z0-9.-]+", " is not a DNS domain this helper was set up for", error)
 
 
 def installed_version(address: str | None = None) -> str | None:
@@ -231,7 +230,7 @@ def _cmd_quoted(text: str, path: bool = True) -> str:
     if _NOT_FOR_CMD.search(text):
         raise VpnError(t("backend.vpn.helperPathOdd" if path else "backend.vpn.helperValueOdd",
                          path=text, value=text))
-    return '"' + re.sub(r"(\\+)$", r"\1\1", text) + '"'
+    return '"' + re.sub(r"(?<!\\)(\\+)$", r"\1\1", text) + '"'
 
 
 def windows_stage(program_files: str) -> str:

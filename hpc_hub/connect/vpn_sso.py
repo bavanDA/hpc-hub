@@ -103,8 +103,9 @@ def _post(url: str, body: str, useragent: str) -> tuple[str, str, list[str]]:
 
 
 def _tag(xml: str, name: str) -> str:
-    m = re.search(rf"<{name}[^>]*>(.*?)</{name}>", xml, re.S)
-    return unescape(m.group(1).strip()) if m else ""
+    """What the tag holds, "" when it has no end: then none after it has one either, so the first one tells."""
+    m = re.search(rf"<{name}[^>]*(?:>(.*?)(</{name}>|\Z)|\Z)", xml, re.S)
+    return unescape(m.group(1).strip()) if m and m.group(2) else ""
 
 
 def init_body(gateway_url: str) -> str:
@@ -127,7 +128,7 @@ def parse_start(xml: str, gateway_url: str) -> SsoStart | None:
     login = _tag(xml, "sso-v2-login")
     if not login:
         return None
-    m = re.search(r"<opaque is-for=\"sg\">.*?</opaque>", xml, re.S)
+    m = re.search(r"<opaque is-for=\"sg\">.*?</opaque>", xml[:xml.rfind("</opaque>") + len("</opaque>")], re.S)
     return SsoStart(gateway_url, login, _tag(xml, "sso-v2-login-final"),
                     _tag(xml, "sso-v2-token-cookie-name") or "acSamlv2Token",
                     _tag(xml, "sso-v2-error-cookie-name") or "acSamlv2Error", m.group(0) if m else "")

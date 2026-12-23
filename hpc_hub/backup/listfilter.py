@@ -304,7 +304,7 @@ def failures(path, roots):
     """{name: why} of what rsync could not do."""
     found = {}
     for line in lines_of(path):
-        m = re.search(r'"(.+)"[^"]*: (.+)$', line) if "failed" in line else None
+        m = re.match(r'[^"]*"(.+)"[^"]*: (.+)$', line) if "failed" in line else None
         if not m:
             continue
         full = plain(m.group(1))

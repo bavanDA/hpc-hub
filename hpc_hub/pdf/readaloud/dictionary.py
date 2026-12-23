@@ -127,7 +127,8 @@ def parse_free(word: str, payload: list) -> Entry:
 
 
 def _plain(fragment: str) -> str:
-    return html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
+    end = fragment.rfind(">") + 1  # after it no tag ends: not looked at for each that starts
+    return html.unescape(re.sub(r"<[^>]+>", "", fragment[:end]) + fragment[end:]).strip()
 
 
 def parse_wiktionary(word: str, payload: dict) -> Entry:
