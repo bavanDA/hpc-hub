@@ -123,11 +123,12 @@ def test_cursor_data_dir_moves_the_transcripts(tmp_path):
 def test_after_clear_it_follows_the_newer_chat_in_the_folder(home):
     h, chat = home
     chat.write_text(USER)
+    os.utime(chat, (chat.stat().st_mtime - 900,) * 2)
     first = run(h)
     newer = chat.parent.parent / "7a56f1b4-0000-4000-8000-000000000002"
     newer.mkdir()
     (newer / f"{newer.name}.jsonl").write_text(ANSWER)
-    got = run(h, file=first["file"], offset=first["offset"], since=chat.stat().st_mtime - 1)
+    got = run(h, file=first["file"], offset=first["offset"], ago=30)
     assert got["file"].endswith(f"{newer.name}.jsonl") and got["lines"][0]["role"] == "assistant"
 
 

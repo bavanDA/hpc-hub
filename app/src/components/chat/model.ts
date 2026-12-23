@@ -11,7 +11,9 @@ export type ChatEvent = (
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown> }
   | { kind: 'result'; id: string; tool: string; text: string; error: boolean }) & { line?: string }
 
-export type ReadAnswer = { waiting?: boolean; unknown?: boolean; file?: string; offset?: number; size?: number
+/** The tab began another chat in which nothing is said yet, or it can't be told which chat it shows. */
+export type Apart = 'new' | 'unsure'
+export type ReadAnswer = { waiting?: boolean; unknown?: boolean; apart?: Apart; file?: string; offset?: number; size?: number
   start?: number  // the byte the earliest line of the read begins at: 0 once the file's start is held
   trimmed?: boolean; reset?: boolean; cwd?: string; events?: ChatEvent[]; links?: [string, string][]
   now?: { model?: string; effort?: string } }  // what Claude's latest answer in this read used

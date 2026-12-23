@@ -58,21 +58,48 @@ function withStray(items: Item[], p: Pending, taken: Set<string>): Item | undefi
   })
 }
 
+const rows = (s: string) => s.split('\n').map(flat).filter(Boolean).join('\n')
+
+/** The ids of those that waited and came in as one message, each in rows of its own: when you stop Codex, it takes
+ * what waits so. Two or more in the order you sent them must be all of a message the file got after the last of them
+ * was sent. That message is added to taken and took. */
+function joined(waiting: Pending[], items: Item[], taken: Set<string>, took: string[]): Set<string> {
+  const mine = all(items), ids = new Set<string>()
+  for (let from = 0; from < waiting.length - 1; from++) {
+    for (let to = waiting.length; to > from + 1; to--) {
+      const run = waiting.slice(from, to), since = run[run.length - 1].mine
+      const text = rows(run.map((p) => p.text).join('\n'))
+      const as = since === undefined ? undefined : mine.slice(since).find((i) => !taken.has(i.id) && rows(i.text) === text)
+      if (!as) continue
+      taken.add(as.id)
+      took.push(as.id)
+      for (const p of run) ids.add(p.id)
+      from = to - 1
+      break
+    }
+  }
+  return ids
+}
+
 /** What is still on its way, and which messages in Claude's file took a dimmed copy's place (they come in without a
  * second rise). It goes when Claude's file has one more message of yours with its text than when you sent it, when
- * Claude gave it back unsent (given: what sits in Claude's box), or after PENDING_MS. */
+ * Claude gave it back unsent (given: what sits in Claude's box), when it came in as one with others (joined), or
+ * after PENDING_MS. */
 export function settle(waiting: Pending[], items: Item[], given: string, now: number): { left: Pending[]; took: string[] } {
   const left: Pending[] = [], took: string[] = []
-  const taken = new Set<string>()
-  for (const p of waiting) {
-    const there = yours(items, p.text)
-    const { before, mine } = start(items, p)
-    const stray = there.length > before ? undefined : withStray(items, { ...p, mine }, taken)
-    if (there.length > before) took.push(there[before].id)
-    else if (stray) { taken.add(stray.id); took.push(stray.id) }
+  const here = waiting.map((p) => ({ ...p, ...start(items, p) }))  // each counted in what this window holds
+  const own = here.map((p) => yours(items, p.text)[p.before]?.id)
+  const taken = new Set(own.filter((id) => id !== undefined))
+  // before stray characters are looked for: a short one ahead of the last would pass for them
+  const inOne = joined(here.filter((_, i) => !own[i]), items, taken, took)
+  waiting.forEach((p, i) => {
+    if (own[i]) { took.push(own[i]); return }
+    if (inOne.has(p.id)) return
+    const stray = withStray(items, here[i], taken)
+    if (stray) { taken.add(stray.id); took.push(stray.id) }
     else if (given.trim() && flat(given) === flat(p.text)) { /* back in Claude's box: the note above yours says so */ }
     else if (now - p.at <= PENDING_MS) left.push(p)
-  }
+  })
   return { left, took }
 }
 

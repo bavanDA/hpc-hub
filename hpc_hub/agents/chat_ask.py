@@ -20,7 +20,7 @@ import unicodedata
 from ..core.ssh import SshMaster
 from ..core.text import t
 from ..terminals import tmux
-from . import chat_live
+from . import chat_follow, chat_live
 
 MARK = re.compile(r"^([\s│|]*)[❯›→▶>](?=\s)")  # the picked choice: where it is says nothing about what is asked
 CHANGED = "hpchub: the screen shows something else"  # what guarded() says when the rows are gone
@@ -225,10 +225,10 @@ def press(ssh: SshMaster, line: str) -> bool:
 
 
 # Runs on the cluster: the tool calls in a Claude tab's chat (and its helpers') that have no result yet, and the plan
-# file it was told to write. argv: the tab's tag, bytes read back, characters of one call at most. Prints one JSON
-# object.
-CALLS = r'''
-import glob, json, os, sys
+# file it was told to write. argv: the tab's tag, bytes read back, characters of one call at most, the tab's tmux name.
+# Prints one JSON object.
+CALLS = chat_follow.NOW_IN + r'''
+import sys
 tag, tail, most = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 home = os.path.realpath(os.path.expanduser("~/.claude"))
 root = os.path.join(home, "projects")
@@ -243,6 +243,7 @@ def aged(paths):
     return [p for _, p in sorted(out)]
 calls, plan, left = [], "", 0
 mains = aged(glob.glob(os.path.join(root, "*", tag + "*.jsonl")))[-1:]
+mains = [p for p in [now_in(sys.argv[4], mains[0] if mains else "")] if p]
 helpers = aged(glob.glob(os.path.join(mains[0][:-6], "subagents", "*.jsonl")))[::-1] if mains else []
 left += len(helpers[60:])  # left: what may wait and isn't in the answer
 for n, path in enumerate(mains + helpers[:60]):
@@ -295,8 +296,9 @@ print(json.dumps({"calls": calls[-40:], "left": left, "plan": plan}))
 '''
 
 
-def calls_command(tag: str) -> str:
-    return f"python3 -I -c {shlex.quote(CALLS)} {shlex.quote(tag)} {CALLS_TAIL} {WHOLE_MAX}"
+def calls_command(tag: str, session: str = "") -> str:
+    return (f"python3 -I -c {shlex.quote(CALLS)} {shlex.quote(tag)} {CALLS_TAIL} {WHOLE_MAX} "
+            f"{shlex.quote(chat_follow.tab(session))}")
 
 
 def _bare(s: str) -> str:
@@ -424,7 +426,7 @@ def complete(ssh: SshMaster, session: str, tag: str, ask: dict) -> dict:
         return {**was, "marked": ask.get("marked"), "pane": ask.get("pane", "")}
     found = {}
     try:
-        res = ssh.run(calls_command(tag), timeout=30)
+        res = ssh.run(calls_command(tag, session), timeout=30)
         found = json.loads(res.stdout.strip().split("\n")[-1])
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):  # quiet: the question says it is cut
         pass

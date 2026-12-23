@@ -1093,6 +1093,12 @@ function Chat({ tab, shown, title, toggle, onTerminal, phone = false, useBack = 
           <Rows ref={rows} items={shownItems} shown={shown} follows={atEnd} gliding={gliding} more={state.trimmed}
             draw={(it, still) => <Row it={it} rise={still ? '' : rise(it.id)} />} onDrawn={markHit}
             onMoved={(by) => { lastTop.current += by }} />
+          {state.apart && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card p-3.5 text-sm">
+              <span className="min-w-0 flex-1">{t(state.apart === 'new' ? 'terminals.chat.view.apartNew' : 'terminals.chat.view.apartUnsure')}</span>
+              {state.apart === 'unsure' && !phone && <button onClick={onTerminal} className={`${small} rounded-lg border border-line-strong hover:bg-hover`}>{t('terminals.chat.view.openTheTerminal')}</button>}
+            </div>
+          )}
           {left.map((p) => (  // yours, on its way: dimmed until Claude's file has it, then that one stands here
             <div key={p.id} data-prompt={p.id} className={`chat-in flex ${phone ? 'max-w-[88%]' : 'max-w-[78%]'} flex-col items-end gap-1 rounded-2xl self-end`}>
               <Said text={p.text} className="rounded-2xl rounded-br-md border border-line/70 bg-control px-4 py-2.5 whitespace-pre-wrap opacity-60 [overflow-wrap:anywhere]" />

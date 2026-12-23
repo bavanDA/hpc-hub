@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Item } from './model'
-import { backInto, PENDING_MS, QUEUED_MS, pend, pendingNote, pends, settle, unsentInto } from './pending'
+import { backInto, PENDING_MS, QUEUED_MS, type Pending, pend, pendingNote, pends, settle, unsentInto } from './pending'
 
 const user = (id: string, text: string): Item => ({ kind: 'user', id, text })
 const reply = (id: string, text: string): Item => ({ kind: 'text', id, text })
@@ -94,6 +94,43 @@ describe('a message you send', () => {
     const old = { id: 'p1', text: 'go on', at: 1_000, before: 0 }
     expect(settle([old], [user('u1', 'xgo on')], '', 2_000).left).toEqual([old])
     expect(settle([old], [user('u1', 'go on')], '', 2_000).took).toEqual(['u1'])
+  })
+
+  // as a real Codex 0.172 wrote them: stopped with several messages waiting, it takes them as one, a row each
+  const waiting = (texts: string[], before: Item[] = []) => texts.reduce<Pending[]>(
+    (ps, text, i) => [...ps, pend(text, before, ps, 1_000 + i, `p${i + 1}`)], [])
+
+  it('several that waited go once they came in as one message', () => {
+    const before = [user('u1', 'slow work please')]
+    const two = waiting(['run the tests again', 'then write the summary'], before)
+    const both = user('u2', 'run the tests again\nthen write the summary')
+    expect(settle(two, [...before, both], '', 2_000)).toEqual({ left: [], took: ['u2'] })
+    const three = waiting(['yes', 'two rows\nin this one', 'yes'], before)
+    expect(settle(three, [...before, user('u2', 'yes\ntwo rows\nin this one\nyes')], '', 2_000)).toEqual({ left: [], took: ['u2'] })
+  })
+
+  it('one sent after them still waits, and the same words later are a new message', () => {
+    const ps = waiting(['run it', 'and tell me', 'thanks'])
+    const joined = [user('u1', 'run it\nand tell me')]
+    expect(settle(ps, joined, '', 2_000)).toEqual({ left: [ps[2]], took: ['u1'] })
+    const again = pend('run it', joined, [], 3_000, 'p9')
+    expect(settle([again], joined, '', 3_500).left).toEqual([again])
+  })
+
+  it('short ones too: the first is not taken for stray characters ahead of the last', () => {
+    const ps = waiting(['yes', 'go on'])
+    expect(settle(ps, [user('u1', 'yes\ngo on')], '', 2_000)).toEqual({ left: [], took: ['u1'] })
+  })
+
+  it('not for a message that holds more than they do, only one of them, or is from before', () => {
+    const ps = waiting(['run the first one', 'go on with the others'])
+    for (const text of ['run the first one\ngo on with the others\nbut slowly', 'before you do that\nrun the first one\ngo on with the others',
+      'go on with the others\nrun the first one', 'run the first one go on with the others', 'run the first one\nand no more']) {
+      expect(settle(ps, [user('u1', text)], '', 2_000).left).toEqual(ps)
+    }
+    const old = [user('u1', 'run the first one\ngo on with the others')]
+    const later = waiting(['run the first one', 'go on with the others'], old)
+    expect(settle(later, old, '', 2_000).left).toEqual(later)
   })
 
   it('goes when Claude gives it back unsent, and after a long while', () => {

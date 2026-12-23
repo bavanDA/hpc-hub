@@ -90,24 +90,24 @@ def test_only_codex_rollouts_are_read(home):
     assert run(h, file="") == {"waiting": True}
 
 
-def test_after_new_it_follows_the_newer_chat_in_the_same_folder(home):
+def test_the_chats_of_the_same_folder_and_which_were_written_later(home):
     h, day = home
     shutil.copy(ITEMS, day / NAME)
     os.utime(day / NAME, (1804000000, 1804000000))
-    newer = day / "rollout-2027-03-02T15-00-00-01b0aa22-0000-7000-8000-000000000002.jsonl"
-    other = day / "rollout-2027-03-02T15-01-00-01b0aa33-0000-7000-8000-000000000003.jsonl"
     meta = lambda cwd: json.dumps({"type": "session_meta", "payload": {"cwd": cwd}}) + "\n"  # noqa: E731
-    newer.write_text(meta("/home/jdoe/survey"))
-    other.write_text(meta("/home/jdoe/conf2027"))  # some other tab's, in another folder
-    os.utime(newer, (1804001000, 1804001000))
-    os.utime(other, (1804002000, 1804002000))
-    got = run(h, file=SHOWN, offset=500, since=1804000500)
-    assert got["file"] == f"~/.codex/sessions/2027/03/02/{newer.name}" and got["offset"] == newer.stat().st_size
-    # a home that is a link (as on some clusters): the file still reads as ~/.codex/..., where the link leads
-    link = h / "home-link"
+    said = json.dumps({"type": "event_msg", "payload": {"type": "user_message", "message": "hello"}}) + "\n"
+    for n, cwd, at in ((2, "/home/jdoe/survey", 1804001000), (3, "/home/jdoe/conf2027", 1804002000),
+                       (4, "/home/jdoe/survey", 1803000000)):
+        f = day / f"rollout-2027-03-02T15-0{n}-00-01b0aa33-0000-7000-8000-00000000000{n}.jsonl"
+        f.write_text(meta(cwd) + said)
+        os.utime(f, (at, at))
+    link = h / "home-link"  # a home that is a link (as on some clusters)
     link.symlink_to(h)
-    got = run(link, file=SHOWN, offset=500, since=1804000500)
-    assert got["file"] == f"~/.codex/sessions/2027/03/02/{newer.name}"
+    for at in (h, link):
+        out = subprocess.run(["python3", "-c", chat_codex.OTHERS, SHOWN], capture_output=True, text=True,
+                             env={**os.environ, "HOME": str(at)})
+        got = [(o["file"][-14:], o["later"]) for o in json.loads(out.stdout)]
+        assert got == [("00000002.jsonl", True), ("00000004.jsonl", False)]  # an older one: taken up with /resume
 
 
 # -- the items ---------------------------------------------------------------------------------------------------

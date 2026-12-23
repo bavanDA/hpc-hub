@@ -32,16 +32,18 @@ MODE_HELD = 120  # seconds a press that moved nothing yet may still land: until 
 
 @method("chat.read")
 def read(cluster: str, session: str, file: str = "", offset: int = -1, since: float = 0, node: str = "") -> dict:
-    """The conversation from offset on (-1: the end of it). since: after /clear or /resume, follow a newer file
-    in the same folder. node: where the tab runs, for an agent read there (Antigravity's). {waiting: true} until
-    the agent has written its file, with the folder it works in as cwd: Claude writes from your first message on, and
-    a file pasted into that message goes to the folder too."""
+    """The conversation from offset on (-1: the end of it). since: when you sent /clear, by this computer's clock (0:
+    you didn't); the cluster's own may differ, so it is told how long ago. node: where the tab runs, for an agent
+    read there (Antigravity's). apart: it isn't, or may not be, the chat the tab shows. {waiting: true} until the agent
+    has written its file, with the folder it works in as cwd: Claude writes from your first message on, and a file
+    pasted into that message goes to the folder too."""
     a = chat_agents.agent(session)
     ssh = hub().connected(cluster).ssh
+    ago = max(0.1, time.time() - since) if since else 0
     if a.on_node:
-        got = a.module.read(ssh, session, file, offset, since, node=node)
+        got = a.module.read(ssh, session, file, offset, ago, node=node)
     else:
-        got = a.module.read(ssh, session, file, offset, since)
+        got = a.module.read(ssh, session, file, offset, ago)
     if got.get("waiting") and not got.get("unknown") and not file:
         got["cwd"] = tmux.folder_of(ssh, session, node)
     return got
@@ -65,7 +67,9 @@ def where(cluster: str, session: str, title: str = "") -> dict:
     Continue resumes it there (tools.agent_start). title: the tab's, which names a ChatGPT tab's folder."""
     ssh = hub().connected(cluster).ssh
     if session.startswith("hpchub-codex-"):
-        return codex_where.where(ssh, session, title)
+        if chat_codex.unsure(session):
+            raise RuntimeError(t("backend.chat.unsureContinue", agent="ChatGPT"))
+        return chat_codex.moved(session) or codex_where.where(ssh, session, title)
     if session.startswith("hpchub-agy-"):
         return chat_agy.where(ssh, session)
     if session.startswith("hpchub-cursor-"):
@@ -205,10 +209,14 @@ def say(cluster: str, session: str, text: str, node: str = "", over: str = "") -
     s = hub().connected(cluster)
     ssh = s.ssh
     a = chat_agents.agent(session)
+    if a.module is chat_codex and chat_codex.unsure(session):
+        raise RuntimeError(t("backend.chat.unsureChat", agent=a.name))
     at_once, cleared, waited = getattr(a.module, "send_at_once", None), 0, False
     for tries in range(SCREEN_TRIES + CLEARS + 1):
         now = a.module.screen(ssh, session, node)
         _there(now, a)
+        if a.module is chat_codex and chat_codex.shows_another(ssh, session):
+            raise RuntimeError(t("backend.chat.otherChat", agent=a.name))
         if not now.get("box"):
             if (now.get("ask") or {}).get("menu"):
                 raise RuntimeError(t("backend.chat.menuOpenSend", agent=a.name, menu=now["ask"]["question"]))

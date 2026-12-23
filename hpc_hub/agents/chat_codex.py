@@ -21,14 +21,16 @@ interrupt", the pane's only sign of it, so the view showed nothing while ChatGPT
 
 import base64
 import json
+import posixpath
 import re
 import shlex
 import time
 import unicodedata
+from typing import NamedTuple
 
 from ..core.ssh import SshMaster
 from ..core.text import t
-from . import chat_ask, chat_forms, chat_view, codex_where
+from . import chat_ask, chat_forms, chat_view, codex_moved, codex_where
 
 NAME = "ChatGPT"
 MODES = False  # Codex has no Shift+Tab permission modes for chat.mode to switch
@@ -42,22 +44,49 @@ TURN_STALE = 30 * 60  # seconds without a write after which a turn that never en
 TURN_FRESH = 15  # seconds a read's answer on working counts for the screen's
 SKIP = ("exec", "wait", "write_stdin", "request_user_input", "request_user_input_async")  # not steps of their own
 
-# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {file, offset, since, first}. Prints one JSON object.
-SCRIPT = r'''
-import base64, glob, json, os, sys, time
-def aged(paths):  # (mtime, path), oldest first; one gone since it was listed (or a link to nothing) is left out
-    out = []
-    for p in paths:
-        try:
-            out.append((os.path.getmtime(p), p))
-        except OSError:  # quiet: gone since glob listed it, or a link to nothing: not a chat to show
-            pass
-    return sorted(out)
+# Both scripts below begin with it: Codex's files. A chat is rollout-<time>-<its id>.jsonl. Taking a message back
+# (Esc Esc) begins another file with the same id, rollout-<time>-<id>_<its own>.jsonl, and a fork one with another id;
+# either says in its first line where in which file it goes on from: history_base {thread_id: that file's last id,
+# end_byte_offset}.
+FILES = r'''
+import base64, glob, json, os, re, sys, time
+root = os.path.realpath(os.path.expanduser("~/.codex/sessions"))
+NAME = re.compile(r"rollout-.{19}-([0-9a-fA-F-]{36})(_[0-9a-fA-F-]{36})?\.jsonl$")
+def chat(p):
+    m = NAME.match(os.path.basename(p))
+    return m.group(1) if m else ""
+def head(p):
+    try:
+        with open(p, "rb") as f:
+            got = json.loads(f.readline(8 << 20).decode("utf-8", "replace"))["payload"]
+            return got if isinstance(got, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError):  # quiet: not a Codex session file: it says nothing
+        return {}
+def base(meta):
+    """(the file a chat goes on from, up to which byte): None when it began by itself, "" when that file is gone."""
+    b = meta.get("history_base")
+    if not isinstance(b, dict):
+        return ("", 0) if meta.get("history_base") else None
+    tid, end = str(b.get("thread_id")), b.get("end_byte_offset")
+    if not re.match(r"[0-9a-fA-F-]{36}$", tid) or not isinstance(end, int):
+        return "", 0
+    hit = [p for p in glob.glob(os.path.join(root, "*", "*", "*", "rollout-*" + tid + ".jsonl")) if p.endswith(
+        (("_" if "_" in os.path.basename(p) else "-") + tid + ".jsonl"))]
+    return (hit[0], end) if hit else ("", 0)
+def tilde(p):
+    """As ~/.codex/sessions/..., also when home is a link."""
+    for home in (os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~"))):
+        if p.startswith(home + os.sep):
+            return "~" + p[len(home):]
+    return p
+'''
+
+# Runs on the cluster (python3 3.6+). argv[1]: base64 JSON {file, offset, first}. Prints one JSON object.
+SCRIPT = FILES + r'''
 a = json.loads(base64.b64decode(sys.argv[1]).decode())
 READ_MAX, STRING_MAX = int(sys.argv[2]), int(sys.argv[3])
 TURN_TAIL, TURN_STALE, LINE_MAX, WORDS_MAX = [int(x) for x in sys.argv[5:9]]
 SKIP = set(sys.argv[4].split(","))
-root = os.path.realpath(os.path.expanduser("~/.codex/sessions"))
 def ours(p):
     r = os.path.realpath(p)
     return r.startswith(root + os.sep) and os.path.basename(r).startswith("rollout-") and r.endswith(".jsonl")
@@ -72,13 +101,6 @@ def shrink(v, key="", out=False):  # out: inside what a tool gave back
         out = out or str(v.get("type")).endswith("_output")
         return dict((k, shrink(x, k, out)) for k, x in v.items())
     return v
-def cwd_of(p):
-    try:
-        with open(p, "rb") as f:
-            d = json.loads(f.readline(8 << 20).decode("utf-8", "replace"))
-        return d["payload"]["cwd"]
-    except (OSError, ValueError, KeyError, TypeError):  # quiet: not a Codex session file: it has no folder
-        return ""
 EVENTS = ("item_completed", "user_message", "agent_message", "agent_reasoning", "turn_aborted", "error", "warning")
 ITEMS = ("function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "local_shell_call",
          "web_search_call")
@@ -115,18 +137,18 @@ if not path or not ours(path):
     print(json.dumps({"waiting": True}))
     sys.exit(0)
 offset = int(a.get("offset", -1))
-if a.get("since"):  # after /new Codex writes a new file, in the same folder
-    here = cwd_of(path)
-    newer = [p for m, p in aged(glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl")))
-             if p != path and ours(p) and m >= a["since"] and cwd_of(p) == here]
-    if newer:
-        path, offset = newer[-1], 0
+days = ["*/*/*"] if offset < 0 else [time.strftime("%Y/%m/%d", time.localtime(time.time() - n)) for n in (0, 86400)]
+later = [p for d in days for p in glob.glob(os.path.join(root, d, "rollout-*-" + (chat(path) or "none") + "_*.jsonl"))
+         if ours(p) and os.path.basename(p) > os.path.basename(path)]
+moved = bool(later) and offset >= 0
+if later:  # a message was taken back: the chat goes on in this one
+    path, offset = max(later, key=os.path.basename), -1
 try:
     size = os.path.getsize(path)
 except OSError:  # quiet: not written yet: the app shows "waiting"
     print(json.dumps({"waiting": True}))
     sys.exit(0)
-start, trimmed, reset = offset, False, False
+start, trimmed, reset = offset, False, moved
 want = READ_MAX
 if offset < 0:  # the first read: only the end of a long chat (first: how much of it, read() says)
     want = int(a.get("first") or READ_MAX)
@@ -160,20 +182,44 @@ if trimmed:  # begin at a whole line
     skip = cut + 1 if cut >= 0 else len(data)
 end = data.rfind(b"\n")  # and stop after one: a line still being written comes next time
 done = end + 1 if end >= skip else skip
-lines = []
-at = start + skip
-for raw in data[skip:done].split(b"\n"):
-    here_at, at = at, at + len(raw) + 1
-    if not raw.strip():
-        continue
+def parsed(data, at):
+    lines = []
+    for raw in data.split(b"\n"):
+        here_at, at = at, at + len(raw) + 1
+        if not raw.strip():
+            continue
+        try:
+            d = kept(json.loads(raw.decode("utf-8", "replace")))
+        except ValueError:  # quiet: a line Codex is still writing: read next time
+            continue
+        if d is not None:
+            d = shrink(d)
+            d["at"] = here_at  # where the line starts in the file: the items' ids
+            lines.append(d)
+    return lines
+lines = parsed(data[skip:done], start + skip)
+before, left, meta = [], want - size, head(path) if start == 0 else {}
+come = base(meta) if start == 0 else None
+while come and offset < 0:  # what was said before it went on in this file
+    if not come[0] or left <= 0 or len(before) == 50:
+        trimmed = True
+        break
     try:
-        d = kept(json.loads(raw.decode("utf-8", "replace")))
-    except ValueError:  # quiet: a line Codex is still writing: read next time
-        continue
-    if d is not None:
-        d = shrink(d)
-        d["at"] = here_at  # where the line starts in the file: the items' ids
-        lines.append(d)
+        with open(come[0], "rb") as f:
+            at = max(0, come[1] - left)
+            f.seek(at)
+            data = f.read(come[1] - at)
+    except OSError:  # quiet: gone since it was listed: the view says that earlier messages are in the terminal
+        trimmed = True
+        break
+    cut = data.find(b"\n") + 1 if at else 0
+    before.insert(0, {"file": tilde(come[0]), "lines": parsed(data[cut:], at + cut)})
+    left -= len(data)
+    if at:
+        trimmed = True
+        break
+    come = base(head(come[0]))
+whole = start == 0 and not trimmed and (offset < 0 or not come) and not (come is None and meta.get("forked_from_id"))
 def working():
     """True while a turn Codex started hasn't ended, False when it has, None when the end of the file doesn't say."""
     try:
@@ -196,31 +242,391 @@ def working():
         if t in ("task_complete", "turn_aborted"):
             return False
     return None
-shown = path  # as ~/.codex/sessions/..., also when home is a link (a newer file is found where it leads)
-for home in (os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~"))):
-    if path.startswith(home + os.sep):
-        shown = "~" + path[len(home):]
-        break
-print(json.dumps({"file": shown, "offset": start + done, "size": size, "trimmed": trimmed, "reset": reset,
+print(json.dumps({"file": tilde(path), "whole": whole, "before": before, "offset": start + done,
+                  "size": size, "trimmed": trimmed, "reset": reset,
                   "lines": lines, "working": working()}))
 '''
 
 
-def read_command(file: str, offset: int = -1, since: float = 0, first: int = 0) -> str:
-    a = {"file": file, "offset": offset, "since": since, "first": first}
+def read_command(file: str, offset: int = -1, first: int = 0) -> str:
+    a = {"file": file, "offset": offset, "first": first}
     args = base64.b64encode(json.dumps(a).encode()).decode()
     return (f"python3 -I -c {shlex.quote(SCRIPT)} {args} {READ_MAX} {STRING_MAX} {','.join(SKIP)} {TURN_TAIL} "
             f"{TURN_STALE} {LINE_MAX} {WORDS_MAX}")
 
 
+# Runs on the cluster. argv: a rollout. Prints a JSON list: the other chats of its folder, the latest written first,
+# each {file, lines: those with your last messages, whole: with its first one, later: written after the rollout,
+# ago: seconds since it was written, base: it goes on from another file}.
+OTHERS = FILES + r'''
+trees = os.path.realpath(os.path.expanduser("~/.codex/worktrees")) + os.sep
+path = os.path.realpath(os.path.expanduser(sys.argv[1]))
+def aged(p):
+    try:
+        return os.path.getmtime(p)
+    except OSError:  # quiet: gone since it was listed
+        return 0
+def beside(cwd):
+    """The chat's own folder, or the same folder in a worktree Codex made for it (worktrees/<4 letters>/<repo>)."""
+    if not here or not isinstance(cwd, str):
+        return False
+    real = os.path.realpath(cwd)
+    return cwd == here or real.startswith(trees) and ("/" + here.strip("/")).endswith(
+        "/" + "/".join(real[len(trees):].split("/")[1:]))
+def yours(p, meta):
+    """(the lines of the last 30 of your messages, whether the first is among them)"""
+    global left
+    lines, end = [], None
+    for _ in range(50):
+        try:
+            with open(p, "rb") as f:
+                end = os.path.getsize(p) if end is None else end
+                start = max(0, end - 1000000)
+                f.seek(start)
+                rows = f.read(end - start).split(b"\n")
+        except OSError:  # quiet: gone since it was listed
+            return lines, False
+        for raw in reversed(rows):
+            if b'"user_message"' not in raw and b'"UserMessage"' not in raw:
+                continue
+            if len(lines) == 30 or len(raw) > left:
+                return lines, False
+            try:
+                lines.insert(0, json.loads(raw.decode("utf-8", "replace")))
+                left -= len(raw)
+            except ValueError:  # quiet: a line cut off
+                continue
+        come = base(meta)
+        if start or come is None:
+            return lines, not start and not (come is None and meta.get("forked_from_id"))
+        p, end = come
+        meta = head(p)
+    return lines, False
+newest = {}
+for p in map(os.path.realpath, glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl"))):
+    if p.startswith(root + os.sep) and chat(p) != chat(path):
+        newest[chat(p) or p] = max(p, newest.get(chat(p) or p, ""), key=os.path.basename)
+here, out, left = head(path).get("cwd"), [], 12 << 20
+for p in sorted(newest.values(), key=aged, reverse=True)[:60]:
+    meta = head(p)
+    if beside(meta.get("cwd")):
+        lines, whole = yours(p, meta)
+        if lines:
+            out.append({"file": tilde(p), "lines": lines, "whole": whole, "later": aged(p) >= aged(path),
+                        "ago": time.time() - aged(p), "base": bool(meta.get("history_base"))})
+print(json.dumps(out))
+'''
+CHAT = re.compile(r"rollout-.{19}-([0-9a-fA-F-]{36})")
+ODD_FOR = 3  # seconds the screen must show other messages than the chat's before the others are looked at
+ODD_AGAIN = 10  # and from then on every so many
+HEADER = re.compile(r"^[│ ]*>_ OpenAI Codex \(v")
+# the row under the box: model, folder, and the chat's name (its first message, cut, or what /rename gave it) once
+# something is said in it
+CHAT_ROW = re.compile(r"^\S.*? · [~/][^·]*?(?: · (?P<name>.+))?$")
+SCROLLED = "↓ Back to bottom"
+PICTURE = re.compile(r"[\s\u2800-\u28ff]+")  # a row of the picture Codex draws under its name in a tall window
+
+
+class _Pane(NamedTuple):
+    """What a tab's screen says of its chat: your messages on it, each as _words has it, and the chat's name under the
+    box ("": none, as in a new chat; None: no such row). bare: only Codex's own name (and its picture) and an empty box,
+    as after /new and after Ctrl+L. scrolled: its last messages are further down. top: over a long answer Codex keeps
+    your question in the first row, all of it on that one row or cut with "…" (cut), and the answer's rows follow at
+    once: that row."""
+    said: list[str]
+    name: str | None
+    bare: bool
+    scrolled: bool
+    at: float
+    top: str = ""
+    cut: bool = False
+
+
+class _Said(NamedTuple):
+    """Your messages in a tab's chat, the same way. whole: from its first one on. to: the byte read up to."""
+    file: str
+    said: list[str]
+    whole: bool
+    to: int
+
+
+_pane: dict[str, _Pane] = {}  # tab -> its screen, at the last look
+_said: dict[str, _Said] = {}  # tab -> the chat it shows, as far as read
+_named: set[str] = set()  # the tabs whose Codex shows a chat's name under the box
+_odd: dict[str, float] = {}  # tab -> when to look for the chat that its screen shows
+_apart: dict[str, str] = {}  # tab -> "new": it began a chat and nothing is said in it yet; "unsure": can't be told
+# tab -> the chat its view showed when Codex began a new one: (file, the byte read up to, when that was seen)
+_left: dict[str, tuple[str, int, float]] = {}
+_names: dict[str, str] = {}  # a chat's file -> the name Codex shows for it, where that isn't its first message
+# tab -> {file, chat_id, folder, base} of the chat it went on with (/new, /resume, /fork), also on disk (codex_moved)
+_moved: dict[str, dict] = {}
+_recalled: set[str] = set()  # the tabs looked up there
 _looked: dict[str, float] = {}  # tab -> when its file was last looked for and not there
 _turn: dict[str, tuple[bool, float]] = {}  # tab -> (Codex working, when read), from the last read of its file
 _file: dict[str, tuple[str, int]] = {}  # tab -> (its file, how far it was read), for look()
 
 
-def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: float = 0) -> dict:
+def _words(text: str) -> str:
+    """A message to compare: its letters and digits, for the screen shows "**now**" as "now" and "- a" as "• a". ""
+    fits any: one with a picture, which screen and file name differently."""
+    if re.search(r"\[Image #\d+\]|\(picture\)", text):
+        return ""
+    return re.sub(r"[\W_]+", "", text) or re.sub(r"\s+", "", text)
+
+
+def _yours(items: list[dict]) -> list[str]:
+    return [_words(e["text"]) for e in items if e["kind"] == "user"]
+
+
+def _on_pane(text: str) -> _Pane:
+    """Codex's screen. The first row of each of your messages begins with "› " and its others are indented; the last
+    such row is the input box."""
+    lines = [TERMINAL_CODES.sub("", ln).rstrip() for ln in text.splitlines()]
+    while lines and not lines[-1]:
+        lines.pop()
+    lines = _left_pane(lines, lines)[0]  # a panel at the right says nothing of the chat
+    at = [i for i, ln in enumerate(lines) if ln.startswith("› ") or ln == "›"]
+    said = []
+    for top, end in zip(at, at[1:]):
+        rows = [lines[top][1:]]
+        for ln in lines[top + 1:end]:
+            if ln.strip() and not ln.startswith("  "):
+                break
+            rows.append(ln)
+        said.append(_words("\n".join(rows)))
+    name = None
+    if at:
+        under = [ln.strip() for ln in lines[at[-1] + 1:]]
+        first = next((i for i, ln in enumerate(under) if " · " in ln), len(under))
+        row = []
+        for ln in under[first:]:  # wrapped in a narrow terminal, up to the row of keys
+            if not ln or re.match(r"[?←]|enter/esc|esc ", ln):
+                break
+            row.append(ln)
+        m = CHAT_ROW.match(" ".join(row))
+        name = _words((m["name"] or "").rstrip("…")) if m else None
+    over = [ln for ln in lines[:at[0]] if ln.strip() and not PICTURE.fullmatch(ln)] if at else []
+    top = lines[0][1:].strip() if len(at) > 1 and at[0] == 0 else ""
+    return _Pane(said, name, len(at) == 1 and len(over) < 5 and any(HEADER.match(ln) for ln in over),
+                 any(SCROLLED in ln for ln in lines), time.monotonic(), _words(top.rstrip("…")), top.endswith("…"))
+
+
+def _fits(pane: _Pane, said: list[str], whole: bool) -> bool:
+    """Are the messages on the screen the last ones of this chat? whole: said has its first one too."""
+    known = 0
+    for i, shown in enumerate(reversed(pane.said)):
+        if i == len(said):
+            return bool(known) and not whole  # more on the screen than the whole chat has
+        one = said[-1 - i]
+        if i == len(pane.said) - 1 and pane.top and (pane.top == one or pane.cut and one.startswith(pane.top)):
+            return True
+        if shown and one and shown != one and not (len(shown) > 11 and one.startswith(shown)):  # cut on the screen
+            return False
+        known += bool(shown and one)
+    return bool(known)
+
+
+def _named_so(pane: _Pane, said: list[str], whole: bool) -> bool:
+    """Is the name under the box this chat's first message?"""
+    return bool(pane.name and whole and said and said[0].startswith(pane.name))
+
+
+def moved(session: str) -> dict | None:
+    """The chat this tab went on with, as read() found it: {chat_id, folder}. None: still the one it started with."""
+    _recall(session)
+    got = _moved.get(session)
+    return {k: got[k] for k in ("chat_id", "folder")} if got else None
+
+
+def unsure(session: str) -> bool:
+    """Does the tab's screen show a chat that can't be told from the others?"""
+    _recall(session)
+    return _apart.get(session) == "unsure"
+
+
+def _recall(session: str) -> None:
+    """What was kept of this tab when the app last ran, once."""
+    if session in _recalled:
+        return
+    _recalled.add(session)
+    got = codex_moved.recall(session)
+    if got.get("chat_id"):
+        _moved.setdefault(session, {k: got[k] for k in ("file", "chat_id", "folder", "base")})
+    if got.get("unsure"):
+        _apart.setdefault(session, "unsure")
+
+
+def _say(session: str, what: str) -> None:
+    """_apart, and whether it can't be told is kept too: an ended tab has no screen to find it out by again."""
+    was = _apart.get(session, "")
+    if what:
+        _apart[session] = what
+    else:
+        _apart.pop(session, None)
+    if (was == "unsure") != (what == "unsure"):
+        _remember(session)
+
+
+def _remember(session: str) -> None:
+    got = _moved.get(session) or {"file": "", "chat_id": "", "folder": "", "base": False}
+    codex_moved.remember(session, {**got, "unsure": _apart.get(session) == "unsure"})
+
+
+def _agrees(session: str, pane: _Pane, held: _Said) -> bool | None:
+    """Is the chat on the screen the one held? None: nothing on it says so. A name that isn't the chat's own speaks
+    against it also when a long answer has moved your messages off the screen."""
+    name = _names.get(held.file)
+    named = not pane.name or _named_so(pane, held.said, held.whole) or (name == pane.name if name else not held.whole)
+    if not pane.scrolled and any(pane.said):
+        return _fits(pane, held.said, held.whole) and named
+    if not named:
+        return False
+    return True if pane.name and held.whole and _apart.get(session) == "new" else None
+
+
+def _shown_elsewhere(session: str) -> set[str]:
+    """The files of the chats that other open tabs show now."""
+    now = time.monotonic()
+    return {x.file for tab, x in list(_said.items()) if tab != session and not _apart.get(tab)
+            and (p := _pane.get(tab)) and now - p.at < TURN_FRESH and _fits(p, x.said, x.whole)}
+
+
+def _others(ssh: SshMaster, file: str) -> list[dict]:
+    """The other chats of the folder (OTHERS), each with what you said in it."""
+    try:
+        got = json.loads(ssh.run(f"python3 -I -c {shlex.quote(OTHERS)} {shlex.quote(file)}",
+                                 timeout=60).stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):  # quiet: said as not to be told, and the next look asks again
+        return []
+    return [{**o, "said": _yours(events(o["lines"]))} for o in got]
+
+
+def _goes_on_in(ssh: SshMaster, session: str, file: str) -> tuple[str, bool] | None:
+    """(file, whether it goes on from another file) of the chat the tab's screen shows, when it isn't file: after
+    /new, /resume and /fork Codex writes to another file, and nothing in its files says which tab writes to which (one
+    server of Codex's writes them all). Your messages on the screen and the chat's name do: exactly one other chat must
+    have them. _apart says when none or several do."""
+    pane, held = _pane.get(session), _said.get(session)
+    now = time.monotonic()
+    if not pane or now - pane.at > TURN_FRESH or not held or held.file != file or not held.said:
+        return None
+    if pane.bare and not pane.name:
+        _left.setdefault(session, (held.file, held.to, now))
+        if now >= _odd.setdefault(session, now + ODD_FOR):  # one that names no chats: /new or only Ctrl+L
+            _say(session, "new" if pane.name == "" and session in _named else "unsure")
+        return None
+    fits = _agrees(session, pane, held)
+    left = _left.get(session)
+    if left and left[:2] != (held.file, held.to):  # something was said in it since: it goes on itself
+        _left.pop(session)
+        left = None
+    doubt = bool(left) or held.file in _shown_elsewhere(session)  # another chat may have the very same words
+    if fits and not doubt:
+        _odd.pop(session, None)
+        _say(session, "")
+        if pane.name and not held.whole:
+            _names[held.file] = pane.name
+        return None
+    if fits is None:
+        return None  # nothing to go by: a menu fills the screen
+    if now < _odd.setdefault(session, now + ODD_FOR):  # a message is on the screen before it is in the file
+        return None
+    _odd[session] = now + ODD_AGAIN
+    if not fits:  # is it all held, as the file has it?
+        _hold(ssh, session, file)
+        held = _said[session]
+        if _agrees(session, pane, held):
+            _say(session, "")
+            return None
+    others = _others(ssh, file)
+    if not pane.scrolled and any(pane.said):
+        fit = [o for o in others if _fits(pane, o["said"], o["whole"])]
+    else:
+        fit = others if pane.name else []
+    so = [o for o in fit if _named_so(pane, o["said"], o["whole"])]
+    if not so and _fits(pane, held.said, held.whole) and not fits:  # no other chat has the name: /rename gave it
+        _names[held.file] = pane.name or ""
+        _say(session, "")
+        return None
+    fit = so or ([] if not any(pane.said) or pane.scrolled else fit)
+    taken = _shown_elsewhere(session)
+    if fits:
+        # the one held has the words too: only a chat written to since the tab left it can be meant
+        since = now - left[2] + 1 if left else 0
+        fit = [o for o in fit if o["file"] not in taken and (not left or o["ago"] <= since)]
+        if left and len(fit) == 1:
+            return str(fit[0]["file"]), bool(fit[0]["base"])
+        _left.pop(session, None)
+        _say(session, "unsure" if fit else "")
+        return None
+    fit = [o for o in fit if o["later"]] or fit
+    free = [o for o in fit if o["file"] not in taken]
+    if len(free) == 1:
+        return str(free[0]["file"]), bool(free[0]["base"])
+    _say(session, "unsure")
+    return None
+
+
+def shows_another(ssh: SshMaster, session: str) -> bool:
+    """Right before a message goes, after a look at the screen: does the tab show another chat than the one read? The
+    file is read once more first, for the message before this one may be on the screen and not yet held."""
+    for wait in (0, 0.7, 0.7):
+        time.sleep(wait)
+        pane, held = _pane.get(session), _said.get(session)
+        if not pane or not held or not held.said:
+            return False
+        if pane.bare and not pane.name:
+            return _apart.get(session) != "new"
+        if _agrees(session, pane, held) is not False:
+            return False
+        _hold(ssh, session, held.file)
+        if _agrees(session, pane, _said[session]) is not False:
+            return False
+    return True
+
+
+def _first(data: dict) -> _Said:
+    """Your messages in a read that began at the chat's start, or at its end."""
+    before = [e for b in data.get("before") or [] for e in events(b["lines"])]
+    said = _yours(before) + _yours(events(data.get("lines") or []))
+    return _Said(data["file"], said[-200:], bool(data.get("whole")) and len(said) <= 200, data["offset"])
+
+
+def _hold(ssh: SshMaster, session: str, file: str) -> None:
+    """Your messages in the tab's chat, read anew from the file."""
+    try:
+        data = json.loads(ssh.run(read_command(file, -1, READ_MAX), timeout=60).stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):  # quiet: what is held stays, and the view's own read says what is wrong
+        return
+    if not data.get("waiting"):
+        _said[session] = _first(data)
+
+
+def _keep(ssh: SshMaster, session: str, data: dict, offset: int) -> None:
+    """Remember your messages in the tab's chat, for _goes_on_in. Each once: a view that left before its answer came
+    asks from the same place again, and two views of one tab ask for the same lines."""
+    was = _said.get(session)
+    if offset <= 0 or data.get("reset"):
+        _said[session] = _first(data)
+    elif not was or was.file != data["file"] or offset > was.to:  # what came before isn't held
+        _hold(ssh, session, data["file"])
+    else:
+        new = [d for d in data.get("lines") or [] if d["at"] >= was.to]
+        said = was.said + _yours(events(new))
+        _said[session] = _Said(was.file, said[-200:], was.whole and len(said) <= 200, max(was.to, data["offset"]))
+
+
+def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, ago: float = 0) -> dict:
     """The tab's chat from offset on (-1: its end), as chat_view.read gives Claude's. {waiting: true} until Codex has
-    written it (your first message), {waiting, unknown} for a tab HPC Hub can't follow."""
+    written it (your first message), {waiting, unknown} for a tab HPC Hub can't follow. apart: "new" when the tab began
+    another chat in which nothing is said yet, "unsure" when it can't be told which chat it shows. ago: not needed
+    here, the tab's screen says when another chat goes on in it (_goes_on_in)."""
+    _recall(session)
+    kept, new = _moved.get(session), None
+    if kept and not file:  # the app was opened again
+        file = kept["file"]
+    elif kept and (m := CHAT.match(posixpath.basename(file))) and m[1] != kept["chat_id"]:
+        new = kept["file"], kept["base"]  # the tab went on and this view hasn't heard: a lost answer, or a second view
     if not file:
         try:
             codex_where.parse_tab(session)
@@ -234,9 +640,13 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
             return {"waiting": True}
         _looked.pop(session, None)
         file = found.path
+    reset, new = False, new or _goes_on_in(ssh, session, file)
+    if new:  # one begun after it comes after what the view holds; a fork or one taken up again takes its place
+        reset = new[1] or posixpath.basename(new[0]) < posixpath.basename(file)
+        file, offset = new[0], -1 if reset else 0
     first = READ_MAX
     while True:
-        res = ssh.run(read_command(file, offset, since, first), timeout=60)
+        res = ssh.run(read_command(file, offset, first), timeout=60)
         try:
             data = json.loads(res.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -252,8 +662,20 @@ def read(ssh: SshMaster, session: str, file: str = "", offset: int = -1, since: 
     lines = data.get("lines") or []
     cwd = next((d["payload"]["cwd"] for d in reversed(lines) if d.get("type") in ("session_meta", "turn_context")
                 and d["payload"].get("cwd")), "")
-    return {"file": data["file"], "offset": data["offset"], "size": data["size"], "trimmed": data["trimmed"],
-            "reset": data.get("reset", False), "cwd": cwd, "events": events(lines), "links": []}
+    items = events(lines)
+    before = [e for b in data.get("before") or [] for e in chat_view.own_ids(events(b["lines"]), b["file"])]
+    if new:
+        _moved[session] = {"file": data["file"], "chat_id": CHAT.match(posixpath.basename(data["file"]))[1],
+                           "folder": cwd or (kept or {}).get("folder", ""), "base": new[1]}
+        _odd.pop(session, None)
+        _left.pop(session, None)
+        _apart.pop(session, None)
+        _remember(session)
+    _keep(ssh, session, data, offset)
+    return {**({"apart": _apart[session]} if session in _apart else {}),
+            "file": data["file"], "offset": data["offset"], "size": data["size"], "trimmed": data["trimmed"],
+            "reset": reset or data.get("reset", False), "cwd": cwd,
+            "events": before + chat_view.own_ids(items, data["file"]), "links": []}
 
 
 # -- the conversation, as the Chat view shows it --------------------------------------------------------
@@ -756,6 +1178,9 @@ def screen(ssh: SshMaster, session: str, node: str = "") -> dict:
     res = chat_view.read_screen(ssh, session, node)
     if nobody := chat_view.over(res, "ask"):
         return nobody
+    _pane[session] = pane = _on_pane(res.stdout)
+    if pane.name:
+        _named.add(session)
     return chat_view.in_box(parse_screen(res.stdout, working(session)), res)
 
 
