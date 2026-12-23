@@ -16,6 +16,7 @@ from hpc_hub.agents import chat_ask, chat_live, chat_lock, chat_view
 from hpc_hub.api.methods import chat, terminals
 from hpc_hub.core import remote
 from hpc_hub.core.text import t
+from tests.helpers import QUIET_BASH, macs_python_and_bash, python_named
 
 NAME = "hpchub-claude-1700001-ab12cd34"
 ROWS = "\n".join(f"row, {n}" for n in range(5))
@@ -140,7 +141,7 @@ class Tab:
         (tmp / "claude.py").write_text(CLAUDE)
         (tmp / "elsewhere.py").write_text(ELSEWHERE)
         self.env = {**{k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")},
-                    "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LC_ALL": "C.UTF-8", "HOME": str(tmp)}
+                    "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LC_ALL": "C.UTF-8", "HOME": str(tmp), **QUIET_BASH}
         for where in (chat, terminals):
             monkeypatch.setattr(where, "hub", lambda: type("H", (), {
                 "connected": lambda _, c: type("S", (), {"ssh": self})(), "log": lambda *a: None})())
@@ -165,7 +166,7 @@ class Tab:
         rc = self.tmp / "rc"
         rc.write_text(f"PS1={shlex.quote(prompt)}\nhistory -s {shlex.quote(last or 'true')}\n")
         program = self.tmp / "claude"
-        program.symlink_to(sys.executable)
+        python_named(program)
         claude = f"{program} {self.tmp}/claude.py {self.log} {how}"
         inside = (f"exec 3>&2 2>/dev/null; {claude} 2>&3; exec 2>&3; "
                   f"exec bash --noprofile --rcfile {rc} -i")
@@ -329,6 +330,28 @@ def test_a_claude_in_the_tab_itself_is_asked_for_nothing(tab, how):
     tab.start(how, apart=False)
     chat.send("w", NAME, "words")
     assert tab.said() == ["message words"]
+
+
+def test_the_stand_in_is_told_from_a_shell_on_a_mac_too(tmp_path, monkeypatch):
+    """There ps shows a linked Python by another name, and bash writes over the agent's last screen."""
+    if not shutil.which("tmux"):
+        pytest.skip("needs tmux")
+    macs_python_and_bash(tmp_path / "mac", monkeypatch)
+    for apart in (False, True):
+        (tmp_path / str(apart)).mkdir()
+        tab = Tab(tmp_path / str(apart), monkeypatch)
+        chat.no_key(NAME)
+        try:
+            tab.start("plain" if apart else "shown", apart=apart)
+            if apart:
+                tab.kill()
+                with pytest.raises(RuntimeError, match="nothing was (sent|typed)"):
+                    chat.send("w", NAME, "words")
+            else:
+                chat.send("w", NAME, "words")
+                assert tab.said() == ["message words"]
+        finally:
+            tab.run("tmux kill-server")
 
 
 def test_words_with_marks_of_every_kind_arrive_as_they_are(tab):

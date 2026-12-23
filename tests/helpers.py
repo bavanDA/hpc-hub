@@ -5,6 +5,7 @@ import os
 import shlex
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -178,3 +179,38 @@ def mac_tools(folder) -> str:
                         + script.replace("REAL", shutil.which(name) or "false") + "\n")
         tool.chmod(0o755)
     return f"{folder}{os.pathsep}{os.environ['PATH']}"
+
+
+def python_named(path: Path) -> None:
+    """A Python whose process is called path, as ps shows an agent's own program. The python3 of a Mac's framework
+    starts another program, Python.app, and gives it that one's name: there the link leads to that program itself."""
+    app = Path(sys.base_prefix, "Resources/Python.app/Contents/MacOS/Python")
+    path.symlink_to(app if app.exists() else sys.executable)
+
+
+# macOS's own bash writes three lines about zsh over an agent's last screen when it starts; a cluster's writes nothing
+QUIET_BASH = {"BASH_SILENCE_DEPRECATION_WARNING": "1"}
+
+
+def macs_python_and_bash(folder: Path, monkeypatch) -> None:
+    """This machine's Python and bash with both of these ways of a Mac's, made in folder; bash comes first in PATH."""
+    import shutil
+    real, bash, base = shlex.quote(sys.executable), shutil.which("bash"), folder / "Python.framework/Versions/3.12"
+    app, python3, bash_here = base / "Resources/Python.app/Contents/MacOS/Python", base / "bin/python3", folder / "bash"
+    app.parent.mkdir(parents=True)
+    python_named(app)  # on a real Mac the one inside its own
+    python3.parent.mkdir()
+    monkeypatch.setenv("PYTHONHOME", sys.base_prefix)  # it can't find its own files under another name
+    python3.write_text(f'#!{bash}\nexec -a {shlex.quote(str(app))} {real} "$@"\n')
+    bash_here.write_text(f"""#!{bash}
+case " $* " in *" -i "*|*" -ic "*)
+  [ -n "$BASH_SILENCE_DEPRECATION_WARNING" ] || printf '\\nThe default interactive shell is now zsh.\\n%s\\n%s\\n' \\
+    'To update your account to use zsh, please run `chsh -s /bin/zsh`.' 'For more details, please visit ...' >&2;;
+esac
+exec -a bash {bash} "$@"
+""")
+    for program in (python3, bash_here):
+        program.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(python3))
+    monkeypatch.setattr(sys, "base_prefix", str(base))
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")

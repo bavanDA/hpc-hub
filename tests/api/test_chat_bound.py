@@ -5,7 +5,6 @@ import os
 import shlex
 import shutil
 import subprocess
-import sys
 import time
 
 import pytest
@@ -13,6 +12,7 @@ import pytest
 from hpc_hub.agents import chat_ask, chat_live, chat_view
 from hpc_hub.api.methods import chat
 from hpc_hub.core import remote
+from tests.helpers import QUIET_BASH, python_named
 
 NAME = "hpchub-claude-1700001-ab12cd34"
 
@@ -90,7 +90,7 @@ class Claude:
         (tmp / "agent.py").write_text(AGENT)
         self.tmp = tmp
         self.env = {**{k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")},
-                    "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LC_ALL": "C.UTF-8", "HOME": str(tmp)}
+                    "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "LC_ALL": "C.UTF-8", "HOME": str(tmp), **QUIET_BASH}
         monkeypatch.setattr(chat, "hub", lambda: type("H", (), {
             "connected": lambda _, c: type("S", (), {"ssh": self})(), "log": lambda *a: None})())
 
@@ -110,7 +110,7 @@ class Claude:
     def line(self, plan, agent="agent.py"):
         """What a tab runs: the agent, by its name, in a shell that stays when it ends."""
         if not (self.tmp / "claude").exists():
-            (self.tmp / "claude").symlink_to(sys.executable)
+            python_named(self.tmp / "claude")
         return shlex.quote(remote.node_shell(str(self.tmp), f"{self.tmp}/claude {self.tmp}/{agent} {plan} {self.log}"))
 
     def asks(self, *plan):
