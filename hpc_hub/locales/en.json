@@ -7786,6 +7786,7 @@
       "partsUnread": "HPC Hub couldn't check whether this cluster can cancel one part alone, so nothing was cancelled. Try again soon.",
       "noNode": "Job {job} has no node",
       "openScript": "Open a job script first",
+      "maybeSubmitted": "The cluster didn't answer in time, so the job may be submitted. Look on the Jobs page before you submit it again.",
       "sizeFailed": "Could not check the job size",
       "badIdWords": "That job id looks wrong",
       "stopFailed": "Couldn't stop job {job}. It may still be running."
