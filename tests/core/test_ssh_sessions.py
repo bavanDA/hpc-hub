@@ -3,6 +3,7 @@ the server really answers, and that each way to open a session waits for a free 
 
 import asyncio
 import getpass
+import inspect
 import json
 import os
 import signal
@@ -16,7 +17,7 @@ import pytest
 
 asyncssh = pytest.importorskip("asyncssh")
 
-from hpc_hub.core import ssh, ssh_async, ssh_bridge, ssh_keeper  # noqa: E402
+from hpc_hub.core import fastshell, ssh, ssh_async, ssh_bridge, ssh_keeper, stall  # noqa: E402
 from hpc_hub.core.config import ClusterConfig  # noqa: E402
 from hpc_hub.files import remote_fs  # noqa: E402
 from tests.helpers import until  # noqa: E402
@@ -262,16 +263,64 @@ def test_a_quick_command_takes_a_session_that_gets_free_before_a_place_does(with
         m._return_shell(shell)
 
 
-def test_a_quick_command_that_gets_no_place_in_its_time_says_so_and_never_ran(with_shells, tmp_path, monkeypatch):
+@pytest.mark.parametrize("plain_free", [True, False])
+def test_a_quick_command_that_gets_no_place_in_time_says_that_it_never_ran(with_shells, tmp_path, monkeypatch,
+                                                                         plain_free):
     monkeypatch.setattr(ssh_async, "REFUSED_WAITS", (0.1, 0.1))
+    monkeypatch.setattr(ssh_async, "PLACE_WAIT", 2.0)
     m = with_shells
+    if not plain_free:
+        for _ in range(ssh.PLAIN_SESSIONS):
+            m._plain.acquire()
+        end = threading.Timer(10, m._plain.release, (ssh.PLAIN_SESSIONS,))  # so a wait without an end fails here
+        end.daemon = True
+        end.start()
     taken = [m._take_shell() for _ in range(2 * ssh_async.SLOTS)]
     began = time.monotonic()
-    res = m.run(f"echo ran >> {tmp_path}/ran", 2)
-    assert res.returncode == 255 and ssh.REFUSED in res.stderr and 1.5 < time.monotonic() - began < 6
+    res = m.run(f"echo ran >> {tmp_path}/ran", 30)
+    assert res.returncode == 255 and ssh.REFUSED in res.stderr and "never ran" in res.stderr
+    assert 1.5 < time.monotonic() - began < 6
     for shell in taken:
         m._return_shell(shell)
     assert m.run("echo quick").stdout == "quick\n" and not (tmp_path / "ran").exists()
+
+
+def test_a_quick_command_has_its_whole_time_however_late_it_starts(with_shells, tmp_path, monkeypatch):
+    monkeypatch.setattr(ssh_async, "PLACE_WAIT", 8.0)
+    m = with_shells
+    taken = [m._take_shell() for _ in range(2 * ssh_async.SLOTS)]
+    threading.Timer(7, m._return_shell, (taken.pop(),)).start()
+    assert quick_commands(m, tmp_path, 1, 3, timeout=4) == ["0"]
+    for shell in taken:
+        m._return_shell(shell)
+
+
+def test_it_has_its_whole_time_also_while_something_waits_for_a_session(with_shells, tmp_path):
+    m = with_shells
+    with m._wanting() as refused:
+        assert refused() and not refused() and m._short and len(m._open) == 1
+        ssh_async.call(ssh_async._process(m._conn, "cat", encoding=None), 20)  # the session that got free
+        got = quick_commands(m, tmp_path, 2 * ssh_async.SLOTS, 3, timeout=4)
+    assert sorted(got) == sorted(str(i) for i in range(2 * ssh_async.SLOTS))
+
+
+def test_a_quick_command_leaves_the_next_session_to_what_waits_for_one(with_shells, monkeypatch):
+    m = with_shells
+    with m._wanting() as refused:
+        assert refused() and not refused() and m._short and len(m._open) == 1
+        taken = [m._take_shell() for _ in range(ssh_async.SLOTS)]
+        assert None not in taken
+        asked, plain = [], m._try_plain
+        monkeypatch.setattr(m, "_try_plain", lambda *a: (asked.append(a), plain(*a))[1])
+        threading.Timer(0.5, m._return_shell, (taken.pop(),)).start()
+        assert m.run("echo quick").stdout == "quick\n" and not asked
+        for shell in taken:
+            m._return_shell(shell)
+
+
+def test_the_app_waits_longer_than_a_command_may_take_with_its_wait():
+    opening = inspect.signature(fastshell.FastShell.__init__).parameters["timeout"].default
+    assert opening + ssh_async.PLACE_WAIT + 10 <= ssh_keeper.ANSWER_WAIT
 
 
 def test_a_quick_command_is_told_of_a_free_place_at_once(with_shells, monkeypatch):
@@ -377,6 +426,51 @@ def test_downloads_at_once_all_wait_for_a_free_session(full, tmp_path):
     said = [p.communicate(timeout=60)[1] for p in started]
     assert [p.returncode for p in started] == [0] * 6, said
     assert all((tmp_path / f"got{i}.part").read_bytes() == b"\0text\xff" for i in range(6))
+
+
+@pytest.mark.parametrize("way", ["up", "down"])
+def test_a_copy_says_that_it_waits_for_a_session_and_that_is_no_stall(full, tmp_path, monkeypatch, way):
+    monkeypatch.setattr(stall, "STALL_LIMIT", 4.0)
+    (tmp_path / "f").write_bytes(b"\0text\xff")
+    (tmp_path / "to").mkdir()
+    argv = full.copy_argv(str(tmp_path / "f"), f":{tmp_path}/to/")
+    if way == "down":
+        (tmp_path / "to" / "f").touch()
+        argv = full.get_argv(f":{tmp_path}/f", str(tmp_path / "to" / "f"))
+    waits = []
+    full.free(9)
+    code, err = stall.run(argv, lambda: 0, "the upload of f", every=0.2, log=lambda line: None, watch=way == "up",
+                          ask=way == "down", on_wait=lambda w: waits.append((w, time.monotonic())))
+    assert (code, err) == (0, "") and (tmp_path / "to" / "f").read_bytes() == b"\0text\xff"
+    assert [w for w, _ in waits] == [True, False] and waits[1][1] - waits[0][1] > 4
+
+
+def test_the_copy_program_tells_when_it_waits_and_when_it_goes_on(full, tmp_path):
+    full.free(3)
+    (tmp_path / "f").write_bytes(b"x")
+    (tmp_path / "got").touch()
+    argv = full.get_argv(f":{tmp_path}/f", str(tmp_path / "got"))
+    p = subprocess.Popen(argv, env=ssh_bridge.env_for(argv), stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert p.communicate(timeout=20)[1].decode().split() == [stall.WAITS, stall.GOES] and p.returncode == 0
+
+
+def test_a_copy_that_gets_a_session_soon_says_nothing_of_waiting(full, tmp_path):
+    full.free(0.3)
+    (tmp_path / "f").write_bytes(b"x")
+    (tmp_path / "got").touch()
+    waits = []
+    assert stall.run(full.get_argv(f":{tmp_path}/f", str(tmp_path / "got")), lambda: 0, "f", every=0.2, watch=False,
+                     ask=True, on_wait=waits.append) == (0, "") and not waits
+
+
+def test_a_copy_that_never_gets_a_session_says_what_helps(full, tmp_path, monkeypatch):
+    monkeypatch.setattr(ssh_async, "COPY_WAITS", (0.1, 0.1))
+    (tmp_path / "f").write_bytes(b"x")
+    (tmp_path / "got").touch()
+    code, err = stall.run(full.get_argv(f":{tmp_path}/f", str(tmp_path / "got")), lambda: 0, "f", every=0.2,
+                          watch=False, ask=True)
+    assert code == 1 and err == ("The copy didn't start: too many terminals and chats are open on this cluster. "
+                                 "Close one you don't need, then try again.\n")
 
 
 def test_a_bridged_command_waits_for_a_free_session(full, tmp_path):

@@ -16,6 +16,9 @@ from .text import Text, tn
 
 STALL_LIMIT = 180.0  # seconds without any data moving before a copy is stopped (tests shrink it)
 POLL = 0.2  # seconds between looks
+# lines of the bridge's stderr (ssh_async._bridge_copy) that run keeps for itself
+WAITS = "HPCHUB_COPY_WAITS"  # the server gives the copy no session yet
+GOES = "HPCHUB_COPY_GOES"  # now it has one
 
 
 class Stalled(Exception):
@@ -142,12 +145,13 @@ def kill(proc: subprocess.Popen) -> None:
 
 def run(argv: list[str], measure: Callable[[], object], name: str, *, every: float,
         cancelled: threading.Event | None = None, on_progress: Callable[[int], None] | None = None,
-        watch: bool = True, log: Callable[[str], None] | None = None, ask: bool = False) -> tuple[int, str]:
+        watch: bool = True, log: Callable[[str], None] | None = None, ask: bool = False,
+        on_wait: Callable[[bool], None] = lambda waits: None) -> tuple[int, str]:
     """Run a copy program (scp, or the bridge to SFTP on Windows) to its end and answer (exit code, its errors).
     measure() says what has arrived (see Sampler); on_progress(bytes) every `every` seconds. watch: stop it when
     nothing moved for STALL_LIMIT seconds and raise Stalled. When cancelled is set it is stopped and the code says
     so (not 0). ask: it is asked to stop through its stdin, and has ASK_WAIT seconds for it, else StillEnding is
-    raised."""
+    raised. on_wait: True when it waits for a session on the cluster, which is no stall, and False when it has one."""
     proc = popen(argv, stdin=subprocess.PIPE if ask else subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                  stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     w = Watch() if watch else None
@@ -155,6 +159,20 @@ def run(argv: list[str], measure: Callable[[], object], name: str, *, every: flo
     guard = Guard(w, lambda: kill(proc), name, lambda: sampler.done or 0, log, lambda: sampler.error) if w else None
     last = time.monotonic()
     last_done: int | None = None
+    err: list[str] = []
+    waits, waiting = threading.Event(), False
+
+    def hear() -> None:
+        with proc.stderr:
+            for line in proc.stderr:
+                if line.rstrip() == WAITS:
+                    waits.set()
+                elif line.rstrip() == GOES:
+                    waits.clear()
+                else:
+                    err.append(line)
+    hearing = threading.Thread(target=hear, daemon=True, name="copy-stderr")
+    hearing.start()
     try:
         while True:
             try:
@@ -175,6 +193,11 @@ def run(argv: list[str], measure: Callable[[], object], name: str, *, every: flo
                     kill(proc)
                     proc.wait()
                 break
+            if waits.is_set() != waiting:
+                waiting = not waiting
+                on_wait(waiting)
+            if waiting and w:
+                w.saw(object())
             done = sampler.done
             if on_progress and done is not None and (done != last_done or time.monotonic() - last >= every):
                 last = time.monotonic()
@@ -187,9 +210,9 @@ def run(argv: list[str], measure: Callable[[], object], name: str, *, every: flo
         if proc.stdin:
             with contextlib.suppress(OSError):
                 proc.stdin.close()
-    err = proc.stderr.read() if proc.stderr else ""
-    if proc.stderr:
-        proc.stderr.close()
+    hearing.join()
+    if waiting:  # a short copy ends before the next look
+        on_wait(False)
     if proc.returncode and guard and guard.fired.is_set():
         raise Stalled(message(w.limit))
-    return proc.returncode, err
+    return proc.returncode, "".join(err)

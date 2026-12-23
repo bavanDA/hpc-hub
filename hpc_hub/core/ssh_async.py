@@ -100,6 +100,10 @@ def _nobody_asks(command: str) -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(command, 255, "", "who asked for this has gone: it never ran")
 
 
+def _never_ran(command: str, why: str) -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(command, 255, "", f"ssh: {REFUSED} ({why}), so the command never ran")
+
+
 async def _bridge_gone(writer: asyncio.StreamWriter) -> bool:
     """Whether the local program behind the bridge has ended. Its input can be waiting unread, and hides the end of its
     connection: so it is sent frames that say nothing, which fails once nobody is there."""
@@ -112,9 +116,11 @@ async def _bridge_gone(writer: asyncio.StreamWriter) -> bool:
 
 
 COPY_WAITS = (*REFUSED_WAITS, *(3,) * 200)  # ten minutes: other copies hold their sessions for long
+SAY_WAITS = 1.5  # seconds a copy waits for a session before it says so
 
 
 ROOM_WAIT = 0.5  # seconds the server gets to free the session of a shell that was closed for it
+PLACE_WAIT = 15.0  # seconds a quick command waits for a place to start in; ssh_keeper.ANSWER_WAIT counts on it
 PLAIN_POLL = 0.25  # seconds between two looks of a quick command for one of the plain sessions
 Wanting = Callable[[], AbstractContextManager[Callable[[], bool]]]  # SshMaster._wanting
 
@@ -878,39 +884,38 @@ class AsyncSshMaster(SshMaster):
 
     def _run_quick(self, command: str, timeout: float) -> subprocess.CompletedProcess:
         """In a session of its own or in a place that gets free in an open shell, whichever comes first: it closes no
-        shell for itself. While a shell is open it waits for up to timeout, else as long as _run_plain."""
-        left, wait_until = iter(REFUSED_WAITS), time.monotonic() + timeout
+        shell for itself. Once it starts it has its whole timeout: cut off sooner, nobody would know whether an sbatch
+        submitted its job. So it waits at most PLACE_WAIT, and else never starts and says so."""
+        left, until = iter(REFUSED_WAITS), time.monotonic() + PLACE_WAIT
+        pause = sum(REFUSED_WAITS) if self._short and self._open else 0.0  # the next session is for what waits for one
         while True:
+            if shell := self._wait_place(pause):
+                try:
+                    if asker_gone.get()():
+                        return _nobody_asks(command)
+                    return shell.run(command, timeout)
+                except FastShellError as e:
+                    if e.sent:
+                        return subprocess.CompletedProcess(command, 255, "", f"connection to the cluster broke: {e}")
+                    self.log(f"ssh: a quick shell broke before the command was sent ({e}): it waits for another place")
+                finally:
+                    self._return_shell(shell)
             if self._plain.acquire(blocking=False):
                 try:
-                    more = wait_until + sum(REFUSED_WAITS) - time.monotonic()
-                    res, refused = self._try_plain(command, min(timeout, more))
+                    res, refused = self._try_plain(command, timeout)
                 finally:
                     self._plain.release()
                 if not refused:
                     return res
                 pause = next(left, None)
-                if pause is None and self._open:
-                    pause = min(REFUSED_WAITS[-1], wait_until - time.monotonic())
-                if pause is None or pause <= 0:
-                    self._said_plain(res)
-                    return res
-            else:  # a burst: as in _run_plain this wait has no end of its own and isn't counted
-                pause = PLAIN_POLL
-                wait_until += pause
-            shell = self._wait_place(pause)
-            if shell is None:
-                continue
-            try:
-                if asker_gone.get()():
-                    return _nobody_asks(command)
-                return shell.run(command, min(timeout, wait_until + sum(REFUSED_WAITS) - time.monotonic()))
-            except FastShellError as e:
-                if e.sent:
-                    return subprocess.CompletedProcess(command, 255, "", f"connection to the cluster broke: {e}")
-                self.log(f"ssh: a quick shell broke before the command was sent ({e}): it waits for another place")
-            finally:
-                self._return_shell(shell)
+                if pause is None:
+                    pause = min(REFUSED_WAITS[-1], until - time.monotonic()) if self._open else 0
+            else:  # a burst
+                res = _never_ran(command, "all sessions for commands are in use")
+                pause = min(PLAIN_POLL, until - time.monotonic())
+            if pause <= 0:
+                self._said_plain(res)
+                return res
 
     def _try_plain(self, command: str, timeout: float,
                    opened: Callable[[], None] = lambda: None) -> tuple[subprocess.CompletedProcess, bool]:
@@ -929,7 +934,7 @@ class AsyncSshMaster(SshMaster):
             # refused: past the server's MaxSessions nothing ran, so wait for a free session; the connection
             # is fine, so it never says it broke (2026-12-21 report: a chat message failed that way)
             if _refused(e):
-                return subprocess.CompletedProcess(command, 255, "", f"ssh: {REFUSED} ({_why(e)})"), True
+                return _never_ran(command, _why(e)), True
             res = subprocess.CompletedProcess(command, 255, "", f"connection to the cluster broke: {_why(e)}")
             self._said_plain(res)
             return res, False
@@ -1231,13 +1236,28 @@ class AsyncSshMaster(SshMaster):
         upload = dst.startswith(":") and not src.startswith(":")
         name = os.path.basename(src.rstrip("/\\"))
         watch, sent, opened, left = stall.Watch(), {}, [], ssh_copy.Left()
+        since, told = time.monotonic(), []
+
+        async def open_sftp():
+            try:
+                sftp = await conn.start_sftp_client()
+            except asyncssh.ChannelOpenError as e:
+                if _refused(e):
+                    watch.saw(object())  # this wait is no stall
+                    if not told and time.monotonic() - since >= SAY_WAITS:
+                        told.append(True)
+                        writer.write(ssh_bridge.frame(b"e", f"{stall.WAITS}\n".encode()))
+                raise
+            if told:
+                writer.write(ssh_bridge.frame(b"e", f"{stall.GOES}\n".encode()))
+            return sftp
 
         def moved(srcpath, _dstpath, done: int, _total: int) -> None:
             sent[srcpath] = done
             watch.saw((len(sent), sum(sent.values())))
 
         async def copy() -> None:
-            sftp = await _session(conn.start_sftp_client, COPY_WAITS, wanting=wanting)
+            sftp = await _session(open_sftp, COPY_WAITS, wanting=wanting)
             opened.append(sftp)
             if src.startswith(":") and not dst.startswith(":"):
                 await ssh_copy.copy(sftp, remote(src), dst, False, moved, left, mine)
@@ -1278,7 +1298,8 @@ class AsyncSshMaster(SshMaster):
         except (OSError, ValueError, asyncssh.Error) as e:
             if mine and not mine.files:  # nothing came, so its folders are of no use
                 mine.undo()
-            writer.write(ssh_bridge.frame(b"e", f"{left.line()}{e}\n".encode()))
+            why = t("backend.files.noSession") if _refused(e) else e
+            writer.write(ssh_bridge.frame(b"e", f"{left.line()}{why}\n".encode()))
             return 1
         finally:
             stop.cancel()

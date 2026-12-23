@@ -93,6 +93,14 @@ def _turn(t: Transfer, ssh):
         turns.release()
 
 
+def _waits(t: Transfer, waits: bool) -> None:
+    """Shows that it waits for a session on the cluster, or that it goes on."""
+    status = text.t("backend.files.waitsForSession") if waits else ""
+    if t.status != status:
+        t.status = status
+        emit(t)
+
+
 SESSION_WAIT = 600  # seconds a download waits for the server to take one more session, as the copy itself does
 
 
@@ -103,11 +111,11 @@ def _kind(t: Transfer, ssh, path: str) -> str:
         try:
             return transfer.kind(ssh, path)
         except transfer.TransferError as e:
-            if REFUSED not in str(e) or time.monotonic() > end:
+            if REFUSED not in str(e):
                 raise
-        if t.status != (waits := text.t("backend.files.waitsForSession")):
-            t.status = waits
-            emit(t)
+            if time.monotonic() > end:
+                raise remote_fs.FsError(text.t("backend.files.noSession")) from e
+        _waits(t, True)
         if t.progress.cancelled.wait(3):
             raise RuntimeError(text.t("backend.files.cancelled"))
 
@@ -131,7 +139,8 @@ def _scp(t: Transfer, argv: list[str], measure, every: float, base: int = 0, upl
         p.done = min(p.total, base + n) if p.total else base + n
         emit(t)
     code, err = stall.run(argv, measure, f"the upload of {upload}", every=every, cancelled=p.cancelled,
-                          on_progress=moved, watch=bool(upload), log=log, ask=ask)
+                          on_progress=moved, watch=bool(upload), log=log, ask=ask,
+                          on_wait=lambda waits: _waits(t, waits))
     if code and p.cancelled.is_set():
         raise RuntimeError(text.t("backend.files.cancelled"))
     left, err = left_of(err)
