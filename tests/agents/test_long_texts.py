@@ -11,6 +11,7 @@ from hpc_hub.agents import agent_usage, chat_agy, chat_ask, chat_cursor, chat_vi
 from hpc_hub.agents.guard_files import headless, own_folder
 from tests.agents.test_agent_usage import LocalHomeSsh
 from tests.agents.test_chats import _run, _write
+from tests.helpers import on_linux_cluster
 
 LONG = 200_000
 LIMIT = 10  # seconds
@@ -45,6 +46,7 @@ def test_a_long_text_is_read_at_once(read, text):
     assert time.monotonic() - start < LIMIT
 
 
+@on_linux_cluster
 def test_a_chat_that_starts_with_many_open_paste_tags_is_listed_at_once(tmp_path):
     for i in range(30):
         _write(tmp_path / ".claude/projects/-p" / f"c{i}.jsonl",
@@ -59,7 +61,7 @@ def usage(home, said):
     folder = home / ".claude/projects/demo"
     folder.mkdir(parents=True)
     text = f"<local-command-stdout>{said}</local-command-stdout>"
-    (folder / "a.jsonl").write_text(json.dumps({"type": "user", "message": {"content": text}}) + "\n")
+    (folder / "a.jsonl").write_text(json.dumps({"type": "user", "message": {"content": text}}) + "\n", encoding="utf-8")
     got = {a["id"]: a for a in agent_usage.read(LocalHomeSsh(home))["agents"]}
     return [(w["label"], w["left"]) for w in got["claude"]["windows"]]
 
@@ -76,6 +78,7 @@ def test_usage_is_read_as_claude_prints_it(tmp_path):
     assert usage(tmp_path, said) == [("5-hour", 95), ("Weekly · all models", 60), ("Weekly · Opus", 93)]
 
 
+@on_linux_cluster
 def test_open_paste_tags_and_whole_ones_in_a_chats_first_words(tmp_path):
     says = ['<pasted_content id="1">a</pasted_content> b', "a <pasted_content b", "a > <pasted_content"]
     for i, said in enumerate(says):
