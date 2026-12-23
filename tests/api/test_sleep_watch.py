@@ -81,7 +81,12 @@ def bus(monkeypatch):
     monkeypatch.setitem(sys.modules, "jeepney.io", io)
     monkeypatch.setitem(sys.modules, "jeepney.io.blocking", blocking)
     real_close = os.close
-    monkeypatch.setattr(sleep_watch.os, "close", lambda fd: (log.append(("closed", fd)), real_close(fd)))
+
+    def close(fd):  # os is everyone's: another thread, one of an earlier test say, closes files of its own meanwhile
+        if fd in fds:
+            log.append(("closed", fd))
+        real_close(fd)
+    monkeypatch.setattr(sleep_watch.os, "close", close)
     return log, signals, fds
 
 

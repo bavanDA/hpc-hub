@@ -222,12 +222,12 @@ def test_build_fails_or_stops(h, paper, monkeypatch):
     bid = build.build("wulver", str(paper / "main.tex"))["id"]
     done = _wait(h, "latex-build", bid)
     assert not done["ok"] and done["code"] == 3
-    monkeypatch.setattr(build.latexmk, "build_script", lambda main, s, run="": "sleep 20")
+    monkeypatch.setattr(build.latexmk, "build_script", lambda main, s, run="": "sleep 120")
     bid = build.build("wulver", str(paper / "main.tex"))["id"]
     with pytest.raises(RuntimeError, match="building already"):
         build.build("wulver", str(paper / "main.tex"))
     build.stop(bid)
-    done = _wait(h, "latex-build", bid)
+    done = _wait(h, "latex-build", bid, seconds=60)  # what doesn't end when asked is ended after 10 seconds
     assert done["stopped"] and not done["ok"]
 
 

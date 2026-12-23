@@ -32,6 +32,7 @@ MAX_WAITING = 64  # connections whose owner isn't known yet; more wait in the sy
 ACCEPT_PAUSE = 0.1  # seconds before accept is tried again after it failed (no file descriptor left just then)
 ACCEPT_SAID = 60  # seconds before the log says again that it failed
 
+LET_GO = 0.1  # seconds for each thread of a viewer to end by itself, before its sockets are closed
 FIRST_WAIT = 20  # seconds for VNC to say hello once reached (it speaks first); else the viewer is told it failed
 
 
@@ -289,7 +290,8 @@ def read_frame(conn: socket.socket) -> tuple[int, bytes]:
 
 
 def _join(viewer: socket.socket, vnc: socket.socket, first: bytes) -> None:
-    """first to the viewer, then both ways until either side ends."""
+    """first to the viewer, then both ways until either side ends. The caller then closes both: on Windows only that
+    wakes a thread that still waits for the other side's bytes."""
     try:
         viewer.sendall(first)
     except OSError:  # quiet: that viewer has gone already
@@ -297,9 +299,18 @@ def _join(viewer: socket.socket, vnc: socket.socket, first: bytes) -> None:
     viewer.settimeout(None)
     vnc.settimeout(None)
     done = threading.Event()
-    threading.Thread(target=_to_viewer, args=(vnc, viewer, done), daemon=True).start()
-    _to_vnc(viewer, vnc, done)
-    done.wait(5)
+    ways = [threading.Thread(target=_to_viewer, args=(vnc, viewer, done), daemon=True),
+            threading.Thread(target=_to_vnc, args=(viewer, vnc, done), daemon=True)]
+    try:
+        for way in ways:
+            way.start()
+        done.wait()
+    finally:
+        done.set()
+        _shut(viewer)
+        _shut(vnc)
+    for way in ways:
+        way.join(LET_GO)
 
 
 def _to_vnc(viewer: socket.socket, vnc: socket.socket, done: threading.Event) -> None:

@@ -597,8 +597,8 @@ def test_one_agent_alone_is_read(tmp_path):
     assert ([a["id"] for a in got["agents"]], got["failed"]) == (["codex"], [])
 
 
-def test_the_same_read_runs_once_for_two_windows():
-    started, go = threading.Event(), threading.Event()
+def test_the_same_read_runs_once_for_two_windows(monkeypatch):
+    started, joined, go = threading.Event(), threading.Event(), threading.Event()
     runs = []
 
     class Slow:
@@ -608,13 +608,20 @@ def test_the_same_read_runs_once_for_two_windows():
             assert go.wait(10)
             return subprocess.CompletedProcess(command, 0, '{"agents": [], "failed": ["agy"]}', "")
 
+    class Running(dict):
+        def get(self, key):
+            if key in self:
+                joined.set()  # the second one found the first one's read
+            return super().get(key)
+
+    monkeypatch.setattr(agent_usage, "_running", Running())
     ssh, got = Slow(), []
     threads = [threading.Thread(target=lambda: got.append(agent_usage.read(ssh, fresh=True, agent="agy")))
                for _ in range(2)]
     threads[0].start()
     assert started.wait(10)
     threads[1].start()
-    time.sleep(0.2)
+    joined.wait(10)
     go.set()
     for th in threads:
         th.join(10)

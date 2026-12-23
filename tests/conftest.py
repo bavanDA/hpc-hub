@@ -8,6 +8,7 @@
 """
 
 import getpass
+import json
 import os
 import shutil
 import sys
@@ -52,6 +53,7 @@ for _name in ("TMUX", "TMUX_PANE"):
 import pytest  # noqa: E402
 
 from hpc_hub.compute import job_size  # noqa: E402
+from tests import parts  # noqa: E402
 from tests.helpers import GNU_PATH  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -138,7 +140,21 @@ GNU_TOOLS = {
         "test_files_that_went_are_counted_and_named", "test_the_counts_are_of_all_files_not_of_the_list",
         "test_a_folder_where_scratch_has_a_file_is_told_and_the_rest_comes", "test_a_full_project_is_said",
         "test_the_time_limit_is_heard_while_the_copy_is_checked", "test_an_earlier_version_reads_the_new_lists",
-        "test_a_file_that_changed_during_the_copy_goes_where_its_folder_goes")),
+        "test_a_file_that_changed_during_the_copy_goes_where_its_folder_goes",
+        "test_all_copied_and_then_scratch_was_emptied", "test_a_scratch_that_closes_before_the_check_is_named",
+        "test_a_check_that_breaks_off_says_what_rsync_said",
+        "test_a_newer_link_in_project_is_kept_beside_the_file_that_replaces_it",
+        "test_the_trial_run_counts_links_that_give_way",
+        "test_a_file_that_waited_in_a_job_that_ran_out_of_time_and_then_went_is_named",
+        "test_a_big_backup_says_how_many_files_were_not_compared_with_scratch",
+        "test_the_jobs_own_words_say_done_only_when_every_file_is_in_project",
+        "test_a_changed_link_is_mended_however_rsyncs_processes_meet",
+        "test_a_changed_file_is_replaced_however_rsyncs_processes_meet",
+        "test_the_folder_of_replaced_files_is_for_you_alone",
+        "test_a_group_copies_into_one_folder",
+        "test_two_copies_in_the_same_second_keep_their_old_files_apart",
+        "test_a_copy_that_replaces_nothing_needs_no_folder_for_it",
+        "test_a_file_is_not_replaced_where_the_older_one_cannot_be_kept")),
     *(f"api/test_schedules_api.py::{t}" for t in (  # the stand-in Slurm's sed -i, the script's date -d
         "test_a_schedule_an_older_hpc_hub_saved_gets_the_new_script_once",
         "test_an_old_schedule_slurm_refuses_keeps_waiting_says_why_and_is_tried_again",
@@ -288,9 +304,25 @@ def _short_base() -> str | None:
 _BASE: list[Path] = []  # _short_base's: kept after a run with a failure, to look into
 
 
+_ALL: list[str] = []  # --part-record: the tests there are, and those that ran (skipped ones too)
+_RAN: list[str] = []
+
+
+def pytest_addoption(parser):
+    parser.addoption("--part", type=parts.which, metavar="2/3", help="run one part of the tests (tests/parts.py)")
+    parser.addoption("--part-record", metavar="FILE", help="write down which tests there are and which ran")
+
+
+def pytest_runtest_logfinish(nodeid, location):
+    _RAN.append(nodeid)
+
+
 def pytest_sessionfinish(session, exitstatus):
     if exitstatus == 0:
         _OURS.extend(_BASE)
+    if file := session.config.option.part_record:
+        part, _ = session.config.option.part or (1, 1)
+        Path(file).write_text(json.dumps({"part": part, "all": _ALL, "ran": _RAN}), encoding="utf-8")
 
 
 def pytest_unconfigure(config):
@@ -336,6 +368,12 @@ def pytest_collection_modifyitems(config, items):
             if not GNU_PATH:
                 item.add_marker(pytest.mark.skip(reason="gnu: the stand-in cluster needs GNU tools (brew install "
                                                         "coreutils findutils gnu-sed grep gnu-tar util-linux rsync)"))
+    _ALL[:] = [item.nodeid for item in items]
+    if config.option.part:
+        part, of = config.option.part
+        mine = parts.split(_ALL, of)
+        config.hook.pytest_deselected(items=[i for i in items if mine[parts.file_of(i.nodeid)] != part])
+        items[:] = [i for i in items if mine[parts.file_of(i.nodeid)] == part]
 
 
 @pytest.fixture

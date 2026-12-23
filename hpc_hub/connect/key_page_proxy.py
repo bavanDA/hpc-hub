@@ -27,6 +27,7 @@ MAX_CONNECTIONS = 64  # at once, per proxy
 MAX_WAITING = 64  # connections whose owner isn't known yet, or being turned down; more wait in the system's queue
 AT_WORK = 5  # seconds since its last byte in which a connection counts as at work, and isn't cut for a new one
 PLACE_WAIT = 5  # seconds for a connection that was cut to give its place back
+LOOK = 1  # seconds in which a waiting connection sees that it was cut: Windows doesn't wake it for that
 ACCEPT_PAUSE = 0.1  # seconds before accept is tried again after it failed (no file descriptor left just then)
 DRAIN_S, DRAIN_MAX = 0.3, 65536  # reading what's left before closing after an answer: seconds in all, and bytes
 OTHER_PORT = 443  # the only port other hosts are reached on (the sign-in pages are all https)
@@ -75,10 +76,11 @@ class _Relay:
         self.last = time.monotonic()  # when a byte came, either way (one quiet side alone is a download)
         self.ended = False  # one side has ended
         self.writing = False  # bytes are on their way to the browser, which can be slow to take them
+        self.over = False  # it was cut: nothing waits any more
 
     def run(self, first: bytes) -> None:
         """Until both directions have ended. first: what the browser sent with its header."""
-        tick = min(IDLE, LAST)
+        tick = min(IDLE, LAST, LOOK)
         self.browser.settimeout(tick)
         self.far.settimeout(tick)
         up = threading.Thread(target=self._up, args=(first,), daemon=True)
@@ -87,8 +89,8 @@ class _Relay:
         up.join()
 
     def _read(self, src: socket.socket) -> bytes:
-        """The next bytes, b"" at its end; TimeoutError: quiet for too long."""
-        while True:
+        """The next bytes, b"" at its end; TimeoutError: quiet for too long, or cut."""
+        while not self.over:
             try:
                 chunk = src.recv(BUF)
             except TimeoutError:
@@ -97,6 +99,17 @@ class _Relay:
                 continue
             self.last = time.monotonic()
             return chunk
+        raise TimeoutError
+
+    def _write(self, dst: socket.socket, chunk: bytes) -> None:
+        """All of chunk; TimeoutError: that took too long, or it was cut."""
+        until, left = time.monotonic() + min(IDLE, LAST), memoryview(chunk)
+        while left:
+            try:
+                left = left[dst.send(left):]
+            except TimeoutError:
+                if self.over or time.monotonic() >= until:
+                    raise
 
     def _up(self, first: bytes) -> None:
         until = None  # the far side takes nothing more: until when the browser's bytes are read and dropped
@@ -105,7 +118,7 @@ class _Relay:
             while chunk and (until is None or time.monotonic() < until):
                 if until is None:
                     try:
-                        self.far.sendall(chunk)
+                        self._write(self.far, chunk)
                     except TimeoutError:  # it takes nothing for too long, but hasn't ended: nothing may be left out
                         raise
                     except OSError:  # quiet: it ended, and what it sent before may still be on its way down
@@ -129,7 +142,7 @@ class _Relay:
                 if not chunk:
                     break
                 self.writing = True
-                self.browser.sendall(chunk)
+                self._write(self.browser, chunk)
                 self.last = time.monotonic()
                 self.writing = False
         except OSError:  # quiet: the browser went away, or both were quiet
@@ -149,6 +162,7 @@ class _Relay:
             pass
 
     def cut(self) -> None:
+        self.over = True
         for s in (self.browser, self.far):
             try:
                 s.shutdown(socket.SHUT_RDWR)

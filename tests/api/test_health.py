@@ -7,6 +7,7 @@ from hpc_hub.api import health
 from hpc_hub.api.health import Health
 from hpc_hub.connect.state import State
 from hpc_hub.core import config
+from tests.helpers import until
 
 
 class FakeSession:
@@ -34,7 +35,7 @@ def sessions(**kw):
 
 
 def settle(h):
-    end = time.monotonic() + 5
+    end = time.monotonic() + 20
     while h._busy and time.monotonic() < end:
         time.sleep(0.01)
 
@@ -80,26 +81,26 @@ def test_runs_every_interval_and_after_waking():
     time.sleep(0.15)  # a check that was already due runs before the counting starts
     a.calls.clear()
     h.resumed()
-    deadline = time.monotonic() + 3  # waited for, not slept: a busy CI machine (macOS) runs the loop late
+    deadline = time.monotonic() + 20  # waited for, not slept: a busy CI machine (macOS) runs the loop late
     while a.calls != ["healthy", "node"] and time.monotonic() < deadline:
         time.sleep(0.02)
     assert a.calls == ["healthy", "node"]
     h.stop.set()
-    t.join(2)
+    t.join(20)
     assert not t.is_alive()
 
 
 def test_wall_clock_jump_counts_as_waking(monkeypatch):
     a, _, _ = sessions()
     h = Health(lambda: [a], every=100, tick=0.02, after_wake=0.01)
-    jump = [0.0]
+    jump, read = [0.0], []
     real = time.time
-    monkeypatch.setattr(health.time, "time", lambda: real() + jump[0])
+    monkeypatch.setattr(health.time, "time", lambda: read.append(1) or real() + jump[0])
     t = run(h)
-    time.sleep(0.1)
+    assert until(lambda: len(read) > 3)  # it knows the time from before the jump
     assert a.calls == []
     jump[0] = 3600  # an hour asleep: the monotonic clock did not move
-    deadline = time.monotonic() + 3  # waited for, not slept: a busy CI machine runs the loop late
+    deadline = time.monotonic() + 20  # waited for, not slept: a busy CI machine runs the loop late
     while a.calls != ["healthy", "node"] and time.monotonic() < deadline:
         time.sleep(0.02)
     assert a.calls == ["healthy", "node"]
@@ -109,7 +110,7 @@ def test_wall_clock_jump_counts_as_waking(monkeypatch):
     time.sleep(0.15)
     assert a.calls == []
     h.stop.set()
-    t.join(2)
+    t.join(20)
 
 
 def test_waking_says_how_long_the_computer_slept(monkeypatch):
@@ -119,16 +120,17 @@ def test_waking_says_how_long_the_computer_slept(monkeypatch):
     slept: list[float] = []
     h = Health(lambda: [a], every=100, tick=0.02, after_wake=0.01, on_woke=slept.append)
     h.jumps = False
-    jump = [0.0]
+    jump, read = [0.0], []
     real = time.time
-    monkeypatch.setattr(health.time, "time", lambda: real() + jump[0])
+    monkeypatch.setattr(health.time, "time", lambda: read.append(1) or real() + jump[0])
     t = run(h)
-    time.sleep(0.1)
+    assert until(lambda: len(read) > 3)  # it knows the time from before the jump
     jump[0] = 5400  # an hour and a half asleep, then logind says so
     h.resumed()
-    time.sleep(0.15)
+    assert until(lambda: slept)
+    time.sleep(0.15)  # and only once
     h.stop.set()
-    t.join(2)
+    t.join(20)
     assert len(slept) == 1 and 5399 < slept[0] < 5410
 
 
@@ -159,7 +161,7 @@ def test_windows_sleep_pauses_checks_and_waits_for_network_after_wake(monkeypatc
     monkeypatch.setattr(health, "_set_ssh_sleeping", sleep_calls.append)
     net_up = [False]
     h = Health(lambda: [a], every=0.05, tick=0.01, after_wake=0.02,
-               network_back=lambda cfg: net_up[0], wake_net_wait=1.0)
+               network_back=lambda cfg: net_up[0], wake_net_wait=20)
     monkeypatch.setattr(health, "WAKE_NET_POLL", 0.02)
     t = run(h)
     h.sleeping()
@@ -171,7 +173,7 @@ def test_windows_sleep_pauses_checks_and_waits_for_network_after_wake(monkeypatc
     time.sleep(0.08)
     assert a.calls == []  # still waiting for Wi-Fi / VPN before probing
     net_up[0] = True
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 20
     while len(a.calls) < 2 and time.monotonic() < deadline:
         time.sleep(0.02)
     # the wake's probe comes first; the periodic checks (every 0.05 s) go on after it, so on a slow runner more
@@ -179,23 +181,23 @@ def test_windows_sleep_pauses_checks_and_waits_for_network_after_wake(monkeypatc
     assert a.calls[:2] == ["healthy", "node"]
     assert sleep_calls == [True, False]
     h.stop.set()
-    t.join(2)
+    t.join(20)
 
 
 def test_brief_standby_tick_that_sleeps_again_skips_probe(monkeypatch):
     a, _, _ = sessions()
     monkeypatch.setattr(health, "_set_ssh_sleeping", lambda _: None)
-    h = Health(lambda: [a], every=100, tick=0.01, after_wake=0.1,
-               network_back=lambda cfg: False, wake_net_wait=1.0)
+    h = Health(lambda: [a], every=100, tick=0.01, after_wake=1.0,  # far longer than the first sleep below
+               network_back=lambda cfg: False, wake_net_wait=0.1)
     t = run(h)
     h.sleeping()
     h.resumed()
     time.sleep(0.02)
     h.sleeping()  # back to Modern Standby before after_wake finished
-    time.sleep(0.2)
+    time.sleep(1.3)
     assert a.calls == []
     h.stop.set()
-    t.join(2)
+    t.join(20)
 
 
 def test_awake_clock_detects_sleep_even_when_monotonic_advances(monkeypatch):
@@ -203,18 +205,19 @@ def test_awake_clock_detects_sleep_even_when_monotonic_advances(monkeypatch):
     so wall - awake still measures the sleep and periodic checks don't fire immediately at t=0 on wake."""
     a, _, _ = sessions()
     wall_t, awake_t = [1000.0], [500.0]
-    monkeypatch.setattr(health.time, "time", lambda: wall_t[0])
+    read = []
+    monkeypatch.setattr(health.time, "time", lambda: read.append(1) or wall_t[0])
     monkeypatch.setattr(health, "awake_time", lambda: awake_t[0])
     slept: list[float] = []
     h = Health(lambda: [a], every=100, tick=0.01, after_wake=0.02, on_woke=slept.append)
     t = run(h)
-    time.sleep(0.05)
+    assert until(lambda: len(read) > 3)
     assert a.calls == []
     wall_t[0] += 1800.0  # 30 minutes asleep: wall clock jumped, awake clock paused
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 20
     while a.calls != ["healthy", "node"] and time.monotonic() < deadline:
         time.sleep(0.02)
     assert a.calls == ["healthy", "node"]
     assert len(slept) == 1 and 1799 < slept[0] < 1801
     h.stop.set()
-    t.join(2)
+    t.join(20)

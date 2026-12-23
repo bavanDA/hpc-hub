@@ -17,6 +17,7 @@ from hpc_hub.compute import vnc_bridge
 from hpc_hub.connect import key_page_proxy
 from hpc_hub.core import loopback, tunnels
 from tests.compute.test_vnc_bridge import echo_server, upgrade
+from tests.helpers import until
 
 
 @pytest.fixture
@@ -167,7 +168,8 @@ def test_a_crowd_at_the_key_page_proxy_takes_few_threads(key_page_tunnel, monkey
     port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
     crowd = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(20)]
     try:
-        time.sleep(1)
+        assert until(lambda: len(now) >= 4)
+        time.sleep(0.5)  # and no more of them
         assert len(now) == 4
         go.set()
         for s in crowd:  # every one is answered in the end
@@ -232,8 +234,9 @@ def owners_wait(port: int, mine: set, limit: float = 10) -> float:
     return time.monotonic() - began
 
 
-def test_another_users_connections_that_keep_sending_take_no_places(key_page_tunnel, owner_by_port):
+def test_another_users_connections_that_keep_sending_take_no_places(key_page_tunnel, owner_by_port, monkeypatch):
     """More of them than may wait, each sending a byte now and then: they are closed at once, so you are answered."""
+    monkeypatch.setattr(key_page_proxy, "MAX_WAITING", 4)  # held for 3 s each, 40 would take 30 s
     port = urlsplit(key_page_proxy.proxy_url_for("https://keys.example.edu/")).port
     stop, crowd = threading.Event(), []
 
@@ -245,12 +248,11 @@ def test_another_users_connections_that_keep_sending_take_no_places(key_page_tun
                 except OSError:
                     crowd.remove(s)
     try:
-        for _ in range(key_page_proxy.MAX_WAITING + 32):
-            crowd.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+        for _ in range(40):
+            crowd.append(socket.create_connection(("127.0.0.1", port), timeout=20))
         threading.Thread(target=drip, daemon=True).start()
-        time.sleep(1)
+        assert until(lambda: not crowd, 20)
         assert owners_wait(port, owner_by_port) < 3
-        assert not crowd
     finally:
         stop.set()
         for s in crowd[:]:
