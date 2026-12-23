@@ -442,13 +442,10 @@ class SshMaster:
         return {**kwargs, "launcher": self.wrap(kwargs.get("launcher", BASH))}
 
     def _place(self) -> FastShell | None:
-        """A place in a shell that is open (under _shell_lock)."""
-        if self._idle:
-            shell = self._idle.pop()
-        elif self._short and (open_now := [s for s in self._open if s.alive]):
-            shell = min(open_now, key=self._using.__getitem__)  # full: run waits for its turn there
-        else:
+        """A free place in a shell that is open (under _shell_lock): what gets it starts at once."""
+        if not self._idle:
             return None
+        shell = self._idle.pop()
         self._using[shell] += 1
         return shell
 
@@ -465,6 +462,8 @@ class SshMaster:
             if shell := self._place():
                 return shell
             if self._shells >= FAST_SHELLS or time.monotonic() < self._fast_off_until:
+                return None
+            if self._short and any(s.alive for s in self._open):  # the next session is for what waits for one
                 return None
             self._shells += 1
         try:
