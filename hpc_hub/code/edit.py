@@ -43,7 +43,7 @@ if [ "$3" -gt "$2" ]; then tail -c "$2" -- "$1"; else cat -- "$1"; fi | base64 -
 # check last, under the lock: a slow upload would else go over what someone saved meanwhile. SAVED names the bytes
 # sent, not the ones there now: the next save may have come in already. still() looks once more right before the swap,
 # for a program that doesn't lock and a disk that can't. A sum that can't be made now is no CONFLICT: nobody has
-# changed the file for all we know.
+# changed the file for all we know. The time at the end is one word, also when stat fails after it said it.
 SAVE_SH = remote_fs.SAVE_STEPS_SH + rf"""
 state() {{ if [ -e "$1" ]; then sum=$({SHA}); echo "${{sum:-?}} $(stat -L -c %Y -- "$1")"; else echo "- 0"; fi; }}
 want=$2; force=$3; changed=
@@ -65,7 +65,8 @@ else
     [ $got = 0 ] || exit 1
   fi
 fi
-echo "SAVED $5 $(stat -L -c %Y -- "$at" 2>/dev/null || echo 0)"
+mtime=$(stat -L -c %Y -- "$at" 2>/dev/null)
+echo "SAVED $5 ${{mtime:-0}}"
 """
 
 # each path, by its place in the arguments (a name can hold a tab or a newline):

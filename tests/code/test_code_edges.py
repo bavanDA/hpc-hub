@@ -150,6 +150,57 @@ exec {real} "$@"
     assert nth < 29 and any("couldn't check the file" in x for x in said) and all("othing was saved" in x for x in said)
 
 
+@pytest.mark.parametrize("after", ["all is well", "no sums", "nothing starts"])
+@pytest.mark.parametrize("there", [False, True], ids=["new", "someone else's"])
+def test_a_new_file_that_came_in_is_said_whatever_ln_answers(tmp_path, monkeypatch, after, there):
+    """Over NFS ln can make its link and still end with an error. What someone else made is not taken for ours."""
+    tools, made, f, sh = tmp_path / "bin", tmp_path / "made", tmp_path / "d/a.py", LocalShell()
+    tools.mkdir()
+    f.parent.mkdir()
+    sums = ["sha256sum", "shasum", "openssl"]
+    most = [*sums, "cat", "cut", "stat", "chmod", "mv"]
+    failing = {"all is well": [], "no sums": sums, "nothing starts": most}[after]
+    lines = {name: f"[ ! -e {made} ] || exit 127" for name in failing}
+    theirs = f"echo theirs > {f}; " if there else ""  # made between the look and the ln
+    lines["ln"] = theirs + shutil.which("ln") + f' "$@"; echo > {made}; exit 1'
+    for name, line in lines.items():
+        if real := shutil.which(name):
+            (tools / name).write_text(f'#!/bin/bash\n{line}\nexec {real} "$@"\n')
+            (tools / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    for save in (lambda: edit.save(sh, str(f), "mine\n", ""), lambda: edit.new_file(sh, str(f), "mine\n")):
+        for old in (f, made):
+            old.unlink(missing_ok=True)
+        try:
+            said = save()
+        except FsError as e:
+            said = str(e)
+        assert made.exists()
+        if there:
+            assert f.read_bytes() == b"theirs\n" and (isinstance(said, str) or said["conflict"]), said
+        else:
+            assert f.read_bytes() == b"mine\n" and not isinstance(said, str) and (said is None or said["saved"]), said
+
+
+@pytest.mark.parametrize("line", ['{real} "$@"; exit 1', "exit 127"], ids=["after its answer", "at its start"])
+@pytest.mark.parametrize("base", [b"one\n", b""], ids=["there already", "new"])
+def test_a_save_that_cannot_tell_the_time_is_still_said(tmp_path, monkeypatch, line, base):
+    """The text is in place by then: only the last look at the file's time fails."""
+    tools, f, real = tmp_path / "bin", tmp_path / "a.py", shutil.which("stat")
+    tools.mkdir()
+    if base:
+        f.write_bytes(base)
+    (tools / "stat").write_text(f"""#!/bin/bash
+read -r now 2> /dev/null < {f}
+[ "$now" != two ] || {{ {line.format(real=real)}; }}
+exec {real} "$@"
+""")
+    (tools / "stat").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    assert edit.save(LocalShell(), str(f), "two\n", sha(base) if base else "")["saved"]
+    assert f.read_bytes() == b"two\n"
+
+
 @pytest.mark.parametrize("name", ["-n", "--help", "-", "a b.py"])
 def test_stat_reports_odd_names_as_they_are(tmp_path, name):
     """code.stat says whether each open file still exists (app/src/components/code/watch.ts watches open tabs with
