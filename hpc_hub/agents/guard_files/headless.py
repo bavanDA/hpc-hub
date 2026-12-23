@@ -388,8 +388,25 @@ def loose(run, folder):
     But where an agent may write in the folder itself, nothing keeps a link in it: Codex 0.172 refuses a rule for one
     ("crosses writable symlink"). So such a folder isn't opened, and for a project folder that means no start. To
     loosen this once a Codex can keep a link, return [] here (the rule for the link is then made as for a folder), and
-    take the link's own folder out of what the trial looks at (every, in codex())."""
+    take the link's own folder out of what the trial looks at (looked_at)."""
     return [p for p in run if os.path.dirname(p) == folder and os.path.islink(p)]
+
+
+def looked_at(run):
+    """What the trial asks for each path of a program: whether the folder where a link lies can be written, as asking it
+    of the link would ask where it leads (your project, /tmp). A device (a history file that is /dev/null) changes
+    nothing by being written."""
+    asked = [os.path.dirname(p) if os.path.islink(p) else p for p in run]
+    return sorted({p for p in asked if os.path.isdir(p) or os.path.isfile(p) or not os.path.exists(p)})
+
+
+def instead(entry, open_=""):
+    """What to do about an entry of PATH. open_: a folder in which nothing can be kept."""
+    real = os.path.realpath(entry)
+    if not os.path.exists(real):
+        return "%s leads nowhere: take it out of your PATH" % entry
+    return "Take %s out of your PATH" % entry if open_ and within(real, open_) else \
+        "In your PATH, write %s instead" % real
 
 
 def pick(why):
@@ -432,8 +449,8 @@ def codex(cwd, command, more):
         entry = entry_of(stuck[0])
         raise Stop("%s is a link in the folder where the agent works, and Codex can't keep a link there as it is, so "
                    "another program could run in its place later. %s" % (
-                       named(stuck[0]), "In your PATH, write %s instead" % os.path.realpath(entry) if entry
-                       else "Use the path it leads to in your settings: %s" % os.path.realpath(stuck[0])))
+                       named(stuck[0]), instead(entry) if entry else
+                       "Use the path it leads to in your settings: %s" % os.path.realpath(stuck[0])))
 
     def temporary(p):
         shut = [home] + ([cwd] if whole else [])
@@ -451,7 +468,7 @@ def codex(cwd, command, more):
         os.environ["TMPDIR"] = "/tmp" if slash in opened else out or "/tmp"
     # the topmost folder on the way: one further down could be put elsewhere with the folder it is in
     ways = [(p, max([at for at in opened if within(p, at)] or [""], key=len)) for p in run]
-    every = sorted({q for p in run for q in ([p, os.path.dirname(p)] if os.path.islink(p) else [p])})
+    every = looked_at(run)
     run = sorted({os.path.join(at, os.path.relpath(p, at).split("/")[0]) for p, at in ways if at})
     if not whole:
         files[":workspace_roots"] = {".": "write"}
@@ -476,9 +493,9 @@ def codex(cwd, command, more):
     except (OSError, subprocess.SubprocessError) as e:
         raise Stop("%s can't be started (%s)" % (program, e))
     if tried.stdout.strip() != "closed":
-        why = (tried.stderr.strip().splitlines() or ["no reason given"])[-1][:300]
         left = re.search(r"^open: (.+)", tried.stdout, re.M)
-        raise pick("the sandbox of this Codex does not keep %s as it is on this node (%s)" % (
+        why = "" if left else " (%s)" % (tried.stderr.strip().splitlines() or ["no reason given"])[-1][:300]
+        raise pick("the sandbox of this Codex does not keep %s as it is on this node%s" % (
             named(left.group(1)) if left else cwd, why))
     where = " and ".join(([out] if out else []) + (["the temporary folder"] if {slash, temp} & set(opened) else [])
                          + ([] if whole else [cwd])) or "no folder"
@@ -729,6 +746,10 @@ def main(argv):
             cwd = os.path.realpath(os.getcwd())
             whole, run = held(cwd)
             here = [cwd] if whole else [p for p in run if within(p, cwd)]
+            entry = entry_of(here[0]) if here and not whole else ""
+            if entry and argv[2:]:
+                raise Stop("nothing keeps %s from changing %s, and later runs would run what is there. %s" % (
+                    argv[2], named(here[0]), instead(entry, cwd)))
             if here and argv[2:]:
                 raise pick("nothing keeps %s from changing what later runs read or run (your dot files, the programs "
                            "in your PATH) in %s" % (argv[2], named(here[0])))
