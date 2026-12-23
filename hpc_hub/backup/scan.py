@@ -186,25 +186,37 @@ def give_up_command(scan_id: str) -> str:
 
 
 SEP = "\x1e"
+RUNNING = STATES[:4]
+# asked FOLDER: is that scan's job still in the queue: queued, gone, or unknown (Slurm can't be asked, or an earlier
+# version noted no job)? A scan on a job's own node (pid: its note) went with your last job there.
+ASKED = ('asked() { j=$(show "$1/job_id"); j=${j%%;*}; h=; [ -n "$j" ] || h=$(show "$1/pid"); h=${h%% *}; h=${h%%.*}; '
+         'if [ -n "$j" ]; then q=$(timeout 10 squeue -h -j "$j" -o %T 2>&1) || '
+         'case "$q" in *"nvalid job id"*) q= ;; *) echo unknown; return ;; esac; '
+         'elif [ -n "$h" ]; then q=$(timeout 10 squeue -h -u "$(id -un)" -w "$h" -o %i 2>/dev/null) || '
+         "{ echo unknown; return; }; "
+         'else echo unknown; return; fi; [ -n "$q" ] && echo queued || echo gone; }; ')
 
 
-def list_command(limit: int = 10) -> str:
-    """The newest scans: meta, state, progress, each record ended by SEP."""
+def list_command(limit: int = 10, ask: bool = False) -> str:
+    """The newest scans: meta, state, progress, find's exit code, and with ask, of one that runs, what Slurm says of its
+    job (asked before its files are read). Each record is ended by SEP."""
+    asks = f'case "$(show "$d/state")" in ""|{"|".join(RUNNING)}) w=$(asked "$d") ;; esac; ' if ask else ""
     # plain files only
     return (f'cd "$HOME"/{ROOT} 2>/dev/null || exit 0; '
-            f"{SHOW}"
+            f"{SHOW}{ASKED if ask else ''}"
             f"for d in $(ls -1d */ 2>/dev/null | sort -r | head -n {int(limit)}); do "
-            f'[ -f "$d/meta.json" ] && [ -f "$d/scan.sbatch" ] || continue; '
+            f'[ -f "$d/meta.json" ] && [ -f "$d/scan.sbatch" ] || continue; w=; '
+            f"{asks}"
             "show \"$d/meta.json\"; printf '\\037'; show \"$d/state\"; printf '\\037'; "
             "show \"$d/progress.json\"; printf '\\037'; show \"$d/find.rc\"; "
-            f"printf '{SEP}'; done")
+            f"printf '\\037%s{SEP}' \"$w\"; done")
 
 
 def parse_list(text: str) -> list[dict]:
     out = []
     for rec in text.split(SEP):
         parts = rec.split("\x1f")
-        if len(parts) != 4:
+        if len(parts) != 5:
             continue
         try:
             meta = json.loads(parts[0])
@@ -218,8 +230,13 @@ def parse_list(text: str) -> list[dict]:
         state = parts[1].strip() or "starting"
         out.append({**meta, "state": state if state in STATES else "failed", "progress": progress,
                     "partial": state == "done" and partial(progress, parts[3].strip()),
-                    "detail": detail(state, progress, parts[3].strip())})
+                    "detail": detail(state, progress, parts[3].strip()), "gone": parts[4].strip() == "gone"})
     return out
+
+
+def no_word(row: dict) -> dict:
+    """A scan whose job was killed: it couldn't write its end."""
+    return {**row, "state": "failed", "detail": t("backend.backup.scanStopped")}
 
 
 def partial(progress: dict, code: str) -> bool:

@@ -59,6 +59,7 @@ def scheduled_script(s: schedules.Schedule, profile: ComputeProfile) -> str:
         'ID="$(date +%Y%m%d-%H%M%S)-$(od -An -N2 -tx1 /dev/urandom | tr -d " \\n")"',
         f'DIR="$HOME"/{scan.ROOT}/"$ID"',
         f'{hub_dir.PRIVATE} && mkdir -p "$DIR" || exit 1',
+        '[ -z "${SLURM_JOB_ID:-}" ] || echo "$SLURM_JOB_ID" > "$DIR/job_id"',  # whether it still runs is asked by it
         f"printf %s {shlex.quote(scan._b64(json.dumps(meta)))} | base64 -d | "
         'python3 -I -c \'import json,sys; m=json.load(sys.stdin); m["id"]=sys.argv[1]; print(json.dumps(m))\' "$ID" '
         '> "$DIR/meta.json"',

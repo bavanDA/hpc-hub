@@ -48,7 +48,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(backup, "remote_fs", SimpleNamespace(places=lambda ssh: places, storage=lambda p: p))
     monkeypatch.setattr(backup_plan, "_plans", {})
     monkeypatch.setattr(backup, "_summaries", {})
-    monkeypatch.setattr(backup, "_weekly", {})
+    for kept in ("_weekly", "_asked", "_gone"):
+        monkeypatch.setattr(backup, kept, {})
     return c
 
 
@@ -574,3 +575,47 @@ def test_a_broken_connection_says_nothing_of_a_weekly_check(env, monkeypatch):
     assert backup_reminders.alerts() == []
     monkeypatch.setattr(env, "run", run)
     assert weekly_alert()["unseen"] == ""
+
+
+@pytest.mark.gnu
+def test_a_check_whose_job_was_killed_is_told_as_stopped(env, monkeypatch):
+    """It stayed at "scanning" for ever, and a weekly one gave no notice."""
+    now = [1000.0]
+    monkeypatch.setattr(backup, "clock", lambda: now[0])
+    monkeypatch.setitem(env.env, "SLURM_JOB_ID", "77")
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    assert (d / "job_id").read_text().strip() == "77"
+    (d / "state").write_text("scanning\n")  # killed there
+
+    def state():
+        return backup.scans("wulver")[0]["state"]
+    (env.bin / "squeue").write_text("#!/bin/bash\necho RUNNING\n")
+    assert state() == "scanning" and backup_reminders.alerts() == []
+    (env.bin / "squeue").write_text("#!/bin/bash\n")
+    now[0] += 10
+    assert state() == "scanning"  # not asked again yet
+    now[0] += 30
+    assert state() == "scanning" and backup_reminders.alerts() == []  # it may have ended just now
+    now[0] += 59
+    assert state() == "scanning"
+    now[0] += 2
+    [row] = [r for r in backup.scans("wulver") if r["id"] == d.name]
+    assert (row["state"], row["detail"]) == ("failed", "The check was stopped before it was done")
+    a = weekly_alert()
+    assert (a["scan"], a["unseen"]) == (d.name, "failed") and "did not finish" in a["text"]
+    (d / "state").write_text("done\n")  # it did end, and its file came late
+    assert state() == "done" and weekly_alert()["unseen"] == ""
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("squeue", ["echo no answer >&2; exit 1", "echo PENDING"])
+def test_a_check_is_not_told_as_stopped_while_slurm_does_not_say_so(env, monkeypatch, squeue):
+    now = [1000.0]
+    monkeypatch.setattr(backup, "clock", lambda: now[0])
+    started = backup.start_scan("wulver", horizon_days=14)
+    (env.home / ".hpc-hub/backup" / started["id"] / "state").write_text("starting\n")
+    for answer in ("", squeue, "", squeue):  # gone once, then not known
+        (env.bin / "squeue").write_text(f"#!/bin/bash\n{answer}\n")
+        assert backup.scans("wulver")[0]["state"] == "starting"
+        now[0] += 45

@@ -3,6 +3,7 @@ delete. Its files live in ~/.hpc-hub/backup/<id>/ on the cluster, so it goes on 
 
 import json
 import threading
+import time
 from dataclasses import asdict
 
 from ...agents import catalog
@@ -20,6 +21,11 @@ from ..server import method
 _summaries: dict[str, dict] = {}  # cluster -> the newest summary fetched, for alerts without a new scan
 _weekly: dict[str, dict] = {}  # cluster -> what its newest weekly check found, as the job wrote it
 _lock = threading.Lock()
+ASK_EVERY = 30  # seconds between two questions to Slurm about the scans that run
+SETTLE = 60  # seconds in which Slurm may not list a new job yet, or another machine not show what a job wrote last
+_asked: dict[str, float] = {}  # cluster -> when Slurm was asked last
+_gone: dict[tuple[str, str], float] = {}  # (cluster, scan) -> since when Slurm has had its job no more, with no end
+clock = time.monotonic
 
 
 def _run(ssh, command: str, timeout: int = 120) -> str:
@@ -135,7 +141,28 @@ def start_scan(cluster: str, horizon_days: int = 14, group: bool = False, agent:
 
 @method("backup.scans", slurm=True)
 def scans(cluster: str, limit: int = 10) -> list[dict]:
-    return scan.parse_list(_run(hub().connected(cluster).ssh, scan.list_command(int(limit))))
+    return _listed(cluster, int(limit))
+
+
+def _listed(cluster: str, limit: int = 10) -> list[dict]:
+    """The newest scans. One whose job was killed can't write its end: it comes as failed once Slurm has had the job no
+    more for a while, each time it was asked."""
+    now = clock()
+    with _lock:
+        ask = cluster not in _asked or now - _asked[cluster] >= ASK_EVERY
+        if ask:
+            _asked[cluster] = now
+    out = []
+    for row in scan.parse_list(_run(hub().connected(cluster).ssh, scan.list_command(limit, ask))):
+        gone, key = row.pop("gone"), (cluster, str(row.get("id", "")))
+        with _lock:
+            if gone:
+                _gone.setdefault(key, now)
+            elif ask or row["state"] not in scan.RUNNING:
+                _gone.pop(key, None)
+            since = _gone.get(key)
+        out.append(scan.no_word(row) if since is not None and now - since >= SETTLE else row)
+    return out
 
 
 def _seen_by_an_older(cluster: str, scan_id: str, data: dict, pol: dict) -> dict:
@@ -198,11 +225,7 @@ def latest_summaries() -> dict[str, dict]:
 def weekly_check(cluster: str) -> dict | None:
     """The newest weekly check of this cluster that ended: {id, state} and, of one that is done, what it found (kept, so
     each is fetched once). None: there is none."""
-    ssh = hub().connected(cluster).ssh
-    res = ssh.run(scan.list_command(), timeout=30)
-    if res.returncode != 0:
-        raise RuntimeError((res.stderr or res.stdout).strip() or t("backend.backup.clusterSaidNo"))
-    row = next((r for r in scan.parse_list(res.stdout)
+    row = next((r for r in _listed(cluster)
                 if r.get("scheduled") and r["state"] in ("done", "failed", "cancelled")), None)
     if row is None:
         return None

@@ -7475,6 +7475,7 @@
       "stopped": "Stopped",
       "donePart": "The check did not see all of scratch",
       "scanDidNotFinish": "The scan didn't finish",
+      "scanStopped": "The check was stopped before it was done",
       "makingList": "Making the list of files",
       "ready": "Ready",
       "gbDone": "{gb} GB done",
