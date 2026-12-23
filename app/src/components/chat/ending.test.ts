@@ -32,15 +32,20 @@ let files: Record<string, string[]> = {}
 let now = 'a'
 let fails = false
 let apart = ''
+let other: number | null | 'fails' = null  // when another chat of the folder was last written
 beforeEach(() => {
   vi.useFakeTimers({ now: 1_000_000 })
   store.clear()
   vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) },
     removeItem: (k: string) => { store.delete(k) } })
-  files = { a: [] }; now = 'a'; fails = false; apart = ''
+  files = { a: [] }; now = 'a'; fails = false; apart = ''; other = null
   call.mockReset()
-  call.mockImplementation(async (_: string, a: { offset: number; file: string }) => {
+  call.mockImplementation(async (method: string, a: { offset: number; file: string }) => {
     if (fails) throw new Error('no answer')
+    if (method === 'chat.elsewhere') {
+      if (other === 'fails') throw new Error('no answer')
+      return { ago: other === null ? null : (Date.now() - other) / 1000 }
+    }
     const same = a.file === now, from = same ? Math.max(a.offset, 0) : 0
     return { file: now, offset: files[now].length, start: 0, trimmed: false, apart, links: [], reset: !!a.file && !same,
       events: files[now].slice(from).map((text, i) => ({ kind: 'user', id: `${now}${from + i}`, text })) }
@@ -50,6 +55,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const LOOKED = 10_001
+const SURE = 72_000
 
 describe('messages that waited when the agent ended', () => {
   it("Claude's: what its file doesn't have is back in the message box, what it took is not", async () => {
@@ -63,6 +69,9 @@ describe('messages that waited when the agent ended', () => {
     expect(fates()).toEqual([['and never this', 'checking']])
     expect(loadDraft(tab)).toBe('')
     await pass(LOOKED)
+    expect(fates()).toEqual([['and never this', 'unsure']])
+    expect(loadDraft(tab)).toBe('')
+    await pass(SURE - LOOKED)
     expect(fates()).toEqual([['and never this', 'notSent']])
     expect(loadDraft(tab)).toBe('and never this')
   })
@@ -77,6 +86,45 @@ describe('messages that waited when the agent ended', () => {
     expect(loadDraft(tab)).toBe('')
   })
 
+  it('nor is one that its file shows a minute later, as a node that keeps what it saw does, ever called not sent', async () => {
+    files.a = ['hello']
+    await readOn(tab)
+    send('taken at the last moment')
+    agentOver(tab, true)
+    await pass(58_000)
+    files.a.push('taken at the last moment')
+    await pass(1_000)
+    expect(loadDraft(tab)).toBe('')
+    await pass(SURE)
+    expect(fates()).toEqual([])
+    expect(loadDraft(tab)).toBe('')
+  })
+
+  it('the tab may have been in another chat and back since: nobody knows', async () => {
+    files.a = ['hello']
+    for (const [when, fate] of [[5_000, 'unsure'], [-2_000, 'unsure'], ['fails', 'unsure'], [-60_000, 'notSent']] as const) {
+      as('claude')
+      await readOn(tab)
+      send('submit the job')
+      other = when === 'fails' ? when : Date.now() + when
+      await pass(6_000)
+      agentOver(tab, true)
+      await pass(2 * SURE)
+      expect([when, ...fates()[0]]).toEqual([when, 'submit the job', fate])
+      expect(loadDraft(tab)).toBe(fate === 'notSent' ? 'submit the job' : '')
+    }
+  })
+
+  it('one that waited long is looked up as long as any', async () => {
+    files.a = ['hello']
+    await readOn(tab)
+    send('after the long run')
+    await pass(3_600_000)
+    agentOver(tab, true)
+    await pass(SURE)
+    expect(fates()).toEqual([['after the long run', 'notSent']])
+  })
+
   it('the tab went on in another chat: nobody knows, for the first one is not read to its end', async () => {
     files = { a: ['hello', 'go on'], b: ['another thing', 'go on'], c: [] }
     for (const [next, text] of [['b', 'submit the job'], ['b', 'go on'], ['c', 'submit the job']]) {
@@ -86,7 +134,7 @@ describe('messages that waited when the agent ended', () => {
       send(text)
       now = next
       agentOver(tab, true)
-      await pass(LOOKED)
+      await pass(2 * SURE)
       expect(fates()).toEqual([[text, 'unsure']])
       expect(loadDraft(tab)).toBe('')
     }
@@ -101,7 +149,7 @@ describe('messages that waited when the agent ended', () => {
       send('delete the old runs')
       fails = how === 'fails'; apart = how === 'apart' ? 'unsure' : ''
       agentOver(tab, true)
-      await pass(LOOKED)
+      await pass(2 * SURE)
       expect(fates()).toEqual([['delete the old runs', 'unsure']])
       expect(loadDraft(tab)).toBe('')
     }
@@ -139,7 +187,7 @@ describe('messages that waited when the agent ended', () => {
     change(tab, 'text', 'half a')
     send('and never this')
     agentOver(tab, true)
-    await pass(LOOKED)
+    await pass(SURE)
     expect(held(tab).text).toBe('half a\n\nand never this')
   })
 
@@ -156,7 +204,7 @@ describe('messages that waited when the agent ended', () => {
       return answer(...args)
     })
     for (const t of tabs) agentOver(t, true)
-    await pass(20_000)
+    await pass(SURE + 5_000)
     expect(most).toBe(3)
     for (const t of tabs) expect(fates(t)).toEqual([['never taken', 'notSent']])
   })
@@ -182,7 +230,7 @@ describe('an agent that runs again', () => {
   it('as seen before the end, it says nothing: the check goes on', async () => {
     await ended()
     agentOver(tab, false, Date.now() - 5)
-    await pass(LOOKED)
+    await pass(SURE)
     expect(fates()).toEqual([['one', 'notSent']])
   })
   it('an end seen before a message was sent says nothing about that one', async () => {
@@ -200,19 +248,8 @@ describe('kept for every window', () => {
     send('never taken')
     change(tab, 'pending', (ps) => ps.map((p) => ({ ...p, fate: 'checking', since: 1 })))
     agentOver(tab, true)
-    await pass(LOOKED)
+    await pass(LOOKED + 30_000)
     expect(fates()).toEqual([['never taken', 'notSent']])
-  })
-  it('a window that knows for sure is believed over one that could not tell, and the text is put back once', async () => {
-    files.a = ['hello']
-    await readOn(tab)
-    send('never taken')
-    agentOver(tab, true)
-    await pass(8_000)
-    change(tab, 'pending', (ps) => ps.map((p) => ({ ...p, fate: 'unsure' })))  // the other window's answer
-    await pass(3_000)
-    expect(fates()).toEqual([['never taken', 'notSent']])
-    expect(loadDraft(tab)).toBe('never taken')
   })
   it('is looked up also while the Terminal view shows', () => {
     expect(terminalView).toContain('if (chats && dead) agentOver(tab, true)')
@@ -226,7 +263,7 @@ describe('a chat that comes back under a new session name', () => {
     await readOn(tab)
     send('never taken')
     agentOver(tab, true)
-    await pass(LOOKED)
+    await pass(SURE)
     send('sent just now')
     moveDraft('w', tab.session, next.session)
     expect(fates()).toEqual([])

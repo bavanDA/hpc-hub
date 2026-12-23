@@ -30,6 +30,7 @@ vi.mock('../../rpc', () => ({ on: () => () => {}, call: vi.fn((method: string, a
   if (method === 'chat.read' || method === 'chat.screen') {
     return h.down ? Promise.reject(new Error(h.down)) : Promise.resolve(method === 'chat.read' ? {} : { ...h.screen })
   }
+  if (method === 'chat.elsewhere') return Promise.resolve({ ago: null })
   return Promise.resolve(method.endsWith('_models') ? [] : method.includes('profile') ? { profiles: [] } : null)
 }) }))
 vi.mock('../app/platform', () => ({ inTauri: false, isMac: false }))
@@ -96,7 +97,7 @@ async function open(events = TALK, over = false, from?: Awaited<ReturnType<typeo
     pictures: () => host.querySelectorAll('img').length,
     inBox: () => buttons().filter((b) => b.getAttribute('aria-label') === en.terminals.chat.picture.remove).length }
 }
-const LOOKED = 10_500  // by then a chat that ended was read a last time (ending.ts)
+const LOOKED = 72_000  // by then a chat that ended was read a last time (ending.ts)
 const picture = (name: string) => ({ name, type: 'image/png', arrayBuffer: async () => new Uint8Array([1]).buffer })
 const waiting = (method: string) => h.waits.get(method) as Done[]
 const sent = () => h.calls.filter((c) => c.method === 'chat.send').map((c) => c.args.text)
@@ -432,6 +433,11 @@ describe('in two windows', () => {
     h.screen = { ...IDLE, ended: true }
     await wait(1600)
     for (const c of [o, m]) expect(c.text()).toContain('Checking whether Claude took it')
+    await wait(11_000)
+    for (const c of [o, m]) {
+      expect(c.text()).toContain("can't tell whether Claude took this")
+      expect(c.typed()).toBe('')
+    }
     await wait(LOOKED)
     for (const c of [o, m]) {
       expect(c.text()).toContain('Not sent: the chat ended')
