@@ -227,6 +227,10 @@ def give_up_command(scan_id: str) -> str:
 
 SEP = "\x1e"
 RUNNING = STATES[:4]
+# Slurm lists a job for some minutes after its end. A job in any other state, also one that HPC Hub doesn't know, is
+# still there: Slurm refuses a question for a state that its version doesn't have, so all are asked for
+ENDED = ("BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED",
+         "REVOKED", "TIMEOUT")
 # asked FOLDER: sets w, whether that scan's job is still in the queue: queued, gone, unknown (Slurm can't be asked,
 # or an earlier version noted no job). Your jobs are asked for once; a scan on a job's own node (pid: its note) went
 # with your last job there. When Slurm doesn't answer once, it isn't asked again.
@@ -237,8 +241,8 @@ ASKED = r'''asked() {
   [ -z "$mute" ] && [ -n "$j$h" ] || return 0
   if [ -n "$j" ]; then
     if [ -z "$mine" ]; then
-      q=$(timeout 10 squeue -h -u "$(id -un)" -t PD,R,CG,S,CF -o %A 2>/dev/null) || { mute=1; return 0; }
-      mine=" $(echo $q) "
+      q=$(timeout 10 squeue -h -u "$(id -un)" -t all -o "%A %T" 2>/dev/null) || { mute=1; return 0; }
+      mine=" $(printf '%s\n' "$q" | awk '$2 !~ /^(@ENDED@)$/ {printf "%s ", $1}')" || { mine=; mute=1; return 0; }
     fi
     case "$mine" in *" $j "*) w=queued ;; *) w=gone ;; esac
   else
@@ -247,7 +251,7 @@ ASKED = r'''asked() {
   fi
 }
 mute=; mine=
-'''
+'''.replace("@ENDED@", "|".join(ENDED))
 
 
 def list_command(limit: int = 10, ask: bool = False, weekly: bool = False) -> str:

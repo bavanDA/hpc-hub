@@ -50,26 +50,48 @@ def records(path):
 
 
 def picked(out):
-    """What the scan found and the plan keeps: {project, home: [(path, size, mtime, kind)]}."""
+    return split(out)[0]
+
+
+def split(out):
+    """What the scan found and the plan keeps: {project, home: [(path, size, mtime, kind)]}; and of what it doesn't,
+    how many files and bytes go in how many days. What can be installed again isn't counted there."""
     with open(os.path.join(out, "rules.json")) as fh:
         plan = json.load(fh)
     rules, horizon, scope = plan["rules"], plan["horizon"], plan["scope"]
     chosen = {"project": [], "home": []}
-    newest = {}  # rule index -> [(mtime, path, size, to)] left out, of which the newest n go anyway
+    newest = {}  # rule index -> [(mtime, path, size, to, kind, left)] left out, of which the newest n go anyway
+    days = {}
+
+    def stays(left, size):
+        if left != "":
+            d = days.setdefault(max(int(left), 0), [0, 0])
+            d[0] += 1
+            d[1] += int(size)
     for cls, size, left, mtime, kind, path in records(os.path.join(out, "files.list0")):
         if scope == "at_risk" and (left == "" or int(left) > horizon):
+            if cls != "regen":
+                stays(left, size)
             continue
         r = rule_for(rules, folder_of(path), cls, os.path.basename(path))
         if r is None:
+            stays(left, size)
             continue
         if r["keep"]:
             chosen[r.get("to", "project")].append((path, int(size), int(mtime), kind))
         elif r.get("except_newest"):
-            newest.setdefault(rules.index(r), []).append((int(mtime), path, int(size), r.get("to", "project"), kind))
+            newest.setdefault(rules.index(r), []).append((int(mtime), path, int(size), r.get("to", "project"), kind,
+                                                             left))
+        elif r.get("class") != "regen":
+            stays(left, size)
     for i, files in newest.items():
-        for mtime, path, size, to, kind in sorted(files, reverse=True)[:rules[i]["except_newest"]]:
+        files.sort(reverse=True)
+        n = rules[i]["except_newest"]
+        for mtime, path, size, to, kind, _ in files[:n]:
             chosen[to].append((path, size, mtime, kind))
-    return chosen
+        for f in files[n:]:
+            stays(f[5], f[2])
+    return chosen, [{"days": d, "files": v[0], "bytes": v[1]} for d, v in sorted(days.items())]
 
 
 def write_names(path, names):
@@ -210,7 +232,7 @@ def copied_before(scratch, dest):
 
 
 def main(scratch, out, now, dest="", home="", mode=""):
-    chosen = picked(out)
+    chosen, left_out = split(out)
     with open(os.path.join(out, "rules.json")) as fh:
         plan_hash = json.load(fh)["hash"]
     totals = {"files": 0, "bytes": 0}
@@ -265,7 +287,7 @@ def main(scratch, out, now, dest="", home="", mode=""):
     write_names(os.path.join(out, "busy.list0"), busy)
     with open(os.path.join(out, "filter.json"), "w") as fh:
         json.dump(dict(totals, hash=plan_hash, first_time=first_time, over_link=over_link, replaces=replaces,
-                       **some("busy", busy), **some("gone", gone), **some("unread", unread)), fh)
+                       left_out=left_out, **some("busy", busy), **some("gone", gone), **some("unread", unread)), fh)
 
 
 def same(src, dst, a, b):

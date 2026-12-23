@@ -212,6 +212,7 @@ def script(mode: str, scan_id: str, scratch: str, dest: str, home_dest: str, pla
         'run python3 -I listfilter.py result "$S" "$DIR" "$DEST" "$HOME_DEST" "$VERIFIED" '
         f'{shlex.quote(unseen)} {int(unread)} || '
         'fail "$(why "Could not check the copy.")"',
+        "trap '' TERM",  # all is copied and checked: a Stop that comes now doesn't make a stopped copy of it
         'FIRST=$(js filter.json first_time)',
         'COPIED=$(js result.json copied_files)',
         'LEFT=$(( $(js result.json busy_count) + $(js result.json gone_count) + $(js result.json mismatches) ))',
@@ -360,23 +361,35 @@ def cancel_command(scan_id: str) -> str:
     jobs = "; ".join(job_cancel_line(f"{d}/{mode}.job_id", f"{JOB_PREFIX}{mode}-{scan_id}")
                      + "; [ $? != 124 ] || slow=1" for mode in ("copy", "dry"))
     return (f'slow=; {jobs}; if [ -n "$slow" ]; then echo "hh={UNASKED}"; else '
+            # it ended as it was stopped: then it stays what it is
+            f'case "$(cat {d}/copy.state 2>/dev/null)" in done|tried|failed) ;; *) '
             f'echo cancelled > {d}/copy.state; u=$(printf "\\037"); '
             f'cd "$HOME"/{ROOT} && r=$(cat last-copy 2>/dev/null) && '
             f'case "$r" in "{scan_id}${{u}}started${{u}}"*) '
             f'printf %s "{scan_id}${{u}}stopped${{r#"{scan_id}${{u}}started"}}" > last-copy.$$ && '
-            'mv -f last-copy.$$ last-copy;; esac; fi')
+            'mv -f last-copy.$$ last-copy;; esac;; esac; fi')
 
 
 def plan_command(scan_id: str) -> str:
-    """The rules of a copy's plan, and the plan its job was made for."""
-    return f"cd {folder(scan_id)} && cat rules.json && printf '\\037' && grep -m 1 HASH= copy.sbatch"
+    """The rules of a copy's plan, the plan its job was made for, and what its file list says (PROGRESS_FILES)."""
+    return (f"cd {folder(scan_id)} && cat rules.json && printf '\\037' && grep -m 1 HASH= copy.sbatch && "
+            "printf '\\037' && { cat filter.json 2>/dev/null || true; }")
 
 
 def took_all(text: str) -> bool:
-    """From plan_command: was nothing left out of the plan that was copied?"""
-    kept, _, made = text.partition("\x1f")
+    """From plan_command: was nothing left out of the plan that was copied, but what can be installed again?"""
+    kept, made, _ = (text.split("\x1f") + ["", ""])[:3]
     rules = json.loads(kept)
-    return bool(rules["hash"]) and rules["hash"] in made and all(r.get("keep") for r in rules["rules"])
+    return bool(rules["hash"]) and rules["hash"] in made and \
+        all(r.get("keep") or r.get("class") == "regen" for r in rules["rules"])
+
+
+def left_out(text: str) -> list[dict] | None:
+    """From plan_command: what the copied plan left in scratch, as a summary's deadlines; None when that isn't known (a
+    copy of an earlier version, or another plan was tried since)."""
+    kept, made, listed = (text.split("\x1f") + ["", ""])[:3]
+    plan, found = json.loads(kept)["hash"], json.loads(listed) if listed.strip() else {}
+    return found.get("left_out") if plan and plan in made and found.get("hash") == plan else None
 
 
 PROGRESS_FILES = ("cat copy.state 2>/dev/null; printf '\\037'; "

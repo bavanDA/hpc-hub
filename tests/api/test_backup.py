@@ -98,8 +98,11 @@ def test_scan_plan_try_and_copy(env):
     end = backup_copy.last_copy("wulver")
     assert (end["copy_id"], end["result"]) == (started["id"], res)
 
-    # the plan left some out by itself (what can be installed again), and that goes from scratch
-    assert not all(r["keep"] for r in p["rules"]) and backup_reminders.alerts()[0]["kind"] == "at_risk"
+    # of the three files that the plan left out by itself, the two older checkpoints are told, and only they: the
+    # third one can be installed again, and the others are in project
+    assert p["files"] == 15
+    [a] = backup_reminders.alerts()
+    assert (a["kind"], a["files"], a["bytes"]) == ("at_risk", 2, 600) and a["text"].startswith("2 files")
 
 
 def test_a_copy_whose_job_was_killed_ends_without_a_word(env, monkeypatch):
@@ -711,10 +714,31 @@ def test_files_left_out_of_a_copys_plan_are_still_told(env):
         return "at_risk" in [a["kind"] for a in backup_reminders.alerts()]
     every = [{**r, "keep": True} for r in rules["rules"]]
     assert p["hash"] == rules["hash"] and not told(rules=every)
-    assert told(rules=[{**every[0], "keep": False}, *every[1:]])
+    for i, r in enumerate(every):  # what can be installed again is no loss, unless a pattern of yours left it out
+        assert told(rules=[*every[:i], {**r, "keep": False}, *every[i + 1:]]) == (r["class"] != "regen")
+    assert "regen" in [r["class"] for r in every]
+    assert told(rules=[*every, {"folder": "runs", "glob": "*.pyc", "keep": False}])
     assert told(rules=every, hash="0" * 16)  # another plan than the one that was copied
     work.write_text("cut off")
     assert "at_risk" in [a["kind"] for a in backup_reminders.alerts()]
+
+
+@pytest.mark.gnu
+def test_the_notice_after_a_copy_counts_only_what_is_not_in_project(env):
+    def files():
+        return [a["files"] for a in backup_reminders.alerts() if a["kind"] == "at_risk"]
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    backup.summary("wulver", d.name)
+    assert files() == [18]
+    copied_now(env, d.name)
+    assert files() == [2]
+    kept = json.loads((d / "filter.json").read_text())
+    for other in ({**kept, "hash": "0" * 16}, {k: v for k, v in kept.items() if k != "left_out"}):
+        (d / "filter.json").write_text(json.dumps(other))  # another plan was tried since; an earlier version's copy
+        assert files() == [18]
+    (d / "filter.json").write_text(json.dumps({**kept, "left_out": []}))
+    assert files() == []
 
 
 @pytest.fixture
