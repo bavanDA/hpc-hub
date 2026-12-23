@@ -732,7 +732,7 @@ def _draft(lines: list[str], raw: list[str]) -> str:
 
 # the hints under a menu of Claude's own (/auto-mode-setup, /config, /permissions...) that has no numbered choices
 MENU_HINTS = ("esc to cancel", "to navigate", "space to toggle", "esc to close", "esc to exit", "enter to select",
-              "enter to confirm", "esc to go back", "enter to continue")
+              "enter to confirm", "esc to go back", "enter to continue", "space to select", "esc to reject")
 
 
 def waiting(agent: str, lines: list[str]) -> dict:
@@ -751,7 +751,9 @@ def _terminal_menu(lines: list[str]) -> dict | None:
     """Something in the input box's place the view has no form for: no choices, and in the view's own words, so it
     says that it is open and offers the terminal or Esc (2026-11-30 report: /auto-mode-setup was open, and sending
     said only "Claude is still starting or has a menu open")."""
-    if any(h in ln.lower() for ln in lines[-6:] for h in MENU_HINTS):
+    # in one row: in a narrow pane a hint goes on in the next one ("... · esc to", "close")
+    under = " ".join(" ".join(lines[-6:]).split()).lower()
+    if any(h in under for h in MENU_HINTS):
         title = lines[max((i for i, ln in enumerate(lines) if chat_forms.EDGE.match(ln)), default=-2) + 1:][:1]
         named = title and chat_forms.CLAUDE_MENUS.match(title[0])
         return {**waiting("Claude", lines), "question": named.group(1) if named else
@@ -787,7 +789,7 @@ def _question(lines: list[str], form: chat_forms.Form) -> dict:
         rule = max((i for i in above if chat_forms.EDGE.match(lines[i])), default=-1)
         start, cut = (0, form.more) if form.more else (rule + 1, 0) if rule >= 0 else (0, -1)
         opened = next((i + 1 for i in above if i >= start and chat_forms.DOTS.match(lines[i])), start)
-    options = form.options(form.kind not in ("trust", "folder", "theme"))
+    options = form.options(form.kind not in ("trust", "folder", "theme", "worded"))
     if form.write_in:
         options[-2 if form.go_on else -1]["type"] = True
     said = [i for i in range(start, form.first) if lines[i].strip(BOX)]
@@ -798,7 +800,7 @@ def _question(lines: list[str], form: chat_forms.Form) -> dict:
     elif form.kind == "ask":
         question, detail = " ".join(lines[i].strip() for i in said), ""
     else:
-        end = form.first if form.kind == "permission" else form.asked + 1
+        end = form.first if form.kind == "permission" else form.told or form.asked + 1
         if form.kind in ("trust", "folder"):  # its question ends in the row with the question mark
             end = next(i for i in range(form.asked, form.first) if "?" in lines[i]) + 1
         asked = [i for i in said if form.asked <= i < end]

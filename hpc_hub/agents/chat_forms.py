@@ -6,7 +6,7 @@ those. Each form here is one seen on a captured screen (tests/agents/screens). A
 the view then says that the agent waits, and the terminal answers it."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 EDGE = re.compile(r"^(?:─{20,}|▔{20,})$")
 DOTS = re.compile(r"^╌{20,}$")  # Claude's, around what it wants to do
@@ -27,6 +27,7 @@ class Form:
     go_on: str = ""  # Submit or Next, under choices of which several may be picked
     write_in: bool = False  # its last choice takes words of your own
     more: int = 0  # rows of it above the pane, as the agent says
+    told: int = 0  # the row after its question, where what it says about that begins; 0: the kind tells
 
     def options(self, numbered: bool = True) -> list[dict]:
         """As the view gets them: key (the number, or the way there from the marked one) and label."""
@@ -119,7 +120,7 @@ def claude(lines: list[str]) -> Form | None:
     elif ASK.match(top) or CLAUDE_MENUS.match(top):
         form = _box(lines, edge, under[0])
     else:
-        form = _trust(lines, edge) or _folder(lines, edge)
+        form = _trust(lines, edge) or _folder(lines, edge) or _worded(lines, edge)
     if form is None or form.kind == "theme":
         return form
     form.edge = edge
@@ -250,6 +251,103 @@ def _folder(lines: list[str], edge: int) -> Form | None:
             or rows[0] != "No, exit" or " ".join(rows[1:]) != yes:
         return None
     return Form("folder", edge, title[0], picks[0], picks[-1] + 1, [{"label": "No, exit"}, {"label": yes}], marks[0])
+
+
+@dataclass
+class Worded:
+    """A question of Claude's that is known by its very words (2.1.356)."""
+    lead: str  # what each of its rows begins with
+    title: re.Pattern  # all of its question
+    says: tuple[str, ...]  # what stands between that and the choices, in this order; the first begins it
+    choices: list[str]
+    hint: str
+    numbered: bool = False
+
+
+WORDED = [
+    Worded("  ", re.compile(r"New MCP server found in this project: \S.*"),
+           ("MCP servers may execute code or access system resources. All tool calls require approval.",),
+           ["Use this MCP server", "Use this and all future MCP servers in this project",
+            "Continue without using this MCP server"], "esc to reject"),
+    Worded("  ", re.compile(r"Allow external CLAUDE\.md file imports\?"),
+           ("This project's CLAUDE.md or .claude/rules imports files outside the current working directory.",
+            "External imports:", "Important: Only use Claude Code with files you trust."),
+           ["No, disable external imports", "Yes, allow external imports"], "esc to disable"),
+    Worded(" ", re.compile(r"Adding a new directory:"),
+           ("/", "Is this a directory you created or one you trust?",
+            "be able to read, edit, and execute files here."),
+           ["No, leave it out", "Yes, add it"], "esc to cancel"),
+    Worded("  ", re.compile(r"Add directory to workspace"),  # after that Yes, or alone for a folder it knows
+           ("/", "be able to read files in this directory and make edits"),
+           ["Yes, for this session", "Yes, and remember this directory", "No"], "esc to cancel", numbered=True)]
+
+
+def _worded(lines: list[str], edge: int) -> Form | None:
+    """One of WORDED: its question, what it says, the choices, hints. Any of them goes on in more rows in a narrow pane,
+    and in a low one there are no empty rows between them. Over the whole pane some stand under ▔▔▔, further in."""
+    rows = [i for i in range(edge + 1, len(lines)) if lines[i].strip()]
+    for q in WORDED:
+        if lines[edge].startswith("▔") and all(lines[i].startswith("   ") for i in rows):
+            q = replace(q, lead="   ")
+        if any(not lines[i].startswith(q.lead) for i in rows):
+            continue
+        for at, first in enumerate(rows):
+            if form := _in_words(lines, rows[at:], q):
+                told = _asks(lines, rows[:at], q)
+                if told:
+                    form.edge, form.asked, form.told = edge, rows[0], told
+                    return form
+                return None
+            if lines[first][len(q.lead):].startswith("❯"):
+                break  # the marked choice: they don't begin under it
+    return None
+
+
+def _in_words(lines: list[str], rows: list[int], q: Worded) -> Form | None:
+    """Are these rows its choices, all of them and one marked, and then its hints?"""
+    marks, n, said = [], 0, ""
+    first = rows[0]
+    for at, i in enumerate(rows):
+        mark, text = lines[i][len(q.lead):len(q.lead) + 2], lines[i][len(q.lead) + 2:]
+        if q.numbered:
+            before = "   " if said else f"{n + 1}. "
+            if not text.startswith(before):
+                return None
+            text = text[3:]
+        if text.startswith(" ") or mark not in ("  ", "❯ ") or mark == "❯ " and said:
+            return None
+        if mark == "❯ ":
+            marks.append(n)
+        said = f"{said} {text}".strip()
+        if said == q.choices[n]:
+            n, said = n + 1, ""
+            if n == len(q.choices):
+                hints = [lines[k] for k in rows[at + 1:]]
+                ok = len(marks) == 1 and _hints(hints, "enter to confirm") and _hints(hints, q.hint)
+                picks = [{"label": x} for x in q.choices]
+                return Form("worded", -1, first, first, i + 1, picks, marks[0]) if ok else None
+        elif not q.choices[n].startswith(said + " "):
+            return None
+    return None
+
+
+def _asks(lines: list[str], rows: list[int], q: Worded) -> int:
+    """The row where what it says about its question begins, if these rows are the question and that; 0: they aren't."""
+    text = [lines[i].strip() for i in rows]
+    listed = False  # the files under "External imports:"; anything else that far in may be one more choice
+    for i, words in zip(rows, text, strict=True):
+        listed = words == "External imports:" or listed and not words.startswith("Important:")
+        if lines[i][len(q.lead)] == " " and not listed:
+            return 0
+    for at in range(1, len(rows)):
+        says, where = " ".join(text[at:]), 0
+        if q.title.fullmatch(" ".join(text[:at])) and says.startswith(q.says[0]):
+            for words in q.says:
+                where = says.find(words, where)
+                if where < 0:
+                    return 0
+            return rows[at]
+    return 0
 
 
 THEMES = ["Auto (match terminal)", "Dark mode", "Light mode", "Dark mode (colorblind-friendly)",
