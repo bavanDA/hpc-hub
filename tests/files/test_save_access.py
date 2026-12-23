@@ -150,7 +150,7 @@ def test_writing_into_the_file_puts_the_old_text_back_when_it_fails(tmp_path):
     new = tmp_path / "new"
     new.write_text("x" * 100)
     script = remote_fs.REPLACE_SH + r"""
-cat() { if [ "$2" = "$WHICH" ]; then command head -c 10 -- "$2"; return 1; fi; command cat "$@"; }
+dd() { if [ "$1" = "if=$WHICH" ]; then head -c 10 -- "$WHICH" > "${2#of=}"; return 1; fi; command dd "$@"; }
 WHICH=$2; write_over "$1" "$2" "$3"
 """
     got = subprocess.run(["bash", "-c", script, "_", str(f), str(new), str(tmp_path / "keep")], capture_output=True,

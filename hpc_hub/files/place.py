@@ -126,11 +126,19 @@ same_access() {
   else was=`mode_of "$1"`; chmod -- "$was" "$2" 2> /dev/null; fi
   was=`access_of "$1"` && now_is=`access_of "$2"` && [ "$was" = "$now_is" ]
 }
+# the content of $1 into the file $2. dd empties the file itself, once it runs: with the shell's own > a program that
+# can't start (126, 127) would leave an empty file
+into_file() {
+  local said code
+  said=`dd if="$1" of="$2" bs=1048576 2>&1`; code=$?
+  [ $code = 0 ] || echo "$said" >&2  # else only how much it wrote
+  return $code
+}
 # write the content of $2 into the file $1 itself. A copy of the old content waits in the folder $3 ("": beside the
 # file), or in $4 when it can't be made there. 1: nothing was changed; 2: it is as it was before; 3: it is not whole,
 # HALF is the copy
 write_over() {
-  local dir=. i link here
+  local dir=. i link code here
   [ -w "$1" ] || { echo "No permission to write to $1" >&2; return 1; }
   case $1 in */*) dir=${1%/*};; esac
   old=
@@ -145,13 +153,14 @@ write_over() {
   link=
   case $3 in "${old%/*}") ;; */cut-saves/*) ln -s -- "$old" "$3/${old##*/}" 2> /dev/null && link=$3/${old##*/};; esac
   writing "$1" "$old"
-  if cat -- "$2" > "$1"; then
+  into_file "$2" "$1"; code=$?
+  if [ $code = 0 ]; then
     [ -z "$link" ] || gone "$link"
     gone "$old" || echo "$old is left over" >&2
     wrote; return 0
   fi
-  for i in 1 2 3; do  # again: what stopped the first cat can stop this one too
-    if cat -- "$old" > "$1"; then
+  for i in 1 2 3; do  # again: what stopped the first dd can stop this one too
+    if [ $code = 126 ] || [ $code = 127 ] || into_file "$old" "$1"; then
       [ -z "$link" ] || gone "$link"
       gone "$old"; wrote; echo "Could not write to $1. It is as it was before" >&2; return 2
     fi
