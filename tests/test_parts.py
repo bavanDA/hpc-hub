@@ -61,7 +61,7 @@ def test_every_file_is_in_one_part_whatever_the_order(n):
 
 
 def test_the_files_that_take_long_are_there():
-    assert [f for f in parts.SECONDS if not (ROOT / f).is_file()] == []
+    assert [f for f in {**parts.MACOS, **parts.LINUX} if not (ROOT / f).is_file()] == []
 
 
 def record(part, ran, there=TESTS):
