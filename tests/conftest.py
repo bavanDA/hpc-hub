@@ -145,7 +145,12 @@ GNU_TOOLS = {
         "test_the_trial_run_counts_links_that_give_way",
         "test_a_file_that_waited_in_a_job_that_ran_out_of_time_and_then_went_is_named",
         "test_a_big_backup_says_how_many_files_were_not_compared_with_scratch",
-        "test_the_jobs_own_words_say_done_only_when_every_file_is_in_project")),
+        "test_the_jobs_own_words_say_done_only_when_every_file_is_in_project",
+        "test_the_last_copy_is_told_whatever_ran_after_it", "test_the_last_copy_is_told_when_it_failed",
+        "test_the_last_copy_of_an_earlier_version_is_its_result", "test_a_copys_job_is_gone_only_when_slurm_says_so",
+        "test_a_newer_copy_is_never_shown_as_the_one_before_it",
+        "test_a_copy_is_not_started_when_nothing_can_be_kept_of_it",
+        "test_of_two_copies_at_once_the_one_that_started_last_counts")),
     *(f"api/test_schedules_api.py::{t}" for t in (  # the stand-in Slurm's sed -i, the script's date -d
         "test_a_schedule_an_older_hpc_hub_saved_gets_the_new_script_once",
         "test_an_old_schedule_slurm_refuses_keeps_waiting_says_why_and_is_tried_again",
@@ -154,7 +159,8 @@ GNU_TOOLS = {
         "test_scan_plan_try_and_copy", "test_your_choices_are_kept_for_later_scans",
         "test_reminders_are_a_scheduled_job", "test_cancel_and_not_connected",
         "test_choices_that_cant_be_read_are_kept_before_a_save",
-        "test_choices_are_saved_to_a_new_file_that_takes_the_old_ones_place")),
+        "test_choices_are_saved_to_a_new_file_that_takes_the_old_ones_place",
+        "test_a_copy_whose_job_was_killed_ends_without_a_word")),
     "agents/test_chat_copy.py::test_copy_files_the_chat_under_the_real_folder",  # readlink -m
     "api/test_files.py::test_real_path_follows_links",
     # the paper search's stat -c (projects/papers.py PAPERS)
