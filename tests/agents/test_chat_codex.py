@@ -310,7 +310,7 @@ def test_codexs_idle_box_is_ready_and_empty():
     at = got.pop("at")
     top, end = at.pop("rows")
     assert "› " in IDLE.splitlines()[top] and end == top + 1
-    assert at == {
+    assert at == {"high": 2,  # its one row and the empty one under it
         "box": "› Ask Codex to do anything\n  gpt-x high · /home/jdoe/survey\n  ? for shortcuts"}
     assert got == {"busy": False, "background": False, "mode": "ask", "ask": None, "ready": True, "box": True,
                    "draft": "", "using": {"model": "gpt-x", "effort": "high"}}  # the footer's model and level

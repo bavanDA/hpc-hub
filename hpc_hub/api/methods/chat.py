@@ -206,6 +206,11 @@ def _took_back(ssh, session: str, node: str) -> bool:
 CLEARS = 2  # times a draft is cleared at most before a message, until the box is seen empty
 
 
+def _high(now: dict) -> int:
+    """How many rows the agent's input box has on this screen."""
+    return (now.get("at") or {}).get("high") or 0
+
+
 def _emptied(ssh, a, session: str, node: str) -> None:
     """Wait a moment until the agent has drawn its box empty; whether it did, the next look says."""
     for _ in range(8):
@@ -257,7 +262,7 @@ def say(cluster: str, session: str, text: str, node: str = "", over: str = "") -
                     _emptied(ssh, a, session, node)
                     continue
                 raise RuntimeError(t("backend.chat.draftThere", agent=a.name))
-            line = getattr(a.module, "clear_whole", a.module.clear_command)(session, draft)
+            line = getattr(a.module, "clear_whole", a.module.clear_command)(session, draft, high=_high(now))
             if not line or cleared == CLEARS:
                 raise RuntimeError(t("backend.chat.draftStays", agent=a.name))
             if _typed(ssh, a, session, node, line, now, sign=True):
@@ -284,7 +289,8 @@ def clear(cluster: str, session: str, node: str = "") -> dict:
     now = a.module.screen(ssh, session, node)
     if not now.get("box") or not now.get("draft"):
         return {"cleared": False}
-    return {"cleared": _typed(ssh, a, session, node, a.module.clear_command(session, now["draft"]), now)}
+    return {"cleared": _typed(ssh, a, session, node, a.module.clear_command(session, now["draft"],
+                                                                                    high=_high(now)), now)}
 
 
 @method("chat.close_menu")
@@ -406,8 +412,10 @@ def key(cluster: str, session: str, key: str, node: str = "", ask: str = "", loo
             if taken is False:
                 raise RuntimeError(t("backend.chat.answerNotTaken", agent=a.name))
             now = None
-        elif now and marked is not None and marked != at and now["options"][marked].get("type"):
-            now = _to(ssh, a, session, node, now, at)  # on your own words Claude writes a number there, as text
+        elif now and marked is not None and marked != at and (now["options"][marked].get("type")
+                                                              or now["options"][marked].get("done")):
+            # on your own words Claude writes a number there, as text; on Submit it takes none
+            now = _to(ssh, a, session, node, now, at)
         if not now:
             return {"pressed": False, "changed": True}
         # a number goes once, as Enter; one that ticks a box may go again. Without a mark it can't be told if it landed
@@ -488,17 +496,20 @@ def _not_yet(a) -> RuntimeError:
     return RuntimeError(t("backend.chat.keyNotYet", agent=a.name))
 
 
-def _until(ssh, a, session: str, node: str, ask: dict, ok) -> dict | None:
+def _until(ssh, a, session: str, node: str, ask: dict, ok, arrow: bool = False) -> dict | None:
     """The question once ok(it); None when another one shows, or none. Raises when neither is seen for long: a key is
-    still on its way, or was dropped, and which can't be told."""
-    which, gone = chat_ask.ask_id(ask), 0
+    still on its way, or was dropped, and which can't be told. arrow: it was one, so long words of your own may wrap
+    at other places now."""
+    def one(q: dict) -> str:
+        return chat_ask.ask_id(chat_ask.but_your_words(q) if arrow else q)
+    which, gone = one(ask), 0
     for wait in KEY_LOOKS:
         time.sleep(wait)
         now = a.module.screen(ssh, session, node)
         seen = now.get("ask")
         if seen and seen.get("options"):
             _seen(session, now)
-            if chat_ask.ask_id(seen) != which:
+            if one(seen) != which:
                 return None
             if ok(seen):
                 return seen
@@ -523,7 +534,7 @@ def _to(ssh, a, session: str, node: str, ask: dict, at: int) -> dict | None:
         step = 1 if at > mark else -1
         line = a.module.key_command(session, f"go:{step:+d}")
         if _answered(ssh, a, session, node, now, line, (mark, mark + step)):
-            now = _until(ssh, a, session, node, now, lambda q, to=mark + step: _marked(q) == to)
+            now = _until(ssh, a, session, node, now, lambda q, to=mark + step: _marked(q) == to, arrow=True)
             if now:
                 _keys.pop(session, None)
         else:
@@ -554,7 +565,8 @@ def _settled(ssh, a, session: str, node: str, ask: dict) -> dict | None:
         return _to(ssh, a, session, node, ask, mark + 1 if mark + 1 < len(ask["options"]) else mark - 1)
     if not isinstance(does, tuple):
         raise _not_yet(a)
-    now = ask if mark == does[1] else _until(ssh, a, session, node, ask, lambda q: _marked(q) == does[1])
+    now = ask if mark == does[1] else _until(ssh, a, session, node, ask, lambda q: _marked(q) == does[1],
+                                                     arrow=True)
     if now:
         _keys.pop(session, None)
     return now

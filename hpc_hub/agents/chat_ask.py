@@ -67,6 +67,21 @@ def ask_id(ask: dict) -> str:
     return _hash(said) + call + (f".{picked}" if picked else "")
 
 
+def but_your_words(ask: dict) -> dict:
+    """The question without what stands in the choice that takes your own words: long ones wrap at other places once the
+    mark has left them. All else of it stays: its title, its other choices and which of them are picked."""
+    options = ask.get("options") or []
+    n = next((i for i, o in enumerate(options) if o.get("type")), -1)
+    rows = (ask.get("rows") or "").split("\n")
+    starts = [i for i, r in enumerate(rows) if re.match(rf"^\W{{0,4}}{n + 1}\. ", r)]
+    if n < 0 or not starts:
+        return ask
+    end = starts[-1] + 1
+    while end < len(rows) and rows[end].startswith(" " * 6) and rows[end].strip() not in ("Submit", "Next"):
+        end += 1
+    return {**ask, "rows": "\n".join(rows[:starts[-1]] + rows[end:]), "options": options[:n] + options[n + 1:]}
+
+
 def choice(ask: dict, key: str) -> int:
     """Which choice has this key, -1 when none has. "pick:2" is the second one wherever the mark is by now: move:+1, the
     way there from the mark, is another choice once the mark has moved."""

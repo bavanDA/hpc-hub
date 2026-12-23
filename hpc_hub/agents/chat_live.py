@@ -120,6 +120,8 @@ END {
   }
   n = split(ENVIRON["was"], was, "\n"); split(was[1], old, " ")
   for (i = 1; i <= many; i++) {
+    here = 0; for (j = 2; j <= n; j++) if ("=" found[i] == was[j]) here = 1
+    if (!here && found[i] ~ /^ *,$/) yes = 1  # the row was full and low in the pane: a new one moved it up
     for (j = 2; j <= n; j++) if ("=" found[i] == was[j] ",") yes = 1
     if (n < 2 && found[i] ~ /,$/) yes = 1  # it had drawn none: the terminal is not the one in use
     if (old[2] != at[1] && found[i] ~ /(^ *|,)$/) yes = 1  # the row was full: the block is in the next one

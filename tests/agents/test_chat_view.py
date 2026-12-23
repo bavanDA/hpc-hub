@@ -279,13 +279,25 @@ def test_working_and_the_mode_come_from_the_footer():
     line = "─" * 60
     working = f"● Reading files…\n\n{line}\n> \n{line}\n  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n"
     got = chat_view.parse_screen(working)
-    assert set(got.pop("at")) == {"box", "foot", "busy", "rows"}
+    at = got.pop("at")
+    assert set(at) == {"box", "foot", "busy", "rows", "high"} and at["high"] == 1
     assert got == {"busy": True, "background": False, "mode": "edits", "ask": None, "ready": True, "box": True,
                    "draft": "", "agents": []}
     assert chat_view.parse_screen("> \n  ⏸ plan mode on (shift+tab to cycle)\n")["mode"] == "plan"
     assert chat_view.parse_screen("> \n  ? for shortcuts\n")["mode"] == "ask"
     # a numbered list in Claude's answer is not a menu: nothing is marked as picked
     assert chat_view.parse_screen("Steps:\n1. Build\n2. Test\n\n> \n")["ask"] is None
+
+
+@pytest.mark.parametrize("wide", [32, 100])
+def test_the_box_shows_while_claude_goes_through_what_you_sent(wide):
+    """Up in an empty box brings back an earlier message; the edge over it says which."""
+    at, line = "─── History 4/6 ", "─" * wide
+    got = chat_view.parse_screen(f"● Done.\n\n{at.ljust(wide, '─')}\n❯\u00a0run it again\n{line}\n  ? for shortcuts\n")
+    assert got["box"] and got["ready"] and got["draft"] == "run it again"
+    # not as wide as the lower edge, or in other words: something Claude wrote
+    for top in (at.ljust(wide - 1, "─"), "─── History ".ljust(wide, "─"), "─── Results 4/6 ".ljust(wide, "─")):
+        assert not chat_view.parse_screen(f"● Done.\n\n{top}\n❯\u00a0run it again\n{line}\n  ? for shortcuts\n")["box"]
 
 
 def test_only_known_keys_are_sent():

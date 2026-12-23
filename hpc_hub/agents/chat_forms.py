@@ -176,7 +176,7 @@ def _box(lines: list[str], edge: int, title: int) -> Form | None:
     ask = bool(ASK.match(lines[title]))
     if title != edge + 1:
         return None
-    needs = "↑/↓ to navigate" if ask else "enter to confirm"
+    needs = "esc to cancel" if ask else "enter to confirm"  # a narrow pane leaves out the hints ahead of it
     fits = []
     for i in range(title + 1, len(lines)):
         if re.match(r"^  [❯ ] 1\. ", lines[i]) and (form := _list(lines, i, "  ", "❯")):

@@ -10,7 +10,8 @@ from hpc_hub.agents import chat_agy, chat_codex, chat_view
 SCREENS = Path(__file__).with_name("screens")
 FORMS = {
     "agy-permission": ["1", "2", "3", "4"], "agy-question": ["1", "2", "3"], "agy-trust": ["move:+0", "move:+1"],
-    "claude-ask": None, "claude-command-cut": ["1", "2", "3", "4"], "claude-edit-cut": ["1", "2", "3"],
+    "claude-ask": None, "claude-ask-narrow": ["1", "2", "3"], "claude-pick-several-narrow": None,
+    "claude-command-cut": ["1", "2", "3", "4"], "claude-edit-cut": ["1", "2", "3"],
     "claude-model": ["1", "2"], "claude-pick-several": None, "claude-pick-several-next": None,
     "claude-plan-cut": ["1", "2", "3"], "claude-send-answers": ["1", "2"], "claude-theme": None,
     "claude-trust": ["move:+0", "move:+1"], "claude-write": ["1", "2", "3"], "claude-write-cut": ["1", "2", "3"],

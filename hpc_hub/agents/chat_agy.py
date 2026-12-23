@@ -396,7 +396,8 @@ def parse_screen(text: str) -> dict:
     out = {"busy": busy and not ask, "background": False, "mode": mode, "ask": ask, "ready": up or bool(ask),
            "box": up and not ask, "draft": draft}
     if up and not ask:  # what keys go to (chat_ask.guarded)
-        out["at"] = {"box": chat_ask.rows_of(lines[top:bottom + 1]), "foot": chat_ask.rows_of(lines[bottom:]),
+        out["at"] = {"box": chat_ask.rows_of(lines[top:bottom + 1]), "high": len(rows),
+                     "foot": chat_ask.rows_of(lines[bottom:]),
                      "busy": chat_ask.rows_of(lines[top:])}
     if warn := chat_view.limit_warning(lines):
         out["warning"] = warn
@@ -423,9 +424,9 @@ def send_command(session: str, text: str, draft: str = "", node: str = "") -> st
     return chat_view.send_command(session, text, draft, node)
 
 
-def clear_command(session: str, draft: str, node: str = "") -> str:
+def clear_command(session: str, draft: str, node: str = "", high: int = 0) -> str:
     """Empty agy's input box without sending (its box takes Claude's keys)."""
-    return chat_view.clear_command(session, draft, node)
+    return chat_view.clear_command(session, draft, node, high)
 
 
 def key_command(session: str, key: str, node: str = "") -> str:
