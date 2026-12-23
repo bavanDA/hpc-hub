@@ -348,7 +348,7 @@ class Drain(threading.Thread):
 # it is one. Stop lets the file at work finish, or puts its old text back, and places no more. srun hands only USR1 on
 # to the job's node, and that only to this script; TERM and HUP make it kill all there.
 ASIDE_SH = place.PLACE_SH + r"""
-say() { echo "$2: $([ "$1" = taken ] && echo already there || echo could not be put in place)" >&2; }
+say() { if [ "$1" = taken ]; then echo "$2: already there" >&2; else echo "$2: could not be put in place" >&2; fi; }
 # Stop can be asked several times: it is answered once, on a line of its own and on 7, as what runs just then may have
 # its output elsewhere. PIPE: nobody hears us any more
 exec 7>&1
@@ -364,7 +364,7 @@ tell() {
   told=$SECONDS; echo "AT:$DONE $TOTAL $REPLACED $ADDED"
 }
 names() { printf '%s\0' "$@" | base64 | tr -d '\n'; }
-writing() { echo "WRITE:$(names "$1" "$2")"; }
+writing() { local both; both=`names "$1" "$2"`; echo "WRITE:$both"; }  # `...`: see place.REPLACE_SH
 wrote() { echo WROTE:; }
 # a sign of life while one big file or the cleaning takes long; ends with this script, however that ends. It also
 # notices when nobody listens any more. $1: a hidden folder to keep fresh meanwhile
@@ -393,7 +393,7 @@ aside() {
   new_stage "$1"
 }
 # whether the hidden folder $1 belongs to a copy at work: it, or something in it, changed within a minute
-fresh() { [ -n "$(find "$1" -maxdepth 1 -mmin -1 2> /dev/null)" ]; }
+fresh() { local new; new=`find "$1" -maxdepth 1 -mmin -1 2> /dev/null`; [ -n "$new" ]; }
 # A new folder that is still filling holds a file .hpchub-filling-…, which names the hidden folder of the copy that made
 # it. When this copy has completed what an earlier one was stopped in, the folder opens as its source, $1, and what a
 # copy that was killed left behind goes.
@@ -419,17 +419,17 @@ WHOLE = b"whole."  # sent after the tar: without it the copy broke off, and noth
 # $1 folder, $2 the name there, $3 the file's name in the tar ("": all of it, as a folder), $4 the answer when the name
 # is taken
 RECEIVE_SH = noted.SH + ASIDE_SH + rf"""
-echo "PID:$(hh_note $$)"
+me=`hh_note $$`; echo "PID:$me"
 mkdir -p -- "$1" && aside "$1" "$2" "$4" || exit 1
 if tar --version 2> /dev/null | grep -q GNU; then  # BSD's may send a closed folder first and what is in it much later
   unpack=(--delay-directory-restore -C "$stage/in"); mkdir -- "$stage/in" || exit 1
 elif [ -n "$3" ]; then unpack=(-C "$stage/in"); mkdir -- "$stage/in" || exit 1
 else unpack=(-C "$stage" -s ',^\.,in,S'); fi  # BSD's leaves the mode of a folder that is there, so it makes "in"
-end=$({{ tee /dev/fd/4 | {{ tar xf - "${{unpack[@]}}" >&2 && cat > /dev/null; }} || echo failed >&4; }} 4>&1 |
-  tail -c {len(WHOLE)} | tr -d '\0')
+end=`{{ tee /dev/fd/4 | {{ tar xf - "${{unpack[@]}}" >&2 && cat > /dev/null; }} || echo failed >&4; }} 4>&1 |
+  tail -c {len(WHOLE)} | tr -d '\0'`
 [ "$end" = {WHOLE.decode()} ] || {{ echo "The copy broke off. Nothing was changed" >&2; exit 1; }}
 isdir "$stage/in" || mkdir -- "$stage/in" || exit 1  # nothing in the tar was for it
-mode=$(mode_of "$stage/in") || trouble "$2" "who may open it could not be read"
+mode=`mode_of "$stage/in"` || trouble "$2" "who may open it could not be read"
 place "$stage/in${{3:+/$3}}" "$INTO" "$2" "$4"
 [ -n "$3" ] || open_up "$mode"
 all_done
@@ -522,7 +522,7 @@ else
 fi
 case $code in 0|23|24) ;; *) exit $code;; esac  # 23, 24: some couldn't be read or are gone, the rest is whole
 [ -z "$STOPPED" ] || [ "$new$code" = 10 ] || exit 1
-mode=$(mode_of "$src" -L) || trouble "$name" "who may open it could not be read"
+mode=`mode_of "$src" -L` || trouble "$name" "who may open it could not be read"
 if [ -n "$new" ]; then did ADDED
 else
   chmod -- "$mode" "$to" || trouble "$name" "who may open it could not be set"
