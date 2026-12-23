@@ -12,7 +12,7 @@ from ..core.text import Text, t, tn
 from . import scan
 from .model import Purge
 
-NAME = "backup-check"
+NAME = scan.WEEKLY
 DEFAULT_DAYS = [1]  # Mondays
 DEFAULT_TIME = "03:00"
 WARN_DAYS = 7

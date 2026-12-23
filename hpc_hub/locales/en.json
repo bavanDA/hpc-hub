@@ -7423,6 +7423,8 @@
       "scanElsewhere": "The scan runs on {node}, which can't be reached now, so it wasn't stopped. Try again in a moment, or give {node} back: the scan ends with it.",
       "scanNodeGone": "The scan ran on {node}, where you have no job any more, so HPC Hub couldn't look whether it ended. It is marked as stopped.",
       "scanUnknown": "An earlier version of HPC Hub started this scan and didn't note enough to stop it safely. It is marked as stopped. Its search ends within {minutes} minutes, but an agent that reads the result can go on until the node's job ends.",
+      "weeklyNotAsked": "Slurm did not say that this check's job was stopped, so it may still run. Try again in a moment.",
+      "weeklyNoNumber": "The check still runs. An earlier version of HPC Hub set it up and noted no job number, so it can't be stopped here. Open Jobs and cancel the running job whose name ends in {name}. The one that waits is the next check.",
       "summaryUnreadable": "The scan's summary can't be read: {error}",
       "planChanged": "The plan changed. Try it first again.",
       "doesNotFit": "This does not fit in project.",

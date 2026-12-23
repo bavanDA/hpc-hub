@@ -95,6 +95,9 @@ def cancel(cluster: str, id: str) -> dict:
     got = noted.ask(ssh, scan.cancel_command(id), timeout=60)
     if not got.word:
         raise RuntimeError(t("backend.backup.clusterSaidNo"))
+    if got.word in (scan.UNASKED, scan.NO_NUMBER):
+        raise RuntimeError(t("backend.backup.weeklyNotAsked" if got.word == scan.UNASKED else
+                             "backend.backup.weeklyNoNumber", name=scan.WEEKLY))
     if got.word == noted.OLD:
         ssh.run(scan.give_up_command(id), timeout=60)
         raise RuntimeError(t("backend.backup.scanUnknown", minutes=scan.SCAN_MINUTES))

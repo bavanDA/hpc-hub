@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .. import clusters
+from ..agents import schedules
 from ..agents.ask_all import ANSWERS, whole
 from ..compute import limits, slurm_args
 from ..core import applog, hub_dir, noted
@@ -169,15 +170,47 @@ def _cancelled_line(scan_id: str) -> str:
             f'mv -f "$new" {d}/state; }}')
 
 
+WEEKLY = "backup-check"  # the weekly check's name among the scheduled agents (remind.py)
+UNASKED, NO_NUMBER = "unasked", "no-number"  # a weekly check that wasn't stopped, and why
+# weekly NUMBER: end that run of the weekly check, only while Slurm says that this number is your job with its name (a
+# number is given again). The one that waits for next week has the same name and another number: it stays. hh_is:
+# stopped, gone, unasked (Slurm doesn't say) or no-number (one that an earlier version set up noted none, and one runs)
+STOP_WEEKLY = r'''weekly() {
+  me=$(id -un)
+  case "$1" in ''|*[!0-9]*)
+    q=$(timeout 10 squeue -h -u "$me" -n @SCHED@,@ONCE@ -t R,CG,S -o %i 2>/dev/null) || { hh_is=unasked; return; }
+    [ -n "$q" ] && hh_is=no-number || hh_is=gone
+    return ;;
+  esac
+  if q=$(timeout 10 squeue -h -j "$1" -u "$me" -o %j 2>/dev/null); then
+    hh_is=gone
+    case "$q" in @SCHED@|@ONCE@)
+      hh_is=unasked
+      scancel --name="$q" --user="$me" "$1" 2>/dev/null && hh_is=stopped ;;
+    esac
+  else
+    case "$(timeout 10 squeue -h -j "$1" -u "$me" -o %j 2>&1)" in
+      *"nvalid job id"*) hh_is=gone ;;
+      *) hh_is=unasked ;;
+    esac
+  fi
+}
+'''.replace("@SCHED@", schedules.JOB_PREFIX + WEEKLY).replace("@ONCE@", schedules.ONCE_PREFIX + WEEKLY)
+
+
 def cancel_command(scan_id: str) -> str:
     """Stop the scan: its job, or its program where the note says it runs. Prints hh=, and marks the scan cancelled
     unless its program runs on another machine, or the note can't tell (core/noted.py; api/methods/backup_copy.py
-    asks there). Its files are read as plain files only."""
+    asks there), or it is a weekly check that couldn't be stopped. Its files are read as plain files only."""
     d = folder(scan_id)
-    return (f'{noted.SH}\n{SHOW}{job_cancel_line(f"{d}/job_id", JOB_PREFIX + scan_id)}; '
+    return (f'{noted.SH}\n{STOP_WEEKLY}{SHOW}{job_cancel_line(f"{d}/job_id", JOB_PREFIX + scan_id)}; '
             f'case "$(show {d}/state)" in done|failed|cancelled) hh_is=gone ;; '
-            f'*) hh_end "$(show {d}/pid)" scan.sbatch ;; esac; '
-            f'case $hh_is in elsewhere*|old) ;; *) {_cancelled_line(scan_id)} ;; esac; echo "hh=$hh_is"')
+            f"*) if show {d}/meta.json | grep -q '\"scheduled\": true'; then "
+            f'j=$(show {d}/job_id); weekly "${{j%%;*}}"; '
+            f'case "$hh_is $(show {d}/state)" in "gone done"|"gone failed") hh_is=ended ;; esac; '  # meanwhile
+            f'else hh_end "$(show {d}/pid)" scan.sbatch; fi ;; esac; '
+            f'case $hh_is in elsewhere*|old|ended|{UNASKED}|{NO_NUMBER}) ;; '
+            f'*) {_cancelled_line(scan_id)} ;; esac; echo "hh=$hh_is"')
 
 
 def give_up_command(scan_id: str) -> str:

@@ -766,3 +766,68 @@ def test_a_weekly_check_without_what_it_found_is_logged(env, monkeypatch, text):
     (d / "summary.json").write_text(text)
     assert backup_reminders.alerts() == []
     assert any(d.name in line and "missing or can't be read" in line for line in lines)
+
+
+# a queue of made-up jobs, "number name user state" each: squeue lists those asked for, scancel takes one out
+QUEUE = '''#!{python}
+import os, sys
+a = sys.argv[1:]
+name = os.path.basename(sys.argv[0])
+queue = {queue!r}
+jobs = [x.split() for x in open(queue)]
+def arg(flag):
+    return a[a.index(flag) + 1].split(",") if flag in a else None
+if name == "squeue":
+    if {silent}:
+        sys.exit("slurm_load_jobs error: Unable to contact slurm controller")
+    if arg("-j") and not any(j[0] in arg("-j") for j in jobs):
+        sys.exit("slurm_load_jobs error: Invalid job id specified")
+    for j in jobs:
+        if all(not arg(f) or j[i] in arg(f) for f, i in (("-j", 0), ("-n", 1), ("-u", 2), ("-t", 3))):
+            print(j[1] if arg("-o") == ["%j"] else j[0])
+else:
+    named = [x.split("=")[1] for x in a if x.startswith("--name=")]
+    if {refuses}:
+        sys.exit(1)
+    stay = [j for j in jobs if not (j[0] == a[-1] and [j[1]] == named)]
+    open(queue, "w").write("".join(" ".join(j) + "\\n" for j in stay))
+'''
+ME = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip() if os.name == "posix" else ""
+CHECK, NEXT = f"77 hpc-hub-sched-backup-check {ME} R", f"78 hpc-hub-sched-backup-check {ME} PD"
+
+
+@pytest.mark.gnu
+@pytest.mark.parametrize("number, jobs, slurm, left, state, said", [
+    ("77", [CHECK, NEXT], "", [NEXT], "cancelled", ""),
+    ("77", [CHECK.replace("sched", "once"), NEXT], "", [NEXT], "cancelled", ""),
+    ("77;main", [CHECK, NEXT], "", [NEXT], "cancelled", ""),
+    ("77", [NEXT], "", [NEXT], "cancelled", ""),  # it ended before
+    ("77", [f"77 train {ME} R", NEXT], "", [f"77 train {ME} R", NEXT], "cancelled", ""),  # the number was given again
+    ("77", [CHECK.replace(ME, "other"), NEXT], "", [CHECK.replace(ME, "other"), NEXT], "cancelled", ""),
+    ("77", [CHECK, NEXT], "silent", [CHECK, NEXT], "scanning", "Slurm did not say"),
+    ("77", [CHECK, NEXT], "refuses", [CHECK, NEXT], "scanning", "Slurm did not say"),
+    ("", [CHECK, NEXT], "", [CHECK, NEXT], "scanning", "name ends in backup-check"),
+    ("7x", [CHECK, NEXT], "", [CHECK, NEXT], "scanning", "name ends in backup-check"),
+    ("", [CHECK, NEXT], "silent", [CHECK, NEXT], "scanning", "Slurm did not say"),
+    ("", [NEXT], "", [NEXT], "cancelled", "")])  # one of an earlier version whose job was killed
+def test_stop_ends_the_running_weekly_check_and_not_the_next(env, number, jobs, slurm, left, state, said):
+    """Stop only wrote that it was stopped, and its job went on."""
+    env.env.pop("SLURM_JOB_ID", None)  # these tests may run in a job themselves
+    backup_reminders.set_reminders("wulver", True)
+    d = weekly_run(env)
+    (d / "state").write_text("scanning\n")
+    if number:
+        (d / "job_id").write_text(number + "\n")
+    queue = env.root / "queue"
+    queue.write_text("".join(j + "\n" for j in jobs))
+    for name in ("squeue", "scancel"):
+        (env.bin / name).write_text(QUEUE.format(python=sys.executable, queue=str(queue), silent=slurm == "silent",
+                                                 refuses=slurm == "refuses"))
+    if said:
+        with pytest.raises(RuntimeError, match=said):
+            backup_copy.cancel("wulver", d.name)
+    else:
+        backup_copy.cancel("wulver", d.name)
+    assert queue.read_text().splitlines() == left
+    assert (d / "state").read_text().strip() == state
+    assert (env.home / ".hpc-hub/schedules/backup-check/enabled").exists()
