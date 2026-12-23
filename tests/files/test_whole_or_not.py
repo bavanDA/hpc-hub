@@ -413,6 +413,27 @@ def test_stop_asked_many_times_does_no_harm(tmp_path):
         assert p.heard and p.end and not p.half and p.replaced == new() and not list(tmp_path.rglob("*hpchub*"))
 
 
+@pytest.mark.parametrize("script", [transfer.FOLDER_SH, transfer.RECEIVE_SH, files_copy.REPLACE_ONE_SH,
+                                    files_copy.NEW_FILE_SH], ids=["a folder", "what arrives", "one file", "a new file"])
+def test_while_stop_can_come_the_script_itself_reads_no_dollar_bracket(script):
+    """bash 5.2.21 (Ubuntu 24.04) breaks when a signal with a trap comes while it reads $(...) or <(...): about one
+    Stop in a thousand, so no run of a copy shows it for sure. `...` is read in another way."""
+    before, stop, after = script.partition("\ntrap stop ")
+    assert stop
+    # these run in a `...` of their own, which has no trap, or once the signals are off (finish)
+    elsewhere = {"access_of", "passes_on", "over"}
+    found, name = set(), ""
+    for part, text in (("before", before), ("after", after)):
+        for line in text.split("\n"):
+            if start := re.match(r"(\w+)\(\) \{", line):
+                name = start[1]
+            if re.search(r"\$\((?!\()|<\(", re.sub(r"(^|\s)#.*", "", line)) and (name or part == "after"):
+                found.add(name or line)
+            if line == "}" or start and line.split("  #")[0].rstrip().endswith("}"):
+                name = ""
+    assert {n for n in found if not n.startswith("hh_")} == elsewhere
+
+
 def _from_here(src, dst, p=None):
     def send(out):
         from_laptop.pack_paths([(str(src), ".")], out)
