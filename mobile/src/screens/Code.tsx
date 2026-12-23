@@ -20,6 +20,7 @@ import { discardDraft, findDraft, keepDrafts, type Draft } from '@shared/compone
 import type { EditorHandle, Selection } from '@shared/components/code/Editor'
 import { detect, detectIndent, type LangId } from '@shared/components/code/languages'
 import { withFix } from '@shared/components/code/sbatchEdit'
+import { submitOnce } from '@shared/components/code/submitting'
 import { closeFile, getFile, isDirty, openFile, reloadFile, replaceText, saveFile, setCursor, setEditing, setText,
   useCode, type OpenFile } from '@shared/components/code/store'
 import { onWatch, startWatch, undoAgentChange, type WatchEvent } from '@shared/components/code/watch'
@@ -236,14 +237,16 @@ export function Code() {
   )
 
   async function submit(file: OpenFile) {
-    if (isDirty(file) && !(await save(file))) return
-    try {
-      const r = await call<{ job_id: string }>('jobs.submit', { cluster: file.cluster, path: file.path })
-      toast(t('phone.code.submitted', { id: r.job_id }),
-        { action: { label: t('phone.code.openJobs'), run: () => go('jobs', { cluster: file.cluster }) } })
-    } catch (e) {
-      toast(t('phone.code.couldNotSubmit', { error: (e as Error).message }), { kind: 'error' })
-    }
+    await submitOnce(file, async () => {
+      if (isDirty(file) && !(await save(file))) return
+      try {
+        const r = await call<{ job_id: string }>('jobs.submit', { cluster: file.cluster, path: file.path })
+        toast(t('phone.code.submitted', { id: r.job_id }),
+          { action: { label: t('phone.code.openJobs'), run: () => go('jobs', { cluster: file.cluster }) } })
+      } catch (e) {
+        toast(t('phone.code.couldNotSubmit', { error: (e as Error).message }), { kind: 'error' })
+      }
+    })
   }
 
   // -- what the banners say about the open file -----------------------------------------------------------------

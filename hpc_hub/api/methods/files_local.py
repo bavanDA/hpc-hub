@@ -3,6 +3,7 @@ the same transfer list as the copies of files_copy.py."""
 
 import asyncio
 import contextlib
+import contextvars
 import os
 import posixpath
 import secrets
@@ -10,7 +11,11 @@ import shutil
 import threading
 import time
 import weakref
+from collections.abc import Callable
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
+from typing import TypeVar
 
 from ...core import applog, config, downloads, stall, text
 from ...core.file_names import BAD_IN_NAME, WINDOWS_DEVICES, here, own_name, shown_name  # noqa: F401 - own_name: tests
@@ -23,6 +28,7 @@ from ..server import method
 from .files_copy import Transfer, emit, start
 from .preferences import profiles_on
 
+T = TypeVar("T")
 LOCAL_EVERY = 0.5  # seconds between reads of a download's size on disk
 REMOTE_EVERY = 2.0  # seconds between asks for an upload's size on the cluster
 NO_GET = "Unknown request get"  # an SSH keeper from before an update, which still holds the login
@@ -94,11 +100,30 @@ def _turn(t: Transfer, ssh):
 
 
 def _waits(t: Transfer, waits: bool) -> None:
-    """Shows that it waits for a session on the cluster, or that it goes on."""
+    """Shows that it waits for a session on the cluster, or that it goes on; "Cancelling…" stays."""
+    if t.progress.cancelled.is_set():
+        return
     status = text.t("backend.files.waitsForSession") if waits else ""
     if t.status != status:
         t.status = status
         emit(t)
+
+
+def _asked(t: Transfer, look: Callable[[], T]) -> T:
+    """What look (which only reads on the cluster) answers. A cancel doesn't wait for it: the answer is dropped then."""
+    answer: Future[T] = Future()
+
+    def ask() -> None:
+        try:
+            answer.set_result(look())
+        except BaseException as e:  # noqa: BLE001 - raised below, where it is waited for
+            answer.set_exception(e)
+    threading.Thread(target=contextvars.copy_context().run, args=(ask,), daemon=True, name=f"asks-{t.id}").start()
+    while not t.progress.cancelled.is_set():
+        with contextlib.suppress(FutureTimeout):
+            answer.exception(0.1)
+            return answer.result()
+    raise RuntimeError(text.t("backend.files.cancelled"))
 
 
 SESSION_WAIT = 600  # seconds a download waits for the server to take one more session, as the copy itself does
@@ -109,7 +134,7 @@ def _kind(t: Transfer, ssh, path: str) -> str:
     end = time.monotonic() + SESSION_WAIT
     while True:
         try:
-            return transfer.kind(ssh, path)
+            return _asked(t, lambda: transfer.kind(ssh, path))
         except transfer.TransferError as e:
             if REFUSED not in str(e):
                 raise
@@ -310,7 +335,7 @@ def download(cluster: str, remote_path: str, local_dir: str, name: str = "") -> 
 
     def fill(t: Transfer) -> Left:
         is_folder = _kind(t, ssh, remote_path) == "d"
-        t.progress.total = transfer.total_size(ssh, remote_path)
+        t.progress.total = _asked(t, lambda: transfer.total_size(ssh, remote_path))
         t.status = ""
         emit(t)
         if is_folder:

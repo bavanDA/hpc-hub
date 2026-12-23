@@ -33,7 +33,7 @@ def test_headless_flags():
          '"$hpchub_tools" --disallowedTools '
          f"{shlex.quote(','.join(ask_all.HEADLESS_DENIED))} "
          f'--add-dir "$OUT" --model opus --permission-mode acceptEdits {claude_note} '
-         f'{" ".join(ask_all._TEXT)} < "$OUT/.p" ); }}')
+         f'{" ".join(ask_all._TEXT)} < "$OUT/.p"; hpchub_out $? ); }}')
     assert ask_all.headless(CODEX, AgentSettings(command="codex", effort="high"), p) == \
         ("{ " + catalog.CODEX_NOTE_SET + ask_all._HELD + "if hpchub_temp=$(hpchub_held free </dev/null); then "
          '[ -z "$hpchub_temp" ] || export TMPDIR="$OUT"; '

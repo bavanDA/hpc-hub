@@ -24,8 +24,12 @@ UNREACHABLE = "unreachable"
 # For sh and bash, with GNU or BSD tools, also under set -u. hh_at: when a program started, "" when it doesn't run
 # (boot and clock ticks where there is /proc, else ps' time). hh_note: the note. hh_same NOTE [WORDS]: is that
 # program running here, with WORDS in its command line? hh_is says what was found, hh_pid the number. hh_end: the
-# same, then it and its process group are asked to end. A program just started may not have its own command line
-# yet, so that is looked at a few times. 1 is never a program of HPC Hub's, and to kill, -1 is all you run.
+# same, then it and its process group are asked to end (hh_ask): again a few times over 8 seconds while any of them is
+# there, as an agent that was just starting may not have heard it; then hh_is says running. A program just started may
+# not have its own command line yet, so that is looked at a few times. 1 is never a program of HPC Hub's, and to kill,
+# -1 is all you run.
+# hh_group: "number:start" of all in the group, and "read" when the programs could be listed. The one that was noted
+# may end before those it started. The group is still the same one as long as a program seen in it before is in it.
 SH = r'''hh_at() {
   case ${1:-} in ''|0*|1|*[!0-9]*) return 0 ;; esac
   if [ -r /proc/self/stat ]; then
@@ -62,8 +66,40 @@ hh_same() {
 }
 hh_end() {
   hh_same "$@" || return 1
-  if kill -TERM -- "-$hh_pid" 2>/dev/null || kill -TERM "$hh_pid" 2>/dev/null; then hh_is=stopped; return 0; fi
-  hh_is=gone; return 1
+  hh_ask
+}
+hh_group() {
+  if [ -r /proc/self/stat ]; then
+    cat /proc/[0-9]*/stat 2>/dev/null | LC_ALL=C awk -v g="$hh_pid" -v me="$$" '{ p = $1 }
+      sub(/^.*[)] /, "") && $1 !~ /^[ZX]/ { if (p == me) print "read"; if (p == g || $3 == g) print p ":" $20 }'
+  else
+    LC_ALL=C TZ=UTC0 ps -A -o pid= -o pgid= -o stat= -o lstart= | awk -v g="$hh_pid" -v me="$$" '$3 !~ /^Z/ {
+      if ($1 == me) print "read"; if ($1 == g || $2 == g) print $1 ":" $4 "_" $5 "_" $6 "_" $7 "_" $8 }'
+  fi
+}
+hh_ask() {
+  hh_seen=$(hh_group); hh_n=0
+  while :; do
+    case $hh_n in 0|5|9|13|17)
+      if kill -TERM -- "-$hh_pid" 2>/dev/null; then :
+      else  # it has no group of its own: the number alone, while it is still that program's
+        case "$hh_n $hh_seen" in 0*|*[!0-9]"$hh_pid":*) kill -TERM "$hh_pid" 2>/dev/null ;; *) false ;; esac ||
+          [ "$hh_n" -gt 0 ] || { hh_is=gone; return 1; }
+      fi ;;
+    esac
+    hh_n=$((hh_n + 1)); if [ "$hh_n" -le 5 ]; then sleep 0.1; else sleep 0.5; fi
+    hh_now=$(hh_group)
+    case $hh_now in *read*)
+      hh_left=
+      for hh_a in $hh_seen; do
+        case $hh_a in *:*) case " $hh_now " in *[!0-9]"$hh_a"[!0-9]*) hh_left=1 ;; esac ;; esac
+      done
+      case $hh_now in *:*) ;; *) hh_is=stopped; return 0 ;; esac
+      [ -n "$hh_left" ] || { hh_is=running; return 1; }  # only others: they aren't asked
+      hh_seen=$hh_now ;;
+    esac
+    [ "$hh_n" -lt 20 ] || { hh_is=running; return 1; }
+  done
 }
 '''
 
@@ -82,8 +118,7 @@ OLD_SH = r'''hh_old() {
   hh_t="$(hh_args "$1") $(hh_args "$hh_up")"
   if [ -r "/proc/$1/environ" ]; then hh_t="$hh_t $(tr '\0' '\n' 2>/dev/null < "/proc/$1/environ" | grep '^OUT=')/"; fi
   case $hh_t in *"$2"/*) ;; *) return 1 ;; esac
-  kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null || return 1
-  hh_is=stopped
+  hh_pid=$1; hh_ask
 }
 '''
 

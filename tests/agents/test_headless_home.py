@@ -394,6 +394,38 @@ def test_a_codex_that_finds_no_program_past_a_circle_in_path_says_which_entry(wo
     assert res.returncode == 1 and "leads nowhere" not in res.stderr and "BACKTRACE" in res.stderr
 
 
+def chain(folder, name, to, n=45):
+    """A link at folder/name that leads to `to` over n links: more than a computer follows."""
+    for i in range(n):
+        (folder / (f"{name}{i}" if i else name)).symlink_to(f"{name}{i + 1}" if i < n - 1 else to)
+
+
+@pytest.mark.parametrize("case, said", [
+    ("sh in a circle", "{0}/tools/sh leads nowhere: remove it, or take {0}/tools out of your PATH"),
+    ("sh over many links", "{0}/tools/sh goes over too many links: take {0}/tools out of your PATH"),
+    ("the folder over many links", "{0}/far goes over too many links: in your PATH, write {0}/tools instead"),
+    ("both over some links", "{0}/far goes over too many links: in your PATH, write {0}/tools instead"),
+])
+def test_a_codex_that_finds_no_program_says_what_to_change_in_path(world, tmp_path, case, said):
+    codex, top = world.bin / "codex", tmp_path / "x"
+    codex.write_text(codex.read_text().replace("echo closed", "exit 101"))
+    (top / "tools").mkdir(parents=True)
+    (world.project / ".venv" / "bin").mkdir(parents=True)  # held, so what this Codex keeps is looked at first
+    entry = top / ("far" if "far" in said else "tools")
+    if case == "sh in a circle":
+        (top / "tools" / "sh").symlink_to("sh")
+    elif case == "sh over many links":
+        chain(top / "tools", "sh", "/bin/sh")
+    elif case == "the folder over many links":
+        chain(top, "far", "tools")
+    else:
+        chain(top, "far", "tools", 25)
+        chain(top / "tools", "sh", "/bin/sh", 25)
+    res = world.run(world.project, PATH=f"{entry}:{world.project}/.venv/bin:{world.env['PATH']}")
+    assert res.returncode == 1 and world.args() is None
+    assert f"Codex can't find its programs, as {said.format(top)}" in res.stderr
+
+
 def test_an_agent_without_a_sandbox_is_told_what_to_change(world, linked):
     res = world.run(world.project, AGY, PATH=linked(world.project / "venv"))
     assert f"write {world.home.parent}/elsewhere/venv/bin instead" in res.stderr

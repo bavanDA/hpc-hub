@@ -14,8 +14,10 @@ import pytest
 
 from hpc_hub.api import hub as hub_module
 from hpc_hub.api.methods import backup, backup_copy, backup_plan, backup_reminders
+from hpc_hub.backup import policy
 from hpc_hub.compute.usage.storage import Storage
 from hpc_hub.core import config
+from hpc_hub.core.config import ComputeProfile
 from hpc_hub.files.remote_fs import Place
 from tests.backup.conftest import Cluster, make_tree, put, snapshot
 
@@ -186,7 +188,7 @@ class NodeSsh:
     def run(self, command, timeout=60, fast=None):
         return subprocess.CompletedProcess(command, 0, self.left, "")
 
-    def run_on_host(self, node, command, timeout=15):
+    def once_on_host(self, node, command, timeout=30):
         self.on_node.append((node, command))
         return subprocess.CompletedProcess(command, 0, "99\n", "")
 
@@ -196,6 +198,36 @@ class NodeSsh:
 def test_a_scan_needs_a_node_with_time_for_all_of_it(left, node):
     s = SimpleNamespace(ssh=NodeSsh(left), allocation=SimpleNamespace(job_id="7", node="n1"))
     assert backup._node_with_time(s) == node
+
+
+@pytest.mark.parametrize("node,job,ends", [
+    ((0, ""), None, "7"), (None, (0, ""), "99"), ((1, "no space"), (0, ""), "99"), ("timeout", None, "may be running"),
+    ((255, "connection to the node broke: x"), None, "may be running"), (None, "timeout", "may be running"),
+    (None, (255, "connection to the cluster broke: x"), "may be running"), (None, (1, "sbatch: no"), "sbatch: no")])
+def test_a_scan_is_started_once(monkeypatch, node, job, ends):
+    """node and job: what the start on the job's node and the one as a job of its own say; None: not asked, or for the
+    node: it never ran there."""
+    asked = []
+
+    def says(where, what):
+        asked.append(where)
+        if what == "timeout":
+            raise subprocess.TimeoutExpired("x", 60)
+        return what and subprocess.CompletedProcess("x", what[0], "99\n", what[1])
+    ssh = SimpleNamespace(once_on_host=lambda n, c, timeout: says("node", node),
+                          run=lambda c, timeout: says("job", job))
+    s = SimpleNamespace(ssh=ssh, allocation=SimpleNamespace(job_id="7", node="n1"),
+                        cfg=SimpleNamespace(id="wulver", profile=ComputeProfile()))
+    monkeypatch.setattr(backup, "hub", lambda: SimpleNamespace(connected=lambda cluster: s))
+    monkeypatch.setattr(backup, "_node_with_time", lambda s: "n1")
+    pol = {"scratch": "/s", "files_in_scratch": 0}
+    monkeypatch.setattr(backup, "_scratch_policy", lambda c: (pol, policy.Purge(30)))
+    if ends in ("7", "99"):
+        assert backup.start_scan("wulver")["job_id"] == ends
+    else:
+        with pytest.raises(RuntimeError, match=ends):
+            backup.start_scan("wulver")
+    assert asked == ["node"] + (["job"] if job else [])
 
 
 def test_no_job_means_no_node():

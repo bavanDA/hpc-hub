@@ -140,12 +140,15 @@ def _start(base: str, trash: bool) -> str:
     run = "run $$" if trash else "run $$ no-trash"
     return (f"hpchub_own=$({HEADLESS_SETUP} {run}) && "
             f"( trap 'rm -rf {_OWN}' EXIT; trap 'exit 143' HUP INT TERM; "
+            # on the way out no signal counts any more: Stop asks a few times, and the folder is cleared to the end
+            "hpchub_out() { trap '' HUP INT TERM; exit \"$1\"; }; trap 'hpchub_out 143' HUP INT TERM; "
             f'export HPCHUB_TRASH_ONLY="$PWD"; hpchub_text=; echo {shlex.quote(_NOT_KEPT)} >&2; '
             f'[ ! -f {_OWN}/instructions.md ] || hpchub_text={_OWN}/instructions.md; hpchub_set=settings; '
             f'hpchub_loads() {{ {ask}; [ -e {_OWN}/"$1".ran ]; }}; '
-            f"hpchub_loads check || {{ if hpchub_loads control; then echo {shlex.quote(_REJECTED)} >&2; exit 1; fi; "
+            f"hpchub_loads check || {{ if hpchub_loads control; then "
+            f"echo {shlex.quote(_REJECTED)} >&2; hpchub_out 1; fi; "
             f"if [ ! -f {_OWN}/safe.json ]; then hpchub_why=`cat {_OWN}/unsafe`; "
-            f"echo {shlex.quote(_UNSAFE)}\"$hpchub_why\" >&2; exit 1; fi; "
+            f"echo {shlex.quote(_UNSAFE)}\"$hpchub_why\" >&2; hpchub_out 1; fi; "
             f"echo {shlex.quote(_UNSURE)} >&2; hpchub_set=safe; }}; ")
 
 
@@ -188,7 +191,7 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
         trash = tools is None and "Bash" not in denied
         line = " ".join([base, "-p", *alone, "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, *_TEXT, stdin])
         may = f"hpchub_tools={HEADLESS_TOOLS}; " if tools is None else ""
-        return "{ " + CLAUDE_NOTE_SET + _start(base, trash) + may + line + " ); }"
+        return "{ " + CLAUDE_NOTE_SET + _start(base, trash) + may + line + "; hpchub_out $? ); }"
     return alone + " ".join([base, "-p", "--trust", "--add-dir", '"$OUT"', *opts, pointer(asked)]) + "; }"
 
 
