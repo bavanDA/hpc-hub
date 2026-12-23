@@ -82,7 +82,10 @@ def test_it_gets_no_bare_file_tool(name):
         assert after(args, "--tools") == [""] and "--allowedTools" not in args  # no tool at all
         return
     [allowed] = after(args, "--allowedTools")
-    if allowed != LIST:  # that one: test_headless_claude_runs_only_suggested_commands_you_kept
+    if allowed == "$hpchub_tools":
+        assert LINES[name]().count(f"hpchub_tools={LIST}; ") == 1
+        # what is in it: test_headless_claude_runs_only_suggested_commands_you_kept
+    else:
         assert allowed and all("(" in tool and tool.endswith(")") for tool in allowed.split(",")), allowed
 
 

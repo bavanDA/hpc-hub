@@ -106,8 +106,10 @@ _KEPT = ('import json,os,re,sys\n'
          'if os.path.isfile(p) and re.match(r"[\\w./-]+$",p):\n'
          ' ok.append(p)\n'
          'print(",".join("Bash(%s:*)"%c for c in ok))')
-HEADLESS_TOOLS = (f'"$(python3 -I -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))} '
-                  '"$hpchub_own"/trash)"')
+# `...` and not $(...), once a Stop has a trap: bash 5.2.21 doesn't hear one that comes while it reads a $(...)
+# (place.REPLACE_SH), and Claude would start after it
+HEADLESS_TOOLS = (f'`python3 -I -c {shlex.quote(_KEPT)} {",".join(sorted(permissions.SUGGESTED))} '
+                  '"$hpchub_own"/trash`')
 AGENT_FILES = (".claude", ".claude/**", ".mcp.json", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
                ".codex", ".codex/**", ".cursor", ".cursor/**", ".cursorrules", ".agents", ".agents/**", "GEMINI.md",
                ".gemini", ".gemini/**", ".git", ".git/**")
@@ -142,7 +144,8 @@ def _start(base: str, trash: bool) -> str:
             f'[ ! -f {_OWN}/instructions.md ] || hpchub_text={_OWN}/instructions.md; hpchub_set=settings; '
             f'hpchub_loads() {{ {ask}; [ -e {_OWN}/"$1".ran ]; }}; '
             f"hpchub_loads check || {{ if hpchub_loads control; then echo {shlex.quote(_REJECTED)} >&2; exit 1; fi; "
-            f"if [ ! -f {_OWN}/safe.json ]; then echo {shlex.quote(_UNSAFE)}\"$(cat {_OWN}/unsafe)\" >&2; exit 1; fi; "
+            f"if [ ! -f {_OWN}/safe.json ]; then hpchub_why=`cat {_OWN}/unsafe`; "
+            f"echo {shlex.quote(_UNSAFE)}\"$hpchub_why\" >&2; exit 1; fi; "
             f"echo {shlex.quote(_UNSURE)} >&2; hpchub_set=safe; }}; ")
 
 
@@ -180,11 +183,12 @@ def headless(agent: Agent, s: AgentSettings, prompt_file: str, denied: tuple[str
         return alone + " ".join([base, "--add-dir", '"$OUT"', *opts, "-p", pointer(asked)]) + "; }"
     if agent is CLAUDE:  # denied: more tools it may never use (Bash, for the backup scan); tools: in place of yours
         alone = ["--setting-sources", "''", "--strict-mcp-config", "--settings", f'{_OWN}/"$hpchub_set".json',
-                 "--allowedTools", HEADLESS_TOOLS if tools is None else shlex.quote(tools),
+                 "--allowedTools", '"$hpchub_tools"' if tools is None else shlex.quote(tools),
                  "--disallowedTools", shlex.quote(",".join((*denied, *HEADLESS_DENIED)))]
         trash = tools is None and "Bash" not in denied
         line = " ".join([base, "-p", *alone, "--add-dir", '"$OUT"', *opts, *CLAUDE_NOTE, *_TEXT, stdin])
-        return "{ " + CLAUDE_NOTE_SET + _start(base, trash) + line + " ); }"
+        may = f"hpchub_tools={HEADLESS_TOOLS}; " if tools is None else ""
+        return "{ " + CLAUDE_NOTE_SET + _start(base, trash) + may + line + " ); }"
     return alone + " ".join([base, "-p", "--trust", "--add-dir", '"$OUT"', *opts, pointer(asked)]) + "; }"
 
 
